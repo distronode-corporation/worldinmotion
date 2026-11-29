@@ -77,8 +77,9 @@ describe("clean ends of wim mcp", () => {
     const env = { WIM_NAME: "tp5", WIM_KIND: "claude-code", WIM_SESSION_KEY: "conversation-1" };
     const t = term(devices[0]!.root, relay, { stdin, closeMs: 2000 }, env);
     const serving = run(t, "mcp");
-    await until(() => relay.sentByClients.some((x) => x.startsWith('{"t":"auth"') && x.includes('"name":"tp5"')), 5000);
-    await sleep(50);
+    // The tab is up once its card is out: the card is how two learns one's prekey, and with none
+    // two's send to the closed tab is refused (#224). A fixed sleep after auth raced it on Windows.
+    await until(() => relay.sentByClients.some((x) => x.startsWith('{"t":"card.set"') && x.includes('"session":"tp5"')), 5000, "tp5's card");
     stdin.end();
     expect(await serving).toBe(0);
     const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });

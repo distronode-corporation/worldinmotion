@@ -96017,6 +96017,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * one-off command (`wim init`, `wim join`, `wim inbox`) must not stop before its card is sent.
    */
   carding = Promise.resolve();
+  /**
+   * The `ready` of the connection under way (onReady), which `stop` waits for before the others:
+   * it sets `carding`, so a stop that came while it ran (a tab closed as it connected) read the
+   * card before it and closed the link under it, and the device's prekey never reached the relay.
+   */
+  readying = Promise.resolve();
   /** The relay's clock minus this one, from the last `hello` (lease `until` is the relay's time). */
   relayOffset = 0;
   constructor(o3, files, state2) {
@@ -96209,7 +96215,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
         },
         this.device.keyring
       ),
-      onReady: (ready, link, hello) => this.onReady(ready, link, hello.at),
+      onReady: (ready, link, hello) => this.readying = this.onReady(ready, link, hello.at),
       onFrame: (f7) => this.onFrame(f7),
       onFatal: (reason) => {
         this.log(`wim: ${reason}`);
@@ -96259,6 +96265,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   async stop(opts = {}) {
     if (this.stopped) return;
     this.stopped = true;
+    await this.readying.catch(ignore);
     await this.claimNoticing;
     await this.leaseChecking;
     await this.carding;
