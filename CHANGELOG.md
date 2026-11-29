@@ -21,6 +21,10 @@ body line with a bracket.
 
 ### Fixed
 
+- VS Code: the Held view's approve and refuse dialog lists at most 10 items (the first five
+  and the last five). Before, a large set (217 in the report) made the dialog taller than the
+  screen and pushed its buttons out of reach. A new Show all button opens every item in an
+  editor and decides nothing. The decision still covers the whole set. (#210)
 - A session stopped while its connection was becoming ready (a tab closed as it connected)
   closed the link before its card went out, so its device's prekey never reached the relay
   and a peer's direct send to that offline session was refused with "no current prekey". The
