@@ -15803,21 +15803,26 @@ var init_hostHeaderMiddleware = __esm({
 var loggerMiddleware, loggerMiddlewareOptions, getLoggerPlugin;
 var init_loggerMiddleware = __esm({
   "../../node_modules/@aws-sdk/core/dist-es/submodules/client/middleware-logger/loggerMiddleware.js"() {
+    init_client2();
     loggerMiddleware = () => (next, context) => async (args) => {
       try {
         const response = await next(args);
-        const { clientName, commandName, logger: logger2, dynamoDbDocumentClientOptions = {} } = context;
-        const { overrideInputFilterSensitiveLog, overrideOutputFilterSensitiveLog } = dynamoDbDocumentClientOptions;
-        const inputFilterSensitiveLog = overrideInputFilterSensitiveLog ?? context.inputFilterSensitiveLog;
-        const outputFilterSensitiveLog = overrideOutputFilterSensitiveLog ?? context.outputFilterSensitiveLog;
-        const { $metadata, ...outputWithoutMetadata } = response.output;
-        logger2?.info?.({
-          clientName,
-          commandName,
-          input: inputFilterSensitiveLog(args.input),
-          output: outputFilterSensitiveLog(outputWithoutMetadata),
-          metadata: $metadata
-        });
+        const { logger: logger2 } = context;
+        const isNoOpLogger = logger2 instanceof NoOpLogger;
+        if (logger2 && !isNoOpLogger) {
+          const { clientName, commandName, dynamoDbDocumentClientOptions = {} } = context;
+          const { overrideInputFilterSensitiveLog, overrideOutputFilterSensitiveLog } = dynamoDbDocumentClientOptions;
+          const inputFilterSensitiveLog = overrideInputFilterSensitiveLog ?? context.inputFilterSensitiveLog;
+          const outputFilterSensitiveLog = overrideOutputFilterSensitiveLog ?? context.outputFilterSensitiveLog;
+          const { $metadata, ...outputWithoutMetadata } = response.output;
+          logger2.info?.({
+            clientName,
+            commandName,
+            input: inputFilterSensitiveLog(args.input),
+            output: outputFilterSensitiveLog(outputWithoutMetadata),
+            metadata: $metadata
+          });
+        }
         return response;
       } catch (error64) {
         const { clientName, commandName, logger: logger2, dynamoDbDocumentClientOptions = {} } = context;
@@ -22636,7 +22641,7 @@ var init_package = __esm({
   "../../node_modules/@aws-sdk/nested-clients/package.json"() {
     package_default = {
       name: "@aws-sdk/nested-clients",
-      version: "3.998.3",
+      version: "3.998.4",
       description: "Nested clients for AWS SDK packages.",
       homepage: "https://github.com/aws/aws-sdk-js-v3/tree/main/packages/nested-clients",
       license: "Apache-2.0",
@@ -22736,7 +22741,7 @@ var init_package = __esm({
         "test:watch": "yarn g:vitest watch"
       },
       dependencies: {
-        "@aws-sdk/core": "^3.981.0",
+        "@aws-sdk/core": "^3.981.1",
         "@aws-sdk/signature-v4-multi-region": "^3.996.52",
         "@aws-sdk/types": "^3.975.1",
         "@smithy/core": "^3.40.0",
@@ -27015,9 +27020,9 @@ var init_sso_oidc = __esm({
   }
 });
 
-// ../../node_modules/@aws-sdk/credential-provider-sso/node_modules/@aws-sdk/token-providers/dist-cjs/index.js
+// ../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js
 var require_dist_cjs11 = __commonJS({
-  "../../node_modules/@aws-sdk/credential-provider-sso/node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
+  "../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
     var { setTokenFeature: setTokenFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { getBearerTokenEnvKey: getBearerTokenEnvKey2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
     var { TokenProviderError: TokenProviderError2, getSSOTokenFilepath: getSSOTokenFilepath2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2, loadSsoSessionData: loadSsoSessionData2, getSSOTokenFromFile: getSSOTokenFromFile2, memoize: memoize2, chain: chain2 } = (init_config2(), __toCommonJS(config_exports));
@@ -31236,174 +31241,8 @@ var require_dist_cjs19 = __commonJS({
   }
 });
 
-// ../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js
-var require_dist_cjs20 = __commonJS({
-  "../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
-    var { setTokenFeature: setTokenFeature2 } = (init_client3(), __toCommonJS(client_exports2));
-    var { getBearerTokenEnvKey: getBearerTokenEnvKey2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
-    var { TokenProviderError: TokenProviderError2, getSSOTokenFilepath: getSSOTokenFilepath2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2, loadSsoSessionData: loadSsoSessionData2, getSSOTokenFromFile: getSSOTokenFromFile2, memoize: memoize2, chain: chain2 } = (init_config2(), __toCommonJS(config_exports));
-    var { promises } = __require("node:fs");
-    var fromEnvSigningName = ({ logger: logger2, signingName } = {}) => async () => {
-      logger2?.debug?.("@aws-sdk/token-providers - fromEnvSigningName");
-      if (!signingName) {
-        throw new TokenProviderError2("Please pass 'signingName' to compute environment variable key", { logger: logger2 });
-      }
-      const bearerTokenKey = getBearerTokenEnvKey2(signingName);
-      if (!(bearerTokenKey in process.env)) {
-        throw new TokenProviderError2(`Token not present in '${bearerTokenKey}' environment variable`, { logger: logger2 });
-      }
-      const token = { token: process.env[bearerTokenKey] };
-      setTokenFeature2(token, "BEARER_SERVICE_ENV_VARS", "3");
-      return token;
-    };
-    var EXPIRE_WINDOW_MS = 5 * 60 * 1e3;
-    var REFRESH_MESSAGE = `To refresh this SSO session run 'aws sso login' with the corresponding profile.`;
-    var getSsoOidcClient = async (ssoRegion, init3 = {}, callerClientConfig) => {
-      const { SSOOIDCClient: SSOOIDCClient2 } = (init_sso_oidc(), __toCommonJS(sso_oidc_exports));
-      const coalesce2 = (prop) => init3.clientConfig?.[prop] ?? init3.parentClientConfig?.[prop] ?? callerClientConfig?.[prop];
-      const ssoOidcClient = new SSOOIDCClient2(Object.assign({}, init3.clientConfig ?? {}, {
-        region: ssoRegion ?? init3.clientConfig?.region,
-        logger: coalesce2("logger"),
-        userAgentAppId: coalesce2("userAgentAppId")
-      }));
-      return ssoOidcClient;
-    };
-    var getNewSsoOidcToken = async (ssoToken, ssoRegion, init3 = {}, callerClientConfig) => {
-      const { CreateTokenCommand: CreateTokenCommand2 } = (init_sso_oidc(), __toCommonJS(sso_oidc_exports));
-      const ssoOidcClient = await getSsoOidcClient(ssoRegion, init3, callerClientConfig);
-      return ssoOidcClient.send(new CreateTokenCommand2({
-        clientId: ssoToken.clientId,
-        clientSecret: ssoToken.clientSecret,
-        refreshToken: ssoToken.refreshToken,
-        grantType: "refresh_token"
-      }));
-    };
-    var validateTokenExpiry = (token) => {
-      if (token.expiration && token.expiration.getTime() < Date.now()) {
-        throw new TokenProviderError2(`Token is expired. ${REFRESH_MESSAGE}`, false);
-      }
-    };
-    var validateTokenKey = (key3, value3, forRefresh = false) => {
-      if (typeof value3 === "undefined") {
-        throw new TokenProviderError2(`Value not present for '${key3}' in SSO Token${forRefresh ? ". Cannot refresh" : ""}. ${REFRESH_MESSAGE}`, false);
-      }
-    };
-    var { writeFile: writeFile5 } = promises;
-    var writeSSOTokenToFile = (id3, ssoToken) => {
-      const tokenFilepath = getSSOTokenFilepath2(id3);
-      const tokenString = JSON.stringify(ssoToken, null, 2);
-      return writeFile5(tokenFilepath, tokenString);
-    };
-    var lastRefreshAttemptTimes = /* @__PURE__ */ new Map();
-    var inFlightRefreshes = /* @__PURE__ */ new Map();
-    var fromSso = (init3 = {}) => async ({ callerClientConfig } = {}) => {
-      init3.logger?.debug("@aws-sdk/token-providers - fromSso");
-      const profiles = await parseKnownFiles2(init3);
-      const profileName2 = getProfileName2({
-        profile: init3.profile ?? callerClientConfig?.profile
-      });
-      const profile = profiles[profileName2];
-      if (!profile) {
-        throw new TokenProviderError2(`Profile '${profileName2}' could not be found in shared credentials file.`, false);
-      } else if (!profile["sso_session"]) {
-        throw new TokenProviderError2(`Profile '${profileName2}' is missing required property 'sso_session'.`);
-      }
-      const ssoSessionName = profile["sso_session"];
-      const inFlightRefresh = inFlightRefreshes.get(ssoSessionName);
-      if (inFlightRefresh) {
-        return await inFlightRefresh;
-      }
-      const ssoSessions = await loadSsoSessionData2(init3);
-      const ssoSession = ssoSessions[ssoSessionName];
-      if (!ssoSession) {
-        throw new TokenProviderError2(`Sso session '${ssoSessionName}' could not be found in shared credentials file.`, false);
-      }
-      for (const ssoSessionRequiredKey of ["sso_start_url", "sso_region"]) {
-        if (!ssoSession[ssoSessionRequiredKey]) {
-          throw new TokenProviderError2(`Sso session '${ssoSessionName}' is missing required property '${ssoSessionRequiredKey}'.`, false);
-        }
-      }
-      ssoSession["sso_start_url"];
-      const ssoRegion = ssoSession["sso_region"];
-      let ssoToken;
-      try {
-        ssoToken = await getSSOTokenFromFile2(ssoSessionName);
-      } catch (e6) {
-        throw new TokenProviderError2(`The SSO session token associated with profile=${profileName2} was not found or is invalid. ${REFRESH_MESSAGE}`, false);
-      }
-      validateTokenKey("accessToken", ssoToken.accessToken);
-      validateTokenKey("expiresAt", ssoToken.expiresAt);
-      const { accessToken, expiresAt } = ssoToken;
-      const existingToken = {
-        token: accessToken,
-        expiration: new Date(expiresAt)
-      };
-      if (existingToken.expiration.getTime() - Date.now() > EXPIRE_WINDOW_MS) {
-        return existingToken;
-      }
-      const inFlightRefreshAfterReadingToken = inFlightRefreshes.get(ssoSessionName);
-      if (inFlightRefreshAfterReadingToken) {
-        return await inFlightRefreshAfterReadingToken;
-      }
-      const lastRefreshAttemptTime = lastRefreshAttemptTimes.get(ssoSessionName) ?? 0;
-      if (Date.now() - lastRefreshAttemptTime < 30 * 1e3) {
-        validateTokenExpiry(existingToken);
-        return existingToken;
-      }
-      validateTokenKey("clientId", ssoToken.clientId, true);
-      validateTokenKey("clientSecret", ssoToken.clientSecret, true);
-      validateTokenKey("refreshToken", ssoToken.refreshToken, true);
-      const refresh = (async () => {
-        try {
-          lastRefreshAttemptTimes.set(ssoSessionName, Date.now());
-          const newSsoOidcToken = await getNewSsoOidcToken(ssoToken, ssoRegion, init3, callerClientConfig);
-          validateTokenKey("accessToken", newSsoOidcToken.accessToken);
-          validateTokenKey("expiresIn", newSsoOidcToken.expiresIn);
-          const newTokenExpiration = new Date(Date.now() + newSsoOidcToken.expiresIn * 1e3);
-          try {
-            await writeSSOTokenToFile(ssoSessionName, {
-              ...ssoToken,
-              accessToken: newSsoOidcToken.accessToken,
-              expiresAt: newTokenExpiration.toISOString(),
-              refreshToken: newSsoOidcToken.refreshToken
-            });
-          } catch (error64) {
-          }
-          return {
-            token: newSsoOidcToken.accessToken,
-            expiration: newTokenExpiration
-          };
-        } catch (error64) {
-          validateTokenExpiry(existingToken);
-          return existingToken;
-        }
-      })();
-      inFlightRefreshes.set(ssoSessionName, refresh);
-      try {
-        return await refresh;
-      } finally {
-        inFlightRefreshes.delete(ssoSessionName);
-      }
-    };
-    var fromStatic2 = ({ token, logger: logger2 }) => async () => {
-      logger2?.debug("@aws-sdk/token-providers - fromStatic");
-      if (!token || !token.token) {
-        throw new TokenProviderError2(`Please pass a valid token to fromStatic`, false);
-      }
-      return token;
-    };
-    var nodeProvider = (init3 = {}) => memoize2(chain2(fromSso(init3), async () => {
-      throw new TokenProviderError2("Could not load token from any providers", false);
-    }), (token) => token.expiration !== void 0 && token.expiration.getTime() - Date.now() < 3e5, (token) => token.expiration !== void 0);
-    exports.fromEnvSigningName = fromEnvSigningName;
-    exports.fromSso = fromSso;
-    exports.fromStatic = fromStatic2;
-    exports.nodeProvider = nodeProvider;
-  }
-});
-
 // ../../node_modules/@aws-sdk/client-bedrock-runtime/dist-cjs/index.js
-var require_dist_cjs21 = __commonJS({
+var require_dist_cjs20 = __commonJS({
   "../../node_modules/@aws-sdk/client-bedrock-runtime/dist-cjs/index.js"(exports) {
     var { awsEndpointFunctions: awsEndpointFunctions2, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider: createDefaultUserAgentProvider2, NODE_APP_ID_CONFIG_OPTIONS: NODE_APP_ID_CONFIG_OPTIONS2, getAwsRegionExtensionConfiguration: getAwsRegionExtensionConfiguration2, resolveAwsRegionExtensionConfiguration: resolveAwsRegionExtensionConfiguration2, resolveUserAgentConfig: resolveUserAgentConfig2, resolveHostHeaderConfig: resolveHostHeaderConfig2, getUserAgentPlugin: getUserAgentPlugin2, getHostHeaderPlugin: getHostHeaderPlugin2, getLoggerPlugin: getLoggerPlugin2, getRecursionDetectionPlugin: getRecursionDetectionPlugin2 } = (init_client3(), __toCommonJS(client_exports2));
     var { resolveEventStreamConfig, getEventStreamPlugin } = require_dist_cjs2();
@@ -31422,7 +31261,7 @@ var require_dist_cjs21 = __commonJS({
     var { resolveAwsSdkSigV4Config: resolveAwsSdkSigV4Config2, AwsSdkSigV4Signer: AwsSdkSigV4Signer2, NODE_AUTH_SCHEME_PREFERENCE_OPTIONS: NODE_AUTH_SCHEME_PREFERENCE_OPTIONS2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
     var { defaultProvider } = require_dist_cjs18();
     var { eventStreamPayloadHandlerProvider } = require_dist_cjs19();
-    var { fromEnvSigningName, nodeProvider } = require_dist_cjs20();
+    var { fromEnvSigningName, nodeProvider } = require_dist_cjs11();
     var { toUtf8: toUtf83, fromUtf8: fromUtf84, toBase64: toBase643, fromBase64: fromBase642, calculateBodyLength: calculateBodyLength2 } = (init_serde(), __toCommonJS(serde_exports));
     var { streamCollector: streamCollector7, NodeHttp2Handler } = require_dist_cjs8();
     var { AwsRestJsonProtocol: AwsRestJsonProtocol2 } = (init_protocols2(), __toCommonJS(protocols_exports2));
@@ -31494,7 +31333,7 @@ var require_dist_cjs21 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version2 = "3.1172.0";
+    var version2 = "3.1174.0";
     var packageInfo = {
       version: version2
     };
@@ -32023,6 +31862,7 @@ var require_dist_cjs21 = __commonJS({
     var _XABCT = "X-Amzn-Bedrock-Content-Type";
     var _XABG = "X-Amzn-Bedrock-GuardrailIdentifier";
     var _XABG_ = "X-Amzn-Bedrock-GuardrailVersion";
+    var _XABP = "X-Amzn-Bedrock-ProjectIdentifier";
     var _XABPL = "X-Amzn-Bedrock-PerformanceConfig-Latency";
     var _XABRM = "X-Amzn-Bedrock-Request-Metadata";
     var _XABST = "X-Amzn-Bedrock-Service-Tier";
@@ -32042,7 +31882,7 @@ var require_dist_cjs21 = __commonJS({
     var _as = "assessments";
     var _au = "audio";
     var _aut = "auto";
-    var _b2 = "bytes";
+    var _b = "bytes";
     var _bO = "bucketOwner";
     var _bOe = "beginOffset";
     var _bo = "body";
@@ -32180,6 +32020,7 @@ var require_dist_cjs21 = __commonJS({
     var _pC = "performanceConfig";
     var _pCL = "performanceConfigLatency";
     var _pE = "piiEntities";
+    var _pI = "projectIdentifier";
     var _pR = "promptRouter";
     var _pV = "promptVariables";
     var _pVA = "policyVersionArn";
@@ -32478,7 +32319,7 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _BIPP,
       8,
-      [_b2],
+      [_b],
       [[() => PartBody, 0]]
     ];
     var BidirectionalOutputPayloadPart$ = [
@@ -32486,7 +32327,7 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _BOPP,
       8,
-      [_b2],
+      [_b],
       [[() => PartBody, 0]]
     ];
     var CacheDetail$ = [
@@ -32589,8 +32430,8 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _CR,
       0,
-      [_mI, _me, _sy, _iC, _tC, _gCu, _aMRF, _pV, _aMRFP, _rM, _pC, _sTe, _oC],
-      [[0, 1], [() => Messages, 0], [() => SystemContentBlocks, 0], () => InferenceConfiguration$, () => ToolConfiguration$, () => GuardrailConfiguration$, 15, [() => PromptVariableMap, 0], 64 | 0, [() => RequestMetadata, 0], () => PerformanceConfiguration$, () => ServiceTier$, [() => OutputConfig$, 0]],
+      [_mI, _me, _sy, _iC, _tC, _gCu, _pI, _aMRF, _pV, _aMRFP, _rM, _pC, _sTe, _oC],
+      [[0, 1], [() => Messages, 0], [() => SystemContentBlocks, 0], () => InferenceConfiguration$, () => ToolConfiguration$, () => GuardrailConfiguration$, 0, 15, [() => PromptVariableMap, 0], 64 | 0, [() => RequestMetadata, 0], () => PerformanceConfiguration$, () => ServiceTier$, [() => OutputConfig$, 0]],
       1
     ];
     var ConverseResponse$ = [
@@ -32625,8 +32466,8 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _CSR,
       0,
-      [_mI, _me, _sy, _iC, _tC, _gCu, _aMRF, _pV, _aMRFP, _rM, _pC, _sTe, _oC],
-      [[0, 1], [() => Messages, 0], [() => SystemContentBlocks, 0], () => InferenceConfiguration$, () => ToolConfiguration$, () => GuardrailStreamConfiguration$, 15, [() => PromptVariableMap, 0], 64 | 0, [() => RequestMetadata, 0], () => PerformanceConfiguration$, () => ServiceTier$, [() => OutputConfig$, 0]],
+      [_mI, _me, _sy, _iC, _tC, _gCu, _pI, _aMRF, _pV, _aMRFP, _rM, _pC, _sTe, _oC],
+      [[0, 1], [() => Messages, 0], [() => SystemContentBlocks, 0], () => InferenceConfiguration$, () => ToolConfiguration$, () => GuardrailStreamConfiguration$, 0, 15, [() => PromptVariableMap, 0], 64 | 0, [() => RequestMetadata, 0], () => PerformanceConfiguration$, () => ServiceTier$, [() => OutputConfig$, 0]],
       1
     ];
     var ConverseStreamResponse$ = [
@@ -33307,8 +33148,8 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _IMR,
       0,
-      [_mI, _bo, _cT, _ac, _tr, _gIu, _gV, _pCL, _sTe, _rM],
-      [[0, 1], [() => Body2, 16], [0, { [_hH2]: _CT_ }], [0, { [_hH2]: _A2 }], [0, { [_hH2]: _XABT }], [0, { [_hH2]: _XABG }], [0, { [_hH2]: _XABG_ }], [0, { [_hH2]: _XABPL }], [0, { [_hH2]: _XABST }], [() => RequestMetadataJson, { [_hH2]: _XABRM }]],
+      [_mI, _bo, _cT, _ac, _tr, _gIu, _gV, _pCL, _sTe, _rM, _pI],
+      [[0, 1], [() => Body2, 16], [0, { [_hH2]: _CT_ }], [0, { [_hH2]: _A2 }], [0, { [_hH2]: _XABT }], [0, { [_hH2]: _XABG }], [0, { [_hH2]: _XABG_ }], [0, { [_hH2]: _XABPL }], [0, { [_hH2]: _XABST }], [() => RequestMetadataJson, { [_hH2]: _XABRM }], [0, { [_hH2]: _XABP }]],
       1
     ];
     var InvokeModelResponse$ = [
@@ -33352,8 +33193,8 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _IMWRSR,
       0,
-      [_mI, _bo, _cT, _ac, _tr, _gIu, _gV, _pCL, _sTe, _rM],
-      [[0, 1], [() => Body2, 16], [0, { [_hH2]: _CT_ }], [0, { [_hH2]: _XABA }], [0, { [_hH2]: _XABT }], [0, { [_hH2]: _XABG }], [0, { [_hH2]: _XABG_ }], [0, { [_hH2]: _XABPL }], [0, { [_hH2]: _XABST }], [() => RequestMetadataJson, { [_hH2]: _XABRM }]],
+      [_mI, _bo, _cT, _ac, _tr, _gIu, _gV, _pCL, _sTe, _rM, _pI],
+      [[0, 1], [() => Body2, 16], [0, { [_hH2]: _CT_ }], [0, { [_hH2]: _XABA }], [0, { [_hH2]: _XABT }], [0, { [_hH2]: _XABG }], [0, { [_hH2]: _XABG_ }], [0, { [_hH2]: _XABPL }], [0, { [_hH2]: _XABST }], [() => RequestMetadataJson, { [_hH2]: _XABRM }], [0, { [_hH2]: _XABP }]],
       1
     ];
     var InvokeModelWithResponseStreamResponse$ = [
@@ -33439,7 +33280,7 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _PP,
       8,
-      [_b2],
+      [_b],
       [[() => PartBody, 0]]
     ];
     var PerformanceConfiguration$ = [
@@ -34053,7 +33894,7 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _AS,
       8,
-      [_b2, _sL],
+      [_b, _sL],
       [21, () => S3Location$]
     ];
     var CitationGeneratedContent$ = [
@@ -34141,7 +33982,7 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _DS2,
       0,
-      [_b2, _sL, _te, _co3],
+      [_b, _sL, _te, _co3],
       [21, () => S3Location$, 0, () => DocumentContentBlocks]
     ];
     var GuardrailAutomatedReasoningFinding$ = [
@@ -34181,7 +34022,7 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _GCIS,
       8,
-      [_b2],
+      [_b],
       [21]
     ];
     var GuardrailImageSource$ = [
@@ -34189,7 +34030,7 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _GIS,
       8,
-      [_b2],
+      [_b],
       [21]
     ];
     var ImageSource$ = [
@@ -34197,7 +34038,7 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _IS,
       8,
-      [_b2, _sL],
+      [_b, _sL],
       [21, () => S3Location$]
     ];
     var InvokeModelWithBidirectionalStreamInput$ = [
@@ -34309,7 +34150,7 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _VS,
       0,
-      [_b2, _sL],
+      [_b, _sL],
       [21, () => S3Location$]
     ];
     var ApplyGuardrail$ = [
@@ -37813,7 +37654,7 @@ var require_ponyfill_es2018 = __commonJS({
       const NumberIsNaN = Number.isNaN || function(x2) {
         return x2 !== x2;
       };
-      var _a5, _b2, _c5;
+      var _a5, _b, _c5;
       function CreateArrayFromList(elements) {
         return elements.slice();
       }
@@ -37867,7 +37708,7 @@ var require_ponyfill_es2018 = __commonJS({
         const nextMethod = asyncIterator.next;
         return { iterator: asyncIterator, nextMethod, done: false };
       }
-      const SymbolAsyncIterator = (_c5 = (_a5 = Symbol.asyncIterator) !== null && _a5 !== void 0 ? _a5 : (_b2 = Symbol.for) === null || _b2 === void 0 ? void 0 : _b2.call(Symbol, "Symbol.asyncIterator")) !== null && _c5 !== void 0 ? _c5 : "@@asyncIterator";
+      const SymbolAsyncIterator = (_c5 = (_a5 = Symbol.asyncIterator) !== null && _a5 !== void 0 ? _a5 : (_b = Symbol.for) === null || _b === void 0 ? void 0 : _b.call(Symbol, "Symbol.asyncIterator")) !== null && _c5 !== void 0 ? _c5 : "@@asyncIterator";
       function GetIterator(obj, hint = "sync", method) {
         if (method === void 0) {
           if (hint === "async") {
@@ -54081,8 +53922,8 @@ var require_scope = __commonJS({
         return `${prefix}${ng.index++}`;
       }
       _nameGroup(prefix) {
-        var _a5, _b2;
-        if (((_b2 = (_a5 = this._parent) === null || _a5 === void 0 ? void 0 : _a5._prefixes) === null || _b2 === void 0 ? void 0 : _b2.has(prefix)) || this._prefixes && !this._prefixes.has(prefix)) {
+        var _a5, _b;
+        if (((_b = (_a5 = this._parent) === null || _a5 === void 0 ? void 0 : _a5._prefixes) === null || _b === void 0 ? void 0 : _b.has(prefix)) || this._prefixes && !this._prefixes.has(prefix)) {
           throw new Error(`CodeGen: prefix "${prefix}" is not allowed in this scope`);
         }
         return this._names[prefix] = { prefix, index: 0 };
@@ -54543,17 +54384,17 @@ var require_codegen = __commonJS({
         return code2;
       }
       optimizeNodes() {
-        var _a5, _b2;
+        var _a5, _b;
         super.optimizeNodes();
         (_a5 = this.catch) === null || _a5 === void 0 ? void 0 : _a5.optimizeNodes();
-        (_b2 = this.finally) === null || _b2 === void 0 ? void 0 : _b2.optimizeNodes();
+        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNodes();
         return this;
       }
       optimizeNames(names, constants8) {
-        var _a5, _b2;
+        var _a5, _b;
         super.optimizeNames(names, constants8);
         (_a5 = this.catch) === null || _a5 === void 0 ? void 0 : _a5.optimizeNames(names, constants8);
-        (_b2 = this.finally) === null || _b2 === void 0 ? void 0 : _b2.optimizeNames(names, constants8);
+        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names, constants8);
         return this;
       }
       get names() {
@@ -58224,11 +58065,11 @@ var require_core = __commonJS({
     };
     var MAX_EXPRESSION = 200;
     function requiredOptions(o3) {
-      var _a5, _b2, _c5, _d, _e5, _f, _g, _h4, _j, _k, _l, _m4, _o, _p, _q, _r3, _s5, _t, _u, _v, _w, _x, _y, _z, _0;
+      var _a5, _b, _c5, _d, _e5, _f, _g, _h4, _j, _k, _l, _m4, _o, _p, _q, _r3, _s5, _t, _u, _v, _w, _x, _y, _z, _0;
       const s3 = o3.strict;
       const _optz = (_a5 = o3.code) === null || _a5 === void 0 ? void 0 : _a5.optimize;
       const optimize = _optz === true || _optz === void 0 ? 1 : _optz || 0;
-      const regExp = (_c5 = (_b2 = o3.code) === null || _b2 === void 0 ? void 0 : _b2.regExp) !== null && _c5 !== void 0 ? _c5 : defaultRegExp;
+      const regExp = (_c5 = (_b = o3.code) === null || _b === void 0 ? void 0 : _b.regExp) !== null && _c5 !== void 0 ? _c5 : defaultRegExp;
       const uriResolver = (_d = o3.uriResolver) !== null && _d !== void 0 ? _d : uri_1.default;
       return {
         strictSchema: (_f = (_e5 = o3.strictSchema) !== null && _e5 !== void 0 ? _e5 : s3) !== null && _f !== void 0 ? _f : true,
@@ -61098,8 +60939,8 @@ var require_dist3 = __commonJS({
     };
     function addFormats(ajv, list4, fs23, exportName) {
       var _a5;
-      var _b2;
-      (_a5 = (_b2 = ajv.opts.code).formats) !== null && _a5 !== void 0 ? _a5 : _b2.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
+      var _b;
+      (_a5 = (_b = ajv.opts.code).formats) !== null && _a5 !== void 0 ? _a5 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f7 of list4)
         ajv.addFormat(f7, fs23[f7]);
     }
@@ -61110,7 +60951,7 @@ var require_dist3 = __commonJS({
 });
 
 // ../../node_modules/@aws-sdk/client-sts/dist-cjs/index.js
-var require_dist_cjs22 = __commonJS({
+var require_dist_cjs21 = __commonJS({
   "../../node_modules/@aws-sdk/client-sts/dist-cjs/index.js"(exports) {
     var { awsEndpointFunctions: awsEndpointFunctions2, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider: createDefaultUserAgentProvider2, getDefaultSocketTimeout: getDefaultSocketTimeout2, NODE_APP_ID_CONFIG_OPTIONS: NODE_APP_ID_CONFIG_OPTIONS2, getAwsRegionExtensionConfiguration: getAwsRegionExtensionConfiguration2, resolveAwsRegionExtensionConfiguration: resolveAwsRegionExtensionConfiguration2, resolveUserAgentConfig: resolveUserAgentConfig2, resolveHostHeaderConfig: resolveHostHeaderConfig2, getUserAgentPlugin: getUserAgentPlugin2, getHostHeaderPlugin: getHostHeaderPlugin2, getLoggerPlugin: getLoggerPlugin2, getRecursionDetectionPlugin: getRecursionDetectionPlugin2, setCredentialFeature: setCredentialFeature2, stsRegionDefaultResolver: stsRegionDefaultResolver2 } = (init_client3(), __toCommonJS(client_exports2));
     var { NoAuthSigner: NoAuthSigner2, getHttpAuthSchemeEndpointRuleSetPlugin: getHttpAuthSchemeEndpointRuleSetPlugin2, DefaultIdentityProviderConfig: DefaultIdentityProviderConfig2, getHttpSigningPlugin: getHttpSigningPlugin2 } = (init_dist_es(), __toCommonJS(dist_es_exports));
@@ -65515,7 +65356,7 @@ var $ZodCheckLengthEquals = /* @__PURE__ */ $constructor("$ZodCheckLengthEquals"
   };
 });
 var $ZodCheckStringFormat = /* @__PURE__ */ $constructor("$ZodCheckStringFormat", (inst, def) => {
-  var _a5, _b2;
+  var _a5, _b;
   $ZodCheck.init(inst, def);
   if (def.pattern)
     (_a5 = inst._zod).check ?? (_a5.check = (payload2) => {
@@ -65533,7 +65374,7 @@ var $ZodCheckStringFormat = /* @__PURE__ */ $constructor("$ZodCheckStringFormat"
       });
     });
   else
-    (_b2 = inst._zod).check ?? (_b2.check = () => {
+    (_b = inst._zod).check ?? (_b.check = () => {
     });
 });
 var $ZodCheckRegex = /* @__PURE__ */ $constructor("$ZodCheckRegex", (inst, def) => {
@@ -87020,8 +86861,8 @@ function createCurveFields(type, CURVE, curveOpts = {}, FpFnLE) {
   }
   const Fp2 = createField(CURVE.p, curveOpts.Fp, FpFnLE);
   const Fn = createField(CURVE.n, curveOpts.Fn, FpFnLE);
-  const _b2 = type === "weierstrass" ? "b" : "d";
-  const params = ["Gx", "Gy", "a", _b2];
+  const _b = type === "weierstrass" ? "b" : "d";
+  const params = ["Gx", "Gy", "a", _b];
   for (const p3 of params) {
     if (!Fp2.isValid(CURVE[p3]))
       throw new Error(`CURVE.${p3} must be valid field element of CURVE.Fp`);
@@ -98684,7 +98525,7 @@ function parseModelSpec(spec) {
 }
 
 // ../bot/src/bedrock.ts
-var import_client_bedrock_runtime = __toESM(require_dist_cjs21(), 1);
+var import_client_bedrock_runtime = __toESM(require_dist_cjs20(), 1);
 var BedrockConverseModel = class {
   id;
   modelId;
@@ -98743,13 +98584,13 @@ function getDefaultBaseUrls() {
   };
 }
 function getBaseUrl(httpOptions, vertexai, vertexBaseUrlFromEnv, geminiBaseUrlFromEnv) {
-  var _a5, _b2;
+  var _a5, _b;
   if (!(httpOptions === null || httpOptions === void 0 ? void 0 : httpOptions.baseUrl)) {
     const defaultBaseUrls = getDefaultBaseUrls();
     if (vertexai) {
       return (_a5 = defaultBaseUrls.vertexUrl) !== null && _a5 !== void 0 ? _a5 : vertexBaseUrlFromEnv;
     } else {
-      return (_b2 = defaultBaseUrls.geminiUrl) !== null && _b2 !== void 0 ? _b2 : geminiBaseUrlFromEnv;
+      return (_b = defaultBaseUrls.geminiUrl) !== null && _b !== void 0 ? _b : geminiBaseUrlFromEnv;
     }
   }
   return httpOptions.baseUrl;
@@ -98937,8 +98778,8 @@ function validHttpStatus(value3) {
   return typeof value3 === "number" && Number.isInteger(value3) && value3 >= 100 && value3 <= 599 ? value3 : void 0;
 }
 function statusFromRecord(record2) {
-  var _a5, _b2, _c5;
-  const direct2 = (_b2 = (_a5 = validHttpStatus(record2["httpStatus"])) !== null && _a5 !== void 0 ? _a5 : validHttpStatus(record2["statusCode"])) !== null && _b2 !== void 0 ? _b2 : validHttpStatus(record2["status"]);
+  var _a5, _b, _c5;
+  const direct2 = (_b = (_a5 = validHttpStatus(record2["httpStatus"])) !== null && _a5 !== void 0 ? _a5 : validHttpStatus(record2["statusCode"])) !== null && _b !== void 0 ? _b : validHttpStatus(record2["status"]);
   if (direct2 !== void 0)
     return direct2;
   if (isRecord(record2["response"])) {
@@ -99053,11 +98894,11 @@ function removeHeader(headers, name) {
   }
 }
 function parseConnectOptions(parentClient, id3, options) {
-  var _a5, _b2, _c5, _d, _e5, _f, _g, _h4;
+  var _a5, _b, _c5, _d, _e5, _f, _g, _h4;
   if (!id3) {
     throw new LocalUsageError("A non-empty interaction ID is required to connect.");
   }
-  const timeout2 = (_d = (_b2 = (_a5 = options === null || options === void 0 ? void 0 : options.timeout_ms) !== null && _a5 !== void 0 ? _a5 : options === null || options === void 0 ? void 0 : options.timeout) !== null && _b2 !== void 0 ? _b2 : (_c5 = parentClient.getTimeout) === null || _c5 === void 0 ? void 0 : _c5.call(parentClient)) !== null && _d !== void 0 ? _d : DEFAULT_TIMEOUT_MS;
+  const timeout2 = (_d = (_b = (_a5 = options === null || options === void 0 ? void 0 : options.timeout_ms) !== null && _a5 !== void 0 ? _a5 : options === null || options === void 0 ? void 0 : options.timeout) !== null && _b !== void 0 ? _b : (_c5 = parentClient.getTimeout) === null || _c5 === void 0 ? void 0 : _c5.call(parentClient)) !== null && _d !== void 0 ? _d : DEFAULT_TIMEOUT_MS;
   if (!Number.isFinite(timeout2) || timeout2 <= 0) {
     throw new RangeError("timeout_ms must be positive and finite.");
   }
@@ -99100,9 +98941,9 @@ function websocketURL(parentClient, apiVersion, authToken) {
   return url2.toString();
 }
 async function buildInteractionHeaders(parentClient, url2, extraHeaders, defaults) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const headers = Object.assign(Object.assign({}, defaults), (_a5 = parentClient.getDefaultHeaders) === null || _a5 === void 0 ? void 0 : _a5.call(parentClient));
-  const apiKey = (_b2 = parentClient.getApiKey) === null || _b2 === void 0 ? void 0 : _b2.call(parentClient);
+  const apiKey = (_b = parentClient.getApiKey) === null || _b === void 0 ? void 0 : _b.call(parentClient);
   if (apiKey) {
     setHeader(headers, "x-goog-api-key", apiKey);
   } else {
@@ -99350,7 +99191,7 @@ var InteractionBaseConnection = class {
     if (sendDisconnect) {
       try {
         (_a5 = this.socket) === null || _a5 === void 0 ? void 0 : _a5.send(JSON.stringify({ event_type: "interaction.disconnect" }));
-      } catch (_b2) {
+      } catch (_b) {
       }
     }
     this.closeSocket();
@@ -99544,7 +99385,7 @@ var InteractionWebRTCTransport = class {
   }
   /** Creates a new `InteractionWebRTCTransport` instance. */
   constructor(options = {}) {
-    var _a5, _b2, _c5;
+    var _a5, _b, _c5;
     this._remoteTracks = [];
     this._audioEnabled = true;
     this._videoEnabled = true;
@@ -99555,7 +99396,7 @@ var InteractionWebRTCTransport = class {
     this.connectGeneration = 0;
     warnLiveInteractionsExperimental();
     this._mediaStream = (_a5 = options.mediaStream) !== null && _a5 !== void 0 ? _a5 : null;
-    this._videoElement = (_b2 = options.videoElement) !== null && _b2 !== void 0 ? _b2 : null;
+    this._videoElement = (_b = options.videoElement) !== null && _b !== void 0 ? _b : null;
     this._audioElement = (_c5 = options.audioElement) !== null && _c5 !== void 0 ? _c5 : null;
     this._audioEnabled = this.computeInitialEnabled("audio");
     this._videoEnabled = this.computeInitialEnabled("video");
@@ -99652,7 +99493,7 @@ var InteractionWebRTCTransport = class {
         void playResult.catch(() => {
         });
       }
-    } catch (_b2) {
+    } catch (_b) {
     }
   }
   syncMediaElements() {
@@ -99748,7 +99589,7 @@ var InteractionWebRTCTransport = class {
   }
   /** @internal */
   async connect(parentClient, interactionId, callbacks, options = {}) {
-    var _a5, _b2, _c5, _d, _e5, _f, _g;
+    var _a5, _b, _c5, _d, _e5, _f, _g;
     if (!interactionId) {
       throw new LocalUsageError("A non-empty interaction ID is required to connect.");
     }
@@ -99756,7 +99597,7 @@ var InteractionWebRTCTransport = class {
     if (!Number.isFinite(timeout2) || timeout2 <= 0) {
       throw new RangeError("timeout_ms must be positive and finite.");
     }
-    const pcFactory = (_b2 = this.peerConnectionFactory) !== null && _b2 !== void 0 ? _b2 : resolveDefaultPeerConnectionFactory();
+    const pcFactory = (_b = this.peerConnectionFactory) !== null && _b !== void 0 ? _b : resolveDefaultPeerConnectionFactory();
     if (!pcFactory) {
       throw new LocalUsageError("Live Interactions WebRTC support requires a platform RTCPeerConnection or peerConnectionFactory.");
     }
@@ -99820,7 +99661,7 @@ var InteractionWebRTCTransport = class {
       } else {
         try {
           pc.close();
-        } catch (_b3) {
+        } catch (_b2) {
         }
       }
       if (!channelSettled) {
@@ -99907,7 +99748,7 @@ var InteractionWebRTCTransport = class {
       } catch (_h4) {
       }
       const handleTrack = (event) => {
-        var _a6, _b3;
+        var _a6, _b2;
         if (this.connectGeneration !== generation)
           return;
         if (event.track && !this._remoteTracks.includes(event.track)) {
@@ -99922,7 +99763,7 @@ var InteractionWebRTCTransport = class {
         if (this._remoteTracks.length > 0) {
           this._remoteMediaStream = this.ensureStreamWithTracks(this._remoteMediaStream, this._remoteTracks);
           this.syncMediaElements();
-        } else if ((_b3 = event.streams) === null || _b3 === void 0 ? void 0 : _b3[0]) {
+        } else if ((_b2 = event.streams) === null || _b2 === void 0 ? void 0 : _b2[0]) {
           this._remoteMediaStream = event.streams[0];
           this.syncMediaElements();
         }
@@ -101390,8 +101231,8 @@ var GenerateContentResponse = class {
    * ```
    */
   get text() {
-    var _a5, _b2, _c5, _d, _e5, _f, _g, _h4;
-    if (((_d = (_c5 = (_b2 = (_a5 = this.candidates) === null || _a5 === void 0 ? void 0 : _a5[0]) === null || _b2 === void 0 ? void 0 : _b2.content) === null || _c5 === void 0 ? void 0 : _c5.parts) === null || _d === void 0 ? void 0 : _d.length) === 0) {
+    var _a5, _b, _c5, _d, _e5, _f, _g, _h4;
+    if (((_d = (_c5 = (_b = (_a5 = this.candidates) === null || _a5 === void 0 ? void 0 : _a5[0]) === null || _b === void 0 ? void 0 : _b.content) === null || _c5 === void 0 ? void 0 : _c5.parts) === null || _d === void 0 ? void 0 : _d.length) === 0) {
       return void 0;
     }
     if (this.candidates && this.candidates.length > 1) {
@@ -101430,8 +101271,8 @@ var GenerateContentResponse = class {
    * a warning will be logged.
    */
   get data() {
-    var _a5, _b2, _c5, _d, _e5, _f, _g, _h4;
-    if (((_d = (_c5 = (_b2 = (_a5 = this.candidates) === null || _a5 === void 0 ? void 0 : _a5[0]) === null || _b2 === void 0 ? void 0 : _b2.content) === null || _c5 === void 0 ? void 0 : _c5.parts) === null || _d === void 0 ? void 0 : _d.length) === 0) {
+    var _a5, _b, _c5, _d, _e5, _f, _g, _h4;
+    if (((_d = (_c5 = (_b = (_a5 = this.candidates) === null || _a5 === void 0 ? void 0 : _a5[0]) === null || _b === void 0 ? void 0 : _b.content) === null || _c5 === void 0 ? void 0 : _c5.parts) === null || _d === void 0 ? void 0 : _d.length) === 0) {
       return void 0;
     }
     if (this.candidates && this.candidates.length > 1) {
@@ -101500,8 +101341,8 @@ var GenerateContentResponse = class {
    * ```
    */
   get functionCalls() {
-    var _a5, _b2, _c5, _d, _e5, _f, _g, _h4;
-    if (((_d = (_c5 = (_b2 = (_a5 = this.candidates) === null || _a5 === void 0 ? void 0 : _a5[0]) === null || _b2 === void 0 ? void 0 : _b2.content) === null || _c5 === void 0 ? void 0 : _c5.parts) === null || _d === void 0 ? void 0 : _d.length) === 0) {
+    var _a5, _b, _c5, _d, _e5, _f, _g, _h4;
+    if (((_d = (_c5 = (_b = (_a5 = this.candidates) === null || _a5 === void 0 ? void 0 : _a5[0]) === null || _b === void 0 ? void 0 : _b.content) === null || _c5 === void 0 ? void 0 : _c5.parts) === null || _d === void 0 ? void 0 : _d.length) === 0) {
       return void 0;
     }
     if (this.candidates && this.candidates.length > 1) {
@@ -101537,8 +101378,8 @@ var GenerateContentResponse = class {
    * ```
    */
   get executableCode() {
-    var _a5, _b2, _c5, _d, _e5, _f, _g, _h4, _j;
-    if (((_d = (_c5 = (_b2 = (_a5 = this.candidates) === null || _a5 === void 0 ? void 0 : _a5[0]) === null || _b2 === void 0 ? void 0 : _b2.content) === null || _c5 === void 0 ? void 0 : _c5.parts) === null || _d === void 0 ? void 0 : _d.length) === 0) {
+    var _a5, _b, _c5, _d, _e5, _f, _g, _h4, _j;
+    if (((_d = (_c5 = (_b = (_a5 = this.candidates) === null || _a5 === void 0 ? void 0 : _a5[0]) === null || _b === void 0 ? void 0 : _b.content) === null || _c5 === void 0 ? void 0 : _c5.parts) === null || _d === void 0 ? void 0 : _d.length) === 0) {
       return void 0;
     }
     if (this.candidates && this.candidates.length > 1) {
@@ -101573,8 +101414,8 @@ var GenerateContentResponse = class {
    * ```
    */
   get codeExecutionResult() {
-    var _a5, _b2, _c5, _d, _e5, _f, _g, _h4, _j;
-    if (((_d = (_c5 = (_b2 = (_a5 = this.candidates) === null || _a5 === void 0 ? void 0 : _a5[0]) === null || _b2 === void 0 ? void 0 : _b2.content) === null || _c5 === void 0 ? void 0 : _c5.parts) === null || _d === void 0 ? void 0 : _d.length) === 0) {
+    var _a5, _b, _c5, _d, _e5, _f, _g, _h4, _j;
+    if (((_d = (_c5 = (_b = (_a5 = this.candidates) === null || _a5 === void 0 ? void 0 : _a5[0]) === null || _b === void 0 ? void 0 : _b.content) === null || _c5 === void 0 ? void 0 : _c5.parts) === null || _d === void 0 ? void 0 : _d.length) === 0) {
       return void 0;
     }
     if (this.candidates && this.candidates.length > 1) {
@@ -101681,11 +101522,11 @@ var LiveServerMessage = class {
    * parts will be returned, and a warning will be logged.
    */
   get text() {
-    var _a5, _b2, _c5;
+    var _a5, _b, _c5;
     let text2 = "";
     let anyTextPartFound = false;
     const nonTextParts = [];
-    for (const part of (_c5 = (_b2 = (_a5 = this.serverContent) === null || _a5 === void 0 ? void 0 : _a5.modelTurn) === null || _b2 === void 0 ? void 0 : _b2.parts) !== null && _c5 !== void 0 ? _c5 : []) {
+    for (const part of (_c5 = (_b = (_a5 = this.serverContent) === null || _a5 === void 0 ? void 0 : _a5.modelTurn) === null || _b === void 0 ? void 0 : _b.parts) !== null && _c5 !== void 0 ? _c5 : []) {
       for (const [fieldName, fieldValue] of Object.entries(part)) {
         if (fieldName !== "text" && fieldName !== "thought" && fieldValue !== null) {
           nonTextParts.push(fieldName);
@@ -101713,10 +101554,10 @@ var LiveServerMessage = class {
    * a warning will be logged.
    */
   get data() {
-    var _a5, _b2, _c5;
+    var _a5, _b, _c5;
     let data = "";
     const nonDataParts = [];
-    for (const part of (_c5 = (_b2 = (_a5 = this.serverContent) === null || _a5 === void 0 ? void 0 : _a5.modelTurn) === null || _b2 === void 0 ? void 0 : _b2.parts) !== null && _c5 !== void 0 ? _c5 : []) {
+    for (const part of (_c5 = (_b = (_a5 = this.serverContent) === null || _a5 === void 0 ? void 0 : _a5.modelTurn) === null || _b === void 0 ? void 0 : _b.parts) !== null && _c5 !== void 0 ? _c5 : []) {
       for (const [fieldName, fieldValue] of Object.entries(part)) {
         if (fieldName !== "inlineData" && fieldValue !== null) {
           nonDataParts.push(fieldName);
@@ -103769,7 +103610,7 @@ var Pager = class {
     this.init(name, response, params);
   }
   init(name, response, params) {
-    var _a5, _b2;
+    var _a5, _b;
     this.nameInternal = name;
     this.pageInternal = response[this.nameInternal] || [];
     this.sdkHttpResponseInternal = response === null || response === void 0 ? void 0 : response.sdkHttpResponse;
@@ -103786,7 +103627,7 @@ var Pager = class {
       requestParams["config"]["pageToken"] = response["nextPageToken"];
     }
     this.paramsInternal = requestParams;
-    this.pageInternalSize = (_b2 = (_a5 = requestParams["config"]) === null || _a5 === void 0 ? void 0 : _a5["pageSize"]) !== null && _b2 !== void 0 ? _b2 : this.pageInternal.length;
+    this.pageInternalSize = (_b = (_a5 = requestParams["config"]) === null || _a5 === void 0 ? void 0 : _a5["pageSize"]) !== null && _b !== void 0 ? _b : this.pageInternal.length;
   }
   initNextPage(response) {
     this.init(this.nameInternal, response, this.paramsInternal);
@@ -104025,7 +103866,7 @@ var Batches = class extends BaseModule {
    *
    */
   async createInternal(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -104041,7 +103882,7 @@ var Batches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -104079,7 +103920,7 @@ var Batches = class extends BaseModule {
    *
    */
   async createEmbeddingsInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -104097,7 +103938,7 @@ var Batches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -104119,7 +103960,7 @@ var Batches = class extends BaseModule {
    * ```
    */
   async get(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -104135,7 +103976,7 @@ var Batches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -104177,7 +104018,7 @@ var Batches = class extends BaseModule {
    * ```
    */
   async cancel(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let path2 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
@@ -104192,7 +104033,7 @@ var Batches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       });
     } else {
       const body2 = cancelBatchJobParametersToMldev(this.apiClient, params);
@@ -104211,7 +104052,7 @@ var Batches = class extends BaseModule {
     }
   }
   async listInternal(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -104227,7 +104068,7 @@ var Batches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -104285,7 +104126,7 @@ var Batches = class extends BaseModule {
    * ```
    */
   async delete(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -104301,7 +104142,7 @@ var Batches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "DELETE",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -105321,7 +105162,7 @@ var Caches = class extends BaseModule {
    * ```
    */
   async create(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -105337,7 +105178,7 @@ var Caches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -105377,7 +105218,7 @@ var Caches = class extends BaseModule {
    * ```
    */
   async get(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -105393,7 +105234,7 @@ var Caches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -105433,7 +105274,7 @@ var Caches = class extends BaseModule {
    * ```
    */
   async delete(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -105449,7 +105290,7 @@ var Caches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "DELETE",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -105510,7 +105351,7 @@ var Caches = class extends BaseModule {
    * ```
    */
   async update(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -105526,7 +105367,7 @@ var Caches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "PATCH",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -105555,7 +105396,7 @@ var Caches = class extends BaseModule {
     }
   }
   async listInternal(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -105571,7 +105412,7 @@ var Caches = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -105764,9 +105605,9 @@ var Chat = class {
       config: (_a5 = params.config) !== null && _a5 !== void 0 ? _a5 : this.config
     });
     this.sendPromise = (async () => {
-      var _a6, _b2, _c5;
+      var _a6, _b, _c5;
       const response = await responsePromise;
-      const outputContent = (_b2 = (_a6 = response.candidates) === null || _a6 === void 0 ? void 0 : _a6[0]) === null || _b2 === void 0 ? void 0 : _b2.content;
+      const outputContent = (_b = (_a6 = response.candidates) === null || _a6 === void 0 ? void 0 : _a6[0]) === null || _b === void 0 ? void 0 : _b.content;
       const fullAutomaticFunctionCallingHistory = response.automaticFunctionCallingHistory;
       const index = this.getHistory(true).length;
       let automaticFunctionCallingHistory = [];
@@ -105849,7 +105690,7 @@ var Chat = class {
   }
   processStreamResponse(streamResponse, inputContent) {
     return __asyncGenerator(this, arguments, function* processStreamResponse_1() {
-      var _a5, e_1, _b2, _c5;
+      var _a5, e_1, _b, _c5;
       var _d, _e5, _f, _g;
       const outputContent = [];
       let isValid = true;
@@ -105876,7 +105717,7 @@ var Chat = class {
         e_1 = { error: e_1_1 };
       } finally {
         try {
-          if (!_h4 && !_a5 && (_b2 = streamResponse_1.return)) yield __await(_b2.call(streamResponse_1));
+          if (!_h4 && !_a5 && (_b = streamResponse_1.return)) yield __await(_b.call(streamResponse_1));
         } finally {
           if (e_1) throw e_1.error;
         }
@@ -106132,7 +105973,7 @@ var Files$1 = class Files extends BaseModule {
     return this.registerFilesInternal(params);
   }
   async listInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -106150,7 +105991,7 @@ var Files$1 = class Files extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -106169,7 +106010,7 @@ var Files$1 = class Files extends BaseModule {
     }
   }
   async createInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -106187,7 +106028,7 @@ var Files$1 = class Files extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -106215,7 +106056,7 @@ var Files$1 = class Files extends BaseModule {
    * ```
    */
   async get(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -106233,7 +106074,7 @@ var Files$1 = class Files extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -106256,7 +106097,7 @@ var Files$1 = class Files extends BaseModule {
    * ```
    */
   async delete(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -106274,7 +106115,7 @@ var Files$1 = class Files extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "DELETE",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -106293,7 +106134,7 @@ var Files$1 = class Files extends BaseModule {
     }
   }
   async registerFilesInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -106311,7 +106152,7 @@ var Files$1 = class Files extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -106368,10 +106209,10 @@ var ContinuationTimeoutError = class _ContinuationTimeoutError extends Error {
 };
 var CallDeadline = class {
   constructor(timeoutMs, options = {}) {
-    var _a5, _b2;
+    var _a5, _b;
     this.timeoutMs = timeoutMs;
     this.now = (_a5 = options.now) !== null && _a5 !== void 0 ? _a5 : Date.now;
-    const enabled = (_b2 = options.enabled) !== null && _b2 !== void 0 ? _b2 : true;
+    const enabled = (_b = options.enabled) !== null && _b !== void 0 ? _b : true;
     if (enabled && typeof timeoutMs === "number" && Number.isFinite(timeoutMs)) {
       this.deadlineMs = this.now() + timeoutMs;
     }
@@ -106453,7 +106294,7 @@ function warnIfIncompleteUnary(interaction) {
 }
 function withIncompleteStreamWarning(events2) {
   return __asyncGenerator(this, arguments, function* withIncompleteStreamWarning_1() {
-    var _a5, e_1, _b2, _c5;
+    var _a5, e_1, _b, _c5;
     let hopStatus;
     let hopToken;
     try {
@@ -106468,7 +106309,7 @@ function withIncompleteStreamWarning(events2) {
       e_1 = { error: e_1_1 };
     } finally {
       try {
-        if (!_d && !_a5 && (_b2 = events_1.return)) yield __await(_b2.call(events_1));
+        if (!_d && !_a5 && (_b = events_1.return)) yield __await(_b.call(events_1));
       } finally {
         if (e_1) throw e_1.error;
       }
@@ -106630,9 +106471,9 @@ var StreamContinuation$1 = class StreamContinuation {
    * exists (see `fail`).
    */
   endHop(failure4) {
-    var _a5, _b2;
+    var _a5, _b;
     const hop = this.hop;
-    if (failure4 && (failure4.error instanceof ContinuationTimeoutError || ((_b2 = (_a5 = this.options).isFatalError) === null || _b2 === void 0 ? void 0 : _b2.call(_a5, failure4.error)))) {
+    if (failure4 && (failure4.error instanceof ContinuationTimeoutError || ((_b = (_a5 = this.options).isFatalError) === null || _b === void 0 ? void 0 : _b.call(_a5, failure4.error)))) {
       throw this.fail(failure4);
     }
     if (failure4 && !hop.streamOpened) {
@@ -106687,9 +106528,9 @@ async function closeIterator(iterator) {
 }
 function continueStream(firstHop, openNextHop, options) {
   return __asyncGenerator(this, arguments, function* continueStream_1() {
-    var _a5, _b2;
+    var _a5, _b;
     const deadline = (_a5 = options.deadline) !== null && _a5 !== void 0 ? _a5 : new CallDeadline(void 0);
-    const wrapIterationError = (_b2 = options.wrapIterationError) !== null && _b2 !== void 0 ? _b2 : ((e6) => e6);
+    const wrapIterationError = (_b = options.wrapIterationError) !== null && _b !== void 0 ? _b : ((e6) => e6);
     const state2 = new StreamContinuation$1({
       initialContinuationToken: options.initialContinuationToken,
       isConnectionError: options.isConnectionError,
@@ -106819,9 +106660,9 @@ function mergeContinuationIds(hops) {
   return Array.from(new Set(ids));
 }
 function mergeUnaryHops(hops, options = {}) {
-  var _a5, _b2;
+  var _a5, _b;
   const normalize2 = (_a5 = options.normalizeInteraction) !== null && _a5 !== void 0 ? _a5 : defaultNormalizeInteraction;
-  const finalize2 = (_b2 = options.finalizeInteraction) !== null && _b2 !== void 0 ? _b2 : ((v) => v);
+  const finalize2 = (_b = options.finalizeInteraction) !== null && _b !== void 0 ? _b : ((v) => v);
   const rawFinal = hops[hops.length - 1];
   const final = normalize2(rawFinal);
   if (!final) {
@@ -106959,14 +106800,14 @@ function isDeno() {
 }
 var envMemo = void 0;
 function env2() {
-  var _a5, _b2, _c5, _d, _e5, _f;
+  var _a5, _b, _c5, _d, _e5, _f;
   if (envMemo) {
     return envMemo;
   }
   const globals = globalThis;
   let envObject = {};
   if (isDeno()) {
-    envObject = (_d = (_c5 = (_b2 = (_a5 = globals.Deno) === null || _a5 === void 0 ? void 0 : _a5.env) === null || _b2 === void 0 ? void 0 : _b2.toObject) === null || _c5 === void 0 ? void 0 : _c5.call(_b2)) !== null && _d !== void 0 ? _d : {};
+    envObject = (_d = (_c5 = (_b = (_a5 = globals.Deno) === null || _a5 === void 0 ? void 0 : _a5.env) === null || _b === void 0 ? void 0 : _b.toObject) === null || _c5 === void 0 ? void 0 : _c5.call(_b)) !== null && _d !== void 0 ? _d : {};
   } else {
     envObject = (_f = (_e5 = globals.process) === null || _e5 === void 0 ? void 0 : _e5.env) !== null && _f !== void 0 ? _f : {};
   }
@@ -106974,14 +106815,14 @@ function env2() {
   return envMemo;
 }
 function fillGlobals(options) {
-  var _a5, _b2;
+  var _a5, _b;
   const clone3 = Object.assign({}, options);
   const envVars = env2();
   if (typeof envVars.GOOGLE_GENAI_API_VERSION !== "undefined") {
     (_a5 = clone3.api_version) !== null && _a5 !== void 0 ? _a5 : clone3.api_version = envVars.GOOGLE_GENAI_API_VERSION;
   }
   if (typeof envVars.GOOGLE_GENAI_USER_PROJECT !== "undefined") {
-    (_b2 = clone3.user_project) !== null && _b2 !== void 0 ? _b2 : clone3.user_project = envVars.GOOGLE_GENAI_USER_PROJECT;
+    (_b = clone3.user_project) !== null && _b !== void 0 ? _b : clone3.user_project = envVars.GOOGLE_GENAI_USER_PROJECT;
   }
   return clone3;
 }
@@ -107043,9 +106884,9 @@ async function resolveSecurity$1(securitySource, requestURL) {
   return withEnvSecurity(void 0);
 }
 function getStaticDefaultHeaders(securitySource) {
-  var _a5, _b2;
+  var _a5, _b;
   if (isSecurityResolver(securitySource)) {
-    return (_b2 = (_a5 = securitySource.getDefaultHeaders) === null || _a5 === void 0 ? void 0 : _a5.call(securitySource)) !== null && _b2 !== void 0 ? _b2 : securitySource.defaultHeaders;
+    return (_b = (_a5 = securitySource.getDefaultHeaders) === null || _a5 === void 0 ? void 0 : _a5.call(securitySource)) !== null && _b !== void 0 ? _b : securitySource.defaultHeaders;
   }
   if (isSecurity(securitySource)) {
     return securitySource.default_headers;
@@ -107053,13 +106894,13 @@ function getStaticDefaultHeaders(securitySource) {
   return void 0;
 }
 function withEnvSecurity(security) {
-  var _a5, _b2;
+  var _a5, _b;
   const envVars = env2();
-  const nextSecurity = Object.assign(Object.assign({}, security), { api_key: (_a5 = security === null || security === void 0 ? void 0 : security.api_key) !== null && _a5 !== void 0 ? _a5 : envVars.GOOGLE_GENAI_API_KEY, access_token: (_b2 = security === null || security === void 0 ? void 0 : security.access_token) !== null && _b2 !== void 0 ? _b2 : envVars.GOOGLE_GENAI_ACCESS_TOKEN });
+  const nextSecurity = Object.assign(Object.assign({}, security), { api_key: (_a5 = security === null || security === void 0 ? void 0 : security.api_key) !== null && _a5 !== void 0 ? _a5 : envVars.GOOGLE_GENAI_API_KEY, access_token: (_b = security === null || security === void 0 ? void 0 : security.access_token) !== null && _b !== void 0 ? _b : envVars.GOOGLE_GENAI_ACCESS_TOKEN });
   return hasSecurityValue(nextSecurity) ? nextSecurity : void 0;
 }
 function securityFromHeaders(headers) {
-  var _a5, _b2;
+  var _a5, _b;
   const defaultHeaders = {};
   for (const [key3, value3] of headers) {
     const lowerKey = key3.toLowerCase();
@@ -107069,7 +106910,7 @@ function securityFromHeaders(headers) {
   }
   const security = {
     access_token: (_a5 = headers.get("authorization")) !== null && _a5 !== void 0 ? _a5 : void 0,
-    api_key: (_b2 = headers.get("x-goog-api-key")) !== null && _b2 !== void 0 ? _b2 : void 0,
+    api_key: (_b = headers.get("x-goog-api-key")) !== null && _b !== void 0 ? _b : void 0,
     default_headers: Object.keys(defaultHeaders).length ? defaultHeaders : void 0
   };
   return hasSecurityValue(security) ? security : void 0;
@@ -107118,9 +106959,9 @@ function hasSecurityValue(security) {
   return security.api_key !== void 0 || security.access_token !== void 0 || security.default_headers !== void 0;
 }
 function isNodeRuntime$1() {
-  var _a5, _b2;
+  var _a5, _b;
   const globals = globalThis;
-  return typeof ((_b2 = (_a5 = globals.process) === null || _a5 === void 0 ? void 0 : _a5.versions) === null || _b2 === void 0 ? void 0 : _b2.node) === "string";
+  return typeof ((_b = (_a5 = globals.process) === null || _a5 === void 0 ? void 0 : _a5.versions) === null || _b === void 0 ? void 0 : _b.node) === "string";
 }
 function hasCustomHttpClient(httpClient) {
   if (!httpClient || typeof httpClient !== "object") {
@@ -107188,10 +107029,10 @@ var ConnectionError = class extends HTTPClientError {
 };
 var GoogleGenAiError = class extends Error {
   constructor(message3, httpMeta) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     super(message3);
     this.statusCode = (_a5 = httpMeta === null || httpMeta === void 0 ? void 0 : httpMeta.response) === null || _a5 === void 0 ? void 0 : _a5.status;
-    this.body = (_b2 = httpMeta === null || httpMeta === void 0 ? void 0 : httpMeta.body) !== null && _b2 !== void 0 ? _b2 : "";
+    this.body = (_b = httpMeta === null || httpMeta === void 0 ? void 0 : httpMeta.body) !== null && _b !== void 0 ? _b : "";
     this.headers = (_c5 = httpMeta === null || httpMeta === void 0 ? void 0 : httpMeta.response) === null || _c5 === void 0 ? void 0 : _c5.headers;
     this.contentType = ((_d = httpMeta === null || httpMeta === void 0 ? void 0 : httpMeta.response) === null || _d === void 0 ? void 0 : _d.headers.get("content-type")) || "";
     this.rawResponse = httpMeta === null || httpMeta === void 0 ? void 0 : httpMeta.response;
@@ -107352,7 +107193,7 @@ function tryParseJson(s3) {
   }
 }
 function wrapEventStreamResponse(body2, opts = {}) {
-  var _a5, _b2;
+  var _a5, _b;
   const flattened = opts.flattened === true;
   const sentinel = (_a5 = opts.sentinel) !== null && _a5 !== void 0 ? _a5 : "";
   return new Stream3(body2, (rawEvent) => {
@@ -107367,7 +107208,7 @@ function wrapEventStreamResponse(body2, opts = {}) {
       done: false,
       value: Object.assign(Object.assign({}, rawEvent), { data: rawEvent.data == null ? rawEvent.data : tryParseJson(rawEvent.data) })
     };
-  }, { dataRequired: (_b2 = opts.dataRequired) !== null && _b2 !== void 0 ? _b2 : true });
+  }, { dataRequired: (_b = opts.dataRequired) !== null && _b !== void 0 ? _b : true });
 }
 var ReadableStreamBase = function(underlyingSource, strategy) {
   const stream = new ReadableStream(underlyingSource, strategy);
@@ -107907,7 +107748,7 @@ function formEncoder(sep3) {
     const encodeValue = (v) => encodeString(serializeValue(v));
     const encodedSep = encodeString(sep3);
     pairs.forEach(([pk, pv]) => {
-      var _a5, _b2;
+      var _a5, _b;
       let tmp = "";
       let encValue = null;
       if (pv == null) {
@@ -107915,9 +107756,9 @@ function formEncoder(sep3) {
       } else if (Array.isArray(pv)) {
         encValue = (_a5 = mapDefined(pv, (v) => `${encodeValue(v)}`)) === null || _a5 === void 0 ? void 0 : _a5.join(encodedSep);
       } else if (isPlainObject$1(pv)) {
-        encValue = (_b2 = mapDefinedEntries(Object.entries(pv), ([k5, v]) => {
+        encValue = (_b = mapDefinedEntries(Object.entries(pv), ([k5, v]) => {
           return `${encodeString(k5)}${encodedSep}${encodeValue(v)}`;
-        })) === null || _b2 === void 0 ? void 0 : _b2.join(encodedSep);
+        })) === null || _b === void 0 ? void 0 : _b.join(encodedSep);
       } else {
         encValue = `${encodeValue(pv)}`;
       }
@@ -108036,8 +107877,8 @@ function queryJoin(...args) {
 }
 function queryEncoder(f7) {
   const bulkEncode = function(values, options) {
-    var _a5, _b2, _c5;
-    const opts = Object.assign(Object.assign({}, options), { explode: (_a5 = options === null || options === void 0 ? void 0 : options.explode) !== null && _a5 !== void 0 ? _a5 : true, charEncoding: (_b2 = options === null || options === void 0 ? void 0 : options.charEncoding) !== null && _b2 !== void 0 ? _b2 : "percent" });
+    var _a5, _b, _c5;
+    const opts = Object.assign(Object.assign({}, options), { explode: (_a5 = options === null || options === void 0 ? void 0 : options.explode) !== null && _a5 !== void 0 ? _a5 : true, charEncoding: (_b = options === null || options === void 0 ? void 0 : options.charEncoding) !== null && _b !== void 0 ? _b : "percent" });
     const allowEmptySet = new Set((_c5 = options === null || options === void 0 ? void 0 : options.allowEmptyValue) !== null && _c5 !== void 0 ? _c5 : []);
     const encoded = Object.entries(values).map(([key3, value3]) => {
       if (allowEmptySet.has(key3)) {
@@ -108247,7 +108088,7 @@ var ClientSDK = class {
     }
   }
   _createRequest(context, conf, options) {
-    var _a5, _b2, _c5, _d, _e5;
+    var _a5, _b, _c5, _d, _e5;
     const { method, path: path2, query, headers: opHeaders, security } = conf;
     const base2 = (_a5 = conf.baseURL) !== null && _a5 !== void 0 ? _a5 : this._baseURL;
     if (!base2) {
@@ -108316,7 +108157,7 @@ var ClientSDK = class {
     }
     cookie = cookie.startsWith("; ") ? cookie.slice(2) : cookie;
     headers.set("cookie", cookie);
-    const userHeaders = new Headers((_b2 = options === null || options === void 0 ? void 0 : options.headers) !== null && _b2 !== void 0 ? _b2 : (_c5 = options === null || options === void 0 ? void 0 : options.fetch_options) === null || _c5 === void 0 ? void 0 : _c5.headers);
+    const userHeaders = new Headers((_b = options === null || options === void 0 ? void 0 : options.headers) !== null && _b !== void 0 ? _b : (_c5 = options === null || options === void 0 ? void 0 : options.fetch_options) === null || _c5 === void 0 ? void 0 : _c5.headers);
     for (const [k5, v] of userHeaders) {
       headers.set(k5, v);
     }
@@ -108764,7 +108605,7 @@ function applyBearer(state2, spec) {
   }
 }
 function resolveGlobalSecurity(security, allowedFields) {
-  var _a5, _b2;
+  var _a5, _b;
   let inputs = [
     [
       {
@@ -108775,7 +108616,7 @@ function resolveGlobalSecurity(security, allowedFields) {
       {
         fieldName: "apiKey",
         type: "http:custom",
-        value: (_b2 = security === null || security === void 0 ? void 0 : security.api_key) !== null && _b2 !== void 0 ? _b2 : env2().GOOGLE_GENAI_API_KEY
+        value: (_b = security === null || security === void 0 ? void 0 : security.api_key) !== null && _b !== void 0 ? _b : env2().GOOGLE_GENAI_API_KEY
       },
       {
         fieldName: "defaultHeaders",
@@ -108801,8 +108642,8 @@ var APIPromise = class _APIPromise {
     this._callSource = callSource !== null && callSource !== void 0 ? callSource : null;
   }
   _getUnwrapped() {
-    var _b2;
-    return (_b2 = this._unwrapped) !== null && _b2 !== void 0 ? _b2 : this._unwrapped = this._promise.then(([value3]) => value3);
+    var _b;
+    return (_b = this._unwrapped) !== null && _b !== void 0 ? _b : this._unwrapped = this._promise.then(([value3]) => value3);
   }
   then(onfulfilled, onrejected) {
     return this._promise.then(onfulfilled ? ([value3]) => onfulfilled(value3) : void 0, onrejected);
@@ -108817,8 +108658,8 @@ var APIPromise = class _APIPromise {
     return this._promise;
   }
   asResponse() {
-    var _b2;
-    const src = (_b2 = this._callSource) !== null && _b2 !== void 0 ? _b2 : this._callSource = this._promise.then(([, call]) => call);
+    var _b;
+    const src = (_b = this._callSource) !== null && _b !== void 0 ? _b : this._callSource = this._promise.then(([, call]) => call);
     return src.then((call) => {
       if (!call.response) {
         throw new Error("APIPromise.asResponse: response unavailable");
@@ -108834,11 +108675,11 @@ var APIPromise = class _APIPromise {
     return { data, response };
   }
   _thenUnwrap(transform2) {
-    var _b2;
+    var _b;
     const data = this._promise.then(([value3, call]) => [transform2(value3), call]);
     data.catch(() => {
     });
-    return new _APIPromise(data, (_b2 = this._callSource) !== null && _b2 !== void 0 ? _b2 : void 0);
+    return new _APIPromise(data, (_b = this._callSource) !== null && _b !== void 0 ? _b : void 0);
   }
 };
 _a4 = Symbol.toStringTag;
@@ -108851,8 +108692,8 @@ function unwrapAsAPIPromise(p3) {
     return [r6.value, call];
   });
   const callSource = inner.then(([r6, call]) => {
-    var _b2;
-    if (!r6.ok && !((_b2 = call.response) === null || _b2 === void 0 ? void 0 : _b2.ok)) {
+    var _b;
+    if (!r6.ok && !((_b = call.response) === null || _b === void 0 ? void 0 : _b.ok)) {
       throw r6.error;
     }
     return call;
@@ -108867,7 +108708,7 @@ function agentsCreate(client, body2, api_version, options) {
   return new APIPromise($do$D(client, body2, api_version, options));
 }
 async function $do$D(client, body2, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     body: body2,
     api_version
@@ -108886,7 +108727,7 @@ async function $do$D(client, body2, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "CreateAgent",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -108938,7 +108779,7 @@ function agentsDelete(client, id3, api_version, options) {
   return new APIPromise($do$C(client, id3, api_version, options));
 }
 async function $do$C(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -108960,7 +108801,7 @@ async function $do$C(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "DeleteAgent",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109012,7 +108853,7 @@ function agentsGet(client, id3, api_version, options) {
   return new APIPromise($do$B(client, id3, api_version, options));
 }
 async function $do$B(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -109034,7 +108875,7 @@ async function $do$B(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "GetAgent",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109086,7 +108927,7 @@ function agentsList(client, api_version, page_size, page_token, parent, options)
   return new APIPromise($do$A(client, api_version, page_size, page_token, parent, options));
 }
 async function $do$A(client, api_version, page_size, page_token, parent, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     api_version,
     page_size,
@@ -109111,7 +108952,7 @@ async function $do$A(client, api_version, page_size, page_token, parent, options
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "ListAgents",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109191,7 +109032,7 @@ function credentialsCreate(client, body2, api_version, options) {
   return new APIPromise($do$z(client, body2, api_version, options));
 }
 async function $do$z(client, body2, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     body: body2,
     api_version
@@ -109210,7 +109051,7 @@ async function $do$z(client, body2, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "CreateCredential",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109262,7 +109103,7 @@ function credentialsDelete(client, id3, api_version, options) {
   return new APIPromise($do$y(client, id3, api_version, options));
 }
 async function $do$y(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -109284,7 +109125,7 @@ async function $do$y(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "DeleteCredential",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109336,7 +109177,7 @@ function credentialsGet(client, id3, api_version, options) {
   return new APIPromise($do$x(client, id3, api_version, options));
 }
 async function $do$x(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -109358,7 +109199,7 @@ async function $do$x(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "GetCredential",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109410,7 +109251,7 @@ function credentialsList(client, api_version, page_size, page_token, options) {
   return new APIPromise($do$w(client, api_version, page_size, page_token, options));
 }
 async function $do$w(client, api_version, page_size, page_token, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     api_version,
     page_size,
@@ -109433,7 +109274,7 @@ async function $do$w(client, api_version, page_size, page_token, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "ListCredentials",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109486,7 +109327,7 @@ function credentialsUpdate(client, id3, body2, api_version, update_mask, options
   return new APIPromise($do$v(client, id3, body2, api_version, update_mask, options));
 }
 async function $do$v(client, id3, body2, api_version, update_mask, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     body: body2,
@@ -109514,7 +109355,7 @@ async function $do$v(client, id3, body2, api_version, update_mask, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "UpdateCredential",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109601,7 +109442,7 @@ function decisionsCreate(client, body2, api_version, options) {
   return new APIPromise($do$u(client, body2, api_version, options));
 }
 async function $do$u(client, body2, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     body: body2,
     api_version
@@ -109620,7 +109461,7 @@ async function $do$u(client, body2, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "CreateDecision",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109681,7 +109522,7 @@ function environmentsCreateEnvironment(client, body2, api_version, options) {
   return new APIPromise($do$t(client, body2, api_version, options));
 }
 async function $do$t(client, body2, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     body: body2,
     api_version
@@ -109700,7 +109541,7 @@ async function $do$t(client, body2, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "CreateEnvironment",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109752,7 +109593,7 @@ function environmentsDeleteEnvironment(client, id3, api_version, options) {
   return new APIPromise($do$s(client, id3, api_version, options));
 }
 async function $do$s(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -109774,7 +109615,7 @@ async function $do$s(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "DeleteEnvironment",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109826,7 +109667,7 @@ function environmentsGetEnvironment(client, id3, api_version, options) {
   return new APIPromise($do$r(client, id3, api_version, options));
 }
 async function $do$r(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -109848,7 +109689,7 @@ async function $do$r(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "GetEnvironment",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109900,7 +109741,7 @@ function environmentsListEnvironments(client, api_version, mode, page_size, page
   return new APIPromise($do$q(client, api_version, mode, page_size, page_token, options));
 }
 async function $do$q(client, api_version, mode, page_size, page_token, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     api_version,
     mode,
@@ -109925,7 +109766,7 @@ async function $do$q(client, api_version, mode, page_size, page_token, options) 
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "ListEnvironments",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -109978,7 +109819,7 @@ function environmentsFilesList(client, environment2, path2, api_version, page_si
   return new APIPromise($do$p(client, environment2, path2, api_version, page_size, page_token, recursive2, options));
 }
 async function $do$p(client, environment2, path2, api_version, page_size, page_token, recursive2, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     environment: environment2,
     path: path2,
@@ -110013,7 +109854,7 @@ async function $do$p(client, environment2, path2, api_version, page_size, page_t
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "GetEnvironmentFiles",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -110074,7 +109915,7 @@ function environmentsInternalStartUpload(client, environment2, path2, x_goog_upl
   return new APIPromise($do$o(client, environment2, path2, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract2, overwrite, options));
 }
 async function $do$o(client, environment2, path2, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract2, overwrite, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     environment: environment2,
     path: path2,
@@ -110115,7 +109956,7 @@ async function $do$o(client, environment2, path2, x_goog_upload_command, x_goog_
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "StartEnvironmentFileUpload",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -110300,7 +110141,7 @@ function interactionsCancel(client, id3, api_version, options) {
   return new APIPromise($do$n(client, id3, api_version, options));
 }
 async function $do$n(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -110322,7 +110163,7 @@ async function $do$n(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "cancelInteractionById",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -110377,7 +110218,7 @@ function interactionsCreate(client, body2, api_version, options) {
   return new APIPromise($do$m(client, body2, api_version, options));
 }
 async function $do$m(client, body2, api_version, options) {
-  var _a5, _b2, _c5, _d;
+  var _a5, _b, _c5, _d;
   const input2 = {
     body: body2,
     api_version
@@ -110390,7 +110231,7 @@ async function $do$m(client, body2, api_version, options) {
   const path2 = pathToFunc("/{api_version}/interactions")(pathParams);
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
-    Accept: ((_b2 = input2 === null || input2 === void 0 ? void 0 : input2.body) === null || _b2 === void 0 ? void 0 : _b2.stream) ? "text/event-stream" : "application/json"
+    Accept: ((_b = input2 === null || input2 === void 0 ? void 0 : input2.body) === null || _b === void 0 ? void 0 : _b.stream) ? "text/event-stream" : "application/json"
   }));
   const securityInput = await extractSecurity(client._options.security);
   const requestSecurity = resolveGlobalSecurity(securityInput);
@@ -110454,7 +110295,7 @@ function interactionsDelete(client, id3, api_version, options) {
   return new APIPromise($do$l(client, id3, api_version, options));
 }
 async function $do$l(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -110476,7 +110317,7 @@ async function $do$l(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "deleteInteraction",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -110531,7 +110372,7 @@ function interactionsGet(client, id3, api_version, include_input, last_event_id,
   return new APIPromise($do$k(client, id3, api_version, include_input, last_event_id, stream, options));
 }
 async function $do$k(client, id3, api_version, include_input, last_event_id, stream, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version,
@@ -110561,7 +110402,7 @@ async function $do$k(client, id3, api_version, include_input, last_event_id, str
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "getInteractionById",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -110620,7 +110461,7 @@ function interactionsAuthTokensCreate(client, interaction_id, body2, api_version
   return new APIPromise($do$j(client, interaction_id, body2, api_version, options));
 }
 async function $do$j(client, interaction_id, body2, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     interaction_id,
     body: body2,
@@ -110644,7 +110485,7 @@ async function $do$j(client, interaction_id, body2, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "CreateInteractionAuthToken",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -110696,7 +110537,7 @@ function interactionsAuthTokensDelete(client, interaction_id, auth_token, api_ve
   return new APIPromise($do$i(client, interaction_id, auth_token, api_version, options));
 }
 async function $do$i(client, interaction_id, auth_token, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     interaction_id,
     auth_token,
@@ -110723,7 +110564,7 @@ async function $do$i(client, interaction_id, auth_token, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "DeleteInteractionAuthToken",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -110816,7 +110657,7 @@ function triggersCreate(client, body2, api_version, options) {
   return new APIPromise($do$h(client, body2, api_version, options));
 }
 async function $do$h(client, body2, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     body: body2,
     api_version
@@ -110835,7 +110676,7 @@ async function $do$h(client, body2, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "CreateTrigger",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -110887,7 +110728,7 @@ function triggersDelete(client, id3, api_version, options) {
   return new APIPromise($do$g(client, id3, api_version, options));
 }
 async function $do$g(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -110909,7 +110750,7 @@ async function $do$g(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "DeleteTrigger",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -110961,7 +110802,7 @@ function triggersGet(client, id3, api_version, options) {
   return new APIPromise($do$f(client, id3, api_version, options));
 }
 async function $do$f(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -110983,7 +110824,7 @@ async function $do$f(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "GetTrigger",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111035,7 +110876,7 @@ function triggersListExecutions(client, trigger_id, api_version, page_size, page
   return new APIPromise($do$e(client, trigger_id, api_version, page_size, page_token, options));
 }
 async function $do$e(client, trigger_id, api_version, page_size, page_token, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     trigger_id,
     api_version,
@@ -111063,7 +110904,7 @@ async function $do$e(client, trigger_id, api_version, page_size, page_token, opt
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "ListTriggerExecutions",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111116,7 +110957,7 @@ function triggersList(client, api_version, filter, page_size, page_token, option
   return new APIPromise($do$d(client, api_version, filter, page_size, page_token, options));
 }
 async function $do$d(client, api_version, filter, page_size, page_token, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     api_version,
     filter,
@@ -111141,7 +110982,7 @@ async function $do$d(client, api_version, filter, page_size, page_token, options
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "ListTriggers",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111194,7 +111035,7 @@ function triggersRun(client, trigger_id, api_version, options) {
   return new APIPromise($do$c(client, trigger_id, api_version, options));
 }
 async function $do$c(client, trigger_id, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     trigger_id,
     api_version
@@ -111216,7 +111057,7 @@ async function $do$c(client, trigger_id, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "RunTrigger",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111268,7 +111109,7 @@ function triggersUpdate(client, id3, body2, api_version, options) {
   return new APIPromise($do$b(client, id3, body2, api_version, options));
 }
 async function $do$b(client, id3, body2, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     body: body2,
@@ -111292,7 +111133,7 @@ async function $do$b(client, id3, body2, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "UpdateTrigger",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111391,7 +111232,7 @@ function voicesCreate(client, body2, api_version, options) {
   return new APIPromise($do$a(client, body2, api_version, options));
 }
 async function $do$a(client, body2, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     body: body2,
     api_version
@@ -111410,7 +111251,7 @@ async function $do$a(client, body2, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "CreateVoice",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111462,7 +111303,7 @@ function voicesDelete(client, id3, api_version, options) {
   return new APIPromise($do$9(client, id3, api_version, options));
 }
 async function $do$9(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -111484,7 +111325,7 @@ async function $do$9(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "DeleteVoice",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111536,7 +111377,7 @@ function voicesGet(client, id3, api_version, options) {
   return new APIPromise($do$8(client, id3, api_version, options));
 }
 async function $do$8(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -111558,7 +111399,7 @@ async function $do$8(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "GetVoice",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111610,7 +111451,7 @@ function voicesList(client, api_version, accent, contexts, gender, language_code
   return new APIPromise($do$7(client, api_version, accent, contexts, gender, language_code, page_size, page_token, persona, pitch, region_code, search, type, options));
 }
 async function $do$7(client, api_version, accent, contexts, gender, language_code, page_size, page_token, persona, pitch, region_code, search, type, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     api_version,
     accent,
@@ -111651,7 +111492,7 @@ async function $do$7(client, api_version, accent, contexts, gender, language_cod
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "ListVoices",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111736,7 +111577,7 @@ function webhooksCreate(client, body2, api_version, options) {
   return new APIPromise($do$6(client, body2, api_version, options));
 }
 async function $do$6(client, body2, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     body: body2,
     api_version
@@ -111755,7 +111596,7 @@ async function $do$6(client, body2, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "CreateWebhook",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111807,7 +111648,7 @@ function webhooksDelete(client, id3, api_version, options) {
   return new APIPromise($do$5(client, id3, api_version, options));
 }
 async function $do$5(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -111829,7 +111670,7 @@ async function $do$5(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "DeleteWebhook",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111881,7 +111722,7 @@ function webhooksGet(client, id3, api_version, options) {
   return new APIPromise($do$4(client, id3, api_version, options));
 }
 async function $do$4(client, id3, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version
@@ -111903,7 +111744,7 @@ async function $do$4(client, id3, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "GetWebhook",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -111955,7 +111796,7 @@ function webhooksList(client, api_version, page_size, page_token, options) {
   return new APIPromise($do$3(client, api_version, page_size, page_token, options));
 }
 async function $do$3(client, api_version, page_size, page_token, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     api_version,
     page_size,
@@ -111978,7 +111819,7 @@ async function $do$3(client, api_version, page_size, page_token, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "ListWebhooks",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -112031,7 +111872,7 @@ function webhooksPing(client, id3, api_version, body2, options) {
   return new APIPromise($do$2(client, id3, api_version, body2, options));
 }
 async function $do$2(client, id3, api_version, body2, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     api_version,
@@ -112055,7 +111896,7 @@ async function $do$2(client, id3, api_version, body2, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "PingWebhook",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -112107,7 +111948,7 @@ function webhooksRotateSigningSecret(client, id3, body2, api_version, options) {
   return new APIPromise($do$1(client, id3, body2, api_version, options));
 }
 async function $do$1(client, id3, body2, api_version, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     body: body2,
@@ -112131,7 +111972,7 @@ async function $do$1(client, id3, body2, api_version, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "RotateSigningSecret",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -112183,7 +112024,7 @@ function webhooksUpdate(client, id3, body2, api_version, update_mask, options) {
   return new APIPromise($do(client, id3, body2, api_version, update_mask, options));
 }
 async function $do(client, id3, body2, api_version, update_mask, options) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const input2 = {
     id: id3,
     body: body2,
@@ -112211,7 +112052,7 @@ async function $do(client, id3, body2, api_version, update_mask, options) {
   const requestSecurity = resolveGlobalSecurity(securityInput);
   const context = {
     options: client._options,
-    base_url: (_c5 = (_b2 = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b2 !== void 0 ? _b2 : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
     operation_id: "UpdateWebhook",
     o_auth2_scopes: null,
     resolved_security: requestSecurity,
@@ -112367,10 +112208,10 @@ function getGoogleGenAIAPIVersion(parentClient) {
   return apiVersion;
 }
 function buildGoogleGenAIClient(parentClient, options = {}) {
-  var _a5, _b2, _c5, _d, _e5, _f, _g, _h4, _j, _k;
+  var _a5, _b, _c5, _d, _e5, _f, _g, _h4, _j, _k;
   const { timeout: timeout2 } = options, rest = __rest(options, ["timeout"]);
   const fetchFn = rest.http_client ? void 0 : (_a5 = parentClient.getFetch) === null || _a5 === void 0 ? void 0 : _a5.call(parentClient);
-  const httpClient = (_b2 = rest.http_client) !== null && _b2 !== void 0 ? _b2 : fetchFn ? new HTTPClient({ fetcher: fetchFn }) : void 0;
+  const httpClient = (_b = rest.http_client) !== null && _b !== void 0 ? _b : fetchFn ? new HTTPClient({ fetcher: fetchFn }) : void 0;
   const timeout_ms = (_d = (_c5 = rest.timeout_ms) !== null && _c5 !== void 0 ? _c5 : timeout2) !== null && _d !== void 0 ? _d : (_e5 = parentClient.getTimeout) === null || _e5 === void 0 ? void 0 : _e5.call(parentClient);
   const sdk2 = new GoogleGenAI$1(Object.assign(Object.assign({}, rest), { http_client: httpClient, api_version: (_f = rest.api_version) !== null && _f !== void 0 ? _f : getGoogleGenAIAPIVersion(parentClient), security: (_g = rest.security) !== null && _g !== void 0 ? _g : new GoogleGenAISecurityProvider({
     defaultHeaders: Object.assign(Object.assign({}, (_h4 = parentClient.getDefaultHeaders) === null || _h4 === void 0 ? void 0 : _h4.call(parentClient)), (_j = parentClient.getHeaders) === null || _j === void 0 ? void 0 : _j.call(parentClient)),
@@ -112617,7 +112458,7 @@ function trimSlashes(value3) {
   return value3.replace(/^\/+|\/+$/g, "");
 }
 function toGoogleGenAIRequestOptions(options, streaming = false) {
-  var _a5, _b2, _c5, _d;
+  var _a5, _b, _c5, _d;
   if (!options && !streaming) {
     return void 0;
   }
@@ -112637,7 +112478,7 @@ function toGoogleGenAIRequestOptions(options, streaming = false) {
   if (fetch_options) {
     nextOptions.fetch_options = fetch_options;
   }
-  const server_url = (_b2 = rest.server_url) !== null && _b2 !== void 0 ? _b2 : defaultBaseURL;
+  const server_url = (_b = rest.server_url) !== null && _b !== void 0 ? _b : defaultBaseURL;
   if (server_url) {
     nextOptions.server_url = server_url;
   }
@@ -112802,7 +112643,7 @@ function isPlainObject2(value3) {
   return typeof value3 === "object" && value3 !== null && !Array.isArray(value3);
 }
 function addOutputProperties(interaction) {
-  var _a5, _b2;
+  var _a5, _b;
   const normalized = normalizeInteractionDates(interaction);
   const steps = (_a5 = normalized["steps"]) !== null && _a5 !== void 0 ? _a5 : [];
   const textParts = [];
@@ -112829,7 +112670,7 @@ function addOutputProperties(interaction) {
       const item = content[j5];
       if (item.type === "text") {
         collecting = true;
-        textParts.push((_b2 = item.text) !== null && _b2 !== void 0 ? _b2 : "");
+        textParts.push((_b = item.text) !== null && _b !== void 0 ? _b : "");
       } else if (collecting) {
         break outer;
       }
@@ -112903,7 +112744,7 @@ var GeminiNextGenEnvironmentFiles = class {
     return unwrapWithSdkHttpResponse(environmentsFilesList(this.resolveClient(params.api_version), params.environment, params.path, params.api_version, params.page_size, params.page_token, params.recursive, toGoogleGenAIRequestOptions(options)));
   }
   async download(params, options) {
-    var _a5, _b2;
+    var _a5, _b;
     const targetEnv = params.environment;
     if (!targetEnv) {
       throw new Error("environment is required.");
@@ -112919,7 +112760,7 @@ var GeminiNextGenEnvironmentFiles = class {
       path: downloadPath,
       httpMethod: "GET",
       queryParams: { alt: "media" },
-      httpOptions: Object.assign(Object.assign({}, options === null || options === void 0 ? void 0 : options.httpOptions), { apiVersion: (_a5 = params.api_version) !== null && _a5 !== void 0 ? _a5 : (_b2 = options === null || options === void 0 ? void 0 : options.httpOptions) === null || _b2 === void 0 ? void 0 : _b2.apiVersion })
+      httpOptions: Object.assign(Object.assign({}, options === null || options === void 0 ? void 0 : options.httpOptions), { apiVersion: (_a5 = params.api_version) !== null && _a5 !== void 0 ? _a5 : (_b = options === null || options === void 0 ? void 0 : options.httpOptions) === null || _b === void 0 ? void 0 : _b.apiVersion })
     });
     if (response && response.responseInternal && typeof response.responseInternal.arrayBuffer === "function") {
       const arrayBuffer = await response.responseInternal.arrayBuffer();
@@ -112928,7 +112769,7 @@ var GeminiNextGenEnvironmentFiles = class {
     throw new Error("Unexpected response type from download");
   }
   async upload(params, options) {
-    var _a5, _b2, _c5, _d, _e5, _f, _g, _h4;
+    var _a5, _b, _c5, _d, _e5, _f, _g, _h4;
     const targetEnv = params.environment;
     if (!targetEnv) {
       throw new Error("environment is required.");
@@ -112954,7 +112795,7 @@ var GeminiNextGenEnvironmentFiles = class {
       }
       if (!buffer && typeof globalThis.process !== "undefined") {
         try {
-          const mod2 = (_b2 = (_a5 = globalThis.process.mainModule) === null || _a5 === void 0 ? void 0 : _a5.require) !== null && _b2 !== void 0 ? _b2 : globalThis.require;
+          const mod2 = (_b = (_a5 = globalThis.process.mainModule) === null || _a5 === void 0 ? void 0 : _a5.require) !== null && _b !== void 0 ? _b : globalThis.require;
           if (mod2) {
             const fs23 = mod2("fs");
             buffer = fs23.readFileSync(params.file);
@@ -118469,9 +118310,9 @@ var defaultGoogleAiApiVersionOverride;
 var MULTI_REGIONAL_LOCATIONS = /* @__PURE__ */ new Set(["us", "eu"]);
 var UNDICI_GLOBAL_DISPATCHER_SYMBOL = /* @__PURE__ */ Symbol.for("undici.globalDispatcher.1");
 function isNodeRuntime() {
-  var _a5, _b2;
+  var _a5, _b;
   const globals = globalThis;
-  return typeof ((_b2 = (_a5 = globals.process) === null || _a5 === void 0 ? void 0 : _a5.versions) === null || _b2 === void 0 ? void 0 : _b2.node) === "string";
+  return typeof ((_b = (_a5 = globals.process) === null || _a5 === void 0 ? void 0 : _a5.versions) === null || _b === void 0 ? void 0 : _b.node) === "string";
 }
 function createUndiciNoTimeoutDispatcher() {
   return {
@@ -118541,7 +118382,7 @@ var DEFAULT_RETRY_HTTP_STATUS_CODES = [
 ];
 var ApiClient = class {
   constructor(opts) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     this.clientOptions = Object.assign({}, opts);
     this.customBaseUrl = (_a5 = opts.httpOptions) === null || _a5 === void 0 ? void 0 : _a5.baseUrl;
     const initHttpOptions = {};
@@ -118565,7 +118406,7 @@ var ApiClient = class {
       } else if (this.clientOptions.project && this.clientOptions.location) {
         initHttpOptions.baseUrl = `https://${this.clientOptions.location}-aiplatform.googleapis.com/`;
       }
-      initHttpOptions.apiVersion = (_b2 = this.clientOptions.apiVersion) !== null && _b2 !== void 0 ? _b2 : VERTEX_AI_API_DEFAULT_VERSION;
+      initHttpOptions.apiVersion = (_b = this.clientOptions.apiVersion) !== null && _b !== void 0 ? _b : VERTEX_AI_API_DEFAULT_VERSION;
     } else {
       if (!this.clientOptions.apiKey) {
         console.warn("API key should be set when using the Gemini API.");
@@ -118860,7 +118701,7 @@ var ApiClient = class {
     });
   }
   async apiCall(url2, requestInit, retryOptions, timeout2, abortSignal, fetchFn) {
-    var _a5, _b2, _c5, _d, _e5, _f;
+    var _a5, _b, _c5, _d, _e5, _f;
     const fetchFunc = fetchFn !== null && fetchFn !== void 0 ? fetchFn : fetch;
     const retryableStatusCodes = (_a5 = retryOptions === null || retryOptions === void 0 ? void 0 : retryOptions.httpStatusCodes) !== null && _a5 !== void 0 ? _a5 : DEFAULT_RETRY_HTTP_STATUS_CODES;
     const runFetch = async () => {
@@ -118885,7 +118726,7 @@ var ApiClient = class {
     if (!retryOptions) {
       return runFetch();
     }
-    const attempts = Math.max(1, (_b2 = retryOptions.attempts) !== null && _b2 !== void 0 ? _b2 : DEFAULT_RETRY_ATTEMPTS);
+    const attempts = Math.max(1, (_b = retryOptions.attempts) !== null && _b !== void 0 ? _b : DEFAULT_RETRY_ATTEMPTS);
     const minTimeout = Math.round(((_c5 = retryOptions.initialDelay) !== null && _c5 !== void 0 ? _c5 : DEFAULT_RETRY_INITIAL_DELAY) * 1e3);
     const maxTimeout = Math.max(minTimeout, Math.round(((_d = retryOptions.maxDelay) !== null && _d !== void 0 ? _d : DEFAULT_RETRY_MAX_DELAY) * 1e3));
     return (0, import_p_retry.default)(runFetch, {
@@ -119183,7 +119024,7 @@ var McpCallableTool = class _McpCallableTool {
    *     names.
    */
   async initialize() {
-    var _a5, e_1, _b2, _c5;
+    var _a5, e_1, _b, _c5;
     if (this.mcpTools.length > 0) {
       return;
     }
@@ -119206,7 +119047,7 @@ var McpCallableTool = class _McpCallableTool {
         e_1 = { error: e_1_1 };
       } finally {
         try {
-          if (!_d && !_a5 && (_b2 = _e5.return)) await _b2.call(_e5);
+          if (!_d && !_a5 && (_b = _e5.return)) await _b.call(_e5);
         } finally {
           if (e_1) throw e_1.error;
         }
@@ -119300,7 +119141,7 @@ var LiveMusic = class {
        ```
       */
   async connect(params) {
-    var _a5, _b2;
+    var _a5, _b;
     if (this.apiClient.isVertexAI()) {
       throw new Error("Live music is not supported for Vertex AI.");
     }
@@ -119327,7 +119168,7 @@ var LiveMusic = class {
       },
       onerror: (_a5 = callbacks === null || callbacks === void 0 ? void 0 : callbacks.onerror) !== null && _a5 !== void 0 ? _a5 : function(e6) {
       },
-      onclose: (_b2 = callbacks === null || callbacks === void 0 ? void 0 : callbacks.onclose) !== null && _b2 !== void 0 ? _b2 : function(e6) {
+      onclose: (_b = callbacks === null || callbacks === void 0 ? void 0 : callbacks.onclose) !== null && _b !== void 0 ? _b : function(e6) {
       }
     };
     const conn = this.webSocketFactory.create(url2, headersToMap$1(headers), websocketCallbacks);
@@ -119514,7 +119355,7 @@ var Live = class {
        ```
       */
   async connect(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     if (params.config && params.config.httpOptions) {
       throw new Error("The Live module does not support httpOptions at request-level in LiveConnectConfig yet. Please use the client-level httpOptions configuration instead.");
     }
@@ -119608,11 +119449,11 @@ var Live = class {
         }
       },
       onclose: (e6) => {
-        var _a6, _b3;
+        var _a6, _b2;
         try {
           (_a6 = callbacks === null || callbacks === void 0 ? void 0 : callbacks.onclose) === null || _a6 === void 0 ? void 0 : _a6.call(callbacks, e6);
         } finally {
-          rejectPendingConnect(new Error(`Live connection closed before setup completed (code ${(_b3 = e6 === null || e6 === void 0 ? void 0 : e6.code) !== null && _b3 !== void 0 ? _b3 : 1006}): ${(e6 === null || e6 === void 0 ? void 0 : e6.reason) || "Abnormal closure."}`));
+          rejectPendingConnect(new Error(`Live connection closed before setup completed (code ${(_b2 = e6 === null || e6 === void 0 ? void 0 : e6.code) !== null && _b2 !== void 0 ? _b2 : 1006}): ${(e6 === null || e6 === void 0 ? void 0 : e6.reason) || "Abnormal closure."}`));
         }
       }
     };
@@ -119635,7 +119476,7 @@ var Live = class {
         params.config.responseModalities = [Modality.AUDIO];
       }
     }
-    if ((_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.generationConfig) {
+    if ((_b = params.config) === null || _b === void 0 ? void 0 : _b.generationConfig) {
       console.warn("Setting `LiveConnectConfig.generation_config` is deprecated, please set the fields on `LiveConnectConfig` directly. It will be removed in the next major version (not before 7/31/2026).");
     }
     const inputTools = (_d = (_c5 = params.config) === null || _c5 === void 0 ? void 0 : _c5.tools) !== null && _d !== void 0 ? _d : [];
@@ -119912,12 +119753,12 @@ function mapToHeaders(map4) {
 }
 var DEFAULT_MAX_REMOTE_CALLS = 10;
 function shouldDisableAfc(config2) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   if ((_a5 = config2 === null || config2 === void 0 ? void 0 : config2.automaticFunctionCalling) === null || _a5 === void 0 ? void 0 : _a5.disable) {
     return true;
   }
   let callableToolsPresent = false;
-  for (const tool2 of (_b2 = config2 === null || config2 === void 0 ? void 0 : config2.tools) !== null && _b2 !== void 0 ? _b2 : []) {
+  for (const tool2 of (_b = config2 === null || config2 === void 0 ? void 0 : config2.tools) !== null && _b !== void 0 ? _b : []) {
     if (isCallableTool(tool2)) {
       callableToolsPresent = true;
       break;
@@ -119937,8 +119778,8 @@ function isCallableTool(tool2) {
   return "callTool" in tool2 && typeof tool2.callTool === "function";
 }
 function hasCallableTools(params) {
-  var _a5, _b2, _c5;
-  return (_c5 = (_b2 = (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.tools) === null || _b2 === void 0 ? void 0 : _b2.some((tool2) => isCallableTool(tool2))) !== null && _c5 !== void 0 ? _c5 : false;
+  var _a5, _b, _c5;
+  return (_c5 = (_b = (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.tools) === null || _b === void 0 ? void 0 : _b.some((tool2) => isCallableTool(tool2))) !== null && _c5 !== void 0 ? _c5 : false;
 }
 function findAfcIncompatibleToolIndexes(params) {
   var _a5;
@@ -120009,7 +119850,7 @@ var StreamContinuation2 = class {
    * the stream will auto-continue.
    */
   observe(chunk) {
-    var _a5, _b2;
+    var _a5, _b;
     const hop = this.hop;
     hop.receivedAnyChunk = true;
     if (chunk.promptFeedback !== void 0 && chunk.promptFeedback !== null) {
@@ -120029,7 +119870,7 @@ var StreamContinuation2 = class {
     }
     const firstCandidate = (_a5 = chunk.candidates) === null || _a5 === void 0 ? void 0 : _a5[0];
     if (firstCandidate) {
-      if (((_b2 = firstCandidate.content) === null || _b2 === void 0 ? void 0 : _b2.parts) && firstCandidate.content.parts.length > 0) {
+      if (((_b = firstCandidate.content) === null || _b === void 0 ? void 0 : _b.parts) && firstCandidate.content.parts.length > 0) {
         hop.hasYieldedContent = true;
       }
       if (firstCandidate.finishReason !== void 0) {
@@ -120160,7 +120001,7 @@ function prepareContinuationConfig(baseConfig, continuationToken, clearAutomatic
   return copied;
 }
 function mergeModalityTokenCounts(prevList, currList) {
-  var _a5, _b2;
+  var _a5, _b;
   const countsByModality = /* @__PURE__ */ new Map();
   const order = [];
   for (const item of [...prevList, ...currList]) {
@@ -120169,7 +120010,7 @@ function mergeModalityTokenCounts(prevList, currList) {
       countsByModality.set(modality, 0);
       order.push(modality);
     }
-    countsByModality.set(modality, ((_a5 = countsByModality.get(modality)) !== null && _a5 !== void 0 ? _a5 : 0) + ((_b2 = item.tokenCount) !== null && _b2 !== void 0 ? _b2 : 0));
+    countsByModality.set(modality, ((_a5 = countsByModality.get(modality)) !== null && _a5 !== void 0 ? _a5 : 0) + ((_b = item.tokenCount) !== null && _b !== void 0 ? _b : 0));
   }
   return order.map((modality) => {
     var _a6;
@@ -120409,7 +120250,7 @@ var Models = class _Models extends BaseModule {
       }
     };
     this.generateContent = async (params) => {
-      var _a5, _b2, _c5, _d, _e5;
+      var _a5, _b, _c5, _d, _e5;
       const transformedParams = await this.processParamsMaybeAddMcpUsage(params);
       this.maybeMoveToResponseJsonSchema(params);
       if (!hasCallableTools(params) || shouldDisableAfc(params.config)) {
@@ -120427,7 +120268,7 @@ var Models = class _Models extends BaseModule {
       let response;
       let functionResponseContent;
       const automaticFunctionCallingHistory = tContents(transformedParams.contents);
-      const maxRemoteCalls = (_c5 = (_b2 = (_a5 = transformedParams.config) === null || _a5 === void 0 ? void 0 : _a5.automaticFunctionCalling) === null || _b2 === void 0 ? void 0 : _b2.maximumRemoteCalls) !== null && _c5 !== void 0 ? _c5 : DEFAULT_MAX_REMOTE_CALLS;
+      const maxRemoteCalls = (_c5 = (_b = (_a5 = transformedParams.config) === null || _a5 === void 0 ? void 0 : _a5.automaticFunctionCalling) === null || _b === void 0 ? void 0 : _b.maximumRemoteCalls) !== null && _c5 !== void 0 ? _c5 : DEFAULT_MAX_REMOTE_CALLS;
       let remoteCalls = 0;
       while (remoteCalls < maxRemoteCalls) {
         response = await this.generateContentWithContinuation(transformedParams);
@@ -120462,7 +120303,7 @@ var Models = class _Models extends BaseModule {
       return response;
     };
     this.generateContentStream = async (params) => {
-      var _a5, _b2, _c5, _d, _e5;
+      var _a5, _b, _c5, _d, _e5;
       this.maybeMoveToResponseJsonSchema(params);
       if (shouldDisableAfc(params.config)) {
         const transformedParams = await this.processParamsMaybeAddMcpUsage(params);
@@ -120477,7 +120318,7 @@ var Models = class _Models extends BaseModule {
         const formattedIndexes = incompatibleToolIndexes.map((index) => `tools[${index}]`).join(", ");
         throw new Error(`Incompatible tools found at ${formattedIndexes}. Automatic function calling with CallableTools (or MCP objects) and basic FunctionDeclarations" is not yet supported.`);
       }
-      const streamFunctionCall = (_c5 = (_b2 = (_a5 = params === null || params === void 0 ? void 0 : params.config) === null || _a5 === void 0 ? void 0 : _a5.toolConfig) === null || _b2 === void 0 ? void 0 : _b2.functionCallingConfig) === null || _c5 === void 0 ? void 0 : _c5.streamFunctionCallArguments;
+      const streamFunctionCall = (_c5 = (_b = (_a5 = params === null || params === void 0 ? void 0 : params.config) === null || _a5 === void 0 ? void 0 : _a5.toolConfig) === null || _b === void 0 ? void 0 : _b.functionCallingConfig) === null || _c5 === void 0 ? void 0 : _c5.streamFunctionCallArguments;
       const disableAfc = (_e5 = (_d = params === null || params === void 0 ? void 0 : params.config) === null || _d === void 0 ? void 0 : _d.automaticFunctionCalling) === null || _e5 === void 0 ? void 0 : _e5.disable;
       if (streamFunctionCall && !disableAfc) {
         throw new Error("Running in streaming mode with 'streamFunctionCallArguments' enabled, this feature is not compatible with automatic function calling (AFC). Please set 'config.automaticFunctionCalling.disable' to true to disable AFC or leave 'config.toolConfig.functionCallingConfig.streamFunctionCallArguments' to be undefined or set to false to disable streaming function call arguments feature.");
@@ -120573,7 +120414,7 @@ var Models = class _Models extends BaseModule {
       return await this.upscaleImageInternal(apiParams);
     };
     this.generateVideos = async (params) => {
-      var _a5, _b2, _c5, _d, _e5, _f;
+      var _a5, _b, _c5, _d, _e5, _f;
       if ((params.prompt || params.image || params.video) && params.source) {
         throw new Error("Source and prompt/image/video are mutually exclusive. Please only use source.");
       }
@@ -120584,7 +120425,7 @@ var Models = class _Models extends BaseModule {
         }
       }
       if (!this.apiClient.isVertexAI()) {
-        if (((_a5 = params.video) === null || _a5 === void 0 ? void 0 : _a5.uri) && ((_b2 = params.video) === null || _b2 === void 0 ? void 0 : _b2.videoBytes)) {
+        if (((_a5 = params.video) === null || _a5 === void 0 ? void 0 : _a5.uri) && ((_b = params.video) === null || _b === void 0 ? void 0 : _b.videoBytes)) {
           params.video = {
             uri: params.video.uri,
             mimeType: params.video.mimeType
@@ -120618,7 +120459,7 @@ var Models = class _Models extends BaseModule {
     const firstStream = await this.generateContentStreamInternal(params);
     return (function(models, initialParams, initialStream) {
       return __asyncGenerator(this, arguments, function* () {
-        var _a5, e_1, _b2, _c5;
+        var _a5, e_1, _b, _c5;
         let openHop = async () => initialStream;
         while (true) {
           let hopError = void 0;
@@ -120634,7 +120475,7 @@ var Models = class _Models extends BaseModule {
               e_1 = { error: e_1_1 };
             } finally {
               try {
-                if (!_d && !_a5 && (_b2 = _e5.return)) yield __await(_b2.call(_e5));
+                if (!_d && !_a5 && (_b = _e5.return)) yield __await(_b.call(_e5));
               } finally {
                 if (e_1) throw e_1.error;
               }
@@ -120676,7 +120517,7 @@ var Models = class _Models extends BaseModule {
    * MCP tools in the parameters.
    */
   async processParamsMaybeAddMcpUsage(params) {
-    var _a5, _b2, _c5;
+    var _a5, _b, _c5;
     const tools = (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.tools;
     if (!tools) {
       return params;
@@ -120695,7 +120536,7 @@ var Models = class _Models extends BaseModule {
     };
     newParams.config.tools = transformedTools;
     if (params.config && params.config.tools && hasMcpToolUsage(params.config.tools)) {
-      const headers = (_c5 = (_b2 = params.config.httpOptions) === null || _b2 === void 0 ? void 0 : _b2.headers) !== null && _c5 !== void 0 ? _c5 : {};
+      const headers = (_c5 = (_b = params.config.httpOptions) === null || _b === void 0 ? void 0 : _b.headers) !== null && _c5 !== void 0 ? _c5 : {};
       let newHeaders = Object.assign({}, headers);
       if (Object.keys(newHeaders).length === 0) {
         newHeaders = this.apiClient.getDefaultHeaders();
@@ -120706,9 +120547,9 @@ var Models = class _Models extends BaseModule {
     return newParams;
   }
   async initAfcToolsMap(params) {
-    var _a5, _b2, _c5;
+    var _a5, _b, _c5;
     const afcTools = /* @__PURE__ */ new Map();
-    for (const tool2 of (_b2 = (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.tools) !== null && _b2 !== void 0 ? _b2 : []) {
+    for (const tool2 of (_b = (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.tools) !== null && _b !== void 0 ? _b : []) {
       if (isCallableTool(tool2)) {
         const callableTool = tool2;
         const toolDeclaration = await callableTool.tool();
@@ -120726,14 +120567,14 @@ var Models = class _Models extends BaseModule {
     return afcTools;
   }
   async processAfcStream(params) {
-    var _a5, _b2, _c5;
-    const maxRemoteCalls = (_c5 = (_b2 = (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.automaticFunctionCalling) === null || _b2 === void 0 ? void 0 : _b2.maximumRemoteCalls) !== null && _c5 !== void 0 ? _c5 : DEFAULT_MAX_REMOTE_CALLS;
+    var _a5, _b, _c5;
+    const maxRemoteCalls = (_c5 = (_b = (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.automaticFunctionCalling) === null || _b === void 0 ? void 0 : _b.maximumRemoteCalls) !== null && _c5 !== void 0 ? _c5 : DEFAULT_MAX_REMOTE_CALLS;
     let wereFunctionsCalled = false;
     let remoteCallCount = 0;
     const afcToolsMap = await this.initAfcToolsMap(params);
     return (function(models, afcTools, params2) {
       return __asyncGenerator(this, arguments, function* () {
-        var _a6, e_2, _b3, _c6;
+        var _a6, e_2, _b2, _c6;
         var _d, _e5;
         while (remoteCallCount < maxRemoteCalls) {
           if (wereFunctionsCalled) {
@@ -120771,7 +120612,7 @@ var Models = class _Models extends BaseModule {
             e_2 = { error: e_2_1 };
           } finally {
             try {
-              if (!_f && !_a6 && (_b3 = response_1.return)) yield __await(_b3.call(response_1));
+              if (!_f && !_a6 && (_b2 = response_1.return)) yield __await(_b2.call(response_1));
             } finally {
               if (e_2) throw e_2.error;
             }
@@ -120804,7 +120645,7 @@ var Models = class _Models extends BaseModule {
     })(this, afcToolsMap, params);
   }
   async generateContentInternal(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -120820,7 +120661,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -120867,7 +120708,7 @@ var Models = class _Models extends BaseModule {
     }
   }
   async generateContentStreamInternal(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -120884,11 +120725,11 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       });
       return response.then(function(apiResponse) {
         return __asyncGenerator(this, arguments, function* () {
-          var _a6, e_3, _b3, _c6;
+          var _a6, e_3, _b2, _c6;
           try {
             for (var _d2 = true, apiResponse_1 = __asyncValues(apiResponse), apiResponse_1_1; apiResponse_1_1 = yield __await(apiResponse_1.next()), _a6 = apiResponse_1_1.done, !_a6; _d2 = true) {
               _c6 = apiResponse_1_1.value;
@@ -120906,7 +120747,7 @@ var Models = class _Models extends BaseModule {
             e_3 = { error: e_3_1 };
           } finally {
             try {
-              if (!_d2 && !_a6 && (_b3 = apiResponse_1.return)) yield __await(_b3.call(apiResponse_1));
+              if (!_d2 && !_a6 && (_b2 = apiResponse_1.return)) yield __await(_b2.call(apiResponse_1));
             } finally {
               if (e_3) throw e_3.error;
             }
@@ -120930,7 +120771,7 @@ var Models = class _Models extends BaseModule {
       });
       return response.then(function(apiResponse) {
         return __asyncGenerator(this, arguments, function* () {
-          var _a6, e_4, _b3, _c6;
+          var _a6, e_4, _b2, _c6;
           try {
             for (var _d2 = true, apiResponse_2 = __asyncValues(apiResponse), apiResponse_2_1; apiResponse_2_1 = yield __await(apiResponse_2.next()), _a6 = apiResponse_2_1.done, !_a6; _d2 = true) {
               _c6 = apiResponse_2_1.value;
@@ -120948,7 +120789,7 @@ var Models = class _Models extends BaseModule {
             e_4 = { error: e_4_1 };
           } finally {
             try {
-              if (!_d2 && !_a6 && (_b3 = apiResponse_2.return)) yield __await(_b3.call(apiResponse_2));
+              if (!_d2 && !_a6 && (_b2 = apiResponse_2.return)) yield __await(_b2.call(apiResponse_2));
             } finally {
               if (e_4) throw e_4.error;
             }
@@ -120979,7 +120820,7 @@ var Models = class _Models extends BaseModule {
    * ```
    */
   async embedContentInternal(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121001,7 +120842,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -121051,7 +120892,7 @@ var Models = class _Models extends BaseModule {
    * Private method for generating images.
    */
   async generateImagesInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121067,7 +120908,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -121091,7 +120932,7 @@ var Models = class _Models extends BaseModule {
    * Private method for editing an image.
    */
   async editImageInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121107,7 +120948,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -121131,7 +120972,7 @@ var Models = class _Models extends BaseModule {
    * Private method for upscaling an image.
    */
   async upscaleImageInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121147,7 +120988,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -121192,7 +121033,7 @@ var Models = class _Models extends BaseModule {
    * ```
    */
   async recontextImage(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121208,7 +121049,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -121243,7 +121084,7 @@ var Models = class _Models extends BaseModule {
    * ```
    */
   async segmentImage(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121259,7 +121100,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -121282,7 +121123,7 @@ var Models = class _Models extends BaseModule {
    * ```
    */
   async get(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121298,7 +121139,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -121329,7 +121170,7 @@ var Models = class _Models extends BaseModule {
     }
   }
   async listInternal(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121345,7 +121186,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -121409,7 +121250,7 @@ var Models = class _Models extends BaseModule {
    * ```
    */
   async update(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121425,7 +121266,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "PATCH",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -121467,7 +121308,7 @@ var Models = class _Models extends BaseModule {
    * ```
    */
   async delete(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121483,7 +121324,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "DELETE",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -121546,7 +121387,7 @@ var Models = class _Models extends BaseModule {
    * ```
    */
   async countTokens(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121562,7 +121403,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -121627,7 +121468,7 @@ var Models = class _Models extends BaseModule {
    * ```
    */
   async computeTokens(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121643,7 +121484,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -121667,7 +121508,7 @@ var Models = class _Models extends BaseModule {
    * Private method for generating videos.
    */
   async generateVideosInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121683,7 +121524,7 @@ var Models = class _Models extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -121783,7 +121624,7 @@ var Operations = class extends BaseModule {
     }
   }
   async getVideosOperationInternal(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121799,7 +121640,7 @@ var Operations = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -121824,7 +121665,7 @@ var Operations = class extends BaseModule {
     }
   }
   async fetchPredictVideosOperationInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -121840,7 +121681,7 @@ var Operations = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -122514,7 +122355,7 @@ var Tokens = class extends BaseModule {
    * ```
    */
   async create(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -122534,7 +122375,7 @@ var Tokens = class extends BaseModule {
         body: JSON.stringify(transformedBody),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -122637,7 +122478,7 @@ var Documents = class extends BaseModule {
    * @return Document.
    */
   async get(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -122655,7 +122496,7 @@ var Documents = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -122670,7 +122511,7 @@ var Documents = class extends BaseModule {
    * @param params - The parameters for deleting a document.
    */
   async delete(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let path2 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
@@ -122687,12 +122528,12 @@ var Documents = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "DELETE",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       });
     }
   }
   async listInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -122710,7 +122551,7 @@ var Documents = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -122820,7 +122661,7 @@ var FileSearchStores = class extends BaseModule {
    * @return FileSearchStore.
    */
   async create(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -122838,7 +122679,7 @@ var FileSearchStores = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -122854,7 +122695,7 @@ var FileSearchStores = class extends BaseModule {
    * @return FileSearchStore.
    */
   async get(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -122872,7 +122713,7 @@ var FileSearchStores = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -122887,7 +122728,7 @@ var FileSearchStores = class extends BaseModule {
    * @param params - The parameters for deleting a File Search Store.
    */
   async delete(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let path2 = "";
     let queryParams = {};
     if (this.apiClient.isVertexAI()) {
@@ -122904,12 +122745,12 @@ var FileSearchStores = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "DELETE",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       });
     }
   }
   async listInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -122927,7 +122768,7 @@ var FileSearchStores = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -122940,7 +122781,7 @@ var FileSearchStores = class extends BaseModule {
     }
   }
   async uploadToFileSearchStoreInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -122958,7 +122799,7 @@ var FileSearchStores = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -122979,7 +122820,7 @@ var FileSearchStores = class extends BaseModule {
    * @return ImportFileOperation.
    */
   async importFile(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -122997,7 +122838,7 @@ var FileSearchStores = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json();
       });
@@ -123093,7 +122934,7 @@ var NodeDownloader = class {
   }
 };
 async function downloadFile(params, apiClient) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   const name = tFileName(params.file);
   if (name !== void 0) {
     return await apiClient.request({
@@ -123103,7 +122944,7 @@ async function downloadFile(params, apiClient) {
         "alt": "media"
       },
       httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-      abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+      abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
     });
   } else if (isGeneratedVideo(params.file)) {
     const videoBytes = (_c5 = params.file.video) === null || _c5 === void 0 ? void 0 : _c5.videoBytes;
@@ -124797,7 +124638,7 @@ var Tunings = class extends BaseModule {
     };
   }
   async getInternal(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -124813,7 +124654,7 @@ var Tunings = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -124856,7 +124697,7 @@ var Tunings = class extends BaseModule {
     }
   }
   async listInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -124872,7 +124713,7 @@ var Tunings = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "GET",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -124904,7 +124745,7 @@ var Tunings = class extends BaseModule {
    * ```
    */
   async cancel(params) {
-    var _a5, _b2, _c5, _d;
+    var _a5, _b, _c5, _d;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -124920,7 +124761,7 @@ var Tunings = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -124967,7 +124808,7 @@ var Tunings = class extends BaseModule {
     }
   }
   async tuneInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -124983,7 +124824,7 @@ var Tunings = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -125002,7 +124843,7 @@ var Tunings = class extends BaseModule {
     }
   }
   async tuneMldevInternal(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -125020,7 +124861,7 @@ var Tunings = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -125037,7 +124878,7 @@ var Tunings = class extends BaseModule {
     }
   }
   async validateReward(params) {
-    var _a5, _b2;
+    var _a5, _b;
     let response;
     let path2 = "";
     let queryParams = {};
@@ -125053,7 +124894,7 @@ var Tunings = class extends BaseModule {
         body: JSON.stringify(body2),
         httpMethod: "POST",
         httpOptions: (_a5 = params.config) === null || _a5 === void 0 ? void 0 : _a5.httpOptions,
-        abortSignal: (_b2 = params.config) === null || _b2 === void 0 ? void 0 : _b2.abortSignal
+        abortSignal: (_b = params.config) === null || _b === void 0 ? void 0 : _b.abortSignal
       }).then((httpResponse) => {
         return httpResponse.json().then((jsonResponse) => {
           const response2 = jsonResponse;
@@ -125101,7 +124942,7 @@ async function uploadBlobToFileSearchStore(file2, uploadUrl, apiClient, httpOpti
   return typedResp;
 }
 async function uploadBlobInternal(file2, uploadUrl, apiClient, httpOptions) {
-  var _a5, _b2, _c5;
+  var _a5, _b, _c5;
   let finalUrl = uploadUrl;
   const effectiveBaseUrl = (httpOptions === null || httpOptions === void 0 ? void 0 : httpOptions.baseUrl) || ((_a5 = apiClient.clientOptions.httpOptions) === null || _a5 === void 0 ? void 0 : _a5.baseUrl);
   if (effectiveBaseUrl) {
@@ -125133,7 +124974,7 @@ async function uploadBlobInternal(file2, uploadUrl, apiClient, httpOptions) {
         httpMethod: "POST",
         httpOptions: Object.assign(Object.assign({}, httpOptions), { apiVersion: "", baseUrl: finalUrl, headers: mergedHeaders })
       });
-      if ((_b2 = response === null || response === void 0 ? void 0 : response.headers) === null || _b2 === void 0 ? void 0 : _b2[X_GOOG_UPLOAD_STATUS_HEADER_FIELD]) {
+      if ((_b = response === null || response === void 0 ? void 0 : response.headers) === null || _b === void 0 ? void 0 : _b[X_GOOG_UPLOAD_STATUS_HEADER_FIELD]) {
         break;
       }
       retryCount++;
@@ -125291,7 +125132,7 @@ var NodeUploader = class {
     return typedResp;
   }
   async uploadFileFromPathInternal(file2, uploadUrl, apiClient, httpOptions) {
-    var _a5, _b2, _c5;
+    var _a5, _b, _c5;
     let finalUrl = uploadUrl;
     const effectiveBaseUrl = (httpOptions === null || httpOptions === void 0 ? void 0 : httpOptions.baseUrl) || ((_a5 = apiClient.clientOptions.httpOptions) === null || _a5 === void 0 ? void 0 : _a5.baseUrl);
     if (effectiveBaseUrl) {
@@ -125335,7 +125176,7 @@ var NodeUploader = class {
             httpMethod: "POST",
             httpOptions: Object.assign(Object.assign({}, httpOptions), { apiVersion: "", baseUrl: finalUrl, headers: mergedHeaders })
           });
-          if ((_b2 = response === null || response === void 0 ? void 0 : response.headers) === null || _b2 === void 0 ? void 0 : _b2[X_GOOG_UPLOAD_STATUS_HEADER_FIELD]) {
+          if ((_b = response === null || response === void 0 ? void 0 : response.headers) === null || _b === void 0 ? void 0 : _b[X_GOOG_UPLOAD_STATUS_HEADER_FIELD]) {
             break;
           }
           retryCount++;
@@ -125487,7 +125328,7 @@ var GoogleGenAI2 = class {
     return this._decisions;
   }
   constructor(options = {}) {
-    var _a5, _b2, _c5, _d, _e5, _f;
+    var _a5, _b, _c5, _d, _e5, _f;
     this.vertexai = resolveCloudFlag(options);
     if ((options.project || options.location) && !this.vertexai) {
       throw new Error("Project and location are not supported for Gemini API backend.");
@@ -125496,7 +125337,7 @@ var GoogleGenAI2 = class {
     const envProject = getEnv("GOOGLE_CLOUD_PROJECT");
     const envLocation = getEnv("GOOGLE_CLOUD_LOCATION");
     this.apiKey = (_a5 = options.apiKey) !== null && _a5 !== void 0 ? _a5 : envApiKey;
-    this.project = (_b2 = options.project) !== null && _b2 !== void 0 ? _b2 : envProject;
+    this.project = (_b = options.project) !== null && _b !== void 0 ? _b : envProject;
     this.location = (_c5 = options.location) !== null && _c5 !== void 0 ? _c5 : envLocation;
     if (!this.vertexai && !this.apiKey) {
       console.warn("API key should be set when using the Gemini API.");
@@ -125562,8 +125403,8 @@ var GoogleGenAI2 = class {
   }
 };
 function getEnv(env4) {
-  var _a5, _b2, _c5;
-  return (_c5 = (_b2 = (_a5 = process === null || process === void 0 ? void 0 : process.env) === null || _a5 === void 0 ? void 0 : _a5[env4]) === null || _b2 === void 0 ? void 0 : _b2.trim()) !== null && _c5 !== void 0 ? _c5 : void 0;
+  var _a5, _b, _c5;
+  return (_c5 = (_b = (_a5 = process === null || process === void 0 ? void 0 : process.env) === null || _a5 === void 0 ? void 0 : _a5[env4]) === null || _b === void 0 ? void 0 : _b.trim()) !== null && _c5 !== void 0 ? _c5 : void 0;
 }
 function stringToBoolean(str3) {
   if (str3 === void 0) {
@@ -134339,7 +134180,7 @@ async function fetchIdentityToken(identity, audience, deps) {
   }
 }
 async function awsWebIdentityToken(input2) {
-  const { STSClient: STSClient2, GetWebIdentityTokenCommand } = await Promise.resolve().then(() => __toESM(require_dist_cjs22(), 1));
+  const { STSClient: STSClient2, GetWebIdentityTokenCommand } = await Promise.resolve().then(() => __toESM(require_dist_cjs21(), 1));
   const out = await new STSClient2({ region: input2.region }).send(
     new GetWebIdentityTokenCommand({ Audience: [input2.audience], SigningAlgorithm: "RS256", DurationSeconds: input2.durationSeconds }),
     { abortSignal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS) }
@@ -137695,7 +137536,7 @@ var DEBUG_BUILD = typeof __SENTRY_DEBUG__ === "undefined" || __SENTRY_DEBUG__;
 var GLOBAL_OBJ = globalThis;
 
 // ../../node_modules/@sentry/core/build/esm/utils/version.js
-var SDK_VERSION2 = "11.15.0";
+var SDK_VERSION2 = "11.16.0";
 
 // ../../node_modules/@sentry/core/build/esm/carrier.js
 function getMainCarrier() {
@@ -137704,12 +137545,12 @@ function getMainCarrier() {
 }
 function getSentryCarrier(carrier) {
   const __SENTRY__ = carrier.__SENTRY__ = carrier.__SENTRY__ || {};
-  __SENTRY__.version = __SENTRY__.version || "11.15.0";
-  return __SENTRY__[SDK_VERSION2] = __SENTRY__["11.15.0"] || {};
+  __SENTRY__.version = __SENTRY__.version || "11.16.0";
+  return __SENTRY__[SDK_VERSION2] = __SENTRY__["11.16.0"] || {};
 }
 function getGlobalSingleton(name, creator, obj = GLOBAL_OBJ) {
   const __SENTRY__ = obj.__SENTRY__ = obj.__SENTRY__ || {};
-  const carrier = __SENTRY__[SDK_VERSION2] = __SENTRY__["11.15.0"] || {};
+  const carrier = __SENTRY__[SDK_VERSION2] = __SENTRY__["11.16.0"] || {};
   return carrier[name] || (carrier[name] = creator());
 }
 
@@ -138967,11 +138808,11 @@ var SPAN_STATUS_TYPES = [
 ];
 
 // ../../node_modules/@sentry/conventions/dist/attributes.mjs
-var Wm = "sentry.exclusive_time";
-var yb = "sentry.op";
-var _b = "sentry.origin";
-var kb = "sentry.profile_id";
-var qb = "sentry.segment.name.source";
+var Hm = "sentry.exclusive_time";
+var fb = "sentry.op";
+var vb = "sentry.origin";
+var Eb = "sentry.profile_id";
+var Mb = "sentry.segment.name.source";
 
 // ../../node_modules/@sentry/core/build/esm/tracing/spanstatus.js
 function isStatusErrorMessageValid(message3) {
@@ -139197,8 +139038,8 @@ function spanToStaticSpanJSON(span) {
       start_timestamp: spanTimeInputToSeconds(startTime),
       timestamp: spanTimeInputToSeconds(endTime) || void 0,
       status: getStatusMessage(status3),
-      op: attributes[yb],
-      origin: attributes[_b],
+      op: attributes[fb],
+      origin: attributes[vb],
       links: convertSpanLinksForEnvelope(links)
     };
   }
@@ -139400,7 +139241,7 @@ function getDynamicSamplingContextFromSpan(span) {
   const dscOnTraceState = traceStateDsc && baggageHeaderToDynamicSamplingContext(traceStateDsc);
   if (dscOnTraceState) return applyLocalSampleRateToDsc(dscOnTraceState);
   const dsc = getDynamicSamplingContextFromClient(span.spanContext().traceId, client);
-  const source2 = rootSpanAttributes[qb];
+  const source2 = rootSpanAttributes[Mb];
   const name = rootSpanJson.description;
   if (source2 !== "url" && name) dsc.transaction = name;
   if (hasSpansEnabled()) {
@@ -140253,8 +140094,8 @@ function convertTransactionEventToSpanJson(event) {
     trace_id: trace_id ?? "",
     origin,
     links,
-    profile_id: data?.[kb],
-    exclusive_time: data?.[Wm],
+    profile_id: data?.[Eb],
+    exclusive_time: data?.[Hm],
     measurements: event.measurements,
     is_segment: true
   };
@@ -140275,8 +140116,8 @@ function convertSpanJsonToTransactionEvent(span) {
       links: span.links,
       data: {
         ...span.data,
-        ...span.profile_id && { [kb]: span.profile_id },
-        ...span.exclusive_time && { [Wm]: span.exclusive_time }
+        ...span.profile_id && { [Eb]: span.profile_id },
+        ...span.exclusive_time && { [Hm]: span.exclusive_time }
       }
     } },
     measurements: span.measurements
