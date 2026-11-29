@@ -61288,7 +61288,7 @@ var require_dist_cjs21 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version2 = "3.1172.0";
+    var version2 = "3.1174.0";
     var packageInfo = {
       version: version2
     };
@@ -62791,7 +62791,7 @@ var init_time = __esm({
 var VERSION;
 var init_version = __esm({
   "../../node_modules/@anthropic-ai/sdk/version.mjs"() {
-    VERSION = "1.11.0";
+    VERSION = "1.12.0";
   }
 });
 
