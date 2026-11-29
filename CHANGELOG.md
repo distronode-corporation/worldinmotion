@@ -19,6 +19,13 @@ body line with a bracket.
   provenance attestation on `wim.mjs`, so `gh attestation verify --bundle` can check the
   download against it.
 
+### Fixed
+
+- A session stopped while its connection was becoming ready (a tab closed as it connected)
+  closed the link before its card went out, so its device's prekey never reached the relay
+  and a peer's direct send to that offline session was refused with "no current prekey". The
+  stop now waits for that ready, and its card, first (#224).
+
 ## [1.0.3] - 2026-11-18
 
 1.0.3 lists worldinmotion in the official MCP Registry. Room history follows the delivery
