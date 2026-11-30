@@ -89966,6 +89966,9 @@ function checkPlaintext(f7, opened2) {
 
 // ../protocol/src/agent.ts
 var HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\p{Cf}\p{Default_Ignorable_Code_Point}]|[\uD800-\uDFFF]/gu;
+function replaceHidden(text2, replacement) {
+  return text2.replace(HIDDEN, replacement);
+}
 var PRESENTATION_BASE = new RegExp("\\p{Emoji}$", "u");
 function isPresentation(c5, text2, offset) {
   return (c5 === "\uFE0E" || c5 === "\uFE0F") && PRESENTATION_BASE.test(text2.slice(Math.max(0, offset - 2), offset));
@@ -92574,7 +92577,7 @@ function mimeFor(path2) {
   return MIME[extname(path2).toLowerCase()] ?? "application/octet-stream";
 }
 function wireFileName(base2) {
-  const cleaned = [...base2.replace(/[/\\\u0000-\u001F\u007F-\u009F]/g, "_")].slice(0, 255).join("");
+  const cleaned = [...replaceHidden(base2.replace(/[/\\\u0000-\u001F\u007F-\u009F]/g, "_"), "_")].slice(0, 255).join("");
   return cleaned === "" || cleaned === "." || cleaned === ".." ? "file" : cleaned;
 }
 var CREDENTIAL_DIRS = [".ssh", ".aws", join2(".config", "gcloud"), ".gnupg", ".kube", ".docker", join2(".config", "gh")];

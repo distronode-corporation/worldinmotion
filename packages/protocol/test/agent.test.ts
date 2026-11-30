@@ -3,8 +3,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { createInvite, recoveryCode, encodeKeys, findSecrets, frameCiForAgent, frameForAgent, generateDeviceKeys, hash, sanitizeForDisplay, ulid, type CiLabel } from "../src/index.ts";
+import { createInvite, recoveryCode, encodeKeys, findSecrets, frameCiForAgent, frameForAgent, generateDeviceKeys, hash, replaceHidden, sanitizeForDisplay, ulid, type CiLabel } from "../src/index.ts";
 import { device, mesh, T0 } from "./helpers.ts";
+
+describe("replaceHidden", () => {
+  it("replaces hidden code points without exposing matcher state", () => {
+    expect(replaceHidden("a\u2060\u{E0041}b\uD800", "_")).toBe("a__b_");
+    expect(replaceHidden("visible\u2060text", "-")).toBe("visible-text");
+  });
+});
 
 describe("sanitizeForDisplay", () => {
   it("keeps ordinary text, tabs and newlines", () => {

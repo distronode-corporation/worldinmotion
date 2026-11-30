@@ -305,6 +305,11 @@ describe("files", () => {
     expect(mimeFor("a.TXT")).toBe("text/plain");
     expect(mimeFor("a.bin")).toBe("application/octet-stream");
     expect(wireFileName("a\u0001b")).toBe("a_b");
+    const invisible = "\u200B\u200C\u200D\uFEFF\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u2028\u2029\u061C\u00AD\u2060\u2061\u2062\u2063\u2064\u206A\u206B\u206C\u206D\u206E\u206F\u115F\u3164\uFFA0\uFE00\uFE0F\u{E0041}";
+    expect(wireFileName(`a${invisible}b`)).toBe(`a${"_".repeat([...invisible].length)}b`);
+    expect(wireFileName("lone\uD800surrogate")).toBe("lone_surrogate");
+    expect(wireFileName("café.txt")).toBe("café.txt");
+    expect(wireFileName("日本.md")).toBe("日本.md");
     expect(wireFileName("")).toBe("file");
     expect(wireFileName("..")).toBe("file");
   });
