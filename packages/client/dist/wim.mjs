@@ -145872,11 +145872,19 @@ async function held(ctx) {
     if (!sessionAddressSchema.safeParse(arg).success) throw new SetupError("usage: wim held resume <name@device>");
     personHere(ctx, `wim held resume ${arg}`);
     const device = arg.split("@")[1];
-    const paused = (await listAllHeld(files, ctx.fsEnv)).filter((r6) => r6.reason === "breaker" && r6.from.split("@")[1] === device);
+    const rows = await listAllHeld(files, ctx.fsEnv);
+    const paused = rows.filter((r6) => r6.reason === "breaker" && r6.from.split("@")[1] === device);
     const lines = [`Resuming ${arg} lifts the loop breaker's pause on device ${device} and releases what it held from there (${paused.length} now on disk):`, ...paused.map((r6) => `  ${heldLine(r6)}`)];
     if (!await confirmed(ctx, lines, `Resume ${arg}?`)) return 1;
     const n3 = await resumeSigned(ctx, files, arg, paused.map((r6) => r6.id));
     ctx.io.out(`Resumed ${arg}; released ${n3} held by the breaker.`);
+    const policy = (await listAllHeld(files, ctx.fsEnv)).filter((r6) => r6.reason === "policy" && r6.from.split("@")[1] === device);
+    if (policy.length > 0) {
+      const one2 = policy.length === 1;
+      ctx.io.out(
+        `${policy.length} other item${one2 ? "" : "s"} from this device ${one2 ? "is a policy hold" : "are policy holds"}, which resume does not release: wim held approve <id> or wim held refuse <id> decides each one.`
+      );
+    }
     return 0;
   }
   throw new SetupError(`unknown held action ${action}`);
