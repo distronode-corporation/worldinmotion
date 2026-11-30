@@ -6,7 +6,7 @@
 // with no execute permission. The sender's name is only a hint inside it.
 
 import { promises as fs } from "node:fs";
-import { findSecrets, HIDDEN } from "@worldinmotion/protocol";
+import { findSecrets, replaceHidden } from "@worldinmotion/protocol";
 import { basename, extname, isAbsolute, join, relative } from "node:path";
 import { ensureDir } from "./fsx.ts";
 
@@ -58,7 +58,7 @@ export function mimeFor(path: string): string {
 /** A file name the protocol accepts: the base name, cut to 255 characters. */
 export function wireFileName(base: string): string {
   // A base name can still hold control characters or a backslash on some file systems.
-  const cleaned = [...base.replace(/[/\\\u0000-\u001F\u007F-\u009F]/g, "_").replace(HIDDEN, "_")].slice(0, 255).join("");
+  const cleaned = [...replaceHidden(base.replace(/[/\\\u0000-\u001F\u007F-\u009F]/g, "_"), "_")].slice(0, 255).join("");
   return cleaned === "" || cleaned === "." || cleaned === ".." ? "file" : cleaned;
 }
 
