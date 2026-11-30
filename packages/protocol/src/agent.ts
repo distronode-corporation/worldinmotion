@@ -20,6 +20,11 @@ import { RESULT_STATUSES, type ResultStatus } from "./message.ts";
 const HIDDEN =
   /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\p{Cf}\p{Default_Ignorable_Code_Point}]|[\uD800-\uDFFF]/gu;
 
+/** Replaces hidden and control characters without exposing the shared matcher. */
+export function replaceHidden(text: string, replacement: string): string {
+  return text.replace(HIDDEN, replacement);
+}
+
 // A character that can be drawn as an emoji, just before a presentation selector.
 const PRESENTATION_BASE = /\p{Emoji}$/u;
 
