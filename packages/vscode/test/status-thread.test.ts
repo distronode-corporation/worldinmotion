@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/state.ts";
 import { signerState, StatusItem, statusText } from "../src/status.ts";
@@ -153,7 +157,7 @@ describe("ThreadProvider", () => {
     // Already in the language: set once only.
     const spy = vi.spyOn((await import("./fake-vscode.ts")).languages, "setTextDocumentLanguage");
     const open = vi.spyOn((await import("./fake-vscode.ts")).workspace, "openTextDocument");
-    open.mockImplementationOnce(async (uri) => new (await import("./fake-vscode.ts")).TextDocument(uri, "x", LANGUAGE));
+    open.mockImplementationOnce(async (uri) => new (await import("./fake-vscode.ts")).TextDocument(uri as import("./fake-vscode.ts").Uri, "x", LANGUAGE));
     await showThread("coder@buildbox", undefined);
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();

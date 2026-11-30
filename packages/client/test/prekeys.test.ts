@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
 // Forward secrecy on the client (SPEC section 6b): the device's prekey store (store, rotate,
 // delete), peers' prekeys, and what sessions do with them.
 
@@ -376,6 +380,38 @@ describe("the migration window and failure modes", () => {
     const out = await a.send("b@two", "first words");
     expect(out.unprotected).toBeUndefined();
     expect((sentFrames(relay).at(-1)!.boxes[devices[1]!.device.id] as PrekeyBox).s).toBe(2);
+  });
+
+  it("a session stopped while its ready runs still sends its card first, so peers can seal to its device (#224)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "a" }));
+    let stopping: Promise<void> | undefined;
+    let stoppedAt = -1;
+    // The ready frame reaches the client on the next immediate; one turn after that the session
+    // is inside onReady, its card not started, and the stop comes then (a tab closed as it connected).
+    relay.toClient = (text) => {
+      if (text.startsWith('{"t":"ready"') && stoppedAt < 0) {
+        stoppedAt = 0;
+        setImmediate(() =>
+          setImmediate(() => {
+            stoppedAt = relay.sentByClients.length;
+            stopping = a.stop();
+          }),
+        );
+      }
+      return text;
+    };
+    a.start();
+    await until(() => stopping !== undefined, 5000, "the stop");
+    await stopping;
+    const frames = relay.sentByClients.map((t) => (JSON.parse(t) as { t: string }).t);
+    const card = frames.indexOf("card.set", stoppedAt);
+    expect(card).toBeGreaterThanOrEqual(stoppedAt);
+    expect(frames.indexOf("bye", stoppedAt)).toBeGreaterThan(card);
+    // Offline, not ended: two's direct send is sealed to one's prekey and queued for it.
+    const b = await session(devices[1]!, mesh, relay, { name: "b" });
+    expect((await b.send("a@one", "while a was away")).results).toEqual([{ to: "a@one", status: "queued" }]);
   });
 
   it("does not wait forever for a cards page the relay withholds", async () => {

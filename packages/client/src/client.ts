@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
 // A session on a mesh: the connection, the receiving checks and inbound policy, the spool, and
 // everything a session can do (send, ask, rooms, leases, files, presence).
 
@@ -654,6 +658,12 @@ export class MeshSession extends EventEmitter {
    * one-off command (`wim init`, `wim join`, `wim inbox`) must not stop before its card is sent.
    */
   private carding: Promise<void> = Promise.resolve();
+  /**
+   * The `ready` of the connection under way (onReady), which `stop` waits for before the others:
+   * it sets `carding`, so a stop that came while it ran (a tab closed as it connected) read the
+   * card before it and closed the link under it, and the device's prekey never reached the relay.
+   */
+  private readying: Promise<void> = Promise.resolve();
   /** The relay's clock minus this one, from the last `hello` (lease `until` is the relay's time). */
   private relayOffset = 0;
 
@@ -875,7 +885,7 @@ export class MeshSession extends EventEmitter {
           },
           this.device.keyring,
         ),
-      onReady: (ready, link, hello) => this.onReady(ready, link, hello.at),
+      onReady: (ready, link, hello) => (this.readying = this.onReady(ready, link, hello.at)),
       onFrame: (f) => this.onFrame(f),
       onFatal: (reason) => {
         this.log(`wim: ${reason}`);
@@ -930,6 +940,9 @@ export class MeshSession extends EventEmitter {
   async stop(opts: { ended?: boolean } = {}): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
+    // A ready under way runs to its end first: it starts the card, claim notice and lease check
+    // awaited below. One that fails has nothing for them to wait on (the connection logs it).
+    await this.readying.catch(ignore);
     // A claim notice under way is written before the connection goes.
     await this.claimNoticing;
     await this.leaseChecking;
