@@ -38,19 +38,16 @@ can read messages.
 `CREATE_CLOSED`, `CREATE_MISCONFIGURED`), relay URL parsing
 (`parseRelayUrls`), source keys for rate limits (`sourceKey`, `sourceBucket`)
 and `RELAY_VERSION`.
-
 - `src/rdv.ts` — `Rendezvous`, the relay-wide store behind short invite codes
 (SPEC section 5). Like `MeshRelay` it has no I/O and no clock: the host passes
 `now`. A box lives until its `exp` (at most an hour) and is deleted with its
 last allowed fetch.
-
 - `src/index.ts` — the package's public surface: everything above, re-exported.
 
 ## Who uses it
 
 - [`packages/relay-node`](../relay-node/README.md) — the self-hosted relay: one
 Node process serving many meshes, with `node:http`, `ws` and `node:sqlite`.
-
 - [`packages/relay-cloudflare`](../relay-cloudflare/README.md) — the relay as a
 Cloudflare Worker, with one Durable Object per mesh.
 
@@ -76,4 +73,3 @@ npx vitest run packages/relay-core --coverage --coverage.include='packages/relay
 
 See [CONTRIBUTING.md](../../CONTRIBUTING.md) for the full setup (`npm ci`,
 `npx tsc -b`, `npm test`).
-
