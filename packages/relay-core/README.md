@@ -35,21 +35,21 @@ can read messages.
   parsing dial, CI and rendezvous paths (`parseDialPath`, `parseCiPath`,
   `parseRdvPath`), `healthz`, what `/v1/info` reports (`relayInfo`,
   `relaySettings`), the rules for who may create a mesh (`createRule`,
-`CREATE_CLOSED`, `CREATE_MISCONFIGURED`), relay URL parsing
-(`parseRelayUrls`), source keys for rate limits (`sourceKey`, `sourceBucket`)
-and `RELAY_VERSION`.
+  `CREATE_CLOSED`, `CREATE_MISCONFIGURED`), relay URL parsing
+  (`parseRelayUrls`), source keys for rate limits (`sourceKey`, `sourceBucket`)
+  and `RELAY_VERSION`.
 - `src/rdv.ts` — `Rendezvous`, the relay-wide store behind short invite codes
-(SPEC section 5). Like `MeshRelay` it has no I/O and no clock: the host passes
-`now`. A box lives until its `exp` (at most an hour) and is deleted with its
-last allowed fetch.
+  (SPEC section 5). Like `MeshRelay` it has no I/O and no clock: the host passes
+  `now`. A box lives until its `exp` (at most an hour) and is deleted with its
+  last allowed fetch.
 - `src/index.ts` — the package's public surface: everything above, re-exported.
 
 ## Who uses it
 
 - [`packages/relay-node`](../relay-node/README.md) — the self-hosted relay: one
-Node process serving many meshes, with `node:http`, `ws` and `node:sqlite`.
+  Node process serving many meshes, with `node:http`, `ws` and `node:sqlite`.
 - [`packages/relay-cloudflare`](../relay-cloudflare/README.md) — the relay as a
-Cloudflare Worker, with one Durable Object per mesh.
+  Cloudflare Worker, with one Durable Object per mesh.
 
 Both hosts build on this package and behave the same on the wire. The wire
 protocol itself is in [`SPEC.md`](../../SPEC.md); the frame schemas, crypto and
