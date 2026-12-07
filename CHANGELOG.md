@@ -21,6 +21,12 @@ body line with a bracket.
 
 ### Fixed
 
+- Windows: taking an item could fail with `EPERM` on the rename of `spool/cursor`, so the
+  item stayed unread and no `delivered` receipt went out. Windows refuses to rename a file over
+  one that is open, and the session itself kept its cursor open: it reads it on every
+  housekeeping pass, every look for an item and every take, and on a busy machine those reads
+  overlapped through every retry of the rename. Reads and writes of the cursor now take turns
+  within the process, so the rename waits only for a reader in another process (#238).
 - VS Code: the Held view's approve and refuse dialog lists at most 10 items (the first five
   and the last five). Before, a large set (217 in the report) made the dialog taller than the
   screen and pushed its buttons out of reach. A new Show all button opens every item in an

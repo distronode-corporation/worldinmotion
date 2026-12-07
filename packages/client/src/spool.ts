@@ -73,6 +73,30 @@ export function mayStartTurn(item: SpoolItem): boolean {
   return (["msg", "task", "result", "file"] as const).some((kind) => kind === item.kind) || (item.kind === "notice" && item.watched !== undefined && item.watched !== "");
 }
 
+/**
+ * The read or write of each cursor file under way in this process, which the next one waits for.
+ * Windows refuses to rename a file over one that any handle has open (EPERM), and a session reads
+ * its own cursor on every housekeeping pass, every look for an item and every take. Overlapping,
+ * those reads kept the file open through every retry of the rename (#238). One at a time per path,
+ * across every Spool of this process, no read here holds the file while a take renames over it;
+ * whileBusy is then left with what it was for, a reader in another process (the plugin's poll).
+ */
+const cursorTurns = new Map<string, Promise<void>>();
+
+function cursorTurn<T>(path: string, op: () => Promise<T>): Promise<T> {
+  const run = (cursorTurns.get(path) ?? Promise.resolve()).then(op);
+  const done = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  cursorTurns.set(path, done);
+  // The last one out forgets the path, so the map holds only cursors in use.
+  void done.then(() => {
+    if (cursorTurns.get(path) === done) cursorTurns.delete(path);
+  });
+  return run;
+}
+
 export class Spool {
   /** The highest item number handed out so far, never reused. */
   private last: number;
@@ -125,7 +149,7 @@ export class Spool {
    * this process last wrote, whatever a file system that is slow to show a rename says.
    */
   async cursor(): Promise<number> {
-    return Math.max(this.written, cursorNumber(await whileBusy(() => readText(this.cursorPath), this.env.platform)));
+    return Math.max(this.written, cursorNumber(await cursorTurn(this.cursorPath, () => whileBusy(() => readText(this.cursorPath), this.env.platform))));
   }
 
   /**
@@ -187,7 +211,7 @@ export class Spool {
   take(cursor: number): Promise<void> {
     const run = this.taking.then(async () => {
       if (cursor <= (await this.cursor())) return;
-      await writeAtomic(this.cursorPath, itemName(cursor), this.env);
+      await cursorTurn(this.cursorPath, () => writeAtomic(this.cursorPath, itemName(cursor), this.env));
       this.written = cursor;
     });
     this.taking = run.catch(() => undefined);
