@@ -94657,6 +94657,19 @@ function mayStartTurn(item) {
   if (item.relayed === true || item.forPerson === true || item.quiet === true) return false;
   return ["msg", "task", "result", "file"].some((kind) => kind === item.kind) || item.kind === "notice" && item.watched !== void 0 && item.watched !== "";
 }
+var cursorTurns = /* @__PURE__ */ new Map();
+function cursorTurn(path2, op2) {
+  const run2 = (cursorTurns.get(path2) ?? Promise.resolve()).then(op2);
+  const done = run2.then(
+    () => void 0,
+    () => void 0
+  );
+  cursorTurns.set(path2, done);
+  void done.then(() => {
+    if (cursorTurns.get(path2) === done) cursorTurns.delete(path2);
+  });
+  return run2;
+}
 var Spool = class _Spool {
   /** The highest item number handed out so far, never reused. */
   last;
@@ -94699,7 +94712,11 @@ var Spool = class _Spool {
    * The cursor: the file (read again while it is busy for a moment), and never less than what
    * this process last wrote, whatever a file system that is slow to show a rename says.
    */
-  async cursor() {
+  cursor() {
+    return cursorTurn(this.cursorPath, () => this.readCursor());
+  }
+  /** The cursor, read inside a turn this caller already holds (see cursorTurn). */
+  async readCursor() {
     return Math.max(this.written, cursorNumber(await whileBusy(() => readText(this.cursorPath), this.env.platform)));
   }
   /**
@@ -94755,13 +94772,17 @@ var Spool = class _Spool {
   /**
    * Marks everything up to `cursor` as taken. The cursor never moves back: one take at a time,
    * since two that overlap would both read the old cursor and the lower one could land last.
+   * The check and the write share one turn, so two Spools of this process on one directory
+   * cannot both pass the check before either writes.
    */
   take(cursor2) {
-    const run2 = this.taking.then(async () => {
-      if (cursor2 <= await this.cursor()) return;
-      await writeAtomic(this.cursorPath, itemName(cursor2), this.env);
-      this.written = cursor2;
-    });
+    const run2 = this.taking.then(
+      () => cursorTurn(this.cursorPath, async () => {
+        if (cursor2 <= await this.readCursor()) return;
+        await writeAtomic(this.cursorPath, itemName(cursor2), this.env);
+        this.written = cursor2;
+      })
+    );
     this.taking = run2.catch(() => void 0);
     return run2;
   }
