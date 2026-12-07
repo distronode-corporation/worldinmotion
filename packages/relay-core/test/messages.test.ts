@@ -400,6 +400,18 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
     expect(h.store.getSession(b.sid)).toBeUndefined();
   });
 
+  it("pushes peers without a forgotten session when the sweep drops it", () => {
+    const { h, a, b } = pair(kind);
+    h.drop(b.conn);
+    a.conn.take();
+    h.advance(DAY - 1);
+    expect(h.store.getSession(b.sid)).toBeDefined();
+    expect(a.conn.of("peers")).toEqual([]);
+    h.advance(1);
+    expect(h.store.getSession(b.sid)).toBeUndefined();
+    expect(a.conn.last("peers")["peers"].map((p: { address: string }) => p.address)).toEqual(["root@admin"]);
+  });
+
   it("keeps an offline session while its queue still holds messages", () => {
     const { h, a, b } = pair(kind);
     h.drop(b.conn);
