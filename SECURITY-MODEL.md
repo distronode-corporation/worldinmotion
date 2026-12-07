@@ -1250,7 +1250,8 @@ bare `y` is asked again rather than taken, since a set is decided by `all` or `o
 same person-only rule below guards every path.
 
 **Who counts as the person.** At the command line, `wim held approve`, `refuse` and `resume` (one
-id, `--from` or `--all`),
+id, `--from` or `--all`), `wim held clear` (`--device` or `--all`, a bulk refuse under another
+name, which refuses `--yes`),
 `wim devices trust` and `untrust` (one device or `--all`, with or without `--relayed`),
 `wim legacy-boxes accept` (section 6.14), `wim mesh delete`, and `wim setup` (every path, before
 its first question) run only when standard input and standard output are both an interactive

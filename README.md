@@ -476,6 +476,12 @@ trusted, SendMessage asks nothing; to any other device Claude asks you first.
   input piped in (`... | xargs wim held refuse`) or under an agent's variables they refuse.
   `wim held refuse <id>` for an id that is no longer held (its set was refused already) says so and
   succeeds, so a loop over `wim held list` runs to the end.
+- Clearing a backlog: `wim held clear --all`, or `wim held clear --device <device id | name>` for
+  one sending device, drops what is held without delivering it. It is `wim held refuse --all` or
+  `--from <device>` under another name: it shows every set it touches, then one typed `y` refuses
+  exactly the items shown, never approving any. There is no `--yes`: no flag stands in for your
+  typed `y`, since an agent could pass one as easily as you (SECURITY-MODEL.md section 7.2). In VS
+  Code, Refuse on a sender's row in the Held view clears that whole set the same way.
 - Relayed text (what `wim ci`, `wim bot`, `wim a2a` and a worker's room posts forward from
   elsewhere) is held unless its device is trusted with `--relayed`, and that includes this device's
   own: `wim devices list` says `this device (relayed text held)`. `wim devices trust <this device>
@@ -691,8 +697,8 @@ The wire protocol is in [SPEC.md](SPEC.md). How the pieces on one machine fit to
   decrypt. A copy of the files is then useless without the passphrase, and `wim signer lock` stops
   all use of the keys until you unlock it. A process running as you can still ask the unlocked
   signer to act for the device. Details: SECURITY-MODEL.md section 5.8.
-- **Approving and trusting happen at your own terminal.** `wim held approve`, `refuse` and
-  `resume`, and `wim devices trust` and `untrust`, run only when their input and output are an
+- **Approving and trusting happen at your own terminal.** `wim held approve`, `refuse`, `clear`
+  and `resume`, and `wim devices trust` and `untrust`, run only when their input and output are an
   interactive terminal and no agent's variables are set (`CLAUDECODE` and the others listed in
   SECURITY-MODEL.md section 7.2). They show what is being decided and wait for a typed `y`. No
   MCP tool does any of them. This stops an agent that runs `wim` the usual way, by mistake or
@@ -705,8 +711,8 @@ The wire protocol is in [SPEC.md](SPEC.md). How the pieces on one machine fit to
 - **Held messages are decided a set at a time.** `wim held`, the VS Code Held view and the Claude
   Code pane group what is held per sending device (or CI rule) and show the whole set, in order,
   with its count and time span, before you decide. A decision covers exactly the items shown: one
-  that arrives after the set was drawn stays held. `--from` and `--all` show every set they touch
-  in full before the one `y` that decides them.
+  that arrives after the set was drawn stays held. `--from`, `--device` and `--all` show every set
+  they touch in full before the one `y` that decides them.
 - **With the signer, approvals are signed.** When the keys are in the signer, each approve, refuse
   or resume also needs the signer's confirmation, in the terminal it runs in or its own dialog,
   with a six-digit code the asking command shows too. The signer then signs a decision over
