@@ -4,7 +4,7 @@
 
 import { CLOSE, b64u, leaseKey, randomBytes, ulid } from "@worldinmotion/protocol";
 import { describe, expect, it } from "vitest";
-import { Client, Harness, KINDS, MESH, world } from "./helpers.ts";
+import { Client, Harness, KINDS, MESH, publish, world } from "./helpers.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -558,6 +558,55 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       w.h.now += MIN;
       expect(new Client(w.h, w.d, "new").connect()[0]).toMatchObject({ code: "limited" });
       expect(w.h.store.idleFor(old.sid)).toHaveLength(1);
+    });
+
+    it("never hands a forgotten session's own name to the newcomer", () => {
+      const w = pairOf(2);
+      const worker = new Client(w.h, w.d, "worker");
+      worker.connect();
+      const second = new Client(w.h, w.d, "worker");
+      expect(second.connect()[0]).toMatchObject({ t: "ready", name: "worker-2" });
+      w.h.drop(second.conn);
+      w.h.now += MIN;
+      // `worker-2` is forgotten to make room; the newcomer asking for `worker` gets `worker-3`.
+      expect(new Client(w.h, w.d, "worker").connect()[0]).toMatchObject({ t: "ready", name: "worker-3" });
+      expect(w.h.store.getSession(second.sid)).toBeUndefined();
+    });
+
+    it("does not keep a session for an idle notice whose subscriber has ended", () => {
+      const w = pairOf(1);
+      const old = new Client(w.h, w.d, "old");
+      const sub = new Client(w.h, w.s, "sub");
+      old.connect();
+      sub.connect();
+      sub.frame({ t: "notify_idle", of: old.address });
+      sub.frame({ t: "bye", ended: true });
+      w.h.drop(old.conn);
+      w.h.store.putIdle({ sub: sub.sid, target: old.sid, exp: w.h.now + HOUR, fired: null });
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "new").connect()[0]).toMatchObject({ t: "ready" });
+      expect(w.h.store.getSession(old.sid)).toBeUndefined();
+    });
+
+    it("skips a waiter on a device being revoked, and hands the lease to the next", () => {
+      const w = world(kind, ["laptop", "server"]);
+      const [laptop, server] = w.members as [(typeof w.members)[0], (typeof w.members)[0]];
+      const holder = new Client(w.h, laptop, "holder");
+      const same = new Client(w.h, laptop, "same");
+      const other = new Client(w.h, server, "other");
+      holder.connect();
+      same.connect();
+      other.connect();
+      const key = leaseKey(MESH, "deploy");
+      expect(holder.frame({ t: "lease.acquire", key, ttl: MIN })[0]).toMatchObject({ status: "granted" });
+      same.frame({ t: "lease.acquire", key, ttl: MIN, wait: true, timeout: MIN });
+      other.frame({ t: "lease.acquire", key, ttl: MIN, wait: true, timeout: 10 * MIN });
+      // The lease and `same`'s wait both end at its `until`; the revocation lands before the sweep.
+      w.h.now += MIN + 1;
+      publish(w, { revoke: [laptop.id] });
+      expect(w.h.store.getSession(holder.sid)).toBeUndefined();
+      expect(w.h.store.getSession(same.sid)).toBeUndefined();
+      expect(other.conn.of("lease").at(-1)).toMatchObject({ key, status: "granted", holder: "other@server" });
     });
 
     it("forgets none that is connected, ended, offline under the grace period, or has messages or CI notices queued", () => {

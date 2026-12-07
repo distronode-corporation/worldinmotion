@@ -876,8 +876,10 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   if it is offline, has been offline for at least the idle notice grace period (section 9), and
   holds nothing back: no message and no CI notice queued for it; no lease whose `until` has not
   passed (a lease outlives a disconnect until then, section 14); no idle notice held for it, and
-  none held about it for a subscriber; and no notice armed on it by a subscriber that is offline.
-  The offline holder of the name the new session asks for is never forgotten for it. Among those
+  none held about it for a subscriber; and no notice armed on it by a subscriber that is offline
+  (a subscriber that has ended holds nothing back). The offline holder of the name the new
+  session asks for is never forgotten for it, and the new session's name is chosen before any
+  session is forgotten, so it never takes the forgotten session's name. Among those
   that can be forgotten, one in no room goes before one in a room; within each, the one offline
   longest, and on equal times the lowest `sid`. A connected session, one that went offline less
   than the grace period ago, and one that holds anything back are never forgotten. When a

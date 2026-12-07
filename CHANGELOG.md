@@ -34,7 +34,10 @@ body line with a bracket.
   forgotten; and a forgotten lease that had already run out is handed on as expired. A session
   is never forgotten while it holds a lease still running or an idle notice is held for it or
   about it; notices armed on it fire as it goes; sessions in no room go before those in rooms;
-  and a process that comes back to a forgotten session rejoins its rooms itself. (#225)
+  and a process that comes back to a forgotten session rejoins its rooms itself. The newcomer
+  never takes the forgotten session's name. Separately, a revocation no longer stops partway when
+  a lease of the revoked device goes to a waiter on that same device: such a waiter is skipped.
+  (#225)
 - VS Code: the Held view's approve and refuse dialog lists at most 10 items (the first five
   and the last five). Before, a large set (217 in the report) made the dialog taller than the
   screen and pushed its buttons out of reach. A new Show all button opens every item in an

@@ -576,6 +576,9 @@ export class MeshRelay {
     // is refused rather than capped (a capped seed would put new cursors below the client's, which
     // its old cursor could then acknowledge), and before the cap can forget anyone for it.
     if ((f.resume?.cursor ?? 0) > 2 ** 52) return "the resume cursor is out of range";
+    // The name is chosen before anyone is forgotten, so a session forgotten to make room never
+    // hands its own name to the newcomer: sends to its address get `unknown`, not a new process.
+    const assigned = this.freeName(f.device, name, sid);
     const meshLive = this.store.sessions().filter((s) => s.ended === null).length;
     if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) {
       // A device at its cap makes room by forgetting one of its dead sessions, which counts on
@@ -595,7 +598,7 @@ export class MeshRelay {
     return {
       sid,
       device: f.device,
-      name: this.freeName(f.device, name, sid),
+      name: assigned,
       kind: f.session.kind,
       status: "idle",
       since: now,
@@ -648,7 +651,11 @@ export class MeshRelay {
     return this.store
       .idleFor(s.sid)
       .filter(live)
-      .some((r) => r.fired !== null || this.connFor(this.store.getSession(r.sub)) === undefined);
+      .some((r) => {
+        // A subscriber that ended never comes back for its notice, so it holds nothing back.
+        const sub = this.store.getSession(r.sub)!;
+        return sub.ended === null && (r.fired !== null || this.connFor(sub) === undefined);
+      });
   }
 
   /**
@@ -1246,8 +1253,9 @@ export class MeshRelay {
         this.leaseTo(waiter, l.key, "expired");
         continue;
       }
-      // A waiter that went offline loses its place: nobody would learn of the grant.
-      if (this.connFor(waiter) === undefined) continue;
+      // A waiter that went offline loses its place: nobody would learn of the grant. So does one
+      // on a device the roster no longer lists, whose sessions a revocation is purging now.
+      if (this.connFor(waiter) === undefined || !this.roster().devices.some((d) => d.id === waiter!.device)) continue;
       if (this.deviceLeases(waiter!.device) >= this.limits.leasesPerDevice) {
         this.leaseTo(waiter, l.key, "refused");
         continue;

@@ -141478,6 +141478,7 @@ var MeshRelay = class {
       return { ...holder, sid };
     }
     if ((f7.resume?.cursor ?? 0) > 2 ** 52) return "the resume cursor is out of range";
+    const assigned = this.freeName(f7.device, name, sid);
     const meshLive = this.store.sessions().filter((s3) => s3.ended === null).length;
     if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) {
       const others = holder === void 0 ? live : live.filter((s3) => s3 !== holder);
@@ -141489,7 +141490,7 @@ var MeshRelay = class {
     return {
       sid,
       device: f7.device,
-      name: this.freeName(f7.device, name, sid),
+      name: assigned,
       kind: f7.session.kind,
       status: "idle",
       since: now,
@@ -141537,7 +141538,10 @@ var MeshRelay = class {
     if (this.store.leases().some((l3) => l3.holder === s3.sid && l3.until > now)) return true;
     const live = (r6) => r6.exp > now;
     if (this.store.idleBy(s3.sid).filter(live).some((r6) => r6.fired !== null)) return true;
-    return this.store.idleFor(s3.sid).filter(live).some((r6) => r6.fired !== null || this.connFor(this.store.getSession(r6.sub)) === void 0);
+    return this.store.idleFor(s3.sid).filter(live).some((r6) => {
+      const sub = this.store.getSession(r6.sub);
+      return sub.ended === null && (r6.fired !== null || this.connFor(sub) === void 0);
+    });
   }
   /**
    * Forgets an evictable session: the notices armed on it fire (it has been offline for the grace
@@ -142058,7 +142062,7 @@ var MeshRelay = class {
         this.leaseTo(waiter, l3.key, "expired");
         continue;
       }
-      if (this.connFor(waiter) === void 0) continue;
+      if (this.connFor(waiter) === void 0 || !this.roster().devices.some((d5) => d5.id === waiter.device)) continue;
       if (this.deviceLeases(waiter.device) >= this.limits.leasesPerDevice) {
         this.leaseTo(waiter, l3.key, "refused");
         continue;
