@@ -873,9 +873,9 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   those that are offline, have been offline for at least the idle notice grace period (section 9),
   and have no message and no CI notice queued. A connected session, one that went offline less
   than the grace period ago, and one with anything still to deliver are never forgotten. The
-  forgotten session goes as the 24-hour sweep would take it: its leases pass to their waiters
-  (section 14), and it leaves its rooms; its name, card, idle notices and resume hash go with it,
-  and peers get a new `peers` list. Later sends to its address get `unknown`. A process that
+  forgotten session's leases pass to their waiters (section 14), it leaves its rooms, its name,
+  card, idle notices and resume hash go with it, and every connected session gets a new `peers`
+  list. Later sends to its address get `unknown`. A process that
   returns with the forgotten `sid` gets a new session under that sid (its name if free, else
   `name-N`). When no session qualifies, or forgetting one would still leave the device or the
   mesh at or over its cap, `auth` is refused with `error { code: "limited" }`. A client that

@@ -141516,9 +141516,9 @@ var MeshRelay = class {
     return oldest;
   }
   /**
-   * Forgets an evictable session as the sweep forgets one abandoned for a day: its leases go to
-   * their waiters, then the row goes with its rooms, card, notices and resume hash. A process that
-   * later returns with its sid is a new session (its name if free, else `name-N`).
+   * Forgets an evictable session: its leases go to their waiters, then the row goes with its
+   * rooms, card, notices and resume hash, and every connected session gets the new peer list. A
+   * process that later returns with its sid is a new session (its name if free, else `name-N`).
    */
   evict(s3, now) {
     this.releaseAll(s3.sid, now);
