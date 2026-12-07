@@ -392,6 +392,25 @@ describe.each(KINDS)("leases (%s store)", (kind) => {
     expect(a.frame({ t: "lease.renew", key, token: 1, ttl: 4000 })[0]!["status"]).toBe("renewed");
   });
 
+  it("frees an ending holder's leases earliest until first, whatever order the store lists them in", () => {
+    // Two leases past their `until` when their holder ends, each with a waiter on a device that has
+    // one lease slot left: the lease that ended first goes to its waiter, as the sweep would do.
+    const { h, a, b } = trio(kind, { limits: { leasesPerDevice: 2 } });
+    const sib = new Client(h, b.d, "sib");
+    sib.connect();
+    const later = leaseKey(MESH, "later");
+    const sooner = leaseKey(MESH, "sooner");
+    a.frame({ t: "lease.acquire", key: later, ttl: 10 * MIN });
+    a.frame({ t: "lease.acquire", key: sooner, ttl: 5 * MIN });
+    b.frame({ t: "lease.acquire", key: leaseKey(MESH, "held"), ttl: HOUR });
+    b.frame({ t: "lease.acquire", key: later, ttl: MIN, wait: true, timeout: HOUR });
+    sib.frame({ t: "lease.acquire", key: sooner, ttl: MIN, wait: true, timeout: HOUR });
+    h.now += 11 * MIN;
+    a.frame({ t: "bye", ended: true });
+    expect(sib.conn.last("lease")).toMatchObject({ key: sooner, status: "granted" });
+    expect(b.conn.last("lease")).toMatchObject({ key: later, status: "refused" });
+  });
+
   it("lets a watch lapse after an hour", () => {
     const { h, a, b } = trio(kind);
     a.frame({ t: "lease.acquire", key, ttl: HOUR });

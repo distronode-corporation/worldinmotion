@@ -154,6 +154,9 @@ Cannot:
   box key depends on the sender's private box key and the frame is signed.
 - Turn an item it received into one from the original sender to a third party: it can recompute the
   symmetric key of boxes addressed to it, but cannot sign as the sender.
+- Take another device's session sid, even once the relay has forgotten that session, and so
+  receive the receipts still routed by it or send receipts as it: a forgotten sid stays bound to
+  its device for the queue lifetime (section 6.8).
 - Bypass the receiving person's inbound policy with message content. Policy is keyed on device id
   and changed only by the person, at their own command line or with the trust and untrust actions
   of a local UI (section 7.5). Unless that person trusts the hostile
@@ -794,6 +797,15 @@ held sender's (or a relayed item a plain `deliver` would hold) are counted witho
   (`wim mcp` does not end it, so a resumed conversation gets what was sent meanwhile). A later
   conversation in the same folder on the same device takes it over, queue included, under the
   same-OS-user boundary above; no other device and no relay can.
+- A sid is visible to every recipient and in peer rows, so it is not a secret. When the relay
+  forgets a session (a day offline, the device's session cap, a revocation), its message rows still
+  name its sid, and receipts are routed and accepted by sid. The relay therefore keeps the sid
+  bound to its device, and refuses another device's `auth` that presents it, until its sweep has
+  pruned every message row sent while that session existed (a queue lifetime, 24 hours by
+  default, after it was forgotten). A message a sender retries keeps only the recipients that
+  still exist. Its own device may come back under the sid, as a new session. A relay upgraded from
+  a version without the binding has none for sids it forgot before the upgrade; their rows are
+  gone a queue lifetime later.
 - `sent`, `receipt`, peer rows and notices are unsigned. The relay sets a receipt's sender from the
   authenticated connection and forwards receipts only from addressees, but a hostile relay can forge
   any of them. They are advisory: "delivered" is not proof that a person read anything.

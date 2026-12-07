@@ -139,6 +139,17 @@ const MIGRATIONS: { reader: number; sql: string[] }[] = [
     reader: 1,
     sql: [`ALTER TABLE idle ADD COLUMN fired TEXT`],
   },
+  // Forgotten sids stay bound to their device (SPEC section 8, the session cap and section 7).
+  // Additive, so its reader stays 1: an older relay never reads the table, and runs as it did,
+  // without the binding. A sid forgotten before this step has no row, so it is bound to nothing.
+  {
+    reader: 1,
+    sql: [
+      `CREATE TABLE retired_sids (mesh TEXT NOT NULL, sid TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL,
+        PRIMARY KEY (mesh, sid))`,
+      `CREATE INDEX retired_sids_age ON retired_sids (mesh, at)`,
+    ],
+  },
 ];
 
 /** The schema version this code writes. */
@@ -439,6 +450,24 @@ export class SqlStore implements MeshStore {
 
   sessionsOf(device: string): SessionRow[] {
     return this.all(`SELECT ${SESSION_COLS} FROM sessions WHERE mesh = ? AND device = ? ORDER BY sid`, device).map(toSession);
+  }
+
+  retireSid(sid: string, device: string, at: number): void {
+    this.run(
+      "INSERT INTO retired_sids (mesh, sid, device, at) VALUES (?, ?, ?, ?) ON CONFLICT (mesh, sid) DO UPDATE SET device = excluded.device, at = excluded.at",
+      sid,
+      device,
+      at,
+    );
+  }
+
+  retiredDevice(sid: string): string | undefined {
+    const r = this.one("SELECT device FROM retired_sids WHERE mesh = ? AND sid = ?", sid);
+    return r === undefined ? undefined : String(r["device"]);
+  }
+
+  pruneRetired(before: number): void {
+    this.run("DELETE FROM retired_sids WHERE mesh = ? AND at <= ?", before);
   }
 
   rekeySession(from: string, to: string): void {

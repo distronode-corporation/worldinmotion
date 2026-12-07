@@ -141778,7 +141778,7 @@ var MeshRelay = class {
       const tombstoneDone = s3.ended !== null && s3.ended <= now - L.queueLifetimeMs;
       const abandoned = s3.ended === null && s3.conn === null && s3.since <= now - L.queueLifetimeMs;
       if (tombstoneDone || abandoned && this.store.queueCount(s3.sid, "msg") + this.store.queueCount(s3.sid, "ci") === 0) {
-        this.store.deleteSession(s3.sid);
+        this.forget(s3, now);
         if (abandoned) forgotAbandoned = true;
       }
     }
@@ -141792,6 +141792,7 @@ var MeshRelay = class {
       if (sender) this.emit(sender, { t: "receipt", id: item.id, to: this.address(rcpt), status: "expired" });
     }
     this.store.pruneMessages(now - L.queueLifetimeMs);
+    this.store.pruneRetired(now - L.queueLifetimeMs);
     this.store.pruneJtis(now);
     this.store.pruneIdle(now);
     for (const inv of this.store.expiredInvites(now)) {
@@ -141998,6 +141999,8 @@ var MeshRelay = class {
       }
       return { ...own2, name: this.freeName(f7.device, name, sid) };
     }
+    const bound2 = this.store.retiredDevice(sid);
+    if (bound2 !== void 0 && bound2 !== f7.device) return "the session id is not available";
     const live = this.store.sessionsOf(f7.device).filter((s3) => s3.ended === null);
     const holder = live.find((s3) => s3.name === name);
     if (holder !== void 0 && holder.conn === null && holder.resume === hash2(f7.session.resume)) {
@@ -142080,9 +142083,19 @@ var MeshRelay = class {
   evict(s3, now) {
     this.fireIdle(s3, "offline", now);
     this.releaseAll(s3.sid, now);
-    this.store.deleteSession(s3.sid);
+    this.forget(s3, now);
     this.host.log("evicted", { device: s3.device, offlineMs: now - s3.since });
     this.pushPeers();
+  }
+  /**
+   * Deletes a session (`deleteSession`) and binds its sid to its device for as long as message
+   * rows can still name it: the sweep drops the binding with the same cutoff, after
+   * `pruneMessages`, so another device cannot take the sid and with it the old session's receipts
+   * (SPEC section 8).
+   */
+  forget(s3, now) {
+    this.store.retireSid(s3.sid, s3.device, now);
+    this.store.deleteSession(s3.sid);
   }
   /** `name`, or the first free `name-2`, `name-3`, ... on the device (ignoring session `self`). */
   freeName(device, name, self2) {
@@ -142252,7 +142265,7 @@ var MeshRelay = class {
       if (rooms.size > 0) this.store.trimHistory(L.roomHistoryBytesPerMesh);
     }
     if (accepted2.length > 0) {
-      const rcpts = new Set(prior?.rcpts);
+      const rcpts = new Set(prior?.rcpts.filter((sid) => this.store.getSession(sid) !== void 0));
       for (const t2 of accepted2) rcpts.add(t2.session.sid);
       this.store.putMessage({ id: f7.id, sender: s3.sid, at: now, rcpts: [...rcpts] });
     }
@@ -142446,7 +142459,7 @@ var MeshRelay = class {
       const c5 = this.connFor(s3);
       if (c5) this.shut(c5, this.host.getState(c5), CLOSE.revoked, "device revoked");
       this.releaseAll(s3.sid, now);
-      this.store.deleteSession(s3.sid);
+      this.forget(s3, now);
     }
     this.store.dropQueueFrom(device);
     this.store.dropChunksFrom(device);
@@ -142609,7 +142622,8 @@ var MeshRelay = class {
    * gets it, as it would have from the sweep. The holder is ending or gone, so it is not told.
    */
   releaseAll(sid, now) {
-    for (const l3 of this.store.leases()) if (l3.holder === sid) this.free(l3, l3.until <= now ? "expired" : "released", now, false);
+    const held2 = this.store.leases().filter((l3) => l3.holder === sid).sort((a5, b5) => a5.until - b5.until);
+    for (const l3 of held2) this.free(l3, l3.until <= now ? "expired" : "released", now, false);
   }
   leaseTo(s3, key3, status3, extra = {}) {
     const c5 = this.connFor(s3);
@@ -143187,6 +143201,17 @@ var MIGRATIONS = [
   {
     reader: 1,
     sql: [`ALTER TABLE idle ADD COLUMN fired TEXT`]
+  },
+  // Forgotten sids stay bound to their device (SPEC section 8, the session cap and section 7).
+  // Additive, so its reader stays 1: an older relay never reads the table, and runs as it did,
+  // without the binding. A sid forgotten before this step has no row, so it is bound to nothing.
+  {
+    reader: 1,
+    sql: [
+      `CREATE TABLE retired_sids (mesh TEXT NOT NULL, sid TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL,
+        PRIMARY KEY (mesh, sid))`,
+      `CREATE INDEX retired_sids_age ON retired_sids (mesh, at)`
+    ]
   }
 ];
 var SCHEMA_VERSION = MIGRATIONS.length;
@@ -143433,6 +143458,21 @@ var SqlStore = class {
   }
   sessionsOf(device) {
     return this.all(`SELECT ${SESSION_COLS} FROM sessions WHERE mesh = ? AND device = ? ORDER BY sid`, device).map(toSession);
+  }
+  retireSid(sid, device, at) {
+    this.run(
+      "INSERT INTO retired_sids (mesh, sid, device, at) VALUES (?, ?, ?, ?) ON CONFLICT (mesh, sid) DO UPDATE SET device = excluded.device, at = excluded.at",
+      sid,
+      device,
+      at
+    );
+  }
+  retiredDevice(sid) {
+    const r6 = this.one("SELECT device FROM retired_sids WHERE mesh = ? AND sid = ?", sid);
+    return r6 === void 0 ? void 0 : String(r6["device"]);
+  }
+  pruneRetired(before) {
+    this.run("DELETE FROM retired_sids WHERE mesh = ? AND at <= ?", before);
   }
   rekeySession(from, to) {
     const moves = [
@@ -146450,7 +146490,7 @@ async function held(ctx) {
   if (bulk) {
     if (arg !== void 0 || from !== void 0 && ctx.args.flags.get("all") === true) throw new SetupError(`usage: wim held ${action} <id> | --from <session@device | device> | --all`);
     personHere(ctx, `wim held ${action} ${from === void 0 ? "--all" : `--from ${from}`}`);
-    return decideBulk(ctx, files, action, from);
+    return decideBulk(ctx, files, action, from === void 0 ? void 0 : { label: from, filter: await fromFilter(files, from) });
   }
   if (arg === void 0) throw new SetupError(`usage: wim held ${action} <${action === "resume" ? "peer" : "id"}>`);
   if (action === "approve" || action === "refuse") {
@@ -146554,11 +146594,11 @@ async function decideSet(ctx, files, action, arg, set2, rules) {
   ctx.io.out("Anything held after this list was drawn stays held: wim held list shows it.");
   return 0;
 }
-async function decideBulk(ctx, files, action, from) {
+async function decideBulk(ctx, files, action, pick2) {
   const rules = await heldRules(files);
   const all = await listAllHeld(files, ctx.fsEnv);
-  const rows = from === void 0 ? all : all.filter(await fromFilter(files, from));
-  const source2 = from === void 0 ? "" : ` from ${sanitizeForDisplay(from)}`;
+  const rows = pick2 === void 0 ? all : all.filter(pick2.filter);
+  const source2 = pick2 === void 0 ? "" : ` from ${sanitizeForDisplay(pick2.label)}`;
   const keys = new Set(rows.map((r6) => setKey(r6, rules)));
   const sets = groupHeld(all.filter((r6) => keys.has(setKey(r6, rules))), rules);
   if (sets.length === 0) {
@@ -146592,13 +146632,15 @@ async function clearHeld(ctx, files, arg) {
   const device = flag2(ctx.args, "device");
   if (arg !== void 0 || ctx.args.flags.has("from") || all === (device !== void 0)) throw new SetupError(CLEAR_USAGE);
   personHere(ctx, `wim held clear ${device === void 0 ? "--all" : `--device ${sanitizeForDisplay(device)}`}`);
-  return decideBulk(ctx, files, "refuse", device === void 0 ? void 0 : await rosterDeviceName(files, device));
+  if (device === void 0) return decideBulk(ctx, files, "refuse", void 0);
+  const found2 = await rosterDevice(files, device);
+  return decideBulk(ctx, files, "refuse", { label: found2.name, filter: (row2) => row2.ci === void 0 && row2.device === found2.id });
 }
-async function rosterDeviceName(files, text2) {
+async function rosterDevice(files, text2) {
   const found2 = (await RosterBook.open(files)).current.devices.filter((d5) => d5.id === text2 || d5.name === text2);
   if (found2.length === 0) throw new SetupError(`no device ${sanitizeForDisplay(text2)} in this mesh, by id or name (wim devices list)`);
   if (found2.length > 1) throw new SetupError(`${sanitizeForDisplay(text2)} is one device's id and another's name: give the device id of the one to clear (wim devices list)`);
-  return found2[0].name;
+  return found2[0];
 }
 async function fromFilter(files, from) {
   const at = from.lastIndexOf("@");

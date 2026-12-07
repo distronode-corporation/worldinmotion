@@ -386,7 +386,10 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       expect(h.store.getSession(one.sid)).toBeDefined();
       expect(h.store.getSession(three.sid)).toBeDefined();
       expect(h.logs).toContainEqual({ event: "evicted", fields: { device: d.id, offlineMs: 3 * MIN } });
-      expect(root.conn.last("peers")["peers"].map((p: { address: string }) => p.address)).not.toContain("two@laptop");
+      const peers = root.conn.last("peers")["peers"].map((p: { address: string }) => p.address);
+      // The list goes out as `two` is forgotten, before `four` is admitted: the others stay in it.
+      expect(peers).toEqual(expect.arrayContaining(["one@laptop", "three@laptop"]));
+      expect(peers).not.toContain("two@laptop");
       // Then `three`, offline longest now; the forgotten `two` comes back as a new session, under
       // its own sid and name, and `one` makes room for it.
       h.now += MIN;
@@ -395,6 +398,47 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       const back = new Client(h, d, "two", { sid: two.sid, resume: two.resume });
       expect(back.connect()[0]).toMatchObject({ t: "ready", sid: two.sid, name: "two" });
       expect(h.store.getSession(one.sid)).toBeUndefined();
+    });
+
+
+    it("keeps a forgotten session's sid its device's: another device cannot take it, or its receipts", () => {
+      const w = pairOf(1);
+      const gone = new Client(w.h, w.d, "gone");
+      gone.connect();
+      const peer = new Client(w.h, w.s, "peer");
+      peer.connect();
+      // A message from `gone` whose receipt would route by its sid.
+      const sent = gone.send(["peer@server"])["id"] as string;
+      expect(sent).toEqual(expect.any(String));
+      w.h.drop(gone.conn);
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "next").connect()[0]).toMatchObject({ t: "ready" });
+      expect(w.h.store.getSession(gone.sid)).toBeUndefined();
+      // Another device presenting the forgotten sid is refused, so it never gets that receipt.
+      const thief = new Client(w.h, w.s, "thief", { sid: gone.sid });
+      expect(thief.connect()[0]).toMatchObject({ code: "unauthorized", message: "the session id is not available" });
+      peer.frame({ t: "receipt", id: sent, status: "delivered" });
+      expect(thief.conn.of("receipt")).toEqual([]);
+    });
+
+    it("drops a forgotten recipient from a message a retry merges into", () => {
+      const w = pairOf(1);
+      const gone = new Client(w.h, w.d, "gone");
+      gone.connect();
+      const peer = new Client(w.h, w.s, "peer");
+      peer.connect();
+      const f = peer.seal([gone.address]);
+      peer.frame(f);
+      gone.frame({ t: "ack", cursor: 1 });
+      w.h.drop(gone.conn);
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "next").connect()[0]).toMatchObject({ t: "ready" });
+      expect(w.h.store.getSession(gone.sid)).toBeUndefined();
+      expect(w.h.store.getMessage(f.id)!.rcpts).toEqual([gone.sid]);
+      // The retry's row lives a queue lifetime from now, past the forgotten sid's binding: it must
+      // not name that sid, or whoever took it later could answer for the message.
+      peer.frame(peer.seal([w.root.address], { id: f.id }));
+      expect(w.h.store.getMessage(f.id)!.rcpts).toEqual([w.root.sid]);
     });
 
     /** A device of cap `cap` on `laptop`, beside a `server` device for peers. */
@@ -808,6 +852,26 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
     h.advance(1);
     expect(h.store.getSession(a.sid)).toBeUndefined();
     expect(h.store.getSession(b.sid)).toBeUndefined();
+  });
+
+  it("keeps a sid the day's sweep forgot its device's until its messages are gone", () => {
+    const { h, a, b } = pair(kind);
+    h.drop(b.conn);
+    h.advance(DAY);
+    expect(h.store.getSession(b.sid)).toBeUndefined();
+    // Another device is refused the sid; its own device may come back under it.
+    expect(new Client(h, a.d, "thief", { sid: b.sid }).connect()[0]).toMatchObject({ code: "unauthorized", message: "the session id is not available" });
+    expect(new Client(h, b.d, "reviewer", { sid: b.sid }).connect()[0]).toMatchObject({ t: "ready", sid: b.sid });
+    // A tombstone the sweep forgets is bound too, and a binding ends a queue lifetime later.
+    const ended = new Client(h, a.d, "ended");
+    ended.connect();
+    ended.frame({ t: "bye", ended: true });
+    h.advance(DAY);
+    expect(h.store.getSession(ended.sid)).toBeUndefined();
+    expect(new Client(h, b.d, "thief", { sid: ended.sid }).connect()[0]).toMatchObject({ code: "unauthorized" });
+    h.advance(DAY);
+    expect(h.store.retiredDevice(ended.sid)).toBeUndefined();
+    expect(new Client(h, b.d, "late", { sid: ended.sid }).connect()[0]).toMatchObject({ t: "ready", sid: ended.sid });
   });
 
   it("pushes peers without a forgotten session when the sweep drops it", () => {

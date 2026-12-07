@@ -10,6 +10,13 @@ so the forgotten session stayed in other sessions' lists until something else ch
 Only the relay changes, and `peers` is a frame every client already handles, so this is a
 `wim/1` change.
 
+Version note, unreleased: section 8 binds a `sid` the relay forgot to its device for the queue
+lifetime, and refuses another device's `auth` that presents it with `unauthorized`. Before, any
+device could take a forgotten sid, and with it the receipts still routed by it. Clients choose
+random sids and never present another device's, so every existing client and relay is compatible
+and this is a `wim/1` change. A relay that upgrades binds the sids it forgets from then on; a sid
+it forgot before has no binding.
+
 Version note, unreleased: section 8 lets a relay make room when a device is at its session
 cap (section 9): instead of refusing `auth` with `limited`, it forgets the device's session that
 has been offline longest, among those offline for at least the idle notice grace period that
@@ -896,7 +903,9 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   (section 14): the first waiter whose wait was still running then gets it, and a waiter whose
   wait ended first is told `expired`; it leaves its rooms, its name,
   card, idle notices and resume hash go with it, and every connected session gets a new `peers`
-  list. Later sends to its address get `unknown`. A process that returns with the forgotten `sid`
+  list. Later sends to its address get `unknown`, or `ended` while a tombstone of any session
+  under that name is within its 24 hours (section 7): a tombstone answers first. A
+  process that returns with the forgotten `sid`
   gets a new session under that sid (its name if free, else `name-N`), in no room: it does not
   get its rooms back and joins them again itself. Its cursors continue after the
   `resume.cursor` it sends: `ready.cursor` is that cursor and the first delivery takes the next,
@@ -908,6 +917,11 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
 - A `sid` that is already online on another connection is taken over by the new connection only
   when the resume proof also matches (`hash(session.resume)` equals the stored one); otherwise the
   new `auth` is refused with `unauthorized`.
+- A `sid` the relay forgot (the 24-hour sweep in section 7, the session cap above, or a
+  revocation) stays bound to its device until the messages that name it as sender or recipient,
+  which could still route receipts by it, are gone (a queue lifetime after it was forgotten). An
+  `auth` from another device presenting it is refused with `unauthorized`; its own device may take
+  it as a new session. A sender's retry of a message keeps only the recipients that still exist.
 - The relay answers `{ "t": "ready", "sid": "...", "name": "...", "cursor": <last acked>,
   "roster": <newest roster>, "more": <true when rosters exist between the pin and the newest>,
   "peers": [...] }` and then sends every queued message after `resume.cursor`. A client whose pin

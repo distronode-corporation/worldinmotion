@@ -50,6 +50,8 @@ export function nextStoreDue(db: SqlDb, mesh: string, L: Limits): number | undef
     ],
     ["SELECT MIN(queuedAt) + ? AS due FROM queue WHERE mesh = ?", Q, mesh],
     ["SELECT MIN(at) + ? AS due FROM messages WHERE mesh = ?", Q, mesh],
+    // A forgotten sid's binding goes with the same cutoff as the messages (SPEC section 8).
+    ["SELECT MIN(at) + ? AS due FROM retired_sids WHERE mesh = ?", Q, mesh],
     ["SELECT MIN(exp) AS due FROM idle WHERE mesh = ?", mesh],
     // A session offline with a notice armed on it fires that notice once it has been offline the
     // grace period (a fired notice waits for its subscriber's `ready`, and lapses at `exp` above).
