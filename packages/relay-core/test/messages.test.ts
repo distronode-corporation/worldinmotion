@@ -529,6 +529,30 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       expect(waiter.conn.of("lease").at(-1)).toMatchObject({ key, status: "granted", holder: "waiter@server" });
     });
 
+    it("ends a session whose lease ran out but was not swept yet without a notice on its closing socket", () => {
+      const w = world(kind, ["laptop", "server"]);
+      const holder = new Client(w.h, w.members[0]!, "holder");
+      const waiter = new Client(w.h, w.members[1]!, "waiter");
+      holder.connect();
+      waiter.connect();
+      const key = leaseKey(MESH, "deploy");
+      expect(holder.frame({ t: "lease.acquire", key, ttl: MIN })[0]).toMatchObject({ t: "lease", status: "granted" });
+      waiter.frame({ t: "lease.acquire", key, ttl: 10 * MIN, wait: true });
+      w.h.now += MIN;
+      // As on Cloudflare: a socket the relay closed is still listed by the host, and a send on it throws.
+      const sock = holder.conn;
+      sock.close = (code, reason) => void (sock.closed = { code, reason });
+      sock.send = (text) => {
+        if (sock.closed !== undefined) throw new TypeError("send after close");
+        sock.sent.push(text);
+      };
+      sock.take();
+      holder.frame({ t: "bye", ended: true });
+      expect(sock.of("lease")).toEqual([]);
+      expect(w.h.store.getSession(holder.sid)).toMatchObject({ ended: w.h.now });
+      expect(waiter.conn.of("lease").at(-1)).toMatchObject({ key, status: "granted", holder: "waiter@server" });
+    });
+
     it("refuses when forgetting one would not make room: over the device cap, or the mesh over its own", () => {
       const lowered = (limits: Record<string, number>) => {
         const { h, d } = full();

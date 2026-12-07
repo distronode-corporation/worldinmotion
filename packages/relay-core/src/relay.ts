@@ -1201,11 +1201,12 @@ export class MeshRelay {
    * Ends a lease: tells the holder (on expiry) and the watchers, then hands it to the first waiter
    * still waiting when it ended. An expired lease ended at its `until`, which the sweep may see up
    * to a second late: a waiter whose wait reached `until` was still waiting then (SPEC section 14:
-   * `expired` only if the waiter's own wait passes first).
+   * `expired` only if the waiter's own wait passes first). `tellHolder` is false when the holder
+   * is ending or being forgotten: its socket may already be closed, and it needs no notice.
    */
-  private free(l: LeaseRow, why: "released" | "expired", now: number): void {
+  private free(l: LeaseRow, why: "released" | "expired", now: number, tellHolder = true): void {
     this.store.deleteLease(l.key);
-    if (why === "expired") this.leaseTo(this.store.getSession(l.holder), l.key, "expired", { token: l.token });
+    if (why === "expired" && tellHolder) this.leaseTo(this.store.getSession(l.holder), l.key, "expired", { token: l.token });
     for (const w of this.store.watchesFor(l.key)) {
       this.store.deleteWatch(w.key, w.sid);
       if (w.exp > now) this.leaseTo(this.store.getSession(w.sid), l.key, why);
@@ -1237,10 +1238,10 @@ export class MeshRelay {
   /**
    * Ends every lease a session holds, handing each to its next waiter. A lease already past its
    * `until` ended then, not now, so it is freed as expired: a waiter still waiting at `until`
-   * gets it, as it would have from the sweep.
+   * gets it, as it would have from the sweep. The holder is ending or gone, so it is not told.
    */
   private releaseAll(sid: string, now: number): void {
-    for (const l of this.store.leases()) if (l.holder === sid) this.free(l, l.until <= now ? "expired" : "released", now);
+    for (const l of this.store.leases()) if (l.holder === sid) this.free(l, l.until <= now ? "expired" : "released", now, false);
   }
 
   private leaseTo(s: SessionRow | undefined, key: string, status: LeaseStatus, extra: Record<string, unknown> = {}): void {

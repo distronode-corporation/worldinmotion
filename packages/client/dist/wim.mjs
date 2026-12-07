@@ -142017,11 +142017,12 @@ var MeshRelay = class {
    * Ends a lease: tells the holder (on expiry) and the watchers, then hands it to the first waiter
    * still waiting when it ended. An expired lease ended at its `until`, which the sweep may see up
    * to a second late: a waiter whose wait reached `until` was still waiting then (SPEC section 14:
-   * `expired` only if the waiter's own wait passes first).
+   * `expired` only if the waiter's own wait passes first). `tellHolder` is false when the holder
+   * is ending or being forgotten: its socket may already be closed, and it needs no notice.
    */
-  free(l3, why, now) {
+  free(l3, why, now, tellHolder = true) {
     this.store.deleteLease(l3.key);
-    if (why === "expired") this.leaseTo(this.store.getSession(l3.holder), l3.key, "expired", { token: l3.token });
+    if (why === "expired" && tellHolder) this.leaseTo(this.store.getSession(l3.holder), l3.key, "expired", { token: l3.token });
     for (const w of this.store.watchesFor(l3.key)) {
       this.store.deleteWatch(w.key, w.sid);
       if (w.exp > now) this.leaseTo(this.store.getSession(w.sid), l3.key, why);
@@ -142050,10 +142051,10 @@ var MeshRelay = class {
   /**
    * Ends every lease a session holds, handing each to its next waiter. A lease already past its
    * `until` ended then, not now, so it is freed as expired: a waiter still waiting at `until`
-   * gets it, as it would have from the sweep.
+   * gets it, as it would have from the sweep. The holder is ending or gone, so it is not told.
    */
   releaseAll(sid, now) {
-    for (const l3 of this.store.leases()) if (l3.holder === sid) this.free(l3, l3.until <= now ? "expired" : "released", now);
+    for (const l3 of this.store.leases()) if (l3.holder === sid) this.free(l3, l3.until <= now ? "expired" : "released", now, false);
   }
   leaseTo(s3, key3, status3, extra = {}) {
     const c5 = this.connFor(s3);
