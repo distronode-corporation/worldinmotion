@@ -44,7 +44,7 @@ import {
   type SendResult,
 } from "@worldinmotion/protocol";
 import type { RdvOutcome, RdvPut } from "./rdv.ts";
-import type { LeaseRow, MeshStore, RoomRow, SessionRow } from "./store.ts";
+import type { IdleRow, LeaseRow, MeshStore, RoomRow, SessionRow } from "./store.ts";
 
 /** One client connection, as the host's transport presents it. */
 export type Conn = {
@@ -610,28 +610,56 @@ export class MeshRelay {
   }
 
   /**
-   * The session a full device gives up for a new one (SPEC section 8, the session cap): the one
-   * offline longest, among those offline for at least the idle grace period with nothing queued
-   * for them (messages or CI notices). A connected, ended or just-dropped session, or one with
-   * something still to deliver, is never chosen. `live` holds the device's sessions not ended.
+   * The session a full device gives up for a new one (SPEC section 8, the session cap). Eligible:
+   * offline for at least the idle grace period, and holding nothing back (`holdsBack`). Among
+   * those, sessions in no room go first, then the rest; in each tier the one offline longest,
+   * and on a tie (a restart stamps every dropped session with the same `since`) the lowest sid,
+   * so every store picks the same one. `live` holds the device's sessions not ended.
    */
   private evictable(live: SessionRow[], now: number): SessionRow | undefined {
     const settled = now - this.limits.idleOfflineGraceMs;
-    let oldest: SessionRow | undefined;
+    const rank = (s: SessionRow): [number, number, string] => [this.store.roomsOf(s.sid).length > 0 ? 1 : 0, s.since, s.sid];
+    let best: SessionRow | undefined;
+    let bestRank: [number, number, string] | undefined;
     for (const s of live) {
-      if (s.conn !== null || s.since > settled || (oldest !== undefined && s.since >= oldest.since)) continue;
-      if (this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") > 0) continue;
-      oldest = s;
+      if (s.conn !== null || s.since > settled || this.holdsBack(s, now)) continue;
+      const r = rank(s);
+      if (bestRank === undefined || r[0] < bestRank[0] || (r[0] === bestRank[0] && (r[1] < bestRank[1] || (r[1] === bestRank[1] && r[2] < bestRank[2])))) {
+        best = s;
+        bestRank = r;
+      }
     }
-    return oldest;
+    return best;
   }
 
   /**
-   * Forgets an evictable session: its leases go to their waiters, then the row goes with its
-   * rooms, card, notices and resume hash, and every connected session gets the new peer list. A
-   * process that later returns with its sid is a new session (its name if free, else `name-N`).
+   * What keeps an offline session from being forgotten: a message or CI notice queued for it; a
+   * lease it holds that has not reached its `until` (a lease survives a disconnect until then,
+   * SPEC section 14; one already run out is freed as expired with the session); an idle notice
+   * that fired while its subscriber was offline and is held for that subscriber's next `ready`,
+   * whether this session is the subscriber or the session the notice is about; or a notice armed
+   * on it whose subscriber is offline, which forgetting it would fire into a held notice and lose.
+   */
+  private holdsBack(s: SessionRow, now: number): boolean {
+    if (this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") > 0) return true;
+    if (this.store.leases().some((l) => l.holder === s.sid && l.until > now)) return true;
+    const live = (r: IdleRow) => r.exp > now;
+    if (this.store.idleBy(s.sid).filter(live).some((r) => r.fired !== null)) return true;
+    return this.store
+      .idleFor(s.sid)
+      .filter(live)
+      .some((r) => r.fired !== null || this.connFor(this.store.getSession(r.sub)) === undefined);
+  }
+
+  /**
+   * Forgets an evictable session: the notices armed on it fire (it has been offline for the grace
+   * period, and only subscribers online now can be armed on it, see `holdsBack`), its leases go to
+   * their waiters, then the row goes with its rooms, card, notices and resume hash, and every
+   * connected session gets the new peer list. A process that later returns with its sid is a new
+   * session (its name if free, else `name-N`), in no room.
    */
   private evict(s: SessionRow, now: number): void {
+    this.fireIdle(s, "offline", now);
     this.releaseAll(s.sid, now);
     this.store.deleteSession(s.sid);
     this.host.log("evicted", { device: s.device, offlineMs: now - s.since });

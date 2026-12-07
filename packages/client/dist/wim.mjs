@@ -141503,27 +141503,51 @@ var MeshRelay = class {
     };
   }
   /**
-   * The session a full device gives up for a new one (SPEC section 8, the session cap): the one
-   * offline longest, among those offline for at least the idle grace period with nothing queued
-   * for them (messages or CI notices). A connected, ended or just-dropped session, or one with
-   * something still to deliver, is never chosen. `live` holds the device's sessions not ended.
+   * The session a full device gives up for a new one (SPEC section 8, the session cap). Eligible:
+   * offline for at least the idle grace period, and holding nothing back (`holdsBack`). Among
+   * those, sessions in no room go first, then the rest; in each tier the one offline longest,
+   * and on a tie (a restart stamps every dropped session with the same `since`) the lowest sid,
+   * so every store picks the same one. `live` holds the device's sessions not ended.
    */
   evictable(live, now) {
     const settled = now - this.limits.idleOfflineGraceMs;
-    let oldest;
+    const rank = (s3) => [this.store.roomsOf(s3.sid).length > 0 ? 1 : 0, s3.since, s3.sid];
+    let best;
+    let bestRank;
     for (const s3 of live) {
-      if (s3.conn !== null || s3.since > settled || oldest !== void 0 && s3.since >= oldest.since) continue;
-      if (this.store.queueCount(s3.sid, "msg") + this.store.queueCount(s3.sid, "ci") > 0) continue;
-      oldest = s3;
+      if (s3.conn !== null || s3.since > settled || this.holdsBack(s3, now)) continue;
+      const r6 = rank(s3);
+      if (bestRank === void 0 || r6[0] < bestRank[0] || r6[0] === bestRank[0] && (r6[1] < bestRank[1] || r6[1] === bestRank[1] && r6[2] < bestRank[2])) {
+        best = s3;
+        bestRank = r6;
+      }
     }
-    return oldest;
+    return best;
   }
   /**
-   * Forgets an evictable session: its leases go to their waiters, then the row goes with its
-   * rooms, card, notices and resume hash, and every connected session gets the new peer list. A
-   * process that later returns with its sid is a new session (its name if free, else `name-N`).
+   * What keeps an offline session from being forgotten: a message or CI notice queued for it; a
+   * lease it holds that has not reached its `until` (a lease survives a disconnect until then,
+   * SPEC section 14; one already run out is freed as expired with the session); an idle notice
+   * that fired while its subscriber was offline and is held for that subscriber's next `ready`,
+   * whether this session is the subscriber or the session the notice is about; or a notice armed
+   * on it whose subscriber is offline, which forgetting it would fire into a held notice and lose.
+   */
+  holdsBack(s3, now) {
+    if (this.store.queueCount(s3.sid, "msg") + this.store.queueCount(s3.sid, "ci") > 0) return true;
+    if (this.store.leases().some((l3) => l3.holder === s3.sid && l3.until > now)) return true;
+    const live = (r6) => r6.exp > now;
+    if (this.store.idleBy(s3.sid).filter(live).some((r6) => r6.fired !== null)) return true;
+    return this.store.idleFor(s3.sid).filter(live).some((r6) => r6.fired !== null || this.connFor(this.store.getSession(r6.sub)) === void 0);
+  }
+  /**
+   * Forgets an evictable session: the notices armed on it fire (it has been offline for the grace
+   * period, and only subscribers online now can be armed on it, see `holdsBack`), its leases go to
+   * their waiters, then the row goes with its rooms, card, notices and resume hash, and every
+   * connected session gets the new peer list. A process that later returns with its sid is a new
+   * session (its name if free, else `name-N`), in no room.
    */
   evict(s3, now) {
+    this.fireIdle(s3, "offline", now);
     this.releaseAll(s3.sid, now);
     this.store.deleteSession(s3.sid);
     this.host.log("evicted", { device: s3.device, offlineMs: now - s3.since });

@@ -6,8 +6,9 @@ hold a WebSocket and do the crypto below can be a peer.
 
 Version note, unreleased: section 8 lets a relay make room when a device is at its session
 cap (section 9): instead of refusing `auth` with `limited`, it forgets the device's session that
-has been offline longest, among those offline for at least the idle notice grace period with
-nothing queued for them, and admits the new one. Before, sessions that kept coming and going
+has been offline longest, among those offline for at least the idle notice grace period that
+hold nothing back (no queued message or notice, no running lease, no idle notice held or owed;
+sessions in no room first), and admits the new one. Before, sessions that kept coming and going
 held the cap for a day and the device could not connect at all. Only the relay changes, and a
 client whose session was forgotten that later returns with its sid gets a new session, as after
 the 24-hour sweep, so every existing client and relay is compatible and this is a `wim/1` change.
@@ -871,22 +872,27 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
 - **The session cap.** A device holds at most the per-device number of sessions that have not
   ended (section 9), and a mesh the per-mesh number. A new session (an `auth` whose `sid` the relay
   does not hold, and that takes over no offline holder's name) on a device at its cap is admitted
-  only if the relay forgets one of that device's sessions first: the one offline longest among
-  those that are offline, have been offline for at least the idle notice grace period (section 9),
-  and have no message and no CI notice queued. A connected session, one that went offline less
-  than the grace period ago, and one with anything still to deliver are never forgotten. The
-  forgotten session's leases pass to their waiters (section 14), it leaves its rooms, its name,
+  only if the relay forgets one of that device's sessions first. A session can be forgotten only
+  if it is offline, has been offline for at least the idle notice grace period (section 9), and
+  holds nothing back: no message and no CI notice queued for it; no lease whose `until` has not
+  passed (a lease outlives a disconnect until then, section 14); no idle notice held for it, and
+  none held about it for a subscriber; and no notice armed on it by a subscriber that is offline.
+  The offline holder of the name the new session asks for is never forgotten for it. Among those
+  that can be forgotten, one in no room goes before one in a room; within each, the one offline
+  longest, and on equal times the lowest `sid`. A connected session, one that went offline less
+  than the grace period ago, and one that holds anything back are never forgotten. When a
+  session is forgotten, the notices armed on it fire (`why: "offline"`), its leases that reached
+  their `until` pass to their waiters as expired (section 14), it leaves its rooms, its name,
   card, idle notices and resume hash go with it, and every connected session gets a new `peers`
-  list. Later sends to its address get `unknown`. A process that
-  returns with the forgotten `sid` gets a new session under that sid (its name if free, else
-  `name-N`), whose cursors continue after the `resume.cursor` it sends: `ready.cursor` is that
-  cursor and the first delivery takes the next, so an old cursor never acknowledges a message
-  the process has not received. A new session's `auth` with a `resume.cursor` above 2^52 is
-  refused with `unauthorized`. The offline holder of the name the new session asks for is never
-  the session forgotten for it. A lease the forgotten session held that had already reached its
-  `until` is freed as expired, not released (section 14). When no session qualifies, or forgetting one would still leave the device or the
-  mesh at or over its cap, `auth` is refused with `error { code: "limited" }`. A client that
-  ends a session for good says `bye { ended: true }`, which frees its place at once.
+  list. Later sends to its address get `unknown`. A process that returns with the forgotten `sid`
+  gets a new session under that sid (its name if free, else `name-N`), in no room: it does not
+  get its rooms back and joins them again itself. Its cursors continue after the
+  `resume.cursor` it sends: `ready.cursor` is that cursor and the first delivery takes the next,
+  so an old cursor never acknowledges a message the process has not received. A new session's
+  `auth` with a `resume.cursor` above 2^52 is refused with `unauthorized`. When no session
+  qualifies, or forgetting one would still leave the device or the mesh at or over its cap,
+  `auth` is refused with `error { code: "limited" }`. A client that ends a session for good says
+  `bye { ended: true }`, which frees its place at once.
 - A `sid` that is already online on another connection is taken over by the new connection only
   when the resume proof also matches (`hash(session.resume)` equals the stored one); otherwise the
   new `auth` is refused with `unauthorized`.

@@ -31,7 +31,10 @@ body line with a bracket.
   section 8 describes the rule; no client change is needed. A process that comes back to a
   forgotten session continues its cursors after the one it holds, so an old cursor cannot drop a
   message it never received; the offline holder of the name a newcomer asks for is never the one
-  forgotten; and a forgotten lease that had already run out is handed on as expired. (#225)
+  forgotten; and a forgotten lease that had already run out is handed on as expired. A session
+  is never forgotten while it holds a lease still running or an idle notice is held for it or
+  about it; notices armed on it fire as it goes; sessions in no room go before those in rooms;
+  and a process that comes back to a forgotten session rejoins its rooms itself. (#225)
 - VS Code: the Held view's approve and refuse dialog lists at most 10 items (the first five
   and the last five). Before, a large set (217 in the report) made the dialog taller than the
   screen and pushed its buttons out of reach. A new Show all button opens every item in an
