@@ -573,7 +573,13 @@ export class MeshRelay {
       return { ...holder, sid };
     }
     const meshLive = this.store.sessions().filter((s) => s.ended === null).length;
-    if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) return "limited";
+    if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) {
+      // A device at its cap makes room by forgetting one of its dead sessions, which counts on
+      // both caps; without one the device would stay locked out until the sweep's day (#225).
+      const dead = live.length === this.limits.sessionsPerDevice && meshLive <= this.limits.sessionsPerMesh ? this.evictable(live, now) : undefined;
+      if (dead === undefined) return "limited";
+      this.evict(dead, now);
+    }
     return {
       sid,
       device: f.device,
@@ -589,6 +595,35 @@ export class MeshRelay {
       nextCursor: 1,
       ci: false,
     };
+  }
+
+  /**
+   * The session a full device gives up for a new one (SPEC section 8, the session cap): the one
+   * offline longest, among those offline for at least the idle grace period with nothing queued
+   * for them (messages or CI notices). A connected, ended or just-dropped session, or one with
+   * something still to deliver, is never chosen. `live` holds the device's sessions not ended.
+   */
+  private evictable(live: SessionRow[], now: number): SessionRow | undefined {
+    const settled = now - this.limits.idleOfflineGraceMs;
+    let oldest: SessionRow | undefined;
+    for (const s of live) {
+      if (s.conn !== null || s.since > settled || (oldest !== undefined && s.since >= oldest.since)) continue;
+      if (this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") > 0) continue;
+      oldest = s;
+    }
+    return oldest;
+  }
+
+  /**
+   * Forgets an evictable session as the sweep forgets one abandoned for a day: its leases go to
+   * their waiters, then the row goes with its rooms, card, notices and resume hash. A process that
+   * later returns with its sid is a new session (its name if free, else `name-N`).
+   */
+  private evict(s: SessionRow, now: number): void {
+    this.releaseAll(s.sid, now);
+    this.store.deleteSession(s.sid);
+    this.host.log("evicted", { device: s.device, offlineMs: now - s.since });
+    this.pushPeers();
   }
 
   /** `name`, or the first free `name-2`, `name-3`, ... on the device (ignoring session `self`). */

@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { CLOSE, b64u, randomBytes, ulid } from "@worldinmotion/protocol";
+import { CLOSE, b64u, leaseKey, randomBytes, ulid } from "@worldinmotion/protocol";
 import { describe, expect, it } from "vitest";
-import { Client, Harness, KINDS, world } from "./helpers.ts";
+import { Client, Harness, KINDS, MESH, world } from "./helpers.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -352,6 +352,120 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
     const extra = new Client(w.h, w.admin, "extra");
     extra.connect();
     expect(extra.conn.closed?.code).toBe(CLOSE.limited);
+  });
+
+  describe("a device at its session cap forgets a dead session (#225)", () => {
+    const CAP = { limits: { sessionsPerDevice: 3, sessionsPerMesh: 6 } };
+
+    /** A device at its cap of 3: sessions that went offline at T, T+1 min and T+2 min. */
+    function full() {
+      const w = world(kind, ["laptop"], CAP);
+      const d = w.members[0]!;
+      const gone = ["one", "two", "three"].map((name) => {
+        const c = new Client(w.h, d, name);
+        c.connect();
+        w.h.drop(c.conn);
+        w.h.now += MIN;
+        return c;
+      });
+      return { ...w, d, gone };
+    }
+
+    it("forgets the session offline longest, frees its name, and tells the peers", () => {
+      const { h, d, gone, root } = full();
+      const [one, two, three] = gone as [Client, Client, Client];
+      // `one` comes back and drops again, so it is now the newest offline, though created first.
+      const again = new Client(h, d, "one", { sid: one.sid, resume: one.resume });
+      again.connect();
+      h.drop(again.conn);
+      h.now += MIN;
+      root.conn.take();
+      const four = new Client(h, d, "four");
+      expect(four.connect()[0]).toMatchObject({ t: "ready", name: "four" });
+      expect(h.store.getSession(two.sid)).toBeUndefined();
+      expect(h.store.getSession(one.sid)).toBeDefined();
+      expect(h.store.getSession(three.sid)).toBeDefined();
+      expect(h.logs).toContainEqual({ event: "evicted", fields: { device: d.id, offlineMs: 3 * MIN } });
+      expect(root.conn.last("peers")["peers"].map((p: { address: string }) => p.address)).not.toContain("two@laptop");
+      // Then `three`, offline longest now; the forgotten `two` comes back as a new session, under
+      // its own sid and name, and `one` makes room for it.
+      h.now += MIN;
+      expect(new Client(h, d, "five").connect()[0]).toMatchObject({ t: "ready", name: "five" });
+      expect(h.store.getSession(three.sid)).toBeUndefined();
+      const back = new Client(h, d, "two", { sid: two.sid, resume: two.resume });
+      expect(back.connect()[0]).toMatchObject({ t: "ready", sid: two.sid, name: "two" });
+      expect(h.store.getSession(one.sid)).toBeUndefined();
+    });
+
+    it("hands a forgotten session's lease to its waiter, and drops it from its rooms", () => {
+      const w = world(kind, ["laptop", "server"], { limits: { sessionsPerDevice: 1, sessionsPerMesh: 6 } });
+      const old = new Client(w.h, w.members[0]!, "old");
+      const waiter = new Client(w.h, w.members[1]!, "waiter");
+      old.connect();
+      waiter.connect();
+      const key = leaseKey(MESH, "deploy");
+      old.frame({ t: "room.join", room: "ops" });
+      expect(old.frame({ t: "lease.acquire", key, ttl: 10 * MIN })[0]).toMatchObject({ t: "lease", status: "granted" });
+      // A wait answers nothing until the lease is free.
+      expect(waiter.frame({ t: "lease.acquire", key, ttl: 10 * MIN, wait: true })).toEqual([]);
+      w.h.drop(old.conn);
+      w.h.now += MIN;
+      new Client(w.h, w.members[0]!, "new").connect();
+      expect(waiter.conn.of("lease").at(-1)).toMatchObject({ key, status: "granted", holder: "waiter@server" });
+      expect(w.h.store.members("ops")).toEqual([]);
+    });
+
+    it("forgets none that is connected, ended, offline under the grace period, or has messages or CI notices queued", () => {
+      const w = world(kind, ["laptop", "server"], { limits: { sessionsPerDevice: 5, sessionsPerMesh: 12 } });
+      const d = w.members[0]!;
+      const sender = new Client(w.h, w.members[1]!, "sender");
+      sender.connect();
+      const at = (name: string) => {
+        const c = new Client(w.h, d, name);
+        c.connect();
+        return c;
+      };
+      at("online");
+      const ended = at("ended");
+      ended.frame({ t: "bye", ended: true });
+      const mail = at("mail");
+      w.h.drop(mail.conn);
+      sender.send([mail.address]);
+      const ci = at("ci");
+      w.h.drop(ci.conn);
+      w.h.store.enqueue({ sid: ci.sid, cur: 1, id: ulid(), kind: "ci", fromDevice: "gh~1", queuedAt: w.h.now, bytes: 2, msg: "{}" });
+      w.h.now += MIN;
+      const recent = at("recent");
+      w.h.now += MIN - 1;
+      w.h.drop(recent.conn);
+      w.h.now += MIN - 1;
+      // Five not ended: online, mail, ci, recent, and this one, online too.
+      at("fifth");
+      const refused = new Client(w.h, d, "sixth");
+      expect(refused.connect()[0]).toMatchObject({ code: "limited", ref: "auth" });
+      for (const c of [ended, mail, ci, recent]) expect(w.h.store.getSession(c.sid)).toBeDefined();
+      // A minute after it dropped, the recent session has settled and is the one forgotten.
+      w.h.now += 1;
+      expect(new Client(w.h, d, "sixth").connect()[0]).toMatchObject({ t: "ready", name: "sixth" });
+      expect(w.h.store.getSession(recent.sid)).toBeUndefined();
+      for (const c of [ended, mail, ci]) expect(w.h.store.getSession(c.sid)).toBeDefined();
+    });
+
+    it("refuses when forgetting one would not make room: over the device cap, or the mesh over its own", () => {
+      const lowered = (limits: Record<string, number>) => {
+        const { h, d } = full();
+        const relay = new Harness(h.store, { limits: { ...CAP.limits, ...limits } });
+        relay.now = h.now;
+        return { h: relay, d };
+      };
+      const over = lowered({ sessionsPerDevice: 2 });
+      expect(new Client(over.h, over.d, "four").connect()[0]).toMatchObject({ code: "limited" });
+      const crowded = lowered({ sessionsPerMesh: 3 });
+      expect(new Client(crowded.h, crowded.d, "four").connect()[0]).toMatchObject({ code: "limited" });
+      // At exactly both caps, one dead session makes room on both counts.
+      const both = lowered({ sessionsPerMesh: 4 });
+      expect(new Client(both.h, both.d, "four").connect()[0]).toMatchObject({ t: "ready" });
+    });
   });
 
   it("renames, refuses a name another session holds, and accepts its own name", () => {

@@ -141478,7 +141478,11 @@ var MeshRelay = class {
       return { ...holder, sid };
     }
     const meshLive = this.store.sessions().filter((s3) => s3.ended === null).length;
-    if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) return "limited";
+    if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) {
+      const dead = live.length === this.limits.sessionsPerDevice && meshLive <= this.limits.sessionsPerMesh ? this.evictable(live, now) : void 0;
+      if (dead === void 0) return "limited";
+      this.evict(dead, now);
+    }
     return {
       sid,
       device: f7.device,
@@ -141494,6 +141498,33 @@ var MeshRelay = class {
       nextCursor: 1,
       ci: false
     };
+  }
+  /**
+   * The session a full device gives up for a new one (SPEC section 8, the session cap): the one
+   * offline longest, among those offline for at least the idle grace period with nothing queued
+   * for them (messages or CI notices). A connected, ended or just-dropped session, or one with
+   * something still to deliver, is never chosen. `live` holds the device's sessions not ended.
+   */
+  evictable(live, now) {
+    const settled = now - this.limits.idleOfflineGraceMs;
+    let oldest;
+    for (const s3 of live) {
+      if (s3.conn !== null || s3.since > settled || oldest !== void 0 && s3.since >= oldest.since) continue;
+      if (this.store.queueCount(s3.sid, "msg") + this.store.queueCount(s3.sid, "ci") > 0) continue;
+      oldest = s3;
+    }
+    return oldest;
+  }
+  /**
+   * Forgets an evictable session as the sweep forgets one abandoned for a day: its leases go to
+   * their waiters, then the row goes with its rooms, card, notices and resume hash. A process that
+   * later returns with its sid is a new session (its name if free, else `name-N`).
+   */
+  evict(s3, now) {
+    this.releaseAll(s3.sid, now);
+    this.store.deleteSession(s3.sid);
+    this.host.log("evicted", { device: s3.device, offlineMs: now - s3.since });
+    this.pushPeers();
   }
   /** `name`, or the first free `name-2`, `name-3`, ... on the device (ignoring session `self`). */
   freeName(device, name, self2) {

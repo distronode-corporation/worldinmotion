@@ -4,6 +4,14 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 8 lets a relay make room when a device is at its session
+cap (section 9): instead of refusing `auth` with `limited`, it forgets the device's session that
+has been offline longest, among those offline for at least the idle notice grace period with
+nothing queued for them, and admits the new one. Before, sessions that kept coming and going
+held the cap for a day and the device could not connect at all. Only the relay changes, and a
+client whose session was forgotten that later returns with its sid gets a new session, as after
+the 24-hour sweep, so every existing client and relay is compatible and this is a `wim/1` change.
+
 Version note, unreleased: section 6 says that the bound of 64 parked messages (step 2, and the
 table in section 9) is per mesh on the receiving device, counted across all of its sessions; the
 reference client held 64 per session. Receiver state only, so every existing client and relay is
@@ -794,7 +802,8 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
 - When a roster revokes a device, the relay purges that device's sessions, the queues of its
   sessions, messages it sent that are still queued for others, its blob chunks and its invites.
 - An offline session, with its name and queue, is kept for 24 hours after it went offline, and
-  for as long as its queue is not empty. A session that said `bye` leaves a tombstone (so sends to
+  for as long as its queue is not empty, unless its device reaches the session cap first (section
+  8, the session cap). A session that said `bye` leaves a tombstone (so sends to
   it get `ended`) for 24 hours.
 
 ## 8. Connection
@@ -857,6 +866,20 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   refused with `name_taken`. The relay answers with the name actually assigned. (Informative: a
   client on the same device that holds the offline session's sid and resume secret may claim its
   name by connecting with them; this needs no other frame.)
+- **The session cap.** A device holds at most the per-device number of sessions that have not
+  ended (section 9), and a mesh the per-mesh number. A new session (an `auth` whose `sid` the relay
+  does not hold, and that takes over no offline holder's name) on a device at its cap is admitted
+  only if the relay forgets one of that device's sessions first: the one offline longest among
+  those that are offline, have been offline for at least the idle notice grace period (section 9),
+  and have no message and no CI notice queued. A connected session, one that went offline less
+  than the grace period ago, and one with anything still to deliver are never forgotten. The
+  forgotten session goes as the 24-hour sweep would take it: its leases pass to their waiters
+  (section 14), and it leaves its rooms; its name, card, idle notices and resume hash go with it,
+  and peers get a new `peers` list. Later sends to its address get `unknown`. A process that
+  returns with the forgotten `sid` gets a new session under that sid (its name if free, else
+  `name-N`). When no session qualifies, or forgetting one would still leave the device or the
+  mesh at or over its cap, `auth` is refused with `error { code: "limited" }`. A client that
+  ends a session for good says `bye { ended: true }`, which frees its place at once.
 - A `sid` that is already online on another connection is taken over by the new connection only
   when the resume proof also matches (`hash(session.resume)` equals the stored one); otherwise the
   new `auth` is refused with `unauthorized`.
