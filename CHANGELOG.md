@@ -21,11 +21,11 @@ body line with a bracket.
 
 ### Fixed
 
-- Relay: when the daily sweep forgot a session that had been offline for 24 hours, connected
-  sessions were not told, so it stayed in their `peers` list (and could be offered as an
-  address, then answered `unknown`) until something else changed the list. The sweep now sends
-  every connected session a new `peers` list when it forgets one. Tombstones of ended sessions
-  need none: they are not in peer lists (#246).
+- Relay: when the relay's periodic expiry sweep forgot a session that had been offline for 24
+  hours, connected sessions were not told, so it stayed in their `peers` list (and could be
+  offered as an address, then answered `unknown`) until something else changed the list. The
+  sweep now sends every connected session a new `peers` list when it forgets one. Tombstones of
+  ended sessions need none: they are not in peer lists (#246).
 - Relay: a device at its cap of 32 sessions could be locked out of the relay for good. Every
   agent tab, MCP server and bridge that came and went left a session offline, and each one was
   kept for a day after it last went offline, so on a busy machine the count never fell below 32
