@@ -805,9 +805,9 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
 - When a roster revokes a device, the relay purges that device's sessions, the queues of its
   sessions, messages it sent that are still queued for others, its blob chunks and its invites.
 - An offline session, with its name and queue, is kept for 24 hours after it went offline, and
-  for as long as its queue is not empty, unless its device reaches the session cap first (section
-  8, the session cap). A session that said `bye` leaves a tombstone (so sends to
-  it get `ended`) for 24 hours.
+  for as long as its queue is not empty. A device at its session cap may forget one sooner, but
+  only one that holds nothing back, so never one with anything queued (section 8, the session
+  cap). A session that said `bye` leaves a tombstone (so sends to it get `ended`) for 24 hours.
 
 ## 8. Connection
 
@@ -883,8 +883,10 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   that can be forgotten, one in no room goes before one in a room; within each, the one offline
   longest, and on equal times the lowest `sid`. A connected session, one that went offline less
   than the grace period ago, and one that holds anything back are never forgotten. When a
-  session is forgotten, the notices armed on it fire (`why: "offline"`), its leases that reached
-  their `until` pass to their waiters as expired (section 14), it leaves its rooms, its name,
+  session is forgotten, the notices armed on it fire (`why: "offline"`), its leases (each past its
+  `until`, or it would hold the session back) end as of that `until`, as an expired lease does
+  (section 14): the first waiter whose wait was still running then gets it, and a waiter whose
+  wait ended first is told `expired`; it leaves its rooms, its name,
   card, idle notices and resume hash go with it, and every connected session gets a new `peers`
   list. Later sends to its address get `unknown`. A process that returns with the forgotten `sid`
   gets a new session under that sid (its name if free, else `name-N`), in no room: it does not
