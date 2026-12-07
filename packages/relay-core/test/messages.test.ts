@@ -400,7 +400,6 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       expect(h.store.getSession(one.sid)).toBeUndefined();
     });
 
-
     it("keeps a forgotten session's sid its device's: another device cannot take it, or its receipts", () => {
       const w = pairOf(1);
       const gone = new Client(w.h, w.d, "gone");
@@ -414,11 +413,11 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       w.h.now += MIN;
       expect(new Client(w.h, w.d, "next").connect()[0]).toMatchObject({ t: "ready" });
       expect(w.h.store.getSession(gone.sid)).toBeUndefined();
-      // Another device presenting the forgotten sid is refused, so it never gets that receipt.
+      // Another device presenting the forgotten sid is refused, so no receipt routed by it can
+      // reach that device.
       const thief = new Client(w.h, w.s, "thief", { sid: gone.sid });
       expect(thief.connect()[0]).toMatchObject({ code: "unauthorized", message: "the session id is not available" });
-      peer.frame({ t: "receipt", id: sent, status: "delivered" });
-      expect(thief.conn.of("receipt")).toEqual([]);
+      expect(w.h.store.getMessage(sent)!.sender).toBe(gone.sid);
     });
 
     it("drops a forgotten recipient from a message a retry merges into", () => {

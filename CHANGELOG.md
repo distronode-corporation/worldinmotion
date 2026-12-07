@@ -52,7 +52,7 @@ landed their first changes in this release: thank you, @daocuong11 and @pollyche
 - **Relay: a forgotten session's id stays with its device.** Once the relay had forgotten a
   session, another device could claim that session's id and receive the receipts still routed by
   it. A forgotten session's id is now bound to its device until those receipts can no longer
-  arrive, and only that device may use it again. Found in the release review. By
+  arrive, and until then only that device may use it again. Found in the release review. By
   @distronode-com in #254.
 - **Relay: connected sessions hear when the expiry sweep forgets a session.** When the relay's
   periodic expiry sweep forgot a session that had been offline for 24 hours, connected sessions
