@@ -310,13 +310,21 @@ export class MeshRelay {
 
     // Sessions first, so a sender gone for a day no longer receives receipts below.
     const sessions = this.store.sessions();
+    let forgotAbandoned = false;
     for (const s of sessions) {
       const tombstoneDone = s.ended !== null && s.ended <= now - L.queueLifetimeMs;
       const abandoned = s.ended === null && s.conn === null && s.since <= now - L.queueLifetimeMs;
       // The queue is counted only for a session that could go now: a live one, or a tombstone
       // still within its lifetime, costs the sweep no query.
-      if (tombstoneDone || (abandoned && this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") === 0)) this.store.deleteSession(s.sid);
+      if (tombstoneDone || (abandoned && this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") === 0)) {
+        this.store.deleteSession(s.sid);
+        if (abandoned) forgotAbandoned = true;
+      }
     }
+    // A forgotten session stays in every connected session's peer list until the next push,
+    // so the sweep pushes once when it forgot at least one abandoned session. Tombstones
+    // need no push: ended sessions are not in peer lists.
+    if (forgotAbandoned) this.pushPeers();
     this.fireOffline(sessions, now);
 
     for (const item of this.store.expiredQueue(now - L.queueLifetimeMs)) {

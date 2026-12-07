@@ -141773,11 +141773,16 @@ var MeshRelay = class {
       return;
     }
     const sessions = this.store.sessions();
+    let forgotAbandoned = false;
     for (const s3 of sessions) {
       const tombstoneDone = s3.ended !== null && s3.ended <= now - L.queueLifetimeMs;
       const abandoned = s3.ended === null && s3.conn === null && s3.since <= now - L.queueLifetimeMs;
-      if (tombstoneDone || abandoned && this.store.queueCount(s3.sid, "msg") + this.store.queueCount(s3.sid, "ci") === 0) this.store.deleteSession(s3.sid);
+      if (tombstoneDone || abandoned && this.store.queueCount(s3.sid, "msg") + this.store.queueCount(s3.sid, "ci") === 0) {
+        this.store.deleteSession(s3.sid);
+        if (abandoned) forgotAbandoned = true;
+      }
     }
+    if (forgotAbandoned) this.pushPeers();
     this.fireOffline(sessions, now);
     for (const item of this.store.expiredQueue(now - L.queueLifetimeMs)) {
       this.store.dropQueueItem(item.sid, item.cur);

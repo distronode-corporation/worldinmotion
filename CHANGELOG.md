@@ -27,6 +27,11 @@ body line with a bracket.
 
 ### Fixed
 
+- Relay: when the relay's periodic expiry sweep forgot a session that had been offline for 24
+  hours, connected sessions were not told, so it stayed in their `peers` list (and could be
+  offered as an address, then answered `unknown`) until something else changed the list. The
+  sweep now sends every connected session a new `peers` list when it forgets one. Tombstones of
+  ended sessions need none: they are not in peer lists (#246).
 - Windows: taking an item could fail with `EPERM` on the rename of `spool/cursor`, so the
   item stayed unread and no `delivered` receipt went out. Windows refuses to rename a file over
   one that is open, and the session itself kept its cursor open: it reads it on every
