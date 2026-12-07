@@ -350,7 +350,10 @@ describe("approve and refuse", () => {
     // The decision itself still covers the whole set, from the same modal.
     fake.state.messageAnswers.push(`Refuse all ${n}`);
     await actions.refuse(d, d.nodes.heldSet("device:dev-ci"));
-    expect((calls.at(-1)!.args.set as string[]).length).toBe(n);
+    // Every id of the group goes in that one request, in order: none is left behind (#210). The
+    // client's events test decides a set this size end to end.
+    expect(calls.at(-1)!.args.set).toEqual(Array.from({ length: n }, (_, i) => `b${i}`));
+    expect(calls.at(-1)!.args.held).toBe("b0");
     expect(last()!.message).toBe(`worldinmotion: refused ${n}.`);
     // Approve words its note to match; a set at the cap gets no Show all and lists every item.
     fake.state.messageAnswers.push(`Show all ${n}`);
