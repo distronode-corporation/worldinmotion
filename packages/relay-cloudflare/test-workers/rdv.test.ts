@@ -62,10 +62,13 @@ describe("short invite codes", () => {
   it("sweeps expired boxes on its alarm, armed for the next one due, never sooner than a second", async () => {
     const root = await admin();
     const soon = put(Date.now() + 500);
+    // Read the clock before the request: the Durable Object arms max(due, its own Date.now() + 1 s),
+    // and its Date.now() is at or after this one (one isolate, one clock), so the bound holds
+    // however long the round trip takes (#239).
+    const before = Date.now();
     await root.sock.ask(soon.frame, "rdv.stored");
-    const at = Date.now();
     const alarm = await runInDurableObject(rdvStub(), (_o, state) => state.storage.getAlarm());
-    expect(alarm).toBeGreaterThanOrEqual(at + 1000 - 50);
+    expect(alarm).toBeGreaterThanOrEqual(before + 1000);
     const later = put(Date.now() + 10 * 60_000);
     await root.sock.ask(later.frame, "rdv.stored");
     clock.advance(10 * 60_000 + 1000);
