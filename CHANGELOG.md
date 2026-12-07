@@ -31,8 +31,8 @@ body line with a bracket.
   stop now waits for that ready, and its card, first (#224).
 - **A timing flake in the relay's rendezvous sweep test.** The test read the clock after the
   store round trip, so a round trip longer than its 50 ms slack failed the "never sooner than a
-  second" bound. It now reads the clock before the request, the same clock the Durable Object
-  arms its alarm from, so the bound holds on every run (#239).
+  second" bound. The clock now stands still for the request, so the test checks the alarm is
+  exactly a second after the store, on every run (#239).
 
 ## [1.0.3] - 2026-11-18
 

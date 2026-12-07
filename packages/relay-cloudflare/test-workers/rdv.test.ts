@@ -62,13 +62,16 @@ describe("short invite codes", () => {
   it("sweeps expired boxes on its alarm, armed for the next one due, never sooner than a second", async () => {
     const root = await admin();
     const soon = put(Date.now() + 500);
-    // Read the clock before the request: the Durable Object arms max(due, its own Date.now() + 1 s),
-    // and its Date.now() is at or after this one (one isolate, one clock), so the bound holds
-    // however long the round trip takes (#239).
-    const before = Date.now();
+    // The clock stands still for the request (#239): the tests and the Durable Object share one
+    // isolate and one Date.now, so the object arms max(due, at + 1 s) for exactly this `at`, and
+    // a floor below a second fails however long the round trip takes. The helpers' own timeouts
+    // run on the real clock, so nothing waits on the frozen one.
+    const at = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(at);
     await root.sock.ask(soon.frame, "rdv.stored");
+    clock.install();
     const alarm = await runInDurableObject(rdvStub(), (_o, state) => state.storage.getAlarm());
-    expect(alarm).toBeGreaterThanOrEqual(before + 1000);
+    expect(alarm).toBe(at + 1000);
     const later = put(Date.now() + 10 * 60_000);
     await root.sock.ask(later.frame, "rdv.stored");
     clock.advance(10 * 60_000 + 1000);
