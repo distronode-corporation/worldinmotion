@@ -572,6 +572,10 @@ export class MeshRelay {
       this.store.rekeySession(holder.sid, sid);
       return { ...holder, sid };
     }
+    // A new session from here on. A resume cursor above 2^52, far past any a real client reaches,
+    // is refused rather than capped (a capped seed would put new cursors below the client's, which
+    // its old cursor could then acknowledge), and before the cap can forget anyone for it.
+    if ((f.resume?.cursor ?? 0) > 2 ** 52) return "the resume cursor is out of range";
     const meshLive = this.store.sessions().filter((s) => s.ended === null).length;
     if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) {
       // A device at its cap makes room by forgetting one of its dead sessions, which counts on
@@ -587,11 +591,7 @@ export class MeshRelay {
     // A new session's cursors start after the one the client already holds, so a process that
     // comes back to a forgotten sid with an old resume cursor can never acknowledge, and so drop,
     // a message it has not received (cursors stay monotonic per sid). A new client sends none.
-    // A cursor above 2^52, far past any a real client reaches, is refused rather than capped: a
-    // capped seed would put new cursors below the client's, which its old cursor could then
-    // acknowledge. Below it, the counters stay safe integers.
     const held = f.resume?.cursor ?? 0;
-    if (held > 2 ** 52) return "the resume cursor is out of range";
     return {
       sid,
       device: f.device,

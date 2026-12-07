@@ -502,6 +502,10 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       const over = new Client(w.h, w.members[0]!, "over");
       expect(over.connect({ cursor: Number.MAX_SAFE_INTEGER })[0]).toMatchObject({ code: "unauthorized", ref: "auth" });
       expect(w.h.store.getSession(over.sid)).toBeUndefined();
+      // Refused before the cap forgets anyone: a full device keeps its dead session.
+      const { h, d, gone } = full();
+      expect(new Client(h, d, "four").connect({ cursor: Number.MAX_SAFE_INTEGER })[0]).toMatchObject({ code: "unauthorized" });
+      for (const c of gone) expect(h.store.getSession(c.sid)).toBeDefined();
       const edge = new Client(w.h, w.members[0]!, "edge");
       expect(edge.connect({ cursor: 2 ** 52 })[0]).toMatchObject({ t: "ready", cursor: 2 ** 52 });
       sender.send([edge.address]);

@@ -141477,6 +141477,7 @@ var MeshRelay = class {
       this.store.rekeySession(holder.sid, sid);
       return { ...holder, sid };
     }
+    if ((f7.resume?.cursor ?? 0) > 2 ** 52) return "the resume cursor is out of range";
     const meshLive = this.store.sessions().filter((s3) => s3.ended === null).length;
     if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) {
       const others = holder === void 0 ? live : live.filter((s3) => s3 !== holder);
@@ -141485,7 +141486,6 @@ var MeshRelay = class {
       this.evict(dead, now);
     }
     const held2 = f7.resume?.cursor ?? 0;
-    if (held2 > 2 ** 52) return "the resume cursor is out of range";
     return {
       sid,
       device: f7.device,
