@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { CLOSE, b64u, randomBytes, ulid } from "@worldinmotion/protocol";
+import { CLOSE, b64u, leaseKey, randomBytes, ulid } from "@worldinmotion/protocol";
 import { describe, expect, it } from "vitest";
-import { Client, Harness, KINDS, world } from "./helpers.ts";
+import { Client, Harness, KINDS, MESH, publish, world } from "./helpers.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -352,6 +352,416 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
     const extra = new Client(w.h, w.admin, "extra");
     extra.connect();
     expect(extra.conn.closed?.code).toBe(CLOSE.limited);
+  });
+
+  describe("a device at its session cap forgets a dead session (#225)", () => {
+    const CAP = { limits: { sessionsPerDevice: 3, sessionsPerMesh: 6 } };
+
+    /** A device at its cap of 3: sessions that went offline at T, T+1 min and T+2 min. */
+    function full() {
+      const w = world(kind, ["laptop"], CAP);
+      const d = w.members[0]!;
+      const gone = ["one", "two", "three"].map((name) => {
+        const c = new Client(w.h, d, name);
+        c.connect();
+        w.h.drop(c.conn);
+        w.h.now += MIN;
+        return c;
+      });
+      return { ...w, d, gone };
+    }
+
+    it("forgets the session offline longest, frees its name, and tells the peers", () => {
+      const { h, d, gone, root } = full();
+      const [one, two, three] = gone as [Client, Client, Client];
+      // `one` comes back and drops again, so it is now the newest offline, though created first.
+      const again = new Client(h, d, "one", { sid: one.sid, resume: one.resume });
+      again.connect();
+      h.drop(again.conn);
+      h.now += MIN;
+      root.conn.take();
+      const four = new Client(h, d, "four");
+      expect(four.connect()[0]).toMatchObject({ t: "ready", name: "four" });
+      expect(h.store.getSession(two.sid)).toBeUndefined();
+      expect(h.store.getSession(one.sid)).toBeDefined();
+      expect(h.store.getSession(three.sid)).toBeDefined();
+      expect(h.logs).toContainEqual({ event: "evicted", fields: { device: d.id, offlineMs: 3 * MIN } });
+      expect(root.conn.last("peers")["peers"].map((p: { address: string }) => p.address)).not.toContain("two@laptop");
+      // Then `three`, offline longest now; the forgotten `two` comes back as a new session, under
+      // its own sid and name, and `one` makes room for it.
+      h.now += MIN;
+      expect(new Client(h, d, "five").connect()[0]).toMatchObject({ t: "ready", name: "five" });
+      expect(h.store.getSession(three.sid)).toBeUndefined();
+      const back = new Client(h, d, "two", { sid: two.sid, resume: two.resume });
+      expect(back.connect()[0]).toMatchObject({ t: "ready", sid: two.sid, name: "two" });
+      expect(h.store.getSession(one.sid)).toBeUndefined();
+    });
+
+    /** A device of cap `cap` on `laptop`, beside a `server` device for peers. */
+    function pairOf(cap: number) {
+      const w = world(kind, ["laptop", "server"], { limits: { sessionsPerDevice: cap, sessionsPerMesh: 12 } });
+      return { ...w, d: w.members[0]!, s: w.members[1]! };
+    }
+
+    it("keeps a session that holds a lease still running, and forgets another or refuses", () => {
+      const w = pairOf(2);
+      const holder = new Client(w.h, w.d, "holder");
+      const waiter = new Client(w.h, w.s, "waiter");
+      holder.connect();
+      waiter.connect();
+      const key = leaseKey(MESH, "deploy");
+      expect(holder.frame({ t: "lease.acquire", key, ttl: 10 * MIN })[0]).toMatchObject({ t: "lease", status: "granted" });
+      expect(waiter.frame({ t: "lease.acquire", key, ttl: 10 * MIN, wait: true })).toEqual([]);
+      w.h.drop(holder.conn);
+      w.h.now += MIN;
+      // A lease survives a disconnect until its `until` (SPEC section 14): the holder is kept, so
+      // the other dead session goes, though the holder has been offline longer.
+      const other = new Client(w.h, w.d, "other");
+      other.connect();
+      w.h.drop(other.conn);
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "third").connect()[0]).toMatchObject({ t: "ready", name: "third" });
+      expect(w.h.store.getSession(holder.sid)).toBeDefined();
+      expect(w.h.store.getSession(other.sid)).toBeUndefined();
+      expect(waiter.conn.of("lease")).toEqual([]);
+      // With only the holder left dead, there is no room.
+      w.h.drop(w.h.conns.get(w.h.store.sessionsOf(w.d.id).find((x) => x.name === "third")!.conn!)!);
+      w.h.now += MIN;
+      const cap1 = pairOf(1);
+      const solo = new Client(cap1.h, cap1.d, "solo");
+      solo.connect();
+      expect(solo.frame({ t: "lease.acquire", key: leaseKey(MESH, "x"), ttl: 10 * MIN })[0]).toMatchObject({ status: "granted" });
+      cap1.h.drop(solo.conn);
+      cap1.h.now += MIN;
+      expect(new Client(cap1.h, cap1.d, "next").connect()[0]).toMatchObject({ code: "limited", ref: "auth" });
+      expect(cap1.h.store.getSession(solo.sid)).toBeDefined();
+    });
+
+    it("forgets dead sessions in no room before those in rooms, longest offline first in each, and a returning one has no rooms", () => {
+      const w = pairOf(3);
+      const at = (name: string, room?: string) => {
+        const c = new Client(w.h, w.d, name);
+        c.connect();
+        if (room !== undefined) c.frame({ t: "room.join", room });
+        w.h.drop(c.conn);
+        w.h.now += MIN;
+        return c;
+      };
+      const roomy = at("roomy", "#ops");
+      const plain = at("plain");
+      const later = at("later");
+      // `roomy` has been offline longest, but it is in a room: `plain` goes first, then `later`.
+      expect(new Client(w.h, w.d, "n1").connect()[0]).toMatchObject({ t: "ready" });
+      expect(w.h.store.getSession(plain.sid)).toBeUndefined();
+      w.h.drop(w.h.conns.get(w.h.store.sessionsOf(w.d.id).find((x) => x.name === "n1")!.conn!)!);
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "n2").connect()[0]).toMatchObject({ t: "ready" });
+      expect(w.h.store.getSession(later.sid)).toBeUndefined();
+      expect(w.h.store.getSession(roomy.sid)).toBeDefined();
+      // Only sessions in rooms dead: the one offline longest goes, and leaves its room; it comes
+      // back as a new session, in no room.
+      const r = pairOf(2);
+      const inRoom = (name: string) => {
+        const c = new Client(r.h, r.d, name);
+        c.connect();
+        c.frame({ t: "room.join", room: "#ops" });
+        r.h.drop(c.conn);
+        r.h.now += MIN;
+        return c;
+      };
+      const first = inRoom("first");
+      const second = inRoom("second");
+      expect(new Client(r.h, r.d, "n3").connect()[0]).toMatchObject({ t: "ready" });
+      expect(r.h.store.getSession(first.sid)).toBeUndefined();
+      expect(r.h.store.members("#ops")).toEqual([second.sid]);
+      r.h.drop(r.h.conns.get(r.h.store.sessionsOf(r.d.id).find((x) => x.name === "n3")!.conn!)!);
+      r.h.now += MIN;
+      const back = new Client(r.h, r.d, "first", { sid: first.sid, resume: first.resume });
+      expect(back.connect()[0]).toMatchObject({ t: "ready", sid: first.sid });
+      expect(r.h.store.roomsOf(first.sid)).toEqual([]);
+    });
+
+    it("breaks a tie in `since` by the lowest sid, on every store", () => {
+      const w = pairOf(2);
+      const [low, high] = [ulid(), ulid()].sort() as [string, string];
+      // The higher sid first, so a store that lists by insertion would meet it first.
+      const a = new Client(w.h, w.d, "a", { sid: high });
+      const b = new Client(w.h, w.d, "b", { sid: low });
+      a.connect();
+      b.connect();
+      // The host restarts without either connection: reconcile stamps both offline at one `since`.
+      w.h.conns.delete(a.conn.id);
+      w.h.conns.delete(b.conn.id);
+      w.h.hibernate();
+      expect(w.h.store.getSession(low)!.since).toBe(w.h.store.getSession(high)!.since);
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "c").connect()[0]).toMatchObject({ t: "ready" });
+      expect(w.h.store.getSession(low)).toBeUndefined();
+      expect(w.h.store.getSession(high)).toBeDefined();
+    });
+
+    it("keeps a session an idle notice is held about, for a subscriber that is offline", () => {
+      const w = pairOf(1);
+      const old = new Client(w.h, w.d, "old");
+      const sub = new Client(w.h, w.s, "sub");
+      old.connect();
+      sub.connect();
+      w.h.drop(old.conn);
+      w.h.drop(sub.conn);
+      w.h.store.putIdle({ sub: sub.sid, target: old.sid, exp: w.h.now + HOUR, fired: "offline" });
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "new").connect()[0]).toMatchObject({ code: "limited" });
+      expect(w.h.store.getSession(old.sid)).toBeDefined();
+      // Once the held notice has lapsed, it holds nothing back.
+      w.h.now += HOUR;
+      expect(new Client(w.h, w.d, "new").connect()[0]).toMatchObject({ t: "ready" });
+    });
+
+    it("keeps a session an idle notice is held for", () => {
+      const w = pairOf(1);
+      const old = new Client(w.h, w.d, "old");
+      const peer = new Client(w.h, w.s, "peer");
+      old.connect();
+      peer.connect();
+      w.h.drop(old.conn);
+      w.h.store.putIdle({ sub: old.sid, target: peer.sid, exp: w.h.now + HOUR, fired: "idle" });
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "new").connect()[0]).toMatchObject({ code: "limited" });
+      w.h.now += HOUR;
+      expect(new Client(w.h, w.d, "new").connect()[0]).toMatchObject({ t: "ready" });
+    });
+
+    it("fires a notice armed on a forgotten session at once, at exactly the grace period, before the sweep", () => {
+      const w = pairOf(1);
+      const old = new Client(w.h, w.d, "old");
+      const sub = new Client(w.h, w.s, "sub");
+      old.connect();
+      sub.connect();
+      sub.frame({ t: "notify_idle", of: old.address });
+      w.h.drop(old.conn);
+      sub.conn.take();
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "new").connect()[0]).toMatchObject({ t: "ready" });
+      expect(w.h.store.getSession(old.sid)).toBeUndefined();
+      expect(sub.conn.of("notice")).toEqual([{ t: "notice", kind: "idle", of: "old@laptop", why: "offline" }]);
+    });
+
+    it("keeps a session with a notice armed on it by a subscriber that is offline", () => {
+      const w = pairOf(1);
+      const old = new Client(w.h, w.d, "old");
+      const sub = new Client(w.h, w.s, "sub");
+      old.connect();
+      sub.connect();
+      sub.frame({ t: "notify_idle", of: old.address });
+      w.h.drop(sub.conn);
+      w.h.drop(old.conn);
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "new").connect()[0]).toMatchObject({ code: "limited" });
+      expect(w.h.store.idleFor(old.sid)).toHaveLength(1);
+    });
+
+    it("never hands a forgotten session's own name to the newcomer", () => {
+      const w = pairOf(2);
+      const worker = new Client(w.h, w.d, "worker");
+      worker.connect();
+      const second = new Client(w.h, w.d, "worker");
+      expect(second.connect()[0]).toMatchObject({ t: "ready", name: "worker-2" });
+      w.h.drop(second.conn);
+      w.h.now += MIN;
+      // `worker-2` is forgotten to make room; the newcomer asking for `worker` gets `worker-3`.
+      expect(new Client(w.h, w.d, "worker").connect()[0]).toMatchObject({ t: "ready", name: "worker-3" });
+      expect(w.h.store.getSession(second.sid)).toBeUndefined();
+    });
+
+    it("does not keep a session for an idle notice whose subscriber has ended", () => {
+      const w = pairOf(1);
+      const old = new Client(w.h, w.d, "old");
+      const sub = new Client(w.h, w.s, "sub");
+      old.connect();
+      sub.connect();
+      sub.frame({ t: "notify_idle", of: old.address });
+      sub.frame({ t: "bye", ended: true });
+      w.h.drop(old.conn);
+      w.h.store.putIdle({ sub: sub.sid, target: old.sid, exp: w.h.now + HOUR, fired: null });
+      w.h.now += MIN;
+      expect(new Client(w.h, w.d, "new").connect()[0]).toMatchObject({ t: "ready" });
+      expect(w.h.store.getSession(old.sid)).toBeUndefined();
+    });
+
+    it("skips a waiter on a device being revoked, and hands the lease to the next", () => {
+      const w = world(kind, ["laptop", "server"]);
+      const [laptop, server] = w.members as [(typeof w.members)[0], (typeof w.members)[0]];
+      const holder = new Client(w.h, laptop, "holder");
+      const same = new Client(w.h, laptop, "same");
+      const other = new Client(w.h, server, "other");
+      holder.connect();
+      same.connect();
+      other.connect();
+      const key = leaseKey(MESH, "deploy");
+      expect(holder.frame({ t: "lease.acquire", key, ttl: MIN })[0]).toMatchObject({ status: "granted" });
+      same.frame({ t: "lease.acquire", key, ttl: MIN, wait: true, timeout: MIN });
+      other.frame({ t: "lease.acquire", key, ttl: MIN, wait: true, timeout: 10 * MIN });
+      // The lease and `same`'s wait both end at its `until`; the revocation lands before the sweep.
+      w.h.now += MIN + 1;
+      publish(w, { revoke: [laptop.id] });
+      expect(w.h.store.getSession(holder.sid)).toBeUndefined();
+      expect(w.h.store.getSession(same.sid)).toBeUndefined();
+      expect(other.conn.of("lease").at(-1)).toMatchObject({ key, status: "granted", holder: "other@server" });
+    });
+
+    it("forgets none that is connected, ended, offline under the grace period, or has messages or CI notices queued", () => {
+      const w = world(kind, ["laptop", "server"], { limits: { sessionsPerDevice: 5, sessionsPerMesh: 12 } });
+      const d = w.members[0]!;
+      const sender = new Client(w.h, w.members[1]!, "sender");
+      sender.connect();
+      const at = (name: string) => {
+        const c = new Client(w.h, d, name);
+        c.connect();
+        return c;
+      };
+      at("online");
+      const ended = at("ended");
+      ended.frame({ t: "bye", ended: true });
+      const mail = at("mail");
+      w.h.drop(mail.conn);
+      sender.send([mail.address]);
+      const ci = at("ci");
+      w.h.drop(ci.conn);
+      w.h.store.enqueue({ sid: ci.sid, cur: 1, id: ulid(), kind: "ci", fromDevice: "gh~1", queuedAt: w.h.now, bytes: 2, msg: "{}" });
+      w.h.now += MIN;
+      const recent = at("recent");
+      w.h.now += MIN - 1;
+      w.h.drop(recent.conn);
+      w.h.now += MIN - 1;
+      // Five not ended: online, mail, ci, recent, and this one, online too.
+      at("fifth");
+      const refused = new Client(w.h, d, "sixth");
+      expect(refused.connect()[0]).toMatchObject({ code: "limited", ref: "auth" });
+      for (const c of [ended, mail, ci, recent]) expect(w.h.store.getSession(c.sid)).toBeDefined();
+      // A minute after it dropped, the recent session has settled and is the one forgotten.
+      w.h.now += 1;
+      expect(new Client(w.h, d, "sixth").connect()[0]).toMatchObject({ t: "ready", name: "sixth" });
+      expect(w.h.store.getSession(recent.sid)).toBeUndefined();
+      for (const c of [ended, mail, ci]) expect(w.h.store.getSession(c.sid)).toBeDefined();
+    });
+
+    it("never forgets the offline holder of the name asked for: the newcomer gets name-N, or is refused", () => {
+      const { h, d, gone } = full();
+      const [one, two] = gone as [Client, Client, Client];
+      // A new process asks for `one`, the session offline longest, without its resume secret:
+      // `two` is forgotten instead, and the newcomer is `one-2`.
+      const stranger = new Client(h, d, "one");
+      expect(stranger.connect()[0]).toMatchObject({ t: "ready", name: "one-2" });
+      expect(h.store.getSession(one.sid)).toBeDefined();
+      expect(h.store.getSession(two.sid)).toBeUndefined();
+      // With the holder the only dead session left, there is no room.
+      const w = world(kind, ["laptop"], { limits: { sessionsPerDevice: 1, sessionsPerMesh: 6 } });
+      const only = new Client(w.h, w.members[0]!, "solo");
+      only.connect();
+      w.h.drop(only.conn);
+      w.h.now += MIN;
+      expect(new Client(w.h, w.members[0]!, "solo").connect()[0]).toMatchObject({ code: "limited", ref: "auth" });
+      expect(w.h.store.getSession(only.sid)).toBeDefined();
+    });
+
+    it("starts a returning forgotten sid's cursors after the one its client holds", () => {
+      const w = world(kind, ["laptop", "server"], { limits: { sessionsPerDevice: 1, sessionsPerMesh: 6 } });
+      const sender = new Client(w.h, w.members[1]!, "sender");
+      sender.connect();
+      const old = new Client(w.h, w.members[0]!, "old");
+      old.connect();
+      w.h.drop(old.conn);
+      w.h.now += MIN;
+      const other = new Client(w.h, w.members[0]!, "other");
+      other.connect();
+      w.h.drop(other.conn);
+      w.h.now += MIN;
+      // `old` comes back after being forgotten, still holding cursor 100 from before.
+      const back = new Client(w.h, w.members[0]!, "old", { sid: old.sid, resume: old.resume });
+      expect(back.connect({ cursor: 100 })[0]).toMatchObject({ t: "ready", sid: old.sid, cursor: 100 });
+      sender.send([back.address]);
+      expect(back.conn.of("deliver").at(-1)).toMatchObject({ cursor: 101 });
+      // It drops before storing 101 and resumes with its old cursor: 101 is delivered again.
+      w.h.drop(back.conn);
+      const again = new Client(w.h, w.members[0]!, "old", { sid: old.sid, resume: old.resume });
+      const frames = again.connect({ cursor: 100 });
+      expect(frames[0]).toMatchObject({ t: "ready", cursor: 100 });
+      expect(frames.filter((f) => f["t"] === "deliver").map((f) => f["cursor"])).toEqual([101]);
+    });
+
+    it("refuses a new session whose resume cursor is past 2^52, and seeds one at 2^52 with distinct cursors", () => {
+      const w = world(kind, ["laptop", "server"]);
+      const sender = new Client(w.h, w.members[1]!, "sender");
+      sender.connect();
+      const over = new Client(w.h, w.members[0]!, "over");
+      expect(over.connect({ cursor: Number.MAX_SAFE_INTEGER })[0]).toMatchObject({ code: "unauthorized", ref: "auth" });
+      expect(w.h.store.getSession(over.sid)).toBeUndefined();
+      // Refused before the cap forgets anyone: a full device keeps its dead session.
+      const { h, d, gone } = full();
+      expect(new Client(h, d, "four").connect({ cursor: Number.MAX_SAFE_INTEGER })[0]).toMatchObject({ code: "unauthorized" });
+      for (const c of gone) expect(h.store.getSession(c.sid)).toBeDefined();
+      const edge = new Client(w.h, w.members[0]!, "edge");
+      expect(edge.connect({ cursor: 2 ** 52 })[0]).toMatchObject({ t: "ready", cursor: 2 ** 52 });
+      sender.send([edge.address]);
+      sender.send([edge.address]);
+      expect(edge.conn.of("deliver").map((f) => f["cursor"])).toEqual([2 ** 52 + 1, 2 ** 52 + 2]);
+    });
+
+    it("frees a forgotten session's lease that had already ended as expired, so a waiter still waiting at its end gets it", () => {
+      const w = world(kind, ["laptop", "server"], { limits: { sessionsPerDevice: 1, sessionsPerMesh: 6 } });
+      const old = new Client(w.h, w.members[0]!, "old");
+      const waiter = new Client(w.h, w.members[1]!, "waiter");
+      old.connect();
+      waiter.connect();
+      const key = leaseKey(MESH, "deploy");
+      expect(old.frame({ t: "lease.acquire", key, ttl: MIN - 1 })[0]).toMatchObject({ t: "lease", status: "granted" });
+      // The wait ends with the lease, at T + 1 min - 1 ms, before the sweep sees either.
+      expect(waiter.frame({ t: "lease.acquire", key, ttl: 10 * MIN, wait: true, timeout: MIN - 1 })).toEqual([]);
+      w.h.drop(old.conn);
+      w.h.now += MIN;
+      new Client(w.h, w.members[0]!, "new").connect();
+      expect(waiter.conn.of("lease").at(-1)).toMatchObject({ key, status: "granted", holder: "waiter@server" });
+    });
+
+    it("ends a session whose lease ran out but was not swept yet without a notice on its closing socket", () => {
+      const w = world(kind, ["laptop", "server"]);
+      const holder = new Client(w.h, w.members[0]!, "holder");
+      const waiter = new Client(w.h, w.members[1]!, "waiter");
+      holder.connect();
+      waiter.connect();
+      const key = leaseKey(MESH, "deploy");
+      expect(holder.frame({ t: "lease.acquire", key, ttl: MIN })[0]).toMatchObject({ t: "lease", status: "granted" });
+      waiter.frame({ t: "lease.acquire", key, ttl: 10 * MIN, wait: true });
+      w.h.now += MIN;
+      // As on Cloudflare: a socket the relay closed is still listed by the host, and a send on it throws.
+      const sock = holder.conn;
+      sock.close = (code, reason) => void (sock.closed = { code, reason });
+      sock.send = (text) => {
+        if (sock.closed !== undefined) throw new TypeError("send after close");
+        sock.sent.push(text);
+      };
+      sock.take();
+      holder.frame({ t: "bye", ended: true });
+      expect(sock.of("lease")).toEqual([]);
+      expect(w.h.store.getSession(holder.sid)).toMatchObject({ ended: w.h.now });
+      expect(waiter.conn.of("lease").at(-1)).toMatchObject({ key, status: "granted", holder: "waiter@server" });
+    });
+
+    it("refuses when forgetting one would not make room: over the device cap, or the mesh over its own", () => {
+      const lowered = (limits: Record<string, number>) => {
+        const { h, d } = full();
+        const relay = new Harness(h.store, { limits: { ...CAP.limits, ...limits } });
+        relay.now = h.now;
+        return { h: relay, d };
+      };
+      const over = lowered({ sessionsPerDevice: 2 });
+      expect(new Client(over.h, over.d, "four").connect()[0]).toMatchObject({ code: "limited" });
+      const crowded = lowered({ sessionsPerMesh: 3 });
+      expect(new Client(crowded.h, crowded.d, "four").connect()[0]).toMatchObject({ code: "limited" });
+      // At exactly both caps, one dead session makes room on both counts.
+      const both = lowered({ sessionsPerMesh: 4 });
+      expect(new Client(both.h, both.d, "four").connect()[0]).toMatchObject({ t: "ready" });
+    });
   });
 
   it("renames, refuses a name another session holds, and accepts its own name", () => {
