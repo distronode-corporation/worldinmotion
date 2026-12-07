@@ -77,6 +77,9 @@ var require_buffer_util = __commonJS({
   "../../node_modules/ws/lib/buffer-util.js"(exports, module2) {
     "use strict";
     var { websocketMask, websocketUnmask } = __require("http");
+    var {
+      types: { isAnyArrayBuffer }
+    } = __require("util");
     var { EMPTY_BUFFER: EMPTY_BUFFER2 } = require_constants();
     var FastBuffer = Buffer[Symbol.species];
     function concat3(list4, totalLength) {
@@ -114,7 +117,7 @@ var require_buffer_util = __commonJS({
       toBuffer2.readOnly = true;
       if (Buffer.isBuffer(data)) return data;
       let buf2;
-      if (data instanceof ArrayBuffer) {
+      if (isAnyArrayBuffer(data)) {
         buf2 = new FastBuffer(data);
       } else if (ArrayBuffer.isView(data)) {
         buf2 = new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
@@ -222,6 +225,7 @@ var require_permessage_deflate = __commonJS({
     var kCallback = /* @__PURE__ */ Symbol("callback");
     var kBuffers = /* @__PURE__ */ Symbol("buffers");
     var kError = /* @__PURE__ */ Symbol("error");
+    var windowBitsRegex = /^(?:[89]|1[0-5])$/;
     var zlibLimiter;
     var PerMessageDeflate2 = class {
       /**
@@ -294,7 +298,7 @@ var require_permessage_deflate = __commonJS({
       /**
        * Accept an extension negotiation offer/response.
        *
-       * @param {Array} configurations The extension negotiation offers/reponse
+       * @param {Array} configurations The extension negotiation offers/response
        * @return {Object} Accepted configuration
        * @public
        */
@@ -386,7 +390,7 @@ var require_permessage_deflate = __commonJS({
       /**
        * Normalize parameters.
        *
-       * @param {Array} configurations The extension negotiation offers/reponse
+       * @param {Array} configurations The extension negotiation offers/response
        * @return {Array} The offers/response with normalized parameters
        * @private
        */
@@ -400,26 +404,24 @@ var require_permessage_deflate = __commonJS({
             value3 = value3[0];
             if (key3 === "client_max_window_bits") {
               if (value3 !== true) {
-                const num2 = +value3;
-                if (!Number.isInteger(num2) || num2 < 8 || num2 > 15) {
+                if (!windowBitsRegex.test(value3)) {
                   throw new TypeError(
                     `Invalid value for parameter "${key3}": ${value3}`
                   );
                 }
-                value3 = num2;
+                value3 = +value3;
               } else if (!this._isServer) {
                 throw new TypeError(
                   `Invalid value for parameter "${key3}": ${value3}`
                 );
               }
             } else if (key3 === "server_max_window_bits") {
-              const num2 = +value3;
-              if (!Number.isInteger(num2) || num2 < 8 || num2 > 15) {
+              if (!windowBitsRegex.test(value3)) {
                 throw new TypeError(
                   `Invalid value for parameter "${key3}": ${value3}`
                 );
               }
-              value3 = num2;
+              value3 = +value3;
             } else if (key3 === "client_no_context_takeover" || key3 === "server_no_context_takeover") {
               if (value3 !== true) {
                 throw new TypeError(
@@ -969,7 +971,17 @@ var require_receiver = __commonJS({
           this._loop = false;
           return;
         }
-        const buf2 = this.consume(2);
+        let buf2 = this._buffers[0];
+        if (buf2.length > 2) {
+          this._bufferedBytes -= 2;
+          this._buffers[0] = new FastBuffer(
+            buf2.buffer,
+            buf2.byteOffset + 2,
+            buf2.length - 2
+          );
+        } else {
+          buf2 = this.consume(2);
+        }
         if ((buf2[0] & 48) !== 0) {
           const error64 = this.createError(
             RangeError,
@@ -2942,7 +2954,13 @@ var require_websocket = __commonJS({
         if (opts.auth && !options.headers.authorization) {
           options.headers.authorization = "Basic " + Buffer.from(opts.auth).toString("base64");
         }
-        req = websocket._req = request2(opts);
+        try {
+          req = websocket._req = request2(opts);
+        } catch (err) {
+          if (websocket._redirects === 0) throw err;
+          emitErrorAndClose(websocket, err);
+          return;
+        }
         if (websocket._redirects) {
           websocket.emit("redirect", websocket.url, req);
         }
@@ -3583,7 +3601,7 @@ var require_websocket_server = __commonJS({
         socket.on("error", socketOnError);
         const key3 = req.headers["sec-websocket-key"];
         const upgrade = req.headers.upgrade;
-        const version2 = +req.headers["sec-websocket-version"];
+        const version2 = req.headers["sec-websocket-version"];
         if (req.method !== "GET") {
           const message3 = "Invalid HTTP method";
           abortHandshakeOrEmitwsClientError(this, req, socket, 405, message3);
@@ -3599,7 +3617,7 @@ var require_websocket_server = __commonJS({
           abortHandshakeOrEmitwsClientError(this, req, socket, 400, message3);
           return;
         }
-        if (version2 !== 13 && version2 !== 8) {
+        if (version2 !== "13" && version2 !== "8") {
           const message3 = "Missing or invalid Sec-WebSocket-Version header";
           abortHandshakeOrEmitwsClientError(this, req, socket, 400, message3, {
             "Sec-WebSocket-Version": "13, 8"
@@ -3643,7 +3661,7 @@ var require_websocket_server = __commonJS({
         }
         if (this.options.verifyClient) {
           const info2 = {
-            origin: req.headers[`${version2 === 8 ? "sec-websocket-origin" : "origin"}`],
+            origin: req.headers[`${version2 === "8" ? "sec-websocket-origin" : "origin"}`],
             secure: !!(req.socket.authorized || req.socket.encrypted),
             req
           };
@@ -31813,7 +31831,7 @@ var require_dist_cjs21 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version2 = "3.1174.0";
+    var version2 = "3.1179.0";
     var packageInfo = {
       version: version2
     };
@@ -138040,7 +138058,7 @@ var DEBUG_BUILD = typeof __SENTRY_DEBUG__ === "undefined" || __SENTRY_DEBUG__;
 var GLOBAL_OBJ = globalThis;
 
 // ../../node_modules/@sentry/core/build/esm/utils/version.js
-var SDK_VERSION2 = "11.16.0";
+var SDK_VERSION2 = "11.20.0";
 
 // ../../node_modules/@sentry/core/build/esm/carrier.js
 function getMainCarrier() {
@@ -138049,12 +138067,12 @@ function getMainCarrier() {
 }
 function getSentryCarrier(carrier) {
   const __SENTRY__ = carrier.__SENTRY__ = carrier.__SENTRY__ || {};
-  __SENTRY__.version = __SENTRY__.version || "11.16.0";
-  return __SENTRY__[SDK_VERSION2] = __SENTRY__["11.16.0"] || {};
+  __SENTRY__.version = __SENTRY__.version || "11.20.0";
+  return __SENTRY__[SDK_VERSION2] = __SENTRY__["11.20.0"] || {};
 }
 function getGlobalSingleton(name, creator, obj = GLOBAL_OBJ) {
   const __SENTRY__ = obj.__SENTRY__ = obj.__SENTRY__ || {};
-  const carrier = __SENTRY__[SDK_VERSION2] = __SENTRY__["11.16.0"] || {};
+  const carrier = __SENTRY__[SDK_VERSION2] = __SENTRY__["11.20.0"] || {};
   return carrier[name] || (carrier[name] = creator());
 }
 
@@ -139749,8 +139767,11 @@ function getDynamicSamplingContextFromSpan(span) {
   const name = rootSpanJson.description;
   if (source2 !== "url" && name) dsc.transaction = name;
   if (hasSpansEnabled()) {
-    dsc.sampled = String(spanIsSampled(rootSpan));
-    dsc.sample_rand = traceState?.get("sentry.sample_rand") ?? getCapturedScopesOnSpan(rootSpan).scope?.getPropagationContext().sampleRand.toString();
+    const propagationContext = getCapturedScopesOnSpan(rootSpan).scope?.getPropagationContext();
+    const sampled = spanIsSampled(rootSpan);
+    dsc.sampled = String(sampled);
+    dsc.sample_rand = traceState?.get("sentry.sample_rand") ?? propagationContext?.sampleRand.toString();
+    if (rootSpanSampleRate == null && typeof propagationContext?.sampled === "boolean") dsc.sample_rate = sampled ? "1" : "0";
   }
   applyLocalSampleRateToDsc(dsc);
   client.emit("createDsc", dsc, rootSpan);
