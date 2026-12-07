@@ -21,7 +21,8 @@ can read messages.
   mesh deletion). `RETENTION_MS` is the longest the relay keeps a room history
   entry, a queued message or a blob chunk (72 hours). A mesh exists once it has a
   genesis roster; until then the relay writes nothing to the store except the
-  `create` that makes it.
+  `create` that makes it and, when the host gives no `allowSource`, the per-source
+  rate-limit bucket a `create` or `join` spends (both shipped hosts give one).
 - `src/store.ts` — `MeshStore`, the synchronous storage interface the relay works
   against, and the row types it stores: rosters, invites, joins, sessions, queues,
   messages, rooms, history, leases, waiters, watches and blob chunks.
@@ -39,10 +40,13 @@ can read messages.
   (`parseRelayUrls`), source keys for rate limits (`sourceKey`, `sourceBucket`)
   and `RELAY_VERSION`.
 - `src/rdv.ts` — `Rendezvous`, the relay-wide store behind short invite codes
-  (SPEC section 5). Like `MeshRelay` it has no I/O and no clock: the host passes
+  (SPEC section 5). It keeps its boxes in the `SqlDb` the host gives it, creating
+  its tables when constructed, and has no clock of its own: the host passes
   `now`. A box lives until its `exp` (at most an hour) and is deleted with its
   last allowed fetch.
-- `src/index.ts` — the package's public surface: everything above, re-exported.
+- `src/index.ts`: the package's public surface, which re-exports everything above
+  except some of the store's row types (`RoomRow`, `HistoryRow`, `LeaseRow`,
+  `WaiterRow`, `WatchRow` and `ChunkRow`).
 
 ## Who uses it
 
