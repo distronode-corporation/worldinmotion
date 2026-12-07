@@ -141484,7 +141484,7 @@ var MeshRelay = class {
       if (dead === void 0) return "limited";
       this.evict(dead, now);
     }
-    const held2 = f7.resume?.cursor ?? 0;
+    const held2 = Math.min(f7.resume?.cursor ?? 0, 2 ** 52);
     return {
       sid,
       device: f7.device,

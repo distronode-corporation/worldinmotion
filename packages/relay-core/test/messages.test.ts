@@ -495,6 +495,17 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       expect(frames.filter((f) => f["t"] === "deliver").map((f) => f["cursor"])).toEqual([101]);
     });
 
+    it("caps a new session's cursor seed, so the largest cursor a frame can carry keeps cursors distinct", () => {
+      const w = world(kind, ["laptop", "server"]);
+      const sender = new Client(w.h, w.members[1]!, "sender");
+      sender.connect();
+      const big = new Client(w.h, w.members[0]!, "big");
+      expect(big.connect({ cursor: Number.MAX_SAFE_INTEGER })[0]).toMatchObject({ t: "ready", cursor: 2 ** 52 });
+      sender.send([big.address]);
+      sender.send([big.address]);
+      expect(big.conn.of("deliver").map((f) => f["cursor"])).toEqual([2 ** 52 + 1, 2 ** 52 + 2]);
+    });
+
     it("frees a forgotten session's lease that had already ended as expired, so a waiter still waiting at its end gets it", () => {
       const w = world(kind, ["laptop", "server"], { limits: { sessionsPerDevice: 1, sessionsPerMesh: 6 } });
       const old = new Client(w.h, w.members[0]!, "old");

@@ -587,7 +587,9 @@ export class MeshRelay {
     // A new session's cursors start after the one the client already holds, so a process that
     // comes back to a forgotten sid with an old resume cursor can never acknowledge, and so drop,
     // a message it has not received (cursors stay monotonic per sid). A new client sends none.
-    const held = f.resume?.cursor ?? 0;
+    // The seed is capped at 2^52, far past any cursor a real client reaches, so the counters stay
+    // safe integers however large a cursor the frame carries.
+    const held = Math.min(f.resume?.cursor ?? 0, 2 ** 52);
     return {
       sid,
       device: f.device,
