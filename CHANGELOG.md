@@ -100,8 +100,8 @@ landed their first changes in this release: thank you, @daocuong11 and @pollyche
 - The lockfiles move off the cross-spawn, minimatch and ws advisories. Closes #240. By
   @distronode-com in #242.
 - Dependency and workflow updates from `dependabot[bot]`: #203, #204, #205, #206, #218, #219,
-  #220, #221, #226, #227, #228, #229, #233, #234, #235 and #236, and #237 through #251, which
-  also pins `ws` exactly and leaves one copy of it in the client bundle (5.85 MB, was 6.11 MB).
+  #220, #221, #226, #227, #228, #229, #233, #234, #235 and #236, and #237 (landed in #251, which
+  also pins `ws` exactly and leaves one copy of it in the client bundle: 5.85 MB, was 6.11 MB).
 
 ### New Contributors
 
