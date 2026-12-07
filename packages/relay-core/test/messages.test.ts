@@ -495,15 +495,18 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       expect(frames.filter((f) => f["t"] === "deliver").map((f) => f["cursor"])).toEqual([101]);
     });
 
-    it("caps a new session's cursor seed, so the largest cursor a frame can carry keeps cursors distinct", () => {
+    it("refuses a new session whose resume cursor is past 2^52, and seeds one at 2^52 with distinct cursors", () => {
       const w = world(kind, ["laptop", "server"]);
       const sender = new Client(w.h, w.members[1]!, "sender");
       sender.connect();
-      const big = new Client(w.h, w.members[0]!, "big");
-      expect(big.connect({ cursor: Number.MAX_SAFE_INTEGER })[0]).toMatchObject({ t: "ready", cursor: 2 ** 52 });
-      sender.send([big.address]);
-      sender.send([big.address]);
-      expect(big.conn.of("deliver").map((f) => f["cursor"])).toEqual([2 ** 52 + 1, 2 ** 52 + 2]);
+      const over = new Client(w.h, w.members[0]!, "over");
+      expect(over.connect({ cursor: Number.MAX_SAFE_INTEGER })[0]).toMatchObject({ code: "unauthorized", ref: "auth" });
+      expect(w.h.store.getSession(over.sid)).toBeUndefined();
+      const edge = new Client(w.h, w.members[0]!, "edge");
+      expect(edge.connect({ cursor: 2 ** 52 })[0]).toMatchObject({ t: "ready", cursor: 2 ** 52 });
+      sender.send([edge.address]);
+      sender.send([edge.address]);
+      expect(edge.conn.of("deliver").map((f) => f["cursor"])).toEqual([2 ** 52 + 1, 2 ** 52 + 2]);
     });
 
     it("frees a forgotten session's lease that had already ended as expired, so a waiter still waiting at its end gets it", () => {

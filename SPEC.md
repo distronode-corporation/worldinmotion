@@ -881,7 +881,8 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   returns with the forgotten `sid` gets a new session under that sid (its name if free, else
   `name-N`), whose cursors continue after the `resume.cursor` it sends: `ready.cursor` is that
   cursor and the first delivery takes the next, so an old cursor never acknowledges a message
-  the process has not received. The offline holder of the name the new session asks for is never
+  the process has not received. A new session's `auth` with a `resume.cursor` above 2^52 is
+  refused with `unauthorized`. The offline holder of the name the new session asks for is never
   the session forgotten for it. A lease the forgotten session held that had already reached its
   `until` is freed as expired, not released (section 14). When no session qualifies, or forgetting one would still leave the device or the
   mesh at or over its cap, `auth` is refused with `error { code: "limited" }`. A client that
