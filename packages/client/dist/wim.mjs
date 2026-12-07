@@ -144372,7 +144372,7 @@ async function selfTest(o3) {
 var VERSION2 = "1.0.3";
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
 var OPTIONAL_VALUE_FLAGS = /* @__PURE__ */ new Set(["wait"]);
-var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind"]);
+var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind"]);
 var COMMON_FLAGS = ["mesh", "help"];
 var COMMAND_FLAGS = {
   setup: ["name", "relay", "key-env"],
@@ -144389,7 +144389,7 @@ var COMMAND_FLAGS = {
   inbox: ["peek", "mark-read", "as", "take"],
   events: ["json", "as", "take"],
   history: ["session", "peer", "limit"],
-  held: ["from", "all"],
+  held: ["from", "all", "device", "yes"],
   bot: ["as", "take"],
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
@@ -144472,6 +144472,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim events --json [--as <name> [--take]]
   wim held [list | approve <id> | refuse <id> | resume <peer>]
   wim held approve|refuse --from <session@device | device> | --all
+  wim held clear --all | --device <device id | name>
   wim history [--session <name>] [--peer <address>] [--limit N]
   wim mcp [--kind <agent>]
   wim hook gemini|antigravity|codex|cursor|copilot [start]
@@ -145832,6 +145833,9 @@ function printEach(items, print, mark) {
 async function held(ctx) {
   const [action = "list", arg] = ctx.args.positional;
   const { files } = await ctx.mesh();
+  if (ctx.args.flags.has("yes")) throw new SetupError(`usage: wim held ${sanitizeForDisplay(action)} takes no --yes: no flag stands in for your typed yes at the prompt (SECURITY-MODEL.md section 7.2)`);
+  if (action === "clear") return clearHeld(ctx, files, arg);
+  if (ctx.args.flags.has("device")) throw new SetupError(CLEAR_USAGE);
   const from = flag2(ctx.args, "from");
   const bulk = from !== void 0 || ctx.args.flags.get("all") === true;
   if (bulk && (action !== "approve" && action !== "refuse")) throw new SetupError("usage: wim held approve|refuse --from <session@device | device> | --all");
@@ -145987,6 +145991,20 @@ async function decideBulk(ctx, files, action, from) {
   if (action === "approve" && paused !== void 0) ctx.io.out(`The breaker still pauses what it paused: \`wim held resume ${paused.from}\` lifts it (wim held list shows each pause).`);
   ctx.io.out("Anything held after this list was drawn stays held: wim held list shows it.");
   return 0;
+}
+var CLEAR_USAGE = "usage: wim held clear --all | --device <device id | name>";
+async function clearHeld(ctx, files, arg) {
+  const all = ctx.args.flags.get("all") === true;
+  const device = flag2(ctx.args, "device");
+  if (arg !== void 0 || ctx.args.flags.has("from") || all === (device !== void 0)) throw new SetupError(CLEAR_USAGE);
+  personHere(ctx, `wim held clear ${device === void 0 ? "--all" : `--device ${sanitizeForDisplay(device)}`}`);
+  return decideBulk(ctx, files, "refuse", device === void 0 ? void 0 : await rosterDeviceName(files, device));
+}
+async function rosterDeviceName(files, text2) {
+  const found2 = (await RosterBook.open(files)).current.devices.filter((d5) => d5.id === text2 || d5.name === text2);
+  if (found2.length === 0) throw new SetupError(`no device ${sanitizeForDisplay(text2)} in this mesh, by id or name (wim devices list)`);
+  if (found2.length > 1) throw new SetupError(`${sanitizeForDisplay(text2)} is one device's id and another's name: give the device id of the one to clear (wim devices list)`);
+  return found2[0].name;
 }
 async function fromFilter(files, from) {
   const at = from.lastIndexOf("@");

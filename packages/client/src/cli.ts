@@ -144,7 +144,7 @@ type Args = { positional: string[]; flags: Map<string, string | true> };
 const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind"]);
+const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -165,7 +165,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   inbox: ["peek", "mark-read", "as", "take"],
   events: ["json", "as", "take"],
   history: ["session", "peer", "limit"],
-  held: ["from", "all"],
+  held: ["from", "all", "device", "yes"],
   bot: ["as", "take"],
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
@@ -267,6 +267,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim events --json [--as <name> [--take]]
   wim held [list | approve <id> | refuse <id> | resume <peer>]
   wim held approve|refuse --from <session@device | device> | --all
+  wim held clear --all | --device <device id | name>
   wim history [--session <name>] [--peer <address>] [--limit N]
   wim mcp [--kind <agent>]
   wim hook gemini|antigravity|codex|cursor|copilot [start]
@@ -2013,6 +2014,11 @@ function printEach(items: readonly SpoolItem[], print: (line: string) => Promise
 async function held(ctx: Ctx): Promise<number> {
   const [action = "list", arg] = ctx.args.positional;
   const { files } = await ctx.mesh();
+  // No flag stands in for the person's typed yes (SECURITY-MODEL.md section 7.2): an agent could
+  // pass one as easily as the person, so `--yes` is refused on every held command, not ignored.
+  if (ctx.args.flags.has("yes")) throw new SetupError(`usage: wim held ${sanitizeForDisplay(action)} takes no --yes: no flag stands in for your typed yes at the prompt (SECURITY-MODEL.md section 7.2)`);
+  if (action === "clear") return clearHeld(ctx, files, arg);
+  if (ctx.args.flags.has("device")) throw new SetupError(CLEAR_USAGE);
   const from = flag(ctx.args, "from");
   const bulk = from !== undefined || ctx.args.flags.get("all") === true;
   if (bulk && (action !== "approve" && action !== "refuse")) throw new SetupError("usage: wim held approve|refuse --from <session@device | device> | --all");
@@ -2216,6 +2222,36 @@ async function decideBulk(ctx: Ctx, files: MeshFiles, action: "approve" | "refus
   if (action === "approve" && paused !== undefined) ctx.io.out(`The breaker still pauses what it paused: \`wim held resume ${paused.from}\` lifts it (wim held list shows each pause).`);
   ctx.io.out("Anything held after this list was drawn stays held: wim held list shows it.");
   return 0;
+}
+
+/** What `wim held clear` takes, for each usage error it gives. */
+const CLEAR_USAGE = "usage: wim held clear --all | --device <device id | name>";
+
+/**
+ * `wim held clear --all | --device <device id | name>`: drops held items without delivering them.
+ * It is `wim held refuse --all` or `--from <device>` under another name (decideBulk), so every set
+ * it touches is shown whole, the person rule is checked first, one typed yes refuses exactly the
+ * ids shown, the signer signs it when it holds the keys, and what was decided elsewhere meanwhile
+ * is counted the same way. It never approves.
+ */
+async function clearHeld(ctx: Ctx, files: MeshFiles, arg: string | undefined): Promise<number> {
+  const all = ctx.args.flags.get("all") === true;
+  const device = flag(ctx.args, "device");
+  if (arg !== undefined || ctx.args.flags.has("from") || all === (device !== undefined)) throw new SetupError(CLEAR_USAGE);
+  personHere(ctx, `wim held clear ${device === undefined ? "--all" : `--device ${sanitizeForDisplay(device)}`}`);
+  return decideBulk(ctx, files, "refuse", device === undefined ? undefined : await rosterDeviceName(files, device));
+}
+
+/**
+ * The roster name of the device `text` names, by its device id or by its name. An unknown device
+ * is refused, so a typo never reads as "nothing held", and so is text that is one device's id and
+ * another's name, so neither is cleared by mistake.
+ */
+async function rosterDeviceName(files: MeshFiles, text: string): Promise<string> {
+  const found = (await RosterBook.open(files)).current.devices.filter((d) => d.id === text || d.name === text);
+  if (found.length === 0) throw new SetupError(`no device ${sanitizeForDisplay(text)} in this mesh, by id or name (wim devices list)`);
+  if (found.length > 1) throw new SetupError(`${sanitizeForDisplay(text)} is one device's id and another's name: give the device id of the one to clear (wim devices list)`);
+  return found[0]!.name;
 }
 
 /**
