@@ -24,7 +24,8 @@
   },
   "overrides": {
     "miniflare": {
-      "undici": "7.30.1"
+      "undici": "7.30.1",
+      "ws": "8.23.0"
     },
     "@cloudflare/vitest-plugin": {
       "zod": "4.6.7"
@@ -36,7 +37,7 @@
       "@sentry/conventions": "0.34.0"
     },
     "@vscode/vsce": {
-      "minimatch": "11.0.3"
+      "minimatch": "11.0.10"
     }
   }
 }
