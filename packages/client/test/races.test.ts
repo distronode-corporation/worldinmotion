@@ -602,4 +602,15 @@ describe("the spool cursor while this process reads it (#238)", () => {
     expect(reads).toBeGreaterThan(40);
     expect(await reader.cursor()).toBe(40);
   });
+
+  it("never moves back when two Spools of this process on one directory take at once", async () => {
+    const dir = await scratch("cursor");
+    cleanup.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const one = await Spool.open(join(dir, "spool"), FS, 0);
+    const two = new Spool(join(dir, "spool"), FS, 0);
+    // Both checks would read 0 before either wrote, and the lower write would land last.
+    await Promise.all([one.take(5), two.take(3)]);
+    expect(await new Spool(join(dir, "spool"), FS, 0).cursor()).toBe(5);
+    expect(two.taken).toBe(0);
+  });
 });

@@ -94232,8 +94232,12 @@ var Spool = class _Spool {
    * The cursor: the file (read again while it is busy for a moment), and never less than what
    * this process last wrote, whatever a file system that is slow to show a rename says.
    */
-  async cursor() {
-    return Math.max(this.written, cursorNumber(await cursorTurn(this.cursorPath, () => whileBusy(() => readText(this.cursorPath), this.env.platform))));
+  cursor() {
+    return cursorTurn(this.cursorPath, () => this.readCursor());
+  }
+  /** The cursor, read inside a turn this caller already holds (see cursorTurn). */
+  async readCursor() {
+    return Math.max(this.written, cursorNumber(await whileBusy(() => readText(this.cursorPath), this.env.platform)));
   }
   /**
    * Writes an item under a number of its own. Another process may write into this spool too (a
@@ -94288,13 +94292,17 @@ var Spool = class _Spool {
   /**
    * Marks everything up to `cursor` as taken. The cursor never moves back: one take at a time,
    * since two that overlap would both read the old cursor and the lower one could land last.
+   * The check and the write share one turn, so two Spools of this process on one directory
+   * cannot both pass the check before either writes.
    */
   take(cursor2) {
-    const run2 = this.taking.then(async () => {
-      if (cursor2 <= await this.cursor()) return;
-      await cursorTurn(this.cursorPath, () => writeAtomic(this.cursorPath, itemName(cursor2), this.env));
-      this.written = cursor2;
-    });
+    const run2 = this.taking.then(
+      () => cursorTurn(this.cursorPath, async () => {
+        if (cursor2 <= await this.readCursor()) return;
+        await writeAtomic(this.cursorPath, itemName(cursor2), this.env);
+        this.written = cursor2;
+      })
+    );
     this.taking = run2.catch(() => void 0);
     return run2;
   }
