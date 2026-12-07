@@ -141479,10 +141479,12 @@ var MeshRelay = class {
     }
     const meshLive = this.store.sessions().filter((s3) => s3.ended === null).length;
     if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) {
-      const dead = live.length === this.limits.sessionsPerDevice && meshLive <= this.limits.sessionsPerMesh ? this.evictable(live, now) : void 0;
+      const others = holder === void 0 ? live : live.filter((s3) => s3 !== holder);
+      const dead = live.length === this.limits.sessionsPerDevice && meshLive <= this.limits.sessionsPerMesh ? this.evictable(others, now) : void 0;
       if (dead === void 0) return "limited";
       this.evict(dead, now);
     }
+    const held2 = f7.resume?.cursor ?? 0;
     return {
       sid,
       device: f7.device,
@@ -141493,9 +141495,9 @@ var MeshRelay = class {
       conn: null,
       ended: null,
       resume: "",
-      acked: 0,
-      delivered: 0,
-      nextCursor: 1,
+      acked: held2,
+      delivered: held2,
+      nextCursor: held2 + 1,
       ci: false
     };
   }
@@ -142044,9 +142046,13 @@ var MeshRelay = class {
     const sids = new Set(this.store.sessionsOf(device).map((s3) => s3.sid));
     return this.store.leases().filter((l3) => sids.has(l3.holder)).length;
   }
-  /** Ends every lease a session holds, handing each to its next waiter. */
+  /**
+   * Ends every lease a session holds, handing each to its next waiter. A lease already past its
+   * `until` ended then, not now, so it is freed as expired: a waiter still waiting at `until`
+   * gets it, as it would have from the sweep.
+   */
   releaseAll(sid, now) {
-    for (const l3 of this.store.leases()) if (l3.holder === sid) this.free(l3, "released", now);
+    for (const l3 of this.store.leases()) if (l3.holder === sid) this.free(l3, l3.until <= now ? "expired" : "released", now);
   }
   leaseTo(s3, key3, status3, extra = {}) {
     const c5 = this.connFor(s3);

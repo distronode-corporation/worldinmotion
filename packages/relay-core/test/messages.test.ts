@@ -451,6 +451,66 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       for (const c of [ended, mail, ci]) expect(w.h.store.getSession(c.sid)).toBeDefined();
     });
 
+    it("never forgets the offline holder of the name asked for: the newcomer gets name-N, or is refused", () => {
+      const { h, d, gone } = full();
+      const [one, two] = gone as [Client, Client, Client];
+      // A new process asks for `one`, the session offline longest, without its resume secret:
+      // `two` is forgotten instead, and the newcomer is `one-2`.
+      const stranger = new Client(h, d, "one");
+      expect(stranger.connect()[0]).toMatchObject({ t: "ready", name: "one-2" });
+      expect(h.store.getSession(one.sid)).toBeDefined();
+      expect(h.store.getSession(two.sid)).toBeUndefined();
+      // With the holder the only dead session left, there is no room.
+      const w = world(kind, ["laptop"], { limits: { sessionsPerDevice: 1, sessionsPerMesh: 6 } });
+      const only = new Client(w.h, w.members[0]!, "solo");
+      only.connect();
+      w.h.drop(only.conn);
+      w.h.now += MIN;
+      expect(new Client(w.h, w.members[0]!, "solo").connect()[0]).toMatchObject({ code: "limited", ref: "auth" });
+      expect(w.h.store.getSession(only.sid)).toBeDefined();
+    });
+
+    it("starts a returning forgotten sid's cursors after the one its client holds", () => {
+      const w = world(kind, ["laptop", "server"], { limits: { sessionsPerDevice: 1, sessionsPerMesh: 6 } });
+      const sender = new Client(w.h, w.members[1]!, "sender");
+      sender.connect();
+      const old = new Client(w.h, w.members[0]!, "old");
+      old.connect();
+      w.h.drop(old.conn);
+      w.h.now += MIN;
+      const other = new Client(w.h, w.members[0]!, "other");
+      other.connect();
+      w.h.drop(other.conn);
+      w.h.now += MIN;
+      // `old` comes back after being forgotten, still holding cursor 100 from before.
+      const back = new Client(w.h, w.members[0]!, "old", { sid: old.sid, resume: old.resume });
+      expect(back.connect({ cursor: 100 })[0]).toMatchObject({ t: "ready", sid: old.sid, cursor: 100 });
+      sender.send([back.address]);
+      expect(back.conn.of("deliver").at(-1)).toMatchObject({ cursor: 101 });
+      // It drops before storing 101 and resumes with its old cursor: 101 is delivered again.
+      w.h.drop(back.conn);
+      const again = new Client(w.h, w.members[0]!, "old", { sid: old.sid, resume: old.resume });
+      const frames = again.connect({ cursor: 100 });
+      expect(frames[0]).toMatchObject({ t: "ready", cursor: 100 });
+      expect(frames.filter((f) => f["t"] === "deliver").map((f) => f["cursor"])).toEqual([101]);
+    });
+
+    it("frees a forgotten session's lease that had already ended as expired, so a waiter still waiting at its end gets it", () => {
+      const w = world(kind, ["laptop", "server"], { limits: { sessionsPerDevice: 1, sessionsPerMesh: 6 } });
+      const old = new Client(w.h, w.members[0]!, "old");
+      const waiter = new Client(w.h, w.members[1]!, "waiter");
+      old.connect();
+      waiter.connect();
+      const key = leaseKey(MESH, "deploy");
+      expect(old.frame({ t: "lease.acquire", key, ttl: MIN - 1 })[0]).toMatchObject({ t: "lease", status: "granted" });
+      // The wait ends with the lease, at T + 1 min - 1 ms, before the sweep sees either.
+      expect(waiter.frame({ t: "lease.acquire", key, ttl: 10 * MIN, wait: true, timeout: MIN - 1 })).toEqual([]);
+      w.h.drop(old.conn);
+      w.h.now += MIN;
+      new Client(w.h, w.members[0]!, "new").connect();
+      expect(waiter.conn.of("lease").at(-1)).toMatchObject({ key, status: "granted", holder: "waiter@server" });
+    });
+
     it("refuses when forgetting one would not make room: over the device cap, or the mesh over its own", () => {
       const lowered = (limits: Record<string, number>) => {
         const { h, d } = full();

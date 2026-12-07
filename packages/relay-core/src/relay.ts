@@ -576,10 +576,18 @@ export class MeshRelay {
     if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) {
       // A device at its cap makes room by forgetting one of its dead sessions, which counts on
       // both caps; without one the device would stay locked out until the sweep's day (#225).
-      const dead = live.length === this.limits.sessionsPerDevice && meshLive <= this.limits.sessionsPerMesh ? this.evictable(live, now) : undefined;
+      // An offline holder of the name asked for is never the one forgotten: the new session is
+      // not its process (the resume secret did not match), so it gets `name-N`, and sends to the
+      // holder's address never reach it.
+      const others = holder === undefined ? live : live.filter((s) => s !== holder);
+      const dead = live.length === this.limits.sessionsPerDevice && meshLive <= this.limits.sessionsPerMesh ? this.evictable(others, now) : undefined;
       if (dead === undefined) return "limited";
       this.evict(dead, now);
     }
+    // A new session's cursors start after the one the client already holds, so a process that
+    // comes back to a forgotten sid with an old resume cursor can never acknowledge, and so drop,
+    // a message it has not received (cursors stay monotonic per sid). A new client sends none.
+    const held = f.resume?.cursor ?? 0;
     return {
       sid,
       device: f.device,
@@ -590,9 +598,9 @@ export class MeshRelay {
       conn: null,
       ended: null,
       resume: "",
-      acked: 0,
-      delivered: 0,
-      nextCursor: 1,
+      acked: held,
+      delivered: held,
+      nextCursor: held + 1,
       ci: false,
     };
   }
@@ -1222,9 +1230,13 @@ export class MeshRelay {
     return this.store.leases().filter((l) => sids.has(l.holder)).length;
   }
 
-  /** Ends every lease a session holds, handing each to its next waiter. */
+  /**
+   * Ends every lease a session holds, handing each to its next waiter. A lease already past its
+   * `until` ended then, not now, so it is freed as expired: a waiter still waiting at `until`
+   * gets it, as it would have from the sweep.
+   */
   private releaseAll(sid: string, now: number): void {
-    for (const l of this.store.leases()) if (l.holder === sid) this.free(l, "released", now);
+    for (const l of this.store.leases()) if (l.holder === sid) this.free(l, l.until <= now ? "expired" : "released", now);
   }
 
   private leaseTo(s: SessionRow | undefined, key: string, status: LeaseStatus, extra: Record<string, unknown> = {}): void {

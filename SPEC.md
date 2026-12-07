@@ -11,6 +11,8 @@ nothing queued for them, and admits the new one. Before, sessions that kept comi
 held the cap for a day and the device could not connect at all. Only the relay changes, and a
 client whose session was forgotten that later returns with its sid gets a new session, as after
 the 24-hour sweep, so every existing client and relay is compatible and this is a `wim/1` change.
+That new session's cursors continue after the `resume.cursor` the client sends, which existing
+clients already send and already accept as `ready.cursor`.
 
 Version note, unreleased: section 6 says that the bound of 64 parked messages (step 2, and the
 table in section 9) is per mesh on the receiving device, counted across all of its sessions; the
@@ -877,7 +879,11 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   card, idle notices and resume hash go with it, and every connected session gets a new `peers`
   list. Later sends to its address get `unknown`. A process that
   returns with the forgotten `sid` gets a new session under that sid (its name if free, else
-  `name-N`). When no session qualifies, or forgetting one would still leave the device or the
+  `name-N`), whose cursors continue after the `resume.cursor` it sends: `ready.cursor` is that
+  cursor and the first delivery takes the next, so an old cursor never acknowledges a message
+  the process has not received. The offline holder of the name the new session asks for is never
+  the session forgotten for it. A lease the forgotten session held that had already reached its
+  `until` is freed as expired, not released (section 14). When no session qualifies, or forgetting one would still leave the device or the
   mesh at or over its cap, `auth` is refused with `error { code: "limited" }`. A client that
   ends a session for good says `bye { ended: true }`, which frees its place at once.
 - A `sid` that is already online on another connection is taken over by the new connection only
