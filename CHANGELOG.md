@@ -27,6 +27,12 @@ body line with a bracket.
 
 ### Fixed
 
+- Windows: taking an item could fail with `EPERM` on the rename of `spool/cursor`, so the
+  item stayed unread and no `delivered` receipt went out. Windows refuses to rename a file over
+  one that is open, and the session itself kept its cursor open: it reads it on every
+  housekeeping pass, every look for an item and every take, and on a busy machine those reads
+  overlapped through every retry of the rename. Reads and writes of the cursor now take turns
+  within the process, so the rename waits only for a reader in another process (#238).
 - Relay: a device at its cap of 32 sessions could be locked out of the relay for good. Every
   agent tab, MCP server and bridge that came and went left a session offline, and each one was
   kept for a day after it last went offline, so on a busy machine the count never fell below 32
