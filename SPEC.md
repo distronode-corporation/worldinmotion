@@ -4,6 +4,12 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 7 says that when the relay forgets an offline session after
+its 24 hours, every connected session gets a new `peers` list. The reference relay sent none,
+so the forgotten session stayed in other sessions' lists until something else changed them.
+Only the relay changes, and `peers` is a frame every client already handles, so this is a
+`wim/1` change.
+
 Version note, unreleased: section 8 lets a relay make room when a device is at its session
 cap (section 9): instead of refusing `auth` with `limited`, it forgets the device's session that
 has been offline longest, among those offline for at least the idle notice grace period that
@@ -807,7 +813,9 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
 - An offline session, with its name and queue, is kept for 24 hours after it went offline, and
   for as long as its queue is not empty. A device at its session cap may forget one sooner, but
   only one that holds nothing back, so never one with anything queued (section 8, the session
-  cap). A session that said `bye` leaves a tombstone (so sends to it get `ended`) for 24 hours.
+  cap). When the relay forgets an offline session at the end of those 24 hours, every connected
+  session gets a new `peers` list. A session that said `bye` leaves a tombstone (so sends to it
+  get `ended`) for 24 hours.
 
 ## 8. Connection
 
