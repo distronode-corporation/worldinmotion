@@ -18,6 +18,12 @@ body line with a bracket.
 - The GitHub Release carries `wim.mjs.sigstore.json`, the Sigstore bundle of the build
   provenance attestation on `wim.mjs`, so `gh attestation verify --bundle` can check the
   download against it.
+- `wim held clear --all` and `wim held clear --device <device id | name>` clear a backlog of held
+  messages: they drop what is held, from every device or one, without delivering it. It is the
+  bulk refuse of `wim held refuse --all` and `--from <device>`, so every set it touches is shown
+  whole and one typed `y` refuses exactly the items shown, at the person's own terminal only.
+  `--yes` is refused with a usage error rather than skipping the prompt, because no flag stands
+  in for the person's typed yes (SECURITY-MODEL.md section 7.2). (#210)
 
 ### Fixed
 

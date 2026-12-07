@@ -65,10 +65,10 @@ async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { 
     await session.stop();
   });
   let n = 0;
-  const request = async (op: string, args?: Record<string, unknown>): Promise<Line> => {
+  const request = async (op: string, args?: Record<string, unknown>, ms = 5000): Promise<Line> => {
     const id = `r${++n}`;
     input.write(`${JSON.stringify({ v: 1, id, op, ...(args === undefined ? {} : { args }) })}\n`);
-    await until(() => lines.some((l) => l.type === "response" && l["id"] === id), 5000, `response ${id}`);
+    await until(() => lines.some((l) => l.type === "response" && l["id"] === id), ms, `response ${id}`);
     return lines.find((l) => l.type === "response" && l["id"] === id)!;
   };
   const raw = (text: string): void => void input.write(`${text}\n`);
@@ -426,6 +426,28 @@ describe("wim events: deciding a held set", () => {
     expect(await e.request("refuse", { held: late, set: [late] })).toMatchObject({ ok: true, result: { decided: [late], kept: [] } });
     expect((await e.session.held.list()).map((h) => h.id)).toEqual([theirs]);
   });
+
+  it("refuses a set of 217 from one device in one request: every id is sent to the UI, and every one is decided (#210)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"], { trust: false });
+    const e = await start(devices[1]!, mesh, relay);
+    const from = "ci@one";
+    const device = devices[0]!.device.id;
+    const at = Date.now();
+    const items = Array.from({ length: 217 }, (_, i): HeldItem => {
+      const id = ulid();
+      return { id, from, device, kind: "msg", at: at + i, preview: `notice ${i}`, rendered: "", reason: "policy", entry: { dir: "in", peer: from, device, id, kind: "msg", at: at + i, text: `notice ${i}` } };
+    });
+    for (const h of items) await e.session.held.add(h);
+    const heard = () => new Set(e.lines.flatMap((l) => (l.type === "snapshot" ? (l["held"] as Array<Record<string, unknown>>) : l.type === "held" && l["op"] === "add" ? [l["item"] as Record<string, unknown>] : [])).filter((r) => r["set"] === `device:${device}`).map((r) => r["id"]));
+    await until(() => heard().size === 217, 20_000, "all 217 sent to the UI");
+    const ids = items.map((h) => h.id);
+    // Deciding 217 is file work per item (about 5 seconds here, longer on a slow runner).
+    const result = await e.request("refuse", { held: ids[0], set: ids }, 50_000);
+    expect(result).toMatchObject({ ok: true, result: { kept: [], gone: [] } });
+    expect((result["result"] as { decided: string[] }).decided.sort()).toEqual([...ids].sort());
+    expect(await e.session.held.list()).toEqual([]);
+  }, 90_000);
 
   it("never approves a notice that pins ids as part of a set, refuses it with the set, and regroups a notice whose rule is removed", async () => {
     const relay = new RelayHarness();

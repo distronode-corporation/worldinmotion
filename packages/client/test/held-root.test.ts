@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession } from "../src/client.ts";
 import { HeldBox, type HeldItem } from "../src/held.ts";
-import { MeshFiles } from "../src/mesh.ts";
+import { MeshFiles, RosterBook } from "../src/mesh.ts";
 import { expireOffline } from "../src/offline.ts";
 import { breakerOf, FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice } from "./helpers.ts";
 
@@ -577,6 +577,120 @@ describe("D and item 1: clearing what is held at the person's terminal", () => {
     }
     expect(await run(w.t, "held", "refuse", "--from")).toBe(2);
     expect(w.t.err.join("\n")).toContain("--from needs a value");
+    expect(await w.box.list()).toHaveLength(5);
+  });
+
+  it("clear --device <name> refuses that device's sets on one typed yes and never delivers them (#210)", async () => {
+    const w = await heldWorld();
+    w.t.answers.push("n");
+    expect(await run(w.t, "held", "clear", "--device", "one")).toBe(1);
+    expect(w.t.err).toContain("wim: nothing changed.");
+    expect(await w.box.list()).toHaveLength(5);
+    w.t.out.length = 0;
+    w.t.answers.push("y");
+    expect(await run(w.t, "held", "clear", "--device", "one")).toBe(0);
+    const out = said(w.t);
+    expect(out).toContain(`Held from device one (device id ${w.one.device.id}): 4 messages, from `);
+    expect(out).toContain("Refuse all 4 held from one, in 1 set? (they are dropped, never delivered) [y/N] ");
+    expect(out).toContain("Refused 4 held from one.");
+    expect(out).toContain("Anything held after this list was drawn stays held: wim held list shows it.");
+    expect((await w.box.list()).map((h) => h.id)).toEqual([w.fromC]);
+    // Nothing left from it says so; nothing was delivered to the session.
+    w.t.out.length = 0;
+    expect(await run(w.t, "held", "clear", "--device", "one")).toBe(0);
+    expect(said(w.t)).toContain("Nothing is held from one.");
+    const inbox = await session(w.two, w.mesh, w.relay, { name: "inbox" });
+    expect(await unreadTexts(inbox)).toEqual([]);
+  });
+
+  it("clear --device <device id> names the same device, and clear --all refuses everything, sets decided elsewhere counted (#210)", async () => {
+    const w = await heldWorld();
+    w.t.answers.push("y");
+    expect(await run(w.t, "held", "clear", "--device", w.three.device.id)).toBe(0);
+    expect(said(w.t)).toContain("Refuse all 1 held from three, in 1 set? (they are dropped, never delivered) [y/N] ");
+    expect((await w.box.list()).map((h) => h.id)).not.toContain(w.fromC);
+    w.t.out.length = 0;
+    // One is decided elsewhere while the prompt is open: counted, never refused twice.
+    w.t.answers.push(async () => (await w.box.remove(w.fromA), "y"));
+    expect(await run(w.t, "held", "clear", "--all")).toBe(0);
+    const out = said(w.t);
+    expect(out).toContain("Refuse all 4 held, in 1 set? (they are dropped, never delivered) [y/N] ");
+    expect(out).toContain("Refused 3 held.");
+    expect(out).toContain("1 of the 4 shown had been decided elsewhere meanwhile.");
+    expect(await w.box.list()).toEqual([]);
+    w.t.out.length = 0;
+    expect(await run(w.t, "held", "clear", "--all")).toBe(0);
+    expect(said(w.t)).toContain("Nothing is held.");
+  });
+
+  it("clear needs the person at their own terminal, and no flag stands in for their typed yes (#210)", async () => {
+    const w = await heldWorld();
+    const agent = term(w.two.root, w.relay, {}, { CLAUDECODE: "1" });
+    expect(await run(agent, "held", "clear", "--all")).toBe(1);
+    expect(said(agent)).toContain("CLAUDECODE is set: this shell belongs to Claude Code");
+    const piped = term(w.two.root, w.relay, { inputIsTTY: false });
+    expect(await run(piped, "held", "clear", "--device", "one")).toBe(1);
+    expect(said(piped)).toContain("this command's input is not an interactive terminal (it is piped or redirected)");
+    // --yes is refused, not ignored, on clear and on every other held command, with no prompt asked.
+    for (const argv of [
+      ["held", "clear", "--all", "--yes"],
+      ["held", "clear", "--device", "one", "--yes"],
+      ["held", "refuse", "--all", "--yes"],
+      ["held", "approve", w.fromA, "--yes"],
+    ]) {
+      w.t.err.length = 0;
+      expect(await run(w.t, ...argv)).toBe(1);
+      expect(w.t.err.join("\n")).toContain(`usage: wim held ${argv[1]} takes no --yes: no flag stands in for your typed yes at the prompt (SECURITY-MODEL.md section 7.2)`);
+    }
+    expect(await run(agent, "held", "clear", "--all", "--yes")).toBe(1);
+    expect(w.t.out.join("\n")).not.toContain("[y/N]");
+    expect(await w.box.list()).toHaveLength(5);
+  });
+
+  it("clear refuses its usage mistakes and an unknown or ambiguous device before deciding anything (#210)", async () => {
+    const w = await heldWorld();
+    const usage = "usage: wim held clear --all | --device <device id | name>";
+    for (const argv of [
+      ["held", "clear"],
+      ["held", "clear", "--all", "--device", "one"],
+      ["held", "clear", "--from", "one"],
+      ["held", "clear", "--from", "ci@one", "--all"],
+      ["held", "clear", w.fromA],
+      ["held", "clear", w.fromA, "--all"],
+      ["held", "list", "--device", "one"],
+      ["held", "refuse", "--device", "one"],
+    ]) {
+      w.t.err.length = 0;
+      expect(await run(w.t, ...argv)).toBe(1);
+      expect(w.t.err.join("\n")).toContain(usage);
+    }
+    expect(await run(w.t, "held", "clear", "--device")).toBe(2);
+    expect(w.t.err.join("\n")).toContain("--device needs a value");
+    // A session address, a typo, an id of no device, and hostile text: never "nothing held".
+    for (const [text, shown] of [
+      ["ci@one", "ci@one"],
+      ["nowhere", "nowhere"],
+      ["A".repeat(22), "A".repeat(22)],
+      ["one\u001b[2J\u202e", "one"],
+    ] as const) {
+      w.t.err.length = 0;
+      expect(await run(w.t, "held", "clear", "--device", text)).toBe(1);
+      const err = w.t.err.join("\n");
+      expect(err).toContain(`no device ${shown}`);
+      expect(err).toContain("in this mesh, by id or name (wim devices list)");
+      expect(err).not.toMatch(/[\u001b\u202e]/);
+    }
+    // Text that is one device's id and another's name clears neither.
+    const roster = await RosterBook.open(filesOf(w.two, w.mesh));
+    const devices = roster.current.devices;
+    const spy = vi.spyOn(RosterBook, "open").mockResolvedValue({ ...roster, current: { ...roster.current, devices: devices.map((d) => (d.name === "three" ? { ...d, name: w.one.device.id } : d)) } } as RosterBook);
+    try {
+      w.t.err.length = 0;
+      expect(await run(w.t, "held", "clear", "--device", w.one.device.id)).toBe(1);
+      expect(w.t.err.join("\n")).toContain(`${w.one.device.id} is one device's id and another's name: give the device id of the one to clear (wim devices list)`);
+    } finally {
+      spy.mockRestore();
+    }
     expect(await w.box.list()).toHaveLength(5);
   });
 });
