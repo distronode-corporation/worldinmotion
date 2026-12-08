@@ -126825,11 +126825,9 @@ function refuseSecrets(text2, what2, own2 = [], scan = []) {
   const all = [text2, ...scan].join("\n");
   const found2 = [...findSecrets(all), ...own2.some((s3) => s3 !== "" && all.includes(s3)) ? ["wim_alerts_own_secret"] : []];
   if (found2.length === 0) return { text: text2, refused: [] };
-  return {
-    text: `${RELAYED_LINE}
-${what2}: withheld by wim alerts, because its text looks like it carries a credential (${found2.join(", ")}). Check the alert at its source.`,
-    refused: found2
-  };
+  const notice = `${RELAYED_LINE}
+${what2}: withheld by wim alerts, because its text looks like it carries a credential (${found2.join(", ")}). Check the alert at its source.`;
+  return { text: own2.reduce((t2, s3) => s3 === "" ? t2 : t2.split(s3).join(" [redacted] "), notice), refused: found2 };
 }
 
 // ../alerts/src/alertmanager.ts
