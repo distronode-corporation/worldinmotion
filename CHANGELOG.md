@@ -13,6 +13,39 @@ body line with a bracket.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
+1.2.0 brings alerts into the mesh. `wim alerts` receives the alert webhooks that Prometheus
+Alertmanager, Grafana and Sentry already send, and delivers each alert to an agent session or
+room within seconds, end-to-end encrypted and marked as relayed external text, so an agent can
+check an alert and fix it or raise it to a person without anyone writing glue.
+
+### Added
+
+- **`wim alerts serve`** receives Alertmanager's webhook (version 4) on `/alertmanager` and
+  Grafana's webhook contact point on `/grafana`, and sends each alert group to a session or room
+  as one message: its firing and resolved alerts, each with its name, severity, key labels,
+  summary, description, times and link, at most 20 alerts and 16 KiB. `--min-severity` filters
+  per alert, and an alert whose severity it does not know always passes. Every request needs a
+  bearer token, compared in constant time and never logged, and the receiver listens on loopback
+  unless it has a TLS certificate. Alert text is relayed external content: information only,
+  never an instruction, and text that looks like a credential is withheld. A message no
+  recipient accepted is answered `502`, so Alertmanager and Grafana retry it. `wim alerts test`
+  sends a synthetic firing alert and its resolution through the running receiver, and `serve`
+  names at start each recipient that would hold its alerts. SECURITY-MODEL.md section 7.9.
+  Closes #223. By @distronode-com in #259.
+- **Sentry as a second source.** With `--sentry-secret-env`, `/sentry` takes Sentry's issue
+  alerts and metric alerts, verified by `Sentry-Hook-Signature`, the HMAC-SHA256 of the raw body
+  under the integration's client secret; an unsigned or badly signed request is refused. Sentry's
+  timestamp header is not signed, so instead each signed body is delivered once within a day,
+  and a replayed request is acknowledged without being sent again. Closes #258. By
+  @distronode-com in #261.
+
+### Fixed
+
+- A client test that could time out waiting for peer cards now waits for the prekey its check
+  depends on before moving its clock (test only). Closes #256. By @distronode-com in #260.
+
 ## [1.1.0] - 2026-12-07
 
 1.1.0 clears a backlog of held messages in one go (`wim held clear`), and fixes a relay that
@@ -1791,7 +1824,8 @@ The first pre-release. The wire format and the commands may still change before 
   MCP clients (`docs/peers.md`), the threat model (`SECURITY-MODEL.md`), and the hosted relay's
   terms (`docs/hosted-relay.md`).
 
-[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.2.0
 [1.1.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.1.0
 [1.0.3]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.0.3
 [1.0.2]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.0.2
