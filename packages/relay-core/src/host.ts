@@ -301,7 +301,7 @@ export function relaySettings(env: RelayEnv): RelaySettings {
 }
 
 /** The relay software version `relayInfo` reports (relay-core's package version). */
-export const RELAY_VERSION = "1.1.0";
+export const RELAY_VERSION = "1.2.0";
 
 /**
  * The public `GET <prefix>/v1/info` document (format `v` 1). `null` means unlimited, or no offer.

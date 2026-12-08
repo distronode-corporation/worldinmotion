@@ -273,6 +273,11 @@ export async function cardsSent(...sessions: MeshSession[]): Promise<void> {
   for (const s of sessions) await (s as unknown as { carding: Promise<void> }).carding;
 }
 
+/** Whether session `s` holds a prekey of device `device`, learned from its card or a message header. */
+export function knowsPrekey(s: MeshSession, device: string): boolean {
+  return (s as unknown as { peerKeys: { known: Map<string, unknown> } }).peerKeys.known.has(device);
+}
+
 /**
  * Session options that reopen the migration window on device `d` (`wim legacy-boxes accept`), for
  * the tests of what the window does: a 1.0 session refuses v0.1 boxes without them.

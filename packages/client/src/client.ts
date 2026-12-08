@@ -2900,7 +2900,9 @@ export class MeshSession extends EventEmitter {
       ...(opts.file === undefined ? {} : { file: { name: opts.file.name, size: opts.file.size, mime: opts.file.mime } }),
       ...(opts.relayed === true ? { relayed: true as const } : {}),
     })
-      // Bookkeeping only: the relay took the message, so a failure here never fails the send.
+      // Bookkeeping only: the relay took the message, so a failure here never fails the send (a
+      // caller that read it as one would send again, as `wim alerts` retries do).
+      .catch((e: unknown) => this.log(`wim: history: ${(e as Error).message}`))
       .then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e: unknown) => this.log(`wim: sent-to: ${(e as Error).message}`)))
       .then(() => this.heldRows(outcome));
   }

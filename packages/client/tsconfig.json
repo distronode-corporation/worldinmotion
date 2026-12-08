@@ -13,6 +13,7 @@
     { "path": "../bot" },
     { "path": "../ci" },
     { "path": "../a2a" },
+    { "path": "../alerts" },
     { "path": "../relay-node" }
   ]
 }
