@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { selfSignedCert } from "@worldinmotion/relay-node";
@@ -10,9 +10,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { MeshSession } from "../src/client.ts";
 import { makeMesh, openSession, RelayHarness, run, said, scratch, term, until, type Term, type TestDevice } from "./helpers.ts";
 
-/** Made per run, so no token-shaped value is committed. */
+/** Made per run, so no token- or secret-shaped value is committed. */
 const TOKEN = randomBytes(16).toString("hex");
-const env = { WIM_ALERTS_TOKEN: TOKEN };
+const SENTRY_SECRET = randomBytes(16).toString("hex");
+const env = { WIM_ALERTS_TOKEN: TOKEN, WIM_SENTRY_SECRET: SENTRY_SECRET };
 
 const open: MeshSession[] = [];
 afterEach(async () => {
@@ -86,6 +87,22 @@ describe("wim alerts serve and wim alerts test", () => {
     expect(await serving).toBe(0);
   }, 30_000);
 
+  it("takes Sentry's signed webhooks on /sentry with --sentry-secret-env", async () => {
+    const { relay, one } = await mesh();
+    const serve = term(one.root, relay, {}, env);
+    const serving = run(serve, "alerts", "serve", "--to", "ops@two", "--listen", "127.0.0.1:0", "--sentry-secret-env", "WIM_SENTRY_SECRET");
+    await until(() => serve.out.some((l) => l.startsWith("alerts running")), 10_000, "alerts running");
+    const body = JSON.stringify({ action: "critical", data: { description_title: "Too many errors", metric_alert: { alert_rule: { name: "errors" } } } });
+    const post = (signature: string) =>
+      fetch(`${urlOf(serve)}/sentry`, { method: "POST", headers: { "content-type": "application/json", "sentry-hook-resource": "metric_alert", "sentry-hook-signature": signature }, body });
+    expect((await post("0".repeat(64))).status).toBe(401);
+    const answer = await post(createHmac("sha256", SENTRY_SECRET).update(body).digest("hex"));
+    expect(await answer.json()).toEqual({ t: "alerts.sent", delivered: true, results: [{ to: "ops@two", status: "routed" }] });
+    serve.stop.abort();
+    expect(await serving).toBe(0);
+    expect(said(serve)).not.toContain(SENTRY_SECRET);
+  }, 30_000);
+
   it("refuses what it cannot run with, before connecting", async () => {
     const relay = new RelayHarness();
     const { devices } = await makeMesh(relay, ["one"]);
@@ -102,6 +119,9 @@ describe("wim alerts serve and wim alerts test", () => {
       [["alerts", "serve", "--to", "#a", "--token-env", "1X"], "1X is not an environment variable name"],
       [["alerts", "serve", "--to", "#a", "--token-env", "UNSET_TOKEN"], "environment variable UNSET_TOKEN is not set"],
       [["alerts", "serve", "--to", "#a", "--listen", "0.0.0.0:0"], "refusing to listen on 0.0.0.0 without TLS"],
+      [["alerts", "serve", "--to", "#a", "--sentry-secret-env", "1S"], "1S is not an environment variable name"],
+      [["alerts", "serve", "--to", "#a", "--sentry-secret-env", "WIM_ALERTS_TOKEN"], "--sentry-secret-env must name another variable than --token-env"],
+      [["alerts", "serve", "--to", "#a", "--sentry-secret-env", "UNSET_SECRET"], "environment variable UNSET_SECRET is not set"],
       [["alerts", "test", "extra"], "usage: wim alerts test"],
       [["alerts", "test", "--token-env", "UNSET_TOKEN"], "environment variable UNSET_TOKEN is not set"],
       [["alerts", "test", "--url", "http://10.0.0.5:9095"], "--url must be https, or http to a loopback address"],
@@ -116,6 +136,7 @@ describe("wim alerts serve and wim alerts test", () => {
     // Refused before connecting: no session was announced.
     expect(said(t)).not.toContain("alerts running");
     expect(said(t)).not.toContain(TOKEN);
+    expect(said(t)).not.toContain(SENTRY_SECRET);
   }, 30_000);
 
   it("says when the receiver cannot be reached", async () => {

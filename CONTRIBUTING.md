@@ -24,7 +24,7 @@ packages/client/           `wim`: the CLI, the client library and the MCP server
                            Action runs it from this repository at a tag.
 packages/bot/              `wim bot`: a model API as a mesh peer.
 packages/ci/               `wim ci`: GitLab and GitHub pipeline and deployment watcher.
-packages/alerts/           `wim alerts`: the Alertmanager and Grafana webhook receiver.
+packages/alerts/           `wim alerts`: the Alertmanager, Grafana and Sentry webhook receiver.
 packages/a2a/              `wim a2a`: the Agent2Agent gateway.
 packages/vscode/           The VS Code extension.
 plugins/claude-code/       The Claude Code plugin, installed from the repo at the release tag

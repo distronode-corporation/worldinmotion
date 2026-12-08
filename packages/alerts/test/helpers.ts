@@ -120,3 +120,63 @@ export function grafanaPayload(over: Record<string, unknown> = {}): Record<strin
     ...over,
   };
 }
+
+export const SENTRY_SECRET = randomBytes(16).toString("hex");
+
+/**
+ * A Sentry issue alert (`Sentry-Hook-Resource: event_alert`) in the shape Sentry's webhook
+ * documentation gives, cut to the keys that matter plus a few it carries anyway; `event` keys in
+ * `over` replace the event's (undefined deletes one).
+ */
+export function eventAlert(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const event: Record<string, unknown> = {
+    event_id: "e4874d664c3540c1a32eab185f12c5ab",
+    issue_id: "1117540176",
+    level: "error",
+    culprit: "?(runner)",
+    environment: "production",
+    platform: "javascript",
+    title: "ReferenceError: heck is not defined",
+    tags: [
+      ["browser", "Chrome 75.0.3770"],
+      ["environment", "production"],
+      ["level", "error"],
+    ],
+    url: "https://sentry.example/api/0/projects/acme/front-end/events/e4874d664c3540c1a32eab185f12c5ab/",
+    web_url: "https://sentry.example/organizations/acme/issues/1117540176/events/e4874d664c3540c1a32eab185f12c5ab/",
+    issue_url: "https://sentry.example/api/0/issues/1117540176/",
+  };
+  for (const [k, v] of Object.entries(over)) {
+    if (v === undefined) delete event[k];
+    else event[k] = v;
+  }
+  return {
+    action: "triggered",
+    actor: { id: "sentry", name: "Sentry", type: "application" },
+    data: { event, triggered_rule: "Very Important Alert!", issue_alert: { title: "Very Important Alert!", settings: [] } },
+    installation: { uuid: "a8e5d37a-696c-4c54-adb5-b3f28d64c7de" },
+  };
+}
+
+/** A Sentry metric alert (`metric_alert`); `action` sets the action, other keys replace `data`'s. */
+export function metricAlert(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const { action = "critical", ...data } = over;
+  return {
+    action,
+    actor: { id: "sentry", name: "Sentry", type: "application" },
+    data: {
+      description_text: "1000 events in the last 10 minutes\nFilter: level:error",
+      description_title: "Critical: Too many errors",
+      metric_alert: {
+        alert_rule: { aggregate: "count()", dataset: "events", id: "7", name: "Too many errors", query: "level:error", time_window: 10, triggers: [] },
+        id: "4",
+        identifier: "1",
+        status: 2,
+        title: "Sacred Marmot",
+      },
+      web_url: "https://sentry.example/organizations/acme/alerts/1/",
+      ...data,
+    },
+    installation: { uuid: "a8e5d37a-696c-4c54-adb5-b3f28d64c7de" },
+  };
+}

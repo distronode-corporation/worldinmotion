@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHmac } from "node:crypto";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { readTls, startAlerts } from "../src/run.ts";
-import { amPayload, Recorder, selfSignedTls, TOKEN } from "./helpers.ts";
+import { amPayload, metricAlert, Recorder, SENTRY_SECRET, selfSignedTls, TOKEN } from "./helpers.ts";
 
 describe("startAlerts", () => {
   it("needs the token in the environment before it listens", async () => {
@@ -29,6 +30,21 @@ describe("startAlerts", () => {
     await expect(readTls({ certPath: tls.keyPath, keyPath: tls.keyPath })).rejects.toThrow();
     await expect(readTls({ certPath: tls.certPath, keyPath: other.keyPath })).rejects.toThrow();
     expect((await readTls(tls)).cert.equals(tls.cert)).toBe(true);
+  });
+
+  it("reads the Sentry secret when asked, and keeps it out of the log too", async () => {
+    const io = new Recorder();
+    const config = { listen: { host: "127.0.0.1", port: 0 }, minSeverity: "info" as const, tokenEnv: "T", sentrySecretEnv: "S" };
+    await expect(startAlerts(config, io, { T: TOKEN })).rejects.toThrow("environment variable S is not set");
+    await expect(startAlerts({ ...config, sentrySecretEnv: "T" }, io, { T: TOKEN })).rejects.toThrow("--sentry-secret-env must name another variable than --token-env");
+    io.error = new Error(`no ${SENTRY_SECRET} and no ${TOKEN}`);
+    const running = await startAlerts(config, io, { T: TOKEN, S: SENTRY_SECRET });
+    onTestFinished(() => running.close());
+    const body = JSON.stringify(metricAlert());
+    const signature = createHmac("sha256", SENTRY_SECRET).update(body).digest("hex");
+    const res = await fetch(`${running.url}/sentry`, { method: "POST", headers: { "content-type": "application/json", "sentry-hook-resource": "metric_alert", "sentry-hook-signature": signature }, body });
+    expect(res.status).toBe(502);
+    expect(io.logs).toEqual(["alerts: Sentry metric alert [CRITICAL] not delivered: no [redacted] and no [redacted]"]);
   });
 
   it("reads the TLS files for a listener beyond loopback", async () => {

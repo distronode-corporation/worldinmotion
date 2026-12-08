@@ -145,7 +145,7 @@ type Args = { positional: string[]; flags: Map<string, string | true> };
 const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url"]);
+const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -170,7 +170,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   bot: ["as", "take"],
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
-  alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url"],
+  alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"],
   recover: ["relay", "tls", "revoke", "name"],
   recovery: ["wait"],
   signer: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase"],
@@ -280,7 +280,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim ci allow ... --tag 'v*' | --ref 'release/*': a pattern, one * at the end, quoted
   wim ci list | wim ci remove <n>
   wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
-  wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
+  wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
   wim alerts test [--url http://${DEFAULT_LISTEN}] [--token-env WIM_ALERTS_TOKEN]
   wim recover <code> --relay <url> [--tls <pin>] [--revoke <name,...>]
   wim recovery show [--wait] | wim recovery rotate
@@ -2603,6 +2603,7 @@ async function alerts(ctx: Ctx): Promise<number> {
   const certPath = flag(ctx.args, "tls-cert");
   const keyPath = flag(ctx.args, "tls-key");
   if ((certPath === undefined) !== (keyPath === undefined)) throw new SetupError("--tls-cert and --tls-key go together");
+  const sentryEnv = flag(ctx.args, "sentry-secret-env");
   let config: AlertsConfig;
   try {
     config = {
@@ -2610,9 +2611,12 @@ async function alerts(ctx: Ctx): Promise<number> {
       minSeverity: parseSeverity(flag(ctx.args, "min-severity") ?? "info"),
       tokenEnv: checkEnvName(flag(ctx.args, "token-env") ?? ALERTS_TOKEN_ENV),
       ...(certPath === undefined ? {} : { tls: { certPath, keyPath: keyPath! } }),
+      ...(sentryEnv === undefined ? {} : { sentrySecretEnv: checkEnvName(sentryEnv) }),
     };
-    // Read before connecting: a missing token or a bad certificate must not announce a peer that never runs.
+    if (config.sentrySecretEnv === config.tokenEnv) throw new Error("--sentry-secret-env must name another variable than --token-env");
+    // Read before connecting: a missing token or secret, or a bad certificate, must not announce a peer that never runs.
     readSecret(ctx.env, config.tokenEnv);
+    if (config.sentrySecretEnv !== undefined) readSecret(ctx.env, config.sentrySecretEnv);
     if (config.tls !== undefined) await readTls(config.tls);
   } catch (error) {
     throw new SetupError((error as Error).message);

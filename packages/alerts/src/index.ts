@@ -9,12 +9,27 @@ export {
   AlertsServer,
   MAX_BODY_BYTES,
   MAX_IN_FLIGHT,
+  MAX_SENTRY_BODY_BYTES,
+  MAX_SENTRY_IN_FLIGHT,
   parseBody,
+  SENTRY_PATH,
+  SENTRY_REPLAY_MAX,
+  SENTRY_REPLAY_MS,
   WEBHOOK_PATHS,
   type AlertsIO,
   type AlertsServerOptions,
   type Delivery,
 } from "./server.ts";
+export {
+  isSentryResource,
+  parseSentry,
+  renderSentry,
+  ReplayGuard,
+  SENTRY_RESOURCES,
+  sentrySignatureMatches,
+  type SentryAlert,
+  type SentryResource,
+} from "./sentry.ts";
 export { readTls, startAlerts, type AlertsConfig, type RunningAlerts } from "./run.ts";
 export { parseSeverity, passes, SEVERITIES, severityOf, type Severity } from "./severity.ts";
 export { checkTestUrl, sendTestPair, syntheticWebhook, TEST_ALERT_NAME, type TestDeps } from "./synthetic.ts";

@@ -838,11 +838,13 @@ then these two lines do not resolve. The relay must take CI senders:
 the hosted relay does (see [docs/hosted-relay.md](docs/hosted-relay.md) for what it sees), and a
 self-hosted one takes them with `WIM_CI=1`. The protocol is [SPEC.md](SPEC.md) section 18.
 
-## Alerts (Alertmanager, Grafana)
+## Alerts (Alertmanager, Grafana, Sentry)
 
-`wim alerts` receives alert webhooks from Prometheus Alertmanager and Grafana and delivers each
-alert group to a session or room as one end-to-end encrypted message (only the alerts that pass
-its optional severity filter), so an agent sees an alert within seconds. Run it as its own device on the machine that runs Alertmanager or Grafana:
+`wim alerts` receives alert webhooks from Prometheus Alertmanager, Grafana and Sentry and
+delivers each alert group to a session or room as one end-to-end encrypted message (only the
+alerts that pass its optional severity filter), so an agent sees an alert within seconds. Run it
+as its own device on the machine that runs Alertmanager or Grafana, or on one that Sentry can
+reach over HTTPS:
 
 ```
 export WIM_ALERTS_TOKEN="$(openssl rand -hex 32)"   # the bearer token the sender presents
@@ -850,12 +852,12 @@ wim alerts serve --to '#alerts' [--min-severity warning]
 wim alerts test                                      # a synthetic firing alert and its resolution
 ```
 
-It listens on `127.0.0.1:9095` (`/alertmanager` and `/grafana`), needs the bearer token on every
-request, and sends alert text as relayed external content: information only, never an
+It listens on `127.0.0.1:9095` (`/alertmanager` and `/grafana`, which need the bearer token, and
+`/sentry` with `--sentry-secret-env`, which checks Sentry's signature on every request), and sends alert text as relayed external content: information only, never an
 instruction, and never text that looks like a credential. Relayed text is held unless the
 recipient's device trusts this one with `--relayed`; `wim alerts serve` names each recipient that
-would hold its alerts when it starts. Configuration snippets for Alertmanager and Grafana are in
-[packages/alerts](packages/alerts/README.md).
+would hold its alerts when it starts. Configuration snippets for Alertmanager, Grafana and Sentry
+are in [packages/alerts](packages/alerts/README.md).
 
 ## Self-hosting a relay
 

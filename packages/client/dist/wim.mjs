@@ -2315,7 +2315,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls3 = __require("tls");
-    var { randomBytes: randomBytes8, createHash: createHash11 } = __require("crypto");
+    var { randomBytes: randomBytes8, createHash: createHash12 } = __require("crypto");
     var { Duplex, Readable: Readable9 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -3012,7 +3012,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest2 = createHash11("sha1").update(key3 + GUID).digest("base64");
+        const digest2 = createHash12("sha1").update(key3 + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest2) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -3397,7 +3397,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter2 = __require("events");
     var http3 = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash11 } = __require("crypto");
+    var { createHash: createHash12 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3707,7 +3707,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest2 = createHash11("sha1").update(key3 + GUID).digest("base64");
+        const digest2 = createHash12("sha1").update(key3 + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -25097,9 +25097,9 @@ var require_dist_cjs10 = __commonJS({
       parseTag() {
         const p3 = this;
         ++p3.i;
-        let tag = "";
+        let tag2 = "";
         while (p3.i < p3.z && !" 	\r\n>/".includes(p3.x[p3.i])) {
-          tag += p3.x[p3.i++];
+          tag2 += p3.x[p3.i++];
         }
         let hasAttrs = false;
         const attrs = {};
@@ -25133,7 +25133,7 @@ var require_dist_cjs10 = __commonJS({
             throw new Error("@aws-sdk XML parse error: expected > at the end of self-closing tag.");
           }
           ++p3.i;
-          return { tag, value: hasAttrs ? attrs : "" };
+          return { tag: tag2, value: hasAttrs ? attrs : "" };
         }
         if (p3.x[p3.i] !== ">") {
           throw new Error("@aws-sdk XML parse error: expected > at the end of opening tag.");
@@ -25167,22 +25167,22 @@ var require_dist_cjs10 = __commonJS({
           }
         }
         if (!p3.isNext("</")) {
-          throw new Error(`@aws-sdk XML parse error: missing closing tag </${tag}>.`);
+          throw new Error(`@aws-sdk XML parse error: missing closing tag </${tag2}>.`);
         }
         p3.i += 2;
         const closeTag = p3.readTo(">").trim();
-        if (closeTag !== tag) {
-          throw new Error(`@aws-sdk XML parse error: mismatched tags <${tag}> and </${closeTag}>.`);
+        if (closeTag !== tag2) {
+          throw new Error(`@aws-sdk XML parse error: mismatched tags <${tag2}> and </${closeTag}>.`);
         }
         if (!hasAttrs && textParts.length === 0 && !hasElementChild) {
-          return { tag, value: "" };
+          return { tag: tag2, value: "" };
         }
         if (!hasAttrs && !hasElementChild) {
           const text2 = textParts.length === 1 ? textParts[0] : textParts.join("");
           if (text2.trim() === "" && text2.includes("\n")) {
-            return { tag, value: "" };
+            return { tag: tag2, value: "" };
           }
-          return { tag, value: text2 };
+          return { tag: tag2, value: text2 };
         }
         const obj = {};
         for (const text2 of textParts) {
@@ -25211,7 +25211,7 @@ var require_dist_cjs10 = __commonJS({
           }
           obj[k5] = v;
         }
-        return { tag, value: obj };
+        return { tag: tag2, value: obj };
       }
       static ENTITIES = {
         amp: "&",
@@ -30685,7 +30685,7 @@ var require_dist_cjs14 = __commonJS({
     var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2 } = (init_config2(), __toCommonJS(config_exports));
     var { HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
-    var { createHash: createHash11, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
+    var { createHash: createHash12, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
     var { promises } = __require("node:fs");
     var { homedir: homedir4 } = __require("node:os");
     var { dirname: dirname12, join: join29 } = __require("node:path");
@@ -30856,7 +30856,7 @@ var require_dist_cjs14 = __commonJS({
       getTokenFilePath() {
         const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join29(homedir4(), ".aws", "login", "cache");
         const loginSessionBytes = Buffer.from(this.loginSession, "utf8");
-        const loginSessionSha256 = createHash11("sha256").update(loginSessionBytes).digest("hex");
+        const loginSessionSha256 = createHash12("sha256").update(loginSessionBytes).digest("hex");
         return join29(directory, `${loginSessionSha256}.json`);
       }
       derToRawSignature(derSignature) {
@@ -49131,12 +49131,12 @@ var require_jwa = __commonJS({
       };
     }
     var bufferEqual;
-    var timingSafeEqual6 = "timingSafeEqual" in crypto2 ? function timingSafeEqual7(a5, b5) {
+    var timingSafeEqual7 = "timingSafeEqual" in crypto2 ? function timingSafeEqual8(a5, b5) {
       if (a5.byteLength !== b5.byteLength) {
         return false;
       }
       return crypto2.timingSafeEqual(a5, b5);
-    } : function timingSafeEqual7(a5, b5) {
+    } : function timingSafeEqual8(a5, b5) {
       if (!bufferEqual) {
         bufferEqual = require_buffer_equal_constant_time();
       }
@@ -49145,7 +49145,7 @@ var require_jwa = __commonJS({
     function createHmacVerifier(bits) {
       return function verify3(thing, signature, secret) {
         var computedSig = createHmacSigner(bits)(thing, secret);
-        return timingSafeEqual6(Buffer4.from(signature), Buffer4.from(computedSig));
+        return timingSafeEqual7(Buffer4.from(signature), Buffer4.from(computedSig));
       };
     }
     function createKeySigner(bits) {
@@ -60811,7 +60811,7 @@ var require_discriminator = __commonJS({
     var util_1 = require_util3();
     var error64 = {
       message: ({ params: { discrError, tagName } }) => discrError === types_1.DiscrError.Tag ? `tag "${tagName}" must be string` : `value of tag "${tagName}" must be in oneOf`,
-      params: ({ params: { discrError, tag, tagName } }) => (0, codegen_1._)`{error: ${discrError}, tag: ${tagName}, tagValue: ${tag}}`
+      params: ({ params: { discrError, tag: tag2, tagName } }) => (0, codegen_1._)`{error: ${discrError}, tag: ${tagName}, tagValue: ${tag2}}`
     };
     var def = {
       keyword: "discriminator",
@@ -60832,18 +60832,18 @@ var require_discriminator = __commonJS({
         if (!oneOf)
           throw new Error("discriminator: requires oneOf keyword");
         const valid = gen.let("valid", false);
-        const tag = gen.const("tag", (0, codegen_1._)`${data}${(0, codegen_1.getProperty)(tagName)}`);
-        gen.if((0, codegen_1._)`typeof ${tag} == "string"`, () => validateMapping(), () => cxt.error(false, { discrError: types_1.DiscrError.Tag, tag, tagName }));
+        const tag2 = gen.const("tag", (0, codegen_1._)`${data}${(0, codegen_1.getProperty)(tagName)}`);
+        gen.if((0, codegen_1._)`typeof ${tag2} == "string"`, () => validateMapping(), () => cxt.error(false, { discrError: types_1.DiscrError.Tag, tag: tag2, tagName }));
         cxt.ok(valid);
         function validateMapping() {
           const mapping = getMapping();
           gen.if(false);
           for (const tagValue in mapping) {
-            gen.elseIf((0, codegen_1._)`${tag} === ${tagValue}`);
+            gen.elseIf((0, codegen_1._)`${tag2} === ${tagValue}`);
             gen.assign(valid, applyTagSchema(mapping[tagValue]));
           }
           gen.else();
-          cxt.error(false, { discrError: types_1.DiscrError.Mapping, tag, tagName });
+          cxt.error(false, { discrError: types_1.DiscrError.Mapping, tag: tag2, tagName });
           gen.endIf();
         }
         function applyTagSchema(schemaProp) {
@@ -88963,23 +88963,23 @@ var _poly1305_aead = (xorStream) => (key3, nonce, AAD) => {
       output2.set(plaintext);
       const oPlain = output2.subarray(0, -tagLength);
       xorStream(key3, nonce, oPlain, oPlain, 1);
-      const tag = computeTag(xorStream, key3, nonce, oPlain, AAD);
-      output2.set(tag, plength);
-      clean2(tag);
+      const tag2 = computeTag(xorStream, key3, nonce, oPlain, AAD);
+      output2.set(tag2, plength);
+      clean2(tag2);
       return output2;
     },
     decrypt(ciphertext, output2) {
       output2 = getOutput(ciphertext.length - tagLength, output2, false);
       const data = ciphertext.subarray(0, -tagLength);
       const passedTag = ciphertext.subarray(-tagLength);
-      const tag = computeTag(xorStream, key3, nonce, data, AAD);
-      if (!equalBytes(passedTag, tag)) {
-        clean2(tag);
+      const tag2 = computeTag(xorStream, key3, nonce, data, AAD);
+      if (!equalBytes(passedTag, tag2)) {
+        clean2(tag2);
         throw new Error("invalid tag");
       }
       output2.set(ciphertext.subarray(0, -tagLength));
       xorStream(key3, nonce, output2, output2, 1);
-      clean2(tag);
+      clean2(tag2);
       return output2;
     }
   };
@@ -92815,9 +92815,9 @@ function refRefusal(ref2) {
 }
 function patternLines(rule) {
   if (!isCiRefPattern(rule.ref)) return [];
-  const tag = rule.ref.startsWith("refs/tags/");
-  const kind = tag ? "tag" : "branch";
-  const prefix = sanitizeForDisplay(rule.ref.slice(tag ? "refs/tags/".length : "refs/heads/".length, -1));
+  const tag2 = rule.ref.startsWith("refs/tags/");
+  const kind = tag2 ? "tag" : "branch";
+  const prefix = sanitizeForDisplay(rule.ref.slice(tag2 ? "refs/tags/".length : "refs/heads/".length, -1));
   const lines = [
     prefix === "" ? `This rule is a pattern: it takes every ${kind}, so anyone who can push any ${kind} can send.` : `This rule is a pattern: it takes every ${kind} whose name starts with "${prefix}" (that name itself included, and names with / in them), so anyone who can push such a ${kind} can send.`
   ];
@@ -92825,7 +92825,7 @@ function patternLines(rule) {
     lines.push(`Protect the same ${kind}s at GitHub with a ${kind} ruleset (Settings, Rules, Rulesets) that restricts creating, updating and deleting them, targeting both ${prefix}* and ${prefix}*/**/* (a ruleset's * does not match /).`);
   } else {
     lines.push(
-      `Protect the same ${kind}s at GitLab: Settings, Repository, Protected ${tag ? "tags" : "branches"}, with the wildcard ${prefix}*.`,
+      `Protect the same ${kind}s at GitLab: Settings, Repository, Protected ${tag2 ? "tags" : "branches"}, with the wildcard ${prefix}*.`,
       rule.unprotected === true ? `This rule also takes unprotected refs (--unprotected): until they are protected, anyone who can push a matching ${kind} can send.` : `This rule takes only refs GitLab marks protected: nothing from a matching ${kind} is delivered until it is protected.`
     );
   }
@@ -126533,9 +126533,9 @@ ${item.text}`
         reject(new Error("model call timed out"));
       }, waitMs);
     });
-    const tag = `${this.o.model.id} ${item.kind} ${item.id} from ${item.from}`;
+    const tag2 = `${this.o.model.id} ${item.kind} ${item.id} from ${item.from}`;
     this.o.log(
-      `bot: model call start ${tag} est_in=${estimate.inputTokens} max_out=${outputTokens}`
+      `bot: model call start ${tag2} est_in=${estimate.inputTokens} max_out=${outputTokens}`
     );
     let res;
     try {
@@ -126550,7 +126550,7 @@ ${item.text}`
       ]);
     } catch (err) {
       const ms = this.o.now() - started2;
-      this.o.log(`bot: model call failed ${tag} ms=${ms} ${describe5(err)}`);
+      this.o.log(`bot: model call failed ${tag2} ms=${ms} ${describe5(err)}`);
       const timedOut = abort.signal.aborted;
       const billed = timedOut || !(err instanceof ModelRefusedError);
       await this.o.budget.settle(reservation, billed ? estimate : NOTHING);
@@ -126566,7 +126566,7 @@ ${item.text}`
       clearTimeout(timer);
     }
     this.o.log(
-      `bot: model call done ${tag} ms=${this.o.now() - started2} in=${res.usage.inputTokens} out=${res.usage.outputTokens} stop=${res.stopReason}`
+      `bot: model call done ${tag2} ms=${this.o.now() - started2} in=${res.usage.inputTokens} out=${res.usage.outputTokens} stop=${res.stopReason}`
     );
     await this.o.budget.settle(reservation, res.usage);
     this.o.conversations.commit(thread, userText, res.text);
@@ -126935,15 +126935,134 @@ function parseListen(text2) {
 // ../alerts/src/server.ts
 import { createServer as createServer2 } from "node:http";
 import { createServer as createTlsServer2 } from "node:https";
+
+// ../alerts/src/sentry.ts
+import { createHash as createHash10, createHmac as createHmac3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+function sentrySignatureMatches(body2, header3, secret) {
+  const presented = (header3 ?? "").trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(presented)) return false;
+  const expected = createHmac3("sha256", secret).update(body2).digest("hex");
+  return timingSafeEqual3(Buffer.from(expected, "utf8"), Buffer.from(presented, "utf8"));
+}
+var ReplayGuard = class {
+  seen = /* @__PURE__ */ new Map();
+  ttlMs;
+  max;
+  now;
+  constructor(opts) {
+    this.ttlMs = opts.ttlMs;
+    this.max = opts.max;
+    this.now = opts.now;
+  }
+  /** The key for a body. */
+  static key(body2) {
+    return createHash10("sha256").update(body2).digest("hex");
+  }
+  /** Records `key`, or returns false when it was recorded within the window. */
+  claim(key3) {
+    const now = this.now();
+    for (const [k5, until] of this.seen) {
+      if (until > now) break;
+      this.seen.delete(k5);
+    }
+    if (this.seen.has(key3)) return false;
+    if (this.seen.size >= this.max) this.seen.delete(this.seen.keys().next().value);
+    this.seen.set(key3, now + this.ttlMs);
+    return true;
+  }
+  /** Forgets `key`, so a request whose delivery failed is delivered when Sentry sends it again. */
+  release(key3) {
+    this.seen.delete(key3);
+  }
+};
+var Text = external_exports.string();
+var Optional = external_exports.string().nullish().catch(void 0);
+var EventAlertSchema = external_exports.looseObject({
+  action: external_exports.literal("triggered"),
+  data: external_exports.looseObject({
+    triggered_rule: Text,
+    event: external_exports.looseObject({
+      title: Optional,
+      level: Optional,
+      culprit: Optional,
+      environment: Optional,
+      web_url: Optional,
+      // `[key, value]` pairs; Sentry sends `environment` here too.
+      tags: external_exports.array(external_exports.tuple([external_exports.string(), external_exports.string()])).nullish().catch(void 0)
+    })
+  })
+});
+var MetricAlertSchema = external_exports.looseObject({
+  action: external_exports.enum(["critical", "warning", "resolved"]),
+  data: external_exports.looseObject({
+    description_title: Text,
+    description_text: Optional,
+    web_url: Optional,
+    metric_alert: external_exports.looseObject({
+      alert_rule: external_exports.looseObject({ name: Text })
+    })
+  })
+});
+var SENTRY_RESOURCES = ["event_alert", "metric_alert"];
+function isSentryResource(value3) {
+  return SENTRY_RESOURCES.includes(value3);
+}
+function parseSentry(resource, body2) {
+  if (resource === "event_alert") {
+    const r7 = EventAlertSchema.safeParse(body2);
+    return r7.success ? { resource, alert: r7.data } : void 0;
+  }
+  const r6 = MetricAlertSchema.safeParse(body2);
+  return r6.success ? { resource, alert: r6.data } : void 0;
+}
+function tag(tags, key3) {
+  return tags?.find(([k5]) => k5 === key3)?.[1];
+}
+function renderSentry(s3, min) {
+  if (s3.resource === "event_alert") {
+    const { triggered_rule: rule, event } = s3.alert.data;
+    const level = event.level ?? void 0;
+    if (!passes(level, min)) return { filtered: 1 };
+    const environment2 = event.environment ?? tag(event.tags, "environment");
+    const facts = [
+      level === void 0 ? void 0 : `level ${oneLine(level)}`,
+      environment2 === void 0 ? void 0 : `environment ${oneLine(environment2)}`,
+      event.culprit === void 0 || event.culprit === null ? void 0 : `culprit ${oneLine(event.culprit)}`
+    ].filter((f7) => f7 !== void 0);
+    const lines2 = [`- ${oneLine(event.title ?? "(no title)", LONG_MAX)}`];
+    if (facts.length > 0) lines2.push(`  ${facts.join(", ")}`);
+    const url3 = link(event.web_url);
+    if (url3 !== void 0) lines2.push(`  source: ${url3}`);
+    return { text: compose([`[TRIGGERED] Sentry issue alert, rule ${oneLine(rule)}`], [lines2]), what: "Sentry issue alert" };
+  }
+  const { action, data } = s3.alert;
+  if (action !== "resolved" && !passes(action, min)) return { filtered: 1 };
+  const lines = [`- ${oneLine(data.description_title, LONG_MAX)}`];
+  if (data.description_text !== void 0 && data.description_text !== null) lines.push(`  ${oneLine(data.description_text, LONG_MAX)}`);
+  const url2 = link(data.web_url);
+  if (url2 !== void 0) lines.push(`  source: ${url2}`);
+  const header3 = `[${action.toUpperCase()}] Sentry metric alert, rule ${oneLine(data.metric_alert.alert_rule.name)}`;
+  return { text: compose([header3], [lines]), what: `Sentry metric alert [${action.toUpperCase()}]` };
+}
+
+// ../alerts/src/server.ts
 var MAX_BODY_BYTES = 1024 * 1024;
+var MAX_SENTRY_BODY_BYTES = 4 * 1024 * 1024;
 var MAX_IN_FLIGHT = 16;
+var MAX_SENTRY_IN_FLIGHT = 4;
 var WEBHOOK_PATHS = ["/alertmanager", "/grafana"];
+var SENTRY_PATH = "/sentry";
+var SENTRY_REPLAY_MS = 24 * 60 * 6e4;
+var SENTRY_REPLAY_MAX = 1e4;
 function reply2(res, status3, body2, headers = {}) {
   res.writeHead(status3, { "content-type": "application/json", ...headers });
   res.end(JSON.stringify(body2));
 }
 function message(err) {
   return err instanceof Error ? err.message : String(err);
+}
+function single(value3) {
+  return typeof value3 === "string" ? value3 : void 0;
 }
 async function readBody2(req, max) {
   if (Number(req.headers["content-length"] ?? "0") > max) return void 0;
@@ -126975,14 +127094,21 @@ function parseBody(body2) {
 }
 var AlertsServer = class {
   opts;
+  replay;
   server;
   inflight = 0;
+  sentryInflight = 0;
   constructor(opts) {
     this.opts = opts;
+    this.replay = new ReplayGuard({ ttlMs: SENTRY_REPLAY_MS, max: SENTRY_REPLAY_MAX, now: opts.now ?? Date.now });
   }
-  /** Requests being handled now. */
+  /** Alertmanager and Grafana requests being handled now (Sentry's are `sentryInFlight`). */
   get inFlight() {
     return this.inflight;
+  }
+  /** `/sentry` requests being handled now, on their own budget. */
+  get sentryInFlight() {
+    return this.sentryInflight;
   }
   /** Starts listening; returns the URL actually bound. */
   async start() {
@@ -127011,41 +127137,67 @@ var AlertsServer = class {
     await new Promise((resolve5) => server.close(() => resolve5()));
   }
   async handle(req, res) {
-    if (this.inflight >= MAX_IN_FLIGHT) return reply2(res, 503, { error: "busy" }, { "retry-after": "5", connection: "close" });
-    this.inflight += 1;
+    const path2 = pathOf(req.url);
+    const secret = path2 === SENTRY_PATH ? this.opts.sentrySecret : void 0;
+    const sentry = secret !== void 0;
+    if ((sentry ? this.sentryInflight : this.inflight) >= (sentry ? MAX_SENTRY_IN_FLIGHT : MAX_IN_FLIGHT)) {
+      return reply2(res, 503, { error: "busy" }, { "retry-after": "5", connection: "close" });
+    }
+    if (sentry) this.sentryInflight += 1;
+    else this.inflight += 1;
     try {
-      await this.route(req, res);
+      await this.route(req, res, path2, secret);
     } finally {
-      this.inflight -= 1;
+      if (sentry) this.sentryInflight -= 1;
+      else this.inflight -= 1;
     }
   }
-  async route(req, res) {
-    const path2 = pathOf(req.url);
-    if (path2 === void 0 || !WEBHOOK_PATHS.includes(path2)) return reply2(res, 404, { error: "not_found" });
+  async route(req, res, path2, secret) {
+    if (secret === void 0 && (path2 === void 0 || !WEBHOOK_PATHS.includes(path2))) return reply2(res, 404, { error: "not_found" });
     if (req.method !== "POST") return reply2(res, 405, { error: "method_not_allowed" }, { allow: "POST" });
-    if (!bearerMatches2(req.headers.authorization, this.opts.token)) {
+    if (secret === void 0 && !bearerMatches2(req.headers.authorization, this.opts.token)) {
       return reply2(res, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer", connection: "close" });
     }
     const type = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
     if (type !== "application/json") return reply2(res, 415, { error: "content type must be application/json" });
-    const body2 = await readBody2(req, MAX_BODY_BYTES);
+    const body2 = await readBody2(req, secret === void 0 ? MAX_BODY_BYTES : MAX_SENTRY_BODY_BYTES);
     if (body2 === void 0) return reply2(res, 413, { error: "too_large" }, { connection: "close" });
+    if (secret !== void 0) return this.sentry(req, res, body2, secret);
     const hook2 = WebhookSchema.safeParse(parseBody(body2));
     if (!hook2.success) return reply2(res, 400, { error: "malformed" });
     return this.relay(res, renderWebhook(hook2.data, this.opts.minSeverity));
   }
-  async relay(res, r6) {
+  /**
+   * A Sentry webhook: the signature over the raw bytes first, before anything parses them; then
+   * only issue and metric alerts, each delivered once (a replayed body is acknowledged, not sent).
+   */
+  async sentry(req, res, body2, secret) {
+    if (!sentrySignatureMatches(body2, single(req.headers["sentry-hook-signature"]), secret)) {
+      return reply2(res, 401, { error: "unauthorized" }, { connection: "close" });
+    }
+    const resource = single(req.headers["sentry-hook-resource"]);
+    if (!isSentryResource(resource)) return reply2(res, 200, { t: "alerts.ignored" });
+    const alert = parseSentry(resource, parseBody(body2));
+    if (alert === void 0) return reply2(res, 400, { error: "malformed" });
+    const key3 = ReplayGuard.key(body2);
+    if (!this.replay.claim(key3)) return reply2(res, 200, { t: "alerts.duplicate" });
+    return this.relay(res, renderSentry(alert, this.opts.minSeverity), () => this.replay.release(key3));
+  }
+  /** Delivers a rendered alert; `failed` runs when the mesh did not take it or no one accepted it, before the 502. */
+  async relay(res, r6, failed) {
     if ("filtered" in r6) return reply2(res, 200, { t: "alerts.filtered", filtered: r6.filtered });
-    const out = refuseSecrets(r6.text, r6.what, [this.opts.token]);
+    const out = refuseSecrets(r6.text, r6.what, [this.opts.token, this.opts.sentrySecret ?? ""]);
     if (out.refused.length > 0) this.opts.io.log(`alerts: ${r6.what} withheld: its text looks like it carries a credential (${out.refused.join(", ")})`);
     let delivery;
     try {
       delivery = await this.opts.io.deliver(out.text);
     } catch (err) {
       this.opts.io.log(`alerts: ${r6.what} not delivered: ${message(err)}`);
+      failed?.();
       return reply2(res, 502, { error: "not_delivered" });
     }
     if (!delivery.delivered) {
+      failed?.();
       this.opts.io.log(`alerts: ${r6.what} reached no recipient (${delivery.results.map((x2) => `${x2.to} ${x2.status}`).join(", ") || "no members"})`);
       return reply2(res, 502, { error: "not_delivered", results: delivery.results });
     }
@@ -127063,8 +127215,10 @@ async function readTls(paths) {
   return { cert, key: key3 };
 }
 async function startAlerts(config2, io, env4) {
+  if (config2.sentrySecretEnv === config2.tokenEnv) throw new Error("--sentry-secret-env must name another variable than --token-env");
   const token = readSecret(env4, config2.tokenEnv);
-  const redact = redactor([token]);
+  const sentrySecret = config2.sentrySecretEnv === void 0 ? void 0 : readSecret(env4, config2.sentrySecretEnv);
+  const redact = redactor(sentrySecret === void 0 ? [token] : [token, sentrySecret]);
   const tls3 = config2.tls === void 0 ? void 0 : await readTls(config2.tls);
   const server = new AlertsServer({
     io: { deliver: (text2) => io.deliver(text2), log: (line) => io.log(redact(line)) },
@@ -127072,7 +127226,8 @@ async function startAlerts(config2, io, env4) {
     host: config2.listen.host,
     port: config2.listen.port,
     minSeverity: config2.minSeverity,
-    ...tls3 === void 0 ? {} : { tls: tls3 }
+    ...tls3 === void 0 ? {} : { tls: tls3 },
+    ...sentrySecret === void 0 ? {} : { sentrySecret }
   });
   const { url: url2 } = await server.start();
   return { url: url2, close: () => server.close() };
@@ -128604,7 +128759,7 @@ function setFields(item, rules) {
 }
 
 // src/secretout.ts
-import { timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { timingSafeEqual as timingSafeEqual4 } from "node:crypto";
 import { promises as fs10 } from "node:fs";
 import { createConnection as createConnection2, createServer as createServer3 } from "node:net";
 var AGENT_ENV_VARS = [
@@ -128702,7 +128857,7 @@ async function holdForShow(paths, code2, o3) {
         if (line.length > PROOF_MAX) socket.destroy();
         return;
       }
-      if (timingSafeEqual3(sha2562(utf8(line.slice(0, end2))), expected)) server.emit("proved", socket);
+      if (timingSafeEqual4(sha2562(utf8(line.slice(0, end2))), expected)) server.emit("proved", socket);
       else socket.destroy();
     });
   });
@@ -133950,11 +134105,11 @@ ${lines.join("\n")}`);
 }
 
 // ../agent/src/gate.ts
-import { createHash as createHash10, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
+import { createHash as createHash11, timingSafeEqual as timingSafeEqual5 } from "node:crypto";
 function codeMatches(given, code2) {
-  const a5 = createHash10("sha256").update(given, "utf8").digest();
-  const b5 = createHash10("sha256").update(code2, "utf8").digest();
-  return timingSafeEqual4(a5, b5) && code2 !== "";
+  const a5 = createHash11("sha256").update(given, "utf8").digest();
+  const b5 = createHash11("sha256").update(code2, "utf8").digest();
+  return timingSafeEqual5(a5, b5) && code2 !== "";
 }
 function stripCode(text2, code2) {
   const trimmed = text2.trimStart();
@@ -135186,7 +135341,7 @@ async function upstreamAuth(auth, apiKey, upstream, deps) {
 }
 
 // ../agent/src/privileged/proxy.ts
-import { randomBytes as randomBytes5, timingSafeEqual as timingSafeEqual5 } from "node:crypto";
+import { randomBytes as randomBytes5, timingSafeEqual as timingSafeEqual6 } from "node:crypto";
 import { createServer as createServer5 } from "node:http";
 import { Readable as Readable8 } from "node:stream";
 var PROXY_PATHS = ["/v1/messages", "/v1/messages/count_tokens"];
@@ -135196,7 +135351,7 @@ var DROP_RESPONSE = /* @__PURE__ */ new Set(["connection", "content-length", "tr
 function isKey(given, want) {
   if (typeof given !== "string") return false;
   const bytes3 = Buffer.from(given, "utf8");
-  return bytes3.length === want.length && timingSafeEqual5(bytes3, want);
+  return bytes3.length === want.length && timingSafeEqual6(bytes3, want);
 }
 function refuse(res, status3, message4) {
   res.writeHead(status3, { "content-type": "application/json" });
@@ -135618,7 +135773,7 @@ async function run(env4, self2, deps) {
   }
   const cfg = await loadPrivilegedConfig(configPath(env4, deps.euid), deps.readFile, deps.euid);
   const req = parseRequest2(await deps.readStdin(MAX_REQUEST_BYTES2 + 1));
-  const tag = `msg=${req.id} device=${req.from.device}`;
+  const tag2 = `msg=${req.id} device=${req.from.device}`;
   try {
     const sender = await authenticate(req, cfg, env4, deps);
     let text2 = sender.text;
@@ -135639,15 +135794,15 @@ async function run(env4, self2, deps) {
     if (lock === null) throw new Refusal(EXIT.busy, `job lock busy for ${cfg.lock.waitSeconds} s`);
     try {
       await admit(cfg, sender, deps);
-      log(deps, `${tag} accepted: profile ${profile}, ${task.length} characters`);
+      log(deps, `${tag2} accepted: profile ${profile}, ${task.length} characters`);
       const answer = await runJob2(cfg, cfg.profiles[profile], task, req, self2, user, deps);
-      log(deps, `${tag} answered, ${answer.length} bytes`);
+      log(deps, `${tag2} answered, ${answer.length} bytes`);
       return answer;
     } finally {
       await lock.release();
     }
   } catch (error64) {
-    if (error64 instanceof Refusal) throw new Refusal(error64.code, `${tag} ${error64.message}`);
+    if (error64 instanceof Refusal) throw new Refusal(error64.code, `${tag2} ${error64.message}`);
     throw error64;
   }
 }
@@ -144246,9 +144401,9 @@ function length(n3) {
   for (let v = n3; v > 0; v = Math.floor(v / 256)) bytes3.unshift(v % 256);
   return [128 | bytes3.length, ...bytes3];
 }
-function tlv(tag, ...content) {
+function tlv(tag2, ...content) {
   const body2 = Buffer.concat(content);
-  return Buffer.concat([Buffer.from([tag, ...length(body2.length)]), body2]);
+  return Buffer.concat([Buffer.from([tag2, ...length(body2.length)]), body2]);
 }
 var seq = (...items) => tlv(48, ...items);
 function oid(dotted) {
@@ -145448,7 +145603,7 @@ async function selfTest(o3) {
 var VERSION2 = "1.1.0";
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
 var OPTIONAL_VALUE_FLAGS = /* @__PURE__ */ new Set(["wait"]);
-var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url"]);
+var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"]);
 var COMMON_FLAGS = ["mesh", "help"];
 var COMMAND_FLAGS = {
   setup: ["name", "relay", "key-env"],
@@ -145469,7 +145624,7 @@ var COMMAND_FLAGS = {
   bot: ["as", "take"],
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
-  alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url"],
+  alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"],
   recover: ["relay", "tls", "revoke", "name"],
   recovery: ["wait"],
   signer: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase"],
@@ -145560,7 +145715,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim ci allow ... --tag 'v*' | --ref 'release/*': a pattern, one * at the end, quoted
   wim ci list | wim ci remove <n>
   wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
-  wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
+  wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
   wim alerts test [--url http://${DEFAULT_LISTEN}] [--token-env WIM_ALERTS_TOKEN]
   wim recover <code> --relay <url> [--tls <pin>] [--revoke <name,...>]
   wim recovery show [--wait] | wim recovery rotate
@@ -147339,15 +147494,19 @@ async function alerts(ctx) {
   const certPath = flag2(ctx.args, "tls-cert");
   const keyPath = flag2(ctx.args, "tls-key");
   if (certPath === void 0 !== (keyPath === void 0)) throw new SetupError("--tls-cert and --tls-key go together");
+  const sentryEnv = flag2(ctx.args, "sentry-secret-env");
   let config2;
   try {
     config2 = {
       listen: parseListen(flag2(ctx.args, "listen") ?? DEFAULT_LISTEN),
       minSeverity: parseSeverity(flag2(ctx.args, "min-severity") ?? "info"),
       tokenEnv: checkEnvName(flag2(ctx.args, "token-env") ?? ALERTS_TOKEN_ENV),
-      ...certPath === void 0 ? {} : { tls: { certPath, keyPath } }
+      ...certPath === void 0 ? {} : { tls: { certPath, keyPath } },
+      ...sentryEnv === void 0 ? {} : { sentrySecretEnv: checkEnvName(sentryEnv) }
     };
+    if (config2.sentrySecretEnv === config2.tokenEnv) throw new Error("--sentry-secret-env must name another variable than --token-env");
     readSecret(ctx.env, config2.tokenEnv);
+    if (config2.sentrySecretEnv !== void 0) readSecret(ctx.env, config2.sentrySecretEnv);
     if (config2.tls !== void 0) await readTls(config2.tls);
   } catch (error64) {
     throw new SetupError(error64.message);
