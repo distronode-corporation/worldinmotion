@@ -16,8 +16,8 @@ Alertmanager's credentials file, below) uses the same value:
 
 ```sh
 # Once: a token only if there is none yet, in a file made 0600 before anything is written to it.
-[ -e ~/.wim-alerts-token ] || { install -m 0600 /dev/null ~/.wim-alerts-token.new &&
-  openssl rand -hex 32 > ~/.wim-alerts-token.new && mv ~/.wim-alerts-token.new ~/.wim-alerts-token; }
+[ -e ~/.wim-alerts-token ] || { t=$(openssl rand -hex 32) && install -m 0600 /dev/null ~/.wim-alerts-token.new &&
+  printf '%s' "$t" > ~/.wim-alerts-token.new && mv ~/.wim-alerts-token.new ~/.wim-alerts-token; unset t; }
 chmod 600 ~/.wim-alerts-token
 # In each shell that runs wim alerts:
 export WIM_ALERTS_TOKEN="$(cat ~/.wim-alerts-token)"
