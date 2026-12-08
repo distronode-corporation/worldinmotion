@@ -98298,7 +98298,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       ...opts.status === void 0 ? {} : { status: opts.status },
       ...opts.file === void 0 ? {} : { file: { name: opts.file.name, size: opts.file.size, mime: opts.file.mime } },
       ...opts.relayed === true ? { relayed: true } : {}
-    }).then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e6) => this.log(`wim: sent-to: ${e6.message}`))).then(() => this.heldRows(outcome));
+    }).catch((e6) => this.log(`wim: history: ${e6.message}`)).then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e6) => this.log(`wim: sent-to: ${e6.message}`))).then(() => this.heldRows(outcome));
   }
   /**
    * The peer sessions (`deviceId/session`) a send reached, as far as this session knows them: each

@@ -11,8 +11,12 @@ Run it as its own device on the machine that runs Alertmanager or Grafana, or on
 can reach over HTTPS (`wim join` that machine to the mesh first), so the alerts session is not one
 of your agents' devices.
 
+Make the bearer token once and keep it in a file only you can read, so every shell (and
+Alertmanager's credentials file, below) uses the same value:
+
 ```sh
-export WIM_ALERTS_TOKEN="$(openssl rand -hex 32)"   # the bearer token: here, and in Alertmanager's credentials file
+(umask 077; openssl rand -hex 32 > ~/.wim-alerts-token)
+export WIM_ALERTS_TOKEN="$(cat ~/.wim-alerts-token)"
 wim alerts serve --to '#alerts'
 ```
 
@@ -52,19 +56,21 @@ true, "results": [{"to": "ops@laptop", "status": "routed"}]}`), `200` with `{"t"
 `401` (no token or a wrong one), `400` (`malformed`), `404`, `405`, `413` (over 1 MiB, or 4 MiB
 for Sentry), `415`, `502` (the mesh did not take the message, or no recipient accepted it, as for
 an unknown session or a room with no members: `{"error": "not_delivered", "results": [...]}`;
-Alertmanager and Grafana retry) or `503` (busy; retry). A Sentry alert the mesh did not take is
-answered `202` (`alerts.kept`) and tried again by the receiver (below).
+Alertmanager and Grafana retry) or `503` (busy; Alertmanager and Grafana retry). A Sentry alert
+the mesh did not take is answered `202` (`alerts.kept`) and tried again by the receiver (below).
+Sentry itself never retries, so a Sentry alert answered `503` (all four Sentry slots busy) or
+`502` (the retry queue full) is lost unless Sentry sends it again.
 
 ## Alertmanager
 
-Alertmanager reads the token from a file (`credentials_file`), so write the same value there,
-readable by Alertmanager only. Set `AM_GROUP` to the group Alertmanager runs as (often
-`alertmanager` or `prometheus`):
+Alertmanager reads the token from a file (`credentials_file`). Copy the token file there as
+root, readable by Alertmanager's group only; set `AM_GROUP` to the group Alertmanager runs as
+(often `alertmanager` or `prometheus`). The token is copied from file to file, so it never
+appears on a command line:
 
 ```sh
 AM_GROUP=alertmanager
-install -m 0640 -o root -g "$AM_GROUP" /dev/null /etc/alertmanager/wim-alerts-token
-printf '%s' "$WIM_ALERTS_TOKEN" > /etc/alertmanager/wim-alerts-token
+sudo install -m 0640 -o root -g "$AM_GROUP" ~/.wim-alerts-token /etc/alertmanager/wim-alerts-token
 ```
 
 ```yaml

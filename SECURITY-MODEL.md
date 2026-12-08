@@ -1846,7 +1846,9 @@ that agents read, so:
   they retry and their own logs show it; an alert is not lost behind a `200`. Sentry does not
   retry a webhook to an internal integration, so a Sentry alert is kept by the receiver instead
   (in memory, at most 100, for up to a day, tried every 30 seconds) and answered `202`; a restart
-  loses what is kept, and a full queue answers `502`.
+  loses what is kept, and a full queue answers `502`. A Sentry alert refused with `503` (its four
+  slots busy, for example while unsigned requests hold them) or `502` is lost, since Sentry does
+  not send it again.
 - **No deduplication for Alertmanager and Grafana.** Their grouping and repeat intervals decide
   what is sent, so a token holder can send as many messages as it likes, 16 at a time. (`/sentry`
   delivers each signed body once, above.) The recipients' loop breaker (section 7.3) still

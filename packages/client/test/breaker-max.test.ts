@@ -313,6 +313,19 @@ describe("L7", () => {
     await until(async () => (await msgs(b)).includes("1"));
     expect(out).toBe("routed");
   }, 30_000);
+
+  it("a send the relay took is not reported as failed when the history cannot be written", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await session(devices[0]!, mesh, relay, { name: "a" });
+    const b = await session(devices[1]!, mesh, relay, { name: "b" });
+    // A directory where the history file goes: every append fails.
+    await fs.rm(a.files.historyPath, { force: true });
+    await fs.mkdir(a.files.historyPath);
+    const out = await a.send("b@two", "1").then((o) => o.results[0]!.status, (e: Error) => `threw: ${e.message}`);
+    await until(async () => (await msgs(b)).includes("1"));
+    expect(out).toBe("routed");
+  }, 30_000);
 });
 
 describe("L8", () => {
