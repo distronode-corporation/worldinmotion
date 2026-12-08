@@ -10,6 +10,28 @@ import { AlertsServer, MAX_BODY_BYTES, MAX_IN_FLIGHT, MAX_SENTRY_BODY_BYTES, par
 import { RELAYED_LINE } from "../src/text.ts";
 import { amPayload, eventAlert, grafanaPayload, metricAlert, Recorder, SENTRY_SECRET, selfSignedTls, TOKEN, until } from "./helpers.ts";
 
+/**
+ * The status line the server answers a request whose headers declare `length` body bytes, none of
+ * them sent. The server refuses a declared size over its limit without reading on, so a client
+ * that kept writing the body would meet a reset connection (on Windows, before the answer).
+ */
+function declared(port: number, path: string, length: number, headers: string): Promise<string> {
+  return new Promise<string>((resolve) => {
+    const sock = connect(port, "127.0.0.1", () => {
+      sock.write(`POST ${path} HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-type: application/json\r\n${headers}content-length: ${length}\r\n\r\n`);
+    });
+    let got = "";
+    sock.on("data", (d: Buffer) => {
+      got += d.toString();
+      if (got.includes("\r\n")) {
+        sock.destroy();
+        resolve(got.split("\r\n")[0]!);
+      }
+    });
+    sock.on("error", () => undefined);
+  });
+}
+
 async function setup(opts: Partial<AlertsServerOptions> = {}) {
   const io = new Recorder();
   const server = new AlertsServer({ io, token: TOKEN, host: "127.0.0.1", port: 0, minSeverity: "info", ...opts });
@@ -76,11 +98,11 @@ describe("the receiver", () => {
   });
 
   it("refuses a body that is not JSON by type, too large, not UTF-8, not JSON, has a duplicate key, or does not fit", async () => {
-    const { io, post } = await setup();
+    const { io, post, port } = await setup();
     expect((await post(JSON.stringify(amPayload()), { type: "text/plain" })).status).toBe(415);
     expect((await post(new TextEncoder().encode(JSON.stringify(amPayload())), { type: null })).status).toBe(415);
     expect((await post(JSON.stringify(amPayload()), { type: "application/json; charset=utf-8" })).status).toBe(200);
-    expect((await post("x".repeat(MAX_BODY_BYTES + 1))).status).toBe(413);
+    expect(await declared(port, "/alertmanager", MAX_BODY_BYTES + 1, `authorization: Bearer ${TOKEN}\r\n`)).toBe("HTTP/1.1 413 Payload Too Large");
     const malformed = [new Uint8Array([0x7b, 0xff, 0x7d]), "{", '{"version":"4","version":"4"}', JSON.stringify(amPayload({ version: "5" })), "[]"];
     for (const body of malformed) {
       const r = await post(body);
@@ -302,7 +324,7 @@ describe("the Sentry endpoint", () => {
   });
 
   it("filters by severity, withholds secret-shaped text, and takes a body over the Alertmanager limit", async () => {
-    const { io, send } = await sentrySetup({ minSeverity: "critical" });
+    const { io, send, port } = await sentrySetup({ minSeverity: "critical" });
     expect((await send(JSON.stringify(metricAlert({ action: "warning" })))).body).toEqual({ t: "alerts.filtered", filtered: 1 });
     const key = `sk-ant-${"x".repeat(40)}`;
     expect((await send(JSON.stringify(eventAlert({ level: "fatal", title: `boom ${key}` })), { resource: "event_alert" })).status).toBe(200);
@@ -312,7 +334,7 @@ describe("the Sentry endpoint", () => {
     expect(io.sent[1]).toContain("(wim_alerts_own_secret)");
     const big = JSON.stringify(eventAlert({ level: "fatal", breadcrumbs: "b".repeat(MAX_BODY_BYTES) }));
     expect((await send(big, { resource: "event_alert" })).status).toBe(200);
-    expect((await send("x".repeat(MAX_SENTRY_BODY_BYTES + 1))).status).toBe(413);
+    expect(await declared(port, SENTRY_PATH, MAX_SENTRY_BODY_BYTES + 1, "")).toBe("HTTP/1.1 413 Payload Too Large");
     expect((await send(JSON.stringify(metricAlert()), { type: "text/plain" })).status).toBe(415);
   });
 
