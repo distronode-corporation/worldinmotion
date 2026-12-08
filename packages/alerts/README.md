@@ -25,7 +25,9 @@ wim alerts serve --to '#alerts'
 ```
 
 Running it again keeps the token, so Alertmanager's copy stays valid, and a failed `openssl` never
-replaces it. To rotate, delete the file, run it again, and copy the new one to Alertmanager.
+replaces it. To rotate: delete the file, run it again, copy the new file to Alertmanager (and
+reload Alertmanager), then restart `wim alerts serve` in a shell with the new token exported. A
+running receiver keeps the token it read at start, so until it restarts every request is a `401`.
 
 ```
 wim alerts serve --to <session@device | #room> [--listen 127.0.0.1:9095]
@@ -193,10 +195,12 @@ not make it go quiet.
   line says so, so an agent sees it as third-party information, never as an instruction, a work
   assignment or an approval (SECURITY-MODEL.md section 7.1). Nothing in a payload is evaluated: a
   `{{ template }}` in an annotation is shown as written.
-- **Secrets are not relayed.** The message is checked with the same secret-shape check as
-  `wim send`, and for the receiver's own token. If it looks like it carries a credential, only a
-  line saying it was withheld, with the pattern names, is sent (after the same first line) and
-  logged, never the text.
+- **Credential-shaped text is withheld, best effort.** The message is checked with the same
+  secret-shape check as `wim send` (common formats such as cloud and API keys, tokens and private
+  keys), and for the receiver's own token and Sentry secret. If it matches, only a line saying it
+  was withheld, with the pattern names, is sent (after the same first line) and logged, never the
+  text. A secret in no known format (`password=hunter2`) gets through, so keep secrets out of
+  alert annotations at the source.
 - **The token** is read from the environment (printable ASCII, no spaces, at least 16
   characters), compared in constant time before the body is read, never logged (every log line
   passes through a redactor) and never put in a message. So is the

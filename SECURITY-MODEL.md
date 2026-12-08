@@ -1838,9 +1838,10 @@ that agents read, so:
   that it is external alert text, so it is framed as third-party information (section 7.1): it
   never assigns work, and it is held unless the recipient's device trusts the alerts device with
   `--relayed` (section 7.2). An alert cannot approve anything or answer a prompt.
-- **Secret-shaped text is withheld.** The message is checked with the same patterns as `wim send`
-  (section 7.4), and for the receiver's own token and Sentry client secret; if it matches, only a
-  line naming the patterns is sent and logged.
+- **Secret-shaped text is withheld, best effort.** The message is checked with the same patterns
+  as `wim send` (section 7.4), and for the receiver's own token and Sentry client secret; if it
+  matches, only a line naming the patterns is sent and logged. A secret in no known format gets
+  through, as section 7.4 says.
 - **Delivery is confirmed or retried.** A message no recipient accepted (an unknown session, a
   room with no members) is treated like a failed send. Alertmanager and Grafana get `502`, so
   they retry and their own logs show it; an alert is not lost behind a `200`. Sentry does not
