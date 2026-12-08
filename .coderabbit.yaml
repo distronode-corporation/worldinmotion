@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: Distronode Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Thin repository layer over the organization's central CodeRabbit config
+# (distronode-corporation/coderabbit). `inheritance: true` merges that file
+# underneath this one, and having a file of its own makes CodeRabbit read this
+# repository's own guideline files (CONTRIBUTING.md) instead of the central
+# repository's. Keep this file to what is specific to this repository.
+inheritance: true
+reviews:
+  path_instructions:
+    - path: "**/package.json"
+      instructions: >-
+        A new or changed dependency follows the dependency rules in this
+        repository's CONTRIBUTING.md (whether runtime dependencies are allowed,
+        how they are pinned, where the reason is written down), and the licence
+        policy the repository states or its CI enforces. Flag one that breaks
+        them, and any dependency that adds an install script.
+    - path: "SPEC.md"
+      instructions: >-
+        A change carries a short version note under the status line and says
+        whether existing clients and relays stay compatible; one an existing
+        peer would reject or misread is a new protocol version, not an edit to
+        wim/1. Flag a change without code and tests for it in the same pull
+        request, and one that changes what a relay or peer can see or do
+        without a matching SECURITY-MODEL.md update.
