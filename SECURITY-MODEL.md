@@ -1825,8 +1825,9 @@ that agents read, so:
   receiver delivers each signed body once within 24 hours, remembering at most 10,000 in memory
   (the oldest go first, and a restart forgets them all), which leaves a later replay as a repeat of
   an alert Sentry really sent. The body must be read before its signature can be checked, so anyone
-  who can reach `/sentry` can make the receiver read up to 4 MiB per request; those requests have
-  their own 4 slots, so they can delay Sentry's alerts but never Alertmanager's or Grafana's.
+  who can reach `/sentry` can make the receiver read up to 4 MiB per request. Those requests have
+  their own budget of 4 slots, so they cannot take the slots Alertmanager and Grafana use, though
+  they still share the process (its memory and event loop) with them.
 - **The body is hostile input**: at most 1 MiB (4 MiB on `/sentry`, whose issue alerts carry the
   whole event), strict UTF-8, JSON with no duplicate keys, and it must fit its format; a refusal
   never quotes it. Nothing in it is evaluated. Each value is folded to one line, hidden characters

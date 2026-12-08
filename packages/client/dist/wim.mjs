@@ -127102,10 +127102,11 @@ var AlertsServer = class {
     this.opts = opts;
     this.replay = new ReplayGuard({ ttlMs: SENTRY_REPLAY_MS, max: SENTRY_REPLAY_MAX, now: opts.now ?? Date.now });
   }
-  /** Requests being handled now: Alertmanager's and Grafana's, and Sentry's. */
+  /** Alertmanager and Grafana requests being handled now (Sentry's are `sentryInFlight`). */
   get inFlight() {
     return this.inflight;
   }
+  /** `/sentry` requests being handled now, on their own budget. */
   get sentryInFlight() {
     return this.sentryInflight;
   }

@@ -1,7 +1,7 @@
 {
   "name": "@worldinmotion/alerts",
   "version": "1.1.0",
-  "description": "wim alerts: a worldinmotion mesh peer that receives Alertmanager, Grafana and Sentry alert webhooks and delivers each alert group to a session or room",
+  "description": "wim alerts: a worldinmotion mesh peer that receives Alertmanager, Grafana and Sentry alert webhooks and delivers each alert or alert group to a session or room",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

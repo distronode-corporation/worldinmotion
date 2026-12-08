@@ -174,7 +174,7 @@ not make it go quiet.
 - **Hostile input:** a body is at most 1 MiB (4 MiB on `/sentry`), strict UTF-8, JSON with no
   duplicate keys, and must fit its format; anything else is refused without quoting it. At most 16
   Alertmanager and Grafana requests, and 4 Sentry requests, are handled at once (counted apart, so
-  unsigned traffic to `/sentry` cannot hold up the others), and a request must arrive whole within
+  unsigned traffic to `/sentry` cannot take the others' slots), and a request must arrive whole within
   30 seconds.
 - **The listener** binds `127.0.0.1` by default. Beyond loopback it needs `--tls-cert` and
   `--tls-key`, or put it behind a TLS reverse proxy and keep it on loopback.
