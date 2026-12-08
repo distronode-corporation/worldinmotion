@@ -1805,6 +1805,31 @@ that wim holds the agent's controls, so its edges are these.
   (section 7.1). The Cursor, Copilot CLI and Codex commands are built from their documentation and
   have not been run.
 
+### 7.9 Alert webhooks (`wim alerts`)
+
+`wim alerts serve` turns alert webhooks (Alertmanager's version 4 payload, and Grafana's webhook
+contact point) into mesh messages from its own session. Whoever can make an alert fire, or reach
+the receiver with its token, writes text that agents read, so:
+
+- **Every request needs the bearer token**, compared in constant time (both sides hashed first)
+  before the body is read. The token is read from an environment variable, never logged (log lines
+  pass through a redactor) and never put in a message. The receiver binds `127.0.0.1` by default;
+  beyond loopback it needs TLS, so the token never crosses a network in the clear.
+- **The body is hostile input**: at most 1 MiB, strict UTF-8, JSON with no duplicate keys, and it
+  must fit the webhook format; a refusal never quotes it. Nothing in it is evaluated. Each value is
+  folded to one line, hidden characters made visible, and cut; a link is shown only when it is
+  `http` or `https`; a message is at most 16 KiB. At most 16 requests are handled at once, and each
+  must arrive within 30 seconds.
+- **The text is relayed.** Each message carries the `relayed` flag and says in its first line
+  that it is external alert text, so it is framed as third-party information (section 7.1): it
+  never assigns work, and it is held unless the recipient's device trusts the alerts device with
+  `--relayed` (section 7.2). An alert cannot approve anything or answer a prompt.
+- **Secret-shaped text is withheld.** The message is checked with the same patterns as `wim send`
+  (section 7.4); if it matches, only a line naming the patterns is sent and logged.
+- **No deduplication of its own.** Alertmanager's grouping and repeat intervals decide what is
+  sent, so a token holder can send as many messages as it likes, 16 at a time. The recipients'
+  loop breaker (section 7.3) still applies: they are messages from a device like any other.
+
 ## 8. The A2A gateway
 
 `wim a2a` connects the mesh to Agent2Agent agents in both directions.

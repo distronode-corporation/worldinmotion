@@ -482,9 +482,9 @@ trusted, SendMessage asks nothing; to any other device Claude asks you first.
   exactly the items shown, never approving any. There is no `--yes`: no flag stands in for your
   typed `y`, since an agent could pass one as easily as you (SECURITY-MODEL.md section 7.2). In VS
   Code, Refuse on a sender's row in the Held view clears that whole set the same way.
-- Relayed text (what `wim ci`, `wim bot`, `wim a2a` and a worker's room posts forward from
-  elsewhere) is held unless its device is trusted with `--relayed`, and that includes this device's
-  own: `wim devices list` says `this device (relayed text held)`. `wim devices trust <this device>
+- Relayed text (what `wim ci`, `wim alerts`, `wim bot`, `wim a2a` and a worker's room posts
+  forward from elsewhere) is held unless its device is trusted with `--relayed`, and that includes
+  this device's own: `wim devices list` says `this device (relayed text held)`. `wim devices trust <this device>
   --relayed` delivers it to the other sessions here, as information only; on another machine,
   `wim devices trust <that device> --relayed`. `wim ci` prints, when it starts, which members of
   its rooms would hold its lines and the command for each device. Changing trust delivers what was
@@ -837,6 +837,25 @@ the GitHub Marketplace and the GitLab CI/CD Catalog get them from a coming relea
 then these two lines do not resolve. The relay must take CI senders:
 the hosted relay does (see [docs/hosted-relay.md](docs/hosted-relay.md) for what it sees), and a
 self-hosted one takes them with `WIM_CI=1`. The protocol is [SPEC.md](SPEC.md) section 18.
+
+## Alerts (Alertmanager, Grafana)
+
+`wim alerts` receives alert webhooks from Prometheus Alertmanager and Grafana and delivers each
+alert group to a session or room as one end-to-end encrypted message, so an agent sees an alert
+within seconds. Run it as its own device on the machine that runs Alertmanager or Grafana:
+
+```
+export WIM_ALERTS_TOKEN=...                          # the bearer token the sender presents
+wim alerts serve --to '#alerts' [--min-severity warning]
+wim alerts test                                      # a synthetic firing alert and its resolution
+```
+
+It listens on `127.0.0.1:9095` (`/alertmanager` and `/grafana`), needs the bearer token on every
+request, and sends alert text as relayed external content: information only, never an
+instruction, and never text that looks like a credential. Relayed text is held unless the
+recipient's device trusts this one with `--relayed`; `wim alerts serve` names each recipient that
+would hold its alerts when it starts. Configuration snippets for Alertmanager and Grafana are in
+[packages/alerts](packages/alerts/README.md).
 
 ## Self-hosting a relay
 

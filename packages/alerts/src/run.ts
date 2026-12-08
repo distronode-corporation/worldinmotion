@@ -1,0 +1,44 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import { readFile } from "node:fs/promises";
+import { readSecret, redactor } from "./auth.ts";
+import type { Listen } from "./listen.ts";
+import { AlertsServer, type AlertsIO } from "./server.ts";
+import type { Severity } from "./severity.ts";
+
+/** What `wim alerts serve` was told, already checked. */
+export interface AlertsConfig {
+  listen: Listen;
+  minSeverity: Severity;
+  /** The environment variable holding the bearer token. */
+  tokenEnv: string;
+  /** PEM files, for a listener beyond loopback. */
+  tls?: { certPath: string; keyPath: string };
+}
+
+export interface RunningAlerts {
+  url: string;
+  close(): Promise<void>;
+}
+
+/**
+ * Reads the token, then starts the receiver. Every log line passes through a redactor for the
+ * token, so not even an error that quotes a request can print it.
+ */
+export async function startAlerts(config: AlertsConfig, io: AlertsIO, env: Record<string, string | undefined>): Promise<RunningAlerts> {
+  const token = readSecret(env, config.tokenEnv);
+  const redact = redactor([token]);
+  const tls = config.tls === undefined ? undefined : { cert: await readFile(config.tls.certPath), key: await readFile(config.tls.keyPath) };
+  const server = new AlertsServer({
+    io: { deliver: (text) => io.deliver(text), log: (line) => io.log(redact(line)) },
+    token,
+    host: config.listen.host,
+    port: config.listen.port,
+    minSeverity: config.minSeverity,
+    ...(tls === undefined ? {} : { tls }),
+  });
+  const { url } = await server.start();
+  return { url, close: () => server.close() };
+}

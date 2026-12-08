@@ -26,6 +26,7 @@
     "@sentry/core": "11.20.0",
     "@worldinmotion/a2a": "1.1.0",
     "@worldinmotion/agent": "1.1.0",
+    "@worldinmotion/alerts": "1.1.0",
     "@worldinmotion/bot": "1.1.0",
     "@worldinmotion/ci": "1.1.0",
     "@worldinmotion/protocol": "1.1.0",
