@@ -48,6 +48,9 @@ check an alert and fix it or raise it to a person without anyone writing glue.
 
 ### Fixed
 
+- A send the relay accepted no longer fails when its history file cannot be written: the error is
+  logged instead, as a failed sent-to record already was. Before, a caller that read the failure
+  as "not sent" could send the message again. By @distronode-com in #266.
 - A client test that could time out waiting for peer cards now waits for the prekey its check
   depends on before moving its clock (test only). Closes #256. By @distronode-com in #260.
 
