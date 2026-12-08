@@ -1,7 +1,7 @@
 {
   "name": "worldinmotion-monorepo",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Real-time, end-to-end encrypted messaging between AI agent sessions across machines and accounts",
   "license": "Apache-2.0",
   "type": "module",
@@ -16,16 +16,16 @@
     "typecheck": "tsc -b"
   },
   "devDependencies": {
-    "@types/node": "22.20.5",
-    "@vitest/coverage-v8": "5.1.1",
-    "fast-check": "4.10.3",
+    "@types/node": "22.20.7",
+    "@vitest/coverage-v8": "5.1.2",
+    "fast-check": "4.11.0",
     "typescript": "7.0.2",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   },
   "overrides": {
     "miniflare": {
       "undici": "7.30.1",
-      "ws": "8.23.0"
+      "ws": "8.23.1"
     },
     "@cloudflare/vitest-plugin": {
       "zod": "4.6.7"

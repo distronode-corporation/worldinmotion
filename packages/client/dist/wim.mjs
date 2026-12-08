@@ -77,6 +77,9 @@ var require_buffer_util = __commonJS({
   "../../node_modules/ws/lib/buffer-util.js"(exports, module2) {
     "use strict";
     var { websocketMask, websocketUnmask } = __require("http");
+    var {
+      types: { isAnyArrayBuffer }
+    } = __require("util");
     var { EMPTY_BUFFER: EMPTY_BUFFER2 } = require_constants();
     var FastBuffer = Buffer[Symbol.species];
     function concat3(list4, totalLength) {
@@ -114,7 +117,7 @@ var require_buffer_util = __commonJS({
       toBuffer2.readOnly = true;
       if (Buffer.isBuffer(data)) return data;
       let buf2;
-      if (data instanceof ArrayBuffer) {
+      if (isAnyArrayBuffer(data)) {
         buf2 = new FastBuffer(data);
       } else if (ArrayBuffer.isView(data)) {
         buf2 = new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
@@ -222,6 +225,7 @@ var require_permessage_deflate = __commonJS({
     var kCallback = /* @__PURE__ */ Symbol("callback");
     var kBuffers = /* @__PURE__ */ Symbol("buffers");
     var kError = /* @__PURE__ */ Symbol("error");
+    var windowBitsRegex = /^(?:[89]|1[0-5])$/;
     var zlibLimiter;
     var PerMessageDeflate2 = class {
       /**
@@ -294,7 +298,7 @@ var require_permessage_deflate = __commonJS({
       /**
        * Accept an extension negotiation offer/response.
        *
-       * @param {Array} configurations The extension negotiation offers/reponse
+       * @param {Array} configurations The extension negotiation offers/response
        * @return {Object} Accepted configuration
        * @public
        */
@@ -386,7 +390,7 @@ var require_permessage_deflate = __commonJS({
       /**
        * Normalize parameters.
        *
-       * @param {Array} configurations The extension negotiation offers/reponse
+       * @param {Array} configurations The extension negotiation offers/response
        * @return {Array} The offers/response with normalized parameters
        * @private
        */
@@ -400,26 +404,24 @@ var require_permessage_deflate = __commonJS({
             value3 = value3[0];
             if (key3 === "client_max_window_bits") {
               if (value3 !== true) {
-                const num2 = +value3;
-                if (!Number.isInteger(num2) || num2 < 8 || num2 > 15) {
+                if (!windowBitsRegex.test(value3)) {
                   throw new TypeError(
                     `Invalid value for parameter "${key3}": ${value3}`
                   );
                 }
-                value3 = num2;
+                value3 = +value3;
               } else if (!this._isServer) {
                 throw new TypeError(
                   `Invalid value for parameter "${key3}": ${value3}`
                 );
               }
             } else if (key3 === "server_max_window_bits") {
-              const num2 = +value3;
-              if (!Number.isInteger(num2) || num2 < 8 || num2 > 15) {
+              if (!windowBitsRegex.test(value3)) {
                 throw new TypeError(
                   `Invalid value for parameter "${key3}": ${value3}`
                 );
               }
-              value3 = num2;
+              value3 = +value3;
             } else if (key3 === "client_no_context_takeover" || key3 === "server_no_context_takeover") {
               if (value3 !== true) {
                 throw new TypeError(
@@ -969,7 +971,17 @@ var require_receiver = __commonJS({
           this._loop = false;
           return;
         }
-        const buf2 = this.consume(2);
+        let buf2 = this._buffers[0];
+        if (buf2.length > 2) {
+          this._bufferedBytes -= 2;
+          this._buffers[0] = new FastBuffer(
+            buf2.buffer,
+            buf2.byteOffset + 2,
+            buf2.length - 2
+          );
+        } else {
+          buf2 = this.consume(2);
+        }
         if ((buf2[0] & 48) !== 0) {
           const error64 = this.createError(
             RangeError,
@@ -2942,7 +2954,13 @@ var require_websocket = __commonJS({
         if (opts.auth && !options.headers.authorization) {
           options.headers.authorization = "Basic " + Buffer.from(opts.auth).toString("base64");
         }
-        req = websocket._req = request2(opts);
+        try {
+          req = websocket._req = request2(opts);
+        } catch (err) {
+          if (websocket._redirects === 0) throw err;
+          emitErrorAndClose(websocket, err);
+          return;
+        }
         if (websocket._redirects) {
           websocket.emit("redirect", websocket.url, req);
         }
@@ -3583,7 +3601,7 @@ var require_websocket_server = __commonJS({
         socket.on("error", socketOnError);
         const key3 = req.headers["sec-websocket-key"];
         const upgrade = req.headers.upgrade;
-        const version2 = +req.headers["sec-websocket-version"];
+        const version2 = req.headers["sec-websocket-version"];
         if (req.method !== "GET") {
           const message3 = "Invalid HTTP method";
           abortHandshakeOrEmitwsClientError(this, req, socket, 405, message3);
@@ -3599,7 +3617,7 @@ var require_websocket_server = __commonJS({
           abortHandshakeOrEmitwsClientError(this, req, socket, 400, message3);
           return;
         }
-        if (version2 !== 13 && version2 !== 8) {
+        if (version2 !== "13" && version2 !== "8") {
           const message3 = "Missing or invalid Sec-WebSocket-Version header";
           abortHandshakeOrEmitwsClientError(this, req, socket, 400, message3, {
             "Sec-WebSocket-Version": "13, 8"
@@ -3643,7 +3661,7 @@ var require_websocket_server = __commonJS({
         }
         if (this.options.verifyClient) {
           const info2 = {
-            origin: req.headers[`${version2 === 8 ? "sec-websocket-origin" : "origin"}`],
+            origin: req.headers[`${version2 === "8" ? "sec-websocket-origin" : "origin"}`],
             secure: !!(req.socket.authorized || req.socket.encrypted),
             req
           };
@@ -4846,7 +4864,7 @@ var init_lazy_json = __esm({
 // ../../node_modules/@smithy/core/dist-es/submodules/serde/quote-header.js
 function quoteHeader(part) {
   if (part.includes(",") || part.includes('"')) {
-    part = `"${part.replace(/"/g, '\\"')}"`;
+    part = `"${part.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
   }
   return part;
 }
@@ -4862,7 +4880,7 @@ function range(v, min, max) {
     throw new Error(`Value ${_v} out of range [${min}, ${max}]`);
   }
 }
-var ddd, mmm, time3, date5, year, RFC3339_WITH_OFFSET2, IMF_FIXDATE2, RFC_850_DATE2, ASC_TIME2, months, _parseEpochTimestamp, _parseRfc3339DateTimeWithOffset, _parseRfc7231DateTime;
+var ddd, mmm, time3, date5, year, RFC3339_WITH_OFFSET2, IMF_FIXDATE_NATIVE, IMF_FIXDATE2, RFC_850_DATE2, ASC_TIME2, months, _parseEpochTimestamp, _parseRfc3339DateTimeWithOffset, _parseRfc7231DateTime;
 var init_schema_date_utils = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/serde/schema-serde-lib/schema-date-utils.js"() {
     ddd = `(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:[ne|u?r]?s?day)?`;
@@ -4871,6 +4889,7 @@ var init_schema_date_utils = __esm({
     date5 = `(\\d?\\d)`;
     year = `(\\d{4})`;
     RFC3339_WITH_OFFSET2 = new RegExp(/^(\d{4})-(\d\d)-(\d\d)[tT](\d\d):(\d\d):(\d\d)(\.(\d+))?(([-+]\d\d:\d\d)|[zZ])$/);
+    IMF_FIXDATE_NATIVE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:0[1-9]|[12]\d|3[01]) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [1-9]\d{3} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d GMT$/;
     IMF_FIXDATE2 = new RegExp(`^${ddd}, ${date5} ${mmm} ${year} ${time3} GMT$`);
     RFC_850_DATE2 = new RegExp(`^${ddd}, ${date5}-${mmm}-(\\d\\d) ${time3} GMT$`);
     ASC_TIME2 = new RegExp(`^${ddd} ${mmm} ( [1-9]|\\d\\d) ${time3} ${year}$`);
@@ -4927,6 +4946,9 @@ var init_schema_date_utils = __esm({
       }
       if (typeof value3 !== "string") {
         throw new TypeError("RFC7231 timestamps must be strings.");
+      }
+      if (IMF_FIXDATE_NATIVE.test(value3)) {
+        return new Date(value3);
       }
       let day;
       let month;
@@ -4999,13 +5021,13 @@ var init_split_header = __esm({
       const z2 = value3.length;
       const values = [];
       let withinQuotes = false;
-      let prevChar = void 0;
+      let escaped = false;
       let anchor2 = 0;
       for (let i6 = 0; i6 < z2; ++i6) {
         const char = value3[i6];
         switch (char) {
           case `"`:
-            if (prevChar !== "\\") {
+            if (!escaped) {
               withinQuotes = !withinQuotes;
             }
             break;
@@ -5017,7 +5039,7 @@ var init_split_header = __esm({
             break;
           default:
         }
-        prevChar = char;
+        escaped = char === "\\" && !escaped;
       }
       values.push(value3.slice(anchor2));
       return values.map((v) => {
@@ -5028,6 +5050,7 @@ var init_split_header = __esm({
         }
         if (v[0] === `"` && v[z3 - 1] === `"`) {
           v = v.slice(1, z3 - 1);
+          return v.replace(/\\(["\\])/g, "$1");
         }
         return v.replace(/\\"/g, '"');
       });
@@ -10937,12 +10960,208 @@ var init_collect_stream_body = __esm({
 
 // ../../node_modules/@smithy/core/dist-es/submodules/protocols/extended-encode-uri-component.js
 function extendedEncodeURIComponent(str3) {
+  if (/^[\w.~-]+$/.test(str3)) {
+    return str3;
+  }
   return encodeURIComponent(str3).replace(/[!'()*]/g, function(c5) {
     return "%" + c5.charCodeAt(0).toString(16).toUpperCase();
   });
 }
 var init_extended_encode_uri_component = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/protocols/extended-encode-uri-component.js"() {
+  }
+});
+
+// ../../node_modules/@smithy/core/dist-es/submodules/protocols/HttpBindingNormalizedSchema.js
+var HTTP_BINDINGS, HttpBindingNormalizedSchema, buildHttpBindings, buildPathSegments, buildHttpOperationBindings, EMPTY_BINDINGS, getHttpOperationBindings, createBodySchema;
+var init_HttpBindingNormalizedSchema = __esm({
+  "../../node_modules/@smithy/core/dist-es/submodules/protocols/HttpBindingNormalizedSchema.js"() {
+    init_schema();
+    init_serde();
+    HTTP_BINDINGS = /* @__PURE__ */ Symbol.for("@smithy/schema-x");
+    HttpBindingNormalizedSchema = class _HttpBindingNormalizedSchema extends NormalizedSchema {
+      static identity = /* @__PURE__ */ Symbol.for("@smithy/HttpBindingNormalizedSchema");
+      identity = _HttpBindingNormalizedSchema.identity;
+      bindings;
+      constructor(schema) {
+        super(schema);
+      }
+      static of(schema) {
+        const ns = NormalizedSchema.of(schema);
+        if (ns.identity === _HttpBindingNormalizedSchema.identity) {
+          return ns;
+        }
+        const schemaCache = ns.isMemberSchema() ? ns : ns.getSchema();
+        const cache5 = typeof schemaCache === "object" && schemaCache !== null ? schemaCache : ns;
+        return cache5[HTTP_BINDINGS] ??= new _HttpBindingNormalizedSchema(ns);
+      }
+      getHttpBindingLocation(traits) {
+        if (traits.httpPayload) {
+          return 36;
+        }
+        if (traits.httpLabel) {
+          return 33;
+        }
+        if (traits.httpHeader) {
+          return 38;
+        }
+        if (typeof traits.httpPrefixHeaders === "string") {
+          return 39;
+        }
+        if (traits.httpQuery) {
+          return 34;
+        }
+        if (traits.httpQueryParams) {
+          return 35;
+        }
+        if (traits.httpResponseCode) {
+          return 37;
+        }
+        return 32;
+      }
+      getHttpBindingValue(location, traits, nested = false) {
+        const raw = this.getSchema();
+        const type = typeof raw === "number" ? raw & 255 : this.isListSchema() ? 64 : 255;
+        const slot = location & 7;
+        const media = traits.mediaType ? traits.mediaType === "application/json" || traits.mediaType.endsWith("+json") ? 2 : 1 : 0;
+        const stream = traits.streaming || type === 42 ? this.isStructSchema() ? 2 : 1 : 0;
+        const timestamp = type >= 4 && type <= 7 ? slot >= 6 ? 2 : slot > 0 && slot < 4 ? 1 : 0 : 0;
+        let flags = type | media << 8 | (traits.idempotencyToken ? 1 : 0) << 10 | stream << 11 | (traits.sparse ? 1 : 0) << 13 | timestamp << 14 | (traits.hostLabel ? 1 : 0) << 17 | (location === 36 && typeof raw !== "object" ? 1 : 0) << 18;
+        const category = type & 192;
+        const collectionValue = slot & 2 && (category === 64 || !nested && slot & 1) ? this.getHttpBindingCollectionValue(location, traits) : void 0;
+        const valueType = (collectionValue?.[1] ?? 0) & 255;
+        flags |= (slot >= 6 && (valueType === 4 || valueType === 6) ? 1 : 0) << 16;
+        return [this, flags, collectionValue];
+      }
+      getHttpBindingCollectionValue(location, traits = this.getMergedTraits()) {
+        const valueSchema = _HttpBindingNormalizedSchema.of(this.getValueSchema());
+        return valueSchema.getHttpBindingValue(location, { ...valueSchema.getMergedTraits(), ...traits }, true);
+      }
+      getHttpBindings() {
+        const source2 = this.getSchema();
+        return typeof source2 !== "object" || source2 === null ? EMPTY_BINDINGS : this.bindings ??= buildHttpBindings(this);
+      }
+    };
+    buildHttpBindings = (schema) => {
+      const bodyMemberNames = [];
+      const bodyMemberSchemas = [];
+      const requestBodyMemberNames = [];
+      const requestBodyMemberSchemas = [];
+      const memberBindings = [];
+      const byName = {};
+      const headers = {};
+      const prefixHeaders = [];
+      const responseBindings = { headers, prefixHeaders };
+      const bindings = {
+        request: { memberBindings, byName },
+        response: {
+          bodyMemberNames,
+          bindings: responseBindings
+        }
+      };
+      const { request: request2, response } = bindings;
+      for (const [name, member2] of schema.structIterator()) {
+        const bindingSchema = HttpBindingNormalizedSchema.of(member2);
+        const traits = bindingSchema.getMergedTraits();
+        const location = bindingSchema.getHttpBindingLocation(traits);
+        const wireName = traits.httpHeader?.toLowerCase() ?? traits.httpPrefixHeaders?.toLowerCase() ?? traits.httpQuery;
+        const value3 = bindingSchema.getHttpBindingValue(location, traits);
+        const binding = [name, value3, location, wireName];
+        if (name === "__proto__") {
+          writeKey(byName);
+        }
+        byName[name] = binding;
+        if (value3[1] >> 10 & 1) {
+          request2.hasIdempotency = true;
+        }
+        memberBindings.push(binding);
+        const slot = location & 7;
+        if (slot === 0) {
+          requestBodyMemberNames.push(name);
+          requestBodyMemberSchemas.push(member2);
+        }
+        if ((slot & 4) === 0) {
+          bodyMemberNames.push(name);
+          bodyMemberSchemas.push(member2);
+        } else if ((slot & 6) === 4) {
+          if (slot & 1) {
+            responseBindings.statusCode = binding;
+          } else {
+            responseBindings.payload = binding;
+            const type = value3[1] & 255;
+            request2.contentTypeInstruction = traits.mediaType ?? (type === 0 ? "text/plain" : type === 21 || type === 42 ? "application/octet-stream" : null);
+          }
+        } else if (slot & 1) {
+          request2.hasPrefixHeaders = true;
+          prefixHeaders.push(binding);
+        } else {
+          if (wireName === "__proto__") {
+            writeKey(headers);
+          }
+          headers[wireName] = binding;
+        }
+      }
+      if (request2.contentTypeInstruction === void 0 && requestBodyMemberNames.length) {
+        request2.contentTypeInstruction = null;
+      }
+      request2.syntheticBodySchema = createBodySchema(schema, requestBodyMemberNames, requestBodyMemberSchemas);
+      response.syntheticBodySchema = createBodySchema(schema, bodyMemberNames, bodyMemberSchemas);
+      return bindings;
+    };
+    buildPathSegments = (path2) => {
+      const segments = [];
+      let offset = 0;
+      for (const match2 of path2.matchAll(/\{([^{}+]+)(\+)?\}/g)) {
+        if (match2.index > offset) {
+          segments.push([path2.slice(offset, match2.index), 0]);
+        }
+        segments.push([match2[1], match2[2] ? 2 : 1]);
+        offset = match2.index + match2[0].length;
+      }
+      if (segments.length && offset < path2.length) {
+        segments.push([path2.slice(offset), 0]);
+      }
+      return segments.length ? segments : void 0;
+    };
+    buildHttpOperationBindings = (schema) => {
+      const { http: http3, endpoint: endpoint2 } = translateTraits(schema.traits ?? {});
+      const [path2, search] = http3?.[1].split("?") ?? [];
+      return [
+        http3?.[0],
+        path2,
+        search ? [...new URLSearchParams(search)] : [],
+        path2 ? buildPathSegments(path2) : void 0,
+        endpoint2?.[0]
+      ];
+    };
+    EMPTY_BINDINGS = {
+      request: { memberBindings: [], byName: {} },
+      response: {
+        bodyMemberNames: [],
+        bindings: { headers: {}, prefixHeaders: [] }
+      }
+    };
+    getHttpOperationBindings = (schema) => schema[HTTP_BINDINGS] ??= buildHttpOperationBindings(schema);
+    createBodySchema = (schema, memberNames, memberSchemas) => {
+      if (!memberNames.length) {
+        return void 0;
+      }
+      const source2 = schema.getSchema();
+      const body2 = [
+        3,
+        source2[1],
+        source2[2],
+        schema.getMergedTraits(),
+        memberNames,
+        memberSchemas
+      ];
+      const required2 = source2[6];
+      const bodyRequired = required2 && memberNames.reduce((count, name) => count + (source2[4].indexOf(name) < required2 ? 1 : 0), 0);
+      if (bodyRequired) {
+        body2[6] = bodyRequired;
+      }
+      return body2;
+    };
   }
 });
 
@@ -12725,8 +12944,8 @@ var init_HttpProtocol = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/protocols/HttpProtocol.js"() {
     init_transport();
     init_schema();
-    init_transport();
     init_SerdeContext();
+    init_HttpBindingNormalizedSchema();
     HttpProtocol = class extends SerdeContext {
       options;
       compositeErrorRegistry;
@@ -12795,30 +13014,28 @@ var init_HttpProtocol = __esm({
           return request2;
         }
       }
-      setHostPrefix(request2, operationSchema, input2) {
+      setHostPrefix(request2, operationSchema, input2, operation2 = getHttpOperationBindings(operationSchema)) {
         if (this.serdeContext?.disableHostPrefix) {
           return;
         }
-        const inputNs = NormalizedSchema.of(operationSchema.input);
-        const opTraits = translateTraits(operationSchema.traits ?? {});
-        if (opTraits.endpoint) {
-          let hostPrefix = opTraits.endpoint?.[0];
-          if (typeof hostPrefix === "string") {
-            for (const [name, member2] of inputNs.structIterator()) {
-              if (!member2.getMergedTraits().hostLabel) {
-                continue;
-              }
-              const replacement = input2[name];
-              if (typeof replacement !== "string") {
-                throw new Error(`@smithy/core/schema - ${name} in input must be a string as hostLabel.`);
-              }
-              hostPrefix = hostPrefix.replace(`{${name}}`, replacement);
-            }
-            request2.hostname = hostPrefix + request2.hostname;
-            if (!isValidHostname(request2.hostname)) {
-              throw new Error(`[${request2.hostname}] is not a valid hostname.`);
-            }
+        const hostPrefix = operation2[4];
+        if (typeof hostPrefix !== "string") {
+          return;
+        }
+        let resolvedHostPrefix = hostPrefix;
+        for (const [name, [, flags]] of HttpBindingNormalizedSchema.of(operationSchema.input).getHttpBindings().request.memberBindings) {
+          if (!(flags >> 17 & 1)) {
+            continue;
           }
+          const replacement = input2[name];
+          if (typeof replacement !== "string") {
+            throw new Error(`@smithy/core/schema - ${name} in input must be a string as hostLabel.`);
+          }
+          resolvedHostPrefix = resolvedHostPrefix.replace(`{${name}}`, replacement);
+        }
+        request2.hostname = resolvedHostPrefix + request2.hostname;
+        if (!isValidHostname(request2.hostname)) {
+          throw new Error(`[${request2.hostname}] is not a valid hostname.`);
         }
       }
       deserializeMetadata(output2) {
@@ -12929,175 +13146,192 @@ var HttpBindingProtocol;
 var init_HttpBindingProtocol = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/protocols/HttpBindingProtocol.js"() {
     init_transport();
-    init_schema();
     init_serde();
-    init_transport();
+    init_HttpBindingNormalizedSchema();
     init_HttpProtocol();
     init_collect_stream_body();
     init_extended_encode_uri_component();
     HttpBindingProtocol = class extends HttpProtocol {
       async serializeRequest(operationSchema, _input, context) {
         const input2 = _input && typeof _input === "object" ? _input : {};
-        const serializer = this.serializer;
         const query = {};
         const headers = {};
         const endpoint2 = await context.endpoint();
-        const ns = NormalizedSchema.of(operationSchema?.input);
-        const payloadMemberNames = [];
-        const payloadMemberSchemas = [];
-        let hasNonHttpBindingMember = false;
-        let payload2;
-        const request2 = new HttpRequest({
-          protocol: "",
-          hostname: "",
-          port: void 0,
-          path: "",
-          fragment: void 0,
-          query,
-          headers,
-          body: void 0
-        });
+        const ns = HttpBindingNormalizedSchema.of(operationSchema?.input);
+        const bindings = ns.getHttpBindings().request;
+        const operation2 = getHttpOperationBindings(operationSchema);
+        const request2 = new HttpRequest({ query, headers });
         if (endpoint2) {
           this.updateServiceEndpoint(request2, endpoint2);
-          this.setHostPrefix(request2, operationSchema, input2);
-          const opTraits = translateTraits(operationSchema.traits);
-          if (opTraits.http) {
-            request2.method = opTraits.http[0];
-            const [path2, search] = opTraits.http[1].split("?");
-            if (request2.path == "/") {
-              request2.path = path2;
-            } else {
-              request2.path += path2;
-            }
-            const traitSearchParams = new URLSearchParams(search ?? "");
-            for (const [key3, value3] of traitSearchParams) {
+          this.setHostPrefix(request2, operationSchema, input2, operation2);
+          const [method, path2, staticQuery] = operation2;
+          if (method) {
+            request2.method = method;
+            request2.path = request2.path === "/" ? path2 : request2.path + path2;
+            for (const [key3, value3] of staticQuery) {
               query[key3] = value3;
             }
           }
         }
-        for (const [memberName, memberNs] of ns.structIterator()) {
-          const memberTraits = memberNs.getMergedTraits() ?? {};
-          const inputMemberValue = input2[memberName];
-          if (inputMemberValue == null && !memberNs.isIdempotencyToken()) {
-            if (memberTraits.httpLabel) {
-              if (request2.path.includes(`{${memberName}+}`) || request2.path.includes(`{${memberName}}`)) {
-                throw new Error(`No value provided for input HTTP label: ${memberName}.`);
-              }
-            }
+        request2.query = query;
+        const eventStream = this.serializeHttpBindings(input2, request2, bindings, operation2);
+        if (eventStream) {
+          request2.body = await this.serializeEventStream({ eventStream, requestSchema: ns });
+        }
+        return request2;
+      }
+      serializeHttpBindings(input2, request2, bindings, operation2) {
+        const serializer = this.serializer;
+        const directSerializer = typeof serializer.writeCodec === "function" ? serializer : void 0;
+        const query = request2.query;
+        const headers = request2.headers;
+        const bodySchema2 = bindings.syntheticBodySchema;
+        let hasBodyValue = false;
+        let payload2;
+        let eventStream;
+        let labels;
+        const names = Object.getOwnPropertyNames(input2);
+        const prototype = Object.getPrototypeOf(input2);
+        const sparse = (prototype === Object.prototype || prototype === null) && !bindings.hasIdempotency && !bindings.hasPrefixHeaders && names.length * 2 < bindings.memberBindings.length;
+        const length2 = sparse ? names.length : bindings.memberBindings.length;
+        for (let i6 = 0; i6 < length2; ++i6) {
+          const binding = sparse ? hasOwn(bindings.byName, names[i6]) ? bindings.byName[names[i6]] : void 0 : bindings.memberBindings[i6];
+          if (!binding) {
             continue;
           }
-          if (memberTraits.httpPayload) {
-            const isStreaming = memberNs.isStreaming();
-            if (isStreaming) {
-              const isEventStream = memberNs.isStructSchema();
-              if (isEventStream) {
-                if (input2[memberName]) {
-                  payload2 = await this.serializeEventStream({
-                    eventStream: input2[memberName],
-                    requestSchema: ns
-                  });
-                }
+          const value3 = binding[1];
+          const memberName = binding[0];
+          const memberNs = value3[0];
+          const flags = value3[1];
+          const collectionValue = value3[2];
+          const location = binding[2];
+          const wireName = binding[3];
+          const inputMemberValue = input2[memberName];
+          if (inputMemberValue == null && !(flags >> 10 & 1)) {
+            continue;
+          }
+          if (location === 36) {
+            const stream = flags >> 11 & 3;
+            if (stream) {
+              if (stream === 2) {
+                eventStream = inputMemberValue || void 0;
               } else {
                 payload2 = inputMemberValue;
               }
             } else {
-              serializer.write(memberNs, inputMemberValue);
+              if (directSerializer) {
+                directSerializer.writeCodec(memberNs, inputMemberValue);
+              } else {
+                serializer.write(memberNs, inputMemberValue);
+              }
               payload2 = serializer.flush();
             }
-          } else if (memberTraits.httpLabel) {
-            serializer.write(memberNs, inputMemberValue);
-            const replacement = serializer.flush();
-            if (request2.path.includes(`{${memberName}+}`)) {
-              request2.path = request2.path.replace(`{${memberName}+}`, replacement.split("/").map(extendedEncodeURIComponent).join("/"));
-            } else if (request2.path.includes(`{${memberName}}`)) {
-              request2.path = request2.path.replace(`{${memberName}}`, extendedEncodeURIComponent(replacement));
+          } else if (location === 33 || location === 38) {
+            const serialized = this.serializeHttpValue(value3, inputMemberValue, location, directSerializer);
+            if (location === 33) {
+              (labels ??= /* @__PURE__ */ Object.create(null))[memberName] = serialized;
+            } else {
+              headers[wireName] = serialized;
             }
-          } else if (memberTraits.httpHeader) {
-            serializer.write(memberNs, inputMemberValue);
-            headers[memberTraits.httpHeader.toLowerCase()] = String(serializer.flush());
-          } else if (typeof memberTraits.httpPrefixHeaders === "string") {
+          } else if (location === 39) {
             for (const key3 in inputMemberValue) {
               if (!hasOwn(inputMemberValue, key3)) {
                 continue;
               }
-              const val = inputMemberValue[key3];
-              const amalgam = memberTraits.httpPrefixHeaders + key3;
-              serializer.write([memberNs.getValueSchema(), { httpHeader: amalgam }], val);
-              headers[amalgam.toLowerCase()] = serializer.flush();
+              const amalgam = wireName + key3;
+              headers[amalgam.toLowerCase()] = this.serializeHttpValue(collectionValue, inputMemberValue[key3], 38, directSerializer, directSerializer ? collectionValue[0] : [collectionValue[0], { httpHeader: amalgam }]);
             }
-          } else if (memberTraits.httpQuery || memberTraits.httpQueryParams) {
-            this.serializeQuery(memberNs, inputMemberValue, query);
+          } else if ((location & 62) === 34) {
+            this.serializeQuery(value3, inputMemberValue, wireName, query, directSerializer);
           } else {
-            hasNonHttpBindingMember = true;
-            payloadMemberNames.push(memberName);
-            payloadMemberSchemas.push(memberNs);
+            hasBodyValue = true;
           }
         }
-        if (hasNonHttpBindingMember && input2) {
-          const [namespace, name] = (ns.getName(true) ?? "#Unknown").split("#");
-          const requiredMembers = ns.getSchema()[6];
-          const payloadSchema = [
-            3,
-            namespace,
-            name,
-            ns.getMergedTraits(),
-            payloadMemberNames,
-            payloadMemberSchemas,
-            void 0
-          ];
-          if (requiredMembers) {
-            payloadSchema[6] = requiredMembers;
+        const operationPath = operation2[1];
+        const pathSegments = operation2[3];
+        if (operationPath && pathSegments && request2.path.endsWith(operationPath)) {
+          request2.path = request2.path.slice(0, -operationPath.length) + this.serializePath(pathSegments, labels, bindings);
+        }
+        if (hasBodyValue && bodySchema2) {
+          if (directSerializer) {
+            directSerializer.writeCodec(bodySchema2, input2);
           } else {
-            payloadSchema.pop();
+            serializer.write(bodySchema2, input2);
           }
-          serializer.write(payloadSchema, input2);
           payload2 = serializer.flush();
         }
-        request2.headers = headers;
-        request2.query = query;
         request2.body = payload2;
-        return request2;
+        return eventStream;
       }
-      serializeQuery(ns, data, query) {
-        const serializer = this.serializer;
-        const traits = ns.getMergedTraits();
-        if (traits.httpQueryParams) {
+      serializeQuery(value3, data, wireName, query, directSerializer) {
+        const [ns, flags, collectionValue] = value3;
+        const traits = directSerializer ? void 0 : ns.getMergedTraits();
+        if (wireName === void 0) {
           for (const key3 in data) {
-            if (!hasOwn(data, key3)) {
+            if (!hasOwn(data, key3) || key3 in query) {
               continue;
             }
-            if (!(key3 in query)) {
-              const val = data[key3];
-              const valueSchema = ns.getValueSchema();
-              Object.assign(valueSchema.getMergedTraits(), {
+            if (!directSerializer) {
+              Object.assign(collectionValue[0].getMergedTraits(), {
                 ...traits,
                 httpQuery: key3,
                 httpQueryParams: void 0
               });
-              this.serializeQuery(valueSchema, val, query);
             }
+            this.serializeQuery(collectionValue, data[key3], key3, query, directSerializer);
           }
           return;
         }
-        if (ns.isListSchema()) {
-          const sparse = !!ns.getMergedTraits().sparse;
+        if ((flags & 192) === 64) {
           const buffer = [];
           for (const item of data) {
-            serializer.write([ns.getValueSchema(), traits], item);
-            const serializable = serializer.flush();
-            if (sparse || serializable !== void 0) {
-              buffer.push(serializable);
+            const serialized = this.serializeHttpValue(collectionValue, item, 34, directSerializer, directSerializer ? collectionValue[0] : [collectionValue[0], traits]);
+            if (flags >> 13 & 1 || serialized !== void 0) {
+              buffer.push(serialized);
             }
           }
-          query[traits.httpQuery] = buffer;
+          query[wireName] = buffer;
         } else {
-          serializer.write([ns, traits], data);
-          query[traits.httpQuery] = serializer.flush();
+          query[wireName] = this.serializeHttpValue(value3, data, 34, directSerializer, directSerializer ? ns : [ns, traits]);
         }
+      }
+      serializeHttpValue(value3, data, location, directSerializer, schema = value3[0]) {
+        const flags = value3[1];
+        const type = flags & 255;
+        if (directSerializer && !(flags & 1792) && (type <= 2 || type === 17 || type === 19)) {
+          return String(data);
+        }
+        if (directSerializer) {
+          directSerializer.writeHttpBinding(value3, data, location);
+        } else {
+          this.serializer.write(schema, data);
+        }
+        return this.serializer.flush();
+      }
+      serializePath(segments, labels, bindings) {
+        let path2 = "";
+        for (const [value3, kind] of segments) {
+          if (kind === 0) {
+            path2 += value3;
+            continue;
+          }
+          const replacement = labels?.[value3];
+          if (replacement === void 0) {
+            if (hasOwn(bindings.byName, value3) && bindings.byName[value3][2] === 33) {
+              throw new Error(`No value provided for input HTTP label: ${value3}.`);
+            }
+            path2 += `{${value3}${kind === 2 ? "+" : ""}}`;
+          } else {
+            path2 += kind === 2 ? replacement.split("/").map(extendedEncodeURIComponent).join("/") : extendedEncodeURIComponent(replacement);
+          }
+        }
+        return path2;
       }
       async deserializeResponse(operationSchema, context, response) {
         const deserializer = this.deserializer;
-        const ns = NormalizedSchema.of(operationSchema.output);
+        const directDeserializer = typeof deserializer.readCodec === "function" ? deserializer : void 0;
+        const ns = HttpBindingNormalizedSchema.of(operationSchema.output);
+        const responseBindings = ns.getHttpBindings().response;
         const dataObject = {};
         if (response.statusCode >= 300) {
           const bytes3 = await collectBody(response.body, context);
@@ -13107,106 +13341,93 @@ var init_HttpBindingProtocol = __esm({
           await this.handleError(operationSchema, context, response, dataObject, this.deserializeMetadata(response));
           throw new Error("@smithy/core/protocols - HTTP Protocol error handler failed to throw.");
         }
-        for (const header3 in response.headers) {
-          if (!hasOwn(response.headers, header3)) {
-            continue;
-          }
-          const value3 = response.headers[header3];
-          delete response.headers[header3];
-          response.headers[header3.toLowerCase()] = value3;
-        }
         const nonHttpBindingMembers = await this.deserializeHttpMessage(ns, context, response, dataObject);
         if (nonHttpBindingMembers.length) {
           const bytes3 = await collectBody(response.body, context);
           if (bytes3.byteLength > 0) {
-            const dataFromBody = await deserializer.read(ns, bytes3);
+            const dataFromBody = await (directDeserializer ? directDeserializer.readCodec(responseBindings.syntheticBodySchema, bytes3) : deserializer.read(responseBindings.syntheticBodySchema, bytes3));
             for (const member2 of nonHttpBindingMembers) {
               if (dataFromBody[member2] != null) {
                 dataObject[member2] = dataFromBody[member2];
               }
             }
           }
-        } else if (nonHttpBindingMembers.discardResponseBody) {
+        } else if (!responseBindings.bindings.payload) {
           await collectBody(response.body, context);
         }
         dataObject.$metadata = this.deserializeMetadata(response);
         return dataObject;
       }
       async deserializeHttpMessage(schema, context, response, arg4, arg5) {
-        let dataObject;
-        if (arg4 instanceof Set) {
-          dataObject = arg5;
-        } else {
-          dataObject = arg4;
-        }
-        let discardResponseBody = true;
+        const dataObject = arg4 instanceof Set ? arg5 : arg4;
         const deserializer = this.deserializer;
-        const ns = NormalizedSchema.of(schema);
-        const nonHttpBindingMembers = [];
-        for (const [memberName, memberSchema] of ns.structIterator()) {
-          const memberTraits = memberSchema.getMemberTraits();
-          if (memberTraits.httpPayload) {
-            discardResponseBody = false;
-            const isStreaming = memberSchema.isStreaming();
-            if (isStreaming) {
-              const isEventStream = memberSchema.isStructSchema();
-              if (isEventStream) {
-                dataObject[memberName] = await this.deserializeEventStream({
-                  response,
-                  responseSchema: ns
-                });
-              } else {
-                dataObject[memberName] = sdkStreamMixin2(response.body);
-              }
-            } else if (response.body) {
-              const bytes3 = await collectBody(response.body, context);
-              if (bytes3.byteLength > 0) {
-                dataObject[memberName] = await deserializer.read(memberSchema, bytes3);
-              }
+        const directDeserializer = typeof deserializer.readCodec === "function" ? deserializer : void 0;
+        const ns = HttpBindingNormalizedSchema.of(schema);
+        const { bodyMemberNames, bindings: { payload: payload2, statusCode, headers: responseHeaders, prefixHeaders } } = ns.getHttpBindings().response;
+        const headers = response.headers;
+        if (payload2) {
+          const [memberName, value3] = payload2;
+          const [memberSchema, flags] = value3;
+          const stream = flags >> 11 & 3;
+          if (stream) {
+            if (stream === 2) {
+              dataObject[memberName] = await this.deserializeEventStream({
+                response,
+                responseSchema: ns
+              });
+            } else {
+              dataObject[memberName] = sdkStreamMixin2(response.body);
             }
-          } else if (memberTraits.httpHeader) {
-            const key3 = String(memberTraits.httpHeader).toLowerCase();
-            const value3 = response.headers[key3];
-            if (null != value3) {
-              if (memberSchema.isListSchema()) {
-                const headerListValueSchema = memberSchema.getValueSchema();
-                headerListValueSchema.getMergedTraits().httpHeader = key3;
-                let sections;
-                if (headerListValueSchema.isTimestampSchema() && headerListValueSchema.getSchema() === 4) {
-                  sections = splitEvery(value3, ",", 2);
-                } else {
-                  sections = splitHeader(value3);
-                }
-                const list4 = [];
-                for (const section of sections) {
-                  list4.push(await deserializer.read(headerListValueSchema, section.trim()));
-                }
-                dataObject[memberName] = list4;
-              } else {
-                dataObject[memberName] = await deserializer.read(memberSchema, value3);
-              }
+          } else if (response.body) {
+            const bytes3 = await collectBody(response.body, context);
+            if (bytes3.byteLength > 0) {
+              dataObject[memberName] = await (directDeserializer ? directDeserializer.readPayload(value3, bytes3) : deserializer.read(memberSchema, bytes3));
             }
-          } else if (memberTraits.httpPrefixHeaders !== void 0) {
-            dataObject[memberName] = {};
-            for (const header3 in response.headers) {
-              if (!hasOwn(response.headers, header3)) {
-                continue;
-              }
-              if (header3.startsWith(memberTraits.httpPrefixHeaders)) {
-                const value3 = response.headers[header3];
-                const valueSchema = memberSchema.getValueSchema();
-                valueSchema.getMergedTraits().httpHeader = header3;
-                dataObject[memberName][header3.slice(memberTraits.httpPrefixHeaders.length)] = await deserializer.read(valueSchema, value3);
-              }
-            }
-          } else if (memberTraits.httpResponseCode) {
-            dataObject[memberName] = response.statusCode;
-          } else {
-            nonHttpBindingMembers.push(memberName);
           }
         }
-        nonHttpBindingMembers.discardResponseBody = discardResponseBody;
-        return nonHttpBindingMembers;
+        for (const header3 in headers) {
+          if (!hasOwn(headers, header3)) {
+            continue;
+          }
+          const lower2 = header3.toLowerCase();
+          const headerValue = headers[header3];
+          if (lower2 !== header3) {
+            delete headers[header3];
+            headers[lower2] = headerValue;
+          }
+          const binding = hasOwn(responseHeaders, lower2) ? responseHeaders[lower2] : void 0;
+          if (!binding) {
+            continue;
+          }
+          const [memberName, [memberSchema, flags, collectionValue], , wireName] = binding;
+          if (collectionValue) {
+            const sections = flags >> 16 & 1 ? splitEvery(headerValue, ",", 2) : splitHeader(headerValue);
+            const list4 = [];
+            for (const section of sections) {
+              list4.push(directDeserializer ? directDeserializer.readHttpBinding(collectionValue, section.trim(), 38) : await deserializer.read([collectionValue[0], { httpHeader: wireName }], section.trim()));
+            }
+            dataObject[memberName] = list4;
+          } else {
+            dataObject[memberName] = directDeserializer ? directDeserializer.readHttpBinding(binding[1], headerValue, 38) : await deserializer.read(memberSchema, headerValue);
+          }
+        }
+        for (const [memberName, [, , collectionValue], , wireName] of prefixHeaders) {
+          dataObject[memberName] = {};
+          for (const header3 in headers) {
+            if (!hasOwn(headers, header3)) {
+              continue;
+            }
+            if (!header3.startsWith(wireName)) {
+              continue;
+            }
+            const headerValue = headers[header3];
+            dataObject[memberName][header3.slice(wireName.length)] = directDeserializer ? directDeserializer.readHttpBinding(collectionValue, headerValue, 38) : await deserializer.read([collectionValue[0], { httpHeader: header3 }], headerValue);
+          }
+        }
+        if (statusCode) {
+          dataObject[statusCode[0]] = response.statusCode;
+        }
+        return bodyMemberNames;
       }
     };
   }
@@ -13451,30 +13672,13 @@ var init_requestBuilder = __esm({
   }
 });
 
-// ../../node_modules/@smithy/core/dist-es/submodules/protocols/serde/determineTimestampFormat.js
-function determineTimestampFormat(ns, settings) {
-  if (settings.timestampFormat.useTrait) {
-    if (ns.isTimestampSchema() && (ns.getSchema() === 5 || ns.getSchema() === 6 || ns.getSchema() === 7)) {
-      return ns.getSchema();
-    }
-  }
-  const { httpLabel, httpPrefixHeaders, httpHeader, httpQuery } = ns.getMergedTraits();
-  const bindingFormat = settings.httpBindings ? typeof httpPrefixHeaders === "string" || Boolean(httpHeader) ? 6 : Boolean(httpQuery) || Boolean(httpLabel) ? 5 : void 0 : void 0;
-  return bindingFormat ?? settings.timestampFormat.default;
-}
-var init_determineTimestampFormat = __esm({
-  "../../node_modules/@smithy/core/dist-es/submodules/protocols/serde/determineTimestampFormat.js"() {
-  }
-});
-
 // ../../node_modules/@smithy/core/dist-es/submodules/protocols/serde/FromStringShapeDeserializer.js
 var FromStringShapeDeserializer;
 var init_FromStringShapeDeserializer = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/protocols/serde/FromStringShapeDeserializer.js"() {
-    init_schema();
     init_serde();
+    init_HttpBindingNormalizedSchema();
     init_SerdeContext();
-    init_determineTimestampFormat();
     FromStringShapeDeserializer = class extends SerdeContext {
       settings;
       constructor(settings) {
@@ -13482,57 +13686,61 @@ var init_FromStringShapeDeserializer = __esm({
         this.settings = settings;
       }
       read(_schema, data) {
-        const ns = NormalizedSchema.of(_schema);
-        if (ns.isListSchema()) {
-          return splitHeader(data).map((item) => this.read(ns.getValueSchema(), item));
-        }
-        if (ns.isBlobSchema()) {
-          return (this.serdeContext?.base64Decoder ?? fromBase64)(data);
-        }
-        if (ns.isTimestampSchema()) {
-          const format2 = determineTimestampFormat(ns, this.settings);
-          switch (format2) {
-            case 5:
-              return _parseRfc3339DateTimeWithOffset(data);
-            case 6:
-              return _parseRfc7231DateTime(data);
-            case 7:
-              return _parseEpochTimestamp(data);
-            default:
-              console.warn("Missing timestamp format, parsing value with Date constructor:", data);
-              return new Date(data);
-          }
-        }
-        if (ns.isStringSchema()) {
-          const mediaType = ns.getMergedTraits().mediaType;
-          let intermediateValue = data;
-          if (mediaType) {
-            if (ns.getMergedTraits().httpHeader) {
-              intermediateValue = this.base64ToUtf8(intermediateValue);
-            }
-            const isJson = mediaType === "application/json" || mediaType.endsWith("+json");
-            if (isJson) {
-              intermediateValue = LazyJsonString.from(intermediateValue);
-            }
-            return intermediateValue;
-          }
-        }
-        if (ns.isNumericSchema()) {
-          return Number(data);
-        }
-        if (ns.isBigIntegerSchema()) {
-          return BigInt(data);
-        }
-        if (ns.isBigDecimalSchema()) {
-          return new NumericValue(data, "bigDecimal");
-        }
-        if (ns.isBooleanSchema()) {
-          return String(data).toLowerCase() === "true";
-        }
-        return data;
+        const ns = HttpBindingNormalizedSchema.of(_schema);
+        const traits = ns.getMergedTraits();
+        const location = ns.getHttpBindingLocation(traits);
+        return this.readHttpBinding(ns.getHttpBindingValue(location, traits), data, location);
       }
-      base64ToUtf8(base64String) {
-        return (this.serdeContext?.utf8Encoder ?? toUtf8)((this.serdeContext?.base64Decoder ?? fromBase64)(base64String));
+      readHttpBinding([ns, flags, collectionValue], data, location) {
+        const schema = flags & 255;
+        if ((schema & 192) === 64) {
+          collectionValue ??= ns.getHttpBindingCollectionValue(location);
+          return splitHeader(data).map((item) => this.readHttpBinding(collectionValue, item, location));
+        }
+        switch (schema) {
+          case 21:
+          case 42:
+            return (this.serdeContext?.base64Decoder ?? fromBase64)(data);
+          case 4:
+          case 5:
+          case 6:
+          case 7: {
+            const bindingFormat = this.settings.httpBindings ? flags >> 14 & 3 : 0;
+            const format2 = this.settings.timestampFormat.useTrait && schema > 4 ? schema : bindingFormat ? bindingFormat + 4 : this.settings.timestampFormat.default;
+            switch (format2) {
+              case 5:
+                return _parseRfc3339DateTimeWithOffset(data);
+              case 6:
+                return _parseRfc7231DateTime(data);
+              case 7:
+                return _parseEpochTimestamp(data);
+              default:
+                console.warn("Missing timestamp format, parsing value with Date constructor:", data);
+                return new Date(data);
+            }
+          }
+          case 0: {
+            const media = flags >> 8 & 3;
+            if (!media) {
+              return data;
+            }
+            let intermediateValue = data;
+            if ((location & 6) === 6) {
+              intermediateValue = (this.serdeContext?.utf8Encoder ?? toUtf8)((this.serdeContext?.base64Decoder ?? fromBase64)(intermediateValue));
+            }
+            return media === 2 ? LazyJsonString.from(intermediateValue) : intermediateValue;
+          }
+          case 1:
+            return Number(data);
+          case 2:
+            return data.toLowerCase() === "true";
+          case 17:
+            return BigInt(data);
+          case 19:
+            return new NumericValue(data, "bigDecimal");
+          default:
+            return data;
+        }
       }
     };
   }
@@ -13542,8 +13750,8 @@ var init_FromStringShapeDeserializer = __esm({
 var HttpInterceptingShapeDeserializer;
 var init_HttpInterceptingShapeDeserializer = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/protocols/serde/HttpInterceptingShapeDeserializer.js"() {
-    init_schema();
     init_serde();
+    init_HttpBindingNormalizedSchema();
     init_SerdeContext();
     init_FromStringShapeDeserializer();
     HttpInterceptingShapeDeserializer = class extends SerdeContext {
@@ -13560,27 +13768,33 @@ var init_HttpInterceptingShapeDeserializer = __esm({
         this.serdeContext = serdeContext;
       }
       read(schema, data) {
-        const ns = NormalizedSchema.of(schema);
+        const ns = HttpBindingNormalizedSchema.of(schema);
         const traits = ns.getMergedTraits();
-        const toString = this.serdeContext?.utf8Encoder ?? toUtf8;
         if (traits.httpHeader || traits.httpResponseCode) {
-          return this.stringDeserializer.read(ns, toString(data));
+          const value3 = ns.getHttpBindingValue(38, traits);
+          return this.readHttpBinding(value3, data, 38);
         }
         if (traits.httpPayload) {
-          if (ns.isBlobSchema()) {
-            const toBytes = this.serdeContext?.utf8Decoder ?? fromUtf82;
-            if (typeof data === "string") {
-              return toBytes(data);
-            }
-            return data;
-          } else if (ns.isStringSchema()) {
-            if ("byteLength" in data) {
-              return toString(data);
-            }
-            return data;
-          }
+          return this.readPayload(ns.getHttpBindingValue(36, traits), data);
         }
-        return this.codecDeserializer.read(ns, data);
+        return this.readCodec(ns, data);
+      }
+      readHttpBinding(binding, data, location) {
+        const value3 = typeof data === "string" ? data : (this.serdeContext?.utf8Encoder ?? toUtf8)(data);
+        return this.stringDeserializer.readHttpBinding(binding, value3, location);
+      }
+      readPayload([schema, flags], data) {
+        const type = flags & 255;
+        if (type === 21 || type === 42) {
+          return typeof data === "string" ? (this.serdeContext?.utf8Decoder ?? fromUtf82)(data) : data;
+        }
+        if (type === 0) {
+          return typeof data === "string" ? data : (this.serdeContext?.utf8Encoder ?? toUtf8)(data);
+        }
+        return this.readCodec(schema, data);
+      }
+      readCodec(schema, data) {
+        return this.codecDeserializer.read(schema, data);
       }
     };
   }
@@ -13590,10 +13804,9 @@ var init_HttpInterceptingShapeDeserializer = __esm({
 var ToStringShapeSerializer;
 var init_ToStringShapeSerializer = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/protocols/serde/ToStringShapeSerializer.js"() {
-    init_schema();
     init_serde();
+    init_HttpBindingNormalizedSchema();
     init_SerdeContext();
-    init_determineTimestampFormat();
     ToStringShapeSerializer = class extends SerdeContext {
       settings;
       stringBuffer = "";
@@ -13602,18 +13815,25 @@ var init_ToStringShapeSerializer = __esm({
         this.settings = settings;
       }
       write(schema, value3) {
-        const ns = NormalizedSchema.of(schema);
+        const ns = HttpBindingNormalizedSchema.of(schema);
+        const traits = ns.getMergedTraits();
+        const location = ns.getHttpBindingLocation(traits);
+        this.writeHttpBinding(ns.getHttpBindingValue(location, traits), value3, location);
+      }
+      writeHttpBinding([ns, flags, collectionValue], value3, location) {
+        const schema = flags & 255;
         switch (typeof value3) {
           case "object":
             if (value3 === null) {
               this.stringBuffer = "null";
               return;
             }
-            if (ns.isTimestampSchema()) {
+            if (schema >= 4 && schema <= 7) {
               if (!(value3 instanceof Date)) {
                 throw new Error(`@smithy/core/protocols - received non-Date value ${value3} when schema expected Date in ${ns.getName(true)}`);
               }
-              const format2 = determineTimestampFormat(ns, this.settings);
+              const bindingFormat = this.settings.httpBindings ? flags >> 14 & 3 : 0;
+              const format2 = this.settings.timestampFormat.useTrait && schema > 4 ? schema : bindingFormat ? bindingFormat + 4 : this.settings.timestampFormat.default;
               switch (format2) {
                 case 5:
                   this.stringBuffer = value3.toISOString().replace(".000Z", "Z");
@@ -13630,20 +13850,22 @@ var init_ToStringShapeSerializer = __esm({
               }
               return;
             }
-            if (ns.isBlobSchema() && "byteLength" in value3) {
+            if ((schema === 21 || schema === 42) && "byteLength" in value3) {
               this.stringBuffer = (this.serdeContext?.base64Encoder ?? toBase64)(value3);
               return;
             }
-            if (ns.isListSchema() && Array.isArray(value3)) {
+            if ((schema & 192) === 64 && Array.isArray(value3)) {
+              collectionValue ??= ns.getHttpBindingCollectionValue(location);
+              const valueSchemaType = collectionValue[1] & 255;
+              const isTimestamp = valueSchemaType >= 4 && valueSchemaType <= 7;
               let buffer = "";
               for (const item of value3) {
-                this.write([ns.getValueSchema(), ns.getMergedTraits()], item);
+                this.writeHttpBinding(collectionValue, item, location);
                 const headerItem = this.flush();
-                const serialized = ns.getValueSchema().isTimestampSchema() ? headerItem : quoteHeader(headerItem);
-                if (buffer !== "") {
+                if (buffer) {
                   buffer += ", ";
                 }
-                buffer += serialized;
+                buffer += isTimestamp ? headerItem : quoteHeader(headerItem);
               }
               this.stringBuffer = buffer;
               return;
@@ -13651,26 +13873,19 @@ var init_ToStringShapeSerializer = __esm({
             this.stringBuffer = JSON.stringify(value3, null, 2);
             break;
           case "string":
-            const mediaType = ns.getMergedTraits().mediaType;
+            const media = flags >> 8 & 3;
             let intermediateValue = value3;
-            if (mediaType) {
-              const isJson = mediaType === "application/json" || mediaType.endsWith("+json");
-              if (isJson) {
-                intermediateValue = LazyJsonString.from(intermediateValue);
-              }
-              if (ns.getMergedTraits().httpHeader) {
-                this.stringBuffer = (this.serdeContext?.base64Encoder ?? toBase64)(intermediateValue.toString());
-                return;
-              }
+            if (media === 2) {
+              intermediateValue = LazyJsonString.from(intermediateValue);
+            }
+            if (media && (location & 6) === 6) {
+              this.stringBuffer = (this.serdeContext?.base64Encoder ?? toBase64)(intermediateValue.toString());
+              return;
             }
             this.stringBuffer = value3;
             break;
           default:
-            if (ns.isIdempotencyToken()) {
-              this.stringBuffer = generateIdempotencyToken();
-            } else {
-              this.stringBuffer = String(value3);
-            }
+            this.stringBuffer = flags >> 10 & 1 ? generateIdempotencyToken() : String(value3);
         }
       }
       flush() {
@@ -13686,7 +13901,7 @@ var init_ToStringShapeSerializer = __esm({
 var HttpInterceptingShapeSerializer;
 var init_HttpInterceptingShapeSerializer = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/protocols/serde/HttpInterceptingShapeSerializer.js"() {
-    init_schema();
+    init_HttpBindingNormalizedSchema();
     init_ToStringShapeSerializer();
     HttpInterceptingShapeSerializer = class {
       codecSerializer;
@@ -13701,14 +13916,21 @@ var init_HttpInterceptingShapeSerializer = __esm({
         this.stringSerializer.setSerdeContext(serdeContext);
       }
       write(schema, value3) {
-        const ns = NormalizedSchema.of(schema);
+        const ns = HttpBindingNormalizedSchema.of(schema);
         const traits = ns.getMergedTraits();
         if (traits.httpHeader || traits.httpLabel || traits.httpQuery) {
-          this.stringSerializer.write(ns, value3);
-          this.buffer = this.stringSerializer.flush();
+          const location = ns.getHttpBindingLocation(traits);
+          this.writeHttpBinding(ns.getHttpBindingValue(location, traits), value3, location);
           return;
         }
-        return this.codecSerializer.write(ns, value3);
+        this.writeCodec(ns, value3);
+      }
+      writeHttpBinding(binding, value3, location) {
+        this.stringSerializer.writeHttpBinding(binding, value3, location);
+        this.buffer = this.stringSerializer.flush();
+      }
+      writeCodec(schema, value3) {
+        this.codecSerializer.write(schema, value3);
       }
       flush() {
         if (this.buffer !== void 0) {
@@ -13719,6 +13941,23 @@ var init_HttpInterceptingShapeSerializer = __esm({
         return this.codecSerializer.flush();
       }
     };
+  }
+});
+
+// ../../node_modules/@smithy/core/dist-es/submodules/protocols/serde/determineTimestampFormat.js
+function determineTimestampFormat(ns, settings) {
+  if (settings.timestampFormat.useTrait) {
+    const schema = ns.getSchema();
+    if (schema === 5 || schema === 6 || schema === 7) {
+      return schema;
+    }
+  }
+  const { httpLabel, httpPrefixHeaders, httpHeader, httpQuery } = ns.getMergedTraits();
+  const bindingFormat = settings.httpBindings ? typeof httpPrefixHeaders === "string" || Boolean(httpHeader) ? 6 : Boolean(httpQuery) || Boolean(httpLabel) ? 5 : void 0 : void 0;
+  return bindingFormat ?? settings.timestampFormat.default;
+}
+var init_determineTimestampFormat = __esm({
+  "../../node_modules/@smithy/core/dist-es/submodules/protocols/serde/determineTimestampFormat.js"() {
   }
 });
 
@@ -17015,7 +17254,7 @@ var init_race = __esm({
       let cleanup = () => {
       };
       const aborted2 = new Promise((_, reject) => {
-        const handler = () => reject(createAbortError());
+        const handler = () => reject(createAbortError(signal));
         if (signal.aborted) {
           handler();
         } else if (typeof signal.addEventListener === "function") {
@@ -17027,7 +17266,13 @@ var init_race = __esm({
       });
       return Promise.race([promise2, aborted2]).finally(cleanup);
     };
-    createAbortError = () => Object.assign(new Error("Request aborted"), { name: "AbortError" });
+    createAbortError = (signal) => {
+      const reason = signal.reason;
+      if (reason instanceof Error) {
+        return Object.assign(new Error("Request aborted"), { name: "AbortError", cause: reason });
+      }
+      return Object.assign(new Error(reason ? String(reason) : "Request aborted"), { name: "AbortError" });
+    };
     isAbortError = (error64) => typeof error64 === "object" && error64 !== null && "name" in error64 && error64.name === "AbortError";
   }
 });
@@ -17157,9 +17402,12 @@ function bindRetryMiddleware(isStreamingPayload2) {
             throw lastError;
           }
           try {
+            if (abortSignal?.aborted) {
+              throw lastError;
+            }
             retryToken = await race(retryStrategy.refreshRetryTokenForRetry(retryToken, retryErrorInfo), abortSignal);
           } catch (refreshError) {
-            if (abortSignal?.aborted && isAbortError(refreshError)) {
+            if (refreshError !== lastError && abortSignal?.aborted && isAbortError(refreshError)) {
               throw refreshError;
             }
             if (!lastError.$metadata) {
@@ -22641,7 +22889,7 @@ var init_package = __esm({
   "../../node_modules/@aws-sdk/nested-clients/package.json"() {
     package_default = {
       name: "@aws-sdk/nested-clients",
-      version: "3.998.4",
+      version: "3.998.5",
       description: "Nested clients for AWS SDK packages.",
       homepage: "https://github.com/aws/aws-sdk-js-v3/tree/main/packages/nested-clients",
       license: "Apache-2.0",
@@ -22741,10 +22989,10 @@ var init_package = __esm({
         "test:watch": "yarn g:vitest watch"
       },
       dependencies: {
-        "@aws-sdk/core": "^3.981.1",
+        "@aws-sdk/core": "^3.981.2",
         "@aws-sdk/signature-v4-multi-region": "^3.996.52",
         "@aws-sdk/types": "^3.975.1",
-        "@smithy/core": "^3.40.0",
+        "@smithy/core": "^3.41.1",
         "@smithy/fetch-http-handler": "^5.8.1",
         "@smithy/node-http-handler": "^4.14.2",
         "@smithy/types": "^4.20.0",
@@ -27020,9 +27268,9 @@ var init_sso_oidc = __esm({
   }
 });
 
-// ../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js
+// ../../node_modules/@aws-sdk/credential-provider-sso/node_modules/@aws-sdk/token-providers/dist-cjs/index.js
 var require_dist_cjs11 = __commonJS({
-  "../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
+  "../../node_modules/@aws-sdk/credential-provider-sso/node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
     var { setTokenFeature: setTokenFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { getBearerTokenEnvKey: getBearerTokenEnvKey2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
     var { TokenProviderError: TokenProviderError2, getSSOTokenFilepath: getSSOTokenFilepath2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2, loadSsoSessionData: loadSsoSessionData2, getSSOTokenFromFile: getSSOTokenFromFile2, memoize: memoize2, chain: chain2 } = (init_config2(), __toCommonJS(config_exports));
@@ -28563,7 +28811,7 @@ var init_STSServiceException = __esm({
 });
 
 // ../../node_modules/@aws-sdk/nested-clients/dist-es/submodules/sts/models/errors.js
-var ExpiredTokenException2, MalformedPolicyDocumentException, PackedPolicyTooLargeException, RegionDisabledException, IDPRejectedClaimException, InvalidIdentityTokenException, IDPCommunicationErrorException;
+var ExpiredTokenException2, InvalidContextAssertionException, MalformedPolicyDocumentException, PackedPolicyTooLargeException, RegionDisabledException, IDPRejectedClaimException, InvalidIdentityTokenException, IDPCommunicationErrorException;
 var init_errors3 = __esm({
   "../../node_modules/@aws-sdk/nested-clients/dist-es/submodules/sts/models/errors.js"() {
     init_STSServiceException();
@@ -28578,6 +28826,19 @@ var init_errors3 = __esm({
           ...opts
         });
         Object.setPrototypeOf(this, _ExpiredTokenException.prototype);
+      }
+    };
+    InvalidContextAssertionException = class _InvalidContextAssertionException extends STSServiceException {
+      static shapeId = "com.amazonaws.sts#InvalidContextAssertionException";
+      name = "InvalidContextAssertionException";
+      $fault = "client";
+      constructor(opts) {
+        super({
+          name: "InvalidContextAssertionException",
+          $fault: "client",
+          ...opts
+        });
+        Object.setPrototypeOf(this, _InvalidContextAssertionException.prototype);
       }
     };
     MalformedPolicyDocumentException = class _MalformedPolicyDocumentException extends STSServiceException {
@@ -28663,7 +28924,7 @@ var init_errors3 = __esm({
 });
 
 // ../../node_modules/@aws-sdk/nested-clients/dist-es/submodules/sts/schemas/schemas_0.js
-var _A, _AKI, _AR, _ARI, _ARR, _ARRs, _ARU, _ARWWI, _ARWWIR, _ARWWIRs, _Au, _C, _CA, _DS, _E2, _EI, _ETE2, _IDPCEE, _IDPRCE, _IITE, _K, _MPDE, _MSTS, _P, _PA, _PAr, _PC, _PCLT, _PCr, _PDT, _PI, _PPS, _PPTLE, _Pr, _RA, _RDE, _RSN, _SAK, _SFWIT, _SI, _SN, _ST, _STS, _STU, _T, _TC, _TTK, _Ta, _V, _WIT, _a3, _aKST, _aQE, _c3, _cTT, _e3, _hE3, _m2, _pDLT, _s3, _tLT, n03, _s_registry3, STSServiceException$, n0_registry3, ExpiredTokenException$2, IDPCommunicationErrorException$, IDPRejectedClaimException$, InvalidIdentityTokenException$, MalformedPolicyDocumentException$, PackedPolicyTooLargeException$, RegionDisabledException$, errorTypeRegistries3, accessKeySecretType, clientTokenType, AssumedRoleUser$, AssumeRoleRequest$, AssumeRoleResponse$, AssumeRoleWithWebIdentityRequest$, AssumeRoleWithWebIdentityResponse$, Credentials$, PolicyDescriptorType$, ProvidedContext$, Tag$, policyDescriptorListType, ProvidedContextsListType, tagKeyListType, tagListType, AssumeRole$, AssumeRoleWithWebIdentity$;
+var _A, _AKI, _AR, _ARI, _ARR, _ARRs, _ARU, _ARWWI, _ARWWIR, _ARWWIRs, _Au, _C, _CA, _DS, _E2, _EI, _ETE2, _FPA, _I, _ICAE, _IDPCEE, _IDPRCE, _IITE, _IP, _K, _MPDE, _MSTS, _OI, _P, _PA, _PAr, _PC, _PCLT, _PCr, _PDT, _PI, _PPS, _PPTLE, _Pr, _RA, _RDE, _RSN, _S, _SAK, _SFWIT, _SI, _SN, _ST, _STS, _STU, _STu, _T, _TC, _TCr, _TIPC, _TTK, _Ta, _V, _WIT, _a3, _aKST, _aQE, _c3, _cTT, _e3, _hE3, _m2, _oIIT, _oIST, _oISTT, _pDLT, _s3, _tCIPMT, _tCVT, _tLT, n03, _s_registry3, STSServiceException$, n0_registry3, ExpiredTokenException$2, IDPCommunicationErrorException$, IDPRejectedClaimException$, InvalidContextAssertionException$, InvalidIdentityTokenException$, MalformedPolicyDocumentException$, PackedPolicyTooLargeException$, RegionDisabledException$, errorTypeRegistries3, accessKeySecretType, clientTokenType, originIdentityIssuerType, originIdentitySubjectType, originIdentitySubjectTypeType, transactionContextValueType, AssumedRoleUser$, AssumeRoleRequest$, AssumeRoleResponse$, AssumeRoleWithWebIdentityRequest$, AssumeRoleWithWebIdentityResponse$, Credentials$, OriginIdentity$, PolicyDescriptorType$, ProvidedContext$, Tag$, TransactionContext$, TrustedIdentityPropagationContext$, policyDescriptorListType, ProvidedContextsListType, tagKeyListType, tagListType, transactionContextIdentityProviderMapType, AssumeRole$, AssumeRoleWithWebIdentity$;
 var init_schemas_03 = __esm({
   "../../node_modules/@aws-sdk/nested-clients/dist-es/submodules/sts/schemas/schemas_0.js"() {
     init_schema();
@@ -28686,12 +28947,17 @@ var init_schemas_03 = __esm({
     _E2 = "Expiration";
     _EI = "ExternalId";
     _ETE2 = "ExpiredTokenException";
+    _FPA = "FederatedProviderArn";
+    _I = "Issuer";
+    _ICAE = "InvalidContextAssertionException";
     _IDPCEE = "IDPCommunicationErrorException";
     _IDPRCE = "IDPRejectedClaimException";
     _IITE = "InvalidIdentityTokenException";
+    _IP = "IdentityProvider";
     _K = "Key";
     _MPDE = "MalformedPolicyDocumentException";
     _MSTS = "MinimumSessionTokenSize";
+    _OI = "OriginIdentity";
     _P = "Policy";
     _PA = "PolicyArns";
     _PAr = "ProviderArn";
@@ -28706,6 +28972,7 @@ var init_schemas_03 = __esm({
     _RA = "RoleArn";
     _RDE = "RegionDisabledException";
     _RSN = "RoleSessionName";
+    _S = "Subject";
     _SAK = "SecretAccessKey";
     _SFWIT = "SubjectFromWebIdentityToken";
     _SI = "SourceIdentity";
@@ -28713,8 +28980,11 @@ var init_schemas_03 = __esm({
     _ST = "SessionToken";
     _STS = "SessionTokenSize";
     _STU = "SessionTokenUtilization";
+    _STu = "SubjectType";
     _T = "Tags";
     _TC = "TokenCode";
+    _TCr = "TransactionContext";
+    _TIPC = "TrustedIdentityPropagationContext";
     _TTK = "TransitiveTagKeys";
     _Ta = "Tag";
     _V = "Value";
@@ -28727,8 +28997,13 @@ var init_schemas_03 = __esm({
     _e3 = "error";
     _hE3 = "httpError";
     _m2 = "message";
+    _oIIT = "originIdentityIssuerType";
+    _oIST = "originIdentitySubjectType";
+    _oISTT = "originIdentitySubjectTypeType";
     _pDLT = "policyDescriptorListType";
     _s3 = "smithy.ts.sdk.synthetic.com.amazonaws.sts";
+    _tCIPMT = "transactionContextIdentityProviderMapType";
+    _tCVT = "transactionContextValueType";
     _tLT = "tagListType";
     n03 = "com.amazonaws.sts";
     _s_registry3 = new TypeRegistry(_s3);
@@ -28762,6 +29037,15 @@ var init_schemas_03 = __esm({
       [0]
     ];
     n0_registry3.registerError(IDPRejectedClaimException$, IDPRejectedClaimException);
+    InvalidContextAssertionException$ = [
+      -3,
+      n03,
+      _ICAE,
+      { [_aQE]: [`InvalidContextAssertion`, 400], [_e3]: _c3, [_hE3]: 400 },
+      [_m2],
+      [0]
+    ];
+    n0_registry3.registerError(InvalidContextAssertionException$, InvalidContextAssertionException);
     InvalidIdentityTokenException$ = [
       -3,
       n03,
@@ -28804,6 +29088,10 @@ var init_schemas_03 = __esm({
     ];
     accessKeySecretType = [0, n03, _aKST, 8, 0];
     clientTokenType = [0, n03, _cTT, 8, 0];
+    originIdentityIssuerType = [0, n03, _oIIT, 8, 0];
+    originIdentitySubjectType = [0, n03, _oIST, 8, 0];
+    originIdentitySubjectTypeType = [0, n03, _oISTT, 8, 0];
+    transactionContextValueType = [0, n03, _tCVT, 8, 0];
     AssumedRoleUser$ = [
       3,
       n03,
@@ -28844,8 +29132,8 @@ var init_schemas_03 = __esm({
       n03,
       _ARWWIRs,
       0,
-      [_C, _SFWIT, _ARU, _PPS, _Pr, _Au, _SI, _STU, _STS],
-      [[() => Credentials$, 0], 0, () => AssumedRoleUser$, 1, 0, 0, 0, 1, 1]
+      [_C, _SFWIT, _ARU, _PPS, _Pr, _Au, _SI, _STU, _STS, _TIPC],
+      [[() => Credentials$, 0], 0, () => AssumedRoleUser$, 1, 0, 0, 0, 1, 1, [() => TrustedIdentityPropagationContext$, 0]]
     ];
     Credentials$ = [
       3,
@@ -28855,6 +29143,14 @@ var init_schemas_03 = __esm({
       [_AKI, _SAK, _ST, _E2],
       [0, [() => accessKeySecretType, 0], 0, 4],
       4
+    ];
+    OriginIdentity$ = [
+      3,
+      n03,
+      _OI,
+      0,
+      [_S, _STu, _I, _FPA],
+      [[() => originIdentitySubjectType, 0], [() => originIdentitySubjectTypeType, 0], [() => originIdentityIssuerType, 0], 0]
     ];
     PolicyDescriptorType$ = [
       3,
@@ -28881,6 +29177,22 @@ var init_schemas_03 = __esm({
       [0, 0],
       2
     ];
+    TransactionContext$ = [
+      3,
+      n03,
+      _TCr,
+      0,
+      [_IP],
+      [[() => transactionContextIdentityProviderMapType, 0]]
+    ];
+    TrustedIdentityPropagationContext$ = [
+      3,
+      n03,
+      _TIPC,
+      8,
+      [_OI, _TCr],
+      [[() => OriginIdentity$, 0], [() => TransactionContext$, 0]]
+    ];
     policyDescriptorListType = [
       1,
       n03,
@@ -28902,6 +29214,20 @@ var init_schemas_03 = __esm({
       _tLT,
       0,
       () => Tag$
+    ];
+    transactionContextIdentityProviderMapType = [
+      2,
+      n03,
+      _tCIPMT,
+      0,
+      [
+        0,
+        0
+      ],
+      [
+        () => transactionContextValueType,
+        0
+      ]
     ];
     AssumeRole$ = [
       9,
@@ -29388,10 +29714,13 @@ __export(sts_exports, {
   IDPCommunicationErrorException$: () => IDPCommunicationErrorException$,
   IDPRejectedClaimException: () => IDPRejectedClaimException,
   IDPRejectedClaimException$: () => IDPRejectedClaimException$,
+  InvalidContextAssertionException: () => InvalidContextAssertionException,
+  InvalidContextAssertionException$: () => InvalidContextAssertionException$,
   InvalidIdentityTokenException: () => InvalidIdentityTokenException,
   InvalidIdentityTokenException$: () => InvalidIdentityTokenException$,
   MalformedPolicyDocumentException: () => MalformedPolicyDocumentException,
   MalformedPolicyDocumentException$: () => MalformedPolicyDocumentException$,
+  OriginIdentity$: () => OriginIdentity$,
   PackedPolicyTooLargeException: () => PackedPolicyTooLargeException,
   PackedPolicyTooLargeException$: () => PackedPolicyTooLargeException$,
   PolicyDescriptorType$: () => PolicyDescriptorType$,
@@ -29403,6 +29732,8 @@ __export(sts_exports, {
   STSServiceException: () => STSServiceException,
   STSServiceException$: () => STSServiceException$,
   Tag$: () => Tag$,
+  TransactionContext$: () => TransactionContext$,
+  TrustedIdentityPropagationContext$: () => TrustedIdentityPropagationContext$,
   __Client: () => Client,
   decorateDefaultCredentialProvider: () => decorateDefaultCredentialProvider,
   errorTypeRegistries: () => errorTypeRegistries3,
@@ -30280,6 +30611,7 @@ var init_enums2 = __esm({
       CONFLICT: "CONFLICT",
       INSUFFICIENT_PERMISSIONS: "INSUFFICIENT_PERMISSIONS",
       INVALID_REQUEST: "INVALID_REQUEST",
+      OAUTH_INVALID_CLIENT: "invalid_client",
       OAUTH_INVALID_GRANT: "invalid_grant",
       OAUTH_INVALID_REQUEST: "invalid_request",
       OAUTH_INVALID_SCOPE: "invalid_scope",
@@ -31241,8 +31573,174 @@ var require_dist_cjs19 = __commonJS({
   }
 });
 
-// ../../node_modules/@aws-sdk/client-bedrock-runtime/dist-cjs/index.js
+// ../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js
 var require_dist_cjs20 = __commonJS({
+  "../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
+    var { setTokenFeature: setTokenFeature2 } = (init_client3(), __toCommonJS(client_exports2));
+    var { getBearerTokenEnvKey: getBearerTokenEnvKey2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
+    var { TokenProviderError: TokenProviderError2, getSSOTokenFilepath: getSSOTokenFilepath2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2, loadSsoSessionData: loadSsoSessionData2, getSSOTokenFromFile: getSSOTokenFromFile2, memoize: memoize2, chain: chain2 } = (init_config2(), __toCommonJS(config_exports));
+    var { promises } = __require("node:fs");
+    var fromEnvSigningName = ({ logger: logger2, signingName } = {}) => async () => {
+      logger2?.debug?.("@aws-sdk/token-providers - fromEnvSigningName");
+      if (!signingName) {
+        throw new TokenProviderError2("Please pass 'signingName' to compute environment variable key", { logger: logger2 });
+      }
+      const bearerTokenKey = getBearerTokenEnvKey2(signingName);
+      if (!(bearerTokenKey in process.env)) {
+        throw new TokenProviderError2(`Token not present in '${bearerTokenKey}' environment variable`, { logger: logger2 });
+      }
+      const token = { token: process.env[bearerTokenKey] };
+      setTokenFeature2(token, "BEARER_SERVICE_ENV_VARS", "3");
+      return token;
+    };
+    var EXPIRE_WINDOW_MS = 5 * 60 * 1e3;
+    var REFRESH_MESSAGE = `To refresh this SSO session run 'aws sso login' with the corresponding profile.`;
+    var getSsoOidcClient = async (ssoRegion, init3 = {}, callerClientConfig) => {
+      const { SSOOIDCClient: SSOOIDCClient2 } = (init_sso_oidc(), __toCommonJS(sso_oidc_exports));
+      const coalesce2 = (prop) => init3.clientConfig?.[prop] ?? init3.parentClientConfig?.[prop] ?? callerClientConfig?.[prop];
+      const ssoOidcClient = new SSOOIDCClient2(Object.assign({}, init3.clientConfig ?? {}, {
+        region: ssoRegion ?? init3.clientConfig?.region,
+        logger: coalesce2("logger"),
+        userAgentAppId: coalesce2("userAgentAppId")
+      }));
+      return ssoOidcClient;
+    };
+    var getNewSsoOidcToken = async (ssoToken, ssoRegion, init3 = {}, callerClientConfig) => {
+      const { CreateTokenCommand: CreateTokenCommand2 } = (init_sso_oidc(), __toCommonJS(sso_oidc_exports));
+      const ssoOidcClient = await getSsoOidcClient(ssoRegion, init3, callerClientConfig);
+      return ssoOidcClient.send(new CreateTokenCommand2({
+        clientId: ssoToken.clientId,
+        clientSecret: ssoToken.clientSecret,
+        refreshToken: ssoToken.refreshToken,
+        grantType: "refresh_token"
+      }));
+    };
+    var validateTokenExpiry = (token) => {
+      if (token.expiration && token.expiration.getTime() < Date.now()) {
+        throw new TokenProviderError2(`Token is expired. ${REFRESH_MESSAGE}`, false);
+      }
+    };
+    var validateTokenKey = (key3, value3, forRefresh = false) => {
+      if (typeof value3 === "undefined") {
+        throw new TokenProviderError2(`Value not present for '${key3}' in SSO Token${forRefresh ? ". Cannot refresh" : ""}. ${REFRESH_MESSAGE}`, false);
+      }
+    };
+    var { writeFile: writeFile5 } = promises;
+    var writeSSOTokenToFile = (id3, ssoToken) => {
+      const tokenFilepath = getSSOTokenFilepath2(id3);
+      const tokenString = JSON.stringify(ssoToken, null, 2);
+      return writeFile5(tokenFilepath, tokenString);
+    };
+    var lastRefreshAttemptTimes = /* @__PURE__ */ new Map();
+    var inFlightRefreshes = /* @__PURE__ */ new Map();
+    var fromSso = (init3 = {}) => async ({ callerClientConfig } = {}) => {
+      init3.logger?.debug("@aws-sdk/token-providers - fromSso");
+      const profiles = await parseKnownFiles2(init3);
+      const profileName2 = getProfileName2({
+        profile: init3.profile ?? callerClientConfig?.profile
+      });
+      const profile = profiles[profileName2];
+      if (!profile) {
+        throw new TokenProviderError2(`Profile '${profileName2}' could not be found in shared credentials file.`, false);
+      } else if (!profile["sso_session"]) {
+        throw new TokenProviderError2(`Profile '${profileName2}' is missing required property 'sso_session'.`);
+      }
+      const ssoSessionName = profile["sso_session"];
+      const inFlightRefresh = inFlightRefreshes.get(ssoSessionName);
+      if (inFlightRefresh) {
+        return await inFlightRefresh;
+      }
+      const ssoSessions = await loadSsoSessionData2(init3);
+      const ssoSession = ssoSessions[ssoSessionName];
+      if (!ssoSession) {
+        throw new TokenProviderError2(`Sso session '${ssoSessionName}' could not be found in shared credentials file.`, false);
+      }
+      for (const ssoSessionRequiredKey of ["sso_start_url", "sso_region"]) {
+        if (!ssoSession[ssoSessionRequiredKey]) {
+          throw new TokenProviderError2(`Sso session '${ssoSessionName}' is missing required property '${ssoSessionRequiredKey}'.`, false);
+        }
+      }
+      ssoSession["sso_start_url"];
+      const ssoRegion = ssoSession["sso_region"];
+      let ssoToken;
+      try {
+        ssoToken = await getSSOTokenFromFile2(ssoSessionName);
+      } catch (e6) {
+        throw new TokenProviderError2(`The SSO session token associated with profile=${profileName2} was not found or is invalid. ${REFRESH_MESSAGE}`, false);
+      }
+      validateTokenKey("accessToken", ssoToken.accessToken);
+      validateTokenKey("expiresAt", ssoToken.expiresAt);
+      const { accessToken, expiresAt } = ssoToken;
+      const existingToken = {
+        token: accessToken,
+        expiration: new Date(expiresAt)
+      };
+      if (existingToken.expiration.getTime() - Date.now() > EXPIRE_WINDOW_MS) {
+        return existingToken;
+      }
+      const inFlightRefreshAfterReadingToken = inFlightRefreshes.get(ssoSessionName);
+      if (inFlightRefreshAfterReadingToken) {
+        return await inFlightRefreshAfterReadingToken;
+      }
+      const lastRefreshAttemptTime = lastRefreshAttemptTimes.get(ssoSessionName) ?? 0;
+      if (Date.now() - lastRefreshAttemptTime < 30 * 1e3) {
+        validateTokenExpiry(existingToken);
+        return existingToken;
+      }
+      validateTokenKey("clientId", ssoToken.clientId, true);
+      validateTokenKey("clientSecret", ssoToken.clientSecret, true);
+      validateTokenKey("refreshToken", ssoToken.refreshToken, true);
+      const refresh = (async () => {
+        try {
+          lastRefreshAttemptTimes.set(ssoSessionName, Date.now());
+          const newSsoOidcToken = await getNewSsoOidcToken(ssoToken, ssoRegion, init3, callerClientConfig);
+          validateTokenKey("accessToken", newSsoOidcToken.accessToken);
+          validateTokenKey("expiresIn", newSsoOidcToken.expiresIn);
+          const newTokenExpiration = new Date(Date.now() + newSsoOidcToken.expiresIn * 1e3);
+          try {
+            await writeSSOTokenToFile(ssoSessionName, {
+              ...ssoToken,
+              accessToken: newSsoOidcToken.accessToken,
+              expiresAt: newTokenExpiration.toISOString(),
+              refreshToken: newSsoOidcToken.refreshToken
+            });
+          } catch (error64) {
+          }
+          return {
+            token: newSsoOidcToken.accessToken,
+            expiration: newTokenExpiration
+          };
+        } catch (error64) {
+          validateTokenExpiry(existingToken);
+          return existingToken;
+        }
+      })();
+      inFlightRefreshes.set(ssoSessionName, refresh);
+      try {
+        return await refresh;
+      } finally {
+        inFlightRefreshes.delete(ssoSessionName);
+      }
+    };
+    var fromStatic2 = ({ token, logger: logger2 }) => async () => {
+      logger2?.debug("@aws-sdk/token-providers - fromStatic");
+      if (!token || !token.token) {
+        throw new TokenProviderError2(`Please pass a valid token to fromStatic`, false);
+      }
+      return token;
+    };
+    var nodeProvider = (init3 = {}) => memoize2(chain2(fromSso(init3), async () => {
+      throw new TokenProviderError2("Could not load token from any providers", false);
+    }), (token) => token.expiration !== void 0 && token.expiration.getTime() - Date.now() < 3e5, (token) => token.expiration !== void 0);
+    exports.fromEnvSigningName = fromEnvSigningName;
+    exports.fromSso = fromSso;
+    exports.fromStatic = fromStatic2;
+    exports.nodeProvider = nodeProvider;
+  }
+});
+
+// ../../node_modules/@aws-sdk/client-bedrock-runtime/dist-cjs/index.js
+var require_dist_cjs21 = __commonJS({
   "../../node_modules/@aws-sdk/client-bedrock-runtime/dist-cjs/index.js"(exports) {
     var { awsEndpointFunctions: awsEndpointFunctions2, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider: createDefaultUserAgentProvider2, NODE_APP_ID_CONFIG_OPTIONS: NODE_APP_ID_CONFIG_OPTIONS2, getAwsRegionExtensionConfiguration: getAwsRegionExtensionConfiguration2, resolveAwsRegionExtensionConfiguration: resolveAwsRegionExtensionConfiguration2, resolveUserAgentConfig: resolveUserAgentConfig2, resolveHostHeaderConfig: resolveHostHeaderConfig2, getUserAgentPlugin: getUserAgentPlugin2, getHostHeaderPlugin: getHostHeaderPlugin2, getLoggerPlugin: getLoggerPlugin2, getRecursionDetectionPlugin: getRecursionDetectionPlugin2 } = (init_client3(), __toCommonJS(client_exports2));
     var { resolveEventStreamConfig, getEventStreamPlugin } = require_dist_cjs2();
@@ -31261,7 +31759,7 @@ var require_dist_cjs20 = __commonJS({
     var { resolveAwsSdkSigV4Config: resolveAwsSdkSigV4Config2, AwsSdkSigV4Signer: AwsSdkSigV4Signer2, NODE_AUTH_SCHEME_PREFERENCE_OPTIONS: NODE_AUTH_SCHEME_PREFERENCE_OPTIONS2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
     var { defaultProvider } = require_dist_cjs18();
     var { eventStreamPayloadHandlerProvider } = require_dist_cjs19();
-    var { fromEnvSigningName, nodeProvider } = require_dist_cjs11();
+    var { fromEnvSigningName, nodeProvider } = require_dist_cjs20();
     var { toUtf8: toUtf83, fromUtf8: fromUtf84, toBase64: toBase643, fromBase64: fromBase642, calculateBodyLength: calculateBodyLength2 } = (init_serde(), __toCommonJS(serde_exports));
     var { streamCollector: streamCollector7, NodeHttp2Handler } = require_dist_cjs8();
     var { AwsRestJsonProtocol: AwsRestJsonProtocol2 } = (init_protocols2(), __toCommonJS(protocols_exports2));
@@ -31333,7 +31831,7 @@ var require_dist_cjs20 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version2 = "3.1174.0";
+    var version2 = "3.1179.0";
     var packageInfo = {
       version: version2
     };
@@ -60951,7 +61449,7 @@ var require_dist3 = __commonJS({
 });
 
 // ../../node_modules/@aws-sdk/client-sts/dist-cjs/index.js
-var require_dist_cjs21 = __commonJS({
+var require_dist_cjs22 = __commonJS({
   "../../node_modules/@aws-sdk/client-sts/dist-cjs/index.js"(exports) {
     var { awsEndpointFunctions: awsEndpointFunctions2, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider: createDefaultUserAgentProvider2, getDefaultSocketTimeout: getDefaultSocketTimeout2, NODE_APP_ID_CONFIG_OPTIONS: NODE_APP_ID_CONFIG_OPTIONS2, getAwsRegionExtensionConfiguration: getAwsRegionExtensionConfiguration2, resolveAwsRegionExtensionConfiguration: resolveAwsRegionExtensionConfiguration2, resolveUserAgentConfig: resolveUserAgentConfig2, resolveHostHeaderConfig: resolveHostHeaderConfig2, getUserAgentPlugin: getUserAgentPlugin2, getHostHeaderPlugin: getHostHeaderPlugin2, getLoggerPlugin: getLoggerPlugin2, getRecursionDetectionPlugin: getRecursionDetectionPlugin2, setCredentialFeature: setCredentialFeature2, stsRegionDefaultResolver: stsRegionDefaultResolver2 } = (init_client3(), __toCommonJS(client_exports2));
     var { NoAuthSigner: NoAuthSigner2, getHttpAuthSchemeEndpointRuleSetPlugin: getHttpAuthSchemeEndpointRuleSetPlugin2, DefaultIdentityProviderConfig: DefaultIdentityProviderConfig2, getHttpSigningPlugin: getHttpSigningPlugin2 } = (init_dist_es(), __toCommonJS(dist_es_exports));
@@ -61288,7 +61786,7 @@ var require_dist_cjs21 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version2 = "3.1174.0";
+    var version2 = "3.1179.0";
     var packageInfo = {
       version: version2
     };
@@ -61312,7 +61810,7 @@ var require_dist_cjs21 = __commonJS({
         Object.setPrototypeOf(this, _ExpiredTokenException.prototype);
       }
     };
-    var InvalidContextAssertionException = class _InvalidContextAssertionException extends STSServiceException2 {
+    var InvalidContextAssertionException2 = class _InvalidContextAssertionException extends STSServiceException2 {
       static shapeId = "com.amazonaws.sts#InvalidContextAssertionException";
       name = "InvalidContextAssertionException";
       $fault = "client";
@@ -61526,7 +62024,7 @@ var require_dist_cjs21 = __commonJS({
     var _EM = "EncodedMessage";
     var _ETE3 = "ExpiredTokenException";
     var _ETITE = "ExpiredTradeInTokenException";
-    var _FPA = "FederatedProviderArn";
+    var _FPA2 = "FederatedProviderArn";
     var _FU = "FederatedUser";
     var _FUI = "FederatedUserId";
     var _GAKI = "GetAccessKeyInfo";
@@ -61550,13 +62048,13 @@ var require_dist_cjs21 = __commonJS({
     var _GWIT = "GetWebIdentityToken";
     var _GWITR = "GetWebIdentityTokenRequest";
     var _GWITRe = "GetWebIdentityTokenResponse";
-    var _I = "Issuer";
+    var _I2 = "Issuer";
     var _IAME = "InvalidAuthorizationMessageException";
-    var _ICAE = "InvalidContextAssertionException";
+    var _ICAE2 = "InvalidContextAssertionException";
     var _IDPCEE2 = "IDPCommunicationErrorException";
     var _IDPRCE2 = "IDPRejectedClaimException";
     var _IITE2 = "InvalidIdentityTokenException";
-    var _IP = "IdentityProvider";
+    var _IP2 = "IdentityProvider";
     var _ISCE = "InvalidSubjectCredentialsException";
     var _ISLE = "InsufficientSessionLifetimeException";
     var _JWTPSEE = "JWTPayloadSizeExceededException";
@@ -61565,7 +62063,7 @@ var require_dist_cjs21 = __commonJS({
     var _MSTS2 = "MinimumSessionTokenSize";
     var _N = "Name";
     var _NQ = "NameQualifier";
-    var _OI = "OriginIdentity";
+    var _OI2 = "OriginIdentity";
     var _OWIFDE = "OutboundWebIdentityFederationDisabledException";
     var _P2 = "Policy";
     var _PA2 = "PolicyArns";
@@ -61582,7 +62080,7 @@ var require_dist_cjs21 = __commonJS({
     var _RA2 = "RoleArn";
     var _RDE2 = "RegionDisabledException";
     var _RSN2 = "RoleSessionName";
-    var _S = "Subject";
+    var _S2 = "Subject";
     var _SA = "SigningAlgorithm";
     var _SAK2 = "SecretAccessKey";
     var _SAMLA = "SAMLAssertion";
@@ -61604,8 +62102,8 @@ var require_dist_cjs21 = __commonJS({
     var _Sc = "Scope";
     var _T2 = "Tags";
     var _TC2 = "TokenCode";
-    var _TCr = "TransactionContext";
-    var _TIPC = "TrustedIdentityPropagationContext";
+    var _TCr2 = "TransactionContext";
+    var _TIPC2 = "TrustedIdentityPropagationContext";
     var _TIT = "TradeInToken";
     var _TP = "TargetPrincipal";
     var _TPA = "TaskPolicyArn";
@@ -61622,13 +62120,13 @@ var require_dist_cjs21 = __commonJS({
     var _e5 = "error";
     var _hE5 = "httpError";
     var _m4 = "message";
-    var _oIIT = "originIdentityIssuerType";
-    var _oIST = "originIdentitySubjectType";
-    var _oISTT = "originIdentitySubjectTypeType";
+    var _oIIT2 = "originIdentityIssuerType";
+    var _oIST2 = "originIdentitySubjectType";
+    var _oISTT2 = "originIdentitySubjectTypeType";
     var _pDLT2 = "policyDescriptorListType";
     var _s5 = "smithy.ts.sdk.synthetic.com.amazonaws.sts";
-    var _tCIPMT = "transactionContextIdentityProviderMapType";
-    var _tCVT = "transactionContextValueType";
+    var _tCIPMT2 = "transactionContextIdentityProviderMapType";
+    var _tCVT2 = "transactionContextValueType";
     var _tITT = "tradeInTokenType";
     var _tLT2 = "tagListType";
     var _wITT = "webIdentityTokenType";
@@ -61691,15 +62189,15 @@ var require_dist_cjs21 = __commonJS({
       [0]
     ];
     n0_registry5.registerError(InvalidAuthorizationMessageException$, InvalidAuthorizationMessageException);
-    var InvalidContextAssertionException$ = [
+    var InvalidContextAssertionException$2 = [
       -3,
       n05,
-      _ICAE,
+      _ICAE2,
       { [_aQE2]: [`InvalidContextAssertion`, 400], [_e5]: _c5, [_hE5]: 400 },
       [_m4],
       [0]
     ];
-    n0_registry5.registerError(InvalidContextAssertionException$, InvalidContextAssertionException);
+    n0_registry5.registerError(InvalidContextAssertionException$2, InvalidContextAssertionException2);
     var InvalidIdentityTokenException$2 = [
       -3,
       n05,
@@ -61778,12 +62276,12 @@ var require_dist_cjs21 = __commonJS({
     ];
     var accessKeySecretType2 = [0, n05, _aKST2, 8, 0];
     var clientTokenType2 = [0, n05, _cTT2, 8, 0];
-    var originIdentityIssuerType = [0, n05, _oIIT, 8, 0];
-    var originIdentitySubjectType = [0, n05, _oIST, 8, 0];
-    var originIdentitySubjectTypeType = [0, n05, _oISTT, 8, 0];
+    var originIdentityIssuerType2 = [0, n05, _oIIT2, 8, 0];
+    var originIdentitySubjectType2 = [0, n05, _oIST2, 8, 0];
+    var originIdentitySubjectTypeType2 = [0, n05, _oISTT2, 8, 0];
     var SAMLAssertionType = [0, n05, _SAMLAT, 8, 0];
     var tradeInTokenType = [0, n05, _tITT, 8, 0];
-    var transactionContextValueType = [0, n05, _tCVT, 8, 0];
+    var transactionContextValueType2 = [0, n05, _tCVT2, 8, 0];
     var webIdentityTokenType = [0, n05, _wITT, 8, 0];
     var AssumedRoleUser$2 = [
       3,
@@ -61825,8 +62323,8 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _ARWSAMLRs,
       0,
-      [_C2, _ARU2, _PPS2, _S, _ST2, _I, _Au2, _NQ, _SI2, _STU2, _STS2, _TIPC],
-      [[() => Credentials$2, 0], () => AssumedRoleUser$2, 1, 0, 0, 0, 0, 0, 0, 1, 1, [() => TrustedIdentityPropagationContext$, 0]]
+      [_C2, _ARU2, _PPS2, _S2, _ST2, _I2, _Au2, _NQ, _SI2, _STU2, _STS2, _TIPC2],
+      [[() => Credentials$2, 0], () => AssumedRoleUser$2, 1, 0, 0, 0, 0, 0, 0, 1, 1, [() => TrustedIdentityPropagationContext$2, 0]]
     ];
     var AssumeRoleWithWebIdentityRequest$2 = [
       3,
@@ -61842,8 +62340,8 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _ARWWIRs2,
       0,
-      [_C2, _SFWIT2, _ARU2, _PPS2, _Pr2, _Au2, _SI2, _STU2, _STS2, _TIPC],
-      [[() => Credentials$2, 0], 0, () => AssumedRoleUser$2, 1, 0, 0, 0, 1, 1, [() => TrustedIdentityPropagationContext$, 0]]
+      [_C2, _SFWIT2, _ARU2, _PPS2, _Pr2, _Au2, _SI2, _STU2, _STS2, _TIPC2],
+      [[() => Credentials$2, 0], 0, () => AssumedRoleUser$2, 1, 0, 0, 0, 1, 1, [() => TrustedIdentityPropagationContext$2, 0]]
     ];
     var AssumeRootRequest$ = [
       3,
@@ -62013,13 +62511,13 @@ var require_dist_cjs21 = __commonJS({
       [_WIT2, _E3],
       [[() => webIdentityTokenType, 0], 4]
     ];
-    var OriginIdentity$ = [
+    var OriginIdentity$2 = [
       3,
       n05,
-      _OI,
+      _OI2,
       0,
-      [_S, _ST2, _I, _FPA],
-      [[() => originIdentitySubjectType, 0], [() => originIdentitySubjectTypeType, 0], [() => originIdentityIssuerType, 0], 0]
+      [_S2, _ST2, _I2, _FPA2],
+      [[() => originIdentitySubjectType2, 0], [() => originIdentitySubjectTypeType2, 0], [() => originIdentityIssuerType2, 0], 0]
     ];
     var PolicyDescriptorType$2 = [
       3,
@@ -62055,21 +62553,21 @@ var require_dist_cjs21 = __commonJS({
       [0, 0],
       2
     ];
-    var TransactionContext$ = [
+    var TransactionContext$2 = [
       3,
       n05,
-      _TCr,
+      _TCr2,
       0,
-      [_IP],
-      [[() => transactionContextIdentityProviderMapType, 0]]
+      [_IP2],
+      [[() => transactionContextIdentityProviderMapType2, 0]]
     ];
-    var TrustedIdentityPropagationContext$ = [
+    var TrustedIdentityPropagationContext$2 = [
       3,
       n05,
-      _TIPC,
+      _TIPC2,
       8,
-      [_OI, _TCr],
-      [[() => OriginIdentity$, 0], [() => TransactionContext$, 0]]
+      [_OI2, _TCr2],
+      [[() => OriginIdentity$2, 0], [() => TransactionContext$2, 0]]
     ];
     var policyDescriptorListType2 = [
       1,
@@ -62092,17 +62590,17 @@ var require_dist_cjs21 = __commonJS({
       0,
       () => Tag$2
     ];
-    var transactionContextIdentityProviderMapType = [
+    var transactionContextIdentityProviderMapType2 = [
       2,
       n05,
-      _tCIPMT,
+      _tCIPMT2,
       0,
       [
         0,
         0
       ],
       [
-        () => transactionContextValueType,
+        () => transactionContextValueType2,
         0
       ]
     ];
@@ -62602,8 +63100,8 @@ var require_dist_cjs21 = __commonJS({
     exports.InsufficientSessionLifetimeException$ = InsufficientSessionLifetimeException$;
     exports.InvalidAuthorizationMessageException = InvalidAuthorizationMessageException;
     exports.InvalidAuthorizationMessageException$ = InvalidAuthorizationMessageException$;
-    exports.InvalidContextAssertionException = InvalidContextAssertionException;
-    exports.InvalidContextAssertionException$ = InvalidContextAssertionException$;
+    exports.InvalidContextAssertionException = InvalidContextAssertionException2;
+    exports.InvalidContextAssertionException$ = InvalidContextAssertionException$2;
     exports.InvalidIdentityTokenException = InvalidIdentityTokenException2;
     exports.InvalidIdentityTokenException$ = InvalidIdentityTokenException$2;
     exports.InvalidSubjectCredentialsException = InvalidSubjectCredentialsException;
@@ -62612,7 +63110,7 @@ var require_dist_cjs21 = __commonJS({
     exports.JWTPayloadSizeExceededException$ = JWTPayloadSizeExceededException$;
     exports.MalformedPolicyDocumentException = MalformedPolicyDocumentException2;
     exports.MalformedPolicyDocumentException$ = MalformedPolicyDocumentException$2;
-    exports.OriginIdentity$ = OriginIdentity$;
+    exports.OriginIdentity$ = OriginIdentity$2;
     exports.OutboundWebIdentityFederationDisabledException = OutboundWebIdentityFederationDisabledException;
     exports.OutboundWebIdentityFederationDisabledException$ = OutboundWebIdentityFederationDisabledException$;
     exports.PackedPolicyTooLargeException = PackedPolicyTooLargeException2;
@@ -62629,8 +63127,8 @@ var require_dist_cjs21 = __commonJS({
     exports.SessionDurationEscalationException = SessionDurationEscalationException;
     exports.SessionDurationEscalationException$ = SessionDurationEscalationException$;
     exports.Tag$ = Tag$2;
-    exports.TransactionContext$ = TransactionContext$;
-    exports.TrustedIdentityPropagationContext$ = TrustedIdentityPropagationContext$;
+    exports.TransactionContext$ = TransactionContext$2;
+    exports.TrustedIdentityPropagationContext$ = TrustedIdentityPropagationContext$2;
     exports.WebIdentityTokenSubjectModeType = WebIdentityTokenSubjectModeType;
     exports.decorateDefaultCredentialProvider = decorateDefaultCredentialProvider2;
     exports.errorTypeRegistries = errorTypeRegistries5;
@@ -62791,7 +63289,7 @@ var init_time = __esm({
 var VERSION;
 var init_version = __esm({
   "../../node_modules/@anthropic-ai/sdk/version.mjs"() {
-    VERSION = "1.12.0";
+    VERSION = "1.14.0";
   }
 });
 
@@ -90792,7 +91290,7 @@ function ciAtFresh(at, now) {
 // ../a2a/src/inbound.ts
 var MAX_REQUEST_BYTES = 1024 * 1024;
 var MAX_TASK_TEXT_BYTES = LIMITS.textBytes;
-var GATEWAY_VERSION = "1.0.3";
+var GATEWAY_VERSION = "1.1.0";
 var EARLY_RESULTS = 64;
 var WimMetadata = external_exports.looseObject({
   to: external_exports.string().optional(),
@@ -94177,6 +94675,19 @@ function mayStartTurn(item) {
   if (item.relayed === true || item.forPerson === true || item.quiet === true) return false;
   return ["msg", "task", "result", "file"].some((kind) => kind === item.kind) || item.kind === "notice" && item.watched !== void 0 && item.watched !== "";
 }
+var cursorTurns = /* @__PURE__ */ new Map();
+function cursorTurn(path2, op2) {
+  const run2 = (cursorTurns.get(path2) ?? Promise.resolve()).then(op2);
+  const done = run2.then(
+    () => void 0,
+    () => void 0
+  );
+  cursorTurns.set(path2, done);
+  void done.then(() => {
+    if (cursorTurns.get(path2) === done) cursorTurns.delete(path2);
+  });
+  return run2;
+}
 var Spool = class _Spool {
   /** The highest item number handed out so far, never reused. */
   last;
@@ -94219,7 +94730,11 @@ var Spool = class _Spool {
    * The cursor: the file (read again while it is busy for a moment), and never less than what
    * this process last wrote, whatever a file system that is slow to show a rename says.
    */
-  async cursor() {
+  cursor() {
+    return cursorTurn(this.cursorPath, () => this.readCursor());
+  }
+  /** The cursor, read inside a turn this caller already holds (see cursorTurn). */
+  async readCursor() {
     return Math.max(this.written, cursorNumber(await whileBusy(() => readText(this.cursorPath), this.env.platform)));
   }
   /**
@@ -94275,13 +94790,17 @@ var Spool = class _Spool {
   /**
    * Marks everything up to `cursor` as taken. The cursor never moves back: one take at a time,
    * since two that overlap would both read the old cursor and the lower one could land last.
+   * The check and the write share one turn, so two Spools of this process on one directory
+   * cannot both pass the check before either writes.
    */
   take(cursor2) {
-    const run2 = this.taking.then(async () => {
-      if (cursor2 <= await this.cursor()) return;
-      await writeAtomic(this.cursorPath, itemName(cursor2), this.env);
-      this.written = cursor2;
-    });
+    const run2 = this.taking.then(
+      () => cursorTurn(this.cursorPath, async () => {
+        if (cursor2 <= await this.readCursor()) return;
+        await writeAtomic(this.cursorPath, itemName(cursor2), this.env);
+        this.written = cursor2;
+      })
+    );
     this.taking = run2.catch(() => void 0);
     return run2;
   }
@@ -98528,7 +99047,7 @@ function parseModelSpec(spec) {
 }
 
 // ../bot/src/bedrock.ts
-var import_client_bedrock_runtime = __toESM(require_dist_cjs20(), 1);
+var import_client_bedrock_runtime = __toESM(require_dist_cjs21(), 1);
 var BedrockConverseModel = class {
   id;
   modelId;
@@ -134183,7 +134702,7 @@ async function fetchIdentityToken(identity, audience, deps) {
   }
 }
 async function awsWebIdentityToken(input2) {
-  const { STSClient: STSClient2, GetWebIdentityTokenCommand } = await Promise.resolve().then(() => __toESM(require_dist_cjs21(), 1));
+  const { STSClient: STSClient2, GetWebIdentityTokenCommand } = await Promise.resolve().then(() => __toESM(require_dist_cjs22(), 1));
   const out = await new STSClient2({ region: input2.region }).send(
     new GetWebIdentityTokenCommand({ Audience: [input2.audience], SigningAlgorithm: "RS256", DurationSeconds: input2.durationSeconds }),
     { abortSignal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS) }
@@ -137539,7 +138058,7 @@ var DEBUG_BUILD = typeof __SENTRY_DEBUG__ === "undefined" || __SENTRY_DEBUG__;
 var GLOBAL_OBJ = globalThis;
 
 // ../../node_modules/@sentry/core/build/esm/utils/version.js
-var SDK_VERSION2 = "11.16.0";
+var SDK_VERSION2 = "11.20.0";
 
 // ../../node_modules/@sentry/core/build/esm/carrier.js
 function getMainCarrier() {
@@ -137548,12 +138067,12 @@ function getMainCarrier() {
 }
 function getSentryCarrier(carrier) {
   const __SENTRY__ = carrier.__SENTRY__ = carrier.__SENTRY__ || {};
-  __SENTRY__.version = __SENTRY__.version || "11.16.0";
-  return __SENTRY__[SDK_VERSION2] = __SENTRY__["11.16.0"] || {};
+  __SENTRY__.version = __SENTRY__.version || "11.20.0";
+  return __SENTRY__[SDK_VERSION2] = __SENTRY__["11.20.0"] || {};
 }
 function getGlobalSingleton(name, creator, obj = GLOBAL_OBJ) {
   const __SENTRY__ = obj.__SENTRY__ = obj.__SENTRY__ || {};
-  const carrier = __SENTRY__[SDK_VERSION2] = __SENTRY__["11.16.0"] || {};
+  const carrier = __SENTRY__[SDK_VERSION2] = __SENTRY__["11.20.0"] || {};
   return carrier[name] || (carrier[name] = creator());
 }
 
@@ -139248,8 +139767,11 @@ function getDynamicSamplingContextFromSpan(span) {
   const name = rootSpanJson.description;
   if (source2 !== "url" && name) dsc.transaction = name;
   if (hasSpansEnabled()) {
-    dsc.sampled = String(spanIsSampled(rootSpan));
-    dsc.sample_rand = traceState?.get("sentry.sample_rand") ?? getCapturedScopesOnSpan(rootSpan).scope?.getPropagationContext().sampleRand.toString();
+    const propagationContext = getCapturedScopesOnSpan(rootSpan).scope?.getPropagationContext();
+    const sampled = spanIsSampled(rootSpan);
+    dsc.sampled = String(sampled);
+    dsc.sample_rand = traceState?.get("sentry.sample_rand") ?? propagationContext?.sampleRand.toString();
+    if (rootSpanSampleRate == null && typeof propagationContext?.sampled === "boolean") dsc.sample_rate = sampled ? "1" : "0";
   }
   applyLocalSampleRateToDsc(dsc);
   client.emit("createDsc", dsc, rootSpan);
@@ -141251,11 +141773,16 @@ var MeshRelay = class {
       return;
     }
     const sessions = this.store.sessions();
+    let forgotAbandoned = false;
     for (const s3 of sessions) {
       const tombstoneDone = s3.ended !== null && s3.ended <= now - L.queueLifetimeMs;
       const abandoned = s3.ended === null && s3.conn === null && s3.since <= now - L.queueLifetimeMs;
-      if (tombstoneDone || abandoned && this.store.queueCount(s3.sid, "msg") + this.store.queueCount(s3.sid, "ci") === 0) this.store.deleteSession(s3.sid);
+      if (tombstoneDone || abandoned && this.store.queueCount(s3.sid, "msg") + this.store.queueCount(s3.sid, "ci") === 0) {
+        this.forget(s3, now);
+        if (abandoned) forgotAbandoned = true;
+      }
     }
+    if (forgotAbandoned) this.pushPeers();
     this.fireOffline(sessions, now);
     for (const item of this.store.expiredQueue(now - L.queueLifetimeMs)) {
       this.store.dropQueueItem(item.sid, item.cur);
@@ -141265,6 +141792,7 @@ var MeshRelay = class {
       if (sender) this.emit(sender, { t: "receipt", id: item.id, to: this.address(rcpt), status: "expired" });
     }
     this.store.pruneMessages(now - L.queueLifetimeMs);
+    this.store.pruneRetired(now - L.queueLifetimeMs);
     this.store.pruneJtis(now);
     this.store.pruneIdle(now);
     for (const inv of this.store.expiredInvites(now)) {
@@ -141471,29 +141999,103 @@ var MeshRelay = class {
       }
       return { ...own2, name: this.freeName(f7.device, name, sid) };
     }
+    const bound2 = this.store.retiredDevice(sid);
+    if (bound2 !== void 0 && bound2 !== f7.device) return "the session id is not available";
     const live = this.store.sessionsOf(f7.device).filter((s3) => s3.ended === null);
     const holder = live.find((s3) => s3.name === name);
     if (holder !== void 0 && holder.conn === null && holder.resume === hash2(f7.session.resume)) {
       this.store.rekeySession(holder.sid, sid);
       return { ...holder, sid };
     }
+    if ((f7.resume?.cursor ?? 0) > 2 ** 52) return "the resume cursor is out of range";
+    const assigned = this.freeName(f7.device, name, sid);
     const meshLive = this.store.sessions().filter((s3) => s3.ended === null).length;
-    if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) return "limited";
+    if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) {
+      const others = holder === void 0 ? live : live.filter((s3) => s3 !== holder);
+      const dead = live.length === this.limits.sessionsPerDevice && meshLive <= this.limits.sessionsPerMesh ? this.evictable(others, now) : void 0;
+      if (dead === void 0) return "limited";
+      this.evict(dead, now);
+    }
+    const held2 = f7.resume?.cursor ?? 0;
     return {
       sid,
       device: f7.device,
-      name: this.freeName(f7.device, name, sid),
+      name: assigned,
       kind: f7.session.kind,
       status: "idle",
       since: now,
       conn: null,
       ended: null,
       resume: "",
-      acked: 0,
-      delivered: 0,
-      nextCursor: 1,
+      acked: held2,
+      delivered: held2,
+      nextCursor: held2 + 1,
       ci: false
     };
+  }
+  /**
+   * The session a full device gives up for a new one (SPEC section 8, the session cap). Eligible:
+   * offline for at least the idle grace period, and holding nothing back (`holdsBack`). Among
+   * those, sessions in no room go first, then the rest; in each tier the one offline longest,
+   * and on a tie (a restart stamps every dropped session with the same `since`) the lowest sid,
+   * so every store picks the same one. `live` holds the device's sessions not ended.
+   */
+  evictable(live, now) {
+    const settled = now - this.limits.idleOfflineGraceMs;
+    const rank = (s3) => [this.store.roomsOf(s3.sid).length > 0 ? 1 : 0, s3.since, s3.sid];
+    let best;
+    let bestRank;
+    for (const s3 of live) {
+      if (s3.conn !== null || s3.since > settled || this.holdsBack(s3, now)) continue;
+      const r6 = rank(s3);
+      if (bestRank === void 0 || r6[0] < bestRank[0] || r6[0] === bestRank[0] && (r6[1] < bestRank[1] || r6[1] === bestRank[1] && r6[2] < bestRank[2])) {
+        best = s3;
+        bestRank = r6;
+      }
+    }
+    return best;
+  }
+  /**
+   * What keeps an offline session from being forgotten: a message or CI notice queued for it; a
+   * lease it holds that has not reached its `until` (a lease survives a disconnect until then,
+   * SPEC section 14; one already run out is freed as expired with the session); an idle notice
+   * that fired while its subscriber was offline and is held for that subscriber's next `ready`,
+   * whether this session is the subscriber or the session the notice is about; or a notice armed
+   * on it whose subscriber is offline, which forgetting it would fire into a held notice and lose.
+   */
+  holdsBack(s3, now) {
+    if (this.store.queueCount(s3.sid, "msg") + this.store.queueCount(s3.sid, "ci") > 0) return true;
+    if (this.store.leases().some((l3) => l3.holder === s3.sid && l3.until > now)) return true;
+    const live = (r6) => r6.exp > now;
+    if (this.store.idleBy(s3.sid).filter(live).some((r6) => r6.fired !== null)) return true;
+    return this.store.idleFor(s3.sid).filter(live).some((r6) => {
+      const sub = this.store.getSession(r6.sub);
+      return sub.ended === null && (r6.fired !== null || this.connFor(sub) === void 0);
+    });
+  }
+  /**
+   * Forgets an evictable session: the notices armed on it fire (it has been offline for the grace
+   * period, and only subscribers online now can be armed on it, see `holdsBack`), its leases go to
+   * their waiters, then the row goes with its rooms, card, notices and resume hash, and every
+   * connected session gets the new peer list. A process that later returns with its sid is a new
+   * session (its name if free, else `name-N`), in no room.
+   */
+  evict(s3, now) {
+    this.fireIdle(s3, "offline", now);
+    this.releaseAll(s3.sid, now);
+    this.forget(s3, now);
+    this.host.log("evicted", { device: s3.device, offlineMs: now - s3.since });
+    this.pushPeers();
+  }
+  /**
+   * Deletes a session (`deleteSession`) and binds its sid to its device for as long as message
+   * rows can still name it: the sweep drops the binding with the same cutoff, after
+   * `pruneMessages`, so another device cannot take the sid and with it the old session's receipts
+   * (SPEC section 8).
+   */
+  forget(s3, now) {
+    this.store.retireSid(s3.sid, s3.device, now);
+    this.store.deleteSession(s3.sid);
   }
   /** `name`, or the first free `name-2`, `name-3`, ... on the device (ignoring session `self`). */
   freeName(device, name, self2) {
@@ -141663,7 +142265,11 @@ var MeshRelay = class {
       if (rooms.size > 0) this.store.trimHistory(L.roomHistoryBytesPerMesh);
     }
     if (accepted2.length > 0) {
-      const rcpts = new Set(prior?.rcpts);
+      const rcpts = /* @__PURE__ */ new Set();
+      if (prior !== void 0) {
+        const live = new Set(this.store.sessions().map((r6) => r6.sid));
+        for (const sid of prior.rcpts) if (live.has(sid)) rcpts.add(sid);
+      }
       for (const t2 of accepted2) rcpts.add(t2.session.sid);
       this.store.putMessage({ id: f7.id, sender: s3.sid, at: now, rcpts: [...rcpts] });
     }
@@ -141857,7 +142463,7 @@ var MeshRelay = class {
       const c5 = this.connFor(s3);
       if (c5) this.shut(c5, this.host.getState(c5), CLOSE.revoked, "device revoked");
       this.releaseAll(s3.sid, now);
-      this.store.deleteSession(s3.sid);
+      this.forget(s3, now);
     }
     this.store.dropQueueFrom(device);
     this.store.dropChunksFrom(device);
@@ -141983,14 +142589,15 @@ var MeshRelay = class {
    * Ends a lease: tells the holder (on expiry) and the watchers, then hands it to the first waiter
    * still waiting when it ended. An expired lease ended at its `until`, which the sweep may see up
    * to a second late: a waiter whose wait reached `until` was still waiting then (SPEC section 14:
-   * `expired` only if the waiter's own wait passes first).
+   * `expired` only if the waiter's own wait passes first). `tellHolder` is false when the holder
+   * is ending or being forgotten: its socket may already be closed, and it needs no notice.
    */
-  free(l3, why, now) {
+  free(l3, why, now, tellHolder = true) {
     this.store.deleteLease(l3.key);
-    if (why === "expired") this.leaseTo(this.store.getSession(l3.holder), l3.key, "expired", { token: l3.token });
+    if (why === "expired" && tellHolder) this.leaseTo(this.store.getSession(l3.holder), l3.key, "expired", { token: l3.token });
     for (const w of this.store.watchesFor(l3.key)) {
       this.store.deleteWatch(w.key, w.sid);
-      if (w.exp > now) this.leaseTo(this.store.getSession(w.sid), l3.key, why);
+      if (w.exp > now && (tellHolder || w.sid !== l3.holder)) this.leaseTo(this.store.getSession(w.sid), l3.key, why);
     }
     for (const w of this.store.waiters(l3.key)) {
       this.store.deleteWaiter(w.key, w.sid);
@@ -141999,7 +142606,7 @@ var MeshRelay = class {
         this.leaseTo(waiter, l3.key, "expired");
         continue;
       }
-      if (this.connFor(waiter) === void 0) continue;
+      if (this.connFor(waiter) === void 0 || !this.roster().devices.some((d5) => d5.id === waiter.device)) continue;
       if (this.deviceLeases(waiter.device) >= this.limits.leasesPerDevice) {
         this.leaseTo(waiter, l3.key, "refused");
         continue;
@@ -142013,9 +142620,14 @@ var MeshRelay = class {
     const sids = new Set(this.store.sessionsOf(device).map((s3) => s3.sid));
     return this.store.leases().filter((l3) => sids.has(l3.holder)).length;
   }
-  /** Ends every lease a session holds, handing each to its next waiter. */
+  /**
+   * Ends every lease a session holds, handing each to its next waiter. A lease already past its
+   * `until` ended then, not now, so it is freed as expired: a waiter still waiting at `until`
+   * gets it, as it would have from the sweep. The holder is ending or gone, so it is not told.
+   */
   releaseAll(sid, now) {
-    for (const l3 of this.store.leases()) if (l3.holder === sid) this.free(l3, "released", now);
+    const held2 = this.store.leases().filter((l3) => l3.holder === sid).sort((a5, b5) => a5.until - b5.until);
+    for (const l3 of held2) this.free(l3, l3.until <= now ? "expired" : "released", now, false);
   }
   leaseTo(s3, key3, status3, extra = {}) {
     const c5 = this.connFor(s3);
@@ -142431,7 +143043,7 @@ function sourceKey2(address, secret) {
   return b64u.encode(hmacSha256(secret, utf8(sourceBucket(address)))).slice(0, 22);
 }
 var UNIT = { "": 1, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3 };
-var RELAY_VERSION = "1.0.3";
+var RELAY_VERSION = "1.1.0";
 function relayInfo(s3) {
   return {
     v: 1,
@@ -142593,6 +143205,17 @@ var MIGRATIONS = [
   {
     reader: 1,
     sql: [`ALTER TABLE idle ADD COLUMN fired TEXT`]
+  },
+  // Forgotten sids stay bound to their device (SPEC section 8, the session cap and section 7).
+  // Additive, so its reader stays 1: an older relay never reads the table, and runs as it did,
+  // without the binding. A sid forgotten before this step has no row, so it is bound to nothing.
+  {
+    reader: 1,
+    sql: [
+      `CREATE TABLE retired_sids (mesh TEXT NOT NULL, sid TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL,
+        PRIMARY KEY (mesh, sid))`,
+      `CREATE INDEX retired_sids_age ON retired_sids (mesh, at)`
+    ]
   }
 ];
 var SCHEMA_VERSION = MIGRATIONS.length;
@@ -142839,6 +143462,21 @@ var SqlStore = class {
   }
   sessionsOf(device) {
     return this.all(`SELECT ${SESSION_COLS} FROM sessions WHERE mesh = ? AND device = ? ORDER BY sid`, device).map(toSession);
+  }
+  retireSid(sid, device, at) {
+    this.run(
+      "INSERT INTO retired_sids (mesh, sid, device, at) VALUES (?, ?, ?, ?) ON CONFLICT (mesh, sid) DO UPDATE SET device = excluded.device, at = excluded.at",
+      sid,
+      device,
+      at
+    );
+  }
+  retiredDevice(sid) {
+    const r6 = this.one("SELECT device FROM retired_sids WHERE mesh = ? AND sid = ?", sid);
+    return r6 === void 0 ? void 0 : String(r6["device"]);
+  }
+  pruneRetired(before) {
+    this.run("DELETE FROM retired_sids WHERE mesh = ? AND at <= ?", before);
   }
   rekeySession(from, to) {
     const moves = [
@@ -144369,10 +145007,10 @@ async function selfTest(o3) {
 }
 
 // src/cli.ts
-var VERSION2 = "1.0.3";
+var VERSION2 = "1.1.0";
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
 var OPTIONAL_VALUE_FLAGS = /* @__PURE__ */ new Set(["wait"]);
-var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind"]);
+var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind"]);
 var COMMON_FLAGS = ["mesh", "help"];
 var COMMAND_FLAGS = {
   setup: ["name", "relay", "key-env"],
@@ -144389,7 +145027,7 @@ var COMMAND_FLAGS = {
   inbox: ["peek", "mark-read", "as", "take"],
   events: ["json", "as", "take"],
   history: ["session", "peer", "limit"],
-  held: ["from", "all"],
+  held: ["from", "all", "device", "yes"],
   bot: ["as", "take"],
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
@@ -144472,6 +145110,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim events --json [--as <name> [--take]]
   wim held [list | approve <id> | refuse <id> | resume <peer>]
   wim held approve|refuse --from <session@device | device> | --all
+  wim held clear --all | --device <device id | name>
   wim history [--session <name>] [--peer <address>] [--limit N]
   wim mcp [--kind <agent>]
   wim hook gemini|antigravity|codex|cursor|copilot [start]
@@ -145832,6 +146471,9 @@ function printEach(items, print, mark) {
 async function held(ctx) {
   const [action = "list", arg] = ctx.args.positional;
   const { files } = await ctx.mesh();
+  if (ctx.args.flags.has("yes")) throw new SetupError(`usage: wim held ${sanitizeForDisplay(action)} takes no --yes: no flag stands in for your typed yes at the prompt (SECURITY-MODEL.md section 7.2)`);
+  if (action === "clear") return clearHeld(ctx, files, arg);
+  if (ctx.args.flags.has("device")) throw new SetupError(CLEAR_USAGE);
   const from = flag2(ctx.args, "from");
   const bulk = from !== void 0 || ctx.args.flags.get("all") === true;
   if (bulk && (action !== "approve" && action !== "refuse")) throw new SetupError("usage: wim held approve|refuse --from <session@device | device> | --all");
@@ -145852,7 +146494,7 @@ async function held(ctx) {
   if (bulk) {
     if (arg !== void 0 || from !== void 0 && ctx.args.flags.get("all") === true) throw new SetupError(`usage: wim held ${action} <id> | --from <session@device | device> | --all`);
     personHere(ctx, `wim held ${action} ${from === void 0 ? "--all" : `--from ${from}`}`);
-    return decideBulk(ctx, files, action, from);
+    return decideBulk(ctx, files, action, from === void 0 ? void 0 : { label: from, filter: await fromFilter(files, from) });
   }
   if (arg === void 0) throw new SetupError(`usage: wim held ${action} <${action === "resume" ? "peer" : "id"}>`);
   if (action === "approve" || action === "refuse") {
@@ -145956,11 +146598,11 @@ async function decideSet(ctx, files, action, arg, set2, rules) {
   ctx.io.out("Anything held after this list was drawn stays held: wim held list shows it.");
   return 0;
 }
-async function decideBulk(ctx, files, action, from) {
+async function decideBulk(ctx, files, action, pick2) {
   const rules = await heldRules(files);
   const all = await listAllHeld(files, ctx.fsEnv);
-  const rows = from === void 0 ? all : all.filter(await fromFilter(files, from));
-  const source2 = from === void 0 ? "" : ` from ${sanitizeForDisplay(from)}`;
+  const rows = pick2 === void 0 ? all : all.filter(pick2.filter);
+  const source2 = pick2 === void 0 ? "" : ` from ${sanitizeForDisplay(pick2.label)}`;
   const keys = new Set(rows.map((r6) => setKey(r6, rules)));
   const sets = groupHeld(all.filter((r6) => keys.has(setKey(r6, rules))), rules);
   if (sets.length === 0) {
@@ -145987,6 +146629,22 @@ async function decideBulk(ctx, files, action, from) {
   if (action === "approve" && paused !== void 0) ctx.io.out(`The breaker still pauses what it paused: \`wim held resume ${paused.from}\` lifts it (wim held list shows each pause).`);
   ctx.io.out("Anything held after this list was drawn stays held: wim held list shows it.");
   return 0;
+}
+var CLEAR_USAGE = "usage: wim held clear --all | --device <device id | name>";
+async function clearHeld(ctx, files, arg) {
+  const all = ctx.args.flags.get("all") === true;
+  const device = flag2(ctx.args, "device");
+  if (arg !== void 0 || ctx.args.flags.has("from") || all === (device !== void 0)) throw new SetupError(CLEAR_USAGE);
+  personHere(ctx, `wim held clear ${device === void 0 ? "--all" : `--device ${sanitizeForDisplay(device)}`}`);
+  if (device === void 0) return decideBulk(ctx, files, "refuse", void 0);
+  const found2 = await rosterDevice(files, device);
+  return decideBulk(ctx, files, "refuse", { label: found2.name, filter: (row2) => row2.ci === void 0 && row2.device === found2.id });
+}
+async function rosterDevice(files, text2) {
+  const found2 = (await RosterBook.open(files)).current.devices.filter((d5) => d5.id === text2 || d5.name === text2);
+  if (found2.length === 0) throw new SetupError(`no device ${sanitizeForDisplay(text2)} in this mesh, by id or name (wim devices list)`);
+  if (found2.length > 1) throw new SetupError(`${sanitizeForDisplay(text2)} is one device's id and another's name: give the device id of the one to clear (wim devices list)`);
+  return found2[0];
 }
 async function fromFilter(files, from) {
   const at = from.lastIndexOf("@");

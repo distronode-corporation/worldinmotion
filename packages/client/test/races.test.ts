@@ -577,3 +577,40 @@ describe("session state writes", () => {
     expect((await files.load())?.ended).toBe(true);
   });
 });
+
+describe("the spool cursor while this process reads it (#238)", () => {
+  // Windows refuses to rename a file over one that any handle has open (EPERM), and a session
+  // reads its own cursor often: every housekeeping pass, every look for an item, every take. When
+  // those reads overlap, the file is never closed long enough for the rename's retries to land.
+  // Eight readers that never stop are that load at its worst.
+  it("moves forward on every take while readers in this process never stop reading it", async () => {
+    const dir = await scratch("cursor");
+    cleanup.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const spool = await Spool.open(join(dir, "spool"), FS, 0);
+    const reader = new Spool(join(dir, "spool"), FS, 0);
+    let stop = false;
+    let reads = 0;
+    const readers = Array.from({ length: 8 }, async (_, i) => {
+      for (; !stop; reads++) await (i % 2 === 0 ? spool : reader).cursor();
+    });
+    try {
+      for (let c = 1; c <= 40; c++) await spool.take(c);
+    } finally {
+      stop = true;
+      await Promise.all(readers);
+    }
+    expect(reads).toBeGreaterThan(40);
+    expect(await reader.cursor()).toBe(40);
+  });
+
+  it("never moves back when two Spools of this process on one directory take at once", async () => {
+    const dir = await scratch("cursor");
+    cleanup.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const one = await Spool.open(join(dir, "spool"), FS, 0);
+    const two = new Spool(join(dir, "spool"), FS, 0);
+    // Both checks would read 0 before either wrote, and the lower write would land last.
+    await Promise.all([one.take(5), two.take(3)]);
+    expect(await new Spool(join(dir, "spool"), FS, 0).cursor()).toBe(5);
+    expect(two.taken).toBe(0);
+  });
+});

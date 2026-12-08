@@ -44,7 +44,7 @@ import {
   type SendResult,
 } from "@worldinmotion/protocol";
 import type { RdvOutcome, RdvPut } from "./rdv.ts";
-import type { LeaseRow, MeshStore, RoomRow, SessionRow } from "./store.ts";
+import type { IdleRow, LeaseRow, MeshStore, RoomRow, SessionRow } from "./store.ts";
 
 /** One client connection, as the host's transport presents it. */
 export type Conn = {
@@ -310,13 +310,21 @@ export class MeshRelay {
 
     // Sessions first, so a sender gone for a day no longer receives receipts below.
     const sessions = this.store.sessions();
+    let forgotAbandoned = false;
     for (const s of sessions) {
       const tombstoneDone = s.ended !== null && s.ended <= now - L.queueLifetimeMs;
       const abandoned = s.ended === null && s.conn === null && s.since <= now - L.queueLifetimeMs;
       // The queue is counted only for a session that could go now: a live one, or a tombstone
       // still within its lifetime, costs the sweep no query.
-      if (tombstoneDone || (abandoned && this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") === 0)) this.store.deleteSession(s.sid);
+      if (tombstoneDone || (abandoned && this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") === 0)) {
+        this.forget(s, now);
+        if (abandoned) forgotAbandoned = true;
+      }
     }
+    // A forgotten session stays in every connected session's peer list until the next push,
+    // so the sweep pushes once when it forgot at least one abandoned session. Tombstones
+    // need no push: ended sessions are not in peer lists.
+    if (forgotAbandoned) this.pushPeers();
     this.fireOffline(sessions, now);
 
     for (const item of this.store.expiredQueue(now - L.queueLifetimeMs)) {
@@ -327,6 +335,7 @@ export class MeshRelay {
       if (sender) this.emit(sender, { t: "receipt", id: item.id, to: this.address(rcpt), status: "expired" });
     }
     this.store.pruneMessages(now - L.queueLifetimeMs);
+    this.store.pruneRetired(now - L.queueLifetimeMs);
     this.store.pruneJtis(now);
     this.store.pruneIdle(now);
     for (const inv of this.store.expiredInvites(now)) {
@@ -565,6 +574,10 @@ export class MeshRelay {
       }
       return { ...own, name: this.freeName(f.device, name, sid) };
     }
+    // A sid the relay forgot stays its device's while message rows can still name it: on another
+    // device it would take over the old session's receipts.
+    const bound = this.store.retiredDevice(sid);
+    if (bound !== undefined && bound !== f.device) return "the session id is not available";
     const live = this.store.sessionsOf(f.device).filter((s) => s.ended === null);
     const holder = live.find((s) => s.name === name);
     if (holder !== undefined && holder.conn === null && holder.resume === hash(f.session.resume)) {
@@ -572,23 +585,116 @@ export class MeshRelay {
       this.store.rekeySession(holder.sid, sid);
       return { ...holder, sid };
     }
+    // A new session from here on. A resume cursor above 2^52, far past any a real client reaches,
+    // is refused rather than capped (a capped seed would put new cursors below the client's, which
+    // its old cursor could then acknowledge), and before the cap can forget anyone for it.
+    if ((f.resume?.cursor ?? 0) > 2 ** 52) return "the resume cursor is out of range";
+    // The name is chosen before anyone is forgotten, so a session forgotten to make room never
+    // hands its own name to the newcomer: sends to its address get `unknown`, not a new process.
+    const assigned = this.freeName(f.device, name, sid);
     const meshLive = this.store.sessions().filter((s) => s.ended === null).length;
-    if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) return "limited";
+    if (live.length >= this.limits.sessionsPerDevice || meshLive >= this.limits.sessionsPerMesh) {
+      // A device at its cap makes room by forgetting one of its dead sessions, which counts on
+      // both caps; without one the device would stay locked out until the sweep's day (#225).
+      // An offline holder of the name asked for is never the one forgotten: the new session is
+      // not its process (the resume secret did not match), so it gets `name-N`, and sends to the
+      // holder's address never reach it.
+      const others = holder === undefined ? live : live.filter((s) => s !== holder);
+      const dead = live.length === this.limits.sessionsPerDevice && meshLive <= this.limits.sessionsPerMesh ? this.evictable(others, now) : undefined;
+      if (dead === undefined) return "limited";
+      this.evict(dead, now);
+    }
+    // A new session's cursors start after the one the client already holds, so a process that
+    // comes back to a forgotten sid with an old resume cursor can never acknowledge, and so drop,
+    // a message it has not received (cursors stay monotonic per sid). A new client sends none.
+    const held = f.resume?.cursor ?? 0;
     return {
       sid,
       device: f.device,
-      name: this.freeName(f.device, name, sid),
+      name: assigned,
       kind: f.session.kind,
       status: "idle",
       since: now,
       conn: null,
       ended: null,
       resume: "",
-      acked: 0,
-      delivered: 0,
-      nextCursor: 1,
+      acked: held,
+      delivered: held,
+      nextCursor: held + 1,
       ci: false,
     };
+  }
+
+  /**
+   * The session a full device gives up for a new one (SPEC section 8, the session cap). Eligible:
+   * offline for at least the idle grace period, and holding nothing back (`holdsBack`). Among
+   * those, sessions in no room go first, then the rest; in each tier the one offline longest,
+   * and on a tie (a restart stamps every dropped session with the same `since`) the lowest sid,
+   * so every store picks the same one. `live` holds the device's sessions not ended.
+   */
+  private evictable(live: SessionRow[], now: number): SessionRow | undefined {
+    const settled = now - this.limits.idleOfflineGraceMs;
+    const rank = (s: SessionRow): [number, number, string] => [this.store.roomsOf(s.sid).length > 0 ? 1 : 0, s.since, s.sid];
+    let best: SessionRow | undefined;
+    let bestRank: [number, number, string] | undefined;
+    for (const s of live) {
+      if (s.conn !== null || s.since > settled || this.holdsBack(s, now)) continue;
+      const r = rank(s);
+      if (bestRank === undefined || r[0] < bestRank[0] || (r[0] === bestRank[0] && (r[1] < bestRank[1] || (r[1] === bestRank[1] && r[2] < bestRank[2])))) {
+        best = s;
+        bestRank = r;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * What keeps an offline session from being forgotten: a message or CI notice queued for it; a
+   * lease it holds that has not reached its `until` (a lease survives a disconnect until then,
+   * SPEC section 14; one already run out is freed as expired with the session); an idle notice
+   * that fired while its subscriber was offline and is held for that subscriber's next `ready`,
+   * whether this session is the subscriber or the session the notice is about; or a notice armed
+   * on it whose subscriber is offline, which forgetting it would fire into a held notice and lose.
+   */
+  private holdsBack(s: SessionRow, now: number): boolean {
+    if (this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") > 0) return true;
+    if (this.store.leases().some((l) => l.holder === s.sid && l.until > now)) return true;
+    const live = (r: IdleRow) => r.exp > now;
+    if (this.store.idleBy(s.sid).filter(live).some((r) => r.fired !== null)) return true;
+    return this.store
+      .idleFor(s.sid)
+      .filter(live)
+      .some((r) => {
+        // A subscriber that ended never comes back for its notice, so it holds nothing back.
+        const sub = this.store.getSession(r.sub)!;
+        return sub.ended === null && (r.fired !== null || this.connFor(sub) === undefined);
+      });
+  }
+
+  /**
+   * Forgets an evictable session: the notices armed on it fire (it has been offline for the grace
+   * period, and only subscribers online now can be armed on it, see `holdsBack`), its leases go to
+   * their waiters, then the row goes with its rooms, card, notices and resume hash, and every
+   * connected session gets the new peer list. A process that later returns with its sid is a new
+   * session (its name if free, else `name-N`), in no room.
+   */
+  private evict(s: SessionRow, now: number): void {
+    this.fireIdle(s, "offline", now);
+    this.releaseAll(s.sid, now);
+    this.forget(s, now);
+    this.host.log("evicted", { device: s.device, offlineMs: now - s.since });
+    this.pushPeers();
+  }
+
+  /**
+   * Deletes a session (`deleteSession`) and binds its sid to its device for as long as message
+   * rows can still name it: the sweep drops the binding with the same cutoff, after
+   * `pruneMessages`, so another device cannot take the sid and with it the old session's receipts
+   * (SPEC section 8).
+   */
+  private forget(s: SessionRow, now: number): void {
+    this.store.retireSid(s.sid, s.device, now);
+    this.store.deleteSession(s.sid);
   }
 
   /** `name`, or the first free `name-2`, `name-3`, ... on the device (ignoring session `self`). */
@@ -777,7 +883,14 @@ export class MeshRelay {
       if (rooms.size > 0) this.store.trimHistory(L.roomHistoryBytesPerMesh);
     }
     if (accepted.length > 0) {
-      const rcpts = new Set(prior?.rcpts);
+      // A resend keeps the recipients it had only while they exist: a forgotten one's sid would
+      // otherwise stay named here past its binding, and its receipts accepted from whoever takes it.
+      const rcpts = new Set<string>();
+      if (prior !== undefined) {
+        // One read of the sessions, not one per recipient: a broadcast's retry can name hundreds.
+        const live = new Set(this.store.sessions().map((r) => r.sid));
+        for (const sid of prior.rcpts) if (live.has(sid)) rcpts.add(sid);
+      }
       for (const t of accepted) rcpts.add(t.session.sid);
       this.store.putMessage({ id: f.id, sender: s.sid, at: now, rcpts: [...rcpts] });
     }
@@ -1000,7 +1113,7 @@ export class MeshRelay {
       const c = this.connFor(s);
       if (c) this.shut(c, this.host.getState(c)!, CLOSE.revoked, "device revoked");
       this.releaseAll(s.sid, now);
-      this.store.deleteSession(s.sid);
+      this.forget(s, now);
     }
     this.store.dropQueueFrom(device);
     this.store.dropChunksFrom(device);
@@ -1154,14 +1267,17 @@ export class MeshRelay {
    * Ends a lease: tells the holder (on expiry) and the watchers, then hands it to the first waiter
    * still waiting when it ended. An expired lease ended at its `until`, which the sweep may see up
    * to a second late: a waiter whose wait reached `until` was still waiting then (SPEC section 14:
-   * `expired` only if the waiter's own wait passes first).
+   * `expired` only if the waiter's own wait passes first). `tellHolder` is false when the holder
+   * is ending or being forgotten: its socket may already be closed, and it needs no notice.
    */
-  private free(l: LeaseRow, why: "released" | "expired", now: number): void {
+  private free(l: LeaseRow, why: "released" | "expired", now: number, tellHolder = true): void {
     this.store.deleteLease(l.key);
-    if (why === "expired") this.leaseTo(this.store.getSession(l.holder), l.key, "expired", { token: l.token });
+    if (why === "expired" && tellHolder) this.leaseTo(this.store.getSession(l.holder), l.key, "expired", { token: l.token });
     for (const w of this.store.watchesFor(l.key)) {
       this.store.deleteWatch(w.key, w.sid);
-      if (w.exp > now) this.leaseTo(this.store.getSession(w.sid), l.key, why);
+      // A holder that is ending or forgotten is not told about its own lease, even through a watch
+      // of its own: its socket is closing, and a send on it can throw (a Workers host).
+      if (w.exp > now && (tellHolder || w.sid !== l.holder)) this.leaseTo(this.store.getSession(w.sid), l.key, why);
     }
     for (const w of this.store.waiters(l.key)) {
       this.store.deleteWaiter(w.key, w.sid);
@@ -1170,8 +1286,9 @@ export class MeshRelay {
         this.leaseTo(waiter, l.key, "expired");
         continue;
       }
-      // A waiter that went offline loses its place: nobody would learn of the grant.
-      if (this.connFor(waiter) === undefined) continue;
+      // A waiter that went offline loses its place: nobody would learn of the grant. So does one
+      // on a device the roster no longer lists, whose sessions a revocation is purging now.
+      if (this.connFor(waiter) === undefined || !this.roster().devices.some((d) => d.id === waiter!.device)) continue;
       if (this.deviceLeases(waiter!.device) >= this.limits.leasesPerDevice) {
         this.leaseTo(waiter, l.key, "refused");
         continue;
@@ -1187,9 +1304,16 @@ export class MeshRelay {
     return this.store.leases().filter((l) => sids.has(l.holder)).length;
   }
 
-  /** Ends every lease a session holds, handing each to its next waiter. */
+  /**
+   * Ends every lease a session holds, handing each to its next waiter. A lease already past its
+   * `until` ended then, not now, so it is freed as expired: a waiter still waiting at `until`
+   * gets it, as it would have from the sweep. The holder is ending or gone, so it is not told.
+   */
   private releaseAll(sid: string, now: number): void {
-    for (const l of this.store.leases()) if (l.holder === sid) this.free(l, "released", now);
+    // Earliest `until` first, whatever order the store lists them in: a lease that ended earlier
+    // offers its waiter the device's free lease slot first.
+    const held = this.store.leases().filter((l) => l.holder === sid).sort((a, b) => a.until - b.until);
+    for (const l of held) this.free(l, l.until <= now ? "expired" : "released", now, false);
   }
 
   private leaseTo(s: SessionRow | undefined, key: string, status: LeaseStatus, extra: Record<string, unknown> = {}): void {

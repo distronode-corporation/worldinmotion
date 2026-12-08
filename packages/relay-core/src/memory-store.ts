@@ -51,6 +51,7 @@ export class MemoryStore implements MeshStore {
   private readonly cardRows = new Map<string, string>();
   private readonly ciRuleRows = new Map<string, { tags: string[]; gitlab: boolean }>();
   private readonly jtis = new Map<string, number>();
+  private readonly retired = new Map<string, { device: string; at: number }>();
 
   rosterHead(): number {
     // Rosters are stored only as the next seq of an unbroken chain from 1.
@@ -150,6 +151,18 @@ export class MemoryStore implements MeshStore {
 
   sessionsOf(device: string): SessionRow[] {
     return this.sessions().filter((s) => s.device === device);
+  }
+
+  retireSid(sid: string, device: string, at: number): void {
+    this.retired.set(sid, { device, at });
+  }
+
+  retiredDevice(sid: string): string | undefined {
+    return this.retired.get(sid)?.device;
+  }
+
+  pruneRetired(before: number): void {
+    for (const [sid, row] of this.retired) if (row.at <= before) this.retired.delete(sid);
   }
 
   rekeySession(from: string, to: string): void {

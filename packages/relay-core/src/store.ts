@@ -146,6 +146,20 @@ export interface MeshStore {
    * leases, lease waits and watches, and its card.
    */
   rekeySession(from: string, to: string): void;
+  /**
+   * Binds the sid of a session the relay forgot at `at` to its device (SPEC section 8): while the
+   * binding lasts, a new session on another device may not take that sid, since message rows can
+   * still route receipts by it. A later binding of the same sid replaces this one.
+   */
+  retireSid(sid: string, device: string, at: number): void;
+  /** The device a forgotten sid is bound to, or undefined when it is bound to none. */
+  retiredDevice(sid: string): string | undefined;
+  /**
+   * Deletes the bindings of sids forgotten at or before `before`. The sweep passes the cutoff it
+   * gives `pruneMessages`, after it, so a binding outlasts every message row sent while its
+   * session existed, whatever the queue lifetime was when it was forgotten.
+   */
+  pruneRetired(before: number): void;
 
   enqueue(item: QueueItem): void;
   /** Queued items for `sid` with cursor > `after`, oldest first, of both kinds. */

@@ -13,26 +13,110 @@ body line with a bracket.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-07
+
+1.1.0 clears a backlog of held messages in one go (`wim held clear`), and fixes a relay that
+could lock a busy device out at its session cap, a Windows take that could fail on the spool
+cursor, and peers lists that kept a session the relay had forgotten. Two outside contributors
+landed their first changes in this release: thank you, @daocuong11 and @pollychen-lab.
+
 ### Added
 
+- **`wim held clear --all` and `wim held clear --device <device id | name>`** clear a backlog of
+  held messages: they drop what is held, from every device or one, without delivering it. It is
+  the bulk refuse of `wim held refuse --all` and `--from <device>`, so every set it touches is
+  shown whole and one typed `y` refuses exactly the items shown, at the person's own terminal
+  only. `--yes` is refused with a usage error rather than skipping the prompt, because no flag
+  stands in for the person's typed yes (SECURITY-MODEL.md section 7.2). Closes #210. By
+  @distronode-com in #250.
 - The GitHub Release carries `wim.mjs.sigstore.json`, the Sigstore bundle of the build
   provenance attestation on `wim.mjs`, so `gh attestation verify --bundle` can check the
-  download against it.
+  download against it. By @distronode-com in #207.
 
 ### Fixed
 
-- VS Code: the Held view's approve and refuse dialog lists at most 10 items (the first five
-  and the last five). Before, a large set (217 in the report) made the dialog taller than the
-  screen and pushed its buttons out of reach. A new Show all button opens every item in an
-  editor and decides nothing. The decision still covers the whole set. (#210)
+- **Relay: a device at its session cap is no longer locked out.** A device at its cap of 32
+  sessions could be locked out of the relay for good. Every agent tab, MCP server and bridge
+  that came and went left a session offline, and each one was kept for a day after it last went
+  offline, so on a busy machine the count never fell below 32 and every new `auth` was refused
+  with `limited`, `wim status` and `wim doctor` included. The relay now makes room: it forgets
+  the device's session that has been offline longest, among those offline for at least a minute
+  that hold nothing back (no message or CI notice queued, no running lease, and no idle notice
+  held for it, about it, or owed to an offline subscriber), sessions in no room first, and
+  admits the new one. A connected session is never forgotten. SPEC section 8 describes the rule;
+  no client change is needed. A process that comes back to a forgotten session continues its
+  cursors after the one it holds, so an old cursor cannot drop a message it never received, and
+  the newcomer never takes the forgotten session's name. Separately, a revocation no longer
+  stops partway when a lease of the revoked device goes to a waiter on that same device: such a
+  waiter is skipped. Closes #225. By @distronode-com in #245.
+- **Relay: a forgotten session's id stays with its device.** Once the relay had forgotten a
+  session, another device could claim that session's id and receive the receipts still routed by
+  it. A forgotten session's id is now bound to its device until those receipts can no longer
+  arrive, and until then only that device, while it is still in the mesh, may use it again. The
+  relay database gains a table for this (schema step 5, additive, so an older relay still runs on
+  it); ids the relay forgot before the upgrade are not bound. Found in the release review. By
+  @distronode-com in #254.
+- Relay: a session that watched its own lease no longer stops its own teardown when it ends or
+  its device is revoked. On the Workers relay, telling it about the lease wrote to a socket that
+  was already closing, which threw. Found in the release review. By @distronode-com in #255.
+- **Relay: connected sessions hear when the expiry sweep forgets a session.** When the relay's
+  periodic expiry sweep forgot a session that had been offline for 24 hours, connected sessions
+  were not told, so it stayed in their `peers` list (and could be offered as an address, then
+  answered `unknown`) until something else changed the list. The sweep now sends every connected
+  session a new `peers` list when it forgets one (SPEC section 7). Closes #246. By @daocuong11 in
+  #247.
+- **Windows: a take no longer fails with `EPERM` on the spool cursor.** Taking an item could
+  fail on the rename of `spool/cursor`, so the item stayed unread and no `delivered` receipt went
+  out. Windows refuses to rename a file over one that is open, and the session itself kept its
+  cursor open: it reads it on every housekeeping pass, every look for an item and every take,
+  and on a busy machine those reads overlapped through every retry of the rename. Reads and
+  writes of the cursor now take turns within the process, so the rename waits only for a reader
+  in another process, and two spools of one process can no longer move the cursor back. Closes
+  #238. By @distronode-com in #248.
+- **`wim held resume` says when the items from a device are policy holds it does not release**,
+  and names the commands that decide them. Closes #214. By @daocuong11 in #222.
+- **Invisible characters in received file names are replaced.** Zero-width, bidirectional
+  control, line separator and paragraph separator characters in a transmitted file name become
+  underscores, so a name cannot hide or reorder what it shows. Closes #215. By @pollychen-lab in
+  #217.
+- **`wim held resume` makes 14 file calls per released item, down from 27**, which matters most
+  on Windows, where each one is slow. Refs #195. By @distronode-com in #208.
+- VS Code: the Held view's approve and refuse dialog lists at most 10 items (the first five and
+  the last five). Before, a large set (217 in the report) made the dialog taller than the screen
+  and pushed its buttons out of reach. A new Show all button opens every item in an editor and
+  decides nothing. The decision still covers the whole set. Refs #210. By @distronode-com in #211.
 - A session stopped while its connection was becoming ready (a tab closed as it connected)
-  closed the link before its card went out, so its device's prekey never reached the relay
-  and a peer's direct send to that offline session was refused with "no current prekey". The
-  stop now waits for that ready, and its card, first (#224).
-- **A timing flake in the relay's rendezvous sweep test.** The test read the clock after the
-  store round trip, so a round trip longer than its 50 ms slack failed the "never sooner than a
-  second" bound. The clock now stands still for the request, so the test checks the alarm is
-  exactly a second after the store, on every run (#239).
+  closed the link before its card went out, so its device's prekey never reached the relay and a
+  peer's direct send to that offline session was refused with "no current prekey". The stop now
+  waits for that ready, and its card, first. Closes #224. By @distronode-com in #230.
+- A timing flake in the relay's rendezvous sweep test: the clock now stands still for the
+  request, so the test checks the alarm is exactly a second after the store, on every run.
+  Closes #239. By @distronode-com in #244.
+
+### Documentation
+
+- **A README for `packages/relay-core`**: what each module does, who builds on it, and how to
+  run its tests. Closes #213. By @daocuong11 in #232, with the review's wording suggestions
+  applied in #249.
+- Every source file carries SPDX licence headers, checked by a new REUSE lint job, and
+  CONTRIBUTING points newcomers at good first issues. By @distronode-com in #216.
+- The bot README says to run the bot on a dedicated identity that can only invoke the model. By
+  @distronode-com in #209.
+- The README links the Product Hunt launch and the published security advisories. By
+  @distronode-com in #201.
+
+### Dependencies
+
+- The lockfiles move off the cross-spawn, minimatch and ws advisories. Closes #240. By
+  @distronode-com in #242.
+- Dependency and workflow updates from `dependabot[bot]`: #203, #204, #205, #206, #218, #219,
+  #220, #221, #226, #227, #228, #229, #233, #234, #235 and #236, and #237 (landed in #251, which
+  also pins `ws` exactly and leaves one copy of it in the client bundle: 5.85 MB, was 6.11 MB).
+
+### New Contributors
+
+- @pollychen-lab made their first contribution in #217.
+- @daocuong11 made their first contribution in #222.
 
 ## [1.0.3] - 2026-11-18
 
@@ -1707,7 +1791,8 @@ The first pre-release. The wire format and the commands may still change before 
   MCP clients (`docs/peers.md`), the threat model (`SECURITY-MODEL.md`), and the hosted relay's
   terms (`docs/hosted-relay.md`).
 
-[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.1.0
 [1.0.3]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.0.3
 [1.0.2]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.0.2
 [1.0.1]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.0.1
