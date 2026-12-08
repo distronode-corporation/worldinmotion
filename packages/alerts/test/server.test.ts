@@ -2,12 +2,13 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHmac } from "node:crypto";
 import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { AlertsServer, MAX_BODY_BYTES, MAX_IN_FLIGHT, parseBody, type AlertsServerOptions } from "../src/server.ts";
+import { AlertsServer, MAX_BODY_BYTES, MAX_IN_FLIGHT, MAX_SENTRY_BODY_BYTES, parseBody, SENTRY_PATH, SENTRY_REPLAY_MS, type AlertsServerOptions } from "../src/server.ts";
 import { RELAYED_LINE } from "../src/text.ts";
-import { amPayload, grafanaPayload, Recorder, selfSignedTls, TOKEN, until } from "./helpers.ts";
+import { amPayload, eventAlert, grafanaPayload, metricAlert, Recorder, SENTRY_SECRET, selfSignedTls, TOKEN, until } from "./helpers.ts";
 
 async function setup(opts: Partial<AlertsServerOptions> = {}) {
   const io = new Recorder();
@@ -226,5 +227,99 @@ describe("parseBody", () => {
     expect(parseBody(new TextEncoder().encode('{"a":1}'))).toEqual({ a: 1 });
     expect(parseBody(new Uint8Array([0xc3]))).toBeUndefined();
     expect(parseBody(new TextEncoder().encode('{"a":1,"a":2}'))).toBeUndefined();
+  });
+});
+
+describe("the Sentry endpoint", () => {
+  async function sentrySetup(opts: Partial<AlertsServerOptions> = {}) {
+    let now = 1_000_000;
+    const s = await setup({ sentrySecret: SENTRY_SECRET, now: () => now, ...opts });
+    const send = async (body: string | Uint8Array, o: { resource?: string | null; signature?: string | null; type?: string } = {}) => {
+      const headers: Record<string, string> = { "content-type": o.type ?? "application/json", "sentry-hook-timestamp": "1700000000", "request-id": "r1" };
+      if (o.resource !== null) headers["sentry-hook-resource"] = o.resource ?? "metric_alert";
+      if (o.signature !== null) headers["sentry-hook-signature"] = o.signature ?? createHmac("sha256", SENTRY_SECRET).update(body).digest("hex");
+      const res = await fetch(`${s.url}${SENTRY_PATH}`, { method: "POST", headers, body });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    return { ...s, send, advance: (ms: number) => (now += ms) };
+  }
+
+  it("delivers a signed metric alert and a signed issue alert, marked as relayed, without the bearer token", async () => {
+    const { io, send } = await sentrySetup();
+    expect(await send(JSON.stringify(metricAlert()))).toEqual({ status: 200, body: { t: "alerts.sent", delivered: true, results: [{ to: "ops@laptop", status: "routed" }] } });
+    expect((await send(JSON.stringify(eventAlert()), { resource: "event_alert" })).status).toBe(200);
+    expect(io.sent.map((t) => t.split("\n").slice(0, 2))).toEqual([
+      [RELAYED_LINE, "[CRITICAL] Sentry metric alert, rule Too many errors"],
+      [RELAYED_LINE, "[TRIGGERED] Sentry issue alert, rule Very Important Alert!"],
+    ]);
+  });
+
+  it("refuses an unsigned or badly signed request before parsing it, and delivers nothing", async () => {
+    const { io, send } = await sentrySetup();
+    const body = JSON.stringify(metricAlert());
+    for (const signature of [null, "", "0".repeat(64), createHmac("sha256", "wrong-secret-0123456789").update(body).digest("hex")]) {
+      expect(await send(body, { signature })).toEqual({ status: 401, body: { error: "unauthorized" } });
+    }
+    // Signed over other bytes than the ones sent: refused, even though both parse to the same JSON.
+    expect((await send(`${body}\n`, { signature: createHmac("sha256", SENTRY_SECRET).update(body).digest("hex") })).status).toBe(401);
+    // Garbage that is not even JSON is refused as unsigned, not as malformed.
+    expect((await send("{", { signature: "x" })).status).toBe(401);
+    expect(io.sent).toEqual([]);
+  });
+
+  it("acknowledges and drops the resources it does not relay", async () => {
+    const { io, send } = await sentrySetup();
+    for (const resource of ["installation", "issue", "error", "comment", null]) {
+      expect(await send(JSON.stringify({ action: "created", data: {} }), { resource })).toEqual({ status: 200, body: { t: "alerts.ignored" } });
+    }
+    expect(io.sent).toEqual([]);
+  });
+
+  it("refuses a signed body that does not fit, or is not strict JSON", async () => {
+    const { io, send } = await sentrySetup();
+    expect((await send(JSON.stringify({ action: "critical" }))).body).toEqual({ error: "malformed" });
+    expect((await send('{"action":"critical","action":"resolved"}')).status).toBe(400);
+    expect((await send(new Uint8Array([0xff]))).status).toBe(400);
+    expect((await send(JSON.stringify(eventAlert()), { resource: "metric_alert" })).status).toBe(400);
+    expect(io.sent).toEqual([]);
+  });
+
+  it("delivers a replayed body once, for a day, and again when the first delivery failed", async () => {
+    const { io, send, advance } = await sentrySetup();
+    const body = JSON.stringify(metricAlert());
+    expect((await send(body)).body.t).toBe("alerts.sent");
+    expect(await send(body)).toEqual({ status: 200, body: { t: "alerts.duplicate" } });
+    expect(io.sent).toHaveLength(1);
+    advance(SENTRY_REPLAY_MS);
+    expect((await send(body)).body.t).toBe("alerts.sent");
+    expect(io.sent).toHaveLength(2);
+    const other = JSON.stringify(metricAlert({ action: "resolved" }));
+    io.error = new Error("relay unreachable");
+    expect((await send(other)).status).toBe(502);
+    io.error = undefined;
+    expect((await send(other)).body.t).toBe("alerts.sent");
+    expect(io.sent).toHaveLength(3);
+  });
+
+  it("filters by severity, withholds secret-shaped text, and takes a body over the Alertmanager limit", async () => {
+    const { io, send } = await sentrySetup({ minSeverity: "critical" });
+    expect((await send(JSON.stringify(metricAlert({ action: "warning" })))).body).toEqual({ t: "alerts.filtered", filtered: 1 });
+    const key = `sk-ant-${"x".repeat(40)}`;
+    expect((await send(JSON.stringify(eventAlert({ level: "fatal", title: `boom ${key}` })), { resource: "event_alert" })).status).toBe(200);
+    expect(io.sent).toEqual([`${RELAYED_LINE}\nSentry issue alert: withheld by wim alerts, because its text looks like it carries a credential (anthropic_api_key). Check the alert at its source.`]);
+    // Nor the client secret, whatever its shape.
+    expect((await send(JSON.stringify(metricAlert({ description_text: `secret ${SENTRY_SECRET}` })))).status).toBe(200);
+    expect(io.sent[1]).toContain("(wim_alerts_own_secret)");
+    const big = JSON.stringify(eventAlert({ level: "fatal", breadcrumbs: "b".repeat(MAX_BODY_BYTES) }));
+    expect((await send(big, { resource: "event_alert" })).status).toBe(200);
+    expect((await send("x".repeat(MAX_SENTRY_BODY_BYTES + 1))).status).toBe(413);
+    expect((await send(JSON.stringify(metricAlert()), { type: "text/plain" })).status).toBe(415);
+  });
+
+  it("is not served without a client secret, and needs POST", async () => {
+    const plain = await setup();
+    expect((await plain.post(JSON.stringify(metricAlert()), { path: SENTRY_PATH, auth: null })).status).toBe(404);
+    const { url } = await sentrySetup();
+    expect((await fetch(`${url}${SENTRY_PATH}`)).status).toBe(405);
   });
 });

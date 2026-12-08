@@ -1,8 +1,8 @@
 # @worldinmotion/alerts
 
 `wim alerts`: a worldinmotion mesh peer that receives alert webhooks from Prometheus
-Alertmanager and Grafana and delivers each alert group to one session or room, end-to-end
-encrypted, as one message. Agents in the mesh then see an alert within seconds, and can check it
+Alertmanager, Grafana and Sentry and delivers each alert (or alert group) to one session or room,
+end-to-end encrypted, as one message. Agents in the mesh then see an alert within seconds, and can check it
 and fix it or raise it to a person, without anyone writing glue.
 
 ## Running it
@@ -18,7 +18,8 @@ wim alerts serve --to '#alerts'
 ```
 wim alerts serve --to <session@device | #room> [--listen 127.0.0.1:9095]
                  [--min-severity info|warning|error|critical]
-                 [--token-env WIM_ALERTS_TOKEN] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
+                 [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME]
+                 [--tls-cert <pem> --tls-key <pem>] [--as <name>]
 wim alerts test [--url http://127.0.0.1:9095] [--token-env WIM_ALERTS_TOKEN]
 ```
 
@@ -31,6 +32,7 @@ room on its first alert, and runs until Ctrl-C. Its log goes to stderr.
 | `--listen` | `127.0.0.1:9095` | `host:port`; the host is an IP address or `localhost`. Port `0` picks a free one. |
 | `--min-severity` | `info` | Alerts below this level are not sent. |
 | `--token-env` | `WIM_ALERTS_TOKEN` | The environment variable holding the bearer token, at least 16 characters. |
+| `--sentry-secret-env` | none | The environment variable holding the Sentry integration's client secret. Turns on `/sentry`. |
 | `--tls-cert`, `--tls-key` | none | PEM files. Required to listen beyond loopback, where the token would otherwise cross the network in the clear. |
 
 ## Endpoints
@@ -39,12 +41,14 @@ room on its first alert, and runs until Ctrl-C. Its log goes to stderr.
 |---|---|
 | `POST /alertmanager` | Alertmanager's webhook payload, version 4 |
 | `POST /grafana` | Grafana's webhook contact point payload (the same shape, version 1) |
+| `POST /sentry` | Sentry's issue and metric alert webhooks, with `--sentry-secret-env` only |
 
-Both need `Authorization: Bearer <token>` and `Content-Type: application/json`. The answer is
+The first two need `Authorization: Bearer <token>`; `/sentry` needs a valid
+`Sentry-Hook-Signature` instead (below). All three need `Content-Type: application/json`. The answer is
 `200` with what the mesh said about the message (`{"t": "alerts.sent", "delivered": true,
 "results": [{"to": "ops@laptop", "status": "routed"}]}`), `200` with `{"t": "alerts.filtered",
 "filtered": 2}` when the severity filter left nothing to send, or an error: `401` (no token or a
-wrong one), `400` (`malformed`), `404`, `405`, `413` (over 1 MiB), `415`, `502` (the mesh did not
+wrong one), `400` (`malformed`), `404`, `405`, `413` (over 1 MiB, or 4 MiB for Sentry), `415`, `502` (the mesh did not
 take the message, or no recipient accepted it, as for an unknown session or a room with no
 members: `{"error": "not_delivered", "results": [...]}`; Alertmanager and Grafana retry) or `503`
 (busy; retry).
@@ -89,6 +93,37 @@ contactPoints:
           maxAlerts: '20'
 ```
 
+## Sentry
+
+Sentry cannot send a bearer token, so `/sentry` checks each request's signature instead.
+
+1. In Sentry, Settings, Developer Settings, Custom Integrations: create an internal integration.
+   Its webhook URL is the receiver's `/sentry` path as Sentry reaches it: Sentry posts from the
+   internet over HTTPS, so put a TLS reverse proxy in front of the loopback listener (or listen
+   beyond loopback with `--tls-cert` and `--tls-key`). Turn on Alert Action.
+2. Put the integration's client secret in an environment variable, and name it:
+   `wim alerts serve --to '#alerts' --sentry-secret-env SENTRY_CLIENT_SECRET`.
+3. In each issue alert or metric alert rule, add the action "Send a notification via" the
+   integration.
+
+What arrives:
+
+- **Issue alerts** (`Sentry-Hook-Resource: event_alert`): the rule, the event's title, level,
+  environment and culprit, and its link. `--min-severity` compares the event's level.
+- **Metric alerts** (`metric_alert`): `critical`, `warning` or `resolved`, with the rule's name,
+  the description and the link. `--min-severity` compares `critical` and `warning`; `resolved` is
+  always sent.
+- Any other resource the integration is subscribed to (`installation`, `issue`, `comment`, ...) is
+  answered `200` and dropped.
+
+The check: `Sentry-Hook-Signature` must be the HMAC-SHA256 hex digest of the request body, exactly
+as received, keyed with the client secret, compared in constant time before the body is parsed.
+A request without it, or with a wrong one, gets `401` and nothing from it is relayed. Sentry's
+`Sentry-Hook-Timestamp` header is not covered by the signature, so it proves nothing about when a
+request was made; instead each signed body is delivered once, and the same body again within 24
+hours is answered `200` (`alerts.duplicate`) without being sent. That memory is in the process
+only, so a restart forgets it.
+
 ## What a message looks like
 
 One message per alert group, at most 16 KiB (its first line included) and 20 alerts (the rest are
@@ -131,7 +166,8 @@ not make it go quiet.
   logged, never the text.
 - **The token** is read from the environment (printable ASCII, no spaces, at least 16
   characters), compared in constant time before the body is read, never logged (every log line
-  passes through a redactor) and never put in a message.
+  passes through a redactor) and never put in a message. So is the
+  Sentry client secret, which checks a signature instead.
 - **Hostile input:** a body is at most 1 MiB, strict UTF-8, JSON with no duplicate keys, and must
   fit the webhook format; anything else is refused without quoting it. At most 16 requests are
   handled at once, and a request must arrive whole within 30 seconds.

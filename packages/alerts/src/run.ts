@@ -17,6 +17,8 @@ export interface AlertsConfig {
   tokenEnv: string;
   /** PEM files, for a listener beyond loopback. */
   tls?: { certPath: string; keyPath: string };
+  /** The environment variable holding the Sentry integration's client secret; turns on `/sentry`. */
+  sentrySecretEnv?: string;
 }
 
 /**
@@ -36,12 +38,13 @@ export interface RunningAlerts {
 }
 
 /**
- * Reads the token, then starts the receiver. Every log line passes through a redactor for the
- * token, so not even an error that quotes a request can print it.
+ * Reads the token (and the Sentry secret), then starts the receiver. Every log line passes through
+ * a redactor for both, so not even an error that quotes a request can print them.
  */
 export async function startAlerts(config: AlertsConfig, io: AlertsIO, env: Record<string, string | undefined>): Promise<RunningAlerts> {
   const token = readSecret(env, config.tokenEnv);
-  const redact = redactor([token]);
+  const sentrySecret = config.sentrySecretEnv === undefined ? undefined : readSecret(env, config.sentrySecretEnv);
+  const redact = redactor(sentrySecret === undefined ? [token] : [token, sentrySecret]);
   const tls = config.tls === undefined ? undefined : await readTls(config.tls);
   const server = new AlertsServer({
     io: { deliver: (text) => io.deliver(text), log: (line) => io.log(redact(line)) },
@@ -50,6 +53,7 @@ export async function startAlerts(config: AlertsConfig, io: AlertsIO, env: Recor
     port: config.listen.port,
     minSeverity: config.minSeverity,
     ...(tls === undefined ? {} : { tls }),
+    ...(sentrySecret === undefined ? {} : { sentrySecret }),
   });
   const { url } = await server.start();
   return { url, close: () => server.close() };

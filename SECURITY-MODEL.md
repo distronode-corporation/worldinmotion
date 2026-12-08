@@ -1807,14 +1807,22 @@ that wim holds the agent's controls, so its edges are these.
 
 ### 7.9 Alert webhooks (`wim alerts`)
 
-`wim alerts serve` turns alert webhooks (Alertmanager's version 4 payload, and Grafana's webhook
-contact point) into mesh messages from its own session. Whoever can make an alert fire, or reach
+`wim alerts serve` turns alert webhooks (Alertmanager's version 4 payload, Grafana's webhook
+contact point, and Sentry's issue and metric alerts) into mesh messages from its own session. Whoever can make an alert fire, or reach
 the receiver with its token, writes text that agents read, so:
 
 - **Every request needs the bearer token**, compared in constant time (both sides hashed first)
   before the body is read. The token is read from an environment variable, never logged (log lines
   pass through a redactor) and never put in a message. The receiver binds `127.0.0.1` by default;
   beyond loopback it needs TLS, so the token never crosses a network in the clear.
+- **Sentry signs instead.** It cannot send a bearer token, so `/sentry` exists only with the
+  integration's client secret, and each request must carry `Sentry-Hook-Signature`, the
+  HMAC-SHA256 of the raw body under that secret, checked in constant time before the body is
+  parsed. An unsigned or badly signed request is refused. The signature does not cover Sentry's
+  timestamp header, so a captured request stays valid; the receiver delivers each signed body once
+  within 24 hours (in memory, so a restart forgets), which leaves a replay after that, or after a
+  restart, as a repeat of an alert Sentry really sent. Before the signature is checked, anyone who
+  can reach `/sentry` can make the receiver read up to 4 MiB per request, 16 at a time.
 - **The body is hostile input**: at most 1 MiB, strict UTF-8, JSON with no duplicate keys, and it
   must fit the webhook format; a refusal never quotes it. Nothing in it is evaluated. Each value is
   folded to one line, hidden characters made visible, and cut; a link is shown only when it is
