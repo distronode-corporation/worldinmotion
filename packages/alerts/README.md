@@ -15,15 +15,17 @@ Make the bearer token once and keep it in a file only you can read, so every she
 Alertmanager's credentials file, below) uses the same value:
 
 ```sh
-install -m 0600 /dev/null ~/.wim-alerts-token.new
-openssl rand -hex 32 > ~/.wim-alerts-token.new
-mv ~/.wim-alerts-token.new ~/.wim-alerts-token
+# Once: a token only if there is none yet, in a file made 0600 before anything is written to it.
+[ -e ~/.wim-alerts-token ] || { install -m 0600 /dev/null ~/.wim-alerts-token.new &&
+  openssl rand -hex 32 > ~/.wim-alerts-token.new && mv ~/.wim-alerts-token.new ~/.wim-alerts-token; }
+chmod 600 ~/.wim-alerts-token
+# In each shell that runs wim alerts:
 export WIM_ALERTS_TOKEN="$(cat ~/.wim-alerts-token)"
 wim alerts serve --to '#alerts'
 ```
 
-(The file is created with mode 0600 before the token is written, then moved into place, so the
-token is never readable by anyone else, even when the setup is run again over an older file.)
+Running it again keeps the token, so Alertmanager's copy stays valid, and a failed `openssl` never
+replaces it. To rotate, delete the file, run it again, and copy the new one to Alertmanager.
 
 ```
 wim alerts serve --to <session@device | #room> [--listen 127.0.0.1:9095]
