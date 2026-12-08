@@ -41,7 +41,9 @@ check an alert and fix it or raise it to a person without anyone writing glue.
   a day (in memory, up to 10,000 bodies) and acknowledges a replay of it without sending it
   again; a restart, or that many newer alerts, forgets a body. Sentry does not retry a webhook to
   an internal integration, so a Sentry alert the mesh does not take at once is kept and tried
-  again every 30 seconds for up to a day (in memory, at most 100). Closes #258. By
+  again every 30 seconds for up to a day. Both are in memory: a restart loses what is kept, and
+  forgets what was delivered, so a replay after it is delivered again. Past 100 kept alerts the
+  answer is `502` and the alert is lost, since Sentry will not send it again. Closes #258. By
   @distronode-com in #261 and #265.
 
 ### Fixed

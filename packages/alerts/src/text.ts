@@ -60,6 +60,11 @@ function moreLine(more: number, truncatedBySender: number): string {
  * first line included, stays within the bound.
  */
 export function compose(header: string[], blocks: string[][], truncatedBySender = 0): string {
+  return composeParts(header, blocks, truncatedBySender).text;
+}
+
+/** `compose`, and how many of the blocks it listed (the first `listed`). */
+export function composeParts(header: string[], blocks: string[][], truncatedBySender = 0): { text: string; listed: number } {
   const lines = [RELAYED_LINE, ...header];
   let listed = 0;
   for (const block of blocks) {
@@ -71,7 +76,7 @@ export function compose(header: string[], blocks: string[][], truncatedBySender 
   }
   const more = blocks.length - listed + truncatedBySender;
   if (more > 0) lines.push(moreLine(more, truncatedBySender));
-  return lines.join("\n");
+  return { text: lines.join("\n"), listed };
 }
 
 /**

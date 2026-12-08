@@ -12,7 +12,7 @@ can reach over HTTPS (`wim join` that machine to the mesh first), so the alerts 
 of your agents' devices.
 
 ```sh
-export WIM_ALERTS_TOKEN="$(openssl rand -hex 32)"   # the bearer token, only ever in the environment
+export WIM_ALERTS_TOKEN="$(openssl rand -hex 32)"   # the bearer token: here, and in Alertmanager's credentials file
 wim alerts serve --to '#alerts'
 ```
 
@@ -57,11 +57,13 @@ answered `202` (`alerts.kept`) and tried again by the receiver (below).
 
 ## Alertmanager
 
-Alertmanager reads the token from a file, so write the same value there, readable by Alertmanager
-only (its user is often `alertmanager` or `prometheus`; use the one it runs as):
+Alertmanager reads the token from a file (`credentials_file`), so write the same value there,
+readable by Alertmanager only. Set `AM_GROUP` to the group Alertmanager runs as (often
+`alertmanager` or `prometheus`):
 
 ```sh
-install -m 0640 -o root -g alertmanager /dev/null /etc/alertmanager/wim-alerts-token
+AM_GROUP=alertmanager
+install -m 0640 -o root -g "$AM_GROUP" /dev/null /etc/alertmanager/wim-alerts-token
 printf '%s' "$WIM_ALERTS_TOKEN" > /etc/alertmanager/wim-alerts-token
 ```
 

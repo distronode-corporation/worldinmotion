@@ -126805,6 +126805,9 @@ function moreLine(more, truncatedBySender) {
   return `...and ${more} more${truncatedBySender > 0 ? ` (${truncatedBySender} cut by the sender)` : ""}`;
 }
 function compose(header3, blocks, truncatedBySender = 0) {
+  return composeParts(header3, blocks, truncatedBySender).text;
+}
+function composeParts(header3, blocks, truncatedBySender = 0) {
   const lines = [RELAYED_LINE, ...header3];
   let listed3 = 0;
   for (const block2 of blocks) {
@@ -126816,7 +126819,7 @@ function compose(header3, blocks, truncatedBySender = 0) {
   }
   const more = blocks.length - listed3 + truncatedBySender;
   if (more > 0) lines.push(moreLine(more, truncatedBySender));
-  return lines.join("\n");
+  return { text: lines.join("\n"), listed: listed3 };
 }
 function refuseSecrets(text2, what2, own2 = [], scan = []) {
   const all = [text2, ...scan].join("\n");
@@ -126881,7 +126884,8 @@ function renderWebhook(w, min) {
   const what2 = `${source2} alert group [${counts}]`;
   const header3 = [`[${counts}] ${source2} alert, receiver ${oneLine(w.receiver)}`];
   const blocks = kept.map(block);
-  return { text: compose(header3, blocks.map((b5) => b5.lines), w.truncatedAlerts), what: what2, scan: [w.receiver, ...blocks.flatMap((b5) => b5.raw)] };
+  const { text: text2, listed: listed3 } = composeParts(header3, blocks.map((b5) => b5.lines), w.truncatedAlerts);
+  return { text: text2, what: what2, scan: [w.receiver, ...blocks.slice(0, listed3).flatMap((b5) => b5.raw)] };
 }
 
 // ../alerts/src/auth.ts
@@ -127116,6 +127120,7 @@ var AlertsServer = class {
   kept = [];
   retryTimer;
   retrying;
+  closing = false;
   server;
   inflight = 0;
   sentryInflight = 0;
@@ -127158,6 +127163,7 @@ var AlertsServer = class {
     return { url: `${tls3 === void 0 ? "http" : "https"}://${urlHost}:${port}`, port };
   }
   async close() {
+    this.closing = true;
     clearInterval(this.retryTimer);
     await this.retrying;
     const server = this.server;
@@ -127210,7 +127216,7 @@ var AlertsServer = class {
     const alert = parseSentry(resource, parseBody(body2));
     if (alert === void 0) return reply2(res, 400, { error: "malformed" });
     const key3 = ReplayGuard.key(body2);
-    if (!this.replay.claim(key3)) return reply2(res, 200, { t: "alerts.duplicate" });
+    if (this.kept.some((k5) => k5.key === key3) || !this.replay.claim(key3)) return reply2(res, 200, { t: "alerts.duplicate" });
     return this.relay(res, renderSentry(alert, this.opts.minSeverity), key3);
   }
   /**
@@ -127223,6 +127229,7 @@ var AlertsServer = class {
   }
   async retryPass() {
     for (const k5 of [...this.kept]) {
+      if (this.closing) return;
       if (this.now() >= k5.until) {
         this.kept.splice(this.kept.indexOf(k5), 1);
         this.replay.release(k5.key);

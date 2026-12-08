@@ -140,6 +140,7 @@ export class AlertsServer {
   private readonly kept: Kept[] = [];
   private retryTimer?: NodeJS.Timeout;
   private retrying?: Promise<void>;
+  private closing = false;
   private server?: Server;
   private inflight = 0;
   private sentryInflight = 0;
@@ -190,6 +191,9 @@ export class AlertsServer {
   }
 
   async close(): Promise<void> {
+    // A pass in progress stops after the delivery it is waiting on, so a slow mesh cannot hold
+    // shutdown for every kept alert in turn.
+    this.closing = true;
     clearInterval(this.retryTimer);
     await this.retrying;
     const server = this.server;
@@ -248,7 +252,8 @@ export class AlertsServer {
     const alert = parseSentry(resource, parseBody(body));
     if (alert === undefined) return reply(res, 400, { error: "malformed" });
     const key = ReplayGuard.key(body);
-    if (!this.replay.claim(key)) return reply(res, 200, { t: "alerts.duplicate" });
+    // A kept body is a duplicate too, even once the replay memory has let its key go.
+    if (this.kept.some((k) => k.key === key) || !this.replay.claim(key)) return reply(res, 200, { t: "alerts.duplicate" });
     return this.relay(res, renderSentry(alert, this.opts.minSeverity), key);
   }
 
@@ -263,6 +268,7 @@ export class AlertsServer {
 
   private async retryPass(): Promise<void> {
     for (const k of [...this.kept]) {
+      if (this.closing) return;
       if (this.now() >= k.until) {
         this.kept.splice(this.kept.indexOf(k), 1);
         this.replay.release(k.key);

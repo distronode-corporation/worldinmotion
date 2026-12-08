@@ -7,7 +7,7 @@ import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { AlertsServer, MAX_BODY_BYTES, MAX_IN_FLIGHT, MAX_SENTRY_BODY_BYTES, MAX_SENTRY_IN_FLIGHT, parseBody, SENTRY_PATH, SENTRY_QUEUE_MAX, SENTRY_REPLAY_MS, SENTRY_RETRY_FOR_MS, type AlertsServerOptions } from "../src/server.ts";
-import { RELAYED_LINE } from "../src/text.ts";
+import { MAX_LISTED, RELAYED_LINE } from "../src/text.ts";
 import { amPayload, eventAlert, grafanaPayload, metricAlert, Recorder, SENTRY_SECRET, selfSignedTls, TOKEN, until } from "./helpers.ts";
 
 /**
@@ -160,6 +160,16 @@ describe("the receiver", () => {
     expect(io.sent).toHaveLength(1);
     expect(io.sent[0]).toContain("(github_token)");
     expect(io.sent[0]).not.toContain("ghp_");
+  });
+
+  it("leaves a credential in an alert the message leaves out to the cut, not to the refusal", async () => {
+    const { io, post } = await setup();
+    const listed = Array.from({ length: MAX_LISTED }, (_, i) => ({ status: "firing", labels: { alertname: `A${i}` } }));
+    const unseen = { status: "firing", labels: { alertname: "Unseen" }, annotations: { summary: `ghp_${"A".repeat(36)}` } };
+    expect((await post(JSON.stringify(amPayload({ alerts: [...listed, unseen] })))).status).toBe(200);
+    expect(io.sent[0]).not.toContain("withheld");
+    expect(io.sent[0]).not.toContain("ghp_");
+    expect(io.sent[0]!.endsWith("...and 1 more")).toBe(true);
   });
 
   it("never relays its own token, whatever its shape", async () => {
@@ -372,6 +382,34 @@ describe("the Sentry endpoint", () => {
     expect(server.keptForRetry).toBe(SENTRY_QUEUE_MAX);
     io.error = undefined;
     expect((await send(over)).body.t).toBe("alerts.sent");
+  });
+
+  it("answers a kept body as a duplicate even once the replay memory has let it go", async () => {
+    const { io, server, send, advance } = await sentrySetup();
+    const body = JSON.stringify(metricAlert());
+    io.error = new Error("relay unreachable");
+    expect((await send(body)).status).toBe(202);
+    advance(SENTRY_REPLAY_MS);
+    io.error = undefined;
+    expect((await send(body)).body).toEqual({ t: "alerts.duplicate" });
+    expect(io.sent).toEqual([]);
+    expect(server.keptForRetry).toBe(1);
+  });
+
+  it("stops a retry pass at close, after the delivery it is waiting on", async () => {
+    const { io, server, send } = await sentrySetup();
+    io.error = new Error("relay unreachable");
+    expect((await send(JSON.stringify(metricAlert({ description_title: "one" })))).status).toBe(202);
+    expect((await send(JSON.stringify(metricAlert({ description_title: "two" })))).status).toBe(202);
+    io.error = undefined;
+    let open!: () => void;
+    io.gate = new Promise<void>((r) => (open = r));
+    const pass = server.retryKept();
+    const closing = server.close();
+    open();
+    await Promise.all([pass, closing]);
+    expect(io.sent).toHaveLength(1);
+    expect(server.keptForRetry).toBe(1);
   });
 
   it("tries kept alerts on its own timer, and stops it on close", async () => {

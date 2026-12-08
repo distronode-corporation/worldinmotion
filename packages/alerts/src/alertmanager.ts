@@ -4,7 +4,7 @@
 
 import { z } from "zod";
 import { passes, type Severity } from "./severity.ts";
-import { compose, LONG_MAX, link, oneLine } from "./text.ts";
+import { composeParts, LONG_MAX, link, oneLine } from "./text.ts";
 
 /** Most alerts one payload may carry; more is refused as malformed rather than half read. */
 export const MAX_ALERTS = 1000;
@@ -93,5 +93,7 @@ export function renderWebhook(w: Webhook, min: Severity): Rendered {
   const what = `${source} alert group [${counts}]`;
   const header = [`[${counts}] ${source} alert, receiver ${oneLine(w.receiver)}`];
   const blocks = kept.map(block);
-  return { text: compose(header, blocks.map((b) => b.lines), w.truncatedAlerts), what, scan: [w.receiver, ...blocks.flatMap((b) => b.raw)] };
+  const { text, listed } = composeParts(header, blocks.map((b) => b.lines), w.truncatedAlerts);
+  // Only what the message shows: a credential in an alert left out is not relayed either.
+  return { text, what, scan: [w.receiver, ...blocks.slice(0, listed).flatMap((b) => b.raw)] };
 }
