@@ -126805,6 +126805,9 @@ function moreLine(more, truncatedBySender) {
   return `...and ${more} more${truncatedBySender > 0 ? ` (${truncatedBySender} cut by the sender)` : ""}`;
 }
 function compose(header3, blocks, truncatedBySender = 0) {
+  return composeParts(header3, blocks, truncatedBySender).text;
+}
+function composeParts(header3, blocks, truncatedBySender = 0) {
   const lines = [RELAYED_LINE, ...header3];
   let listed3 = 0;
   for (const block2 of blocks) {
@@ -126816,10 +126819,11 @@ function compose(header3, blocks, truncatedBySender = 0) {
   }
   const more = blocks.length - listed3 + truncatedBySender;
   if (more > 0) lines.push(moreLine(more, truncatedBySender));
-  return lines.join("\n");
+  return { text: lines.join("\n"), listed: listed3 };
 }
-function refuseSecrets(text2, what2, own2 = []) {
-  const found2 = [...findSecrets(text2), ...own2.some((s3) => s3 !== "" && text2.includes(s3)) ? ["wim_alerts_own_secret"] : []];
+function refuseSecrets(text2, what2, own2 = [], scan = []) {
+  const all = [text2, ...scan].join("\n");
+  const found2 = [...findSecrets(all), ...own2.some((s3) => s3 !== "" && all.includes(s3)) ? ["wim_alerts_own_secret"] : []];
   if (found2.length === 0) return { text: text2, refused: [] };
   return {
     text: `${RELAYED_LINE}
@@ -126867,7 +126871,8 @@ function block(a5) {
   if (when.length > 0) lines.push(`  ${when.join(", ")}`);
   const source2 = link(a5.generatorURL);
   if (source2 !== void 0) lines.push(`  source: ${source2}`);
-  return lines;
+  const raw = [name, sev, ...SHOWN_LABELS.map((k5) => a5.labels[k5]), summary, description, source2 === void 0 ? void 0 : a5.generatorURL];
+  return { lines, raw: raw.filter((v) => v !== void 0) };
 }
 function renderWebhook(w, min) {
   const kept = w.alerts.filter((a5) => passes(a5.labels["severity"], min));
@@ -126878,7 +126883,9 @@ function renderWebhook(w, min) {
   const source2 = w.version === "1" ? "Grafana" : "Alertmanager";
   const what2 = `${source2} alert group [${counts}]`;
   const header3 = [`[${counts}] ${source2} alert, receiver ${oneLine(w.receiver)}`];
-  return { text: compose(header3, kept.map(block), w.truncatedAlerts), what: what2 };
+  const blocks = kept.map(block);
+  const { text: text2, listed: listed3 } = composeParts(header3, blocks.map((b5) => b5.lines), w.truncatedAlerts);
+  return { text: text2, what: what2, scan: [w.receiver, ...blocks.slice(0, listed3).flatMap((b5) => b5.raw)] };
 }
 
 // ../alerts/src/auth.ts
@@ -126930,6 +126937,11 @@ function parseListen(text2) {
     throw new Error(`--listen must be host:port, with an IP address or localhost (got ${JSON.stringify(text2)})`);
   }
   return { host, port };
+}
+function requireTlsBeyondLoopback(host, tls3) {
+  if (!isLoopbackHost2(host) && !tls3) {
+    throw new Error(`refusing to listen on ${host} without TLS: the bearer token would cross the network in the clear (use --tls-cert and --tls-key, or a TLS proxy in front of a loopback listener)`);
+  }
 }
 
 // ../alerts/src/server.ts
@@ -127033,7 +127045,12 @@ function renderSentry(s3, min) {
     if (facts.length > 0) lines2.push(`  ${facts.join(", ")}`);
     const url3 = link(event.web_url);
     if (url3 !== void 0) lines2.push(`  source: ${url3}`);
-    return { text: compose([`[TRIGGERED] Sentry issue alert, rule ${oneLine(rule)}`], [lines2]), what: "Sentry issue alert" };
+    const scan2 = [rule, event.title, level, environment2, event.culprit, url3 === void 0 ? void 0 : event.web_url];
+    return {
+      text: compose([`[TRIGGERED] Sentry issue alert, rule ${oneLine(rule)}`], [lines2]),
+      what: "Sentry issue alert",
+      scan: scan2.filter((v) => typeof v === "string")
+    };
   }
   const { action, data } = s3.alert;
   if (action !== "resolved" && !passes(action, min)) return { filtered: 1 };
@@ -127042,7 +127059,8 @@ function renderSentry(s3, min) {
   const url2 = link(data.web_url);
   if (url2 !== void 0) lines.push(`  source: ${url2}`);
   const header3 = `[${action.toUpperCase()}] Sentry metric alert, rule ${oneLine(data.metric_alert.alert_rule.name)}`;
-  return { text: compose([header3], [lines]), what: `Sentry metric alert [${action.toUpperCase()}]` };
+  const scan = [data.metric_alert.alert_rule.name, data.description_title, data.description_text, url2 === void 0 ? void 0 : data.web_url];
+  return { text: compose([header3], [lines]), what: `Sentry metric alert [${action.toUpperCase()}]`, scan: scan.filter((v) => typeof v === "string") };
 }
 
 // ../alerts/src/server.ts
@@ -127054,6 +127072,9 @@ var WEBHOOK_PATHS = ["/alertmanager", "/grafana"];
 var SENTRY_PATH = "/sentry";
 var SENTRY_REPLAY_MS = 24 * 60 * 6e4;
 var SENTRY_REPLAY_MAX = 1e4;
+var SENTRY_RETRY_MS = 3e4;
+var SENTRY_RETRY_FOR_MS = 24 * 60 * 6e4;
+var SENTRY_QUEUE_MAX = 100;
 function reply2(res, status3, body2, headers = {}) {
   res.writeHead(status3, { "content-type": "application/json", ...headers });
   res.end(JSON.stringify(body2));
@@ -127095,16 +127116,26 @@ function parseBody(body2) {
 var AlertsServer = class {
   opts;
   replay;
+  now;
+  kept = [];
+  retryTimer;
+  retrying;
+  closing = false;
   server;
   inflight = 0;
   sentryInflight = 0;
   constructor(opts) {
     this.opts = opts;
-    this.replay = new ReplayGuard({ ttlMs: SENTRY_REPLAY_MS, max: SENTRY_REPLAY_MAX, now: opts.now ?? Date.now });
+    this.now = opts.now ?? Date.now;
+    this.replay = new ReplayGuard({ ttlMs: SENTRY_REPLAY_MS, max: SENTRY_REPLAY_MAX, now: this.now });
   }
   /** Alertmanager and Grafana requests being handled now (Sentry's are `sentryInFlight`). */
   get inFlight() {
     return this.inflight;
+  }
+  /** Sentry alerts kept for another try. */
+  get keptForRetry() {
+    return this.kept.length;
   }
   /** `/sentry` requests being handled now, on their own budget. */
   get sentryInFlight() {
@@ -127113,9 +127144,7 @@ var AlertsServer = class {
   /** Starts listening; returns the URL actually bound. */
   async start() {
     const { host, tls: tls3 } = this.opts;
-    if (!isLoopbackHost2(host) && tls3 === void 0) {
-      throw new Error(`refusing to listen on ${host} without TLS: the bearer token would cross the network in the clear (use --tls-cert and --tls-key, or a TLS proxy in front of a loopback listener)`);
-    }
+    requireTlsBeyondLoopback(host, tls3 !== void 0);
     const onRequest = (req, res) => void this.handle(req, res).catch(() => res.destroy());
     const server = tls3 === void 0 ? createServer2(onRequest) : createTlsServer2({ cert: tls3.cert, key: tls3.key }, onRequest);
     server.headersTimeout = 1e4;
@@ -127125,11 +127154,18 @@ var AlertsServer = class {
       server.listen(this.opts.port, host, () => resolve5());
     });
     this.server = server;
+    if (this.opts.sentrySecret !== void 0) {
+      this.retryTimer = setInterval(() => void this.retryKept(), this.opts.sentryRetryMs ?? SENTRY_RETRY_MS);
+      this.retryTimer.unref();
+    }
     const port = server.address().port;
     const urlHost = host.includes(":") ? `[${host}]` : host;
     return { url: `${tls3 === void 0 ? "http" : "https"}://${urlHost}:${port}`, port };
   }
   async close() {
+    this.closing = true;
+    clearInterval(this.retryTimer);
+    await this.retrying;
     const server = this.server;
     this.server = void 0;
     if (server === void 0) return;
@@ -127180,28 +127216,63 @@ var AlertsServer = class {
     const alert = parseSentry(resource, parseBody(body2));
     if (alert === void 0) return reply2(res, 400, { error: "malformed" });
     const key3 = ReplayGuard.key(body2);
-    if (!this.replay.claim(key3)) return reply2(res, 200, { t: "alerts.duplicate" });
-    return this.relay(res, renderSentry(alert, this.opts.minSeverity), () => this.replay.release(key3));
+    if (this.kept.some((k5) => k5.key === key3) || !this.replay.claim(key3)) return reply2(res, 200, { t: "alerts.duplicate" });
+    return this.relay(res, renderSentry(alert, this.opts.minSeverity), key3);
   }
-  /** Delivers a rendered alert; `failed` runs when the mesh did not take it or no one accepted it, before the 502. */
-  async relay(res, r6, failed) {
+  /**
+   * Tries each kept Sentry alert again, one pass at a time: delivered ones go, and one kept a day
+   * goes with a log line (and its replay key, so Sentry may send it again).
+   */
+  retryKept() {
+    this.retrying ??= this.retryPass().finally(() => this.retrying = void 0);
+    return this.retrying;
+  }
+  async retryPass() {
+    for (const k5 of [...this.kept]) {
+      if (this.closing) return;
+      if (this.now() >= k5.until) {
+        this.kept.splice(this.kept.indexOf(k5), 1);
+        this.replay.release(k5.key);
+        this.opts.io.log(`alerts: ${k5.what} dropped: not delivered within a day`);
+        continue;
+      }
+      const delivery = await this.opts.io.deliver(k5.text).catch(() => void 0);
+      if (delivery?.delivered === true) {
+        this.kept.splice(this.kept.indexOf(k5), 1);
+        this.opts.io.log(`alerts: ${k5.what} delivered on a later try`);
+      }
+    }
+  }
+  /**
+   * Delivers a rendered alert. One the mesh did not take, or no one accepted, is answered 502 so
+   * Alertmanager and Grafana try again; a Sentry one (`sentryKey`) is kept here instead, since
+   * Sentry does not retry, and answered 202, unless the queue is full.
+   */
+  async relay(res, r6, sentryKey) {
     if ("filtered" in r6) return reply2(res, 200, { t: "alerts.filtered", filtered: r6.filtered });
-    const out = refuseSecrets(r6.text, r6.what, [this.opts.token, this.opts.sentrySecret ?? ""]);
+    const out = refuseSecrets(r6.text, r6.what, [this.opts.token, this.opts.sentrySecret ?? ""], r6.scan);
     if (out.refused.length > 0) this.opts.io.log(`alerts: ${r6.what} withheld: its text looks like it carries a credential (${out.refused.join(", ")})`);
     let delivery;
     try {
       delivery = await this.opts.io.deliver(out.text);
     } catch (err) {
       this.opts.io.log(`alerts: ${r6.what} not delivered: ${message(err)}`);
-      failed?.();
-      return reply2(res, 502, { error: "not_delivered" });
+      return this.undelivered(res, r6.what, out.text, sentryKey, []);
     }
     if (!delivery.delivered) {
-      failed?.();
       this.opts.io.log(`alerts: ${r6.what} reached no recipient (${delivery.results.map((x2) => `${x2.to} ${x2.status}`).join(", ") || "no members"})`);
-      return reply2(res, 502, { error: "not_delivered", results: delivery.results });
+      return this.undelivered(res, r6.what, out.text, sentryKey, delivery.results);
     }
     return reply2(res, 200, { t: "alerts.sent", delivered: true, results: delivery.results });
+  }
+  undelivered(res, what2, text2, sentryKey, results) {
+    if (sentryKey !== void 0 && this.kept.length < SENTRY_QUEUE_MAX) {
+      this.kept.push({ text: text2, what: what2, key: sentryKey, until: this.now() + SENTRY_RETRY_FOR_MS });
+      this.opts.io.log(`alerts: ${what2} kept, to be tried again`);
+      return reply2(res, 202, { t: "alerts.kept", results });
+    }
+    if (sentryKey !== void 0) this.replay.release(sentryKey);
+    return reply2(res, 502, { error: "not_delivered", results });
   }
 };
 
@@ -147507,6 +147578,7 @@ async function alerts(ctx) {
     if (config2.sentrySecretEnv === config2.tokenEnv) throw new Error("--sentry-secret-env must name another variable than --token-env");
     readSecret(ctx.env, config2.tokenEnv);
     if (config2.sentrySecretEnv !== void 0) readSecret(ctx.env, config2.sentrySecretEnv);
+    requireTlsBeyondLoopback(config2.listen.host, config2.tls !== void 0);
     if (config2.tls !== void 0) await readTls(config2.tls);
   } catch (error64) {
     throw new SetupError(error64.message);

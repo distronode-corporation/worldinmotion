@@ -1842,8 +1842,11 @@ that agents read, so:
   (section 7.4), and for the receiver's own token and Sentry client secret; if it matches, only a
   line naming the patterns is sent and logged.
 - **Delivery is confirmed or retried.** A message no recipient accepted (an unknown session, a
-  room with no members) is answered `502`, like a failed send, so the sender retries and its own
-  logs show the failure; an alert is not lost behind a `200`.
+  room with no members) is treated like a failed send. Alertmanager and Grafana get `502`, so
+  they retry and their own logs show it; an alert is not lost behind a `200`. Sentry does not
+  retry a webhook to an internal integration, so a Sentry alert is kept by the receiver instead
+  (in memory, at most 100, for up to a day, tried every 30 seconds) and answered `202`; a restart
+  loses what is kept, and a full queue answers `502`.
 - **No deduplication for Alertmanager and Grafana.** Their grouping and repeat intervals decide
   what is sent, so a token holder can send as many messages as it likes, 16 at a time. (`/sentry`
   delivers each signed body once, above.) The recipients' loop breaker (section 7.3) still

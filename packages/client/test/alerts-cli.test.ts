@@ -128,13 +128,15 @@ describe("wim alerts serve and wim alerts test", () => {
       [["alerts", "serve", "--to", "#a", "--listen", "0.0.0.0:0", "--tls-cert", "/nonexistent/c.pem", "--tls-key", "/nonexistent/k.pem"], "ENOENT"],
       [["alerts", "serve", "--to", "#a", "--bogus"], "unknown flag --bogus for wim alerts"],
     ];
+    const dials = relay.dials.length;
     for (const [argv, message] of cases) {
       t.err.length = 0;
       expect(await run(t, ...argv), argv.join(" ")).not.toBe(0);
       expect(t.err.join("\n"), argv.join(" ")).toContain(message);
     }
-    // Refused before connecting: no session was announced.
+    // Refused before connecting: no session was announced, and the relay was never dialled.
     expect(said(t)).not.toContain("alerts running");
+    expect(relay.dials.length).toBe(dials);
     expect(said(t)).not.toContain(TOKEN);
     expect(said(t)).not.toContain(SENTRY_SECRET);
   }, 30_000);

@@ -38,3 +38,13 @@ export function parseListen(text: string): Listen {
   }
   return { host, port };
 }
+
+/**
+ * Refuses a listener beyond loopback without TLS: the bearer token would cross the network in the
+ * clear. Checked by the CLI before anything connects, and by the server itself.
+ */
+export function requireTlsBeyondLoopback(host: string, tls: boolean): void {
+  if (!isLoopbackHost(host) && !tls) {
+    throw new Error(`refusing to listen on ${host} without TLS: the bearer token would cross the network in the clear (use --tls-cert and --tls-key, or a TLS proxy in front of a loopback listener)`);
+  }
+}

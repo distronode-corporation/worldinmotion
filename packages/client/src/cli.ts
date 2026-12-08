@@ -10,7 +10,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { runGateway } from "./run-a2a.ts";
 import { loadConfig as loadGatewayConfig } from "@worldinmotion/a2a";
 import { loadConfig as loadBotConfig, runBot } from "@worldinmotion/bot";
-import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
+import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, requireTlsBeyondLoopback, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
 import { loadConfig as loadCiConfig, runCi } from "@worldinmotion/ci";
 import { b64u, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
@@ -2617,6 +2617,7 @@ async function alerts(ctx: Ctx): Promise<number> {
     // Read before connecting: a missing token or secret, or a bad certificate, must not announce a peer that never runs.
     readSecret(ctx.env, config.tokenEnv);
     if (config.sentrySecretEnv !== undefined) readSecret(ctx.env, config.sentrySecretEnv);
+    requireTlsBeyondLoopback(config.listen.host, config.tls !== undefined);
     if (config.tls !== undefined) await readTls(config.tls);
   } catch (error) {
     throw new SetupError((error as Error).message);
