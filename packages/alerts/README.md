@@ -27,6 +27,10 @@ wim alerts serve --to '#alerts'
 Running it again keeps the token, so Alertmanager's copy stays valid, and a failed `openssl` never
 replaces it.
 
+To run it as a container beside a containerised Alertmanager (where the host's loopback is out
+of reach, so the listener needs TLS), with Sentry through a reverse proxy, see
+[Run wim alerts in Docker](../../docs/alerts-in-docker.md).
+
 To rotate the token, in this order:
 
 1. Stop `wim alerts serve`. A running receiver keeps the token it read at start and answers a new

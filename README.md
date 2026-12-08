@@ -864,7 +864,8 @@ instruction, and withholds text that matches common credential formats (best eff
 secret filter above). Relayed text is held unless the
 recipient's device trusts this one with `--relayed`; `wim alerts serve` names each recipient that
 would hold its alerts when it starts. Configuration snippets for Alertmanager, Grafana and Sentry
-are in [packages/alerts](packages/alerts/README.md).
+are in [packages/alerts](packages/alerts/README.md), and [docs/alerts-in-docker.md](docs/alerts-in-docker.md)
+runs it as a container beside Alertmanager.
 
 ## Self-hosting a relay
 

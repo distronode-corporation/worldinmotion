@@ -13,6 +13,13 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Documentation
+
+- Run wim alerts in Docker ([docs/alerts-in-docker.md](docs/alerts-in-docker.md)): a container
+  beside a containerised Alertmanager, with TLS on the Compose network, the device join, the
+  Alertmanager route (and the catch-all route it needs), Sentry's internal integration and a
+  reverse proxy that exposes only the Sentry path.
+
 ## [1.2.0] - 2026-12-08
 
 1.2.0 brings alerts into the mesh. `wim alerts` receives the alert webhooks that Prometheus
