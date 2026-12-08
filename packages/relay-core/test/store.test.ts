@@ -256,12 +256,36 @@ describe("sql schema", () => {
     expect(st.queue("A", 0)).toHaveLength(1);
   });
 
+  it("adds the retired sids table to a database an older relay wrote, binding nothing it forgot before", () => {
+    const raw = new DatabaseSync(":memory:");
+    const db = sqlDb(raw);
+    migrate(db);
+    // A database as schema 3 left it: a message from a session that relay already forgot.
+    db.exec("DROP TABLE retired_sids");
+    raw.prepare("UPDATE wim_meta SET v = 3 WHERE k = 'schema'").run();
+    db.exec("INSERT INTO messages (mesh, id, sender, at) VALUES (?, 'm', 'A', 1)", MESH);
+    migrate(db);
+    expect(db.one("SELECT v FROM wim_meta WHERE k = 'schema'")!["v"]).toBe(SCHEMA_VERSION);
+    expect(db.one("SELECT v FROM wim_meta WHERE k = 'reader'")!["v"]).toBe(1);
+    const st = new SqlStore(db, MESH);
+    expect(st.getMessage("m")).toMatchObject({ sender: "A" });
+    expect(st.retiredDevice("A")).toBeUndefined();
+    st.retireSid("A", "d1", 10);
+    st.retireSid("A", "d2", 20);
+    expect(st.retiredDevice("A")).toBe("d2");
+    st.pruneRetired(19);
+    expect(st.retiredDevice("A")).toBe("d2");
+    st.pruneRetired(20);
+    expect(db.all("SELECT sid FROM retired_sids WHERE mesh = ?", MESH)).toEqual([]);
+  });
+
   it("adds the idle table's fired column to a database an older relay wrote, keeping its rows armed", () => {
     const raw = new DatabaseSync(":memory:");
     const db = sqlDb(raw);
     migrate(db);
-    // The idle table as schema 2 left it, with a row an older relay armed.
+    // The idle table as schema 2 left it, with a row an older relay armed (and no later table).
     db.exec("ALTER TABLE idle DROP COLUMN fired");
+    db.exec("DROP TABLE retired_sids");
     raw.prepare("UPDATE wim_meta SET v = 2 WHERE k = 'schema'").run();
     db.exec("INSERT INTO idle (mesh, sub, target, exp) VALUES (?, 'A', 'B', 9)", MESH);
     migrate(db);

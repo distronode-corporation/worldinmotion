@@ -62,10 +62,18 @@ describe("the alarm", () => {
     clock.advance(DAY + 1_000);
     expect(await runDurableObjectAlarm(meshStub(m.mesh))).toBe(true);
     expect(await count(m.mesh, "sessions")).toBe(0);
+    // The forgotten sid stays bound to its device a queue lifetime longer (SPEC section 8).
+    expect(await count(m.mesh, "retired_sids")).toBe(1);
+    const bound = (await alarmAt(m.mesh))!;
+    expect(bound).toBeGreaterThan(Date.now() + DAY - 5_000);
+    expect(bound).toBeLessThanOrEqual(Date.now() + DAY);
+    clock.advance(DAY + 1_000);
+    expect(await runDurableObjectAlarm(meshStub(m.mesh))).toBe(true);
+    expect(await count(m.mesh, "retired_sids")).toBe(0);
     // All that is left is the idle expiry (30 days in the test config), counted from the bye.
     const idle = (await alarmAt(m.mesh))!;
-    expect(idle).toBeGreaterThan(Date.now() + 28 * DAY);
-    expect(idle).toBeLessThanOrEqual(Date.now() + 29 * DAY);
+    expect(idle).toBeGreaterThan(Date.now() + 27 * DAY);
+    expect(idle).toBeLessThanOrEqual(Date.now() + 28 * DAY);
   });
 
   it("expires a lease and hands it to the next waiter", async () => {

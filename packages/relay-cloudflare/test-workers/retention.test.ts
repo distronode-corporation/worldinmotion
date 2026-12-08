@@ -39,6 +39,20 @@ describe("room history retention", () => {
     expect(due).toBe(at + RETENTION_MS);
   });
 
+  it("schedules a forgotten sid's binding to go a queue lifetime after it was forgotten", async () => {
+    const mesh = meshId();
+    const at = Date.now();
+    const due = await runInDurableObject(meshStub(mesh), (_o, state) => {
+      const db = doSqlDb(state.storage);
+      migrate(db);
+      new SqlStore(db, mesh).retireSid("s", "d", at);
+      const d = nextStoreDue(db, mesh, { ...LIMITS });
+      state.storage.sql.exec("DELETE FROM retired_sids");
+      return d;
+    });
+    expect(due).toBe(at + LIMITS.queueLifetimeMs);
+  });
+
   it("trims history to a byte cap in one statement, and sums the chunk bytes a sweep deletes, in the Durable Object's SQLite", async () => {
     const mesh = meshId();
     const out = await runInDurableObject(meshStub(mesh), (_o, state) => {

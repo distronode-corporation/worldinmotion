@@ -241,14 +241,20 @@ describe("with idle expiry off", () => {
     await root.sock.closedWith().catch(() => undefined);
     m.sock.close();
     await drained(m.mesh);
+    const sweep = () =>
+      runInDurableObject(meshStub(m.mesh), async (_o, state) => {
+        const plain = new MeshDurableObject(state, { ...bindings, WIM_RELAY_URLS: RELAY, WIM_OPEN_CREATE: "1" });
+        await state.storage.deleteAlarm();
+        await plain.alarm();
+        return state.storage.getAlarm();
+      });
     clock.advance(2 * DAY);
-    const alarm = await runInDurableObject(meshStub(m.mesh), async (_o, state) => {
-      const plain = new MeshDurableObject(state, { ...bindings, WIM_RELAY_URLS: RELAY, WIM_OPEN_CREATE: "1" });
-      await state.storage.deleteAlarm();
-      await plain.alarm();
-      return state.storage.getAlarm();
-    });
-    expect(alarm).toBeNull();
+    // The tombstone goes now, and its sid stays bound to its device a queue lifetime longer.
+    const bound = (await sweep())!;
+    expect(bound).toBeGreaterThan(Date.now() + DAY - 5_000);
+    expect(bound).toBeLessThanOrEqual(Date.now() + DAY);
+    clock.advance(DAY);
+    expect(await sweep()).toBeNull();
   });
 });
 

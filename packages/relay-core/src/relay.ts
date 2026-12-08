@@ -317,7 +317,7 @@ export class MeshRelay {
       // The queue is counted only for a session that could go now: a live one, or a tombstone
       // still within its lifetime, costs the sweep no query.
       if (tombstoneDone || (abandoned && this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") === 0)) {
-        this.store.deleteSession(s.sid);
+        this.forget(s, now);
         if (abandoned) forgotAbandoned = true;
       }
     }
@@ -335,6 +335,7 @@ export class MeshRelay {
       if (sender) this.emit(sender, { t: "receipt", id: item.id, to: this.address(rcpt), status: "expired" });
     }
     this.store.pruneMessages(now - L.queueLifetimeMs);
+    this.store.pruneRetired(now - L.queueLifetimeMs);
     this.store.pruneJtis(now);
     this.store.pruneIdle(now);
     for (const inv of this.store.expiredInvites(now)) {
@@ -573,6 +574,10 @@ export class MeshRelay {
       }
       return { ...own, name: this.freeName(f.device, name, sid) };
     }
+    // A sid the relay forgot stays its device's while message rows can still name it: on another
+    // device it would take over the old session's receipts.
+    const bound = this.store.retiredDevice(sid);
+    if (bound !== undefined && bound !== f.device) return "the session id is not available";
     const live = this.store.sessionsOf(f.device).filter((s) => s.ended === null);
     const holder = live.find((s) => s.name === name);
     if (holder !== undefined && holder.conn === null && holder.resume === hash(f.session.resume)) {
@@ -676,9 +681,20 @@ export class MeshRelay {
   private evict(s: SessionRow, now: number): void {
     this.fireIdle(s, "offline", now);
     this.releaseAll(s.sid, now);
-    this.store.deleteSession(s.sid);
+    this.forget(s, now);
     this.host.log("evicted", { device: s.device, offlineMs: now - s.since });
     this.pushPeers();
+  }
+
+  /**
+   * Deletes a session (`deleteSession`) and binds its sid to its device for as long as message
+   * rows can still name it: the sweep drops the binding with the same cutoff, after
+   * `pruneMessages`, so another device cannot take the sid and with it the old session's receipts
+   * (SPEC section 8).
+   */
+  private forget(s: SessionRow, now: number): void {
+    this.store.retireSid(s.sid, s.device, now);
+    this.store.deleteSession(s.sid);
   }
 
   /** `name`, or the first free `name-2`, `name-3`, ... on the device (ignoring session `self`). */
@@ -867,7 +883,14 @@ export class MeshRelay {
       if (rooms.size > 0) this.store.trimHistory(L.roomHistoryBytesPerMesh);
     }
     if (accepted.length > 0) {
-      const rcpts = new Set(prior?.rcpts);
+      // A resend keeps the recipients it had only while they exist: a forgotten one's sid would
+      // otherwise stay named here past its binding, and its receipts accepted from whoever takes it.
+      const rcpts = new Set<string>();
+      if (prior !== undefined) {
+        // One read of the sessions, not one per recipient: a broadcast's retry can name hundreds.
+        const live = new Set(this.store.sessions().map((r) => r.sid));
+        for (const sid of prior.rcpts) if (live.has(sid)) rcpts.add(sid);
+      }
       for (const t of accepted) rcpts.add(t.session.sid);
       this.store.putMessage({ id: f.id, sender: s.sid, at: now, rcpts: [...rcpts] });
     }
@@ -1090,7 +1113,7 @@ export class MeshRelay {
       const c = this.connFor(s);
       if (c) this.shut(c, this.host.getState(c)!, CLOSE.revoked, "device revoked");
       this.releaseAll(s.sid, now);
-      this.store.deleteSession(s.sid);
+      this.forget(s, now);
     }
     this.store.dropQueueFrom(device);
     this.store.dropChunksFrom(device);
@@ -1285,7 +1308,10 @@ export class MeshRelay {
    * gets it, as it would have from the sweep. The holder is ending or gone, so it is not told.
    */
   private releaseAll(sid: string, now: number): void {
-    for (const l of this.store.leases()) if (l.holder === sid) this.free(l, l.until <= now ? "expired" : "released", now, false);
+    // Earliest `until` first, whatever order the store lists them in: a lease that ended earlier
+    // offers its waiter the device's free lease slot first.
+    const held = this.store.leases().filter((l) => l.holder === sid).sort((a, b) => a.until - b.until);
+    for (const l of held) this.free(l, l.until <= now ? "expired" : "released", now, false);
   }
 
   private leaseTo(s: SessionRow | undefined, key: string, status: LeaseStatus, extra: Record<string, unknown> = {}): void {

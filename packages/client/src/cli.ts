@@ -2042,7 +2042,7 @@ async function held(ctx: Ctx): Promise<number> {
   if (bulk) {
     if (arg !== undefined || (from !== undefined && ctx.args.flags.get("all") === true)) throw new SetupError(`usage: wim held ${action} <id> | --from <session@device | device> | --all`);
     personHere(ctx, `wim held ${action} ${from === undefined ? "--all" : `--from ${from}`}`);
-    return decideBulk(ctx, files, action as "approve" | "refuse", from);
+    return decideBulk(ctx, files, action as "approve" | "refuse", from === undefined ? undefined : { label: from, filter: await fromFilter(files, from) });
   }
   if (arg === undefined) throw new SetupError(`usage: wim held ${action} <${action === "resume" ? "peer" : "id"}>`);
   if (action === "approve" || action === "refuse") {
@@ -2189,11 +2189,11 @@ async function decideSet(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
  * its rule's ids (each is approved on its own); `--from` names a device in the roster, so CI
  * notices, which come from no device, are only in `--all`. The person rule is checked first.
  */
-async function decideBulk(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse", from: string | undefined): Promise<number> {
+async function decideBulk(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse", pick: HeldPick | undefined): Promise<number> {
   const rules = await heldRules(files);
   const all = await listAllHeld(files, ctx.fsEnv);
-  const rows = from === undefined ? all : all.filter(await fromFilter(files, from));
-  const source = from === undefined ? "" : ` from ${sanitizeForDisplay(from)}`;
+  const rows = pick === undefined ? all : all.filter(pick.filter);
+  const source = pick === undefined ? "" : ` from ${sanitizeForDisplay(pick.label)}`;
   // Every set it touches is shown whole, as for one id: `--from` one session of a device shows
   // that device's whole set, and decides only that session's items in it.
   const keys = new Set(rows.map((r) => setKey(r, rules)));
@@ -2239,19 +2239,26 @@ async function clearHeld(ctx: Ctx, files: MeshFiles, arg: string | undefined): P
   const device = flag(ctx.args, "device");
   if (arg !== undefined || ctx.args.flags.has("from") || all === (device !== undefined)) throw new SetupError(CLEAR_USAGE);
   personHere(ctx, `wim held clear ${device === undefined ? "--all" : `--device ${sanitizeForDisplay(device)}`}`);
-  return decideBulk(ctx, files, "refuse", device === undefined ? undefined : await rosterDeviceName(files, device));
+  if (device === undefined) return decideBulk(ctx, files, "refuse", undefined);
+  // One roster read decides both the name shown and the rows taken, by device id: read twice, a
+  // successor roster could give the name to another device between the reads.
+  const found = await rosterDevice(files, device);
+  return decideBulk(ctx, files, "refuse", { label: found.name, filter: (row) => row.ci === undefined && row.device === found.id });
 }
 
+/** The held rows a bulk decision takes, and how its lines name where they came from. */
+type HeldPick = { label: string; filter: (row: HeldRows[number]) => boolean };
+
 /**
- * The roster name of the device `text` names, by its device id or by its name. An unknown device
+ * The roster device `text` names, by its device id or by its name. An unknown device
  * is refused, so a typo never reads as "nothing held", and so is text that is one device's id and
  * another's name, so neither is cleared by mistake.
  */
-async function rosterDeviceName(files: MeshFiles, text: string): Promise<string> {
+async function rosterDevice(files: MeshFiles, text: string): Promise<{ id: string; name: string }> {
   const found = (await RosterBook.open(files)).current.devices.filter((d) => d.id === text || d.name === text);
   if (found.length === 0) throw new SetupError(`no device ${sanitizeForDisplay(text)} in this mesh, by id or name (wim devices list)`);
   if (found.length > 1) throw new SetupError(`${sanitizeForDisplay(text)} is one device's id and another's name: give the device id of the one to clear (wim devices list)`);
-  return found[0]!.name;
+  return found[0]!;
 }
 
 /**

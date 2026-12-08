@@ -49,6 +49,13 @@ landed their first changes in this release: thank you, @daocuong11 and @pollyche
   the newcomer never takes the forgotten session's name. Separately, a revocation no longer
   stops partway when a lease of the revoked device goes to a waiter on that same device: such a
   waiter is skipped. Closes #225. By @distronode-com in #245.
+- **Relay: a forgotten session's id stays with its device.** Once the relay had forgotten a
+  session, another device could claim that session's id and receive the receipts still routed by
+  it. A forgotten session's id is now bound to its device until those receipts can no longer
+  arrive, and until then only that device, while it is still in the mesh, may use it again. The
+  relay database gains a table for this (schema step 5, additive, so an older relay still runs on
+  it); ids the relay forgot before the upgrade are not bound. Found in the release review. By
+  @distronode-com in #254.
 - **Relay: connected sessions hear when the expiry sweep forgets a session.** When the relay's
   periodic expiry sweep forgot a session that had been offline for 24 hours, connected sessions
   were not told, so it stayed in their `peers` list (and could be offered as an address, then
