@@ -106,6 +106,14 @@ describe("text", () => {
     expect(refuseSecrets("fine", "x", [TOKEN], [`own ${TOKEN}`]).refused).toEqual(["wim_alerts_own_secret"]);
   });
 
+  it("never puts an own secret in the notice, even one that is a word of the notice", () => {
+    const odd = "wim_alerts_own_secret";
+    const out = refuseSecrets(`echo ${odd}`, "x", [odd, ""]);
+    expect(out.refused).toEqual(["wim_alerts_own_secret"]);
+    expect(out.text).not.toContain(odd);
+    expect(out.text).toContain("([redacted])");
+  });
+
   it("withholds text holding the receiver's own secret, whatever its shape", () => {
     expect(refuseSecrets(`echo ${TOKEN}`, "x", [TOKEN]).refused).toEqual(["wim_alerts_own_secret"]);
     expect(refuseSecrets("fine", "x", [TOKEN, ""]).refused).toEqual([]);

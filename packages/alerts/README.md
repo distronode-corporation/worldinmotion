@@ -25,9 +25,17 @@ wim alerts serve --to '#alerts'
 ```
 
 Running it again keeps the token, so Alertmanager's copy stays valid, and a failed `openssl` never
-replaces it. To rotate: delete the file, run it again, copy the new file to Alertmanager (and
-reload Alertmanager), then restart `wim alerts serve` in a shell with the new token exported. A
-running receiver keeps the token it read at start, so until it restarts every request is a `401`.
+replaces it.
+
+To rotate the token, in this order:
+
+1. Stop `wim alerts serve`. A running receiver keeps the token it read at start and answers a new
+   one with `401`, which Alertmanager does not retry; a stopped one gives connection errors, which
+   Alertmanager does retry for a while. Keep the stop short.
+2. Delete `~/.wim-alerts-token` and run the setup above again.
+3. Copy the new file to Alertmanager (below) and reload Alertmanager, and put the new token in
+   Grafana's contact point (its Authorization credentials) if Grafana sends here.
+4. Start `wim alerts serve` again, in a shell with the new token exported.
 
 ```
 wim alerts serve --to <session@device | #room> [--listen 127.0.0.1:9095]
