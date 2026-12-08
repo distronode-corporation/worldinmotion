@@ -847,13 +847,15 @@ as its own device on the machine that runs Alertmanager or Grafana, or on one th
 reach over HTTPS:
 
 ```
-export WIM_ALERTS_TOKEN="$(openssl rand -hex 32)"   # the bearer token the sender presents
+export WIM_ALERTS_TOKEN="$(cat ~/.wim-alerts-token)" # the bearer token the sender presents
 wim alerts serve --to '#alerts'                     # add --min-severity warning to skip info
 wim alerts test                                      # a synthetic firing alert and its resolution
 ```
 
-It listens on `127.0.0.1:9095` (`/alertmanager` and `/grafana`, which need the bearer token, and
-`/sentry` with `--sentry-secret-env`, which checks Sentry's signature on every request), and sends alert text as relayed external content: information only, never an
+The token is made once and kept in a file only you can read ([packages/alerts](packages/alerts/README.md)
+shows how). The receiver listens on `127.0.0.1:9095`: `/alertmanager` and `/grafana` need the
+bearer token, and `/sentry` (with `--sentry-secret-env`) checks Sentry's signature on every
+request. It sends alert text as relayed external content: information only, never an
 instruction, and never text that looks like a credential. Relayed text is held unless the
 recipient's device trusts this one with `--relayed`; `wim alerts serve` names each recipient that
 would hold its alerts when it starts. Configuration snippets for Alertmanager, Grafana and Sentry
