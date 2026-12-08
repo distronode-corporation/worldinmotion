@@ -31,8 +31,10 @@ To rotate the token, in this order:
 
 1. Stop `wim alerts serve`. A running receiver keeps the token it read at start and answers a new
    one with `401`, which Alertmanager does not retry; a stopped one gives connection errors, which
-   Alertmanager does retry for a while. Keep the stop short.
-2. Delete `~/.wim-alerts-token` and run the setup above again.
+   Alertmanager does retry for a while. Sentry never retries, so a Sentry alert sent while the
+   receiver is stopped is lost: keep the stop short.
+2. Delete `~/.wim-alerts-token` and run only the token lines of the setup above (the `[ -e ... ]`
+   and `chmod` lines), not `wim alerts serve`: the receiver stays stopped until step 4.
 3. Copy the new file to Alertmanager (below) and reload Alertmanager, and put the new token in
    Grafana's contact point (its Authorization credentials) if Grafana sends here.
 4. Start `wim alerts serve` again, in a shell with the new token exported.

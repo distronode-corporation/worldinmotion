@@ -91,6 +91,8 @@ export function refuseSecrets(text: string, what: string, own: readonly string[]
   const found = [...findSecrets(all), ...(own.some((s) => s !== "" && all.includes(s)) ? ["wim_alerts_own_secret"] : [])];
   if (found.length === 0) return { text, refused: [] };
   const notice = `${RELAYED_LINE}\n${what}: withheld by wim alerts, because its text looks like it carries a credential (${found.join(", ")}). Check the alert at its source.`;
-  // An own secret could equal a word of the notice itself (a token chosen as a pattern name).
-  return { text: own.reduce((t, s) => (s === "" ? t : t.split(s).join("[redacted]")), notice), refused: found };
+  // An own secret could equal a word of the notice itself (a token chosen as a pattern name). The
+  // marker has spaces round it: a token holds none (readSecret), so no replacement can join with
+  // the text beside it into another secret.
+  return { text: own.reduce((t, s) => (s === "" ? t : t.split(s).join(" [redacted] ")), notice), refused: found };
 }

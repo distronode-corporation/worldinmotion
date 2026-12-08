@@ -111,7 +111,7 @@ describe("text", () => {
     const out = refuseSecrets(`echo ${odd}`, "x", [odd, ""]);
     expect(out.refused).toEqual(["wim_alerts_own_secret"]);
     expect(out.text).not.toContain(odd);
-    expect(out.text).toContain("([redacted])");
+    expect(out.text).toContain("( [redacted] )");
   });
 
   it("withholds text holding the receiver's own secret, whatever its shape", () => {
