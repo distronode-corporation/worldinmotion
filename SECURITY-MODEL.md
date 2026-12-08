@@ -1808,39 +1808,45 @@ that wim holds the agent's controls, so its edges are these.
 ### 7.9 Alert webhooks (`wim alerts`)
 
 `wim alerts serve` turns alert webhooks (Alertmanager's version 4 payload, Grafana's webhook
-contact point, and Sentry's issue and metric alerts) into mesh messages from its own session. Whoever can make an alert fire, or reach
-the receiver with its token, writes text that agents read, so:
+contact point, and Sentry's issue and metric alerts) into mesh messages from its own session.
+Whoever can make an alert fire, or reach the receiver with its token or a signed body, writes text
+that agents read, so:
 
-- **Every request needs the bearer token**, compared in constant time (both sides hashed first)
-  before the body is read. The token is read from an environment variable, never logged (log lines
-  pass through a redactor) and never put in a message. The receiver binds `127.0.0.1` by default;
-  beyond loopback it needs TLS, so the token never crosses a network in the clear.
+- **Alertmanager and Grafana requests need the bearer token**, compared in constant time (both
+  sides hashed first) before the body is read. The token is read from an environment variable,
+  never logged (log lines pass through a redactor) and never put in a message. The receiver binds
+  `127.0.0.1` by default; beyond loopback it needs TLS, so the token never crosses a network in
+  the clear.
 - **Sentry signs instead.** It cannot send a bearer token, so `/sentry` exists only with the
-  integration's client secret, and each request must carry `Sentry-Hook-Signature`, the
-  HMAC-SHA256 of the raw body under that secret, checked in constant time before the body is
-  parsed. An unsigned or badly signed request is refused. The signature does not cover Sentry's
-  timestamp header, so a captured request stays valid; the receiver delivers each signed body once
-  within 24 hours (in memory, so a restart forgets), which leaves a replay after that, or after a
-  restart, as a repeat of an alert Sentry really sent. Before the signature is checked, anyone who
-  can reach `/sentry` can make the receiver read up to 4 MiB per request, 16 at a time.
-- **The body is hostile input**: at most 1 MiB, strict UTF-8, JSON with no duplicate keys, and it
-  must fit the webhook format; a refusal never quotes it. Nothing in it is evaluated. Each value is
-  folded to one line, hidden characters made visible, and cut; a link is shown only when it is
-  `http` or `https` with no credentials in it; a message is at most 16 KiB. At most 16 requests are handled at once, and each
-  must arrive within 30 seconds.
+  integration's client secret (which must be in another variable than the token), and each request
+  must carry `Sentry-Hook-Signature`, the HMAC-SHA256 of the raw body under that secret, checked in
+  constant time before the body is parsed. An unsigned or badly signed request is refused. The
+  signature does not cover Sentry's timestamp header, so a captured request stays valid; the
+  receiver delivers each signed body once within 24 hours, remembering at most 10,000 in memory
+  (the oldest go first, and a restart forgets them all), which leaves a later replay as a repeat of
+  an alert Sentry really sent. The body must be read before its signature can be checked, so anyone
+  who can reach `/sentry` can make the receiver read up to 4 MiB per request; those requests have
+  their own 4 slots, so they can delay Sentry's alerts but never Alertmanager's or Grafana's.
+- **The body is hostile input**: at most 1 MiB (4 MiB on `/sentry`, whose issue alerts carry the
+  whole event), strict UTF-8, JSON with no duplicate keys, and it must fit its format; a refusal
+  never quotes it. Nothing in it is evaluated. Each value is folded to one line, hidden characters
+  made visible, and cut; a link is shown only when it is `http` or `https` with no credentials in
+  it; a message is at most 16 KiB. At most 16 Alertmanager and Grafana requests, and 4 Sentry
+  requests, are handled at once, and each must arrive within 30 seconds.
 - **The text is relayed.** Each message carries the `relayed` flag and says in its first line
   that it is external alert text, so it is framed as third-party information (section 7.1): it
   never assigns work, and it is held unless the recipient's device trusts the alerts device with
   `--relayed` (section 7.2). An alert cannot approve anything or answer a prompt.
 - **Secret-shaped text is withheld.** The message is checked with the same patterns as `wim send`
-  (section 7.4), and for the receiver's own token; if it matches, only a line naming the patterns
-  is sent and logged.
+  (section 7.4), and for the receiver's own token and Sentry client secret; if it matches, only a
+  line naming the patterns is sent and logged.
 - **Delivery is confirmed or retried.** A message no recipient accepted (an unknown session, a
   room with no members) is answered `502`, like a failed send, so the sender retries and its own
   logs show the failure; an alert is not lost behind a `200`.
-- **No deduplication of its own.** Alertmanager's grouping and repeat intervals decide what is
-  sent, so a token holder can send as many messages as it likes, 16 at a time. The recipients'
-  loop breaker (section 7.3) still applies: they are messages from a device like any other.
+- **No deduplication for Alertmanager and Grafana.** Their grouping and repeat intervals decide
+  what is sent, so a token holder can send as many messages as it likes, 16 at a time. (`/sentry`
+  delivers each signed body once, above.) The recipients' loop breaker (section 7.3) still
+  applies: they are messages from a device like any other.
 
 ## 8. The A2A gateway
 

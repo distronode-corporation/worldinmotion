@@ -2613,6 +2613,7 @@ async function alerts(ctx: Ctx): Promise<number> {
       ...(certPath === undefined ? {} : { tls: { certPath, keyPath: keyPath! } }),
       ...(sentryEnv === undefined ? {} : { sentrySecretEnv: checkEnvName(sentryEnv) }),
     };
+    if (config.sentrySecretEnv === config.tokenEnv) throw new Error("--sentry-secret-env must name another variable than --token-env");
     // Read before connecting: a missing token or secret, or a bad certificate, must not announce a peer that never runs.
     readSecret(ctx.env, config.tokenEnv);
     if (config.sentrySecretEnv !== undefined) readSecret(ctx.env, config.sentrySecretEnv);

@@ -127049,6 +127049,7 @@ function renderSentry(s3, min) {
 var MAX_BODY_BYTES = 1024 * 1024;
 var MAX_SENTRY_BODY_BYTES = 4 * 1024 * 1024;
 var MAX_IN_FLIGHT = 16;
+var MAX_SENTRY_IN_FLIGHT = 4;
 var WEBHOOK_PATHS = ["/alertmanager", "/grafana"];
 var SENTRY_PATH = "/sentry";
 var SENTRY_REPLAY_MS = 24 * 60 * 6e4;
@@ -127096,13 +127097,17 @@ var AlertsServer = class {
   replay;
   server;
   inflight = 0;
+  sentryInflight = 0;
   constructor(opts) {
     this.opts = opts;
     this.replay = new ReplayGuard({ ttlMs: SENTRY_REPLAY_MS, max: SENTRY_REPLAY_MAX, now: opts.now ?? Date.now });
   }
-  /** Requests being handled now. */
+  /** Requests being handled now: Alertmanager's and Grafana's, and Sentry's. */
   get inFlight() {
     return this.inflight;
+  }
+  get sentryInFlight() {
+    return this.sentryInflight;
   }
   /** Starts listening; returns the URL actually bound. */
   async start() {
@@ -127131,17 +127136,22 @@ var AlertsServer = class {
     await new Promise((resolve5) => server.close(() => resolve5()));
   }
   async handle(req, res) {
-    if (this.inflight >= MAX_IN_FLIGHT) return reply2(res, 503, { error: "busy" }, { "retry-after": "5", connection: "close" });
-    this.inflight += 1;
-    try {
-      await this.route(req, res);
-    } finally {
-      this.inflight -= 1;
-    }
-  }
-  async route(req, res) {
     const path2 = pathOf(req.url);
     const secret = path2 === SENTRY_PATH ? this.opts.sentrySecret : void 0;
+    const sentry = secret !== void 0;
+    if ((sentry ? this.sentryInflight : this.inflight) >= (sentry ? MAX_SENTRY_IN_FLIGHT : MAX_IN_FLIGHT)) {
+      return reply2(res, 503, { error: "busy" }, { "retry-after": "5", connection: "close" });
+    }
+    if (sentry) this.sentryInflight += 1;
+    else this.inflight += 1;
+    try {
+      await this.route(req, res, path2, secret);
+    } finally {
+      if (sentry) this.sentryInflight -= 1;
+      else this.inflight -= 1;
+    }
+  }
+  async route(req, res, path2, secret) {
     if (secret === void 0 && (path2 === void 0 || !WEBHOOK_PATHS.includes(path2))) return reply2(res, 404, { error: "not_found" });
     if (req.method !== "POST") return reply2(res, 405, { error: "method_not_allowed" }, { allow: "POST" });
     if (secret === void 0 && !bearerMatches2(req.headers.authorization, this.opts.token)) {
@@ -127172,7 +127182,7 @@ var AlertsServer = class {
     if (!this.replay.claim(key3)) return reply2(res, 200, { t: "alerts.duplicate" });
     return this.relay(res, renderSentry(alert, this.opts.minSeverity), () => this.replay.release(key3));
   }
-  /** Delivers a rendered alert; `failed` runs when the mesh did not take it, before the 502. */
+  /** Delivers a rendered alert; `failed` runs when the mesh did not take it or no one accepted it, before the 502. */
   async relay(res, r6, failed) {
     if ("filtered" in r6) return reply2(res, 200, { t: "alerts.filtered", filtered: r6.filtered });
     const out = refuseSecrets(r6.text, r6.what, [this.opts.token, this.opts.sentrySecret ?? ""]);
@@ -127186,6 +127196,7 @@ var AlertsServer = class {
       return reply2(res, 502, { error: "not_delivered" });
     }
     if (!delivery.delivered) {
+      failed?.();
       this.opts.io.log(`alerts: ${r6.what} reached no recipient (${delivery.results.map((x2) => `${x2.to} ${x2.status}`).join(", ") || "no members"})`);
       return reply2(res, 502, { error: "not_delivered", results: delivery.results });
     }
@@ -127203,6 +127214,7 @@ async function readTls(paths) {
   return { cert, key: key3 };
 }
 async function startAlerts(config2, io, env4) {
+  if (config2.sentrySecretEnv === config2.tokenEnv) throw new Error("--sentry-secret-env must name another variable than --token-env");
   const token = readSecret(env4, config2.tokenEnv);
   const sentrySecret = config2.sentrySecretEnv === void 0 ? void 0 : readSecret(env4, config2.sentrySecretEnv);
   const redact = redactor(sentrySecret === void 0 ? [token] : [token, sentrySecret]);
@@ -147491,6 +147503,7 @@ async function alerts(ctx) {
       ...certPath === void 0 ? {} : { tls: { certPath, keyPath } },
       ...sentryEnv === void 0 ? {} : { sentrySecretEnv: checkEnvName(sentryEnv) }
     };
+    if (config2.sentrySecretEnv === config2.tokenEnv) throw new Error("--sentry-secret-env must name another variable than --token-env");
     readSecret(ctx.env, config2.tokenEnv);
     if (config2.sentrySecretEnv !== void 0) readSecret(ctx.env, config2.sentrySecretEnv);
     if (config2.tls !== void 0) await readTls(config2.tls);

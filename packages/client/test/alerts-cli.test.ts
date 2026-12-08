@@ -120,6 +120,7 @@ describe("wim alerts serve and wim alerts test", () => {
       [["alerts", "serve", "--to", "#a", "--token-env", "UNSET_TOKEN"], "environment variable UNSET_TOKEN is not set"],
       [["alerts", "serve", "--to", "#a", "--listen", "0.0.0.0:0"], "refusing to listen on 0.0.0.0 without TLS"],
       [["alerts", "serve", "--to", "#a", "--sentry-secret-env", "1S"], "1S is not an environment variable name"],
+      [["alerts", "serve", "--to", "#a", "--sentry-secret-env", "WIM_ALERTS_TOKEN"], "--sentry-secret-env must name another variable than --token-env"],
       [["alerts", "serve", "--to", "#a", "--sentry-secret-env", "UNSET_SECRET"], "environment variable UNSET_SECRET is not set"],
       [["alerts", "test", "extra"], "usage: wim alerts test"],
       [["alerts", "test", "--token-env", "UNSET_TOKEN"], "environment variable UNSET_TOKEN is not set"],

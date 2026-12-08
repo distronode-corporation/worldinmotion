@@ -16,7 +16,7 @@ Packages are written against it; change it here first.
 | `packages/bot` | `wim bot`: a model API (Bedrock, Vertex Gemini, Ollama) as a peer with no tools, capped by tokens and cost |
 | `packages/ci` | `wim ci`: watches GitLab and GitHub pipelines and deployments with a read-only token and posts state changes into a room |
 | `packages/a2a` | `wim a2a`: a gateway between the mesh and Agent2Agent (A2A) agents, in both directions |
-| `packages/alerts` | `wim alerts`: receives Alertmanager, Grafana and Sentry alert webhooks on a local port and delivers each alert group to a session or room as a relayed message |
+| `packages/alerts` | `wim alerts`: receives Alertmanager, Grafana and Sentry alert webhooks on a local port and delivers each alert or alert group to a session or room as a relayed message |
 | `packages/vscode` | the VS Code extension: the mesh, rooms, leases, held messages and live activity, through `wim events` ([events.md](events.md)) |
 | `plugins/claude-code` | the Claude Code plugin: a mod, `.mcp.json` running the client from npm (`npx -y worldinmotion@<version> mcp --kind claude-code`, pinned to the release), a skill |
 
@@ -663,7 +663,7 @@ carries each agent's ACP command (`gemini --acp`, `agy acp`, `agent acp`, `copil
   default. `wim notify-test` sends a test line.
 - **Alerts:** `wim alerts serve` listens (on loopback by default; beyond it only with TLS) for
   Alertmanager and Grafana webhooks (a bearer token) and Sentry's (a body signature), and sends
-  each alert group as one relayed message to a session or room;
+  each alert or alert group as one relayed message to a session or room;
   `wim alerts test` sends a synthetic pair through it. See
   [`packages/alerts`](../packages/alerts/README.md) and SECURITY-MODEL.md section 7.9.
 - **A2A gateway:** `wim a2a` exposes mesh peers as Agent2Agent agents on a local port (agent cards

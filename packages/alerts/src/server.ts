@@ -19,6 +19,11 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 export const MAX_SENTRY_BODY_BYTES = 4 * 1024 * 1024;
 /** Requests handled at once; more are answered 503 so the sender retries later. */
 export const MAX_IN_FLIGHT = 16;
+/**
+ * Sentry requests handled at once, counted apart: a `/sentry` body is read before its signature
+ * can be checked, so anyone who reaches that path can hold these slots, but never the others.
+ */
+export const MAX_SENTRY_IN_FLIGHT = 4;
 /** Alertmanager's webhook receiver and Grafana's webhook contact point. Both take the same payload. */
 export const WEBHOOK_PATHS: readonly string[] = ["/alertmanager", "/grafana"];
 /** Sentry's integration webhooks, served only when a client secret is configured. */
@@ -104,25 +109,32 @@ export function parseBody(body: Uint8Array): unknown {
 }
 
 /**
- * The webhook receiver. Every request needs the bearer token, compared in constant time before
- * the body is read. A body is at most 1 MiB, valid UTF-8 and JSON with no duplicate key, and must
- * fit the webhook format; nothing in it is evaluated. There is no `Host` check: a browser page that
- * reaches this port through DNS rebinding still cannot present the token.
+ * The webhook receiver. Alertmanager and Grafana requests need the bearer token, compared in
+ * constant time before the body is read, and a body of at most 1 MiB. A `/sentry` request needs
+ * Sentry's signature over its body instead (up to 4 MiB, read first, so it has its own slots).
+ * Every body must be valid UTF-8 and JSON with no duplicate key, and fit its format; nothing in it
+ * is evaluated. There is no `Host` check: a browser page that reaches this port through DNS
+ * rebinding still cannot present the token or sign a body.
  */
 export class AlertsServer {
   private readonly opts: AlertsServerOptions;
   private readonly replay: ReplayGuard;
   private server?: Server;
   private inflight = 0;
+  private sentryInflight = 0;
 
   constructor(opts: AlertsServerOptions) {
     this.opts = opts;
     this.replay = new ReplayGuard({ ttlMs: SENTRY_REPLAY_MS, max: SENTRY_REPLAY_MAX, now: opts.now ?? Date.now });
   }
 
-  /** Requests being handled now. */
+  /** Requests being handled now: Alertmanager's and Grafana's, and Sentry's. */
   get inFlight(): number {
     return this.inflight;
+  }
+
+  get sentryInFlight(): number {
+    return this.sentryInflight;
   }
 
   /** Starts listening; returns the URL actually bound. */
@@ -156,18 +168,23 @@ export class AlertsServer {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (this.inflight >= MAX_IN_FLIGHT) return reply(res, 503, { error: "busy" }, { "retry-after": "5", connection: "close" });
-    this.inflight += 1;
+    const path = pathOf(req.url as string);
+    const secret = path === SENTRY_PATH ? this.opts.sentrySecret : undefined;
+    const sentry = secret !== undefined;
+    if ((sentry ? this.sentryInflight : this.inflight) >= (sentry ? MAX_SENTRY_IN_FLIGHT : MAX_IN_FLIGHT)) {
+      return reply(res, 503, { error: "busy" }, { "retry-after": "5", connection: "close" });
+    }
+    if (sentry) this.sentryInflight += 1;
+    else this.inflight += 1;
     try {
-      await this.route(req, res);
+      await this.route(req, res, path, secret);
     } finally {
-      this.inflight -= 1;
+      if (sentry) this.sentryInflight -= 1;
+      else this.inflight -= 1;
     }
   }
 
-  private async route(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const path = pathOf(req.url as string);
-    const secret = path === SENTRY_PATH ? this.opts.sentrySecret : undefined;
+  private async route(req: IncomingMessage, res: ServerResponse, path: string | undefined, secret: string | undefined): Promise<void> {
     if (secret === undefined && (path === undefined || !WEBHOOK_PATHS.includes(path))) return reply(res, 404, { error: "not_found" });
     if (req.method !== "POST") return reply(res, 405, { error: "method_not_allowed" }, { allow: "POST" });
     // Sentry cannot send a header of our choosing, so it signs the body instead, checked once read.
@@ -203,7 +220,7 @@ export class AlertsServer {
     return this.relay(res, renderSentry(alert, this.opts.minSeverity), () => this.replay.release(key));
   }
 
-  /** Delivers a rendered alert; `failed` runs when the mesh did not take it, before the 502. */
+  /** Delivers a rendered alert; `failed` runs when the mesh did not take it or no one accepted it, before the 502. */
   private async relay(res: ServerResponse, r: Rendered, failed?: () => void): Promise<void> {
     if ("filtered" in r) return reply(res, 200, { t: "alerts.filtered", filtered: r.filtered });
     const out = refuseSecrets(r.text, r.what, [this.opts.token, this.opts.sentrySecret ?? ""]);
@@ -218,6 +235,7 @@ export class AlertsServer {
       return reply(res, 502, { error: "not_delivered" });
     }
     if (!delivery.delivered) {
+      failed?.();
       this.opts.io.log(`alerts: ${r.what} reached no recipient (${delivery.results.map((x) => `${x.to} ${x.status}`).join(", ") || "no members"})`);
       // Not taken by anyone (an unknown session, a room with no members): a 5xx, so the sender
       // retries and its own logs show the failure, rather than an alert lost behind a 200.

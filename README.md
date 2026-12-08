@@ -842,7 +842,9 @@ self-hosted one takes them with `WIM_CI=1`. The protocol is [SPEC.md](SPEC.md) s
 
 `wim alerts` receives alert webhooks from Prometheus Alertmanager, Grafana and Sentry and
 delivers each alert group to a session or room as one end-to-end encrypted message (only the
-alerts that pass its optional severity filter), so an agent sees an alert within seconds. Run it as its own device on the machine that runs Alertmanager or Grafana:
+alerts that pass its optional severity filter), so an agent sees an alert within seconds. Run it
+as its own device on the machine that runs Alertmanager or Grafana, or on one that Sentry can
+reach over HTTPS:
 
 ```
 export WIM_ALERTS_TOKEN="$(openssl rand -hex 32)"   # the bearer token the sender presents

@@ -42,6 +42,8 @@ export interface RunningAlerts {
  * a redactor for both, so not even an error that quotes a request can print them.
  */
 export async function startAlerts(config: AlertsConfig, io: AlertsIO, env: Record<string, string | undefined>): Promise<RunningAlerts> {
+  // One variable for both would make the Sentry secret readable by anyone who can read the token.
+  if (config.sentrySecretEnv === config.tokenEnv) throw new Error("--sentry-secret-env must name another variable than --token-env");
   const token = readSecret(env, config.tokenEnv);
   const sentrySecret = config.sentrySecretEnv === undefined ? undefined : readSecret(env, config.sentrySecretEnv);
   const redact = redactor(sentrySecret === undefined ? [token] : [token, sentrySecret]);

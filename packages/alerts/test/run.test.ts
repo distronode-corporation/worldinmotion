@@ -36,6 +36,7 @@ describe("startAlerts", () => {
     const io = new Recorder();
     const config = { listen: { host: "127.0.0.1", port: 0 }, minSeverity: "info" as const, tokenEnv: "T", sentrySecretEnv: "S" };
     await expect(startAlerts(config, io, { T: TOKEN })).rejects.toThrow("environment variable S is not set");
+    await expect(startAlerts({ ...config, sentrySecretEnv: "T" }, io, { T: TOKEN })).rejects.toThrow("--sentry-secret-env must name another variable than --token-env");
     io.error = new Error(`no ${SENTRY_SECRET} and no ${TOKEN}`);
     const running = await startAlerts(config, io, { T: TOKEN, S: SENTRY_SECRET });
     onTestFinished(() => running.close());

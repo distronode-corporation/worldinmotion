@@ -7,8 +7,9 @@ and fix it or raise it to a person, without anyone writing glue.
 
 ## Running it
 
-Run it as its own device on the machine that runs Alertmanager or Grafana (`wim join` that
-machine to the mesh first), so the alerts session is not one of your agents' devices.
+Run it as its own device on the machine that runs Alertmanager or Grafana, or on one that Sentry
+can reach over HTTPS (`wim join` that machine to the mesh first), so the alerts session is not one
+of your agents' devices.
 
 ```sh
 export WIM_ALERTS_TOKEN="$(openssl rand -hex 32)"   # the bearer token, only ever in the environment
@@ -122,7 +123,9 @@ A request without it, or with a wrong one, gets `401` and nothing from it is rel
 `Sentry-Hook-Timestamp` header is not covered by the signature, so it proves nothing about when a
 request was made; instead each signed body is delivered once, and the same body again within 24
 hours is answered `200` (`alerts.duplicate`) without being sent. That memory is in the process
-only, so a restart forgets it.
+only and holds at most 10,000 bodies, oldest dropped first, so a restart, or that many newer
+alerts, forgets a body, and a replay after that is delivered again (as a repeat of an alert Sentry
+really sent). The client secret must be in another variable than the token.
 
 ## What a message looks like
 
@@ -168,9 +171,11 @@ not make it go quiet.
   characters), compared in constant time before the body is read, never logged (every log line
   passes through a redactor) and never put in a message. So is the
   Sentry client secret, which checks a signature instead.
-- **Hostile input:** a body is at most 1 MiB, strict UTF-8, JSON with no duplicate keys, and must
-  fit the webhook format; anything else is refused without quoting it. At most 16 requests are
-  handled at once, and a request must arrive whole within 30 seconds.
+- **Hostile input:** a body is at most 1 MiB (4 MiB on `/sentry`), strict UTF-8, JSON with no
+  duplicate keys, and must fit its format; anything else is refused without quoting it. At most 16
+  Alertmanager and Grafana requests, and 4 Sentry requests, are handled at once (counted apart, so
+  unsigned traffic to `/sentry` cannot hold up the others), and a request must arrive whole within
+  30 seconds.
 - **The listener** binds `127.0.0.1` by default. Beyond loopback it needs `--tls-cert` and
   `--tls-key`, or put it behind a TLS reverse proxy and keep it on loopback.
 
