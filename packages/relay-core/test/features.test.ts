@@ -411,6 +411,29 @@ describe.each(KINDS)("leases (%s store)", (kind) => {
     expect(b.conn.last("lease")).toMatchObject({ key: later, status: "refused" });
   });
 
+  it("sends nothing to a holder that watches its own lease when it ends", () => {
+    // Its socket is already closing when its leases are freed; a Workers socket throws on a send
+    // after close, which would stop the rest of the teardown.
+    const { h, a, b } = trio(kind);
+    a.frame({ t: "lease.acquire", key, ttl: HOUR });
+    a.frame({ t: "lease.watch", key });
+    b.frame({ t: "lease.watch", key });
+    // As a Workers host does, keep listing the socket while it closes, and throw on a send to it.
+    const conn = a.conn;
+    const close = conn.close.bind(conn);
+    conn.close = (code, reason) => {
+      close(code, reason);
+      h.conns.set(conn.id, conn);
+      conn.send = () => {
+        throw new Error("send after close");
+      };
+    };
+    a.frame({ t: "bye", ended: true });
+    expect(conn.closed).toBeDefined();
+    expect(b.conn.last("lease")).toMatchObject({ key, status: "released" });
+    expect(h.store.getSession(a.sid)!.ended).not.toBeNull();
+  });
+
   it("lets a watch lapse after an hour", () => {
     const { h, a, b } = trio(kind);
     a.frame({ t: "lease.acquire", key, ttl: HOUR });

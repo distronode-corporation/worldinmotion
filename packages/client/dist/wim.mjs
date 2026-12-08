@@ -142597,7 +142597,7 @@ var MeshRelay = class {
     if (why === "expired" && tellHolder) this.leaseTo(this.store.getSession(l3.holder), l3.key, "expired", { token: l3.token });
     for (const w of this.store.watchesFor(l3.key)) {
       this.store.deleteWatch(w.key, w.sid);
-      if (w.exp > now) this.leaseTo(this.store.getSession(w.sid), l3.key, why);
+      if (w.exp > now && (tellHolder || w.sid !== l3.holder)) this.leaseTo(this.store.getSession(w.sid), l3.key, why);
     }
     for (const w of this.store.waiters(l3.key)) {
       this.store.deleteWaiter(w.key, w.sid);

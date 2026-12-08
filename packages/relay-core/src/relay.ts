@@ -1275,7 +1275,9 @@ export class MeshRelay {
     if (why === "expired" && tellHolder) this.leaseTo(this.store.getSession(l.holder), l.key, "expired", { token: l.token });
     for (const w of this.store.watchesFor(l.key)) {
       this.store.deleteWatch(w.key, w.sid);
-      if (w.exp > now) this.leaseTo(this.store.getSession(w.sid), l.key, why);
+      // A holder that is ending or forgotten is not told about its own lease, even through a watch
+      // of its own: its socket is closing, and a send on it can throw (a Workers host).
+      if (w.exp > now && (tellHolder || w.sid !== l.holder)) this.leaseTo(this.store.getSession(w.sid), l.key, why);
     }
     for (const w of this.store.waiters(l.key)) {
       this.store.deleteWaiter(w.key, w.sid);
