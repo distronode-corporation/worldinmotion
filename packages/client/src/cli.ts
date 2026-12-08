@@ -10,15 +10,16 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { runGateway } from "./run-a2a.ts";
 import { loadConfig as loadGatewayConfig } from "@worldinmotion/a2a";
 import { loadConfig as loadBotConfig, runBot } from "@worldinmotion/bot";
+import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
 import { loadConfig as loadCiConfig, runCi } from "@worldinmotion/ci";
-import { b64u, isName, isRecoveryName, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
+import { b64u, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { basename, join as pathJoin } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { admitPending, createMesh, decideJoin, deleteMesh, forgetMesh, issueInvite, joinMesh, promoteDevice, recoverMesh, revokeDevice, rotateRecovery, type JoinPrompt } from "./admin.ts";
 import { Invites, PendingJoins, sameCode } from "./joins.ts";
-import { botIO, ciIO } from "./adapters.ts";
-import { ciTrustLines } from "./ciwarn.ts";
+import { alertsIO, botIO, ciIO } from "./adapters.ts";
+import { ciTrustLines, relayTrustLines } from "./ciwarn.ts";
 import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, type HeldBreaker, type Inbound, type SendRow, type SessionOptions, type WatchEnd } from "./client.ts";
 import { readJson, readText, tryRemove, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
@@ -144,7 +145,7 @@ type Args = { positional: string[]; flags: Map<string, string | true> };
 const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind"]);
+const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -169,6 +170,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   bot: ["as", "take"],
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
+  alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url"],
   recover: ["relay", "tls", "revoke", "name"],
   recovery: ["wait"],
   signer: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase"],
@@ -278,6 +280,8 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim ci allow ... --tag 'v*' | --ref 'release/*': a pattern, one * at the end, quoted
   wim ci list | wim ci remove <n>
   wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
+  wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
+  wim alerts test [--url http://${DEFAULT_LISTEN}] [--token-env WIM_ALERTS_TOKEN]
   wim recover <code> --relay <url> [--tls <pin>] [--revoke <name,...>]
   wim recovery show [--wait] | wim recovery rotate
   wim status | wim doctor
@@ -293,7 +297,7 @@ Common: --mesh <id> (or WIM_MESH) when this device is in more than one mesh.`;
 export const SHORT_USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI agent sessions
 
 Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, send, wait-idle, ping, watch, held,
-history, mcp, hook, run, bot, ci, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
+history, mcp, hook, run, bot, ci, alerts, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
 crash-reports, legacy-boxes, test, signer, agent.
 Run \`wim help\` for all of them, or \`wim help <command>\` for one.`;
 
@@ -638,6 +642,8 @@ export async function main(argv: readonly string[], env: Record<string, string |
       case "bot":
       case "a2a":
         return await service(ctx, command);
+      case "alerts":
+        return await alerts(ctx);
       case "recover":
         return await recover(ctx);
       case "recovery":
@@ -2580,6 +2586,76 @@ async function service(ctx: Ctx, which: "bot" | "ci" | "a2a"): Promise<number> {
   } finally {
     await s.stop();
   }
+}
+
+/** The environment variable `wim alerts` reads its bearer token from, unless `--token-env` names another. */
+export const ALERTS_TOKEN_ENV = "WIM_ALERTS_TOKEN";
+
+/** `wim alerts serve` and `wim alerts test` (README, Alerts). */
+async function alerts(ctx: Ctx): Promise<number> {
+  const action = ctx.args.positional[0];
+  if (action === "test") return await alertsTest(ctx);
+  if (action !== "serve" || ctx.args.positional.length > 1) throw new SetupError("usage: wim alerts serve --to <session@device | #room> | wim alerts test");
+  const to = flag(ctx.args, "to");
+  if (to === undefined || !(isRoom(to) || sessionAddressSchema.safeParse(to).success)) {
+    throw new SetupError("wim alerts serve needs --to <session@device | #room>: where the alerts go");
+  }
+  const certPath = flag(ctx.args, "tls-cert");
+  const keyPath = flag(ctx.args, "tls-key");
+  if ((certPath === undefined) !== (keyPath === undefined)) throw new SetupError("--tls-cert and --tls-key go together");
+  let config: AlertsConfig;
+  try {
+    config = {
+      listen: parseListen(flag(ctx.args, "listen") ?? DEFAULT_LISTEN),
+      minSeverity: parseSeverity(flag(ctx.args, "min-severity") ?? "info"),
+      tokenEnv: checkEnvName(flag(ctx.args, "token-env") ?? ALERTS_TOKEN_ENV),
+      ...(certPath === undefined ? {} : { tls: { certPath, keyPath: keyPath! } }),
+    };
+    // Read before connecting: a missing token or a bad certificate must not announce a peer that never runs.
+    readSecret(ctx.env, config.tokenEnv);
+    if (config.tls !== undefined) await readTls(config.tls);
+  } catch (error) {
+    throw new SetupError((error as Error).message);
+  }
+  const name = nameFor(ctx, "alerts");
+  const o = await ctx.sessionOptions(name, "alerts");
+  const s = await MeshSession.open({ ...o, sessionKey: `alerts:${name}` });
+  s.start();
+  try {
+    await s.ready(15_000);
+    const mesh = await o.mesh.loadConfig();
+    // The warning is advice: a relay that does not answer the peer list must not stop the receiver.
+    const peers = await s.listPeers().catch((error: unknown) => {
+      ctx.io.err(`wim: warning: could not list the peers (${(error as Error).message}), so wim alerts cannot say who would hold its alerts; wim held list on each device shows them`);
+      return [];
+    });
+    for (const line of relayTrustLines({ command: "wim alerts", source: "the alert sources" }, s.address, [to], peers, mesh, heldFeedLimits(mesh))) ctx.io.err(line);
+    const running = await startAlerts(config, alertsIO(s, to, ctx.io.err), ctx.env);
+    ctx.io.out(`alerts running as ${s.address}, listening on ${running.url}, delivering to ${to} (Ctrl-C to stop).`);
+    await ctx.untilStopped();
+    await running.close();
+    return 0;
+  } finally {
+    await s.stop();
+  }
+}
+
+/** `wim alerts test`: a synthetic firing alert and its resolution, through the running receiver. */
+async function alertsTest(ctx: Ctx): Promise<number> {
+  if (ctx.args.positional.length > 1) throw new SetupError("usage: wim alerts test [--url <receiver url>] [--token-env NAME]");
+  const url = flag(ctx.args, "url") ?? `http://${DEFAULT_LISTEN}`;
+  let token: string;
+  try {
+    token = readSecret(ctx.env, checkEnvName(flag(ctx.args, "token-env") ?? ALERTS_TOKEN_ENV));
+    checkTestUrl(url);
+  } catch (error) {
+    throw new SetupError((error as Error).message);
+  }
+  ctx.io.out(`wim alerts test: a synthetic firing alert, then its resolution, to ${sanitizeForDisplay(url)}`);
+  const result = await sendTestPair(url, token, { fetch: ctx.io.fetch, now: ctx.io.now });
+  for (const line of result.lines) ctx.io.out(sanitizeForDisplay(line));
+  ctx.io.out("A recipient sees them only if its device delivers relayed text from this device; wim held list on that device shows any it holds.");
+  return result.ok ? 0 : 1;
 }
 
 async function recover(ctx: Ctx): Promise<number> {

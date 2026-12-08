@@ -1,0 +1,21 @@
+{
+  "name": "@worldinmotion/alerts",
+  "version": "1.1.0",
+  "description": "wim alerts: a worldinmotion mesh peer that receives Alertmanager and Grafana alert webhooks and delivers each group to a session or room",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {
+    "@worldinmotion/protocol": "1.1.0",
+    "zod": "4.6.7"
+  }
+}

@@ -2,13 +2,15 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Thin adapters from a mesh session to the interfaces of `wim bot`, `wim ci` and `wim a2a`.
+// Thin adapters from a mesh session to the interfaces of `wim bot`, `wim ci`, `wim alerts` and `wim a2a`.
 // Everything they receive has passed the same checks, policy and breaker as any agent's items.
 
 import type { MeshPort, MeshPeer, MeshResult, MeshTask, MeshMessage } from "@worldinmotion/a2a";
 import type { BotIO, BotItem, SendOptions as BotSendOptions } from "@worldinmotion/bot";
+import type { AlertsIO } from "@worldinmotion/alerts";
 import type { CiIO } from "@worldinmotion/ci";
 import type { WorkerIO, WorkerItem } from "@worldinmotion/agent";
+import { isRoom } from "@worldinmotion/protocol";
 import { accepted, ClientError, type Inbound, type MeshSession, type SendOutcome } from "./client.ts";
 
 /** Each delivered item once, then marked taken so the spool stays empty and receipts go out. */
@@ -106,6 +108,23 @@ export function ciIO(s: MeshSession, log: (line: string) => void): CiIO {
       }
       // Pipeline names, commit messages and logs come from elsewhere: relayed.
       await s.send(room, text, { relayed: true });
+    },
+    log,
+  };
+}
+
+/** `wim alerts`: each alert to one session or room, relayed, with what the mesh said about it. */
+export function alertsIO(s: MeshSession, to: string, log: (line: string) => void): AlertsIO {
+  let joined = false;
+  return {
+    async deliver(text: string) {
+      if (isRoom(to) && !joined) {
+        await s.joinRoom(to);
+        joined = true;
+      }
+      // An alert source wrote this text, not the session: relayed.
+      const out = await s.send(to, text, { relayed: true });
+      return { delivered: out.results.some((r) => accepted(r.status)), results: out.results.map((r) => ({ to: r.to, status: r.status })) };
     },
     log,
   };
