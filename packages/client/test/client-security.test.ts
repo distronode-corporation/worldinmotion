@@ -12,7 +12,7 @@ import { heldSendLine, MeshSession, type HeldBreaker } from "../src/client.ts";
 import { HeldBox } from "../src/held.ts";
 import { DEFAULT_BREAKER, MeshFiles } from "../src/mesh.ts";
 import { mayStartTurn, type SpoolItem } from "../src/spool.ts";
-import { BY_HAND, cardsSent, FS, makeMesh, newDevice, openSession, RELAY, RelayHarness, scratch, sleep, spooled, until, type TestDevice, keysOf } from "./helpers.ts";
+import { BY_HAND, cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, scratch, sleep, spooled, until, type TestDevice, keysOf } from "./helpers.ts";
 
 const open: MeshSession[] = [];
 afterEach(async () => {
@@ -503,7 +503,12 @@ describe("peer cards", () => {
     const b = await session(devices[1]!, mesh, relay, { name: "b" });
     // From 1.0 a card has no box for a device with no prekey yet (b's, before it was online), so a
     // and c seal theirs again for b once a minute has passed since their last (SPEC section 6b).
-    await cardsSent(a, c);
+    // The minute passes only once both hold b's prekey, from b's card: past it any earlier, a's next
+    // pass sends the card it owes c (whose prekey is also new since its first) without b's box, and
+    // b's would wait a minute more (#256).
+    await cardsSent(a, c, b);
+    const bDevice = devices[1]!.device.id;
+    await until(() => knowsPrekey(a, bDevice) && knowsPrekey(c, bDevice), 3000, "b's prekey at a and c");
     ahead = 61_000;
     await until(async () => (await b.listPeers({ forPane: true })).filter((p) => p.card !== undefined).length === 2, 3000, "cards");
     const shown = await b.listPeers();
