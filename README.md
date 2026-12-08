@@ -847,7 +847,10 @@ as its own device on the machine that runs Alertmanager or Grafana, or on one th
 reach over HTTPS:
 
 ```
-export WIM_ALERTS_TOKEN="$(openssl rand -hex 32)"   # the bearer token the sender presents
+install -m 0600 /dev/null ~/.wim-alerts-token.new   # the bearer token the sender presents,
+openssl rand -hex 32 > ~/.wim-alerts-token.new      # made once and kept in a file only you read
+mv ~/.wim-alerts-token.new ~/.wim-alerts-token
+export WIM_ALERTS_TOKEN="$(cat ~/.wim-alerts-token)"
 wim alerts serve --to '#alerts'                     # add --min-severity warning to skip info
 wim alerts test                                      # a synthetic firing alert and its resolution
 ```

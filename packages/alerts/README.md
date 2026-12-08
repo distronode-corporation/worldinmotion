@@ -15,10 +15,15 @@ Make the bearer token once and keep it in a file only you can read, so every she
 Alertmanager's credentials file, below) uses the same value:
 
 ```sh
-(umask 077; openssl rand -hex 32 > ~/.wim-alerts-token)
+install -m 0600 /dev/null ~/.wim-alerts-token.new
+openssl rand -hex 32 > ~/.wim-alerts-token.new
+mv ~/.wim-alerts-token.new ~/.wim-alerts-token
 export WIM_ALERTS_TOKEN="$(cat ~/.wim-alerts-token)"
 wim alerts serve --to '#alerts'
 ```
+
+(The file is created with mode 0600 before the token is written, then moved into place, so the
+token is never readable by anyone else, even when the setup is run again over an older file.)
 
 ```
 wim alerts serve --to <session@device | #room> [--listen 127.0.0.1:9095]
