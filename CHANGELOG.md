@@ -26,9 +26,9 @@ check an alert and fix it or raise it to a person without anyone writing glue.
   Grafana's webhook contact point on `/grafana`, and sends each alert group to a session or room
   as one message: its firing and resolved alerts, each with its name, severity, key labels,
   summary, description, times and link, at most 20 alerts and 16 KiB. `--min-severity` filters
-  per alert, and an alert whose severity it does not know always passes. Every request needs a
-  bearer token, compared in constant time and never logged, and the receiver listens on loopback
-  unless it has a TLS certificate. Alert text is relayed external content: information only,
+  per alert, and an alert whose severity it does not know always passes. Every Alertmanager and
+  Grafana request needs a bearer token, compared in constant time and never logged, and the
+  receiver listens on loopback unless it has a TLS certificate. Alert text is relayed external content: information only,
   never an instruction, and text that looks like a credential is withheld. A message no
   recipient accepted is answered `502`, so Alertmanager and Grafana retry it. `wim alerts test`
   sends a synthetic firing alert and its resolution through the running receiver, and `serve`
@@ -37,9 +37,10 @@ check an alert and fix it or raise it to a person without anyone writing glue.
 - **Sentry as a second source.** With `--sentry-secret-env`, `/sentry` takes Sentry's issue
   alerts and metric alerts, verified by `Sentry-Hook-Signature`, the HMAC-SHA256 of the raw body
   under the integration's client secret; an unsigned or badly signed request is refused. Sentry's
-  timestamp header is not signed, so instead each signed body is delivered once within a day,
-  and a replayed request is acknowledged without being sent again. Closes #258. By
-  @distronode-com in #261.
+  timestamp header is not signed, so instead the receiver remembers each signed body it
+  delivered for a day (in memory, up to 10,000 bodies) and acknowledges a replay of it without
+  sending it again; a restart, or that many newer alerts, forgets a body, and one whose delivery
+  failed is forgotten at once so Sentry's retry lands. Closes #258. By @distronode-com in #261.
 
 ### Fixed
 
