@@ -1840,8 +1840,9 @@ that agents read, so:
   `--relayed` (section 7.2). An alert cannot approve anything or answer a prompt.
 - **Secret-shaped text is withheld, best effort.** The message is checked with the same patterns
   as `wim send` (section 7.4), and for the receiver's own token and Sentry client secret; if it
-  matches, only a line naming the patterns is sent and logged. A secret in no known format gets
-  through, as section 7.4 says.
+  matches, only a line naming the patterns is sent and logged. Any other secret in no known format
+  gets through, as section 7.4 says; the receiver's own token and client secret are matched
+  exactly, whatever their format.
 - **Delivery is confirmed or retried.** A message no recipient accepted (an unknown session, a
   room with no members) is treated like a failed send. Alertmanager and Grafana get `502`, so
   they retry and their own logs show it; an alert is not lost behind a `200`. Sentry does not

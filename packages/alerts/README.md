@@ -199,8 +199,8 @@ not make it go quiet.
   secret-shape check as `wim send` (common formats such as cloud and API keys, tokens and private
   keys), and for the receiver's own token and Sentry secret. If it matches, only a line saying it
   was withheld, with the pattern names, is sent (after the same first line) and logged, never the
-  text. A secret in no known format (`password=hunter2`) gets through, so keep secrets out of
-  alert annotations at the source.
+  text. Any other secret in no known format (a plain password, say) gets through, so keep
+  secrets out of alert annotations at the source.
 - **The token** is read from the environment (printable ASCII, no spaces, at least 16
   characters), compared in constant time before the body is read, never logged (every log line
   passes through a redactor) and never put in a message. So is the
