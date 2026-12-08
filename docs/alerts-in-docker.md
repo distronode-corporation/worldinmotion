@@ -23,23 +23,28 @@ network in the clear. A self-signed certificate made once on the host is enough:
 
 ## 1. Files on the host
 
-Make these once, on the host that runs the stack, as root.
+Make these once, on the host that runs the stack, as root. Run `docker compose` as root too
+(or as an account that can read these files): Compose reads `env_file` on the host, as the
+account that runs it, before the container starts.
 
 **The wim release.** The npm package `worldinmotion` is one self-contained file with no
-dependencies. Fetch the tarball, check it against npm's own integrity value, and unpack it:
+dependencies. Fetch the tarball, check it against the integrity value you pinned, and unpack it:
 
 ```sh
 V=1.2.0
-WANT="$(npm view "worldinmotion@$V" dist.integrity)"        # or copy it from the npm page
+# Pinned in your configuration, not fetched now: `npm view worldinmotion@1.2.0 dist.integrity`
+# once, when you choose the version (or the release's npm page).
+WANT=sha512-SkOKT4OwGKdGiNPUIuoHn6a5QZt7PJJqmN/StvbFlJgMIQBUS45hbxmkksPYSQ/lnBOLTi64unEJoT3oRYPq9Q==
 curl -fsSLo /tmp/wim.tgz "https://registry.npmjs.org/worldinmotion/-/worldinmotion-$V.tgz"
-HAVE="sha512-$(openssl dgst -sha512 -binary /tmp/wim.tgz | base64 -w0)"
-[ "$HAVE" = "$WANT" ] || { echo "the tarball does not match npm's integrity"; exit 1; }
+HAVE="sha512-$(openssl dgst -sha512 -binary /tmp/wim.tgz | openssl base64 -A)"
+[ "$HAVE" = "$WANT" ] || { echo "the tarball does not match the pinned integrity"; exit 1; }
 install -d -m 0755 /opt/wim-alerts/wim
 tar -xzf /tmp/wim.tgz -C /opt/wim-alerts/wim      # gives /opt/wim-alerts/wim/package/wim.mjs
 ```
 
-Pin the version and the integrity value in your own configuration, so an upgrade is a change
-you make on purpose.
+Keep the version and the integrity value together in your own configuration, so an upgrade is
+a change you make on purpose. Taking `WANT` from the registry at install time would check the
+download against the same source that served it.
 
 **The TLS pair.** A P-256 certificate whose name is the service name (`wim-alerts`), and
 `127.0.0.1` for `wim alerts test` from inside the container. The key is readable by the
@@ -55,20 +60,22 @@ chown 1000:1000 /opt/wim-alerts/tls/key.pem && chmod 0400 /opt/wim-alerts/tls/ke
 chmod 0444 /opt/wim-alerts/tls/cert.pem
 ```
 
-Make a new pair before it expires (`openssl x509 -checkend 2592000 -noout -in cert.pem` fails
+Make a new pair before it expires (`openssl x509 -checkend 2592000 -noout -in /opt/wim-alerts/tls/cert.pem` fails
 when under 30 days remain), then recreate wim-alerts, Alertmanager and the proxy.
 
-**The secrets.** The bearer token Alertmanager presents, in an env file only root reads
-(Docker reads `env_file` as root), plus Alertmanager's own copy of it as a file with no
-newline. The Sentry integration's client secret joins the env file in step 5:
+**The secrets.** The bearer token Alertmanager presents, in an env file only root reads, plus
+Alertmanager's own copy of it as a file with no newline. The Sentry integration's client secret
+joins the env file in step 5. The block makes a token only when there is none, so running it
+again never changes a token Alertmanager already holds, and a failed `openssl` writes nothing:
 
 ```sh
 install -d -m 0700 /opt/wim-alerts/secrets
-( umask 077
-  t="$(openssl rand -hex 32)"
-  printf 'WIM_ALERTS_TOKEN=%s\n' "$t" >/opt/wim-alerts/secrets/env
-  printf '%s' "$t" >/opt/wim-alerts/secrets/alertmanager-token
-  unset t )
+[ -e /opt/wim-alerts/secrets/env ] || ( set -e; umask 077
+  t="$(openssl rand -hex 32)"; [ "${#t}" = 64 ]
+  printf 'WIM_ALERTS_TOKEN=%s\n' "$t" >/opt/wim-alerts/secrets/env.new
+  printf '%s' "$t" >/opt/wim-alerts/secrets/alertmanager-token.new
+  mv /opt/wim-alerts/secrets/alertmanager-token.new /opt/wim-alerts/secrets/alertmanager-token
+  mv /opt/wim-alerts/secrets/env.new /opt/wim-alerts/secrets/env )
 # Alertmanager reads its copy as its own user (65534, nobody, in the official image).
 chown 65534 /opt/wim-alerts/secrets/alertmanager-token
 ```
@@ -82,7 +89,10 @@ flag is here, so this file is the record of what runs:
 ```sh
 #!/bin/sh
 set -eu
-if [ -z "$(ls -A "$WIM_HOME/meshes" 2>/dev/null)" ]; then
+# A mesh counts once its mesh.json exists, as wim itself counts it: an interrupted join can
+# leave meshes/<id>/ without one, which `alerts serve` would refuse on every restart.
+set -- "$WIM_HOME"/meshes/*/mesh.json
+if [ ! -f "$1" ]; then
   echo "wim-alerts: not joined yet; join the device, then restart this container"
   exec sleep infinity
 fi
@@ -106,7 +116,9 @@ has put `SENTRY_CLIENT_SECRET` in the env file (and for good if you do not use S
 ```yaml
 services:
   wim-alerts:
-    image: node:24-slim            # pin it by digest: node:24.x.y-slim@sha256:...
+    # Pin the image by digest (this is node:24.22.3-slim's multi-arch index); a moving tag
+    # would change the image that holds the device's keys without you choosing it.
+    image: node:24.22.3-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
     restart: unless-stopped
     user: "1000:1000"
     read_only: true
@@ -129,7 +141,8 @@ volumes:
   wim-alerts-home:
 ```
 
-- Node 22.18 or later is required; any official `node:*-slim` image from 22.18 on works.
+- Node 22.18 or later is required; any official `node:*-slim` image from 22.18 on works. Read
+  a new digest with `docker buildx imagetools inspect node:<tag>` when you move the pin.
 - The `wim-alerts-home` volume holds the device's private keys. Losing it means joining again
   as a new device (and revoking the old one). Back it up like any other credential, or accept a
   re-join.
@@ -215,6 +228,11 @@ receivers:
 > amtool config routes test --config.file=alertmanager.yml alertname=Anything
 > # want: wim,email      (without the catch-all: wim)
 > ```
+>
+> The catch-all also matches anything that reaches it, including an alert an earlier route
+> with its own `continue: true` already sent somewhere. If your routes use `continue: true`
+> already, test those alerts too, and give the catch-all matchers (or move those routes) so
+> they do not gain an extra notification.
 
 Exclude your dead man's switch (`Watchdog` above) and any staging or silenced-by-design alerts
 from the `wim` route. Leave severity filtering to `--min-severity`: an alert with no `severity`
@@ -255,7 +273,9 @@ signature.
 
 Sentry does not retry a webhook to an internal integration. wim keeps a Sentry alert the mesh
 did not take and retries it every 30 seconds for up to a day, in memory (a restart loses it). A
-replay of the same signed body within 24 hours is answered `alerts.duplicate` and not sent.
+replay of the same signed body is answered `alerts.duplicate` and not sent, within limits: the
+memory holds at most 10,000 bodies for 24 hours, oldest dropped first, in the process only, so
+a restart or that many newer alerts forgets a body, and a replay after that is delivered again.
 
 ## 6. The reverse proxy: expose only the Sentry path
 
@@ -317,7 +337,8 @@ docker compose exec -e NODE_EXTRA_CA_CERTS=/run/tls/cert.pem wim-alerts \
 ```
 
 It sends a synthetic firing alert (`WimAlertsTest`, critical, so it passes any filter) and its
-resolution, and prints what the mesh said about each: both should say `delivered`. If a
+resolution, and prints what the mesh said about each. `wim alerts test` sends the token only
+over `https`, or `http` to a loopback address, so it never crosses the network in the clear: both should say `delivered`. If a
 recipient holds them, `wim held list` on its device shows them, and step 3.4 is missing there.
 
 Then fire a real Alertmanager alert (or use `amtool alert add` against a test route) and a
@@ -326,7 +347,10 @@ Sentry test notification, and read the messages at the recipient.
 ## Rotating and removing
 
 - **Token:** follow [packages/alerts, rotation](../packages/alerts/README.md#running-it): stop
-  wim-alerts, write the new value to both files, restart Alertmanager's config and wim-alerts.
+  wim-alerts, write the new value to both files, then RECREATE both containers (`docker compose
+  up -d --force-recreate wim-alerts alertmanager`). A `restart` keeps the environment the
+  container was created with, so wim-alerts would still hold the old token and answer
+  Alertmanager's new one with `401`.
 - **Sentry secret:** rotate it in the integration's settings, update the env file, recreate
   wim-alerts. Requests signed with the old secret get `401` from then on.
 - **Removing:** drop the `wim` route and receiver (keep the catch-all if your routes need it),
