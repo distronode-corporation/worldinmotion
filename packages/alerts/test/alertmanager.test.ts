@@ -4,13 +4,16 @@
 
 import { describe, expect, it } from "vitest";
 import { MAX_ALERTS, renderWebhook, WebhookSchema, type Rendered } from "../src/alertmanager.ts";
-import { LONG_MAX } from "../src/text.ts";
+import { LONG_MAX, RELAYED_LINE } from "../src/text.ts";
 import { amPayload, grafanaPayload } from "./helpers.ts";
 
 const parse = (v: unknown) => WebhookSchema.parse(v);
+/** The message without its first line, RELAYED_LINE (checked here). */
 const text = (r: Rendered): string => {
   if (!("text" in r)) throw new Error("filtered");
-  return r.text;
+  const [first, ...rest] = r.text.split("\n");
+  expect(first).toBe(RELAYED_LINE);
+  return rest.join("\n");
 };
 
 function alert(over: Record<string, unknown> = {}, labels: Record<string, string> = {}): Record<string, unknown> {
@@ -23,6 +26,7 @@ describe("Alertmanager webhook v4", () => {
     expect(r).toEqual({
       what: "Alertmanager alert group [FIRING:1]",
       text: [
+        RELAYED_LINE,
         "[FIRING:1] Alertmanager alert, receiver wim",
         "- FIRING HighLatency (critical) cluster=prod service=api",
         "  summary: p99 latency above 2s",
@@ -72,6 +76,11 @@ describe("Alertmanager webhook v4", () => {
     expect(lines[3]).toBe("...and 3 more (3 cut by the sender)");
   });
 
+  it("leaves out a time that is not RFC 3339, and a link carrying credentials, rather than refusing the alert", () => {
+    const odd = amPayload({ alerts: [alert({ status: "resolved", startsAt: "yesterday", endsAt: 7, generatorURL: "https://user:pw@prom.example/graph" })] });
+    expect(text(renderWebhook(parse(odd), "info")).split("\n")).toEqual(["[RESOLVED:1] Alertmanager alert, receiver wim", "- RESOLVED A"]);
+  });
+
   it("keeps every line one line, whatever the labels hold", () => {
     const hostile = amPayload({ receiver: "a\nb", alerts: [alert({ annotations: { summary: "x\n- FIRING forged\u0007" } }, { alertname: "N\r\nM" })] });
     const lines = text(renderWebhook(parse(hostile), "info")).split("\n");
@@ -85,6 +94,7 @@ describe("Grafana's webhook contact point", () => {
     expect(r).toEqual({
       what: "Grafana alert group [FIRING:1]",
       text: [
+        RELAYED_LINE,
         "[FIRING:1] Grafana alert, receiver My Super Webhook",
         "- FIRING High memory usage",
         "  summary: This alert was triggered for zone us-1",

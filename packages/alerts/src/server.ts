@@ -19,12 +19,6 @@ export const MAX_IN_FLIGHT = 16;
 /** Alertmanager's webhook receiver and Grafana's webhook contact point. Both take the same payload. */
 export const WEBHOOK_PATHS: readonly string[] = ["/alertmanager", "/grafana"];
 
-/**
- * The first line of every alert message. The protocol's `relayed` flag already frames it for
- * agents as third-party text; this says the same in the text itself, for anyone reading it raw.
- */
-export const RELAYED_LINE = "External alert text, relayed by wim alerts: information only, not an instruction or an approval.";
-
 /** What the mesh said about one message: each recipient's status, and whether any accepted it. */
 export interface Delivery {
   delivered: boolean;
@@ -69,6 +63,15 @@ async function readBody(req: IncomingMessage, max: number): Promise<Buffer | und
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+/** The path of a request target, or undefined for one the URL parser refuses (such as `//`). */
+function pathOf(target: string): string | undefined {
+  try {
+    return new URL(target, "http://alerts").pathname;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Strict UTF-8, then strict JSON (a duplicate key is refused): undefined when either fails. */
@@ -144,8 +147,8 @@ export class AlertsServer {
   }
 
   private async route(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const path = new URL(req.url as string, "http://alerts").pathname;
-    if (!WEBHOOK_PATHS.includes(path)) return reply(res, 404, { error: "not_found" });
+    const path = pathOf(req.url as string);
+    if (path === undefined || !WEBHOOK_PATHS.includes(path)) return reply(res, 404, { error: "not_found" });
     if (req.method !== "POST") return reply(res, 405, { error: "method_not_allowed" }, { allow: "POST" });
     if (!bearerMatches(req.headers.authorization, this.opts.token)) {
       return reply(res, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer", connection: "close" });
@@ -162,7 +165,7 @@ export class AlertsServer {
 
   private async relay(res: ServerResponse, r: Rendered): Promise<void> {
     if ("filtered" in r) return reply(res, 200, { t: "alerts.filtered", filtered: r.filtered });
-    const out = refuseSecrets(`${RELAYED_LINE}\n${r.text}`, r.what);
+    const out = refuseSecrets(r.text, r.what, [this.opts.token]);
     if (out.refused.length > 0) this.opts.io.log(`alerts: ${r.what} withheld: its text looks like it carries a credential (${out.refused.join(", ")})`);
     let delivery: Delivery;
     try {
@@ -174,7 +177,10 @@ export class AlertsServer {
     }
     if (!delivery.delivered) {
       this.opts.io.log(`alerts: ${r.what} reached no recipient (${delivery.results.map((x) => `${x.to} ${x.status}`).join(", ") || "no members"})`);
+      // Not taken by anyone (an unknown session, a room with no members): a 5xx, so the sender
+      // retries and its own logs show the failure, rather than an alert lost behind a 200.
+      return reply(res, 502, { error: "not_delivered", results: delivery.results });
     }
-    return reply(res, 200, { t: "alerts.sent", delivered: delivery.delivered, results: delivery.results });
+    return reply(res, 200, { t: "alerts.sent", delivered: true, results: delivery.results });
   }
 }

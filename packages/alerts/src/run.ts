@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { readFile } from "node:fs/promises";
+import { createSecureContext } from "node:tls";
 import { readSecret, redactor } from "./auth.ts";
 import type { Listen } from "./listen.ts";
 import { AlertsServer, type AlertsIO } from "./server.ts";
@@ -18,6 +19,17 @@ export interface AlertsConfig {
   tls?: { certPath: string; keyPath: string };
 }
 
+/**
+ * Reads the PEM files and parses them as a pair, so a missing file, a bad PEM or a key that does
+ * not match its certificate stops startup before anything connects.
+ */
+export async function readTls(paths: { certPath: string; keyPath: string }): Promise<{ cert: Buffer; key: Buffer }> {
+  const cert = await readFile(paths.certPath);
+  const key = await readFile(paths.keyPath);
+  createSecureContext({ cert, key });
+  return { cert, key };
+}
+
 export interface RunningAlerts {
   url: string;
   close(): Promise<void>;
@@ -30,7 +42,7 @@ export interface RunningAlerts {
 export async function startAlerts(config: AlertsConfig, io: AlertsIO, env: Record<string, string | undefined>): Promise<RunningAlerts> {
   const token = readSecret(env, config.tokenEnv);
   const redact = redactor([token]);
-  const tls = config.tls === undefined ? undefined : { cert: await readFile(config.tls.certPath), key: await readFile(config.tls.keyPath) };
+  const tls = config.tls === undefined ? undefined : await readTls(config.tls);
   const server = new AlertsServer({
     io: { deliver: (text) => io.deliver(text), log: (line) => io.log(redact(line)) },
     token,

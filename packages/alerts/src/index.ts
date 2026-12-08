@@ -10,13 +10,12 @@ export {
   MAX_BODY_BYTES,
   MAX_IN_FLIGHT,
   parseBody,
-  RELAYED_LINE,
   WEBHOOK_PATHS,
   type AlertsIO,
   type AlertsServerOptions,
   type Delivery,
 } from "./server.ts";
-export { startAlerts, type AlertsConfig, type RunningAlerts } from "./run.ts";
+export { readTls, startAlerts, type AlertsConfig, type RunningAlerts } from "./run.ts";
 export { parseSeverity, passes, SEVERITIES, severityOf, type Severity } from "./severity.ts";
-export { sendTestPair, syntheticWebhook, TEST_ALERT_NAME, type TestDeps } from "./synthetic.ts";
-export { compose, LONG_MAX, link, MAX_LISTED, MAX_MESSAGE_BYTES, oneLine, refuseSecrets, SHORT_MAX } from "./text.ts";
+export { checkTestUrl, sendTestPair, syntheticWebhook, TEST_ALERT_NAME, type TestDeps } from "./synthetic.ts";
+export { compose, LONG_MAX, link, MAX_LISTED, MAX_MESSAGE_BYTES, oneLine, refuseSecrets, RELAYED_LINE, SHORT_MAX } from "./text.ts";

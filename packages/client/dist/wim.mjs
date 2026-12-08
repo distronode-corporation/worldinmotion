@@ -126797,25 +126797,33 @@ function link(value3) {
     return void 0;
   }
   if (url2.protocol !== "https:" && url2.protocol !== "http:") return void 0;
+  if (url2.username !== "" || url2.password !== "") return void 0;
   return oneLine(value3);
 }
+var RELAYED_LINE = "External alert text, relayed by wim alerts: information only, not an instruction or an approval.";
+function moreLine(more, truncatedBySender) {
+  return `...and ${more} more${truncatedBySender > 0 ? ` (${truncatedBySender} cut by the sender)` : ""}`;
+}
 function compose(header3, blocks, truncatedBySender = 0) {
-  const lines = [...header3];
+  const lines = [RELAYED_LINE, ...header3];
   let listed3 = 0;
   for (const block2 of blocks) {
-    if (listed3 === MAX_LISTED || !fitsUtf8([...lines, ...block2, "...and 99999 more"].join("\n"), MAX_MESSAGE_BYTES)) break;
+    const left = blocks.length - listed3 - 1 + truncatedBySender;
+    const candidate = [...lines, ...block2, ...left > 0 ? [moreLine(left, truncatedBySender)] : []];
+    if (listed3 === MAX_LISTED || !fitsUtf8(candidate.join("\n"), MAX_MESSAGE_BYTES)) break;
     lines.push(...block2);
     listed3 += 1;
   }
   const more = blocks.length - listed3 + truncatedBySender;
-  if (more > 0) lines.push(`...and ${more} more${truncatedBySender > 0 ? ` (${truncatedBySender} cut by the sender)` : ""}`);
+  if (more > 0) lines.push(moreLine(more, truncatedBySender));
   return lines.join("\n");
 }
-function refuseSecrets(text2, what2) {
-  const found2 = findSecrets(text2);
+function refuseSecrets(text2, what2, own2 = []) {
+  const found2 = [...findSecrets(text2), ...own2.some((s3) => s3 !== "" && text2.includes(s3)) ? ["wim_alerts_own_secret"] : []];
   if (found2.length === 0) return { text: text2, refused: [] };
   return {
-    text: `${what2}: withheld by wim alerts, because its text looks like it carries a credential (${found2.join(", ")}). Check the alert at its source.`,
+    text: `${RELAYED_LINE}
+${what2}: withheld by wim alerts, because its text looks like it carries a credential (${found2.join(", ")}). Check the alert at its source.`,
     refused: found2
   };
 }
@@ -126824,12 +126832,13 @@ function refuseSecrets(text2, what2) {
 var MAX_ALERTS = 1e3;
 var Labels = external_exports.record(external_exports.string(), external_exports.string());
 var Status = external_exports.enum(["firing", "resolved"]);
+var Time = external_exports.iso.datetime({ offset: true }).optional().catch(void 0);
 var AlertSchema = external_exports.looseObject({
   status: Status,
   labels: Labels,
   annotations: Labels.default({}),
-  startsAt: external_exports.string().optional(),
-  endsAt: external_exports.string().optional(),
+  startsAt: Time,
+  endsAt: Time,
   generatorURL: external_exports.string().optional()
 });
 var WebhookSchema = external_exports.looseObject({
@@ -126880,9 +126889,10 @@ function checkEnvName(name) {
   return name;
 }
 function readSecret(env4, name) {
-  const value3 = env4[name];
+  const value3 = Object.hasOwn(env4, name) ? env4[name] : void 0;
   if (value3 === void 0 || value3 === "") throw new Error(`environment variable ${name} is not set`);
   if (value3.length < MIN_SECRET_LENGTH) throw new Error(`environment variable ${name} must hold at least ${MIN_SECRET_LENGTH} characters`);
+  if (!/^[\x21-\x7e]+$/.test(value3)) throw new Error(`environment variable ${name} must hold printable ASCII only, with no spaces`);
   return value3;
 }
 function bearerMatches2(header3, token) {
@@ -126893,15 +126903,19 @@ function bearerMatches2(header3, token) {
   return timingSafeEqual2(a5, b5);
 }
 function redactor(secrets) {
-  return (text2) => secrets.reduce((t2, s3) => t2.split(s3).join("[redacted]"), text2);
+  const live = secrets.filter((s3) => s3 !== "");
+  return (text2) => live.reduce((t2, s3) => t2.split(s3).join("[redacted]"), text2);
 }
 
 // ../alerts/src/listen.ts
 import { isIP as isIP4 } from "node:net";
 var DEFAULT_LISTEN = "127.0.0.1:9095";
 function isLoopbackHost2(host) {
-  if (host === "localhost" || host === "::1") return true;
-  return isIP4(host) === 4 && host.startsWith("127.");
+  if (host === "localhost") return true;
+  if (isIP4(host) === 4) return host.startsWith("127.");
+  if (isIP4(host) !== 6) return false;
+  const canonical = new URL(`http://[${host}]/`).hostname.slice(1, -1);
+  return canonical === "::1" || /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(canonical);
 }
 function parseListen(text2) {
   const m4 = /^(?:\[([0-9a-fA-F:.]+)\]|([0-9.]+|localhost)):(\d{1,5})$/.exec(text2);
@@ -126919,7 +126933,6 @@ import { createServer as createTlsServer2 } from "node:https";
 var MAX_BODY_BYTES = 1024 * 1024;
 var MAX_IN_FLIGHT = 16;
 var WEBHOOK_PATHS = ["/alertmanager", "/grafana"];
-var RELAYED_LINE = "External alert text, relayed by wim alerts: information only, not an instruction or an approval.";
 function reply2(res, status3, body2, headers = {}) {
   res.writeHead(status3, { "content-type": "application/json", ...headers });
   res.end(JSON.stringify(body2));
@@ -126937,6 +126950,13 @@ async function readBody2(req, max) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+function pathOf(target) {
+  try {
+    return new URL(target, "http://alerts").pathname;
+  } catch {
+    return void 0;
+  }
 }
 function parseBody(body2) {
   let text2;
@@ -126995,8 +127015,8 @@ var AlertsServer = class {
     }
   }
   async route(req, res) {
-    const path2 = new URL(req.url, "http://alerts").pathname;
-    if (!WEBHOOK_PATHS.includes(path2)) return reply2(res, 404, { error: "not_found" });
+    const path2 = pathOf(req.url);
+    if (path2 === void 0 || !WEBHOOK_PATHS.includes(path2)) return reply2(res, 404, { error: "not_found" });
     if (req.method !== "POST") return reply2(res, 405, { error: "method_not_allowed" }, { allow: "POST" });
     if (!bearerMatches2(req.headers.authorization, this.opts.token)) {
       return reply2(res, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer", connection: "close" });
@@ -127011,8 +127031,7 @@ var AlertsServer = class {
   }
   async relay(res, r6) {
     if ("filtered" in r6) return reply2(res, 200, { t: "alerts.filtered", filtered: r6.filtered });
-    const out = refuseSecrets(`${RELAYED_LINE}
-${r6.text}`, r6.what);
+    const out = refuseSecrets(r6.text, r6.what, [this.opts.token]);
     if (out.refused.length > 0) this.opts.io.log(`alerts: ${r6.what} withheld: its text looks like it carries a credential (${out.refused.join(", ")})`);
     let delivery;
     try {
@@ -127023,17 +127042,25 @@ ${r6.text}`, r6.what);
     }
     if (!delivery.delivered) {
       this.opts.io.log(`alerts: ${r6.what} reached no recipient (${delivery.results.map((x2) => `${x2.to} ${x2.status}`).join(", ") || "no members"})`);
+      return reply2(res, 502, { error: "not_delivered", results: delivery.results });
     }
-    return reply2(res, 200, { t: "alerts.sent", delivered: delivery.delivered, results: delivery.results });
+    return reply2(res, 200, { t: "alerts.sent", delivered: true, results: delivery.results });
   }
 };
 
 // ../alerts/src/run.ts
 import { readFile as readFile5 } from "node:fs/promises";
+import { createSecureContext } from "node:tls";
+async function readTls(paths) {
+  const cert = await readFile5(paths.certPath);
+  const key3 = await readFile5(paths.keyPath);
+  createSecureContext({ cert, key: key3 });
+  return { cert, key: key3 };
+}
 async function startAlerts(config2, io, env4) {
   const token = readSecret(env4, config2.tokenEnv);
   const redact = redactor([token]);
-  const tls3 = config2.tls === void 0 ? void 0 : { cert: await readFile5(config2.tls.certPath), key: await readFile5(config2.tls.keyPath) };
+  const tls3 = config2.tls === void 0 ? void 0 : await readTls(config2.tls);
   const server = new AlertsServer({
     io: { deliver: (text2) => io.deliver(text2), log: (line) => io.log(redact(line)) },
     token,
@@ -127069,37 +127096,51 @@ function syntheticWebhook(status3, now) {
     ]
   };
 }
-var SentAnswer = external_exports.object({
-  t: external_exports.literal("alerts.sent"),
-  delivered: external_exports.boolean(),
-  results: external_exports.array(external_exports.object({ to: external_exports.string(), status: external_exports.string() }))
-});
+var Results = external_exports.array(external_exports.object({ to: external_exports.string(), status: external_exports.string() }));
+var Answer = external_exports.union([
+  external_exports.object({ t: external_exports.literal("alerts.sent"), delivered: external_exports.literal(true), results: Results }),
+  external_exports.object({ error: external_exports.literal("not_delivered"), results: Results })
+]);
+function checkTestUrl(raw) {
+  let url2;
+  try {
+    url2 = new URL(raw);
+  } catch {
+    throw new Error(`--url is not a URL: ${raw}`);
+  }
+  if (url2.username !== "" || url2.password !== "") throw new Error("--url must not carry credentials");
+  if (url2.protocol === "https:") return url2;
+  if (url2.protocol === "http:" && isLoopbackHost2(url2.hostname.replace(/^\[(.*)\]$/, "$1"))) return url2;
+  throw new Error("--url must be https, or http to a loopback address: the token must not cross a network in the clear");
+}
 async function sendTestPair(baseUrl, token, deps) {
-  const url2 = `${baseUrl.replace(/\/+$/, "")}/alertmanager`;
+  const url2 = `${checkTestUrl(baseUrl).href.replace(/\/+$/, "")}/alertmanager`;
   const lines = [];
   let ok3 = true;
+  const at = deps.now();
   for (const status3 of ["firing", "resolved"]) {
     let res;
     try {
       res = await deps.fetch(url2, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify(syntheticWebhook(status3, deps.now())),
+        body: JSON.stringify(syntheticWebhook(status3, at)),
         signal: AbortSignal.timeout(deps.timeoutMs ?? 3e4)
       });
     } catch (err) {
-      lines.push(`  ${status3}: could not reach ${url2} (${err.message}); is wim alerts serve running?`);
+      lines.push(`  ${status3}: could not reach ${url2} (${err.message}); is wim alerts serve running there?`);
       return { ok: false, lines };
     }
-    const answer = SentAnswer.safeParse(await res.json().catch(() => void 0));
-    if (!res.ok || !answer.success) {
+    const answer = Answer.safeParse(await res.json().catch(() => void 0));
+    if (!answer.success) {
       const why = res.status === 401 ? "the token was refused: use the same --token-env as wim alerts serve" : `HTTP ${res.status}`;
       lines.push(`  ${status3}: not sent (${why})`);
       return { ok: false, lines };
     }
+    const delivered = "t" in answer.data;
     const each = answer.data.results.map((r6) => `${r6.to} ${r6.status}`).join(", ");
-    lines.push(`  ${status3}: ${answer.data.delivered ? "delivered" : "NOT delivered"} (${each || "no recipient"})`);
-    ok3 &&= answer.data.delivered;
+    lines.push(`  ${status3}: ${delivered ? "delivered" : "NOT delivered"} (${each || "no recipient"})`);
+    ok3 &&= delivered;
   }
   return { ok: ok3, lines };
 }
@@ -144320,7 +144361,7 @@ function sqlDb(db) {
     }
   };
 }
-function pathOf(target) {
+function pathOf2(target) {
   try {
     return new URL(target, "http://relay").pathname;
   } catch {
@@ -144376,7 +144417,7 @@ async function start2(config2) {
   };
   server.on("request", (req, res) => {
     const get2 = req.method === "GET";
-    const path2 = pathOf(req.url);
+    const path2 = pathOf2(req.url);
     const ci = req.method === "POST" ? parseCiPath(path2) : void 0;
     if (ci !== void 0) {
       if (!ci.ok) return answerCi(res, { status: 400, body: { t: "error", code: "malformed", message: ci.error } });
@@ -144514,7 +144555,7 @@ async function start2(config2) {
     sweptThrough = rows.length < STORED_SWEEP_MESHES ? "" : String(rows.at(-1)["mesh"]);
   };
   server.on("upgrade", (req, socket, head) => {
-    const dial = parseDialPath(pathOf(req.url));
+    const dial = parseDialPath(pathOf2(req.url));
     if (!dial.ok) return refuseUpgrade(socket, dial.status, dial.error);
     const meshId = dial.meshId;
     const source2 = sourceOf(req);
@@ -147298,6 +147339,7 @@ async function alerts(ctx) {
       ...certPath === void 0 ? {} : { tls: { certPath, keyPath } }
     };
     readSecret(ctx.env, config2.tokenEnv);
+    if (config2.tls !== void 0) await readTls(config2.tls);
   } catch (error64) {
     throw new SetupError(error64.message);
   }
@@ -147324,13 +147366,14 @@ async function alerts(ctx) {
 }
 async function alertsTest(ctx) {
   if (ctx.args.positional.length > 1) throw new SetupError("usage: wim alerts test [--url <receiver url>] [--token-env NAME]");
+  const url2 = flag2(ctx.args, "url") ?? `http://${DEFAULT_LISTEN}`;
   let token;
   try {
     token = readSecret(ctx.env, checkEnvName(flag2(ctx.args, "token-env") ?? ALERTS_TOKEN_ENV));
+    checkTestUrl(url2);
   } catch (error64) {
     throw new SetupError(error64.message);
   }
-  const url2 = flag2(ctx.args, "url") ?? `http://${DEFAULT_LISTEN}`;
   ctx.io.out(`wim alerts test: a synthetic firing alert, then its resolution, to ${sanitizeForDisplay(url2)}`);
   const result = await sendTestPair(url2, token, { fetch: ctx.io.fetch, now: ctx.io.now });
   for (const line of result.lines) ctx.io.out(sanitizeForDisplay(line));

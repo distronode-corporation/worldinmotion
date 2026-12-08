@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +10,8 @@ import { selfSignedCert } from "@worldinmotion/relay-node";
 import { onTestFinished } from "vitest";
 import type { AlertsIO, Delivery } from "../src/server.ts";
 
-export const TOKEN = "alerts-token-0123456789abcdef";
+/** Made per run, so no token-shaped value is committed. */
+export const TOKEN = randomBytes(16).toString("hex");
 
 /** Waits until `check` returns something other than undefined, or fails after `ms`. */
 export async function until<T>(check: () => T | undefined, ms = 2000): Promise<T> {

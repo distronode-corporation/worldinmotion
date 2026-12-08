@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { bearerMatches, checkEnvName, MIN_SECRET_LENGTH, readSecret, redactor } from "../src/auth.ts";
 import { DEFAULT_LISTEN, isLoopbackHost, parseListen } from "../src/listen.ts";
 import { parseSeverity, passes, SEVERITIES, severityOf } from "../src/severity.ts";
-import { compose, link, MAX_LISTED, MAX_MESSAGE_BYTES, oneLine, refuseSecrets, SHORT_MAX } from "../src/text.ts";
+import { compose, link, MAX_LISTED, MAX_MESSAGE_BYTES, oneLine, refuseSecrets, RELAYED_LINE, SHORT_MAX } from "../src/text.ts";
 import { TOKEN } from "./helpers.ts";
 
 describe("severity", () => {
@@ -60,22 +60,33 @@ describe("text", () => {
     expect(link("")).toBeUndefined();
     expect(link(undefined)).toBeUndefined();
     expect(link(null)).toBeUndefined();
+    expect(link("https://user:pw@grafana.example/d/1")).toBeUndefined();
+    expect(link("https://user@grafana.example/d/1")).toBeUndefined();
   });
 
-  it("lists at most MAX_LISTED blocks and counts the rest, including the sender's cut", () => {
+  it("opens with RELAYED_LINE, lists at most MAX_LISTED blocks and counts the rest, including the sender's cut", () => {
     const blocks = Array.from({ length: MAX_LISTED + 3 }, (_, i) => [`- alert ${i}`]);
     const text = compose(["head"], blocks, 4);
-    expect(text.split("\n")).toHaveLength(1 + MAX_LISTED + 1);
+    expect(text.split("\n")).toHaveLength(2 + MAX_LISTED + 1);
     expect(text.endsWith("...and 7 more (4 cut by the sender)")).toBe(true);
-    expect(compose(["head"], [["- one"]])).toBe("head\n- one");
-    expect(compose(["head"], [], 2)).toBe("head\n...and 2 more (2 cut by the sender)");
+    expect(compose(["head"], [["- one"]])).toBe(`${RELAYED_LINE}\nhead\n- one`);
+    expect(compose(["head"], [], 2)).toBe(`${RELAYED_LINE}\nhead\n...and 2 more (2 cut by the sender)`);
   });
 
-  it("stops at MAX_MESSAGE_BYTES", () => {
+  it("stays within MAX_MESSAGE_BYTES, first line and count line included", () => {
     const big = (i: number) => [`- ${i} ${"x".repeat(5000)}`];
     const text = compose(["head"], [big(1), big(2), big(3), big(4), big(5)]);
     expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(MAX_MESSAGE_BYTES);
     expect(text.endsWith("...and 2 more")).toBe(true);
+    // Sized so the last block fits only without the count line after it: the count line wins.
+    const head = [RELAYED_LINE, "h"].join("\n").length + 1;
+    const exact = (n: number) => [`- ${"y".repeat(n)}`];
+    const room = MAX_MESSAGE_BYTES - head - 1;
+    const tight = compose(["h"], [exact(room - 3), exact(10)], 999);
+    expect(new TextEncoder().encode(tight).length).toBeLessThanOrEqual(MAX_MESSAGE_BYTES);
+    expect(tight.endsWith("...and 1001 more (999 cut by the sender)")).toBe(true);
+    // With nothing after it, the same block fits whole.
+    expect(compose(["h"], [exact(room - 3)]).split("\n")).toHaveLength(3);
   });
 
   it("withholds text that looks like a credential, naming the patterns only", () => {
@@ -83,8 +94,13 @@ describe("text", () => {
     const key = `AKIA${"A".repeat(16)}`;
     const out = refuseSecrets(`leaked ${key} here`, "Alertmanager alert group [FIRING:1]");
     expect(out.refused).toEqual(["aws_access_key_id"]);
-    expect(out.text).toBe("Alertmanager alert group [FIRING:1]: withheld by wim alerts, because its text looks like it carries a credential (aws_access_key_id). Check the alert at its source.");
+    expect(out.text).toBe(`${RELAYED_LINE}\nAlertmanager alert group [FIRING:1]: withheld by wim alerts, because its text looks like it carries a credential (aws_access_key_id). Check the alert at its source.`);
     expect(out.text).not.toContain(key);
+  });
+
+  it("withholds text holding the receiver's own secret, whatever its shape", () => {
+    expect(refuseSecrets(`echo ${TOKEN}`, "x", [TOKEN]).refused).toEqual(["wim_alerts_own_secret"]);
+    expect(refuseSecrets("fine", "x", [TOKEN, ""]).refused).toEqual([]);
   });
 });
 
@@ -106,6 +122,11 @@ describe("listen", () => {
     expect(isLoopbackHost("127.0.0.1")).toBe(true);
     expect(isLoopbackHost("127.9.9.9")).toBe(true);
     expect(isLoopbackHost("::1")).toBe(true);
+    expect(isLoopbackHost("0:0:0:0:0:0:0:1")).toBe(true);
+    expect(isLoopbackHost("::ffff:127.0.0.1")).toBe(true);
+    expect(isLoopbackHost("::ffff:10.0.0.1")).toBe(false);
+    expect(isLoopbackHost("::2")).toBe(false);
+    expect(isLoopbackHost("example.com")).toBe(false);
     expect(isLoopbackHost("localhost")).toBe(true);
     expect(isLoopbackHost("0.0.0.0")).toBe(false);
     expect(isLoopbackHost("::")).toBe(false);
@@ -131,6 +152,10 @@ describe("auth", () => {
     expect(readSecret({ T: TOKEN }, "T")).toBe(TOKEN);
     expect(() => readSecret({}, "T")).toThrow("environment variable T is not set");
     expect(() => readSecret({ T: "" }, "T")).toThrow("environment variable T is not set");
+    expect(() => readSecret({}, "__proto__")).toThrow("environment variable __proto__ is not set");
+    expect(() => readSecret({}, "toString")).toThrow("environment variable toString is not set");
+    expect(() => readSecret({ T: `${"a".repeat(16)} b` }, "T")).toThrow("environment variable T must hold printable ASCII only, with no spaces");
+    expect(() => readSecret({ T: `${"a".repeat(16)}é` }, "T")).toThrow("printable ASCII only");
     const short = "s".repeat(MIN_SECRET_LENGTH - 1);
     let message = "";
     try {
@@ -150,5 +175,6 @@ describe("auth", () => {
 
   it("redacts every occurrence of each secret", () => {
     expect(redactor([TOKEN])(`a ${TOKEN} b ${TOKEN}`)).toBe("a [redacted] b [redacted]");
+    expect(redactor(["", TOKEN])("abc")).toBe("abc");
   });
 });

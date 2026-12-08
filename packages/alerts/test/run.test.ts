@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, onTestFinished } from "vitest";
-import { startAlerts } from "../src/run.ts";
+import { readTls, startAlerts } from "../src/run.ts";
 import { amPayload, Recorder, selfSignedTls, TOKEN } from "./helpers.ts";
 
 describe("startAlerts", () => {
@@ -20,6 +20,15 @@ describe("startAlerts", () => {
     const res = await fetch(`${running.url}/alertmanager`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify(amPayload()) });
     expect(res.status).toBe(502);
     expect(io.logs).toEqual(["alerts: Alertmanager alert group [FIRING:1] not delivered: refused for [redacted]"]);
+  });
+
+  it("refuses a missing file, a bad PEM, or a key that is not the certificate's", async () => {
+    const tls = selfSignedTls();
+    const other = selfSignedTls();
+    await expect(readTls({ certPath: tls.certPath, keyPath: `${tls.keyPath}.missing` })).rejects.toThrow(/ENOENT/);
+    await expect(readTls({ certPath: tls.keyPath, keyPath: tls.keyPath })).rejects.toThrow();
+    await expect(readTls({ certPath: tls.certPath, keyPath: other.keyPath })).rejects.toThrow();
+    expect((await readTls(tls)).cert.equals(tls.cert)).toBe(true);
   });
 
   it("reads the TLS files for a listener beyond loopback", async () => {

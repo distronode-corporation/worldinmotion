@@ -16,12 +16,18 @@ const Status = z.enum(["firing", "resolved"]);
  * One alert. Unknown keys are allowed (Grafana adds `values`, `silenceURL`, `dashboardURL` and
  * more), but every key read here must have the type the webhook format gives it.
  */
+/**
+ * An RFC 3339 time (Grafana's carries an offset and microseconds). One that is not is left out of
+ * the message rather than refusing the alert: a time is shown, never needed.
+ */
+const Time = z.iso.datetime({ offset: true }).optional().catch(undefined);
+
 const AlertSchema = z.looseObject({
   status: Status,
   labels: Labels,
   annotations: Labels.default({}),
-  startsAt: z.string().optional(),
-  endsAt: z.string().optional(),
+  startsAt: Time,
+  endsAt: Time,
   generatorURL: z.string().optional(),
 });
 

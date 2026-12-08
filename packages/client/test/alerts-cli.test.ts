@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { selfSignedCert } from "@worldinmotion/relay-node";
@@ -9,7 +10,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { MeshSession } from "../src/client.ts";
 import { makeMesh, openSession, RelayHarness, run, said, scratch, term, until, type Term, type TestDevice } from "./helpers.ts";
 
-const TOKEN = "alerts-token-0123456789abcdef";
+/** Made per run, so no token-shaped value is committed. */
+const TOKEN = randomBytes(16).toString("hex");
 const env = { WIM_ALERTS_TOKEN: TOKEN };
 
 const open: MeshSession[] = [];
@@ -102,6 +104,8 @@ describe("wim alerts serve and wim alerts test", () => {
       [["alerts", "serve", "--to", "#a", "--listen", "0.0.0.0:0"], "refusing to listen on 0.0.0.0 without TLS"],
       [["alerts", "test", "extra"], "usage: wim alerts test"],
       [["alerts", "test", "--token-env", "UNSET_TOKEN"], "environment variable UNSET_TOKEN is not set"],
+      [["alerts", "test", "--url", "http://10.0.0.5:9095"], "--url must be https, or http to a loopback address"],
+      [["alerts", "serve", "--to", "#a", "--listen", "0.0.0.0:0", "--tls-cert", "/nonexistent/c.pem", "--tls-key", "/nonexistent/k.pem"], "ENOENT"],
       [["alerts", "serve", "--to", "#a", "--bogus"], "unknown flag --bogus for wim alerts"],
     ];
     for (const [argv, message] of cases) {
@@ -109,6 +113,8 @@ describe("wim alerts serve and wim alerts test", () => {
       expect(await run(t, ...argv), argv.join(" ")).not.toBe(0);
       expect(t.err.join("\n"), argv.join(" ")).toContain(message);
     }
+    // Refused before connecting: no session was announced.
+    expect(said(t)).not.toContain("alerts running");
     expect(said(t)).not.toContain(TOKEN);
   }, 30_000);
 
@@ -116,7 +122,10 @@ describe("wim alerts serve and wim alerts test", () => {
     const relay = new RelayHarness();
     const t = term(await scratch("alerts-down"), relay, {}, env);
     expect(await run(t, "alerts", "test", "--url", "http://127.0.0.1:9")).toBe(1);
-    expect(said(t)).toContain("  firing: could not reach http://127.0.0.1:9/alertmanager (no network in tests); is wim alerts serve running?");
+    expect(said(t)).toContain("  firing: could not reach http://127.0.0.1:9/alertmanager (no network in tests); is wim alerts serve running there?");
+    // Without --url, the receiver's default address.
+    expect(await run(t, "alerts", "test")).toBe(1);
+    expect(said(t)).toContain("  firing: could not reach http://127.0.0.1:9095/alertmanager (no network in tests); is wim alerts serve running there?");
   });
 
   it("keeps running when the relay does not answer the peer list, and says so", async () => {

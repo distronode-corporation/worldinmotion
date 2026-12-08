@@ -10,7 +10,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { runGateway } from "./run-a2a.ts";
 import { loadConfig as loadGatewayConfig } from "@worldinmotion/a2a";
 import { loadConfig as loadBotConfig, runBot } from "@worldinmotion/bot";
-import { checkEnvName, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
+import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
 import { loadConfig as loadCiConfig, runCi } from "@worldinmotion/ci";
 import { b64u, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
@@ -2611,8 +2611,9 @@ async function alerts(ctx: Ctx): Promise<number> {
       tokenEnv: checkEnvName(flag(ctx.args, "token-env") ?? ALERTS_TOKEN_ENV),
       ...(certPath === undefined ? {} : { tls: { certPath, keyPath: keyPath! } }),
     };
-    // Read before connecting: a missing token must not announce a peer that never runs.
+    // Read before connecting: a missing token or a bad certificate must not announce a peer that never runs.
     readSecret(ctx.env, config.tokenEnv);
+    if (config.tls !== undefined) await readTls(config.tls);
   } catch (error) {
     throw new SetupError((error as Error).message);
   }
@@ -2642,13 +2643,14 @@ async function alerts(ctx: Ctx): Promise<number> {
 /** `wim alerts test`: a synthetic firing alert and its resolution, through the running receiver. */
 async function alertsTest(ctx: Ctx): Promise<number> {
   if (ctx.args.positional.length > 1) throw new SetupError("usage: wim alerts test [--url <receiver url>] [--token-env NAME]");
+  const url = flag(ctx.args, "url") ?? `http://${DEFAULT_LISTEN}`;
   let token: string;
   try {
     token = readSecret(ctx.env, checkEnvName(flag(ctx.args, "token-env") ?? ALERTS_TOKEN_ENV));
+    checkTestUrl(url);
   } catch (error) {
     throw new SetupError((error as Error).message);
   }
-  const url = flag(ctx.args, "url") ?? `http://${DEFAULT_LISTEN}`;
   ctx.io.out(`wim alerts test: a synthetic firing alert, then its resolution, to ${sanitizeForDisplay(url)}`);
   const result = await sendTestPair(url, token, { fetch: ctx.io.fetch, now: ctx.io.now });
   for (const line of result.lines) ctx.io.out(sanitizeForDisplay(line));

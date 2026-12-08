@@ -18,9 +18,12 @@ export function checkEnvName(name: string): string {
  * the value, so nothing secret reaches a terminal or a log.
  */
 export function readSecret(env: Record<string, string | undefined>, name: string): string {
-  const value = env[name];
+  // Own properties only: `__proto__` is a valid name, and must not read Object.prototype.
+  const value = Object.hasOwn(env, name) ? env[name] : undefined;
   if (value === undefined || value === "") throw new Error(`environment variable ${name} is not set`);
   if (value.length < MIN_SECRET_LENGTH) throw new Error(`environment variable ${name} must hold at least ${MIN_SECRET_LENGTH} characters`);
+  // What an Authorization header can carry as one token: a space would make every request a 401.
+  if (!/^[\x21-\x7e]+$/.test(value)) throw new Error(`environment variable ${name} must hold printable ASCII only, with no spaces`);
   return value;
 }
 
@@ -38,5 +41,7 @@ export function bearerMatches(header: string | undefined, token: string): boolea
 
 /** Replaces every occurrence of each secret, so none can reach a log line. */
 export function redactor(secrets: readonly string[]): (text: string) => string {
-  return (text) => secrets.reduce((t, s) => t.split(s).join("[redacted]"), text);
+  // An empty string would split every character apart.
+  const live = secrets.filter((s) => s !== "");
+  return (text) => live.reduce((t, s) => t.split(s).join("[redacted]"), text);
 }

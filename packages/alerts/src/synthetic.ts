@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 import type { Webhook } from "./alertmanager.ts";
+import { isLoopbackHost } from "./listen.ts";
 
 /** The alert name `wim alerts test` sends, so a recipient can tell it from a real one. */
 export const TEST_ALERT_NAME = "WimAlertsTest";
@@ -34,11 +35,29 @@ export function syntheticWebhook(status: "firing" | "resolved", now: number): We
   };
 }
 
-const SentAnswer = z.object({
-  t: z.literal("alerts.sent"),
-  delivered: z.boolean(),
-  results: z.array(z.object({ to: z.string(), status: z.string() })),
-});
+const Results = z.array(z.object({ to: z.string(), status: z.string() }));
+/** The receiver's answer: sent (200), or taken by no one (502, with the mesh's statuses). */
+const Answer = z.union([
+  z.object({ t: z.literal("alerts.sent"), delivered: z.literal(true), results: Results }),
+  z.object({ error: z.literal("not_delivered"), results: Results }),
+]);
+
+/**
+ * The receiver URL `wim alerts test` may send the token to: `https`, or `http` to a loopback
+ * address only, so the token never crosses a network in the clear. Throws with the reason.
+ */
+export function checkTestUrl(raw: string): URL {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`--url is not a URL: ${raw}`);
+  }
+  if (url.username !== "" || url.password !== "") throw new Error("--url must not carry credentials");
+  if (url.protocol === "https:") return url;
+  if (url.protocol === "http:" && isLoopbackHost(url.hostname.replace(/^\[(.*)\]$/, "$1"))) return url;
+  throw new Error("--url must be https, or http to a loopback address: the token must not cross a network in the clear");
+}
 
 export interface TestDeps {
   fetch: typeof fetch;
@@ -53,31 +72,34 @@ export interface TestDeps {
  * the lines to print and whether both were delivered.
  */
 export async function sendTestPair(baseUrl: string, token: string, deps: TestDeps): Promise<{ ok: boolean; lines: string[] }> {
-  const url = `${baseUrl.replace(/\/+$/, "")}/alertmanager`;
+  const url = `${checkTestUrl(baseUrl).href.replace(/\/+$/, "")}/alertmanager`;
   const lines: string[] = [];
   let ok = true;
+  // One start time for both, so the resolution is of the same alert.
+  const at = deps.now();
   for (const status of ["firing", "resolved"] as const) {
     let res: Response;
     try {
       res = await deps.fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify(syntheticWebhook(status, deps.now())),
+        body: JSON.stringify(syntheticWebhook(status, at)),
         signal: AbortSignal.timeout(deps.timeoutMs ?? 30_000),
       });
     } catch (err) {
-      lines.push(`  ${status}: could not reach ${url} (${(err as Error).message}); is wim alerts serve running?`);
+      lines.push(`  ${status}: could not reach ${url} (${(err as Error).message}); is wim alerts serve running there?`);
       return { ok: false, lines };
     }
-    const answer = SentAnswer.safeParse(await res.json().catch(() => undefined));
-    if (!res.ok || !answer.success) {
+    const answer = Answer.safeParse(await res.json().catch(() => undefined));
+    if (!answer.success) {
       const why = res.status === 401 ? "the token was refused: use the same --token-env as wim alerts serve" : `HTTP ${res.status}`;
       lines.push(`  ${status}: not sent (${why})`);
       return { ok: false, lines };
     }
+    const delivered = "t" in answer.data;
     const each = answer.data.results.map((r) => `${r.to} ${r.status}`).join(", ");
-    lines.push(`  ${status}: ${answer.data.delivered ? "delivered" : "NOT delivered"} (${each || "no recipient"})`);
-    ok &&= answer.data.delivered;
+    lines.push(`  ${status}: ${delivered ? "delivered" : "NOT delivered"} (${each || "no recipient"})`);
+    ok &&= delivered;
   }
   return { ok, lines };
 }

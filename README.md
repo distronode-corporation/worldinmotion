@@ -841,11 +841,11 @@ self-hosted one takes them with `WIM_CI=1`. The protocol is [SPEC.md](SPEC.md) s
 ## Alerts (Alertmanager, Grafana)
 
 `wim alerts` receives alert webhooks from Prometheus Alertmanager and Grafana and delivers each
-alert group to a session or room as one end-to-end encrypted message, so an agent sees an alert
-within seconds. Run it as its own device on the machine that runs Alertmanager or Grafana:
+alert group to a session or room as one end-to-end encrypted message (only the alerts that pass
+its optional severity filter), so an agent sees an alert within seconds. Run it as its own device on the machine that runs Alertmanager or Grafana:
 
 ```
-export WIM_ALERTS_TOKEN=...                          # the bearer token the sender presents
+export WIM_ALERTS_TOKEN="$(openssl rand -hex 32)"   # the bearer token the sender presents
 wim alerts serve --to '#alerts' [--min-severity warning]
 wim alerts test                                      # a synthetic firing alert and its resolution
 ```

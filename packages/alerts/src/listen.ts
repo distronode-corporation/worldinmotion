@@ -12,10 +12,14 @@ export interface Listen {
   port: number;
 }
 
-/** `localhost`, `127.0.0.0/8` and `::1`. */
+/** `localhost`, `127.0.0.0/8` and `::1`, in any spelling (`0:0:0:0:0:0:0:1`, `::ffff:127.0.0.1`). */
 export function isLoopbackHost(host: string): boolean {
-  if (host === "localhost" || host === "::1") return true;
-  return isIP(host) === 4 && host.startsWith("127.");
+  if (host === "localhost") return true;
+  if (isIP(host) === 4) return host.startsWith("127.");
+  if (isIP(host) !== 6) return false;
+  // The URL parser writes an IPv6 address in its one canonical form.
+  const canonical = new URL(`http://[${host}]/`).hostname.slice(1, -1);
+  return canonical === "::1" || /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(canonical);
 }
 
 /** Parses `host:port` or `[ipv6]:port`; the host is an IP address or `localhost`. */

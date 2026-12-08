@@ -5,7 +5,8 @@
 import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { AlertsServer, MAX_BODY_BYTES, MAX_IN_FLIGHT, parseBody, RELAYED_LINE, type AlertsServerOptions } from "../src/server.ts";
+import { AlertsServer, MAX_BODY_BYTES, MAX_IN_FLIGHT, parseBody, type AlertsServerOptions } from "../src/server.ts";
+import { RELAYED_LINE } from "../src/text.ts";
 import { amPayload, grafanaPayload, Recorder, selfSignedTls, TOKEN, until } from "./helpers.ts";
 
 async function setup(opts: Partial<AlertsServerOptions> = {}) {
@@ -52,9 +53,22 @@ describe("the receiver", () => {
   });
 
   it("answers 404 for other paths and 405 for other methods", async () => {
-    const { post } = await setup();
+    const { post, port } = await setup();
     expect((await post("{}", { path: "/" })).status).toBe(404);
     expect((await post("{}", { path: "/sentry" })).status).toBe(404);
+    // A target the URL parser refuses gets an answer, not a reset connection.
+    const raw = await new Promise<string>((resolve) => {
+      const sock = connect(port, "127.0.0.1", () => sock.write("POST // HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-length: 0\r\n\r\n"));
+      let got = "";
+      sock.on("data", (d: Buffer) => {
+        got += d.toString();
+        if (got.includes("\r\n")) {
+          sock.destroy();
+          resolve(got.split("\r\n")[0]!);
+        }
+      });
+    });
+    expect(raw).toBe("HTTP/1.1 404 Not Found");
     const get = await post("", { method: "GET" });
     expect(get.status).toBe(405);
     expect(get.headers.get("allow")).toBe("POST");
@@ -110,9 +124,17 @@ describe("the receiver", () => {
     const key = `ghp_${"a".repeat(36)}`;
     const leaky = amPayload({ alerts: [{ status: "firing", labels: { alertname: "Leak" }, annotations: { description: `token ${key}` } }] });
     expect((await post(JSON.stringify(leaky))).status).toBe(200);
-    expect(io.sent).toEqual(["Alertmanager alert group [FIRING:1]: withheld by wim alerts, because its text looks like it carries a credential (github_token). Check the alert at its source."]);
+    expect(io.sent).toEqual([`${RELAYED_LINE}\nAlertmanager alert group [FIRING:1]: withheld by wim alerts, because its text looks like it carries a credential (github_token). Check the alert at its source.`]);
     expect(io.logs).toEqual(["alerts: Alertmanager alert group [FIRING:1] withheld: its text looks like it carries a credential (github_token)"]);
     expect(JSON.stringify(io.logs)).not.toContain(key);
+  });
+
+  it("never relays its own token, whatever its shape", async () => {
+    const { io, post } = await setup();
+    const echo = amPayload({ alerts: [{ status: "firing", labels: { alertname: "Echo" }, annotations: { summary: `configured with ${TOKEN}` } }] });
+    expect((await post(JSON.stringify(echo))).status).toBe(200);
+    expect(io.sent).toEqual([`${RELAYED_LINE}\nAlertmanager alert group [FIRING:1]: withheld by wim alerts, because its text looks like it carries a credential (wim_alerts_own_secret). Check the alert at its source.`]);
+    expect(JSON.stringify([io.sent, io.logs])).not.toContain(TOKEN);
   });
 
   it("answers 502 when delivery fails, so the sender retries, and logs why", async () => {
@@ -127,10 +149,10 @@ describe("the receiver", () => {
     expect(io.logs[1]).toBe("alerts: Alertmanager alert group [FIRING:1] not delivered: plain");
   });
 
-  it("logs a send that reached no recipient", async () => {
+  it("answers 502 to a send that reached no recipient, with the mesh's statuses, and logs it", async () => {
     const { io, post } = await setup();
     io.delivery = { delivered: false, results: [{ to: "ops@laptop", status: "unknown" }] };
-    expect((await post(JSON.stringify(amPayload()))).body).toEqual({ t: "alerts.sent", delivered: false, results: [{ to: "ops@laptop", status: "unknown" }] });
+    expect(await post(JSON.stringify(amPayload()))).toMatchObject({ status: 502, body: { error: "not_delivered", results: [{ to: "ops@laptop", status: "unknown" }] } });
     io.delivery = { delivered: false, results: [] };
     await post(JSON.stringify(amPayload()));
     expect(io.logs).toEqual(["alerts: Alertmanager alert group [FIRING:1] reached no recipient (ops@laptop unknown)", "alerts: Alertmanager alert group [FIRING:1] reached no recipient (no members)"]);

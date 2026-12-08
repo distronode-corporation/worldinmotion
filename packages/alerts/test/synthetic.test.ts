@@ -5,7 +5,7 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import { renderWebhook, WebhookSchema } from "../src/alertmanager.ts";
 import { AlertsServer } from "../src/server.ts";
-import { sendTestPair, syntheticWebhook, TEST_ALERT_NAME } from "../src/synthetic.ts";
+import { checkTestUrl, sendTestPair, syntheticWebhook, TEST_ALERT_NAME } from "../src/synthetic.ts";
 import { Recorder, TOKEN } from "./helpers.ts";
 
 const NOW = Date.parse("2026-12-07T20:00:00Z");
@@ -32,8 +32,11 @@ describe("the synthetic pair", () => {
 describe("sendTestPair", () => {
   it("posts a firing alert and its resolution through the running receiver", async () => {
     const { io, url } = await receiver();
-    const r = await sendTestPair(`${url}/`, TOKEN, { fetch, now: () => NOW });
+    let calls = 0;
+    const r = await sendTestPair(`${url}/`, TOKEN, { fetch, now: () => NOW + 1000 * calls++ });
     expect(r).toEqual({ ok: true, lines: ["  firing: delivered (ops@laptop routed)", "  resolved: delivered (ops@laptop routed)"] });
+    // One start time for both: the resolution is of the same alert.
+    expect(io.sent.map((t) => /since ([^,\s]+)/.exec(t)![1])).toEqual(["2026-12-07T20:00:00.000Z", "2026-12-07T20:00:00.000Z"]);
     expect(io.sent.map((t) => t.split("\n")[1])).toEqual(["[FIRING:1] Alertmanager alert, receiver wim-alerts-test", "[RESOLVED:1] Alertmanager alert, receiver wim-alerts-test"]);
   });
 
@@ -62,7 +65,22 @@ describe("sendTestPair", () => {
     };
     expect(await sendTestPair("http://127.0.0.1:9095", TOKEN, { fetch: down, now: () => NOW, timeoutMs: 100 })).toEqual({
       ok: false,
-      lines: ["  firing: could not reach http://127.0.0.1:9095/alertmanager (connect ECONNREFUSED 127.0.0.1:9095); is wim alerts serve running?"],
+      lines: ["  firing: could not reach http://127.0.0.1:9095/alertmanager (connect ECONNREFUSED 127.0.0.1:9095); is wim alerts serve running there?"],
     });
+  });
+
+  it("sends the token only over https, or http to loopback", async () => {
+    expect(checkTestUrl("http://127.0.0.1:9095").href).toBe("http://127.0.0.1:9095/");
+    expect(checkTestUrl("http://[::1]:9095/").hostname).toBe("[::1]");
+    expect(checkTestUrl("http://localhost:1").port).toBe("1");
+    expect(checkTestUrl("https://alerts.example").protocol).toBe("https:");
+    expect(() => checkTestUrl("http://10.0.0.5:9095")).toThrow("--url must be https, or http to a loopback address");
+    expect(() => checkTestUrl("ftp://127.0.0.1")).toThrow("--url must be https");
+    expect(() => checkTestUrl("https://u:p@alerts.example")).toThrow("--url must not carry credentials");
+    expect(() => checkTestUrl("nope")).toThrow("--url is not a URL: nope");
+    const never: typeof fetch = async () => {
+      throw new Error("must not be called");
+    };
+    await expect(sendTestPair("http://alerts.example", TOKEN, { fetch: never, now: () => NOW })).rejects.toThrow("--url must be https");
   });
 });

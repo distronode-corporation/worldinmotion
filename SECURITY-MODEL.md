@@ -1818,14 +1818,18 @@ the receiver with its token, writes text that agents read, so:
 - **The body is hostile input**: at most 1 MiB, strict UTF-8, JSON with no duplicate keys, and it
   must fit the webhook format; a refusal never quotes it. Nothing in it is evaluated. Each value is
   folded to one line, hidden characters made visible, and cut; a link is shown only when it is
-  `http` or `https`; a message is at most 16 KiB. At most 16 requests are handled at once, and each
+  `http` or `https` with no credentials in it; a message is at most 16 KiB. At most 16 requests are handled at once, and each
   must arrive within 30 seconds.
 - **The text is relayed.** Each message carries the `relayed` flag and says in its first line
   that it is external alert text, so it is framed as third-party information (section 7.1): it
   never assigns work, and it is held unless the recipient's device trusts the alerts device with
   `--relayed` (section 7.2). An alert cannot approve anything or answer a prompt.
 - **Secret-shaped text is withheld.** The message is checked with the same patterns as `wim send`
-  (section 7.4); if it matches, only a line naming the patterns is sent and logged.
+  (section 7.4), and for the receiver's own token; if it matches, only a line naming the patterns
+  is sent and logged.
+- **Delivery is confirmed or retried.** A message no recipient accepted (an unknown session, a
+  room with no members) is answered `502`, like a failed send, so the sender retries and its own
+  logs show the failure; an alert is not lost behind a `200`.
 - **No deduplication of its own.** Alertmanager's grouping and repeat intervals decide what is
   sent, so a token holder can send as many messages as it likes, 16 at a time. The recipients'
   loop breaker (section 7.3) still applies: they are messages from a device like any other.

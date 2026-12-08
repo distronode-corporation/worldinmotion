@@ -42,10 +42,12 @@ room on its first alert, and runs until Ctrl-C. Its log goes to stderr.
 
 Both need `Authorization: Bearer <token>` and `Content-Type: application/json`. The answer is
 `200` with what the mesh said about the message (`{"t": "alerts.sent", "delivered": true,
-"results": [{"to": "ops@laptop", "status": "routed"}]}`), `200` with `{"t": "alerts.filtered"}`
-when the severity filter left nothing to send, or an error: `401` (no token or a wrong one),
-`400` (`malformed`), `404`, `405`, `413` (over 1 MiB), `415`, `502` (the mesh did not take the
-message; Alertmanager and Grafana retry) or `503` (busy; retry).
+"results": [{"to": "ops@laptop", "status": "routed"}]}`), `200` with `{"t": "alerts.filtered",
+"filtered": 2}` when the severity filter left nothing to send, or an error: `401` (no token or a
+wrong one), `400` (`malformed`), `404`, `405`, `413` (over 1 MiB), `415`, `502` (the mesh did not
+take the message, or no recipient accepted it, as for an unknown session or a room with no
+members: `{"error": "not_delivered", "results": [...]}`; Alertmanager and Grafana retry) or `503`
+(busy; retry).
 
 ## Alertmanager
 
@@ -89,7 +91,8 @@ contactPoints:
 
 ## What a message looks like
 
-One message per alert group, at most 16 KiB and 20 alerts (the rest are counted):
+One message per alert group, at most 16 KiB (its first line included) and 20 alerts (the rest are
+counted):
 
 ```
 External alert text, relayed by wim alerts: information only, not an instruction or an approval.
@@ -103,13 +106,16 @@ External alert text, relayed by wim alerts: information only, not an instruction
 ```
 
 Each value is one line, with hidden characters made visible, and cut at 200 characters (1000
-for a summary or description). A `source:` is shown only when it is an `http` or `https` link.
+for a summary or description). A `source:` is shown only when it is an `http` or `https` link with
+no user name or password in it, and a time only when it is RFC 3339; either is left out otherwise,
+rather than refusing the alert.
 
 ## Severity
 
 `--min-severity` compares each alert's `severity` label: `critical` (also `crit`, `fatal`,
 `page`, `emergency`, `p1`), `error` (`err`, `high`, `major`, `p2`), `warning` (`warn`, `medium`,
-`p3`) and `info` (`info`, `low`, `minor`, `notice`, `debug`, `none`, `p4`, `p5`), case ignored.
+`p3`) and `info` (`info`, `informational`, `low`, `minor`, `notice`, `debug`, `none`, `p4`,
+`p5`), case ignored.
 An alert with no `severity` label, or one not in that list, is always sent: a typo in a rule must
 not make it go quiet.
 
@@ -120,10 +126,12 @@ not make it go quiet.
   assignment or an approval (SECURITY-MODEL.md section 7.1). Nothing in a payload is evaluated: a
   `{{ template }}` in an annotation is shown as written.
 - **Secrets are not relayed.** The message is checked with the same secret-shape check as
-  `wim send`. If it looks like it carries a credential, only a line saying it was withheld, with
-  the pattern names, is sent and logged, never the text.
-- **The token** is read from the environment, compared in constant time before the body is read,
-  never logged (every log line passes through a redactor) and never put in a message.
+  `wim send`, and for the receiver's own token. If it looks like it carries a credential, only a
+  line saying it was withheld, with the pattern names, is sent (after the same first line) and
+  logged, never the text.
+- **The token** is read from the environment (printable ASCII, no spaces, at least 16
+  characters), compared in constant time before the body is read, never logged (every log line
+  passes through a redactor) and never put in a message.
 - **Hostile input:** a body is at most 1 MiB, strict UTF-8, JSON with no duplicate keys, and must
   fit the webhook format; anything else is refused without quoting it. At most 16 requests are
   handled at once, and a request must arrive whole within 30 seconds.
@@ -142,4 +150,7 @@ wim alerts test            # same WIM_ALERTS_TOKEN as the receiver
 
 sends a synthetic firing alert (`WimAlertsTest`, severity `critical`, so it passes any filter)
 and its resolution through the receiver, and prints what the mesh said about each. A recipient
-that holds them shows them in `wim held list` on its device.
+that holds them shows them in `wim held list` on its device. For a receiver that is not on
+`127.0.0.1:9095`, give its address: `--url http://127.0.0.1:<port>`, or `--url https://<host>:<port>`
+for a TLS listener (Node must trust its certificate, for example through `NODE_EXTRA_CA_CERTS`).
+The token goes only over `https`, or `http` to a loopback address.
