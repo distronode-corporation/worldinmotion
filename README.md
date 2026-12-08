@@ -848,7 +848,7 @@ reach over HTTPS:
 
 ```
 export WIM_ALERTS_TOKEN="$(openssl rand -hex 32)"   # the bearer token the sender presents
-wim alerts serve --to '#alerts' [--min-severity warning]
+wim alerts serve --to '#alerts'                     # add --min-severity warning to skip info
 wim alerts test                                      # a synthetic firing alert and its resolution
 ```
 

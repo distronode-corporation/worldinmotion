@@ -37,10 +37,12 @@ check an alert and fix it or raise it to a person without anyone writing glue.
 - **Sentry as a second source.** With `--sentry-secret-env`, `/sentry` takes Sentry's issue
   alerts and metric alerts, verified by `Sentry-Hook-Signature`, the HMAC-SHA256 of the raw body
   under the integration's client secret; an unsigned or badly signed request is refused. Sentry's
-  timestamp header is not signed, so instead the receiver remembers each signed body it
-  delivered for a day (in memory, up to 10,000 bodies) and acknowledges a replay of it without
-  sending it again; a restart, or that many newer alerts, forgets a body, and one whose delivery
-  failed is forgotten at once so Sentry's retry lands. Closes #258. By @distronode-com in #261.
+  timestamp header is not signed, so instead the receiver remembers each signed body it took for
+  a day (in memory, up to 10,000 bodies) and acknowledges a replay of it without sending it
+  again; a restart, or that many newer alerts, forgets a body. Sentry does not retry a webhook to
+  an internal integration, so a Sentry alert the mesh does not take at once is kept and tried
+  again every 30 seconds for up to a day (in memory, at most 100). Closes #258. By
+  @distronode-com in #261 and #265.
 
 ### Fixed
 

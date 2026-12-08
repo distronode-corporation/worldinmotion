@@ -45,16 +45,25 @@ room on its first alert, and runs until Ctrl-C. Its log goes to stderr.
 | `POST /sentry` | Sentry's issue and metric alert webhooks, with `--sentry-secret-env` only |
 
 The first two need `Authorization: Bearer <token>`; `/sentry` needs a valid
-`Sentry-Hook-Signature` instead (below). All three need `Content-Type: application/json`. The answer is
-`200` with what the mesh said about the message (`{"t": "alerts.sent", "delivered": true,
-"results": [{"to": "ops@laptop", "status": "routed"}]}`), `200` with `{"t": "alerts.filtered",
-"filtered": 2}` when the severity filter left nothing to send, or an error: `401` (no token or a
-wrong one), `400` (`malformed`), `404`, `405`, `413` (over 1 MiB, or 4 MiB for Sentry), `415`, `502` (the mesh did not
-take the message, or no recipient accepted it, as for an unknown session or a room with no
-members: `{"error": "not_delivered", "results": [...]}`; Alertmanager and Grafana retry) or `503`
-(busy; retry).
+`Sentry-Hook-Signature` instead (below). All three need `Content-Type: application/json`. The
+answer is `200` with what the mesh said about the message (`{"t": "alerts.sent", "delivered":
+true, "results": [{"to": "ops@laptop", "status": "routed"}]}`), `200` with `{"t":
+"alerts.filtered", "filtered": 2}` when the severity filter left nothing to send, or an error:
+`401` (no token or a wrong one), `400` (`malformed`), `404`, `405`, `413` (over 1 MiB, or 4 MiB
+for Sentry), `415`, `502` (the mesh did not take the message, or no recipient accepted it, as for
+an unknown session or a room with no members: `{"error": "not_delivered", "results": [...]}`;
+Alertmanager and Grafana retry) or `503` (busy; retry). A Sentry alert the mesh did not take is
+answered `202` (`alerts.kept`) and tried again by the receiver (below).
 
 ## Alertmanager
+
+Alertmanager reads the token from a file, so write the same value there, readable by Alertmanager
+only (its user is often `alertmanager` or `prometheus`; use the one it runs as):
+
+```sh
+install -m 0640 -o root -g alertmanager /dev/null /etc/alertmanager/wim-alerts-token
+printf '%s' "$WIM_ALERTS_TOKEN" > /etc/alertmanager/wim-alerts-token
+```
 
 ```yaml
 receivers:
@@ -126,6 +135,12 @@ hours is answered `200` (`alerts.duplicate`) without being sent. That memory is 
 only and holds at most 10,000 bodies, oldest dropped first, so a restart, or that many newer
 alerts, forgets a body, and a replay after that is delivered again (as a repeat of an alert Sentry
 really sent). The client secret must be in another variable than the token.
+
+Sentry does not retry a webhook to an internal integration, so a Sentry alert the mesh did not
+take (it threw, or no recipient accepted it) is kept by the receiver and tried again every 30
+seconds for up to a day, then dropped with a log line. Sentry gets `202` (`alerts.kept`). At most
+100 are kept, in memory: a restart loses them, and past 100 the answer is `502` and the alert is
+lost, as Sentry will not send it again.
 
 ## What a message looks like
 

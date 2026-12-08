@@ -80,7 +80,7 @@ const text = (r: ReturnType<typeof renderSentry>): string => {
 describe("issue alerts", () => {
   it("renders the rule, the event's title, level, environment, culprit and link", () => {
     const r = renderSentry(parsed("event_alert", eventAlert()), "info");
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       what: "Sentry issue alert",
       text: [
         RELAYED_LINE,
@@ -116,7 +116,7 @@ describe("issue alerts", () => {
 
 describe("metric alerts", () => {
   it("renders the action, the rule, the description and the link", () => {
-    expect(renderSentry(parsed("metric_alert", metricAlert()), "info")).toEqual({
+    expect(renderSentry(parsed("metric_alert", metricAlert()), "info")).toMatchObject({
       what: "Sentry metric alert [CRITICAL]",
       text: [
         RELAYED_LINE,

@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { bearerMatches, checkEnvName, MIN_SECRET_LENGTH, readSecret, redactor } from "../src/auth.ts";
-import { DEFAULT_LISTEN, isLoopbackHost, parseListen } from "../src/listen.ts";
+import { DEFAULT_LISTEN, isLoopbackHost, parseListen, requireTlsBeyondLoopback } from "../src/listen.ts";
 import { parseSeverity, passes, SEVERITIES, severityOf } from "../src/severity.ts";
 import { compose, link, MAX_LISTED, MAX_MESSAGE_BYTES, oneLine, refuseSecrets, RELAYED_LINE, SHORT_MAX } from "../src/text.ts";
 import { TOKEN } from "./helpers.ts";
@@ -99,6 +99,13 @@ describe("text", () => {
     expect(out.text).not.toContain(key);
   });
 
+  it("checks the uncut source values too", () => {
+    const token = `ghp_${"A".repeat(36)}`;
+    expect(refuseSecrets(`summary: ${token.slice(0, 39)}...`, "x").refused).toEqual([]);
+    expect(refuseSecrets(`summary: ${token.slice(0, 39)}...`, "x", [], [`${token} tail`]).refused).toEqual(["github_token"]);
+    expect(refuseSecrets("fine", "x", [TOKEN], [`own ${TOKEN}`]).refused).toEqual(["wim_alerts_own_secret"]);
+  });
+
   it("withholds text holding the receiver's own secret, whatever its shape", () => {
     expect(refuseSecrets(`echo ${TOKEN}`, "x", [TOKEN]).refused).toEqual(["wim_alerts_own_secret"]);
     expect(refuseSecrets("fine", "x", [TOKEN, ""]).refused).toEqual([]);
@@ -117,6 +124,12 @@ describe("listen", () => {
     for (const bad of ["example.com:80", "127.0.0.1", "127.0.0.1:65536", "[zz]:1", "999.1.1.1:80", ":80", "::1:80", ""]) {
       expect(() => parseListen(bad), bad).toThrow("--listen must be host:port");
     }
+  });
+
+  it("requires TLS beyond loopback", () => {
+    expect(() => requireTlsBeyondLoopback("127.0.0.1", false)).not.toThrow();
+    expect(() => requireTlsBeyondLoopback("0.0.0.0", true)).not.toThrow();
+    expect(() => requireTlsBeyondLoopback("0.0.0.0", false)).toThrow("refusing to listen on 0.0.0.0 without TLS");
   });
 
   it("knows loopback", () => {

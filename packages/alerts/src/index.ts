@@ -4,7 +4,7 @@
 
 export { MAX_ALERTS, renderWebhook, WebhookSchema, type Rendered, type Webhook } from "./alertmanager.ts";
 export { bearerMatches, checkEnvName, MIN_SECRET_LENGTH, readSecret, redactor } from "./auth.ts";
-export { DEFAULT_LISTEN, isLoopbackHost, parseListen, type Listen } from "./listen.ts";
+export { DEFAULT_LISTEN, isLoopbackHost, parseListen, requireTlsBeyondLoopback, type Listen } from "./listen.ts";
 export {
   AlertsServer,
   MAX_BODY_BYTES,
@@ -13,6 +13,9 @@ export {
   MAX_SENTRY_IN_FLIGHT,
   parseBody,
   SENTRY_PATH,
+  SENTRY_QUEUE_MAX,
+  SENTRY_RETRY_FOR_MS,
+  SENTRY_RETRY_MS,
   SENTRY_REPLAY_MAX,
   SENTRY_REPLAY_MS,
   WEBHOOK_PATHS,

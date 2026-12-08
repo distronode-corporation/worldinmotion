@@ -43,8 +43,8 @@ describe("startAlerts", () => {
     const body = JSON.stringify(metricAlert());
     const signature = createHmac("sha256", SENTRY_SECRET).update(body).digest("hex");
     const res = await fetch(`${running.url}/sentry`, { method: "POST", headers: { "content-type": "application/json", "sentry-hook-resource": "metric_alert", "sentry-hook-signature": signature }, body });
-    expect(res.status).toBe(502);
-    expect(io.logs).toEqual(["alerts: Sentry metric alert [CRITICAL] not delivered: no [redacted] and no [redacted]"]);
+    expect(res.status).toBe(202);
+    expect(io.logs).toEqual(["alerts: Sentry metric alert [CRITICAL] not delivered: no [redacted] and no [redacted]", "alerts: Sentry metric alert [CRITICAL] kept, to be tried again"]);
   });
 
   it("reads the TLS files for a listener beyond loopback", async () => {

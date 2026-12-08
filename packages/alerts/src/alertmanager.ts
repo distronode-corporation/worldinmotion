@@ -54,7 +54,8 @@ function ended(endsAt: string | undefined): string | undefined {
   return endsAt;
 }
 
-function block(a: Alert): string[] {
+/** An alert's lines, and the source values they show, uncut (for the secret check). */
+function block(a: Alert): { lines: string[]; raw: string[] } {
   const name = a.labels["alertname"] ?? "(no alertname)";
   const sev = a.labels["severity"];
   const shown = SHOWN_LABELS.filter((k) => a.labels[k] !== undefined).map((k) => `${k}=${oneLine(a.labels[k]!)}`);
@@ -68,11 +69,15 @@ function block(a: Alert): string[] {
   if (when.length > 0) lines.push(`  ${when.join(", ")}`);
   const source = link(a.generatorURL);
   if (source !== undefined) lines.push(`  source: ${source}`);
-  return lines;
+  const raw = [name, sev, ...SHOWN_LABELS.map((k) => a.labels[k]), summary, description, source === undefined ? undefined : a.generatorURL];
+  return { lines, raw: raw.filter((v) => v !== undefined) };
 }
 
-/** What a payload becomes: the message text, or why there is none. */
-export type Rendered = { text: string; what: string } | { filtered: number };
+/**
+ * What a payload becomes: the message text, or why there is none. `scan` holds the source values
+ * the text shows, before any cut, so the secret check sees a credential that a cut would hide.
+ */
+export type Rendered = { text: string; what: string; scan: string[] } | { filtered: number };
 
 /**
  * One message for one alert group: a header with the counts, then each alert that passes the
@@ -87,5 +92,6 @@ export function renderWebhook(w: Webhook, min: Severity): Rendered {
   const source = w.version === "1" ? "Grafana" : "Alertmanager";
   const what = `${source} alert group [${counts}]`;
   const header = [`[${counts}] ${source} alert, receiver ${oneLine(w.receiver)}`];
-  return { text: compose(header, kept.map(block), w.truncatedAlerts), what };
+  const blocks = kept.map(block);
+  return { text: compose(header, blocks.map((b) => b.lines), w.truncatedAlerts), what, scan: [w.receiver, ...blocks.flatMap((b) => b.raw)] };
 }

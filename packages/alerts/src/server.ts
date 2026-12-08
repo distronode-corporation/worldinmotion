@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { parseJson } from "@worldinmotion/protocol";
 import { renderWebhook, WebhookSchema, type Rendered } from "./alertmanager.ts";
 import { bearerMatches } from "./auth.ts";
-import { isLoopbackHost } from "./listen.ts";
+import { requireTlsBeyondLoopback } from "./listen.ts";
 import { isSentryResource, parseSentry, renderSentry, ReplayGuard, sentrySignatureMatches } from "./sentry.ts";
 import type { Severity } from "./severity.ts";
 import { refuseSecrets } from "./text.ts";
@@ -32,6 +32,13 @@ export const SENTRY_PATH = "/sentry";
 export const SENTRY_REPLAY_MS = 24 * 60 * 60_000;
 /** The most Sentry bodies remembered at once; the oldest goes first. */
 export const SENTRY_REPLAY_MAX = 10_000;
+/**
+ * Sentry does not retry a webhook to an internal (unpublished) integration, so a Sentry alert the
+ * mesh did not take is kept here and tried again: every 30 s, for up to a day, at most 100 at once.
+ */
+export const SENTRY_RETRY_MS = 30_000;
+export const SENTRY_RETRY_FOR_MS = 24 * 60 * 60_000;
+export const SENTRY_QUEUE_MAX = 100;
 
 /** What the mesh said about one message: each recipient's status, and whether any accepted it. */
 export interface Delivery {
@@ -58,6 +65,16 @@ export interface AlertsServerOptions {
   /** The Sentry integration's client secret; without it there is no `/sentry`. */
   sentrySecret?: string;
   now?: () => number;
+  /** How often kept Sentry alerts are tried again (tests shorten it). Default SENTRY_RETRY_MS. */
+  sentryRetryMs?: number;
+}
+
+/** A Sentry alert the mesh did not take yet: its text as it will go, and its replay key. */
+interface Kept {
+  text: string;
+  what: string;
+  key: string;
+  until: number;
 }
 
 function reply(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -119,18 +136,28 @@ export function parseBody(body: Uint8Array): unknown {
 export class AlertsServer {
   private readonly opts: AlertsServerOptions;
   private readonly replay: ReplayGuard;
+  private readonly now: () => number;
+  private readonly kept: Kept[] = [];
+  private retryTimer?: NodeJS.Timeout;
+  private retrying?: Promise<void>;
   private server?: Server;
   private inflight = 0;
   private sentryInflight = 0;
 
   constructor(opts: AlertsServerOptions) {
     this.opts = opts;
-    this.replay = new ReplayGuard({ ttlMs: SENTRY_REPLAY_MS, max: SENTRY_REPLAY_MAX, now: opts.now ?? Date.now });
+    this.now = opts.now ?? Date.now;
+    this.replay = new ReplayGuard({ ttlMs: SENTRY_REPLAY_MS, max: SENTRY_REPLAY_MAX, now: this.now });
   }
 
   /** Alertmanager and Grafana requests being handled now (Sentry's are `sentryInFlight`). */
   get inFlight(): number {
     return this.inflight;
+  }
+
+  /** Sentry alerts kept for another try. */
+  get keptForRetry(): number {
+    return this.kept.length;
   }
 
   /** `/sentry` requests being handled now, on their own budget. */
@@ -141,9 +168,7 @@ export class AlertsServer {
   /** Starts listening; returns the URL actually bound. */
   async start(): Promise<{ url: string; port: number }> {
     const { host, tls } = this.opts;
-    if (!isLoopbackHost(host) && tls === undefined) {
-      throw new Error(`refusing to listen on ${host} without TLS: the bearer token would cross the network in the clear (use --tls-cert and --tls-key, or a TLS proxy in front of a loopback listener)`);
-    }
+    requireTlsBeyondLoopback(host, tls !== undefined);
     // A request that dies mid-body (the sender hung up) just ends its socket.
     const onRequest = (req: IncomingMessage, res: ServerResponse) => void this.handle(req, res).catch(() => res.destroy());
     const server: Server = tls === undefined ? createServer(onRequest) : createTlsServer({ cert: tls.cert, key: tls.key }, onRequest);
@@ -155,12 +180,18 @@ export class AlertsServer {
       server.listen(this.opts.port, host, () => resolve());
     });
     this.server = server;
+    if (this.opts.sentrySecret !== undefined) {
+      this.retryTimer = setInterval(() => void this.retryKept(), this.opts.sentryRetryMs ?? SENTRY_RETRY_MS);
+      this.retryTimer.unref();
+    }
     const port = (server.address() as AddressInfo).port;
     const urlHost = host.includes(":") ? `[${host}]` : host;
     return { url: `${tls === undefined ? "http" : "https"}://${urlHost}:${port}`, port };
   }
 
   async close(): Promise<void> {
+    clearInterval(this.retryTimer);
+    await this.retrying;
     const server = this.server;
     this.server = undefined;
     if (server === undefined) return;
@@ -218,30 +249,66 @@ export class AlertsServer {
     if (alert === undefined) return reply(res, 400, { error: "malformed" });
     const key = ReplayGuard.key(body);
     if (!this.replay.claim(key)) return reply(res, 200, { t: "alerts.duplicate" });
-    return this.relay(res, renderSentry(alert, this.opts.minSeverity), () => this.replay.release(key));
+    return this.relay(res, renderSentry(alert, this.opts.minSeverity), key);
   }
 
-  /** Delivers a rendered alert; `failed` runs when the mesh did not take it or no one accepted it, before the 502. */
-  private async relay(res: ServerResponse, r: Rendered, failed?: () => void): Promise<void> {
+  /**
+   * Tries each kept Sentry alert again, one pass at a time: delivered ones go, and one kept a day
+   * goes with a log line (and its replay key, so Sentry may send it again).
+   */
+  retryKept(): Promise<void> {
+    this.retrying ??= this.retryPass().finally(() => (this.retrying = undefined));
+    return this.retrying;
+  }
+
+  private async retryPass(): Promise<void> {
+    for (const k of [...this.kept]) {
+      if (this.now() >= k.until) {
+        this.kept.splice(this.kept.indexOf(k), 1);
+        this.replay.release(k.key);
+        this.opts.io.log(`alerts: ${k.what} dropped: not delivered within a day`);
+        continue;
+      }
+      const delivery = await this.opts.io.deliver(k.text).catch(() => undefined);
+      if (delivery?.delivered === true) {
+        this.kept.splice(this.kept.indexOf(k), 1);
+        this.opts.io.log(`alerts: ${k.what} delivered on a later try`);
+      }
+    }
+  }
+
+  /**
+   * Delivers a rendered alert. One the mesh did not take, or no one accepted, is answered 502 so
+   * Alertmanager and Grafana try again; a Sentry one (`sentryKey`) is kept here instead, since
+   * Sentry does not retry, and answered 202, unless the queue is full.
+   */
+  private async relay(res: ServerResponse, r: Rendered, sentryKey?: string): Promise<void> {
     if ("filtered" in r) return reply(res, 200, { t: "alerts.filtered", filtered: r.filtered });
-    const out = refuseSecrets(r.text, r.what, [this.opts.token, this.opts.sentrySecret ?? ""]);
+    const out = refuseSecrets(r.text, r.what, [this.opts.token, this.opts.sentrySecret ?? ""], r.scan);
     if (out.refused.length > 0) this.opts.io.log(`alerts: ${r.what} withheld: its text looks like it carries a credential (${out.refused.join(", ")})`);
     let delivery: Delivery;
     try {
       delivery = await this.opts.io.deliver(out.text);
     } catch (err) {
       this.opts.io.log(`alerts: ${r.what} not delivered: ${message(err)}`);
-      failed?.();
-      // A 5xx makes Alertmanager and Grafana try again.
-      return reply(res, 502, { error: "not_delivered" });
+      return this.undelivered(res, r.what, out.text, sentryKey, []);
     }
     if (!delivery.delivered) {
-      failed?.();
       this.opts.io.log(`alerts: ${r.what} reached no recipient (${delivery.results.map((x) => `${x.to} ${x.status}`).join(", ") || "no members"})`);
-      // Not taken by anyone (an unknown session, a room with no members): a 5xx, so the sender
-      // retries and its own logs show the failure, rather than an alert lost behind a 200.
-      return reply(res, 502, { error: "not_delivered", results: delivery.results });
+      return this.undelivered(res, r.what, out.text, sentryKey, delivery.results);
     }
     return reply(res, 200, { t: "alerts.sent", delivered: true, results: delivery.results });
   }
+
+  private undelivered(res: ServerResponse, what: string, text: string, sentryKey: string | undefined, results: Delivery["results"]): void {
+    if (sentryKey !== undefined && this.kept.length < SENTRY_QUEUE_MAX) {
+      this.kept.push({ text, what, key: sentryKey, until: this.now() + SENTRY_RETRY_FOR_MS });
+      this.opts.io.log(`alerts: ${what} kept, to be tried again`);
+      return reply(res, 202, { t: "alerts.kept", results });
+    }
+    // Given back, so the same body may be sent again; Sentry itself will not.
+    if (sentryKey !== undefined) this.replay.release(sentryKey);
+    return reply(res, 502, { error: "not_delivered", results });
+  }
+
 }

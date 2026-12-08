@@ -6,7 +6,7 @@ import { createHmac } from "node:crypto";
 import { request as httpsRequest } from "node:https";
 import { connect } from "node:net";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { AlertsServer, MAX_BODY_BYTES, MAX_IN_FLIGHT, MAX_SENTRY_BODY_BYTES, MAX_SENTRY_IN_FLIGHT, parseBody, SENTRY_PATH, SENTRY_REPLAY_MS, type AlertsServerOptions } from "../src/server.ts";
+import { AlertsServer, MAX_BODY_BYTES, MAX_IN_FLIGHT, MAX_SENTRY_BODY_BYTES, MAX_SENTRY_IN_FLIGHT, parseBody, SENTRY_PATH, SENTRY_QUEUE_MAX, SENTRY_REPLAY_MS, SENTRY_RETRY_FOR_MS, type AlertsServerOptions } from "../src/server.ts";
 import { RELAYED_LINE } from "../src/text.ts";
 import { amPayload, eventAlert, grafanaPayload, metricAlert, Recorder, SENTRY_SECRET, selfSignedTls, TOKEN, until } from "./helpers.ts";
 
@@ -152,6 +152,16 @@ describe("the receiver", () => {
     expect(JSON.stringify(io.logs)).not.toContain(key);
   });
 
+  it("withholds a credential a field's cut would shorten past its pattern", async () => {
+    const { io, post } = await setup();
+    const summary = `${"x".repeat(957)} ghp_${"A".repeat(36)} tail`;
+    const cut = amPayload({ alerts: [{ status: "firing", labels: { alertname: "Cut" }, annotations: { summary } }] });
+    expect((await post(JSON.stringify(cut))).status).toBe(200);
+    expect(io.sent).toHaveLength(1);
+    expect(io.sent[0]).toContain("(github_token)");
+    expect(io.sent[0]).not.toContain("ghp_");
+  });
+
   it("never relays its own token, whatever its shape", async () => {
     const { io, post } = await setup();
     const echo = amPayload({ alerts: [{ status: "firing", labels: { alertname: "Echo" }, annotations: { summary: `configured with ${TOKEN}` } }] });
@@ -165,7 +175,7 @@ describe("the receiver", () => {
     io.error = new Error("relay unreachable");
     const r = await post(JSON.stringify(amPayload()));
     expect(r.status).toBe(502);
-    expect(r.body).toEqual({ error: "not_delivered" });
+    expect(r.body).toEqual({ error: "not_delivered", results: [] });
     expect(io.logs).toEqual(["alerts: Alertmanager alert group [FIRING:1] not delivered: relay unreachable"]);
     io.error = "plain" as unknown as Error;
     expect((await post(JSON.stringify(amPayload()))).status).toBe(502);
@@ -306,7 +316,7 @@ describe("the Sentry endpoint", () => {
     expect(io.sent).toEqual([]);
   });
 
-  it("delivers a replayed body once, for a day, and again when the first delivery failed", async () => {
+  it("delivers a replayed body once, for a day", async () => {
     const { io, send, advance } = await sentrySetup();
     const body = JSON.stringify(metricAlert());
     expect((await send(body)).body.t).toBe("alerts.sent");
@@ -315,19 +325,65 @@ describe("the Sentry endpoint", () => {
     advance(SENTRY_REPLAY_MS);
     expect((await send(body)).body.t).toBe("alerts.sent");
     expect(io.sent).toHaveLength(2);
-    const other = JSON.stringify(metricAlert({ action: "resolved" }));
-    io.error = new Error("relay unreachable");
-    expect((await send(other)).status).toBe(502);
-    io.error = undefined;
-    expect((await send(other)).body.t).toBe("alerts.sent");
-    expect(io.sent).toHaveLength(3);
-    // Taken by no one is a failure too: its retry is delivered, not answered as a duplicate.
-    const third = JSON.stringify(metricAlert({ action: "warning" }));
-    io.delivery = { delivered: false, results: [{ to: "ops@laptop", status: "unknown" }] };
-    expect((await send(third)).status).toBe(502);
-    io.delivery = { delivered: true, results: [{ to: "ops@laptop", status: "routed" }] };
-    expect((await send(third)).body.t).toBe("alerts.sent");
   });
+
+  it("keeps an alert the mesh did not take and tries it again, since Sentry does not retry", async () => {
+    const { io, server, send, advance } = await sentrySetup();
+    const failed = JSON.stringify(metricAlert({ action: "resolved" }));
+    io.error = new Error("relay unreachable");
+    expect(await send(failed)).toEqual({ status: 202, body: { t: "alerts.kept", results: [] } });
+    // Taken by no one is a failure too.
+    const unaccepted = JSON.stringify(metricAlert({ action: "warning" }));
+    io.error = undefined;
+    io.delivery = { delivered: false, results: [{ to: "ops@laptop", status: "unknown" }] };
+    expect(await send(unaccepted)).toEqual({ status: 202, body: { t: "alerts.kept", results: [{ to: "ops@laptop", status: "unknown" }] } });
+    expect(server.keptForRetry).toBe(2);
+    // A replay while it is kept is still a duplicate: it will be delivered once.
+    expect((await send(failed)).body).toEqual({ t: "alerts.duplicate" });
+    // Still failing: both stay. Two passes at once are one pass.
+    io.error = new Error("still down");
+    await Promise.all([server.retryKept(), server.retryKept()]);
+    expect(server.keptForRetry).toBe(2);
+    io.error = undefined;
+    io.delivery = { delivered: true, results: [{ to: "ops@laptop", status: "routed" }] };
+    await server.retryKept();
+    expect(server.keptForRetry).toBe(0);
+    // The first [WARNING] is the try no one accepted; then both kept alerts, delivered.
+    expect(io.sent.map((t) => t.split("\n")[1])).toEqual(["[WARNING] Sentry metric alert, rule Too many errors", "[RESOLVED] Sentry metric alert, rule Too many errors", "[WARNING] Sentry metric alert, rule Too many errors"]);
+    expect(io.logs.filter((l) => l.includes("later try"))).toHaveLength(2);
+    // One kept a day is dropped, with its replay key given back.
+    const late = JSON.stringify(metricAlert({ description_title: "late" }));
+    io.error = new Error("down for a day");
+    expect((await send(late)).status).toBe(202);
+    advance(SENTRY_RETRY_FOR_MS);
+    await server.retryKept();
+    expect(server.keptForRetry).toBe(0);
+    expect(io.logs.at(-1)).toBe("alerts: Sentry metric alert [CRITICAL] dropped: not delivered within a day");
+    io.error = undefined;
+    expect((await send(late)).body.t).toBe("alerts.sent");
+  });
+
+  it(`keeps at most ${SENTRY_QUEUE_MAX}, then answers 502 and gives the body back`, async () => {
+    const { io, server, send } = await sentrySetup();
+    io.error = new Error("relay unreachable");
+    for (let i = 0; i < SENTRY_QUEUE_MAX; i++) expect((await send(JSON.stringify(metricAlert({ description_title: `n${i}` })))).status).toBe(202);
+    const over = JSON.stringify(metricAlert({ description_title: "over" }));
+    expect(await send(over)).toEqual({ status: 502, body: { error: "not_delivered", results: [] } });
+    expect(server.keptForRetry).toBe(SENTRY_QUEUE_MAX);
+    io.error = undefined;
+    expect((await send(over)).body.t).toBe("alerts.sent");
+  });
+
+  it("tries kept alerts on its own timer, and stops it on close", async () => {
+    const { io, server, send } = await sentrySetup({ sentryRetryMs: 10 });
+    io.error = new Error("relay unreachable");
+    expect((await send(JSON.stringify(metricAlert()))).status).toBe(202);
+    io.error = undefined;
+    await until(() => (server.keptForRetry === 0 ? true : undefined));
+    expect(io.sent).toHaveLength(1);
+    await server.close();
+  });
+
 
   it("filters by severity, withholds secret-shaped text, and takes a body over the Alertmanager limit", async () => {
     const { io, send, port } = await sentrySetup({ minSeverity: "critical" });

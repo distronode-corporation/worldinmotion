@@ -23,7 +23,7 @@ function alert(over: Record<string, unknown> = {}, labels: Record<string, string
 describe("Alertmanager webhook v4", () => {
   it("renders a firing group: counts, name, severity, the shown labels, summary, description, time and source", () => {
     const r = renderWebhook(parse(amPayload()), "info");
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       what: "Alertmanager alert group [FIRING:1]",
       text: [
         RELAYED_LINE,
@@ -91,7 +91,7 @@ describe("Alertmanager webhook v4", () => {
 describe("Grafana's webhook contact point", () => {
   it("is read as the same shape under version 1, with its extra keys ignored", () => {
     const r = renderWebhook(parse(grafanaPayload()), "info");
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       what: "Grafana alert group [FIRING:1]",
       text: [
         RELAYED_LINE,

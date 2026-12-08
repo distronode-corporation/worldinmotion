@@ -76,11 +76,14 @@ export function compose(header: string[], blocks: string[][], truncatedBySender 
 
 /**
  * The secret-shape refusal: text that looks like it carries a credential, or holds one of the
- * receiver's own secrets (`own`: its token), is not relayed. What goes instead names only the
- * patterns found and the source, never the matching text.
+ * receiver's own secrets (`own`: its token), is not relayed. `scan` adds the source values the
+ * text shows, uncut: a credential cut short at a field's limit no longer matches its pattern, but
+ * what is left of it is still most of it. What goes instead names only the patterns found and the
+ * source, never the matching text.
  */
-export function refuseSecrets(text: string, what: string, own: readonly string[] = []): { text: string; refused: string[] } {
-  const found = [...findSecrets(text), ...(own.some((s) => s !== "" && text.includes(s)) ? ["wim_alerts_own_secret"] : [])];
+export function refuseSecrets(text: string, what: string, own: readonly string[] = [], scan: readonly string[] = []): { text: string; refused: string[] } {
+  const all = [text, ...scan].join("\n");
+  const found = [...findSecrets(all), ...(own.some((s) => s !== "" && all.includes(s)) ? ["wim_alerts_own_secret"] : [])];
   if (found.length === 0) return { text, refused: [] };
   return {
     text: `${RELAYED_LINE}\n${what}: withheld by wim alerts, because its text looks like it carries a credential (${found.join(", ")}). Check the alert at its source.`,

@@ -141,7 +141,12 @@ export function renderSentry(s: SentryAlert, min: Severity): Rendered {
     if (facts.length > 0) lines.push(`  ${facts.join(", ")}`);
     const url = link(event.web_url);
     if (url !== undefined) lines.push(`  source: ${url}`);
-    return { text: compose([`[TRIGGERED] Sentry issue alert, rule ${oneLine(rule)}`], [lines]), what: "Sentry issue alert" };
+    const scan = [rule, event.title, level, environment, event.culprit, url === undefined ? undefined : event.web_url];
+    return {
+      text: compose([`[TRIGGERED] Sentry issue alert, rule ${oneLine(rule)}`], [lines]),
+      what: "Sentry issue alert",
+      scan: scan.filter((v): v is string => typeof v === "string"),
+    };
   }
   const { action, data } = s.alert;
   // A resolved alert says nothing of the level it had, so it is never filtered out.
@@ -151,5 +156,6 @@ export function renderSentry(s: SentryAlert, min: Severity): Rendered {
   const url = link(data.web_url);
   if (url !== undefined) lines.push(`  source: ${url}`);
   const header = `[${action.toUpperCase()}] Sentry metric alert, rule ${oneLine(data.metric_alert.alert_rule.name)}`;
-  return { text: compose([header], [lines]), what: `Sentry metric alert [${action.toUpperCase()}]` };
+  const scan = [data.metric_alert.alert_rule.name, data.description_title, data.description_text, url === undefined ? undefined : data.web_url];
+  return { text: compose([header], [lines]), what: `Sentry metric alert [${action.toUpperCase()}]`, scan: scan.filter((v): v is string => typeof v === "string") };
 }
