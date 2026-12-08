@@ -30,6 +30,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -59,11 +61,12 @@ permissions:
 env:
   WIM_NO_CRASH_REPORTS: "1"
 
-# Only pull requests cancel in flight: a superseded pull request run is waste, a
-# superseded main run is history.
+# Pull requests and merge-queue runs cancel in flight: a superseded pull request run is
+# waste, a superseded main run is history. A re-queued entry reuses its queue ref, so
+# without this its new run waits behind the dead run of the removed entry.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 jobs:
   # Every platform the client runs on, plus the oldest supported Node. Platform-specific code
