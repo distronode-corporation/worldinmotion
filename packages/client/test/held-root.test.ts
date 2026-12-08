@@ -603,6 +603,30 @@ describe("D and item 1: clearing what is held at the person's terminal", () => {
     expect(await unreadTexts(inbox)).toEqual([]);
   });
 
+  it("clear --device takes the rows of the device it named, even if a later roster gives that name to another (#210)", async () => {
+    const w = await heldWorld();
+    // From the second read on, the roster says `one` is device three's name: a successor that
+    // revoked device one and gave its name to another. One read decides the rows, so three's stay.
+    const open = RosterBook.open.bind(RosterBook);
+    let reads = 0;
+    const spy = vi.spyOn(RosterBook, "open").mockImplementation(async (files) => {
+      const book = await open(files);
+      if (reads++ === 0) return book;
+      const devices = book.current.devices.map((d) =>
+        d.id === w.one.device.id ? { ...d, name: "one-old" } : d.id === w.three.device.id ? { ...d, name: "one" } : d,
+      );
+      return Object.assign(Object.create(Object.getPrototypeOf(book) as object) as RosterBook, book, { current: { ...book.current, devices } });
+    });
+    try {
+      w.t.answers.push("y");
+      expect(await run(w.t, "held", "clear", "--device", "one")).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(said(w.t)).toContain("Refused 4 held from one.");
+    expect((await w.box.list()).map((h) => h.id)).toEqual([w.fromC]);
+  });
+
   it("clear --device <device id> names the same device, and clear --all refuses everything, sets decided elsewhere counted (#210)", async () => {
     const w = await heldWorld();
     w.t.answers.push("y");

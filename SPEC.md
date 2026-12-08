@@ -920,8 +920,8 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
 - A `sid` the relay forgot (the 24-hour sweep in section 7, the session cap above, or a
   revocation) stays bound to its device until the messages that name it as sender or recipient,
   which could still route receipts by it, are gone (a queue lifetime after it was forgotten). An
-  `auth` from another device presenting it is refused with `unauthorized`; its own device may take
-  it as a new session. A sender's retry of a message keeps only the recipients that still exist.
+  `auth` from another device presenting it is refused with `unauthorized`; its own device, while
+  the roster still lists it, may take it as a new session. A sender's retry of a message keeps only the recipients that still exist.
 - The relay answers `{ "t": "ready", "sid": "...", "name": "...", "cursor": <last acked>,
   "roster": <newest roster>, "more": <true when rosters exist between the pin and the newest>,
   "peers": [...] }` and then sends every queued message after `resume.cursor`. A client whose pin

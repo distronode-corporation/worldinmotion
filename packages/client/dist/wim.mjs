@@ -142265,7 +142265,11 @@ var MeshRelay = class {
       if (rooms.size > 0) this.store.trimHistory(L.roomHistoryBytesPerMesh);
     }
     if (accepted2.length > 0) {
-      const rcpts = new Set(prior?.rcpts.filter((sid) => this.store.getSession(sid) !== void 0));
+      const rcpts = /* @__PURE__ */ new Set();
+      if (prior !== void 0) {
+        const live = new Set(this.store.sessions().map((r6) => r6.sid));
+        for (const sid of prior.rcpts) if (live.has(sid)) rcpts.add(sid);
+      }
       for (const t2 of accepted2) rcpts.add(t2.session.sid);
       this.store.putMessage({ id: f7.id, sender: s3.sid, at: now, rcpts: [...rcpts] });
     }

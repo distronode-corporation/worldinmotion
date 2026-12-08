@@ -885,7 +885,12 @@ export class MeshRelay {
     if (accepted.length > 0) {
       // A resend keeps the recipients it had only while they exist: a forgotten one's sid would
       // otherwise stay named here past its binding, and its receipts accepted from whoever takes it.
-      const rcpts = new Set(prior?.rcpts.filter((sid) => this.store.getSession(sid) !== undefined));
+      const rcpts = new Set<string>();
+      if (prior !== undefined) {
+        // One read of the sessions, not one per recipient: a broadcast's retry can name hundreds.
+        const live = new Set(this.store.sessions().map((r) => r.sid));
+        for (const sid of prior.rcpts) if (live.has(sid)) rcpts.add(sid);
+      }
       for (const t of accepted) rcpts.add(t.session.sid);
       this.store.putMessage({ id: f.id, sender: s.sid, at: now, rcpts: [...rcpts] });
     }

@@ -803,7 +803,8 @@ held sender's (or a relayed item a plain `deliver` would hold) are counted witho
   bound to its device, and refuses another device's `auth` that presents it, until its sweep has
   pruned every message row sent while that session existed (a queue lifetime, 24 hours by
   default, after it was forgotten). A message a sender retries keeps only the recipients that
-  still exist. Its own device may come back under the sid, as a new session. A relay upgraded from
+  still exist. Its own device, while the roster still lists it, may come back under the sid as a
+  new session; a revoked device cannot connect at all. A relay upgraded from
   a version without the binding has none for sids it forgot before the upgrade; their rows are
   gone a queue lifetime later.
 - `sent`, `receipt`, peer rows and notices are unsigned. The relay sets a receipt's sender from the
