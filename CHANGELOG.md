@@ -56,6 +56,9 @@ landed their first changes in this release: thank you, @daocuong11 and @pollyche
   relay database gains a table for this (schema step 5, additive, so an older relay still runs on
   it); ids the relay forgot before the upgrade are not bound. Found in the release review. By
   @distronode-com in #254.
+- Relay: a session that watched its own lease no longer stops its own teardown when it ends or
+  its device is revoked. On the Workers relay, telling it about the lease wrote to a socket that
+  was already closing, which threw. Found in the release review. By @distronode-com in #255.
 - **Relay: connected sessions hear when the expiry sweep forgets a session.** When the relay's
   periodic expiry sweep forgot a session that had been offline for 24 hours, connected sessions
   were not told, so it stayed in their `peers` list (and could be offered as an address, then
