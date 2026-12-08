@@ -62,6 +62,7 @@ describe("text", () => {
     expect(link(null)).toBeUndefined();
     expect(link("https://user:pw@grafana.example/d/1")).toBeUndefined();
     expect(link("https://user@grafana.example/d/1")).toBeUndefined();
+    expect(link("https://:pw@grafana.example/d/1")).toBeUndefined();
   });
 
   it("opens with RELAYED_LINE, lists at most MAX_LISTED blocks and counts the rest, including the sender's cut", () => {
@@ -127,6 +128,7 @@ describe("listen", () => {
     expect(isLoopbackHost("::ffff:10.0.0.1")).toBe(false);
     expect(isLoopbackHost("::2")).toBe(false);
     expect(isLoopbackHost("example.com")).toBe(false);
+    expect(isLoopbackHost("fe80::1%lo")).toBe(false);
     expect(isLoopbackHost("localhost")).toBe(true);
     expect(isLoopbackHost("0.0.0.0")).toBe(false);
     expect(isLoopbackHost("::")).toBe(false);

@@ -17,8 +17,14 @@ export function isLoopbackHost(host: string): boolean {
   if (host === "localhost") return true;
   if (isIP(host) === 4) return host.startsWith("127.");
   if (isIP(host) !== 6) return false;
-  // The URL parser writes an IPv6 address in its one canonical form.
-  const canonical = new URL(`http://[${host}]/`).hostname.slice(1, -1);
+  // The URL parser writes an IPv6 address in its one canonical form. It refuses a scope id
+  // (`fe80::1%lo`), which is never loopback.
+  let canonical: string;
+  try {
+    canonical = new URL(`http://[${host}]/`).hostname.slice(1, -1);
+  } catch {
+    return false;
+  }
   return canonical === "::1" || /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(canonical);
 }
 

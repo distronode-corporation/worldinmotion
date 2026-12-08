@@ -661,8 +661,8 @@ carries each agent's ACP command (`gemini --acp`, `agy acp`, `agent acp`, `copil
   `$WIM_HOME/notify.json` as `{ "provider": "command", "command": ["<program>", "<args>..."] }`: it
   runs the program without a shell, with the text as its last argument, at most once a minute by
   default. `wim notify-test` sends a test line.
-- **Alerts:** `wim alerts serve` listens on loopback for Alertmanager and Grafana webhooks, checks
-  a bearer token, and sends each alert group as one relayed message to a session or room;
+- **Alerts:** `wim alerts serve` listens (on loopback by default; beyond it only with TLS) for
+  Alertmanager and Grafana webhooks, checks a bearer token, and sends each alert group as one relayed message to a session or room;
   `wim alerts test` sends a synthetic pair through it. See
   [`packages/alerts`](../packages/alerts/README.md) and SECURITY-MODEL.md section 7.9.
 - **A2A gateway:** `wim a2a` exposes mesh peers as Agent2Agent agents on a local port (agent cards

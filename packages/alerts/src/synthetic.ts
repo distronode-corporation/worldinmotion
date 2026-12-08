@@ -44,16 +44,18 @@ const Answer = z.union([
 
 /**
  * The receiver URL `wim alerts test` may send the token to: `https`, or `http` to a loopback
- * address only, so the token never crosses a network in the clear. Throws with the reason.
+ * address only, so the token never crosses a network in the clear, with no credentials, query or
+ * fragment. Throws with the reason, which never repeats the URL (it may hold a secret).
  */
 export function checkTestUrl(raw: string): URL {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    throw new Error(`--url is not a URL: ${raw}`);
+    throw new Error("--url is not a URL");
   }
   if (url.username !== "" || url.password !== "") throw new Error("--url must not carry credentials");
+  if (url.search !== "" || url.hash !== "") throw new Error("--url must not have a query or fragment");
   if (url.protocol === "https:") return url;
   if (url.protocol === "http:" && isLoopbackHost(url.hostname.replace(/^\[(.*)\]$/, "$1"))) return url;
   throw new Error("--url must be https, or http to a loopback address: the token must not cross a network in the clear");
@@ -72,7 +74,9 @@ export interface TestDeps {
  * the lines to print and whether both were delivered.
  */
 export async function sendTestPair(baseUrl: string, token: string, deps: TestDeps): Promise<{ ok: boolean; lines: string[] }> {
-  const url = `${checkTestUrl(baseUrl).href.replace(/\/+$/, "")}/alertmanager`;
+  const target = checkTestUrl(baseUrl);
+  target.pathname = `${target.pathname.replace(/\/+$/, "")}/alertmanager`;
+  const url = target.href;
   const lines: string[] = [];
   let ok = true;
   // One start time for both, so the resolution is of the same alert.
@@ -91,7 +95,9 @@ export async function sendTestPair(baseUrl: string, token: string, deps: TestDep
       return { ok: false, lines };
     }
     const answer = Answer.safeParse(await res.json().catch(() => undefined));
-    if (!answer.success) {
+    // Each answer only with its own status, so a proxy's 5xx cannot read as a delivery.
+    const fits = answer.success && res.status === ("t" in answer.data ? 200 : 502);
+    if (!answer.success || !fits) {
       const why = res.status === 401 ? "the token was refused: use the same --token-env as wim alerts serve" : `HTTP ${res.status}`;
       lines.push(`  ${status}: not sent (${why})`);
       return { ok: false, lines };

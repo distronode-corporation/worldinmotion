@@ -126914,7 +126914,12 @@ function isLoopbackHost2(host) {
   if (host === "localhost") return true;
   if (isIP4(host) === 4) return host.startsWith("127.");
   if (isIP4(host) !== 6) return false;
-  const canonical = new URL(`http://[${host}]/`).hostname.slice(1, -1);
+  let canonical;
+  try {
+    canonical = new URL(`http://[${host}]/`).hostname.slice(1, -1);
+  } catch {
+    return false;
+  }
   return canonical === "::1" || /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(canonical);
 }
 function parseListen(text2) {
@@ -127106,15 +127111,18 @@ function checkTestUrl(raw) {
   try {
     url2 = new URL(raw);
   } catch {
-    throw new Error(`--url is not a URL: ${raw}`);
+    throw new Error("--url is not a URL");
   }
   if (url2.username !== "" || url2.password !== "") throw new Error("--url must not carry credentials");
+  if (url2.search !== "" || url2.hash !== "") throw new Error("--url must not have a query or fragment");
   if (url2.protocol === "https:") return url2;
   if (url2.protocol === "http:" && isLoopbackHost2(url2.hostname.replace(/^\[(.*)\]$/, "$1"))) return url2;
   throw new Error("--url must be https, or http to a loopback address: the token must not cross a network in the clear");
 }
 async function sendTestPair(baseUrl, token, deps) {
-  const url2 = `${checkTestUrl(baseUrl).href.replace(/\/+$/, "")}/alertmanager`;
+  const target = checkTestUrl(baseUrl);
+  target.pathname = `${target.pathname.replace(/\/+$/, "")}/alertmanager`;
+  const url2 = target.href;
   const lines = [];
   let ok3 = true;
   const at = deps.now();
@@ -127132,7 +127140,8 @@ async function sendTestPair(baseUrl, token, deps) {
       return { ok: false, lines };
     }
     const answer = Answer.safeParse(await res.json().catch(() => void 0));
-    if (!answer.success) {
+    const fits = answer.success && res.status === ("t" in answer.data ? 200 : 502);
+    if (!answer.success || !fits) {
       const why = res.status === 401 ? "the token was refused: use the same --token-env as wim alerts serve" : `HTTP ${res.status}`;
       lines.push(`  ${status3}: not sent (${why})`);
       return { ok: false, lines };

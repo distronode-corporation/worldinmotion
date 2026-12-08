@@ -57,6 +57,22 @@ describe("sendTestPair", () => {
     expect(await sendTestPair(url, TOKEN, { fetch: fake, now: () => NOW })).toEqual({ ok: false, lines: ["  firing: not sent (HTTP 500)"] });
     const odd: typeof fetch = async () => Response.json({ t: "alerts.filtered", filtered: 1 });
     expect((await sendTestPair(url, TOKEN, { fetch: odd, now: () => NOW })).lines).toEqual(["  firing: not sent (HTTP 200)"]);
+    // Each answer counts only with its own status: a proxy's 5xx never reads as a delivery.
+    const proxy: typeof fetch = async () => Response.json({ t: "alerts.sent", delivered: true, results: [] }, { status: 500 });
+    expect((await sendTestPair(url, TOKEN, { fetch: proxy, now: () => NOW })).lines).toEqual(["  firing: not sent (HTTP 500)"]);
+    const mixed: typeof fetch = async () => Response.json({ error: "not_delivered", results: [] }, { status: 200 });
+    expect((await sendTestPair(url, TOKEN, { fetch: mixed, now: () => NOW })).lines).toEqual(["  firing: not sent (HTTP 200)"]);
+  });
+
+  it("posts to /alertmanager under the URL's own path", async () => {
+    const seen: string[] = [];
+    const record: typeof fetch = async (input) => {
+      seen.push(String(input));
+      return Response.json({ t: "alerts.sent", delivered: true, results: [] });
+    };
+    await sendTestPair("https://alerts.example/base/", TOKEN, { fetch: record, now: () => NOW });
+    await sendTestPair("http://127.0.0.1:9095", TOKEN, { fetch: record, now: () => NOW });
+    expect(seen).toEqual(["https://alerts.example/base/alertmanager", "https://alerts.example/base/alertmanager", "http://127.0.0.1:9095/alertmanager", "http://127.0.0.1:9095/alertmanager"]);
   });
 
   it("says when the receiver cannot be reached", async () => {
@@ -77,7 +93,11 @@ describe("sendTestPair", () => {
     expect(() => checkTestUrl("http://10.0.0.5:9095")).toThrow("--url must be https, or http to a loopback address");
     expect(() => checkTestUrl("ftp://127.0.0.1")).toThrow("--url must be https");
     expect(() => checkTestUrl("https://u:p@alerts.example")).toThrow("--url must not carry credentials");
-    expect(() => checkTestUrl("nope")).toThrow("--url is not a URL: nope");
+    expect(() => checkTestUrl("https://:p@alerts.example")).toThrow("--url must not carry credentials");
+    expect(() => checkTestUrl("http://127.0.0.1:9095?x=1")).toThrow("--url must not have a query or fragment");
+    expect(() => checkTestUrl("http://127.0.0.1:9095#x")).toThrow("--url must not have a query or fragment");
+    // The refusal never repeats what was given: it may hold a secret.
+    expect(() => checkTestUrl(`nope ${TOKEN}`)).toThrow(/^--url is not a URL$/);
     const never: typeof fetch = async () => {
       throw new Error("must not be called");
     };
