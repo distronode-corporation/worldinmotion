@@ -20,6 +20,12 @@ body line with a bracket.
   Alertmanager route (and the catch-all route it needs), Sentry's internal integration and a
   reverse proxy that exposes only the Sentry path.
 
+### Fixed
+
+- `wim alerts` no longer renders `<untitled>` for a Sentry issue alert whose event has no
+  title: the line falls back to the culprit, then to the exception or message from the
+  event's metadata, then to `(no title)`.
+
 ## [1.2.0] - 2026-12-08
 
 1.2.0 brings alerts into the mesh. `wim alerts` receives the alert webhooks that Prometheus
