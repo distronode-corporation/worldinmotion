@@ -190,11 +190,15 @@ describe("openThread", () => {
   it("opens from a session or room node, marking messages read", async () => {
     const s = mesh();
     s.apply({ type: "message", at: NOW, message: { id: "m", dir: "in", session: "vscode@laptop", peer: "coder@buildbox", kind: "msg", text: "t", at: NOW } });
+    s.apply({ type: "message", at: NOW, message: { id: "r", dir: "in", session: "vscode@laptop", peer: "reviewer@laptop", kind: "msg", text: "t", at: NOW } });
     const { d } = withThreads(s);
     await actions.openThread(d, d.nodes.session("coder@buildbox"));
+    // Only that peer's: the reviewer's message is still unread.
+    expect(s.unread).toBe(1);
+    await actions.openThread(d, d.nodes.session("reviewer@laptop"));
     expect(s.unread).toBe(0);
     await actions.openThread(d, d.nodes.room("#ops"));
-    expect(fake.state.shown.map((doc) => doc.uri.path)).toEqual(["/coder@buildbox", "/#ops"]);
+    expect(fake.state.shown.map((doc) => doc.uri.path)).toEqual(["/coder@buildbox", "/reviewer@laptop", "/#ops"]);
   });
 
   it("asks which peer otherwise, ignoring look-alike objects", async () => {

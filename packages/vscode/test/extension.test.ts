@@ -7,8 +7,9 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { activate, deactivate, NOT_MINE_KEY, RECOVERY_LOST, settings, SETUP_HINT, type TestApi } from "../src/extension.ts";
+import { activate, days, deactivate, NOT_MINE_KEY, RECOVERY_LOST, settings, SETUP_HINT, type TestApi } from "../src/extension.ts";
 import { ExtensionMode, fake, FakeTerminal, Position, Selection, TextDocument, Uri } from "./fake-vscode.ts";
+import { threadUri } from "../src/thread.ts";
 
 const PKG = fileURLToPath(new URL("..", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-wim.mjs", import.meta.url));
@@ -104,7 +105,22 @@ describe("startup", () => {
 describe("settings", () => {
   it("has defaults", () => {
     fake.reset();
-    expect(settings()).toEqual({ sessionName: "vscode", wimPath: "", notifyOnMessage: true, notifyForClaudeTabs: false });
+    expect(settings()).toEqual({ sessionName: "vscode", wimPath: "", notifyOnMessage: true, notifyForClaudeTabs: false, hideOfflineAfterDays: 7 });
+  });
+
+  it("reads hideOfflineAfterDays as a whole number of days, falling back to 7 for anything else", () => {
+    for (const [value, read] of [
+      [0, 0],
+      [30, 30],
+      [-1, 7],
+      [1.5, 7],
+      ["3", 7],
+      [null, 7],
+    ] as const) {
+      fake.setConfig("worldinmotion.hideOfflineAfterDays", value);
+      expect(settings().hideOfflineAfterDays).toBe(read);
+    }
+    expect(days(Number.NaN)).toBe(7);
   });
 });
 
@@ -197,6 +213,67 @@ describe("activate", () => {
     stop();
     deactivate();
   });
+
+  it("counts a message read when it arrives while the Activity view or a thread with its sender shows (#276)", async () => {
+    fake.setConfig("worldinmotion.notifyOnMessage", false);
+    const { api } = start();
+    const store = api!.store;
+    await waitFor(() => expect(store.connection.state).toBe("open"));
+    fake.state.activeTextEditor = { document: new TextDocument(Uri.file("/work/a.ts"), "x = 1"), selection: new Selection(new Position(0, 0), new Position(0, 5)) };
+    let replies = 0;
+    /** Sends the selection to coder@buildbox and waits for its reply to this window's session. */
+    const exchange = async (): Promise<void> => {
+      replies += 1;
+      fake.state.quickPickAnswers.push((items) => items.find((i) => (i as { label: string }).label === "coder@buildbox"));
+      await fake.run("worldinmotion.sendSelection");
+      await waitFor(() => expect(store.messages.filter((m) => m.kind === "result" && m.session === store.self).length).toBe(replies));
+    };
+    const thread = (peer: string, session?: string) => new TextDocument(threadUri(peer, session), "");
+
+    // Nothing showing: the reply is unread.
+    await exchange();
+    expect(store.unread).toBe(1);
+    // Its thread comes into view: read.
+    fake.showEditors(new TextDocument(Uri.file("/work/a.ts"), ""), thread("coder@buildbox"));
+    expect(store.unread).toBe(0);
+    // A reply that arrives while that thread shows is read as it arrives: it never sticks.
+    await exchange();
+    expect(store.unread).toBe(0);
+    // A thread with someone else, or as another local session sees it, does not show this one.
+    fake.showEditors(thread("reviewer@laptop"), thread("coder@buildbox", "reviewer@laptop"));
+    await exchange();
+    expect(store.unread).toBe(1);
+    fake.showEditors(thread("coder@buildbox", "vscode@laptop"));
+    expect(store.unread).toBe(0);
+    fake.showEditors();
+    await exchange();
+    expect(store.unread).toBe(1);
+    // The Activity view lists every message: shown, it reads them, and one that arrives while it
+    // shows is read at once, without hiding and showing it again.
+    const wv = fake.resolveWebview("worldinmotion.activity");
+    expect(store.unread).toBe(0);
+    await exchange();
+    expect(store.unread).toBe(0);
+    expect(fake.state.statusItems[0]!.text).not.toContain("$(mail)");
+    wv.setVisible(false);
+    await exchange();
+    expect(store.unread).toBe(1);
+    // A thread opened from the timeline as another local session sees it leaves it unread; as this
+    // window's session sees it, it reads that peer's messages.
+    wv.webview.receive({ type: "openThread", peer: "coder@buildbox", session: "reviewer@laptop" });
+    expect(store.unread).toBe(1);
+    wv.webview.receive({ type: "openThread", peer: "coder@buildbox", session: "vscode@laptop" });
+    expect(store.unread).toBe(0);
+
+    // The offline setting redraws the Mesh view without restarting the client.
+    const starts = fake.state.output.filter((l) => l.startsWith("starting ")).length;
+    const buildbox = api!.nodes.device("buildbox");
+    expect(api!.mesh.getChildren(buildbox)).toContain(api!.nodes.offline("buildbox"));
+    fake.setConfig("worldinmotion.hideOfflineAfterDays", 0);
+    expect(api!.mesh.getChildren(api!.nodes.offline("buildbox"))).toEqual([api!.nodes.session("tester@buildbox")]);
+    expect(fake.state.output.filter((l) => l.startsWith("starting ")).length).toBe(starts);
+    // Six round trips through the fake client, a real process: more than the default 5 s on a loaded machine.
+  }, 20_000);
 
   it("runs the self-test with this window's client, and shows its steps and outcome", async () => {
     start();

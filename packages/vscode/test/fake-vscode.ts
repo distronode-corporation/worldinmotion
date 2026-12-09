@@ -244,6 +244,9 @@ function freshState() {
     clipboard: undefined as string | undefined,
     shown: [] as TextDocument[],
     activeTextEditor: undefined as TextEditor | undefined,
+    /** The editors showing now (`fake.showEditors` changes them and fires the event). */
+    visibleTextEditors: [] as TextEditor[],
+    visibleEditorEvents: new EventEmitter<readonly TextEditor[]>(),
     workspaceRoot: "/work",
     /** Like the real API: undefined when no folder is open. */
     workspaceFolders: undefined as { uri: Uri; name: string; index: number }[] | undefined,
@@ -259,6 +262,11 @@ export const fake = {
   closeTerminal(t: FakeTerminal, code: number | undefined): void {
     t.exitStatus = { code };
     this.state.terminalCloses.fire(t);
+  },
+  /** Shows exactly these documents in editors, then fires the change event, as VS Code does. */
+  showEditors(...docs: TextDocument[]): void {
+    this.state.visibleTextEditors = docs.map((document) => ({ document, selection: new Selection(new Position(0, 0), new Position(0, 0)) }));
+    this.state.visibleEditorEvents.fire(this.state.visibleTextEditors);
   },
   /** Turns VS Code's telemetry on or off, then fires the change event. */
   setTelemetry(on: boolean): void {
@@ -366,6 +374,10 @@ export const window = {
   get activeTextEditor(): TextEditor | undefined {
     return fake.state.activeTextEditor;
   },
+  get visibleTextEditors(): readonly TextEditor[] {
+    return fake.state.visibleTextEditors;
+  },
+  onDidChangeVisibleTextEditors: (fn: Listener<readonly TextEditor[]>) => fake.state.visibleEditorEvents.event(fn),
   createOutputChannel(_name: string) {
     return {
       appendLine: (line: string) => fake.state.output.push(line),

@@ -13,6 +13,28 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Changed
+
+- **The VS Code extension's Mesh view** lists each device's offline sessions under one collapsed
+  **Offline (n)** row, so the live ones stand out, and leaves out an offline session not seen for
+  more than `worldinmotion.hideOfflineAfterDays` days (default 7, 0 keeps every one); this
+  window's own session is always listed. Nothing is deleted: Open Thread still shows its history. A session's hover says when it was last seen
+  (#276).
+- **A session name used on two devices** is flagged in the Mesh view ("name also on <device>")
+  when the view lists both sessions,
+  and a send to a bare name, which `wim` has always refused, now names the session it could mean,
+  or every session that carries the name when there are several (#276).
+
+### Fixed
+
+- **The Claude Code plugin** no longer says "submitted turns never started" for mesh messages the
+  engine delivered into the running turn (or into its own turn, reworded by a hook): such a submit
+  is logged as delivered, and the warning is kept for a submit after which no turn ran at all
+  (#276).
+- **The VS Code extension's unread count** clears for a message that arrives while the Activity
+  view, or a thread with its sender, is showing; before, it stayed until the view was hidden and
+  shown again (#276).
+
 ### Documentation
 
 - Run wim alerts in Docker ([docs/alerts-in-docker.md](docs/alerts-in-docker.md)): a container

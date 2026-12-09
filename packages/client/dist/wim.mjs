@@ -96114,6 +96114,13 @@ function relayRefusal(what2, frame) {
 function accepted(status3) {
   return status3 === "routed" || status3 === "queued" || status3 === "held";
 }
+function notAnAddress(a5, known) {
+  const same = [...new Set(known.filter((k5) => k5.slice(0, k5.indexOf("@")) === a5))].sort();
+  const said2 = `not an address: ${JSON.stringify(a5)} (use name@device, #room or *)`;
+  if (same.length === 0) return said2;
+  if (same.length === 1) return `${said2}; did you mean ${same[0]}?`;
+  return `${said2}: ${JSON.stringify(a5)} is ambiguous, ${same.length} sessions carry that name (${same.join(", ")}). Name one of them as name@device.`;
+}
 function pingResults(out) {
   return [...out.local, ...out.sent === void 0 ? [] : out.sent.results];
 }
@@ -98258,16 +98265,23 @@ var MeshSession = class _MeshSession extends EventEmitter {
     }
     return { ids: [...ids], unknown: unknown2 };
   }
-  /** Validates addresses: `name@device`, `#room` or `*`, without repeats. */
-  static parseTo(to) {
+  /**
+   * Validates addresses: `name@device`, `#room` or `*`, without repeats. A bare session name is
+   * never resolved, not even when one session carries it: a device gone for good can still list
+   * the same name as a live one. With `known` (the addresses this session knows), the refusal
+   * names the sessions a bare name could mean, and says when there are several.
+   */
+  static parseTo(to, known = []) {
     const list4 = (typeof to === "string" ? to.split(",") : [...to]).map((a5) => a5.trim()).filter((a5) => a5 !== "");
     if (list4.length === 0) throw new ClientError("no recipient", "bad_address");
     for (const a5 of list4) {
-      if (a5 !== "*" && !isRoom(a5) && !sessionAddressSchema.safeParse(a5).success) {
-        throw new ClientError(`not an address: ${JSON.stringify(a5)} (use name@device, #room or *)`, "bad_address");
-      }
+      if (a5 !== "*" && !isRoom(a5) && !sessionAddressSchema.safeParse(a5).success) throw new ClientError(notAnAddress(a5, known), "bad_address");
     }
     return [...new Set(list4)];
+  }
+  /** Every session address this session knows, for parseTo's refusal of a bare name. */
+  knownAddresses() {
+    return [...this.peers.values()].map((p3) => p3.address);
   }
   /** Seals and sends, then waits briefly for the relay's per-recipient statuses. */
   async send(toInput, text2, opts = {}) {
@@ -98331,7 +98345,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * here alone.
    */
   async post(toInput, text2, opts) {
-    const to = _MeshSession.parseTo(toInput);
+    const to = _MeshSession.parseTo(toInput, this.knownAddresses());
     const { ids, unknown: unknown2 } = this.recipients(to);
     const local = unknown2.map((a5) => ({ to: a5, status: "unknown" }));
     const id3 = opts.id ?? ulid3(this.now());
@@ -98398,7 +98412,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * trip in milliseconds. Only sessions: a ping is never sent to `*` or a room.
    */
   async ping(targets, waitMs) {
-    const to = _MeshSession.parseTo(targets);
+    const to = _MeshSession.parseTo(targets, this.knownAddresses());
     if (to.some((a5) => a5 === "*" || isRoom(a5))) throw new ClientError("a ping names sessions (name@device), never * or a room", "bad_address");
     const id3 = ulid3(this.now());
     const asked = new Map(to.map((a5) => [this.pairOf(a5), a5]));
@@ -132125,10 +132139,10 @@ var WimMcp = class {
       case "send": {
         const i6 = a5;
         const watch2 = i6.notify_when_idle === true;
-        if (watch2 && (i6.text === void 0 || i6.text === "")) return json3(watchFields(await s3.notifyWhenIdle(MeshSession.parseTo(i6.to))));
+        if (watch2 && (i6.text === void 0 || i6.text === "")) return json3(watchFields(await s3.notifyWhenIdle(MeshSession.parseTo(i6.to, s3.knownPeers().map((p3) => p3.address)))));
         if (i6.text === void 0) return fail3("invalid input: text: required unless notify_when_idle is true");
         const out = await s3.send(i6.to, i6.text, i6.reply_to === void 0 ? {} : { reply_to: i6.reply_to });
-        return sent(out, watch2 ? await s3.notifyWhenIdle(MeshSession.parseTo(i6.to)) : void 0);
+        return sent(out, watch2 ? await s3.notifyWhenIdle(MeshSession.parseTo(i6.to, s3.knownPeers().map((p3) => p3.address))) : void 0);
       }
       case "ask": {
         const i6 = a5;
