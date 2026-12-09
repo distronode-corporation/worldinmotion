@@ -107,9 +107,10 @@ const cursor = atom({ plugin: 'worldinmotion', key: 'cursor' } as const, '', { s
 const busy = atom({ plugin: 'worldinmotion', key: 'busy' } as const, false)
 // True while the running main-loop turn is one the plugin started with a mesh item.
 const meshTurn = atom({ plugin: 'worldinmotion', key: 'meshTurn' } as const, false)
-// Mesh submits not yet seen to start their turn, by text, with when each was submitted.
+// Mesh submits not yet seen to start their turn, by text, with when each was submitted and
+// whether a main-loop turn ran at or after that (hasTurn): one did, so the text reached the session.
 const pendingSubmits = atom({ plugin: 'worldinmotion', key: 'pendingSubmits' } as const, [], {
-  shape: 'pending-3',
+  shape: 'pending-4',
 })
 // When the last main-loop turn ended (0 before any did this load).
 const idleSince = atom({ plugin: 'worldinmotion', key: 'idleSince' } as const, 0)
@@ -343,7 +344,9 @@ async function submitTurn($: EngineInterface, text: string): Promise<boolean> {
     return false
   }
   const at = await $.clock.now()
-  await update($, pendingSubmits, list => [...list, { text, at }])
+  // Made during a turn: the engine has that turn to put it in, if it does not start one of its own.
+  const hasTurn = await read($, busy)
+  await update($, pendingSubmits, list => [...list, { text, at, hasTurn }])
   const sent = await $.prompt.submit({ text }).catch(async error => {
     await forgetSubmit($, text)
     await writePresenceNow($)
@@ -381,7 +384,8 @@ async function takeSubmit($: EngineInterface, text: string): Promise<boolean> {
   let isMesh = false
   await update($, pendingSubmits, list => {
     isMesh = list.length > 0
-    return withoutText(list, text)
+    // Every submit still pending has this turn after it: what it carried reaches the session.
+    return withoutText(list, text).map(one => ({ ...one, hasTurn: true }))
   })
   return isMesh
 }
@@ -398,8 +402,32 @@ async function forgetIdlePending($: EngineInterface): Promise<void> {
   const since = Math.max(await read($, idleSince), ...list.map(one => one.at))
   if (now - since < PENDING_IDLE_MS) return
   await update($, pendingSubmits, () => [])
-  $.ui.log(`worldinmotion: ${list.length} submitted turn${list.length === 1 ? '' : 's'} never started under the text submitted; no longer awaited`)
+  const notice = pendingNotice(list)
+  if (notice.delivered !== '') $.ui.log(notice.delivered)
+  if (notice.lost !== '') $.ui.log(notice.lost)
   await writePresenceNow($)
+}
+
+/**
+ * What the forgotten submits were, in words. One a turn ran at or after reached the session
+ * inside that turn (the engine merged it into the running turn, or a hook reworded the turn it
+ * started), so it is delivered, not lost. Only one with no turn after it may not have reached the
+ * session. Empty for a kind there is none of.
+ */
+function pendingNotice(list: readonly { hasTurn: boolean }[]): { delivered: string; lost: string } {
+  const delivered = list.filter(one => one.hasTurn).length
+  const lost = list.length - delivered
+  const many = (n: number) => (n === 1 ? '' : 's')
+  return {
+    delivered:
+      delivered === 0
+        ? ''
+        : `worldinmotion: ${delivered} message${many(delivered)} delivered into the running turn, not as a turn of ${delivered === 1 ? 'its' : 'their'} own`,
+    lost:
+      lost === 0
+        ? ''
+        : `worldinmotion: ${lost} submitted turn${many(lost)} never started, and no turn ran after ${lost === 1 ? 'it' : 'them'}: ${lost === 1 ? 'its' : 'their'} text may not have reached the session; no longer awaited`,
+  }
 }
 
 /**

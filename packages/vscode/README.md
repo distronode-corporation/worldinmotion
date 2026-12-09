@@ -24,7 +24,11 @@ An activity bar container, **worldinmotion**, with four views:
 - **Mesh:** each device (this one first, with its inbound policy), then its sessions. A
   session's icon shows its presence (idle, busy, offline, or paused by the breaker). Its
   description shows the working directory and branch from its card. Click a session to open
-  the thread with it.
+  the thread with it. A device's offline sessions sit under one collapsed **Offline (n)** row,
+  and an offline session not seen for more than `worldinmotion.hideOfflineAfterDays` days (7 by
+  default) is not listed; its history and thread stay. A session whose name a session on another
+  device also uses says "name also on <device>": send to the full `name@device`, since `wim`
+  refuses a bare name and names the sessions it could mean.
 - **Rooms:** each room and its members.
 - **Leases:** each lease, its holder and the time left. The lease token is never shown.
 - **Held:** messages held for you, grouped under the device (or CI rule) that sent them, with
@@ -43,8 +47,9 @@ keys are in the signer, a notification shows a six-digit code and the signer ask
 its own terminal or dialog: confirm only if it shows the same code. The extension waits up to 7
 minutes for that answer.
 
-A status bar item shows the connection state and the number of unread and held messages. Click
-it to open **Activity**, a view in the panel with:
+A status bar item shows the connection state and the number of unread and held messages. A
+message counts as read once the Activity view or its thread has been in view, including one that
+arrives while either shows. Click it to open **Activity**, a view in the panel with:
 
 - a **timeline** of recent messages sent or received by any session on this device: time,
   from, to, kind, `relayed`, `derived` and `unsolicited` badges, and delivery latency where a
@@ -177,6 +182,7 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
 | `worldinmotion.wimPath` | (empty) | Another `wim` client to run instead of the bundled one. A `.mjs`, `.cjs` or `.js` path runs on VS Code's Node; anything else runs as an executable, without a shell. |
 | `worldinmotion.notifyOnMessage` | `true` | A notification when a message arrives for this window's session. |
 | `worldinmotion.notifyForClaudeTabs` | `false` | Also a notification when a message arrives for any Claude Code session on this device, naming the tab it went to (`<folder>@<device>`). Needs `notifyOnMessage`. |
+| `worldinmotion.hideOfflineAfterDays` | `7` | The Mesh view leaves out an offline session not seen for more than this many days (0 lists every one). Nothing is deleted. |
 
 Changing `sessionName` or `wimPath` restarts the client, and so does turning VS Code's telemetry
 setting on or off.

@@ -8,18 +8,20 @@
 
 import * as vscode from "vscode";
 import { clock, deviceOf, duration, nameOf, noIcons, oneLine, size, stamp, visible } from "./display.ts";
-import type { Policy } from "./protocol.ts";
+import type { Policy, SessionRow } from "./protocol.ts";
 import { heldKey, heldSetKey, type HeldSet, type Store } from "./state.ts";
 
 export type DeviceNode = { kind: "device"; name: string };
 export type SessionNode = { kind: "session"; address: string };
+/** A device's offline sessions, collapsed under one row so the live ones stand out. */
+export type OfflineNode = { kind: "offline"; device: string };
 export type RoomNode = { kind: "room"; name: string };
 export type MemberNode = { kind: "member"; room: string; address: string };
 export type LeaseNode = { kind: "lease"; name: string };
 export type HeldNode = { kind: "held"; session: string; id: string };
 /** The items held from one sending device, or under one CI rule: decided together. */
 export type HeldSetNode = { kind: "heldSet"; key: string };
-export type Node = DeviceNode | SessionNode | RoomNode | MemberNode | LeaseNode | HeldNode | HeldSetNode;
+export type Node = DeviceNode | SessionNode | OfflineNode | RoomNode | MemberNode | LeaseNode | HeldNode | HeldSetNode;
 
 /**
  * Every node handed to VS Code comes from here, and the same key always gives the same object.
@@ -45,6 +47,9 @@ export class Nodes {
   }
   session(address: string): SessionNode {
     return this.get(`s\n${address}`, () => ({ kind: "session", address }));
+  }
+  offline(device: string): OfflineNode {
+    return this.get(`o\n${device}`, () => ({ kind: "offline", device }));
   }
   room(name: string): RoomNode {
     return this.get(`r\n${name}`, () => ({ kind: "room", name }));
@@ -119,19 +124,73 @@ abstract class View implements vscode.TreeDataProvider<Node> {
   }
 }
 
+/** The default of `worldinmotion.hideOfflineAfterDays`: offline sessions older than this are not listed. */
+export const HIDE_OFFLINE_AFTER_DAYS = 7;
+
+/**
+ * Under each device, its live sessions, then one collapsed "Offline (n)" row holding the sessions
+ * that are offline. An offline session not seen for `days()` days (the setting; 0 keeps them all)
+ * is not listed at all; its history and threads stay.
+ */
 export class MeshView extends View {
+  private readonly days: () => number;
+
+  constructor(store: Store, nodes: Nodes, now: () => number, days: () => number = () => HIDE_OFFLINE_AFTER_DAYS) {
+    super(store, nodes, now);
+    this.days = days;
+  }
+
+  /** A device's sessions the tree lists: live ones, offline ones, and how many were left out. */
+  private split(device: string): { live: SessionRow[]; offline: SessionRow[]; hidden: number } {
+    const now = this.now();
+    const days = this.days();
+    const all = this.store.sessionsOn(device);
+    const listed = all.filter((s) => !this.store.agedOut(s, now, days));
+    return { live: listed.filter((s) => !this.tucked(s)), offline: listed.filter((s) => this.tucked(s)), hidden: all.length - listed.length };
+  }
+
+  /** Whether a session goes under its device's Offline row: offline, and not this window's own. */
+  private tucked(s: SessionRow): boolean {
+    return s.status === "offline" && s.address !== this.store.self;
+  }
+
   getChildren(node?: Node): Node[] {
     if (node === undefined) return this.store.deviceNames().map((d) => this.nodes.device(d));
-    if (node.kind === "device") return this.store.sessionsOn(node.name).map((s) => this.nodes.session(s.address));
+    if (node.kind === "device") {
+      const { live, offline, hidden } = this.split(node.name);
+      const rows: Node[] = live.map((s) => this.nodes.session(s.address));
+      return offline.length + hidden > 0 ? [...rows, this.nodes.offline(node.name)] : rows;
+    }
+    if (node.kind === "offline") return this.split(node.device).offline.map((s) => this.nodes.session(s.address));
     return [];
   }
 
   override getParent(node: Node): Node | undefined {
-    return node.kind === "session" ? this.nodes.device(deviceOf(node.address)) : undefined;
+    if (node.kind === "offline") return this.nodes.device(node.device);
+    if (node.kind !== "session") return undefined;
+    const s = this.store.sessions.get(node.address);
+    return s !== undefined && this.tucked(s) ? this.nodes.offline(deviceOf(node.address)) : this.nodes.device(deviceOf(node.address));
   }
 
   getTreeItem(node: Node): vscode.TreeItem {
-    return node.kind === "device" ? this.deviceItem(node) : this.sessionItem(node as SessionNode);
+    if (node.kind === "device") return this.deviceItem(node);
+    if (node.kind === "offline") return this.offlineItem(node);
+    return this.sessionItem(node as SessionNode);
+  }
+
+  private offlineItem(node: OfflineNode): vscode.TreeItem {
+    const { offline, hidden } = this.split(node.device);
+    const days = this.days();
+    const item = new vscode.TreeItem(`Offline (${offline.length})`, offline.length === 0 ? vscode.TreeItemCollapsibleState.None : vscode.TreeItemCollapsibleState.Collapsed);
+    item.id = `offline:${node.device}`;
+    item.iconPath = new vscode.ThemeIcon("history");
+    item.contextValue = "offline";
+    item.description = hidden === 0 ? undefined : `${hidden} older not shown`;
+    item.tooltip = lines(
+      `Sessions on ${visible(node.device)} that are offline now. Messages to one wait at the relay for up to 24 hours. Open Thread still shows each one's history.`,
+      hidden === 0 ? undefined : `${hidden} more ${hidden === 1 ? "has" : "have"} not been seen for over ${days} ${days === 1 ? "day" : "days"} and ${hidden === 1 ? "is" : "are"} not listed (the worldinmotion.hideOfflineAfterDays setting).`,
+    );
+    return item;
   }
 
   private deviceItem(node: DeviceNode): vscode.TreeItem {
@@ -172,7 +231,10 @@ export class MeshView extends View {
     const pause = this.store.pause(s.address, this.now());
     const self = s.address === this.store.self;
     const where = [s.card?.cwd, s.card?.branch].filter((x) => x !== undefined && x !== "").map((x) => oneLine(x!, 80));
-    item.description = noIcons([pause === undefined ? undefined : "paused", self ? "this window" : undefined, ...where].filter((x) => x !== undefined).join(" · "));
+    // The same name on another device: a bare name could mean either, so the tree says so.
+    const others = (this.store.sharedNames(this.now(), this.days()).get(nameOf(s.address)) ?? []).filter((a) => a !== s.address);
+    const shared = others.length === 0 ? undefined : `name also on ${others.map((a) => oneLine(deviceOf(a), 32)).join(", ")}`;
+    item.description = noIcons([shared, pause === undefined ? undefined : "paused", self ? "this window" : undefined, ...where].filter((x) => x !== undefined).join(" · "));
     item.iconPath =
       pause !== undefined
         ? new vscode.ThemeIcon("debug-pause", new vscode.ThemeColor("list.warningForeground"))
@@ -184,8 +246,11 @@ export class MeshView extends View {
     item.contextValue = pause === undefined ? "session" : "session.paused";
     item.tooltip = lines(
       visible(s.address),
+      others.length === 0
+        ? undefined
+        : `The name ${visible(nameOf(s.address))} is also used by ${others.map(visible).join(", ")}. Send to the full address (name@device): wim refuses a bare name.`,
       `Kind: ${visible(s.kind)}`,
-      `Status: ${s.status} since ${stamp(s.since)}`,
+      s.status === "offline" ? `Offline, last seen ${stamp(s.since)}` : `Status: ${s.status} since ${stamp(s.since)}`,
       s.rooms.length > 0 ? `Rooms: ${s.rooms.map(visible).join(", ")}` : undefined,
       s.card?.title === undefined ? undefined : `Title: ${visible(s.card.title)}`,
       s.card?.cwd === undefined ? undefined : `Directory: ${visible(s.card.cwd)}`,

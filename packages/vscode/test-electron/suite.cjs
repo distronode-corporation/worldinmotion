@@ -40,9 +40,11 @@ exports.run = async function run() {
   const devices = api.mesh.getChildren();
   const labels = devices.map((d) => api.mesh.getTreeItem(d).label);
   assert.deepEqual(labels, ["laptop", "buildbox"]);
-  const sessions = devices.flatMap((d) => api.mesh.getChildren(d)).map((s) => api.mesh.getTreeItem(s).label);
-  assert.deepEqual(sessions, ["reviewer", "vscode", "coder", "tester"]);
-  console.log(`smoke: Mesh tree shows ${labels.join(", ")} with ${sessions.length} sessions`);
+  // A device's offline sessions sit under its collapsed Offline row (#276).
+  const rows = devices.flatMap((d) => api.mesh.getChildren(d)).flatMap((n) => (n.kind === "offline" ? [n, ...api.mesh.getChildren(n)] : [n]));
+  const sessions = rows.map((s) => api.mesh.getTreeItem(s).label);
+  assert.deepEqual(sessions, ["reviewer", "vscode", "coder", "Offline (1)", "tester"]);
+  console.log(`smoke: Mesh tree shows ${labels.join(", ")} with ${sessions.length - 1} sessions`);
   // The client was started in the window's workspace folder, so its card shows that folder.
   assert.deepEqual(api.store.sessions.get("vscode@laptop").card, { cwd: process.env.WIM_SMOKE_FOLDER });
   console.log(`smoke: the card's cwd is the workspace folder`);

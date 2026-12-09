@@ -71,6 +71,41 @@ describe("Store: events", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
+  it("marks read per sender: a thread showing one peer leaves another's messages unread (#276)", () => {
+    const s = mesh();
+    s.apply({ type: "message", at: NOW, message: message("a") });
+    s.apply({ type: "message", at: NOW, message: message("b", { peer: "reviewer@laptop" }) });
+    s.apply({ type: "message", at: NOW, message: message("c") });
+    expect(s.unread).toBe(3);
+    const fn = vi.fn();
+    s.onChange(fn);
+    s.markRead("nobody@nowhere");
+    expect(fn).not.toHaveBeenCalled();
+    s.markRead("coder@buildbox");
+    expect(s.unread).toBe(1);
+    expect(fn).toHaveBeenCalledTimes(1);
+    // Once read, the same message coming again (a reconnect's replay) is not counted again.
+    s.apply({ type: "message", at: NOW, message: message("a") });
+    expect(s.unread).toBe(1);
+    s.reset();
+    expect(s.unread).toBe(0);
+  });
+
+  it("ages out offline sessions, never this window's, and finds names used on more than one device", () => {
+    const s = mesh();
+    const day = 24 * 60 * 60 * 1000;
+    const old = session("old@attic", { status: "offline", since: NOW - 3 * day });
+    expect(s.agedOut(old, NOW, 2)).toBe(true);
+    expect(s.agedOut(old, NOW, 3)).toBe(false);
+    expect(s.agedOut(old, NOW, 0)).toBe(false);
+    expect(s.agedOut({ ...old, status: "idle" }, NOW, 2)).toBe(false);
+    expect(s.agedOut({ ...old, address: "vscode@laptop" }, NOW, 2)).toBe(false);
+    s.apply({ type: "peer", at: NOW, session: { ...old, address: "coder@attic" } });
+    s.apply({ type: "peer", at: NOW, session: session("coder@laptop") });
+    expect([...s.sharedNames(NOW, 7)]).toEqual([["coder", ["coder@attic", "coder@buildbox", "coder@laptop"]]]);
+    expect([...s.sharedNames(NOW, 2)]).toEqual([["coder", ["coder@buildbox", "coder@laptop"]]]);
+  });
+
   it("keeps messages in time order and drops the oldest past the cap", () => {
     const s = new Store();
     s.addHistory([message("late", { at: NOW + 10 }), message("early", { at: NOW })]);

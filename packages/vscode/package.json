@@ -391,6 +391,13 @@
           "default": false,
           "scope": "machine",
           "description": "Also show a notification when a message arrives for any Claude Code session on this device. The notification names the sender and the receiving address (<folder>@<device>), never the text. Needs notifyOnMessage."
+        },
+        "worldinmotion.hideOfflineAfterDays": {
+          "type": "integer",
+          "default": 7,
+          "minimum": 0,
+          "scope": "machine",
+          "description": "The Mesh view lists each device's offline sessions under a collapsed Offline row, and leaves out an offline session not seen for more than this many days. 0 lists every one. Nothing is deleted: Open Thread still shows a hidden session's history."
         }
       }
     }

@@ -140,6 +140,19 @@ export function accepted(status: string): boolean {
   return status === "routed" || status === "queued" || status === "held";
 }
 
+/**
+ * Why `a` is not a recipient. A bare session name gets the addresses that carry it, from `known`
+ * (relay peer rows, so each is a valid `name@device`): one is a suggestion, several are named as
+ * the reason a bare name is never sent.
+ */
+export function notAnAddress(a: string, known: readonly string[]): string {
+  const same = [...new Set(known.filter((k) => k.slice(0, k.indexOf("@")) === a))].sort();
+  const said = `not an address: ${JSON.stringify(a)} (use name@device, #room or *)`;
+  if (same.length === 0) return said;
+  if (same.length === 1) return `${said}; did you mean ${same[0]}?`;
+  return `${said}: ${JSON.stringify(a)} is ambiguous, ${same.length} sessions carry that name (${same.join(", ")}). Name one of them as name@device.`;
+}
+
 export type SessionOptions = {
   device: Device;
   mesh: MeshFiles;
@@ -2856,16 +2869,24 @@ export class MeshSession extends EventEmitter {
     return { ids: [...ids], unknown };
   }
 
-  /** Validates addresses: `name@device`, `#room` or `*`, without repeats. */
-  static parseTo(to: string | readonly string[]): string[] {
+  /**
+   * Validates addresses: `name@device`, `#room` or `*`, without repeats. A bare session name is
+   * never resolved, not even when one session carries it: a device gone for good can still list
+   * the same name as a live one. With `known` (the addresses this session knows), the refusal
+   * names the sessions a bare name could mean, and says when there are several.
+   */
+  static parseTo(to: string | readonly string[], known: readonly string[] = []): string[] {
     const list = (typeof to === "string" ? to.split(",") : [...to]).map((a) => a.trim()).filter((a) => a !== "");
     if (list.length === 0) throw new ClientError("no recipient", "bad_address");
     for (const a of list) {
-      if (a !== "*" && !isRoom(a) && !sessionAddressSchema.safeParse(a).success) {
-        throw new ClientError(`not an address: ${JSON.stringify(a)} (use name@device, #room or *)`, "bad_address");
-      }
+      if (a !== "*" && !isRoom(a) && !sessionAddressSchema.safeParse(a).success) throw new ClientError(notAnAddress(a, known), "bad_address");
     }
     return [...new Set(list)];
+  }
+
+  /** Every session address this session knows, for parseTo's refusal of a bare name. */
+  private knownAddresses(): string[] {
+    return [...this.peers.values()].map((p) => p.address);
   }
 
   /** Seals and sends, then waits briefly for the relay's per-recipient statuses. */
@@ -2944,7 +2965,7 @@ export class MeshSession extends EventEmitter {
     text: string | undefined,
     opts: Outgoing,
   ): Promise<{ id: string; local: SendResult[]; sent?: undefined } | { id: string; local: SendResult[]; routed: string[]; frame: SendFrame; missing: string[]; sent: SentFrame }> {
-    const to = MeshSession.parseTo(toInput);
+    const to = MeshSession.parseTo(toInput, this.knownAddresses());
     const { ids, unknown } = this.recipients(to);
     const local = unknown.map((a) => ({ to: a, status: "unknown" as const }));
     const id = opts.id ?? ulid(this.now());
@@ -3030,7 +3051,7 @@ export class MeshSession extends EventEmitter {
    * trip in milliseconds. Only sessions: a ping is never sent to `*` or a room.
    */
   async ping(targets: string | readonly string[], waitMs: number): Promise<PingRow[]> {
-    const to = MeshSession.parseTo(targets);
+    const to = MeshSession.parseTo(targets, this.knownAddresses());
     if (to.some((a) => a === "*" || isRoom(a))) throw new ClientError("a ping names sessions (name@device), never * or a room", "bad_address");
     const id = ulid(this.now());
     const asked = new Map(to.map((a) => [this.pairOf(a), a]));

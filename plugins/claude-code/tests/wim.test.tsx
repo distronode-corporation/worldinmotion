@@ -77,6 +77,8 @@ type World = {
   dropped: { text: string; reason: string }[]
   statuses: (string | undefined)[]
   toasts: string[]
+  /** What the plugin logged for the person (`$.ui.log`). */
+  logs: string[]
   /** What `$.agent.list()` answers: change it to add or remove teammates. */
   agents: { id: string; name?: string; teammateId?: string }[]
   /** The person's answer to a `$.ui.ask`, and the questions put. */
@@ -114,6 +116,7 @@ function world(
     dropped: [],
     statuses: [],
     toasts: [],
+    logs: [],
     agents: [],
     answer: 'Send',
     asked: [],
@@ -182,7 +185,10 @@ function world(
     w.toasts.push(e.text)
     return { value: undefined }
   })
-  on('ui.log', () => ({ value: undefined }))
+  on('ui.log', (_, e) => {
+    w.logs.push(e.text)
+    return { value: undefined }
+  })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.panes', () => ({ value: [] }))
   on('agent.list', () => ({
@@ -1659,11 +1665,61 @@ test('pending submits no turn matches stay pending through any number of turns, 
   await clock.settle()
   expect(presence()).toBe('busy-mesh')
   // Idle for the whole wait with no turn started: nothing is queued, so they are forgotten.
+  expect(w.logs.filter(line => line.includes('delivered into') || line.includes('never started'))).toEqual([])
   await clock.advance(11_000)
   await clock.settle()
   expect(presence()).toBe('idle')
+  // Each was made during a turn and turns ran after it, so its text reached the session: said
+  // as delivered, never as a turn that did not start (#276).
+  expect(w.logs.filter(line => line.includes('delivered into') || line.includes('never started'))).toEqual([
+    'worldinmotion: 4 messages delivered into the running turn, not as a turn of their own',
+  ])
   await $.turn.start({ text: 'a later prompt', turnId: 't9' })
   expect(presence()).toBe('busy')
+})
+
+test('a submit merged into the running turn is said as delivered; only one no turn ran after is said as never started (#276)', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  mock.session(on)
+  on('session.append', { door: 'note' }, () => ({ deny: 'not as a row' }))
+  await $.session.start(START)
+  const said = () => w.logs.filter(line => line.includes('delivered into') || line.includes('never started'))
+  // Made during a turn, and the engine put it into that turn: no turn of its own ever starts.
+  await $.turn.start({ text: 'my own prompt', turnId: 't0' })
+  w.files.set(...item(1, 'merged one'))
+  await clock.advance(250)
+  await clock.settle()
+  expect(w.submitted).toHaveLength(1)
+  await $.turn.complete({ ...COMPLETE, turnId: 't0' })
+  await clock.advance(31_000)
+  await clock.settle()
+  expect(said()).toEqual(['worldinmotion: 1 message delivered into the running turn, not as a turn of its own'])
+
+  // Made while idle, and no turn starts at all after it: that one may truly not have arrived.
+  w.files.set(...item(2, 'never arrived'))
+  await clock.advance(250)
+  await clock.settle()
+  expect(w.submitted).toHaveLength(2)
+  await clock.advance(31_000)
+  await clock.settle()
+  expect(said().slice(1)).toEqual([
+    'worldinmotion: 1 submitted turn never started, and no turn ran after it: its text may not have reached the session; no longer awaited',
+  ])
+
+  // Two made while idle, then the person's own turn runs first and they are merged into it: delivered.
+  w.files.set(...item(3, 'third'))
+  await clock.advance(250)
+  await clock.settle()
+  await $.turn.start({ text: 'my next prompt', turnId: 't1' })
+  w.files.set(...item(4, 'fourth'))
+  await clock.advance(250)
+  await clock.settle()
+  await $.turn.complete({ ...COMPLETE, turnId: 't1' })
+  await clock.advance(31_000)
+  await clock.settle()
+  expect(said().slice(2)).toEqual(['worldinmotion: 2 messages delivered into the running turn, not as a turn of their own'])
+  expect(w.files.get(`${SESSION}/presence`)).toBe('idle')
 })
 
 test('a turn whose presence write fails is tried once more', async ($, on) => {

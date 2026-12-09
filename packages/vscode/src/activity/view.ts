@@ -69,6 +69,11 @@ export class ActivityView implements vscode.WebviewViewProvider {
     this.shown();
   }
 
+  /** Whether the view is showing now: the person sees every message it lists. */
+  get visible(): boolean {
+    return this.view?.visible === true;
+  }
+
   private shown(): void {
     if (this.view?.visible !== true) return;
     this.store.markRead();
