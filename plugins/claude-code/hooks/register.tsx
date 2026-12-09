@@ -409,9 +409,9 @@ async function forgetIdlePending($: EngineInterface): Promise<void> {
 }
 
 /**
- * What the forgotten submits were, in words. One a turn ran at or after reached the session
- * inside that turn (the engine merged it into the running turn, or a hook reworded the turn it
- * started), so it is delivered, not lost. Only one with no turn after it may not have reached the
+ * What the forgotten submits were, in words. One a turn ran at or after reached the session in
+ * that turn (the engine merged it into the running turn, or a hook reworded the turn it started:
+ * the plugin cannot tell which), so it is delivered, not lost. Only one with no turn after it may not have reached the
  * session. Empty for a kind there is none of.
  */
 function pendingNotice(list: readonly { hasTurn: boolean }[]): { delivered: string; lost: string } {
@@ -422,7 +422,7 @@ function pendingNotice(list: readonly { hasTurn: boolean }[]): { delivered: stri
     delivered:
       delivered === 0
         ? ''
-        : `worldinmotion: ${delivered} message${many(delivered)} delivered into the running turn, not as a turn of ${delivered === 1 ? 'its' : 'their'} own`,
+        : `worldinmotion: ${delivered} message${many(delivered)} delivered into a turn that ran after ${delivered === 1 ? 'it was' : 'they were'} submitted (the running one, or ${delivered === 1 ? 'its' : 'their'} own reworded by a hook)`,
     lost:
       lost === 0
         ? ''

@@ -28,8 +28,8 @@ body line with a bracket.
 ### Fixed
 
 - **The Claude Code plugin** no longer says "submitted turns never started" for mesh messages the
-  engine delivered into the turn already running: those are logged as delivered into the running
-  turn, and the warning is kept for a submit after which no turn ran at all (#276).
+  engine delivered into the turn already running: a submit a turn ran after is logged as delivered
+  into that turn, and the warning is kept for a submit after which no turn ran at all (#276).
 - **The VS Code extension's unread count** clears for a message that arrives while the Activity
   view, or a thread with its sender, is showing; before, it stayed until the view was hidden and
   shown again (#276).

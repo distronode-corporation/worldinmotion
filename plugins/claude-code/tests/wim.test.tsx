@@ -1672,7 +1672,7 @@ test('pending submits no turn matches stay pending through any number of turns, 
   // Each was made during a turn and turns ran after it, so its text reached the session: said
   // as delivered, never as a turn that did not start (#276).
   expect(w.logs.filter(line => line.includes('delivered into') || line.includes('never started'))).toEqual([
-    'worldinmotion: 4 messages delivered into the running turn, not as a turn of their own',
+    'worldinmotion: 4 messages delivered into a turn that ran after they were submitted (the running one, or their own reworded by a hook)',
   ])
   await $.turn.start({ text: 'a later prompt', turnId: 't9' })
   expect(presence()).toBe('busy')
@@ -1694,7 +1694,7 @@ test('a submit merged into the running turn is said as delivered; only one no tu
   await $.turn.complete({ ...COMPLETE, turnId: 't0' })
   await clock.advance(31_000)
   await clock.settle()
-  expect(said()).toEqual(['worldinmotion: 1 message delivered into the running turn, not as a turn of its own'])
+  expect(said()).toEqual(['worldinmotion: 1 message delivered into a turn that ran after it was submitted (the running one, or its own reworded by a hook)'])
 
   // Made while idle, and no turn starts at all after it: that one may truly not have arrived.
   w.files.set(...item(2, 'never arrived'))
@@ -1718,7 +1718,7 @@ test('a submit merged into the running turn is said as delivered; only one no tu
   await $.turn.complete({ ...COMPLETE, turnId: 't1' })
   await clock.advance(31_000)
   await clock.settle()
-  expect(said().slice(2)).toEqual(['worldinmotion: 2 messages delivered into the running turn, not as a turn of their own'])
+  expect(said().slice(2)).toEqual(['worldinmotion: 2 messages delivered into a turn that ran after they were submitted (the running one, or their own reworded by a hook)'])
   expect(w.files.get(`${SESSION}/presence`)).toBe('idle')
 })
 

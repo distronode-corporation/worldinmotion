@@ -75,8 +75,8 @@ export class Store {
   /** Set while the events process runs in setup mode: this device is in no mesh yet. */
   setup: { device?: { name: string; id: string } } | undefined;
   messages: MessageRow[] = [];
-  /** Live messages to this window's own session not yet seen, by `session\nid`. */
-  private readonly unseen = new Map<string, MessageRow>();
+  /** Live messages to this window's own session not yet seen: each one's sender, by `session\nid`. */
+  private readonly unseen = new Map<string, string>();
   private readonly seen = new Set<string>();
   private readonly listeners = new Set<(ev: WimEvent | undefined) => void>();
 
@@ -165,7 +165,7 @@ export class Store {
         this.placeInRooms(ev.address, []);
         break;
       case "message":
-        if (this.add(ev.message) && ev.message.dir === "in" && ev.message.session === this.self) this.unseen.set(`${ev.message.session}\n${ev.message.id}`, ev.message);
+        if (this.add(ev.message) && ev.message.dir === "in" && ev.message.session === this.self) this.unseen.set(`${ev.message.session}\n${ev.message.id}`, ev.message.peer);
         break;
       case "receipt": {
         const list = this.receipts.get(ev.id) ?? [];
@@ -243,8 +243,8 @@ export class Store {
    */
   markRead(peer?: string): void {
     let gone = 0;
-    for (const [key, m] of this.unseen) {
-      if (peer !== undefined && m.peer !== peer) continue;
+    for (const [key, from] of this.unseen) {
+      if (peer !== undefined && from !== peer) continue;
       this.unseen.delete(key);
       gone += 1;
     }

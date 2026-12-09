@@ -196,7 +196,7 @@ export class MeshView extends View {
     item.contextValue = "offline";
     item.description = hidden === 0 ? undefined : `${hidden} older not shown`;
     item.tooltip = lines(
-      `Sessions on ${visible(node.device)} that are offline now. Messages to one wait at the relay for up to 24 hours. Open Thread still shows each one's history.`,
+      `Sessions on ${visible(node.device)} that are offline now. Messages to one wait at the relay (24 hours by default). Open Thread still shows each one's history.`,
       hidden === 0 ? undefined : `${hidden} more ${hidden === 1 ? "has" : "have"} not been seen for over ${days} ${days === 1 ? "day" : "days"} and ${hidden === 1 ? "is" : "are"} not listed (the worldinmotion.hideOfflineAfterDays setting).`,
     );
     return item;
