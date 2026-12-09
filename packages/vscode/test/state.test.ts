@@ -91,6 +91,13 @@ describe("Store: events", () => {
     expect(s.unread).toBe(0);
   });
 
+  it("drops a message's unread mark when the cap evicts the message", () => {
+    const s = mesh();
+    for (let i = 0; i < MESSAGE_CAP + 5; i += 1) s.apply({ type: "message", at: NOW + i, message: message(`m${i}`, { at: NOW + i }) });
+    expect(s.messages).toHaveLength(MESSAGE_CAP);
+    expect(s.unread).toBe(MESSAGE_CAP);
+  });
+
   it("ages out offline sessions, never this window's, and finds names used on more than one device", () => {
     const s = mesh();
     const day = 24 * 60 * 60 * 1000;

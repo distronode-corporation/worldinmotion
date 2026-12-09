@@ -17,10 +17,11 @@ body line with a bracket.
 
 - **The VS Code extension's Mesh view** lists each device's offline sessions under one collapsed
   **Offline (n)** row, so the live ones stand out, and leaves out an offline session not seen for
-  more than `worldinmotion.hideOfflineAfterDays` days (default 7, 0 keeps every one). Nothing is
-  deleted: Open Thread still shows its history. A session's hover says when it was last seen
+  more than `worldinmotion.hideOfflineAfterDays` days (default 7, 0 keeps every one); this
+  window's own session is always listed. Nothing is deleted: Open Thread still shows its history. A session's hover says when it was last seen
   (#276).
-- **A session name used on two devices** is flagged in the Mesh view ("name also on <device>"),
+- **A session name used on two devices** is flagged in the Mesh view ("name also on <device>")
+  when the view lists both sessions,
   and a send to a bare name, which `wim` has always refused, now names the session it could mean,
   or every session that carries the name when there are several (#276).
 

@@ -183,7 +183,7 @@ export async function openThread(d: Deps, arg: unknown): Promise<void> {
     peer = picked?.peer;
     if (peer === undefined) return;
   }
-  d.store.markRead();
+  d.store.markRead(peer);
   await showThread(peer, undefined);
 }
 

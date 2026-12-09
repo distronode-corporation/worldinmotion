@@ -220,6 +220,8 @@ export class Store {
     while (this.messages.length > MESSAGE_CAP) {
       const old = this.messages.shift()!;
       this.seen.delete(`${old.session}\n${old.id}`);
+      // Unread goes with it, so the count never holds more than the store keeps.
+      this.unseen.delete(`${old.session}\n${old.id}`);
     }
     return true;
   }

@@ -112,8 +112,9 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     (what: string) =>
     (e: Error): void =>
       log(`could not ${what}: ${e.message}`);
-  const openThreadAs = (peer: string, session: string | undefined): void => {
-    store.markRead();
+  const openThreadAs = (peer: string, session: string): void => {
+    // A thread as another local session sees it does not show this window's messages.
+    if (session === store.self) store.markRead(peer);
     showThread(peer, session).catch(failed("open the thread"));
   };
   const activity = new ActivityView(
@@ -122,7 +123,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     {
       openThread: openThreadAs,
       selectSession: (address) => {
-        meshTree.reveal(nodes.session(address), { select: true, focus: true }).then(undefined, failed(`reveal ${address}`));
+        meshTree.reveal(mesh.place(address), { select: true, focus: true }).then(undefined, failed(`reveal ${address}`));
       },
       log,
     },

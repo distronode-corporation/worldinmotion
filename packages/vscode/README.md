@@ -26,7 +26,8 @@ An activity bar container, **worldinmotion**, with four views:
   description shows the working directory and branch from its card. Click a session to open
   the thread with it. A device's offline sessions sit under one collapsed **Offline (n)** row,
   and an offline session not seen for more than `worldinmotion.hideOfflineAfterDays` days (7 by
-  default) is not listed; its history and thread stay. A session whose name a session on another
+  default) is not listed; its history and thread stay. This window's own session is always
+  listed with the live ones. A session whose name a session on another
   device also uses says "name also on <device>": send to the full `name@device`, since `wim`
   refuses a bare name and names the sessions it could mean.
 - **Rooms:** each room and its members.
@@ -163,7 +164,7 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
   show what is held and let you decide it; it cannot bypass any of them. A send the secrets
   check refuses stays refused here; sending it anyway is `wim send --allow-secret` at a
   terminal.
-- **Settings come from you, not from a workspace.** All four settings have `machine` scope,
+- **Settings come from you, not from a workspace.** All five settings have `machine` scope,
   so a repository's `.vscode/settings.json` cannot point the extension at another program or
   change its session name.
 - **Crash reports are off until you turn them on.** The extension itself never reports: it runs

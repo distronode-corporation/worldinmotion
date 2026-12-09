@@ -124,6 +124,11 @@ describe("MeshView", () => {
     expect(v.getParent(nodes.session("gone@buildbox"))).toBe(buildbox);
     expect(v.getParent(nodes.lease("deploy"))).toBeUndefined();
 
+    // A session left out is placed at its device's Offline row; a listed or unknown one at its own.
+    expect(v.place("older@buildbox")).toBe(offline);
+    expect(v.place("tester@buildbox")).toBe(nodes.session("tester@buildbox"));
+    expect(v.place("gone@buildbox")).toBe(nodes.session("gone@buildbox"));
+
     days = 10;
     expect(v.getChildren(offline)).toEqual([nodes.session("old@buildbox"), nodes.session("tester@buildbox")]);
     expect(item(v, offline).tooltip).toContain("1 more has not been seen for over 10 days and is not listed");

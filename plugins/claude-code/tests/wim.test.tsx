@@ -2648,3 +2648,28 @@ for (const engine of ['2.1.321', '2.1.325', '2.2.0', '3.0.0', '2.1.330-dev', 'th
     expect(w.calls.some(call => call.tool === '_hello')).toBe(true)
   })
 }
+
+test('a submit that Stop takes out of the queue is never said as delivered, though a turn started while it waited (#276)', async ($, on) => {
+  const clock = mock.clock(on)
+  let release: () => void = () => undefined
+  const gate = new Promise<void>(resolve => (release = resolve))
+  let isUnqueued = false
+  const w = world(on, { beforeSubmit: () => gate, dropWhen: () => (isUnqueued ? UNQUEUED : undefined) })
+  mock.session(on)
+  await $.session.start(START)
+  // Idle: the item is submitted, and the engine holds the submit while it is queued.
+  w.files.set(...item(1, 'queued while idle'))
+  await clock.advance(250)
+  // The person's own prompt runs first, and they press Stop: the queued submit is dropped.
+  await $.turn.start({ text: 'my own prompt', turnId: 't1' })
+  await $.turn.complete({ ...ABORTED, turnId: 't1' })
+  isUnqueued = true
+  release()
+  await clock.settle()
+  expect(w.dropped).toEqual([{ text: expect.stringContaining('queued while idle'), reason: UNQUEUED }])
+  await clock.advance(31_000)
+  await clock.settle()
+  // Forgotten on the drop, so the idle wait has nothing to report, delivered or not.
+  expect(w.logs.filter(line => line.includes('delivered into') || line.includes('never started'))).toEqual([])
+  expect(w.logs).toContain(`worldinmotion: a delivery was dropped: ${UNQUEUED}`)
+})

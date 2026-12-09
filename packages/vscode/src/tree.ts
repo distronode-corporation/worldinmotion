@@ -165,6 +165,15 @@ export class MeshView extends View {
     return [];
   }
 
+  /**
+   * Where the tree shows a session: its own row, or, for one left out for its age, its device's
+   * Offline row (whose hover says why), so a click in the Activity graph still lands somewhere.
+   */
+  place(address: string): SessionNode | OfflineNode {
+    const s = this.store.sessions.get(address);
+    return s !== undefined && this.store.agedOut(s, this.now(), this.days()) ? this.nodes.offline(deviceOf(address)) : this.nodes.session(address);
+  }
+
   override getParent(node: Node): Node | undefined {
     if (node.kind === "offline") return this.nodes.device(node.device);
     if (node.kind !== "session") return undefined;

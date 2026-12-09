@@ -258,6 +258,12 @@ describe("activate", () => {
     wv.setVisible(false);
     await exchange();
     expect(store.unread).toBe(1);
+    // A thread opened from the timeline as another local session sees it leaves it unread; as this
+    // window's session sees it, it reads that peer's messages.
+    wv.webview.receive({ type: "openThread", peer: "coder@buildbox", session: "reviewer@laptop" });
+    expect(store.unread).toBe(1);
+    wv.webview.receive({ type: "openThread", peer: "coder@buildbox", session: "vscode@laptop" });
+    expect(store.unread).toBe(0);
 
     // The offline setting redraws the Mesh view without restarting the client.
     const starts = fake.state.output.filter((l) => l.startsWith("starting ")).length;
@@ -266,7 +272,8 @@ describe("activate", () => {
     fake.setConfig("worldinmotion.hideOfflineAfterDays", 0);
     expect(api!.mesh.getChildren(api!.nodes.offline("buildbox"))).toEqual([api!.nodes.session("tester@buildbox")]);
     expect(fake.state.output.filter((l) => l.startsWith("starting ")).length).toBe(starts);
-  });
+    // Six round trips through the fake client, a real process: more than the default 5 s on a loaded machine.
+  }, 20_000);
 
   it("runs the self-test with this window's client, and shows its steps and outcome", async () => {
     start();
