@@ -16,8 +16,8 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { historyRows, type AdmittedOther, type DeviceRef, type JoinedDevice, type MessageRow } from "./protocol.ts";
 import { Store, toNotify } from "./state.ts";
 import { signerState, StatusItem } from "./status.ts";
-import { SCHEME, showThread, ThreadProvider, type Requester } from "./thread.ts";
-import { HeldView, LeasesView, MeshView, Nodes, RoomsView } from "./tree.ts";
+import { parseThreadUri, SCHEME, showThread, ThreadProvider, type Requester } from "./thread.ts";
+import { HeldView, HIDE_OFFLINE_AFTER_DAYS, LeasesView, MeshView, Nodes, RoomsView } from "./tree.ts";
 
 export const HISTORY_ON_START = 200;
 /** Redraws are batched: a burst of events draws once. */
@@ -44,7 +44,7 @@ export type ViewState = "setup" | "mesh" | "closed";
 /** Said when a new mesh's recovery code was not collected, or the client holding it was stopped. */
 export const RECOVERY_LOST = "worldinmotion: the recovery code was not collected and is gone. In a terminal: wim recovery rotate";
 
-export type Settings = { sessionName: string; wimPath: string; notifyOnMessage: boolean; notifyForClaudeTabs: boolean };
+export type Settings = { sessionName: string; wimPath: string; notifyOnMessage: boolean; notifyForClaudeTabs: boolean; hideOfflineAfterDays: number };
 
 export function settings(): Settings {
   const c = vscode.workspace.getConfiguration("worldinmotion");
@@ -53,7 +53,13 @@ export function settings(): Settings {
     wimPath: c.get<string>("wimPath", ""),
     notifyOnMessage: c.get<boolean>("notifyOnMessage", true),
     notifyForClaudeTabs: c.get<boolean>("notifyForClaudeTabs", false),
+    hideOfflineAfterDays: days(c.get<unknown>("hideOfflineAfterDays", HIDE_OFFLINE_AFTER_DAYS)),
   };
+}
+
+/** A days setting as a whole number of at least 0; anything else (a hand-edited settings.json) is the default. */
+export function days(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : HIDE_OFFLINE_AFTER_DAYS;
 }
 
 /** What the integration smoke test may look at; returned only in test mode. */
@@ -90,7 +96,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     proc!.restart();
   };
 
-  const mesh = new MeshView(store, nodes, now);
+  const mesh = new MeshView(store, nodes, now, () => settings().hideOfflineAfterDays);
   const rooms = new RoomsView(store, nodes, now);
   const leases = new LeasesView(store, nodes, now);
   const held = new HeldView(store, nodes, now);
@@ -106,8 +112,9 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     (what: string) =>
     (e: Error): void =>
       log(`could not ${what}: ${e.message}`);
-  const openThreadAs = (peer: string, session: string | undefined): void => {
-    store.markRead();
+  const openThreadAs = (peer: string, session: string): void => {
+    // A thread as another local session sees it does not show this window's messages.
+    if (session === store.self) store.markRead(peer);
     showThread(peer, session).catch(failed("open the thread"));
   };
   const activity = new ActivityView(
@@ -116,7 +123,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     {
       openThread: openThreadAs,
       selectSession: (address) => {
-        meshTree.reveal(nodes.session(address), { select: true, focus: true }).then(undefined, failed(`reveal ${address}`));
+        meshTree.reveal(mesh.place(address), { select: true, focus: true }).then(undefined, failed(`reveal ${address}`));
       },
       log,
     },
@@ -212,7 +219,10 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         void actions.joinTrust(deps, trustAfterJoin.approver, trustAfterJoin.others, trustAfterJoin.other);
         trustAfterJoin = undefined;
       }
-      if (ev.type === "message") threads.messageArrived(ev.message);
+      if (ev.type === "message") {
+        threads.messageArrived(ev.message);
+        seenOnArrival(ev.message);
+      }
       const s = settings();
       const m = toNotify(store, ev, s.notifyForClaudeTabs);
       if (m !== undefined && s.notifyOnMessage) notify(m);
@@ -227,6 +237,27 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     log,
   });
   const stopStore = store.onChange(schedule);
+
+  /** The peers whose thread with this window's session shows in an editor now. */
+  const threadsShown = (): string[] =>
+    vscode.window.visibleTextEditors.flatMap((e) => {
+      const t = parseThreadUri(e.document.uri);
+      return t === undefined || (t.session !== undefined && t.session !== store.self) ? [] : [t.peer];
+    });
+  /**
+   * A message the person can see as it arrives is not unread: the activity view is showing (it
+   * lists every message), or a thread with its sender is open in an editor (it reloads with the
+   * message). Without this, a message that came while either showed stayed counted until the view
+   * was hidden and shown again (#276).
+   */
+  const seenOnArrival = (m: MessageRow): void => {
+    if (activity.visible) store.markRead();
+    else if (threadsShown().includes(m.peer)) store.markRead(m.peer);
+  };
+  /** A thread brought into view marks its peer's messages seen. */
+  const editorsShown = (): void => {
+    for (const peer of threadsShown()) store.markRead(peer);
+  };
 
   /**
    * Opens a terminal running `wim signer start` (or `unlock`) with this window's client. When it
@@ -337,9 +368,11 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     // The client is told at start whether VS Code's telemetry is off (no crash reports then).
     vscode.env.onDidChangeTelemetryEnabled(restartClient),
     vscode.window.onDidCloseTerminal(signerClosed),
+    vscode.window.onDidChangeVisibleTextEditors(editorsShown),
     vscode.window.onDidCloseTerminal(crashReportsClosed),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("worldinmotion.sessionName") || e.affectsConfiguration("worldinmotion.wimPath")) restartClient();
+      if (e.affectsConfiguration("worldinmotion.hideOfflineAfterDays")) schedule();
     }),
     {
       dispose: () => {

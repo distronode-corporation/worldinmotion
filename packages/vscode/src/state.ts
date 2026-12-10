@@ -26,6 +26,7 @@ import type {
  */
 export const PAUSE_MS = 60 * 60 * 1000;
 export const MESSAGE_CAP = 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 export const RECEIPT_CAP = 2000;
 /** Timeline rows show the start of a message; the thread shows all of it. */
 export const TEXT_CHARS = 300;
@@ -74,7 +75,8 @@ export class Store {
   /** Set while the events process runs in setup mode: this device is in no mesh yet. */
   setup: { device?: { name: string; id: string } } | undefined;
   messages: MessageRow[] = [];
-  unread = 0;
+  /** Live messages to this window's own session not yet seen: each one's sender, by `session\nid`. */
+  private readonly unseen = new Map<string, string>();
   private readonly seen = new Set<string>();
   private readonly listeners = new Set<(ev: WimEvent | undefined) => void>();
 
@@ -113,7 +115,7 @@ export class Store {
     for (const m of [this.devices, this.sessions, this.rooms, this.leases, this.held, this.breakers, this.receipts, this.joins]) m.clear();
     this.messages = [];
     this.seen.clear();
-    this.unread = 0;
+    this.unseen.clear();
     this.changed();
   }
 
@@ -163,7 +165,7 @@ export class Store {
         this.placeInRooms(ev.address, []);
         break;
       case "message":
-        if (this.add(ev.message) && ev.message.dir === "in" && ev.message.session === this.self) this.unread += 1;
+        if (this.add(ev.message) && ev.message.dir === "in" && ev.message.session === this.self) this.unseen.set(`${ev.message.session}\n${ev.message.id}`, ev.message.peer);
         break;
       case "receipt": {
         const list = this.receipts.get(ev.id) ?? [];
@@ -218,6 +220,8 @@ export class Store {
     while (this.messages.length > MESSAGE_CAP) {
       const old = this.messages.shift()!;
       this.seen.delete(`${old.session}\n${old.id}`);
+      // Unread goes with it, so the count never holds more than the store keeps.
+      this.unseen.delete(`${old.session}\n${old.id}`);
     }
     return true;
   }
@@ -228,10 +232,23 @@ export class Store {
     this.changed();
   }
 
-  markRead(): void {
-    if (this.unread === 0) return;
-    this.unread = 0;
-    this.changed();
+  /** How many live messages to this window's own session the person has not seen. */
+  get unread(): number {
+    return this.unseen.size;
+  }
+
+  /**
+   * The person has seen every message, or with `peer` those from that peer (a thread with it is
+   * showing). Kept per message, so a thread open with one peer leaves another's messages unread.
+   */
+  markRead(peer?: string): void {
+    let gone = 0;
+    for (const [key, from] of this.unseen) {
+      if (peer !== undefined && from !== peer) continue;
+      this.unseen.delete(key);
+      gone += 1;
+    }
+    if (gone > 0) this.changed();
   }
 
   /** The breaker pause on `peer`, unless it has lapsed. */
@@ -249,6 +266,33 @@ export class Store {
 
   sessionsOn(device: string): SessionRow[] {
     return [...this.sessions.values()].filter((s) => deviceOf(s.address) === device).sort((a, b) => a.address.localeCompare(b.address));
+  }
+
+  /**
+   * Whether a session is left out of the Mesh tree: offline, not this window, and not seen for
+   * more than `days` days (0 keeps every one). Its history and threads stay.
+   */
+  agedOut(s: SessionRow, now: number, days: number): boolean {
+    return days > 0 && s.status === "offline" && s.address !== this.self && now - s.since > days * DAY_MS;
+  }
+
+  /**
+   * Session names that sessions on more than one device carry, each with those sessions' addresses,
+   * among the sessions the Mesh tree lists. A bare name could mean any of them, so the tree flags
+   * them and the client refuses a send to one.
+   */
+  sharedNames(now: number, days: number): Map<string, string[]> {
+    const byName = new Map<string, string[]>();
+    for (const s of this.sessions.values()) {
+      if (this.agedOut(s, now, days)) continue;
+      byName.set(nameOf(s.address), [...(byName.get(nameOf(s.address)) ?? []), s.address]);
+    }
+    // Addresses are unique, so one name twice is one name on two devices.
+    for (const [name, addresses] of byName) {
+      if (addresses.length < 2) byName.delete(name);
+      else addresses.sort();
+    }
+    return byName;
   }
 
   /** What the person can send to: live sessions other than this one, then rooms. */

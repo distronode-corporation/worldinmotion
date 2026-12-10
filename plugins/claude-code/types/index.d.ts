@@ -148,8 +148,8 @@ declare module 'claude-code' {
       busy: boolean
       /** The running main-loop turn was started by the plugin with a mesh item. */
       meshTurn: boolean
-      /** Mesh items submitted whose turn has not started yet, with when each was submitted. */
-      pendingSubmits: Shaped<{ text: string; at: number }[]>
+      /** Mesh items submitted whose turn has not started yet, with when each was submitted and whether a turn ran at or after it. */
+      pendingSubmits: Shaped<{ text: string; at: number; hasTurn: boolean }[]>
       /** When the last main-loop turn ended. */
       idleSince: number
       late: Shaped<WimLate[]>

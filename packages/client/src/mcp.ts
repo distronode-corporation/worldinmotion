@@ -545,10 +545,10 @@ export class WimMcp {
         const i = a as In<"send">;
         const watch = i.notify_when_idle === true;
         // With notify_when_idle and no text, a send only arms the watch (SPEC section 8).
-        if (watch && (i.text === undefined || i.text === "")) return json(watchFields(await s.notifyWhenIdle(MeshSession.parseTo(i.to))));
+        if (watch && (i.text === undefined || i.text === "")) return json(watchFields(await s.notifyWhenIdle(MeshSession.parseTo(i.to, s.knownPeers().map((p) => p.address)))));
         if (i.text === undefined) return fail("invalid input: text: required unless notify_when_idle is true");
         const out = await s.send(i.to, i.text, i.reply_to === undefined ? {} : { reply_to: i.reply_to });
-        return sent(out, watch ? await s.notifyWhenIdle(MeshSession.parseTo(i.to)) : undefined);
+        return sent(out, watch ? await s.notifyWhenIdle(MeshSession.parseTo(i.to, s.knownPeers().map((p) => p.address))) : undefined);
       }
       case "ask": {
         const i = a as In<"ask">;

@@ -51,11 +51,14 @@ describe("MeshView", () => {
     expect((reviewer.iconPath as ThemeIcon).color!.id).toBe("charts.yellow");
     expect(reviewer.command).toEqual({ command: "worldinmotion.openThread", title: "Open Thread", arguments: [onLaptop[0]] });
     expect(item(v, onLaptop[1]!).description).toBe("this window");
-    const [coder, tester] = v.getChildren(roots[2]!);
+    const [coder, offline] = v.getChildren(roots[2]!);
+    expect(offline).toBe(nodes.offline("buildbox"));
+    const [tester] = v.getChildren(offline!);
     expect((item(v, coder!).iconPath as ThemeIcon).color!.id).toBe("testing.iconPassed");
     expect(item(v, coder!).tooltip).toMatch(/^coder@buildbox\nKind: claude-code\nStatus: idle since \d{4}-/);
     expect(item(v, coder!).tooltip).toContain("Rooms: #ops\nTitle: Coder\nDirectory: /srv/app\nBranch: main");
     expect((item(v, tester!).iconPath as ThemeIcon).id).toBe("circle-outline");
+    expect(item(v, tester!).tooltip).toMatch(/\nOffline, last seen \d{4}-/);
     expect(v.getChildren(coder!)).toEqual([]);
     expect(v.getParent(coder!)).toBe(roots[2]);
     expect(v.getParent(roots[0]!)).toBeUndefined();
@@ -88,10 +91,77 @@ describe("MeshView", () => {
       expect(item(w, nodes.device("buildbox")).description).toBe(`${label}, admin`);
     }
     s.apply({ type: "peer", at: NOW, session: session("x@buildbox", { kind: "$(zap)", card: { cwd: "$(alert) [a](command:b)\n", branch: "" } }) });
-    const x = item(v, v.getChildren(v.getChildren()[1]!)[2]!);
+    const x = item(v, v.getChildren(v.getChildren()[1]!)[1]!);
     expect(x.description).toBe("$ (alert) [a](command:b)");
     expect(x.tooltip).toContain("Kind: $ (zap)");
     v.dispose();
+  });
+
+  it("puts offline sessions under a collapsed Offline row, and leaves out ones not seen for the set days (#276)", () => {
+    const s = mesh();
+    const day = 24 * 60 * 60 * 1000;
+    s.apply({ type: "peer", at: NOW, session: session("old@buildbox", { status: "offline", since: NOW - 8 * day }) });
+    s.apply({ type: "peer", at: NOW, session: session("older@buildbox", { status: "offline", since: NOW - 30 * day }) });
+    // This window's own session is never left out, whatever its row says.
+    s.apply({ type: "peer", at: NOW, session: session("vscode@laptop", { status: "offline", since: NOW - 30 * day, local: true }) });
+    let days = 7;
+    const nodes = new Nodes();
+    const v = new MeshView(s, nodes, now, () => days);
+    const buildbox = nodes.device("buildbox");
+    const offline = nodes.offline("buildbox");
+    expect(v.getChildren(buildbox)).toEqual([nodes.session("coder@buildbox"), offline]);
+    expect(v.getChildren(offline)).toEqual([nodes.session("tester@buildbox")]);
+    const row = item(v, offline);
+    expect(row).toMatchObject({ label: "Offline (1)", id: "offline:buildbox", contextValue: "offline", description: "2 older not shown", collapsibleState: TreeItemCollapsibleState.Collapsed });
+    expect((row.iconPath as ThemeIcon).id).toBe("history");
+    expect(row.tooltip).toContain("Open Thread still shows each one's history.");
+    expect(row.tooltip).toContain("2 more have not been seen for over 7 days and are not listed (the worldinmotion.hideOfflineAfterDays setting).");
+    // The laptop's sessions are all live (its own offline row counts as this window's): no Offline row.
+    expect(v.getChildren(nodes.device("laptop"))).toEqual([nodes.session("reviewer@laptop"), nodes.session("vscode@laptop")]);
+    expect(v.getParent(nodes.session("tester@buildbox"))).toBe(offline);
+    expect(v.getParent(offline)).toBe(buildbox);
+    expect(v.getParent(nodes.session("coder@buildbox"))).toBe(buildbox);
+    expect(v.getParent(nodes.session("gone@buildbox"))).toBe(buildbox);
+    expect(v.getParent(nodes.lease("deploy"))).toBeUndefined();
+
+    // A session left out is placed at its device's Offline row; a listed or unknown one at its own.
+    expect(v.place("older@buildbox")).toBe(offline);
+    expect(v.place("tester@buildbox")).toBe(nodes.session("tester@buildbox"));
+    expect(v.place("gone@buildbox")).toBe(nodes.session("gone@buildbox"));
+
+    days = 10;
+    expect(v.getChildren(offline)).toEqual([nodes.session("old@buildbox"), nodes.session("tester@buildbox")]);
+    expect(item(v, offline).tooltip).toContain("1 more has not been seen for over 10 days and is not listed");
+    days = 1;
+    s.apply({ type: "peer", at: NOW, session: session("tester@buildbox", { status: "offline", since: NOW - 2 * day }) });
+    // Nothing offline is listed, but some are left out: the row stays, with no children to open.
+    expect(item(v, offline)).toMatchObject({ label: "Offline (0)", description: "3 older not shown", collapsibleState: TreeItemCollapsibleState.None });
+    expect(item(v, offline).tooltip).toContain("over 1 day and are not listed");
+    expect(v.getChildren(offline)).toEqual([]);
+    // 0 lists every one.
+    days = 0;
+    expect(v.getChildren(offline)).toHaveLength(3);
+    expect(item(v, offline).description).toBeUndefined();
+    expect(item(v, offline).tooltip).not.toContain("not listed");
+    // No offline session at all: no Offline row.
+    for (const a of ["old@buildbox", "older@buildbox", "tester@buildbox"]) s.apply({ type: "peer-removed", at: NOW, address: a });
+    expect(v.getChildren(buildbox)).toEqual([nodes.session("coder@buildbox")]);
+  });
+
+  it("flags a session name used on more than one device (#276)", () => {
+    const s = mesh();
+    s.apply({ type: "peer", at: NOW, session: session("coder@laptop") });
+    s.apply({ type: "peer", at: NOW, session: session("coder@attic", { status: "offline", since: NOW - 60_000 }) });
+    s.apply({ type: "peer", at: NOW, session: session("tester@attic", { status: "offline", since: NOW - 30 * 24 * 60 * 60 * 1000 }) });
+    const nodes = new Nodes();
+    const v = new MeshView(s, nodes, now);
+    const coder = item(v, nodes.session("coder@buildbox"));
+    expect(coder.description).toBe("name also on attic, laptop · /srv/app · main");
+    expect(coder.tooltip).toContain("coder@buildbox\nThe name coder is also used by coder@attic, coder@laptop. Send to the full address (name@device): wim refuses a bare name.\nKind:");
+    expect(item(v, nodes.session("coder@laptop")).description).toBe("name also on attic, buildbox");
+    // tester@attic has not been seen for 30 days, so it is not listed, and tester@buildbox is not flagged for it.
+    expect(item(v, nodes.session("tester@buildbox")).description).toBe("");
+    expect(item(v, nodes.session("reviewer@laptop")).tooltip).not.toContain("also used by");
   });
 
   it("fires a change on refresh", () => {

@@ -5,7 +5,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ClientError, MeshSession } from "../src/client.ts";
+import { ClientError, MeshSession, notAnAddress } from "../src/client.ts";
 import type { SpoolItem } from "../src/spool.ts";
 import { framedText, FS, LIVE_PID, makeMesh, newDevice, openSession, RelayHarness, scratch, sessionOpts, sleep, until } from "./helpers.ts";
 
@@ -64,6 +64,26 @@ describe("messaging", () => {
     await expect(a.send("agent@two", "x".repeat(300 * 1024))).rejects.toThrow(/refused/);
     // A person at the command line may override it for one send.
     expect((await a.send("agent@two", `here ${key}`, { allowSecrets: true })).results[0]!.status).toMatch(/queued|unknown/);
+  });
+
+  it("never sends to a bare name: it names the session meant, or every session that carries the name (#276)", async () => {
+    expect(notAnAddress("bob", [])).toBe('not an address: "bob" (use name@device, #room or *)');
+    expect(notAnAddress("bob", ["bob@one", "bobby@two", "x@bob"])).toBe('not an address: "bob" (use name@device, #room or *); did you mean bob@one?');
+    expect(notAnAddress("bob", ["bob@two", "bob@one", "bob@two"])).toBe(
+      'not an address: "bob" (use name@device, #room or *): "bob" is ambiguous, 2 sessions carry that name (bob@one, bob@two). Name one of them as name@device.',
+    );
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    await session(devices[1]!, mesh, relay, { name: "b" });
+    const a = await session(devices[0]!, mesh, relay, { name: "a" });
+    await until(() => a.peers.has("b@two"));
+    await expect(a.send("b", "hi")).rejects.toThrow(/did you mean b@two\?$/);
+    await session(devices[0]!, mesh, relay, { name: "b" });
+    await until(() => a.peers.has("b@one"));
+    await expect(a.send("b", "hi")).rejects.toThrow(/ambiguous, 2 sessions carry that name \(b@one, b@two\)/);
+    await expect(a.ping("b", 10)).rejects.toThrow(/ambiguous/);
+    // Nothing was sent to either.
+    expect((await a.send("b@two", "named")).results).toEqual([{ to: "b@two", status: "routed" }]);
   });
 
   it("queues for an offline session that comes back with its key, and keeps history across restarts", async () => {
