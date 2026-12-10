@@ -110,6 +110,10 @@ describe("issue alerts", () => {
     expect(text(renderSentry(parsed("event_alert", untitled), "info")).split("\n")[1]).toBe("- ?(runner)");
     const exception = eventAlert({ title: undefined, culprit: null, metadata: { type: "TypeError", value: "boom" } });
     expect(text(renderSentry(parsed("event_alert", exception), "info")).split("\n")[1]).toBe("- TypeError: boom");
+    const typeOnly = eventAlert({ title: undefined, culprit: null, metadata: { type: "TypeError" } });
+    expect(text(renderSentry(parsed("event_alert", typeOnly), "info")).split("\n")[1]).toBe("- TypeError");
+    const valueOnly = eventAlert({ title: undefined, culprit: null, metadata: { value: "boom" } });
+    expect(text(renderSentry(parsed("event_alert", valueOnly), "info")).split("\n")[1]).toBe("- boom");
     const message = eventAlert({ title: undefined, culprit: null, metadata: { message: "something broke" } });
     expect(text(renderSentry(parsed("event_alert", message), "info")).split("\n")[1]).toBe("- something broke");
     const bare = eventAlert({ title: undefined, culprit: null });
