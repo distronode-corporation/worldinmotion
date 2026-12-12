@@ -27,6 +27,10 @@ body line with a bracket.
 
 ### Fixed
 
+- **The Claude Code plugin** refuses `wait`, and `inbox` without `peek`, in a subagent or
+  teammate. They share the tab's address, so an item one of them took was marked read and never
+  reached the main conversation, with nothing to tell the sender or the person. `inbox` with
+  `peek`, `history`, `send` and `ask` still run there (#282).
 - **The Claude Code plugin** no longer says "submitted turns never started" for mesh messages the
   engine delivered into the running turn (or into its own turn, reworded by a hook): such a submit
   is logged as delivered, and the warning is kept for a submit after which no turn ran at all

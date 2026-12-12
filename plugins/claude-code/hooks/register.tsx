@@ -1120,6 +1120,11 @@ async function renameTab($: EngineInterface, name: string): Promise<string> {
   return toolText(answer)
 }
 
+/** Why a subagent's `wait`, or `inbox` without `peek`, is refused (#282). */
+function subagentTakes(name: 'wait' | 'inbox'): string {
+  return `worldinmotion: ${name} is refused in a subagent. This tab's subagents share its address, so an item ${name === 'wait' ? 'it' : 'a marking inbox'} took would never reach the main conversation, which gets each item delivered. Use inbox with peek: true to look without marking anything, history to read past items, or ask to send a task and wait for its result.`
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -1166,6 +1171,19 @@ export const register: Register = on => {
   }).catch(($, e, next) =>
     e.tool.startsWith(`${TOOL_PREFIX}_`) ? { decision: 'deny' } : next(e),
   )
+
+  // A subagent or a teammate reaches the client through this tab's server, under this tab's
+  // address, so what its `wait` or marking `inbox` took was read for good, and the main
+  // conversation, which the plugin delivers each item to, never got it (#282). Only the main
+  // loop takes items; a subagent may look without taking, and its own `ask` still waits for
+  // the result of the task it sent.
+  on('tool.call', ($, e, next) => {
+    if (e.agentId === undefined || !e.tool.startsWith(TOOL_PREFIX)) return next(e)
+    const name = e.tool.slice(TOOL_PREFIX.length)
+    const peek = (e as { peek?: unknown }).peek === true
+    if (name === 'wait' || (name === 'inbox' && !peek)) return { deny: subagentTakes(name) }
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   // A mod cannot remove a tool from the model's list, so the internal ones
   // cost as little as they can there: behind ToolSearch, a few words each.

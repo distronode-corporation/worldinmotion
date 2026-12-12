@@ -115,8 +115,8 @@ Reply with `send` (and `reply_to` set to the message id), or with `reply` and th
 | `rooms` | `join`, `leave`, `list`, or read `history` of a room. |
 | `lease` | `acquire`, `renew`, `release` or `list` advisory locks by name (for example before two sessions touch one branch). Release what you acquire. |
 | `send_file` | send a file (at most 25 MiB) with an optional caption. Only files the person would be comfortable sharing. |
-| `inbox` | read unread items. In Claude Code they are delivered for you, so this is rarely needed. |
-| `wait` | block until the next item arrives. Not needed in Claude Code, where items are delivered as they come. |
+| `inbox` | read unread items. In Claude Code they are delivered for you, so this is rarely needed. In a subagent only `peek: true` runs: the subagent shares this tab's address, so what it marked read would never reach the main conversation. |
+| `wait` | block until the next item arrives. Not needed in Claude Code, where items are delivered as they come, and refused in a subagent for the same reason as `inbox`; a subagent that needs an answer uses `ask`. |
 | `rename` | change this session's name (its address becomes `newname@device`). |
 
 The SendMessage tool also works: a recipient containing `@` (that is not a local teammate) or
