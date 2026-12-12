@@ -122,6 +122,7 @@ describe("issue alerts", () => {
 
   it("shows `(no title)` when the metadata is present but holds nothing usable", () => {
     const line = (event: Record<string, unknown>) => text(renderSentry(parsed("event_alert", eventAlert({ title: undefined, culprit: null, ...event })), "info")).split("\n")[1];
+    expect(line({ metadata: null })).toBe("- (no title)");
     expect(line({ metadata: {} })).toBe("- (no title)");
     expect(line({ title: "  ", culprit: " ", metadata: { type: " ", value: "", message: "\t" } })).toBe("- (no title)");
     expect(line({ metadata: { type: 1, value: ["boom"], message: { text: "x" } } })).toBe("- (no title)");
