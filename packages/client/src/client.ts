@@ -554,6 +554,8 @@ export class MeshSession extends EventEmitter {
   private retryDelay = RETRY_FIRST_MS;
   /** Peer cards, opened one at a time in the order they came. */
   private cardsOpened: Promise<void> = Promise.resolve();
+  /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
+  private learning: Promise<void> = Promise.resolve();
   /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
   private sending: Promise<void> = Promise.resolve();
   /** Spool writes, one at a time, so items are numbered and announced in order. */
@@ -967,6 +969,8 @@ export class MeshSession extends EventEmitter {
     await this.ticked;
     await this.beaten;
     await this.inbound;
+    // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
+    await this.learning;
     await this.savePauses();
     if (opts.ended === true) this.state = { ...this.state, ended: true };
     await this.persist();
@@ -1213,12 +1217,18 @@ export class MeshSession extends EventEmitter {
 
   /** Takes a prekey from a card or message header: known at once, written for siblings in the background. */
   private learn(pk: unknown): void {
-    this.peerKeys.offer(pk, this.roster).then(
+    // Once stopping, none starts: the stop may already be past its wait for `learning`, and the
+    // record is a cache the next connection's cards page fills again.
+    if (this.stopped) return;
+    const stored = this.peerKeys.offer(pk, this.roster).then(
       () => {
         for (const check of this.prekeyWaits) check();
       },
       (e: unknown) => this.log(`wim: prekey not stored: ${(e as Error).message}`),
     );
+    // Tracked so stop waits for it: an untracked write into the mesh directory once raced
+    // `wim mesh delete` removing that directory (ENOTEMPTY, #231).
+    this.learning = Promise.all([this.learning, stored]).then(() => undefined);
   }
 
   /**

@@ -39,6 +39,9 @@ body line with a bracket.
   see another device's policy, so such a recipient is now named as a condition to check once
   ("which this device cannot see. If <device> does not yet, ..."), and the lines are a `note`. They
   stay a `warning` when a session on this device holds them, which is known for certain (#272).
+- **A stopped session** waits for the peers' prekeys it is still storing, so nothing it started
+  writes in the mesh directory after the stop. `wim mesh delete` could otherwise fail now and then
+  with `ENOTEMPTY` while it removed that directory (#231).
 
 ### Documentation
 

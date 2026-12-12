@@ -96270,6 +96270,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   retryDelay = RETRY_FIRST_MS;
   /** Peer cards, opened one at a time in the order they came. */
   cardsOpened = Promise.resolve();
+  /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
+  learning = Promise.resolve();
   /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
   sending = Promise.resolve();
   /** Spool writes, one at a time, so items are numbered and announced in order. */
@@ -96645,6 +96647,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.ticked;
     await this.beaten;
     await this.inbound;
+    await this.learning;
     await this.savePauses();
     if (opts.ended === true) this.state = { ...this.state, ended: true };
     await this.persist();
@@ -96850,12 +96853,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /** Takes a prekey from a card or message header: known at once, written for siblings in the background. */
   learn(pk) {
-    this.peerKeys.offer(pk, this.roster).then(
+    if (this.stopped) return;
+    const stored2 = this.peerKeys.offer(pk, this.roster).then(
       () => {
         for (const check3 of this.prekeyWaits) check3();
       },
       (e6) => this.log(`wim: prekey not stored: ${e6.message}`)
     );
+    this.learning = Promise.all([this.learning, stored2]).then(() => void 0);
   }
   /**
    * A card's header carries its device's prekey, known at once; its labels annotate the session's
