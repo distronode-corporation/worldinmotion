@@ -49,8 +49,9 @@ describe("help", () => {
     expect(commandUsage("a2a")).toBe("wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>");
     expect(await run(t, "help", "a2a")).toBe(0);
     expect(t.out.at(-1)).toBe("wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>");
+    const printed = t.out.length;
     expect(await run(t, "a2a", "--help")).toBe(0);
-    expect(t.out.at(-1)).toMatch(/wim a2a <config\.json>/);
+    expect(t.out.slice(printed)).toEqual(["wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>"]);
     expect(commandUsage("2fa")).toBeUndefined();
     expect(commandUsage("a2")).toBeUndefined();
   });
