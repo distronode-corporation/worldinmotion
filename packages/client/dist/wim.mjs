@@ -96647,7 +96647,6 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.ticked;
     await this.beaten;
     await this.inbound;
-    await this.cardsOpened;
     await this.learning;
     await this.savePauses();
     if (opts.ended === true) this.state = { ...this.state, ended: true };

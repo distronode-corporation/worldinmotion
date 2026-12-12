@@ -969,8 +969,7 @@ export class MeshSession extends EventEmitter {
     await this.ticked;
     await this.beaten;
     await this.inbound;
-    // Cards being opened and the prekeys they and the frames above carried, also written here.
-    await this.cardsOpened;
+    // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
     await this.savePauses();
     if (opts.ended === true) this.state = { ...this.state, ended: true };
