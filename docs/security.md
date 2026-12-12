@@ -42,9 +42,10 @@ What worldinmotion protects, in a few lines each. The documents behind it:
 - **Forward secrecy, bounded.** Each device rotates a signed prekey daily and deletes each
   prekey's secret 72 hours after it expires, and every message is sealed to the recipient's
   current prekey with a fresh ephemeral key. The client deletes the secret the first time it runs
-  at or after that 72-hour mark. Once it has, a key file stolen later opens nothing sealed to its
-  device more than 120 hours earlier, and nothing the device sent. A device whose wim has not run
-  since then still holds the secret, so its key file can open those older messages until wim
+  at or after that 72-hour mark. Once it has, the device's files stolen later (its identity keys
+  in `device.json` and each mesh's prekey secrets in `prekeys.json`) open nothing sealed to it more
+  than 120 hours earlier, and nothing the device sent. A device whose wim has not run since then
+  still holds that prekey secret in `prekeys.json`, which can open those older messages until wim
   next runs on it. From 1.0 a device refuses v0.1
   boxes by default (the format of v0.1 clients, without forward secrecy): it neither sends nor
   accepts one, so a relay that withholds prekeys cannot downgrade a send, and v0.1 clients are no
