@@ -1217,6 +1217,9 @@ export class MeshSession extends EventEmitter {
 
   /** Takes a prekey from a card or message header: known at once, written for siblings in the background. */
   private learn(pk: unknown): void {
+    // Once stopping, none starts: the stop may already be past its wait for `learning`, and the
+    // record is a cache the next connection's cards page fills again.
+    if (this.stopped) return;
     const stored = this.peerKeys.offer(pk, this.roster).then(
       () => {
         for (const check of this.prekeyWaits) check();

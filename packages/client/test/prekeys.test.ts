@@ -424,8 +424,12 @@ describe("the migration window and failure modes", () => {
     const lock = `${files.peerPrekeysPath}.lock`;
     expect(await claimLock(lock)).toBe(true);
     let cards = false;
+    let pk: unknown;
     relay.toClient = (text) => {
-      if (text.startsWith('{"t":"cards"')) cards = true;
+      if (text.startsWith('{"t":"cards"')) {
+        cards = true;
+        pk = (JSON.parse(text) as { cards: { pk?: unknown }[] }).cards[0]?.pk;
+      }
       return text;
     };
     const a = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "a" }));
@@ -445,6 +449,13 @@ describe("the migration window and failure modes", () => {
     await stopping;
     const stored = JSON.parse(await fs.readFile(files.peerPrekeysPath, "utf8")) as { prekeys: Record<string, unknown> };
     expect(Object.keys(stored.prekeys)).toContain(devices[1]!.device.id);
+    // A card that reaches a stopped session (its link still closing) starts no write at all: the
+    // stop has already waited for `learning`, so a write chained on it now would go unwaited.
+    expect(pk).toBeDefined();
+    const late = a as unknown as { learn(pk: unknown): void; learning: Promise<void> };
+    const waited = late.learning;
+    late.learn(pk);
+    expect(late.learning).toBe(waited);
   });
 
   it("does not wait forever for a cards page the relay withholds", async () => {

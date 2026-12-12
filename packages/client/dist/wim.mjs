@@ -96853,6 +96853,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /** Takes a prekey from a card or message header: known at once, written for siblings in the background. */
   learn(pk) {
+    if (this.stopped) return;
     const stored2 = this.peerKeys.offer(pk, this.roster).then(
       () => {
         for (const check3 of this.prekeyWaits) check3();
