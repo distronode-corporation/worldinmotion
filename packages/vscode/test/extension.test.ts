@@ -218,7 +218,9 @@ describe("activate", () => {
     fake.setConfig("worldinmotion.notifyOnMessage", false);
     const { api } = start();
     const store = api!.store;
-    await waitFor(() => expect(store.connection.state).toBe("open"));
+    // The session it sends to, not just the connection: "open" and the snapshot that lists the
+    // sessions are separate lines, and a send between them finds no one to send to (#231).
+    await waitFor(() => expect(store.targets().map((t) => t.target)).toContain("coder@buildbox"));
     fake.state.activeTextEditor = { document: new TextDocument(Uri.file("/work/a.ts"), "x = 1"), selection: new Selection(new Position(0, 0), new Position(0, 5)) };
     let replies = 0;
     /** Sends the selection to coder@buildbox and waits for its reply to this window's session. */

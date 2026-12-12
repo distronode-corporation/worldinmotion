@@ -5,8 +5,10 @@
 // What `wim ci` says when it starts (issue #159, B): its lines are relayed text, and a session holds
 // relayed text unless its device's person trusts the sending device with `--relayed`. Each room
 // member whose device would hold them is named, with the exact command for that device. Only this
-// device's own policy is known here; another device's is on that device, so its members are named
-// as holding the lines unless it already trusts this one that way.
+// device's own policy is known here; another device's is on that device and is never sent here, so
+// its members are named with the condition, said to be one this device cannot check (#272). A
+// member of this device that holds them is certain, so it makes the lines a warning; members of
+// other devices alone make them a note.
 
 import { isRoom, sanitizeForDisplay } from "@worldinmotion/protocol";
 import type { PeerRow } from "./client.ts";
@@ -39,6 +41,7 @@ export function relayTrustLines(tool: RelayTool, self: string, targets: readonly
   const here = deviceOf(self);
   const selfRelayed = policyLevel(config, config.device) === "deliver-relayed";
   const lines: string[] = [];
+  let certain = false;
   for (const target of [...new Set(targets)]) {
     const room = isRoom(target);
     const members = peers.filter((p) => p.address !== self && (room ? p.rooms.includes(target) : p.address === target));
@@ -47,15 +50,19 @@ export function relayTrustLines(tool: RelayTool, self: string, targets: readonly
     for (const [device, names] of byDevice) {
       const who = room ? `${target}: ${names.join(", ")}` : names.join(", ");
       if (device === here) {
-        if (!selfRelayed) lines.push(`  ${who} (this device) hold${names.length === 1 ? "s" : ""} them. Here, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+        if (!selfRelayed) {
+          certain = true;
+          lines.push(`  ${who} (this device) hold${names.length === 1 ? "s" : ""} them. Here, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+        }
       } else {
-        lines.push(`  ${who} hold${names.length === 1 ? "s" : ""} them unless ${sanitizeForDisplay(device)} trusts ${sanitizeForDisplay(here)} with --relayed. On ${sanitizeForDisplay(device)}, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+        const there = sanitizeForDisplay(device);
+        lines.push(`  ${who} hold${names.length === 1 ? "s" : ""} them unless ${there} trusts ${sanitizeForDisplay(here)} with --relayed, which this device cannot see. If ${there} does not yet, on ${there}, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
       }
     }
   }
   if (lines.length === 0) return [];
   return [
-    `wim: warning: ${tool.command} posts relayed text (what ${tool.source} wrote), and a session holds relayed text unless its device trusts the sending device with --relayed:`,
+    `wim: ${certain ? "warning" : "note"}: ${tool.command} posts relayed text (what ${tool.source} wrote), and a session holds relayed text unless its device trusts the sending device with --relayed:`,
     ...lines,
     `Lines held anyway expire by themselves after ${held.maxAgeHours} hour${held.maxAgeHours === 1 ? "" : "s"} (heldFeeds in mesh.json), or once ${held.keep} newer ones wait; the person clears the rest with wim held refuse --from ${sanitizeForDisplay(self)}.`,
   ];

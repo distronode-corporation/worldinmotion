@@ -12,6 +12,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseArgs } from "../src/cli.ts";
+import { stableBrewPath } from "../src/agentsetup.ts";
 import { AGENT_ENV_VARS } from "../src/secretout.ts";
 import { legacyBoxesLine } from "../src/legacyboxes.ts";
 import { execRunner, HOSTED_TERMS, STORED_PROMPT, type ToolRun } from "../src/setup.ts";
@@ -412,7 +413,7 @@ describe("wim setup integrations", () => {
     expect(await run(a, "setup")).toBe(0);
     expect(questions(a)).toEqual([`Write this change to ${join(root, ".gemini", "settings.json")}? [y/N] `]);
     const server = (JSON.parse(await fs.readFile(join(root, ".gemini", "settings.json"), "utf8")) as { mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }> }).mcpServers["worldinmotion"]!;
-    expect(server).toMatchObject({ command: process.execPath, args: [await fs.realpath(join(root, "lib", "wim.mjs")), "mcp"], env: { WIM_HOME: root } });
+    expect(server).toMatchObject({ command: await stableBrewPath(process.execPath), args: [await fs.realpath(join(root, "lib", "wim.mjs")), "mcp"], env: { WIM_HOME: root } });
     // WIM_HOME is set in this terminal: the hooks need it where the agent starts.
     expect(said(a)).toContain("Note: WIM_HOME is set in this terminal.");
     expect(a.out.at(-1)).toBe("Everything checks out. `wim doctor` shows each check.");

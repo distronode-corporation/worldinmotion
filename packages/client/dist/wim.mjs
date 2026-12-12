@@ -96270,6 +96270,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   retryDelay = RETRY_FIRST_MS;
   /** Peer cards, opened one at a time in the order they came. */
   cardsOpened = Promise.resolve();
+  /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
+  learning = Promise.resolve();
   /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
   sending = Promise.resolve();
   /** Spool writes, one at a time, so items are numbered and announced in order. */
@@ -96645,6 +96647,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.ticked;
     await this.beaten;
     await this.inbound;
+    await this.learning;
     await this.savePauses();
     if (opts.ended === true) this.state = { ...this.state, ended: true };
     await this.persist();
@@ -96850,12 +96853,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /** Takes a prekey from a card or message header: known at once, written for siblings in the background. */
   learn(pk) {
-    this.peerKeys.offer(pk, this.roster).then(
+    if (this.stopped) return;
+    const stored2 = this.peerKeys.offer(pk, this.roster).then(
       () => {
         for (const check3 of this.prekeyWaits) check3();
       },
       (e6) => this.log(`wim: prekey not stored: ${e6.message}`)
     );
+    this.learning = Promise.all([this.learning, stored2]).then(() => void 0);
   }
   /**
    * A card's header carries its device's prekey, known at once; its labels annotate the session's
@@ -127009,6 +127014,9 @@ var EventAlertSchema = external_exports.looseObject({
       title: Optional,
       level: Optional,
       culprit: Optional,
+      // The exception, or the message, Sentry records for the event; used when the
+      // title is missing, empty, or Sentry's own `<untitled>` placeholder.
+      metadata: external_exports.looseObject({ type: Optional, value: Optional, message: Optional }).nullish().catch(void 0),
       environment: Optional,
       web_url: Optional,
       // `[key, value]` pairs; Sentry sends `environment` here too.
@@ -127039,6 +127047,23 @@ function parseSentry(resource, body2) {
   const r6 = MetricAlertSchema.safeParse(body2);
   return r6.success ? { resource, alert: r6.data } : void 0;
 }
+function eventTitle(event) {
+  const title = event.title?.trim();
+  if (title !== void 0 && title !== "" && title !== "<untitled>") return title;
+  const culprit = event.culprit?.trim();
+  if (culprit !== void 0 && culprit !== "") return culprit;
+  const metadata2 = event.metadata;
+  if (metadata2 !== void 0 && metadata2 !== null) {
+    const type = metadata2.type?.trim();
+    const value3 = metadata2.value?.trim();
+    if (type !== void 0 && type !== "" && value3 !== void 0 && value3 !== "") return `${type}: ${value3}`;
+    if (type !== void 0 && type !== "") return type;
+    if (value3 !== void 0 && value3 !== "") return value3;
+    const message4 = metadata2.message?.trim();
+    if (message4 !== void 0 && message4 !== "") return message4;
+  }
+  return "(no title)";
+}
 function tag(tags, key3) {
   return tags?.find(([k5]) => k5 === key3)?.[1];
 }
@@ -127053,11 +127078,12 @@ function renderSentry(s3, min) {
       environment2 === void 0 ? void 0 : `environment ${oneLine(environment2)}`,
       event.culprit === void 0 || event.culprit === null ? void 0 : `culprit ${oneLine(event.culprit)}`
     ].filter((f7) => f7 !== void 0);
-    const lines2 = [`- ${oneLine(event.title ?? "(no title)", LONG_MAX)}`];
+    const title = eventTitle(event);
+    const lines2 = [`- ${oneLine(title, LONG_MAX)}`];
     if (facts.length > 0) lines2.push(`  ${facts.join(", ")}`);
     const url3 = link(event.web_url);
     if (url3 !== void 0) lines2.push(`  source: ${url3}`);
-    const scan2 = [rule, event.title, level, environment2, event.culprit, url3 === void 0 ? void 0 : event.web_url];
+    const scan2 = [rule, title, level, environment2, event.culprit, url3 === void 0 ? void 0 : event.web_url];
     return {
       text: compose([`[TRIGGERED] Sentry issue alert, rule ${oneLine(rule)}`], [lines2]),
       what: "Sentry issue alert",
@@ -128747,6 +128773,7 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
   const here = deviceOf2(self2);
   const selfRelayed = policyLevel(config2, config2.device) === "deliver-relayed";
   const lines = [];
+  let certain = false;
   for (const target of [...new Set(targets)]) {
     const room = isRoom(target);
     const members2 = peers2.filter((p3) => p3.address !== self2 && (room ? p3.rooms.includes(target) : p3.address === target));
@@ -128755,15 +128782,19 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
     for (const [device, names] of byDevice) {
       const who = room ? `${target}: ${names.join(", ")}` : names.join(", ");
       if (device === here) {
-        if (!selfRelayed) lines.push(`  ${who} (this device) hold${names.length === 1 ? "s" : ""} them. Here, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+        if (!selfRelayed) {
+          certain = true;
+          lines.push(`  ${who} (this device) hold${names.length === 1 ? "s" : ""} them. Here, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+        }
       } else {
-        lines.push(`  ${who} hold${names.length === 1 ? "s" : ""} them unless ${sanitizeForDisplay(device)} trusts ${sanitizeForDisplay(here)} with --relayed. On ${sanitizeForDisplay(device)}, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+        const there = sanitizeForDisplay(device);
+        lines.push(`  ${who} hold${names.length === 1 ? "s" : ""} them unless ${there} trusts ${sanitizeForDisplay(here)} with --relayed, which this device cannot see. If ${there} does not yet, on ${there}, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
       }
     }
   }
   if (lines.length === 0) return [];
   return [
-    `wim: warning: ${tool2.command} posts relayed text (what ${tool2.source} wrote), and a session holds relayed text unless its device trusts the sending device with --relayed:`,
+    `wim: ${certain ? "warning" : "note"}: ${tool2.command} posts relayed text (what ${tool2.source} wrote), and a session holds relayed text unless its device trusts the sending device with --relayed:`,
     ...lines,
     `Lines held anyway expire by themselves after ${held2.maxAgeHours} hour${held2.maxAgeHours === 1 ? "" : "s"} (heldFeeds in mesh.json), or once ${held2.keep} newer ones wait; the person clears the rest with wim held refuse --from ${sanitizeForDisplay(self2)}.`
   ];

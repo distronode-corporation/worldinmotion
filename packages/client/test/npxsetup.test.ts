@@ -12,6 +12,7 @@ import { constants, promises as fs } from "node:fs";
 import { join, posix, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main, VERSION } from "../src/cli.ts";
+import { stableBrewPath } from "../src/agentsetup.ts";
 import type { RunResult } from "../src/autostart.ts";
 import { inheritRelaunch, inNpxCache, npmLayout, npxSetup, USER_PREFIX, writable, type NpxSetupDeps, type Relaunch } from "../src/npxsetup.ts";
 import { execRunner, type ToolRun } from "../src/setup.ts";
@@ -420,7 +421,7 @@ describe("wim setup from npx's cache", () => {
     expect(children[0]).not.toContain("npx's cache");
     const text = await fs.readFile(m.settings, "utf8");
     const server = (JSON.parse(text) as { mcpServers: Record<string, { command: string; args: string[] }> }).mcpServers["worldinmotion"]!;
-    expect(server).toMatchObject({ command: process.execPath, args: [installed, "mcp"] });
+    expect(server).toMatchObject({ command: await stableBrewPath(process.execPath), args: [installed, "mcp"] });
     // Asserted on the bytes written: no path into the cache, in any form.
     expect(inNpxCache(text)).toBe(false);
     expect(text).not.toContain(JSON.stringify(m.cached).slice(1, -1));
