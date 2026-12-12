@@ -95,29 +95,18 @@ describe("docs/cli.md", () => {
   /** Every command USAGE names, in its order: the word after `wim ` at a line's start or after `| `. */
   const commands = [...new Set(USAGE.split("\n").flatMap((l) => l.trim().split("| ").flatMap((form) => (/^wim ([a-z][a-z0-9-]*)/.exec(form) ?? []).slice(1))))];
 
-  /**
-   * The usage lines for one command, as `commandUsage` in cli.ts builds them. cli.ts refuses names
-   * with digits, so `wim help a2a` answers "no command"; this copy accepts them so `a2a` is listed.
-   */
-  const usageOf = (command: string): string | undefined => {
-    const needle = `wim ${command}`;
-    const lines = USAGE.split("\n").filter((l) => l.trim().split("| ").some((form) => form === needle || form.startsWith(`${needle} `)));
-    return lines.length === 0 ? undefined : lines.map((l) => l.trim()).join("\n");
-  };
-
   it("finds the CLI's commands and flags", () => {
     expect(commands).toContain("setup");
     expect(commands).toContain("a2a");
     expect(takes.get("a2a")).toEqual(["as", "take"]);
-    for (const c of commands) expect(usageOf(c), c).toBeDefined();
-    for (const c of commands.filter((c) => /^[a-z-]+$/.test(c))) expect(usageOf(c)).toBe(commandUsage(c));
+    for (const c of commands) expect(commandUsage(c), c).toBeDefined();
     expect(commands).toContain("agent");
     expect(takes.get("send")).toContain("wait-idle");
     expect(common).toEqual(["mesh", "help"]);
   });
 
   it("holds `wim help <command>` for every command", () => {
-    const want = commands.map((c) => `### \`wim ${c}\`\n\n\`\`\`text\n${usageOf(c)!}\n\`\`\`\n`).join("\n");
+    const want = commands.map((c) => `### \`wim ${c}\`\n\n\`\`\`text\n${commandUsage(c)!}\n\`\`\`\n`).join("\n");
     const block = generated("docs/cli.md", "commands", want);
     expect(block.have).toBe(block.want);
   });
@@ -185,5 +174,13 @@ describe("docs/configuration.md", () => {
 
   it("names none the code does not read", () => {
     expect([...documented].filter((n) => !read_.has(n)).sort()).toEqual([]);
+  });
+});
+
+describe("pointers from the CLI into the docs", () => {
+  it("wim setup's signer hint names the first-run step that exists", () => {
+    const hint = /\(docs\/first-run\.md, step (\d+), \\"([^"\\]+)\\"\)/.exec(read("packages/client/src/setup.ts"));
+    expect(hint).not.toBeNull();
+    expect(read("docs/first-run.md")).toContain(`### ${hint![1]!}. Optional: ${hint![2]!}`);
   });
 });

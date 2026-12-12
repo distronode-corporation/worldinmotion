@@ -45,6 +45,14 @@ describe("help", () => {
     expect(commandUsage("recovery")).toBe("wim recovery show [--wait] | wim recovery rotate");
     expect(commandUsage("setup")).toBe("wim setup [<invite code>] [--name <device>] [--relay <url>] [--key-env NAME]");
     expect(commandUsage("a.*")).toBeUndefined();
+    // A command name with a digit (a2a) has its usage too, in `wim help a2a` and `wim a2a --help`.
+    expect(commandUsage("a2a")).toBe("wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>");
+    expect(await run(t, "help", "a2a")).toBe(0);
+    expect(t.out.at(-1)).toBe("wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>");
+    expect(await run(t, "a2a", "--help")).toBe(0);
+    expect(t.out.at(-1)).toMatch(/wim a2a <config\.json>/);
+    expect(commandUsage("2fa")).toBeUndefined();
+    expect(commandUsage("a2")).toBeUndefined();
   });
 });
 

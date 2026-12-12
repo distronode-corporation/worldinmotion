@@ -13,6 +13,14 @@ body line with a bracket.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-12
+
+1.2.1 lets you forget sessions and devices that are gone for good, so they stop cluttering every
+list, without revoking anything. It ships the full documentation set (start at
+`docs/README.md`), with a self-hosted relay in Docker that was run end to end from the page, and
+fixes `wim help a2a`. @daocuong11 landed two more changes in this release: thank
+you.
+
 ### Added
 
 - **Forget a session or a device on this device** (#281): `wim peers forget <name@device>` and
@@ -25,47 +33,78 @@ body line with a bracket.
   device only, never a revocation: nothing is sent, and the relay, the roster and other devices see
   no change. Removing a device from the mesh stays an admin's `wim devices revoke`. Forgetting is
   the person's: refused when an AI agent runs the command (its environment variables, such as
-  `CLAUDECODE`, are set).
+  `CLAUDECODE`, are set). Closes #281. By @distronode-com in #289.
 
 ### Changed
 
 - **The VS Code extension's Mesh view** lists each device's offline sessions under one collapsed
   **Offline (n)** row, so the live ones stand out, and leaves out an offline session not seen for
   more than `worldinmotion.hideOfflineAfterDays` days (default 7, 0 keeps every one); this
-  window's own session is always listed. Nothing is deleted: Open Thread still shows its history. A session's hover says when it was last seen
-  (#276).
+    window's own session is always listed. Nothing is deleted: Open Thread still shows its history.
+  A session's hover says when it was last seen. Closes #276. By @distronode-com in #277.
 - **A session name used on two devices** is flagged in the Mesh view ("name also on <device>")
-  when the view lists both sessions,
-  and a send to a bare name, which `wim` has always refused, now names the session it could mean,
-  or every session that carries the name when there are several (#276).
+  when the view lists both sessions, and a send to a bare name, which `wim` has always refused,
+  now names the session it could mean, or every session that carries the name when there are
+  several. Closes #276. By @distronode-com in #277.
 
 ### Fixed
 
 - **The Claude Code plugin** no longer says "submitted turns never started" for mesh messages the
   engine delivered into the running turn (or into its own turn, reworded by a hook): such a submit
-  is logged as delivered, and the warning is kept for a submit after which no turn ran at all
-  (#276).
+  is logged as delivered, and the warning is kept for a submit after which no turn ran at all.
+  Closes #276. By @distronode-com in #277.
 - **The VS Code extension's unread count** clears for a message that arrives while the Activity
   view, or a thread with its sender, is showing; before, it stayed until the view was hidden and
-  shown again (#276).
+  shown again. Closes #276. By @distronode-com in #277.
 - **`wim alerts serve` and `wim ci`** no longer give a standing warning at every start for a
   recipient on another device that already trusts the sender with `--relayed`. This device cannot
   see another device's policy, so such a recipient is now named as a condition to check once
   ("which this device cannot see. If <device> does not yet, ..."), and the lines are a `note`. They
-  stay a `warning` when a session on this device holds them, which is known for certain (#272).
+  stay a `warning` when a session on this device holds them, which is known for certain. Closes
+  #272. By @distronode-com in #280.
 - **A stopped session** waits for the peers' prekeys it is still storing, so nothing it started
   writes in the mesh directory after the stop. `wim mesh delete` could otherwise fail now and then
-  with `ENOTEMPTY` while it removed that directory (#231).
+  with `ENOTEMPTY` while it removed that directory. Three more intermittent test failures from
+  the same report are fixed at their causes too (test only). Refs #231. By @distronode-com in
+  #283.
 - `wim alerts` no longer renders `<untitled>` for a Sentry issue alert whose event has no
   title: the line falls back to the culprit, then to the exception or message from the
   event's metadata, then to `(no title)`. Closes #273. By @daocuong11 in #278.
+- **`wim help a2a` and `wim a2a --help`** print the command's usage. Before, they answered
+  `no command "a2a"`, because a command name with a digit was refused. By @distronode-com in
+  #PRNUM.
+- **`wim setup`'s signer hint** points at step 5 of
+  [docs/first-run.md](docs/first-run.md#5-optional-keep-the-keys-out-of-claudes-reach), where
+  that step now lives, instead of the README. By @distronode-com in #PRNUM.
+- A client setup test expects the stable Homebrew `node` path (test only). Closes #269. By
+  @daocuong11 in #279.
 
 ### Documentation
 
+- **The full documentation set**, indexed at [docs/README.md](docs/README.md): every install
+  channel with upgrading, verifying and uninstalling ([install](docs/install.md)), a guided
+  [first run](docs/first-run.md), [messaging](docs/messaging.md),
+  [forgetting sessions and devices](docs/forget.md), the relay image behind a TLS proxy with
+  Compose, backups and upgrades ([Docker](docs/docker.md)), [relays](docs/relays.md),
+  [security in plain words](docs/security.md), [configuration](docs/configuration.md) and
+  [troubleshooting](docs/troubleshooting.md), plus a [CLI reference](docs/cli.md) and
+  [MCP tool reference](docs/mcp-tools.md) generated from the code. The README is now the pitch,
+  the quick start and links. A new docs test checks every link and heading anchor, keeps the CLI
+  and MCP references equal to the code, and holds the configuration page to the environment
+  variables the code reads. By @distronode-com in #290.
 - Run wim alerts in Docker ([docs/alerts-in-docker.md](docs/alerts-in-docker.md)): a container
   beside a containerised Alertmanager, with TLS on the Compose network, the device join, the
   Alertmanager route (and the catch-all route it needs), Sentry's internal integration and a
-  reverse proxy that exposes only the Sentry path.
+  reverse proxy that exposes only the Sentry path. By @distronode-com in #271. It now pins
+  1.2.1, with the integrity value left for you to paste from `npm view`.
+- [docs/events.md](docs/events.md) says the forget requests and events arrive in 1.2.1, not
+  1.3.0. By @distronode-com in #PRNUM.
+
+### Maintenance
+
+- The required checks also run on `merge_group`, ready for a merge queue. By @distronode-com in
+  #275.
+- A thin CodeRabbit configuration that inherits the organisation's. By @distronode-com in #274.
 
 ## [1.2.0] - 2026-12-08
 
@@ -1887,7 +1926,8 @@ The first pre-release. The wire format and the commands may still change before 
   MCP clients (`docs/peers.md`), the threat model (`SECURITY-MODEL.md`), and the hosted relay's
   terms (`docs/hosted-relay.md`).
 
-[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.2.1
 [1.2.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.2.0
 [1.1.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.1.0
 [1.0.3]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.0.3
