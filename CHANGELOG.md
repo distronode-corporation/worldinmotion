@@ -72,10 +72,10 @@ you.
   event's metadata, then to `(no title)`. Closes #273. By @daocuong11 in #278.
 - **`wim help a2a` and `wim a2a --help`** print the command's usage. Before, they answered
   `no command "a2a"`, because a command name with a digit was refused. By @distronode-com in
-  #PRNUM.
+  #292.
 - **`wim setup`'s signer hint** points at step 5 of
   [docs/first-run.md](docs/first-run.md#5-optional-keep-the-keys-out-of-claudes-reach), where
-  that step now lives, instead of the README. By @distronode-com in #PRNUM.
+  that step now lives, instead of the README. By @distronode-com in #292.
 - A client setup test expects the stable Homebrew `node` path (test only). Closes #269. By
   @daocuong11 in #279.
 
@@ -98,7 +98,7 @@ you.
   reverse proxy that exposes only the Sentry path. By @distronode-com in #271. It now pins
   1.2.1, with the integrity value left for you to paste from `npm view`.
 - [docs/events.md](docs/events.md) says the forget requests and events arrive in 1.2.1, not
-  1.3.0. By @distronode-com in #PRNUM.
+  1.3.0. By @distronode-com in #292.
 
 ### Maintenance
 
