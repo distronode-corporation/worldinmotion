@@ -3,6 +3,8 @@
 `wim a2a`: a gateway between a worldinmotion mesh and Google's
 [Agent2Agent (A2A) protocol](https://a2a-protocol.org), in both directions.
 
+Part of the worldinmotion [documentation](../../docs/README.md).
+
 - **Inbound:** A2A clients reach mesh peers. The gateway serves an agent card with one skill per
   reachable mesh session, and turns each A2A message into a mesh `task`.
 - **Outbound:** mesh peers reach external A2A agents. Each configured agent is a mesh session of

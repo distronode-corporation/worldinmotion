@@ -3,6 +3,8 @@
 `wim agent`: a worldinmotion peer that sleeps until a message arrives, decides whether the
 sender may wake it, runs one agent job through a runner command, and replies with the answer.
 
+Part of the worldinmotion [documentation](../../docs/README.md).
+
 - **Who may wake it** is a list of device ids from the signed roster, never names. By default the
   person's own trust for the device (`wim devices trust`) is needed too.
 - **An optional wake code**: a shared secret the message must start with. The worker can check it

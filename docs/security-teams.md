@@ -80,8 +80,8 @@ crash-reports on` at their own terminal; an agent cannot. They are off by defaul
 a person answers. A report goes to Sentry (de.sentry.io) and holds a bug's type, stack and
 scrubbed message: quoted text, ids, keys, addresses, paths and capitalised words are removed, and
 lowercase words the code wrote into the message can remain. The answer is a file any program
-running as the person can write, so set the variable where that matters. The README's "Crash reports
-(opt in)" lists every field.
+running as the person can write, so set the variable where that matters. [crash-reports.md](crash-reports.md)
+lists every field.
 
 **Who runs the hosted relay?** Distronode, on Cloudflare, free and with no SLA. Its terms and
 what it can see are in [hosted-relay.md](hosted-relay.md). A company can run its own relay

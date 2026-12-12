@@ -7,6 +7,8 @@ answers through the host. It has no network and no runtime of its own. No socket
 no timers, no clock. The host presents connections, passes `now` (for example to
 `tick`), and owns the storage.
 
+Part of the worldinmotion [documentation](../../docs/README.md).
+
 Messages are end-to-end encrypted between devices; the relay only routes and
 queues them, so running a relay is about availability and metadata, not about who
 can read messages.

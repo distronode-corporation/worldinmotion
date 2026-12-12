@@ -4,6 +4,8 @@ A self-hosted worldinmotion relay: one Node process serving many meshes, with `n
 and `node:sqlite`. The relay logic is `@worldinmotion/relay-core`; this package is its Node host,
 the counterpart of `@worldinmotion/relay-cloudflare`, and behaves the same on the wire.
 
+Part of the worldinmotion [documentation](../../docs/README.md).
+
 The relay is untrusted for message content: messages are end-to-end encrypted between devices,
 and the relay only routes and queues them. Running your own relay is about availability and
 metadata (who talks to whom, and when), not about who can read your messages.

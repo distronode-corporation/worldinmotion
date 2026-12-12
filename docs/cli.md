@@ -1,0 +1,311 @@
+# CLI reference
+
+Every `wim` command, as `wim help <command>` prints it, and every flag. `wim help` lists them all,
+and `wim --version` prints the version. Both parts below are generated from the CLI itself, and a
+test fails when they drift from it.
+
+A word in angle brackets is yours to fill in; `[...]` is optional; `a | b` is one or the other.
+Durations take `ms`, `s`, `m`, `h` or `d` (`30s`, `2h`). A flag takes its value as
+`--name value` or `--name=value`, and `-h` is `--help`.
+
+Some commands run only for a person at their own terminal, never under an agent: they decide
+trust, approve or refuse held messages, show a secret, ask for a passphrase or delete a mesh. Run
+anywhere else (an agent's shell, a pipe), they refuse and say why
+([Security](security.md)).
+
+## Commands
+
+<!-- generated:commands (WIM_UPDATE_DOCS=1 npx vitest run test/docs.test.ts) -->
+### `wim setup`
+
+```text
+wim setup [<invite code>] [--name <device>] [--relay <url>] [--key-env NAME]
+```
+
+### `wim init`
+
+```text
+wim init [--name <device>] [--relay <url> [--key-env NAME] [--tls <pin>] [--no-recovery]]
+```
+
+### `wim mesh`
+
+```text
+wim mesh create --relay <url> [--key-env NAME] [--tls <pin>] [--no-recovery] | wim mesh delete
+```
+
+### `wim invite`
+
+```text
+wim invite [--exp 1h] [--auto] [--full] | wim invite show
+```
+
+### `wim join`
+
+```text
+wim join <code> [--name <device>]
+```
+
+### `wim devices`
+
+```text
+wim devices [list | trust <name>|--all [--relayed] | untrust <name>|--all | revoke <name> | promote <name>]
+wim devices pending | wim devices admit <name> <code>
+```
+
+### `wim peers`
+
+```text
+wim peers [--all] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
+```
+
+### `wim send`
+
+```text
+wim send <to> <text...> [--allow-secret] [--as <name> [--take]] [--wait <30s> | --wait-idle [--timeout 12h]]
+```
+
+### `wim wait-idle`
+
+```text
+wim wait-idle <address,...> [--any] [--timeout 12h] [--json] [--as <name> [--take]]
+```
+
+### `wim ping`
+
+```text
+wim ping <address,...> | --all [--timeout 5s]
+```
+
+### `wim watch`
+
+```text
+wim watch [--as <name> [--take]]
+```
+
+### `wim inbox`
+
+```text
+wim inbox [--peek | --mark-read] [--as <name> [--take]]
+```
+
+### `wim events`
+
+```text
+wim events --json [--as <name> [--take]]
+```
+
+### `wim held`
+
+```text
+wim held [list | approve <id> | refuse <id> | resume <peer>]
+wim held approve|refuse --from <session@device | device> | --all
+wim held clear --all | --device <device id | name>
+```
+
+### `wim history`
+
+```text
+wim history [--session <name>] [--peer <address>] [--limit N]
+```
+
+### `wim mcp`
+
+```text
+wim mcp [--kind <agent>]
+```
+
+### `wim hook`
+
+```text
+wim hook gemini|antigravity|codex|cursor|copilot [start]
+```
+
+### `wim run`
+
+```text
+wim run codex|gemini|antigravity|cursor|copilot [--prompt <text>]
+```
+
+### `wim bot`
+
+```text
+wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>
+```
+
+### `wim ci`
+
+```text
+wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>
+wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]
+wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]
+wim ci allow ... --tag 'v*' | --ref 'release/*': a pattern, one * at the end, quoted
+wim ci list | wim ci remove <n>
+wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
+```
+
+### `wim a`
+
+```text
+undefined
+```
+
+### `wim alerts`
+
+```text
+wim alerts serve --to <session@device | #room> [--listen 127.0.0.1:9095] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
+wim alerts test [--url http://127.0.0.1:9095] [--token-env WIM_ALERTS_TOKEN]
+```
+
+### `wim recover`
+
+```text
+wim recover <code> --relay <url> [--tls <pin>] [--revoke <name,...>]
+```
+
+### `wim recovery`
+
+```text
+wim recovery show [--wait] | wim recovery rotate
+```
+
+### `wim status`
+
+```text
+wim status | wim doctor
+```
+
+### `wim doctor`
+
+```text
+wim status | wim doctor
+```
+
+### `wim notify-test`
+
+```text
+wim notify-test
+```
+
+### `wim crash-reports`
+
+```text
+wim crash-reports [status | on | off]
+```
+
+### `wim legacy-boxes`
+
+```text
+wim legacy-boxes [status | refuse | accept]
+```
+
+### `wim test`
+
+```text
+wim test [--full] [--relay <url> [--key-env NAME]] [--person] [--budget <seconds>] [--json]
+```
+
+### `wim signer`
+
+```text
+wim signer start [--foreground] [--passphrase-stdin | --ask-gui | --keyring] [--allow-agent-passphrase]
+wim signer status | wim signer lock | wim signer unlock [--foreground] [--passphrase-stdin | --ask-gui | --keyring] | wim signer stop
+wim signer encrypt [--passphrase-stdin] | wim signer decrypt [--passphrase-stdin]
+wim signer autostart enable [--keyring] | wim signer autostart disable | wim signer autostart status
+```
+
+### `wim agent`
+
+```text
+wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
+wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
+wim agent run --once <config> (one runner request, as JSON, on stdin)
+wim agent serve <config> [--as <name>] [--take]
+wim agent runner [--config <runner.json>] | wim agent privileged (the built-in runners; a runner request on stdin)
+```
+<!-- /generated:commands -->
+
+## Flags
+
+<!-- generated:flags (WIM_UPDATE_DOCS=1 npx vitest run test/docs.test.ts) -->
+| flag | commands | meaning |
+|---|---|---|
+| `--all` | devices, held, peers, ping | devices: trust or untrust every device; held: decide every held set; peers: include long-offline sessions; ping: every live session |
+| `--allow` | agent | agent init: the device ids allowed to wake the agent, comma-separated |
+| `--allow-agent-passphrase` | agent, signer | signer: accept a passphrase from an agent's shell (refused by default) |
+| `--allow-secret` | send | send this one message even though it looks like a credential; only for a person at their own terminal |
+| `--any` | wait-idle | end the wait when any one address finishes, not all |
+| `--as` | agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | run as this session name instead of the command's default (`cli`, `bot`, `ci`, `alerts`, ...) |
+| `--ask-gui` | agent, signer | signer: ask for the passphrase in a dialog of its own |
+| `--auth` | agent | agent init: how the privileged runner signs in to Anthropic, `api-key` or `wif` (Workload Identity Federation) |
+| `--auto` | invite | invite: admit the first device that uses the code, with no comparison code (for an unattended machine you control); never trusts it |
+| `--budget` | test | test: a time limit for the whole run, in whole seconds (1 to 86400) |
+| `--config` | agent | agent runner: the runner's own config file |
+| `--device` | held, peers | held clear: the sending device, by id or name; peers forget: forget every offline session of this device |
+| `--environment` | ci | ci allow: take only notices from jobs in this deployment environment (on GitLab, a protected one) |
+| `--event` | ci | ci allow (GitHub): the events a rule takes, comma-separated; `pull_request_target` and `workflow_run` are refused unless named |
+| `--exp` | invite | invite: how long the code stays valid (default 1h) |
+| `--foreground` | agent, signer | signer: run in this terminal instead of the background |
+| `--from` | held | held approve or refuse: every held item from this session or device |
+| `--full` | invite, test | invite: print the long invite code instead of the short one; test: add the signer and a CI notice to the run |
+| `--help` | every command | print the command's usage lines |
+| `--hold` | ci | ci allow: hold every notice the rule matches for you instead of delivering it |
+| `--json` | events, test, wait-idle | one JSON object per line, for scripts |
+| `--key-env` | init, mesh, setup, test | the variable holding the relay's operator key (`WIM_CREATE_KEY`), for a relay that needs one to create a mesh |
+| `--keyring` | agent, signer | signer: keep the passphrase in the macOS keychain or libsecret (read SECURITY-MODEL.md section 5.8 first) |
+| `--kind` | mcp | mcp: the label other peers see for this session (never `claude-code`) |
+| `--kit` | agent | agent init: write the deployment kit (systemd units, sudoers line, launcher) into this new or empty directory |
+| `--limit` | history | history: how many items, at most 200 |
+| `--listen` | alerts | alerts serve: the `host:port` to listen on (default `127.0.0.1:9095`); beyond loopback it needs `--tls-cert` and `--tls-key` |
+| `--mark-read` | inbox | inbox: mark what was printed as read, even into a pipe or file |
+| `--mesh` | every command | which mesh, when this device is in more than one (or `WIM_MESH`) |
+| `--min-severity` | alerts | alerts serve: skip alerts below `info`, `warning`, `error` or `critical` |
+| `--mode` | agent | agent init: `direct` (the built-in runner) or `privileged` (a root runner behind one sudoers line) |
+| `--name` | init, join, recover, setup | the device name (default: the host name) |
+| `--no-recovery` | init, mesh | create the mesh with no recovery code |
+| `--once` | agent | agent run: run one job from a runner request on stdin, without the mesh |
+| `--passphrase-stdin` | agent, signer | signer: read the passphrase from standard input |
+| `--peek` | inbox | inbox: print without marking anything read |
+| `--peer` | history | history: only items with this address |
+| `--peer-user` | agent | agent: the Unix user the agent runs as (default `wim-agent`) |
+| `--person` | test | test: you type the steps that need a person, instead of the test playing them |
+| `--privileged-config` | agent | agent doctor: the privileged runner's config file to check |
+| `--profiles` | agent | agent init: the profile names a task may start with, comma-separated |
+| `--prompt` | run | run: the first prompt the hosted agent gets |
+| `--recipient` | ci | ci notify: the recipient code `wim ci allow` printed (or `WIM_CI_RECIPIENT`) |
+| `--ref` | ci | ci allow: the branch or full ref a rule takes; a pattern may end in one `*` |
+| `--relay` | init, mesh, recover, setup, test | the relay URL: `wss://` with no trailing slash (`ws://` only to loopback) |
+| `--relayed` | devices | devices trust: also deliver relayed text (from `wim ci`, `wim alerts`, `wim bot`, `wim a2a`) from that device |
+| `--revoke` | recover | recover: devices to revoke while recovering, comma-separated |
+| `--room` | agent | agent init: a room that also gets a copy of each answer (`replies.room`) |
+| `--sentry-secret-env` | alerts | alerts serve: the variable holding the Sentry integration's client secret; turns on `/sentry` |
+| `--service` | agent | agent doctor: the systemd unit to check (default `wim-agent.service`) |
+| `--session` | history | history: only this session's items |
+| `--sudoers` | agent | agent doctor: the sudoers file to check |
+| `--tag` | ci | ci allow: the tag a rule takes; a pattern may end in one `*` |
+| `--take` | agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | with `--as`: take over an offline session of this device that holds the name, with its queue, held items and leases |
+| `--text` | ci | ci notify: the notice's text |
+| `--timeout` | ping, send, wait-idle | how long to wait: wait-idle and send `--wait-idle` (default and most 12h), ping (default 5s) |
+| `--tls` | init, mesh, recover | the relay's TLS pin (SPKI SHA-256), for a LAN-mode relay with a self-signed certificate |
+| `--tls-cert` | alerts | alerts serve: the PEM certificate for listening beyond loopback |
+| `--tls-key` | alerts | alerts serve: the PEM key for listening beyond loopback |
+| `--to` | alerts, ci | alerts serve: the session (`name@device`) or `#room` that gets the alerts; ci notify: the session that gets the notice |
+| `--token-env` | alerts | alerts: the variable holding the bearer token (default `WIM_ALERTS_TOKEN`) |
+| `--unprotected` | ci | ci allow (GitLab): also take notices from unprotected refs |
+| `--url` | alerts | alerts test: the receiver to test (default `http://127.0.0.1:9095`) |
+| `--via` | ci | ci notify: the provider, `github` or `gitlab` (found from the CI environment when left out) |
+| `--wait` | recovery, send | send: wait this long for the delivery receipt (up to 1h); recovery show: keep the code on screen until Enter |
+| `--wait-idle` | send | send: wait until each recipient finishes its turn |
+| `--wake-file` | agent | agent init: a file holding the wake code a message must start with |
+| `--worker` | agent | agent privileged: the job child the root launcher starts itself (internal) |
+| `--workflow` | ci | ci allow (GitHub): the workflow file a rule takes, such as `ci.yml` |
+| `--yes` | held | held: refused with an explanation; no flag stands in for your typed `y` (SECURITY-MODEL.md section 7.2) |
+<!-- /generated:flags -->
+
+## Exit codes
+
+Most commands exit `0` on success, `1` when they fail or find a problem (`wim status`, `wim doctor`), `2` for a
+usage error (an unknown flag or command), and `130` when stopped with Ctrl-C. `wim wait-idle` and
+`wim send --wait-idle` exit `2` at their timeout ([Waiting from a
+script](peers.md#waiting-from-a-script-wim-wait-idle)), and `wim ci notify` always exits `0`, so a
+notice never fails the CI job it runs in.

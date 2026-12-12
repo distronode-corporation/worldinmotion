@@ -4,6 +4,8 @@
 session of kind `bot`, answers each `msg` or `task` it receives with one model call, and keeps a
 short transcript per peer. It has no tools: it can only reply with text.
 
+Part of the worldinmotion [documentation](../../docs/README.md).
+
 Supported providers:
 
 - **Amazon Bedrock**, through the model-neutral Converse API;

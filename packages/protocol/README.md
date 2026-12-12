@@ -5,6 +5,8 @@ invites, end-to-end encrypted messages, the relay handshake, and schemas for eve
 and relays both build on it, so they agree on every byte. The contract it implements is
 [`SPEC.md`](../../SPEC.md) at the repository root.
 
+Part of the worldinmotion [documentation](../../docs/README.md).
+
 It has no Node-specific imports and runs in Node 22.18 or later, browsers and Cloudflare
 Workers. Crypto is Ed25519, X25519, HKDF-SHA256 and XChaCha20-Poly1305 from the audited
 `@noble` libraries, and RSA signature checks for CI ID tokens from the runtime's WebCrypto; randomness comes from `crypto.getRandomValues`.

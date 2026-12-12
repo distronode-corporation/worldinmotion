@@ -4,6 +4,8 @@ The worldinmotion relay as a Cloudflare Worker with one Durable Object per mesh.
 `@worldinmotion/relay-core`; this package is its Cloudflare host, the counterpart of
 `@worldinmotion/relay-node`, and behaves the same on the wire.
 
+Part of the worldinmotion [documentation](../../docs/README.md).
+
 ## How it runs
 
 - **Worker** (`src/worker.ts`). `GET /healthz` reads the configuration (no Durable Object) and
