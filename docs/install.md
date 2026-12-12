@@ -64,6 +64,8 @@ Download `wim.mjs` and `SHA256SUMS` from the latest
 [GitHub Release](https://github.com/distronode-corporation/worldinmotion/releases), check the file
 and install it:
 
+On macOS and Linux:
+
 ```sh
 sha256sum -c SHA256SUMS          # macOS: shasum -a 256 -c SHA256SUMS
 mkdir -p ~/.local/bin
@@ -72,6 +74,10 @@ install -m 755 wim.mjs ~/.local/bin/wim
 
 `~/.local/bin` must be on your `PATH` (`echo "$PATH"`); if it is not, add
 `export PATH="$HOME/.local/bin:$PATH"` to your shell's start-up file and open a new terminal.
+
+On Windows, in PowerShell, compare `(Get-FileHash wim.mjs -Algorithm SHA256).Hash` with the
+`wim.mjs` line in `SHA256SUMS` (the case of the letters aside), keep the file in a folder of your
+choice and run it as `node <folder>\wim.mjs`.
 
 Or run `node wim.mjs` wherever these docs say `wim`. [Verify a download](#verify-a-download)
 checks its signature too.
@@ -184,8 +190,9 @@ repository, and that identity is what the commands below check.
    Claude Code profile has its own) is a separate device to take out in step 2.
 2. Take the device out of its mesh. If the mesh is only yours, `wim mesh delete` on an admin device
    deletes all of it at the relay ([first run, step 12](first-run.md#12-deleting-a-mesh)). For a mesh that stays, run
-   `wim devices revoke <name>` on an admin device for every device this machine holds;
-   revocation is permanent. Only then delete the directories.
+   `wim devices revoke <name> --mesh <mesh>` on an admin device for every device this machine
+   holds, in every mesh it is in (`wim status` on each device lists its meshes); revocation is
+   permanent. Only then delete the directories.
 3. If you used the signer, `wim signer autostart disable` removes its login item and any passphrase
    it kept in the keyring, and `wim signer stop` stops a signer that is running.
 4. Remove the agent integrations:

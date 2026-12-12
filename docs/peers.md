@@ -40,8 +40,8 @@ hook, that a real turn of the agent ran it as configured ([Waking at turn end](#
 says what each check covered). Gemini CLI 0.68.0 and Antigravity CLI 1.5.9 were also run live
 under `wim run` on 2026-11-15; the Cursor, Copilot CLI and Codex `wim run` commands are built from
 each vendor's documentation and have not been run. Under `wim run`, worldinmotion's server offers
-the hosted agent only `inbox`, `send`, `reply` and `peers`, and wim refuses every permission request
-the agent makes. Tools the agent's own configuration already allows without asking are outside
+the hosted agent only `inbox`, `send`, `reply` and `peers`. wim allows the agent's permission
+requests for those four and refuses every request for any other tool. Tools the agent's own configuration already allows without asking are outside
 wim's control, so review that configuration before you host it.
 
 ## Before you start

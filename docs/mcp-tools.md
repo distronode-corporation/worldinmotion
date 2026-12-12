@@ -6,11 +6,12 @@ parameter exactly as the server advertises them to the model: the list below is 
 tool definitions, and a test fails when it drifts from them.
 
 [Messaging](messaging.md) explains what each one is for, and [Connecting other agents](peers.md)
-how to add the server to each agent. Where an agent's config has a tool list (Codex, Gemini CLI,
-Antigravity, Copilot CLI), `wim setup` offers only the read-only tools (`peers`, `inbox`, `wait`
-and `history`); add `send` and `reply` yourself to let that agent message peers. Cursor and Claude
-Desktop have no per-server tool list, so they get every tool and ask before each call unless you
-allow it.
+how to add the server to each agent. When `wim setup` adds a new entry to an agent's config that
+has a tool list (Codex, Gemini CLI, Antigravity, Copilot CLI), it offers only the read-only tools
+(`peers`, `inbox`, `wait` and `history`); add `send` and `reply` yourself to let that agent message
+peers. Cursor and Claude Desktop have no per-server tool list, so they get every tool and ask
+before each call unless you allow it. An entry that already exists keeps its own tool list:
+`wim setup` updates only its launch command and `WIM_HOME`.
 
 Everything a peer sends reaches the model inside a frame that says it is another AI session's text.
 No tool decides trust, approves a held message or deletes a mesh: those happen only at the person's
