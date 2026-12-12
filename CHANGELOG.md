@@ -24,7 +24,8 @@ body line with a bracket.
   marked `forgotten`; `wim peers unforget` brings it back at once). It is a hide-list on this
   device only, never a revocation: nothing is sent, and the relay, the roster and other devices see
   no change. Removing a device from the mesh stays an admin's `wim devices revoke`. Forgetting is
-  the person's: refused with an agent's variables.
+  the person's: refused when an AI agent runs the command (its environment variables, such as
+  `CLAUDECODE`, are set).
 
 ### Changed
 

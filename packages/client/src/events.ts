@@ -338,9 +338,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   async function snapshot(): Promise<void> {
     // Offline, the snapshot is what this session last knew; it never waits for the relay.
     const online = s.link?.isOpen === true;
-    forgotten = await hideList.read();
-    forgottenJson = JSON.stringify(forgotten);
-    const rows = shownRows(await peerRows());
+    const all = await peerRows();
     const leaseRows = online ? await s.listLeases().catch(() => []) : [];
     held = await heldNow();
     const heldRows = [...held.values()].map((h) => h.row);
@@ -348,7 +346,6 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     joins = remember(joinRows, joinKey);
     const devs = await deviceRows();
     devices = remember(devs, (r) => r["id"] as string);
-    peers = remember(rows.map(sessionRow), (r) => r["address"] as string);
     leases = remember(leaseRows, (l) => l.name);
     // Running pauses on disk count as paused peers too (from before this process started, or in
     // another session), and so do breaker holds an older client wrote without a pause file.
@@ -359,6 +356,12 @@ export async function runEvents(d: EventsDeps): Promise<void> {
       const peer = h.row["from"] as string;
       if (h.row["reason"] === "breaker" && !paused.has(peer)) paused.set(peer, pausedFromHold(h.row));
     }
+    // The hide-list is read last, and the rows filtered with it in the same turn as the emit, so a
+    // forget another process made meanwhile is never published with rows from before it.
+    forgotten = await hideList.read();
+    forgottenJson = JSON.stringify(forgotten);
+    const rows = shownRows(all);
+    peers = remember(rows.map(sessionRow), (r) => r["address"] as string);
     synced = true;
     emit("snapshot", { devices: devs, sessions: rows.map(sessionRow), rooms: roomsOf(rows), leases: leaseRows, held: heldRows, breakers: [...paused.values()], joins: joinRows, forgotten });
   }
@@ -380,6 +383,15 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     forgottenJson = text;
     emit("forgotten", { entries: next });
     if (synced) peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
+    else {
+      // Between connections no row is added (the snapshot after `open` brings them), but a row the
+      // UI holds that is now hidden still leaves at once.
+      for (const p of s.knownPeers()) {
+        if (!peers.has(p.address) || !isForgotten(p, next)) continue;
+        peers.delete(p.address);
+        emit("peer", { address: p.address, removed: true });
+      }
+    }
   }
 
   /** Emits rows that are new or changed since the last look, and `removed` for rows now gone. */
@@ -625,6 +637,9 @@ export async function runEvents(d: EventsDeps): Promise<void> {
       case "unforget": {
         const i = a as z.infer<(typeof Args)["unforget"]>;
         if ((i.address === undefined) === (i.device === undefined)) throw new RequestError("input", "unforget takes address or device, exactly one");
+        // Each in its own shape, so a bare name is never read as a device.
+        if (i.address !== undefined && !i.address.includes("@")) throw new RequestError("input", "address is name@device");
+        if (i.device?.includes("@") === true) throw new RequestError("input", "device is a device name, without @");
         const restored = await hideList.unforget(i.address ?? i.device!);
         await forgottenPass();
         return { restored };

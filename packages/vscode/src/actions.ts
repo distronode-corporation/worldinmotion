@@ -448,7 +448,7 @@ export async function forgetDevice(d: Deps, arg: unknown): Promise<void> {
     const online = Array.isArray(result.online) ? (result.online as unknown[]).map(String) : [];
     void vscode.window.showInformationMessage(
       notice(
-        `worldinmotion: forgot ${hidden} offline ${hidden === 1 ? "session" : "sessions"} of ${node.name} on this device.${online.length === 0 ? "" : ` Still listed, because online: ${online.join(", ")}.`}${result.in_roster === true ? ` ${revoke}` : ""}`,
+        `worldinmotion: forgot ${hidden} offline ${hidden === 1 ? "session" : "sessions"} of ${node.name} on this device.${result.in_roster === true ? ` ${revoke}` : ""}${online.length === 0 ? "" : ` Still listed, because online: ${online.join(", ")}.`}`,
       ),
     );
   } catch (e) {
@@ -478,7 +478,13 @@ export async function bringBack(d: Deps): Promise<void> {
       return;
     }
   }
-  void vscode.window.showInformationMessage(notice(`worldinmotion: listed again: ${back.length === 0 ? "none (already back)" : back.join(", ")}.`));
+  void vscode.window.showInformationMessage(
+    notice(
+      back.length === 0
+        ? "worldinmotion: none of them was still forgotten."
+        : `worldinmotion: no longer forgotten: ${back.join(", ")}. The Mesh view lists each unless the worldinmotion.hideOfflineAfterDays setting leaves it out for its age.`,
+    ),
+  );
 }
 
 /** A comparison code as the person may type it: 10 letters and digits, with or without the dash. */

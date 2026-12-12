@@ -327,12 +327,12 @@
         },
         {
           "command": "worldinmotion.resume",
-          "when": "view == worldinmotion.mesh && viewItem == session.paused",
+          "when": "view == worldinmotion.mesh && viewItem =~ /^session\\.paused(\\.offline)?$/",
           "group": "inline@1"
         },
         {
           "command": "worldinmotion.resume",
-          "when": "view == worldinmotion.mesh && viewItem == session.paused",
+          "when": "view == worldinmotion.mesh && viewItem =~ /^session\\.paused(\\.offline)?$/",
           "group": "breaker@1"
         },
         {
@@ -342,7 +342,7 @@
         },
         {
           "command": "worldinmotion.forgetSession",
-          "when": "view == worldinmotion.mesh && viewItem == session.offline",
+          "when": "view == worldinmotion.mesh && viewItem =~ /^session(\\.paused)?\\.offline$/",
           "group": "forget@1"
         },
         {

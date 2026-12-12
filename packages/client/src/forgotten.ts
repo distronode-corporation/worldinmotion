@@ -34,7 +34,10 @@ function isForgottenEntry(x: unknown): x is Forgotten {
   );
 }
 
-/** Whether `e` hides `p`: the same session, still offline since the period it was forgotten in. */
+/** How long an entry whose session the relay no longer lists is kept, in case the list read was stale. */
+export const FORGOTTEN_ABSENT_KEEP_MS = 30 * 24 * 60 * 60_000;
+
+/** Whether `e` hides `p`: the same session (sids compared only when both have one), still offline since the period it was forgotten in. */
 export function hides(e: Forgotten, p: Peer): boolean {
   return p.status === "offline" && p.address === e.address && (e.sid === undefined || p.sid === undefined || p.sid === e.sid) && p.since <= e.since;
 }
@@ -124,7 +127,7 @@ export class ForgottenList {
     }
     if (raw === undefined) return { list: [], damaged: false };
     const list = (raw as { sessions?: unknown } | null)?.sessions;
-    return Array.isArray(list) && list.every(isForgottenEntry) ? { list, damaged: false } : { list: [], damaged: true };
+    return (raw as { v?: unknown } | null)?.v === 1 && Array.isArray(list) && list.every(isForgottenEntry) ? { list, damaged: false } : { list: [], damaged: true };
   }
 
   /** The entries. A damaged file reads as none: everything is shown. */
@@ -134,14 +137,22 @@ export class ForgottenList {
 
   /**
    * Forgets `rows` (offline sessions listed now), each in place of any entry for its address.
-   * `current` is the relay's whole list: an entry that hides none of it is dropped, since it can
-   * never hide anything again (a session that comes back gets a newer `since`).
+   * `current` is a list of the relay's rows, possibly one this process cached while disconnected,
+   * so it drops only what that list proves can never hide anything again: an entry whose address
+   * is now held by another session, or whose session went offline again since (a newer `since`
+   * only moves forward). An entry whose session the list lacks is kept, unless it was forgotten
+   * more than FORGOTTEN_ABSENT_KEEP_MS ago.
    */
   forget(rows: readonly Peer[], current: readonly Peer[], device = false): Promise<Forgotten[]> {
     return this.change((list) => {
       const at = this.now();
       const added = rows.map((p): Forgotten => ({ address: p.address, ...(p.sid === undefined ? {} : { sid: p.sid }), since: p.since, at, ...(device ? { device: true as const } : {}) }));
-      const kept = [...list.filter((e) => !rows.some((p) => p.address === e.address)), ...added].filter((e) => current.some((p) => hides(e, p)));
+      const spent = (e: Forgotten): boolean => {
+        const row = current.find((p) => p.address === e.address);
+        if (row === undefined) return at - e.at > FORGOTTEN_ABSENT_KEEP_MS;
+        return (e.sid !== undefined && row.sid !== undefined && row.sid !== e.sid) || (row.status === "offline" && row.since > e.since);
+      };
+      const kept = [...list.filter((e) => !rows.some((p) => p.address === e.address) && !spent(e)), ...added];
       return { list: kept, out: added };
     });
   }

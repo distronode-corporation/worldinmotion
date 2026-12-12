@@ -364,7 +364,8 @@ Forgetting is a hide-list on this device, in `meshes/<mesh>/forgotten.json`:
 - **A forgotten session that comes back online is listed again.** An entry holds the session's
   address, its sid when the relay gave one, and the `since` of the offline row it hid (when the
   session went offline, by the relay's clock). It hides a row only while that row is offline, with
-  the same address and sid, and a `since` no later than the entry's: the one offline period it was
+  the same address (and the same sid, compared only when both have one), and a `since` no later
+  than the entry's: the one offline period it was
   forgotten in. A session that reconnects is listed at once, and when it goes offline again it has
   a newer `since`, so it stays listed until the person forgets it again. No clock of this device is
   compared with the relay's.
@@ -387,9 +388,11 @@ Forgetting is a hide-list on this device, in `meshes/<mesh>/forgotten.json`:
   true }` list forgotten sessions too, marked `forgotten`. Nothing that sends or routes reads the
   list: it is a view, not a block list.
 - **The file.** Written atomically under a lock beside it (`forgotten.json.lock`), so the CLI,
-  sessions and the events process never lose each other's changes. Each write also drops entries
-  that hide nothing any more (their session came back, or the relay forgot it), so the file never
-  holds more entries than the relay lists sessions. Readers read it on every listing (the events
+  sessions and the events process never lose each other's changes. A forget also drops entries the
+  peer list it read proves spent: another session holds the address now, or the session went
+  offline again since (its `since` is newer, and a `since` only moves forward). That list may be
+  one the events process cached while disconnected, so an entry whose session it lacks is not
+  taken as forgotten by the relay; it is dropped once it is 30 days old. Readers read it on every listing (the events
   process on each poll, and it emits a `forgotten` event when the list changes). A damaged file
   reads as empty, everything shown, and a forget never writes over it: it fails, naming the file.
 

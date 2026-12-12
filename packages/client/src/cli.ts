@@ -261,7 +261,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim join <code> [--name <device>]
   wim devices [list | trust <name>|--all [--relayed] | untrust <name>|--all | revoke <name> | promote <name>]
   wim devices pending | wim devices admit <name> <code>
-  wim peers [--all] | wim peers forget <name@device> | --device <name> | wim peers unforget <name@device | device>
+  wim peers [--all] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
   wim send <to> <text...> [--allow-secret] [--as <name> [--take]] [--wait <30s> | --wait-idle [--timeout 12h]]
   wim wait-idle <address,...> [--any] [--timeout 12h] [--json] [--as <name> [--take]]
   wim ping <address,...> | --all [--timeout 5s]

@@ -81,7 +81,7 @@ Commands, in the editor and explorer context menus and the command palette:
 | Approve / Refuse | Opens the held-set dialog: everything held from that sender, then all of it or only the row you started from. |
 | Trust / Trust (including relayed text) / Untrust | On a device in the Mesh view; asks you to confirm the new policy first. |
 | Resume | On a session the breaker paused. |
-| Forget Session / Forget Device | On an offline session, or a device, in the Mesh view; asks you to confirm first. Hides it from this device's lists only (the Mesh view, `wim peers`, the agents' `peers` tool), until it comes back online. Nothing is revoked. |
+| Forget Session / Forget Device | On an offline session, or a device, in the Mesh view; asks you to confirm first. Forget Session hides that session; Forget Device hides the device's offline sessions, and its online ones stay listed. Each hidden session is left out of this device's lists only (the Mesh view, `wim peers`, the agents' `peers` tool) until it comes back online. Nothing is revoked. |
 | Bring Back Forgotten Sessions... | Lists again the forgotten sessions you pick. |
 | Show Client Log / Restart Client | The client's log lines, and a fresh start. |
 | Show Activity / Refresh | Opens the Activity view; reads the mesh again. |

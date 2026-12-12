@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { revokeDevice } from "../src/admin.ts";
 import { ClientError, MeshSession } from "../src/client.ts";
 import { runEvents } from "../src/events.ts";
-import { deviceForgotLines, deviceToForget, FORGET_IS_LOCAL, ForgottenList, hides, isForgotten, sessionForgotLines, sessionToForget, type Forgotten } from "../src/forgotten.ts";
+import { deviceForgotLines, deviceToForget, FORGET_IS_LOCAL, FORGOTTEN_ABSENT_KEEP_MS, ForgottenList, hides, isForgotten, sessionForgotLines, sessionToForget, type Forgotten } from "../src/forgotten.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
 
@@ -102,23 +102,37 @@ describe("the forgotten.json file", () => {
     expect(await l.read()).toEqual([]);
     const a = peer("a@two", { sid: "S1" });
     const b = peer("b@two");
-    const c = peer("c@three");
+    const c = peer("c@three", { sid: "S3" });
     expect(await l.forget([a], [a, b, c])).toEqual([{ address: "a@two", sid: "S1", since: 1000, at: 100 }]);
     await l.forget([b, c], [a, b, c], true);
     expect((await l.read()).map((e) => [e.address, e.device])).toEqual([["a@two", undefined], ["b@two", true], ["c@three", true]]);
-    // Forgetting again replaces the entry; one whose session came back online is dropped.
+    // Forgetting again replaces the entry. One whose session is online is kept (a cached list
+    // could be stale); one whose session went offline again since is dropped.
     await l.forget([peer("b@two", { since: 2000 })], [{ ...a, status: "idle" }, peer("b@two", { since: 2000 }), c]);
-    expect((await l.read()).map((e) => [e.address, e.since])).toEqual([["c@three", 1000], ["b@two", 2000]]);
+    expect((await l.read()).map((e) => [e.address, e.since])).toEqual([["a@two", 1000], ["c@three", 1000], ["b@two", 2000]]);
+    await l.forget([], [{ ...a, since: 1500 }, peer("b@two", { since: 2000 }), c]);
+    expect((await l.read()).map((e) => e.address)).toEqual(["c@three", "b@two"]);
+    // Another session holds the address now: spent. A session the list lacks is kept while recent.
+    await l.forget([], [peer("b@two", { since: 2000 }), peer("c@three", { sid: "OTHER" })]);
+    expect((await l.read()).map((e) => e.address)).toEqual(["b@two"]);
+    await l.forget([], []);
+    expect((await l.read()).map((e) => e.address)).toEqual(["b@two"]);
     expect(JSON.parse(await fs.readFile(path, "utf8"))).toMatchObject({ v: 1 });
     expect(await l.unforget("nobody@x")).toEqual([]);
-    expect(await l.unforget("three")).toEqual(["c@three"]);
-    expect(await l.unforget("b@two")).toEqual(["b@two"]);
+    expect(await l.unforget("two")).toEqual(["b@two"]);
+    expect(await l.read()).toEqual([]);
+    await l.forget([a], [a]);
+    expect(await l.unforget("a@two")).toEqual(["a@two"]);
+    // An entry the list lacks goes once it is older than the keep window.
+    await l.forget([a], [a]);
+    const later = new ForgottenList(path, FS, () => 10_000 + FORGOTTEN_ABSENT_KEEP_MS);
+    await later.forget([], []);
     expect(await l.read()).toEqual([]);
   });
 
   it("reads a damaged file as empty and never writes over it", async () => {
     const { path, l } = await list();
-    for (const text of ["not json", "[]", '{"sessions":{}}', '{"sessions":[{"address":"a@b","since":1}]}', '{"sessions":[{"address":"a@b","since":1,"at":2,"device":false}]}', '{"sessions":[{"address":"bad","since":1,"at":2}]}', '{"sessions":[{"address":"a@b","sid":1,"since":1,"at":2}]}', "null"]) {
+    for (const text of ["not json", "[]", '{"sessions":[]}', '{"v":2,"sessions":[]}', '{"v":1,"sessions":[null]}', '{"v":1,"sessions":[7]}', '{"v":1,"sessions":[{"address":"a@b","since":1.5,"at":2}]}', '{"sessions":{}}', '{"sessions":[{"address":"a@b","since":1}]}', '{"sessions":[{"address":"a@b","since":1,"at":2,"device":false}]}', '{"sessions":[{"address":"bad","since":1,"at":2}]}', '{"sessions":[{"address":"a@b","sid":1,"since":1,"at":2}]}', "null"]) {
       await fs.writeFile(path, text);
       expect(await l.read()).toEqual([]);
       await expect(l.forget([peer("a@b")], [peer("a@b")])).rejects.toThrow(/is damaged; it is left as it is/);
@@ -237,7 +251,7 @@ describe("wim peers forget", () => {
     for (const args of [["nope"], ["list", "x"], ["--device", "x"], ["forget"], ["forget", "a@b", "--device", "b"], ["forget", "a@b", "c@d"], ["unforget"], ["unforget", "a@b", "--device", "b"]]) {
       const t = term(devices[0]!.root, relay);
       expect(await run(t, "peers", ...args)).toBe(1);
-      expect(said(t)).toMatch(/usage: wim peers \[--all\] \| wim peers forget <name@device> \| --device <name> \| wim peers unforget/);
+      expect(said(t)).toMatch(/usage: wim peers \[--all\] \| wim peers forget <name@device> \| wim peers forget --device <name> \| wim peers unforget/);
     }
   });
 });
@@ -323,6 +337,8 @@ describe("forgetting through wim events", () => {
     // Bringing back is not the person's alone, and takes exactly one of address or device.
     expect(await e.request("unforget", {})).toMatchObject({ ok: false, error: { code: "input" } });
     expect(await e.request("unforget", { address: "a@b", device: "b" })).toMatchObject({ ok: false, error: { code: "input" } });
+    expect(await e.request("unforget", { address: "two" })).toMatchObject({ ok: false, error: { code: "input", message: "address is name@device" } });
+    expect(await e.request("unforget", { device: "old@two" })).toMatchObject({ ok: false, error: { code: "input" } });
     expect(await e.request("unforget", { address: "old@two" })).toMatchObject({ ok: true, result: { restored: ["old@two"] } });
     await until(() => e.of("peer").some((p) => p["address"] === "old@two" && p["status"] === "offline"));
     expect(await e.request("unforget", { device: "two" })).toMatchObject({ ok: true, result: { restored: ["gone@two"] } });
@@ -371,14 +387,16 @@ describe("forgetting through wim events", () => {
     relay.dropAll();
     await until(() => e.of("connection").some((c) => c["state"] === "closed"), 5000, "closed");
     const peerLines = e.of("peer").length;
-    // Another process forgets while this one is not synced: the list comes, no peer line.
+    // Another process forgets while this one is not synced: the list comes, and the row leaves.
     const files = new MeshFiles(devices[0]!.home.meshDir(mesh), FS);
     const row = rows.find((p) => p.address === "old@two")!;
     await new ForgottenList(files.forgottenPath, FS, Date.now).forget([row], rows);
     await until(() => e.of("forgotten").length === 1, 5000, "forgotten event");
-    expect(e.of("peer").length).toBe(peerLines);
+    // The row the UI holds leaves at once; no other peer line comes until the next snapshot.
+    expect(e.of("peer").slice(peerLines)).toEqual([expect.objectContaining({ type: "peer", address: "old@two", removed: true })]);
     // A forget from what this session last knew.
     expect(await e.request("forget-session", { address: "gone@two" })).toMatchObject({ ok: true, result: { address: "gone@two" } });
+    expect(e.of("peer").at(-1)).toMatchObject({ address: "gone@two", removed: true });
   }, 20_000);
 
   it("refuses to forget with an agent's variables, but brings back", async () => {

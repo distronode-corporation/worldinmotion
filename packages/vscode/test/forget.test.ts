@@ -72,6 +72,9 @@ describe("the forgotten rows in the protocol and the store", () => {
     expect(v.getTreeItem(nodes.session("tester@buildbox")).contextValue).toBe("session.offline");
     expect(v.getTreeItem(nodes.session("vscode@laptop")).contextValue).toBe("session");
     expect(v.getTreeItem(nodes.session("reviewer@laptop")).contextValue).toBe("session");
+    // Paused by the breaker and offline: both Resume and Forget Session apply.
+    s.apply({ type: "breaker", at: NOW, peer: "tester@buildbox", state: "tripped" });
+    expect(v.getTreeItem(nodes.session("tester@buildbox")).contextValue).toBe("session.paused.offline");
   });
 });
 
@@ -119,7 +122,7 @@ describe("Forget Device", () => {
     expect((ask.options as { detail: string }).detail).toContain("an admin runs wim devices revoke buildbox");
     expect(calls).toEqual([{ op: "forget-device", args: { device: "buildbox" } }]);
     expect(last()!.message).toBe(
-      "worldinmotion: forgot 1 offline session of buildbox on this device. Still listed, because online: coder@buildbox. It stays in the mesh's roster: to remove it from the mesh, an admin runs wim devices revoke buildbox.",
+      "worldinmotion: forgot 1 offline session of buildbox on this device. It stays in the mesh's roster: to remove it from the mesh, an admin runs wim devices revoke buildbox. Still listed, because online: coder@buildbox.",
     );
   });
 
@@ -170,7 +173,7 @@ describe("Bring Back Forgotten Sessions...", () => {
       { op: "unforget", args: { address: "a@attic" } },
       { op: "unforget", args: { address: "z@attic" } },
     ]);
-    expect(last()!.message).toBe("worldinmotion: listed again: a@attic.");
+    expect(last()!.message).toBe("worldinmotion: no longer forgotten: a@attic. The Mesh view lists each unless the worldinmotion.hideOfflineAfterDays setting leaves it out for its age.");
     await actions.bringBack(d);
     await actions.bringBack(d);
     expect(calls.length).toBe(2);
@@ -181,7 +184,7 @@ describe("Bring Back Forgotten Sessions...", () => {
     const { d } = deps(s, async () => ({ restored: [] }));
     fake.state.quickPickAnswers.push((items) => items);
     await actions.bringBack(d);
-    expect(last()!.message).toBe("worldinmotion: listed again: none (already back).");
+    expect(last()!.message).toBe("worldinmotion: none of them was still forgotten.");
     const failing = deps(s, async () => Promise.reject(new RequestError("damaged", "the file is damaged")));
     fake.state.quickPickAnswers.push((items) => items);
     await actions.bringBack(failing.d);

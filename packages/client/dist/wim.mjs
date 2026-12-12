@@ -128881,6 +128881,7 @@ function isForgottenEntry(x2) {
   const e6 = x2;
   return typeof e6 === "object" && e6 !== null && sessionAddressSchema.safeParse(e6.address).success && (e6.sid === void 0 || typeof e6.sid === "string") && Number.isSafeInteger(e6.since) && Number.isSafeInteger(e6.at) && (e6.device === void 0 || e6.device === true);
 }
+var FORGOTTEN_ABSENT_KEEP_MS = 30 * 24 * 60 * 6e4;
 function hides(e6, p3) {
   return p3.status === "offline" && p3.address === e6.address && (e6.sid === void 0 || p3.sid === void 0 || p3.sid === e6.sid) && p3.since <= e6.since;
 }
@@ -128945,7 +128946,7 @@ var ForgottenList = class {
     }
     if (raw === void 0) return { list: [], damaged: false };
     const list4 = raw?.sessions;
-    return Array.isArray(list4) && list4.every(isForgottenEntry) ? { list: list4, damaged: false } : { list: [], damaged: true };
+    return raw?.v === 1 && Array.isArray(list4) && list4.every(isForgottenEntry) ? { list: list4, damaged: false } : { list: [], damaged: true };
   }
   /** The entries. A damaged file reads as none: everything is shown. */
   async read() {
@@ -128953,14 +128954,22 @@ var ForgottenList = class {
   }
   /**
    * Forgets `rows` (offline sessions listed now), each in place of any entry for its address.
-   * `current` is the relay's whole list: an entry that hides none of it is dropped, since it can
-   * never hide anything again (a session that comes back gets a newer `since`).
+   * `current` is a list of the relay's rows, possibly one this process cached while disconnected,
+   * so it drops only what that list proves can never hide anything again: an entry whose address
+   * is now held by another session, or whose session went offline again since (a newer `since`
+   * only moves forward). An entry whose session the list lacks is kept, unless it was forgotten
+   * more than FORGOTTEN_ABSENT_KEEP_MS ago.
    */
   forget(rows, current, device = false) {
     return this.change((list4) => {
       const at = this.now();
       const added = rows.map((p3) => ({ address: p3.address, ...p3.sid === void 0 ? {} : { sid: p3.sid }, since: p3.since, at, ...device ? { device: true } : {} }));
-      const kept = [...list4.filter((e6) => !rows.some((p3) => p3.address === e6.address)), ...added].filter((e6) => current.some((p3) => hides(e6, p3)));
+      const spent = (e6) => {
+        const row2 = current.find((p3) => p3.address === e6.address);
+        if (row2 === void 0) return at - e6.at > FORGOTTEN_ABSENT_KEEP_MS;
+        return e6.sid !== void 0 && row2.sid !== void 0 && row2.sid !== e6.sid || row2.status === "offline" && row2.since > e6.since;
+      };
+      const kept = [...list4.filter((e6) => !rows.some((p3) => p3.address === e6.address) && !spent(e6)), ...added];
       return { list: kept, out: added };
     });
   }
@@ -129332,9 +129341,7 @@ async function runEvents(d5) {
   }
   async function snapshot() {
     const online = s3.link?.isOpen === true;
-    forgotten = await hideList.read();
-    forgottenJson = JSON.stringify(forgotten);
-    const rows = shownRows(await peerRows());
+    const all = await peerRows();
     const leaseRows = online ? await s3.listLeases().catch(() => []) : [];
     held2 = await heldNow();
     const heldRows = [...held2.values()].map((h6) => h6.row);
@@ -129342,7 +129349,6 @@ async function runEvents(d5) {
     joins = remember(joinRows, joinKey);
     const devs = await deviceRows2();
     devices2 = remember(devs, (r6) => r6["id"]);
-    peers2 = remember(rows.map(sessionRow), (r6) => r6["address"]);
     leases = remember(leaseRows, (l3) => l3.name);
     for (const p3 of await listAllPauses(d5.mesh, d5.env, d5.now())) {
       if (!paused.has(p3.from)) paused.set(p3.from, { peer: p3.from, at: p3.at, reason: p3.rule, until: p3.until, auto: p3.auto });
@@ -129351,6 +129357,10 @@ async function runEvents(d5) {
       const peer = h6.row["from"];
       if (h6.row["reason"] === "breaker" && !paused.has(peer)) paused.set(peer, pausedFromHold(h6.row));
     }
+    forgotten = await hideList.read();
+    forgottenJson = JSON.stringify(forgotten);
+    const rows = shownRows(all);
+    peers2 = remember(rows.map(sessionRow), (r6) => r6["address"]);
     synced = true;
     emit("snapshot", { devices: devs, sessions: rows.map(sessionRow), rooms: roomsOf(rows), leases: leaseRows, held: heldRows, breakers: [...paused.values()], joins: joinRows, forgotten });
   }
@@ -129365,6 +129375,13 @@ async function runEvents(d5) {
     forgottenJson = text2;
     emit("forgotten", { entries: next });
     if (synced) peers2 = diff("peer", shownRows(s3.knownPeers()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
+    else {
+      for (const p3 of s3.knownPeers()) {
+        if (!peers2.has(p3.address) || !isForgotten(p3, next)) continue;
+        peers2.delete(p3.address);
+        emit("peer", { address: p3.address, removed: true });
+      }
+    }
   }
   function diff(kind, rows, key3, last, gone) {
     const next = /* @__PURE__ */ new Map();
@@ -129568,6 +129585,8 @@ async function runEvents(d5) {
       case "unforget": {
         const i6 = a5;
         if (i6.address === void 0 === (i6.device === void 0)) throw new RequestError("input", "unforget takes address or device, exactly one");
+        if (i6.address !== void 0 && !i6.address.includes("@")) throw new RequestError("input", "address is name@device");
+        if (i6.device?.includes("@") === true) throw new RequestError("input", "device is a device name, without @");
         const restored = await hideList.unforget(i6.address ?? i6.device);
         await forgottenPass();
         return { restored };
@@ -145977,7 +145996,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim join <code> [--name <device>]
   wim devices [list | trust <name>|--all [--relayed] | untrust <name>|--all | revoke <name> | promote <name>]
   wim devices pending | wim devices admit <name> <code>
-  wim peers [--all] | wim peers forget <name@device> | --device <name> | wim peers unforget <name@device | device>
+  wim peers [--all] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
   wim send <to> <text...> [--allow-secret] [--as <name> [--take]] [--wait <30s> | --wait-idle [--timeout 12h]]
   wim wait-idle <address,...> [--any] [--timeout 12h] [--json] [--as <name> [--take]]
   wim ping <address,...> | --all [--timeout 5s]
