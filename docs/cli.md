@@ -144,10 +144,10 @@ wim ci list | wim ci remove <n>
 wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
 ```
 
-### `wim a`
+### `wim a2a`
 
 ```text
-undefined
+wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>
 ```
 
 ### `wim alerts`
@@ -235,7 +235,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--allow-agent-passphrase` | agent, signer | signer: accept a passphrase from an agent's shell (refused by default) |
 | `--allow-secret` | send | send this one message even though it looks like a credential; only for a person at their own terminal |
 | `--any` | wait-idle | end the wait when any one address finishes, not all |
-| `--as` | agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | run as this session name instead of the command's default (`cli`, `bot`, `ci`, `alerts`, ...) |
+| `--as` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | run as this session name instead of the command's default (`cli`, `bot`, `ci`, `alerts`, `a2a`, ...) |
 | `--ask-gui` | agent, signer | signer: ask for the passphrase in a dialog of its own |
 | `--auth` | agent | agent init: how the privileged runner signs in to Anthropic, `api-key` or `wif` (Workload Identity Federation) |
 | `--auto` | invite | invite: admit the first device that uses the code, with no comparison code (for an unattended machine you control); never trusts it |
@@ -283,7 +283,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--session` | history | history: only this session's items |
 | `--sudoers` | agent | agent doctor: the sudoers file to check |
 | `--tag` | ci | ci allow: the tag a rule takes; a pattern may end in one `*` |
-| `--take` | agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | with `--as`: take over an offline session of this device that holds the name, with its queue, held items and leases |
+| `--take` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | with `--as`: take over an offline session of this device that holds the name, with its queue, held items and leases |
 | `--text` | ci | ci notify: the notice's text |
 | `--timeout` | ping, send, wait-idle | how long to wait: wait-idle and send `--wait-idle` (default and most 12h), ping (default 5s) |
 | `--tls` | init, mesh, recover | the relay's TLS pin (SPKI SHA-256), for a LAN-mode relay with a self-signed certificate |

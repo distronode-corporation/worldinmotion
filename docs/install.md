@@ -66,8 +66,12 @@ and install it:
 
 ```sh
 sha256sum -c SHA256SUMS          # macOS: shasum -a 256 -c SHA256SUMS
+mkdir -p ~/.local/bin
 install -m 755 wim.mjs ~/.local/bin/wim
 ```
+
+`~/.local/bin` must be on your `PATH` (`echo "$PATH"`); if it is not, add
+`export PATH="$HOME/.local/bin:$PATH"` to your shell's start-up file and open a new terminal.
 
 Or run `node wim.mjs` wherever these docs say `wim`. [Verify a download](#verify-a-download)
 checks its signature too.
@@ -176,10 +180,12 @@ repository, and that identity is what the commands below check.
 [Terminal] On each machine:
 
 1. Run `wim doctor` and note the state directory it names, and any other device directories it
-   lists under it. That directory holds this device's keys.
+   lists under it. That directory holds this device's keys, and each other device directory (a
+   Claude Code profile has its own) is a separate device to take out in step 2.
 2. Take the device out of its mesh. If the mesh is only yours, `wim mesh delete` on an admin device
    deletes all of it at the relay ([first run, step 12](first-run.md#12-deleting-a-mesh)). For a mesh that stays, run
-   `wim devices revoke <name>` on an admin device; revocation is permanent.
+   `wim devices revoke <name>` on an admin device for every device this machine holds;
+   revocation is permanent. Only then delete the directories.
 3. If you used the signer, `wim signer autostart disable` removes its login item and any passphrase
    it kept in the keyring, and `wim signer stop` stops a signer that is running.
 4. Remove the agent integrations:

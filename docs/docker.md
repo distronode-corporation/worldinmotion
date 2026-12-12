@@ -132,10 +132,11 @@ curl -s https://relay.example.com/v1/info   # who may create, the limits, the of
 `relay.env` there first (it holds the key, so keep it private), then:
 
 ```sh
-WIM_KEY="$(sed -n 's/^WIM_CREATE_KEY=//p' relay.env)" \
-  wim setup --relay wss://relay.example.com --key-env WIM_KEY
+export WIM_KEY="$(sed -n 's/^WIM_CREATE_KEY=//p' relay.env)"
+wim setup --relay wss://relay.example.com --key-env WIM_KEY
 ```
 
+`WIM_KEY` stays set in that shell for the commands below; `unset WIM_KEY` when you are done.
 `wim init --relay wss://relay.example.com --key-env WIM_KEY` or
 `wim mesh create --relay wss://relay.example.com --key-env WIM_KEY` do the same without the
 guided steps. Devices that join with an invite need no key. To check the relay end to end
@@ -166,8 +167,18 @@ docker compose cp relay:/data ./relay-backup
 docker compose start relay
 ```
 
-To restore, stop the relay, copy the files back with `docker compose cp ./relay-backup/. relay:/data`,
-and start it.
+To restore, stop the relay, copy the files back, give them to the image's `node` user, and start
+it. A copied file keeps its owner from where it came, and the relay exits at start when it cannot
+write its database. The service drops every capability, so the one-off `chown` adds back only
+`CHOWN`:
+
+```sh
+docker compose stop relay
+docker compose cp ./relay-backup/. relay:/data
+docker compose run --rm --no-deps --user root --cap-add CHOWN --entrypoint chown relay -R node:node /data
+docker compose start relay
+docker compose ps                           # relay: healthy
+```
 
 ### Upgrade
 

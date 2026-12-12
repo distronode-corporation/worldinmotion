@@ -48,10 +48,13 @@ every create, and one whose settings are wrong does too and answers `/healthz` w
 on the hosted relay), run your own relay ([Docker](docker.md)) or delete meshes you no longer use
 (`wim mesh delete`).
 
-**Sessions stop with "unknown mesh" or "an admin deleted this mesh at the relay".** The mesh is
-gone from its relay: an admin deleted it, or nobody connected for the relay's idle time (30 days
-on the hosted relay). There is no undo. Run `wim mesh delete` to remove this device's copy, then
-create a new mesh and invite the devices again.
+**Sessions stop with "unknown mesh" or "an admin deleted this mesh at the relay".** Check the
+relay URL first: `wim status` names the relay this device uses, and a device pointed at the wrong
+relay (a typo, or an old address after you moved a self-hosted relay) also gets "unknown mesh",
+while its mesh still exists on the right one. Otherwise the mesh is gone from its relay: an admin deleted it,
+or nobody connected for the relay's idle time (30 days on the hosted relay). There is no undo.
+Only once the URL is confirmed, run `wim mesh delete` to remove this device's copy, then create a
+new mesh and invite the devices again.
 
 **The relay was unreachable for a while.** Sessions reconnect by themselves. Messages to sessions
 that were offline wait on the relay for up to 24 hours.
@@ -64,8 +67,8 @@ list` shows what is held.
 
 **`wim send` answers `held`.** The recipient's device has not trusted yours, or its loop breaker
 paused your device. The person there decides at their own terminal (`wim held`), in the VS Code
-Held view or in the Claude Code `/wim` pane. A `wim send --wait` keeps waiting and prints
-`delivered` once they approve.
+Held view or in the Claude Code `/wim` pane. `wim send <to> <text> --wait 30s` waits up to the
+time you give (at most 1h) and prints `delivered` if they approve within it.
 
 **`wim send` answers `queued`.** The session is offline. The relay keeps the message, sealed, for
 up to 24 hours, and the sender gets an `expired` receipt if nobody takes it.

@@ -56,7 +56,7 @@ describe("relative links in the repository's Markdown", () => {
       if (line.startsWith("```")) fenced = !fenced;
       const m = fenced ? null : /^#{1,6} (.*)$/.exec(line);
       if (m === null) continue;
-      const slug = m[1]!.trim().toLowerCase().replace(/<[^>]+>/g, "").replace(/[^\p{L}\p{N}_\- ]/gu, "").replace(/ /g, "-");
+      const slug = m[1]!.trim().toLowerCase().replace(/[^\p{L}\p{N}_\- ]/gu, "").replace(/ /g, "-");
       const n = seen.get(slug) ?? 0;
       seen.set(slug, n + 1);
       out.add(n === 0 ? slug : `${slug}-${n}`);
@@ -90,20 +90,34 @@ describe("docs/cli.md", () => {
   const source = read("packages/client/src/cli.ts");
   /** COMMAND_FLAGS and COMMON_FLAGS as cli.ts declares them: the flags each command takes. */
   const table = source.slice(source.indexOf("const COMMAND_FLAGS"), source.indexOf("\n};", source.indexOf("const COMMAND_FLAGS")));
-  const takes = new Map([...table.matchAll(/^ {2}"?([a-z-]+)"?: \[([^\]]*)\]/gm)].map((m) => [m[1]!, [...m[2]!.matchAll(/"([a-z-]+)"/g)].map((f) => f[1]!)]));
+  const takes = new Map([...table.matchAll(/^ {2}"?([a-z0-9-]+)"?: \[([^\]]*)\]/gm)].map((m) => [m[1]!, [...m[2]!.matchAll(/"([a-z-]+)"/g)].map((f) => f[1]!)]));
   const common = [.../const COMMON_FLAGS = \[([^\]]*)\]/.exec(source)![1]!.matchAll(/"([a-z-]+)"/g)].map((f) => f[1]!);
   /** Every command USAGE names, in its order: the word after `wim ` at a line's start or after `| `. */
-  const commands = [...new Set(USAGE.split("\n").flatMap((l) => l.trim().split("| ").flatMap((form) => (/^wim ([a-z-]+)/.exec(form) ?? []).slice(1))))];
+  const commands = [...new Set(USAGE.split("\n").flatMap((l) => l.trim().split("| ").flatMap((form) => (/^wim ([a-z][a-z0-9-]*)/.exec(form) ?? []).slice(1))))];
+
+  /**
+   * The usage lines for one command, as `commandUsage` in cli.ts builds them. cli.ts refuses names
+   * with digits, so `wim help a2a` answers "no command"; this copy accepts them so `a2a` is listed.
+   */
+  const usageOf = (command: string): string | undefined => {
+    const needle = `wim ${command}`;
+    const lines = USAGE.split("\n").filter((l) => l.trim().split("| ").some((form) => form === needle || form.startsWith(`${needle} `)));
+    return lines.length === 0 ? undefined : lines.map((l) => l.trim()).join("\n");
+  };
 
   it("finds the CLI's commands and flags", () => {
     expect(commands).toContain("setup");
+    expect(commands).toContain("a2a");
+    expect(takes.get("a2a")).toEqual(["as", "take"]);
+    for (const c of commands) expect(usageOf(c), c).toBeDefined();
+    for (const c of commands.filter((c) => /^[a-z-]+$/.test(c))) expect(usageOf(c)).toBe(commandUsage(c));
     expect(commands).toContain("agent");
     expect(takes.get("send")).toContain("wait-idle");
     expect(common).toEqual(["mesh", "help"]);
   });
 
   it("holds `wim help <command>` for every command", () => {
-    const want = commands.map((c) => `### \`wim ${c}\`\n\n\`\`\`text\n${commandUsage(c)!}\n\`\`\`\n`).join("\n");
+    const want = commands.map((c) => `### \`wim ${c}\`\n\n\`\`\`text\n${usageOf(c)!}\n\`\`\`\n`).join("\n");
     const block = generated("docs/cli.md", "commands", want);
     expect(block.have).toBe(block.want);
   });

@@ -32,7 +32,7 @@ terminal running the same commands with the extension's own client.
 - **At most 5 a process,** and one for each distinct error, so a bug that keeps recurring in a
   long-running `wim mcp` sends one report, not one each time.
 - **What a report holds:** the error's type and its message after scrubbing, the stack's function
-  names, file names (`wim.mjs`, never a directory) and line numbers, the wim version, the command
+  names, file names (`wim.mjs`, never a directory) and line and column numbers, the wim version, the command
   name (`send`, `mcp`), the OS family (`linux`, `darwin`, `win32`) and the Node version.
 - **What it does not:** message text, files, keys, invite and recovery codes, the mesh, device and
   session ids, addresses, room names, your user name, host name and home directory, the working

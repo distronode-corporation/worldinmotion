@@ -42,7 +42,9 @@ What worldinmotion protects, in a few lines each. The documents behind it:
 - **Forward secrecy, bounded.** Each device rotates a signed prekey daily and deletes each
   prekey's secret 72 hours after it expires, and every message is sealed to the recipient's
   current prekey with a fresh ephemeral key. A key file stolen later opens nothing sealed to its
-  device more than 120 hours earlier, and nothing the device sent. From 1.0 a device refuses v0.1
+  device more than 120 hours earlier, and nothing the device sent. The deletion is done by the
+  client, so the bound counts time the device's wim runs: a device left off keeps an expired
+  prekey's secret until it next starts and deletes it. From 1.0 a device refuses v0.1
   boxes by default (the format of v0.1 clients, without forward secrecy): it neither sends nor
   accepts one, so a relay that withholds prekeys cannot downgrade a send, and v0.1 clients are no
   longer reached. A message
