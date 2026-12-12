@@ -39,9 +39,10 @@ emit time, so a UI can sort and measure by it.
 |---|---|---|
 | `hello` | `version` (client version), `device` `{ name, id }`, `keys`: `local` (the key file is plaintext and this process holds the keys) or `signer` (they are in the signer, `wim signer`), `session` (this process's address), `relay` (host only), `mesh` (first 4 characters of the mesh id, then `…`) | First line, once. A client whose keys are encrypted and whose signer is not running, or locked, exits before `hello`, saying so on stderr. |
 | `connection` | `state`: `connecting`, `open` or `closed`; `detail?` (the last reason, as in CLI errors) | On every change. |
-| `snapshot` | `devices`, `sessions`, `rooms`, `leases`, `held`, `breakers`, `joins` (shapes below) | After each `open`, and in answer to a `snapshot` request. Replaces everything the UI holds. |
+| `snapshot` | `devices`, `sessions`, `rooms`, `leases`, `held`, `breakers`, `joins`, and from 1.3.0 `forgotten` (shapes below) | After each `open`, and in answer to a `snapshot` request. Replaces everything the UI holds. `sessions` (and `rooms`) leave out the sessions the person forgot on this device. |
 | `device` | one device row, or `{ name, id, removed: true }` | A roster or policy change, or a device revoked from the roster. |
-| `peer` | one session row, or `{ address, removed: true }` | Presence, card or room change for any session on the mesh, or a session that ended for good (the client sees it leave the relay's peer list). |
+| `peer` | one session row, or `{ address, removed: true }` | Presence, card or room change for any session on the mesh, or a session that ended for good (the client sees it leave the relay's peer list). A session the person forgets leaves the same way, and comes back as a plain row once it comes online again or is brought back (`unforget`). |
+| `forgotten` | `entries` (every forgotten row, shapes below) | From 1.3.0: the hide-list changed (this process's `forget-session`, `forget-device` or `unforget`, or another process's, seen on the next poll). Replaces the list the UI holds. |
 | `message` | one message row | A message sent or received by **any** session on this device (from local history, see below). |
 | `receipt` | `id`, `to`, `status`: `delivered`, `held`, `refused` or `expired` (the relay's receipt statuses) | A delivery status for a message this process sent. The frame carries no time of its own: the event's `at` is when the client received it. |
 | `held` | `op`: `add` or `remove`; `item` (one held row) | A message held for the person, or no longer held. |
@@ -59,6 +60,7 @@ emit time, so a UI can sort and measure by it.
 - **held:** `{ id, session, from, device, kind, at, preview, reason: "policy" | "breaker", set, set_title, ci?, pins?, file?: { name, size, mime }, pause?: { rule, count, limit, minutes, at, until, auto } }`. `pause` is the breaker pause a breaker hold was held under (from 0.1.9). From 0.2.0, `set` names the set the row is decided with (`device:<id>` per sending device, `ci:<rule id>` per CI rule, `ci-removed:<id>` for a notice whose rule was removed) and `set_title` who it is from; a CI notice adds `ci` (provider, repository, ref, workflow, event) and, when approving it pins its rule's ids, `pins`. A UI shows a whole set before the person decides it (SECURITY-MODEL section 7.2); a row without `set`, from an older client, is a set of its own. A row that changes in any field (its rule was removed, so its set changes, or pinned, so its `set_title` does) comes again as an `add`. The full text is not included: it is shown once the person approves.
 - **room:** `{ name, members: string[] }` (addresses, from the session rows' `rooms`).
 - **lease:** `{ name, holder (address), token (integer, the lease's fencing token), expires_at }`, as `listLeases` returns them.
+- **forgotten:** `{ address, sid?, since, at, device?: true }`: a session the person forgot on this device (design.md, Forgetting a session or a device). `since` is when it went offline, by the relay's clock: the entry hides it only while it is still offline since then, so it is listed again once it comes online. `at` is when it was forgotten, by this device's clock; `device` marks one forgotten with its device.
 - **join:** `{ name, id, invite, at, exp, own }`: a device that asked to join on invite `invite` at `at`, waiting until the invite's `exp`. Never its comparison code: the person reads that on the new device and types it (`admit`). `own` (from 0.2.0): the invite was made for one of the person's own devices, so admitting it trusts it; a UI says so where the person types the code.
 
 ### Where `message` events come from
@@ -84,6 +86,9 @@ successor.
 | `untrust` | `device` | `{ policy: "hold" }` |
 | `resume` | `peer` (address): lifts a breaker pause; `code?` (from 0.2.0) as for `approve` | `{ released }` |
 | `invite` | `exp?` (milliseconds the invite lives, 1 minute to 7 days, default 1 hour), `own?` (from 0.2.0: the person said the new device is one of theirs; kept in the invite's record on this device, never in the code, and the admit then sets `deliver` for it) | `{ code, invite, exp, full? }`: the invite code for the new device, its id, and when the code stops working. On a relay that keeps short codes, `code` is the short `wim2-` code (SPEC section 5), `exp` its end (at most an hour away, never past the invite's), and `full` the full `wim1_` code; elsewhere `code` is the full code and there is no `full`. Never auto-accepting. |
+| `forget-session` | `address` (`name@device`) | From 1.3.0: `{ address }`, once the session is hidden from this device's lists (`forgotten` and a `peer` `removed` event follow). Local only: nothing is revoked, and the relay, the roster and other devices see no change. Code `input` for a bare name (the message names each address it could mean), `not_found` when the relay does not list the address, `online` when the session is online, `self` for this process's own session, `refused` with an agent's variables. |
+| `forget-device` | `device` (its name) | From 1.3.0: `{ device, forgotten, online, in_roster }`: the addresses of its sessions now hidden (every one the relay lists as offline), those still listed because they are online, and whether the roster still holds the device. Forgetting never removes it from the roster: an admin runs `wim devices revoke <name>` for that, and a UI says so. Code `not_found` when neither the roster nor the relay's list knows the name, `self` for this device, `refused` with an agent's variables. |
+| `unforget` | `address` or `device` (exactly one) | From 1.3.0: `{ restored }`, the addresses brought back (none when nothing was forgotten under that name). |
 | `admit` | `device` (the waiting device's name), `code` (the comparison code the new device shows, as the person typed it) | `{ device, trusted }` (`trusted`, from 0.2.0: the invite was an `own` one, so the device is `deliver` here now; a UI says how to undo it); code `mismatch` when no waiting request from that name has that code, `not_found` when none waits |
 
 On a device whose keys are in the signer (from 0.2.0), `approve`, `refuse` and `resume` wait for
@@ -99,7 +104,7 @@ answers `not_found` without asking the signer. A resume of more than 1000 holds 
 Unknown `op`, bad `args` and unknown `v` answer `ok: false` with code `input`. A send the secrets
 check refuses answers code `refused`. There is no `allow_secret` here: skipping that check stays a
 person typing `wim send --allow-secret` at a terminal. `invite`, `admit`, `approve`, `refuse`,
-`resume`, `trust` and `untrust` answer `refused` when the events process runs with an agent's
+`resume`, `trust`, `untrust`, `forget-session` and `forget-device` answer `refused` when the events process runs with an agent's
 variables (`CLAUDECODE` and the others listed in SECURITY-MODEL.md section 7.2).
 
 ## Setup mode
@@ -126,8 +131,8 @@ answers code `setup`. Both are the person's: with an agent's variables they answ
   renders them as plain text only: no HTML, no Markdown, no links, no command URIs. The client
   still applies `sanitizeForDisplay` to `preview` and to any text it prints; it does not alter
   `text` in events, so a UI must escape it.
-- **`approve`, `refuse`, `trust`, `untrust`, `resume`, `invite`, `admit`, `create` and `join` are
-  the person's actions.** The stdio channel belongs to the process that started `wim events`, so only
+- **`approve`, `refuse`, `trust`, `untrust`, `resume`, `invite`, `admit`, `create`, `join`,
+  `forget-session` and `forget-device` are the person's actions.** The stdio channel belongs to the process that started `wim events`, so only
   that UI can send them. A UI never sends one because of something in a message.
 - **The comparison code comes from the person.** A UI sends `admit` only with a code the person
   typed from the new device's screen, never one it read from anywhere else, and shows the invite
