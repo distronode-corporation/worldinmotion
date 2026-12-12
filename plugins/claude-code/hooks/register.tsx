@@ -1122,7 +1122,7 @@ async function renameTab($: EngineInterface, name: string): Promise<string> {
 
 /** Why a subagent's `wait`, or `inbox` without `peek`, is refused (#282). */
 function subagentTakes(name: 'wait' | 'inbox'): string {
-  return `worldinmotion: ${name} is refused in a subagent. This tab's subagents share its address, so an item ${name === 'wait' ? 'it' : 'a marking inbox'} took would never reach the main conversation, which gets each item delivered. Use inbox with peek: true to look without marking anything, history to read past items, or ask to send a task and wait for its result.`
+  return `worldinmotion: ${name} is refused in a subagent or teammate. This tab's subagents and teammates share its address, so an item ${name === 'wait' ? 'it' : 'a marking inbox'} took would never reach the main conversation, which gets each item delivered. Use inbox with peek: true to look without marking anything, history to read past items, or ask to send a task and wait for its result.`
 }
 
 export const register: Register = on => {

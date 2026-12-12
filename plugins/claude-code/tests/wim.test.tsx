@@ -2641,7 +2641,7 @@ test("a subagent's wait, or inbox without peek, is refused: it would take the ma
   // A subagent's (or a teammate's) loop: the calls that take items never reach the client.
   for (const call of [{ tool: `${TOOL}wait` }, { tool: `${TOOL}wait`, timeout_s: 30 }, { tool: `${TOOL}inbox` }, { tool: `${TOOL}inbox`, peek: false }, { tool: `${TOOL}inbox`, peek: 'yes' }]) {
     const ran = await $.tool.call({ ...call, agentId: 'worker-1' } as never)
-    expect(ran.deny, JSON.stringify(call)).toContain('is refused in a subagent')
+    expect(ran.deny, JSON.stringify(call)).toContain('is refused in a subagent or teammate')
     expect(ran.deny, JSON.stringify(call)).toContain('inbox with peek: true')
   }
   expect((await $.tool.call({ tool: `${TOOL}wait`, agentId: 'worker-1' } as never)).deny).toContain('an item it took would never reach the main conversation')
