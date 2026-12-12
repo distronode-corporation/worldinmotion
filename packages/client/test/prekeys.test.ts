@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { revokeDevice } from "../src/admin.ts";
 import { MeshSession } from "../src/client.ts";
-import { writeJson } from "../src/fsx.ts";
+import { claimLock, releaseLock, writeJson } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { PeerPrekeys, PrekeyStore } from "../src/prekeys.ts";
 import { FS, makeMesh, newDevice, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, windowOpen, type TestDevice, keysOf } from "./helpers.ts";
@@ -412,6 +412,39 @@ describe("the migration window and failure modes", () => {
     // Offline, not ended: two's direct send is sealed to one's prekey and queued for it.
     const b = await session(devices[1]!, mesh, relay, { name: "b" });
     expect((await b.send("a@one", "while a was away")).results).toEqual([{ to: "a@one", status: "queued" }]);
+  });
+
+  it("a stop waits for a peer's prekey still being stored, so nothing writes in the mesh directory after it (#231)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    await session(devices[1]!, mesh, relay, { name: "b" });
+    const files = new MeshFiles(devices[0]!.home.meshDir(mesh), FS);
+    await fs.rm(files.peerPrekeysPath, { force: true });
+    // The store's lock, held here, keeps one's write of two's prekey waiting until it is let go.
+    const lock = `${files.peerPrekeysPath}.lock`;
+    expect(await claimLock(lock)).toBe(true);
+    let cards = false;
+    relay.toClient = (text) => {
+      if (text.startsWith('{"t":"cards"')) cards = true;
+      return text;
+    };
+    const a = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "a" }));
+    a.start();
+    await a.ready();
+    await until(() => cards, 5000, "the cards page");
+    // The page reaches the session on the next immediate, and its prekey's write starts there.
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    let stopped = false;
+    const stopping = a.stop().then(() => (stopped = true));
+    await new Promise((r) => setTimeout(r, 200));
+    // Before #231's fix the stop resolved here, and `wim mesh delete` then removed the directory
+    // while that write was still landing in it (ENOTEMPTY).
+    expect(stopped).toBe(false);
+    await releaseLock(lock);
+    await stopping;
+    const stored = JSON.parse(await fs.readFile(files.peerPrekeysPath, "utf8")) as { prekeys: Record<string, unknown> };
+    expect(Object.keys(stored.prekeys)).toContain(devices[1]!.device.id);
   });
 
   it("does not wait forever for a cards page the relay withholds", async () => {
