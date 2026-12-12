@@ -120,6 +120,14 @@ describe("issue alerts", () => {
     expect(text(renderSentry(parsed("event_alert", bare), "info")).split("\n")[1]).toBe("- (no title)");
   });
 
+  it("shows `(no title)` when the metadata is present but holds nothing usable", () => {
+    const line = (event: Record<string, unknown>) => text(renderSentry(parsed("event_alert", eventAlert({ title: undefined, culprit: null, ...event })), "info")).split("\n")[1];
+    expect(line({ metadata: {} })).toBe("- (no title)");
+    expect(line({ title: "  ", culprit: " ", metadata: { type: " ", value: "", message: "\t" } })).toBe("- (no title)");
+    expect(line({ metadata: { type: 1, value: ["boom"], message: { text: "x" } } })).toBe("- (no title)");
+    expect(line({ metadata: "TypeError: boom" })).toBe("- (no title)");
+  });
+
   it("renders a test notification, whose event title is Sentry's `<untitled>` placeholder", () => {
     const test = eventAlert({ title: "<untitled>" });
     expect(text(renderSentry(parsed("event_alert", test), "info")).split("\n")).toEqual([
