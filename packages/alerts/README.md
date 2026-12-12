@@ -150,7 +150,10 @@ Sentry cannot send a bearer token, so `/sentry` checks each request's signature 
 What arrives:
 
 - **Issue alerts** (`Sentry-Hook-Resource: event_alert`): the rule, the event's title, level,
-  environment and culprit, and its link. `--min-severity` compares the event's level.
+  environment and culprit, and its link. When the title is missing, empty, or Sentry's
+  `<untitled>` placeholder, the line falls back to the culprit, then to the exception or
+  message from the event's metadata, then to `(no title)`. `--min-severity` compares the
+  event's level.
 - **Metric alerts** (`metric_alert`): `critical`, `warning` or `resolved`, with the rule's name,
   the description and the link. `--min-severity` compares `critical` and `warning`; `resolved` is
   always sent.

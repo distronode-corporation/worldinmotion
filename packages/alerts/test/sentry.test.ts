@@ -101,6 +101,44 @@ describe("issue alerts", () => {
     expect(text(renderSentry(parsed("event_alert", bare), "info")).split("\n")[2]).toBe("  level error, culprit ?(runner)");
   });
 
+  it("falls back to the culprit, then the exception or message, when the title is missing", () => {
+    const noTitle = eventAlert({ title: undefined });
+    expect(text(renderSentry(parsed("event_alert", noTitle), "info")).split("\n")[1]).toBe("- ?(runner)");
+    const empty = eventAlert({ title: "" });
+    expect(text(renderSentry(parsed("event_alert", empty), "info")).split("\n")[1]).toBe("- ?(runner)");
+    const untitled = eventAlert({ title: "<untitled>" });
+    expect(text(renderSentry(parsed("event_alert", untitled), "info")).split("\n")[1]).toBe("- ?(runner)");
+    const exception = eventAlert({ title: undefined, culprit: null, metadata: { type: "TypeError", value: "boom" } });
+    expect(text(renderSentry(parsed("event_alert", exception), "info")).split("\n")[1]).toBe("- TypeError: boom");
+    const typeOnly = eventAlert({ title: undefined, culprit: null, metadata: { type: "TypeError" } });
+    expect(text(renderSentry(parsed("event_alert", typeOnly), "info")).split("\n")[1]).toBe("- TypeError");
+    const valueOnly = eventAlert({ title: undefined, culprit: null, metadata: { value: "boom" } });
+    expect(text(renderSentry(parsed("event_alert", valueOnly), "info")).split("\n")[1]).toBe("- boom");
+    const message = eventAlert({ title: undefined, culprit: null, metadata: { message: "something broke" } });
+    expect(text(renderSentry(parsed("event_alert", message), "info")).split("\n")[1]).toBe("- something broke");
+    const bare = eventAlert({ title: undefined, culprit: null });
+    expect(text(renderSentry(parsed("event_alert", bare), "info")).split("\n")[1]).toBe("- (no title)");
+  });
+
+  it("shows `(no title)` when the metadata is present but holds nothing usable", () => {
+    const line = (event: Record<string, unknown>) => text(renderSentry(parsed("event_alert", eventAlert({ title: undefined, culprit: null, ...event })), "info")).split("\n")[1];
+    expect(line({ metadata: null })).toBe("- (no title)");
+    expect(line({ metadata: {} })).toBe("- (no title)");
+    expect(line({ title: "  ", culprit: " ", metadata: { type: " ", value: "", message: "\t" } })).toBe("- (no title)");
+    expect(line({ metadata: { type: 1, value: ["boom"], message: { text: "x" } } })).toBe("- (no title)");
+    expect(line({ metadata: "TypeError: boom" })).toBe("- (no title)");
+  });
+
+  it("renders a test notification, whose event title is Sentry's `<untitled>` placeholder", () => {
+    const test = eventAlert({ title: "<untitled>" });
+    expect(text(renderSentry(parsed("event_alert", test), "info")).split("\n")).toEqual([
+      "[TRIGGERED] Sentry issue alert, rule Very Important Alert!",
+      "- ?(runner)",
+      "  level error, environment production, culprit ?(runner)",
+      "  source: https://sentry.example/organizations/acme/issues/1117540176/events/e4874d664c3540c1a32eab185f12c5ab/",
+    ]);
+  });
+
   it("filters by the event's level", () => {
     expect(renderSentry(parsed("event_alert", eventAlert({ level: "warning" })), "error")).toEqual({ filtered: 1 });
     expect("text" in renderSentry(parsed("event_alert", eventAlert({ level: "fatal" })), "critical")).toBe(true);

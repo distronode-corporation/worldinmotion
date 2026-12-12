@@ -438,6 +438,17 @@ describe("the Sentry endpoint", () => {
     expect((await send(JSON.stringify(metricAlert()), { type: "text/plain" })).status).toBe(415);
   });
 
+  it("withholds a credential in a title that came from the event's metadata, even past the title's cut", async () => {
+    const { io, send } = await sentrySetup({ minSeverity: "info" });
+    const key = `sk-ant-${"x".repeat(40)}`;
+    for (const value of [`bad key ${key}`, `${"y".repeat(980)} ${key}`]) {
+      const event = eventAlert({ title: undefined, culprit: null, metadata: { type: "Error", value } });
+      expect((await send(JSON.stringify(event), { resource: "event_alert" })).status).toBe(200);
+    }
+    const withheld = `${RELAYED_LINE}\nSentry issue alert: withheld by wim alerts, because its text looks like it carries a credential (anthropic_api_key). Check the alert at its source.`;
+    expect(io.sent).toEqual([withheld, withheld]);
+  });
+
   it(`holds Sentry to ${MAX_SENTRY_IN_FLIGHT} requests at once, apart from Alertmanager's`, async () => {
     const { server, port, post, send } = await sentrySetup();
     // Unsigned slow bodies: they hold Sentry's slots while the receiver waits to read them.

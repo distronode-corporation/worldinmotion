@@ -42,6 +42,9 @@ body line with a bracket.
 - **A stopped session** waits for the peers' prekeys it is still storing, so nothing it started
   writes in the mesh directory after the stop. `wim mesh delete` could otherwise fail now and then
   with `ENOTEMPTY` while it removed that directory (#231).
+- `wim alerts` no longer renders `<untitled>` for a Sentry issue alert whose event has no
+  title: the line falls back to the culprit, then to the exception or message from the
+  event's metadata, then to `(no title)`. Closes #273. By @daocuong11 in #278.
 
 ### Documentation
 

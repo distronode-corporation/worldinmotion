@@ -78,6 +78,9 @@ const EventAlertSchema = z.looseObject({
       title: Optional,
       level: Optional,
       culprit: Optional,
+      // The exception, or the message, Sentry records for the event; used when the
+      // title is missing, empty, or Sentry's own `<untitled>` placeholder.
+      metadata: z.looseObject({ type: Optional, value: Optional, message: Optional }).nullish().catch(undefined),
       environment: Optional,
       web_url: Optional,
       // `[key, value]` pairs; Sentry sends `environment` here too.
@@ -121,6 +124,32 @@ export type SentryAlert =
   | { resource: "event_alert"; alert: z.infer<typeof EventAlertSchema> }
   | { resource: "metric_alert"; alert: z.infer<typeof MetricAlertSchema> };
 
+type SentryEvent = z.infer<typeof EventAlertSchema>["data"]["event"];
+
+/**
+ * The line an issue alert shows for its event. Sentry gives the title, except for a
+ * test notification, whose event has no title at all: the title is then the event's
+ * culprit, else the exception type and value, or the message, from its metadata, else
+ * `(no title)`. An empty title and Sentry's own `<untitled>` placeholder count as no title.
+ */
+function eventTitle(event: SentryEvent): string {
+  const title = event.title?.trim();
+  if (title !== undefined && title !== "" && title !== "<untitled>") return title;
+  const culprit = event.culprit?.trim();
+  if (culprit !== undefined && culprit !== "") return culprit;
+  const metadata = event.metadata;
+  if (metadata !== undefined && metadata !== null) {
+    const type = metadata.type?.trim();
+    const value = metadata.value?.trim();
+    if (type !== undefined && type !== "" && value !== undefined && value !== "") return `${type}: ${value}`;
+    if (type !== undefined && type !== "") return type;
+    if (value !== undefined && value !== "") return value;
+    const message = metadata.message?.trim();
+    if (message !== undefined && message !== "") return message;
+  }
+  return "(no title)";
+}
+
 function tag(tags: readonly (readonly [string, string])[] | null | undefined, key: string): string | undefined {
   return tags?.find(([k]) => k === key)?.[1];
 }
@@ -137,11 +166,12 @@ export function renderSentry(s: SentryAlert, min: Severity): Rendered {
       environment === undefined ? undefined : `environment ${oneLine(environment)}`,
       event.culprit === undefined || event.culprit === null ? undefined : `culprit ${oneLine(event.culprit)}`,
     ].filter((f) => f !== undefined);
-    const lines = [`- ${oneLine(event.title ?? "(no title)", LONG_MAX)}`];
+    const title = eventTitle(event);
+    const lines = [`- ${oneLine(title, LONG_MAX)}`];
     if (facts.length > 0) lines.push(`  ${facts.join(", ")}`);
     const url = link(event.web_url);
     if (url !== undefined) lines.push(`  source: ${url}`);
-    const scan = [rule, event.title, level, environment, event.culprit, url === undefined ? undefined : event.web_url];
+    const scan = [rule, title, level, environment, event.culprit, url === undefined ? undefined : event.web_url];
     return {
       text: compose([`[TRIGGERED] Sentry issue alert, rule ${oneLine(rule)}`], [lines]),
       what: "Sentry issue alert",

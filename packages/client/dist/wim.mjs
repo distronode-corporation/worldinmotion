@@ -127014,6 +127014,9 @@ var EventAlertSchema = external_exports.looseObject({
       title: Optional,
       level: Optional,
       culprit: Optional,
+      // The exception, or the message, Sentry records for the event; used when the
+      // title is missing, empty, or Sentry's own `<untitled>` placeholder.
+      metadata: external_exports.looseObject({ type: Optional, value: Optional, message: Optional }).nullish().catch(void 0),
       environment: Optional,
       web_url: Optional,
       // `[key, value]` pairs; Sentry sends `environment` here too.
@@ -127044,6 +127047,23 @@ function parseSentry(resource, body2) {
   const r6 = MetricAlertSchema.safeParse(body2);
   return r6.success ? { resource, alert: r6.data } : void 0;
 }
+function eventTitle(event) {
+  const title = event.title?.trim();
+  if (title !== void 0 && title !== "" && title !== "<untitled>") return title;
+  const culprit = event.culprit?.trim();
+  if (culprit !== void 0 && culprit !== "") return culprit;
+  const metadata2 = event.metadata;
+  if (metadata2 !== void 0 && metadata2 !== null) {
+    const type = metadata2.type?.trim();
+    const value3 = metadata2.value?.trim();
+    if (type !== void 0 && type !== "" && value3 !== void 0 && value3 !== "") return `${type}: ${value3}`;
+    if (type !== void 0 && type !== "") return type;
+    if (value3 !== void 0 && value3 !== "") return value3;
+    const message4 = metadata2.message?.trim();
+    if (message4 !== void 0 && message4 !== "") return message4;
+  }
+  return "(no title)";
+}
 function tag(tags, key3) {
   return tags?.find(([k5]) => k5 === key3)?.[1];
 }
@@ -127058,11 +127078,12 @@ function renderSentry(s3, min) {
       environment2 === void 0 ? void 0 : `environment ${oneLine(environment2)}`,
       event.culprit === void 0 || event.culprit === null ? void 0 : `culprit ${oneLine(event.culprit)}`
     ].filter((f7) => f7 !== void 0);
-    const lines2 = [`- ${oneLine(event.title ?? "(no title)", LONG_MAX)}`];
+    const title = eventTitle(event);
+    const lines2 = [`- ${oneLine(title, LONG_MAX)}`];
     if (facts.length > 0) lines2.push(`  ${facts.join(", ")}`);
     const url3 = link(event.web_url);
     if (url3 !== void 0) lines2.push(`  source: ${url3}`);
-    const scan2 = [rule, event.title, level, environment2, event.culprit, url3 === void 0 ? void 0 : event.web_url];
+    const scan2 = [rule, title, level, environment2, event.culprit, url3 === void 0 ? void 0 : event.web_url];
     return {
       text: compose([`[TRIGGERED] Sentry issue alert, rule ${oneLine(rule)}`], [lines2]),
       what: "Sentry issue alert",
