@@ -31,6 +31,7 @@ import { pinsIds, setFields, setKey } from "./heldsets.ts";
 import { listAllPauses } from "./pauses.ts";
 import { policyLevel } from "./render.ts";
 import { listSessions, SessionFiles } from "./session.ts";
+import { deviceToForget, ForgottenList, isForgotten, sessionToForget, type Forgotten } from "./forgotten.ts";
 import type { Platform } from "./platform.ts";
 import { holdForShow, showPaths } from "./secretout.ts";
 import { checkDialable } from "./wire.ts";
@@ -67,7 +68,8 @@ export type EventsDeps = {
   /**
    * The agent variable in this process's environment, if any (`agentEnv`). Adding a device, and
    * deciding what reaches the agents, are the person's (SECURITY-MODEL sections 5.6 and 7.5), so
-   * `invite`, `admit`, `approve`, `refuse`, `resume`, `trust` and `untrust` are refused when one is set.
+   * `invite`, `admit`, `approve`, `refuse`, `resume`, `trust` and `untrust` are refused when one is set,
+   * and so are `forget-session` and `forget-device`, which hide a peer from the person's lists.
    */
   agent?: string;
   /**
@@ -99,6 +101,9 @@ const Args = {
   resume: z.object({ peer: z.string(), code: z.string().regex(CODE_RE).optional() }),
   invite: z.object({ exp: z.number().int().min(60_000).max(LIMITS.inviteMaxTtlMs).optional(), own: z.boolean().optional() }),
   admit: z.object({ device: z.string(), code: z.string().min(1).max(64) }),
+  "forget-session": z.object({ address: z.string().min(1).max(200) }),
+  "forget-device": z.object({ device: z.string().min(1).max(200) }),
+  unforget: z.object({ address: z.string().min(1).max(200).optional(), device: z.string().min(1).max(200).optional() }),
 } as const;
 
 type Op = keyof typeof Args;
@@ -220,6 +225,12 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     emit("breaker", b);
   };
   const addresses = new Map<string, string>();
+  /** The person's hide-list (forgotten.ts) as last read, and its JSON, to tell a change. */
+  const hideList = new ForgottenList(d.mesh.forgottenPath, d.env, d.now);
+  let forgotten: Forgotten[] = [];
+  let forgottenJson = "[]";
+  /** The rows a UI is shown: none the person forgot on this device. */
+  const shownRows = (rows: PeerRow[]): PeerRow[] => rows.filter((p) => !isForgotten(p, forgotten));
 
   const remember = <T>(rows: T[], key: (r: T) => string): Map<string, string> => new Map(rows.map((r) => [key(r), JSON.stringify(r)]));
 
@@ -327,7 +338,9 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   async function snapshot(): Promise<void> {
     // Offline, the snapshot is what this session last knew; it never waits for the relay.
     const online = s.link?.isOpen === true;
-    const rows = online ? await s.listPeers({ forPane: true }).catch(() => s.knownPeers()) : s.knownPeers();
+    forgotten = await hideList.read();
+    forgottenJson = JSON.stringify(forgotten);
+    const rows = shownRows(await peerRows());
     const leaseRows = online ? await s.listLeases().catch(() => []) : [];
     held = await heldNow();
     const heldRows = [...held.values()].map((h) => h.row);
@@ -347,7 +360,26 @@ export async function runEvents(d: EventsDeps): Promise<void> {
       if (h.row["reason"] === "breaker" && !paused.has(peer)) paused.set(peer, pausedFromHold(h.row));
     }
     synced = true;
-    emit("snapshot", { devices: devs, sessions: rows.map(sessionRow), rooms: roomsOf(rows), leases: leaseRows, held: heldRows, breakers: [...paused.values()], joins: joinRows });
+    emit("snapshot", { devices: devs, sessions: rows.map(sessionRow), rooms: roomsOf(rows), leases: leaseRows, held: heldRows, breakers: [...paused.values()], joins: joinRows, forgotten });
+  }
+
+  /** The relay's peer rows: fresh while connected, else what this session last knew (never waiting for the relay). */
+  async function peerRows(): Promise<PeerRow[]> {
+    return s.link?.isOpen === true ? s.listPeers({ forPane: true }).catch(() => s.knownPeers()) : s.knownPeers();
+  }
+
+  /**
+   * Reads the hide-list again (this process or another changed it): on a change, a `forgotten`
+   * event, and, once a snapshot went out, the session rows it now hides or shows.
+   */
+  async function forgottenPass(): Promise<void> {
+    const next = await hideList.read();
+    const text = JSON.stringify(next);
+    if (text === forgottenJson) return;
+    forgotten = next;
+    forgottenJson = text;
+    emit("forgotten", { entries: next });
+    if (synced) peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
   }
 
   /** Emits rows that are new or changed since the last look, and `removed` for rows now gone. */
@@ -467,6 +499,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
 
   async function poll(): Promise<void> {
     await follow(false);
+    await forgottenPass();
     await heldPass();
     await joinsPass();
     devices = diff("device", await deviceRows(), (r) => r["id"] as string, devices, deviceGone);
@@ -572,6 +605,30 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         if (made.short === undefined) return { code: made.code, invite: made.inviteId, exp: made.exp };
         return { code: made.short.code, invite: made.inviteId, exp: made.short.exp, full: made.code };
       }
+      case "forget-session": {
+        personOnly(d.agent, "forgetting a session");
+        const all = await peerRows();
+        const row = sessionToForget(all, (a as { address: string }).address, s.address);
+        await hideList.forget([row], all);
+        await forgottenPass();
+        return { address: row.address };
+      }
+      case "forget-device": {
+        personOnly(d.agent, "forgetting a device");
+        const name = (a as { device: string }).device;
+        const all = await peerRows();
+        const plan = deviceToForget(all, name, s.roster.devices.map((x) => x.name), d.device.name);
+        await hideList.forget(plan.offline, all, true);
+        await forgottenPass();
+        return { device: name, forgotten: plan.offline.map((p) => p.address).sort(), online: plan.online, in_roster: plan.inRoster };
+      }
+      case "unforget": {
+        const i = a as z.infer<(typeof Args)["unforget"]>;
+        if ((i.address === undefined) === (i.device === undefined)) throw new RequestError("input", "unforget takes address or device, exactly one");
+        const restored = await hideList.unforget(i.address ?? i.device!);
+        await forgottenPass();
+        return { restored };
+      }
       case "admit": {
         personOnly(d.agent, "admitting a device");
         const i = a as z.infer<typeof Args.admit>;
@@ -630,12 +687,15 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   s.on("peers", () => {
     // Rows that arrive with `ready` belong to the snapshot that follows `open`, not to changes.
     if (!synced) return;
-    peers = diff("peer", s.knownPeers().map(sessionRow), (r) => r["address"] as string, peers, peerGone);
+    peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
   });
   s.on("receipt", (f: { id: string; to: string; status: string }) => emit("receipt", { id: f.id, to: f.to, status: f.status }));
   s.on("breaker", (b: Row) => breaker(b));
 
   await follow(true);
+  // The hide-list as it is now is the baseline: the first poll reports changes only.
+  forgotten = await hideList.read();
+  forgottenJson = JSON.stringify(forgotten);
   held = await heldNow();
   joins = remember(await joinsNow(), joinKey);
   // Devices are part of the first snapshot, not changes before it: the baseline carries who added

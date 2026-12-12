@@ -221,6 +221,10 @@ export class MeshFiles {
   get sentToPath(): string {
     return join(this.dir, "sent-to.json");
   }
+  /** Sessions the person forgot on this device (forgotten.ts): a local hide-list, never a revocation. */
+  get forgottenPath(): string {
+    return join(this.dir, "forgotten.json");
+  }
   /** The admin signing lock (SPEC section 4): one writer signs a roster at a time. */
   get rosterLock(): string {
     return join(this.dir, "roster.lock");

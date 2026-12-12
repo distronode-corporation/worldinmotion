@@ -10,6 +10,7 @@ import type {
   BreakerReason,
   BreakerRow,
   DeviceRow,
+  ForgottenRow,
   HeldRow,
   JoinRow,
   KeysAt,
@@ -75,6 +76,11 @@ export class Store {
   /** Set while the events process runs in setup mode: this device is in no mesh yet. */
   setup: { device?: { name: string; id: string } } | undefined;
   messages: MessageRow[] = [];
+  /**
+   * Sessions the person forgot on this device (the client leaves them out of the session rows):
+   * what Bring Back Forgotten Sessions... offers.
+   */
+  forgotten: ForgottenRow[] = [];
   /** Live messages to this window's own session not yet seen: each one's sender, by `session\nid`. */
   private readonly unseen = new Map<string, string>();
   private readonly seen = new Set<string>();
@@ -114,6 +120,7 @@ export class Store {
     this.connection = { state: "starting" };
     for (const m of [this.devices, this.sessions, this.rooms, this.leases, this.held, this.breakers, this.receipts, this.joins]) m.clear();
     this.messages = [];
+    this.forgotten = [];
     this.seen.clear();
     this.unseen.clear();
     this.changed();
@@ -142,6 +149,10 @@ export class Store {
         this.replace(this.held, ev.held, heldKey);
         this.replace(this.breakers, ev.breakers, (b) => b.peer);
         this.replace(this.joins, ev.joins, joinKey);
+        this.forgotten = [...ev.forgotten];
+        break;
+      case "forgotten":
+        this.forgotten = [...ev.entries];
         break;
       case "join":
         if (ev.op === "add") this.joins.set(joinKey(ev.request), ev.request);

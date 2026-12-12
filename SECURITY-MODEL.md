@@ -1578,7 +1578,9 @@ lines over stdio ([docs/events.md](docs/events.md)). The VS Code extension is on
   code (section 5.7) only through `wim recovery show --wait` in a terminal the person opens with a
   click: the events process holds the code in memory for that command, for ten minutes, and never
   writes it in a line, so it never reaches a view, a notification or the client log. An events process started with an
-  agent's variables (section 7.2) refuses every one of these actions with code `refused`. No
+  agent's variables (section 7.2) refuses every one of these actions with code `refused`, and
+  also `forget-session` and `forget-device`, which hide a peer from the person's own lists on
+  this device (they revoke nothing and send nothing; `wim peers forget` refuses the same way). No
   events request deletes a mesh: that is `wim mesh delete`, at the person's own terminal only.
 - **Peer text stays text.** Message text, previews, addresses, card fields and file names are
   another agent's text. The extension shows them as plain text only (no HTML, Markdown, links or

@@ -460,7 +460,9 @@ trusted, SendMessage asks nothing; to any other device Claude asks you first.
 
 - `wim peers` lists the live sessions; a Claude tab shows as kind `claude-code`. A tab missing
   there was opened before the plugin was installed (start a new one), or its status line says
-  why it is not linked.
+  why it is not linked. A session forgotten on this device (`wim peers forget`) is not listed
+  while it stays offline: `wim peers --all` shows it, and `wim peers unforget <name@device>`
+  lists it again.
 - A tab that names a different state directory than your terminal (`/wim status` against
   `wim doctor`) is a different device: usually `CLAUDE_CONFIG_DIR` is set for one and not the
   other. Use the same `WIM_HOME` in both, or set up that directory as its own device.

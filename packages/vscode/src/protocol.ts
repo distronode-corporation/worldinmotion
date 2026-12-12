@@ -80,6 +80,11 @@ export type DeviceRef = { name: string; id: string };
 export type JoinedDevice = DeviceRef & { added_by?: string; added_by_id?: string };
 /** The device that admitted this one without being the invite's maker, and why the client says so. */
 export type AdmittedOther = DeviceRef & { reason: "not_issuer" | "no_issuer" };
+/**
+ * A session the person forgot on this device (from 1.3.0): hidden while it stays offline since
+ * `since` (the relay's clock), forgotten at `at` (this device's), `device` when with its device.
+ */
+export type ForgottenRow = { address: string; sid?: string; since: number; at: number; device?: true };
 /** Where the device keys are: in the client (a plaintext key file) or in the signer (`wim signer`). */
 export type KeysAt = "local" | "signer";
 
@@ -96,6 +101,7 @@ export type WimEvent =
       held: HeldRow[];
       breakers: BreakerRow[];
       joins: JoinRow[];
+      forgotten: ForgottenRow[];
     }
   | { type: "device"; at: number; device: DeviceRow }
   | { type: "device-removed"; at: number; name: string; id: string }
@@ -108,6 +114,7 @@ export type WimEvent =
   | { type: "lease-released"; at: number; name: string }
   | { type: "breaker"; at: number; peer: string; state: "tripped" | "resumed"; reason?: BreakerReason; until?: number }
   | { type: "join"; at: number; op: "add" | "remove"; request: JoinRow }
+  | { type: "forgotten"; at: number; entries: ForgottenRow[] }
   | { type: "setup"; at: number; version: string; device?: DeviceRef }
   | { type: "joined"; at: number; mesh: string; devices: JoinedDevice[]; admitted_by?: DeviceRef; admitted_other?: AdmittedOther }
   | { type: "join_failed"; at: number; message: string }
@@ -277,6 +284,11 @@ function joinRow(x: unknown): JoinRow {
   return compact<JoinRow>({ name: str(o, "name"), id: str(o, "id"), invite: str(o, "invite"), at: num(o, "at"), exp: num(o, "exp"), own: opt(o, "own", bool) });
 }
 
+function forgottenRow(x: unknown): ForgottenRow {
+  const o = obj(x, "forgotten");
+  return compact<ForgottenRow>({ address: str(o, "address"), sid: opt(o, "sid", str), since: num(o, "since"), at: num(o, "at"), device: flag(o, "device") });
+}
+
 function deviceRef(x: unknown): DeviceRef {
   const o = obj(x, "device");
   return { name: str(o, "name"), id: str(o, "id") };
@@ -322,6 +334,8 @@ function event(o: Obj, type: string, at: number): WimEvent | undefined {
         breakers: list(o, "breakers", breakerRow),
         // A client from before devices could be added here sends none.
         joins: opt(o, "joins", (o, k) => list(o, k, joinRow)) ?? [],
+        // A client from before forgetting (1.3.0) sends none.
+        forgotten: opt(o, "forgotten", (o, k) => list(o, k, forgottenRow)) ?? [],
       };
     case "device":
       return o.removed === true ? { type: "device-removed", at, name: str(o, "name"), id: str(o, "id") } : { type, at, device: deviceRow(o) };
@@ -346,6 +360,8 @@ function event(o: Obj, type: string, at: number): WimEvent | undefined {
       });
     case "join":
       return { type, at, op: oneOf(o, "op", ["add", "remove"]), request: joinRow(o.request) };
+    case "forgotten":
+      return { type, at, entries: list(o, "entries", forgottenRow) };
     case "setup":
       return compact({ type, at, version: str(o, "version"), device: o.device === null ? undefined : deviceRef(o.device) });
     case "joined":

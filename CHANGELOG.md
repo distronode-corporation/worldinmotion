@@ -13,6 +13,19 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Added
+
+- **Forget a session or a device on this device** (#281): `wim peers forget <name@device>` and
+  `wim peers forget --device <name>`, the `wim events` requests `forget-session`, `forget-device`
+  and `unforget` with a `forgotten` event and snapshot field, and Forget Session, Forget Device and
+  Bring Back Forgotten Sessions... in the VS Code Mesh view. A forgotten session is left out of
+  `wim peers`, the MCP `peers` tool, the plugin pane and the Mesh view while it stays offline, and
+  is listed again once it comes back online (`wim peers --all` and `peers { all: true }` show it,
+  marked `forgotten`; `wim peers unforget` brings it back at once). It is a hide-list on this
+  device only, never a revocation: nothing is sent, and the relay, the roster and other devices see
+  no change. Removing a device from the mesh stays an admin's `wim devices revoke`. Forgetting is
+  the person's: refused with an agent's variables.
+
 ### Changed
 
 - **The VS Code extension's Mesh view** lists each device's offline sessions under one collapsed
