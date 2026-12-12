@@ -60,6 +60,8 @@ $WIM_HOME/
                                each secret in the clear (`secret`) or, with the signer, sealed under the
                                key file's data key (`sealed`), which only the signer opens
     peer-prekeys.json          the newest verified prekey of each peer device (public, a cache)
+    forgotten.json             sessions the person forgot on this device: a local hide-list, never a
+                               revocation (Forgetting a session or a device)
     sessions/<sid>/
       session.json             name, kind, resume secret (0600), cursor, rooms
       spool/                   inbound items for the agent (see below)
@@ -270,7 +272,7 @@ Tools (few and short, to keep the per-request cost down):
 
 | tool | input | does |
 |---|---|---|
-| `peers` | `{ all? }` | lists sessions: address, kind, status, rooms. One line each. Long-offline sessions without a card are left out unless `all`. |
+| `peers` | `{ all? }` | lists sessions: address, kind, status, rooms. One line each. Long-offline sessions without a card, and sessions the person forgot on this device, are left out unless `all` (which marks a forgotten one `forgotten`). |
 | `send` | `{ to, text?, reply_to?, notify_when_idle? }` | sends a message. `to` is an address, `#room`, `*`, or a list. Returns the per-recipient status. With `notify_when_idle`, also arms one idle notice per `name@device` (SPEC section 8) and returns `watching: [{ to, until }]`, with `watch_note` for what was not armed (a room, `*`, past 16 open watches, or a watch that could not be recorded); with no `text` (or empty text) it only arms. `text` is required otherwise. |
 | `ask` | `{ to, task, timeout_s? }` | sends a `task` and waits (up to `timeout_s`, default 110, max 300) for its `result`; returns the result, or `pending` with the task id so the agent can pick the result up later from `inbox`. The result is framed as `inbox` would frame it (relayed or derived text says so and only informs, and then starts the derived window). |
 | `reply` | `{ task_id, status?, text }` | answers a task, message or file you received, by its id. For a task it sends the `result`, and `status` (`done`, `failed`, `declined` or `timeout`) is required; for a message or file it sends a message with `reply_to` set to that id, and ignores `status`. Any other id is refused. |
@@ -308,7 +310,7 @@ block of JSON):
 | op | args | output |
 |---|---|---|
 | `hello` | `{ claudeSessionId }` | `{ spool, sid, address, token, held, dismiss }`, where `held` and `dismiss` are the absolute paths of the session's mark directories (below). While no session can open yet for a reason that clears on its own (the signer is not running or is locked, or the device has no keys or no mesh yet), `{ pending: true, problem, link, token }`: the server keeps asking every 5 s, and once a session opens it maps this Claude session to it and writes `link` (an absolute path under `<state dir>/links/`) with the same fields as a linked answer; if the problem turns into one that stands, or the session fails to open (the next call tries again), it writes `{ problem }` there instead. A repeat `hello` carries the token of the pending answer. Any other problem is an error result |
-| `peers` | `{ forPane? }` | `{ peers: [{ address, kind, status, rooms, cwd?, branch? }] }` (card fields of untrusted devices only with `forPane`) |
+| `peers` | `{ forPane? }` | `{ peers: [{ address, kind, status, rooms, cwd?, branch? }] }` (card fields of untrusted devices only with `forPane`; sessions the person forgot are left out) |
 | `route` | `{ to }` | `{ mesh, policy }`: whether `to` is a mesh address, and its device's policy (`deliver` for a room only when every device is) |
 | `held` | `{}` | `{ held: [{ id, from, kind, at, preview }] }` |
 | `leases` | `{}` | `{ leases: [{ name, holder, expires_at }] }` (`expires_at` in ms; `name` is the plain name when this device knows it, else the key) |
@@ -343,6 +345,56 @@ labels). One-off CLI commands publish no labels either. Every session still send
 its header carries the device's current prekey (SPEC section 6b); a card with no labels shows
 nothing in listings. Logs keep less: connection lines on stderr name the relay
 host and only the first four characters of the mesh id (the full URL with `WIM_DEBUG=1`).
+
+## Forgetting a session or a device
+
+The relay lists an offline session until it forgets it (after 24 hours with nothing queued, or
+later when nothing makes room for others), and a retired device's sessions can linger in every
+listing for days. The person can forget one on this device: `wim peers forget <name@device>` or
+`wim peers forget --device <name>`, the `forget-session` and `forget-device` requests of `wim
+events` ([events.md](events.md)), and Forget Session and Forget Device in the VS Code Mesh view.
+Forgetting is a hide-list on this device, in `meshes/<mesh>/forgotten.json`:
+
+- **It is never a revocation, and nothing about it leaves the device.** No frame is sent: the relay
+  keeps the session (its name, queue and rooms), the roster keeps the device, its inbound policy is
+  unchanged, and other devices see nothing. A send to a forgotten session is still queued or
+  routed, and what it sends arrives and is held or delivered by policy as before. History is kept:
+  forgetting removes no message. Removing a device from the mesh is an admin's roster change
+  (`wim devices revoke <name>`); everything that forgets a device says so, in those words.
+- **A forgotten session that comes back online is listed again.** An entry holds the session's
+  address, its sid when the relay gave one, and the `since` of the offline row it hid (when the
+  session went offline, by the relay's clock). It hides a row only while that row is offline, with
+  the same address (and the same sid, compared only when both have one), and a `since` no later
+  than the entry's: the one offline period it was
+  forgotten in. A session that reconnects is listed at once, and when it goes offline again it has
+  a newer `since`, so it stays listed until the person forgets it again. No clock of this device is
+  compared with the relay's.
+- **Forgetting a device** forgets each of its sessions the relay lists as offline now (those
+  entries carry `device: true`), and works for a device no longer in the roster whose sessions the
+  relay still lists. Its online sessions stay listed, and the answer names them. A device in the
+  roster keeps its row (with its policy and role); a device that is not, and has no listed session
+  left, drops out of the VS Code tree.
+- **Refused:** an address the relay does not list (`not_found`), a session that is online
+  (`online`), the asking process's own session (`self`), a bare name without `@device` (`input`,
+  naming each address it could mean when more than one device carries it), this device or a device
+  the roster and the relay's list both do not know (`self`, `not_found`). Forgetting is the
+  person's: with an agent's variables (SECURITY-MODEL section 7.2's list) the CLI and the events
+  request refuse it (`refused`), since an agent could hide a peer from the person. Bringing one
+  back is not: `wim peers unforget <name@device | device>`, the events `unforget` request, and
+  VS Code's Bring Back Forgotten Sessions... only show more.
+- **Where it hides:** `wim peers`, the MCP `peers` tool, the `_internal` `peers` op (the plugin
+  pane and ListAgents), and the events `snapshot` and `peer` events (a forgotten session leaves as
+  `{ address, removed: true }` and comes back as a plain row). `wim peers --all` and `peers { all:
+  true }` list forgotten sessions too, marked `forgotten`. Nothing that sends or routes reads the
+  list: it is a view, not a block list.
+- **The file.** Written atomically under a lock beside it (`forgotten.json.lock`), so the CLI,
+  sessions and the events process never lose each other's changes. A forget also drops entries the
+  peer list it read proves spent: another session holds the address now, or the session went
+  offline again since (its `since` is newer, and a `since` only moves forward). That list may be
+  one the events process cached while disconnected, so an entry whose session it lacks is not
+  taken as forgotten by the relay; it is dropped once it is 30 days old. Readers read it on every listing (the events
+  process on each poll, and it emits a `forgotten` event when the list changes). A damaged file
+  reads as empty, everything shown, and a forget never writes over it: it fails, naming the file.
 
 ## Loop and cost breaker
 

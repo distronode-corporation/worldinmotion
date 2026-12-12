@@ -31,7 +31,7 @@ describe("Store: events", () => {
     expect(s.rooms.get("#ops")).toEqual(["reviewer@laptop", "coder@buildbox"]);
     expect(s.leases.has("deploy")).toBe(true);
     expect(s.held.has(heldKey(heldRow("h1")))).toBe(true);
-    s.apply({ type: "snapshot", at: NOW, devices: [], sessions: [], rooms: [], leases: [], held: [], breakers: [{ peer: "x@y", at: NOW }], joins: [] });
+    s.apply({ type: "snapshot", at: NOW, devices: [], sessions: [], rooms: [], leases: [], held: [], breakers: [{ peer: "x@y", at: NOW }], joins: [], forgotten: [] });
     expect(s.devices.size + s.sessions.size + s.rooms.size + s.leases.size + s.held.size).toBe(0);
     expect(s.breakers.has("x@y")).toBe(true);
   });

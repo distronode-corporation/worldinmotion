@@ -404,6 +404,89 @@ export async function resume(d: Deps, arg: unknown): Promise<void> {
   }
 }
 
+/** What every forget says: it hides, on this device only, and revokes nothing (design.md, Forgetting a session or a device). */
+export const FORGET_LOCAL =
+  "Only this device's lists change: the Mesh view, wim peers and the agents' peers tool here. Nothing is revoked: the relay, the mesh's roster and other devices see no change, messages to and from it still go through, and its history stays.";
+
+/** Forget Session: hides an offline session from this device's lists, after a modal confirmation. */
+export async function forgetSession(d: Deps, arg: unknown): Promise<void> {
+  const node = d.nodes.ours(arg, "session");
+  const row = node === undefined ? undefined : d.store.sessions.get(node.address);
+  if (row === undefined || row.status !== "offline" || row.address === d.store.self) return;
+  const choice = await vscode.window.showWarningMessage(
+    `Forget the session "${visible(row.address)}" on this device?`,
+    { modal: true, detail: `It is hidden while it stays offline, and listed again if it comes back online. ${FORGET_LOCAL} Bring Back Forgotten Sessions... lists it again.` },
+    "Forget",
+  );
+  if (choice !== "Forget") return;
+  try {
+    await d.client.request("forget-session", { address: row.address });
+    void vscode.window.showInformationMessage(notice(`worldinmotion: forgot ${row.address} on this device. It is listed again if it comes back online.`));
+  } catch (e) {
+    failure(`forget ${row.address}`, e);
+  }
+}
+
+/**
+ * Forget Device: hides a device's offline sessions from this device's lists. It never removes
+ * the device from the mesh, and says which roster step does (an admin's `wim devices revoke`).
+ */
+export async function forgetDevice(d: Deps, arg: unknown): Promise<void> {
+  const node = d.nodes.ours(arg, "device");
+  if (node === undefined || d.store.devices.get(node.name)?.self === true) return;
+  const inRoster = d.store.devices.has(node.name);
+  const revoke = `It stays in the mesh's roster: to remove it from the mesh, an admin runs wim devices revoke ${visible(node.name)}.`;
+  const choice = await vscode.window.showWarningMessage(
+    `Forget the device "${visible(node.name)}" on this device?`,
+    { modal: true, detail: `Its offline sessions are hidden; online ones stay listed, and each comes back if it comes online again. ${FORGET_LOCAL}${inRoster ? ` ${revoke}` : ""}` },
+    "Forget",
+  );
+  if (choice !== "Forget") return;
+  try {
+    const result = (await d.client.request("forget-device", { device: node.name })) as { forgotten?: unknown; online?: unknown; in_roster?: unknown };
+    const hidden = Array.isArray(result.forgotten) ? result.forgotten.length : 0;
+    const online = Array.isArray(result.online) ? (result.online as unknown[]).map(String) : [];
+    void vscode.window.showInformationMessage(
+      notice(
+        `worldinmotion: forgot ${hidden} offline ${hidden === 1 ? "session" : "sessions"} of ${node.name} on this device.${result.in_roster === true ? ` ${revoke}` : ""}${online.length === 0 ? "" : ` Still listed, because online: ${online.join(", ")}.`}`,
+      ),
+    );
+  } catch (e) {
+    failure(`forget ${node.name}`, e);
+  }
+}
+
+/** Bring Back Forgotten Sessions...: lists again the sessions the person picks. */
+export async function bringBack(d: Deps): Promise<void> {
+  const rows = [...d.store.forgotten].sort((a, b) => a.address.localeCompare(b.address));
+  if (rows.length === 0) {
+    void vscode.window.showInformationMessage("worldinmotion: no sessions are forgotten on this device.");
+    return;
+  }
+  const picked = (await vscode.window.showQuickPick(
+    rows.map((r) => ({ label: noIcons(oneLine(r.address, 80)), description: `forgotten ${stamp(r.at)}${r.device === true ? ", with its device" : ""}`, address: r.address })),
+    { title: "Bring back forgotten sessions", placeHolder: "Sessions to list again on this device", canPickMany: true },
+  )) as { address: string }[] | undefined;
+  if (picked === undefined || picked.length === 0) return;
+  const back: string[] = [];
+  for (const p of picked) {
+    try {
+      const result = (await d.client.request("unforget", { address: p.address })) as { restored?: unknown };
+      if (Array.isArray(result.restored)) back.push(...(result.restored as unknown[]).map(String));
+    } catch (e) {
+      failure(`bring back ${p.address}`, e);
+      return;
+    }
+  }
+  void vscode.window.showInformationMessage(
+    notice(
+      back.length === 0
+        ? "worldinmotion: none of them was still forgotten."
+        : `worldinmotion: no longer forgotten: ${back.join(", ")}. The Mesh view lists each unless the worldinmotion.hideOfflineAfterDays setting leaves it out for its age.`,
+    ),
+  );
+}
+
 /** A comparison code as the person may type it: 10 letters and digits, with or without the dash. */
 const CODE_RE = /^[0-9a-z]{5}[\s-]?[0-9a-z]{5}$/i;
 

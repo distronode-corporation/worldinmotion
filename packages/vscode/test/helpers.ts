@@ -49,6 +49,7 @@ export function mesh(extra: Partial<Extract<WimEvent, { type: "snapshot" }>> = {
     held: [heldRow("h1")],
     breakers: [],
     joins: [],
+    forgotten: [],
     ...extra,
   } as Extract<WimEvent, { type: "snapshot" }>);
   return s;

@@ -16,6 +16,7 @@ import { ClientError, heldSendLine, MeshSession, prekeyNote, type PeerRow, type 
 import { HISTORY_MAX, renderForAgent } from "./history.ts";
 import { setFields } from "./heldsets.ts";
 import { isStalePeer, peerLine } from "./render.ts";
+import { ForgottenList, isForgotten } from "./forgotten.ts";
 import { POINTER_LEVELS, type Ancestor } from "./ancestry.ts";
 import { ensureDir, tryRemove, writeAtomic, writeJson } from "./fsx.ts";
 import { removePointer, writePointer } from "./hook.ts";
@@ -52,7 +53,7 @@ const Status = z.enum(RESULT_STATUSES);
  * as zod; the advertised JSON Schema is derived from it, with bounds from the protocol's LIMITS.
  */
 const PUBLIC = {
-  peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline ones.", input: z.object({ all: z.boolean().optional() }) },
+  peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones.", input: z.object({ all: z.boolean().optional() }) },
   send: {
     description:
       "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). None means delivered or read; history shows receipts that come back (delivered, or held on that device). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
@@ -538,8 +539,10 @@ export class WimMcp {
     switch (name) {
       case "peers": {
         const rows = await s.listPeers();
-        const shown = (a as { all?: boolean }).all === true ? rows : rows.filter((p) => !isStalePeer(p, Date.now()));
-        return text(shown.map(peerLine).join("\n"));
+        const forgotten = await new ForgottenList(s.mesh.forgottenPath, s.mesh.env, Date.now).read();
+        // With `all`, everything, a forgotten session marked so; else neither stale nor forgotten ones.
+        if ((a as { all?: boolean }).all === true) return text(rows.map((p) => (isForgotten(p, forgotten) ? `${peerLine(p)}  forgotten` : peerLine(p))).join("\n"));
+        return text(rows.filter((p) => !isStalePeer(p, Date.now()) && !isForgotten(p, forgotten)).map(peerLine).join("\n"));
       }
       case "send": {
         const i = a as In<"send">;
@@ -600,8 +603,12 @@ export class WimMcp {
           return fail(`${failureText(error)}. ${TAKE_HINT}`);
         }
       }
-      case "_peers":
-        return json({ peers: (await s.listPeers({ forPane: (a as { forPane?: boolean }).forPane === true })).map(peerJson) });
+      case "_peers": {
+        // The pane and ListAgents leave out what the person forgot on this device.
+        const rows = await s.listPeers({ forPane: (a as { forPane?: boolean }).forPane === true });
+        const forgotten = await new ForgottenList(s.mesh.forgottenPath, s.mesh.env, Date.now).read();
+        return json({ peers: rows.filter((p) => !isForgotten(p, forgotten)).map(peerJson) });
+      }
       case "_route":
         return json(await s.route((a as { to: string }).to));
       case "_held":

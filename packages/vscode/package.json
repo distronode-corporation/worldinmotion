@@ -165,6 +165,21 @@
         "icon": "$(debug-continue)"
       },
       {
+        "command": "worldinmotion.forgetSession",
+        "title": "Forget Session",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.forgetDevice",
+        "title": "Forget Device",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.bringBack",
+        "title": "Bring Back Forgotten Sessions...",
+        "category": "worldinmotion"
+      },
+      {
         "command": "worldinmotion.addDevice",
         "title": "Add a Device...",
         "category": "worldinmotion",
@@ -312,18 +327,33 @@
         },
         {
           "command": "worldinmotion.resume",
-          "when": "view == worldinmotion.mesh && viewItem == session.paused",
+          "when": "view == worldinmotion.mesh && viewItem =~ /^session\\.paused(\\.offline)?$/",
           "group": "inline@1"
         },
         {
           "command": "worldinmotion.resume",
-          "when": "view == worldinmotion.mesh && viewItem == session.paused",
+          "when": "view == worldinmotion.mesh && viewItem =~ /^session\\.paused(\\.offline)?$/",
           "group": "breaker@1"
         },
         {
           "command": "worldinmotion.openThread",
           "when": "view == worldinmotion.mesh && viewItem =~ /^session/ || view == worldinmotion.rooms && viewItem == room",
           "group": "thread@1"
+        },
+        {
+          "command": "worldinmotion.forgetSession",
+          "when": "view == worldinmotion.mesh && viewItem =~ /^session(\\.paused)?\\.offline$/",
+          "group": "forget@1"
+        },
+        {
+          "command": "worldinmotion.forgetDevice",
+          "when": "view == worldinmotion.mesh && viewItem =~ /^device(\\.unknown)?$/",
+          "group": "forget@1"
+        },
+        {
+          "command": "worldinmotion.bringBack",
+          "when": "view == worldinmotion.mesh && viewItem =~ /^(offline|device(\\.unknown)?)$/",
+          "group": "forget@2"
         }
       ],
       "commandPalette": [
@@ -341,6 +371,14 @@
         },
         {
           "command": "worldinmotion.resume",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.forgetSession",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.forgetDevice",
           "when": "false"
         }
       ]

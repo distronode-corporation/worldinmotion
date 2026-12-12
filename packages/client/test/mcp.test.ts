@@ -12,6 +12,7 @@ import { MeshSession } from "../src/client.ts";
 import { LIMITS } from "@worldinmotion/protocol";
 import { INTERNAL_TOOLS, PUBLIC_TOOLS, WimMcp, type McpOptions } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
+import { ForgottenList } from "../src/forgotten.ts";
 import { SessionKeys } from "../src/session.ts";
 import { BY_HAND, cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, sessionOpts, sleep, until, type TestDevice } from "./helpers.ts";
 
@@ -493,5 +494,26 @@ describe("wim mcp", () => {
     expect(h.structuredContent!["sid"]).toBe(server.current!.sid);
     expect(h.structuredContent!["sid"]).not.toBe(other.sid);
     await other.stop();
+  });
+});
+
+describe("forgotten sessions in wim mcp (#281)", () => {
+  it("leaves them out of peers and the plugin's peers op, and marks them under all", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const gone = await MeshSession.open({ ...sessionOpts(devices[1]!, mesh, relay, { name: "gone" }), sessionKey: "k:gone" });
+    gone.start();
+    await gone.ready(3000);
+    await gone.stop();
+    const { call, server } = await connect({ device: devices[0]!, mesh, relay, name: "me" });
+    await call("_hello", { claudeSessionId: "claude-f" });
+    const s = server.current!;
+    await s.ready(3000);
+    expect(text(await call("peers"))).toMatch(/gone@two/);
+    const row = (await s.listPeers()).find((p) => p.address === "gone@two")!;
+    await new ForgottenList(new MeshFiles(devices[0]!.home.meshDir(mesh), FS).forgottenPath, FS, Date.now).forget([row], [row]);
+    expect(text(await call("peers"))).not.toMatch(/gone@two/);
+    expect(text(await call("peers", { all: true }))).toMatch(/gone@two {2}mcp {2}offline {2}- {2}forgotten|gone@two .* {2}forgotten$/m);
+    expect(((await call("_peers")).structuredContent!["peers"] as Array<{ address: string }>).map((p) => p.address)).not.toContain("gone@two");
   });
 });

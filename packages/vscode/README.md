@@ -29,7 +29,12 @@ An activity bar container, **worldinmotion**, with four views:
   default) is not listed; its history and thread stay. This window's own session is always
   listed with the live ones. A session whose name a session on another
   device also uses says "name also on <device>": send to the full `name@device`, since `wim`
-  refuses a bare name and names the sessions it could mean.
+  refuses a bare name and names the sessions it could mean. **Forget Session** (on an offline
+  session) and **Forget Device** (on a device) hide sessions that are gone for good from this
+  device's lists. That is not a revocation: the relay, the mesh's roster and other devices see no
+  change, a forgotten session that comes back online is listed again, and **Bring Back Forgotten
+  Sessions...** lists one again at once. Removing a device from the mesh is an admin's
+  `wim devices revoke <name>`.
 - **Rooms:** each room and its members.
 - **Leases:** each lease, its holder and the time left. The lease token is never shown.
 - **Held:** messages held for you, grouped under the device (or CI rule) that sent them, with
@@ -76,6 +81,8 @@ Commands, in the editor and explorer context menus and the command palette:
 | Approve / Refuse | Opens the held-set dialog: everything held from that sender, then all of it or only the row you started from. |
 | Trust / Trust (including relayed text) / Untrust | On a device in the Mesh view; asks you to confirm the new policy first. |
 | Resume | On a session the breaker paused. |
+| Forget Session / Forget Device | On an offline session, or a device, in the Mesh view; asks you to confirm first. Forget Session hides that session; Forget Device hides the device's offline sessions, and its online ones stay listed. Each hidden session is left out of this device's lists only (the Mesh view, `wim peers`, the agents' `peers` tool) until it comes back online. Nothing is revoked. |
+| Bring Back Forgotten Sessions... | Lists again the forgotten sessions you pick. |
 | Show Client Log / Restart Client | The client's log lines, and a fresh start. |
 | Show Activity / Refresh | Opens the Activity view; reads the mesh again. |
 | Turn Crash Reports On... / Turn Crash Reports Off | Opens a terminal running `wim crash-reports on` or `off` (see Safety model). |

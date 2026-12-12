@@ -20,7 +20,7 @@ import { admitPending, createMesh, decideJoin, deleteMesh, forgetMesh, issueInvi
 import { Invites, PendingJoins, sameCode } from "./joins.ts";
 import { alertsIO, botIO, ciIO } from "./adapters.ts";
 import { ciTrustLines, relayTrustLines } from "./ciwarn.ts";
-import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, type HeldBreaker, type Inbound, type SendRow, type SessionOptions, type WatchEnd } from "./client.ts";
+import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type WatchEnd } from "./client.ts";
 import { readJson, readText, tryRemove, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
 import { History, renderForPerson } from "./history.ts";
@@ -38,6 +38,7 @@ import { pauseEnd, pauseRule } from "./breaker.ts";
 import { listAllPauses, PausedBy } from "./pauses.ts";
 import { homeChoice, type Platform } from "./platform.ts";
 import { isStalePeer, peerLine, policyLevel } from "./render.ts";
+import { deviceForgotLines, deviceToForget, ForgottenList, isForgotten, sessionForgotLines, sessionToForget } from "./forgotten.ts";
 import { PING, pingReport } from "./ping.ts";
 import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys } from "./session.ts";
 import type { SpoolItem } from "./spool.ts";
@@ -158,7 +159,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   invite: ["exp", "auto", "full"],
   join: ["name"],
   devices: ["relayed", "all"],
-  peers: ["all", "as", "take"],
+  peers: ["all", "as", "take", "device"],
   send: ["allow-secret", "as", "take", "wait", "wait-idle", "timeout"],
   "wait-idle": ["any", "json", "timeout", "as", "take"],
   ping: ["all", "timeout"],
@@ -260,7 +261,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim join <code> [--name <device>]
   wim devices [list | trust <name>|--all [--relayed] | untrust <name>|--all | revoke <name> | promote <name>]
   wim devices pending | wim devices admit <name> <code>
-  wim peers [--all]
+  wim peers [--all] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
   wim send <to> <text...> [--allow-secret] [--as <name> [--take]] [--wait <30s> | --wait-idle [--timeout 12h]]
   wim wait-idle <address,...> [--any] [--timeout 12h] [--json] [--as <name> [--take]]
   wim ping <address,...> | --all [--timeout 5s]
@@ -1438,19 +1439,64 @@ async function admit(ctx: Ctx, name: string | undefined, code: string | undefine
   }
 }
 
+const PEER_ACTIONS = ["list", "forget", "unforget"];
+
 async function peers(ctx: Ctx): Promise<number> {
+  const [action = "list", target, extra] = ctx.args.positional;
+  const device = flag(ctx.args, "device");
+  const usage = (): SetupError => new SetupError(`usage: ${commandUsage("peers")!}`);
+  if (!PEER_ACTIONS.includes(action) || extra !== undefined) throw usage();
+  if (action === "unforget") {
+    if (target === undefined || device !== undefined) throw usage();
+    return unforget(ctx, target);
+  }
+  if (action === "forget") {
+    if ((target === undefined) === (device === undefined)) throw usage();
+    // An agent could hide a peer from the person: forgetting is the person's (design.md).
+    const agent = agentEnv(ctx.env);
+    if (agent !== undefined) throw new SetupError(personOnly(`${agent} is set: forgetting a session hides it from the person's lists, so it is the person's`, `wim peers forget ${target ?? `--device ${device!}`}`));
+  } else if (target !== undefined || device !== undefined) throw usage();
   const s = await ctx.session(nameFor(ctx, "cli"));
   try {
     const all = await s.listPeers();
-    const rows = ctx.args.flags.get("all") === true ? all : all.filter((p) => !isStalePeer(p, ctx.io.now()));
+    const list = new ForgottenList(s.mesh.forgottenPath, s.mesh.env, ctx.io.now);
+    if (action === "forget") return await forget(ctx, s, list, all, target, device);
+    const forgotten = await list.read();
+    const everything = ctx.args.flags.get("all") === true;
+    const rows = everything ? all : all.filter((p) => !isStalePeer(p, ctx.io.now()) && !isForgotten(p, forgotten));
     if (rows.length === 0) ctx.io.out("No other sessions.");
-    for (const p of rows) ctx.io.out(peerLine(p));
-    const hidden = all.length - rows.length;
-    if (hidden > 0) ctx.io.out(`(${hidden} long-offline session(s) without a card hidden; --all shows them)`);
+    for (const p of rows) ctx.io.out(isForgotten(p, forgotten) ? `${peerLine(p)}  forgotten` : peerLine(p));
+    const gone = all.filter((p) => isForgotten(p, forgotten)).length;
+    const stale = all.length - rows.length - (everything ? 0 : gone);
+    if (stale > 0) ctx.io.out(`(${stale} long-offline session(s) without a card hidden; --all shows them)`);
+    if (!everything && gone > 0) ctx.io.out(`(${gone} forgotten session(s) hidden; --all shows them, wim peers unforget <name@device | device> brings one back)`);
     return 0;
   } finally {
     await ctx.finish(s);
   }
+}
+
+/** `wim peers forget <name@device>` or `--device <name>`: hides offline sessions from this device's lists (forgotten.ts). */
+async function forget(ctx: Ctx, s: MeshSession, list: ForgottenList, all: PeerRow[], target: string | undefined, device: string | undefined): Promise<number> {
+  if (target !== undefined) {
+    const row = sessionToForget(all, target, s.address);
+    await list.forget([row], all);
+    for (const line of sessionForgotLines(row.address)) ctx.io.out(line);
+    return 0;
+  }
+  const me = s.roster.devices.find((d) => d.id === s.device.id)!.name;
+  const plan = deviceToForget(all, device!, s.roster.devices.map((d) => d.name), me);
+  await list.forget(plan.offline, all, true);
+  for (const line of deviceForgotLines(device!, plan)) ctx.io.out(line);
+  return 0;
+}
+
+/** `wim peers unforget <name@device | device>`: lists them again. Needs no relay: it only changes this device's file. */
+async function unforget(ctx: Ctx, target: string): Promise<number> {
+  const { files } = await ctx.mesh();
+  const back = await new ForgottenList(files.forgottenPath, files.env, ctx.io.now).unforget(target);
+  ctx.io.out(back.length === 0 ? `Nothing forgotten under ${sanitizeForDisplay(target)}.` : `Listed again: ${back.join(", ")}.`);
+  return 0;
 }
 
 /** What `routed` and `queued` mean, said where a send's statuses are shown. Neither means read. */

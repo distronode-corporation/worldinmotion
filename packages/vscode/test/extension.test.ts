@@ -189,6 +189,11 @@ describe("activate", () => {
     fake.state.messageAnswers.push("Untrust");
     await fake.run("worldinmotion.untrust", api!.nodes.device("buildbox"));
     await fake.run("worldinmotion.resume", api!.nodes.session("coder@buildbox"));
+    // Forgetting: an online session and this device are never offered, and nothing is forgotten yet.
+    await fake.run("worldinmotion.forgetSession", api!.nodes.session("coder@buildbox"));
+    await fake.run("worldinmotion.forgetDevice", api!.nodes.device("laptop"));
+    await fake.run("worldinmotion.bringBack");
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: no sessions are forgotten on this device.");
     await fake.run("worldinmotion.refuse", api!.nodes.held("vscode@laptop", "gone"));
     await fake.run("worldinmotion.openThread", api!.nodes.room("#ops"));
     await fake.run("worldinmotion.askAboutSelection");
