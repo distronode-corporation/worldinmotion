@@ -128747,6 +128747,7 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
   const here = deviceOf2(self2);
   const selfRelayed = policyLevel(config2, config2.device) === "deliver-relayed";
   const lines = [];
+  let certain = false;
   for (const target of [...new Set(targets)]) {
     const room = isRoom(target);
     const members2 = peers2.filter((p3) => p3.address !== self2 && (room ? p3.rooms.includes(target) : p3.address === target));
@@ -128755,15 +128756,19 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
     for (const [device, names] of byDevice) {
       const who = room ? `${target}: ${names.join(", ")}` : names.join(", ");
       if (device === here) {
-        if (!selfRelayed) lines.push(`  ${who} (this device) hold${names.length === 1 ? "s" : ""} them. Here, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+        if (!selfRelayed) {
+          certain = true;
+          lines.push(`  ${who} (this device) hold${names.length === 1 ? "s" : ""} them. Here, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+        }
       } else {
-        lines.push(`  ${who} hold${names.length === 1 ? "s" : ""} them unless ${sanitizeForDisplay(device)} trusts ${sanitizeForDisplay(here)} with --relayed. On ${sanitizeForDisplay(device)}, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+        const there = sanitizeForDisplay(device);
+        lines.push(`  ${who} hold${names.length === 1 ? "s" : ""} them unless ${there} trusts ${sanitizeForDisplay(here)} with --relayed, which this device cannot see. If ${there} does not yet, on ${there}, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
       }
     }
   }
   if (lines.length === 0) return [];
   return [
-    `wim: warning: ${tool2.command} posts relayed text (what ${tool2.source} wrote), and a session holds relayed text unless its device trusts the sending device with --relayed:`,
+    `wim: ${certain ? "warning" : "note"}: ${tool2.command} posts relayed text (what ${tool2.source} wrote), and a session holds relayed text unless its device trusts the sending device with --relayed:`,
     ...lines,
     `Lines held anyway expire by themselves after ${held2.maxAgeHours} hour${held2.maxAgeHours === 1 ? "" : "s"} (heldFeeds in mesh.json), or once ${held2.keep} newer ones wait; the person clears the rest with wim held refuse --from ${sanitizeForDisplay(self2)}.`
   ];

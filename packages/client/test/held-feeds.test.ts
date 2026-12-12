@@ -148,11 +148,21 @@ describe("the warning wim ci prints at start", () => {
     expect(lines).toEqual([
       "wim: warning: wim ci posts relayed text (what CI providers wrote), and a session holds relayed text unless its device trusts the sending device with --relayed:",
       "  #ci: hub@here (this device) holds them. Here, run: wim devices trust here --relayed",
-      "  #ci: a@mac, b@mac hold them unless mac trusts here with --relayed. On mac, run: wim devices trust here --relayed",
-      "  #ops: a@mac holds them unless mac trusts here with --relayed. On mac, run: wim devices trust here --relayed",
-      "  #ops: c@lap holds them unless lap trusts here with --relayed. On lap, run: wim devices trust here --relayed",
+      "  #ci: a@mac, b@mac hold them unless mac trusts here with --relayed, which this device cannot see. If mac does not yet, on mac, run: wim devices trust here --relayed",
+      "  #ops: a@mac holds them unless mac trusts here with --relayed, which this device cannot see. If mac does not yet, on mac, run: wim devices trust here --relayed",
+      "  #ops: c@lap holds them unless lap trusts here with --relayed, which this device cannot see. If lap does not yet, on lap, run: wim devices trust here --relayed",
       "Lines held anyway expire by themselves after 24 hours (heldFeeds in mesh.json), or once 20 newer ones wait; the person clears the rest with wim held refuse --from ci@here.",
     ]);
+  });
+
+  it("is a note, not a warning, when only other devices' members are named, since their policy cannot be seen here (#272)", () => {
+    const lines = ciTrustLines("ci@here", ["#ci"], [peer("hub@here", ["#ci"]), peer("a@mac", ["#ci"])], config({ SELF: "deliver-relayed" }, { device: "SELF" }), DEFAULT_HELD_FEEDS);
+    expect(lines).toEqual([
+      "wim: note: wim ci posts relayed text (what CI providers wrote), and a session holds relayed text unless its device trusts the sending device with --relayed:",
+      "  #ci: a@mac holds them unless mac trusts here with --relayed, which this device cannot see. If mac does not yet, on mac, run: wim devices trust here --relayed",
+      "Lines held anyway expire by themselves after 24 hours (heldFeeds in mesh.json), or once 20 newer ones wait; the person clears the rest with wim held refuse --from ci@here.",
+    ]);
+    expect(lines.join("\n")).not.toContain("warning");
   });
 
   it("leaves out this device's members once it delivers relayed text, and says nothing with no one to hold", () => {

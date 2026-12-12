@@ -34,6 +34,11 @@ body line with a bracket.
 - **The VS Code extension's unread count** clears for a message that arrives while the Activity
   view, or a thread with its sender, is showing; before, it stayed until the view was hidden and
   shown again (#276).
+- **`wim alerts serve` and `wim ci`** no longer give a standing warning at every start for a
+  recipient on another device that already trusts the sender with `--relayed`. This device cannot
+  see another device's policy, so such a recipient is now named as a condition to check once
+  ("which this device cannot see. If <device> does not yet, ..."), and the lines are a `note`. They
+  stay a `warning` when a session on this device holds them, which is known for certain (#272).
 
 ### Documentation
 
