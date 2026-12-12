@@ -2,7 +2,8 @@
 
 Every `wim` command, as `wim help <command>` prints it, and every flag. `wim help` lists them all,
 and `wim --version` prints the version. Both parts below are generated from the CLI itself, and a
-test fails when they drift from it.
+test fails when they drift from it. One exception in 1.2.0: `wim help a2a` answers "no command",
+so its usage is listed here under `wim a2a` only.
 
 A word in angle brackets is yours to fill in; `[...]` is optional; `a | b` is one or the other.
 Durations take `ms`, `s`, `m`, `h` or `d` (`30s`, `2h`). A flag takes its value as
