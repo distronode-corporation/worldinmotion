@@ -404,15 +404,15 @@ describe("the device's sent-to record", () => {
     expect(await new SentTo(path, FS, () => now).has("d/a")).toBe(true);
     now += 3_600_001;
     expect(await box.has("d/a")).toBe(false);
-    // The newest 256 are kept.
-    const pairs = Array.from({ length: 257 }, (_, i) => `d/s${i}`);
-    for (const [i, p] of pairs.entries()) {
-      now += 1;
-      await box.note([p]);
-      void i;
-    }
+    // The newest 256 are kept: 256 pairs other sessions of the device wrote, then one more here.
+    // Seeded in one write, not 256 locked and flushed ones, which took most of this test's 20 s on
+    // windows-2025 and sometimes all of it (#231).
+    await fs.writeFile(path, JSON.stringify(Object.fromEntries(Array.from({ length: 256 }, (_, i) => [`d/s${i}`, now + 1 + i]))));
+    now += 257;
+    await box.note(["d/s256"]);
     expect(await box.has("d/s0")).toBe(false);
     expect(await box.has("d/s1")).toBe(true);
+    expect(await box.has("d/s256")).toBe(true);
     for (const raw of ["null", "{ not json", JSON.stringify({ "d/x": "soon" })]) {
       await fs.writeFile(path, raw);
       expect(await box.has("d/x")).toBe(false);
