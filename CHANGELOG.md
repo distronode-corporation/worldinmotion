@@ -34,6 +34,9 @@ body line with a bracket.
 - **The VS Code extension's unread count** clears for a message that arrives while the Activity
   view, or a thread with its sender, is showing; before, it stayed until the view was hidden and
   shown again (#276).
+- **A stopped session** waits for the peers' prekeys it is still storing, so nothing it started
+  writes in the mesh directory after the stop. `wim mesh delete` could otherwise fail now and then
+  with `ENOTEMPTY` while it removed that directory (#231).
 
 ### Documentation
 
