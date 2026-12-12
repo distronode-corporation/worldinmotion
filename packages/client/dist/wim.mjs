@@ -94168,6 +94168,10 @@ var MeshFiles = class {
   get sentToPath() {
     return join6(this.dir, "sent-to.json");
   }
+  /** Sessions the person forgot on this device (forgotten.ts): a local hide-list, never a revocation. */
+  get forgottenPath() {
+    return join6(this.dir, "forgotten.json");
+  }
   /** The admin signing lock (SPEC section 4): one writer signs a roster at a time. */
   get rosterLock() {
     return join6(this.dir, "roster.lock");
@@ -128872,6 +128876,118 @@ function setFields(item, rules) {
   };
 }
 
+// src/forgotten.ts
+function isForgottenEntry(x2) {
+  const e6 = x2;
+  return typeof e6 === "object" && e6 !== null && sessionAddressSchema.safeParse(e6.address).success && (e6.sid === void 0 || typeof e6.sid === "string") && Number.isSafeInteger(e6.since) && Number.isSafeInteger(e6.at) && (e6.device === void 0 || e6.device === true);
+}
+function hides(e6, p3) {
+  return p3.status === "offline" && p3.address === e6.address && (e6.sid === void 0 || p3.sid === void 0 || p3.sid === e6.sid) && p3.since <= e6.since;
+}
+function isForgotten(p3, list4) {
+  return list4.some((e6) => hides(e6, p3));
+}
+var deviceOf3 = (address) => address.slice(address.indexOf("@") + 1);
+function sessionToForget(rows, address, self2) {
+  const shown3 = sanitizeForDisplay(address);
+  if (!address.includes("@")) {
+    const could = rows.filter((p3) => p3.address.slice(0, p3.address.indexOf("@")) === address).map((p3) => p3.address).sort();
+    const which2 = could.length === 0 ? "" : could.length === 1 ? ` (did you mean ${could[0]}?)` : `: ${shown3} could be ${could.join(" or ")}`;
+    throw new ClientError(`give the full address, name@device${which2}`, "input");
+  }
+  if (!sessionAddressSchema.safeParse(address).success) throw new ClientError(`not a session address: ${shown3} (use name@device)`, "input");
+  if (address === self2) throw new ClientError(`${shown3} is this session; it cannot forget itself`, "self");
+  const row2 = rows.find((p3) => p3.address === address);
+  if (row2 === void 0) throw new ClientError(`no session ${shown3} is listed on the mesh`, "not_found");
+  if (row2.status !== "offline") throw new ClientError(`${shown3} is online; only an offline session can be forgotten`, "online");
+  return row2;
+}
+function deviceToForget(rows, name, roster, self2) {
+  if (name === self2) throw new ClientError(`${sanitizeForDisplay(name)} is this device; it cannot forget itself`, "self");
+  const mine = rows.filter((p3) => deviceOf3(p3.address) === name);
+  const inRoster = roster.includes(name);
+  if (!inRoster && mine.length === 0) throw new ClientError(`no device named ${sanitizeForDisplay(name)} in the roster or among the listed sessions`, "not_found");
+  return { offline: mine.filter((p3) => p3.status === "offline"), online: mine.filter((p3) => p3.status !== "offline").map((p3) => p3.address).sort(), inRoster };
+}
+var FORGET_IS_LOCAL = "This device only: nothing is revoked, and the relay, the roster and other devices see no change.";
+function sessionForgotLines(address) {
+  return [
+    `Forgot ${address}: wim peers, the agents' peers tool and the VS Code Mesh view no longer list it while it stays offline. It is listed again if it comes back online; wim peers unforget ${address} brings it back now. Its messages and history stay.`,
+    FORGET_IS_LOCAL
+  ];
+}
+function deviceForgotLines(name, plan) {
+  const shown3 = sanitizeForDisplay(name);
+  const hidden = plan.offline.map((p3) => p3.address).sort();
+  return [
+    hidden.length === 0 ? `Device ${shown3} has no offline session listed; nothing was hidden.` : `Forgot device ${shown3}: ${hidden.join(", ")} no longer listed while offline.`,
+    ...plan.online.length === 0 ? [] : [`Still listed, because online: ${plan.online.join(", ")}.`],
+    FORGET_IS_LOCAL,
+    plan.inRoster ? `${shown3} is still in the mesh's roster. To remove it from the mesh, an admin runs wim devices revoke ${shown3}.` : `${shown3} is not in the roster any more.`
+  ];
+}
+var ForgottenList = class {
+  path;
+  env;
+  now;
+  constructor(path2, env4, now) {
+    this.path = path2;
+    this.env = env4;
+    this.now = now;
+  }
+  /** The entries, and whether the file is damaged (unreadable, not JSON, or holding anything but entries). */
+  async load() {
+    let raw;
+    try {
+      raw = await readJson(this.path);
+    } catch {
+      return { list: [], damaged: true };
+    }
+    if (raw === void 0) return { list: [], damaged: false };
+    const list4 = raw?.sessions;
+    return Array.isArray(list4) && list4.every(isForgottenEntry) ? { list: list4, damaged: false } : { list: [], damaged: true };
+  }
+  /** The entries. A damaged file reads as none: everything is shown. */
+  async read() {
+    return (await this.load()).list;
+  }
+  /**
+   * Forgets `rows` (offline sessions listed now), each in place of any entry for its address.
+   * `current` is the relay's whole list: an entry that hides none of it is dropped, since it can
+   * never hide anything again (a session that comes back gets a newer `since`).
+   */
+  forget(rows, current, device = false) {
+    return this.change((list4) => {
+      const at = this.now();
+      const added = rows.map((p3) => ({ address: p3.address, ...p3.sid === void 0 ? {} : { sid: p3.sid }, since: p3.since, at, ...device ? { device: true } : {} }));
+      const kept = [...list4.filter((e6) => !rows.some((p3) => p3.address === e6.address)), ...added].filter((e6) => current.some((p3) => hides(e6, p3)));
+      return { list: kept, out: added };
+    });
+  }
+  /** Brings back every session forgotten under `target`, an address or a device name: the addresses brought back. */
+  unforget(target) {
+    const match2 = target.includes("@") ? (e6) => e6.address === target : (e6) => deviceOf3(e6.address) === target;
+    return this.change((list4) => {
+      const gone = list4.filter(match2);
+      return { list: gone.length === 0 ? void 0 : list4.filter((e6) => !match2(e6)), out: gone.map((e6) => e6.address).sort() };
+    });
+  }
+  /** Reads, changes and writes back the list under the lock; a damaged file is never written over. */
+  change(f7) {
+    return withLock(
+      `${this.path}.lock`,
+      async () => {
+        const read = await this.load();
+        if (read.damaged) throw new ClientError(`${this.path} is damaged; it is left as it is (remove it to forget or bring back sessions again)`, "damaged");
+        const { list: list4, out } = f7(read.list);
+        if (list4 !== void 0) await writeJson(this.path, { v: 1, sessions: list4 }, this.env);
+        return out;
+      },
+      this.env
+    );
+  }
+};
+
 // src/secretout.ts
 import { timingSafeEqual as timingSafeEqual4 } from "node:crypto";
 import { promises as fs10 } from "node:fs";
@@ -129049,7 +129165,10 @@ var Args = {
   untrust: external_exports.object({ device: external_exports.string() }),
   resume: external_exports.object({ peer: external_exports.string(), code: external_exports.string().regex(CODE_RE).optional() }),
   invite: external_exports.object({ exp: external_exports.number().int().min(6e4).max(LIMITS.inviteMaxTtlMs).optional(), own: external_exports.boolean().optional() }),
-  admit: external_exports.object({ device: external_exports.string(), code: external_exports.string().min(1).max(64) })
+  admit: external_exports.object({ device: external_exports.string(), code: external_exports.string().min(1).max(64) }),
+  "forget-session": external_exports.object({ address: external_exports.string().min(1).max(200) }),
+  "forget-device": external_exports.object({ device: external_exports.string().min(1).max(200) }),
+  unforget: external_exports.object({ address: external_exports.string().min(1).max(200).optional(), device: external_exports.string().min(1).max(200).optional() })
 };
 var RequestError = class extends Error {
   code;
@@ -129134,6 +129253,10 @@ async function runEvents(d5) {
     emit("breaker", b5);
   };
   const addresses = /* @__PURE__ */ new Map();
+  const hideList = new ForgottenList(d5.mesh.forgottenPath, d5.env, d5.now);
+  let forgotten = [];
+  let forgottenJson = "[]";
+  const shownRows = (rows) => rows.filter((p3) => !isForgotten(p3, forgotten));
   const remember = (rows, key3) => new Map(rows.map((r6) => [key3(r6), JSON.stringify(r6)]));
   async function joinsNow() {
     const rows = await new PendingJoins(d5.mesh, d5.env).list(s3.roster, new Invites(d5.mesh, d5.env, d5.now), d5.now());
@@ -129209,7 +129332,9 @@ async function runEvents(d5) {
   }
   async function snapshot() {
     const online = s3.link?.isOpen === true;
-    const rows = online ? await s3.listPeers({ forPane: true }).catch(() => s3.knownPeers()) : s3.knownPeers();
+    forgotten = await hideList.read();
+    forgottenJson = JSON.stringify(forgotten);
+    const rows = shownRows(await peerRows());
     const leaseRows = online ? await s3.listLeases().catch(() => []) : [];
     held2 = await heldNow();
     const heldRows = [...held2.values()].map((h6) => h6.row);
@@ -129227,7 +129352,19 @@ async function runEvents(d5) {
       if (h6.row["reason"] === "breaker" && !paused.has(peer)) paused.set(peer, pausedFromHold(h6.row));
     }
     synced = true;
-    emit("snapshot", { devices: devs, sessions: rows.map(sessionRow), rooms: roomsOf(rows), leases: leaseRows, held: heldRows, breakers: [...paused.values()], joins: joinRows });
+    emit("snapshot", { devices: devs, sessions: rows.map(sessionRow), rooms: roomsOf(rows), leases: leaseRows, held: heldRows, breakers: [...paused.values()], joins: joinRows, forgotten });
+  }
+  async function peerRows() {
+    return s3.link?.isOpen === true ? s3.listPeers({ forPane: true }).catch(() => s3.knownPeers()) : s3.knownPeers();
+  }
+  async function forgottenPass() {
+    const next = await hideList.read();
+    const text2 = JSON.stringify(next);
+    if (text2 === forgottenJson) return;
+    forgotten = next;
+    forgottenJson = text2;
+    emit("forgotten", { entries: next });
+    if (synced) peers2 = diff("peer", shownRows(s3.knownPeers()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
   }
   function diff(kind, rows, key3, last, gone) {
     const next = /* @__PURE__ */ new Map();
@@ -129318,6 +129455,7 @@ async function runEvents(d5) {
   }
   async function poll() {
     await follow(false);
+    await forgottenPass();
     await heldPass();
     await joinsPass();
     devices2 = diff("device", await deviceRows2(), (r6) => r6["id"], devices2, deviceGone);
@@ -129410,6 +129548,30 @@ async function runEvents(d5) {
         if (made.short === void 0) return { code: made.code, invite: made.inviteId, exp: made.exp };
         return { code: made.short.code, invite: made.inviteId, exp: made.short.exp, full: made.code };
       }
+      case "forget-session": {
+        personOnly2(d5.agent, "forgetting a session");
+        const all = await peerRows();
+        const row2 = sessionToForget(all, a5.address, s3.address);
+        await hideList.forget([row2], all);
+        await forgottenPass();
+        return { address: row2.address };
+      }
+      case "forget-device": {
+        personOnly2(d5.agent, "forgetting a device");
+        const name = a5.device;
+        const all = await peerRows();
+        const plan = deviceToForget(all, name, s3.roster.devices.map((x2) => x2.name), d5.device.name);
+        await hideList.forget(plan.offline, all, true);
+        await forgottenPass();
+        return { device: name, forgotten: plan.offline.map((p3) => p3.address).sort(), online: plan.online, in_roster: plan.inRoster };
+      }
+      case "unforget": {
+        const i6 = a5;
+        if (i6.address === void 0 === (i6.device === void 0)) throw new RequestError("input", "unforget takes address or device, exactly one");
+        const restored = await hideList.unforget(i6.address ?? i6.device);
+        await forgottenPass();
+        return { restored };
+      }
       case "admit": {
         personOnly2(d5.agent, "admitting a device");
         const i6 = a5;
@@ -129463,11 +129625,13 @@ async function runEvents(d5) {
   });
   s3.on("peers", () => {
     if (!synced) return;
-    peers2 = diff("peer", s3.knownPeers().map(sessionRow), (r6) => r6["address"], peers2, peerGone);
+    peers2 = diff("peer", shownRows(s3.knownPeers()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
   });
   s3.on("receipt", (f7) => emit("receipt", { id: f7.id, to: f7.to, status: f7.status }));
   s3.on("breaker", (b5) => breaker2(b5));
   await follow(true);
+  forgotten = await hideList.read();
+  forgottenJson = JSON.stringify(forgotten);
   held2 = await heldNow();
   joins = remember(await joinsNow(), joinKey);
   devices2 = remember(await deviceRows2(), (r6) => r6["id"]);
@@ -131815,7 +131979,7 @@ var WaitS = external_exports.number().int().min(1).max(WAIT_MAX_S);
 var waiting2 = `(default ${WAIT_DEFAULT_S} s, max ${WAIT_MAX_S})`;
 var Status3 = external_exports.enum(RESULT_STATUSES);
 var PUBLIC = {
-  peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline ones.", input: external_exports.object({ all: external_exports.boolean().optional() }) },
+  peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones.", input: external_exports.object({ all: external_exports.boolean().optional() }) },
   send: {
     description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). None means delivered or read; history shows receipts that come back (delivered, or held on that device). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: external_exports.object({ to: To2, text: external_exports.string().optional(), reply_to: external_exports.string().optional(), notify_when_idle: external_exports.boolean().optional() })
@@ -132164,8 +132328,9 @@ var WimMcp = class {
     switch (name) {
       case "peers": {
         const rows = await s3.listPeers();
-        const shown3 = a5.all === true ? rows : rows.filter((p3) => !isStalePeer(p3, Date.now()));
-        return text(shown3.map(peerLine).join("\n"));
+        const forgotten = await new ForgottenList(s3.mesh.forgottenPath, s3.mesh.env, Date.now).read();
+        if (a5.all === true) return text(rows.map((p3) => isForgotten(p3, forgotten) ? `${peerLine(p3)}  forgotten` : peerLine(p3)).join("\n"));
+        return text(rows.filter((p3) => !isStalePeer(p3, Date.now()) && !isForgotten(p3, forgotten)).map(peerLine).join("\n"));
       }
       case "send": {
         const i6 = a5;
@@ -132223,8 +132388,11 @@ var WimMcp = class {
           return fail3(`${failureText(error64)}. ${TAKE_HINT}`);
         }
       }
-      case "_peers":
-        return json3({ peers: (await s3.listPeers({ forPane: a5.forPane === true })).map(peerJson) });
+      case "_peers": {
+        const rows = await s3.listPeers({ forPane: a5.forPane === true });
+        const forgotten = await new ForgottenList(s3.mesh.forgottenPath, s3.mesh.env, Date.now).read();
+        return json3({ peers: rows.filter((p3) => !isForgotten(p3, forgotten)).map(peerJson) });
+      }
       case "_route":
         return json3(await s3.route(a5.to));
       case "_held":
@@ -145726,7 +145894,7 @@ var COMMAND_FLAGS = {
   invite: ["exp", "auto", "full"],
   join: ["name"],
   devices: ["relayed", "all"],
-  peers: ["all", "as", "take"],
+  peers: ["all", "as", "take", "device"],
   send: ["allow-secret", "as", "take", "wait", "wait-idle", "timeout"],
   "wait-idle": ["any", "json", "timeout", "as", "take"],
   ping: ["all", "timeout"],
@@ -145809,7 +145977,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim join <code> [--name <device>]
   wim devices [list | trust <name>|--all [--relayed] | untrust <name>|--all | revoke <name> | promote <name>]
   wim devices pending | wim devices admit <name> <code>
-  wim peers [--all]
+  wim peers [--all] | wim peers forget <name@device> | --device <name> | wim peers unforget <name@device | device>
   wim send <to> <text...> [--allow-secret] [--as <name> [--take]] [--wait <30s> | --wait-idle [--timeout 12h]]
   wim wait-idle <address,...> [--any] [--timeout 12h] [--json] [--as <name> [--take]]
   wim ping <address,...> | --all [--timeout 5s]
@@ -146764,19 +146932,58 @@ async function admit2(ctx, name, code2) {
     await s3.stop({ ended: true });
   }
 }
+var PEER_ACTIONS = ["list", "forget", "unforget"];
 async function peers(ctx) {
+  const [action = "list", target, extra] = ctx.args.positional;
+  const device = flag2(ctx.args, "device");
+  const usage = () => new SetupError(`usage: ${commandUsage("peers")}`);
+  if (!PEER_ACTIONS.includes(action) || extra !== void 0) throw usage();
+  if (action === "unforget") {
+    if (target === void 0 || device !== void 0) throw usage();
+    return unforget(ctx, target);
+  }
+  if (action === "forget") {
+    if (target === void 0 === (device === void 0)) throw usage();
+    const agent = agentEnv(ctx.env);
+    if (agent !== void 0) throw new SetupError(personOnly(`${agent} is set: forgetting a session hides it from the person's lists, so it is the person's`, `wim peers forget ${target ?? `--device ${device}`}`));
+  } else if (target !== void 0 || device !== void 0) throw usage();
   const s3 = await ctx.session(nameFor(ctx, "cli"));
   try {
     const all = await s3.listPeers();
-    const rows = ctx.args.flags.get("all") === true ? all : all.filter((p3) => !isStalePeer(p3, ctx.io.now()));
+    const list4 = new ForgottenList(s3.mesh.forgottenPath, s3.mesh.env, ctx.io.now);
+    if (action === "forget") return await forget(ctx, s3, list4, all, target, device);
+    const forgotten = await list4.read();
+    const everything = ctx.args.flags.get("all") === true;
+    const rows = everything ? all : all.filter((p3) => !isStalePeer(p3, ctx.io.now()) && !isForgotten(p3, forgotten));
     if (rows.length === 0) ctx.io.out("No other sessions.");
-    for (const p3 of rows) ctx.io.out(peerLine(p3));
-    const hidden = all.length - rows.length;
-    if (hidden > 0) ctx.io.out(`(${hidden} long-offline session(s) without a card hidden; --all shows them)`);
+    for (const p3 of rows) ctx.io.out(isForgotten(p3, forgotten) ? `${peerLine(p3)}  forgotten` : peerLine(p3));
+    const gone = all.filter((p3) => isForgotten(p3, forgotten)).length;
+    const stale = all.length - rows.length - (everything ? 0 : gone);
+    if (stale > 0) ctx.io.out(`(${stale} long-offline session(s) without a card hidden; --all shows them)`);
+    if (!everything && gone > 0) ctx.io.out(`(${gone} forgotten session(s) hidden; --all shows them, wim peers unforget <name@device | device> brings one back)`);
     return 0;
   } finally {
     await ctx.finish(s3);
   }
+}
+async function forget(ctx, s3, list4, all, target, device) {
+  if (target !== void 0) {
+    const row2 = sessionToForget(all, target, s3.address);
+    await list4.forget([row2], all);
+    for (const line of sessionForgotLines(row2.address)) ctx.io.out(line);
+    return 0;
+  }
+  const me = s3.roster.devices.find((d5) => d5.id === s3.device.id).name;
+  const plan = deviceToForget(all, device, s3.roster.devices.map((d5) => d5.name), me);
+  await list4.forget(plan.offline, all, true);
+  for (const line of deviceForgotLines(device, plan)) ctx.io.out(line);
+  return 0;
+}
+async function unforget(ctx, target) {
+  const { files } = await ctx.mesh();
+  const back = await new ForgottenList(files.forgottenPath, files.env, ctx.io.now).unforget(target);
+  ctx.io.out(back.length === 0 ? `Nothing forgotten under ${sanitizeForDisplay(target)}.` : `Listed again: ${back.join(", ")}.`);
+  return 0;
 }
 var SENT_MEANING = {
   routed: "handed to a live session; not yet taken or read",
