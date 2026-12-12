@@ -410,15 +410,20 @@ describe("expiry under the loop breaker: a busy CI hour does not pile up", () =>
     return { hub, ci, dev, clock, log };
   }
 
-  /** Waits until hub has handled `n` items from one: delivered or held. */
-  async function handledN(hub: MeshSession, n: number): Promise<void> {
-    await until(async () => (await unreadTexts(hub)).length + (await hub.held.list()).length >= n, 10_000, `${n} handled`);
+  /**
+   * Waits until hub has handled `n` items from one: delivered, held, or (given hub's `log`) held
+   * and then expired by a review. A review every 50 ms can expire a superseded line before a count
+   * of only delivered and held items sees it, and that count then never reaches `n` (#231).
+   */
+  async function handledN(hub: MeshSession, n: number, log?: string[]): Promise<void> {
+    const expired = (): number => (log ?? []).reduce((sum, line) => sum + Number(/^wim: (\d+) held feed lines? expired/.exec(line)?.[1] ?? 0), 0);
+    await until(async () => (await unreadTexts(hub)).length + (await hub.held.list()).length + expired() >= n, 10_000, `${n} handled`);
   }
 
   it("expires the breaker's held feed lines by the rule, and keeps the agent's message held for the person", async () => {
     const { hub, ci, dev, log } = await busyHour(60);
     for (const t of ["build 1", "build 2", "build 3", "build 4"]) await ci.send("#ci", t, { relayed: true });
-    await handledN(hub, 4);
+    await handledN(hub, 4, log);
     await dev.send("hub@two", "a real question");
     await until(async () => (await hub.held.list()).some((h) => h.entry.text === "a real question"), 10_000, "the agent's message held");
     // The breaker counts and trips as before: two lines delivered, then the device is paused.
