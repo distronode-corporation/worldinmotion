@@ -41,8 +41,8 @@ describe("wim alerts serve and wim alerts test", () => {
     const serving = run(serve, "alerts", "serve", "--to", "ops@two", "--listen", "127.0.0.1:0", "--min-severity", "warning");
     await until(() => serve.out.some((l) => l.startsWith("alerts running as alerts@one")), 10_000, "alerts running");
     expect(said(serve)).toMatch(/listening on http:\/\/127\.0\.0\.1:\d+, delivering to ops@two \(Ctrl-C to stop\)\./);
-    expect(serve.err).toContain("wim: warning: wim alerts posts relayed text (what the alert sources wrote), and a session holds relayed text unless its device trusts the sending device with --relayed:");
-    expect(serve.err).toContain("  ops@two holds them unless two trusts one with --relayed. On two, run: wim devices trust one --relayed");
+    expect(serve.err).toContain("wim: note: wim alerts posts relayed text (what the alert sources wrote), and a session holds relayed text unless its device trusts the sending device with --relayed:");
+    expect(serve.err).toContain("  ops@two holds them unless two trusts one with --relayed, which this device cannot see. If two does not yet, on two, run: wim devices trust one --relayed");
 
     const tester = term(one.root, relay, { fetch }, env);
     expect(await run(tester, "alerts", "test", "--url", urlOf(serve))).toBe(0);
@@ -67,7 +67,7 @@ describe("wim alerts serve and wim alerts test", () => {
     const serving = run(serve, "alerts", "serve", "--to", "#alerts", "--listen", "0.0.0.0:0", "--tls-cert", join(dir, "cert.pem"), "--tls-key", join(dir, "key.pem"), "--as", "pager");
     await until(() => serve.out.some((l) => l.startsWith("alerts running as pager@one")), 10_000, "alerts running");
     expect(urlOf(serve)).toMatch(/^https:\/\/0\.0\.0\.0:\d+$/);
-    expect(serve.err).toContain("  #alerts: ops@two holds them unless two trusts one with --relayed. On two, run: wim devices trust one --relayed");
+    expect(serve.err).toContain("  #alerts: ops@two holds them unless two trusts one with --relayed, which this device cannot see. If two does not yet, on two, run: wim devices trust one --relayed");
     const port = new URL(urlOf(serve)).port;
     // The test command sends over plain loopback HTTP, so this one posts itself, trusting the certificate.
     const { request } = await import("node:https");

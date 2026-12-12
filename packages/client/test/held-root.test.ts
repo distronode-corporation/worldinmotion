@@ -775,7 +775,7 @@ describe("B: wim ci says at start who would hold its lines", () => {
     t.stop.abort();
     expect(await ciRun).toBe(0);
     expect(t.err).toContain("  #ci: hub@one (this device) holds them. Here, run: wim devices trust one --relayed");
-    expect(t.err).toContain("  #ci: mac@two holds them unless two trusts one with --relayed. On two, run: wim devices trust one --relayed");
+    expect(t.err).toContain("  #ci: mac@two holds them unless two trusts one with --relayed, which this device cannot see. If two does not yet, on two, run: wim devices trust one --relayed");
   });
 
   it("keeps running when the relay does not answer the peer list, and says so", async () => {
