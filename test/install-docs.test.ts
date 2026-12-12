@@ -12,7 +12,7 @@ import { SETUP_COMMANDS } from "../packages/client/src/setup.ts";
 // is the plain one: `--pre-release` would keep a person on the pre-release track, where every
 // version before 1.0 is. Each page that gives the command says how to leave that track.
 const repo = join(import.meta.dirname, "..");
-const pages = ["README.md", "packages/vscode/README.md"];
+const pages = ["docs/install.md", "packages/vscode/README.md"];
 const command = /code --install-extension distronode\.worldinmotion(@[^\s`]+)?(?<rest>[^`\n]*)/g;
 
 describe("VS Code install commands in the docs", () => {
@@ -38,29 +38,30 @@ describe("VS Code install commands in the docs", () => {
   }
 });
 
-// `wim setup` (README, Quick start, and First run, "With `wim setup`") runs these commands for the
-// person; the README names the same ones, and every `wim` command either part names exists.
-describe("the README's quick start and its `wim setup` walk-through", () => {
-  const text = readFileSync(join(repo, "README.md"), "utf8");
-  const between = (from: string, to: string): string => {
-    const start = text.indexOf(from);
-    return start === -1 ? "" : text.slice(start, text.indexOf(to, start));
+// `wim setup` (README, Quick start, and docs/first-run.md, "With `wim setup`") runs these commands
+// for the person; the first run names the same ones, and every `wim` command either part names exists.
+describe("the README's quick start and the first run's `wim setup` walk-through", () => {
+  const readme = readFileSync(join(repo, "README.md"), "utf8");
+  const text = readFileSync(join(repo, "docs/first-run.md"), "utf8");
+  const between = (doc: string, from: string, to: string): string => {
+    const start = doc.indexOf(from);
+    return start === -1 ? "" : doc.slice(start, doc.indexOf(to, start));
   };
-  const quick = between("## Quick start: `wim setup`", "## First run");
-  const guided = between("### With `wim setup`", "### By hand");
+  const quick = between(readme, "## Quick start: `wim setup`", "## Documentation");
+  const guided = between(text, "## With `wim setup`", "## By hand");
   const wimCommands = (part: string): string[] => [...part.matchAll(/`wim ([a-z-]+)/g)].map((m) => m[1]!);
 
   it("comes before the first run, whose manual path stays under By hand", () => {
     expect(quick.length).toBeGreaterThan(0);
     expect(guided.length).toBeGreaterThan(0);
-    expect(text.indexOf("## Quick start: `wim setup`")).toBeLessThan(text.indexOf("### With `wim setup`"));
-    expect(text.indexOf("### With `wim setup`")).toBeLessThan(text.indexOf("### By hand"));
-    expect(text.slice(text.indexOf("### By hand"))).toContain("#### 2. Create the mesh, on the first machine");
+    expect(readme).toContain("[First run](docs/first-run.md)");
+    expect(text.indexOf("## With `wim setup`")).toBeLessThan(text.indexOf("## By hand"));
+    expect(text.slice(text.indexOf("## By hand"))).toContain("### 2. Create the mesh, on the first machine");
   });
 
   it("starts with `npx worldinmotion setup`, with the global install as the alternative", () => {
     expect(/```sh\n([^\n]*)\n/.exec(quick)![1]).toBe("npx worldinmotion setup");
-    expect(quick).toContain("install `wim` first (step 1 below) and run `wim setup`");
+    expect(quick).toContain("install `wim` first ([Install](docs/install.md)");
     expect(quick).toContain("`npx worldinmotion setup <code>`");
     expect(guided).toContain("`npm install --global worldinmotion@<version>`");
   });

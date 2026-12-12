@@ -5,6 +5,8 @@ Alertmanager, Grafana and Sentry and delivers each alert (or alert group) to one
 end-to-end encrypted, as one message. Agents in the mesh then see an alert within seconds, and can check it
 and fix it or raise it to a person, without anyone writing glue.
 
+Part of the worldinmotion [documentation](../../docs/README.md).
+
 ## Running it
 
 Run it as its own device on the machine that runs Alertmanager or Grafana, or on one that Sentry

@@ -178,7 +178,7 @@ at a tag, so that bundle can only carry the address if the repository does, and 
 the same bytes. A DSN only lets a program submit events, never read them, and the published
 packages carry it anyway. What keeps the exception safe:
 
-- Nothing is sent until a person runs `wim crash-reports on` (README, Crash reports).
+- Nothing is sent until a person runs `wim crash-reports on` (docs/crash-reports.md).
 - `wim` run from source has no address: it reaches only the bundle, by `scripts/bundle.mjs`, and
   is not a TypeScript constant.
 - CI sets `WIM_NO_CRASH_REPORTS=1` for every job (`test/crash-reports.test.ts`), so no run sends.
@@ -240,7 +240,8 @@ request you agree that your contribution is licensed under the Apache License, V
 2.0, as section 5 of that licence describes.
 
 Keep pull requests focused: one change, with its tests and docs. If you change behaviour
-the README describes, change the README in the same pull request.
+the README or `docs/` describes, change those pages in the same pull request
+(`docs/README.md` is the index; `test/docs.test.ts` regenerates the CLI and MCP references).
 
 ## Reporting bugs
 

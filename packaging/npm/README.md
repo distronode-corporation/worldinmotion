@@ -27,13 +27,14 @@ guide is `agent-kit/docs/deploy.md`.
 It can send crash reports (the address is committed in the repository), and does not until you
 run `wim crash-reports on` yourself; what a
 report holds is in the repository's
-[README](https://github.com/distronode-corporation/worldinmotion#crash-reports-opt-in).
+[documentation](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/crash-reports.md).
 It is published from the release workflow with npm provenance, so the registry page links the
 exact commit and workflow run that built it. In a project that installs it, `npm audit
 signatures` verifies the registry signature and that provenance attestation.
 
-The quick start, the security model and the self-hosted relay are in the
-[repository](https://github.com/distronode-corporation/worldinmotion#readme). Report
+The quick start is in the [repository](https://github.com/distronode-corporation/worldinmotion#readme),
+and every install channel, feature, the CLI and MCP references, the security model and the
+self-hosted relay are in the [documentation](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/README.md). Report
 vulnerabilities as [SECURITY.md](https://github.com/distronode-corporation/worldinmotion/blob/main/SECURITY.md)
 describes, never in a public issue.
 

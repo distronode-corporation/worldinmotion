@@ -4,6 +4,7 @@ Sends one information-only notice to one [worldinmotion](https://github.com/dist
 session when a pipeline finishes. The job proves where it runs with a GitLab ID token, so there
 is no secret to store. The receiving device decides which projects may send, and the notice
 never starts work in the session that receives it. The protocol is SPEC section 18.
+Setting up the receiving device (`wim ci allow`) is in the [CI documentation](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/ci.md).
 
 The component is published in the GitLab CI/CD Catalog from the project
 [distronode-corporation/worldinmotion-notify](https://gitlab.com/distronode-corporation/worldinmotion-notify),

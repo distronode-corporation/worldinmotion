@@ -378,8 +378,8 @@ permission system.
 It can also turn crash reports on. The person's answer is the file `$WIM_HOME/crash-reports`, and
 `wim crash-reports on` refuses to run under an agent's variables or away from an interactive
 terminal (requirePerson), but that check guards the command only: the file is an ordinary file of
-the user's, and any process of the user can write `on` into it. A report is a scrubbed bug (the
-README's "Crash reports (opt in)"), at most 5 a process, so the exposure is small; where it
+the user's, and any process of the user can write `on` into it. A report is a scrubbed bug
+([docs/crash-reports.md](docs/crash-reports.md)), at most 5 a process, so the exposure is small; where it
 matters, `WIM_NO_CRASH_REPORTS=1` in the environment keeps reporting off whatever the file says.
 
 **With the signer (`wim signer`).** `wim signer encrypt` encrypts `device.json` under a passphrase

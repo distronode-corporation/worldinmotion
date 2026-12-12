@@ -36,7 +36,7 @@ $WIM_HOME/
                                clear and the secret keys and a data key encrypted (scrypt,
                                ChaCha20-Poly1305) under the passphrase
   crash-reports          0600  `on` or `off`, written by `wim crash-reports`: no file, or anything else,
-                               is off (README, Crash reports)
+                               is off (crash-reports.md)
   agent/                 0700  the signer (`wim signer`), when one was ever started here
     sock                 0600  its Unix socket (Windows: a named pipe `\\.\pipe\wim-agent-<token>`)
     pipe                 0600  Windows only: the pipe's random token

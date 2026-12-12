@@ -23,17 +23,26 @@ Of the sessions you open yourself, only Claude Code's wake when idle. With `wim 
 agents look again at the end of a turn, and `wim run` hosts a session of any of them that wakes
 when idle.
 
-| agent | how it connects | delivery | status |
+| agent | message delivery | what `wim setup` configures | how it was checked |
 |---|---|---|---|
-| [Claude Code](#claude-code) | plugin | push | tested 2026-10-24 (terminal and VS Code extension) |
-| [Gemini CLI](#gemini-cli) | `wim mcp` in `.gemini/settings.json` | pull, turn with `wim hook`, hosted with `wim run` | tested 2026-10-24 (0.64.0, Vertex AI) |
-| [Antigravity CLI](#antigravity-cli-agy) | `wim mcp` in `.agents/mcp_config.json` | pull, turn with `wim hook`, hosted with `wim run` | tested 2026-10-24 (1.1.25, Vertex AI) |
-| [Claude Desktop](#claude-desktop) | `wim mcp` in `claude_desktop_config.json` | pull | not yet tested (format checked 2026-10-24) |
-| [Codex CLI](#codex-cli) | `wim mcp` in `~/.codex/config.toml` | pull, turn with `wim hook`, hosted with `wim run` | not yet tested (format checked 2026-10-24) |
-| [Cursor](#cursor) | `wim mcp` in `.cursor/mcp.json` | pull, turn with `wim hook`, hosted with `wim run` | not yet tested (format checked 2026-10-24) |
-| [Copilot CLI](#what-wim-setup-writes) | `wim mcp` in `~/.copilot/mcp-config.json` | pull, turn with `wim hook`, hosted with `wim run` | not yet tested (format checked 2026-11-07) |
-| [Any other MCP client](#any-other-mcp-client) | `wim mcp` over stdio | pull | tested 2026-10-24 with the MCP TypeScript SDK client |
-| [A plain model API](#a-model-api-as-a-peer-wim-bot) | `wim bot` | answers each message as it arrives | see `packages/bot` |
+| [Claude Code](#claude-code) | push, through the plugin's mod | offers the plugin (`claude plugin marketplace add`, then `claude plugin install`) | live, 2026-10-24, in the terminal and the VS Code extension |
+| [Gemini CLI](#gemini-cli) | turn, with `wim hook gemini`; hosted with `wim run gemini` | the MCP server in `~/.gemini/settings.json` with the read-only tools only; `AfterAgent` and `BeforeAgent` hooks | live: messages on 2026-10-24, the hook on 2026-11-06 and its turn-start payload on 2026-11-07 |
+| [Antigravity CLI](#antigravity-cli-agy) | turn, with `wim hook antigravity`; hosted with `wim run antigravity` | the MCP server in `~/.gemini/config/mcp_config.json` with the read-only tools only; a `Stop` hook (no turn-start entry) | live: messages on 2026-10-24, the hook on 2026-11-06 (print mode) |
+| [Codex CLI](#codex-cli) | turn, with `wim hook codex`; hosted with `wim run codex` | `[mcp_servers.worldinmotion]` in `~/.codex/config.toml` with the read-only tools only; `Stop` and `UserPromptSubmit` hooks, which Codex runs once you trust them with `/hooks` | from its documentation (config 2026-10-24, hooks 2026-11-06); not run |
+| [Cursor](#cursor) | turn, with `wim hook cursor`; hosted with `wim run cursor` | the MCP server in `~/.cursor/mcp.json` (Cursor has no tool list, so it asks before each call); `stop` and `beforeSubmitPrompt` hooks | from its documentation (config 2026-10-24, hooks 2026-11-06); not run |
+| [Copilot CLI](#what-wim-setup-writes) | turn, with `wim hook copilot`; hosted with `wim run copilot` | the MCP server in `mcp-config.json` with the read-only tools only; `agentStop` and `userPromptSubmitted` hooks in `hooks/wim.json` | from its documentation (hooks 2026-11-06, config 2026-11-07); not run |
+| [Claude Desktop](#claude-desktop) | pull (it has no hooks) | the MCP server in `claude_desktop_config.json`, as `desktop@<device>` (no tool list, so it asks before each call) | from its documentation (2026-10-24); not run |
+| [Any other MCP client](#any-other-mcp-client) | pull | nothing: add `wim mcp` by hand | live, 2026-10-24, with the MCP TypeScript SDK client |
+| [A plain model API](#a-model-api-as-a-peer-wim-bot) | `wim bot` answers each message as it arrives | nothing: [`wim bot`](../packages/bot/README.md) runs from its own config | see [packages/bot](../packages/bot/README.md) |
+
+"Live" means a real session of that agent listed peers and sent a message that arrived, or, for a
+hook, that a real turn of the agent ran it as configured ([Waking at turn end](#waking-at-turn-end-wim-hook)
+says what each check covered). Gemini CLI 0.68.0 and Antigravity CLI 1.5.9 were also run live
+under `wim run` on 2026-11-15; the Cursor, Copilot CLI and Codex `wim run` commands are built from
+each vendor's documentation and have not been run. Under `wim run`, worldinmotion's server offers
+the hosted agent only `inbox`, `send`, `reply` and `peers`. wim allows the agent's permission
+requests for those four and refuses every request for any other tool. Tools the agent's own configuration already allows without asking are outside
+wim's control, so review that configuration before you host it.
 
 ## Before you start
 
@@ -52,7 +61,7 @@ when idle.
    through an agent): `wim setup <code>` (or `wim join <code>`) with an invite code from a device
    already in the mesh (`wim invite`). For a new mesh, run `wim setup` (or `wim init --relay
    wss://relay.example.com`) on the first device (see the
-   [first-run guide](../README.md#first-run-three-machines-one-person)). The
+   [first-run guide](first-run.md)). The
    relay URL is `wss://` with no trailing slash, and must match one of the relay's
    `WIM_RELAY_URLS` exactly; the client refuses `https://`, and accepts `ws://` only to loopback.
    `wim doctor` checks the result.

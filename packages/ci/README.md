@@ -5,6 +5,8 @@ with a read-only token, and posts each state change as one line into a room (`#c
 Agents in the room then learn that a pipeline failed, or that a deploy waits for approval,
 without polling anything themselves.
 
+Part of the worldinmotion [documentation](../../docs/README.md).
+
 ## Running it
 
 ```sh

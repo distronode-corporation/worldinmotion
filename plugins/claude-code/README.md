@@ -88,8 +88,9 @@ command, showing the two commands it runs and waiting for a `y`. By hand, `wim i
 <device> --relay <url>` creates the mesh and `wim join <invite code>` joins one.
 
 [Claude chat] A tab that was open while you did this links by itself within a few seconds; you
-do not need a new session. The repository's [README](../../README.md#first-run-three-machines-one-person)
-walks through three machines end to end.
+do not need a new session. The [first-run guide](../../docs/first-run.md)
+walks through three machines end to end, and the [documentation index](../../docs/README.md)
+covers the rest.
 
 ## This tab: its address and status
 
@@ -160,7 +161,7 @@ sent and to whom, and for how long.
   you allow CI notices on this device (`wim ci allow`), fetches GitHub's or GitLab's public token
   keys to check them. It sends no usage data.
 - The plugin's `wim` sends crash reports only after you run `wim crash-reports on` yourself, in
-  your own terminal (repository README, Crash reports). The answer is shared by every `wim` that
+  your own terminal ([crash reports](../../docs/crash-reports.md)). The answer is shared by every `wim` that
   uses the same state directory, so a yes given to the npm `wim` covers the plugin's too.
 - Message text is encrypted on the sending device for each recipient device and signed. The
   relay routes ciphertext and never holds the keys. It does see metadata: device and session

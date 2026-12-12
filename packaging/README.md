@@ -2,6 +2,7 @@
 
 How a release reaches each install channel. Every channel carries the same client build: the
 `wim.mjs` that `release.yml` builds from the tag, checks against `SHA256SUMS` and attests.
+For users, [docs/install.md](../docs/install.md) shows how to install from each one.
 
 | Channel | What users run | Built from | Published by |
 |---|---|---|---|

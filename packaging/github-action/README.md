@@ -4,6 +4,7 @@ Sends one information-only notice to one [worldinmotion](https://github.com/dist
 session when a job finishes. The job proves where it runs with its own GitHub ID token, so there
 is no secret to store. The receiving device decides which repositories may send, and the notice
 never starts work in the session that receives it. The protocol is SPEC section 18.
+Setting up the receiving device (`wim ci allow`) is in the [CI documentation](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/ci.md).
 
 The action is published as [distronode-corporation/worldinmotion-notify](https://github.com/distronode-corporation/worldinmotion-notify),
 one tag `vX.Y.Z` per worldinmotion release, holding the client bundle of that release.

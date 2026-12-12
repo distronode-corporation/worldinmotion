@@ -4,6 +4,9 @@ See and act on your [worldinmotion](https://github.com/distronode-corporation/wo
 sessions on it, their rooms and leases, the messages held for you, and a live view of who is
 talking to whom.
 
+The full documentation, for the extension and everything around it, starts at the
+[documentation index](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/README.md).
+
 > **Status: 1.0.** Published as a release. Its commands and settings are stable: a change that
 > breaks either needs a new major version.
 
@@ -121,7 +124,7 @@ If `wim` is then not found, npm's global bin is not on your `PATH`:
 npm, download `wim.mjs` from the [GitHub Release](https://github.com/distronode-corporation/worldinmotion/releases),
 check it against `SHA256SUMS`, and run it as `node wim.mjs`. `wim init` and `wim join` in a
 terminal set a device up too; then run **worldinmotion: Restart Client**. The repository's
-[README](https://github.com/distronode-corporation/worldinmotion#first-run-three-machines-one-person)
+[first-run guide](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/first-run.md)
 walks through three machines end to end.
 
 ## How it works
@@ -180,7 +183,7 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
   `wim crash-reports on`: it shows what a report holds and asks, with no as the default.
   **Turn Crash Reports Off** stops them. While VS Code's own telemetry setting is off, the client
   is started with `WIM_NO_CRASH_REPORTS=1` and sends none, whatever you answered. What a report
-  holds is in the [repository's README](https://github.com/distronode-corporation/worldinmotion#crash-reports-opt-in).
+  holds is in [docs/crash-reports.md](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/crash-reports.md).
 
 ## Settings
 

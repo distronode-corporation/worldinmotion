@@ -86,7 +86,7 @@ A report holds:
 It holds no message text, files, keys, codes, ids, addresses, room names, user name, host name,
 paths, relay URL, arguments or environment variables. Sentry sees the connection's IP address,
 as any server does, and the project is set not to store it. `wim crash-reports off` stops
-reports at once. The repository README, under Crash reports (opt in), lists every field and
+reports at once. [docs/crash-reports.md](docs/crash-reports.md) lists every field and
 every scrubbing rule.
 
 ## The Claude Code plugin

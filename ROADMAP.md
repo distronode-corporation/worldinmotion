@@ -13,12 +13,12 @@ discuss an item or to propose a new one.
   two machines signed in to two accounts and record the result.
 - **Live runs of Codex, Cursor and Copilot CLI.** `wim run cursor`, `wim run copilot` and
   `wim run codex`, and Codex's hooks, are built from each vendor's documentation and have not
-  been run (README, "Other agents", the table's "how it was checked" column; SECURITY-MODEL
+  been run (docs/peers.md, the table's "how it was checked" column; SECURITY-MODEL
   section 9). Gemini CLI and Antigravity CLI have been run live. The plan is to run each of the
   three live with wim and record it in that table.
 - **Publishing the CI senders.** The GitHub Action (`packaging/github-action`) and the GitLab
   CI/CD component (`packaging/gitlab-component`) are built, but neither is published yet, so the
-  `uses:` and `include:` lines in the README do not resolve (README, "CI notices"). The release
+  `uses:` and `include:` lines in the docs do not resolve (docs/ci.md, "CI notices"). The release
   workflow already has both publish jobs, off until each one's target repository exists
   (`.github/workflows/release.yml`, `notify-github` and `notify-gitlab`). The plan is to turn
   them on for a release. `notify-github` pushes the Action's commit and tag; the Marketplace has

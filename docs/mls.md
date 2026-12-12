@@ -56,7 +56,7 @@ sender "resumes at the correct generation instead of ... reusing keys the receiv
 ratcheted past".
 
 **The design.** One leaf per device per room, held by the device's signer (`wim signer`, see
-[design.md](design.md#the-signer-wim-agent)). Sessions never hold MLS state. They ask the signer
+[design.md](design.md#the-signer-wim-signer)). Sessions never hold MLS state. They ask the signer
 to encrypt a room message and to open one, as they already ask it to sign and to open boxes.
 
 - **The signer becomes required for MLS rooms.** A pluggable signer in the session does not
