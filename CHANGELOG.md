@@ -18,8 +18,7 @@ body line with a bracket.
 1.2.1 lets you forget sessions and devices that are gone for good, so they stop cluttering every
 list, without revoking anything. It ships the full documentation set (start at
 `docs/README.md`), with a self-hosted relay in Docker that was run end to end from the page, and
-fixes `wim help a2a`. @daocuong11 landed two more changes in this release: thank
-you.
+fixes `wim help a2a`. @daocuong11 landed two more changes in this release: thank you.
 
 ### Added
 
@@ -40,7 +39,7 @@ you.
 - **The VS Code extension's Mesh view** lists each device's offline sessions under one collapsed
   **Offline (n)** row, so the live ones stand out, and leaves out an offline session not seen for
   more than `worldinmotion.hideOfflineAfterDays` days (default 7, 0 keeps every one); this
-    window's own session is always listed. Nothing is deleted: Open Thread still shows its history.
+  window's own session is always listed. Nothing is deleted: Open Thread still shows its history.
   A session's hover says when it was last seen. Closes #276. By @distronode-com in #277.
 - **A session name used on two devices** is flagged in the Mesh view ("name also on <device>")
   when the view lists both sessions, and a send to a bare name, which `wim` has always refused,
