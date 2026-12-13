@@ -289,6 +289,12 @@ an MCP call still running after 120 seconds into a background task, and Antigrav
 180 seconds unless its configuration raises `timeoutSeconds`. Clients that can be woken another
 way (the Claude Code plugin, channels) never need `wait`.
 
+In Claude Code, a tab's subagents and teammates reach the client through the tab's own server,
+under the tab's address, so whatever they take is gone from the main conversation the plugin
+delivers to. The plugin's mod therefore refuses `wait`, and `inbox` without `peek: true`, on any
+call that carries an `agentId` (a subagent's or teammate's loop); the other tools, `ask` among
+them, run there as usual (#282).
+
 Every item the agent reads is rendered with `frameForAgent` (SPEC section 6a). Outbound text goes
 through `findSecrets` first; a match refuses the send and names the pattern, never the value,
 and says that only the person can send it anyway, by running `wim send <to> <text...>
