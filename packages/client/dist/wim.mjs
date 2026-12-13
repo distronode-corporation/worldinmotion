@@ -27305,9 +27305,9 @@ var init_sso_oidc = __esm({
   }
 });
 
-// ../../node_modules/@aws-sdk/credential-provider-sso/node_modules/@aws-sdk/token-providers/dist-cjs/index.js
+// ../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js
 var require_dist_cjs11 = __commonJS({
-  "../../node_modules/@aws-sdk/credential-provider-sso/node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
+  "../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
     var { setTokenFeature: setTokenFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { getBearerTokenEnvKey: getBearerTokenEnvKey2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
     var { TokenProviderError: TokenProviderError2, getSSOTokenFilepath: getSSOTokenFilepath2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2, loadSsoSessionData: loadSsoSessionData2, getSSOTokenFromFile: getSSOTokenFromFile2, memoize: memoize2, chain: chain2 } = (init_config2(), __toCommonJS(config_exports));
@@ -31610,174 +31610,8 @@ var require_dist_cjs19 = __commonJS({
   }
 });
 
-// ../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js
-var require_dist_cjs20 = __commonJS({
-  "../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
-    var { setTokenFeature: setTokenFeature2 } = (init_client3(), __toCommonJS(client_exports2));
-    var { getBearerTokenEnvKey: getBearerTokenEnvKey2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
-    var { TokenProviderError: TokenProviderError2, getSSOTokenFilepath: getSSOTokenFilepath2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2, loadSsoSessionData: loadSsoSessionData2, getSSOTokenFromFile: getSSOTokenFromFile2, memoize: memoize2, chain: chain2 } = (init_config2(), __toCommonJS(config_exports));
-    var { promises } = __require("node:fs");
-    var fromEnvSigningName = ({ logger: logger2, signingName } = {}) => async () => {
-      logger2?.debug?.("@aws-sdk/token-providers - fromEnvSigningName");
-      if (!signingName) {
-        throw new TokenProviderError2("Please pass 'signingName' to compute environment variable key", { logger: logger2 });
-      }
-      const bearerTokenKey = getBearerTokenEnvKey2(signingName);
-      if (!(bearerTokenKey in process.env)) {
-        throw new TokenProviderError2(`Token not present in '${bearerTokenKey}' environment variable`, { logger: logger2 });
-      }
-      const token = { token: process.env[bearerTokenKey] };
-      setTokenFeature2(token, "BEARER_SERVICE_ENV_VARS", "3");
-      return token;
-    };
-    var EXPIRE_WINDOW_MS = 5 * 60 * 1e3;
-    var REFRESH_MESSAGE = `To refresh this SSO session run 'aws sso login' with the corresponding profile.`;
-    var getSsoOidcClient = async (ssoRegion, init3 = {}, callerClientConfig) => {
-      const { SSOOIDCClient: SSOOIDCClient2 } = (init_sso_oidc(), __toCommonJS(sso_oidc_exports));
-      const coalesce2 = (prop) => init3.clientConfig?.[prop] ?? init3.parentClientConfig?.[prop] ?? callerClientConfig?.[prop];
-      const ssoOidcClient = new SSOOIDCClient2(Object.assign({}, init3.clientConfig ?? {}, {
-        region: ssoRegion ?? init3.clientConfig?.region,
-        logger: coalesce2("logger"),
-        userAgentAppId: coalesce2("userAgentAppId")
-      }));
-      return ssoOidcClient;
-    };
-    var getNewSsoOidcToken = async (ssoToken, ssoRegion, init3 = {}, callerClientConfig) => {
-      const { CreateTokenCommand: CreateTokenCommand2 } = (init_sso_oidc(), __toCommonJS(sso_oidc_exports));
-      const ssoOidcClient = await getSsoOidcClient(ssoRegion, init3, callerClientConfig);
-      return ssoOidcClient.send(new CreateTokenCommand2({
-        clientId: ssoToken.clientId,
-        clientSecret: ssoToken.clientSecret,
-        refreshToken: ssoToken.refreshToken,
-        grantType: "refresh_token"
-      }));
-    };
-    var validateTokenExpiry = (token) => {
-      if (token.expiration && token.expiration.getTime() < Date.now()) {
-        throw new TokenProviderError2(`Token is expired. ${REFRESH_MESSAGE}`, false);
-      }
-    };
-    var validateTokenKey = (key3, value3, forRefresh = false) => {
-      if (typeof value3 === "undefined") {
-        throw new TokenProviderError2(`Value not present for '${key3}' in SSO Token${forRefresh ? ". Cannot refresh" : ""}. ${REFRESH_MESSAGE}`, false);
-      }
-    };
-    var { writeFile: writeFile5 } = promises;
-    var writeSSOTokenToFile = (id3, ssoToken) => {
-      const tokenFilepath = getSSOTokenFilepath2(id3);
-      const tokenString = JSON.stringify(ssoToken, null, 2);
-      return writeFile5(tokenFilepath, tokenString);
-    };
-    var lastRefreshAttemptTimes = /* @__PURE__ */ new Map();
-    var inFlightRefreshes = /* @__PURE__ */ new Map();
-    var fromSso = (init3 = {}) => async ({ callerClientConfig } = {}) => {
-      init3.logger?.debug("@aws-sdk/token-providers - fromSso");
-      const profiles = await parseKnownFiles2(init3);
-      const profileName2 = getProfileName2({
-        profile: init3.profile ?? callerClientConfig?.profile
-      });
-      const profile = profiles[profileName2];
-      if (!profile) {
-        throw new TokenProviderError2(`Profile '${profileName2}' could not be found in shared credentials file.`, false);
-      } else if (!profile["sso_session"]) {
-        throw new TokenProviderError2(`Profile '${profileName2}' is missing required property 'sso_session'.`);
-      }
-      const ssoSessionName = profile["sso_session"];
-      const inFlightRefresh = inFlightRefreshes.get(ssoSessionName);
-      if (inFlightRefresh) {
-        return await inFlightRefresh;
-      }
-      const ssoSessions = await loadSsoSessionData2(init3);
-      const ssoSession = ssoSessions[ssoSessionName];
-      if (!ssoSession) {
-        throw new TokenProviderError2(`Sso session '${ssoSessionName}' could not be found in shared credentials file.`, false);
-      }
-      for (const ssoSessionRequiredKey of ["sso_start_url", "sso_region"]) {
-        if (!ssoSession[ssoSessionRequiredKey]) {
-          throw new TokenProviderError2(`Sso session '${ssoSessionName}' is missing required property '${ssoSessionRequiredKey}'.`, false);
-        }
-      }
-      ssoSession["sso_start_url"];
-      const ssoRegion = ssoSession["sso_region"];
-      let ssoToken;
-      try {
-        ssoToken = await getSSOTokenFromFile2(ssoSessionName);
-      } catch (e6) {
-        throw new TokenProviderError2(`The SSO session token associated with profile=${profileName2} was not found or is invalid. ${REFRESH_MESSAGE}`, false);
-      }
-      validateTokenKey("accessToken", ssoToken.accessToken);
-      validateTokenKey("expiresAt", ssoToken.expiresAt);
-      const { accessToken, expiresAt } = ssoToken;
-      const existingToken = {
-        token: accessToken,
-        expiration: new Date(expiresAt)
-      };
-      if (existingToken.expiration.getTime() - Date.now() > EXPIRE_WINDOW_MS) {
-        return existingToken;
-      }
-      const inFlightRefreshAfterReadingToken = inFlightRefreshes.get(ssoSessionName);
-      if (inFlightRefreshAfterReadingToken) {
-        return await inFlightRefreshAfterReadingToken;
-      }
-      const lastRefreshAttemptTime = lastRefreshAttemptTimes.get(ssoSessionName) ?? 0;
-      if (Date.now() - lastRefreshAttemptTime < 30 * 1e3) {
-        validateTokenExpiry(existingToken);
-        return existingToken;
-      }
-      validateTokenKey("clientId", ssoToken.clientId, true);
-      validateTokenKey("clientSecret", ssoToken.clientSecret, true);
-      validateTokenKey("refreshToken", ssoToken.refreshToken, true);
-      const refresh = (async () => {
-        try {
-          lastRefreshAttemptTimes.set(ssoSessionName, Date.now());
-          const newSsoOidcToken = await getNewSsoOidcToken(ssoToken, ssoRegion, init3, callerClientConfig);
-          validateTokenKey("accessToken", newSsoOidcToken.accessToken);
-          validateTokenKey("expiresIn", newSsoOidcToken.expiresIn);
-          const newTokenExpiration = new Date(Date.now() + newSsoOidcToken.expiresIn * 1e3);
-          try {
-            await writeSSOTokenToFile(ssoSessionName, {
-              ...ssoToken,
-              accessToken: newSsoOidcToken.accessToken,
-              expiresAt: newTokenExpiration.toISOString(),
-              refreshToken: newSsoOidcToken.refreshToken
-            });
-          } catch (error64) {
-          }
-          return {
-            token: newSsoOidcToken.accessToken,
-            expiration: newTokenExpiration
-          };
-        } catch (error64) {
-          validateTokenExpiry(existingToken);
-          return existingToken;
-        }
-      })();
-      inFlightRefreshes.set(ssoSessionName, refresh);
-      try {
-        return await refresh;
-      } finally {
-        inFlightRefreshes.delete(ssoSessionName);
-      }
-    };
-    var fromStatic2 = ({ token, logger: logger2 }) => async () => {
-      logger2?.debug("@aws-sdk/token-providers - fromStatic");
-      if (!token || !token.token) {
-        throw new TokenProviderError2(`Please pass a valid token to fromStatic`, false);
-      }
-      return token;
-    };
-    var nodeProvider = (init3 = {}) => memoize2(chain2(fromSso(init3), async () => {
-      throw new TokenProviderError2("Could not load token from any providers", false);
-    }), (token) => token.expiration !== void 0 && token.expiration.getTime() - Date.now() < 3e5, (token) => token.expiration !== void 0);
-    exports.fromEnvSigningName = fromEnvSigningName;
-    exports.fromSso = fromSso;
-    exports.fromStatic = fromStatic2;
-    exports.nodeProvider = nodeProvider;
-  }
-});
-
 // ../../node_modules/@aws-sdk/client-bedrock-runtime/dist-cjs/index.js
-var require_dist_cjs21 = __commonJS({
+var require_dist_cjs20 = __commonJS({
   "../../node_modules/@aws-sdk/client-bedrock-runtime/dist-cjs/index.js"(exports) {
     var { awsEndpointFunctions: awsEndpointFunctions2, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider: createDefaultUserAgentProvider2, NODE_APP_ID_CONFIG_OPTIONS: NODE_APP_ID_CONFIG_OPTIONS2, getAwsRegionExtensionConfiguration: getAwsRegionExtensionConfiguration2, resolveAwsRegionExtensionConfiguration: resolveAwsRegionExtensionConfiguration2, resolveUserAgentConfig: resolveUserAgentConfig2, resolveHostHeaderConfig: resolveHostHeaderConfig2, getUserAgentPlugin: getUserAgentPlugin2, getHostHeaderPlugin: getHostHeaderPlugin2, getLoggerPlugin: getLoggerPlugin2, getRecursionDetectionPlugin: getRecursionDetectionPlugin2 } = (init_client3(), __toCommonJS(client_exports2));
     var { resolveEventStreamConfig, getEventStreamPlugin } = require_dist_cjs2();
@@ -31796,7 +31630,7 @@ var require_dist_cjs21 = __commonJS({
     var { resolveAwsSdkSigV4Config: resolveAwsSdkSigV4Config2, AwsSdkSigV4Signer: AwsSdkSigV4Signer2, NODE_AUTH_SCHEME_PREFERENCE_OPTIONS: NODE_AUTH_SCHEME_PREFERENCE_OPTIONS2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
     var { defaultProvider } = require_dist_cjs18();
     var { eventStreamPayloadHandlerProvider } = require_dist_cjs19();
-    var { fromEnvSigningName, nodeProvider } = require_dist_cjs20();
+    var { fromEnvSigningName, nodeProvider } = require_dist_cjs11();
     var { toUtf8: toUtf83, fromUtf8: fromUtf84, toBase64: toBase643, fromBase64: fromBase642, calculateBodyLength: calculateBodyLength2 } = (init_serde(), __toCommonJS(serde_exports));
     var { streamCollector: streamCollector7, NodeHttp2Handler } = require_dist_cjs8();
     var { AwsRestJsonProtocol: AwsRestJsonProtocol2 } = (init_protocols2(), __toCommonJS(protocols_exports2));
@@ -31868,7 +31702,7 @@ var require_dist_cjs21 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version2 = "3.1179.0";
+    var version2 = "3.1184.0";
     var packageInfo = {
       version: version2
     };
@@ -61486,7 +61320,7 @@ var require_dist3 = __commonJS({
 });
 
 // ../../node_modules/@aws-sdk/client-sts/dist-cjs/index.js
-var require_dist_cjs22 = __commonJS({
+var require_dist_cjs21 = __commonJS({
   "../../node_modules/@aws-sdk/client-sts/dist-cjs/index.js"(exports) {
     var { awsEndpointFunctions: awsEndpointFunctions2, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider: createDefaultUserAgentProvider2, getDefaultSocketTimeout: getDefaultSocketTimeout2, NODE_APP_ID_CONFIG_OPTIONS: NODE_APP_ID_CONFIG_OPTIONS2, getAwsRegionExtensionConfiguration: getAwsRegionExtensionConfiguration2, resolveAwsRegionExtensionConfiguration: resolveAwsRegionExtensionConfiguration2, resolveUserAgentConfig: resolveUserAgentConfig2, resolveHostHeaderConfig: resolveHostHeaderConfig2, getUserAgentPlugin: getUserAgentPlugin2, getHostHeaderPlugin: getHostHeaderPlugin2, getLoggerPlugin: getLoggerPlugin2, getRecursionDetectionPlugin: getRecursionDetectionPlugin2, setCredentialFeature: setCredentialFeature2, stsRegionDefaultResolver: stsRegionDefaultResolver2 } = (init_client3(), __toCommonJS(client_exports2));
     var { NoAuthSigner: NoAuthSigner2, getHttpAuthSchemeEndpointRuleSetPlugin: getHttpAuthSchemeEndpointRuleSetPlugin2, DefaultIdentityProviderConfig: DefaultIdentityProviderConfig2, getHttpSigningPlugin: getHttpSigningPlugin2 } = (init_dist_es(), __toCommonJS(dist_es_exports));
@@ -99458,7 +99292,7 @@ function parseModelSpec(spec) {
 }
 
 // ../bot/src/bedrock.ts
-var import_client_bedrock_runtime = __toESM(require_dist_cjs21(), 1);
+var import_client_bedrock_runtime = __toESM(require_dist_cjs20(), 1);
 var BedrockConverseModel = class {
   id;
   modelId;
@@ -99807,8 +99641,9 @@ function dataAsText(data) {
 function isRecord(value3) {
   return typeof value3 === "object" && value3 !== null && !Array.isArray(value3);
 }
+var RECONNECTION_EVENT_TYPE = "interaction.requires_reconnection";
 function isTerminalServerEvent(eventType) {
-  return eventType === "interaction.completed" || eventType === "interaction.canceled" || eventType === "interaction.cancelled" || eventType === "reconnection_required";
+  return eventType === "interaction.completed" || eventType === "interaction.canceled" || eventType === "interaction.cancelled";
 }
 function headerEntries(headers) {
   const values = [];
@@ -99909,6 +99744,7 @@ var InteractionBaseConnection = class {
     this.queue = new AsyncQueue();
     this.detached = false;
     this.terminal = false;
+    this.reconnectionRequested = false;
     this.receiving = false;
     warnLiveInteractionsExperimental();
     this.id = id3;
@@ -99952,6 +99788,9 @@ var InteractionBaseConnection = class {
         return;
       }
       const eventType = candidate["event_type"];
+      if (eventType === RECONNECTION_EVENT_TYPE) {
+        this.reconnectionRequested = true;
+      }
       this.queue.push(candidate);
       if (isTerminalServerEvent(eventType)) {
         this.finishTerminal();
@@ -100001,10 +99840,15 @@ var InteractionBaseConnection = class {
     this.queue.fail(this.connectionError);
     this.closeSocket();
   }
+  isNormalReconnectionClose(code2) {
+    return code2 === 1e3;
+  }
   /** @internal */
   handleClose(code2 = 1006) {
     if (this.detached || this.terminal) {
       this.queue.end();
+    } else if (this.reconnectionRequested && this.isNormalReconnectionClose(code2) && !this.connectionError) {
+      this.markTerminal();
     } else if (!this.connectionError) {
       this.connectionError = this.newConnectionError({
         message: `The live interaction connection closed with code ${code2}.`,
@@ -100277,6 +100121,9 @@ var InteractionWebRTCConnection$1 = class InteractionWebRTCConnection extends In
   }
   newConnectionError(options) {
     return new APIWebRTCError(options);
+  }
+  isNormalReconnectionClose(code2) {
+    return code2 === 1e3 || code2 === 1006;
   }
 };
 function buildWebRTCSignalingURL(parentClient, interactionId, apiVersion) {
@@ -101443,12 +101290,35 @@ function videoFromVertex$1(fromObject) {
   }
   return toObject;
 }
+var DocumentMetadataContentLayer;
+(function(DocumentMetadataContentLayer2) {
+  DocumentMetadataContentLayer2["CONTENT_LAYER_UNSPECIFIED"] = "CONTENT_LAYER_UNSPECIFIED";
+  DocumentMetadataContentLayer2["PAGE_IMAGE"] = "PAGE_IMAGE";
+  DocumentMetadataContentLayer2["PAGE_TEXT"] = "PAGE_TEXT";
+})(DocumentMetadataContentLayer || (DocumentMetadataContentLayer = {}));
+var SpreadsheetMetadataContentLayer;
+(function(SpreadsheetMetadataContentLayer2) {
+  SpreadsheetMetadataContentLayer2["CONTENT_LAYER_UNSPECIFIED"] = "CONTENT_LAYER_UNSPECIFIED";
+  SpreadsheetMetadataContentLayer2["DATA"] = "DATA";
+  SpreadsheetMetadataContentLayer2["FORMULAS"] = "FORMULAS";
+  SpreadsheetMetadataContentLayer2["VISUAL"] = "VISUAL";
+})(SpreadsheetMetadataContentLayer || (SpreadsheetMetadataContentLayer = {}));
 var MediaProcessing;
 (function(MediaProcessing2) {
   MediaProcessing2["MEDIA_PROCESSING_UNSPECIFIED"] = "MEDIA_PROCESSING_UNSPECIFIED";
   MediaProcessing2["STATIC"] = "STATIC";
   MediaProcessing2["AGENTIC"] = "AGENTIC";
 })(MediaProcessing || (MediaProcessing = {}));
+var ToolType;
+(function(ToolType2) {
+  ToolType2["TOOL_TYPE_UNSPECIFIED"] = "TOOL_TYPE_UNSPECIFIED";
+  ToolType2["GOOGLE_SEARCH_WEB"] = "GOOGLE_SEARCH_WEB";
+  ToolType2["GOOGLE_SEARCH_IMAGE"] = "GOOGLE_SEARCH_IMAGE";
+  ToolType2["URL_CONTEXT"] = "URL_CONTEXT";
+  ToolType2["GOOGLE_MAPS"] = "GOOGLE_MAPS";
+  ToolType2["FILE_SEARCH"] = "FILE_SEARCH";
+  ToolType2["MEDIA_PROCESSING"] = "MEDIA_PROCESSING";
+})(ToolType || (ToolType = {}));
 var Outcome;
 (function(Outcome2) {
   Outcome2["OUTCOME_UNSPECIFIED"] = "OUTCOME_UNSPECIFIED";
@@ -101468,6 +101338,13 @@ var FunctionResponseScheduling;
   FunctionResponseScheduling2["WHEN_IDLE"] = "WHEN_IDLE";
   FunctionResponseScheduling2["INTERRUPT"] = "INTERRUPT";
 })(FunctionResponseScheduling || (FunctionResponseScheduling = {}));
+var VideoMetadataContentLayer;
+(function(VideoMetadataContentLayer2) {
+  VideoMetadataContentLayer2["CONTENT_LAYER_UNSPECIFIED"] = "CONTENT_LAYER_UNSPECIFIED";
+  VideoMetadataContentLayer2["FRAMES"] = "FRAMES";
+  VideoMetadataContentLayer2["AUDIO"] = "AUDIO";
+  VideoMetadataContentLayer2["TRANSCRIPT"] = "TRANSCRIPT";
+})(VideoMetadataContentLayer || (VideoMetadataContentLayer = {}));
 var Type;
 (function(Type2) {
   Type2["TYPE_UNSPECIFIED"] = "TYPE_UNSPECIFIED";
@@ -101543,6 +101420,13 @@ var DynamicRetrievalConfigMode;
   DynamicRetrievalConfigMode2["MODE_UNSPECIFIED"] = "MODE_UNSPECIFIED";
   DynamicRetrievalConfigMode2["MODE_DYNAMIC"] = "MODE_DYNAMIC";
 })(DynamicRetrievalConfigMode || (DynamicRetrievalConfigMode = {}));
+var TextNormalization;
+(function(TextNormalization2) {
+  TextNormalization2["TEXT_NORMALIZATION_UNSPECIFIED"] = "TEXT_NORMALIZATION_UNSPECIFIED";
+  TextNormalization2["AUTO"] = "AUTO";
+  TextNormalization2["ENABLED"] = "ENABLED";
+  TextNormalization2["DISABLED"] = "DISABLED";
+})(TextNormalization || (TextNormalization = {}));
 var ThinkingLevel;
 (function(ThinkingLevel2) {
   ThinkingLevel2["THINKING_LEVEL_UNSPECIFIED"] = "THINKING_LEVEL_UNSPECIFIED";
@@ -101868,29 +101752,6 @@ var PartMediaResolutionLevel;
   PartMediaResolutionLevel2["MEDIA_RESOLUTION_HIGH"] = "MEDIA_RESOLUTION_HIGH";
   PartMediaResolutionLevel2["MEDIA_RESOLUTION_ULTRA_HIGH"] = "MEDIA_RESOLUTION_ULTRA_HIGH";
 })(PartMediaResolutionLevel || (PartMediaResolutionLevel = {}));
-var ToolType;
-(function(ToolType2) {
-  ToolType2["TOOL_TYPE_UNSPECIFIED"] = "TOOL_TYPE_UNSPECIFIED";
-  ToolType2["GOOGLE_SEARCH_WEB"] = "GOOGLE_SEARCH_WEB";
-  ToolType2["GOOGLE_SEARCH_IMAGE"] = "GOOGLE_SEARCH_IMAGE";
-  ToolType2["URL_CONTEXT"] = "URL_CONTEXT";
-  ToolType2["GOOGLE_MAPS"] = "GOOGLE_MAPS";
-  ToolType2["FILE_SEARCH"] = "FILE_SEARCH";
-  ToolType2["MEDIA_PROCESSING"] = "MEDIA_PROCESSING";
-})(ToolType || (ToolType = {}));
-var DocumentMetadataContentLayer;
-(function(DocumentMetadataContentLayer2) {
-  DocumentMetadataContentLayer2["CONTENT_LAYER_UNSPECIFIED"] = "CONTENT_LAYER_UNSPECIFIED";
-  DocumentMetadataContentLayer2["PAGE_IMAGE"] = "PAGE_IMAGE";
-  DocumentMetadataContentLayer2["PAGE_TEXT"] = "PAGE_TEXT";
-})(DocumentMetadataContentLayer || (DocumentMetadataContentLayer = {}));
-var SpreadsheetMetadataContentLayer;
-(function(SpreadsheetMetadataContentLayer2) {
-  SpreadsheetMetadataContentLayer2["CONTENT_LAYER_UNSPECIFIED"] = "CONTENT_LAYER_UNSPECIFIED";
-  SpreadsheetMetadataContentLayer2["DATA"] = "DATA";
-  SpreadsheetMetadataContentLayer2["FORMULAS"] = "FORMULAS";
-  SpreadsheetMetadataContentLayer2["VISUAL"] = "VISUAL";
-})(SpreadsheetMetadataContentLayer || (SpreadsheetMetadataContentLayer = {}));
 var ResourceScope;
 (function(ResourceScope2) {
   ResourceScope2["COLLECTION"] = "COLLECTION";
@@ -102116,13 +101977,6 @@ var LiveMusicPlaybackControl;
   LiveMusicPlaybackControl2["STOP"] = "STOP";
   LiveMusicPlaybackControl2["RESET_CONTEXT"] = "RESET_CONTEXT";
 })(LiveMusicPlaybackControl || (LiveMusicPlaybackControl = {}));
-var VideoMetadataContentLayer;
-(function(VideoMetadataContentLayer2) {
-  VideoMetadataContentLayer2["CONTENT_LAYER_UNSPECIFIED"] = "CONTENT_LAYER_UNSPECIFIED";
-  VideoMetadataContentLayer2["FRAMES"] = "FRAMES";
-  VideoMetadataContentLayer2["AUDIO"] = "AUDIO";
-  VideoMetadataContentLayer2["TRANSCRIPT"] = "TRANSCRIPT";
-})(VideoMetadataContentLayer || (VideoMetadataContentLayer = {}));
 var HttpResponse2 = class {
   constructor(response) {
     const headers = {};
@@ -103487,6 +103341,12 @@ function candidateFromMldev$1(fromObject) {
   ]);
   if (fromCitationMetadata != null) {
     setValueByPath(toObject, ["citationMetadata"], citationMetadataFromMldev$1(fromCitationMetadata));
+  }
+  const fromFinishMessage = getValueByPath(fromObject, [
+    "finishMessage"
+  ]);
+  if (fromFinishMessage != null) {
+    setValueByPath(toObject, ["finishMessage"], fromFinishMessage);
   }
   const fromTokenCount = getValueByPath(fromObject, ["tokenCount"]);
   if (fromTokenCount != null) {
@@ -105271,7 +105131,7 @@ function createCachedContentConfigToVertex(fromObject, parentObject) {
   }
   const fromToolConfig = getValueByPath(fromObject, ["toolConfig"]);
   if (parentObject !== void 0 && fromToolConfig != null) {
-    setValueByPath(parentObject, ["toolConfig"], toolConfigToVertex$1(fromToolConfig));
+    setValueByPath(parentObject, ["toolConfig"], fromToolConfig);
   }
   const fromKmsKeyName = getValueByPath(fromObject, ["kmsKeyName"]);
   if (parentObject !== void 0 && fromKmsKeyName != null) {
@@ -105375,84 +105235,6 @@ function functionCallingConfigToMldev$1(fromObject) {
   }
   if (getValueByPath(fromObject, ["streamFunctionCallArguments"]) !== void 0) {
     throw new Error("streamFunctionCallArguments parameter is only supported in Gemini Enterprise Agent Platform mode, not in Gemini Developer API mode.");
-  }
-  return toObject;
-}
-function functionResponsePartToVertex$3(fromObject) {
-  const toObject = {};
-  const fromFileData = getValueByPath(fromObject, ["fileData"]);
-  if (fromFileData != null) {
-    setValueByPath(toObject, ["fileData"], fromFileData);
-  }
-  const fromInlineData = getValueByPath(fromObject, ["inlineData"]);
-  if (fromInlineData != null) {
-    setValueByPath(toObject, ["inlineData"], fromInlineData);
-  }
-  if (getValueByPath(fromObject, ["mediaProcessing"]) !== void 0) {
-    throw new Error("mediaProcessing parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
-  }
-  const fromMediaResolution = getValueByPath(fromObject, [
-    "mediaResolution"
-  ]);
-  if (fromMediaResolution != null) {
-    setValueByPath(toObject, ["mediaResolution"], fromMediaResolution);
-  }
-  const fromVideoMetadata = getValueByPath(fromObject, [
-    "videoMetadata"
-  ]);
-  if (fromVideoMetadata != null) {
-    setValueByPath(toObject, ["videoMetadata"], fromVideoMetadata);
-  }
-  const fromDocumentMetadata = getValueByPath(fromObject, [
-    "documentMetadata"
-  ]);
-  if (fromDocumentMetadata != null) {
-    setValueByPath(toObject, ["documentMetadata"], fromDocumentMetadata);
-  }
-  const fromSpreadsheetMetadata = getValueByPath(fromObject, [
-    "spreadsheetMetadata"
-  ]);
-  if (fromSpreadsheetMetadata != null) {
-    setValueByPath(toObject, ["spreadsheetMetadata"], fromSpreadsheetMetadata);
-  }
-  const fromAudioMetadata = getValueByPath(fromObject, [
-    "audioMetadata"
-  ]);
-  if (fromAudioMetadata != null) {
-    setValueByPath(toObject, ["audioMetadata"], fromAudioMetadata);
-  }
-  return toObject;
-}
-function functionResponseToVertex$3(fromObject) {
-  const toObject = {};
-  const fromId = getValueByPath(fromObject, ["id"]);
-  if (fromId != null) {
-    setValueByPath(toObject, ["id"], fromId);
-  }
-  const fromName = getValueByPath(fromObject, ["name"]);
-  if (fromName != null) {
-    setValueByPath(toObject, ["name"], fromName);
-  }
-  const fromParts = getValueByPath(fromObject, ["parts"]);
-  if (fromParts != null) {
-    let transformedList = fromParts;
-    if (Array.isArray(transformedList)) {
-      transformedList = transformedList.map((item) => {
-        return functionResponsePartToVertex$3(item);
-      });
-    }
-    setValueByPath(toObject, ["parts"], transformedList);
-  }
-  const fromResponse = getValueByPath(fromObject, ["response"]);
-  if (fromResponse != null) {
-    setValueByPath(toObject, ["response"], fromResponse);
-  }
-  const fromScheduling = getValueByPath(fromObject, ["scheduling"]);
-  if (fromScheduling != null) {
-    setValueByPath(toObject, ["scheduling"], fromScheduling);
-  }
-  if (getValueByPath(fromObject, ["willContinue"]) !== void 0) {
-    throw new Error("willContinue parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
   }
   return toObject;
 }
@@ -105729,11 +105511,13 @@ function partToVertex$3(fromObject) {
   if (fromMediaResolution != null) {
     setValueByPath(toObject, ["mediaResolution"], fromMediaResolution);
   }
-  if (getValueByPath(fromObject, ["toolCall"]) !== void 0) {
-    throw new Error("toolCall parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  const fromToolCall = getValueByPath(fromObject, ["toolCall"]);
+  if (fromToolCall != null) {
+    setValueByPath(toObject, ["toolCall"], toolCallToVertex$3(fromToolCall));
   }
-  if (getValueByPath(fromObject, ["toolResponse"]) !== void 0) {
-    throw new Error("toolResponse parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  const fromToolResponse = getValueByPath(fromObject, ["toolResponse"]);
+  if (fromToolResponse != null) {
+    setValueByPath(toObject, ["toolResponse"], toolResponseToVertex$3(fromToolResponse));
   }
   const fromAudioTranscription = getValueByPath(fromObject, [
     "audioTranscription"
@@ -105765,7 +105549,7 @@ function partToVertex$3(fromObject) {
     "functionResponse"
   ]);
   if (fromFunctionResponse != null) {
-    setValueByPath(toObject, ["functionResponse"], functionResponseToVertex$3(fromFunctionResponse));
+    setValueByPath(toObject, ["functionResponse"], fromFunctionResponse);
   }
   const fromInlineData = getValueByPath(fromObject, ["inlineData"]);
   if (fromInlineData != null) {
@@ -105826,6 +105610,25 @@ function partToVertex$3(fromObject) {
   }
   return toObject;
 }
+function toolCallToVertex$3(fromObject) {
+  const toObject = {};
+  const fromId = getValueByPath(fromObject, ["id"]);
+  if (fromId != null) {
+    setValueByPath(toObject, ["id"], fromId);
+  }
+  const fromToolType = getValueByPath(fromObject, ["toolType"]);
+  if (fromToolType != null) {
+    setValueByPath(toObject, ["toolType"], fromToolType);
+  }
+  const fromArgs = getValueByPath(fromObject, ["args"]);
+  if (fromArgs != null) {
+    setValueByPath(toObject, ["args"], fromArgs);
+  }
+  if (getValueByPath(fromObject, ["toolName"]) !== void 0) {
+    throw new Error("toolName parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  }
+  return toObject;
+}
 function toolConfigToMldev$1(fromObject) {
   const toObject = {};
   const fromFunctionCallingConfig = getValueByPath(fromObject, [
@@ -105846,22 +105649,19 @@ function toolConfigToMldev$1(fromObject) {
   }
   return toObject;
 }
-function toolConfigToVertex$1(fromObject) {
+function toolResponseToVertex$3(fromObject) {
   const toObject = {};
-  const fromFunctionCallingConfig = getValueByPath(fromObject, [
-    "functionCallingConfig"
-  ]);
-  if (fromFunctionCallingConfig != null) {
-    setValueByPath(toObject, ["functionCallingConfig"], fromFunctionCallingConfig);
+  const fromId = getValueByPath(fromObject, ["id"]);
+  if (fromId != null) {
+    setValueByPath(toObject, ["id"], fromId);
   }
-  const fromRetrievalConfig = getValueByPath(fromObject, [
-    "retrievalConfig"
-  ]);
-  if (fromRetrievalConfig != null) {
-    setValueByPath(toObject, ["retrievalConfig"], fromRetrievalConfig);
+  const fromToolType = getValueByPath(fromObject, ["toolType"]);
+  if (fromToolType != null) {
+    setValueByPath(toObject, ["toolType"], fromToolType);
   }
-  if (getValueByPath(fromObject, ["includeServerSideToolInvocations"]) !== void 0) {
-    throw new Error("includeServerSideToolInvocations parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  const fromResponse = getValueByPath(fromObject, ["response"]);
+  if (fromResponse != null) {
+    setValueByPath(toObject, ["response"], fromResponse);
   }
   return toObject;
 }
@@ -106074,7 +105874,7 @@ var Caches = class extends BaseModule {
    * @remarks
    * Context caching is only supported for specific models. See [Gemini
    * Developer API reference](https://aistudio.google.com/docs/caching)
-   * and [Gemini Enterprise Agent Platform reference](https://cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview#supported_models)
+   * and [Gemini platform reference](https://cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-overview#supported_models)
    * for more information.
    *
    * @param params - The parameters for the create request.
@@ -106827,7 +106627,7 @@ var Files$1 = class Files extends BaseModule {
   }
   /**
    * Uploads a file asynchronously to the Gemini API.
-   * This method is not available in Gemini Enterprise Agent Platform (previously known as Vertex AI).
+   * This method is not available in Gemini platform (previously known as Vertex AI).
    * Supported upload sources:
    * - Node.js: File path (string) or Blob object.
    * - Browser: Blob object (e.g., File).
@@ -106853,7 +106653,7 @@ var Files$1 = class Files extends BaseModule {
    *         @see {@link types.UploadFileParameters#config} for the optional
    *         config in the parameters.
    * @return A promise that resolves to a `types.File` object.
-   * @throws An error if called on a Gemini Enterprise Agent Platform (previously known as Vertex AI) client.
+   * @throws An error if called on a Gemini platform (previously known as Vertex AI) client.
    * @throws An error if the `mimeType` is not provided and can not be inferred,
    * the `mimeType` can be provided in the `params.config` parameter.
    * @throws An error occurs if a suitable upload location cannot be established.
@@ -107687,19 +107487,63 @@ function mergeUsages(usages) {
   return result;
 }
 var hasOwn3 = Object.prototype.hasOwnProperty;
+var ignoredURLCharsRE = /[\t\n\r]/g;
+var trimmedURLCharsRE = /^[\x00-\x20]+|[\x00-\x20]+$/g;
+var pathEndRE = /[?#]/;
+var segmentSeparatorRE = /[/\\]/;
+var dotSegmentRE = /^(?:\.|%2e){1,2}$/i;
+var baseOverrideRE = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2})/;
+function hasDotSegment(value3) {
+  const path2 = value3.replace(ignoredURLCharsRE, "").split(pathEndRE, 1)[0];
+  return (path2 !== null && path2 !== void 0 ? path2 : "").split(segmentSeparatorRE).some((part) => dotSegmentRE.test(part.replace(trimmedURLCharsRE, "")));
+}
+function overridesBaseURL(path2) {
+  return baseOverrideRE.test(path2.replace(ignoredURLCharsRE, "").replace(trimmedURLCharsRE, ""));
+}
+function isBlankSegment(value3) {
+  return value3.replace(trimmedURLCharsRE, "") === "";
+}
+function parameterError(names, problem2) {
+  const subject = names.length === 1 ? `Parameter '${names[0]}'` : `Parameters '${names.join("', '")}'`;
+  return new Error(`${subject} ${problem2}`);
+}
 function pathToFunc(pathPattern, options) {
   const paramRE = /\{([a-zA-Z0-9_][a-zA-Z0-9_-]*?)\}/g;
   return function buildURLPath(params = {}) {
-    return pathPattern.replace(paramRE, function(_, placeholder) {
-      if (!hasOwn3.call(params, placeholder)) {
-        throw new Error(`Parameter '${placeholder}' is required`);
+    const leadingContributors = [];
+    let leadingSegmentFound = false;
+    const path2 = pathPattern.split("/").map((segment) => {
+      const contributors2 = [];
+      const rendered = segment.replace(paramRE, function(_, placeholder) {
+        if (!hasOwn3.call(params, placeholder)) {
+          throw new Error(`Parameter '${placeholder}' is required`);
+        }
+        const value3 = params[placeholder];
+        if (typeof value3 !== "string" && typeof value3 !== "number") {
+          throw new Error(`Parameter '${placeholder}' must be a string or number`);
+        }
+        const encoded = (options === null || options === void 0 ? void 0 : options.charEncoding) === "percent" ? encodeURIComponent(`${value3}`) : `${value3}`;
+        if ((options === null || options === void 0 ? void 0 : options.rejectDotSegments) && pathEndRE.test(encoded)) {
+          throw parameterError([placeholder], "must not contain an unencoded '?' or '#'");
+        }
+        if (encoded !== "") {
+          contributors2.push(placeholder);
+        }
+        return encoded;
+      });
+      if ((options === null || options === void 0 ? void 0 : options.rejectDotSegments) && contributors2.length > 0 && hasDotSegment(rendered)) {
+        throw parameterError(contributors2, "must not form a '.' or '..' path segment");
       }
-      const value3 = params[placeholder];
-      if (typeof value3 !== "string" && typeof value3 !== "number") {
-        throw new Error(`Parameter '${placeholder}' must be a string or number`);
+      if (!leadingSegmentFound) {
+        leadingContributors.push(...contributors2);
+        leadingSegmentFound = !isBlankSegment(rendered);
       }
-      return `${value3}`;
-    }).replace(/^\/+/, "");
+      return rendered;
+    }).join("/").replace(/^\/+/, "");
+    if ((options === null || options === void 0 ? void 0 : options.rejectDotSegments) && leadingContributors.length > 0 && overridesBaseURL(path2)) {
+      throw parameterError(leadingContributors, "must not start the path with a URL scheme or '//'");
+    }
+    return path2;
   };
 }
 var ServerList = [
@@ -107725,6 +107569,9 @@ function serverURLFromOptions(options) {
 var SDK_METADATA = {
   userAgent: "speakeasy-sdk/typescript 2.4.1-preview.4 internal v1beta @google/genai"
 };
+function parseEnvFlag(value3) {
+  return ["true", "1", "yes", "on"].includes(String(value3).trim().toLowerCase());
+}
 function isDeno() {
   if ("Deno" in globalThis) {
     return true;
@@ -107744,7 +107591,11 @@ function env2() {
   } else {
     envObject = (_f = (_e5 = globals.process) === null || _e5 === void 0 ? void 0 : _e5.env) !== null && _f !== void 0 ? _f : {};
   }
-  envMemo = envObject;
+  envMemo = Object.create(envObject, {
+    GOOGLE_GENAI_DEBUG: {
+      get: () => parseEnvFlag(envObject["GOOGLE_GENAI_DEBUG"])
+    }
+  });
   return envMemo;
 }
 function fillGlobals(options) {
@@ -108207,23 +108058,43 @@ var Stream3 = class extends ReadableStreamBase {
     if (typeof fn === "function")
       return fn.call(this, options);
     const reader = this.getReader();
+    let released = false;
+    const release2 = () => {
+      released = true;
+      reader.releaseLock();
+    };
     const iterator = {
       next: async () => {
-        const r6 = await reader.read();
+        if (released)
+          return { done: true, value: void 0 };
+        const r6 = await reader.read().catch((e6) => {
+          release2();
+          throw e6;
+        });
         if (r6.done) {
-          reader.releaseLock();
+          release2();
           return { done: true, value: void 0 };
         }
         return { done: false, value: r6.value };
       },
       throw: async (e6) => {
-        await reader.cancel(e6);
-        reader.releaseLock();
+        if (released)
+          return { done: true, value: void 0 };
+        try {
+          await reader.cancel(e6);
+        } finally {
+          release2();
+        }
         return { done: true, value: void 0 };
       },
       return: async () => {
-        await reader.cancel("done");
-        reader.releaseLock();
+        if (released)
+          return { done: true, value: void 0 };
+        try {
+          await reader.cancel("done");
+        } finally {
+          release2();
+        }
         return { done: true, value: void 0 };
       },
       [Symbol.asyncIterator]() {
@@ -108654,11 +108525,12 @@ function isPlainObject$1(value3) {
     return false;
   }
 }
-var reservedEscapes = /%(2[346bcf]|3[abdf]|40|5[bd])/gi;
+var pathReservedEscapes = /%(2[46bcf]|3[abd]|40|5[bd])/gi;
+var queryReservedEscapes = /%(2[46bcf]|3[abdf]|40|5[bd])/gi;
 function encodeKeyChars(v, charEncoding) {
   return encodeChars(v, charEncoding === "percentExceptReserved" ? "percent" : charEncoding);
 }
-function encodeChars(v, charEncoding) {
+function encodeChars(v, charEncoding, reservedEscapes = queryReservedEscapes) {
   switch (charEncoding) {
     case "percent":
       return encodeURIComponent(v);
@@ -108725,7 +108597,7 @@ var encodeSimple = (key3, value3, options) => {
     return;
   }
   const encodeString = (v) => {
-    return encodeChars(v, options === null || options === void 0 ? void 0 : options.charEncoding);
+    return encodeChars(v, options === null || options === void 0 ? void 0 : options.charEncoding, pathReservedEscapes);
   };
   const encodeValue = (v) => encodeString(serializeValue(v));
   pairs.forEach(([pk, pv]) => {
@@ -108993,6 +108865,13 @@ function retryIntervalFromResponse(res) {
 }
 async function delay(delay4) {
   return new Promise((resolve5) => setTimeout(resolve5, delay4));
+}
+function encodePath(pathPattern, params) {
+  try {
+    return OK(pathToFunc(pathPattern, { rejectDotSegments: true })(params));
+  } catch (err) {
+    return ERR(new InvalidRequestError(err instanceof Error ? err.message : String(err)));
+  }
 }
 var gt = typeof globalThis === "undefined" ? null : globalThis;
 var webWorkerLike = typeof gt === "object" && gt != null && "importScripts" in gt && typeof gt["importScripts"] === "function";
@@ -109638,9 +109517,9 @@ function unwrapAsAPIPromise(p3) {
   return new APIPromise(data, callSource);
 }
 function agentsCreate(client, body2, api_version, options) {
-  return new APIPromise($do$D(client, body2, api_version, options));
+  return new APIPromise($do$J(client, body2, api_version, options));
 }
-async function $do$D(client, body2, api_version, options) {
+async function $do$J(client, body2, api_version, options) {
   var _a5, _b, _c5;
   const input2 = {
     body: body2,
@@ -109651,7 +109530,11 @@ async function $do$D(client, body2, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/agents")(pathParams);
+  const pathResult = encodePath("/{api_version}/agents", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -109709,9 +109592,9 @@ async function $do$D(client, body2, api_version, options) {
   return [result, { status: "complete", request: req, response }];
 }
 function agentsDelete(client, id3, api_version, options) {
-  return new APIPromise($do$C(client, id3, api_version, options));
+  return new APIPromise($do$I(client, id3, api_version, options));
 }
-async function $do$C(client, id3, api_version, options) {
+async function $do$I(client, id3, api_version, options) {
   var _a5, _b, _c5;
   const input2 = {
     id: id3,
@@ -109726,7 +109609,11 @@ async function $do$C(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/agents/{agentsId}")(pathParams);
+  const pathResult = encodePath("/{api_version}/agents/{agentsId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -109783,9 +109670,9 @@ async function $do$C(client, id3, api_version, options) {
   return [result, { status: "complete", request: req, response }];
 }
 function agentsGet(client, id3, api_version, options) {
-  return new APIPromise($do$B(client, id3, api_version, options));
+  return new APIPromise($do$H(client, id3, api_version, options));
 }
-async function $do$B(client, id3, api_version, options) {
+async function $do$H(client, id3, api_version, options) {
   var _a5, _b, _c5;
   const input2 = {
     id: id3,
@@ -109800,7 +109687,11 @@ async function $do$B(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/agents/{agentsId}")(pathParams);
+  const pathResult = encodePath("/{api_version}/agents/{agentsId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -109856,27 +109747,31 @@ async function $do$B(client, id3, api_version, options) {
   }
   return [result, { status: "complete", request: req, response }];
 }
-function agentsList(client, api_version, page_size, page_token, parent, options) {
-  return new APIPromise($do$A(client, api_version, page_size, page_token, parent, options));
+function agentsList(client, api_version, page_size, page_token, template, options) {
+  return new APIPromise($do$G(client, api_version, page_size, page_token, template, options));
 }
-async function $do$A(client, api_version, page_size, page_token, parent, options) {
+async function $do$G(client, api_version, page_size, page_token, template, options) {
   var _a5, _b, _c5;
   const input2 = {
     api_version,
     page_size,
     page_token,
-    parent
+    template
   };
   const payload2 = input2;
   const body2 = null;
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2 === null || payload2 === void 0 ? void 0 : payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/agents")(pathParams);
+  const pathResult = encodePath("/{api_version}/agents", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const query = encodeFormQuery({
     "page_size": payload2 === null || payload2 === void 0 ? void 0 : payload2.page_size,
     "page_token": payload2 === null || payload2 === void 0 ? void 0 : payload2.page_token,
-    "parent": payload2 === null || payload2 === void 0 ? void 0 : payload2.parent
+    "template": payload2 === null || payload2 === void 0 ? void 0 : payload2.template
   });
   const headers = new Headers(compactMap({
     Accept: "application/json"
@@ -109934,12 +109829,531 @@ async function $do$A(client, api_version, page_size, page_token, parent, options
   }
   return [result, { status: "complete", request: req, response }];
 }
+function agentsUpdate(client, id3, body2, api_version, update_mask, options) {
+  return new APIPromise($do$F(client, id3, body2, api_version, update_mask, options));
+}
+async function $do$F(client, id3, body2, api_version, update_mask, options) {
+  var _a5, _b, _c5;
+  const input2 = {
+    id: id3,
+    body: body2,
+    api_version,
+    update_mask
+  };
+  const payload2 = input2;
+  const body$ = encodeJSON("body", payload2.body, { explode: true });
+  const pathParams = {
+    api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" }),
+    agentsId: encodeSimple("agentsId", payload2.id, {
+      explode: false,
+      charEncoding: "percent"
+    })
+  };
+  const pathResult = encodePath("/{api_version}/agents/{agentsId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
+  const query = encodeFormQuery({
+    "update_mask": payload2.update_mask
+  });
+  const headers = new Headers(compactMap({
+    "Content-Type": "application/json",
+    Accept: "application/json"
+  }));
+  const securityInput = await extractSecurity(client._options.security);
+  const requestSecurity = resolveGlobalSecurity(securityInput);
+  const context = {
+    options: client._options,
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    operation_id: "UpdateAgent",
+    o_auth2_scopes: null,
+    resolved_security: requestSecurity,
+    security_source: client._options.security,
+    retry_config: (options === null || options === void 0 ? void 0 : options.retries) || client._options.retry_config || {
+      strategy: "attempt-count-backoff",
+      backoff: {
+        initialInterval: 500,
+        maxInterval: 8e3,
+        exponent: 2,
+        maxElapsedTime: 3e4
+      },
+      retryConnectionErrors: true,
+      maxRetries: 4
+    },
+    retry_codes: (options === null || options === void 0 ? void 0 : options.retry_codes) || ["408", "409", "429", "5XX"]
+  };
+  const requestRes = client._createRequest(context, {
+    security: requestSecurity,
+    method: "PATCH",
+    baseURL: options === null || options === void 0 ? void 0 : options.server_url,
+    path: path2,
+    headers,
+    query,
+    body: body$,
+    userAgent: client._options.user_agent,
+    timeout_ms: (options === null || options === void 0 ? void 0 : options.timeout_ms) || client._options.timeout_ms || -1
+  }, options);
+  if (!requestRes.ok) {
+    return [requestRes, { status: "invalid" }];
+  }
+  const req = requestRes.value;
+  const doResult = await client._do(req, {
+    context,
+    isErrorStatusCode: (statusCode) => matchStatusCode({ status: statusCode }, ["4XX", "5XX"]),
+    retryConfig: context.retry_config,
+    retryCodes: context.retry_codes
+  });
+  if (!doResult.ok) {
+    return [doResult, { status: "request-error", request: req }];
+  }
+  const response = doResult.value;
+  const [result] = await match(fail2("4XX"), fail2("5XX"), json2("default"))(response, req);
+  if (!result.ok) {
+    return [result, { status: "complete", request: req, response }];
+  }
+  return [result, { status: "complete", request: req, response }];
+}
+function agentsTemplatesCreate(client, body2, api_version, options) {
+  return new APIPromise($do$E(client, body2, api_version, options));
+}
+async function $do$E(client, body2, api_version, options) {
+  var _a5, _b, _c5;
+  const input2 = {
+    body: body2,
+    api_version
+  };
+  const payload2 = input2;
+  const body$ = encodeJSON("body", payload2.body, { explode: true });
+  const pathParams = {
+    api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
+  };
+  const pathResult = encodePath("/{api_version}/agents/templates", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
+  const headers = new Headers(compactMap({
+    "Content-Type": "application/json",
+    Accept: "application/json"
+  }));
+  const securityInput = await extractSecurity(client._options.security);
+  const requestSecurity = resolveGlobalSecurity(securityInput);
+  const context = {
+    options: client._options,
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    operation_id: "CreateAgentTemplate",
+    o_auth2_scopes: null,
+    resolved_security: requestSecurity,
+    security_source: client._options.security,
+    retry_config: (options === null || options === void 0 ? void 0 : options.retries) || client._options.retry_config || {
+      strategy: "attempt-count-backoff",
+      backoff: {
+        initialInterval: 500,
+        maxInterval: 8e3,
+        exponent: 2,
+        maxElapsedTime: 3e4
+      },
+      retryConnectionErrors: true,
+      maxRetries: 4
+    },
+    retry_codes: (options === null || options === void 0 ? void 0 : options.retry_codes) || ["408", "409", "429", "5XX"]
+  };
+  const requestRes = client._createRequest(context, {
+    security: requestSecurity,
+    method: "POST",
+    baseURL: options === null || options === void 0 ? void 0 : options.server_url,
+    path: path2,
+    headers,
+    body: body$,
+    userAgent: client._options.user_agent,
+    timeout_ms: (options === null || options === void 0 ? void 0 : options.timeout_ms) || client._options.timeout_ms || -1
+  }, options);
+  if (!requestRes.ok) {
+    return [requestRes, { status: "invalid" }];
+  }
+  const req = requestRes.value;
+  const doResult = await client._do(req, {
+    context,
+    isErrorStatusCode: (statusCode) => matchStatusCode({ status: statusCode }, ["4XX", "5XX"]),
+    retryConfig: context.retry_config,
+    retryCodes: context.retry_codes
+  });
+  if (!doResult.ok) {
+    return [doResult, { status: "request-error", request: req }];
+  }
+  const response = doResult.value;
+  const [result] = await match(fail2("4XX"), fail2("5XX"), json2("default"))(response, req);
+  if (!result.ok) {
+    return [result, { status: "complete", request: req, response }];
+  }
+  return [result, { status: "complete", request: req, response }];
+}
+function agentsTemplatesDelete(client, id3, api_version, options) {
+  return new APIPromise($do$D(client, id3, api_version, options));
+}
+async function $do$D(client, id3, api_version, options) {
+  var _a5, _b, _c5;
+  const input2 = {
+    id: id3,
+    api_version
+  };
+  const payload2 = input2;
+  const body2 = null;
+  const pathParams = {
+    api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" }),
+    templatesId: encodeSimple("templatesId", payload2.id, {
+      explode: false,
+      charEncoding: "percent"
+    })
+  };
+  const pathResult = encodePath("/{api_version}/agents/templates/{templatesId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
+  const headers = new Headers(compactMap({
+    Accept: "application/json"
+  }));
+  const securityInput = await extractSecurity(client._options.security);
+  const requestSecurity = resolveGlobalSecurity(securityInput);
+  const context = {
+    options: client._options,
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    operation_id: "DeleteAgentTemplate",
+    o_auth2_scopes: null,
+    resolved_security: requestSecurity,
+    security_source: client._options.security,
+    retry_config: (options === null || options === void 0 ? void 0 : options.retries) || client._options.retry_config || {
+      strategy: "attempt-count-backoff",
+      backoff: {
+        initialInterval: 500,
+        maxInterval: 8e3,
+        exponent: 2,
+        maxElapsedTime: 3e4
+      },
+      retryConnectionErrors: true,
+      maxRetries: 4
+    },
+    retry_codes: (options === null || options === void 0 ? void 0 : options.retry_codes) || ["408", "409", "429", "5XX"]
+  };
+  const requestRes = client._createRequest(context, {
+    security: requestSecurity,
+    method: "DELETE",
+    baseURL: options === null || options === void 0 ? void 0 : options.server_url,
+    path: path2,
+    headers,
+    body: body2,
+    userAgent: client._options.user_agent,
+    timeout_ms: (options === null || options === void 0 ? void 0 : options.timeout_ms) || client._options.timeout_ms || -1
+  }, options);
+  if (!requestRes.ok) {
+    return [requestRes, { status: "invalid" }];
+  }
+  const req = requestRes.value;
+  const doResult = await client._do(req, {
+    context,
+    isErrorStatusCode: (statusCode) => matchStatusCode({ status: statusCode }, ["4XX", "5XX"]),
+    retryConfig: context.retry_config,
+    retryCodes: context.retry_codes
+  });
+  if (!doResult.ok) {
+    return [doResult, { status: "request-error", request: req }];
+  }
+  const response = doResult.value;
+  const [result] = await match(fail2("4XX"), fail2("5XX"), json2("default"))(response, req);
+  if (!result.ok) {
+    return [result, { status: "complete", request: req, response }];
+  }
+  return [result, { status: "complete", request: req, response }];
+}
+function agentsTemplatesGet(client, id3, api_version, options) {
+  return new APIPromise($do$C(client, id3, api_version, options));
+}
+async function $do$C(client, id3, api_version, options) {
+  var _a5, _b, _c5;
+  const input2 = {
+    id: id3,
+    api_version
+  };
+  const payload2 = input2;
+  const body2 = null;
+  const pathParams = {
+    api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" }),
+    templatesId: encodeSimple("templatesId", payload2.id, {
+      explode: false,
+      charEncoding: "percent"
+    })
+  };
+  const pathResult = encodePath("/{api_version}/agents/templates/{templatesId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
+  const headers = new Headers(compactMap({
+    Accept: "application/json"
+  }));
+  const securityInput = await extractSecurity(client._options.security);
+  const requestSecurity = resolveGlobalSecurity(securityInput);
+  const context = {
+    options: client._options,
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    operation_id: "GetAgentTemplate",
+    o_auth2_scopes: null,
+    resolved_security: requestSecurity,
+    security_source: client._options.security,
+    retry_config: (options === null || options === void 0 ? void 0 : options.retries) || client._options.retry_config || {
+      strategy: "attempt-count-backoff",
+      backoff: {
+        initialInterval: 500,
+        maxInterval: 8e3,
+        exponent: 2,
+        maxElapsedTime: 3e4
+      },
+      retryConnectionErrors: true,
+      maxRetries: 4
+    },
+    retry_codes: (options === null || options === void 0 ? void 0 : options.retry_codes) || ["408", "409", "429", "5XX"]
+  };
+  const requestRes = client._createRequest(context, {
+    security: requestSecurity,
+    method: "GET",
+    baseURL: options === null || options === void 0 ? void 0 : options.server_url,
+    path: path2,
+    headers,
+    body: body2,
+    userAgent: client._options.user_agent,
+    timeout_ms: (options === null || options === void 0 ? void 0 : options.timeout_ms) || client._options.timeout_ms || -1
+  }, options);
+  if (!requestRes.ok) {
+    return [requestRes, { status: "invalid" }];
+  }
+  const req = requestRes.value;
+  const doResult = await client._do(req, {
+    context,
+    isErrorStatusCode: (statusCode) => matchStatusCode({ status: statusCode }, ["4XX", "5XX"]),
+    retryConfig: context.retry_config,
+    retryCodes: context.retry_codes
+  });
+  if (!doResult.ok) {
+    return [doResult, { status: "request-error", request: req }];
+  }
+  const response = doResult.value;
+  const [result] = await match(fail2("4XX"), fail2("5XX"), json2("default"))(response, req);
+  if (!result.ok) {
+    return [result, { status: "complete", request: req, response }];
+  }
+  return [result, { status: "complete", request: req, response }];
+}
+function agentsTemplatesList(client, api_version, page_size, page_token, options) {
+  return new APIPromise($do$B(client, api_version, page_size, page_token, options));
+}
+async function $do$B(client, api_version, page_size, page_token, options) {
+  var _a5, _b, _c5;
+  const input2 = {
+    api_version,
+    page_size,
+    page_token
+  };
+  const payload2 = input2;
+  const body2 = null;
+  const pathParams = {
+    api_version: encodeSimple("api_version", (_a5 = payload2 === null || payload2 === void 0 ? void 0 : payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
+  };
+  const pathResult = encodePath("/{api_version}/agents/templates", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
+  const query = encodeFormQuery({
+    "page_size": payload2 === null || payload2 === void 0 ? void 0 : payload2.page_size,
+    "page_token": payload2 === null || payload2 === void 0 ? void 0 : payload2.page_token
+  });
+  const headers = new Headers(compactMap({
+    Accept: "application/json"
+  }));
+  const securityInput = await extractSecurity(client._options.security);
+  const requestSecurity = resolveGlobalSecurity(securityInput);
+  const context = {
+    options: client._options,
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    operation_id: "ListAgentTemplates",
+    o_auth2_scopes: null,
+    resolved_security: requestSecurity,
+    security_source: client._options.security,
+    retry_config: (options === null || options === void 0 ? void 0 : options.retries) || client._options.retry_config || {
+      strategy: "attempt-count-backoff",
+      backoff: {
+        initialInterval: 500,
+        maxInterval: 8e3,
+        exponent: 2,
+        maxElapsedTime: 3e4
+      },
+      retryConnectionErrors: true,
+      maxRetries: 4
+    },
+    retry_codes: (options === null || options === void 0 ? void 0 : options.retry_codes) || ["408", "409", "429", "5XX"]
+  };
+  const requestRes = client._createRequest(context, {
+    security: requestSecurity,
+    method: "GET",
+    baseURL: options === null || options === void 0 ? void 0 : options.server_url,
+    path: path2,
+    headers,
+    query,
+    body: body2,
+    userAgent: client._options.user_agent,
+    timeout_ms: (options === null || options === void 0 ? void 0 : options.timeout_ms) || client._options.timeout_ms || -1
+  }, options);
+  if (!requestRes.ok) {
+    return [requestRes, { status: "invalid" }];
+  }
+  const req = requestRes.value;
+  const doResult = await client._do(req, {
+    context,
+    isErrorStatusCode: (statusCode) => matchStatusCode({ status: statusCode }, ["4XX", "5XX"]),
+    retryConfig: context.retry_config,
+    retryCodes: context.retry_codes
+  });
+  if (!doResult.ok) {
+    return [doResult, { status: "request-error", request: req }];
+  }
+  const response = doResult.value;
+  const [result] = await match(fail2("4XX"), fail2("5XX"), json2("default"))(response, req);
+  if (!result.ok) {
+    return [result, { status: "complete", request: req, response }];
+  }
+  return [result, { status: "complete", request: req, response }];
+}
+function agentsTemplatesUpdate(client, id3, body2, api_version, update_mask, options) {
+  return new APIPromise($do$A(client, id3, body2, api_version, update_mask, options));
+}
+async function $do$A(client, id3, body2, api_version, update_mask, options) {
+  var _a5, _b, _c5;
+  const input2 = {
+    id: id3,
+    body: body2,
+    api_version,
+    update_mask
+  };
+  const payload2 = input2;
+  const body$ = encodeJSON("body", payload2.body, { explode: true });
+  const pathParams = {
+    api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" }),
+    templatesId: encodeSimple("templatesId", payload2.id, {
+      explode: false,
+      charEncoding: "percent"
+    })
+  };
+  const pathResult = encodePath("/{api_version}/agents/templates/{templatesId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
+  const query = encodeFormQuery({
+    "update_mask": payload2.update_mask
+  });
+  const headers = new Headers(compactMap({
+    "Content-Type": "application/json",
+    Accept: "application/json"
+  }));
+  const securityInput = await extractSecurity(client._options.security);
+  const requestSecurity = resolveGlobalSecurity(securityInput);
+  const context = {
+    options: client._options,
+    base_url: (_c5 = (_b = options === null || options === void 0 ? void 0 : options.server_url) !== null && _b !== void 0 ? _b : client._baseURL) !== null && _c5 !== void 0 ? _c5 : "",
+    operation_id: "UpdateAgentTemplate",
+    o_auth2_scopes: null,
+    resolved_security: requestSecurity,
+    security_source: client._options.security,
+    retry_config: (options === null || options === void 0 ? void 0 : options.retries) || client._options.retry_config || {
+      strategy: "attempt-count-backoff",
+      backoff: {
+        initialInterval: 500,
+        maxInterval: 8e3,
+        exponent: 2,
+        maxElapsedTime: 3e4
+      },
+      retryConnectionErrors: true,
+      maxRetries: 4
+    },
+    retry_codes: (options === null || options === void 0 ? void 0 : options.retry_codes) || ["408", "409", "429", "5XX"]
+  };
+  const requestRes = client._createRequest(context, {
+    security: requestSecurity,
+    method: "PATCH",
+    baseURL: options === null || options === void 0 ? void 0 : options.server_url,
+    path: path2,
+    headers,
+    query,
+    body: body$,
+    userAgent: client._options.user_agent,
+    timeout_ms: (options === null || options === void 0 ? void 0 : options.timeout_ms) || client._options.timeout_ms || -1
+  }, options);
+  if (!requestRes.ok) {
+    return [requestRes, { status: "invalid" }];
+  }
+  const req = requestRes.value;
+  const doResult = await client._do(req, {
+    context,
+    isErrorStatusCode: (statusCode) => matchStatusCode({ status: statusCode }, ["4XX", "5XX"]),
+    retryConfig: context.retry_config,
+    retryCodes: context.retry_codes
+  });
+  if (!doResult.ok) {
+    return [doResult, { status: "request-error", request: req }];
+  }
+  const response = doResult.value;
+  const [result] = await match(fail2("4XX"), fail2("5XX"), json2("default"))(response, req);
+  if (!result.ok) {
+    return [result, { status: "complete", request: req, response }];
+  }
+  return [result, { status: "complete", request: req, response }];
+}
+var Templates = class extends ClientSDK {
+  /**
+   * Lists all AgentTemplates.
+   */
+  list(params, options) {
+    return unwrapAsAPIPromise(agentsTemplatesList(this, params === null || params === void 0 ? void 0 : params.api_version, params === null || params === void 0 ? void 0 : params.page_size, params === null || params === void 0 ? void 0 : params.page_token, options));
+  }
+  /**
+   * Creates a new AgentTemplate.
+   */
+  create(params, options) {
+    const { api_version } = params, body2 = __rest(params, ["api_version"]);
+    return unwrapAsAPIPromise(agentsTemplatesCreate(this, body2, api_version, options));
+  }
+  /**
+   * Deletes an AgentTemplate and all its versions.
+   */
+  delete(id3, params, options) {
+    return unwrapAsAPIPromise(agentsTemplatesDelete(this, id3, params === null || params === void 0 ? void 0 : params.api_version, options));
+  }
+  /**
+   * Gets a specific AgentTemplate.
+   */
+  get(id3, params, options) {
+    return unwrapAsAPIPromise(agentsTemplatesGet(this, id3, params === null || params === void 0 ? void 0 : params.api_version, options));
+  }
+  /**
+   * Updates an existing AgentTemplate by creating a new immutable version.
+   */
+  update(id3, params, options) {
+    const { api_version, update_mask } = params, body2 = __rest(params, ["api_version", "update_mask"]);
+    return unwrapAsAPIPromise(agentsTemplatesUpdate(this, id3, body2, api_version, update_mask, options));
+  }
+};
 var Agents = class extends ClientSDK {
+  get templates() {
+    var _a5;
+    return (_a5 = this._templates) !== null && _a5 !== void 0 ? _a5 : this._templates = new Templates(this._options);
+  }
   /**
    * Lists all Agents.
    */
   list(params, options) {
-    return unwrapAsAPIPromise(agentsList(this, params === null || params === void 0 ? void 0 : params.api_version, params === null || params === void 0 ? void 0 : params.page_size, params === null || params === void 0 ? void 0 : params.page_token, params === null || params === void 0 ? void 0 : params.parent, options));
+    return unwrapAsAPIPromise(agentsList(this, params === null || params === void 0 ? void 0 : params.api_version, params === null || params === void 0 ? void 0 : params.page_size, params === null || params === void 0 ? void 0 : params.page_token, params === null || params === void 0 ? void 0 : params.template, options));
   }
   /**
    * Creates a new Agent (Typed version for SDK).
@@ -109960,6 +110374,13 @@ var Agents = class extends ClientSDK {
   get(id3, params, options) {
     return unwrapAsAPIPromise(agentsGet(this, id3, params === null || params === void 0 ? void 0 : params.api_version, options));
   }
+  /**
+   * Updates an existing Agent.
+   */
+  update(id3, params, options) {
+    const { api_version, update_mask } = params, body2 = __rest(params, ["api_version", "update_mask"]);
+    return unwrapAsAPIPromise(agentsUpdate(this, id3, body2, api_version, update_mask, options));
+  }
 };
 function credentialsCreate(client, body2, api_version, options) {
   return new APIPromise($do$z(client, body2, api_version, options));
@@ -109975,7 +110396,11 @@ async function $do$z(client, body2, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/credentials")(pathParams);
+  const pathResult = encodePath("/{api_version}/credentials", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -110050,7 +110475,11 @@ async function $do$y(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/credentials/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/credentials/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -110124,7 +110553,11 @@ async function $do$x(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/credentials/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/credentials/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -110195,7 +110628,11 @@ async function $do$w(client, api_version, page_size, page_token, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2 === null || payload2 === void 0 ? void 0 : payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/credentials")(pathParams);
+  const pathResult = encodePath("/{api_version}/credentials", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const query = encodeFormQuery({
     "page_size": payload2 === null || payload2 === void 0 ? void 0 : payload2.page_size,
     "page_token": payload2 === null || payload2 === void 0 ? void 0 : payload2.page_token
@@ -110276,7 +110713,11 @@ async function $do$v(client, id3, body2, api_version, update_mask, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/credentials/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/credentials/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const query = encodeFormQuery({
     "update_mask": payload2.update_mask
   });
@@ -110385,7 +110826,11 @@ async function $do$u(client, body2, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/decisions")(pathParams);
+  const pathResult = encodePath("/{api_version}/decisions", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -110465,7 +110910,11 @@ async function $do$t(client, body2, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/environments")(pathParams);
+  const pathResult = encodePath("/{api_version}/environments", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -110540,7 +110989,11 @@ async function $do$s(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/environments/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/environments/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -110614,7 +111067,11 @@ async function $do$r(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/environments/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/environments/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -110686,7 +111143,11 @@ async function $do$q(client, api_version, mode, page_size, page_token, options) 
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2 === null || payload2 === void 0 ? void 0 : payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/environments")(pathParams);
+  const pathResult = encodePath("/{api_version}/environments", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const query = encodeFormQuery({
     "mode": payload2 === null || payload2 === void 0 ? void 0 : payload2.mode,
     "page_size": payload2 === null || payload2 === void 0 ? void 0 : payload2.page_size,
@@ -110774,7 +111235,11 @@ async function $do$p(client, environment2, path2, api_version, page_size, page_t
       charEncoding: "percentExceptReserved"
     })
   };
-  const path$ = pathToFunc("/{api_version}/environments/{environment}/files/{path}")(pathParams);
+  const pathResult = encodePath("/{api_version}/environments/{environment}/files/{path}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path$ = pathResult.value;
   const query = encodeFormQuery({
     "page_size": payload2.page_size,
     "page_token": payload2.page_token,
@@ -110873,7 +111338,11 @@ async function $do$o(client, environment2, path2, x_goog_upload_command, x_goog_
       charEncoding: "percentExceptReserved"
     })
   };
-  const path$ = pathToFunc("/upload/{api_version}/environments/{environment}/files/{path}")(pathParams);
+  const pathResult = encodePath("/upload/{api_version}/environments/{environment}/files/{path}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path$ = pathResult.value;
   const query = encodeFormQuery({
     "extract": payload2.extract,
     "overwrite": payload2.overwrite
@@ -111088,7 +111557,11 @@ async function $do$n(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/interactions/{interactionsId}/cancel")(pathParams);
+  const pathResult = encodePath("/{api_version}/interactions/{interactionsId}/cancel", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -111161,7 +111634,11 @@ async function $do$m(client, body2, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/interactions")(pathParams);
+  const pathResult = encodePath("/{api_version}/interactions", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: ((_b = input2 === null || input2 === void 0 ? void 0 : input2.body) === null || _b === void 0 ? void 0 : _b.stream) ? "text/event-stream" : "application/json"
@@ -111242,7 +111719,11 @@ async function $do$l(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/interactions/{interactionsId}")(pathParams);
+  const pathResult = encodePath("/{api_version}/interactions/{interactionsId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -111322,7 +111803,11 @@ async function $do$k(client, id3, api_version, include_input, last_event_id, str
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/interactions/{interactionsId}")(pathParams);
+  const pathResult = encodePath("/{api_version}/interactions/{interactionsId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const query = encodeFormQuery({
     "include_input": payload2.include_input,
     "last_event_id": payload2.last_event_id,
@@ -111409,7 +111894,11 @@ async function $do$j(client, interaction_id, body2, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/interactions/{interactionsId}/auth_tokens")(pathParams);
+  const pathResult = encodePath("/{api_version}/interactions/{interactionsId}/auth_tokens", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -111489,7 +111978,11 @@ async function $do$i(client, interaction_id, auth_token, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/interactions/{interactionsId}/auth_tokens/{auth_tokensId}")(pathParams);
+  const pathResult = encodePath("/{api_version}/interactions/{interactionsId}/auth_tokens/{auth_tokensId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -111600,7 +112093,11 @@ async function $do$h(client, body2, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/triggers")(pathParams);
+  const pathResult = encodePath("/{api_version}/triggers", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -111675,7 +112172,11 @@ async function $do$g(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/triggers/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/triggers/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -111749,7 +112250,11 @@ async function $do$f(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/triggers/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/triggers/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -111825,7 +112330,11 @@ async function $do$e(client, trigger_id, api_version, page_size, page_token, opt
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/triggers/{triggerId}/executions")(pathParams);
+  const pathResult = encodePath("/{api_version}/triggers/{triggerId}/executions", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const query = encodeFormQuery({
     "page_size": payload2.page_size,
     "page_token": payload2.page_token
@@ -111902,7 +112411,11 @@ async function $do$d(client, api_version, filter, page_size, page_token, options
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2 === null || payload2 === void 0 ? void 0 : payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/triggers")(pathParams);
+  const pathResult = encodePath("/{api_version}/triggers", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const query = encodeFormQuery({
     "filter": payload2 === null || payload2 === void 0 ? void 0 : payload2.filter,
     "page_size": payload2 === null || payload2 === void 0 ? void 0 : payload2.page_size,
@@ -111982,7 +112495,11 @@ async function $do$c(client, trigger_id, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/triggers/{triggerId}/executions")(pathParams);
+  const pathResult = encodePath("/{api_version}/triggers/{triggerId}/executions", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -112057,7 +112574,11 @@ async function $do$b(client, id3, body2, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/triggers/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/triggers/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -112175,7 +112696,11 @@ async function $do$a(client, body2, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/voices")(pathParams);
+  const pathResult = encodePath("/{api_version}/voices", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -112250,7 +112775,11 @@ async function $do$9(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/voices/{voicesId}")(pathParams);
+  const pathResult = encodePath("/{api_version}/voices/{voicesId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -112324,7 +112853,11 @@ async function $do$8(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/voices/{voicesId}")(pathParams);
+  const pathResult = encodePath("/{api_version}/voices/{voicesId}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -112404,7 +112937,11 @@ async function $do$7(client, api_version, accent, contexts, gender, language_cod
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2 === null || payload2 === void 0 ? void 0 : payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/voices")(pathParams);
+  const pathResult = encodePath("/{api_version}/voices", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const query = encodeFormQuery({
     "accent": payload2 === null || payload2 === void 0 ? void 0 : payload2.accent,
     "context": payload2 === null || payload2 === void 0 ? void 0 : payload2.contexts,
@@ -112499,8 +113036,8 @@ var Voices = class extends ClientSDK {
   }
   /**
    * Gets a custom stored voice (`store = true`) by resource name.
-   * Prebuilt catalog voices (`VOICE_TYPE_PREBUILT`) cannot be retrieved via
-   * `GetVoice`; use `ListVoices` instead.
+   * Prebuilt catalog voices (`VOICE_TYPE_PREBUILT`) can't be retrieved this
+   * way; list voices instead.
    */
   get(id3, params, options) {
     return unwrapAsAPIPromise(voicesGet(this, id3, params === null || params === void 0 ? void 0 : params.api_version, options));
@@ -112520,7 +113057,11 @@ async function $do$6(client, body2, api_version, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/webhooks")(pathParams);
+  const pathResult = encodePath("/{api_version}/webhooks", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -112595,7 +113136,11 @@ async function $do$5(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/webhooks/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/webhooks/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -112669,7 +113214,11 @@ async function $do$4(client, id3, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/webhooks/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/webhooks/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     Accept: "application/json"
   }));
@@ -112740,7 +113289,11 @@ async function $do$3(client, api_version, page_size, page_token, options) {
   const pathParams = {
     api_version: encodeSimple("api_version", (_a5 = payload2 === null || payload2 === void 0 ? void 0 : payload2.api_version) !== null && _a5 !== void 0 ? _a5 : client._options.api_version, { explode: false, charEncoding: "percent" })
   };
-  const path2 = pathToFunc("/{api_version}/webhooks")(pathParams);
+  const pathResult = encodePath("/{api_version}/webhooks", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const query = encodeFormQuery({
     "page_size": payload2 === null || payload2 === void 0 ? void 0 : payload2.page_size,
     "page_token": payload2 === null || payload2 === void 0 ? void 0 : payload2.page_token
@@ -112820,7 +113373,11 @@ async function $do$2(client, id3, api_version, body2, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/webhooks/{id}:ping")(pathParams);
+  const pathResult = encodePath("/{api_version}/webhooks/{id}:ping", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -112896,7 +113453,11 @@ async function $do$1(client, id3, body2, api_version, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/webhooks/{id}:rotateSigningSecret")(pathParams);
+  const pathResult = encodePath("/{api_version}/webhooks/{id}:rotateSigningSecret", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const headers = new Headers(compactMap({
     "Content-Type": "application/json",
     Accept: "application/json"
@@ -112973,7 +113534,11 @@ async function $do(client, id3, body2, api_version, update_mask, options) {
       charEncoding: "percent"
     })
   };
-  const path2 = pathToFunc("/{api_version}/webhooks/{id}")(pathParams);
+  const pathResult = encodePath("/{api_version}/webhooks/{id}", pathParams);
+  if (!pathResult.ok) {
+    return [pathResult, { status: "invalid" }];
+  }
+  const path2 = pathResult.value;
   const query = encodeFormQuery({
     "update_mask": payload2.update_mask
   });
@@ -113282,20 +113847,48 @@ var GeminiNextGenInteractions = class {
     return this.sdk;
   }
 };
+var GeminiNextGenAgentTemplates = class {
+  constructor(resolveClient) {
+    this.resolveClient = resolveClient;
+  }
+  async create(params = {}, options) {
+    const _a5 = params !== null && params !== void 0 ? params : {}, { api_version } = _a5, body2 = __rest(_a5, ["api_version"]);
+    return unwrapWithSdkHttpResponse(agentsTemplatesCreate(this.resolveClient(api_version), body2, api_version, toGoogleGenAIRequestOptions(options)));
+  }
+  async list(params = {}, options) {
+    const { api_version, page_size, page_token } = params !== null && params !== void 0 ? params : {};
+    return unwrapWithSdkHttpResponse(agentsTemplatesList(this.resolveClient(api_version), api_version, page_size, page_token, toGoogleGenAIRequestOptions(options)));
+  }
+  async get(id3, params = {}, options) {
+    return unwrapWithSdkHttpResponse(agentsTemplatesGet(this.resolveClient(params === null || params === void 0 ? void 0 : params.api_version), id3, params === null || params === void 0 ? void 0 : params.api_version, toGoogleGenAIRequestOptions(options)));
+  }
+  async update(id3, params = {}, options) {
+    const _a5 = params !== null && params !== void 0 ? params : {}, { api_version, update_mask } = _a5, body2 = __rest(_a5, ["api_version", "update_mask"]);
+    return unwrapWithSdkHttpResponse(agentsTemplatesUpdate(this.resolveClient(api_version), id3, body2, api_version, update_mask, toGoogleGenAIRequestOptions(options)));
+  }
+  async delete(id3, params = {}, options) {
+    return unwrapWithSdkHttpResponse(agentsTemplatesDelete(this.resolveClient(params === null || params === void 0 ? void 0 : params.api_version), id3, params === null || params === void 0 ? void 0 : params.api_version, toGoogleGenAIRequestOptions(options)));
+  }
+};
 var GeminiNextGenAgents = class {
   constructor(parentClient) {
     this.parentClient = parentClient;
+    this.templates = new GeminiNextGenAgentTemplates((apiVersion) => this.getClient(apiVersion));
   }
   async create(params = {}, options) {
     const _a5 = params !== null && params !== void 0 ? params : {}, { api_version } = _a5, body2 = __rest(_a5, ["api_version"]);
     return unwrapWithSdkHttpResponse(agentsCreate(this.getClient(api_version), body2, api_version, toGoogleGenAIRequestOptions(options)));
   }
   async list(params = {}, options) {
-    const { api_version, page_size, page_token, parent } = params !== null && params !== void 0 ? params : {};
-    return unwrapWithSdkHttpResponse(agentsList(this.getClient(api_version), api_version, page_size, page_token, parent, toGoogleGenAIRequestOptions(options)));
+    const { api_version, page_size, page_token, template } = params !== null && params !== void 0 ? params : {};
+    return unwrapWithSdkHttpResponse(agentsList(this.getClient(api_version), api_version, page_size, page_token, template, toGoogleGenAIRequestOptions(options)));
   }
   async get(id3, params = {}, options) {
     return unwrapWithSdkHttpResponse(agentsGet(this.getClient(params === null || params === void 0 ? void 0 : params.api_version), id3, params === null || params === void 0 ? void 0 : params.api_version, toGoogleGenAIRequestOptions(options)));
+  }
+  async update(id3, params = {}, options) {
+    const _a5 = params !== null && params !== void 0 ? params : {}, { api_version, update_mask } = _a5, body2 = __rest(_a5, ["api_version", "update_mask"]);
+    return unwrapWithSdkHttpResponse(agentsUpdate(this.getClient(api_version), id3, body2, api_version, update_mask, toGoogleGenAIRequestOptions(options)));
   }
   async delete(id3, params = {}, options) {
     return unwrapWithSdkHttpResponse(agentsDelete(this.getClient(params === null || params === void 0 ? void 0 : params.api_version), id3, params === null || params === void 0 ? void 0 : params.api_version, toGoogleGenAIRequestOptions(options)));
@@ -114005,84 +114598,6 @@ function functionCallToMldev$2(fromObject) {
   }
   if (getValueByPath(fromObject, ["willContinue"]) !== void 0) {
     throw new Error("willContinue parameter is only supported in Gemini Enterprise Agent Platform mode, not in Gemini Developer API mode.");
-  }
-  return toObject;
-}
-function functionResponsePartToVertex$2(fromObject) {
-  const toObject = {};
-  const fromFileData = getValueByPath(fromObject, ["fileData"]);
-  if (fromFileData != null) {
-    setValueByPath(toObject, ["fileData"], fromFileData);
-  }
-  const fromInlineData = getValueByPath(fromObject, ["inlineData"]);
-  if (fromInlineData != null) {
-    setValueByPath(toObject, ["inlineData"], fromInlineData);
-  }
-  if (getValueByPath(fromObject, ["mediaProcessing"]) !== void 0) {
-    throw new Error("mediaProcessing parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
-  }
-  const fromMediaResolution = getValueByPath(fromObject, [
-    "mediaResolution"
-  ]);
-  if (fromMediaResolution != null) {
-    setValueByPath(toObject, ["mediaResolution"], fromMediaResolution);
-  }
-  const fromVideoMetadata = getValueByPath(fromObject, [
-    "videoMetadata"
-  ]);
-  if (fromVideoMetadata != null) {
-    setValueByPath(toObject, ["videoMetadata"], fromVideoMetadata);
-  }
-  const fromDocumentMetadata = getValueByPath(fromObject, [
-    "documentMetadata"
-  ]);
-  if (fromDocumentMetadata != null) {
-    setValueByPath(toObject, ["documentMetadata"], fromDocumentMetadata);
-  }
-  const fromSpreadsheetMetadata = getValueByPath(fromObject, [
-    "spreadsheetMetadata"
-  ]);
-  if (fromSpreadsheetMetadata != null) {
-    setValueByPath(toObject, ["spreadsheetMetadata"], fromSpreadsheetMetadata);
-  }
-  const fromAudioMetadata = getValueByPath(fromObject, [
-    "audioMetadata"
-  ]);
-  if (fromAudioMetadata != null) {
-    setValueByPath(toObject, ["audioMetadata"], fromAudioMetadata);
-  }
-  return toObject;
-}
-function functionResponseToVertex$2(fromObject) {
-  const toObject = {};
-  const fromId = getValueByPath(fromObject, ["id"]);
-  if (fromId != null) {
-    setValueByPath(toObject, ["id"], fromId);
-  }
-  const fromName = getValueByPath(fromObject, ["name"]);
-  if (fromName != null) {
-    setValueByPath(toObject, ["name"], fromName);
-  }
-  const fromParts = getValueByPath(fromObject, ["parts"]);
-  if (fromParts != null) {
-    let transformedList = fromParts;
-    if (Array.isArray(transformedList)) {
-      transformedList = transformedList.map((item) => {
-        return functionResponsePartToVertex$2(item);
-      });
-    }
-    setValueByPath(toObject, ["parts"], transformedList);
-  }
-  const fromResponse = getValueByPath(fromObject, ["response"]);
-  if (fromResponse != null) {
-    setValueByPath(toObject, ["response"], fromResponse);
-  }
-  const fromScheduling = getValueByPath(fromObject, ["scheduling"]);
-  if (fromScheduling != null) {
-    setValueByPath(toObject, ["scheduling"], fromScheduling);
-  }
-  if (getValueByPath(fromObject, ["willContinue"]) !== void 0) {
-    throw new Error("willContinue parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
   }
   return toObject;
 }
@@ -114939,11 +115454,13 @@ function partToVertex$2(fromObject) {
   if (fromMediaResolution != null) {
     setValueByPath(toObject, ["mediaResolution"], fromMediaResolution);
   }
-  if (getValueByPath(fromObject, ["toolCall"]) !== void 0) {
-    throw new Error("toolCall parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  const fromToolCall = getValueByPath(fromObject, ["toolCall"]);
+  if (fromToolCall != null) {
+    setValueByPath(toObject, ["toolCall"], toolCallToVertex$2(fromToolCall));
   }
-  if (getValueByPath(fromObject, ["toolResponse"]) !== void 0) {
-    throw new Error("toolResponse parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  const fromToolResponse = getValueByPath(fromObject, ["toolResponse"]);
+  if (fromToolResponse != null) {
+    setValueByPath(toObject, ["toolResponse"], toolResponseToVertex$2(fromToolResponse));
   }
   const fromAudioTranscription = getValueByPath(fromObject, [
     "audioTranscription"
@@ -114975,7 +115492,7 @@ function partToVertex$2(fromObject) {
     "functionResponse"
   ]);
   if (fromFunctionResponse != null) {
-    setValueByPath(toObject, ["functionResponse"], functionResponseToVertex$2(fromFunctionResponse));
+    setValueByPath(toObject, ["functionResponse"], fromFunctionResponse);
   }
   const fromInlineData = getValueByPath(fromObject, ["inlineData"]);
   if (fromInlineData != null) {
@@ -115109,6 +115626,44 @@ function speechConfigToVertex$1(fromObject) {
   ]);
   if (fromMultiSpeakerVoiceConfig != null) {
     setValueByPath(toObject, ["multiSpeakerVoiceConfig"], multiSpeakerVoiceConfigToVertex$1(fromMultiSpeakerVoiceConfig));
+  }
+  if (getValueByPath(fromObject, ["textNormalization"]) !== void 0) {
+    throw new Error("textNormalization parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  }
+  return toObject;
+}
+function toolCallToVertex$2(fromObject) {
+  const toObject = {};
+  const fromId = getValueByPath(fromObject, ["id"]);
+  if (fromId != null) {
+    setValueByPath(toObject, ["id"], fromId);
+  }
+  const fromToolType = getValueByPath(fromObject, ["toolType"]);
+  if (fromToolType != null) {
+    setValueByPath(toObject, ["toolType"], fromToolType);
+  }
+  const fromArgs = getValueByPath(fromObject, ["args"]);
+  if (fromArgs != null) {
+    setValueByPath(toObject, ["args"], fromArgs);
+  }
+  if (getValueByPath(fromObject, ["toolName"]) !== void 0) {
+    throw new Error("toolName parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  }
+  return toObject;
+}
+function toolResponseToVertex$2(fromObject) {
+  const toObject = {};
+  const fromId = getValueByPath(fromObject, ["id"]);
+  if (fromId != null) {
+    setValueByPath(toObject, ["id"], fromId);
+  }
+  const fromToolType = getValueByPath(fromObject, ["toolType"]);
+  if (fromToolType != null) {
+    setValueByPath(toObject, ["toolType"], fromToolType);
+  }
+  const fromResponse = getValueByPath(fromObject, ["response"]);
+  if (fromResponse != null) {
+    setValueByPath(toObject, ["response"], fromResponse);
   }
   return toObject;
 }
@@ -115420,6 +115975,12 @@ function candidateFromMldev(fromObject, rootObject) {
   ]);
   if (fromCitationMetadata != null) {
     setValueByPath(toObject, ["citationMetadata"], citationMetadataFromMldev(fromCitationMetadata));
+  }
+  const fromFinishMessage = getValueByPath(fromObject, [
+    "finishMessage"
+  ]);
+  if (fromFinishMessage != null) {
+    setValueByPath(toObject, ["finishMessage"], fromFinishMessage);
   }
   const fromTokenCount = getValueByPath(fromObject, ["tokenCount"]);
   if (fromTokenCount != null) {
@@ -116329,84 +116890,6 @@ function functionCallingConfigToMldev(fromObject, _rootObject) {
   }
   return toObject;
 }
-function functionResponsePartToVertex$1(fromObject, _rootObject) {
-  const toObject = {};
-  const fromFileData = getValueByPath(fromObject, ["fileData"]);
-  if (fromFileData != null) {
-    setValueByPath(toObject, ["fileData"], fromFileData);
-  }
-  const fromInlineData = getValueByPath(fromObject, ["inlineData"]);
-  if (fromInlineData != null) {
-    setValueByPath(toObject, ["inlineData"], fromInlineData);
-  }
-  if (getValueByPath(fromObject, ["mediaProcessing"]) !== void 0) {
-    throw new Error("mediaProcessing parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
-  }
-  const fromMediaResolution = getValueByPath(fromObject, [
-    "mediaResolution"
-  ]);
-  if (fromMediaResolution != null) {
-    setValueByPath(toObject, ["mediaResolution"], fromMediaResolution);
-  }
-  const fromVideoMetadata = getValueByPath(fromObject, [
-    "videoMetadata"
-  ]);
-  if (fromVideoMetadata != null) {
-    setValueByPath(toObject, ["videoMetadata"], fromVideoMetadata);
-  }
-  const fromDocumentMetadata = getValueByPath(fromObject, [
-    "documentMetadata"
-  ]);
-  if (fromDocumentMetadata != null) {
-    setValueByPath(toObject, ["documentMetadata"], fromDocumentMetadata);
-  }
-  const fromSpreadsheetMetadata = getValueByPath(fromObject, [
-    "spreadsheetMetadata"
-  ]);
-  if (fromSpreadsheetMetadata != null) {
-    setValueByPath(toObject, ["spreadsheetMetadata"], fromSpreadsheetMetadata);
-  }
-  const fromAudioMetadata = getValueByPath(fromObject, [
-    "audioMetadata"
-  ]);
-  if (fromAudioMetadata != null) {
-    setValueByPath(toObject, ["audioMetadata"], fromAudioMetadata);
-  }
-  return toObject;
-}
-function functionResponseToVertex$1(fromObject, rootObject) {
-  const toObject = {};
-  const fromId = getValueByPath(fromObject, ["id"]);
-  if (fromId != null) {
-    setValueByPath(toObject, ["id"], fromId);
-  }
-  const fromName = getValueByPath(fromObject, ["name"]);
-  if (fromName != null) {
-    setValueByPath(toObject, ["name"], fromName);
-  }
-  const fromParts = getValueByPath(fromObject, ["parts"]);
-  if (fromParts != null) {
-    let transformedList = fromParts;
-    if (Array.isArray(transformedList)) {
-      transformedList = transformedList.map((item) => {
-        return functionResponsePartToVertex$1(item);
-      });
-    }
-    setValueByPath(toObject, ["parts"], transformedList);
-  }
-  const fromResponse = getValueByPath(fromObject, ["response"]);
-  if (fromResponse != null) {
-    setValueByPath(toObject, ["response"], fromResponse);
-  }
-  const fromScheduling = getValueByPath(fromObject, ["scheduling"]);
-  if (fromScheduling != null) {
-    setValueByPath(toObject, ["scheduling"], fromScheduling);
-  }
-  if (getValueByPath(fromObject, ["willContinue"]) !== void 0) {
-    throw new Error("willContinue parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
-  }
-  return toObject;
-}
 function generateContentConfigToMldev(apiClient, fromObject, parentObject, rootObject) {
   const toObject = {};
   const fromServiceTier = getValueByPath(fromObject, ["serviceTier"]);
@@ -116716,7 +117199,7 @@ function generateContentConfigToVertex(apiClient, fromObject, parentObject, root
   }
   const fromToolConfig = getValueByPath(fromObject, ["toolConfig"]);
   if (parentObject !== void 0 && fromToolConfig != null) {
-    setValueByPath(parentObject, ["toolConfig"], toolConfigToVertex(fromToolConfig));
+    setValueByPath(parentObject, ["toolConfig"], fromToolConfig);
   }
   const fromLabels = getValueByPath(fromObject, ["labels"]);
   if (parentObject !== void 0 && fromLabels != null) {
@@ -117994,11 +118477,13 @@ function partToVertex$1(fromObject, rootObject) {
   if (fromMediaResolution != null) {
     setValueByPath(toObject, ["mediaResolution"], fromMediaResolution);
   }
-  if (getValueByPath(fromObject, ["toolCall"]) !== void 0) {
-    throw new Error("toolCall parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  const fromToolCall = getValueByPath(fromObject, ["toolCall"]);
+  if (fromToolCall != null) {
+    setValueByPath(toObject, ["toolCall"], toolCallToVertex$1(fromToolCall));
   }
-  if (getValueByPath(fromObject, ["toolResponse"]) !== void 0) {
-    throw new Error("toolResponse parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  const fromToolResponse = getValueByPath(fromObject, ["toolResponse"]);
+  if (fromToolResponse != null) {
+    setValueByPath(toObject, ["toolResponse"], toolResponseToVertex$1(fromToolResponse));
   }
   const fromAudioTranscription = getValueByPath(fromObject, [
     "audioTranscription"
@@ -118030,7 +118515,7 @@ function partToVertex$1(fromObject, rootObject) {
     "functionResponse"
   ]);
   if (fromFunctionResponse != null) {
-    setValueByPath(toObject, ["functionResponse"], functionResponseToVertex$1(fromFunctionResponse));
+    setValueByPath(toObject, ["functionResponse"], fromFunctionResponse);
   }
   const fromInlineData = getValueByPath(fromObject, ["inlineData"]);
   if (fromInlineData != null) {
@@ -118434,6 +118919,28 @@ function speechConfigToVertex(fromObject, rootObject) {
   if (fromMultiSpeakerVoiceConfig != null) {
     setValueByPath(toObject, ["multiSpeakerVoiceConfig"], multiSpeakerVoiceConfigToVertex(fromMultiSpeakerVoiceConfig));
   }
+  if (getValueByPath(fromObject, ["textNormalization"]) !== void 0) {
+    throw new Error("textNormalization parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  }
+  return toObject;
+}
+function toolCallToVertex$1(fromObject, _rootObject) {
+  const toObject = {};
+  const fromId = getValueByPath(fromObject, ["id"]);
+  if (fromId != null) {
+    setValueByPath(toObject, ["id"], fromId);
+  }
+  const fromToolType = getValueByPath(fromObject, ["toolType"]);
+  if (fromToolType != null) {
+    setValueByPath(toObject, ["toolType"], fromToolType);
+  }
+  const fromArgs = getValueByPath(fromObject, ["args"]);
+  if (fromArgs != null) {
+    setValueByPath(toObject, ["args"], fromArgs);
+  }
+  if (getValueByPath(fromObject, ["toolName"]) !== void 0) {
+    throw new Error("toolName parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  }
   return toObject;
 }
 function toolConfigToMldev(fromObject, rootObject) {
@@ -118456,22 +118963,19 @@ function toolConfigToMldev(fromObject, rootObject) {
   }
   return toObject;
 }
-function toolConfigToVertex(fromObject, _rootObject) {
+function toolResponseToVertex$1(fromObject, _rootObject) {
   const toObject = {};
-  const fromFunctionCallingConfig = getValueByPath(fromObject, [
-    "functionCallingConfig"
-  ]);
-  if (fromFunctionCallingConfig != null) {
-    setValueByPath(toObject, ["functionCallingConfig"], fromFunctionCallingConfig);
+  const fromId = getValueByPath(fromObject, ["id"]);
+  if (fromId != null) {
+    setValueByPath(toObject, ["id"], fromId);
   }
-  const fromRetrievalConfig = getValueByPath(fromObject, [
-    "retrievalConfig"
-  ]);
-  if (fromRetrievalConfig != null) {
-    setValueByPath(toObject, ["retrievalConfig"], fromRetrievalConfig);
+  const fromToolType = getValueByPath(fromObject, ["toolType"]);
+  if (fromToolType != null) {
+    setValueByPath(toObject, ["toolType"], fromToolType);
   }
-  if (getValueByPath(fromObject, ["includeServerSideToolInvocations"]) !== void 0) {
-    throw new Error("includeServerSideToolInvocations parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  const fromResponse = getValueByPath(fromObject, ["response"]);
+  if (fromResponse != null) {
+    setValueByPath(toObject, ["response"], fromResponse);
   }
   return toObject;
 }
@@ -119236,7 +119740,7 @@ var CONTENT_TYPE_HEADER = "Content-Type";
 var SERVER_TIMEOUT_HEADER = "X-Server-Timeout";
 var USER_AGENT_HEADER = "User-Agent";
 var GOOGLE_API_CLIENT_HEADER = "x-goog-api-client";
-var SDK_VERSION = "3.6.1";
+var SDK_VERSION = "3.7.0";
 var LIBRARY_LABEL = `google-genai-sdk/${SDK_VERSION}`;
 var VERTEX_AI_API_DEFAULT_VERSION = "v1beta1";
 var defaultGoogleAiApiVersionOverride;
@@ -123508,7 +124012,7 @@ var FileSearchStores = class extends BaseModule {
   }
   /**
    * Uploads a file asynchronously to a given File Search Store.
-   * This method is not available in Gemini Enterprise Agent Platform (previously known as Vertex AI).
+   * This method is not available in Gemini platform (previously known as Vertex AI).
    * Supported upload sources:
    * - Node.js: File path (string) or Blob object.
    * - Browser: Blob object (e.g., File).
@@ -123527,7 +124031,7 @@ var FileSearchStores = class extends BaseModule {
    *         @see {@link types.UploadToFileSearchStoreParameters#config} for the optional
    *         config in the parameters.
    * @return A promise that resolves to a long running operation.
-   * @throws An error if called on a Gemini Enterprise Agent Platform (previously known as Vertex AI) client.
+   * @throws An error if called on a Gemini platform (previously known as Vertex AI) client.
    * @throws An error if the `mimeType` is not provided and can not be inferred,
    * the `mimeType` can be provided in the `params.config` parameter.
    * @throws An error occurs if a suitable upload location cannot be established.
@@ -124571,84 +125075,6 @@ function distillationSpecFromVertex(fromObject, rootObject) {
   }
   return toObject;
 }
-function functionResponsePartToVertex(fromObject, _rootObject) {
-  const toObject = {};
-  const fromFileData = getValueByPath(fromObject, ["fileData"]);
-  if (fromFileData != null) {
-    setValueByPath(toObject, ["fileData"], fromFileData);
-  }
-  const fromInlineData = getValueByPath(fromObject, ["inlineData"]);
-  if (fromInlineData != null) {
-    setValueByPath(toObject, ["inlineData"], fromInlineData);
-  }
-  if (getValueByPath(fromObject, ["mediaProcessing"]) !== void 0) {
-    throw new Error("mediaProcessing parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
-  }
-  const fromMediaResolution = getValueByPath(fromObject, [
-    "mediaResolution"
-  ]);
-  if (fromMediaResolution != null) {
-    setValueByPath(toObject, ["mediaResolution"], fromMediaResolution);
-  }
-  const fromVideoMetadata = getValueByPath(fromObject, [
-    "videoMetadata"
-  ]);
-  if (fromVideoMetadata != null) {
-    setValueByPath(toObject, ["videoMetadata"], fromVideoMetadata);
-  }
-  const fromDocumentMetadata = getValueByPath(fromObject, [
-    "documentMetadata"
-  ]);
-  if (fromDocumentMetadata != null) {
-    setValueByPath(toObject, ["documentMetadata"], fromDocumentMetadata);
-  }
-  const fromSpreadsheetMetadata = getValueByPath(fromObject, [
-    "spreadsheetMetadata"
-  ]);
-  if (fromSpreadsheetMetadata != null) {
-    setValueByPath(toObject, ["spreadsheetMetadata"], fromSpreadsheetMetadata);
-  }
-  const fromAudioMetadata = getValueByPath(fromObject, [
-    "audioMetadata"
-  ]);
-  if (fromAudioMetadata != null) {
-    setValueByPath(toObject, ["audioMetadata"], fromAudioMetadata);
-  }
-  return toObject;
-}
-function functionResponseToVertex(fromObject, rootObject) {
-  const toObject = {};
-  const fromId = getValueByPath(fromObject, ["id"]);
-  if (fromId != null) {
-    setValueByPath(toObject, ["id"], fromId);
-  }
-  const fromName = getValueByPath(fromObject, ["name"]);
-  if (fromName != null) {
-    setValueByPath(toObject, ["name"], fromName);
-  }
-  const fromParts = getValueByPath(fromObject, ["parts"]);
-  if (fromParts != null) {
-    let transformedList = fromParts;
-    if (Array.isArray(transformedList)) {
-      transformedList = transformedList.map((item) => {
-        return functionResponsePartToVertex(item);
-      });
-    }
-    setValueByPath(toObject, ["parts"], transformedList);
-  }
-  const fromResponse = getValueByPath(fromObject, ["response"]);
-  if (fromResponse != null) {
-    setValueByPath(toObject, ["response"], fromResponse);
-  }
-  const fromScheduling = getValueByPath(fromObject, ["scheduling"]);
-  if (fromScheduling != null) {
-    setValueByPath(toObject, ["scheduling"], fromScheduling);
-  }
-  if (getValueByPath(fromObject, ["willContinue"]) !== void 0) {
-    throw new Error("willContinue parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
-  }
-  return toObject;
-}
 function generationConfigFromVertex(fromObject, _rootObject) {
   const toObject = {};
   const fromModelSelectionConfig = getValueByPath(fromObject, [
@@ -124881,11 +125307,13 @@ function partToVertex(fromObject, rootObject) {
   if (fromMediaResolution != null) {
     setValueByPath(toObject, ["mediaResolution"], fromMediaResolution);
   }
-  if (getValueByPath(fromObject, ["toolCall"]) !== void 0) {
-    throw new Error("toolCall parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  const fromToolCall = getValueByPath(fromObject, ["toolCall"]);
+  if (fromToolCall != null) {
+    setValueByPath(toObject, ["toolCall"], toolCallToVertex(fromToolCall));
   }
-  if (getValueByPath(fromObject, ["toolResponse"]) !== void 0) {
-    throw new Error("toolResponse parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  const fromToolResponse = getValueByPath(fromObject, ["toolResponse"]);
+  if (fromToolResponse != null) {
+    setValueByPath(toObject, ["toolResponse"], toolResponseToVertex(fromToolResponse));
   }
   const fromAudioTranscription = getValueByPath(fromObject, [
     "audioTranscription"
@@ -124917,7 +125345,7 @@ function partToVertex(fromObject, rootObject) {
     "functionResponse"
   ]);
   if (fromFunctionResponse != null) {
-    setValueByPath(toObject, ["functionResponse"], functionResponseToVertex(fromFunctionResponse));
+    setValueByPath(toObject, ["functionResponse"], fromFunctionResponse);
   }
   const fromInlineData = getValueByPath(fromObject, ["inlineData"]);
   if (fromInlineData != null) {
@@ -125009,6 +125437,41 @@ function reinforcementTuningExampleToVertex(fromObject, rootObject) {
       });
     }
     setValueByPath(toObject, ["tools"], transformedList);
+  }
+  return toObject;
+}
+function toolCallToVertex(fromObject, _rootObject) {
+  const toObject = {};
+  const fromId = getValueByPath(fromObject, ["id"]);
+  if (fromId != null) {
+    setValueByPath(toObject, ["id"], fromId);
+  }
+  const fromToolType = getValueByPath(fromObject, ["toolType"]);
+  if (fromToolType != null) {
+    setValueByPath(toObject, ["toolType"], fromToolType);
+  }
+  const fromArgs = getValueByPath(fromObject, ["args"]);
+  if (fromArgs != null) {
+    setValueByPath(toObject, ["args"], fromArgs);
+  }
+  if (getValueByPath(fromObject, ["toolName"]) !== void 0) {
+    throw new Error("toolName parameter is only supported in Gemini Developer API mode, not in Gemini Enterprise Agent Platform mode.");
+  }
+  return toObject;
+}
+function toolResponseToVertex(fromObject, _rootObject) {
+  const toObject = {};
+  const fromId = getValueByPath(fromObject, ["id"]);
+  if (fromId != null) {
+    setValueByPath(toObject, ["id"], fromId);
+  }
+  const fromToolType = getValueByPath(fromObject, ["toolType"]);
+  if (fromToolType != null) {
+    setValueByPath(toObject, ["toolType"], fromToolType);
+  }
+  const fromResponse = getValueByPath(fromObject, ["response"]);
+  if (fromResponse != null) {
+    setValueByPath(toObject, ["response"], fromResponse);
   }
   return toObject;
 }
@@ -125427,6 +125890,12 @@ function tuningJobFromVertex(fromObject, rootObject) {
   ]);
   if (fromGcsMetricsUri != null) {
     setValueByPath(toObject, ["gcsMetricsUri"], fromGcsMetricsUri);
+  }
+  const fromOmniLoraTuningSpec = getValueByPath(fromObject, [
+    "omniLoraTuningSpec"
+  ]);
+  if (fromOmniLoraTuningSpec != null) {
+    setValueByPath(toObject, ["omniLoraTuningSpec"], fromOmniLoraTuningSpec);
   }
   return toObject;
 }
@@ -135970,7 +136439,7 @@ async function fetchIdentityToken(identity, audience, deps) {
   }
 }
 async function awsWebIdentityToken(input2) {
-  const { STSClient: STSClient2, GetWebIdentityTokenCommand } = await Promise.resolve().then(() => __toESM(require_dist_cjs22(), 1));
+  const { STSClient: STSClient2, GetWebIdentityTokenCommand } = await Promise.resolve().then(() => __toESM(require_dist_cjs21(), 1));
   const out = await new STSClient2({ region: input2.region }).send(
     new GetWebIdentityTokenCommand({ Audience: [input2.audience], SigningAlgorithm: "RS256", DurationSeconds: input2.durationSeconds }),
     { abortSignal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS) }
@@ -139326,7 +139795,7 @@ var DEBUG_BUILD = typeof __SENTRY_DEBUG__ === "undefined" || __SENTRY_DEBUG__;
 var GLOBAL_OBJ = globalThis;
 
 // ../../node_modules/@sentry/core/build/esm/utils/version.js
-var SDK_VERSION2 = "11.20.0";
+var SDK_VERSION2 = "11.23.0";
 
 // ../../node_modules/@sentry/core/build/esm/carrier.js
 function getMainCarrier() {
@@ -139335,12 +139804,12 @@ function getMainCarrier() {
 }
 function getSentryCarrier(carrier) {
   const __SENTRY__ = carrier.__SENTRY__ = carrier.__SENTRY__ || {};
-  __SENTRY__.version = __SENTRY__.version || "11.20.0";
-  return __SENTRY__[SDK_VERSION2] = __SENTRY__["11.20.0"] || {};
+  __SENTRY__.version = __SENTRY__.version || "11.23.0";
+  return __SENTRY__[SDK_VERSION2] = __SENTRY__["11.23.0"] || {};
 }
 function getGlobalSingleton(name, creator, obj = GLOBAL_OBJ) {
   const __SENTRY__ = obj.__SENTRY__ = obj.__SENTRY__ || {};
-  const carrier = __SENTRY__[SDK_VERSION2] = __SENTRY__["11.20.0"] || {};
+  const carrier = __SENTRY__[SDK_VERSION2] = __SENTRY__["11.23.0"] || {};
   return carrier[name] || (carrier[name] = creator());
 }
 
@@ -139630,8 +140099,7 @@ function visit2(key3, value3, depth = Infinity, maxProperties = Infinity, memo2 
       normalized[visitKey] = "[MaxProperties ~]";
       break;
     }
-    const visitValue = visitable[visitKey];
-    normalized[visitKey] = visit2(visitKey, visitValue, remainingDepth - 1, maxProperties, memo2);
+    normalized[visitKey] = visit2(visitKey, visitable[visitKey], remainingDepth - 1, maxProperties, memo2);
     numAdded++;
   }
   unmemoize(value3);
@@ -140576,6 +141044,13 @@ function getTraceContextFromScope(scope) {
   return traceContext;
 }
 
+// ../../node_modules/@sentry/conventions/dist/attributes.mjs
+var yb = "sentry.exclusive_time";
+var Kb = "sentry.op";
+var Vb = "sentry.origin";
+var Jb = "sentry.profile_id";
+var ug = "sentry.segment.name.source";
+
 // ../../node_modules/@sentry/core/build/esm/types/spanStatus.js
 var SPAN_STATUS_TYPES = [
   "ok",
@@ -140596,13 +141071,6 @@ var SPAN_STATUS_TYPES = [
   "out_of_range",
   "data_loss"
 ];
-
-// ../../node_modules/@sentry/conventions/dist/attributes.mjs
-var Hm = "sentry.exclusive_time";
-var fb = "sentry.op";
-var vb = "sentry.origin";
-var Eb = "sentry.profile_id";
-var Mb = "sentry.segment.name.source";
 
 // ../../node_modules/@sentry/core/build/esm/tracing/spanstatus.js
 function isStatusErrorMessageValid(message4) {
@@ -140828,8 +141296,8 @@ function spanToStaticSpanJSON(span) {
       start_timestamp: spanTimeInputToSeconds(startTime),
       timestamp: spanTimeInputToSeconds(endTime) || void 0,
       status: getStatusMessage(status3),
-      op: attributes[fb],
-      origin: attributes[vb],
+      op: attributes[Kb],
+      origin: attributes[Vb],
       links: convertSpanLinksForEnvelope(links)
     };
   }
@@ -141031,7 +141499,7 @@ function getDynamicSamplingContextFromSpan(span) {
   const dscOnTraceState = traceStateDsc && baggageHeaderToDynamicSamplingContext(traceStateDsc);
   if (dscOnTraceState) return applyLocalSampleRateToDsc(dscOnTraceState);
   const dsc = getDynamicSamplingContextFromClient(span.spanContext().traceId, client);
-  const source2 = rootSpanAttributes[Mb];
+  const source2 = rootSpanAttributes[ug];
   const name = rootSpanJson.description;
   if (source2 !== "url" && name) dsc.transaction = name;
   if (hasSpansEnabled()) {
@@ -141194,10 +141662,7 @@ function addItemToEnvelope(envelope, newItem) {
 }
 function forEachEnvelopeItem(envelope, callback) {
   const envelopeItems = envelope[1];
-  for (const envelopeItem of envelopeItems) {
-    const envelopeItemType = envelopeItem[0].type;
-    if (callback(envelopeItem, envelopeItemType)) return true;
-  }
+  for (const envelopeItem of envelopeItems) if (callback(envelopeItem, envelopeItem[0].type)) return true;
   return false;
 }
 function envelopeContainsItemType(envelope, types3) {
@@ -141887,8 +142352,8 @@ function convertTransactionEventToSpanJson(event) {
     trace_id: trace_id ?? "",
     origin,
     links,
-    profile_id: data?.[Eb],
-    exclusive_time: data?.[Hm],
+    profile_id: data?.[Jb],
+    exclusive_time: data?.[yb],
     measurements: event.measurements,
     is_segment: true
   };
@@ -141909,8 +142374,8 @@ function convertSpanJsonToTransactionEvent(span) {
       links: span.links,
       data: {
         ...span.data,
-        ...span.profile_id && { [Eb]: span.profile_id },
-        ...span.exclusive_time && { [Hm]: span.exclusive_time }
+        ...span.profile_id && { [Jb]: span.profile_id },
+        ...span.exclusive_time && { [yb]: span.exclusive_time }
       }
     } },
     measurements: span.measurements
@@ -142054,12 +142519,12 @@ var Client2 = class {
     });
     if (this._dsn) {
       const url2 = getEnvelopeEndpointWithUrlEncodedAuth(this._dsn, options.tunnel, options._metadata ? options._metadata.sdk : void 0);
-      this._transport = options.transport({
+      this._transport = safeCallback(DEBUG_BUILD ? "Failed to create the transport, client will not send events:" : "", () => options.transport({
         tunnel: this._options.tunnel,
         recordDroppedEvent: this.recordDroppedEvent.bind(this),
         ...options.transportOptions,
         url: url2
-      });
+      }), () => void 0);
     }
   }
   /**
@@ -142176,6 +142641,7 @@ var Client2 = class {
     this.emit("flush");
     if (!transport) return true;
     const clientFinished = await this._isClientDoneProcessing(timeout2);
+    if (this._options.sendClientReports) this._flushOutcomes();
     const transportFlushed = await transport.flush(timeout2);
     return clientFinished && transportFlushed;
   }

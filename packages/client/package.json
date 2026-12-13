@@ -23,7 +23,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@noble/ciphers": "2.4.0",
-    "@sentry/core": "11.20.0",
+    "@sentry/core": "11.23.0",
     "@worldinmotion/a2a": "1.2.1",
     "@worldinmotion/agent": "1.2.1",
     "@worldinmotion/alerts": "1.2.1",
