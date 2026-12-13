@@ -61657,7 +61657,7 @@ var require_dist_cjs21 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version2 = "3.1179.0";
+    var version2 = "3.1184.0";
     var packageInfo = {
       version: version2
     };
@@ -61786,6 +61786,45 @@ var require_dist_cjs21 = __commonJS({
         Object.setPrototypeOf(this, _InvalidAuthorizationMessageException.prototype);
       }
     };
+    var MalformedCertificateSigningRequestException = class _MalformedCertificateSigningRequestException extends STSServiceException2 {
+      static shapeId = "com.amazonaws.sts#MalformedCertificateSigningRequestException";
+      name = "MalformedCertificateSigningRequestException";
+      $fault = "client";
+      constructor(opts) {
+        super({
+          name: "MalformedCertificateSigningRequestException",
+          $fault: "client",
+          ...opts
+        });
+        Object.setPrototypeOf(this, _MalformedCertificateSigningRequestException.prototype);
+      }
+    };
+    var RegionalSignerUnavailableException = class _RegionalSignerUnavailableException extends STSServiceException2 {
+      static shapeId = "com.amazonaws.sts#RegionalSignerUnavailableException";
+      name = "RegionalSignerUnavailableException";
+      $fault = "client";
+      constructor(opts) {
+        super({
+          name: "RegionalSignerUnavailableException",
+          $fault: "client",
+          ...opts
+        });
+        Object.setPrototypeOf(this, _RegionalSignerUnavailableException.prototype);
+      }
+    };
+    var SignerNotConfiguredException = class _SignerNotConfiguredException extends STSServiceException2 {
+      static shapeId = "com.amazonaws.sts#SignerNotConfiguredException";
+      name = "SignerNotConfiguredException";
+      $fault = "client";
+      constructor(opts) {
+        super({
+          name: "SignerNotConfiguredException",
+          $fault: "client",
+          ...opts
+        });
+        Object.setPrototypeOf(this, _SignerNotConfiguredException.prototype);
+      }
+    };
     var ExpiredTradeInTokenException = class _ExpiredTradeInTokenException extends STSServiceException2 {
       static shapeId = "com.amazonaws.sts#ExpiredTradeInTokenException";
       name = "ExpiredTradeInTokenException";
@@ -61823,6 +61862,23 @@ var require_dist_cjs21 = __commonJS({
           ...opts
         });
         Object.setPrototypeOf(this, _InvalidSubjectCredentialsException.prototype);
+      }
+    };
+    var ResourceNotFoundException2 = class _ResourceNotFoundException extends STSServiceException2 {
+      static shapeId = "com.amazonaws.sts#ResourceNotFoundException";
+      name = "ResourceNotFoundException";
+      $fault = "client";
+      ResourceId;
+      ResourceType;
+      constructor(opts) {
+        super({
+          name: "ResourceNotFoundException",
+          $fault: "client",
+          ...opts
+        });
+        Object.setPrototypeOf(this, _ResourceNotFoundException.prototype);
+        this.ResourceId = opts.ResourceId;
+        this.ResourceType = opts.ResourceType;
       }
     };
     var JWTPayloadSizeExceededException = class _JWTPayloadSizeExceededException extends STSServiceException2 {
@@ -61864,7 +61920,38 @@ var require_dist_cjs21 = __commonJS({
         Object.setPrototypeOf(this, _SessionDurationEscalationException.prototype);
       }
     };
+    var InvalidAttestationDocumentException = class _InvalidAttestationDocumentException extends STSServiceException2 {
+      static shapeId = "com.amazonaws.sts#InvalidAttestationDocumentException";
+      name = "InvalidAttestationDocumentException";
+      $fault = "client";
+      reason;
+      constructor(opts) {
+        super({
+          name: "InvalidAttestationDocumentException",
+          $fault: "client",
+          ...opts
+        });
+        Object.setPrototypeOf(this, _InvalidAttestationDocumentException.prototype);
+        this.reason = opts.reason;
+      }
+    };
+    var InvalidWorkloadIdentityConfigurationException = class _InvalidWorkloadIdentityConfigurationException extends STSServiceException2 {
+      static shapeId = "com.amazonaws.sts#InvalidWorkloadIdentityConfigurationException";
+      name = "InvalidWorkloadIdentityConfigurationException";
+      $fault = "client";
+      reason;
+      constructor(opts) {
+        super({
+          name: "InvalidWorkloadIdentityConfigurationException",
+          $fault: "client",
+          ...opts
+        });
+        Object.setPrototypeOf(this, _InvalidWorkloadIdentityConfigurationException.prototype);
+        this.reason = opts.reason;
+      }
+    };
     var _A2 = "Arn";
+    var _AD = "AttestationDocument";
     var _AKI2 = "AccessKeyId";
     var _AP = "AssumedPrincipal";
     var _AR2 = "AssumeRole";
@@ -61883,8 +61970,12 @@ var require_dist_cjs21 = __commonJS({
     var _ARs = "AssumeRoot";
     var _Ac = "Account";
     var _Au2 = "Audience";
+    var _B = "Bundle";
     var _C2 = "Credentials";
     var _CA2 = "ContextAssertion";
+    var _CC = "CertificateChain";
+    var _CSR = "CertificateSigningRequest";
+    var _Ce = "Certificate";
     var _DAM = "DecodeAuthorizationMessage";
     var _DAMR = "DecodeAuthorizationMessageRequest";
     var _DAMRe = "DecodeAuthorizationMessageResponse";
@@ -61901,9 +61992,12 @@ var require_dist_cjs21 = __commonJS({
     var _GAKI = "GetAccessKeyInfo";
     var _GAKIR = "GetAccessKeyInfoRequest";
     var _GAKIRe = "GetAccessKeyInfoResponse";
+    var _GC = "GetCertificate";
     var _GCI = "GetCallerIdentity";
     var _GCIR = "GetCallerIdentityRequest";
     var _GCIRe = "GetCallerIdentityResponse";
+    var _GCR = "GetCertificateRequest";
+    var _GCRe = "GetCertificateResponse";
     var _GDAT = "GetDelegatedAccessToken";
     var _GDATR = "GetDelegatedAccessTokenRequest";
     var _GDATRe = "GetDelegatedAccessTokenResponse";
@@ -61916,10 +62010,14 @@ var require_dist_cjs21 = __commonJS({
     var _GST = "GetSessionToken";
     var _GSTR = "GetSessionTokenRequest";
     var _GSTRe = "GetSessionTokenResponse";
+    var _GTB = "GetTrustBundles";
+    var _GTBR = "GetTrustBundlesRequest";
+    var _GTBRe = "GetTrustBundlesResponse";
     var _GWIT = "GetWebIdentityToken";
     var _GWITR = "GetWebIdentityTokenRequest";
     var _GWITRe = "GetWebIdentityTokenResponse";
     var _I2 = "Issuer";
+    var _IADE = "InvalidAttestationDocumentException";
     var _IAME = "InvalidAuthorizationMessageException";
     var _ICAE2 = "InvalidContextAssertionException";
     var _IDPCEE2 = "IDPCommunicationErrorException";
@@ -61928,11 +62026,20 @@ var require_dist_cjs21 = __commonJS({
     var _IP2 = "IdentityProvider";
     var _ISCE = "InvalidSubjectCredentialsException";
     var _ISLE = "InsufficientSessionLifetimeException";
+    var _IWIC = "IssueWorkloadIdentityContext";
+    var _IWICE = "InvalidWorkloadIdentityConfigurationException";
+    var _IWICR = "IssueWorkloadIdentityContextRequest";
+    var _IWICRs = "IssueWorkloadIdentityContextResponse";
     var _JWTPSEE = "JWTPayloadSizeExceededException";
     var _K2 = "Key";
+    var _M = "Message";
+    var _MCSRE = "MalformedCertificateSigningRequestException";
+    var _MDS = "MaxDurationSeconds";
     var _MPDE2 = "MalformedPolicyDocumentException";
     var _MSTS2 = "MinimumSessionTokenSize";
     var _N = "Name";
+    var _NA = "NotAfter";
+    var _NB = "NotBefore";
     var _NQ = "NameQualifier";
     var _OI2 = "OriginIdentity";
     var _OWIFDE = "OutboundWebIdentityFederationDisabledException";
@@ -61950,18 +62057,25 @@ var require_dist_cjs21 = __commonJS({
     var _Pr2 = "Provider";
     var _RA2 = "RoleArn";
     var _RDE2 = "RegionDisabledException";
+    var _RI = "ResourceId";
+    var _RNFE2 = "ResourceNotFoundException";
     var _RSN2 = "RoleSessionName";
+    var _RSUE = "RegionalSignerUnavailableException";
+    var _RT3 = "ResourceType";
     var _S2 = "Subject";
     var _SA = "SigningAlgorithm";
     var _SAK2 = "SecretAccessKey";
     var _SAMLA = "SAMLAssertion";
     var _SAMLAT = "SAMLAssertionType";
     var _SDEE = "SessionDurationEscalationException";
+    var _SDS = "SessionDurationSeconds";
+    var _SE = "SessionExpiration";
     var _SFWIT2 = "SubjectFromWebIdentityToken";
     var _SI2 = "SourceIdentity";
     var _SIe = "SessionInfo";
     var _SM = "SubjectMode";
     var _SN2 = "SerialNumber";
+    var _SNCE = "SignerNotConfiguredException";
     var _SPC = "ScopedPoliciesCount";
     var _SS = "ScopedSession";
     var _SSD = "ScopedSessionDescription";
@@ -61972,17 +62086,23 @@ var require_dist_cjs21 = __commonJS({
     var _STe = "SessionToken";
     var _Sc = "Scope";
     var _T2 = "Tags";
+    var _TB = "TrustBundles";
+    var _TBE = "TrustBundleEntry";
     var _TC2 = "TokenCode";
     var _TCr2 = "TransactionContext";
+    var _TD = "TrustDomain";
     var _TIPC2 = "TrustedIdentityPropagationContext";
     var _TIT = "TradeInToken";
     var _TP = "TargetPrincipal";
     var _TPA = "TaskPolicyArn";
+    var _TRA = "TargetRoleArn";
+    var _TT = "TokenType";
     var _TTK2 = "TransitiveTagKeys";
     var _Ta2 = "Tag";
     var _UI = "UserId";
     var _V2 = "Value";
     var _WIT2 = "WebIdentityToken";
+    var _WITA = "WorkloadIdentityTemplateArn";
     var _a5 = "arn";
     var _aKST2 = "accessKeySecretType";
     var _aQE2 = "awsQueryError";
@@ -61995,12 +62115,15 @@ var require_dist_cjs21 = __commonJS({
     var _oIST2 = "originIdentitySubjectType";
     var _oISTT2 = "originIdentitySubjectTypeType";
     var _pDLT2 = "policyDescriptorListType";
+    var _r3 = "reason";
     var _s5 = "smithy.ts.sdk.synthetic.com.amazonaws.sts";
+    var _tBLT = "trustBundleListType";
     var _tCIPMT2 = "transactionContextIdentityProviderMapType";
     var _tCVT2 = "transactionContextValueType";
     var _tITT = "tradeInTokenType";
     var _tLT2 = "tagListType";
     var _wITT = "webIdentityTokenType";
+    var _xN = "xmlName";
     var n05 = "com.amazonaws.sts";
     var _s_registry5 = new TypeRegistry2(_s5);
     var STSServiceException$2 = [-3, _s5, "STSServiceException", 0, [], []];
@@ -62051,6 +62174,16 @@ var require_dist_cjs21 = __commonJS({
       [0]
     ];
     n0_registry5.registerError(InsufficientSessionLifetimeException$, InsufficientSessionLifetimeException);
+    var InvalidAttestationDocumentException$ = [
+      -3,
+      n05,
+      _IADE,
+      { [_aQE2]: [`InvalidAttestationDocument`, 400], [_e5]: _c5, [_hE5]: 400 },
+      [_m4, _r3],
+      [[0, { [_xN]: _M }], 0],
+      2
+    ];
+    n0_registry5.registerError(InvalidAttestationDocumentException$, InvalidAttestationDocumentException);
     var InvalidAuthorizationMessageException$ = [
       -3,
       n05,
@@ -62087,6 +62220,16 @@ var require_dist_cjs21 = __commonJS({
       [0]
     ];
     n0_registry5.registerError(InvalidSubjectCredentialsException$, InvalidSubjectCredentialsException);
+    var InvalidWorkloadIdentityConfigurationException$ = [
+      -3,
+      n05,
+      _IWICE,
+      { [_aQE2]: [`InvalidWorkloadIdentityConfiguration`, 400], [_e5]: _c5, [_hE5]: 400 },
+      [_m4, _r3],
+      [[0, { [_xN]: _M }], 0],
+      2
+    ];
+    n0_registry5.registerError(InvalidWorkloadIdentityConfigurationException$, InvalidWorkloadIdentityConfigurationException);
     var JWTPayloadSizeExceededException$ = [
       -3,
       n05,
@@ -62096,6 +62239,15 @@ var require_dist_cjs21 = __commonJS({
       [0]
     ];
     n0_registry5.registerError(JWTPayloadSizeExceededException$, JWTPayloadSizeExceededException);
+    var MalformedCertificateSigningRequestException$ = [
+      -3,
+      n05,
+      _MCSRE,
+      { [_aQE2]: [`MalformedCertificateSigningRequestException`, 400], [_e5]: _c5, [_hE5]: 400 },
+      [_m4],
+      [0]
+    ];
+    n0_registry5.registerError(MalformedCertificateSigningRequestException$, MalformedCertificateSigningRequestException);
     var MalformedPolicyDocumentException$2 = [
       -3,
       n05,
@@ -62123,6 +62275,15 @@ var require_dist_cjs21 = __commonJS({
       [0]
     ];
     n0_registry5.registerError(PackedPolicyTooLargeException$2, PackedPolicyTooLargeException2);
+    var RegionalSignerUnavailableException$ = [
+      -3,
+      n05,
+      _RSUE,
+      { [_aQE2]: [`RegionalSignerUnavailableException`, 404], [_e5]: _c5, [_hE5]: 404 },
+      [_m4],
+      [0]
+    ];
+    n0_registry5.registerError(RegionalSignerUnavailableException$, RegionalSignerUnavailableException);
     var RegionDisabledException$2 = [
       -3,
       n05,
@@ -62132,6 +62293,15 @@ var require_dist_cjs21 = __commonJS({
       [0]
     ];
     n0_registry5.registerError(RegionDisabledException$2, RegionDisabledException2);
+    var ResourceNotFoundException$2 = [
+      -3,
+      n05,
+      _RNFE2,
+      { [_aQE2]: [`ResourceNotFoundException`, 404], [_e5]: _c5, [_hE5]: 404 },
+      [_m4, _RI, _RT3],
+      [0, 0, 0]
+    ];
+    n0_registry5.registerError(ResourceNotFoundException$2, ResourceNotFoundException2);
     var SessionDurationEscalationException$ = [
       -3,
       n05,
@@ -62141,6 +62311,15 @@ var require_dist_cjs21 = __commonJS({
       [0]
     ];
     n0_registry5.registerError(SessionDurationEscalationException$, SessionDurationEscalationException);
+    var SignerNotConfiguredException$ = [
+      -3,
+      n05,
+      _SNCE,
+      { [_aQE2]: [`SignerNotConfiguredException`, 404], [_e5]: _c5, [_hE5]: 404 },
+      [_m4],
+      [0]
+    ];
+    n0_registry5.registerError(SignerNotConfiguredException$, SignerNotConfiguredException);
     var errorTypeRegistries5 = [
       _s_registry5,
       n0_registry5
@@ -62299,6 +62478,23 @@ var require_dist_cjs21 = __commonJS({
       [_UI, _Ac, _A2],
       [0, 0, 0]
     ];
+    var GetCertificateRequest$ = [
+      3,
+      n05,
+      _GCR,
+      0,
+      [_CSR, _MDS],
+      [0, 1],
+      1
+    ];
+    var GetCertificateResponse$ = [
+      3,
+      n05,
+      _GCRe,
+      0,
+      [_Ce, _CC, _NB, _NA, _S2],
+      [0, 0, 4, 4, 0]
+    ];
     var GetDelegatedAccessTokenRequest$ = [
       3,
       n05,
@@ -62365,13 +62561,30 @@ var require_dist_cjs21 = __commonJS({
       [_C2, _STU2, _STS2],
       [[() => Credentials$2, 0], 1, 1]
     ];
+    var GetTrustBundlesRequest$ = [
+      3,
+      n05,
+      _GTBR,
+      0,
+      [_PAro],
+      [0],
+      1
+    ];
+    var GetTrustBundlesResponse$ = [
+      3,
+      n05,
+      _GTBRe,
+      0,
+      [_TB],
+      [() => trustBundleListType]
+    ];
     var GetWebIdentityTokenRequest$ = [
       3,
       n05,
       _GWITR,
       0,
-      [_Au2, _SA, _DS2, _Sc, _SM, _T2],
-      [64 | 0, 0, 1, 0, 0, () => tagListType2],
+      [_Au2, _SA, _DS2, _Sc, _SM, _T2, _TT],
+      [64 | 0, 0, 1, 0, 0, () => tagListType2, 0],
       2
     ];
     var GetWebIdentityTokenResponse$ = [
@@ -62381,6 +62594,24 @@ var require_dist_cjs21 = __commonJS({
       0,
       [_WIT2, _E3],
       [[() => webIdentityTokenType, 0], 4]
+    ];
+    var IssueWorkloadIdentityContextRequest$ = [
+      3,
+      n05,
+      _IWICR,
+      0,
+      [_AD, _WITA, _TRA, _DS2, _SDS],
+      [0, 0, 0, 1, 1],
+      1
+    ];
+    var IssueWorkloadIdentityContextResponse$ = [
+      3,
+      n05,
+      _IWICRs,
+      0,
+      [_PCr2, _S2, _Au2, _E3, _SE],
+      [() => ProvidedContext$2, 0, 0, 4, 4],
+      2
     ];
     var OriginIdentity$2 = [
       3,
@@ -62432,6 +62663,15 @@ var require_dist_cjs21 = __commonJS({
       [_IP2],
       [[() => transactionContextIdentityProviderMapType2, 0]]
     ];
+    var TrustBundleEntry$ = [
+      3,
+      n05,
+      _TBE,
+      0,
+      [_TD, _B],
+      [0, 0],
+      2
+    ];
     var TrustedIdentityPropagationContext$2 = [
       3,
       n05,
@@ -62460,6 +62700,13 @@ var require_dist_cjs21 = __commonJS({
       _tLT2,
       0,
       () => Tag$2
+    ];
+    var trustBundleListType = [
+      1,
+      n05,
+      _tBLT,
+      0,
+      () => TrustBundleEntry$
     ];
     var transactionContextIdentityProviderMapType2 = [
       2,
@@ -62531,6 +62778,14 @@ var require_dist_cjs21 = __commonJS({
       () => GetCallerIdentityRequest$,
       () => GetCallerIdentityResponse$
     ];
+    var GetCertificate$ = [
+      9,
+      n05,
+      _GC,
+      0,
+      () => GetCertificateRequest$,
+      () => GetCertificateResponse$
+    ];
     var GetDelegatedAccessToken$ = [
       9,
       n05,
@@ -62563,6 +62818,14 @@ var require_dist_cjs21 = __commonJS({
       () => GetSessionTokenRequest$,
       () => GetSessionTokenResponse$
     ];
+    var GetTrustBundles$ = [
+      9,
+      n05,
+      _GTB,
+      0,
+      () => GetTrustBundlesRequest$,
+      () => GetTrustBundlesResponse$
+    ];
     var GetWebIdentityToken$ = [
       9,
       n05,
@@ -62570,6 +62833,14 @@ var require_dist_cjs21 = __commonJS({
       0,
       () => GetWebIdentityTokenRequest$,
       () => GetWebIdentityTokenResponse$
+    ];
+    var IssueWorkloadIdentityContext$ = [
+      9,
+      n05,
+      _IWIC,
+      0,
+      () => IssueWorkloadIdentityContextRequest$,
+      () => IssueWorkloadIdentityContextResponse$
     ];
     var getRuntimeConfig$1 = (config2) => {
       return {
@@ -62759,6 +63030,8 @@ var require_dist_cjs21 = __commonJS({
     };
     var GetCallerIdentityCommand = class extends command5(_ep05, _mw05, "GetCallerIdentity", GetCallerIdentity$) {
     };
+    var GetCertificateCommand = class extends command5(_ep05, _mw05, "GetCertificate", GetCertificate$) {
+    };
     var GetDelegatedAccessTokenCommand = class extends command5(_ep05, _mw05, "GetDelegatedAccessToken", GetDelegatedAccessToken$) {
     };
     var GetFederationTokenCommand = class extends command5(_ep05, _mw05, "GetFederationToken", GetFederationToken$) {
@@ -62767,7 +63040,11 @@ var require_dist_cjs21 = __commonJS({
     };
     var GetSessionTokenCommand = class extends command5(_ep05, _mw05, "GetSessionToken", GetSessionToken$) {
     };
+    var GetTrustBundlesCommand = class extends command5(_ep05, _mw05, "GetTrustBundles", GetTrustBundles$) {
+    };
     var GetWebIdentityTokenCommand = class extends command5(_ep05, _mw05, "GetWebIdentityToken", GetWebIdentityToken$) {
+    };
+    var IssueWorkloadIdentityContextCommand = class extends command5(_ep05, _mw05, "IssueWorkloadIdentityContext", IssueWorkloadIdentityContext$) {
     };
     var commands5 = {
       AssumeRoleCommand: AssumeRoleCommand2,
@@ -62777,11 +63054,14 @@ var require_dist_cjs21 = __commonJS({
       DecodeAuthorizationMessageCommand,
       GetAccessKeyInfoCommand,
       GetCallerIdentityCommand,
+      GetCertificateCommand,
       GetDelegatedAccessTokenCommand,
       GetFederationTokenCommand,
       GetScopedCredentialsCommand,
       GetSessionTokenCommand,
-      GetWebIdentityTokenCommand
+      GetTrustBundlesCommand,
+      GetWebIdentityTokenCommand,
+      IssueWorkloadIdentityContextCommand
     };
     var STS2 = class extends STSClient2 {
     };
@@ -62789,6 +63069,26 @@ var require_dist_cjs21 = __commonJS({
     var WebIdentityTokenSubjectModeType = {
       AWS_IDENTITY: "AWSIdentity",
       ORIGIN_IDENTITY: "OriginIdentity"
+    };
+    var WebIdentityTokenTypeType = {
+      AWS_IDENTITY: "AWSIdentity",
+      JWT_SVID: "JWT_SVID"
+    };
+    var InvalidAttestationDocumentReason = {
+      CANNOT_PARSE: "cannotParse",
+      DUPLICATE_KEY: "duplicateKey",
+      INVALID_KEY: "invalidKey",
+      INVALID_VALUE: "invalidValue",
+      PROVIDER_NOT_FOUND: "providerNotFound",
+      TOO_LARGE: "tooLarge",
+      UNEXPECTED_ATTESTATION: "unexpectedAttestation",
+      UNRESOLVED_TEMPLATE_VARIABLE: "unresolvedTemplateVariable"
+    };
+    var InvalidWorkloadIdentityConfigurationReason = {
+      CASE_ONLY_DUPLICATE_TAG_KEYS: "caseOnlyDuplicateTagKeys",
+      IDENTIFIER_TOO_LARGE: "identifierTooLarge",
+      UNRENDERABLE_TEMPLATE: "unrenderableTemplate",
+      UNSUPPORTED_TAG_KEY_CHARACTERS: "unsupportedTagKeyCharacters"
     };
     var getAccountIdFromAssumedRoleUser2 = (assumedRoleUser) => {
       if (typeof assumedRoleUser?.Arn === "string") {
@@ -62943,6 +63243,10 @@ var require_dist_cjs21 = __commonJS({
     exports.GetCallerIdentityCommand = GetCallerIdentityCommand;
     exports.GetCallerIdentityRequest$ = GetCallerIdentityRequest$;
     exports.GetCallerIdentityResponse$ = GetCallerIdentityResponse$;
+    exports.GetCertificate$ = GetCertificate$;
+    exports.GetCertificateCommand = GetCertificateCommand;
+    exports.GetCertificateRequest$ = GetCertificateRequest$;
+    exports.GetCertificateResponse$ = GetCertificateResponse$;
     exports.GetDelegatedAccessToken$ = GetDelegatedAccessToken$;
     exports.GetDelegatedAccessTokenCommand = GetDelegatedAccessTokenCommand;
     exports.GetDelegatedAccessTokenRequest$ = GetDelegatedAccessTokenRequest$;
@@ -62959,6 +63263,10 @@ var require_dist_cjs21 = __commonJS({
     exports.GetSessionTokenCommand = GetSessionTokenCommand;
     exports.GetSessionTokenRequest$ = GetSessionTokenRequest$;
     exports.GetSessionTokenResponse$ = GetSessionTokenResponse$;
+    exports.GetTrustBundles$ = GetTrustBundles$;
+    exports.GetTrustBundlesCommand = GetTrustBundlesCommand;
+    exports.GetTrustBundlesRequest$ = GetTrustBundlesRequest$;
+    exports.GetTrustBundlesResponse$ = GetTrustBundlesResponse$;
     exports.GetWebIdentityToken$ = GetWebIdentityToken$;
     exports.GetWebIdentityTokenCommand = GetWebIdentityTokenCommand;
     exports.GetWebIdentityTokenRequest$ = GetWebIdentityTokenRequest$;
@@ -62969,6 +63277,9 @@ var require_dist_cjs21 = __commonJS({
     exports.IDPRejectedClaimException$ = IDPRejectedClaimException$2;
     exports.InsufficientSessionLifetimeException = InsufficientSessionLifetimeException;
     exports.InsufficientSessionLifetimeException$ = InsufficientSessionLifetimeException$;
+    exports.InvalidAttestationDocumentException = InvalidAttestationDocumentException;
+    exports.InvalidAttestationDocumentException$ = InvalidAttestationDocumentException$;
+    exports.InvalidAttestationDocumentReason = InvalidAttestationDocumentReason;
     exports.InvalidAuthorizationMessageException = InvalidAuthorizationMessageException;
     exports.InvalidAuthorizationMessageException$ = InvalidAuthorizationMessageException$;
     exports.InvalidContextAssertionException = InvalidContextAssertionException2;
@@ -62977,8 +63288,17 @@ var require_dist_cjs21 = __commonJS({
     exports.InvalidIdentityTokenException$ = InvalidIdentityTokenException$2;
     exports.InvalidSubjectCredentialsException = InvalidSubjectCredentialsException;
     exports.InvalidSubjectCredentialsException$ = InvalidSubjectCredentialsException$;
+    exports.InvalidWorkloadIdentityConfigurationException = InvalidWorkloadIdentityConfigurationException;
+    exports.InvalidWorkloadIdentityConfigurationException$ = InvalidWorkloadIdentityConfigurationException$;
+    exports.InvalidWorkloadIdentityConfigurationReason = InvalidWorkloadIdentityConfigurationReason;
+    exports.IssueWorkloadIdentityContext$ = IssueWorkloadIdentityContext$;
+    exports.IssueWorkloadIdentityContextCommand = IssueWorkloadIdentityContextCommand;
+    exports.IssueWorkloadIdentityContextRequest$ = IssueWorkloadIdentityContextRequest$;
+    exports.IssueWorkloadIdentityContextResponse$ = IssueWorkloadIdentityContextResponse$;
     exports.JWTPayloadSizeExceededException = JWTPayloadSizeExceededException;
     exports.JWTPayloadSizeExceededException$ = JWTPayloadSizeExceededException$;
+    exports.MalformedCertificateSigningRequestException = MalformedCertificateSigningRequestException;
+    exports.MalformedCertificateSigningRequestException$ = MalformedCertificateSigningRequestException$;
     exports.MalformedPolicyDocumentException = MalformedPolicyDocumentException2;
     exports.MalformedPolicyDocumentException$ = MalformedPolicyDocumentException$2;
     exports.OriginIdentity$ = OriginIdentity$2;
@@ -62990,6 +63310,10 @@ var require_dist_cjs21 = __commonJS({
     exports.ProvidedContext$ = ProvidedContext$2;
     exports.RegionDisabledException = RegionDisabledException2;
     exports.RegionDisabledException$ = RegionDisabledException$2;
+    exports.RegionalSignerUnavailableException = RegionalSignerUnavailableException;
+    exports.RegionalSignerUnavailableException$ = RegionalSignerUnavailableException$;
+    exports.ResourceNotFoundException = ResourceNotFoundException2;
+    exports.ResourceNotFoundException$ = ResourceNotFoundException$2;
     exports.STS = STS2;
     exports.STSClient = STSClient2;
     exports.STSServiceException = STSServiceException2;
@@ -62997,10 +63321,14 @@ var require_dist_cjs21 = __commonJS({
     exports.ScopedSession$ = ScopedSession$;
     exports.SessionDurationEscalationException = SessionDurationEscalationException;
     exports.SessionDurationEscalationException$ = SessionDurationEscalationException$;
+    exports.SignerNotConfiguredException = SignerNotConfiguredException;
+    exports.SignerNotConfiguredException$ = SignerNotConfiguredException$;
     exports.Tag$ = Tag$2;
     exports.TransactionContext$ = TransactionContext$2;
+    exports.TrustBundleEntry$ = TrustBundleEntry$;
     exports.TrustedIdentityPropagationContext$ = TrustedIdentityPropagationContext$2;
     exports.WebIdentityTokenSubjectModeType = WebIdentityTokenSubjectModeType;
+    exports.WebIdentityTokenTypeType = WebIdentityTokenTypeType;
     exports.decorateDefaultCredentialProvider = decorateDefaultCredentialProvider2;
     exports.errorTypeRegistries = errorTypeRegistries5;
     exports.getDefaultRoleAssumer = getDefaultRoleAssumer3;
@@ -63034,6 +63362,9 @@ function requireSecureTokenEndpoint(baseURL) {
   try {
     u = new URL(baseURL);
   } catch (err) {
+    if (baseURL.includes("@")) {
+      throw new WorkloadIdentityError("Invalid token endpoint base URL (the URL is left out because it may hold a password)");
+    }
     throw new WorkloadIdentityError(`Invalid token endpoint base URL "${baseURL}": ${err}`);
   }
   if (u.protocol === "https:")
@@ -63041,6 +63372,9 @@ function requireSecureTokenEndpoint(baseURL) {
   const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (u.protocol === "http:" && (host === "localhost" || host === "127.0.0.1" || host === "::1")) {
     return;
+  }
+  if (baseURL.includes("@")) {
+    throw new WorkloadIdentityError("Refusing to send credential over non-https token endpoint (the URL is left out because it may hold a password)");
   }
   throw new WorkloadIdentityError(`Refusing to send credential over non-https token endpoint "${baseURL}"`);
 }
@@ -63160,7 +63494,7 @@ var init_time = __esm({
 var VERSION;
 var init_version = __esm({
   "../../node_modules/@anthropic-ai/sdk/version.mjs"() {
-    VERSION = "1.14.0";
+    VERSION = "1.17.0";
   }
 });
 
@@ -63202,6 +63536,9 @@ function oidcFederationProvider(config2) {
         body: JSON.stringify(body2)
       });
     } catch (err) {
+      if (config2.baseURL.includes("@")) {
+        throw new WorkloadIdentityError("Failed to reach token endpoint (the URL and the reason are left out because the URL may hold a password)");
+      }
       throw new WorkloadIdentityError(`Failed to reach token endpoint ${url2}: ${err}`);
     }
     const requestId = resp.headers.get("Request-Id");
