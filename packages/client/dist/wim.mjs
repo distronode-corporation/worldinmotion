@@ -141045,11 +141045,11 @@ function getTraceContextFromScope(scope) {
 }
 
 // ../../node_modules/@sentry/conventions/dist/attributes.mjs
-var Hm = "sentry.exclusive_time";
-var fb = "sentry.op";
-var vb = "sentry.origin";
-var Eb = "sentry.profile_id";
-var Mb = "sentry.segment.name.source";
+var yb = "sentry.exclusive_time";
+var Kb = "sentry.op";
+var Vb = "sentry.origin";
+var Jb = "sentry.profile_id";
+var ug = "sentry.segment.name.source";
 
 // ../../node_modules/@sentry/core/build/esm/types/spanStatus.js
 var SPAN_STATUS_TYPES = [
@@ -141296,8 +141296,8 @@ function spanToStaticSpanJSON(span) {
       start_timestamp: spanTimeInputToSeconds(startTime),
       timestamp: spanTimeInputToSeconds(endTime) || void 0,
       status: getStatusMessage(status3),
-      op: attributes[fb],
-      origin: attributes[vb],
+      op: attributes[Kb],
+      origin: attributes[Vb],
       links: convertSpanLinksForEnvelope(links)
     };
   }
@@ -141499,7 +141499,7 @@ function getDynamicSamplingContextFromSpan(span) {
   const dscOnTraceState = traceStateDsc && baggageHeaderToDynamicSamplingContext(traceStateDsc);
   if (dscOnTraceState) return applyLocalSampleRateToDsc(dscOnTraceState);
   const dsc = getDynamicSamplingContextFromClient(span.spanContext().traceId, client);
-  const source2 = rootSpanAttributes[Mb];
+  const source2 = rootSpanAttributes[ug];
   const name = rootSpanJson.description;
   if (source2 !== "url" && name) dsc.transaction = name;
   if (hasSpansEnabled()) {
@@ -142352,8 +142352,8 @@ function convertTransactionEventToSpanJson(event) {
     trace_id: trace_id ?? "",
     origin,
     links,
-    profile_id: data?.[Eb],
-    exclusive_time: data?.[Hm],
+    profile_id: data?.[Jb],
+    exclusive_time: data?.[yb],
     measurements: event.measurements,
     is_segment: true
   };
@@ -142374,8 +142374,8 @@ function convertSpanJsonToTransactionEvent(span) {
       links: span.links,
       data: {
         ...span.data,
-        ...span.profile_id && { [Eb]: span.profile_id },
-        ...span.exclusive_time && { [Hm]: span.exclusive_time }
+        ...span.profile_id && { [Jb]: span.profile_id },
+        ...span.exclusive_time && { [yb]: span.exclusive_time }
       }
     } },
     measurements: span.measurements
