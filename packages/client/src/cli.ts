@@ -61,7 +61,7 @@ import { bakedDsn, CRASH_REPORTS_FILE, CrashReporter, forcedOff, readConsent } f
 import { droppedCount, droppedLine, droppedPath, LEGACY_BOXES_FILE, legacyBoxesLine, refusesLegacy, setLegacyBoxes } from "./legacyboxes.ts";
 import { selfTest } from "./selftest.ts";
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.2.1";
 
 /** Everything the CLI touches outside itself, so tests can run every command in-process. */
 export type CliIO = {
@@ -304,7 +304,7 @@ Run \`wim help\` for all of them, or \`wim help <command>\` for one.`;
 
 /** The usage lines for one command, or undefined when there is no such command. */
 export function commandUsage(command: string): string | undefined {
-  if (!/^[a-z-]+$/.test(command)) return undefined;
+  if (!/^[a-z][a-z0-9-]*$/.test(command)) return undefined;
   // A usage line names the command at its start or after "| " (an alternative form). Plain string
   // tests, so the command is never compiled into a regular expression.
   const needle = `wim ${command}`;

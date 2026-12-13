@@ -31,10 +31,11 @@ account that runs it, before the container starts.
 dependencies. Fetch the tarball, check it against the integrity value you pinned, and unpack it:
 
 ```sh
-V=1.2.0
-# Pinned in your configuration, not fetched now: `npm view worldinmotion@1.2.0 dist.integrity`
-# once, when you choose the version (or the release's npm page).
-WANT=sha512-SkOKT4OwGKdGiNPUIuoHn6a5QZt7PJJqmN/StvbFlJgMIQBUS45hbxmkksPYSQ/lnBOLTi64unEJoT3oRYPq9Q==
+V=1.2.1
+# Pinned in your configuration, not fetched now: `npm view worldinmotion@1.2.1 dist.integrity`
+# once, when you choose the version (or the release's npm page), pasted here in place of the
+# placeholder. Until then the check below fails, as it should.
+WANT='<the dist.integrity value of worldinmotion@1.2.1>'
 curl -fsSLo /tmp/wim.tgz "https://registry.npmjs.org/worldinmotion/-/worldinmotion-$V.tgz"
 HAVE="sha512-$(openssl dgst -sha512 -binary /tmp/wim.tgz | openssl base64 -A)"
 [ "$HAVE" = "$WANT" ] || { echo "the tarball does not match the pinned integrity"; exit 1; }
