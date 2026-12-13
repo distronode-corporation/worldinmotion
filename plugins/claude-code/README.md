@@ -223,6 +223,11 @@ sent and to whom, and for how long.
   question shows the whole message, or for a long one its size, line count, and first and last
   lines.
 - Leases are advisory locks between cooperating sessions, not access control.
+- Only the main conversation takes items. A subagent or teammate the tab runs reaches the client
+  under the tab's own address, so the plugin refuses its `wait`, and its `inbox` unless `peek` is
+  `true`: an item it took would be marked read, and the main conversation would never get it. It
+  can still look (`inbox` with `peek`, `history`), send, and `ask`, which waits for the result of
+  its own task.
 
 ## Permissions
 

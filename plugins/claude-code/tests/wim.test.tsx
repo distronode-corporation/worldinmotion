@@ -2629,6 +2629,40 @@ test("the model gets no op of _internal; the plugin's own call of every one pass
   }
 })
 
+test("a subagent's wait, or inbox without peek, is refused: it would take the main conversation's items (#282)", async ($, on) => {
+  const reached: string[] = []
+  for (const name of ['wait', 'inbox', 'history', 'peers', 'send', 'ask']) {
+    on('tool.call', { tool: `${TOOL}${name}` }, (_, e) => {
+      reached.push(`${name}${(e as { peek?: unknown }).peek === true ? ' peek' : ''}${e.agentId === undefined ? '' : ` in ${e.agentId}`}`)
+      return { result: 'No unread items.' }
+    })
+  }
+
+  // A subagent's (or a teammate's) loop: the calls that take items never reach the client.
+  for (const call of [{ tool: `${TOOL}wait` }, { tool: `${TOOL}wait`, timeout_s: 30 }, { tool: `${TOOL}inbox` }, { tool: `${TOOL}inbox`, peek: false }, { tool: `${TOOL}inbox`, peek: 'yes' }]) {
+    const ran = await $.tool.call({ ...call, agentId: 'worker-1' } as never)
+    expect(ran.deny, JSON.stringify(call)).toContain('is refused in a subagent or teammate')
+    expect(ran.deny, JSON.stringify(call)).toContain('inbox with peek: true')
+  }
+  expect((await $.tool.call({ tool: `${TOOL}wait`, agentId: 'worker-1' } as never)).deny).toContain('an item it took would never reach the main conversation')
+  expect((await $.tool.call({ tool: `${TOOL}inbox`, agentId: 'worker-1' } as never)).deny).toContain('an item a marking inbox took would never reach the main conversation')
+  expect(reached).toEqual([])
+
+  // What marks nothing still runs there, and so does a task's own wait for its result.
+  await $.tool.call({ tool: `${TOOL}inbox`, peek: true, agentId: 'worker-1' } as never)
+  await $.tool.call({ tool: `${TOOL}history`, agentId: 'worker-1' } as never)
+  await $.tool.call({ tool: `${TOOL}peers`, agentId: 'worker-1' } as never)
+  await $.tool.call({ tool: `${TOOL}send`, to: 'bob@laptop', text: 'hi', agentId: 'worker-1' } as never)
+  await $.tool.call({ tool: `${TOOL}ask`, to: 'bob@laptop', task: 'look', agentId: 'worker-1' } as never)
+  expect(reached).toEqual(['inbox peek in worker-1', 'history in worker-1', 'peers in worker-1', 'send in worker-1', 'ask in worker-1'])
+
+  // The main loop takes its own items, as before.
+  reached.length = 0
+  await $.tool.call({ tool: `${TOOL}wait` } as never)
+  await $.tool.call({ tool: `${TOOL}inbox` } as never)
+  expect(reached).toEqual(['wait', 'inbox'])
+})
+
 test('on a Claude Code older than 2.1.321 the session start warns once, and still links', async ($, on) => {
   const w = world(on, { engine: '2.1.312' })
   await $.session.start(START)
