@@ -33,9 +33,8 @@ dependencies. Fetch the tarball, check it against the integrity value you pinned
 ```sh
 V=1.2.1
 # Pinned in your configuration, not fetched now: `npm view worldinmotion@1.2.1 dist.integrity`
-# once, when you choose the version (or the release's npm page), pasted here in place of the
-# placeholder. Until then the check below fails, as it should.
-WANT='<the dist.integrity value of worldinmotion@1.2.1>'
+# once, when you choose the version (or the release's npm page).
+WANT=sha512-FAWPr8Xbf6L0HM6ptV+sZO57Vm0NVAaFLtQCyjFKVNiVHmlu0x9IRGSkzRtL1YQUTz3LLeTpdGjbf0h4acIDKQ==
 curl -fsSLo /tmp/wim.tgz "https://registry.npmjs.org/worldinmotion/-/worldinmotion-$V.tgz"
 HAVE="sha512-$(openssl dgst -sha512 -binary /tmp/wim.tgz | openssl base64 -A)"
 [ "$HAVE" = "$WANT" ] || { echo "the tarball does not match the pinned integrity"; exit 1; }
