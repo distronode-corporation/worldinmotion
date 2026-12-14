@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: Distronode Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI failure notice
+
+# Sends one information-only worldinmotion notice when one of these runs fails: a push run on
+# the default branch of a workflow listed below, or a `Release` run on any branch and from
+# any event (a tag push, a dispatch, a schedule) other than a pull request or merge queue
+# check. A success sends nothing, and neither does any other run of the other workflows (pull
+# request, merge queue, scheduled or dispatched). The notice is proven with this job's own ID
+# token, so there is no secret, and the job never fails or retries anything. The worldinmotion
+# action is pinned by commit; it runs the client bundle committed at that commit and downloads
+# nothing at run time.
+#
+# Where it goes comes from two Actions variables: WIM_CI_RECIPIENT, the recipient code the
+# receiving device printed when its owner allowed this workflow (not a secret), and WIM_CI_TO,
+# the receiving session. While either is unset the action logs a warning annotation and sends
+# nothing. The device accepts a notice only from the repository, workflow file
+# (`wim-notify.yml`), branch and event its owner allowed.
+on:
+  # zizmor: ignore[dangerous-triggers] the job checks out nothing, runs no code from the run it
+  # reports on, holds no secret and only an ID token, and passes the run's fields to the action
+  # as inputs, never to a shell.
+  workflow_run:
+    workflows:
+      - Audit
+      - CI
+      - CodeQL
+      - Release
+      - REUSE
+      - Scorecard
+      - Supply chain
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  notice:
+    name: Notice
+    if: >-
+      contains(fromJSON('["failure","timed_out","startup_failure"]'), github.event.workflow_run.conclusion) &&
+      (
+        (github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == github.event.repository.default_branch) ||
+        (github.event.workflow_run.name == 'Release' &&
+          github.event.workflow_run.event != 'pull_request' &&
+          github.event.workflow_run.event != 'merge_group')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write # the notice is proven with this job's ID token; nothing else is granted
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: distronode-corporation/worldinmotion/packaging/github-action@92120e84584755cadd37a95bc491c0e288af2db1 # v1.2.1
+        with:
+          recipient: ${{ vars.WIM_CI_RECIPIENT }}
+          to: ${{ vars.WIM_CI_TO }}
+          text: >-
+            ${{ github.repository }}: ${{ github.event.workflow_run.name }}
+            ${{ github.event.workflow_run.event }} run on ${{ github.event.workflow_run.head_branch }}
+            (${{ github.event.workflow_run.head_sha }}) FAILED
+            (${{ github.event.workflow_run.conclusion }}). ${{ github.event.workflow_run.html_url }}
