@@ -157,6 +157,9 @@ export async function takeLock(dir: string, pid: number, alive: (pid: number) =>
   if (Number.isSafeInteger(holder) && holder > 0 && holder !== pid && alive(holder)) return holder;
   await remove(path);
   // A second run that takes the stale lock in this gap makes this create fail (EEXIST): reported, not retried.
+  // Two runs that both judged the same dead pid stale in the same instant can still both get here,
+  // the later removing the earlier's new lock; launchd and systemd start one run, and a portable
+  // ownership-safe takeover needs an OS lock Node does not offer.
   await create();
   return undefined;
 }
