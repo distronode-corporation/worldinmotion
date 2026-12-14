@@ -148,8 +148,8 @@ describe("renderWatch", () => {
   });
 
   it("says a wake cannot be stopped, and shows a schedule's prompt", () => {
-    const wake = renderWatch(body({ entries: [{ id: "1111111111", class: "wake", severity: "", source: "prom", alertname: "X", labels: {} }] }), "B");
-    expect(wake).toContain("[1111111111] class=wake severity=- source=prom alertname=X\n");
+    const wake = renderWatch(body({ entries: [{ class: "wake", severity: "", source: "prom", alertname: "X", labels: {} }] }), "B");
+    expect(wake).toContain("\nclass=wake severity=- source=prom alertname=X\n");
     expect(wake.split("\n").at(-1)).toBe("The person is being phoned already. Help them when they arrive; you cannot stop a wake call.");
     const morning = renderWatch(body({ event: "schedule", prompt: "Write\nthe report.", entries: [{ id: "2222222222", class: "morning", severity: "warning", source: "prom", alertname: "Y", labels: {}, summary: "" }] }), "B");
     expect(morning).toContain("Scheduled prompt from wim night-watch on this device.");
@@ -205,6 +205,16 @@ describe("takeDrops", () => {
       expect(held?.why).toBe(why);
       expect(held!.rendered).toContain(`(Held quiet: ${why}. Night watch phones the person instead.)`);
       expect(readFileSync(join(dir, "in", `${held!.id}.taken`), "utf8")).toBe(`quiet ${T}\n`);
+    }
+  });
+
+  it("refuses a wake entry with an id, and any other entry without one", async () => {
+    for (const entry of [{ ...draft().entries[0]!, class: "wake" as const }, (({ id: _, ...e }) => e)(draft().entries[0]!)]) {
+      const dir = await granted();
+      const id = await dropOne(dir, 1000, { entries: [entry] });
+      const { taken, logs } = await take(dir, "oncall", 1000);
+      expect(taken).toEqual([]);
+      expect(logs).toEqual([`wim: night watch: removed ${id}.json: not a watch drop`]);
     }
   });
 

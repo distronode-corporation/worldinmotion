@@ -307,6 +307,16 @@ describe("escalate, demote, ack", () => {
     expect(actions).toMatchObject([{ v: 1, action: "demote", id: "0123456789", by: "agent" }, { v: 1, action: "escalate", id: "0123456789", by: "agent" }]);
   });
 
+  it("refuses every decision about a wake, saying only the key press stops it, and records nothing", async () => {
+    const s = setup();
+    await writeState(s.stateDir, { ...emptyState(), incidents: { a: incident({ class: "wake" }) } });
+    for (const action of ["ack", "demote", "escalate"]) {
+      expect(await nightWatch([action, "nw.json", "0123456789"], F, s.deps)).toBe(1);
+      expect(s.err.at(-1)).toBe(`wim night-watch: incident 0123456789 is a wake: ${action} cannot stop or change it. Only the key press on the call stops a ringing wake.`);
+    }
+    expect(existsSync(join(s.stateDir, "decisions"))).toBe(false);
+  });
+
   it("exits 1 for an incident it does not know, and counts a wim that cannot tell as an agent", async () => {
     const s = setup();
     expect(await nightWatch(["ack", "nw.json", "ffffffffff"], F, s.deps)).toBe(1);

@@ -1893,12 +1893,14 @@ the phone ring, so:
   field is bounded: an alert name of `[A-Za-z0-9_.:-]`, at most 16 labels and a summary, each
   folded to one line and cut (128 and 300 characters), class and severity as fixed fields. A
   schedule's prompt is the person's own config text, shown as such.
-- **An agent cannot silence a wake.** `escalate` is open to anyone. `demote` and `ack` from an
-  agent apply only to an agent-confirm incident no call has started for. A wake stops only when the
-  person presses star on the call, or runs `ack` at their own terminal with no agent's variables
-  (the same check as `enable`). A peer that talks the agent into "ack everything" reaches only
-  agent-confirm alerts and the morning list, and the person's own `escalate` reopens anything an
-  agent closed. A restart never silences an incident: one left mid-page or awaiting the session's
+- **Only the key press stops a wake.** A wake stops only when the person presses star on the
+  call. The watcher ignores every decision file about a wake, whatever its action and whoever it
+  says wrote it; `escalate`, `demote` and `ack` refuse a wake at the command line; and the item an
+  agent reads carries no id for a wake. For the other classes, `escalate` is open to anyone, and
+  `demote` and `ack` from an agent apply only to an agent-confirm incident no call has started for.
+  An `ack` of one incident on a call stops the call only once nothing else on it still pages. A
+  peer that talks the agent into "ack everything" reaches only agent-confirm alerts and the
+  morning list, and the person's own `escalate` reopens anything an agent closed. A restart never silences an incident: one left mid-page or awaiting the session's
   receipt is paged on the next run's first pass.
 - **Sources are hostile input.** A polled answer is at most 4 MiB of JSON, a webhook body at most
   4 MiB of strict UTF-8 JSON with no duplicate key behind a bearer token compared in constant time
@@ -1920,8 +1922,9 @@ the phone ring, so:
 What this does not protect against: a process of the same OS user (section 5.8) can read the
 grant's key and drop items, as it can already write a spool; the MAC gives attribution and keeps
 out confused or older writers, not that process. It can also write decision files in the state
-directory, one marked as the person's included, and so stop a call; the person check guards the
-`ack` command, not the file. A broken or blocked
+directory, one marked as the person's included, and so close an agent-confirm incident or stop a
+call that carries only those; the person check guards the `ack` command, not the file. No
+decision file stops a wake. A broken or blocked
 phone path fails silently to the person (a call that never rings); the health ping and
 `wim night-watch status` are how that is noticed.
 

@@ -21,7 +21,8 @@ body line with a bracket.
   agent-confirm, morning or ignore, and phones you (a call you acknowledge by pressing star, with
   answering machine detection, redials and a final text) only when it matters. An agent-confirm
   alert goes to an agent session on the same machine first, which may escalate, demote or
-  acknowledge it before its deadline; an agent can never silence a wake. Also: quiet hours, a
+  acknowledge it before its deadline. Only the key press on the call stops a wake: no decision,
+  from an agent or from the command line, applies to one. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
   its always-firing required alert) as its own alert,
   a health ping, a heartbeat pushed to an OTLP/HTTP JSON metrics endpoint so a dead or wedged

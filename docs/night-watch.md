@@ -206,8 +206,9 @@ every flap; the others re-arm after 15.
   alert cannot push the page back.
 - **morning**: joins the morning list, sent with the next scheduled prompt and then cleared.
 
-One call runs at a time. An alert that pages while a call is ringing rides on that call, and is
-acknowledged with it.
+One call runs at a time. An alert that pages while a call is in progress rides on that call, and is
+acknowledged with it. One that pages while a text or a session page is going out waits for that
+page to end, then gets its own.
 
 A page on `session` is delivered to the session as a turn; when the session does not take it,
 night watch calls. The final word is always the phone: a wake never depends on an agent.
@@ -221,12 +222,15 @@ call), is paged on the first pass.
 `wim night-watch escalate|demote|ack <config> <id>` leaves a decision the running watcher applies
 within one tick:
 
+- None of them applies to a wake: only the key press on the call stops a wake. The commands
+  refuse a wake's id, the watcher ignores a decision file about one, and the session's item does
+  not list one.
 - `escalate` (anyone): phones now, as a wake. The person's escalate also reopens an incident that
   was demoted, listed or acknowledged, and phones again for one already paged; an agent's does not.
 - `demote` (moves it to the morning list) and `ack` (handled): from an agent, only for an
-  agent-confirm incident no call has started for. An agent can never silence a wake.
-- `ack` from the person, at a terminal with no agent's variables: closes any incident, and stops a
-  call in progress.
+  agent-confirm incident no call has started for.
+- `ack` from the person, at a terminal with no agent's variables: closes any other incident, and
+  stops the call in progress once nothing else on it still pages.
 
 Whether a decision is the person's is decided the way every person-only command decides it (an
 interactive terminal, no agent's variables), and the line it prints says which it was recorded as. That check guards the command: a process running as your own OS user could write a decision

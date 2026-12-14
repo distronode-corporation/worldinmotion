@@ -293,7 +293,8 @@ export class Watcher {
         .slice(0, 16),
     );
     return {
-      id: inc.id,
+      // A wake's id is left out: no decision applies to a wake, so the agent has no use for it.
+      ...(inc.class === "wake" ? {} : { id: inc.id }),
       class: inc.class,
       severity: inc.severity,
       source: inc.source,
@@ -394,7 +395,8 @@ export class Watcher {
     for (const inc of Object.values(this.state.incidents)) {
       if (!ids.has(inc.id) || inc.status !== "paging") continue;
       inc.status = acked ? "acked" : "paged";
-      if (acked) inc.by = this.stopRequested ? "person" : "phone";
+      // Still paging at the end, so no decision closed it: a stop request comes only once all are closed.
+      if (acked) inc.by = "phone";
     }
     this.state.lastPage = { at, outcome };
     // The next waiting page starts, with what is still waiting for it (a decision may have closed some).
@@ -448,6 +450,9 @@ export class Watcher {
     const inc = Object.values(this.state.incidents).find((i) => i.id === d.id);
     const say = (msg: string): void => this.d.log(`decision ${d.action} ${d.id} by ${d.by}: ${msg}`);
     if (inc === undefined) return say("no such incident");
+    // A decision file proves nothing about who wrote it, so it never touches a wake: only the key
+    // press on the call stops one.
+    if (inc.class === "wake") return say("ignored: a wake stops only by the key press on the call");
     // The person's escalate reopens even a closed incident, and phones again for one already paged: a demote or ack (an agent's, or an earlier one) never stands in the person's way.
     if (d.action === "escalate" && d.by === "person" && (CLOSED.has(inc.status) || inc.status === "paged")) {
       say(`was ${inc.status}; paging now`);
@@ -470,10 +475,12 @@ export class Watcher {
       inc.by = d.by;
       return say("moved to the morning list");
     }
-    if (this.paging?.has(inc.id) === true) this.stopRequested = true;
     inc.status = "acked";
     inc.by = d.by;
     delete inc.deadline;
+    // The calls stop only when nothing else on the page still needs them (a wake riding on it, say).
+    const page = this.paging;
+    if (page?.has(inc.id) === true && !Object.values(this.state.incidents).some((i) => page.has(i.id) && i.status === "paging")) this.stopRequested = true;
     say(this.stopRequested ? "acknowledged; the calls stop" : "acknowledged");
   }
 

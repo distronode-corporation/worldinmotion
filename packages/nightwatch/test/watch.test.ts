@@ -139,7 +139,8 @@ describe("Watcher: classes", () => {
     expect(h.drops).toHaveLength(1);
     expect(h.drops[0]).toEqual({
       event: "alert",
-      entries: [{ id: inc.id, class: "wake", severity: "critical", source: "prom", alertname: "WakeDisk", labels: { team: "db" }, summary: "Disk full" }],
+      // No id: no decision applies to a wake.
+      entries: [{ class: "wake", severity: "critical", source: "prom", alertname: "WakeDisk", labels: { team: "db" }, summary: "Disk full" }],
       more: 0,
       config: "/c/nw.json",
     });
@@ -453,18 +454,14 @@ describe("Watcher: pages", () => {
     await h.w.tick();
     expect(h.lines).toContain("2 more alert(s) wait for the page in progress, which places no call");
     expect(h.provider.calls).toHaveLength(0);
-    // The person acks one of the waiting ones before the text goes out: the call is for the other.
-    await h.decide({ action: "ack", id: h.incident("WakeDisk").id, by: "person" });
-    h.advance(15_000);
-    await h.w.tick();
     release();
     await h.w.idle();
     expect(h.provider.sms).toHaveLength(1);
     expect(h.incident("DbSlow").status).toBe("paged");
     expect(h.provider.calls).toHaveLength(1);
-    expect(h.provider.calls[0]!.summary).toContain("WakeDb");
+    expect(h.provider.calls[0]!.summary).toBe("2 alerts: WakeDb, WakeDisk");
     expect(h.incident("WakeDb")).toMatchObject({ status: "acked", by: "phone" });
-    expect(h.incident("WakeDisk")).toMatchObject({ status: "acked", by: "person" });
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "acked", by: "phone" });
   });
 
   it("skips a waiting page whose alerts were all closed while it waited", async () => {
@@ -475,37 +472,59 @@ describe("Watcher: pages", () => {
       if (h.provider.sms.length === 0) await new Promise<void>((r) => (release = r));
       return await send(to, from, body);
     };
-    h.fire([{ alertname: "DbSlow" }]);
+    h.fire([{ alertname: "WakeDb" }]);
     await h.w.tick();
-    h.fire([{ alertname: "DbSlow" }, { alertname: "WakeDb" }]);
+    h.fire([{ alertname: "WakeDb" }, { alertname: "DbSlow" }]);
     h.advance(15_000);
     await h.w.tick();
-    await h.decide({ action: "ack", id: h.incident("WakeDb").id, by: "person" });
+    await h.decide({ action: "ack", id: h.incident("DbSlow").id, by: "person" });
     h.advance(15_000);
     await h.w.tick();
     release();
     await h.w.idle();
     expect(h.provider.sms).toHaveLength(1);
-    expect(h.incident("WakeDb").status).toBe("acked");
+    expect(h.incident("DbSlow")).toMatchObject({ status: "acked", by: "person" });
   });
 
-  it("stops the calls when the person acknowledges, and records who", async () => {
-    const h = harness({ scenarios: [[NO_ANSWER], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
-    h.fire([{ alertname: "WakeA" }, { alertname: "WakeB" }]);
+  it("stops the calls once everything on the page is acknowledged, and records who", async () => {
+    const h = harness({ scenarios: [[NO_ANSWER], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
+    h.fire([{ alertname: "Api" }, { alertname: "Db" }]);
     let once = false;
     (h.w as unknown as { d: { sleep: (ms: number) => Promise<void> } }).d.sleep = async (ms) => {
       await h.clock.sleep(ms);
       if (once || h.provider.calls.length !== 1) return;
       once = true;
-      await h.decide({ action: "ack", id: h.incident("WakeA").id, by: "person" });
+      await h.decide({ action: "ack", id: h.incident("Api").id, by: "person" });
+      await h.decide({ action: "ack", id: h.incident("Db").id, by: "person" });
       await h.w.tick();
     };
     await h.pass();
     expect(h.provider.calls).toHaveLength(1);
-    expect(h.incident("WakeA")).toMatchObject({ status: "acked", by: "person" });
-    // The other alert on the same call closes with it, by the person's ack.
-    expect(h.incident("WakeB")).toMatchObject({ status: "acked", by: "person" });
-    expect(h.lines).toContain(`decision ack ${h.incident("WakeA").id} by person: acknowledged; the calls stop`);
+    expect(h.incident("Api")).toMatchObject({ status: "acked", by: "person" });
+    expect(h.incident("Db")).toMatchObject({ status: "acked", by: "person" });
+    // The first ack leaves the call up for the other; the second stops it.
+    expect(h.lines.filter((l) => l.startsWith("decision ack ")).map((l) => l.replace(/ [0-9a-f]{10} /, " ID "))).toEqual(["decision ack ID by person: acknowledged", "decision ack ID by person: acknowledged; the calls stop"]);
+  });
+
+  it("never stops a wake by a decision file, nor the call a wake rides on", async () => {
+    const h = harness({ scenarios: [[NO_ANSWER], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
+    h.fire([{ alertname: "WakeA" }, { alertname: "Api" }]);
+    let once = false;
+    (h.w as unknown as { d: { sleep: (ms: number) => Promise<void> } }).d.sleep = async (ms) => {
+      await h.clock.sleep(ms);
+      if (once || h.provider.calls.length !== 1) return;
+      once = true;
+      for (const action of ["ack", "demote", "escalate"] as const) await h.decide({ action, id: h.incident("WakeA").id, by: "person" });
+      await h.decide({ action: "ack", id: h.incident("Api").id, by: "person" });
+      await h.w.tick();
+    };
+    await h.pass();
+    const id = h.incident("WakeA").id;
+    for (const action of ["ack", "demote", "escalate"]) expect(h.lines).toContain(`decision ${action} ${id} by person: ignored: a wake stops only by the key press on the call`);
+    expect(h.lines).toContain(`decision ack ${h.incident("Api").id} by person: acknowledged`);
+    expect(h.provider.calls).toHaveLength(2);
+    expect(h.incident("WakeA")).toMatchObject({ status: "acked", by: "phone" });
+    expect(h.incident("Api")).toMatchObject({ status: "acked", by: "person" });
   });
 
   it("records an unacknowledged page, and logs instead of paging in a dry run", async () => {
@@ -580,11 +599,11 @@ describe("Watcher: decisions", () => {
     expect(h.lines).toContain("decision ack ffffffffff by agent: no such incident");
   });
 
-  it("refuses an agent's ack of a wake, and a demote once a call started; escalate pages once", async () => {
+  it("refuses an agent's ack once a call started, and a demote once a call started; escalate pages once", async () => {
     const h = harness({ scenarios: [[NO_ANSWER], [NO_ANSWER], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
-    h.fire([{ alertname: "WakeA" }]);
+    h.fire([{ alertname: "Api" }]);
     await h.w.tick();
-    const id = h.incident("WakeA").id;
+    const id = h.incident("Api").id;
     await h.decide({ action: "ack", id, by: "agent" });
     await h.decide({ action: "demote", id, by: "person" });
     await h.decide({ action: "escalate", id, by: "agent" });
@@ -720,11 +739,11 @@ describe("Watcher: a stop and a restart", () => {
     expect(b.provider.calls).toHaveLength(1);
     expect(b.provider.sms).toHaveLength(1);
     expect(b.incident("WakeDisk")).toMatchObject({ status: "acked", by: "phone" });
-    // An agent cannot ack or demote a wake made to wait by a restart.
+    // No decision file touches a wake made to wait by a restart.
     const c = harness({ dir: a.dir, state: structuredClone(saved) });
-    await c.decide({ action: "ack", id, by: "agent" });
+    await c.decide({ action: "ack", id, by: "person" });
     await c.pass();
-    expect(c.lines).toContain(`decision ack ${id} by agent: refused: an agent may only ack or demote an agent-confirm alert before a call starts`);
+    expect(c.lines).toContain(`decision ack ${id} by person: ignored: a wake stops only by the key press on the call`);
     // A settled incident is left as it is by the next restart.
     const d = harness({ dir: a.dir, state: structuredClone(b.w.state) });
     expect(d.lines).toEqual([]);
@@ -909,11 +928,11 @@ describe("Watcher: re-arm, flaps and outages (verify pass)", () => {
   });
 
   it("lets the person escalate an incident already paged, and not an agent", async () => {
-    const h = harness({ scenarios: [[NO_ANSWER], [PRESSED]], config: { phone: { call: { attempts: 1, finalSms: false } }, classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
-    h.fire([{ alertname: "WakeDisk" }]);
+    const h = harness({ noSession: true, scenarios: [[NO_ANSWER], [PRESSED]], config: { phone: { call: { attempts: 1, finalSms: false } }, classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
+    h.fire([{ alertname: "Disk" }]);
     await h.pass();
-    const id = h.incident("WakeDisk").id;
-    expect(h.incident("WakeDisk").status).toBe("paged");
+    const id = h.incident("Disk").id;
+    expect(h.incident("Disk").status).toBe("paged");
     await h.decide({ action: "escalate", id, by: "agent" });
     h.advance(5_000);
     await h.pass();
@@ -923,7 +942,7 @@ describe("Watcher: re-arm, flaps and outages (verify pass)", () => {
     await h.pass();
     expect(h.lines).toContain(`decision escalate ${id} by person: was paged; paging now`);
     expect(h.provider.calls).toHaveLength(2);
-    expect(h.incident("WakeDisk").status).toBe("acked");
+    expect(h.incident("Disk").status).toBe("acked");
   });
 });
 

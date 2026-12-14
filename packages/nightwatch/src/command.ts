@@ -449,6 +449,8 @@ async function decide(action: DecisionAction, id: string, config: Config, deps: 
   const { state } = await readState(stateDir);
   const inc = Object.values(state.incidents).find((i) => i.id === id);
   if (inc === undefined) throw new Failed(`no incident ${id} (see wim night-watch status)`);
+  // The watcher ignores every decision about a wake; saying so beats a decision that silently does nothing.
+  if (inc.class === "wake") throw new Failed(`incident ${id} is a wake: ${action} cannot stop or change it. Only the key press on the call stops a ringing wake.`);
   const why = deps.notPerson === undefined ? "this wim cannot tell" : deps.notPerson();
   const by = why === undefined ? "person" : "agent";
   await writeDecision(stateDir, { v: 1, action, id, by, at: deps.now() });

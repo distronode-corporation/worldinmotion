@@ -40,7 +40,8 @@ export type WatchEvent = (typeof WATCH_EVENTS)[number];
 const DropId = z.string().regex(/^[0-9a-f]{16}$/);
 const Folded = (max: number) => z.string().max(max).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u);
 const Entry = z.strictObject({
-  id: z.string().regex(/^[0-9a-f]{10}$/),
+  /** Every entry but a wake's: the id its decision commands name. */
+  id: z.string().regex(/^[0-9a-f]{10}$/).optional(),
   class: z.enum(["wake", "agent-confirm", "morning"]),
   severity: Folded(128),
   source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/),
@@ -49,7 +50,7 @@ const Entry = z.strictObject({
   since: z.number().int().nonnegative().optional(),
   deadline: z.number().int().nonnegative().optional(),
   summary: Folded(300).optional(),
-});
+}).refine((e) => (e.class === "wake") === (e.id === undefined), "a wake entry has no id, and every other entry has one");
 export type WatchEntry = z.infer<typeof Entry>;
 
 const Body = z.strictObject({
@@ -179,7 +180,7 @@ export function renderWatch(d: WatchBody, boundary: string): string {
   const lines = [head, `-----BEGIN WATCH DATA ${boundary}-----`];
   if (d.prompt !== undefined) lines.push(`prompt: ${fold(d.prompt)}`);
   for (const e of d.entries) {
-    lines.push(`[${e.id}] class=${e.class} severity=${e.severity || "-"} source=${e.source} alertname=${e.alertname}${e.since === undefined ? "" : ` since=${new Date(e.since).toISOString()}`}${e.deadline === undefined ? "" : ` deadline=${new Date(e.deadline).toISOString()}`}`);
+    lines.push(`${e.id === undefined ? "" : `[${e.id}] `}class=${e.class} severity=${e.severity || "-"} source=${e.source} alertname=${e.alertname}${e.since === undefined ? "" : ` since=${new Date(e.since).toISOString()}`}${e.deadline === undefined ? "" : ` deadline=${new Date(e.deadline).toISOString()}`}`);
     if (e.summary !== undefined && e.summary !== "") lines.push(`  summary: ${e.summary}`);
     const labels = Object.entries(e.labels).map(([k, v]) => `${k}=${JSON.stringify(v)}`);
     if (labels.length > 0) lines.push(`  labels: ${labels.join(" ")}`);
@@ -189,7 +190,7 @@ export function renderWatch(d: WatchBody, boundary: string): string {
   const confirm = d.entries.filter((e) => e.class === "agent-confirm");
   if (confirm.length > 0) {
     lines.push("Each agent-confirm entry phones the person at its deadline unless you decide first. Your only actions:");
-    for (const e of confirm) lines.push(`  ${cmd("escalate", e.id)}   (phone now)`, `  ${cmd("demote", e.id)}   (morning list, no call)`, `  ${cmd("ack", e.id)}   (handled, no call)`);
+    for (const e of confirm) lines.push(`  ${cmd("escalate", e.id!)}   (phone now)`, `  ${cmd("demote", e.id!)}   (morning list, no call)`, `  ${cmd("ack", e.id!)}   (handled, no call)`);
   } else if (d.entries.some((e) => e.class === "wake")) {
     lines.push("The person is being phoned already. Help them when they arrive; you cannot stop a wake call.");
   }
