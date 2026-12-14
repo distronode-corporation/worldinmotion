@@ -153,12 +153,57 @@ describe("one attempt", () => {
     expect(h.provider.calls).toHaveLength(1);
   });
 
-  it("other errors pass through untouched", async () => {
+  it("other errors pass through, after the live call is ended", async () => {
     const h = harness([[RINGING]]);
     h.provider.readCall = () => Promise.reject(new TypeError("bug"));
     await expect(escalate(req(), h.deps)).rejects.toThrow("bug");
+    expect(h.provider.ended).toEqual([{ id: "CA1", status: "queued" }]);
+    expect(h.lines).toContain("failed: ended call CA1");
     const c = harness([], [new TypeError("bug2")]);
     await expect(escalate(req(), c.deps)).rejects.toThrow("bug2");
+  });
+
+  it("a status read that fails after the answer ends that call before the redial", async () => {
+    const h = harness([[RINGING, HUMAN], [PRESSED]]);
+    const read = h.provider.readCall.bind(h.provider);
+    let n = 0;
+    h.provider.readCall = () => (++n === 3 ? Promise.reject(new ProviderError(503, 0, "unavailable")) : read());
+    const r = await escalate(req({ attempts: 2 }), h.deps);
+    expect(r).toMatchObject({ acknowledged: true, outcomes: ["error", "acknowledged"] });
+    expect(h.provider.ended).toEqual([{ id: "CA1", status: "in-progress" }]);
+    expect(h.lines).toContain("failed: ended call CA1");
+  });
+
+  it("an interrupt during a status read stops the run, with no redial and no final SMS", async () => {
+    const h = harness([[RINGING, { status: "completed" }]]);
+    const ac = new AbortController();
+    const read = h.provider.readCall.bind(h.provider);
+    let n = 0;
+    h.provider.readCall = () => {
+      if (++n === 2) ac.abort();
+      return read();
+    };
+    await expect(escalate(req({ attempts: 1 }), { ...h.deps, signal: ac.signal })).rejects.toBeInstanceOf(Interrupted);
+    expect(h.provider.sms).toEqual([]);
+    expect(h.provider.ended).toEqual([]);
+    // A press the same read reports still counts: the person did acknowledge.
+    const p = harness([[PRESSED]]);
+    const pressed = p.provider.readCall.bind(p.provider);
+    const bc = new AbortController();
+    p.provider.readCall = () => (bc.abort(), pressed());
+    expect(await escalate(req(), { ...p.deps, signal: bc.signal })).toMatchObject({ acknowledged: true });
+  });
+
+  it("an interrupt during a hang-up stops before the final SMS, and one before the first call places none", async () => {
+    const h = harness([[MACHINE]]);
+    const ac = new AbortController();
+    const end = h.provider.endCall.bind(h.provider);
+    h.provider.endCall = (ref, status) => (ac.abort(), end(ref, status));
+    await expect(escalate(req({ attempts: 1 }), { ...h.deps, signal: ac.signal })).rejects.toBeInstanceOf(Interrupted);
+    expect(h.provider.sms).toEqual([]);
+    const early = harness([[PRESSED]]);
+    await expect(escalate(req(), { ...early.deps, signal: AbortSignal.abort() })).rejects.toBeInstanceOf(Interrupted);
+    expect(early.provider.calls).toEqual([]);
   });
 });
 

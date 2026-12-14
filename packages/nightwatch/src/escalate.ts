@@ -101,6 +101,11 @@ export function finalSmsBody(message: string, summary: string, attempts: number)
   return `${message} ${summary.replace(/[.!?]+$/, "")}. ${calls} not acknowledged.`.slice(0, SMS_MAX);
 }
 
+/** Throws Interrupted once the person stopped the run: a provider request that was in flight can still return. */
+function halt(deps: EscalateDeps): void {
+  if (deps.signal?.aborted === true) throw new Interrupted();
+}
+
 const isMachine = (answeredBy: string | undefined): boolean => answeredBy !== undefined && (answeredBy.startsWith("machine") || answeredBy === "fax");
 
 /** One call, from creation to its outcome. Ends the call itself on a machine, a timeout or an interrupt. */
@@ -140,6 +145,7 @@ async function attemptCall(req: EscalateRequest, deps: EscalateDeps, attempt: nu
         log(`attempt ${attempt}: key pressed with the call still up`);
         return "acknowledged";
       }
+      halt(deps);
       if (TERMINAL.has(status)) return status === "completed" ? "hung-up" : (status as Outcome);
       if (status !== "in-progress") {
         if (deps.now() - t0 > req.call.ringSeconds * 1000 + RING_GRACE_MS) {
@@ -162,11 +168,13 @@ async function attemptCall(req: EscalateRequest, deps: EscalateDeps, attempt: nu
       }
     }
   } catch (error) {
-    if (!(error instanceof Interrupted)) throw error;
+    // Interrupted or failed with the call maybe still up: it is ended before the error goes on, so
+    // a redial or the final SMS never leaves a live call nobody reads. The first error is kept.
+    const why = error instanceof Interrupted ? "interrupted" : "failed";
     if (!TERMINAL.has(status)) {
       await provider.endCall(ref, status).then(
-        () => log(`interrupted: ended call ${ref.id}`),
-        (e: unknown) => log(`interrupted: could not end call ${ref.id}: ${(e as Error).message}`),
+        () => log(`${why}: ended call ${ref.id}`),
+        (e: unknown) => log(`${why}: could not end call ${ref.id}: ${(e as Error).message}`),
       );
     }
     throw error;
@@ -184,6 +192,7 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
   log(`start: up to ${req.call.attempts} attempts, one every ${req.call.intervalSeconds}s, from ${req.from}, summary ${JSON.stringify(req.summary)}`);
   const outcomes: Outcome[] = [];
   for (let attempt = 1; attempt <= req.call.attempts; attempt++) {
+    halt(deps);
     const begin = deps.now();
     let outcome: Outcome;
     try {
@@ -223,6 +232,7 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
     log(`not acknowledged after ${attempts} attempts; no final SMS (finalSms is false)`);
     return { acknowledged: false, attempts, outcomes };
   }
+  halt(deps);
   try {
     const sms = await deps.provider.sendSms(req.to, req.smsFrom, finalSmsBody(req.message, req.summary, attempts));
     log(`not acknowledged after ${attempts} attempts; final SMS ${sms.id} (${sms.status})`);
