@@ -6,11 +6,12 @@
 // agent; nothing is spooled, kept in history or receipted; refused devices get no answer and the
 // budget bounds how many pongs a device can draw.
 
+import { promises as fs } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { ClientError, MeshSession } from "../src/client.ts";
-import { setDevicePolicy } from "../src/mesh.ts";
+import { MeshFiles, setDevicePolicy } from "../src/mesh.ts";
 import { PING, pingReport, PongBudget, PROBE, probeReport, probeRows, probeTargets } from "../src/ping.ts";
-import { makeMesh, openSession, RelayHarness, run, said, sleep, term, until } from "./helpers.ts";
+import { FS, makeMesh, openSession, RelayHarness, run, said, sleep, term, until, windowOpen } from "./helpers.ts";
 
 const open: MeshSession[] = [];
 afterEach(async () => {
@@ -103,8 +104,20 @@ describe("the roll call rows and reports", () => {
       { address: "docs@server", kind: "cli", connected: false, since: T, state: "unknown", why: "not connected to the relay since 2026-12-14 08:10 UTC (not asked)" },
       { address: "x@server", connected: false, state: "unknown", why: "not connected to the relay (not asked)" },
       { address: "ghost@nowhere", connected: true, state: "unknown", why: "no device in the mesh answers to this address" },
-      { address: "full@desk", connected: true, state: "unknown", why: "the relay answered full" },
+      { address: "full@desk", connected: true, state: "unknown", why: "the relay did not pass the ping on: the session's queue is full (50 messages, or 10 from this device)" },
       { address: "me@laptop", connected: true, state: "unknown", why: "this session" },
+    ]);
+    // Each refusal the relay can give says the ping was not passed on, and why.
+    const refusals = ["ended", "limited", "invalid", "later"];
+    expect(probeRows(refusals.map((status) => ({ address: `${status}@desk`, connected: true })), refusals.map((status) => ({ to: `${status}@desk`, status })), "me@laptop", 2000).map((r) => r.why)).toEqual([
+      "the session said goodbye, so the relay did not pass the ping on",
+      "the relay did not pass the ping on: this device is sending too fast for now",
+      "the relay refused the ping as invalid, so it was not passed on",
+      "the relay answered later, so the ping was not passed on",
+    ]);
+    // A session whose device has no prekey, on a device that refuses v0.1 boxes, is not asked.
+    expect(probeRows([{ address: "old@v01", connected: true }], [], "me@laptop", 2000, new Set(["old@v01"]))).toEqual([
+      { address: "old@v01", connected: true, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" },
     ]);
     // With the relay lost during the probe, a connected session is unknown, never silent.
     expect(probeRows(targets.slice(0, 2), undefined, "me@laptop", 2000).map((r) => [r.state, r.why])).toEqual([
@@ -353,6 +366,37 @@ describe("the roll call (wim peers --probe)", () => {
     expect(rows).toEqual([{ address: "old@two", connected: true, state: "answered", rtt_ms: expect.any(Number) }]);
   }, 20_000);
 
+  it("leaves out of the send a session whose device has no prekey, on a device that refuses v0.1 boxes, and asks the rest", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two", "old"]);
+    for (const d of devices) await fs.rm(new MeshFiles(d.home.meshDir(mesh), FS).peerPrekeysPath, { force: true });
+    // Old publishes no prekey and learns none, as a v0.1 client.
+    const oldConns = new Set<string>();
+    relay.toRelay = (text, conn) => {
+      const f = JSON.parse(text) as { t: string; device?: string };
+      if (f.t === "auth" && f.device === devices[2]!.device.id) oldConns.add(conn);
+      return oldConns.has(conn) && f.t === "card.set" ? undefined : text;
+    };
+    relay.toClient = (text, conn) => (oldConns.has(conn) && text.startsWith('{"t":"card') ? undefined : text);
+    await session(devices[2]!, mesh, relay, { name: "o", ...(await windowOpen(devices[2]!)) });
+    await session(devices[1]!, mesh, relay, { name: "b" });
+    // No setting file on one: it refuses v0.1 boxes, as from 1.0.
+    const a = await session(devices[0]!, mesh, relay, { name: "a", answerMs: 500 });
+    const before = sendsOf(relay).length;
+    const rows = await a.rollCall([{ address: "b@two", connected: true }, { address: "o@old", connected: true }], 3000);
+    expect(rows).toEqual([
+      { address: "b@two", connected: true, state: "answered", rtt_ms: expect.any(Number) },
+      { address: "o@old", connected: true, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" },
+    ]);
+    const sends = sendsOf(relay).slice(before).filter((t) => t.includes('"session":"a"'));
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).not.toContain("o@old");
+    // With the window open on one, old is asked like any other session.
+    const opened = await session(devices[0]!, mesh, relay, { name: "a2", answerMs: 500, ...(await windowOpen(devices[0]!)) });
+    const again = await opened.rollCall([{ address: "o@old", connected: true }], 1000);
+    expect(again[0]!.why ?? "").not.toMatch(/prekey/);
+  }, 30_000);
+
   it("makes every connected session unknown when the relay goes away during the probe", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
@@ -389,11 +433,18 @@ describe("the roll call (wim peers --probe)", () => {
       [["--json"], /--timeout and --json go with --probe/],
       [["--timeout", "2s"], /--timeout and --json go with --probe/],
       [["forget", "b@two", "--probe"], /usage: wim peers/],
+      [["unforget", "b@two", "--probe"], /usage: wim peers/],
+      [["unforget", "b@two", "--json"], /--timeout and --json go with --probe/],
+      [["unforget", "b@two", "--timeout", "2s"], /--timeout and --json go with --probe/],
     ] as const) {
       const e = term(devices[0]!.root, relay);
       expect(await run(e, "peers", ...args)).toBe(1);
       expect(said(e)).toMatch(line);
     }
+    // --probe is a switch: a value is refused, never read as off.
+    const f = term(devices[0]!.root, relay);
+    expect(await run(f, "peers", "--probe=false")).toBe(2);
+    expect(said(f)).toMatch(/--probe takes no value/);
     // A session that is not connected is unknown, not asked: exit 1.
     const b = open.find((x) => x.address === "b@two")!;
     await b.stop();

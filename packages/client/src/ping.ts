@@ -77,21 +77,36 @@ const when = (t: number): string => `${new Date(t).toISOString().slice(0, 16).re
 
 /** What a relay send status other than `routed` means for a ping. */
 function relaySaid(status: string): string {
-  if (status === "queued") return "the relay holds it for later, so it is not connected now";
-  if (status === "unknown") return "no device in the mesh answers to this address";
-  return `the relay answered ${status}`;
+  switch (status) {
+    case "queued":
+      return "the relay holds it for later, so it is not connected now";
+    case "unknown":
+      return "no device in the mesh answers to this address";
+    case "ended":
+      return "the session said goodbye, so the relay did not pass the ping on";
+    case "full":
+      return "the relay did not pass the ping on: the session's queue is full (50 messages, or 10 from this device)";
+    case "limited":
+      return "the relay did not pass the ping on: this device is sending too fast for now";
+    case "invalid":
+      return "the relay refused the ping as invalid, so it was not passed on";
+    default:
+      return `the relay answered ${status}, so the ping was not passed on`;
+  }
 }
 
 /**
  * The rows of a roll call: `asked` is what `MeshSession.ping` returned for the connected targets,
  * or undefined when the relay was lost during the probe. A target that is not connected was not
- * pinged at all, since a ping would only wait in its queue and be stale before it could be read.
+ * pinged at all, since a ping would only wait in its queue and be stale before it could be read;
+ * nor was one in `unkeyed`, whose device has no prekey on a device that refuses v0.1 boxes.
  */
-export function probeRows(targets: readonly ProbeTarget[], asked: readonly PingRow[] | undefined, self: string, waitMs: number): ProbeRow[] {
+export function probeRows(targets: readonly ProbeTarget[], asked: readonly PingRow[] | undefined, self: string, waitMs: number, unkeyed: ReadonlySet<string> = new Set()): ProbeRow[] {
   return targets.map((t): ProbeRow => {
     const base = { address: t.address, ...(t.kind === undefined ? {} : { kind: t.kind }), connected: t.connected, ...(t.since === undefined ? {} : { since: t.since }) };
     if (t.address === self) return { ...base, state: "unknown", why: "this session" };
     if (!t.connected) return { ...base, state: "unknown", why: `not connected to the relay${t.since === undefined ? "" : ` since ${when(t.since)}`} (not asked)` };
+    if (unkeyed.has(t.address)) return { ...base, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" };
     const r = asked?.find((x) => x.to === t.address);
     if (r === undefined) return { ...base, state: "unknown", why: "the connection to the relay was lost during the probe" };
     if (r.ms !== undefined) return { ...base, state: "answered", rtt_ms: r.ms };

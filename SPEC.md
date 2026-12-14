@@ -1316,8 +1316,10 @@ other opened it, and the other sealed the pong and the pinging device opened it.
   - `answered`: a pong came back, with its round trip;
   - `silent`: the relay routed the ping and no pong came within the wait (`did not answer within
     N s`): the session may be busy past its pong budget, refusing the device, or on an older client;
-  - `unknown`, with a reason: the relay lists it as not connected (`not asked`), the relay answered
-    another status, the connection to the relay was lost during the probe, or it is the asking
+  - `unknown`, with a reason: the relay lists it as not connected (`not asked`), its device has no
+    current prekey and the asking device refuses v0.1 boxes (section 6b; `not asked`, so the one
+    send still goes to the rest), the relay answered another status (each said as not passed on,
+    with its meaning), the connection to the relay was lost during the probe, or it is the asking
     session itself.
 
   The client never calls a session offline here: a probe cannot tell a stopped session from one

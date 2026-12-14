@@ -3104,16 +3104,30 @@ export class MeshSession extends EventEmitter {
       throw new ClientError(`one probe per session every ${PROBE.everyMs / 1000} s: try again in ${Math.ceil((PROBE.everyMs - (now - this.lastProbe)) / 1000)} s`, "limited");
     }
     this.lastProbe = now;
-    const ask = targets.filter((t) => t.connected && t.address !== this.address).map((t) => t.address);
+    let ask = targets.filter((t) => t.connected && t.address !== this.address).map((t) => t.address);
+    const unkeyed = new Set<string>();
     let asked: PingRow[] | undefined = [];
     try {
+      // On a device that refuses v0.1 boxes, a direct send naming a device with no prekey is refused
+      // whole (SPEC section 6b): such targets are left out of the one send and said as not asked.
+      if (ask.length > 0 && (await this.refusesLegacy())) {
+        const deviceOf = (a: string): string => this.pairOf(a).split("/")[0]!;
+        const ids = [...new Set(ask.map(deviceOf))];
+        let missing = this.keysFor(ids, false, true).missing;
+        if (missing.length > 0) {
+          await this.prekeysArrive(missing);
+          missing = this.keysFor(ids, false, true).missing;
+        }
+        for (const a of ask) if (missing.includes(deviceOf(a))) unkeyed.add(a);
+        ask = ask.filter((a) => !unkeyed.has(a));
+      }
       if (ask.length > 0) asked = await this.ping(ask, waitMs);
     } catch (error) {
       // The relay went away while asking: every connected target is unknown, not silent.
       if (!(error instanceof WireError) || !["closed", "offline", "timeout"].includes(error.code)) throw error;
       asked = undefined;
     }
-    return probeRows(targets, asked, this.address, waitMs);
+    return probeRows(targets, asked, this.address, waitMs, unkeyed);
   }
 
   private serially<T>(fn: () => Promise<T>): Promise<T> {

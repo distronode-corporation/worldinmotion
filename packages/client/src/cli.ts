@@ -143,7 +143,7 @@ export type CliIO = {
 
 type Args = { positional: string[]; flags: Map<string, string | true> };
 
-const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
+const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "probe"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
 const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"]);
@@ -1446,6 +1446,9 @@ async function peers(ctx: Ctx): Promise<number> {
   const device = flag(ctx.args, "device");
   const usage = (): SetupError => new SetupError(`usage: ${commandUsage("peers")!}`);
   if (!PEER_ACTIONS.includes(action) || extra !== undefined) throw usage();
+  const probe = ctx.args.flags.get("probe") === true;
+  if (!probe && (flag(ctx.args, "timeout") !== undefined || ctx.args.flags.get("json") === true)) throw new SetupError("--timeout and --json go with --probe");
+  if (probe && action !== "list") throw usage();
   if (action === "unforget") {
     if (target === undefined || device !== undefined) throw usage();
     return unforget(ctx, target);
@@ -1456,9 +1459,6 @@ async function peers(ctx: Ctx): Promise<number> {
     const agent = agentEnv(ctx.env);
     if (agent !== undefined) throw new SetupError(personOnly(`${agent} is set: forgetting a session hides it from the person's lists, so it is the person's`, `wim peers forget ${target ?? `--device ${device!}`}`));
   } else if (target !== undefined || device !== undefined) throw usage();
-  const probe = ctx.args.flags.get("probe") === true;
-  if (!probe && (flag(ctx.args, "timeout") !== undefined || ctx.args.flags.get("json") === true)) throw new SetupError("--timeout and --json go with --probe");
-  if (probe && action !== "list") throw usage();
   const waitMs = probe ? probeWait(ctx) : 0;
   const s = await ctx.session(nameFor(ctx, "cli"));
   try {
