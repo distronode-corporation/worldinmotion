@@ -41,7 +41,7 @@ step pinned to an exact commit, which runs `wim ci notify`: the GitHub Action (t
 and every input: [packaging/github-action](../packaging/github-action/README.md) and
 [packaging/gitlab-component](../packaging/gitlab-component/README.md).
 
-### Pinned to this repository (works today)
+### Pinned to a release commit
 
 On GitHub, use the action from its folder in this repository, pinned by the full 40-character
 commit sha of a release tag, with the tag as a comment. The action runs the client bundle
@@ -88,27 +88,12 @@ The `integrity` value is `sha256-` followed by the Base64 of the file's raw SHA-
 same form as a browser's subresource integrity:
 
 ```sh
-printf 'sha256-%s\n' "$(curl -fsSL '<that URL>' | openssl dgst -sha256 -binary | base64)"
+curl -fsSL '<that URL>' -o notify.yml && printf 'sha256-%s\n' "$(openssl dgst -sha256 -binary notify.yml | base64)"
 ```
 
-The inputs are the component's: `recipient` and `audience` are the two values `wim ci allow
+The inputs are the template's: `recipient` and `audience` are the two values `wim ci allow
 gitlab` printed, and the template's `wim_package` default is the `worldinmotion` npm release of
 the same version, which its job installs at run time.
-
-### Published (once released)
-
-These two forms are the same step, published from a release: the GitHub Marketplace action in
-its own repository, and the GitLab CI/CD Catalog component. Neither is published yet, and until a
-release publishes them these lines do not resolve; use the forms above.
-
-```yaml
-- uses: distronode-corporation/worldinmotion-notify@<full commit sha> # vX.Y.Z
-```
-
-```yaml
-include:
-  - component: $CI_SERVER_FQDN/distronode-corporation/worldinmotion-notify/notify@X.Y.Z
-```
 
 ### Only when a run fails (GitHub)
 
