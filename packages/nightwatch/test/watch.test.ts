@@ -497,6 +497,56 @@ describe("Watcher: pages", () => {
     expect(h.incident("DbSlow").status).toBe("paged");
   });
 
+  it("never places a second call: a text page that falls back to calling joins the call in progress, and a later alert rides on a fallback call", async () => {
+    const h = harness({ scenarios: [[PRESSED], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
+    let failSms!: () => void;
+    let texts = 0;
+    h.provider.sendSms = () => (++texts === 1 ? new Promise((_, reject) => (failSms = () => reject(new ProviderError(500, 20500, "down")))) : Promise.reject(new ProviderError(500, 20500, "down")));
+    const create = h.provider.createCall.bind(h.provider);
+    let first = true;
+    h.provider.createCall = async (r) => {
+      if (first) {
+        first = false;
+        // The text fails while the wake's call is being placed, so the text page falls back to a call.
+        failSms();
+        await until(() => h.lines.some((l) => l.includes("join the call in progress")));
+      }
+      return await create(r);
+    };
+    h.fire([{ alertname: "DbSlow" }]);
+    await h.w.tick();
+    h.fire([{ alertname: "DbSlow" }, { alertname: "WakeDb" }]);
+    h.advance(15_000);
+    await h.w.tick();
+    await h.w.idle();
+    expect(h.lines).toContain("1 alert(s) join the call in progress instead of placing another");
+    expect(h.provider.calls).toHaveLength(1);
+    expect(h.incident("DbSlow")).toMatchObject({ status: "acked", by: "phone" });
+    expect(h.incident("WakeDb")).toMatchObject({ status: "acked", by: "phone" });
+    expect(h.w.state.lastPage?.outcome).toBe("acknowledged");
+
+    // With no call under way, the fallback page becomes the one that calls, and a wake rides on it.
+    h.fire([{ alertname: "DbSlow" }, { alertname: "WakeDb" }, { alertname: "DbFull" }]);
+    h.advance(15_000);
+    let joined = false;
+    h.provider.createCall = async (r) => {
+      if (!joined) {
+        joined = true;
+        h.fire([{ alertname: "DbSlow" }, { alertname: "WakeDb" }, { alertname: "DbFull" }, { alertname: "WakeDisk" }]);
+        h.advance(15_000);
+        await h.w.tick();
+      }
+      return await create(r);
+    };
+    await h.w.tick();
+    await h.w.idle();
+    expect(h.lines).toContain("1 more alert(s) ride on the page in progress");
+    expect(h.provider.calls).toHaveLength(2);
+    expect(h.provider.calls[1]!.summary).toBe("DbFull.");
+    expect(h.incident("DbFull")).toMatchObject({ status: "acked", by: "phone" });
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "acked", by: "phone" });
+  });
+
   it("calls at once for a wake that fires while a session page hangs, and still queues a text behind it", async () => {
     const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
     let hang!: (r: Receipt) => void;

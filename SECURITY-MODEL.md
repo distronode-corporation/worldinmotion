@@ -1922,8 +1922,9 @@ the phone ring, so:
   evaluated, and an alert cannot change the rules, the classes or who is phoned. What it can do is
   make calls within the classes the rules give it: one call runs at a time, and alerts that page
   while it runs ride on it. A text or a session page carries no other alert: a wake that pages
-  while one goes out starts its call at once, and an alert paged only by text or session waits
-  for it.
+  while one goes out starts its own page at once, and an alert paged only by text or session waits
+  for it. A text or session page that falls back to a call joins the call in progress, if any,
+  so two calls never run at once.
 - **Secrets by name.** The config names secrets, never holds them; values come from the
   environment, Google Secret Manager (through `gcloud`, with the person's own login) or the macOS
   login keychain (through `/usr/bin/security`, only while it is unlocked) and are

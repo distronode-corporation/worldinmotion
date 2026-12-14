@@ -94834,7 +94834,7 @@ var Watcher = class {
     this.pages.add(page);
     const summary = sanitizeSummary(incidents.length === 1 ? `${incidents[0].name}. ${incidents[0].summary}` : `${incidents.length} alerts: ${incidents.map((i6) => i6.name).join(", ")}`);
     this.background(
-      this.sendPage(channel, summary, incidents, ids).then(
+      this.sendPage(channel, summary, incidents, page).then(
         (outcome) => this.settle(page, now, outcome),
         (error64) => {
           this.settle(page, now, error64 instanceof Interrupted ? void 0 : "failed");
@@ -94854,7 +94854,7 @@ var Watcher = class {
   settle(page, at, outcome) {
     this.pages.delete(page);
     const ids = page.ids;
-    if (outcome === void 0) return;
+    if (outcome === void 0 || outcome === "joined") return;
     const again = [];
     for (const inc of Object.values(this.state.incidents)) {
       if (!ids.has(inc.id) || inc.status !== "paging") continue;
@@ -94880,8 +94880,8 @@ var Watcher = class {
       return;
     }
   }
-  /** How the page ended: acknowledged, stopped (everything on it closed), delivered (a text or a session turn), unacknowledged, failed or dry-run. */
-  async sendPage(channel, summary, incidents, ids) {
+  /** How the page ended: acknowledged, stopped (everything on it closed), delivered (a text or a session turn), unacknowledged, failed, dry-run, or joined (its incidents rode on the call in progress). */
+  async sendPage(channel, summary, incidents, page) {
     const phone = this.d.phone;
     if (phone === void 0) {
       this.d.log(`dry run: would page by ${channel}: ${JSON.stringify(summary)}`);
@@ -94905,6 +94905,16 @@ var Watcher = class {
         this.d.log(`page SMS FAILED: ${error64.message}; calling instead`);
       }
     }
+    if (!page.calls) {
+      const calling = [...this.pages].find((other) => other.calls);
+      if (calling !== void 0) {
+        for (const id3 of page.ids) calling.ids.add(id3);
+        this.d.log(`${page.ids.size} alert(s) join the call in progress instead of placing another`);
+        return "joined";
+      }
+      page.calls = true;
+    }
+    const ids = page.ids;
     const r6 = await escalate(
       { to: phone.to, from: p3.from, smsFrom, message: message4, summary, call: p3.call },
       { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), ...this.d.signal === void 0 ? {} : { signal: this.d.signal } }

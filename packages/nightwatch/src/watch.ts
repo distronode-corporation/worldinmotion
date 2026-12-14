@@ -398,7 +398,7 @@ export class Watcher {
     this.pages.add(page);
     const summary = sanitizeSummary(incidents.length === 1 ? `${incidents[0]!.name}. ${incidents[0]!.summary}` : `${incidents.length} alerts: ${incidents.map((i) => i.name).join(", ")}`);
     this.background(
-      this.sendPage(channel, summary, incidents, ids).then(
+      this.sendPage(channel, summary, incidents, page).then(
         (outcome) => this.settle(page, now, outcome),
         (error: unknown) => {
           // Interrupted: the run is stopping mid-page, so its incidents stay `paging` and the next run pages them again.
@@ -421,8 +421,9 @@ export class Watcher {
   private settle(page: { ids: Set<string>; calls: boolean }, at: number, outcome: string | undefined): void {
     this.pages.delete(page);
     const ids = page.ids;
-    // An interrupted run leaves the waiting ones `paging` too, so the next run pages them.
-    if (outcome === undefined) return;
+    // An interrupted run leaves the waiting ones `paging` too, so the next run pages them. A page
+    // whose incidents joined the call in progress ends with that call, which settles them.
+    if (outcome === undefined || outcome === "joined") return;
     // Only a key press acknowledges. The calls stopped because everything on the page was closed,
     // so one still paging joined after that: it is paged again, never marked acknowledged.
     const again: Incident[] = [];
@@ -452,8 +453,8 @@ export class Watcher {
     }
   }
 
-  /** How the page ended: acknowledged, stopped (everything on it closed), delivered (a text or a session turn), unacknowledged, failed or dry-run. */
-  private async sendPage(channel: Channel, summary: string, incidents: Incident[], ids: ReadonlySet<string>): Promise<string> {
+  /** How the page ended: acknowledged, stopped (everything on it closed), delivered (a text or a session turn), unacknowledged, failed, dry-run, or joined (its incidents rode on the call in progress). */
+  private async sendPage(channel: Channel, summary: string, incidents: Incident[], page: { ids: Set<string>; calls: boolean }): Promise<string> {
     const phone = this.d.phone;
     if (phone === undefined) {
       this.d.log(`dry run: would page by ${channel}: ${JSON.stringify(summary)}`);
@@ -477,6 +478,18 @@ export class Watcher {
         this.d.log(`page SMS FAILED: ${error.message}; calling instead`);
       }
     }
+    // A text or session page that falls back to a call: one call runs at a time, so it joins the
+    // call already under way, or else becomes the page that calls, which later alerts ride on.
+    if (!page.calls) {
+      const calling = [...this.pages].find((other) => other.calls);
+      if (calling !== undefined) {
+        for (const id of page.ids) calling.ids.add(id);
+        this.d.log(`${page.ids.size} alert(s) join the call in progress instead of placing another`);
+        return "joined";
+      }
+      page.calls = true;
+    }
+    const ids = page.ids;
     const r = await escalate(
       { to: phone.to, from: p.from, smsFrom, message, summary, call: p.call },
       { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },

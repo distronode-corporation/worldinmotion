@@ -241,8 +241,11 @@ every flap; the others re-arm after 15.
 
 One call runs at a time. An alert that pages while a call is in progress rides on that call, and is
 acknowledged with it. A text or a session page cannot carry another alert: a wake, or any alert
-whose channel calls, that pages while one is going out is called at once, beside it; any other
-alert waits for that page to end, then gets its own.
+whose channel calls, that pages while one is going out starts its own page at once, beside it (a
+wake whose channel, or quiet channel in quiet hours, is `sms` sends a text, not a call); any other
+alert waits for that page to end, then gets its own. A text or a session page that falls back to a
+call joins the call in progress if there is one, and otherwise becomes the call that later alerts
+ride on, so two calls never run at once.
 
 A page on `session` is delivered to the session as a turn; when the session does not take it,
 night watch calls. The final word is always the phone: a wake never depends on an agent.
