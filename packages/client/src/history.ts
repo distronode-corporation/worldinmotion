@@ -317,9 +317,15 @@ export const DELIVERY_STATE: Readonly<Record<string, string>> = {
   routed: "routed: handed to its live session, no receipt yet",
   queued: "queued: its session was offline, the relay keeps it 24 h, no receipt yet",
   delivered: "delivered: its session took it, not known to be read",
-  held: "held for the approval of that device's person",
+  held: "held on that device, by its loop breaker or for its person's approval",
   refused: "refused by that device's inbound policy",
   expired: "expired: nothing took it within 24 h",
+  // The relay's refusals (SPEC section 7): never sent on, so no receipt follows.
+  unknown: "unknown: no such address, not sent",
+  ended: "ended: that session said goodbye, not sent",
+  full: "full: its queue was full, not sent",
+  limited: "limited: this sender was rate limited, not sent",
+  invalid: "invalid: the relay refused it, not sent",
 };
 
 /** One recipient's state in the words above, or the status itself when it is not one of them. */

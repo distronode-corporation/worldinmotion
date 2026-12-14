@@ -89,7 +89,7 @@ describe("receipts in history", () => {
     expect(deliveryNote({})).toBe("no receipt recorded");
     // Without the relay's statuses (an entry written before they were recorded): the receipts alone.
     expect(deliveryNote({ receipts: [{ to: "b@two", status: "held", at: 1 }, { to: "c@\u0007", status: "delivered", at: 2 }] })).toBe(
-      "b@two held for the approval of that device's person; c@<U+0007> delivered: its session took it, not known to be read",
+      "b@two held on that device, by its loop breaker or for its person's approval; c@<U+0007> delivered: its session took it, not known to be read",
     );
     // With them, each recipient's furthest known state: its newest receipt, else where the relay put it.
     const sent = [{ to: "b@two", status: "routed" }, { to: "c@three", status: "queued" }, { to: "d@four", status: "routed" }];
@@ -97,6 +97,10 @@ describe("receipts in history", () => {
       "b@two delivered: its session took it, not known to be read; c@three queued: its session was offline, the relay keeps it 24 h, no receipt yet; d@four expired: nothing took it within 24 h",
     );
     expect(deliveryNote({ sent: [{ to: "b@two", status: "routed" }], receipts: [{ to: "b@two", status: "refused", at: 1 }] })).toBe("b@two refused by that device's inbound policy");
+    // A relay refusal: never sent on, so no receipt follows.
+    expect(deliveryNote({ sent: ["unknown", "ended", "full", "limited", "invalid"].map((status, i) => ({ to: `x${i}@one`, status })), receipts: [] })).toBe(
+      "x0@one unknown: no such address, not sent; x1@one ended: that session said goodbye, not sent; x2@one full: its queue was full, not sent; x3@one limited: this sender was rate limited, not sent; x4@one invalid: the relay refused it, not sent",
+    );
     // A room's member answers for itself; a status with no words is shown as it is, made visible.
     expect(deliveryNote({ sent: [{ to: "#ops", status: "routed" }], receipts: [{ to: "m@five", status: "odd\u0007", at: 1 }] })).toBe(
       "#ops routed: handed to its live session, no receipt yet; m@five odd<U+0007>",
@@ -105,7 +109,7 @@ describe("receipts in history", () => {
     expect(renderForAgent({ ...e, sent: [{ to: "b@two", status: "routed" }], receipts: [] })).toContain("; b@two routed: handed to its live session, no receipt yet)");
     expect(renderForAgent({ ...e, receipts: [{ to: "b@two", status: "delivered", at: 1 }] })).toContain("; b@two delivered: its session took it, not known to be read)");
     expect(renderForAgent(e)).toMatch(/, id .{26}\)\n/);
-    expect(renderForPerson({ ...e, receipts: [{ to: "b@two", status: "held", at: 1 }] })).toMatch(/-> b@two msg \[b@two held for the approval of that device's person\]: m5$/);
+    expect(renderForPerson({ ...e, receipts: [{ to: "b@two", status: "held", at: 1 }] })).toMatch(/-> b@two msg \[b@two held on that device, by its loop breaker or for its person's approval\]: m5$/);
     expect(renderForPerson(e)).toMatch(/-> b@two msg: m5$/);
   });
 });

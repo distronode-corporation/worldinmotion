@@ -48,9 +48,11 @@ Each recipient gets a status:
   not trusted this device yet.
 
 Neither `routed` nor `queued` means the message was received. A receipt comes back later:
-`delivered` once that session has taken the message, or `held` (waiting for that device's
-person), `refused` or `expired`. `--wait` prints it, and `history` shows each recipient's state:
-the newest receipt, else `routed` or `queued` with "no receipt yet". Nothing reports whether a
+`delivered` once that session has taken the message, or `held` (held on that device, by its loop
+breaker or for its person's approval), `refused` or `expired`. `--wait` prints it, and `history`
+shows each recipient's state: the newest receipt, else the relay's status when it was sent
+(`routed` or `queued` with "no receipt yet", or a refusal such as `unknown`, which means it was
+not sent to that recipient). Items sent by a client older than this list their receipts only. Nothing reports whether a
 person or an agent read the message: `delivered` is the furthest state a sender sees.
 
 Text is at most 256 KiB. Outgoing text that looks like a credential (cloud and API keys, tokens,

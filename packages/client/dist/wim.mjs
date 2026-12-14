@@ -94248,9 +94248,15 @@ var DELIVERY_STATE = {
   routed: "routed: handed to its live session, no receipt yet",
   queued: "queued: its session was offline, the relay keeps it 24 h, no receipt yet",
   delivered: "delivered: its session took it, not known to be read",
-  held: "held for the approval of that device's person",
+  held: "held on that device, by its loop breaker or for its person's approval",
   refused: "refused by that device's inbound policy",
-  expired: "expired: nothing took it within 24 h"
+  expired: "expired: nothing took it within 24 h",
+  // The relay's refusals (SPEC section 7): never sent on, so no receipt follows.
+  unknown: "unknown: no such address, not sent",
+  ended: "ended: that session said goodbye, not sent",
+  full: "full: its queue was full, not sent",
+  limited: "limited: this sender was rate limited, not sent",
+  invalid: "invalid: the relay refused it, not sent"
 };
 var stateOf = (status3) => DELIVERY_STATE[status3] ?? sanitizeForDisplay(status3);
 function deliveryNote(e6) {
@@ -132859,7 +132865,7 @@ var Status3 = external_exports.enum(RESULT_STATUSES);
 var PUBLIC = {
   peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones.", input: external_exports.object({ all: external_exports.boolean().optional() }) },
   send: {
-    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
+    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: external_exports.object({ to: To2, text: external_exports.string().optional(), reply_to: external_exports.string().optional(), notify_when_idle: external_exports.boolean().optional() })
   },
   ask: {
@@ -132891,7 +132897,7 @@ var PUBLIC = {
     input: external_exports.object({ to: To2, path: external_exports.string().min(1), caption: external_exports.string().optional() })
   },
   history: {
-    description: "Past items for this session, newest last. A sent item lists each recipient's state: routed or queued (the relay's answer, no receipt yet), then delivered (that session took it), held, refused or expired. Nothing reports whether anyone read it.",
+    description: "Past items for this session, newest last. A sent item lists each recipient's state: its newest receipt (delivered: that session took it; held, refused or expired), else the relay's answer when it was sent (routed or queued with no receipt yet, or a refusal such as unknown). Items sent by an older client list their receipts only. Nothing reports whether anyone read it.",
     input: external_exports.object({ peer: external_exports.string().optional(), limit: external_exports.number().int().min(1).max(HISTORY_MAX).optional(), before: external_exports.number().int().optional() })
   },
   rename: {

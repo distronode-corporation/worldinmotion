@@ -18,7 +18,8 @@ body line with a bracket.
 - **Delivery states are told apart in history.** A sent item now records the relay's status for
   each recipient (`sent`: `routed` or `queued`), and `wim history` and the `history` tool show
   each recipient's furthest known state: the newest receipt (`delivered`, `held`, `refused`,
-  `expired`), else `routed` or `queued` with "no receipt yet". `delivered` says its session took
+  `expired`), else the relay's status: `routed` or `queued` with "no receipt yet", or a refusal
+  such as `unknown`, said as not sent. `delivered` says its session took
   the item and that nothing says it was read, since no receipt reports reading. The `send` tool's
   description, the plugin skill and the docs no longer let `routed` read as received. `wim events`
   `message` rows for sent items carry `sent` too. No protocol change. By @distronode-com in #303.
