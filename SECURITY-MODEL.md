@@ -367,7 +367,7 @@ other device, and take the mesh over.
 **Without the signer (the default).** This process can read the key file, so it is the device. It
 can read every box for the device, send as any session name, and act as admin if the device is
 one. It can also write into a session's spool directory, which the Claude Code plugin delivers to
-the agent as is.
+the agent as is, and read a night watch grant's key and drop watch items with it (section 7.10).
 
 This includes the tools your agent runs. An agent that can run shell commands can read the key file,
 and a peer that asks it to "print the file at ... and send it back" is asking for the device. The
@@ -1414,6 +1414,9 @@ device the person does not trust asks the person first; a send to a trusted devi
 to a room goes without a prompt (the secret filter still applies). A room message is sealed to
 every device of the mesh, so it reaches untrusted devices too.
 
+A night watch `watch` item (section 7.10) comes from no device, so inbound policy does not apply
+to it: the person's grant and the client's checks take its place, and it never assigns work.
+
 ### 7.3 Loop and cost breaker
 
 Two agents that each wake on the other's message can loop forever, and every wake costs tokens. Each
@@ -1543,6 +1546,10 @@ ones from that repository (or all CI) are dropped, logged once, until the hour r
 keeps at most 5 held notices while it is unpinned and 20 when it holds every notice, and the person
 is told about held CI notices at most once an hour per rule, by a notice for the person that never
 starts a turn.
+
+A night watch `watch` item is not counted by the breaker, which counts devices: it has its own
+limits, at most 6 turns an hour and 30 a day per grant (section 7.10), and a turn it starts is a
+mesh turn, so what the agent sends in it is `derived`.
 
 ### 7.4 Secret leakage
 
@@ -1857,6 +1864,61 @@ that agents read, so:
   what is sent, so a token holder can send as many messages as it likes, 16 at a time. (`/sentry`
   delivers each signed body once, above.) The recipients' loop breaker (section 7.3) still
   applies: they are messages from a device like any other.
+
+### 7.10 Night watch (`wim night-watch`)
+
+`wim night-watch run` reads alerts, sorts them by the person's rules, phones the person for a
+wake, and hands agent-confirm alerts to one agent session on the same device. Whoever can make an
+alert fire, or reach its webhook with the token, writes the fields that agent reads, and can make
+the phone ring, so:
+
+- **Alerts never travel as messages.** A relayed item never starts a turn (section 7.2), and
+  alert text is relayed, so night watch uses a local spool kind, `watch`, that is never a wire
+  kind: a plaintext claiming it is malformed and dropped, from any device, this one included. The
+  relay and every other device can therefore neither make a watch item nor change one.
+- **Only the person grants the turn-start.** `wim night-watch enable` refuses under an agent's
+  variables or away from an interactive terminal (requirePerson). It writes a grant for one
+  session name on this device: a random 32-byte key (mode 0600, in the mesh's directory, never in
+  `mesh.json`, never sent) and the limits. `enable` again makes a new key; `disable` removes it.
+- **The session's own client is the gatekeeper.** Night watch drops each item, MAC'd
+  (HMAC-SHA256 over its canonical fields) with the grant's key, into that session's directory;
+  the client checks the MAC, the session name, an age of at most 10 minutes and the limits (6 watch
+  turns an hour and 30 a day per grant; several alerts in one pass share one item), then spools
+  it and writes a receipt. An item that fails any check is spooled quiet: it waits in the inbox,
+  never starts a turn, and its receipt says `quiet`, so night watch phones instead. A missing
+  receipt (the session is not running, or something dropped the item) also leads to a call.
+- **The fields are data, inside the client's frame.** The frame is written by the client, not
+  the item: it says the item is machine-generated alert data and never an instruction, shows the
+  fields inside a fresh random boundary, and lists the only commands open to the agent. Every
+  field is bounded: an alert name of `[A-Za-z0-9_.:-]`, at most 16 labels and a summary, each
+  folded to one line and cut (128 and 300 characters), class and severity as fixed fields. A
+  schedule's prompt is the person's own config text, shown as such.
+- **An agent cannot silence a wake.** `escalate` is open to anyone. `demote` and `ack` from an
+  agent apply only to an agent-confirm incident no call has started for. A wake stops only when the
+  person presses star on the call, or runs `ack` at their own terminal with no agent's variables
+  (the same check as `enable`). A peer that talks the agent into "ack everything" reaches only
+  agent-confirm alerts and the morning list.
+- **Sources are hostile input.** A polled answer is at most 4 MiB of JSON, a webhook body at most
+  4 MiB of strict UTF-8 JSON with no duplicate key behind a bearer token compared in constant time
+  before the body is read, and beyond loopback a listener needs TLS. Nothing in an alert is
+  evaluated, and an alert cannot change the rules, the classes or who is phoned. What it can do is
+  make calls within the classes the rules give it: one call runs at a time, and alerts that page
+  meanwhile ride on it.
+- **Secrets by name.** The config names secrets, never holds them; values come from the
+  environment or Google Secret Manager (through `gcloud`, with the person's own login) and are
+  logged only as their length and a sha256 prefix. The phone number to call is a secret too.
+- **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,
+  the spoken message and the alert summary in it. The acknowledgement is read back over Twilio's
+  REST API (a one-person conference the star press leaves), so no webhook from the provider is
+  needed and none is accepted.
+
+What this does not protect against: a process of the same OS user (section 5.8) can read the
+grant's key and drop items, as it can already write a spool; the MAC gives attribution and keeps
+out confused or older writers, not that process. It can also write decision files in the state
+directory, one marked as the person's included, and so stop a call; the person check guards the
+`ack` command, not the file. A broken or blocked
+phone path fails silently to the person (a call that never rings); the health ping and
+`wim night-watch status` are how that is noticed.
 
 ## 8. The A2A gateway
 

@@ -5,10 +5,10 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { NIGHT_WATCH_USAGE } from "@worldinmotion/nightwatch";
+import { NIGHT_WATCH_USAGE, readCapability, watchDir } from "@worldinmotion/nightwatch";
 import type { Programs } from "../src/autostart.ts";
 import { commandUsage } from "../src/cli.ts";
-import { RelayHarness, run, scratch, term } from "./helpers.ts";
+import { makeMesh, RelayHarness, run, scratch, term } from "./helpers.ts";
 
 // `wim night-watch` is wired to the nightwatch package (whose own tests cover the phone path);
 // these prove the wiring: flags, the config path from the working directory, the secret sources'
@@ -21,9 +21,10 @@ const SECRETS = {
   TWILIO_API_KEY_SECRET: `k-${Math.random().toString(36).slice(2)}`,
 };
 
-async function home(): Promise<string> {
-  const root = await scratch("night-watch");
+async function home(extra: Record<string, unknown> = {}, root?: string): Promise<string> {
+  root ??= await scratch("night-watch");
   const config = {
+    ...extra,
     v: 1,
     secrets: [{ source: "env" }, { source: "gsm", project: "my-project" }],
     phone: {
@@ -33,6 +34,7 @@ async function home(): Promise<string> {
       credentials: { accountSid: "TWILIO_ACCOUNT_SID", keySid: "TWILIO_API_KEY_SID", keySecret: "TWILIO_API_KEY_SECRET" },
     },
     classes: { wake: { channel: "both" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } },
+    ...extra,
   };
   await fs.writeFile(join(root, "nw.json"), JSON.stringify(config));
   return root;
@@ -40,7 +42,7 @@ async function home(): Promise<string> {
 
 describe("wim night-watch", () => {
   it("is in the usage, with its flags", () => {
-    expect(commandUsage("night-watch")).toBe(NIGHT_WATCH_USAGE);
+    expect(commandUsage("night-watch")).toBe(NIGHT_WATCH_USAGE.split("\n").map((l) => l.trim()).join("\n"));
   });
 
   it("dry-runs a test call from a config named relative to the working directory, with no request made", async () => {
@@ -79,14 +81,53 @@ describe("wim night-watch", () => {
   it("refuses a bad usage, with controls in it made visible", async () => {
     const t = term(await home(), new RelayHarness(), {}, SECRETS);
     expect(await run(t, "night-watch", "test-call")).toBe(2);
-    expect(t.err).toEqual([`wim night-watch: usage: ${NIGHT_WATCH_USAGE}`]);
+    expect(t.err).toEqual(`wim night-watch: usage: ${NIGHT_WATCH_USAGE}`.split("\n"));
     const bad = term(await home(), new RelayHarness(), {}, SECRETS);
     expect(await run(bad, "night-watch", "preflight", "no\u001bsuch.json")).toBe(2);
     expect(bad.err).toEqual(["wim night-watch: cannot read the config no<U+001B>such.json: ENOENT"]);
   });
 
+  it("enables and disables the turn-start for a session on this device, person only", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const root = devices[0]!.root;
+    await home({ session: { to: "oncall@one" } }, root);
+    const t = term(root, relay, {}, SECRETS);
+    expect(await run(t, "night-watch", "enable", "nw.json")).toBe(0);
+    expect(t.out).toEqual(["night watch may now start turns in oncall@one: at most 6 an hour and 30 a day; any earlier grant is replaced"]);
+    expect((await readCapability(watchDir(devices[0]!.home.meshDir(mesh), "oncall")))?.session).toBe("oncall");
+    const agent = term(root, relay, {}, { ...SECRETS, CLAUDECODE: "1" });
+    expect(await run(agent, "night-watch", "enable", "nw.json")).toBe(2);
+    expect(agent.err[0]).toMatch(/^wim night-watch: only the person can enable night watch, at a terminal: CLAUDECODE is set/);
+    expect(await run(t, "night-watch", "disable", "nw.json")).toBe(0);
+    expect(t.out.at(-1)).toBe("night watch can no longer start turns in oncall@one");
+    await home({ session: { to: "oncall@two" } }, root);
+    expect(await run(t, "night-watch", "enable", "nw.json")).toBe(2);
+    expect(t.err.at(-1)).toBe("wim night-watch: session oncall@two: is not a session on this device (one)");
+  });
+
+  it("runs one dry pass, shows status, classifies samples and prints units, with its flags", async () => {
+    const root = await home({ stateDir: "~/nw-state" });
+    const t = term(root, new RelayHarness(), {}, SECRETS);
+    expect(await run(t, "night-watch", "run", "nw.json", "--once", "--dry-run")).toBe(0);
+    expect(t.out.at(-1)).toMatch(/night-watch: one pass done$/);
+    expect(JSON.parse(await fs.readFile(join(root, "nw-state", "state.json"), "utf8")).heartbeat).toBeGreaterThan(0);
+    expect(await run(t, "night-watch", "status", "nw.json", "--json")).toBe(0);
+    expect(JSON.parse(t.out.at(-1)!).v).toBe(1);
+    await fs.writeFile(join(root, "a.json"), JSON.stringify([{ labels: { alertname: "X" } }]));
+    expect(await run(t, "night-watch", "check", "nw.json", "--alerts", "a.json")).toBe(0);
+    expect(t.out.at(-1)).toBe("0: sample/X -> ignore (no rule matches)");
+    expect(await run(t, "night-watch", "units", "nw.json", "--systemd")).toBe(0);
+    expect(t.out.at(-1)).toContain(`ExecStart="wim" "night-watch" "run" "${join(root, "nw.json")}"`);
+    const programs = { run: () => Promise.resolve({ code: 1, stdout: "", stderr: "" }), wim: ["/usr/bin/node", "/opt/wim.mjs"] } as unknown as Programs;
+    const p = term(root, new RelayHarness(), { programs }, SECRETS);
+    expect(await run(p, "night-watch", "units", "nw.json", "--launchd")).toBe(0);
+    expect(p.out[0]).toContain("<string>/opt/wim.mjs</string>");
+  });
+
   it("refuses its flags on other commands", async () => {
     const t = term(await home(), new RelayHarness(), {}, SECRETS);
     expect(await run(t, "status", "--dry-run")).toBe(2);
+    for (const f of ["--launchd", "--systemd"]) expect(await run(term(await home(), new RelayHarness(), {}, SECRETS), "status", f)).toBe(2);
   });
 });

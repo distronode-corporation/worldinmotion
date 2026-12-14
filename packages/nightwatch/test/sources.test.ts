@@ -1,0 +1,201 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import { randomBytes } from "node:crypto";
+import { request as httpsRequest } from "node:https";
+import { selfSignedCert } from "@worldinmotion/relay-node";
+import { describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.ts";
+import { fold, listenWebhook, MAX_BODY, normalize, pointer, pollHttpJson, pollPrometheus, SourceError, WebhookSet } from "../src/sources.ts";
+import { baseConfig, fakeFetch } from "./helpers.ts";
+
+const TOKEN = randomBytes(16).toString("hex");
+const secret = (name: string): Promise<string> => Promise.resolve(`value-of-${name}`);
+
+const promBody = (alerts: unknown[]): string => JSON.stringify({ status: "success", data: { alerts } });
+
+describe("fold and normalize", () => {
+  it("folds to one line and cuts", () => {
+    expect(fold("a\nb c​ d\t\te", 100)).toBe("a b c d e");
+    expect(fold("abcdefghij", 8)).toBe("abcde...");
+  });
+
+  it("keeps only label names and string values a matcher can read, and always sets alertname, severity and source", () => {
+    const a = normalize("prom", "Disk", "critical", { team: "a\nb", "bad-name": "x", n: 5, alertname: "spoofed", source: "spoofed" }, "full", 3, 1000);
+    expect(a.labels).toEqual({ team: "a b", alertname: "Disk", severity: "critical", source: "prom" });
+    expect(a).toMatchObject({ source: "prom", name: "Disk", severity: "critical", summary: "full", value: 3, since: 1000 });
+    expect(a.key).toMatch(/^[0-9a-f]{32}$/);
+    expect(normalize("prom", "Disk", "critical", { team: "a b" }, "other summary").key).toBe(a.key);
+    expect(normalize("other", "Disk", "critical", { team: "a b" }, "").key).not.toBe(a.key);
+    const b = normalize("prom", "X", "", {}, "", Number.NaN, Number.NaN);
+    expect("value" in b || "since" in b).toBe(false);
+    const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`l${i}`, "v"]));
+    expect(Object.keys(normalize("p", "X", "", many, "").labels)).toHaveLength(32 + 3);
+  });
+});
+
+describe("pointer", () => {
+  it("follows RFC 6901 through objects and arrays", () => {
+    const doc = { a: [{ "b/c": { "d~e": 1 } }], z: 0 };
+    expect(pointer(doc, "")).toBe(doc);
+    expect(pointer(doc, "/a/0/b~1c/d~0e")).toBe(1);
+    expect(pointer(doc, "/a/1")).toBeUndefined();
+    expect(pointer(doc, "/a/01")).toBeUndefined();
+    expect(pointer(doc, "/zz")).toBeUndefined();
+    expect(pointer(doc, "/z/x")).toBeUndefined();
+    expect(pointer(doc, "/toString")).toBeUndefined();
+  });
+});
+
+describe("pollPrometheus", () => {
+  it("reads the firing alerts with the bearer token, skipping pending and malformed ones", async () => {
+    const net = fakeFetch([
+      {
+        body: promBody([
+          { state: "firing", labels: { alertname: "Disk", severity: "critical", team: "x" }, annotations: { summary: "Disk full" }, value: "7e+00", activeAt: "2026-01-01T00:00:00Z" },
+          { state: "firing", labels: { alertname: 5 } },
+          { state: "pending", labels: { alertname: "Later" } },
+          { state: "firing" },
+          { state: "firing", labels: { severity: { no: 1 } } },
+          "junk",
+        ]),
+      },
+    ]);
+    const alerts = await pollPrometheus("prom", "https://p.example/api/v1/alerts", "PROM_TOKEN", { fetch: net.fetch, secret });
+    expect(net.sent[0]!.headers["authorization"]).toBe("Bearer value-of-PROM_TOKEN");
+    expect(alerts).toHaveLength(3);
+    expect(alerts[2]).toMatchObject({ name: "", severity: "" });
+    expect(alerts[0]).toMatchObject({ name: "Disk", severity: "critical", summary: "Disk full", value: 7, since: Date.parse("2026-01-01T00:00:00Z") });
+    expect(alerts[1]).toMatchObject({ name: "5", severity: "", summary: "" });
+  });
+
+  it("sends no token when the source names none, and turns every failure into a SourceError", async () => {
+    const ok = fakeFetch([{ body: promBody([]) }]);
+    expect(await pollPrometheus("prom", "https://p.example/", undefined, { fetch: ok.fetch, secret })).toEqual([]);
+    expect(ok.sent[0]!.headers["authorization"]).toBeUndefined();
+    const cases: Array<[Parameters<typeof fakeFetch>[0][number], string]> = [
+      [new TypeError("fetch failed"), "unreachable: TypeError: fetch failed"],
+      [{ status: 503 }, "HTTP 503"],
+      [{ body: "x".repeat(MAX_BODY + 1) }, `the response is over ${MAX_BODY} bytes`],
+      [{ body: "<html>" }, "the response is not JSON"],
+      [{ body: JSON.stringify({ status: "error" }) }, "the response is not a Prometheus alerts answer"],
+      [{ body: JSON.stringify({ status: "success", data: { alerts: {} } }) }, "the response is not a Prometheus alerts answer"],
+      [{ body: "[]" }, "the response is not a Prometheus alerts answer"],
+    ];
+    for (const [answer, message] of cases) {
+      const net = fakeFetch([answer]);
+      const got = await pollPrometheus("prom", "https://p.example/", undefined, { fetch: net.fetch, secret }).catch((e: unknown) => e);
+      expect(got).toBeInstanceOf(SourceError);
+      expect((got as Error).message).toBe(message);
+    }
+  });
+});
+
+describe("pollHttpJson", () => {
+  const settings = (fields: Record<string, string>, items = "/alerts") => {
+    const c = parseConfig(JSON.stringify({ ...baseConfig(), sources: [{ type: "http-json", name: "api", url: "https://s.example/a", bearerSecret: "API_TOKEN", items, fields }] }));
+    return c.sources[0] as Extract<(typeof c.sources)[number], { type: "http-json" }>;
+  };
+
+  it("reads each item's fields by pointer; an item without an id or name is skipped", async () => {
+    const net = fakeFetch([
+      {
+        body: JSON.stringify({
+          alerts: [
+            { id: 1, title: "Down", level: "critical", tags: { team: "a" }, text: "It is down", score: 9 },
+            { id: "2", title: "Slow", tags: "no", score: "9" },
+            { title: "no id" },
+            { id: 3, title: { not: "a string" } },
+          ],
+        }),
+      },
+    ]);
+    const alerts = await pollHttpJson(settings({ id: "/id", name: "/title", severity: "/level", labels: "/tags", summary: "/text", value: "/score" }), { fetch: net.fetch, secret });
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toMatchObject({ name: "Down", severity: "critical", summary: "It is down", value: 9, labels: { team: "a", id: "1" } });
+    expect(alerts[1]).toMatchObject({ name: "Slow", severity: "", summary: "", labels: { id: "2" } });
+    expect(alerts[1]!.value).toBeUndefined();
+    const bare = fakeFetch([{ body: JSON.stringify([{ id: "x", title: "T" }]) }]);
+    expect((await pollHttpJson(settings({ id: "/id", name: "/title" }, ""), { fetch: bare.fetch, secret }))[0]).toMatchObject({ name: "T", severity: "", summary: "" });
+  });
+
+  it("refuses a response with no list where items points", async () => {
+    for (const items of ["/alerts", ""]) {
+      const net = fakeFetch([{ body: JSON.stringify({ alerts: {} }) }]);
+      await expect(pollHttpJson(settings({ id: "/id", name: "/t" }, items), { fetch: net.fetch, secret })).rejects.toThrow(`nothing is a list at ${items || "the top"}`);
+    }
+  });
+});
+
+describe("WebhookSet", () => {
+  const payload = (status: string, alerts: unknown[]) => ({ version: "4", status, receiver: "wim", alerts });
+
+  it("adds firing alerts, removes resolved ones, and forgets what is not heard again", () => {
+    const set = new WebhookSet("am", 1000);
+    expect(set.apply({ nope: true }, 0)).toBeUndefined();
+    expect(set.apply(payload("firing", [{ status: "firing", labels: { alertname: "A", severity: "warning" }, annotations: { summary: "s" }, startsAt: "2026-01-01T00:00:00Z" }, { status: "firing", labels: {} }]), 0)).toBe(2);
+    const now = set.current(500);
+    expect(now.map((a) => a.name).sort()).toEqual(["", "A"]);
+    expect(now.find((a) => a.name === "A")).toMatchObject({ severity: "warning", summary: "s", since: Date.parse("2026-01-01T00:00:00Z"), source: "am" });
+    expect(set.apply(payload("resolved", [{ status: "resolved", labels: { alertname: "A", severity: "warning" } }]), 600)).toBe(1);
+    expect(set.current(700).map((a) => a.name)).toEqual([""]);
+    expect(set.current(1001)).toEqual([]);
+  });
+});
+
+describe("listenWebhook", () => {
+  const body = JSON.stringify({ version: "4", status: "firing", receiver: "wim", alerts: [{ status: "firing", labels: { alertname: "A" } }] });
+
+  it("checks the token before the body, then the body, and keeps the alerts", async () => {
+    const set = new WebhookSet("am", 60_000);
+    const l = await listenWebhook(set, "127.0.0.1:0", TOKEN, () => 0);
+    try {
+      expect(l.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/alertmanager$/);
+      const post = (path: string, auth: string | undefined, b: string, method = "POST") =>
+        fetch(l.url.replace("/alertmanager", path), { method, ...(method === "GET" ? {} : { body: b }), headers: auth === undefined ? {} : { authorization: auth } });
+      expect((await post("/alertmanager", undefined, body)).status).toBe(401);
+      expect((await post("/alertmanager", "Bearer wrong", body)).status).toBe(401);
+      expect((await post("/other", `Bearer ${TOKEN}`, body)).status).toBe(404);
+      expect((await post("/alertmanager", `Bearer ${TOKEN}`, "", "GET")).status).toBe(404);
+      expect((await post("/alertmanager", `Bearer ${TOKEN}`, '{"a":1,"a":2}')).status).toBe(400);
+      const ok = await post("/grafana", `Bearer ${TOKEN}`, body);
+      expect([ok.status, await ok.text()]).toEqual([200, "ok 1\n"]);
+      expect(set.current(0).map((a) => a.name)).toEqual(["A"]);
+      const big = await post("/alertmanager", `Bearer ${TOKEN}`, "x".repeat(MAX_BODY + 10)).catch((e: unknown) => e);
+      if (big instanceof Response) expect(big.status).toBe(413);
+    } finally {
+      await l.close();
+    }
+  });
+
+  it("serves TLS when given a certificate, and brackets an IPv6 host", async () => {
+    const made = selfSignedCert(["localhost", "127.0.0.1"], new Date());
+    const set = new WebhookSet("am", 60_000);
+    const l = await listenWebhook(set, "[::1]:0", TOKEN, () => 0, { cert: made.cert, key: made.key });
+    try {
+      expect(l.url).toMatch(/^https:\/\/\[::1\]:\d+\/alertmanager$/);
+      const port = Number(new URL(l.url).port);
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = httpsRequest({ host: "::1", port, path: "/alertmanager", method: "POST", ca: made.cert, servername: "localhost", headers: { authorization: `Bearer ${TOKEN}` } }, (res) => {
+          res.resume();
+          resolve(res.statusCode!);
+        });
+        req.on("error", reject);
+        req.end(body);
+      });
+      expect(status).toBe(200);
+    } finally {
+      await l.close();
+    }
+  });
+
+  it("rejects when the port is taken", async () => {
+    const a = await listenWebhook(new WebhookSet("a", 1), "127.0.0.1:0", TOKEN, () => 0);
+    try {
+      await expect(listenWebhook(new WebhookSet("b", 1), `127.0.0.1:${new URL(a.url).port}`, TOKEN, () => 0)).rejects.toThrow("EADDRINUSE");
+    } finally {
+      await a.close();
+    }
+  });
+});

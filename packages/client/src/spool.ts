@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { listDir, readJson, readText, tryRemove, whileBusy, writeAtomic, writeJson, writeNew, type FsEnv } from "./fsx.ts";
 import { momentarilyBusy } from "./platform.ts";
 
-export type SpoolKind = "msg" | "task" | "result" | "file" | "notice";
+/** `watch` is local only, never a wire kind: a night watch alert this session's own client checked (SPEC section 6a). */
+export type SpoolKind = "msg" | "task" | "result" | "file" | "notice" | "watch";
 
 /** One spool file, exactly as the plugin parses it. */
 export type SpoolItem = {
@@ -64,13 +65,14 @@ export function keptInBox(item: SpoolItem): boolean {
 
 /**
  * Whether an item may be pushed to start a turn (a channel push): a message, task, result or file,
- * or an idle notice this session armed, and none that is relayed, for the person or quiet. The
+ * an idle notice this session armed, or a night watch item its client verified, and none that is
+ * relayed, for the person or quiet. The
  * allow-list `wim hook` (wakeKind) and the Claude Code plugin apply, so a kind this client does
  * not know never starts one.
  */
 export function mayStartTurn(item: SpoolItem): boolean {
   if (item.relayed === true || item.forPerson === true || item.quiet === true) return false;
-  return (["msg", "task", "result", "file"] as const).some((kind) => kind === item.kind) || (item.kind === "notice" && item.watched !== undefined && item.watched !== "");
+  return (["msg", "task", "result", "file", "watch"] as const).some((kind) => kind === item.kind) || (item.kind === "notice" && item.watched !== undefined && item.watched !== "");
 }
 
 /**

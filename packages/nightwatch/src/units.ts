@@ -1,0 +1,53 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// Service definitions for `wim night-watch run`, printed for the person to review and install.
+// Night watch never installs or starts one itself.
+
+export const LAUNCHD_LABEL = "dev.worldinmotion.night-watch";
+
+const xml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** A launchd agent (~/Library/LaunchAgents/<label>.plist): started at login, restarted when it exits. */
+export function launchdPlist(argv: readonly string[], logPath: string): string {
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
+    `<plist version="1.0">`,
+    `<dict>`,
+    `  <key>Label</key><string>${LAUNCHD_LABEL}</string>`,
+    `  <key>ProgramArguments</key>`,
+    `  <array>`,
+    ...argv.map((a) => `    <string>${xml(a)}</string>`),
+    `  </array>`,
+    `  <key>RunAtLoad</key><true/>`,
+    `  <key>KeepAlive</key><true/>`,
+    `  <key>ThrottleInterval</key><integer>30</integer>`,
+    `  <key>StandardOutPath</key><string>${xml(logPath)}</string>`,
+    `  <key>StandardErrorPath</key><string>${xml(logPath)}</string>`,
+    `</dict>`,
+    `</plist>`,
+  ].join("\n");
+}
+
+/** A word systemd's ExecStart reads as one argument: quoted, with `\`, `"`, `%` and `$` escaped. */
+export const systemdWord = (a: string): string => `"${a.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%").replace(/\$/g, "$$$$")}"`;
+
+/** A systemd user service (~/.config/systemd/user/wim-night-watch.service). */
+export function systemdUnit(argv: readonly string[]): string {
+  return [
+    "[Unit]",
+    "Description=wim night watch",
+    "After=network-online.target",
+    "Wants=network-online.target",
+    "",
+    "[Service]",
+    `ExecStart=${argv.map(systemdWord).join(" ")}`,
+    "Restart=always",
+    "RestartSec=30",
+    "",
+    "[Install]",
+    "WantedBy=default.target",
+  ].join("\n");
+}

@@ -1523,11 +1523,21 @@ test('an item of a kind the plugin does not know, or with no kind, never starts 
   expect(w.files.get(`${SPOOL}/cursor`)).toBe('000000000003.json')
   expect(w.toasts).toEqual(['worldinmotion: 3 notices in the inbox, not started as a turn (/wim)'])
   // Each known kind still does, once.
-  for (const [at, kind] of ['msg', 'task', 'result', 'file'].entries()) w.files.set(...item(4 + at, `a ${kind}`, { kind }))
+  for (const [at, kind] of ['msg', 'task', 'result', 'file', 'watch'].entries()) w.files.set(...item(4 + at, `a ${kind}`, { kind }))
   await clock.advance(250)
   await clock.settle()
   expect(w.submitted).toHaveLength(1)
-  for (const kind of ['msg', 'task', 'result', 'file']) expect(w.submitted[0]).toContain(`a ${kind}`)
+  for (const kind of ['msg', 'task', 'result', 'file', 'watch']) expect(w.submitted[0]).toContain(`a ${kind}`)
+})
+
+test('a quiet night watch item never starts a turn', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  await $.session.start(START)
+  w.files.set(...item(1, 'held quiet: past the limit', { kind: 'watch', quiet: true }))
+  await clock.advance(250)
+  await clock.settle()
+  expect(w.submitted).toHaveLength(0)
 })
 
 test('a notice whose watched is empty names no watch: it never starts a turn', async ($, on) => {

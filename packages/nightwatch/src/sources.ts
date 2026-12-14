@@ -1,0 +1,219 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// Where firing alerts come from. A polled source (Prometheus's /api/v1/alerts, or any JSON API)
+// answers "these alerts fire now" or fails; a webhook source (Alertmanager's version 4 payload, or
+// Grafana's) keeps the set its requests last described. Every value is hostile input: folded to
+// one line, cut, and never evaluated. Nothing a source sends is ever an instruction.
+
+import { createHash } from "node:crypto";
+import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { bearerMatches, parseBody, parseListen, WebhookSchema } from "@worldinmotion/alerts";
+import type { SourceSettings } from "./config.ts";
+import type { Alert } from "./matchers.ts";
+
+/** The most alerts one source reports at once; past it the rest are dropped and the count logged. */
+export const MAX_SOURCE_ALERTS = 500;
+/** The longest label value or name kept, in characters. */
+export const LABEL_MAX = 128;
+/** The most labels kept per alert. */
+export const LABELS_MAX = 32;
+/** The longest summary kept, in characters. */
+export const SOURCE_SUMMARY_MAX = 300;
+/** The largest response body or request read, in bytes. */
+export const MAX_BODY = 4 * 1024 * 1024;
+/** Each poll's limit, in ms. */
+export const POLL_TIMEOUT_MS = 20_000;
+
+/** One line: control, format and separator characters become spaces, runs collapse, cut to `max`. */
+export function fold(text: string, max: number): string {
+  const one = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").split(/\s+/u).filter((w) => w !== "").join(" ");
+  return one.length > max ? `${one.slice(0, max - 3)}...` : one;
+}
+
+/** A normalized alert from raw fields. The key is the source and every label, sorted, hashed. */
+export function normalize(source: string, name: string, severity: string, rawLabels: Readonly<Record<string, unknown>>, summary: string, value?: number, since?: number): Alert {
+  const labels: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawLabels).slice(0, LABELS_MAX)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) || typeof v !== "string") continue;
+    labels[k] = fold(v, LABEL_MAX);
+  }
+  labels["alertname"] = fold(name, LABEL_MAX);
+  labels["severity"] = fold(severity, LABEL_MAX);
+  labels["source"] = source;
+  const sorted = Object.keys(labels)
+    .sort()
+    .map((k) => [k, labels[k]]);
+  const key = createHash("sha256").update(JSON.stringify(sorted)).digest("hex").slice(0, 32);
+  return {
+    key,
+    source,
+    name: labels["alertname"],
+    severity: labels["severity"],
+    labels,
+    summary: fold(summary, SOURCE_SUMMARY_MAX),
+    ...(value !== undefined && Number.isFinite(value) ? { value } : {}),
+    ...(since !== undefined && Number.isFinite(since) ? { since } : {}),
+  };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const asString = (v: unknown): string | undefined => (typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : undefined);
+
+/** The value an RFC 6901 pointer names, or undefined. */
+export function pointer(doc: unknown, ptr: string): unknown {
+  if (ptr === "") return doc;
+  let at: unknown = doc;
+  for (const raw of ptr.slice(1).split("/")) {
+    const part = raw.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (Array.isArray(at) && /^(0|[1-9][0-9]*)$/.test(part)) at = at[Number(part)];
+    else if (isRecord(at) && Object.hasOwn(at, part)) at = at[part];
+    else return undefined;
+  }
+  return at;
+}
+
+/** A poll that failed: the reason, shown in logs and status, never with a token in it. */
+export class SourceError extends Error {}
+
+export type PollDeps = { fetch: typeof fetch; secret: (name: string) => Promise<string> };
+
+/** One GET with an optional bearer token: the parsed JSON body, or a SourceError. */
+async function getJson(url: string, bearerSecret: string | undefined, deps: PollDeps): Promise<unknown> {
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (bearerSecret !== undefined) headers["authorization"] = `Bearer ${await deps.secret(bearerSecret)}`;
+  let res: Response;
+  let text: string;
+  try {
+    res = await deps.fetch(url, { headers, signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
+    text = await res.text();
+  } catch (error) {
+    throw new SourceError(`unreachable: ${(error as Error).name}: ${(error as Error).message}`);
+  }
+  if (!res.ok) throw new SourceError(`HTTP ${res.status}`);
+  if (text.length > MAX_BODY) throw new SourceError(`the response is over ${MAX_BODY} bytes`);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new SourceError("the response is not JSON");
+  }
+}
+
+/** Prometheus's /api/v1/alerts (or a Grafana datasource proxy in front of it): the alerts in state `firing`. */
+export async function pollPrometheus(name: string, url: string, bearerSecret: string | undefined, deps: PollDeps): Promise<Alert[]> {
+  const body = await getJson(url, bearerSecret, deps);
+  const alerts = isRecord(body) && body["status"] === "success" && isRecord(body["data"]) ? body["data"]["alerts"] : undefined;
+  if (!Array.isArray(alerts)) throw new SourceError("the response is not a Prometheus alerts answer");
+  return alerts.slice(0, MAX_SOURCE_ALERTS).flatMap((a): Alert[] => {
+    if (!isRecord(a) || a["state"] !== "firing" || !isRecord(a["labels"])) return [];
+    const labels = a["labels"];
+    const annotations = isRecord(a["annotations"]) ? a["annotations"] : {};
+    const value = typeof a["value"] === "string" ? Number(a["value"]) : undefined;
+    const since = typeof a["activeAt"] === "string" ? Date.parse(a["activeAt"]) : undefined;
+    return [normalize(name, asString(labels["alertname"]) ?? "", asString(labels["severity"]) ?? "", labels, asString(annotations["summary"]) ?? "", value, since)];
+  });
+}
+
+type HttpJsonSettings = Extract<SourceSettings, { type: "http-json" }>;
+
+/** Any JSON API: every item at `items` is a firing alert, its fields read by pointer. */
+export async function pollHttpJson(s: HttpJsonSettings, deps: PollDeps): Promise<Alert[]> {
+  const body = await getJson(s.url, s.bearerSecret, deps);
+  const items = pointer(body, s.items);
+  if (!Array.isArray(items)) throw new SourceError(`nothing is a list at ${s.items || "the top"}`);
+  return items.slice(0, MAX_SOURCE_ALERTS).flatMap((item): Alert[] => {
+    const id = asString(pointer(item, s.fields.id));
+    const name = asString(pointer(item, s.fields.name));
+    if (id === undefined || name === undefined) return [];
+    const labels = s.fields.labels === undefined ? undefined : pointer(item, s.fields.labels);
+    const value = s.fields.value === undefined ? undefined : pointer(item, s.fields.value);
+    return [
+      normalize(
+        s.name,
+        name,
+        (s.fields.severity === undefined ? undefined : asString(pointer(item, s.fields.severity))) ?? "",
+        { ...(isRecord(labels) ? labels : {}), id },
+        (s.fields.summary === undefined ? undefined : asString(pointer(item, s.fields.summary))) ?? "",
+        typeof value === "number" ? value : undefined,
+      ),
+    ];
+  });
+}
+
+/**
+ * The alerts an Alertmanager or Grafana webhook described: firing ones are added, resolved ones
+ * removed, by the key their labels make. Alertmanager re-sends what still fires on its repeat
+ * interval, so a set that is not refreshed for `staleMs` is emptied of what it did not hear again.
+ */
+export class WebhookSet {
+  private readonly firing = new Map<string, { alert: Alert; heard: number }>();
+  readonly name: string;
+  private readonly staleMs: number;
+
+  constructor(name: string, staleMs: number) {
+    this.name = name;
+    this.staleMs = staleMs;
+  }
+
+  /** Applies one parsed payload. Returns how many alerts it named. */
+  apply(payload: unknown, now: number): number | undefined {
+    const parsed = WebhookSchema.safeParse(payload);
+    if (!parsed.success) return undefined;
+    for (const a of parsed.data.alerts) {
+      const alert = normalize(this.name, a.labels["alertname"] ?? "", a.labels["severity"] ?? "", a.labels, a.annotations["summary"] ?? "", undefined, a.startsAt === undefined ? undefined : Date.parse(a.startsAt));
+      if (a.status === "resolved") this.firing.delete(alert.key);
+      else this.firing.set(alert.key, { alert, heard: now });
+    }
+    return parsed.data.alerts.length;
+  }
+
+  current(now: number): Alert[] {
+    for (const [k, v] of this.firing) if (now - v.heard > this.staleMs) this.firing.delete(k);
+    return [...this.firing.values()].map((v) => v.alert);
+  }
+}
+
+export type WebhookListener = { url: string; close: () => Promise<void> };
+
+/**
+ * Serves POST /alertmanager (and /grafana) into `set`: the bearer token first, compared in constant time before
+ * the body is read; at most MAX_BODY bytes of strict UTF-8 JSON with no duplicate key. TLS when
+ * given (required beyond loopback, which the config checks).
+ */
+export async function listenWebhook(set: WebhookSet, listen: string, token: string, now: () => number, tls?: { cert: string; key: string }): Promise<WebhookListener> {
+  const { host, port } = parseListen(listen);
+  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    const answer = (code: number, text: string): void => void res.writeHead(code, { "content-type": "text/plain" }).end(`${text}\n`);
+    if (req.method !== "POST" || (req.url !== "/alertmanager" && req.url !== "/grafana")) return answer(404, "not found");
+    if (!bearerMatches(req.headers.authorization, token)) return answer(401, "unauthorized");
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        answer(413, "too large");
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      const named = set.apply(parseBody(new Uint8Array(Buffer.concat(chunks))), now());
+      if (named === undefined) answer(400, "not an Alertmanager or Grafana webhook payload");
+      else answer(200, `ok ${named}`);
+    });
+  };
+  const server: Server = tls === undefined ? createHttpServer(handler) : createHttpsServer({ cert: tls.cert, key: tls.key }, handler);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => resolve());
+  });
+  const addr = server.address() as { port: number };
+  const shownHost = host.includes(":") ? `[${host}]` : host;
+  return {
+    url: `${tls === undefined ? "http" : "https"}://${shownHost}:${addr.port}/alertmanager`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
