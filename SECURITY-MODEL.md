@@ -1934,7 +1934,8 @@ the phone ring, so:
 - **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,
   the spoken message and the alert summary in it. The acknowledgement is read back over Twilio's
   REST API (a one-person conference the star press leaves), so no webhook from the provider is
-  needed and none is accepted.
+  needed and none is accepted. Its answers are still read at most 256 KiB each, counted as they
+  stream in, within the 20 s request limit.
 
 What this does not protect against: a process of the same OS user (section 5.8) can read the
 grant's key and drop items, as it can already write a spool; the MAC gives attribution and keeps

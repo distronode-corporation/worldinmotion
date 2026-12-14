@@ -14,6 +14,7 @@
 //   A hang-up inside the conference ends both at once, so it never reads as an acknowledgement.
 
 import { randomBytes } from "node:crypto";
+import { readBounded } from "./body.ts";
 import { ProviderError, type CallRef, type CallRequest, type CallState, type PhoneProvider } from "./escalate.ts";
 
 export const TWILIO_API = "https://api.twilio.com/2010-04-01";
@@ -21,6 +22,8 @@ export const TWILIO_API = "https://api.twilio.com/2010-04-01";
 export const TWIML_MAX = 4000;
 /** Each REST request's limit, in ms. */
 export const REQUEST_TIMEOUT_MS = 20_000;
+/** The largest Twilio response read, in bytes; its call and message resources are a few KiB. */
+export const TWILIO_MAX_BODY = 256 * 1024;
 
 const ACCOUNT_SID = /^AC[0-9a-f]{32}$/;
 const KEY_SID = /^SK[0-9a-f]{32}$/;
@@ -98,15 +101,17 @@ export class TwilioProvider implements PhoneProvider {
     let status: number;
     let ok: boolean;
     let statusText: string;
-    let text: string;
+    let read: string | undefined;
     try {
       const res = await this.deps.fetch(url, { method, headers, ...(body === undefined ? {} : { body }), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       ({ status, ok, statusText } = res);
-      text = await res.text();
+      read = await readBounded(res, TWILIO_MAX_BODY);
     } catch (error) {
       const e = error as Error;
       throw new ProviderError(undefined, undefined, `transport: ${e.name}: ${e.message}`);
     }
+    if (read === undefined) throw new ProviderError(undefined, undefined, `transport: HTTP ${status} with a body over ${TWILIO_MAX_BODY} bytes`);
+    const text = read;
     let parsed: unknown;
     try {
       parsed = text === "" ? {} : JSON.parse(text);

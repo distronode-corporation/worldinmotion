@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { bearerMatches, parseBody, parseListen, WebhookSchema } from "@worldinmotion/alerts";
+import { readBounded } from "./body.ts";
 import type { SourceSettings } from "./config.ts";
 import type { Alert } from "./matchers.ts";
 
@@ -96,21 +97,9 @@ function capped(name: string, alerts: Alert[], log?: (msg: string) => void): Ale
 
 /** A response body as text, counting bytes as they arrive: one past MAX_BODY is cancelled, unread. */
 async function readCapped(res: Response): Promise<string> {
-  if (res.body === null) return "";
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_BODY) {
-      await reader.cancel();
-      throw new SourceError(`the response is over ${MAX_BODY} bytes`);
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString("utf8");
+  const text = await readBounded(res, MAX_BODY);
+  if (text === undefined) throw new SourceError(`the response is over ${MAX_BODY} bytes`);
+  return text;
 }
 
 /** One GET with an optional bearer token: the parsed JSON body, or a SourceError. */

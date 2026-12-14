@@ -93913,6 +93913,27 @@ var Redactor = class {
 import { createHash as createHash5 } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
+
+// ../nightwatch/src/body.ts
+async function readBounded(res, max) {
+  if (res.body === null) return "";
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (; ; ) {
+    const { done, value: value3 } = await reader.read();
+    if (done) break;
+    size += value3.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return void 0;
+    }
+    chunks.push(value3);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+// ../nightwatch/src/sources.ts
 var MAX_SOURCE_ALERTS = 500;
 var LABEL_MAX = 128;
 var LABELS_MAX = 32;
@@ -93968,21 +93989,9 @@ function capped(name, alerts2, log3) {
   return alerts2.slice(0, MAX_SOURCE_ALERTS);
 }
 async function readCapped2(res) {
-  if (res.body === null) return "";
-  const reader = res.body.getReader();
-  const chunks = [];
-  let size = 0;
-  for (; ; ) {
-    const { done, value: value3 } = await reader.read();
-    if (done) break;
-    size += value3.byteLength;
-    if (size > MAX_BODY) {
-      await reader.cancel();
-      throw new SourceError(`the response is over ${MAX_BODY} bytes`);
-    }
-    chunks.push(value3);
-  }
-  return Buffer.concat(chunks).toString("utf8");
+  const text2 = await readBounded(res, MAX_BODY);
+  if (text2 === void 0) throw new SourceError(`the response is over ${MAX_BODY} bytes`);
+  return text2;
 }
 async function getJson(url2, bearerSecret, deps) {
   const headers = { accept: "application/json" };
@@ -94292,6 +94301,7 @@ import { randomBytes as randomBytes8 } from "node:crypto";
 var TWILIO_API = "https://api.twilio.com/2010-04-01";
 var TWIML_MAX = 4e3;
 var REQUEST_TIMEOUT_MS = 2e4;
+var TWILIO_MAX_BODY = 256 * 1024;
 var ACCOUNT_SID = /^AC[0-9a-f]{32}$/;
 var KEY_SID = /^SK[0-9a-f]{32}$/;
 function credentialProblem(c5) {
@@ -94339,15 +94349,17 @@ var TwilioProvider = class {
     let status4;
     let ok3;
     let statusText;
-    let text2;
+    let read;
     try {
       const res = await this.deps.fetch(url2, { method, headers, ...body2 === void 0 ? {} : { body: body2 }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       ({ status: status4, ok: ok3, statusText } = res);
-      text2 = await res.text();
+      read = await readBounded(res, TWILIO_MAX_BODY);
     } catch (error64) {
       const e6 = error64;
       throw new ProviderError(void 0, void 0, `transport: ${e6.name}: ${e6.message}`);
     }
+    if (read === void 0) throw new ProviderError(void 0, void 0, `transport: HTTP ${status4} with a body over ${TWILIO_MAX_BODY} bytes`);
+    const text2 = read;
     let parsed2;
     try {
       parsed2 = text2 === "" ? {} : JSON.parse(text2);

@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { ProviderError } from "../src/escalate.ts";
-import { buildTwiml, conferenceName, credentialProblem, escapeXml, TWILIO_API, TwilioProvider, TWIML_MAX } from "../src/twilio.ts";
+import { buildTwiml, conferenceName, credentialProblem, escapeXml, TWILIO_API, TWILIO_MAX_BODY, TwilioProvider, TWIML_MAX } from "../src/twilio.ts";
 import { ACCOUNT, FAKE_FROM, FAKE_TO, fakeFetch, KEY_SECRET, KEY_SID } from "./helpers.ts";
 
 const CREDS = { accountSid: ACCOUNT, keySid: KEY_SID, keySecret: KEY_SECRET };
@@ -183,8 +183,24 @@ describe("TwilioProvider over REST", () => {
   });
 
   it("a body that fails while being read is a transport failure", async () => {
-    const f = (async () => ({ status: 200, ok: true, statusText: "OK", text: () => Promise.reject(new Error("reset")) })) as unknown as typeof fetch;
+    const f = (async () => new Response(new ReadableStream({ pull: (c) => c.error(new Error("reset")) }))) as unknown as typeof fetch;
     const tw = new TwilioProvider(CREDS, { fetch: f, now: () => AT });
     await expect(tw.sendSms(FAKE_TO, FAKE_FROM, "x")).rejects.toThrow("transport: Error: reset");
+  });
+
+  it(`reads at most ${TWILIO_MAX_BODY} bytes of a response, streamed with no length or not, and cancels the rest`, async () => {
+    const at = provider([{ body: " ".repeat(TWILIO_MAX_BODY - 2) + "{}" }]);
+    expect(await at.tw.sendSms(FAKE_TO, FAKE_FROM, "x")).toEqual({ id: "(no sid)", status: "unknown" });
+    const over = provider([{ status: 500, body: " ".repeat(TWILIO_MAX_BODY + 1) }]);
+    const e = (await over.tw.sendSms(FAKE_TO, FAKE_FROM, "x").catch((x: unknown) => x)) as ProviderError;
+    expect([e.message, e.retryable]).toEqual([`transport: HTTP 500 with a body over ${TWILIO_MAX_BODY} bytes`, true]);
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(64 * 1024);
+    const endless = new ReadableStream<Uint8Array>({ pull: (c) => void (pulled++, c.enqueue(chunk)), cancel: () => void (cancelled = true) });
+    const tw = new TwilioProvider(CREDS, { fetch: (async () => new Response(endless)) as unknown as typeof fetch, now: () => AT });
+    await expect(tw.sendSms(FAKE_TO, FAKE_FROM, "x")).rejects.toThrow(`transport: HTTP 200 with a body over ${TWILIO_MAX_BODY} bytes`);
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThanOrEqual(TWILIO_MAX_BODY / chunk.byteLength + 2);
   });
 });
