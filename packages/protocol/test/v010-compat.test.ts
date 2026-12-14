@@ -97,6 +97,11 @@ describe("expiry notices (SPEC section 7) under 0.1.10's schemas and today's", (
       { ...recipient, from: "*" },
       { ...recipient, first: -1 },
       { ...recipient, role: "witness" },
+      // Impossible metadata: more ids than items, a span that runs backwards, a time no Date holds.
+      { ...sender, count: 1 },
+      { ...sender, first: T0 + 2000 },
+      { ...recipient, first: T0 + 1 },
+      { ...recipient, last: 8_640_000_000_000_001 },
       { t: "notice", kind: "expired", role: "sender", to: "reviewer@server", count: 1, first: T0, last: T0 },
     ];
     for (const frame of bad) expect(parseRelayFrame(JSON.stringify(frame)), JSON.stringify(frame)).toEqual({ ok: false, reason: "malformed" });

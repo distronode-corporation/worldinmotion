@@ -811,9 +811,10 @@ held sender's (or a relayed item a plain `deliver` would hold) are counted witho
   authenticated connection and forwards receipts only from addressees, but a hostile relay can forge
   any of them. They are advisory: "delivered" is not proof that a person read anything.
 - When queued items expire, the relay tells the sender (message ids, recipient address, count,
-  total size, first and last queue time) and, on its return, the recipient (sender address, count,
-  first and last time); it can say nothing of content, which it never had, and the notice is
-  unsigned and advisory like a receipt. Because the relay keeps these notices by device and session
+  total size, first and last queue time) and the recipient (sender address, count, first and last
+  time), each at once if connected, else at its next connection within 72 hours; a CI notice's
+  expiry tells only the recipient, as from `ci`. It can say nothing of content, which it never
+  had, and the notice is unsigned and advisory like a receipt. Because the relay keeps these notices by device and session
   name, not by sid, a later session that takes the same name on that device sees the notice: that
   is metadata on the same device, under the same-OS-user boundary above. A peer cannot send one: it
   is a relay frame, which the relay refuses to take from a client (`unknown_type`), and no plaintext kind

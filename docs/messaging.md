@@ -169,7 +169,8 @@ wim ping --all
   view or in the Claude Code `/wim` pane ([first run, step 10](first-run.md#10-when-a-message-does-not-arrive)).
 - **Offline delivery** lasts 24 hours: after that, a queued message expires. The sender's session
   gets an `expired` receipt if it is connected, and a relay notice (metadata only) either way, at
-  once or when it next connects: which messages, to whom, when they were queued. The recipient's
-  session gets one too when it comes back, saying how many items from whom it missed. Neither
-  wakes an agent: it sees the notice at its next inbox or hook. A notice nobody comes back for
-  lapses after 72 hours, and `wim status` counts them.
+  once or when it next connects: how many messages to whom (naming the first 50), when they were
+  queued. The recipient's session gets one too, at once or when it comes back, saying how many
+  items from whom it missed. Neither wakes an agent: it sees the notice at its next inbox, wait or
+  hook. A notice nobody comes back for lapses 72 hours after it last changed, and `wim status`
+  counts the expired items this device's sessions were told of.

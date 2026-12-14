@@ -33,7 +33,8 @@ function span(first: number, last: number): string {
 /** The notice line for the session. Addresses passed the frame's schema, and noticeText sanitizes the whole line. */
 export function expiredLine(f: ExpiredNoticeFrame): string {
   if (f.role === "sender") {
-    return `${EXPIRED_LABEL}: ${plural(f.count, "message", "messages")} to ${f.to} expired unread in the relay queue (${span(f.first, f.last)}). They were not delivered; send again if they still matter.`;
+    const more = f.count > f.ids.length ? `, the first ${f.ids.length} of them` : "";
+    return `${EXPIRED_LABEL}: ${plural(f.count, "message", "messages")} to ${f.to} expired unread in the relay queue (${span(f.first, f.last)}; ${f.bytes} bytes; ids ${f.ids.join(", ")}${more}). They were not delivered; send again if they still matter.`;
   }
   const from = f.from === "ci" ? "CI senders" : f.from;
   return `${EXPIRED_LABEL}: ${plural(f.count, "item", "items")} from ${from} expired in the relay queue while this session was away (${span(f.first, f.last)}). Their text never reached this device.`;

@@ -18,8 +18,9 @@ body line with a bracket.
 - **Missed-mail notices.** When a queued message expires unread after 24 hours, the relay now
   tells the sender's session even if it was offline at that moment (at its next connection), with
   the message ids, the recipient, how many and when they were queued, and tells the recipient's
-  session on its return how many items from whom it missed. Before, only a sender connected at
-  that moment heard of it, by an `expired` receipt, which it still gets. Both relays (Cloudflare
+  session, at once or on its return, how many items from whom it missed. An expired CI notice
+  tells only the recipient, as from `ci`. Before, only a sender connected at that moment heard of
+  it, by an `expired` receipt, which it still gets. Both relays (Cloudflare
   and self-hosted) keep the notice by device and session name for up to 72 hours; it is metadata
   only, unsigned and advisory like a receipt, and never text. The client shows it under a fixed
   "relay notice (metadata only)" label as a quiet notice that never starts an agent turn, marks

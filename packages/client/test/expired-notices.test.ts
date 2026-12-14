@@ -139,6 +139,27 @@ describe("expiry notices in the client", () => {
     await until(() => seen.size === EXPIRED_SEEN_MAX && !seen.has(JSON.stringify(["recipient", "x@two", 0, 0, 1])), 20_000);
   });
 
+  it("still shows the notice when the count cannot be written, and takes a receipt that comes after the notice once", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const logs: string[] = [];
+    // A directory where the count's file should be: it can be neither read as a count nor replaced.
+    const countPath = join(await scratch("expiredcount"), EXPIRED_COUNT_FILE);
+    await fs.mkdir(countPath);
+    const s = await openSession(devices[0]!, mesh, relay, { name: "x", log: (l) => logs.push(l), expiredCountPath: countPath });
+    open.push(s);
+    const sent = await s.send("x@one", "to itself");
+    const receipts: string[] = [];
+    s.on("receipt", (f: { status: string }) => receipts.push(f.status));
+    relay.inject(mesh, JSON.stringify({ t: "notice", kind: "expired", role: "sender", to: "y@one", ids: [sent.id], count: 1, bytes: 5, first: 1, last: 1 }));
+    await until(async () => (await notices(s)).some((i) => i.from === "y@one"));
+    expect(logs.some((l) => l.startsWith("wim: expired count: "))).toBe(true);
+    relay.inject(mesh, JSON.stringify({ t: "receipt", id: sent.id, to: "y@one", status: "expired" }));
+    await s.settled();
+    await until(async () => (await new History(s.files.historyPath, () => 0).receiptsFrom(sent.id, 0)).some((r) => r.status === "expired"));
+    expect(receipts.filter((r) => r === "expired")).toEqual(["expired"]);
+  });
+
   it("logs a notice it cannot write", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);
@@ -160,9 +181,12 @@ describe("expiry notices in the client", () => {
 });
 
 describe("expiry notice text and count", () => {
-  it("says one or many, one time or a span, and names nothing the relay could not know", () => {
-    const one = expiredLine({ t: "notice", kind: "expired", role: "sender", to: "b@two", ids: [ulid()], count: 1, bytes: 1, first: 0, last: 0 });
-    expect(one).toBe(`${EXPIRED_LABEL}: 1 message to b@two expired unread in the relay queue (queued ${clock(0)}). They were not delivered; send again if they still matter.`);
+  it("says one or many, one time or a span, the size and ids for a sender, and names nothing the relay could not know", () => {
+    const [i1, i2] = [ulid(), ulid()];
+    const one = expiredLine({ t: "notice", kind: "expired", role: "sender", to: "b@two", ids: [i1], count: 1, bytes: 1, first: 0, last: 0 });
+    expect(one).toBe(`${EXPIRED_LABEL}: 1 message to b@two expired unread in the relay queue (queued ${clock(0)}; 1 bytes; ids ${i1}). They were not delivered; send again if they still matter.`);
+    const capped = expiredLine({ t: "notice", kind: "expired", role: "sender", to: "b@two", ids: [i1, i2], count: 60, bytes: 900, first: 0, last: 0 });
+    expect(capped).toContain(`60 messages to b@two expired unread in the relay queue (queued ${clock(0)}; 900 bytes; ids ${i1}, ${i2}, the first 2 of them)`);
     const many = expiredLine({ t: "notice", kind: "expired", role: "recipient", from: "a@one", count: 1, first: 0, last: 60_000 });
     expect(many).toBe(`${EXPIRED_LABEL}: 1 item from a@one expired in the relay queue while this session was away (queued ${clock(0)} to ${clock(60_000)}). Their text never reached this device.`);
   });

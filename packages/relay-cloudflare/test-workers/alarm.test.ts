@@ -156,7 +156,10 @@ describe("expiry notices on the alarm path", () => {
     const f = root.seal(r2, [writer.address], [laptop.id]);
     expect(await root.sock.ask(f, "sent")).toMatchObject({ results: [{ status: "queued" }] });
     root.sock.close();
-    await vi.waitFor(async () => expect(await runInDurableObject(meshStub(m.mesh), (_o, st) => st.getWebSockets().length)).toBe(0));
+    // Until both sessions are stored offline: the close handler runs after the socket leaves the list.
+    await vi.waitFor(async () =>
+      expect(await runInDurableObject(meshStub(m.mesh), (_o, st) => Number(st.storage.sql.exec("SELECT COUNT(*) AS n FROM sessions WHERE conn IS NOT NULL").one()["n"]))).toBe(0),
+    );
 
     clock.advance(DAY + 1_000);
     expect(await runDurableObjectAlarm(meshStub(m.mesh))).toBe(true);

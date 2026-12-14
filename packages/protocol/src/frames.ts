@@ -359,36 +359,43 @@ export const idleNoticeFrameSchema = z.looseObject({
 });
 /** The most message ids one `expired` notice names (SPEC section 7); `count` says how many expired. */
 export const EXPIRED_IDS_MAX = 50;
+// A queue time a Date can hold, so a client can always show it.
+const queueTimeSchema = timeSchema.max(8_640_000_000_000_000);
 const expiredFields = {
   t: z.literal("notice"),
   kind: z.literal("expired"),
   /** How many queued items expired, at least the ids named. */
   count: z.int().min(1),
   /** When the first and the last of them were queued. */
-  first: timeSchema,
-  last: timeSchema,
+  first: queueTimeSchema,
+  last: queueTimeSchema,
 };
+const inOrder = (f: { first: number; last: number }): boolean => f.first <= f.last;
 /**
  * Queued items that expired unread (SPEC section 7), told to the sender session: the recipient's
- * address, the message ids (at most EXPIRED_IDS_MAX, the first to expire), and their total size in
- * ciphertext bytes. Relay-authored metadata, unsigned and advisory like a receipt.
+ * address, the message ids (at most EXPIRED_IDS_MAX, the first to expire), and the total size of
+ * the queued send frames in bytes. Relay-authored metadata, unsigned and advisory like a receipt.
  */
-export const expiredSenderNoticeSchema = z.looseObject({
-  ...expiredFields,
-  role: z.literal("sender"),
-  to: sessionAddressSchema,
-  ids: z.array(ulidSchema).min(1).max(EXPIRED_IDS_MAX),
-  bytes: z.int().min(0),
-});
+export const expiredSenderNoticeSchema = z
+  .looseObject({
+    ...expiredFields,
+    role: z.literal("sender"),
+    to: sessionAddressSchema,
+    ids: z.array(ulidSchema).min(1).max(EXPIRED_IDS_MAX),
+    bytes: z.int().min(0),
+  })
+  .refine((f) => inOrder(f) && f.count >= f.ids.length);
 /**
  * Queued items that expired unread, told to the recipient session on its return: who sent them,
  * a session address or `ci` for CI notices (section 18), and no ids (it never saw them).
  */
-export const expiredRecipientNoticeSchema = z.looseObject({
-  ...expiredFields,
-  role: z.literal("recipient"),
-  from: z.union([sessionAddressSchema, z.literal("ci")]),
-});
+export const expiredRecipientNoticeSchema = z
+  .looseObject({
+    ...expiredFields,
+    role: z.literal("recipient"),
+    from: z.union([sessionAddressSchema, z.literal("ci")]),
+  })
+  .refine(inOrder);
 export const expiredNoticeFrameSchema = z.discriminatedUnion("role", [expiredSenderNoticeSchema, expiredRecipientNoticeSchema]);
 /**
  * A relay notice: an idle notice (section 8) or queued items that expired (section 7). A client

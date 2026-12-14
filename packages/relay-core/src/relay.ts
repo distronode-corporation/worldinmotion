@@ -1026,8 +1026,11 @@ export class MeshRelay {
   /**
    * Merges one expired queue item into the notices it owes (SPEC section 7): the sender's, naming
    * the recipient, and the recipient's, naming the sender. A CI notice owes only the recipient's
-   * (`from` `ci`): its sender is not a session. A sender the relay has forgotten is found by the send
-   * frame's `from`, which the relay checked against the session when it took the message.
+   * (`from` `ci`): its sender is not a session. The sender is the session that holds the sender's
+   * sid now, under its current name: the one that sent it, renamed or not, or a later process of
+   * that session that came back under its sid (only its own device may, SPEC section 8), whose
+   * history the ids are in. Once the relay has forgotten the sid, it is the send frame's `from`,
+   * which the relay checked against the session when it took the message.
    */
   private noteExpired(item: QueueItem, rcpt: SessionRow, to: string, sender: SessionRow | undefined, now: number, told: Map<string, { device: string; name: string }>): void {
     let from = "ci";
@@ -1040,7 +1043,9 @@ export class MeshRelay {
   }
 
   private mergeExpiry(device: string, name: string, role: ExpiryRow["role"], peer: string, item: QueueItem, now: number, told: Map<string, { device: string; name: string }>): void {
-    const row = this.store.getExpiry(device, name, role, peer) ?? { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
+    // A row past the retention that no sweep has pruned yet (a relay that was down) starts over.
+    const kept = this.store.getExpiry(device, name, role, peer);
+    const row = kept !== undefined && kept.at > now - RETENTION_MS ? kept : { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
     // A sender's row keeps the first ids to expire; `count` goes on past them. A retried message
     // queued twice for one recipient is named once.
     if (role === "sender" && row.ids.length < EXPIRED_IDS_MAX && !row.ids.includes(item.id)) row.ids.push(item.id);

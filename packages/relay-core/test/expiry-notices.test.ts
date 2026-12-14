@@ -139,6 +139,19 @@ describe.each(KINDS)("expiry notices (%s store)", (kind) => {
     expect(h.store.expiriesFor(b.d.id, "reviewer")).toEqual([]);
   });
 
+  it("starts a lapsed row over when a sweep comes late, rather than reviving its old items", () => {
+    const { h, a, b } = pair(kind);
+    h.drop(b.conn);
+    a.send([b.address]);
+    h.advance(DAY);
+    // Queued before the next sweep, which comes only after the first row lapsed (a relay that was down).
+    const later = h.now;
+    a.send([b.address]);
+    h.now += RETENTION_MS;
+    h.relay.tick(h.now);
+    expect(h.store.expiriesFor(b.d.id, "reviewer")).toMatchObject([{ role: "recipient", count: 1, first: later, last: later }]);
+  });
+
   it("prunes a lapsed row in the sweep", () => {
     const { h, a, b } = pair(kind);
     h.drop(b.conn);

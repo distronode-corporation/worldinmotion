@@ -17,6 +17,15 @@ random sids and never present another device's, so every existing client and rel
 and this is a `wim/1` change. A relay that upgrades binds the sids it forgets from then on; a sid
 it forgot before has no binding.
 
+Version note, unreleased: section 7 adds expiry notices: when queued items expire unread, the
+relay keeps a `notice { kind: "expired" }` for the sender session (the ids, the recipient, how
+many, their size and queue times) and one for the recipient session (the sender, how many, queue
+times), by device and session name for up to 72 hours, and sends each at once or after that
+name's next `ready`. Before, only a sender connected at that moment heard, by an `expired`
+receipt, which it still gets. A client that predates the notice drops the frame as one that does
+not parse, and an older relay simply sends none, so every existing client and relay is compatible
+and this is a `wim/1` change.
+
 Version note, unreleased: section 8 lets a relay make room when a device is at its session
 cap (section 9): instead of refusing `auth` with `limited`, it forgets the device's session that
 has been offline longest, among those offline for at least the idle notice grace period that
@@ -764,8 +773,9 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   `until`. A relay that withholds new cards can hold a sender on an older prekey, which weakens
   forward secrecy to that prekey's window, never further.
 - **A recipient offline longer than the retention.** Nothing waits for it: the relay expires a
-  queued message after 24 hours and sends the sender the `expired` receipt (section 7), which is
-  sooner than any secret it needs is deleted. After 48 hours offline its last prekey has expired,
+  queued message after 24 hours and tells the sender (section 7: the `expired` receipt to a sender
+  connected then, and the expiry notice at once or on its return), which is sooner than any secret
+  it needs is deleted. After 48 hours offline its last prekey has expired,
   and senders fall back (window) or refuse (after 1.0) at send time, so the sender is told then.
   A room history entry sealed to a prekey the device no longer holds fails as `key_expired` and
   is skipped, like any history entry that does not open.
@@ -828,7 +838,8 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   { "t": "notice", "kind": "expired", "role": "recipient", "from": "writer@server", "count": 3, "first": 1765700000000, "last": 1765702000000 }
   ```
 
-  `ids` are the first 50 to expire, `count` how many expired, `bytes` their total ciphertext size,
+  `ids` are the first 50 to expire, `count` how many expired, `bytes` the total size of their
+  queued send frames (the JSON text the relay holds, sealed boxes and clear headers),
   `first` and `last` when the first and the last were queued; `from` is a session address or `ci`.
   The recipient's notice carries no ids: it never saw them. The notice is relay-authored metadata,
   unsigned and advisory like a receipt; the relay never had any of the items' text. It is a relay

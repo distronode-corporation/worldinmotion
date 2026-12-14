@@ -1167,7 +1167,10 @@ export class MeshSession extends EventEmitter {
         this.onReceipt(f);
         return;
       case "notice":
-        if (f.kind === "expired") void this.expiredNotice(f).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
+        // On the inbound queue, which `settled` and `stop` wait for: the relay deleted the notice
+        // when it sent it, so a one-shot command must not end before it is spooled. One at a time,
+        // so a burst of notices runs one history scan after another, never all at once.
+        if (f.kind === "expired") this.inbound = this.inbound.then(() => this.expiredNotice(f)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
         else void this.idleNotice(f.of, knownIdleWhy(f.why)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
         return;
       case "error":
@@ -2000,12 +2003,13 @@ export class MeshSession extends EventEmitter {
     this.emit("expired", f);
     if (f.role === "sender") {
       // Ids this run sent are known at once; the rest are looked up in history in one pass.
-      const told = new Set(f.ids.filter((id) => (this.receipts.get(id) ?? []).some((r) => r.to === f.to && r.status === "expired")));
-      const unknown = f.ids.filter((id) => !told.has(id) && !this.sentIds.has(id));
+      // takeReceipt drops one the per-id receipt already gave.
+      const unknown = f.ids.filter((id) => !this.sentIds.has(id));
       const sent = await this.history.sentAmong(unknown);
-      for (const id of f.ids) if (!told.has(id) && (this.sentIds.has(id) || sent.has(id))) this.takeReceipt({ id, to: f.to, status: "expired" });
+      for (const id of f.ids) if (this.sentIds.has(id) || sent.has(id)) this.takeReceipt({ id, to: f.to, status: "expired" });
     }
-    if (this.o.expiredCountPath !== undefined) await countExpired(this.o.expiredCountPath, f.role, f.count, this.o.env);
+    // The count is for `wim status` only: a count that cannot be written never costs the notice.
+    if (this.o.expiredCountPath !== undefined) await countExpired(this.o.expiredCountPath, f.role, f.count, this.o.env).catch((e: unknown) => this.log(`wim: expired count: ${(e as Error).message}`));
     await this.notice(peer, expiredLine(f));
   }
 
@@ -2141,6 +2145,9 @@ export class MeshSession extends EventEmitter {
   /** A receipt for a message this session sent: kept for `send --wait` (the newest RECEIPTS_MAX ids), told, recorded. */
   private takeReceipt(f: { id: string; to: string; status: string }): void {
     const list = this.receipts.get(f.id) ?? [];
+    // An expiry comes as a receipt and in the relay's notice, whose lookups may finish in either
+    // order: it is taken once.
+    if (f.status === "expired" && list.some((r) => r.to === f.to && r.status === "expired")) return;
     list.push({ to: f.to, status: f.status });
     this.receipts.delete(f.id);
     this.receipts.set(f.id, list);
