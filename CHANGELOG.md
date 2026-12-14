@@ -29,6 +29,12 @@ body line with a bracket.
   word "offline" no longer appears. `--timeout` takes 1s to 30s; a bare number is milliseconds,
   so `--timeout 200` is now refused. By @distronode-com in #NNN.
 
+### Fixed
+
+- **An intermittent VS Code extension test** (#276's read-count test) read the status bar as soon
+  as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
+  still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
+  @distronode-com in #302.
 ### Documentation
 
 - **The CI notice READMEs** (`packaging/github-action`, `packaging/gitlab-component`),
