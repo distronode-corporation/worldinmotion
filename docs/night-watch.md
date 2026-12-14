@@ -181,10 +181,29 @@ Secrets are resolved once, when `run` starts: one that no source holds stops it 
 
 Each `match` entry is a Prometheus label matcher: `name="value"`, `name!="value"`, `name=~"regex"`
 or `name!~"regex"`. A regular expression matches the whole value, as in Prometheus, and a missing
-label reads as the empty string. JavaScript's engine, unlike Prometheus's RE2, can take
-exponential time on some patterns, so a regular expression that repeats a group which itself
-repeats (`(a+)+`, `(x,?)*`) is refused when the config is read; write such a pattern without the
-nesting. Overlapping alternatives inside a repeat (`(a|a)*`) are not detected: keep them out. `minValue` also requires the alert's value to be at least that;
+label reads as the empty string. JavaScript's engine, unlike Prometheus's RE2, backtracks, and
+can take exponential or high polynomial time on some patterns. A matcher runs on every alert of
+every pass, so these shapes are refused when the config is read, with an error naming the
+matcher and the shape:
+
+- a repeat (`*`, `+`, `{n,}`, or `{n}` or `{n,m}` allowing 2 or more) of a part that itself has a quantifier:
+  `(a+)+`, `(x,?)*`, `(a{1,3})+`, `(?:a?){20}`;
+- a repeat of an alternation whose branches could match the same text: `(a|a)+`, `(\w|\d)+`,
+  `(.|\s)*`, `(\w|-)+`. Branches that each start with a different literal character, as in
+  `(?:db|cache)+`, are allowed; anything else under a repeat is refused (write `[\w-]+` for
+  `(\w|-)+`);
+- more than two unbounded repeats (`*`, `+` or `{n,}`, on anything, not only `.`) in one pattern:
+  `.*.*.*x`, `\w+-\w+-\w+`;
+- too many ways to match one value in all: the optional parts (`?`), ranges (`{n,m}`) and
+  overlapping alternatives multiplied together, beside the unbounded repeats (`.{0,64}` four
+  times, or `a?` twenty times then `a` twenty times, is refused; `.*-?.*` and `.{0,1024}.*x` are not);
+- lookarounds and backreferences, which Prometheus's RE2 does not support either.
+
+A regular expression is matched against at most the first 4096 characters of a value, and every
+source already cuts label values to 128 characters. On a 128-character value, every shape the
+check lets through that a randomized test tried matched in under 4 ms; on a 4096-character value
+a few took up to about 140 ms. The check is a conservative reading of the pattern, not a proof
+about every regular expression: keep matchers simple. `minValue` also requires the alert's value to be at least that;
 `sources` limits a rule to the sources it names.
 
 ## What happens to an alert

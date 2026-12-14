@@ -92946,27 +92946,130 @@ import { isAbsolute } from "node:path";
 // ../nightwatch/src/matchers.ts
 var CLASSES = ["wake", "agent-confirm", "morning", "ignore"];
 var MATCHER = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"\s*$/;
-function nestedRepeat(re) {
-  const groups = [];
-  let inner = false;
-  for (let i6 = 0; i6 < re.length; i6++) {
-    const c5 = re[i6];
-    if (c5 === "\\") {
-      i6++;
-    } else if (c5 === "[") {
-      for (i6++; i6 < re.length && re[i6] !== "]"; i6++) if (re[i6] === "\\") i6++;
-    } else if (c5 === "(") {
-      groups.push(inner);
-      inner = false;
-    } else if (c5 === ")") {
-      const repeated = /^(?:[*+]|\{\d*,\d*\}|\{\d{2,}\}|\{[2-9]\})/.test(re.slice(i6 + 1));
-      if (repeated && inner) return true;
-      inner = groups.pop() || inner || repeated;
-    } else if (c5 === "*" || c5 === "+" || c5 === "{" || c5 === "?" && re[i6 - 1] !== "(") {
-      inner = true;
-    }
+var MATCH_VALUE_MAX = 4096;
+var UNBOUNDED_MAX = 2;
+var CHOICES_MAX = 2 ** 22;
+var WAYS_MAX = 2 ** 26;
+var Refused = class extends Error {
+};
+function escapeChar(re, i6) {
+  const c5 = re[i6 + 1];
+  const simple2 = { n: "\n", r: "\r", t: "	", v: "\v", f: "\f", "0": "\0" };
+  if (Object.hasOwn(simple2, c5)) return { char: simple2[c5], end: i6 + 2 };
+  if ("dDwWsSbB".includes(c5)) return { end: i6 + 2 };
+  if (c5 === "p" || c5 === "P") return { end: re.indexOf("}", i6) + 1 };
+  if (/[1-9]/.test(c5) || c5 === "k") throw new Refused("it uses a backreference, which can take exponential time and which Prometheus's RE2 does not support");
+  if (c5 === "c") return { char: String.fromCharCode(re.charCodeAt(i6 + 2) % 32), end: i6 + 3 };
+  if (c5 === "x") return { char: String.fromCharCode(parseInt(re.slice(i6 + 2, i6 + 4), 16)), end: i6 + 4 };
+  if (c5 === "u" && re[i6 + 2] === "{") {
+    const close = re.indexOf("}", i6);
+    return { char: String.fromCodePoint(parseInt(re.slice(i6 + 3, close), 16)), end: close + 1 };
   }
-  return false;
+  if (c5 === "u") {
+    const unit = parseInt(re.slice(i6 + 2, i6 + 6), 16);
+    if (unit >= 55296 && unit <= 56319 && re.slice(i6 + 6, i6 + 8) === "\\u") return { char: String.fromCharCode(unit, parseInt(re.slice(i6 + 8, i6 + 12), 16)), end: i6 + 12 };
+    return { char: String.fromCharCode(unit), end: i6 + 6 };
+  }
+  return { char: String.fromCodePoint(re.codePointAt(i6 + 1)), end: i6 + 1 + String.fromCodePoint(re.codePointAt(i6 + 1)).length };
+}
+var Shape = class {
+  i = 0;
+  unbounded = 0;
+  ways = 1;
+  atoms = 0;
+  re;
+  constructor(re) {
+    this.re = re;
+  }
+  check() {
+    this.alternation();
+    if (this.unbounded > UNBOUNDED_MAX) throw new Refused(`it has ${this.unbounded} unbounded repeats (*, + or {n,}), and at most ${UNBOUNDED_MAX} are allowed`);
+    if (this.ways * this.atoms > CHOICES_MAX || this.ways * (MATCH_VALUE_MAX + 1) ** this.unbounded > WAYS_MAX) throw new Refused("it has too many ways to match one value (optional parts, ranges and alternatives that overlap, beside its unbounded repeats)");
+  }
+  alternation() {
+    const branches = [this.sequence()];
+    while (this.re[this.i] === "|") {
+      this.i++;
+      branches.push(this.sequence());
+    }
+    if (branches.length === 1) return branches[0];
+    const firsts = branches.map((b5) => b5.first);
+    const disjoint = firsts.every((f7) => f7 !== void 0) && new Set(firsts).size === firsts.length;
+    if (!disjoint) this.ways *= branches.length;
+    return { quantified: branches.some((b5) => b5.quantified), overlapping: !disjoint || branches.some((b5) => b5.overlapping) };
+  }
+  sequence() {
+    const piece = { quantified: false, overlapping: false };
+    let started2 = false;
+    while (this.i < this.re.length && this.re[this.i] !== "|" && this.re[this.i] !== ")") {
+      const term = this.term();
+      piece.quantified ||= term.quantified;
+      piece.overlapping ||= term.overlapping;
+      if (!started2) {
+        if (term.first !== void 0) piece.first = term.first;
+        started2 = true;
+      }
+    }
+    return piece;
+  }
+  /** One atom and its quantifier, if any. */
+  term() {
+    const atom = this.atom();
+    const q3 = /^(?:([*+?])|\{(\d+)(?:(,)(\d*))?\})\??/.exec(this.re.slice(this.i));
+    if (q3 === null) return atom;
+    this.i += q3[0].length;
+    const min = q3[1] === "+" ? 1 : q3[1] !== void 0 ? 0 : Number(q3[2]);
+    const max = q3[1] === "?" ? 1 : q3[1] !== void 0 ? Infinity : q3[3] === void 0 ? min : q3[4] === "" ? Infinity : Number(q3[4]);
+    const repeats = max >= 2;
+    if (repeats && atom.quantified) throw new Refused("it repeats a part that itself has a quantifier (like (a+)+ or (a?){20}), which can take exponential time");
+    if (repeats && atom.overlapping) throw new Refused("it repeats an alternation whose branches could match the same text (like (a|a)+ or (\\w|-)+), which can take exponential time; a character class such as [\\w-]+ matches the same");
+    if (max === Infinity) this.unbounded++;
+    else this.ways *= Math.min(max, MATCH_VALUE_MAX) - Math.min(min, MATCH_VALUE_MAX) + 1;
+    return { quantified: true, overlapping: atom.overlapping, ...min >= 1 && atom.first !== void 0 ? { first: atom.first } : {} };
+  }
+  atom() {
+    this.atoms++;
+    const re = this.re;
+    const c5 = re[this.i];
+    if (c5 === "(") {
+      if (re.startsWith("(?=", this.i) || re.startsWith("(?!", this.i) || re.startsWith("(?<=", this.i) || re.startsWith("(?<!", this.i)) {
+        throw new Refused("it uses a lookaround, which Prometheus's RE2 does not support");
+      }
+      if (re.startsWith("(?:", this.i)) this.i += 3;
+      else if (re.startsWith("(?<", this.i)) this.i = re.indexOf(">", this.i) + 1;
+      else if (re.startsWith("(?", this.i)) throw new Refused("it uses a group modifier, which Prometheus's RE2 does not support");
+      else this.i++;
+      const inner = this.alternation();
+      this.i++;
+      return inner;
+    }
+    if (c5 === "[") {
+      for (this.i++; this.i < re.length && re[this.i] !== "]"; this.i++) if (re[this.i] === "\\") this.i++;
+      this.i++;
+      return { quantified: false, overlapping: false };
+    }
+    if (c5 === "\\") {
+      const e6 = escapeChar(re, this.i);
+      this.i = e6.end;
+      return { quantified: false, overlapping: false, ...e6.char === void 0 ? {} : { first: e6.char } };
+    }
+    if (c5 === "." || c5 === "^" || c5 === "$") {
+      this.i++;
+      return { quantified: false, overlapping: false };
+    }
+    const char = String.fromCodePoint(re.codePointAt(this.i));
+    this.i += char.length;
+    return { quantified: false, overlapping: false, first: char };
+  }
+};
+function regexRisk(re) {
+  try {
+    new Shape(re).check();
+    return void 0;
+  } catch (error64) {
+    if (error64 instanceof Refused) return error64.message;
+    throw error64;
+  }
 }
 function parseMatcher(text2) {
   const m4 = MATCHER.exec(text2);
@@ -92980,7 +93083,8 @@ function parseMatcher(text2) {
     } catch (error64) {
       throw new Error(`${JSON.stringify(text2)}: the regular expression does not compile (${error64.message})`);
     }
-    if (nestedRepeat(value3)) throw new Error(`${JSON.stringify(text2)}: the regular expression repeats a group that itself repeats, which can take exponential time; rewrite it without the nesting`);
+    const risk = regexRisk(value3);
+    if (risk !== void 0) throw new Error(`${JSON.stringify(text2)}: the regular expression is refused: ${risk}`);
     return { label, op: op2, value: value3, re };
   }
   return { label, op: op2, value: value3 };
@@ -92993,9 +93097,9 @@ function matches(m4, labels) {
     case "!=":
       return v !== m4.value;
     case "=~":
-      return m4.re.test(v);
+      return m4.re.test(v.slice(0, MATCH_VALUE_MAX));
     case "!~":
-      return !m4.re.test(v);
+      return !m4.re.test(v.slice(0, MATCH_VALUE_MAX));
   }
 }
 function classify(rules, alert) {
@@ -94868,9 +94972,9 @@ var TEST_SMS_SUMMARY = "Test message. No emergency.";
 var ACTIONS = ["preflight", "test-call", "test-sms", "run", "check", "status", "escalate", "demote", "ack", "enable", "disable", "units"];
 var PHONE_ACTIONS = /* @__PURE__ */ new Set(["preflight", "test-call", "test-sms"]);
 var DECIDE = /* @__PURE__ */ new Set(["escalate", "demote", "ack"]);
-var Refused = class extends Error {
+var Refused2 = class extends Error {
 };
-var Usage = class extends Refused {
+var Usage = class extends Refused2 {
   constructor() {
     super(`usage: ${NIGHT_WATCH_USAGE}`);
   }
@@ -94905,9 +95009,9 @@ async function nightWatch(positional2, flags, deps) {
         return await decide(action, positional2[2], config2, deps);
     }
   } catch (error64) {
-    if (error64 instanceof Refused || error64 instanceof Failed) {
+    if (error64 instanceof Refused2 || error64 instanceof Failed) {
       for (const [i6, line] of error64.message.split("\n").entries()) deps.err(redactor3.apply(error64 instanceof Usage && i6 > 0 ? line : `wim night-watch: ${line}`));
-      return error64 instanceof Refused ? 2 : 1;
+      return error64 instanceof Refused2 ? 2 : 1;
     }
     if (error64 instanceof Interrupted) {
       log3("interrupted; exiting");
@@ -94940,15 +95044,15 @@ function checkUsage(positional2, flags) {
   const flagName = (k5) => `--${k5.replace(/[A-Z]/g, (c5) => `-${c5.toLowerCase()}`)}`;
   for (const [k5, v] of Object.entries(flags)) {
     if (v === void 0 || v === false) continue;
-    if (!allowed[action].includes(k5)) throw new Refused(`${flagName(k5)} is not an option of ${action}`);
+    if (!allowed[action].includes(k5)) throw new Refused2(`${flagName(k5)} is not an option of ${action}`);
   }
-  if (action === "units" && flags.launchd === flags.systemd) throw new Refused("units takes one of --launchd and --systemd");
+  if (action === "units" && flags.launchd === flags.systemd) throw new Refused2("units takes one of --launchd and --systemd");
   if (flags.attempts !== void 0) {
     const { min, max } = CALL_BOUNDS.attempts;
-    if (!/^\d{1,2}$/.test(flags.attempts) || Number(flags.attempts) < min || Number(flags.attempts) > max) throw new Refused(`--attempts takes a whole number from ${min} to ${max}`);
+    if (!/^\d{1,2}$/.test(flags.attempts) || Number(flags.attempts) < min || Number(flags.attempts) > max) throw new Refused2(`--attempts takes a whole number from ${min} to ${max}`);
   }
-  if (flags.summary !== void 0 && sanitizeSummary(flags.summary) === "") throw new Refused("--summary is empty");
-  if (DECIDE.has(action) && !/^[0-9a-f]{10}$/.test(positional2[2])) throw new Refused(`${JSON.stringify(positional2[2])} is not an incident id (10 hex digits, from wim night-watch status)`);
+  if (flags.summary !== void 0 && sanitizeSummary(flags.summary) === "") throw new Refused2("--summary is empty");
+  if (DECIDE.has(action) && !/^[0-9a-f]{10}$/.test(positional2[2])) throw new Refused2(`${JSON.stringify(positional2[2])} is not an incident id (10 hex digits, from wim night-watch status)`);
   return action;
 }
 async function loadConfig2(path2, deps) {
@@ -94956,12 +95060,12 @@ async function loadConfig2(path2, deps) {
   try {
     text2 = await deps.readFile(path2);
   } catch (error64) {
-    throw new Refused(`cannot read the config ${path2}: ${error64.code ?? error64.message}`);
+    throw new Refused2(`cannot read the config ${path2}: ${error64.code ?? error64.message}`);
   }
   try {
     return parseConfig(text2);
   } catch (error64) {
-    throw new Refused(`the config ${path2} is refused:
+    throw new Refused2(`the config ${path2} is refused:
 ${error64.message}`);
   }
 }
@@ -94976,7 +95080,7 @@ async function secretGetter(config2, deps, log3) {
       log3(`secret ${name}: from ${got.source} (${fp(got.value)})`);
       return got.value;
     } catch (error64) {
-      throw new Refused(error64.message);
+      throw new Refused2(error64.message);
     }
   }, { fp });
 }
@@ -94985,10 +95089,10 @@ async function phoneSecrets(config2, deps, log3) {
   const { toSecret, credentials } = config2.phone;
   const to = await get2(toSecret);
   log3.hide(to.slice(1));
-  if (!E164.test(to)) throw new Refused(`the secret ${toSecret} is not an E.164 number (${get2.fp(to)})`);
+  if (!E164.test(to)) throw new Refused2(`the secret ${toSecret} is not an E.164 number (${get2.fp(to)})`);
   const creds = { accountSid: await get2(credentials.accountSid), keySid: await get2(credentials.keySid), keySecret: await get2(credentials.keySecret) };
   const problem2 = credentialProblem(creds);
-  if (problem2 !== void 0) throw new Refused(`the Twilio credentials are malformed: ${problem2}`);
+  if (problem2 !== void 0) throw new Refused2(`the Twilio credentials are malformed: ${problem2}`);
   return { to, creds, fp: get2.fp };
 }
 async function perform(action, config2, flags, deps, log3) {
@@ -95062,14 +95166,14 @@ async function preflight(provider, from, smsFrom, log3) {
 async function stateDirOf(config2, deps) {
   const dir = expandHome(config2.stateDir, deps.home ?? homedir());
   const problem2 = await stateDirProblem(dir, "uid" in deps ? deps.uid : process.getuid?.());
-  if (problem2 !== void 0) throw new Refused(`the state directory ${dir} is refused: ${problem2}`);
+  if (problem2 !== void 0) throw new Refused2(`the state directory ${dir} is refused: ${problem2}`);
   return dir;
 }
 async function localSession(config2, deps) {
   const to = config2.session?.to;
-  if (to === void 0) throw new Refused("the config names no session (session.to)");
+  if (to === void 0) throw new Refused2("the config names no session (session.to)");
   const got = await deps.local?.(to) ?? { problem: "this wim cannot reach a mesh" };
-  if ("problem" in got) throw new Refused(`session ${to}: ${got.problem}`);
+  if ("problem" in got) throw new Refused2(`session ${to}: ${got.problem}`);
   return { ...got, address: to };
 }
 async function runWatch(config2, configPath2, flags, deps, log3) {
@@ -95113,14 +95217,14 @@ async function runWatch(config2, configPath2, flags, deps, log3) {
     for (const s3 of config2.sources) {
       if (s3.type !== "alertmanager-webhook") continue;
       const token = secrets.get(s3.tokenSecret);
-      if (token.length < MIN_SECRET_LENGTH || !/^[\x21-\x7e]+$/.test(token)) throw new Refused(`source ${s3.name}: the secret ${s3.tokenSecret} must hold at least ${MIN_SECRET_LENGTH} printable ASCII characters, with no spaces`);
+      if (token.length < MIN_SECRET_LENGTH || !/^[\x21-\x7e]+$/.test(token)) throw new Refused2(`source ${s3.name}: the secret ${s3.tokenSecret} must hold at least ${MIN_SECRET_LENGTH} printable ASCII characters, with no spaces`);
       const set2 = new WebhookSet(s3.name, s3.staleMinutes * 6e4, log3);
       let tls3;
       if (s3.tls !== void 0) {
         try {
           tls3 = { cert: await deps.readFile(s3.tls.certPath), key: await deps.readFile(s3.tls.keyPath) };
         } catch (error64) {
-          throw new Refused(`source ${s3.name}: cannot read its TLS files: ${error64.code ?? error64.message}`);
+          throw new Refused2(`source ${s3.name}: cannot read its TLS files: ${error64.code ?? error64.message}`);
         }
       }
       const l3 = await listenWebhook(set2, s3.listen, token, deps.now, tls3);
@@ -95168,9 +95272,9 @@ async function check3(config2, flags, deps) {
   try {
     samples = JSON.parse(await deps.readFile(flags.alerts));
   } catch (error64) {
-    throw new Refused(`cannot read the sample alerts ${flags.alerts}: ${error64.code ?? error64.message}`);
+    throw new Refused2(`cannot read the sample alerts ${flags.alerts}: ${error64.code ?? error64.message}`);
   }
-  if (!Array.isArray(samples)) throw new Refused(`${flags.alerts} must hold a JSON list of {"source", "labels", "value", "summary"} objects`);
+  if (!Array.isArray(samples)) throw new Refused2(`${flags.alerts} must hold a JSON list of {"source", "labels", "value", "summary"} objects`);
   const rules = compileRules(config2);
   for (const [i6, raw] of samples.entries()) {
     const s3 = typeof raw === "object" && raw !== null ? raw : {};
@@ -95223,7 +95327,7 @@ async function grant(action, config2, deps) {
     return 0;
   }
   const why = deps.notPerson === void 0 ? "this wim cannot tell" : deps.notPerson();
-  if (why !== void 0) throw new Refused(`only the person can enable night watch, at a terminal: ${why}`);
+  if (why !== void 0) throw new Refused2(`only the person can enable night watch, at a terminal: ${why}`);
   const cap = await enable(dir, name, deps.now());
   deps.out(`night watch may now start turns in ${address}: at most ${cap.perHour} an hour and ${cap.perDay} a day; any earlier grant is replaced`);
   return 0;
@@ -141250,19 +141354,19 @@ function desktopDir(c5) {
   if (c5.platform === "win32") return c5.path.join(c5.env["APPDATA"] || c5.path.join(c5.homedir, "AppData", "Roaming"), "Claude");
   return c5.path.join(c5.env["XDG_CONFIG_HOME"] || c5.path.join(c5.homedir, ".config"), "Claude");
 }
-var Refused2 = class extends Error {
+var Refused3 = class extends Error {
 };
 var isObject4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function objectAt(parent, key3, where) {
   if (parent[key3] === void 0) parent[key3] = {};
   const value3 = parent[key3];
-  if (!isObject4(value3)) throw new Refused2(`${where} is not an object`);
+  if (!isObject4(value3)) throw new Refused3(`${where} is not an object`);
   return value3;
 }
 function listAt(parent, key3, where) {
   if (parent[key3] === void 0) parent[key3] = [];
   const value3 = parent[key3];
-  if (!Array.isArray(value3)) throw new Refused2(`${where} is not a list`);
+  if (!Array.isArray(value3)) throw new Refused3(`${where} is not a list`);
   return value3;
 }
 function editServer(doc, want) {
@@ -141272,7 +141376,7 @@ function editServer(doc, want) {
     servers[SERVER] = want;
     return "adds the worldinmotion MCP server";
   }
-  if (!isObject4(have)) throw new Refused2(`mcpServers.${SERVER} is not an object`);
+  if (!isObject4(have)) throw new Refused3(`mcpServers.${SERVER} is not an object`);
   const before = structuredClone(have);
   have["command"] = want["command"];
   have["args"] = want["args"];
@@ -141318,14 +141422,14 @@ var configOps = { lstat: (path2) => fs19.lstat(path2), open: openNoFollow, write
 async function readConfig2(path2) {
   const facts = await configOps.lstat(path2).catch((error64) => {
     if (error64.code === "ENOENT") return void 0;
-    throw new Refused2(`it cannot be read (${error64.code})`);
+    throw new Refused3(`it cannot be read (${error64.code})`);
   });
   if (facts === void 0) return { text: "", mode: 384, exists: false };
-  if (facts.isSymbolicLink()) throw new Refused2("it is a symbolic link");
-  if (!facts.isFile()) throw new Refused2("it is not a regular file");
-  if (facts.size > CONFIG_MAX) throw new Refused2(`it is larger than ${CONFIG_MAX} bytes`);
+  if (facts.isSymbolicLink()) throw new Refused3("it is a symbolic link");
+  if (!facts.isFile()) throw new Refused3("it is not a regular file");
+  if (facts.size > CONFIG_MAX) throw new Refused3(`it is larger than ${CONFIG_MAX} bytes`);
   const handle = await configOps.open(path2, constants8.O_RDONLY | noFollow(constants8));
-  if (handle === void 0) throw new Refused2("it cannot be opened, or it changed while it was read");
+  if (handle === void 0) throw new Refused3("it cannot be opened, or it changed while it was read");
   try {
     return { text: await handle.readFile("utf8"), mode: facts.mode & 511, exists: true };
   } finally {
@@ -141344,9 +141448,9 @@ function editJson(read, plan) {
   try {
     doc = body2.trim() === "" ? {} : JSON.parse(body2);
   } catch (error64) {
-    throw new Refused2(`it is not valid JSON (${error64.message}); a file with comments is edited by hand`);
+    throw new Refused3(`it is not valid JSON (${error64.message}); a file with comments is edited by hand`);
   }
-  if (!isObject4(doc)) throw new Refused2("it does not hold a JSON object");
+  if (!isObject4(doc)) throw new Refused3("it does not hold a JSON object");
   const what2 = [];
   if (plan.version === true && doc["version"] === void 0) doc["version"] = 1;
   if (plan.server !== void 0) what2.push(editServer(doc, plan.server) ?? "");
@@ -141374,7 +141478,7 @@ function editToml(read, s3) {
   try {
     doc = parse4(read.text);
   } catch (error64) {
-    throw new Refused2(`it is not valid TOML (${error64.message.split("\n")[0]})`);
+    throw new Refused3(`it is not valid TOML (${error64.message.split("\n")[0]})`);
   }
   const have = objectAt(structuredClone(doc), "mcp_servers", "mcp_servers")[SERVER];
   const want = JSON.parse(canon2(doc));
@@ -141388,7 +141492,7 @@ function editToml(read, s3) {
     text2 = `${read.text}${gap}${block2}`;
     what2 = "adds the worldinmotion MCP server";
   } else {
-    if (!isObject4(have)) throw new Refused2(`mcp_servers.${SERVER} is not a table`);
+    if (!isObject4(have)) throw new Refused3(`mcp_servers.${SERVER} is not a table`);
     const entry = servers[SERVER];
     entry["command"] = s3.command;
     entry["args"] = s3.args;
@@ -141396,7 +141500,7 @@ function editToml(read, s3) {
     if (canon2(want) === canon2(doc)) return void 0;
     const lines = read.text.split("\n");
     const at = lines.findIndex((l3) => header2("").test(l3));
-    if (at < 0) throw new Refused2(`mcp_servers.${SERVER} is not written as a [mcp_servers.${SERVER}] table`);
+    if (at < 0) throw new Refused3(`mcp_servers.${SERVER} is not written as a [mcp_servers.${SERVER}] table`);
     setKey2(lines, at, "command", s3.command);
     setKey2(lines, at, "args", s3.args);
     const envAt = lines.findIndex((l3) => header2("\\.\\s*env\\s*").test(l3));
@@ -141411,7 +141515,7 @@ function editToml(read, s3) {
   } catch {
     after = void 0;
   }
-  if (canon2(after) !== canon2(want)) throw new Refused2(`setup cannot change mcp_servers.${SERVER} in the form it is written in`);
+  if (canon2(after) !== canon2(want)) throw new Refused3(`setup cannot change mcp_servers.${SERVER} in the form it is written in`);
   return { text: text2, what: [what2] };
 }
 function lineDiff(before, after) {
@@ -141459,7 +141563,7 @@ async function write(path2, text2, read, backup) {
     await configOps.writeAtomic(path2, text2, realFsEnv, read.mode);
   } catch (error64) {
     if (copied) await fs19.rm(backup, { force: true });
-    throw new Refused2(`it could not be written (${error64.code ?? error64.message})`);
+    throw new Refused3(`it could not be written (${error64.code ?? error64.message})`);
   }
 }
 async function oneFile(c5, title, plan) {
@@ -141477,13 +141581,13 @@ async function oneFile(c5, title, plan) {
       io.out(`Skipped: ${plan.path} is unchanged.`);
       return "skipped";
     }
-    if ((await readConfig2(plan.path)).text !== read.text) throw new Refused2("it changed while the diff was shown; run `wim setup` again");
+    if ((await readConfig2(plan.path)).text !== read.text) throw new Refused3("it changed while the diff was shown; run `wim setup` again");
     const backup = read.exists ? backupPath(plan.path, c5.now()) : void 0;
     await write(plan.path, edit.text, read, backup);
     io.out(`Written.${backup === void 0 ? "" : ` The original is kept at ${backup}.`}`);
     return "written";
   } catch (error64) {
-    if (!(error64 instanceof Refused2)) throw error64;
+    if (!(error64 instanceof Refused3)) throw error64;
     io.out(`${title}: ${plan.path} is left as it is: ${sanitizeForDisplay(error64.message)}. docs/peers.md shows the entries to add by hand.`);
     return "refused";
   }

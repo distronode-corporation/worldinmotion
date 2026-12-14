@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { classify, matches, nestedRepeat, parseMatcher, type Alert, type Rule } from "../src/matchers.ts";
+import { classify, MATCH_VALUE_MAX, matches, parseMatcher, regexRisk, type Alert, type Rule } from "../src/matchers.ts";
 
 const alert = (labels: Record<string, string>, extra: Partial<Alert> = {}): Alert => ({
   key: "k",
@@ -35,14 +35,50 @@ describe("parseMatcher", () => {
 });
 
 describe("matches", () => {
-  it("refuses a regex that repeats a repeating group, and keeps the ordinary shapes", () => {
-    for (const re of ["(a+)+", "(\\d*,)*", "((a)+)+", "(?:a|b+){2,}", "(x[a-z]?)+", "(a{2,})*", "(a+){10}", "([\\]x]+)+"]) {
-      expect(nestedRepeat(re), re).toBe(true);
+  it("refuses a repeat of a part that has a quantifier, or of an alternation whose branches overlap, and keeps the ordinary shapes", () => {
+    for (const re of ["(a+)+", "(\\d*,)*", "((a)+)+", "(?:a|b+){2,}", "(x[a-z]?)+", "(a{2,})*", "(a+){10}", "([\\]x]+)+", "(a|a)+", "(\\w|\\d)+", "(.|\\s)*x", "(\\w|-)+", "(?:ab|ac)*", "(?:a|)+", "(?:x|\\x78)+", "(?:a|\\u0061){2}", "(?:\\.|\\x2e)+"]) {
+      expect(regexRisk(re), re).toMatch(/^it repeats (a part that itself has a quantifier|an alternation whose branches could match the same text)/);
     }
-    for (const re of ["(ab)+", "api|web", "[(a+)]+", "\\(a+\\)+", "(?:prod|staging)-[0-9]+", "(a+)", "(a+){1}", "(?<n>a)+", "x+(y)?"]) {
-      expect(nestedRepeat(re), re).toBe(false);
+    for (const re of ["(ab)+", "api|web", "[(a+)]+", "\\(a+\\)+", "(?:prod|staging)-[0-9]+", "(a+)", "(a+){1}", "(?<n>a)+", "x+(y)?", "(?:db|cache|web)+", "[\\w-]+", "(a+)?", ".*-prod-.*", "(?:a|b|c){3}", "\\u{1F600}+", "crit.*|page.*"]) {
+      expect(regexRisk(re), re).toBeUndefined();
     }
-    expect(() => parseMatcher('x=~"(a+)+"')).toThrow('"x=~\\"(a+)+\\"": the regular expression repeats a group that itself repeats, which can take exponential time; rewrite it without the nesting');
+    expect(() => parseMatcher('x=~"(a+)+"')).toThrow('"x=~\\"(a+)+\\"": the regular expression is refused: it repeats a part that itself has a quantifier (like (a+)+ or (a?){20}), which can take exponential time');
+    expect(() => parseMatcher('x=~"(\\\\w|-)+"')).toThrow("a character class such as [\\w-]+ matches the same");
+  });
+
+  it("refuses more than two unbounded repeats, too many ways to match, lookarounds and backreferences", () => {
+    for (const re of [".*.*.*x", ".*.*.*.*.*x", ".*.*.*.*.*.*x", "a*b*c*", "\\w+-\\w+-\\w+", "a{2,}b{2,}c+"]) expect(regexRisk(re), re).toMatch(/^it has \d unbounded repeats \(\*, \+ or \{n,\}\), and at most 2 are allowed$/);
+    for (const re of [".*.*x", "\\w+-\\w+", ".{0,4096}x"]) expect(regexRisk(re), re).toBeUndefined();
+    // Two unbounded repeats leave no room for other choices; one leaves plenty.
+    for (const re of [".*a?b?c?.*", "a?".repeat(20) + "a".repeat(20), "(?:a|a)".repeat(20), ".{0,64}".repeat(4) + "x", ".{0,4096}.{0,4096}x", "a?".repeat(14) + ".*"]) expect(regexRisk(re), re).toMatch(/^it has too many ways to match one value/);
+    for (const re of [".*-?prod", ".*-?.*", "a?".repeat(16) + "a".repeat(16), "(?:a|aa)x", ".{0,1024}.*x"]) expect(regexRisk(re), re).toBeUndefined();
+    for (const re of ["(?=a)a", "(?!a)b", "(?<=a)b", "(?<!a)b"]) expect(regexRisk(re), re).toBe("it uses a lookaround, which Prometheus's RE2 does not support");
+    for (const re of ["(a)\\1", "(?<n>a)\\k<n>"]) expect(regexRisk(re), re).toMatch(/^it uses a backreference/);
+  });
+
+  it("refuses at load, or matches a hostile 128-character value within 50 ms, each shape that backtracks", () => {
+    const shapes = ["(a|a)+", "(\\w|\\d)+", "(.|\\s)*x", ".*.*.*.*.*x", ".*.*.*.*.*.*x", "(a+)+", "(a{1,3})+", "(?:a?){20}a{20}", ".*.*x", "\\w*\\w*x", "(?:a|b)*a*x", "a?".repeat(20) + "a".repeat(20), "a?".repeat(16) + "a".repeat(16), ".{0,64}".repeat(4) + "x", "(?:a|a)".repeat(18) + "x"];
+    for (const re of shapes) {
+      let m;
+      try {
+        m = parseMatcher(`v=~"${re.replace(/\\/g, "\\\\")}"`);
+      } catch (error) {
+        expect((error as Error).message, re).toContain("the regular expression is refused");
+        continue;
+      }
+      for (const value of ["a".repeat(128), "1".repeat(127) + "!", " ".repeat(128)]) {
+        const t = performance.now();
+        matches(m, { v: value });
+        expect(performance.now() - t, `${re} on ${value.slice(0, 4)}...`).toBeLessThan(50);
+      }
+    }
+  });
+
+  it("matches a regular expression against the first MATCH_VALUE_MAX characters of a value only", () => {
+    const m = parseMatcher('v=~"a*"');
+    expect(matches(m, { v: "a".repeat(MATCH_VALUE_MAX) + "b" })).toBe(true);
+    expect(matches(parseMatcher('v!~"a*"'), { v: "a".repeat(MATCH_VALUE_MAX) + "b" })).toBe(false);
+    expect(matches(parseMatcher('v="aa"'), { v: "aab" })).toBe(false);
   });
 
   it("anchors a regex to the whole value, as Prometheus does", () => {
