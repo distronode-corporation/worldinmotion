@@ -28,6 +28,7 @@
     "@worldinmotion/agent": "1.2.1",
     "@worldinmotion/alerts": "1.2.1",
     "@worldinmotion/bot": "1.2.1",
+    "@worldinmotion/nightwatch": "1.2.1",
     "@worldinmotion/ci": "1.2.1",
     "@worldinmotion/protocol": "1.2.1",
     "@worldinmotion/relay-node": "1.2.1",

@@ -2315,7 +2315,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls3 = __require("tls");
-    var { randomBytes: randomBytes8, createHash: createHash12 } = __require("crypto");
+    var { randomBytes: randomBytes9, createHash: createHash13 } = __require("crypto");
     var { Duplex, Readable: Readable9 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2869,7 +2869,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key3 = randomBytes8(16).toString("base64");
+      const key3 = randomBytes9(16).toString("base64");
       const request2 = isSecure ? https2.request : http3.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -3012,7 +3012,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest2 = createHash12("sha1").update(key3 + GUID).digest("base64");
+        const digest2 = createHash13("sha1").update(key3 + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest2) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -3397,7 +3397,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter2 = __require("events");
     var http3 = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash12 } = __require("crypto");
+    var { createHash: createHash13 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3707,7 +3707,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest2 = createHash12("sha1").update(key3 + GUID).digest("base64");
+        const digest2 = createHash13("sha1").update(key3 + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -4838,7 +4838,7 @@ var LazyJsonString;
 var init_lazy_json = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/serde/lazy-json.js"() {
     LazyJsonString = function LazyJsonString2(val) {
-      const str3 = Object.assign(new String(val), {
+      const str4 = Object.assign(new String(val), {
         deserializeJSON() {
           return JSON.parse(String(val));
         },
@@ -4849,7 +4849,7 @@ var init_lazy_json = __esm({
           return String(val);
         }
       });
-      return str3;
+      return str4;
     };
     LazyJsonString.from = (object3) => {
       if (object3 && typeof object3 === "object" && (object3 instanceof LazyJsonString || "deserializeJSON" in object3)) {
@@ -10098,7 +10098,7 @@ function toBase642(_input) {
   if (!isArrayLike && !isUint8Array) {
     throw new Error("@smithy/util-base64: toBase64 encoder function only accepts string | Uint8Array.");
   }
-  let str3 = "";
+  let str4 = "";
   for (let i6 = 0; i6 < input2.length; i6 += 3) {
     let bits = 0;
     let bitLength = 0;
@@ -10110,11 +10110,11 @@ function toBase642(_input) {
     bits <<= bitClusterCount * bitsPerLetter - bitLength;
     for (let k5 = 1; k5 <= bitClusterCount; k5++) {
       const offset = (bitClusterCount - k5) * bitsPerLetter;
-      str3 += alphabetByValue[(bits & maxLetterValue << offset) >> offset];
+      str4 += alphabetByValue[(bits & maxLetterValue << offset) >> offset];
     }
-    str3 += "==".slice(0, 4 - bitClusterCount);
+    str4 += "==".slice(0, 4 - bitClusterCount);
   }
-  return str3;
+  return str4;
 }
 var init_toBase64_browser = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/serde/util-base64/toBase64.browser.js"() {
@@ -10980,11 +10980,11 @@ var init_collect_stream_body = __esm({
 });
 
 // ../../node_modules/@smithy/core/dist-es/submodules/protocols/extended-encode-uri-component.js
-function extendedEncodeURIComponent(str3) {
-  if (/^[\w.~-]+$/.test(str3)) {
-    return str3;
+function extendedEncodeURIComponent(str4) {
+  if (/^[\w.~-]+$/.test(str4)) {
+    return str4;
   }
-  return encodeURIComponent(str3).replace(/[!'()*]/g, function(c5) {
+  return encodeURIComponent(str4).replace(/[!'()*]/g, function(c5) {
     return "%" + c5.charCodeAt(0).toString(16).toUpperCase();
   });
 }
@@ -14085,7 +14085,7 @@ function contentLengthMiddleware(bodyLengthChecker) {
     const request2 = args.request;
     if (HttpRequest.isInstance(request2)) {
       const { body: body2, headers } = request2;
-      if (body2 && Object.keys(headers).map((str3) => str3.toLowerCase()).indexOf(CONTENT_LENGTH_HEADER) === -1) {
+      if (body2 && Object.keys(headers).map((str4) => str4.toLowerCase()).indexOf(CONTENT_LENGTH_HEADER) === -1) {
         try {
           const length2 = bodyLengthChecker(body2);
           if (length2 != null) {
@@ -16291,7 +16291,7 @@ var init_recursionDetectionMiddleware = __esm({
           invokeStore ??= await InvokeStore.getInstanceAsync();
           const traceIdFromInvokeStore = invokeStore?.getXRayTraceId();
           const traceId = traceIdFromInvokeStore ?? traceIdFromEnv;
-          const nonEmptyString2 = (str3) => typeof str3 === "string" && str3.length > 0;
+          const nonEmptyString2 = (str4) => typeof str4 === "string" && str4.length > 0;
           if (nonEmptyString2(functionName) && nonEmptyString2(traceId)) {
             request2.headers[X_AMZN_TRACE_ID] = traceId;
           }
@@ -19737,7 +19737,7 @@ var require_dist_cjs2 = __commonJS({
 var validate2, parse3, build;
 var init_arn = __esm({
   "../../node_modules/@aws-sdk/core/dist-es/submodules/util/util-arn-parser/arn.js"() {
-    validate2 = (str3) => typeof str3 === "string" && str3.indexOf("arn:") === 0 && str3.split(":").length >= 6;
+    validate2 = (str4) => typeof str4 === "string" && str4.indexOf("arn:") === 0 && str4.split(":").length >= 6;
     parse3 = (arn) => {
       const segments = arn.split(":");
       if (segments.length < 6 || segments[0] !== "arn") {
@@ -20577,7 +20577,7 @@ var init_AwsSdkSigV4ASigner = __esm({
 var getArrayForCommaSeparatedString;
 var init_getArrayForCommaSeparatedString = __esm({
   "../../node_modules/@aws-sdk/core/dist-es/submodules/httpAuthSchemes/utils/getArrayForCommaSeparatedString.js"() {
-    getArrayForCommaSeparatedString = (str3) => typeof str3 === "string" && str3.length > 0 ? str3.split(",").map((item) => item.trim()) : [];
+    getArrayForCommaSeparatedString = (str4) => typeof str4 === "string" && str4.length > 0 ? str4.split(",").map((item) => item.trim()) : [];
   }
 });
 
@@ -21462,7 +21462,7 @@ var require_dist_cjs6 = __commonJS({
 // ../../node_modules/@smithy/credential-provider-imds/dist-cjs/index.js
 var require_dist_cjs7 = __commonJS({
   "../../node_modules/@smithy/credential-provider-imds/dist-cjs/index.js"(exports) {
-    var { ProviderError: ProviderError2, CredentialsProviderError: CredentialsProviderError2, loadConfig: loadConfig6 } = (init_config2(), __toCommonJS(config_exports));
+    var { ProviderError: ProviderError3, CredentialsProviderError: CredentialsProviderError2, loadConfig: loadConfig7 } = (init_config2(), __toCommonJS(config_exports));
     var node_http = __require("node:http");
     var { parseUrl: parseUrl2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var isImdsCredentials = (arg) => Boolean(arg) && typeof arg === "object" && typeof arg.AccessKeyId === "string" && typeof arg.SecretAccessKey === "string" && typeof arg.Token === "string" && typeof arg.Expiration === "string";
@@ -21484,17 +21484,17 @@ var require_dist_cjs7 = __commonJS({
           hostname: options.hostname?.replace(/^\[(.+)\]$/, "$1")
         });
         req.on("error", (err) => {
-          reject(Object.assign(new ProviderError2("Unable to connect to instance metadata service"), err));
+          reject(Object.assign(new ProviderError3("Unable to connect to instance metadata service"), err));
           req.destroy();
         });
         req.on("timeout", () => {
-          reject(new ProviderError2("TimeoutError from instance metadata service"));
+          reject(new ProviderError3("TimeoutError from instance metadata service"));
           req.destroy();
         });
         req.on("response", (res) => {
           const { statusCode = 400 } = res;
           if (statusCode < 200 || 300 <= statusCode) {
-            reject(Object.assign(new ProviderError2("Error response received from instance metadata service"), { statusCode }));
+            reject(Object.assign(new ProviderError3("Error response received from instance metadata service"), { statusCode }));
             req.destroy();
           }
           const chunks = [];
@@ -21620,9 +21620,9 @@ var require_dist_cjs7 = __commonJS({
       default: EndpointMode.IPv4
     };
     var getInstanceMetadataEndpoint = async () => parseUrl2(await getFromEndpointConfig() || await getFromEndpointModeConfig());
-    var getFromEndpointConfig = async () => loadConfig6(ENDPOINT_CONFIG_OPTIONS)();
+    var getFromEndpointConfig = async () => loadConfig7(ENDPOINT_CONFIG_OPTIONS)();
     var getFromEndpointModeConfig = async () => {
-      const endpointMode = await loadConfig6(ENDPOINT_MODE_CONFIG_OPTIONS)();
+      const endpointMode = await loadConfig7(ENDPOINT_MODE_CONFIG_OPTIONS)();
       switch (endpointMode) {
         case EndpointMode.IPv4:
           return Endpoint.IPv4;
@@ -21685,7 +21685,7 @@ For more information, please visit: ` + STATIC_STABILITY_DOC_URL);
         if (isImdsV1Fallback) {
           let fallbackBlockedFromProfile = false;
           let fallbackBlockedFromProcessEnv = false;
-          const configValue = await loadConfig6({
+          const configValue = await loadConfig7({
             environmentVariableSelector: (env4) => {
               const envValue = env4[AWS_EC2_METADATA_V1_DISABLED];
               fallbackBlockedFromProcessEnv = !!envValue && envValue !== "false";
@@ -22736,9 +22736,9 @@ var require_dist_cjs9 = __commonJS({
     }
     async function getCredentials(response, logger2) {
       const stream = sdkStreamMixin3(response.body);
-      const str3 = await stream.transformToString();
+      const str4 = await stream.transformToString();
       if (response.statusCode === 200) {
-        const parsed2 = JSON.parse(str3);
+        const parsed2 = JSON.parse(str4);
         if (typeof parsed2.AccessKeyId !== "string" || typeof parsed2.SecretAccessKey !== "string" || typeof parsed2.Token !== "string" || typeof parsed2.Expiration !== "string") {
           throw new CredentialsProviderError2("HTTP credential provider response not of the required format, an object matching: { AccessKeyId: string, SecretAccessKey: string, Token: string, Expiration: string(rfc3339) }", { logger: logger2 });
         }
@@ -22752,7 +22752,7 @@ var require_dist_cjs9 = __commonJS({
       if (response.statusCode >= 400 && response.statusCode < 500) {
         let parsedBody = {};
         try {
-          parsedBody = JSON.parse(str3);
+          parsedBody = JSON.parse(str4);
         } catch (e6) {
         }
         throw Object.assign(new CredentialsProviderError2(`Server responded with status: ${response.statusCode}`, { logger: logger2 }), {
@@ -23627,17 +23627,17 @@ function writeTag(tagValue, innerValue) {
   writeUntypedValue(innerValue);
 }
 function writeNumericValue(nv2) {
-  let str3 = nv2.string;
+  let str4 = nv2.string;
   let expOffset = BigInt(0);
-  const eIndex = str3.search(/[eE]/);
+  const eIndex = str4.search(/[eE]/);
   if (eIndex !== -1) {
-    expOffset = BigInt(str3.slice(eIndex + 1));
-    str3 = str3.slice(0, eIndex);
+    expOffset = BigInt(str4.slice(eIndex + 1));
+    str4 = str4.slice(0, eIndex);
   }
-  const decimalIndex = str3.indexOf(".");
-  const fractionDigits = decimalIndex === -1 ? 0 : str3.length - decimalIndex - 1;
+  const decimalIndex = str4.indexOf(".");
+  const fractionDigits = decimalIndex === -1 ? 0 : str4.length - decimalIndex - 1;
   const exponent = expOffset - BigInt(fractionDigits);
-  const mantissa = BigInt(str3.replace(".", ""));
+  const mantissa = BigInt(str4.replace(".", ""));
   ensure(9);
   buf[cursor++] = 196;
   encodeHeader(majorList, 2);
@@ -25657,9 +25657,9 @@ var init_QueryShapeSerializer = __esm({
         if (this.buffer === void 0) {
           throw new Error("@aws-sdk/core/protocols - QuerySerializer cannot flush with nothing written to buffer.");
         }
-        const str3 = this.buffer;
+        const str4 = this.buffer;
         delete this.buffer;
-        return str3;
+        return str4;
       }
       getKey(memberName, xmlName, ec2QueryName, keySource) {
         const { ec2, capitalizeKeys } = this.settings;
@@ -25955,9 +25955,9 @@ var init_XmlShapeSerializer = __esm({
           return bytes3;
         }
         if (this.stringBuffer !== void 0) {
-          const str3 = this.stringBuffer;
+          const str4 = this.stringBuffer;
           delete this.stringBuffer;
-          return str3;
+          return str4;
         }
         const buffer = this.buffer;
         if (this.settings.xmlNamespace) {
@@ -30722,7 +30722,7 @@ var require_dist_cjs14 = __commonJS({
     var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2 } = (init_config2(), __toCommonJS(config_exports));
     var { HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
-    var { createHash: createHash12, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
+    var { createHash: createHash13, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
     var { promises } = __require("node:fs");
     var { homedir: homedir4 } = __require("node:os");
     var { dirname: dirname12, join: join29 } = __require("node:path");
@@ -30893,7 +30893,7 @@ var require_dist_cjs14 = __commonJS({
       getTokenFilePath() {
         const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join29(homedir4(), ".aws", "login", "cache");
         const loginSessionBytes = Buffer.from(this.loginSession, "utf8");
-        const loginSessionSha256 = createHash12("sha256").update(loginSessionBytes).digest("hex");
+        const loginSessionSha256 = createHash13("sha256").update(loginSessionBytes).digest("hex");
         return join29(directory, `${loginSessionSha256}.json`);
       }
       derToRawSignature(derSignature) {
@@ -31621,7 +31621,7 @@ var require_dist_cjs20 = __commonJS({
     var { Command: $Command } = (init_client2(), __toCommonJS(client_exports));
     exports.$Command = $Command;
     exports.__Client = Client3;
-    var { resolveDefaultsModeConfig: resolveDefaultsModeConfig2, loadConfig: loadConfig6, NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS: NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS2, NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS: NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS2, NODE_REGION_CONFIG_OPTIONS: NODE_REGION_CONFIG_OPTIONS2, NODE_REGION_CONFIG_FILE_OPTIONS: NODE_REGION_CONFIG_FILE_OPTIONS2, resolveRegionConfig: resolveRegionConfig2 } = (init_config2(), __toCommonJS(config_exports));
+    var { resolveDefaultsModeConfig: resolveDefaultsModeConfig2, loadConfig: loadConfig7, NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS: NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS2, NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS: NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS2, NODE_REGION_CONFIG_OPTIONS: NODE_REGION_CONFIG_OPTIONS2, NODE_REGION_CONFIG_FILE_OPTIONS: NODE_REGION_CONFIG_FILE_OPTIONS2, resolveRegionConfig: resolveRegionConfig2 } = (init_config2(), __toCommonJS(config_exports));
     var { BinaryDecisionDiagram: BinaryDecisionDiagram2, EndpointCache: EndpointCache2, decideEndpoint: decideEndpoint2, customEndpointFunctions: customEndpointFunctions2, resolveEndpointConfig: resolveEndpointConfig2, getEndpointPlugin: getEndpointPlugin2 } = (init_endpoints(), __toCommonJS(endpoints_exports));
     var { eventStreamSerdeProvider: eventStreamSerdeProvider3, resolveEventStreamSerdeConfig: resolveEventStreamSerdeConfig2 } = (init_event_streams(), __toCommonJS(event_streams_exports));
     var { parseUrl: parseUrl2, getHttpHandlerExtensionConfiguration: getHttpHandlerExtensionConfiguration2, resolveHttpHandlerRuntimeConfig: resolveHttpHandlerRuntimeConfig2, getContentLengthPlugin: getContentLengthPlugin2 } = (init_protocols(), __toCommonJS(protocols_exports));
@@ -34662,7 +34662,7 @@ var require_dist_cjs20 = __commonJS({
         ...config2,
         runtime: "node",
         defaultsMode,
-        authSchemePreference: config2?.authSchemePreference ?? loadConfig6(NODE_AUTH_SCHEME_PREFERENCE_OPTIONS2, loaderConfig),
+        authSchemePreference: config2?.authSchemePreference ?? loadConfig7(NODE_AUTH_SCHEME_PREFERENCE_OPTIONS2, loaderConfig),
         bodyLengthChecker: config2?.bodyLengthChecker ?? calculateBodyLength2,
         credentialDefaultProvider: config2?.credentialDefaultProvider ?? defaultProvider,
         defaultUserAgentProvider: config2?.defaultUserAgentProvider ?? createDefaultUserAgentProvider2({ serviceId: clientSharedValues.serviceId, clientVersion: packageInfo.version }),
@@ -34686,20 +34686,20 @@ var require_dist_cjs20 = __commonJS({
             signer: new HttpBearerAuthSigner2()
           }
         ],
-        maxAttempts: config2?.maxAttempts ?? loadConfig6(NODE_MAX_ATTEMPT_CONFIG_OPTIONS2, config2),
-        region: config2?.region ?? loadConfig6(NODE_REGION_CONFIG_OPTIONS2, { ...NODE_REGION_CONFIG_FILE_OPTIONS2, ...loaderConfig }),
+        maxAttempts: config2?.maxAttempts ?? loadConfig7(NODE_MAX_ATTEMPT_CONFIG_OPTIONS2, config2),
+        region: config2?.region ?? loadConfig7(NODE_REGION_CONFIG_OPTIONS2, { ...NODE_REGION_CONFIG_FILE_OPTIONS2, ...loaderConfig }),
         requestHandler: NodeHttp2Handler.create(config2?.requestHandler ?? (async () => ({
           ...await defaultConfigProvider(),
           disableConcurrentStreams: true
         }))),
-        retryMode: config2?.retryMode ?? loadConfig6({
+        retryMode: config2?.retryMode ?? loadConfig7({
           ...NODE_RETRY_MODE_CONFIG_OPTIONS2,
           default: async () => (await defaultConfigProvider()).retryMode || DEFAULT_RETRY_MODE2
         }, config2),
         streamCollector: config2?.streamCollector ?? streamCollector7,
-        useDualstackEndpoint: config2?.useDualstackEndpoint ?? loadConfig6(NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS2, loaderConfig),
-        useFipsEndpoint: config2?.useFipsEndpoint ?? loadConfig6(NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS2, loaderConfig),
-        userAgentAppId: config2?.userAgentAppId ?? loadConfig6(NODE_APP_ID_CONFIG_OPTIONS2, loaderConfig)
+        useDualstackEndpoint: config2?.useDualstackEndpoint ?? loadConfig7(NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS2, loaderConfig),
+        useFipsEndpoint: config2?.useFipsEndpoint ?? loadConfig7(NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS2, loaderConfig),
+        userAgentAppId: config2?.userAgentAppId ?? loadConfig7(NODE_APP_ID_CONFIG_OPTIONS2, loaderConfig)
       };
     };
     var getHttpAuthExtensionConfiguration5 = (runtimeConfig) => {
@@ -36311,13 +36311,13 @@ var require_ms = __commonJS({
         "val is not a non-empty string or a valid number. val=" + JSON.stringify(val)
       );
     };
-    function parse5(str3) {
-      str3 = String(str3);
-      if (str3.length > 100) {
+    function parse5(str4) {
+      str4 = String(str4);
+      if (str4.length > 100) {
         return;
       }
       var match2 = /^(-?(?:\d+)?\.?\d+) *(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|years?|yrs?|y)?$/i.exec(
-        str3
+        str4
       );
       if (!match2) {
         return;
@@ -36925,7 +36925,7 @@ var require_node = __commonJS({
     var { formatters } = module2.exports;
     formatters.o = function(v) {
       this.inspectOpts.colors = this.useColors;
-      return util.inspect(v, this.inspectOpts).split("\n").map((str3) => str3.trim()).join(" ");
+      return util.inspect(v, this.inspectOpts).split("\n").map((str4) => str4.trim()).join(" ");
     };
     formatters.O = function(v) {
       this.inspectOpts.colors = this.useColors;
@@ -36992,12 +36992,12 @@ var require_helpers = __commonJS({
     exports.toBuffer = toBuffer2;
     async function json4(stream) {
       const buf2 = await toBuffer2(stream);
-      const str3 = buf2.toString("utf8");
+      const str4 = buf2.toString("utf8");
       try {
-        return JSON.parse(str3);
+        return JSON.parse(str4);
       } catch (_err) {
         const err = _err;
-        err.message += ` (input: ${str3})`;
+        err.message += ` (input: ${str4})`;
         throw err;
       }
     }
@@ -41888,12 +41888,12 @@ var init_fetch_blob = __esm({
        */
       async text() {
         const decoder = new TextDecoder();
-        let str3 = "";
+        let str4 = "";
         for await (const part of toIterator(this.#parts, false)) {
-          str3 += decoder.decode(part, { stream: true });
+          str4 += decoder.decode(part, { stream: true });
         }
-        str3 += decoder.decode();
-        return str3;
+        str4 += decoder.decode();
+        return str4;
       }
       /**
        * The arrayBuffer() method in the Blob interface returns a
@@ -44436,7 +44436,7 @@ var require_bignumber = __commonJS({
           suffix: ""
         }, ALPHABET2 = "0123456789abcdefghijklmnopqrstuvwxyz", alphabetHasNormalDecimalDigits = true;
         function BigNumber2(v, b5) {
-          var alphabet, c5, caseChanged, e6, i6, isNum, len, str3, x2 = this;
+          var alphabet, c5, caseChanged, e6, i6, isNum, len, str4, x2 = this;
           if (!(x2 instanceof BigNumber2)) return new BigNumber2(v, b5);
           if (b5 == null) {
             if (v && v._isBigNumber === true) {
@@ -44463,18 +44463,18 @@ var require_bignumber = __commonJS({
                 }
                 return;
               }
-              str3 = String(v);
+              str4 = String(v);
             } else {
-              if (!isNumeric.test(str3 = String(v))) return parseNumeric(x2, str3, isNum);
-              x2.s = str3.charCodeAt(0) == 45 ? (str3 = str3.slice(1), -1) : 1;
+              if (!isNumeric.test(str4 = String(v))) return parseNumeric(x2, str4, isNum);
+              x2.s = str4.charCodeAt(0) == 45 ? (str4 = str4.slice(1), -1) : 1;
             }
-            if ((e6 = str3.indexOf(".")) > -1) str3 = str3.replace(".", "");
-            if ((i6 = str3.search(/e/i)) > 0) {
+            if ((e6 = str4.indexOf(".")) > -1) str4 = str4.replace(".", "");
+            if ((i6 = str4.search(/e/i)) > 0) {
               if (e6 < 0) e6 = i6;
-              e6 += +str3.slice(i6 + 1);
-              str3 = str3.substring(0, i6);
+              e6 += +str4.slice(i6 + 1);
+              str4 = str4.substring(0, i6);
             } else if (e6 < 0) {
-              e6 = str3.length;
+              e6 = str4.length;
             }
           } else {
             intCheck(b5, 2, ALPHABET2.length, "Base");
@@ -44482,27 +44482,27 @@ var require_bignumber = __commonJS({
               x2 = new BigNumber2(v);
               return round(x2, DECIMAL_PLACES + x2.e + 1, ROUNDING_MODE);
             }
-            str3 = String(v);
+            str4 = String(v);
             if (isNum = typeof v == "number") {
-              if (v * 0 != 0) return parseNumeric(x2, str3, isNum, b5);
-              x2.s = 1 / v < 0 ? (str3 = str3.slice(1), -1) : 1;
-              if (BigNumber2.DEBUG && str3.replace(/^0\.0*|\./, "").length > 15) {
+              if (v * 0 != 0) return parseNumeric(x2, str4, isNum, b5);
+              x2.s = 1 / v < 0 ? (str4 = str4.slice(1), -1) : 1;
+              if (BigNumber2.DEBUG && str4.replace(/^0\.0*|\./, "").length > 15) {
                 throw Error(tooManyDigits + v);
               }
             } else {
-              x2.s = str3.charCodeAt(0) === 45 ? (str3 = str3.slice(1), -1) : 1;
+              x2.s = str4.charCodeAt(0) === 45 ? (str4 = str4.slice(1), -1) : 1;
             }
             alphabet = ALPHABET2.slice(0, b5);
             e6 = i6 = 0;
-            for (len = str3.length; i6 < len; i6++) {
-              if (alphabet.indexOf(c5 = str3.charAt(i6)) < 0) {
+            for (len = str4.length; i6 < len; i6++) {
+              if (alphabet.indexOf(c5 = str4.charAt(i6)) < 0) {
                 if (c5 == ".") {
                   if (i6 > e6) {
                     e6 = len;
                     continue;
                   }
                 } else if (!caseChanged) {
-                  if (str3 == str3.toUpperCase() && (str3 = str3.toLowerCase()) || str3 == str3.toLowerCase() && (str3 = str3.toUpperCase())) {
+                  if (str4 == str4.toUpperCase() && (str4 = str4.toLowerCase()) || str4 == str4.toLowerCase() && (str4 = str4.toUpperCase())) {
                     caseChanged = true;
                     i6 = -1;
                     e6 = 0;
@@ -44513,13 +44513,13 @@ var require_bignumber = __commonJS({
               }
             }
             isNum = false;
-            str3 = convertBase(str3, b5, 10, x2.s);
-            if ((e6 = str3.indexOf(".")) > -1) str3 = str3.replace(".", "");
-            else e6 = str3.length;
+            str4 = convertBase(str4, b5, 10, x2.s);
+            if ((e6 = str4.indexOf(".")) > -1) str4 = str4.replace(".", "");
+            else e6 = str4.length;
           }
-          for (i6 = 0; str3.charCodeAt(i6) === 48; i6++) ;
-          for (len = str3.length; str3.charCodeAt(--len) === 48; ) ;
-          if (str3 = str3.slice(i6, ++len)) {
+          for (i6 = 0; str4.charCodeAt(i6) === 48; i6++) ;
+          for (len = str4.length; str4.charCodeAt(--len) === 48; ) ;
+          if (str4 = str4.slice(i6, ++len)) {
             len -= i6;
             if (isNum && BigNumber2.DEBUG && len > 15 && (v > MAX_SAFE_INTEGER || v !== mathfloor(v))) {
               throw Error(tooManyDigits + x2.s * v);
@@ -44534,16 +44534,16 @@ var require_bignumber = __commonJS({
               i6 = (e6 + 1) % LOG_BASE;
               if (e6 < 0) i6 += LOG_BASE;
               if (i6 < len) {
-                if (i6) x2.c.push(+str3.slice(0, i6));
+                if (i6) x2.c.push(+str4.slice(0, i6));
                 for (len -= LOG_BASE; i6 < len; ) {
-                  x2.c.push(+str3.slice(i6, i6 += LOG_BASE));
+                  x2.c.push(+str4.slice(i6, i6 += LOG_BASE));
                 }
-                i6 = LOG_BASE - (str3 = str3.slice(i6)).length;
+                i6 = LOG_BASE - (str4 = str4.slice(i6)).length;
               } else {
                 i6 -= len;
               }
-              for (; i6--; str3 += "0") ;
-              x2.c.push(+str3);
+              for (; i6--; str4 += "0") ;
+              x2.c.push(+str4);
             }
           } else {
             x2.c = [x2.e = 0];
@@ -44766,11 +44766,11 @@ var require_bignumber = __commonJS({
         };
         convertBase = /* @__PURE__ */ (function() {
           var decimal = "0123456789";
-          function toBaseOut(str3, baseIn, baseOut, alphabet) {
-            var j5, arr = [0], arrL, i6 = 0, len = str3.length;
+          function toBaseOut(str4, baseIn, baseOut, alphabet) {
+            var j5, arr = [0], arrL, i6 = 0, len = str4.length;
             for (; i6 < len; ) {
               for (arrL = arr.length; arrL--; arr[arrL] *= baseIn) ;
-              arr[0] += alphabet.indexOf(str3.charAt(i6++));
+              arr[0] += alphabet.indexOf(str4.charAt(i6++));
               for (j5 = 0; j5 < arr.length; j5++) {
                 if (arr[j5] > baseOut - 1) {
                   if (arr[j5 + 1] == null) arr[j5 + 1] = 0;
@@ -44781,14 +44781,14 @@ var require_bignumber = __commonJS({
             }
             return arr.reverse();
           }
-          return function(str3, baseIn, baseOut, sign3, callerIsToString) {
-            var alphabet, d5, e6, k5, r6, x2, xc, y, i6 = str3.indexOf("."), dp = DECIMAL_PLACES, rm2 = ROUNDING_MODE;
+          return function(str4, baseIn, baseOut, sign3, callerIsToString) {
+            var alphabet, d5, e6, k5, r6, x2, xc, y, i6 = str4.indexOf("."), dp = DECIMAL_PLACES, rm2 = ROUNDING_MODE;
             if (i6 >= 0) {
               k5 = POW_PRECISION;
               POW_PRECISION = 0;
-              str3 = str3.replace(".", "");
+              str4 = str4.replace(".", "");
               y = new BigNumber2(baseIn);
-              x2 = y.pow(str3.length - i6);
+              x2 = y.pow(str4.length - i6);
               POW_PRECISION = k5;
               y.c = toBaseOut(
                 toFixedPoint(coeffToString(x2.c), x2.e, "0"),
@@ -44798,7 +44798,7 @@ var require_bignumber = __commonJS({
               );
               y.e = y.c.length;
             }
-            xc = toBaseOut(str3, baseIn, baseOut, callerIsToString ? (alphabet = ALPHABET2, decimal) : (alphabet = decimal, ALPHABET2));
+            xc = toBaseOut(str4, baseIn, baseOut, callerIsToString ? (alphabet = ALPHABET2, decimal) : (alphabet = decimal, ALPHABET2));
             e6 = k5 = xc.length;
             for (; xc[--k5] == 0; xc.pop()) ;
             if (!xc[0]) return alphabet.charAt(0);
@@ -44819,7 +44819,7 @@ var require_bignumber = __commonJS({
             r6 = r6 || d5 < 0 || xc[d5 + 1] != null;
             r6 = rm2 < 4 ? (i6 != null || r6) && (rm2 == 0 || rm2 == (x2.s < 0 ? 3 : 2)) : i6 > k5 || i6 == k5 && (rm2 == 4 || r6 || rm2 == 6 && xc[d5 - 1] & 1 || rm2 == (x2.s < 0 ? 8 : 7));
             if (d5 < 1 || !xc[0]) {
-              str3 = r6 ? toFixedPoint(alphabet.charAt(1), -dp, alphabet.charAt(0)) : alphabet.charAt(0);
+              str4 = r6 ? toFixedPoint(alphabet.charAt(1), -dp, alphabet.charAt(0)) : alphabet.charAt(0);
             } else {
               xc.length = d5;
               if (r6) {
@@ -44832,10 +44832,10 @@ var require_bignumber = __commonJS({
                 }
               }
               for (k5 = xc.length; !xc[--k5]; ) ;
-              for (i6 = 0, str3 = ""; i6 <= k5; str3 += alphabet.charAt(xc[i6++])) ;
-              str3 = toFixedPoint(str3, e6, alphabet.charAt(0));
+              for (i6 = 0, str4 = ""; i6 <= k5; str4 += alphabet.charAt(xc[i6++])) ;
+              str4 = toFixedPoint(str4, e6, alphabet.charAt(0));
             }
-            return str3;
+            return str4;
           };
         })();
         div = /* @__PURE__ */ (function() {
@@ -44981,38 +44981,38 @@ var require_bignumber = __commonJS({
           };
         })();
         function format2(n3, i6, rm2, id3) {
-          var c0, e6, ne, len, str3;
+          var c0, e6, ne, len, str4;
           if (rm2 == null) rm2 = ROUNDING_MODE;
           else intCheck(rm2, 0, 8);
           if (!n3.c) return n3.toString();
           c0 = n3.c[0];
           ne = n3.e;
           if (i6 == null) {
-            str3 = coeffToString(n3.c);
-            str3 = id3 == 1 || id3 == 2 && (ne <= TO_EXP_NEG || ne >= TO_EXP_POS) ? toExponential(str3, ne) : toFixedPoint(str3, ne, "0");
+            str4 = coeffToString(n3.c);
+            str4 = id3 == 1 || id3 == 2 && (ne <= TO_EXP_NEG || ne >= TO_EXP_POS) ? toExponential(str4, ne) : toFixedPoint(str4, ne, "0");
           } else {
             n3 = round(new BigNumber2(n3), i6, rm2);
             e6 = n3.e;
-            str3 = coeffToString(n3.c);
-            len = str3.length;
+            str4 = coeffToString(n3.c);
+            len = str4.length;
             if (id3 == 1 || id3 == 2 && (i6 <= e6 || e6 <= TO_EXP_NEG)) {
-              for (; len < i6; str3 += "0", len++) ;
-              str3 = toExponential(str3, e6);
+              for (; len < i6; str4 += "0", len++) ;
+              str4 = toExponential(str4, e6);
             } else {
               i6 -= ne + (id3 === 2 && e6 > ne);
-              str3 = toFixedPoint(str3, e6, "0");
+              str4 = toFixedPoint(str4, e6, "0");
               if (e6 + 1 > len) {
-                if (--i6 > 0) for (str3 += "."; i6--; str3 += "0") ;
+                if (--i6 > 0) for (str4 += "."; i6--; str4 += "0") ;
               } else {
                 i6 += e6 - len;
                 if (i6 > 0) {
-                  if (e6 + 1 == len) str3 += ".";
-                  for (; i6--; str3 += "0") ;
+                  if (e6 + 1 == len) str4 += ".";
+                  for (; i6--; str4 += "0") ;
                 }
               }
             }
           }
-          return n3.s < 0 && c0 ? "-" + str3 : str3;
+          return n3.s < 0 && c0 ? "-" + str4 : str4;
         }
         function maxOrMin(args, n3) {
           var k5, y, i6 = 1, x2 = new BigNumber2(args[0]);
@@ -45040,8 +45040,8 @@ var require_bignumber = __commonJS({
         }
         parseNumeric = /* @__PURE__ */ (function() {
           var basePrefix = /^(-?)0([xbo])(?=\w[\w.]*$)/i, dotAfter = /^([^.]+)\.$/, dotBefore = /^\.([^.]+)$/, isInfinityOrNaN = /^-?(Infinity|NaN)$/, whitespaceOrPlus = /^\s*\+(?=[\w.])|^\s+|\s+$/g;
-          return function(x2, str3, isNum, b5) {
-            var base2, s3 = isNum ? str3 : str3.replace(whitespaceOrPlus, "");
+          return function(x2, str4, isNum, b5) {
+            var base2, s3 = isNum ? str4 : str4.replace(whitespaceOrPlus, "");
             if (isInfinityOrNaN.test(s3)) {
               x2.s = isNaN(s3) ? null : s3 < 0 ? -1 : 1;
             } else {
@@ -45054,10 +45054,10 @@ var require_bignumber = __commonJS({
                   base2 = b5;
                   s3 = s3.replace(dotAfter, "$1").replace(dotBefore, "0.$1");
                 }
-                if (str3 != s3) return new BigNumber2(s3, base2);
+                if (str4 != s3) return new BigNumber2(s3, base2);
               }
               if (BigNumber2.DEBUG) {
-                throw Error(bignumberError + "Not a" + (b5 ? " base " + b5 : "") + " number: " + str3);
+                throw Error(bignumberError + "Not a" + (b5 ? " base " + b5 : "") + " number: " + str4);
               }
               x2.s = null;
             }
@@ -45151,11 +45151,11 @@ var require_bignumber = __commonJS({
           return x2;
         }
         function valueOf(n3) {
-          var str3, e6 = n3.e;
+          var str4, e6 = n3.e;
           if (e6 === null) return n3.toString();
-          str3 = coeffToString(n3.c);
-          str3 = e6 <= TO_EXP_NEG || e6 >= TO_EXP_POS ? toExponential(str3, e6) : toFixedPoint(str3, e6, "0");
-          return n3.s < 0 ? "-" + str3 : str3;
+          str4 = coeffToString(n3.c);
+          str4 = e6 <= TO_EXP_NEG || e6 >= TO_EXP_POS ? toExponential(str4, e6) : toFixedPoint(str4, e6, "0");
+          return n3.s < 0 ? "-" + str4 : str4;
         }
         P.absoluteValue = P.abs = function() {
           var x2 = new BigNumber2(this);
@@ -45576,7 +45576,7 @@ var require_bignumber = __commonJS({
           return format2(this, dp, rm2);
         };
         P.toFormat = function(dp, rm2, format3) {
-          var str3, x2 = this;
+          var str4, x2 = this;
           if (format3 == null) {
             if (dp != null && rm2 && typeof rm2 == "object") {
               format3 = rm2;
@@ -45590,9 +45590,9 @@ var require_bignumber = __commonJS({
           } else if (typeof format3 != "object") {
             throw Error(bignumberError + "Argument not an object: " + format3);
           }
-          str3 = x2.toFixed(dp, rm2);
+          str4 = x2.toFixed(dp, rm2);
           if (x2.c) {
-            var i6, arr = str3.split("."), g1 = +format3.groupSize, g22 = +format3.secondaryGroupSize, groupSeparator = format3.groupSeparator || "", intPart = arr[0], fractionPart = arr[1], isNeg = x2.s < 0, intDigits = isNeg ? intPart.slice(1) : intPart, len = intDigits.length;
+            var i6, arr = str4.split("."), g1 = +format3.groupSize, g22 = +format3.secondaryGroupSize, groupSeparator = format3.groupSeparator || "", intPart = arr[0], fractionPart = arr[1], isNeg = x2.s < 0, intDigits = isNeg ? intPart.slice(1) : intPart, len = intDigits.length;
             if (g22) {
               i6 = g1;
               g1 = g22;
@@ -45606,12 +45606,12 @@ var require_bignumber = __commonJS({
               if (g22 > 0) intPart += groupSeparator + intDigits.slice(i6);
               if (isNeg) intPart = "-" + intPart;
             }
-            str3 = fractionPart ? intPart + (format3.decimalSeparator || "") + ((g22 = +format3.fractionGroupSize) ? fractionPart.replace(
+            str4 = fractionPart ? intPart + (format3.decimalSeparator || "") + ((g22 = +format3.fractionGroupSize) ? fractionPart.replace(
               new RegExp("\\d{" + g22 + "}\\B", "g"),
               "$&" + (format3.fractionGroupSeparator || "")
             ) : fractionPart) : intPart;
           }
-          return (format3.prefix || "") + str3 + (format3.suffix || "");
+          return (format3.prefix || "") + str4 + (format3.suffix || "");
         };
         P.toFraction = function(md) {
           var d5, d0, d1, d22, e6, exp, n3, n05, n1, q3, r6, s3, x2 = this, xc = x2.c;
@@ -45663,27 +45663,27 @@ var require_bignumber = __commonJS({
           return format2(this, sd, rm2, 2);
         };
         P.toString = function(b5) {
-          var str3, n3 = this, s3 = n3.s, e6 = n3.e;
+          var str4, n3 = this, s3 = n3.s, e6 = n3.e;
           if (e6 === null) {
             if (s3) {
-              str3 = "Infinity";
-              if (s3 < 0) str3 = "-" + str3;
+              str4 = "Infinity";
+              if (s3 < 0) str4 = "-" + str4;
             } else {
-              str3 = "NaN";
+              str4 = "NaN";
             }
           } else {
             if (b5 == null) {
-              str3 = e6 <= TO_EXP_NEG || e6 >= TO_EXP_POS ? toExponential(coeffToString(n3.c), e6) : toFixedPoint(coeffToString(n3.c), e6, "0");
+              str4 = e6 <= TO_EXP_NEG || e6 >= TO_EXP_POS ? toExponential(coeffToString(n3.c), e6) : toFixedPoint(coeffToString(n3.c), e6, "0");
             } else if (b5 === 10 && alphabetHasNormalDecimalDigits) {
               n3 = round(new BigNumber2(n3), DECIMAL_PLACES + e6 + 1, ROUNDING_MODE);
-              str3 = toFixedPoint(coeffToString(n3.c), n3.e, "0");
+              str4 = toFixedPoint(coeffToString(n3.c), n3.e, "0");
             } else {
               intCheck(b5, 2, ALPHABET2.length, "Base");
-              str3 = convertBase(toFixedPoint(coeffToString(n3.c), e6, "0"), 10, b5, s3, true);
+              str4 = convertBase(toFixedPoint(coeffToString(n3.c), e6, "0"), 10, b5, s3, true);
             }
-            if (s3 < 0 && n3.c[0]) str3 = "-" + str3;
+            if (s3 < 0 && n3.c[0]) str4 = "-" + str4;
           }
-          return str3;
+          return str4;
         };
         P.valueOf = P.toJSON = function() {
           return valueOf(this);
@@ -45731,24 +45731,24 @@ var require_bignumber = __commonJS({
         var k5 = n3.c.length - 1;
         return bitFloor(n3.e / LOG_BASE) == k5 && n3.c[k5] % 2 != 0;
       }
-      function toExponential(str3, e6) {
-        return (str3.length > 1 ? str3.charAt(0) + "." + str3.slice(1) : str3) + (e6 < 0 ? "e" : "e+") + e6;
+      function toExponential(str4, e6) {
+        return (str4.length > 1 ? str4.charAt(0) + "." + str4.slice(1) : str4) + (e6 < 0 ? "e" : "e+") + e6;
       }
-      function toFixedPoint(str3, e6, z2) {
+      function toFixedPoint(str4, e6, z2) {
         var len, zs;
         if (e6 < 0) {
           for (zs = z2 + "."; ++e6; zs += z2) ;
-          str3 = zs + str3;
+          str4 = zs + str4;
         } else {
-          len = str3.length;
+          len = str4.length;
           if (++e6 > len) {
             for (zs = z2, e6 -= len; --e6; zs += z2) ;
-            str3 += zs;
+            str4 += zs;
           } else if (e6 < len) {
-            str3 = str3.slice(0, e6) + "." + str3.slice(e6);
+            str4 = str4.slice(0, e6) + "." + str4.slice(e6);
           }
         }
-        return str3;
+        return str4;
       }
       BigNumber = clone3();
       BigNumber["default"] = BigNumber.BigNumber = BigNumber;
@@ -45795,7 +45795,7 @@ var require_stringify = __commonJS({
           return typeof c5 === "string" ? c5 : "\\u" + ("0000" + a5.charCodeAt(0).toString(16)).slice(-4);
         }) + '"' : '"' + string4 + '"';
       }
-      function str3(key3, holder) {
+      function str4(key3, holder) {
         var i6, k5, v, length2, mind = gap, partial2, value3 = holder[key3], isBigNumber = value3 != null && (value3 instanceof BigNumber || BigNumber.isBigNumber(value3));
         if (value3 && typeof value3 === "object" && typeof value3.toJSON === "function") {
           value3 = value3.toJSON(key3);
@@ -45827,7 +45827,7 @@ var require_stringify = __commonJS({
             if (Object.prototype.toString.apply(value3) === "[object Array]") {
               length2 = value3.length;
               for (i6 = 0; i6 < length2; i6 += 1) {
-                partial2[i6] = str3(i6, value3) || "null";
+                partial2[i6] = str4(i6, value3) || "null";
               }
               v = partial2.length === 0 ? "[]" : gap ? "[\n" + gap + partial2.join(",\n" + gap) + "\n" + mind + "]" : "[" + partial2.join(",") + "]";
               gap = mind;
@@ -45838,7 +45838,7 @@ var require_stringify = __commonJS({
               for (i6 = 0; i6 < length2; i6 += 1) {
                 if (typeof rep[i6] === "string") {
                   k5 = rep[i6];
-                  v = str3(k5, value3);
+                  v = str4(k5, value3);
                   if (v) {
                     partial2.push(quote2(k5) + (gap ? ": " : ":") + v);
                   }
@@ -45846,7 +45846,7 @@ var require_stringify = __commonJS({
               }
             } else {
               Object.keys(value3).forEach(function(k6) {
-                var v2 = str3(k6, value3);
+                var v2 = str4(k6, value3);
                 if (v2) {
                   partial2.push(quote2(k6) + (gap ? ": " : ":") + v2);
                 }
@@ -45873,7 +45873,7 @@ var require_stringify = __commonJS({
           if (replacer && typeof replacer !== "function" && (typeof replacer !== "object" || typeof replacer.length !== "number")) {
             throw new Error("JSON.stringify");
           }
-          return str3("", { "": value3 });
+          return str4("", { "": value3 });
         };
       }
     })();
@@ -46993,8 +46993,8 @@ var require_crypto = __commonJS({
           throw new Error("SubtleCrypto not found. Make sure it's an https:// website.");
         }
       }
-      async sha256DigestBase64(str3) {
-        const inputBuffer = new TextEncoder().encode(str3);
+      async sha256DigestBase64(str4) {
+        const inputBuffer = new TextEncoder().encode(str4);
         const outputBuffer = await window.crypto.subtle.digest("SHA-256", inputBuffer);
         return base64js.fromByteArray(new Uint8Array(outputBuffer));
       }
@@ -47046,8 +47046,8 @@ var require_crypto = __commonJS({
        * @return A promise that resolves with the SHA-256 hash of the provided
        *   string in hexadecimal encoding.
        */
-      async sha256DigestHex(str3) {
-        const inputBuffer = new TextEncoder().encode(str3);
+      async sha256DigestHex(str4) {
+        const inputBuffer = new TextEncoder().encode(str4);
         const outputBuffer = await window.crypto.subtle.digest("SHA-256", inputBuffer);
         return (0, shared_1.fromArrayBufferToHex)(outputBuffer);
       }
@@ -47083,8 +47083,8 @@ var require_crypto2 = __commonJS({
     exports.NodeCrypto = void 0;
     var crypto2 = __require("crypto");
     var NodeCrypto = class {
-      async sha256DigestBase64(str3) {
-        return crypto2.createHash("sha256").update(str3).digest("base64");
+      async sha256DigestBase64(str4) {
+        return crypto2.createHash("sha256").update(str4).digest("base64");
       }
       randomBytesBase64(count) {
         return crypto2.randomBytes(count).toString("base64");
@@ -47113,8 +47113,8 @@ var require_crypto2 = __commonJS({
        * @return A promise that resolves with the SHA-256 hash of the provided
        *   string in hexadecimal encoding.
        */
-      async sha256DigestHex(str3) {
-        return crypto2.createHash("sha256").update(str3).digest("hex");
+      async sha256DigestHex(str4) {
+        return crypto2.createHash("sha256").update(str4).digest("hex");
       }
       /**
        * Computes the HMAC hash of a message using the provided crypto key and the
@@ -47420,8 +47420,8 @@ var require_util2 = __commonJS({
     var path2 = __require("path");
     var WELL_KNOWN_CERTIFICATE_CONFIG_FILE = "certificate_config.json";
     var CLOUDSDK_CONFIG_DIRECTORY = "gcloud";
-    function snakeToCamel(str3) {
-      return str3.replace(/([_][^_])/g, (match2) => match2.slice(1).toUpperCase());
+    function snakeToCamel(str4) {
+      return str4.replace(/([_][^_])/g, (match2) => match2.slice(1).toUpperCase());
     }
     function originalOrCamelOptions(obj) {
       function get2(key3) {
@@ -52878,8 +52878,8 @@ var require_gdchclient = __commonJS({
       [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]() {
         return this.toJSON();
       }
-      base64UrlEncode(str3) {
-        const buffer = typeof str3 === "string" ? Buffer.from(str3) : str3;
+      base64UrlEncode(str4) {
+        const buffer = typeof str4 === "string" ? Buffer.from(str4) : str4;
         return buffer.toString("base64url");
       }
     };
@@ -54165,7 +54165,7 @@ var require_code = __commonJS({
     }
     exports._ = _;
     var plus = new _Code("+");
-    function str3(strs, ...args) {
+    function str4(strs, ...args) {
       const expr = [safeStringify(strs[0])];
       let i6 = 0;
       while (i6 < args.length) {
@@ -54176,7 +54176,7 @@ var require_code = __commonJS({
       optimize(expr);
       return new _Code(expr);
     }
-    exports.str = str3;
+    exports.str = str4;
     function addCodeArg(code2, arg) {
       if (arg instanceof _Code)
         code2.push(...arg._items);
@@ -54219,7 +54219,7 @@ var require_code = __commonJS({
       return;
     }
     function strConcat(c1, c22) {
-      return c22.emptyStr() ? c1 : c1.emptyStr() ? c22 : str3`${c1}${c22}`;
+      return c22.emptyStr() ? c1 : c1.emptyStr() ? c22 : str4`${c1}${c22}`;
     }
     exports.strConcat = strConcat;
     function interpolate(x2) {
@@ -55181,22 +55181,22 @@ var require_util3 = __commonJS({
       return (0, codegen_1._)`${topSchemaRef}${schemaPath}${(0, codegen_1.getProperty)(keyword)}`;
     }
     exports.schemaRefOrVal = schemaRefOrVal;
-    function unescapeFragment(str3) {
-      return unescapeJsonPointer(decodeURIComponent(str3));
+    function unescapeFragment(str4) {
+      return unescapeJsonPointer(decodeURIComponent(str4));
     }
     exports.unescapeFragment = unescapeFragment;
-    function escapeFragment(str3) {
-      return encodeURIComponent(escapeJsonPointer(str3));
+    function escapeFragment(str4) {
+      return encodeURIComponent(escapeJsonPointer(str4));
     }
     exports.escapeFragment = escapeFragment;
-    function escapeJsonPointer(str3) {
-      if (typeof str3 == "number")
-        return `${str3}`;
-      return str3.replace(/~/g, "~0").replace(/\//g, "~1");
+    function escapeJsonPointer(str4) {
+      if (typeof str4 == "number")
+        return `${str4}`;
+      return str4.replace(/~/g, "~0").replace(/\//g, "~1");
     }
     exports.escapeJsonPointer = escapeJsonPointer;
-    function unescapeJsonPointer(str3) {
-      return str3.replace(/~1/g, "/").replace(/~0/g, "~");
+    function unescapeJsonPointer(str4) {
+      return str4.replace(/~1/g, "/").replace(/~0/g, "~");
     }
     exports.unescapeJsonPointer = unescapeJsonPointer;
     function eachItem(xs, f7) {
@@ -56221,8 +56221,8 @@ var require_json_schema_traverse = __commonJS({
         post2(schema, jsonPtr, rootSchema, parentJsonPtr, parentKeyword, parentSchema, keyIndex);
       }
     }
-    function escapeJsonPtr(str3) {
-      return str3.replace(/~/g, "~0").replace(/\//g, "~1");
+    function escapeJsonPtr(str4) {
+      return str4.replace(/~/g, "~0").replace(/\//g, "~1");
     }
   }
 });
@@ -57319,10 +57319,10 @@ var require_utils = __commonJS({
         isIPV6: true
       };
     }
-    function findToken(str3, token) {
+    function findToken(str4, token) {
       let ind = 0;
-      for (let i6 = 0; i6 < str3.length; i6++) {
-        if (str3[i6] === token) ind++;
+      for (let i6 = 0; i6 < str4.length; i6++) {
+        if (str4[i6] === token) ind++;
       }
       return ind;
     }
@@ -58392,7 +58392,7 @@ var require_core = __commonJS({
     var util_1 = require_util3();
     var $dataRefSchema = require_data();
     var uri_1 = require_uri();
-    var defaultRegExp = (str3, flags) => new RegExp(str3, flags);
+    var defaultRegExp = (str4, flags) => new RegExp(str4, flags);
     defaultRegExp.code = "new RegExp";
     var META_IGNORE_OPTIONS = ["removeAdditional", "useDefaults", "coerceTypes"];
     var EXT_SCOPE_NAMES = /* @__PURE__ */ new Set([
@@ -59187,16 +59187,16 @@ var require_ucs2length = __commonJS({
   "../../node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
-    function ucs2length(str3) {
-      const len = str3.length;
+    function ucs2length(str4) {
+      const len = str4.length;
       let length2 = 0;
       let pos2 = 0;
       let value3;
       while (pos2 < len) {
         length2++;
-        value3 = str3.charCodeAt(pos2++);
+        value3 = str4.charCodeAt(pos2++);
         if (value3 >= 55296 && value3 <= 56319 && pos2 < len) {
-          value3 = str3.charCodeAt(pos2);
+          value3 = str4.charCodeAt(pos2);
           if ((value3 & 64512) === 56320)
             pos2++;
         }
@@ -61079,8 +61079,8 @@ var require_formats = __commonJS({
     }
     var DATE = /^(\d\d\d\d)-(\d\d)-(\d\d)$/;
     var DAYS2 = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    function date6(str3) {
-      const matches = DATE.exec(str3);
+    function date6(str4) {
+      const matches = DATE.exec(str4);
       if (!matches)
         return false;
       const year2 = +matches[1];
@@ -61099,8 +61099,8 @@ var require_formats = __commonJS({
     }
     var TIME = /^(\d\d):(\d\d):(\d\d(?:\.\d+)?)(z|([+-])(\d\d)(?::?(\d\d))?)?$/i;
     function getTime(strictTimeZone) {
-      return function time4(str3) {
-        const matches = TIME.exec(str3);
+      return function time4(str4) {
+        const matches = TIME.exec(str4);
         if (!matches)
           return false;
         const hr = +matches[1];
@@ -61146,8 +61146,8 @@ var require_formats = __commonJS({
     var DATE_TIME_SEPARATOR = /t|\s/i;
     function getDateTime(strictTimeZone) {
       const time4 = getTime(strictTimeZone);
-      return function date_time(str3) {
-        const dateTime = str3.split(DATE_TIME_SEPARATOR);
+      return function date_time(str4) {
+        const dateTime = str4.split(DATE_TIME_SEPARATOR);
         return dateTime.length === 2 && date6(dateTime[0]) && time4(dateTime[1]);
       };
     }
@@ -61172,13 +61172,13 @@ var require_formats = __commonJS({
     }
     var NOT_URI_FRAGMENT = /\/|:/;
     var URI = /^(?:[a-z][a-z0-9+\-.]*:)(?:\/?\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|(?:[a-z0-9\-._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)(?:\?(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
-    function uri(str3) {
-      return NOT_URI_FRAGMENT.test(str3) && URI.test(str3);
+    function uri(str4) {
+      return NOT_URI_FRAGMENT.test(str4) && URI.test(str4);
     }
     var BYTE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/gm;
-    function byte(str3) {
+    function byte(str4) {
       BYTE.lastIndex = 0;
-      return BYTE.test(str3);
+      return BYTE.test(str4);
     }
     var MIN_INT32 = -(2 ** 31);
     var MAX_INT32 = 2 ** 31 - 1;
@@ -61192,11 +61192,11 @@ var require_formats = __commonJS({
       return true;
     }
     var Z_ANCHOR = /[^\\]\\Z/;
-    function regex(str3) {
-      if (Z_ANCHOR.test(str3))
+    function regex(str4) {
+      if (Z_ANCHOR.test(str4))
         return false;
       try {
-        new RegExp(str3);
+        new RegExp(str4);
         return true;
       } catch (e6) {
         return false;
@@ -61328,7 +61328,7 @@ var require_dist_cjs21 = __commonJS({
     var { Command: $Command } = (init_client2(), __toCommonJS(client_exports));
     exports.$Command = $Command;
     exports.__Client = Client3;
-    var { resolveDefaultsModeConfig: resolveDefaultsModeConfig2, loadConfig: loadConfig6, NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS: NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS2, NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS: NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS2, NODE_REGION_CONFIG_OPTIONS: NODE_REGION_CONFIG_OPTIONS2, NODE_REGION_CONFIG_FILE_OPTIONS: NODE_REGION_CONFIG_FILE_OPTIONS2, resolveRegionConfig: resolveRegionConfig2 } = (init_config2(), __toCommonJS(config_exports));
+    var { resolveDefaultsModeConfig: resolveDefaultsModeConfig2, loadConfig: loadConfig7, NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS: NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS2, NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS: NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS2, NODE_REGION_CONFIG_OPTIONS: NODE_REGION_CONFIG_OPTIONS2, NODE_REGION_CONFIG_FILE_OPTIONS: NODE_REGION_CONFIG_FILE_OPTIONS2, resolveRegionConfig: resolveRegionConfig2 } = (init_config2(), __toCommonJS(config_exports));
     var { BinaryDecisionDiagram: BinaryDecisionDiagram2, EndpointCache: EndpointCache2, decideEndpoint: decideEndpoint2, customEndpointFunctions: customEndpointFunctions2, resolveParams: resolveParams2, resolveEndpointConfig: resolveEndpointConfig2, getEndpointPlugin: getEndpointPlugin2 } = (init_endpoints(), __toCommonJS(endpoints_exports));
     var { parseUrl: parseUrl2, getHttpHandlerExtensionConfiguration: getHttpHandlerExtensionConfiguration2, resolveHttpHandlerRuntimeConfig: resolveHttpHandlerRuntimeConfig2, getContentLengthPlugin: getContentLengthPlugin2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var { DEFAULT_RETRY_MODE: DEFAULT_RETRY_MODE2, NODE_RETRY_MODE_CONFIG_OPTIONS: NODE_RETRY_MODE_CONFIG_OPTIONS2, NODE_MAX_ATTEMPT_CONFIG_OPTIONS: NODE_MAX_ATTEMPT_CONFIG_OPTIONS2, resolveRetryConfig: resolveRetryConfig2, getRetryPlugin: getRetryPlugin2 } = (init_retry2(), __toCommonJS(retry_exports));
@@ -62900,7 +62900,7 @@ var require_dist_cjs21 = __commonJS({
         ...config2,
         runtime: "node",
         defaultsMode,
-        authSchemePreference: config2?.authSchemePreference ?? loadConfig6(NODE_AUTH_SCHEME_PREFERENCE_OPTIONS2, loaderConfig),
+        authSchemePreference: config2?.authSchemePreference ?? loadConfig7(NODE_AUTH_SCHEME_PREFERENCE_OPTIONS2, loaderConfig),
         bodyLengthChecker: config2?.bodyLengthChecker ?? calculateBodyLength2,
         credentialDefaultProvider: config2?.credentialDefaultProvider ?? defaultProvider,
         defaultSocketTimeout: getDefaultSocketTimeout2(config2?.requestHandler, 3e5),
@@ -62922,18 +62922,18 @@ var require_dist_cjs21 = __commonJS({
             signer: new NoAuthSigner2()
           }
         ],
-        maxAttempts: config2?.maxAttempts ?? loadConfig6(NODE_MAX_ATTEMPT_CONFIG_OPTIONS2, config2),
-        region: config2?.region ?? loadConfig6(NODE_REGION_CONFIG_OPTIONS2, { ...NODE_REGION_CONFIG_FILE_OPTIONS2, ...loaderConfig }),
+        maxAttempts: config2?.maxAttempts ?? loadConfig7(NODE_MAX_ATTEMPT_CONFIG_OPTIONS2, config2),
+        region: config2?.region ?? loadConfig7(NODE_REGION_CONFIG_OPTIONS2, { ...NODE_REGION_CONFIG_FILE_OPTIONS2, ...loaderConfig }),
         requestHandler: NodeHttpHandler.create(config2?.requestHandler ?? defaultConfigProvider),
-        retryMode: config2?.retryMode ?? loadConfig6({
+        retryMode: config2?.retryMode ?? loadConfig7({
           ...NODE_RETRY_MODE_CONFIG_OPTIONS2,
           default: async () => (await defaultConfigProvider()).retryMode || DEFAULT_RETRY_MODE2
         }, config2),
-        sigv4aSigningRegionSet: config2?.sigv4aSigningRegionSet ?? loadConfig6(NODE_SIGV4A_CONFIG_OPTIONS2, loaderConfig),
+        sigv4aSigningRegionSet: config2?.sigv4aSigningRegionSet ?? loadConfig7(NODE_SIGV4A_CONFIG_OPTIONS2, loaderConfig),
         streamCollector: config2?.streamCollector ?? streamCollector7,
-        useDualstackEndpoint: config2?.useDualstackEndpoint ?? loadConfig6(NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS2, loaderConfig),
-        useFipsEndpoint: config2?.useFipsEndpoint ?? loadConfig6(NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS2, loaderConfig),
-        userAgentAppId: config2?.userAgentAppId ?? loadConfig6(NODE_APP_ID_CONFIG_OPTIONS2, loaderConfig)
+        useDualstackEndpoint: config2?.useDualstackEndpoint ?? loadConfig7(NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS2, loaderConfig),
+        useFipsEndpoint: config2?.useFipsEndpoint ?? loadConfig7(NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS2, loaderConfig),
+        userAgentAppId: config2?.userAgentAppId ?? loadConfig7(NODE_APP_ID_CONFIG_OPTIONS2, loaderConfig)
       };
     };
     var getHttpAuthExtensionConfiguration5 = (runtimeConfig) => {
@@ -64509,14 +64509,14 @@ function promiseAllObject(promisesObj) {
 }
 function randomString(length2 = 10) {
   const chars2 = "abcdefghijklmnopqrstuvwxyz";
-  let str3 = "";
+  let str4 = "";
   for (let i6 = 0; i6 < length2; i6++) {
-    str3 += chars2[Math.floor(Math.random() * chars2.length)];
+    str4 += chars2[Math.floor(Math.random() * chars2.length)];
   }
-  return str3;
+  return str4;
 }
-function esc(str3) {
-  return JSON.stringify(str3);
+function esc(str4) {
+  return JSON.stringify(str4);
 }
 function slugify(input2) {
   return input2.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -64630,8 +64630,8 @@ var primitiveTypes = /* @__PURE__ */ new Set([
   "symbol",
   "undefined"
 ]);
-function escapeRegex(str3) {
-  return str3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function escapeRegex(str4) {
+  return str4.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function clone(inst, def, params) {
   const cl = new inst._zod.constr(def ?? inst._zod.def);
@@ -64897,13 +64897,13 @@ function getSizableOrigin(input2) {
   return "unknown";
 }
 var highSurrogate = /[\uD800-\uDBFF]/;
-function codePointLength(str3) {
-  const units = str3.length;
-  if (!highSurrogate.test(str3))
+function codePointLength(str4) {
+  const units = str4.length;
+  if (!highSurrogate.test(str4))
     return units;
   let count = units;
   for (let i6 = 0; i6 < units - 1; i6++) {
-    if ((str3.charCodeAt(i6) & 64512) === 55296 && (str3.charCodeAt(i6 + 1) & 64512) === 56320) {
+    if ((str4.charCodeAt(i6) & 64512) === 55296 && (str4.charCodeAt(i6 + 1) & 64512) === 56320) {
       count--;
       i6++;
     }
@@ -86239,14 +86239,14 @@ function encodeContainer(value3, depth, seen) {
 }
 var encoder = new TextEncoder();
 var strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-function utf8(str3) {
-  return encoder.encode(str3);
+function utf8(str4) {
+  return encoder.encode(str4);
 }
 function fromUtf8(bytes3) {
   return strictDecoder.decode(bytes3);
 }
-function fitsUtf8(str3, limit2) {
-  return str3.length <= limit2 && encoder.encode(str3).length <= limit2;
+function fitsUtf8(str4, limit2) {
+  return str4.length <= limit2 && encoder.encode(str4).length <= limit2;
 }
 var ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 var LOOKUP = new Uint8Array(128).fill(255);
@@ -86274,15 +86274,15 @@ var b64u = {
     }
     return asciiDecoder.decode(out);
   },
-  decode(str3) {
-    if (typeof str3 !== "string") throw new TypeError("b64u: not a string");
-    if (str3.length % 4 === 1) throw new TypeError("b64u: impossible length");
-    const out = new Uint8Array(Math.floor(str3.length * 3 / 4));
+  decode(str4) {
+    if (typeof str4 !== "string") throw new TypeError("b64u: not a string");
+    if (str4.length % 4 === 1) throw new TypeError("b64u: impossible length");
+    const out = new Uint8Array(Math.floor(str4.length * 3 / 4));
     let bits = 0;
     let acc = 0;
     let j5 = 0;
-    for (let i6 = 0; i6 < str3.length; i6++) {
-      const code2 = str3.charCodeAt(i6);
+    for (let i6 = 0; i6 < str4.length; i6++) {
+      const code2 = str4.charCodeAt(i6);
       const v = code2 < 128 ? LOOKUP[code2] : 255;
       if (v === 255) throw new TypeError("b64u: invalid character");
       acc = (acc << 6 | v) & 65535;
@@ -87231,18 +87231,18 @@ function validateTableBytes(numPoints, fpBytes) {
   if (bytes3 > TABLE_BYTES_MAX)
     throw new Error("invalid window size: table would need ~" + Math.ceil(bytes3 / 2 ** 20) + " MiB, max " + TABLE_BYTES_MAX / 2 ** 20 + " MiB");
 }
-function probeRandomBytes(randomBytes8, length2) {
-  if (randomBytes8 === void 0)
+function probeRandomBytes(randomBytes9, length2) {
+  if (randomBytes9 === void 0)
     return void 0;
-  afunction(randomBytes8, "randomBytes");
+  afunction(randomBytes9, "randomBytes");
   try {
-    const probe3 = randomBytes8(length2);
+    const probe3 = randomBytes9(length2);
     if (!isBytes2(probe3) || probe3.length !== length2)
       return void 0;
   } catch {
     return void 0;
   }
-  return randomBytes8;
+  return randomBytes9;
 }
 function validateMSMPoints(points, c5) {
   aarray(points, "points");
@@ -87335,9 +87335,9 @@ var ScalarMultiplier = class {
   baseCanBeBlinded;
   bits;
   // Parametrized with a given Point class (not individual point)
-  constructor(Point, randomBytes8) {
+  constructor(Point, randomBytes9) {
     validatePointCons(Point);
-    this.randomBytes = probeRandomBytes(randomBytes8, BLIND_BYTES);
+    this.randomBytes = probeRandomBytes(randomBytes9, BLIND_BYTES);
     this.Point = Point;
     this.BASE = Point.BASE;
     this.ZERO = Point.ZERO;
@@ -87608,7 +87608,7 @@ function edwards(params, extraOpts = {}) {
   if (FpLegendre(Fp2, CURVE.d) !== -1)
     throw new Error("edwards: CURVE.d must be a non-square in Fp for complete addition formulas");
   validateObject(opts, {}, { uvRatio: "function", randomBytes: "function" });
-  const randomBytes8 = opts.randomBytes === void 0 ? randomBytes3 : opts.randomBytes;
+  const randomBytes9 = opts.randomBytes === void 0 ? randomBytes3 : opts.randomBytes;
   const MASK = _2n2 << BigInt(Fp2.BYTES * 8) - _1n4;
   function isOdd(n3) {
     if (!Fp2.isOdd)
@@ -87869,7 +87869,7 @@ function edwards(params, extraOpts = {}) {
     }
   }
   const normalize2 = (points) => normalizeZ(Point, points);
-  const wnaf = new ScalarMultiplier(Point, randomBytes8);
+  const wnaf = new ScalarMultiplier(Point, randomBytes9);
   if (wnaf.bits >= 6)
     Point.BASE.precompute(6);
   Object.freeze(Point.prototype);
@@ -87901,7 +87901,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
     if (outputLen !== expectedLen)
       throw new Error(`hash.outputLen must be ${expectedLen}, got ${outputLen}`);
   }
-  const randomBytes8 = opts.randomBytes === void 0 ? randomBytes3 : opts.randomBytes;
+  const randomBytes9 = opts.randomBytes === void 0 ? randomBytes3 : opts.randomBytes;
   const toMontgomery2 = opts.toMontgomery;
   const toMontgomerySecret2 = opts.toMontgomerySecret;
   const adjustScalarBytes2 = opts.adjustScalarBytes === void 0 ? (bytes3) => bytes3 : opts.adjustScalarBytes;
@@ -87991,7 +87991,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
     seed: _size2
   };
   function randomSecretKey(seed) {
-    seed = seed === void 0 ? randomBytes8(lengths.seed) : seed;
+    seed = seed === void 0 ? randomBytes9(lengths.seed) : seed;
     return abytes2(seed, lengths.seed, "seed");
   }
   function isValidSecretKey(key3) {
@@ -88641,7 +88641,7 @@ function copyBytes2(bytes3) {
 }
 
 // ../../node_modules/@noble/ciphers/_arx.js
-var encodeStr = (str3) => Uint8Array.from(str3.split(""), (c5) => c5.charCodeAt(0));
+var encodeStr = (str4) => Uint8Array.from(str4.split(""), (c5) => c5.charCodeAt(0));
 var sigma16_32 = /* @__PURE__ */ (() => swap32IfBE(u32(encodeStr("expand 16-byte k"))))();
 var sigma32_32 = /* @__PURE__ */ (() => swap32IfBE(u32(encodeStr("expand 32-byte k"))))();
 function rotl(a5, b5) {
@@ -108445,11 +108445,11 @@ function ERR(error64) {
 function bytesToBase64(u8arr) {
   return btoa(String.fromCodePoint(...u8arr));
 }
-function stringToBytes(str3) {
-  return new TextEncoder().encode(str3);
+function stringToBytes(str4) {
+  return new TextEncoder().encode(str4);
 }
-function stringToBase64(str3) {
-  return bytesToBase64(stringToBytes(str3));
+function stringToBase64(str4) {
+  return bytesToBase64(stringToBytes(str4));
 }
 function combineSignals(...signals) {
   const filtered = [];
@@ -126808,11 +126808,11 @@ function getEnv(env4) {
   var _a5, _b, _c5;
   return (_c5 = (_b = (_a5 = process === null || process === void 0 ? void 0 : process.env) === null || _a5 === void 0 ? void 0 : _a5[env4]) === null || _b === void 0 ? void 0 : _b.trim()) !== null && _c5 !== void 0 ? _c5 : void 0;
 }
-function stringToBoolean(str3) {
-  if (str3 === void 0) {
+function stringToBoolean(str4) {
+  if (str4 === void 0) {
     return false;
   }
-  return str3.toLowerCase() === "true";
+  return str4.toLowerCase() === "true";
 }
 function getApiKeyFromEnv() {
   const envGoogleApiKey = getEnv("GOOGLE_API_KEY");
@@ -128265,6 +128265,574 @@ async function sendTestPair(baseUrl, token, deps) {
   return { ok: ok3, lines };
 }
 
+// ../nightwatch/src/secrets.ts
+import { createHash as createHash11 } from "node:crypto";
+var SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,254}$/;
+function fingerprint(value3) {
+  return `len=${value3.length} sha256=${createHash11("sha256").update(value3, "utf8").digest("hex").slice(0, 8)}`;
+}
+var EnvSource = class {
+  label;
+  env;
+  prefix;
+  constructor(env4, prefix = "") {
+    this.env = env4;
+    this.prefix = prefix;
+    this.label = prefix === "" ? "env" : `env ${prefix}*`;
+  }
+  get(name) {
+    const key3 = this.prefix + name;
+    const value3 = Object.hasOwn(this.env, key3) ? this.env[key3] : void 0;
+    return Promise.resolve(value3 === void 0 || value3.trim() === "" ? void 0 : value3.trim());
+  }
+};
+var GsmSource = class {
+  label;
+  project;
+  run;
+  constructor(project, run2) {
+    this.project = project;
+    this.run = run2;
+    this.label = `gsm project ${project}`;
+  }
+  async get(name) {
+    try {
+      const res = await this.run("gcloud", ["secrets", "versions", "access", "latest", `--secret=${name}`, `--project=${this.project}`], "", { timeoutMs: 45e3 });
+      if (res.code !== 0) return void 0;
+      const value3 = res.stdout.trim();
+      return value3 === "" ? void 0 : value3;
+    } catch {
+      return void 0;
+    }
+  }
+};
+var SecretMissing = class extends Error {
+  secret;
+  constructor(secret, sources) {
+    super(`no source holds the secret ${secret} (tried: ${sources.map((s3) => s3.label).join(", ")})`);
+    this.secret = secret;
+  }
+};
+async function resolveSecret(name, sources, log3) {
+  for (const source2 of sources) {
+    const value3 = await source2.get(name);
+    if (value3 !== void 0) return { value: value3, source: source2.label };
+    log3?.(`secret ${name}: not in ${source2.label}`);
+  }
+  throw new SecretMissing(name, sources);
+}
+
+// ../nightwatch/src/config.ts
+var E164 = /^\+[1-9][0-9]{7,14}$/;
+var CHANNELS = ["call", "sms", "both", "session"];
+var CALL_BOUNDS = {
+  attempts: { min: 1, max: 60, default: 20 },
+  intervalSeconds: { min: 30, max: 1800, default: 120 },
+  ringSeconds: { min: 10, max: 120, default: 45 },
+  pressWindowSeconds: { min: 60, max: 600, default: 120 },
+  amdTimeoutSeconds: { min: 3, max: 59, default: 15 }
+};
+var DEFAULT_MESSAGE = "Night watch alert. Get to a computer.";
+var SecretName = external_exports.string().regex(SECRET_NAME, "must be a secret name (letters, digits, _ and -), never a value");
+var Phone = external_exports.string().regex(E164, "must be an E.164 number such as +15555550100");
+var bounded2 = (b5) => external_exports.number().int().min(b5.min).max(b5.max).default(b5.default);
+var EnvSourceConfig = external_exports.strictObject({
+  source: external_exports.literal("env"),
+  /** Read `prefix + name` instead of `name`, so a shared environment cannot collide. */
+  prefix: external_exports.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be the start of an environment variable name").optional()
+});
+var GsmSourceConfig = external_exports.strictObject({
+  source: external_exports.literal("gsm"),
+  project: external_exports.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/, "must be a Google Cloud project id")
+});
+var SourceConfig = external_exports.discriminatedUnion("source", [EnvSourceConfig, GsmSourceConfig]);
+var CallConfig = external_exports.strictObject({
+  attempts: bounded2(CALL_BOUNDS.attempts),
+  intervalSeconds: bounded2(CALL_BOUNDS.intervalSeconds),
+  ringSeconds: bounded2(CALL_BOUNDS.ringSeconds),
+  pressWindowSeconds: bounded2(CALL_BOUNDS.pressWindowSeconds),
+  amdTimeoutSeconds: bounded2(CALL_BOUNDS.amdTimeoutSeconds),
+  /** A text after the last unanswered attempt. */
+  finalSms: external_exports.boolean().default(true)
+});
+var PhoneConfig = external_exports.strictObject({
+  provider: external_exports.literal("twilio"),
+  /** The secret holding the number to call and text: a phone number is personal data, so it is not in the file. */
+  toSecret: SecretName,
+  from: Phone,
+  smsFrom: Phone.optional(),
+  credentials: external_exports.strictObject({ accountSid: SecretName, keySid: SecretName, keySecret: SecretName }),
+  /** Said first on every call and opens every text; the alert's summary follows it. */
+  message: external_exports.string().trim().min(1).max(120).default(DEFAULT_MESSAGE),
+  call: CallConfig.prefault({})
+});
+var PageClass = external_exports.strictObject({ channel: external_exports.enum(CHANNELS), quietChannel: external_exports.enum(CHANNELS).optional() });
+var ConfigSchema3 = external_exports.strictObject({
+  v: external_exports.literal(1),
+  secrets: external_exports.array(SourceConfig).min(1, "must list at least one secret source").max(8),
+  phone: PhoneConfig,
+  classes: external_exports.strictObject({
+    wake: PageClass,
+    "agent-confirm": PageClass.extend({ ackWindowMinutes: external_exports.number().int().min(1).max(60).default(10) }),
+    morning: external_exports.strictObject({ channel: external_exports.literal("session") })
+  })
+});
+var ConfigError = class extends Error {
+};
+function parseConfig(text2) {
+  const json4 = parseJson(text2);
+  if (!json4.ok) throw new ConfigError(json4.reason === "duplicate_key" ? "the config has a key twice" : "the config is not JSON");
+  const parsed2 = ConfigSchema3.safeParse(json4.value);
+  if (!parsed2.success) {
+    throw new ConfigError(parsed2.error.issues.map((i6) => `${i6.path.join(".") || "(root)"}: ${i6.message}`).join("\n"));
+  }
+  const two = new Set(parsed2.data.secrets.map((s3) => JSON.stringify(s3)));
+  if (two.size !== parsed2.data.secrets.length) throw new ConfigError("secrets: lists the same source twice");
+  return parsed2.data;
+}
+function secretSources(config2, env4, run2) {
+  return config2.secrets.map((s3) => s3.source === "env" ? new EnvSource(env4, s3.prefix) : new GsmSource(s3.project, run2));
+}
+
+// ../nightwatch/src/escalate.ts
+var TERMINAL2 = /* @__PURE__ */ new Set(["completed", "busy", "failed", "no-answer", "canceled"]);
+var RETRYABLE_HTTP = /* @__PURE__ */ new Set([429, 500, 502, 503, 504]);
+var POLL_MS = 2e3;
+var MIN_GAP_MS = 5e3;
+var RING_GRACE_MS = 3e4;
+var SUMMARY_MAX = 200;
+var SMS_MAX = 320;
+var ProviderError2 = class extends Error {
+  status;
+  code;
+  constructor(status3, code2, message4) {
+    super(status3 === void 0 ? message4 : `HTTP ${status3}${code2 === void 0 ? "" : `, code ${code2}`}: ${message4}`);
+    this.status = status3;
+    this.code = code2;
+  }
+  /** A transport failure or a status worth retrying; a refusal such as an invalid number is not. */
+  get retryable() {
+    return this.status === void 0 || RETRYABLE_HTTP.has(this.status);
+  }
+};
+var Interrupted = class extends Error {
+  constructor() {
+    super("interrupted");
+  }
+};
+function sanitizeSummary(text2) {
+  const one2 = text2.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").split(/\s+/).filter((w) => w !== "").join(" ");
+  return one2.length > SUMMARY_MAX ? `${one2.slice(0, SUMMARY_MAX - 3).trimEnd()}...` : one2;
+}
+function finalSmsBody(message4, summary, attempts) {
+  const calls = attempts === 1 ? "1 call was" : `${attempts} calls were`;
+  return `${message4} ${summary.replace(/[.!?]+$/, "")}. ${calls} not acknowledged.`.slice(0, SMS_MAX);
+}
+var isMachine = (answeredBy) => answeredBy !== void 0 && (answeredBy.startsWith("machine") || answeredBy === "fax");
+async function attemptCall(req, deps, attempt) {
+  const { provider, log: log3 } = deps;
+  const pollMs = deps.pollMs ?? POLL_MS;
+  const { ref: ref2, status: first } = await provider.createCall({
+    to: req.to,
+    from: req.from,
+    message: req.message,
+    summary: req.summary,
+    attempt,
+    ringSeconds: req.call.ringSeconds,
+    amdTimeoutSeconds: req.call.amdTimeoutSeconds
+  });
+  log3(`attempt ${attempt}/${req.call.attempts}: call ${ref2.id} created (${first})`);
+  const t0 = deps.now();
+  let status3 = first;
+  let answeredAt;
+  let last = "";
+  try {
+    for (; ; ) {
+      if (deps.stopped !== void 0 && await deps.stopped()) {
+        log3(`attempt ${attempt}: acknowledged elsewhere; ending call ${ref2.id}`);
+        if (!TERMINAL2.has(status3)) await provider.endCall(ref2, status3);
+        return "stopped";
+      }
+      await deps.sleep(pollMs);
+      const state2 = await provider.readCall(ref2);
+      status3 = state2.status;
+      const seen = `${status3}/${state2.answeredBy ?? "-"}`;
+      if (seen !== last) {
+        log3(`attempt ${attempt}: status=${status3} answered_by=${state2.answeredBy ?? "-"}`);
+        last = seen;
+      }
+      if (state2.acknowledged) {
+        log3(`attempt ${attempt}: key pressed with the call still up`);
+        return "acknowledged";
+      }
+      if (TERMINAL2.has(status3)) return status3 === "completed" ? "hung-up" : status3;
+      if (status3 !== "in-progress") {
+        if (deps.now() - t0 > req.call.ringSeconds * 1e3 + RING_GRACE_MS) {
+          log3(`attempt ${attempt}: still ${status3} after ${req.call.ringSeconds + RING_GRACE_MS / 1e3}s; ending it`);
+          await provider.endCall(ref2, status3);
+          return "ring-timeout";
+        }
+        continue;
+      }
+      answeredAt ??= deps.now();
+      if (isMachine(state2.answeredBy)) {
+        log3(`attempt ${attempt}: answered by ${state2.answeredBy}, not a person; hanging up`);
+        await provider.endCall(ref2, status3);
+        return "machine";
+      }
+      if (deps.now() - answeredAt > req.call.pressWindowSeconds * 1e3) {
+        log3(`attempt ${attempt}: no key press within ${req.call.pressWindowSeconds}s of the answer; hanging up`);
+        await provider.endCall(ref2, status3);
+        return "no-press";
+      }
+    }
+  } catch (error64) {
+    if (!(error64 instanceof Interrupted)) throw error64;
+    if (!TERMINAL2.has(status3)) {
+      await provider.endCall(ref2, status3).then(
+        () => log3(`interrupted: ended call ${ref2.id}`),
+        (e6) => log3(`interrupted: could not end call ${ref2.id}: ${e6.message}`)
+      );
+    }
+    throw error64;
+  }
+}
+async function escalate(req, deps) {
+  const { log: log3 } = deps;
+  log3(`start: up to ${req.call.attempts} attempts, one every ${req.call.intervalSeconds}s, from ${req.from}, summary ${JSON.stringify(req.summary)}`);
+  const outcomes = [];
+  for (let attempt = 1; attempt <= req.call.attempts; attempt++) {
+    const begin = deps.now();
+    let outcome;
+    try {
+      outcome = await attemptCall(req, deps, attempt);
+    } catch (error64) {
+      if (!(error64 instanceof ProviderError2)) throw error64;
+      if (!error64.retryable) {
+        outcomes.push("error");
+        log3(`attempt ${attempt}: ${deps.provider.name} refused the call: ${error64.message}; not redialing a request that cannot succeed`);
+        break;
+      }
+      outcome = "error";
+      log3(`attempt ${attempt}: ${error64.message}; will redial`);
+    }
+    outcomes.push(outcome);
+    log3(`attempt ${attempt}: outcome ${outcome}`);
+    if (outcome === "acknowledged" || outcome === "stopped") {
+      log3(`ACKNOWLEDGED on attempt ${attempt}`);
+      return { acknowledged: true, attempts: attempt, outcomes };
+    }
+    if (attempt === req.call.attempts) break;
+    let wait = Math.max(begin + req.call.intervalSeconds * 1e3 - deps.now(), MIN_GAP_MS);
+    log3(`next attempt in ${Math.round(wait / 1e3)}s`);
+    const step = deps.pollMs ?? POLL_MS;
+    while (wait > 0) {
+      if (deps.stopped !== void 0 && await deps.stopped()) {
+        log3("acknowledged elsewhere; stopping");
+        return { acknowledged: true, attempts: attempt, outcomes };
+      }
+      const slice = Math.min(step, wait);
+      await deps.sleep(slice);
+      wait -= slice;
+    }
+  }
+  const attempts = outcomes.length;
+  if (!req.call.finalSms) {
+    log3(`not acknowledged after ${attempts} attempts; no final SMS (finalSms is false)`);
+    return { acknowledged: false, attempts, outcomes };
+  }
+  try {
+    const sms = await deps.provider.sendSms(req.to, req.smsFrom, finalSmsBody(req.message, req.summary, attempts));
+    log3(`not acknowledged after ${attempts} attempts; final SMS ${sms.id} (${sms.status})`);
+    return { acknowledged: false, attempts, outcomes, sms };
+  } catch (error64) {
+    if (!(error64 instanceof ProviderError2)) throw error64;
+    log3(`not acknowledged after ${attempts} attempts; final SMS FAILED: ${error64.message}`);
+    return { acknowledged: false, attempts, outcomes, sms: { error: error64.message } };
+  }
+}
+function abortableSleep(signal, setTimer = setTimeout, clearTimer = clearTimeout) {
+  return (ms) => new Promise((resolve5, reject) => {
+    if (signal?.aborted === true) {
+      reject(new Interrupted());
+      return;
+    }
+    const onAbort = () => {
+      clearTimer(timer);
+      reject(new Interrupted());
+    };
+    const timer = setTimer(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve5();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+// ../nightwatch/src/twilio.ts
+import { randomBytes as randomBytes5 } from "node:crypto";
+var TWILIO_API = "https://api.twilio.com/2010-04-01";
+var TWIML_MAX = 4e3;
+var REQUEST_TIMEOUT_MS = 2e4;
+var ACCOUNT_SID = /^AC[0-9a-f]{32}$/;
+var KEY_SID = /^SK[0-9a-f]{32}$/;
+function credentialProblem(c5) {
+  if (!ACCOUNT_SID.test(c5.accountSid)) return "the account SID is not AC followed by 32 hex digits";
+  if (!KEY_SID.test(c5.keySid)) return "the API key SID is not SK followed by 32 hex digits";
+  if (c5.keySecret === "") return "the API key secret is empty";
+  return void 0;
+}
+function escapeXml(text2) {
+  return text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+function conferenceName(attempt, at, random = () => randomBytes5(3).toString("hex")) {
+  const stamp = new Date(at).toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  return `wake-${stamp}-${attempt}-${random()}`;
+}
+function buildTwiml(message4, summary, conference) {
+  const line = escapeXml(`${message4} ${summary}`.trim());
+  const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="2"/><Say loop="2">${line}</Say><Say>Press star to acknowledge. If you do not press star, this call will repeat.</Say><Dial hangupOnStar="true"><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${escapeXml(conference)}</Conference></Dial><Say loop="2">Acknowledged. Get to a computer now.</Say><Hangup/></Response>`;
+  if (twiml.length > TWIML_MAX) throw new ProviderError2(void 0, void 0, `the TwiML is ${twiml.length} characters, over Twilio's ${TWIML_MAX}`);
+  return twiml;
+}
+var isRecord2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var str2 = (v) => typeof v === "string" ? v : void 0;
+var TwilioProvider = class {
+  name = "Twilio";
+  auth;
+  creds;
+  deps;
+  constructor(creds, deps) {
+    this.creds = creds;
+    this.deps = deps;
+    this.auth = `Basic ${Buffer.from(`${creds.keySid}:${creds.keySecret}`, "utf8").toString("base64")}`;
+  }
+  async request(method, path2, params) {
+    let url2 = `${TWILIO_API}/Accounts/${this.creds.accountSid}/${path2}`;
+    const headers = { authorization: this.auth, accept: "application/json" };
+    let body2;
+    if (method === "GET") {
+      const query = new URLSearchParams(params).toString();
+      if (query !== "") url2 += `?${query}`;
+    } else {
+      body2 = new URLSearchParams(params).toString();
+      headers["content-type"] = "application/x-www-form-urlencoded";
+    }
+    let status3;
+    let ok3;
+    let statusText;
+    let text2;
+    try {
+      const res = await this.deps.fetch(url2, { method, headers, ...body2 === void 0 ? {} : { body: body2 }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      ({ status: status3, ok: ok3, statusText } = res);
+      text2 = await res.text();
+    } catch (error64) {
+      const e6 = error64;
+      throw new ProviderError2(void 0, void 0, `transport: ${e6.name}: ${e6.message}`);
+    }
+    let parsed2;
+    try {
+      parsed2 = text2 === "" ? {} : JSON.parse(text2);
+    } catch {
+      parsed2 = void 0;
+    }
+    const json4 = isRecord2(parsed2) ? parsed2 : void 0;
+    if (!ok3) {
+      const code2 = json4?.code;
+      throw new ProviderError2(status3, typeof code2 === "number" || typeof code2 === "string" ? code2 : void 0, str2(json4?.message) ?? statusText);
+    }
+    if (json4 === void 0) throw new ProviderError2(void 0, void 0, `transport: HTTP ${status3} with a body that is not a JSON object`);
+    return json4;
+  }
+  async createCall(r6) {
+    const marker = conferenceName(r6.attempt, this.deps.now(), this.deps.random);
+    const call = await this.request("POST", "Calls.json", {
+      To: r6.to,
+      From: r6.from,
+      Twiml: buildTwiml(r6.message, r6.summary, marker),
+      Timeout: String(r6.ringSeconds),
+      MachineDetection: "Enable",
+      MachineDetectionTimeout: String(r6.amdTimeoutSeconds)
+    });
+    const id3 = str2(call.sid);
+    if (id3 === void 0) throw new ProviderError2(void 0, void 0, "Twilio created a call but named no sid");
+    return { ref: { id: id3, marker }, status: str2(call.status) ?? "queued" };
+  }
+  async call(id3) {
+    const call = await this.request("GET", `Calls/${id3}.json`, {});
+    const answeredBy = str2(call.answered_by);
+    return { status: str2(call.status) ?? "unknown", ...answeredBy === void 0 ? {} : { answeredBy } };
+  }
+  async readCall(ref2) {
+    const state2 = await this.call(ref2.id);
+    const machine = state2.answeredBy !== void 0 && (state2.answeredBy.startsWith("machine") || state2.answeredBy === "fax");
+    if (state2.status !== "in-progress" || machine) return { ...state2, acknowledged: false };
+    const list4 = await this.request("GET", "Conferences.json", { FriendlyName: ref2.marker, Status: "completed", PageSize: "20" });
+    const rows = Array.isArray(list4.conferences) ? list4.conferences : [];
+    const done = rows.some((c5) => isRecord2(c5) && c5.friendly_name === ref2.marker);
+    if (!done) return { ...state2, acknowledged: false };
+    const again = await this.call(ref2.id);
+    return { ...again, ...again.answeredBy === void 0 && state2.answeredBy !== void 0 ? { answeredBy: state2.answeredBy } : {}, acknowledged: again.status === "in-progress" };
+  }
+  async endCall(ref2, status3) {
+    const target = status3 === "queued" || status3 === "initiated" || status3 === "ringing" ? "canceled" : "completed";
+    await this.request("POST", `Calls/${ref2.id}.json`, { Status: target });
+  }
+  async sendSms(to, from, body2) {
+    const msg = await this.request("POST", "Messages.json", { To: to, From: from, Body: body2 });
+    return { id: str2(msg.sid) ?? "(no sid)", status: str2(msg.status) ?? "unknown" };
+  }
+  async ownedNumber(number4) {
+    const res = await this.request("GET", "IncomingPhoneNumbers.json", { PhoneNumber: number4, PageSize: "5" });
+    const rows = Array.isArray(res.incoming_phone_numbers) ? res.incoming_phone_numbers : [];
+    const row2 = rows.find((r6) => isRecord2(r6) && r6.phone_number === number4);
+    if (row2 === void 0) return void 0;
+    const caps = isRecord2(row2.capabilities) ? row2.capabilities : {};
+    return { voice: caps.voice === true, sms: caps.sms === true };
+  }
+};
+
+// ../nightwatch/src/command.ts
+var NIGHT_WATCH_USAGE = "wim night-watch preflight|test-call|test-sms <config.json> [--dry-run] [--attempts N] [--summary <text>]";
+var TEST_CALL_ATTEMPTS = 2;
+var TEST_CALL_SUMMARY = "Test call. No emergency.";
+var TEST_SMS_SUMMARY = "Test message. No emergency.";
+var ACTIONS = ["preflight", "test-call", "test-sms"];
+var Refused = class extends Error {
+};
+async function nightWatch(positional2, flags, deps) {
+  const log3 = (msg) => deps.out(`${new Date(deps.now()).toISOString().replace(/\.\d{3}Z$/, "Z")} night-watch: ${msg}`);
+  try {
+    const action = checkUsage(positional2, flags);
+    const config2 = await loadConfig4(positional2[1], deps);
+    return await perform(action, config2, flags, deps, log3);
+  } catch (error64) {
+    if (error64 instanceof Refused) {
+      for (const line of error64.message.split("\n")) deps.err(`wim night-watch: ${line}`);
+      return 2;
+    }
+    if (error64 instanceof Interrupted) {
+      log3("interrupted; exiting");
+      return 130;
+    }
+    throw error64;
+  }
+}
+function checkUsage(positional2, flags) {
+  const action = ACTIONS.find((a5) => a5 === positional2[0]);
+  if (action === void 0 || positional2.length !== 2) throw new Refused(`usage: ${NIGHT_WATCH_USAGE}`);
+  if (flags.dryRun && action === "preflight") throw new Refused("--dry-run is for test-call and test-sms; preflight never dials");
+  if (flags.attempts !== void 0 && action !== "test-call") throw new Refused("--attempts is for test-call");
+  if (flags.summary !== void 0 && action === "preflight") throw new Refused("--summary is for test-call and test-sms");
+  if (flags.attempts !== void 0) {
+    const { min, max } = CALL_BOUNDS.attempts;
+    if (!/^\d{1,2}$/.test(flags.attempts) || Number(flags.attempts) < min || Number(flags.attempts) > max) throw new Refused(`--attempts takes a whole number from ${min} to ${max}`);
+  }
+  if (flags.summary !== void 0 && sanitizeSummary(flags.summary) === "") throw new Refused("--summary is empty");
+  return action;
+}
+async function loadConfig4(path2, deps) {
+  let text2;
+  try {
+    text2 = await deps.readFile(path2);
+  } catch (error64) {
+    throw new Refused(`cannot read the config ${path2}: ${error64.code ?? error64.message}`);
+  }
+  try {
+    return parseConfig(text2);
+  } catch (error64) {
+    throw new Refused(`the config ${path2} is refused:
+${error64.message}`);
+  }
+}
+async function phoneSecrets(config2, deps, log3) {
+  const sources = secretSources(config2, deps.env, deps.run);
+  const get2 = async (name) => {
+    try {
+      const got = await resolveSecret(name, sources, log3);
+      log3(`secret ${name}: from ${got.source} (${fingerprint(got.value)})`);
+      return got.value;
+    } catch (error64) {
+      throw new Refused(error64.message);
+    }
+  };
+  const { toSecret, credentials } = config2.phone;
+  const to = await get2(toSecret);
+  if (!E164.test(to)) throw new Refused(`the secret ${toSecret} is not an E.164 number (${fingerprint(to)})`);
+  const creds = { accountSid: await get2(credentials.accountSid), keySid: await get2(credentials.keySid), keySecret: await get2(credentials.keySecret) };
+  const problem2 = credentialProblem(creds);
+  if (problem2 !== void 0) throw new Refused(`the Twilio credentials are malformed: ${problem2}`);
+  return { to, creds };
+}
+async function perform(action, config2, flags, deps, log3) {
+  const phone = config2.phone;
+  const smsFrom = phone.smsFrom ?? phone.from;
+  const message4 = sanitizeSummary(phone.message);
+  const { to, creds } = await phoneSecrets(config2, deps, log3);
+  log3(`destination ${fingerprint(to)}; caller id ${phone.from}; texts from ${smsFrom}`);
+  const provider = deps.provider?.(creds) ?? new TwilioProvider(creds, { fetch: deps.fetch, now: deps.now });
+  if (action === "preflight") return await preflight(provider, phone.from, smsFrom, log3);
+  if (action === "test-sms") {
+    const body2 = `${message4} ${sanitizeSummary(flags.summary ?? TEST_SMS_SUMMARY)}`.slice(0, SMS_MAX);
+    if (flags.dryRun) {
+      log3(`dry run: would text ${fingerprint(to)} from ${smsFrom}: ${JSON.stringify(body2)}`);
+      log3("dry run: no SMS sent, no provider request made");
+      return 0;
+    }
+    try {
+      const sms = await provider.sendSms(to, smsFrom, body2);
+      log3(`test SMS ${sms.id} accepted by ${provider.name} (status ${sms.status}); accepted is not delivered: check the phone`);
+      return 0;
+    } catch (error64) {
+      if (!(error64 instanceof ProviderError2)) throw error64;
+      log3(`test SMS FAILED: ${error64.message}`);
+      return 1;
+    }
+  }
+  const call = { ...phone.call, attempts: flags.attempts === void 0 ? TEST_CALL_ATTEMPTS : Number(flags.attempts) };
+  const summary = sanitizeSummary(flags.summary ?? TEST_CALL_SUMMARY);
+  if (flags.dryRun) {
+    log3(`dry run: ${call.attempts} attempts, one every ${call.intervalSeconds}s (start to start), ring ${call.ringSeconds}s, answering machine detection up to ${call.amdTimeoutSeconds}s, star within ${call.pressWindowSeconds}s of the answer`);
+    log3(`dry run: final SMS ${call.finalSms ? `from ${smsFrom} if no attempt is acknowledged` : "off"}`);
+    log3("dry run: the TwiML of attempt 1:");
+    deps.out(buildTwiml(message4, summary, conferenceName(1, deps.now())));
+    log3("dry run: no call placed, no provider request made");
+    return 0;
+  }
+  const result = await escalate({ to, from: phone.from, smsFrom, message: message4, summary, call }, { provider, now: deps.now, sleep: deps.sleep, log: log3, ...deps.signal === void 0 ? {} : { signal: deps.signal } });
+  return result.acknowledged ? 0 : 1;
+}
+async function preflight(provider, from, smsFrom, log3) {
+  const checks = smsFrom === from ? [{ number: from, voice: true, sms: true }] : [{ number: from, voice: true, sms: false }, { number: smsFrom, voice: false, sms: true }];
+  let ok3 = true;
+  for (const need2 of checks) {
+    let caps;
+    try {
+      caps = await provider.ownedNumber(need2.number);
+    } catch (error64) {
+      if (!(error64 instanceof ProviderError2)) throw error64;
+      log3(`PREFLIGHT FAIL: ${provider.name} answered: ${error64.message}`);
+      return 1;
+    }
+    if (caps === void 0) {
+      log3(`PREFLIGHT FAIL: ${need2.number} is not a number on this ${provider.name} account`);
+      return 1;
+    }
+    log3(`preflight: ${need2.number} is on the account, voice=${caps.voice} sms=${caps.sms}`);
+    if (need2.voice && !caps.voice) {
+      log3(`PREFLIGHT FAIL: the caller id ${need2.number} cannot place calls`);
+      ok3 = false;
+    }
+    if (need2.sms && !caps.sms) {
+      log3(`PREFLIGHT FAIL: the SMS sender ${need2.number} cannot send texts`);
+      ok3 = false;
+    }
+  }
+  if (!ok3) return 1;
+  log3("preflight OK: secrets resolved, credentials accepted, numbers checked; no call placed, no SMS sent");
+  return 0;
+}
+
 // ../ci/src/config.ts
 var Room = external_exports.string().min(1).default("#ci");
 var EnvName = external_exports.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable name");
@@ -128330,7 +128898,7 @@ var GitHubSource = external_exports.strictObject({
   room: Room,
   tokenEnv: EnvName.default("GITHUB_TOKEN")
 });
-var ConfigSchema3 = external_exports.strictObject({
+var ConfigSchema4 = external_exports.strictObject({
   /** The JSON file that remembers what has been announced, so a restart stays quiet. */
   statePath: external_exports.string().min(1),
   intervalSeconds: external_exports.number().min(10).default(30),
@@ -128350,9 +128918,9 @@ var ConfigSchema3 = external_exports.strictObject({
 function sourceKey(source2) {
   return source2.type === "gitlab" ? `gitlab:${source2.baseUrl}:${String(source2.project)}` : `github:${source2.owner}/${source2.repo}`;
 }
-function loadConfig4(json4) {
+function loadConfig5(json4) {
   const value3 = typeof json4 === "string" ? JSON.parse(json4) : json4;
-  const parsed2 = ConfigSchema3.safeParse(value3);
+  const parsed2 = ConfigSchema4.safeParse(value3);
   if (!parsed2.success) {
     const lines = parsed2.error.issues.map((i6) => `${i6.path.join(".") || "(root)"}: ${i6.message}`);
     throw new Error(`invalid ci config:
@@ -128641,7 +129209,7 @@ var Deployment2 = external_exports.object({
   deployable: external_exports.object({ web_url: external_exports.string() }).nullish()
 });
 var Project = external_exports.object({ path_with_namespace: external_exports.string(), web_url: external_exports.string() });
-var TERMINAL2 = /* @__PURE__ */ new Set(["success", "failed", "canceled", "skipped"]);
+var TERMINAL3 = /* @__PURE__ */ new Set(["success", "failed", "canceled", "skipped"]);
 var CHILD_REPORT = /* @__PURE__ */ new Set(["failed", "canceled", "manual"]);
 var REPOLL_MS = 24 * 36e5;
 var OVERLAP_MS = 6e4;
@@ -128771,7 +129339,7 @@ var GitLabWatcher = class {
   /** The phase plus whatever explains it: duration, failed jobs, manual jobs, downstream trouble. */
   async describe(p3, children) {
     const parts = [p3.phase];
-    if (TERMINAL2.has(p3.phase)) {
+    if (TERMINAL3.has(p3.phase)) {
       const d5 = await this.get(PipelineDetail, `/pipelines/${p3.id}`, {});
       const ms = d5.duration !== null ? d5.duration * 1e3 : between(d5.created_at, d5.updated_at);
       if (ms !== void 0) parts.push(`after ${formatDuration(ms)}`);
@@ -128780,10 +129348,10 @@ var GitLabWatcher = class {
     if (p3.phase === "manual" || p3.phase === "success") {
       parts.push(...await this.jobs(this.api, p3.id, "manual"));
     }
-    if (TERMINAL2.has(p3.phase)) {
+    if (TERMINAL3.has(p3.phase)) {
       const failed = children.filter((c5) => c5.phase === "failed").map((c5) => c5.name);
       if (failed.length > 0) parts.push(`(downstream failed: ${failed.join(", ")})`);
-      const going = children.filter((c5) => !TERMINAL2.has(c5.phase)).map((c5) => c5.name);
+      const going = children.filter((c5) => !TERMINAL3.has(c5.phase)).map((c5) => c5.name);
       if (going.length > 0) parts.push(`(downstream still running: ${going.join(", ")})`);
     }
     return parts.join(" ");
@@ -128819,10 +129387,10 @@ var GitLabWatcher = class {
   }
 };
 function hasActiveChild(e6) {
-  return Object.values(e6.children).some((c5) => !TERMINAL2.has(c5.phase));
+  return Object.values(e6.children).some((c5) => !TERMINAL3.has(c5.phase));
 }
 function hasMovingChild(e6) {
-  return Object.values(e6.children).some((c5) => !TERMINAL2.has(c5.phase) && c5.phase !== "manual");
+  return Object.values(e6.children).some((c5) => !TERMINAL3.has(c5.phase) && c5.phase !== "manual");
 }
 function setCursor(cursors, name, stamps) {
   for (const s3 of stamps) {
@@ -128963,7 +129531,7 @@ var GitHubWatcher = class {
 
 // ../ci/src/run.ts
 import { setTimeout as delay2 } from "node:timers/promises";
-var REQUEST_TIMEOUT_MS = 2e4;
+var REQUEST_TIMEOUT_MS2 = 2e4;
 var MAX_BACKOFF_MS = 15 * 6e4;
 var MAX_WAIT_MS = 60 * 6e4;
 async function defaultSleep(ms, signal) {
@@ -129015,7 +129583,7 @@ async function runCi(config2, io, deps = {}) {
     const http3 = new HttpClient({
       fetch: deps.fetch ?? fetch,
       headers: authHeaders(source2, token),
-      timeoutMs: deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
+      timeoutMs: deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS2,
       now,
       signal,
       etag: source2.type === "github"
@@ -129062,7 +129630,7 @@ async function runCi(config2, io, deps = {}) {
 
 // src/cli.ts
 import { promises as fs22 } from "node:fs";
-import { basename as basename7, join as pathJoin } from "node:path";
+import { basename as basename7, join as pathJoin, resolve as pathResolve } from "node:path";
 
 // src/admin.ts
 import { rm } from "node:fs/promises";
@@ -129122,10 +129690,10 @@ async function sealKeyFile(o3) {
   return { ...pub, nonce: b64u.encode(nonce), sealed: b64u.encode(sealed) };
 }
 function parseSealedKeyFile(raw) {
-  const str3 = (v) => typeof v === "string" && v !== "";
+  const str4 = (v) => typeof v === "string" && v !== "";
   const kdf = raw["kdf"];
   const int2 = (v, max) => Number.isSafeInteger(v) && v > 0 && v <= max;
-  const ok3 = raw["v"] === 2 && str3(raw["id"]) && isName(raw["name"]) && str3(raw["signPub"]) && str3(raw["boxPub"]) && str3(raw["nonce"]) && str3(raw["sealed"]) && typeof kdf === "object" && kdf !== null && kdf.alg === "scrypt" && int2(kdf.N, MAX_N) && int2(kdf.r, MAX_R) && int2(kdf.p, MAX_P) && str3(kdf.salt);
+  const ok3 = raw["v"] === 2 && str4(raw["id"]) && isName(raw["name"]) && str4(raw["signPub"]) && str4(raw["boxPub"]) && str4(raw["nonce"]) && str4(raw["sealed"]) && typeof kdf === "object" && kdf !== null && kdf.alg === "scrypt" && int2(kdf.N, MAX_N) && int2(kdf.r, MAX_R) && int2(kdf.p, MAX_P) && str4(kdf.salt);
   if (!ok3) throw new TypeError("the encrypted key file is malformed");
   const file2 = raw;
   if (deviceIdFromSignPub(b64u.decode(file2.signPub)) !== file2.id) throw new TypeError("the encrypted key file's id does not match its signing key");
@@ -135163,7 +135731,7 @@ var PROFILE_NAME = /^[A-Za-z0-9_-]{1,32}$/;
 var ProfileName = external_exports.string().regex(PROFILE_NAME, "1 to 32 of A-Z, a-z, 0-9, _ and -");
 var EnvName2 = external_exports.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "an environment variable name");
 var DEFAULT_PASS_ENV = ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "ANTHROPIC_API_KEY"];
-var ConfigSchema4 = external_exports.strictObject({
+var ConfigSchema5 = external_exports.strictObject({
   /** Who may wake the worker. */
   senders: external_exports.strictObject({
     /**
@@ -135238,8 +135806,8 @@ var ConfigSchema4 = external_exports.strictObject({
 }).refine((c5) => c5.wake.codeEnv === void 0 || !c5.runner.passEnv.includes(c5.wake.codeEnv), {
   message: "runner.passEnv must not pass the wake code's variable to the runner"
 });
-function loadConfig5(raw) {
-  const parsed2 = ConfigSchema4.safeParse(raw);
+function loadConfig6(raw) {
+  const parsed2 = ConfigSchema5.safeParse(raw);
   if (!parsed2.success) {
     const lines = parsed2.error.issues.map((i6) => `${i6.path.length === 0 ? "config" : i6.path.join(".")}: ${i6.message}`);
     throw new Error(`invalid worker config:
@@ -135249,10 +135817,10 @@ ${lines.join("\n")}`);
 }
 
 // ../agent/src/gate.ts
-import { createHash as createHash11, timingSafeEqual as timingSafeEqual5 } from "node:crypto";
+import { createHash as createHash12, timingSafeEqual as timingSafeEqual5 } from "node:crypto";
 function codeMatches(given, code2) {
-  const a5 = createHash11("sha256").update(given, "utf8").digest();
-  const b5 = createHash11("sha256").update(code2, "utf8").digest();
+  const a5 = createHash12("sha256").update(given, "utf8").digest();
+  const b5 = createHash12("sha256").update(code2, "utf8").digest();
   return timingSafeEqual5(a5, b5) && code2 !== "";
 }
 function stripCode(text2, code2) {
@@ -136080,9 +136648,9 @@ function parseRequest(text2) {
   }
   const r6 = raw;
   const from = typeof r6 === "object" && r6 !== null ? r6["from"] : void 0;
-  const str3 = (v) => typeof v === "string";
+  const str4 = (v) => typeof v === "string";
   if (typeof r6 !== "object" || r6 === null || r6["v"] !== 2) return 'expected {"v":2, ...}';
-  if (!str3(r6["id"]) || !str3(r6["profile"]) || !str3(r6["text"]) || typeof from !== "object" || from === null || !str3(from["device"]) || !str3(from["address"])) {
+  if (!str4(r6["id"]) || !str4(r6["profile"]) || !str4(r6["text"]) || typeof from !== "object" || from === null || !str4(from["device"]) || !str4(from["address"])) {
     return 'expected {"v":2,"id":"...","from":{"device":"...","address":"..."},"profile":"...","text":"..."} (and an optional "frame")';
   }
   return {
@@ -136365,13 +136933,13 @@ var Config = external_exports.strictObject({
   defaultProfile: profileName,
   profiles: external_exports.record(profileName, Profile)
 }).refine((c5) => c5.defaultProfile in c5.profiles, { message: "defaultProfile must name a profile" }).refine((c5) => c5.senders !== void 0 || c5.allowLocal, { message: "set senders, or allowLocal for local jobs only: a runner that would take a job from anyone does not start" }).refine((c5) => c5.senders === void 0 === (c5.recipient === void 0), { message: "senders and recipient go together" });
-var ConfigError = class extends Error {
+var ConfigError2 = class extends Error {
   name = "ConfigError";
 };
 function parsePrivilegedConfig(raw) {
   const r6 = Config.safeParse(raw);
   if (!r6.success) {
-    throw new ConfigError(r6.error.issues.map((i6) => `${i6.path.join(".") || "(top)"}: ${i6.message}`).join("; "));
+    throw new ConfigError2(r6.error.issues.map((i6) => `${i6.path.join(".") || "(top)"}: ${i6.message}`).join("; "));
   }
   const c5 = r6.data;
   return { ...c5, worker: { ...c5.worker, cwd: c5.worker.cwd ?? `${c5.worker.home}/work` } };
@@ -136390,7 +136958,7 @@ async function loadPrivilegedConfig(path2, read, euid) {
   try {
     raw = JSON.parse(text2);
   } catch {
-    throw new ConfigError(`${path2}: not valid JSON`);
+    throw new ConfigError2(`${path2}: not valid JSON`);
   }
   return parsePrivilegedConfig(raw);
 }
@@ -136485,7 +137053,7 @@ async function upstreamAuth(auth, apiKey, upstream, deps) {
 }
 
 // ../agent/src/privileged/proxy.ts
-import { randomBytes as randomBytes5, timingSafeEqual as timingSafeEqual6 } from "node:crypto";
+import { randomBytes as randomBytes6, timingSafeEqual as timingSafeEqual6 } from "node:crypto";
 import { createServer as createServer5 } from "node:http";
 import { Readable as Readable8 } from "node:stream";
 var PROXY_PATHS = ["/v1/messages", "/v1/messages/count_tokens"];
@@ -136523,7 +137091,7 @@ function checkBody(body2, o3, counted) {
   return void 0;
 }
 async function startProxy(o3) {
-  const key3 = `wimjob-${randomBytes5(32).toString("base64url")}`;
+  const key3 = `wimjob-${randomBytes6(32).toString("base64url")}`;
   const want = Buffer.from(key3, "utf8");
   let count = 0;
   async function handle(req, res) {
@@ -136965,14 +137533,14 @@ async function privilegedMain(argv, env4, self2, deps) {
       return error64.code;
     }
     const e6 = error64;
-    log(deps, e6 instanceof ConfigError ? `failed: ${e6.message.slice(0, 500)}` : `failed: ${e6.name}${typeof e6.code === "string" ? ` (${e6.code})` : ""}`);
+    log(deps, e6 instanceof ConfigError2 ? `failed: ${e6.message.slice(0, 500)}` : `failed: ${e6.name}${typeof e6.code === "string" ? ` (${e6.code})` : ""}`);
     return EXIT.failed;
   }
 }
 
 // ../agent/src/privileged/system.ts
 import { execFile as execFile4, spawn } from "node:child_process";
-import { randomBytes as randomBytes6 } from "node:crypto";
+import { randomBytes as randomBytes7 } from "node:crypto";
 import { constants as constants3, promises as fs15 } from "node:fs";
 import { dirname as dirname9 } from "node:path";
 
@@ -137159,7 +137727,7 @@ async function secureRead(path2, rule) {
   }
 }
 async function secureWrite(path2, data, mode, owner) {
-  const tmp = `${path2}.${randomBytes6(6).toString("hex")}.new`;
+  const tmp = `${path2}.${randomBytes7(6).toString("hex")}.new`;
   const file2 = await fs15.open(tmp, constants3.O_WRONLY | constants3.O_CREAT | constants3.O_EXCL | constants3.O_NOFOLLOW, mode);
   try {
     if (owner !== void 0) await file2.chown(owner.uid, owner.gid);
@@ -137528,7 +138096,7 @@ async function readConfigFile(path2) {
   if (!parsed2.ok) throw new SetupError(`${path2}: not valid JSON (${parsed2.reason})`);
   const left = placeholders(parsed2.value);
   if (left.length > 0) throw new SetupError(`${path2}: still to fill in: ${left.join(", ")}`);
-  return loadConfig5(parsed2.value);
+  return loadConfig6(parsed2.value);
 }
 async function readAll2(stdin) {
   const chunks = [];
@@ -137603,7 +138171,7 @@ async function init(c5, path2) {
   const left = placeholders(worker);
   for (const line of initNotes(o3, path2, left)) c5.out(line);
   for (const w of written2) c5.out(`Also wrote ${w}.${w.endsWith("privileged.json") ? ` As root, install it as ${PRIVILEGED_CONFIG_PATH} (owner root, mode 600) once its REPLACE-ME values are filled in.` : ""}`);
-  if (left.length === 0) loadConfig5(worker);
+  if (left.length === 0) loadConfig6(worker);
   return 0;
 }
 async function once(c5, path2, write2) {
@@ -137678,7 +138246,7 @@ async function doctor(c5, path2) {
     userName: userInfo().username,
     nodeVersion: process.versions.node,
     env: c5.env,
-    loadConfig: loadConfig5,
+    loadConfig: loadConfig6,
     stat: statOf,
     readText: (p3) => fs17.readFile(p3, "utf8"),
     lookupUser: (name) => lookupUser(name),
@@ -138273,10 +138841,10 @@ function parseNumber2(ctx, startPtr, startChr, sign3, endChr) {
   }
   if (!(state2 & 1))
     TomlError.x("unfinished numeric value", ctx, startPtr);
-  let str3 = ctx.s.slice(startPtr, ctx.p);
+  let str4 = ctx.s.slice(startPtr, ctx.p);
   if (hasUnderscores)
-    str3 = str3.replaceAll("_", "");
-  return state2 > 1 ? parseFloat(str3) : parseInteger(ctx, str3, 10, startPtr);
+    str4 = str4.replaceAll("_", "");
+  return state2 > 1 ? parseFloat(str4) : parseInteger(ctx, str4, 10, startPtr);
 }
 function parseIntegerBaseN(ctx, startPtr, base2, endChr) {
   let c5, underscore = 1;
@@ -138292,15 +138860,15 @@ function parseIntegerBaseN(ctx, startPtr, base2, endChr) {
   }
   if (underscore & 1)
     TomlError.x("unfinished numeric value", ctx);
-  let str3 = ctx.s.slice(startPtr + 2, ctx.p);
+  let str4 = ctx.s.slice(startPtr + 2, ctx.p);
   if (underscore)
-    str3 = str3.replaceAll("_", "");
-  return parseInteger(ctx, str3, base2, startPtr);
+    str4 = str4.replaceAll("_", "");
+  return parseInteger(ctx, str4, base2, startPtr);
 }
-function parseInteger(ctx, str3, base2, startPtr) {
+function parseInteger(ctx, str4, base2, startPtr) {
   if (ctx.bi !== true)
     int: {
-      let val = parseInt(str3, base2);
+      let val = parseInt(str4, base2);
       if (!Number.isSafeInteger(val)) {
         if (ctx.bi)
           break int;
@@ -138308,7 +138876,7 @@ function parseInteger(ctx, str3, base2, startPtr) {
       }
       return val;
     }
-  return base2 === 10 ? BigInt(str3) : BigInt((base2 === 2 ? "0b" : base2 === 8 ? "0o" : "0x") + str3);
+  return base2 === 10 ? BigInt(str4) : BigInt((base2 === 2 ? "0b" : base2 === 8 ? "0o" : "0x") + str4);
 }
 function parseDate(ctx, c5, endChr) {
   let startPtr = ctx.p++, unsafeSeparator;
@@ -138355,25 +138923,25 @@ function parseTime(ctx, c5, endChr) {
   let t2 = ctx.s.slice(start3, ctx.p);
   return readDate(ctx, t2, 4, false, start3);
 }
-function readDate(ctx, str3, type, unsafeDelim, errPtr, temporalSuffix) {
+function readDate(ctx, str4, type, unsafeDelim, errPtr, temporalSuffix) {
   if (ctx.ld) {
-    let date6 = new TomlDate(str3, type, unsafeDelim);
+    let date6 = new TomlDate(str4, type, unsafeDelim);
     if (!date6.isValid())
       TomlError.x("invalid date", ctx, errPtr);
     return date6;
   }
   try {
     if (temporalSuffix)
-      str3 += temporalSuffix;
+      str4 += temporalSuffix;
     switch (type) {
       case 1:
-        return Temporal.ZonedDateTime.from(str3);
+        return Temporal.ZonedDateTime.from(str4);
       case 2:
-        return Temporal.PlainDateTime.from(str3);
+        return Temporal.PlainDateTime.from(str4);
       case 3:
-        return Temporal.PlainDate.from(str3);
+        return Temporal.PlainDate.from(str4);
       case 4:
-        return Temporal.PlainTime.from(str3);
+        return Temporal.PlainTime.from(str4);
     }
   } catch (e6) {
     TomlError.x(e6 instanceof Error ? e6.message : "" + e6, ctx, errPtr);
@@ -138932,19 +139500,19 @@ function desktopDir(c5) {
   if (c5.platform === "win32") return c5.path.join(c5.env["APPDATA"] || c5.path.join(c5.homedir, "AppData", "Roaming"), "Claude");
   return c5.path.join(c5.env["XDG_CONFIG_HOME"] || c5.path.join(c5.homedir, ".config"), "Claude");
 }
-var Refused = class extends Error {
+var Refused2 = class extends Error {
 };
 var isObject4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function objectAt(parent, key3, where) {
   if (parent[key3] === void 0) parent[key3] = {};
   const value3 = parent[key3];
-  if (!isObject4(value3)) throw new Refused(`${where} is not an object`);
+  if (!isObject4(value3)) throw new Refused2(`${where} is not an object`);
   return value3;
 }
 function listAt(parent, key3, where) {
   if (parent[key3] === void 0) parent[key3] = [];
   const value3 = parent[key3];
-  if (!Array.isArray(value3)) throw new Refused(`${where} is not a list`);
+  if (!Array.isArray(value3)) throw new Refused2(`${where} is not a list`);
   return value3;
 }
 function editServer(doc, want) {
@@ -138954,7 +139522,7 @@ function editServer(doc, want) {
     servers[SERVER] = want;
     return "adds the worldinmotion MCP server";
   }
-  if (!isObject4(have)) throw new Refused(`mcpServers.${SERVER} is not an object`);
+  if (!isObject4(have)) throw new Refused2(`mcpServers.${SERVER} is not an object`);
   const before = structuredClone(have);
   have["command"] = want["command"];
   have["args"] = want["args"];
@@ -139000,14 +139568,14 @@ var configOps = { lstat: (path2) => fs19.lstat(path2), open: openNoFollow, write
 async function readConfig2(path2) {
   const facts = await configOps.lstat(path2).catch((error64) => {
     if (error64.code === "ENOENT") return void 0;
-    throw new Refused(`it cannot be read (${error64.code})`);
+    throw new Refused2(`it cannot be read (${error64.code})`);
   });
   if (facts === void 0) return { text: "", mode: 384, exists: false };
-  if (facts.isSymbolicLink()) throw new Refused("it is a symbolic link");
-  if (!facts.isFile()) throw new Refused("it is not a regular file");
-  if (facts.size > CONFIG_MAX) throw new Refused(`it is larger than ${CONFIG_MAX} bytes`);
+  if (facts.isSymbolicLink()) throw new Refused2("it is a symbolic link");
+  if (!facts.isFile()) throw new Refused2("it is not a regular file");
+  if (facts.size > CONFIG_MAX) throw new Refused2(`it is larger than ${CONFIG_MAX} bytes`);
   const handle = await configOps.open(path2, constants7.O_RDONLY | noFollow(constants7));
-  if (handle === void 0) throw new Refused("it cannot be opened, or it changed while it was read");
+  if (handle === void 0) throw new Refused2("it cannot be opened, or it changed while it was read");
   try {
     return { text: await handle.readFile("utf8"), mode: facts.mode & 511, exists: true };
   } finally {
@@ -139026,9 +139594,9 @@ function editJson(read, plan) {
   try {
     doc = body2.trim() === "" ? {} : JSON.parse(body2);
   } catch (error64) {
-    throw new Refused(`it is not valid JSON (${error64.message}); a file with comments is edited by hand`);
+    throw new Refused2(`it is not valid JSON (${error64.message}); a file with comments is edited by hand`);
   }
-  if (!isObject4(doc)) throw new Refused("it does not hold a JSON object");
+  if (!isObject4(doc)) throw new Refused2("it does not hold a JSON object");
   const what2 = [];
   if (plan.version === true && doc["version"] === void 0) doc["version"] = 1;
   if (plan.server !== void 0) what2.push(editServer(doc, plan.server) ?? "");
@@ -139056,7 +139624,7 @@ function editToml(read, s3) {
   try {
     doc = parse4(read.text);
   } catch (error64) {
-    throw new Refused(`it is not valid TOML (${error64.message.split("\n")[0]})`);
+    throw new Refused2(`it is not valid TOML (${error64.message.split("\n")[0]})`);
   }
   const have = objectAt(structuredClone(doc), "mcp_servers", "mcp_servers")[SERVER];
   const want = JSON.parse(canon2(doc));
@@ -139070,7 +139638,7 @@ function editToml(read, s3) {
     text2 = `${read.text}${gap}${block2}`;
     what2 = "adds the worldinmotion MCP server";
   } else {
-    if (!isObject4(have)) throw new Refused(`mcp_servers.${SERVER} is not a table`);
+    if (!isObject4(have)) throw new Refused2(`mcp_servers.${SERVER} is not a table`);
     const entry = servers[SERVER];
     entry["command"] = s3.command;
     entry["args"] = s3.args;
@@ -139078,7 +139646,7 @@ function editToml(read, s3) {
     if (canon2(want) === canon2(doc)) return void 0;
     const lines = read.text.split("\n");
     const at = lines.findIndex((l3) => header2("").test(l3));
-    if (at < 0) throw new Refused(`mcp_servers.${SERVER} is not written as a [mcp_servers.${SERVER}] table`);
+    if (at < 0) throw new Refused2(`mcp_servers.${SERVER} is not written as a [mcp_servers.${SERVER}] table`);
     setKey2(lines, at, "command", s3.command);
     setKey2(lines, at, "args", s3.args);
     const envAt = lines.findIndex((l3) => header2("\\.\\s*env\\s*").test(l3));
@@ -139093,7 +139661,7 @@ function editToml(read, s3) {
   } catch {
     after = void 0;
   }
-  if (canon2(after) !== canon2(want)) throw new Refused(`setup cannot change mcp_servers.${SERVER} in the form it is written in`);
+  if (canon2(after) !== canon2(want)) throw new Refused2(`setup cannot change mcp_servers.${SERVER} in the form it is written in`);
   return { text: text2, what: [what2] };
 }
 function lineDiff(before, after) {
@@ -139141,7 +139709,7 @@ async function write(path2, text2, read, backup) {
     await configOps.writeAtomic(path2, text2, realFsEnv, read.mode);
   } catch (error64) {
     if (copied) await fs19.rm(backup, { force: true });
-    throw new Refused(`it could not be written (${error64.code ?? error64.message})`);
+    throw new Refused2(`it could not be written (${error64.code ?? error64.message})`);
   }
 }
 async function oneFile(c5, title, plan) {
@@ -139159,13 +139727,13 @@ async function oneFile(c5, title, plan) {
       io.out(`Skipped: ${plan.path} is unchanged.`);
       return "skipped";
     }
-    if ((await readConfig2(plan.path)).text !== read.text) throw new Refused("it changed while the diff was shown; run `wim setup` again");
+    if ((await readConfig2(plan.path)).text !== read.text) throw new Refused2("it changed while the diff was shown; run `wim setup` again");
     const backup = read.exists ? backupPath(plan.path, c5.now()) : void 0;
     await write(plan.path, edit.text, read, backup);
     io.out(`Written.${backup === void 0 ? "" : ` The original is kept at ${backup}.`}`);
     return "written";
   } catch (error64) {
-    if (!(error64 instanceof Refused)) throw error64;
+    if (!(error64 instanceof Refused2)) throw error64;
     io.out(`${title}: ${plan.path} is left as it is: ${sanitizeForDisplay(error64.message)}. docs/peers.md shows the entries to add by hand.`);
     return "refused";
   }
@@ -139424,7 +139992,7 @@ var sessionUpdate = external_exports.looseObject({
 var textChunk = external_exports.looseObject({ content: external_exports.looseObject({ type: external_exports.literal("text"), text: external_exports.string() }) });
 
 // src/run.ts
-var POLL_MS = 1e3;
+var POLL_MS2 = 1e3;
 var OPEN_TRIES = 10;
 var CANCEL_MS = 5e3;
 var EXIT_MS = 3e3;
@@ -139563,7 +140131,7 @@ var Hosted = class {
   async firstTurn(text2) {
     for (let i6 = 0; i6 < OPEN_TRIES; i6++) {
       if (typeof await this.session().catch(() => "unreadable") !== "string") break;
-      await Promise.race([this.o.delay(POLL_MS), this.stopped, this.rpc.closed, this.proc.exited]);
+      await Promise.race([this.o.delay(POLL_MS2), this.stopped, this.rpc.closed, this.proc.exited]);
       if (this.stopping || this.rpc.isClosed || this.exited) return;
     }
     if (this.exited) return;
@@ -139582,7 +140150,7 @@ var Hosted = class {
         continue;
       }
       this.debug(`wim run: no wake: ${due}`);
-      await Promise.race([this.o.delay(POLL_MS), this.stopped, this.rpc.closed, this.proc.exited]);
+      await Promise.race([this.o.delay(POLL_MS2), this.stopped, this.rpc.closed, this.proc.exited]);
     }
   }
   /**
@@ -140153,9 +140721,9 @@ function stringify2(value3, fallback2 = "[unserializable]") {
     return typeof fallback2 === "function" ? fallback2(value3) : fallback2;
   }
 }
-function truncate(str3, max = 0) {
-  if (typeof str3 !== "string" || max === 0) return str3;
-  return str3.length <= max ? str3 : `${str3.slice(0, max)}...`;
+function truncate(str4, max = 0) {
+  if (typeof str4 !== "string" || max === 0) return str4;
+  return str4.length <= max ? str4 : `${str4.slice(0, max)}...`;
 }
 function isMatchingPattern(value3, pattern, requireExactStringMatch = false) {
   if (!isString(value3)) return false;
@@ -140556,8 +141124,8 @@ var Scope = class Scope2 {
   * Sets the fingerprint on the scope to send with the events.
   * @param {string[]} fingerprint Fingerprint to group events in Sentry.
   */
-  setFingerprint(fingerprint) {
-    this._fingerprint = fingerprint;
+  setFingerprint(fingerprint2) {
+    this._fingerprint = fingerprint2;
     this._notifyScopeListeners();
     return this;
   }
@@ -140620,7 +141188,7 @@ var Scope = class Scope2 {
   update(captureContext) {
     if (!captureContext) return this;
     const scopeToMerge = typeof captureContext === "function" ? captureContext(this) : captureContext;
-    const { tags, attributes, extra, user, contexts, level, fingerprint = [], propagationContext, conversationId } = (scopeToMerge instanceof Scope2 ? scopeToMerge.getScopeData() : isPlainObject4(scopeToMerge) ? captureContext : void 0) || {};
+    const { tags, attributes, extra, user, contexts, level, fingerprint: fingerprint2 = [], propagationContext, conversationId } = (scopeToMerge instanceof Scope2 ? scopeToMerge.getScopeData() : isPlainObject4(scopeToMerge) ? captureContext : void 0) || {};
     this._tags = {
       ...this._tags,
       ...tags
@@ -140639,7 +141207,7 @@ var Scope = class Scope2 {
     };
     if (user && Object.keys(user).length) this._user = user;
     if (level) this._level = level;
-    if (fingerprint.length) this._fingerprint = fingerprint;
+    if (fingerprint2.length) this._fingerprint = fingerprint2;
     if (propagationContext) this._propagationContext = propagationContext;
     if (conversationId) this._conversationId = conversationId;
     return this;
@@ -141151,11 +141719,11 @@ function dsnToString(dsn, withPassword = false) {
   const { host, path: path2, pass: pass2, port, projectId, protocol, publicKey } = dsn;
   return `${protocol}://${publicKey}${withPassword && pass2 ? `:${pass2}` : ""}@${host}${port ? `:${port}` : ""}/${path2 ? `${path2}/` : path2}${projectId}`;
 }
-function dsnFromString(str3) {
-  const match2 = DSN_REGEX.exec(str3);
+function dsnFromString(str4) {
+  const match2 = DSN_REGEX.exec(str4);
   if (!match2) {
     consoleSandbox(() => {
-      console.error(`Invalid Sentry Dsn: ${str3}`);
+      console.error(`Invalid Sentry Dsn: ${str4}`);
     });
     return;
   }
@@ -141516,14 +142084,14 @@ function getDynamicSamplingContextFromSpan(span) {
 
 // ../../node_modules/@sentry/core/build/esm/utils/scopeData.js
 function applyScopeDataToEvent(event, data) {
-  const { fingerprint, breadcrumbs, sdkProcessingMetadata } = data;
+  const { fingerprint: fingerprint2, breadcrumbs, sdkProcessingMetadata } = data;
   applyDataToEvent(event, data);
-  applyFingerprintToEvent(event, fingerprint);
+  applyFingerprintToEvent(event, fingerprint2);
   applyBreadcrumbsToEvent(event, breadcrumbs);
   applySdkMetadataToEvent(event, sdkProcessingMetadata);
 }
 function mergeScopeData(data, mergeData) {
-  const { extra, tags, attributes, user, contexts, level, sdkProcessingMetadata, breadcrumbs, fingerprint, eventProcessors, attachments, propagationContext, transactionName } = mergeData;
+  const { extra, tags, attributes, user, contexts, level, sdkProcessingMetadata, breadcrumbs, fingerprint: fingerprint2, eventProcessors, attachments, propagationContext, transactionName } = mergeData;
   mergeAndOverwriteScopeData(data, "extra", extra);
   mergeAndOverwriteScopeData(data, "tags", tags);
   mergeAndOverwriteScopeData(data, "attributes", attributes);
@@ -141533,7 +142101,7 @@ function mergeScopeData(data, mergeData) {
   if (level) data.level = level;
   if (transactionName) data.transactionName = transactionName;
   if (breadcrumbs.length) data.breadcrumbs = [...data.breadcrumbs, ...breadcrumbs];
-  if (fingerprint.length) data.fingerprint = [...data.fingerprint, ...fingerprint];
+  if (fingerprint2.length) data.fingerprint = [...data.fingerprint, ...fingerprint2];
   if (eventProcessors.length) data.eventProcessors = [...data.eventProcessors, ...eventProcessors];
   if (attachments.length) data.attachments = [...data.attachments, ...attachments];
   data.propagationContext = {
@@ -141594,9 +142162,9 @@ function applySpanToEvent(event, span) {
   const transactionName = spanToStaticSpanJSON(rootSpan).description;
   if (transactionName && !event.transaction && event.type === "transaction") event.transaction = transactionName;
 }
-function applyFingerprintToEvent(event, fingerprint) {
+function applyFingerprintToEvent(event, fingerprint2) {
   event.fingerprint = event.fingerprint ? Array.isArray(event.fingerprint) ? event.fingerprint : [event.fingerprint] : [];
-  if (fingerprint) event.fingerprint = event.fingerprint.concat(fingerprint);
+  if (fingerprint2) event.fingerprint = event.fingerprint.concat(fingerprint2);
   if (!event.fingerprint.length) delete event.fingerprint;
 }
 
@@ -144982,76 +145550,76 @@ function dropMesh(db, mesh) {
   );
   for (const t2 of tables) db.exec(`DELETE FROM "${String(t2["name"])}" WHERE mesh = ?`, mesh);
 }
-var str2 = (v) => v;
+var str3 = (v) => v;
 var num = (v) => Number(v);
 var strOrNull = (v) => v === null ? null : v;
 var numOrNull = (v) => v === null ? null : Number(v);
 var toSession = (r6) => ({
-  sid: str2(r6["sid"]),
-  device: str2(r6["device"]),
-  name: str2(r6["name"]),
-  kind: str2(r6["kind"]),
-  status: str2(r6["status"]),
+  sid: str3(r6["sid"]),
+  device: str3(r6["device"]),
+  name: str3(r6["name"]),
+  kind: str3(r6["kind"]),
+  status: str3(r6["status"]),
   since: num(r6["since"]),
   conn: strOrNull(r6["conn"]),
   ended: numOrNull(r6["ended"]),
-  resume: str2(r6["resume"]),
+  resume: str3(r6["resume"]),
   acked: num(r6["acked"]),
   delivered: num(r6["delivered"]),
   nextCursor: num(r6["nextCursor"]),
   ci: num(r6["ci"]) === 1
 });
 var toItem = (r6) => ({
-  sid: str2(r6["sid"]),
+  sid: str3(r6["sid"]),
   cur: num(r6["cur"]),
-  id: str2(r6["id"]),
-  kind: str2(r6["kind"]),
-  fromDevice: str2(r6["fromDevice"]),
+  id: str3(r6["id"]),
+  kind: str3(r6["kind"]),
+  fromDevice: str3(r6["fromDevice"]),
   queuedAt: num(r6["queuedAt"]),
   bytes: num(r6["bytes"]),
-  msg: str2(r6["msg"])
+  msg: str3(r6["msg"])
 });
 var toInvite = (r6) => ({
-  id: str2(r6["id"]),
-  device: str2(r6["device"]),
+  id: str3(r6["id"]),
+  device: str3(r6["device"]),
   exp: num(r6["exp"]),
   pinSeq: num(r6["pinSeq"]),
   joiner: strOrNull(r6["joiner"])
 });
-var toRoster = (r6) => ({ seq: num(r6["seq"]), hash: str2(r6["hash"]), json: str2(r6["json"]) });
-var toJoin = (r6) => ({ invite: str2(r6["invite"]), device: str2(r6["device"]), body: str2(r6["body"]), exp: num(r6["exp"]) });
+var toRoster = (r6) => ({ seq: num(r6["seq"]), hash: str3(r6["hash"]), json: str3(r6["json"]) });
+var toJoin = (r6) => ({ invite: str3(r6["invite"]), device: str3(r6["device"]), body: str3(r6["body"]), exp: num(r6["exp"]) });
 var toIdle = (r6) => ({
-  sub: str2(r6["sub"]),
-  target: str2(r6["target"]),
+  sub: str3(r6["sub"]),
+  target: str3(r6["target"]),
   exp: num(r6["exp"]),
   fired: strOrNull(r6["fired"])
 });
 var IDLE_COLS = "sub, target, exp, fired";
-var toHistory = (r6) => ({ room: str2(r6["room"]), cur: num(r6["cur"]), at: num(r6["at"]), msg: str2(r6["msg"]) });
+var toHistory = (r6) => ({ room: str3(r6["room"]), cur: num(r6["cur"]), at: num(r6["at"]), msg: str3(r6["msg"]) });
 var toLease = (r6) => ({
-  key: str2(r6["lkey"]),
-  holder: str2(r6["holder"]),
+  key: str3(r6["lkey"]),
+  holder: str3(r6["holder"]),
   token: num(r6["token"]),
   until: num(r6["until"]),
   granted: num(r6["granted"])
 });
 var LEASE_COLS = "lkey, holder, token, until, granted";
 var toWaiter = (r6) => ({
-  key: str2(r6["lkey"]),
-  sid: str2(r6["sid"]),
+  key: str3(r6["lkey"]),
+  sid: str3(r6["sid"]),
   ttl: num(r6["ttl"]),
   exp: num(r6["exp"]),
   seq: num(r6["seq"])
 });
-var toWatch = (r6) => ({ key: str2(r6["lkey"]), sid: str2(r6["sid"]), exp: num(r6["exp"]) });
+var toWatch = (r6) => ({ key: str3(r6["lkey"]), sid: str3(r6["sid"]), exp: num(r6["exp"]) });
 var toChunk = (r6) => ({
-  blob: str2(r6["blob"]),
+  blob: str3(r6["blob"]),
   idx: num(r6["idx"]),
   last: num(r6["last"]) === 1,
-  n: str2(r6["n"]),
-  data: str2(r6["data"]),
+  n: str3(r6["n"]),
+  data: str3(r6["data"]),
   bytes: num(r6["bytes"]),
-  device: str2(r6["device"]),
+  device: str3(r6["device"]),
   at: num(r6["at"])
 });
 var SESSION_COLS = "sid, device, name, kind, status, since, conn, ended, resume, acked, delivered, nextCursor, ci";
@@ -145103,10 +145671,10 @@ var SqlStore = class {
     return this.all("SELECT at, seq, kind, signer, a, b FROM forks WHERE mesh = ? ORDER BY rowid").map((r6) => ({
       at: num(r6["at"]),
       seq: num(r6["seq"]),
-      kind: str2(r6["kind"]),
-      signer: str2(r6["signer"]),
-      a: str2(r6["a"]),
-      b: str2(r6["b"])
+      kind: str3(r6["kind"]),
+      signer: str3(r6["signer"]),
+      a: str3(r6["a"]),
+      b: str3(r6["b"])
     }));
   }
   getInvite(id3) {
@@ -145275,8 +145843,8 @@ var SqlStore = class {
   getMessage(id3) {
     const r6 = this.one("SELECT id, sender, at FROM messages WHERE mesh = ? AND id = ?", id3);
     if (r6 === void 0) return void 0;
-    const rcpts = this.all("SELECT sid FROM message_rcpts WHERE mesh = ? AND id = ? ORDER BY rowid", id3).map((x2) => str2(x2["sid"]));
-    return { id: str2(r6["id"]), sender: str2(r6["sender"]), at: num(r6["at"]), rcpts };
+    const rcpts = this.all("SELECT sid FROM message_rcpts WHERE mesh = ? AND id = ? ORDER BY rowid", id3).map((x2) => str3(x2["sid"]));
+    return { id: str3(r6["id"]), sender: str3(r6["sender"]), at: num(r6["at"]), rcpts };
   }
   pruneMessages(before) {
     this.run("DELETE FROM message_rcpts WHERE mesh = ?1 AND id IN (SELECT id FROM messages WHERE mesh = ?1 AND at <= ?2)", before);
@@ -145311,7 +145879,7 @@ var SqlStore = class {
   }
   getBucket(bkey) {
     const r6 = this.one("SELECT bkey, tokens, at FROM buckets WHERE mesh = ? AND bkey = ?", bkey);
-    return r6 && { bkey: str2(r6["bkey"]), tokens: num(r6["tokens"]), at: num(r6["at"]) };
+    return r6 && { bkey: str3(r6["bkey"]), tokens: num(r6["tokens"]), at: num(r6["at"]) };
   }
   putBucket(row2) {
     this.run(
@@ -145326,7 +145894,7 @@ var SqlStore = class {
   }
   getRoom(room) {
     const r6 = this.one("SELECT room, created, nextCursor FROM rooms WHERE mesh = ? AND room = ?", room);
-    return r6 && { room: str2(r6["room"]), created: num(r6["created"]), nextCursor: num(r6["nextCursor"]) };
+    return r6 && { room: str3(r6["room"]), created: num(r6["created"]), nextCursor: num(r6["nextCursor"]) };
   }
   putRoom(row2) {
     this.run(
@@ -145347,10 +145915,10 @@ var SqlStore = class {
     );
   }
   members(room) {
-    return this.all("SELECT sid FROM room_members WHERE mesh = ? AND room = ? ORDER BY rowid", room).map((r6) => str2(r6["sid"]));
+    return this.all("SELECT sid FROM room_members WHERE mesh = ? AND room = ? ORDER BY rowid", room).map((r6) => str3(r6["sid"]));
   }
   roomsOf(sid) {
-    return this.all("SELECT room FROM room_members WHERE mesh = ? AND sid = ? ORDER BY room", sid).map((r6) => str2(r6["room"]));
+    return this.all("SELECT room FROM room_members WHERE mesh = ? AND sid = ? ORDER BY room", sid).map((r6) => str3(r6["room"]));
   }
   addMember(room, sid) {
     this.run("INSERT OR IGNORE INTO room_members (mesh, room, sid) VALUES (?, ?, ?)", room, sid);
@@ -145499,7 +146067,7 @@ var SqlStore = class {
     this.run("DELETE FROM cards WHERE mesh = ? AND sid = ?", sid);
   }
   cards() {
-    return this.all("SELECT sid, msg FROM cards WHERE mesh = ? ORDER BY sid").map((r6) => ({ sid: str2(r6["sid"]), msg: str2(r6["msg"]) }));
+    return this.all("SELECT sid, msg FROM cards WHERE mesh = ? ORDER BY sid").map((r6) => ({ sid: str3(r6["sid"]), msg: str3(r6["msg"]) }));
   }
   putCiRules(device, tags, gitlab) {
     this.run(
@@ -145511,7 +146079,7 @@ var SqlStore = class {
   }
   ciRules(device) {
     const r6 = this.one("SELECT tags, gitlab FROM ci_rules WHERE mesh = ? AND device = ?", device);
-    return r6 && { tags: JSON.parse(str2(r6["tags"])), gitlab: num(r6["gitlab"]) === 1 };
+    return r6 && { tags: JSON.parse(str3(r6["tags"])), gitlab: num(r6["gitlab"]) === 1 };
   }
   deleteCiRules(device) {
     this.run("DELETE FROM ci_rules WHERE mesh = ? AND device = ?", device);
@@ -145534,7 +146102,7 @@ import { createServer as createHttpsServer } from "node:https";
 import { networkInterfaces } from "node:os";
 
 // ../relay-node/src/tls.ts
-import { generateKeyPairSync as generateKeyPairSync2, randomBytes as randomBytes7, sign as sign2, X509Certificate } from "node:crypto";
+import { generateKeyPairSync as generateKeyPairSync2, randomBytes as randomBytes8, sign as sign2, X509Certificate } from "node:crypto";
 import { readFileSync as readFileSync3, writeFileSync } from "node:fs";
 function length(n3) {
   if (n3 < 128) return [n3];
@@ -145569,7 +146137,7 @@ function altName(host) {
 }
 function selfSignedCert(hosts, now) {
   const { privateKey, publicKey } = generateKeyPairSync2("ec", { namedCurve: "P-256" });
-  const serial = randomBytes7(16);
+  const serial = randomBytes8(16);
   serial[0] = serial[0] & 63 | 64;
   const name = seq(tlv(49, seq(oid("2.5.4.3"), tlv(12, Buffer.from("wim-relay")))));
   const algorithm = seq(oid(ECDSA_SHA256));
@@ -146742,9 +147310,9 @@ async function selfTest(o3) {
 
 // src/cli.ts
 var VERSION2 = "1.2.1";
-var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
+var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run"]);
 var OPTIONAL_VALUE_FLAGS = /* @__PURE__ */ new Set(["wait"]);
-var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"]);
+var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary"]);
 var COMMON_FLAGS = ["mesh", "help"];
 var COMMAND_FLAGS = {
   setup: ["name", "relay", "key-env"],
@@ -146766,6 +147334,7 @@ var COMMAND_FLAGS = {
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
   alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"],
+  "night-watch": ["dry-run", "attempts", "summary"],
   recover: ["relay", "tls", "revoke", "name"],
   recovery: ["wait"],
   signer: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase"],
@@ -146858,6 +147427,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
   wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
   wim alerts test [--url http://${DEFAULT_LISTEN}] [--token-env WIM_ALERTS_TOKEN]
+  ${NIGHT_WATCH_USAGE}
   wim recover <code> --relay <url> [--tls <pin>] [--revoke <name,...>]
   wim recovery show [--wait] | wim recovery rotate
   wim status | wim doctor
@@ -146872,7 +147442,7 @@ Common: --mesh <id> (or WIM_MESH) when this device is in more than one mesh.`;
 var SHORT_USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent sessions
 
 Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, send, wait-idle, ping, watch, held,
-history, mcp, hook, run, bot, ci, alerts, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
+history, mcp, hook, run, bot, ci, alerts, night-watch, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
 crash-reports, legacy-boxes, test, signer, agent.
 Run \`wim help\` for all of them, or \`wim help <command>\` for one.`;
 function commandUsage(command5) {
@@ -147164,6 +147734,8 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
         return await service(ctx, command5);
       case "alerts":
         return await alerts(ctx);
+      case "night-watch":
+        return await nightWatchCommand(ctx);
       case "recover":
         return await recover2(ctx);
       case "recovery":
@@ -148631,7 +149203,7 @@ async function readConfig3(path2) {
 }
 async function service(ctx, which2) {
   const raw = await readConfig3(ctx.args.positional[0]);
-  const config2 = which2 === "bot" ? loadConfig3(raw) : which2 === "ci" ? loadConfig4(raw) : loadConfig(raw);
+  const config2 = which2 === "bot" ? loadConfig3(raw) : which2 === "ci" ? loadConfig5(raw) : loadConfig(raw);
   const name = nameFor(ctx, which2);
   const o3 = await ctx.sessionOptions(name, which2 === "a2a" ? "a2a" : which2);
   const s3 = await MeshSession.open({ ...o3, sessionKey: `${which2}:${name}` });
@@ -148728,6 +149300,26 @@ async function alertsTest(ctx) {
   for (const line of result.lines) ctx.io.out(sanitizeForDisplay(line));
   ctx.io.out("A recipient sees them only if its device delivers relayed text from this device; wim held list on that device shows any it holds.");
   return result.ok ? 0 : 1;
+}
+var NO_PROGRAMS = () => Promise.reject(new Error("no program runner"));
+async function nightWatchCommand(ctx) {
+  const attempts = flag2(ctx.args, "attempts");
+  const summary = flag2(ctx.args, "summary");
+  return await nightWatch(
+    ctx.args.positional,
+    { dryRun: ctx.args.flags.get("dry-run") === true, ...attempts === void 0 ? {} : { attempts }, ...summary === void 0 ? {} : { summary } },
+    {
+      env: ctx.env,
+      out: (line) => ctx.io.out(sanitizeForDisplay(line)),
+      err: (line) => ctx.io.err(sanitizeForDisplay(line)),
+      fetch: ctx.io.fetch,
+      now: ctx.io.now,
+      sleep: abortableSleep(ctx.io.signal),
+      run: ctx.io.programs?.run ?? NO_PROGRAMS,
+      readFile: (path2) => fs22.readFile(pathResolve(ctx.io.cwd, path2), "utf8"),
+      signal: ctx.io.signal
+    }
+  );
 }
 async function recover2(ctx) {
   const code2 = ctx.args.positional[0];
