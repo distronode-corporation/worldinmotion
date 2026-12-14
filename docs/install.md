@@ -130,9 +130,9 @@ and `<major>.<minor>` (never `latest`), for linux/amd64. [Docker](docker.md) run
 
 A CI job sends a notice to a session through a published step that runs `wim ci notify`. Both are
 built and tested in this repository ([packaging/github-action](../packaging/github-action/README.md),
-[packaging/gitlab-component](../packaging/gitlab-component/README.md)) but not published yet, so
-their `uses:` and `include:` lines do not resolve until a release publishes them. [CI](ci.md)
-covers the rest.
+[packaging/gitlab-component](../packaging/gitlab-component/README.md)). Neither is published to the
+GitHub Marketplace or the GitLab CI/CD Catalog yet, but both work today pinned to this repository
+at the commit a release tag points to. [CI](ci.md) shows both forms.
 
 ## Upgrade
 

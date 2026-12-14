@@ -12,7 +12,19 @@ one tag `vX.Y.Z` per worldinmotion release, holding the client bundle of that re
 
 **Not published yet.** This folder is that repository's source: worldinmotion's release workflow
 writes it there with the release's `wim.mjs`. Until the first release that does, the
-`uses:` line below does not resolve.
+`uses:` line below does not resolve. The same action works today from this folder, pinned by the
+full commit sha of a worldinmotion release tag; it then runs the client bundle committed at that
+commit (`packages/client/dist/wim.mjs`):
+
+```yaml
+      - uses: distronode-corporation/worldinmotion/packaging/github-action@<full commit sha> # vX.Y.Z
+```
+
+worldinmotion's release tags are annotated, so pin the commit the tag points to, never the tag
+object's own sha. In a clone, `git rev-parse 'vX.Y.Z^{commit}'` prints it; without one,
+`git ls-remote https://github.com/distronode-corporation/worldinmotion 'refs/tags/vX.Y.Z*'` prints
+it on the `refs/tags/vX.Y.Z^{}` line. The [CI documentation](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/ci.md)
+has the whole job.
 <!-- /unpublished -->
 
 ## On the receiving device
@@ -52,9 +64,10 @@ jobs:
           status: ${{ job.status }}
 ```
 
-Pin the full commit sha of the release tag, with the tag as a comment, as for any action.
-`git ls-remote https://github.com/distronode-corporation/worldinmotion-notify refs/tags/vX.Y.Z`
-prints it.
+Pin the full commit sha of the release tag, with the tag as a comment, as for any action: the
+commit the tag points to, which `git rev-parse 'vX.Y.Z^{commit}'` prints in a clone of
+distronode-corporation/worldinmotion-notify. For an annotated tag that differs from the tag object's
+own sha, and only the commit sha works in `uses:`.
 
 | Input | Required | What it is |
 |---|---|---|

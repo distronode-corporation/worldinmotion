@@ -106,9 +106,18 @@ describe("the trees", () => {
     expect(github).toContain("      - uses: distronode-corporation/worldinmotion-notify@<full commit sha> # vX.Y.Z\n");
     expect(github).toContain("      id-token: write");
     expect(gitlab).toContain("  - component: $CI_SERVER_FQDN/distronode-corporation/worldinmotion-notify/notify@X.Y.Z\n");
-    // In this repository, the same READMEs say plainly that the lines do not resolve yet.
-    expect(read("packaging/github-action/README.md")).toContain("**Not published yet.**");
-    expect(read("packaging/gitlab-component/README.md")).toContain("**Not published yet.**");
+    // A pin is the commit a tag points to, never an annotated tag object's own sha.
+    expect(github).toContain("`git rev-parse 'vX.Y.Z^{commit}'`");
+    expect(github).not.toContain("git ls-remote");
+    // In this repository, the same READMEs say plainly that the lines do not resolve yet, and
+    // show the form pinned to this repository that works today, at a release tag's commit.
+    const githubHere = read("packaging/github-action/README.md");
+    const gitlabHere = read("packaging/gitlab-component/README.md");
+    expect(githubHere).toContain("**Not published yet.**");
+    expect(gitlabHere).toContain("**Not published yet.**");
+    expect(githubHere).toContain("      - uses: distronode-corporation/worldinmotion/packaging/github-action@<full commit sha> # vX.Y.Z\n");
+    expect(gitlabHere).toContain("  - remote: https://raw.githubusercontent.com/distronode-corporation/worldinmotion/<full commit sha>/packaging/gitlab-component/templates/notify.yml\n");
+    for (const readme of [githubHere, gitlabHere]) expect(readme).toContain("`git rev-parse 'vX.Y.Z^{commit}'`");
   });
 
   it("list each source folder whole, and take the bundle only from the command line", () => {

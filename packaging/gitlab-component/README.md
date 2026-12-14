@@ -14,7 +14,23 @@ one version `X.Y.Z` per worldinmotion release.
 **Not published yet.** This folder is that project's source (`templates/notify.yml` and its own
 `.gitlab-ci.yml`, whose `release` job lists each tag in the Catalog): worldinmotion's release
 workflow writes it there. Until the first release that does, the `component:` line below does
-not resolve.
+not resolve. The same template works today by `include:remote` from this repository, at the
+commit a worldinmotion release tag points to, with `integrity` (GitLab 17.9 or newer):
+
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/distronode-corporation/worldinmotion/<full commit sha>/packaging/gitlab-component/templates/notify.yml
+    integrity: sha256-<base64 SHA-256 of that file>
+    inputs:
+      recipient: wimci1_...
+      audience: wimci1.<mesh>.<device>
+      to: build
+```
+
+worldinmotion's release tags are annotated, so use the commit the tag points to, never the tag
+object's own sha: `git rev-parse 'vX.Y.Z^{commit}'` in a clone prints it. The
+[CI documentation](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/ci.md)
+shows how to compute the `integrity` value.
 <!-- /unpublished -->
 
 ## On the receiving device
