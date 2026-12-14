@@ -19,6 +19,14 @@ body line with a bracket.
   as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
   still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
   @distronode-com in #302.
+
+### Maintenance
+
+- **A regression test for received file names**: a file whose sender named it with zero-width,
+  BOM, bidi, C0, C1, tag or lone-surrogate characters, or in NFC or NFD form, is saved under the
+  message id and only `[A-Za-z0-9._-]`, as the file system lists it. This already held on main
+  (`safeFileName`); the test keeps it so. By @distronode-com in #304.
+
 ### Documentation
 
 - **The CI notice READMEs** (`packaging/github-action`, `packaging/gitlab-component`),
