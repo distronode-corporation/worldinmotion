@@ -347,4 +347,6 @@ and a salted HMAC prefix (`len=13 hmac=1a2b3c4d`). Every line, errors included, 
 resolved so far (the number called, with or without its `+`, the health-ping URL, tokens), so an
 error text that quotes one prints `[redacted]`. `units --launchd` prints a launch agent that restarts it and logs to
 `~/Library/Logs/wim-night-watch.log`; `units --systemd` prints a user service (`journalctl --user
--u wim-night-watch`). Review, save and enable it yourself.
+-u wim-night-watch`). Review, save and enable it yourself. The mesh from `--mesh` or `WIM_MESH`
+goes into the service's arguments only if it is a mesh id, and an argument with a control
+character (a line break in the config path, say) is refused rather than printed.

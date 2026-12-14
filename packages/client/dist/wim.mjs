@@ -95370,7 +95370,9 @@ async function grant(action, config2, deps) {
   return 0;
 }
 function units(configPath2, flags, deps) {
+  if (deps.mesh !== void 0 && !isMeshId(deps.mesh)) throw new Refused2("--mesh or WIM_MESH is not a mesh id");
   const argv = [...deps.wimArgv ?? ["wim"], "night-watch", "run", configPath2, ...deps.mesh === void 0 ? [] : ["--mesh", deps.mesh]];
+  if (argv.some((a5) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a5))) throw new Refused2("a service argument (the config path or the wim command) has a control character; use a path without one");
   if (flags.launchd === true) {
     deps.out(launchdPlist(argv, `${deps.home ?? homedir()}/Library/Logs/wim-night-watch.log`));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist and load it with launchctl bootstrap gui/$(id -u) <that file>.");

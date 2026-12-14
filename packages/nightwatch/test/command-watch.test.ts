@@ -60,6 +60,8 @@ function setup(o: { config?: Record<string, unknown>; scenarios?: Step[][]; env?
   return { dir, stateDir, sessionDir, clock, provider, out, err, said, deps, fetched };
 }
 
+/** A mesh id: 16 bytes of canonical base64url. */
+const MESH = Buffer.alloc(16, 7).toString("base64url");
 const promSource = { type: "prometheus", name: "prom", url: PROM, bearerSecret: "PROM_TOKEN" };
 const rules = [{ match: ['severity="critical"'], class: "agent-confirm" }];
 
@@ -392,12 +394,28 @@ describe("units", () => {
     expect(await nightWatch(["units", "nw.json"], { ...F, systemd: true }, s.deps)).toBe(0);
     // systemd reads `\` in a quoted word as an escape, so a Windows-style path prints doubled.
     expect(s.out[1]).toContain(`ExecStart="/usr/bin/node" "/opt/wim.mjs" "night-watch" "run" ${systemdWord(join(s.dir, "nw.json"))}`);
-    expect(await nightWatch(["units", "nw.json"], { ...F, systemd: true }, { ...s.deps, mesh: "m1" })).toBe(0);
-    expect(s.out[2]).toContain(`"night-watch" "run" ${systemdWord(join(s.dir, "nw.json"))} "--mesh" "m1"\n`);
+    expect(await nightWatch(["units", "nw.json"], { ...F, systemd: true }, { ...s.deps, mesh: MESH })).toBe(0);
+    expect(s.out[2]).toContain(`"night-watch" "run" ${systemdWord(join(s.dir, "nw.json"))} "--mesh" "${MESH}"\n`);
     const m = setup({ minimal: true });
     expect(await nightWatch(["units", "nw.json"], { ...F, launchd: true }, m.deps)).toBe(0);
     expect(m.out[0]).toContain("<string>wim</string>");
     expect(m.out[0]).toContain("<string>nw.json</string>");
     expect(m.out[0]).toContain(`${homedir()}/Library/Logs/wim-night-watch.log`);
+  });
+
+  it("refuses a mesh that is not a mesh id, and any argument with a control character, printing nothing", async () => {
+    for (const [deps, line] of [
+      [{ mesh: "m1" }, "--mesh or WIM_MESH is not a mesh id"],
+      [{ mesh: `${MESH}\nExecStartPre=/bin/true` }, "--mesh or WIM_MESH is not a mesh id"],
+      [{ wimArgv: ["/usr/bin/node", "/opt/w\nim.mjs"] }, "a service argument (the config path or the wim command) has a control character; use a path without one"],
+      [{ wimArgv: ["/usr/bin/node", "/opt/w\u2028im.mjs"] }, "a service argument (the config path or the wim command) has a control character; use a path without one"],
+    ] as const) {
+      for (const kind of [{ launchd: true }, { systemd: true }]) {
+        const s = setup();
+        expect(await nightWatch(["units", "nw.json"], { ...F, ...kind }, { ...s.deps, ...deps })).toBe(2);
+        expect(s.out).toEqual([]);
+        expect(s.err).toEqual([`wim night-watch: ${line}`]);
+      }
+    }
   });
 });

@@ -11,6 +11,7 @@
 
 import { homedir } from "node:os";
 import { MIN_SECRET_LENGTH } from "@worldinmotion/alerts";
+import { isMeshId } from "@worldinmotion/protocol";
 import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
 import { deliverDrop, disable, enable, type Receipt, type WatchDraft } from "./local.ts";
@@ -490,8 +491,11 @@ async function grant(action: "enable" | "disable", config: Config, deps: NightWa
 }
 
 function units(configPath: string, flags: NightWatchFlags, deps: NightWatchDeps): number {
+  if (deps.mesh !== undefined && !isMeshId(deps.mesh)) throw new Refused("--mesh or WIM_MESH is not a mesh id");
   // A service has neither this shell's WIM_MESH nor its flags, so the mesh goes in its argv.
   const argv = [...(deps.wimArgv ?? ["wim"]), "night-watch", "run", configPath, ...(deps.mesh === undefined ? [] : ["--mesh", deps.mesh])];
+  // Neither format escapes a line break, so a control character in any argument is refused, not printed.
+  if (argv.some((a) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a))) throw new Refused("a service argument (the config path or the wim command) has a control character; use a path without one");
   if (flags.launchd === true) {
     deps.out(launchdPlist(argv, `${deps.home ?? homedir()}/Library/Logs/wim-night-watch.log`));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist and load it with launchctl bootstrap gui/$(id -u) <that file>.");
