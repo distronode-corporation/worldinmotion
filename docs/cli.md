@@ -56,7 +56,7 @@ wim devices pending | wim devices admit <name> <code>
 ### `wim peers`
 
 ```text
-wim peers [--all] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
+wim peers [--all] [--probe [--timeout 5s] [--json]] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
 ```
 
 ### `wim send`
@@ -243,7 +243,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | flag | commands | meaning |
 |---|---|---|
 | `--alerts` | night-watch | night-watch check: a JSON list of sample alerts to classify by the config's rules |
-| `--all` | devices, held, peers, ping | devices: trust or untrust every device; held: decide every held set; peers: include long-offline sessions; ping: every live session |
+| `--all` | devices, held, peers, ping | devices: trust or untrust every device; held: decide every held set; peers: include long-offline sessions; ping: every session the relay lists as connected |
 | `--allow` | agent | agent init: the device ids allowed to wake the agent, comma-separated |
 | `--allow-agent-passphrase` | agent, signer | signer: accept a passphrase from an agent's shell (refused by default) |
 | `--allow-secret` | send | send this one message even though it looks like a credential; only for a person at their own terminal |
@@ -265,7 +265,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--full` | invite, test | invite: print the long invite code instead of the short one; test: add the signer and a CI notice to the run |
 | `--help` | every command | print the command's usage lines |
 | `--hold` | ci | ci allow: hold every notice the rule matches for you instead of delivering it |
-| `--json` | events, night-watch, test, wait-idle | one JSON object per line, for scripts; night-watch status: the state file as JSON |
+| `--json` | events, night-watch, peers, test, wait-idle | one JSON object per line, for scripts (peers `--probe`: one object, `{v, from, timeout_ms, rows}`); night-watch status: the state file as JSON |
 | `--key-env` | init, mesh, setup, test | the variable holding the relay's operator key (`WIM_CREATE_KEY`), for a relay that needs one to create a mesh |
 | `--keyring` | agent, signer | signer: keep the passphrase in the macOS keychain or libsecret (read SECURITY-MODEL.md section 5.8 first) |
 | `--kind` | mcp | mcp: the label other peers see for this session (never `claude-code`) |
@@ -286,6 +286,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--peer-user` | agent | agent: the Unix user the agent runs as (default `wim-agent`) |
 | `--person` | test | test: you type the steps that need a person, instead of the test playing them |
 | `--privileged-config` | agent | agent doctor: the privileged runner's config file to check |
+| `--probe` | peers | peers: ask each listed session's client to answer, and print each one answered, silent or unknown |
 | `--profiles` | agent | agent init: the profile names a task may start with, comma-separated |
 | `--prompt` | run | run: the first prompt the hosted agent gets |
 | `--recipient` | ci | ci notify: the recipient code `wim ci allow` printed (or `WIM_CI_RECIPIENT`) |
@@ -303,7 +304,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--tag` | ci | ci allow: the tag a rule takes; a pattern may end in one `*` |
 | `--take` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | with `--as`: take over an offline session of this device that holds the name, with its queue, held items and leases |
 | `--text` | ci | ci notify: the notice's text |
-| `--timeout` | ping, send, wait-idle | how long to wait: wait-idle and send `--wait-idle` (default and most 12h), ping (default 5s) |
+| `--timeout` | peers, ping, send, wait-idle | how long to wait: wait-idle and send `--wait-idle` (default and most 12h), peers `--probe` and ping (1s to 30s, default 5s) |
 | `--tls` | init, mesh, recover | the relay's TLS pin (SPKI SHA-256), for a LAN-mode relay with a self-signed certificate |
 | `--tls-cert` | alerts | alerts serve: the PEM certificate for listening beyond loopback |
 | `--tls-key` | alerts | alerts serve: the PEM key for listening beyond loopback |

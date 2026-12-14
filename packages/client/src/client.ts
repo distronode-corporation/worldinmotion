@@ -83,7 +83,7 @@ import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
 import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
 import { NeedsSigner } from "./keyring.ts";
-import { PongBudget, type PingRow } from "./ping.ts";
+import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
 import { Invites, PendingJoins, screenJoin } from "./joins.ts";
 import { SignerError } from "./signer.ts";
 import { keptInBox, mayStartTurn, Spool, type SpoolItem } from "./spool.ts";
@@ -599,6 +599,8 @@ export class MeshSession extends EventEmitter {
   private readonly readRelayed = new Set<string>();
   /** How many pings this session answers (SPEC section 12). */
   private readonly pongBudget = new PongBudget();
+  /** When this session last probed (`rollCall`), for its one-per-PROBE.everyMs limit. */
+  private lastProbe: number | undefined;
   /** Per paused sender device: its pause's record (PauseEntry). Changed only with the breaker's pause, on the inbound queue. */
   private readonly pauseFrom = new Map<string, PauseEntry>();
   /** `breaker.json` writes, one at a time, each taking the rows when its turn comes. */
@@ -3111,16 +3113,62 @@ export class MeshSession extends EventEmitter {
       check();
     });
     try {
-      const results = pingResults(await this.post(to, undefined, { kind: "ping", id }));
+      let results: SendResult[];
+      try {
+        results = pingResults(await this.post(to, undefined, { kind: "ping", id }));
+      } catch (error) {
+        // The relay went away before it said where the ping went: a pong that came anyway counts.
+        if (!(error instanceof WireError) || !["closed", "offline", "timeout"].includes(error.code)) throw error;
+        return to.map((a) => (pongs.has(a) ? { to: a, status: "routed", ms: pongs.get(a)! } : { to: a, status: "lost" }));
+      }
       waiting = results.filter((r) => r.status === "routed").map((r) => r.to);
       check();
+      // A connection lost while waiting ends the wait: what has not answered by then is not silent.
+      // The relay's `sent` came over the current link with no I/O since, so there is one.
+      let lost = false;
       let timer: NodeJS.Timeout | undefined;
-      await Promise.race([all, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
+      const gone = this.link!.closed.then(() => void (lost = true));
+      await Promise.race([all, gone, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
       clearTimeout(timer);
-      return to.map((a) => pingRow(a, results, pongs));
+      return to.map((a) => {
+        const row = pingRow(a, results, pongs);
+        return lost && row.ms === undefined && row.status === "routed" ? { to: a, status: "lost" } : row;
+      });
     } finally {
       this.pongWaiters.delete(id);
     }
+  }
+
+  /**
+   * A roll call (SPEC section 12): pings, in one send, every target the relay lists as connected,
+   * and classes each target answered, silent or unknown (`probeRows`). A target that is not
+   * connected is not pinged. At most one probe per session every PROBE.everyMs.
+   */
+  async rollCall(targets: readonly ProbeTarget[], waitMs: number): Promise<ProbeRow[]> {
+    const now = this.now();
+    if (this.lastProbe !== undefined && now - this.lastProbe < PROBE.everyMs) {
+      throw new ClientError(`one probe per session every ${PROBE.everyMs / 1000} s: try again in ${Math.ceil((PROBE.everyMs - (now - this.lastProbe)) / 1000)} s`, "limited");
+    }
+    this.lastProbe = now;
+    let ask = targets.filter((t) => t.connected && t.address !== this.address).map((t) => t.address);
+    const unkeyed = new Set<string>();
+    let asked: PingRow[] = [];
+    // On a device that refuses v0.1 boxes, a direct send naming a device with no prekey is refused
+    // whole (SPEC section 6b): such targets are left out of the one send and said as not asked.
+    if (ask.length > 0 && (await this.refusesLegacy())) {
+      const deviceOf = (a: string): string => this.pairOf(a).split("/")[0]!;
+      const ids = [...new Set(ask.map(deviceOf))];
+      let missing = this.keysFor(ids, false, true).missing;
+      if (missing.length > 0) {
+        await this.prekeysArrive(missing);
+        missing = this.keysFor(ids, false, true).missing;
+      }
+      for (const a of ask) if (missing.includes(deviceOf(a))) unkeyed.add(a);
+      ask = ask.filter((a) => !unkeyed.has(a));
+    }
+    // A relay lost while asking makes the unanswered rows unknown, not silent (`ping`).
+    if (ask.length > 0) asked = await this.ping(ask, waitMs);
+    return probeRows(targets, asked, this.address, waitMs, unkeyed);
   }
 
   private serially<T>(fn: () => Promise<T>): Promise<T> {

@@ -899,8 +899,12 @@ export function sandboxSteps(run: Run): Step[] {
       run: async () => {
         const wa = await run.background(A(), ["watch", "--as", "qa"], /Watching as/);
         const wb = await run.background(B(), ["watch", "--as", "qa"], /Watching as/);
-        need((await run.ok(A(), ["ping", "qa@test-b"])).includes("pong in"), "no pong from qa@test-b");
-        need((await run.ok(B(), ["ping", "qa@test-a"])).includes("pong in"), "no pong from qa@test-a");
+        need(/qa@test-b +answered +\d+ ms/.test(await run.ok(A(), ["ping", "qa@test-b"])), "no pong from qa@test-b");
+        need(/qa@test-a +answered +\d+ ms/.test(await run.ok(B(), ["ping", "qa@test-a"])), "no pong from qa@test-a");
+        // The roll call: other sessions may be listed and not connected, so the exit code is not the check.
+        const probe = await run.cmd(A(), ["peers", "--probe", "--json"]);
+        const rows = (JSON.parse(lastLine(probe.text)) as { rows: Array<{ address: string; state: string }> }).rows;
+        need(rows.some((r) => r.address === "qa@test-b" && r.state === "answered"), "peers --probe did not show qa@test-b answered");
         await run.stop(wa);
         await run.stop(wb);
       },

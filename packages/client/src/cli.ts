@@ -40,7 +40,7 @@ import { listAllPauses, PausedBy } from "./pauses.ts";
 import { homeChoice, type Platform } from "./platform.ts";
 import { isStalePeer, peerLine, policyLevel } from "./render.ts";
 import { deviceForgotLines, deviceToForget, ForgottenList, isForgotten, sessionForgotLines, sessionToForget } from "./forgotten.ts";
-import { PING, pingReport } from "./ping.ts";
+import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys } from "./session.ts";
 import type { SpoolItem } from "./spool.ts";
 import { LIMITS } from "@worldinmotion/protocol";
@@ -144,7 +144,7 @@ export type CliIO = {
 
 type Args = { positional: string[]; flags: Map<string, string | true> };
 
-const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd"]);
+const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
 const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts"]);
@@ -160,7 +160,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   invite: ["exp", "auto", "full"],
   join: ["name"],
   devices: ["relayed", "all"],
-  peers: ["all", "as", "take", "device"],
+  peers: ["all", "as", "take", "device", "probe", "timeout", "json"],
   send: ["allow-secret", "as", "take", "wait", "wait-idle", "timeout"],
   "wait-idle": ["any", "json", "timeout", "as", "take"],
   ping: ["all", "timeout"],
@@ -263,7 +263,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim join <code> [--name <device>]
   wim devices [list | trust <name>|--all [--relayed] | untrust <name>|--all | revoke <name> | promote <name>]
   wim devices pending | wim devices admit <name> <code>
-  wim peers [--all] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
+  wim peers [--all] [--probe [--timeout 5s] [--json]] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
   wim send <to> <text...> [--allow-secret] [--as <name> [--take]] [--wait <30s> | --wait-idle [--timeout 12h]]
   wim wait-idle <address,...> [--any] [--timeout 12h] [--json] [--as <name> [--take]]
   wim ping <address,...> | --all [--timeout 5s]
@@ -1451,6 +1451,9 @@ async function peers(ctx: Ctx): Promise<number> {
   const device = flag(ctx.args, "device");
   const usage = (): SetupError => new SetupError(`usage: ${commandUsage("peers")!}`);
   if (!PEER_ACTIONS.includes(action) || extra !== undefined) throw usage();
+  const probe = ctx.args.flags.get("probe") === true;
+  if (!probe && (flag(ctx.args, "timeout") !== undefined || ctx.args.flags.get("json") === true)) throw new SetupError("--timeout and --json go with --probe");
+  if (probe && action !== "list") throw usage();
   if (action === "unforget") {
     if (target === undefined || device !== undefined) throw usage();
     return unforget(ctx, target);
@@ -1461,6 +1464,7 @@ async function peers(ctx: Ctx): Promise<number> {
     const agent = agentEnv(ctx.env);
     if (agent !== undefined) throw new SetupError(personOnly(`${agent} is set: forgetting a session hides it from the person's lists, so it is the person's`, `wim peers forget ${target ?? `--device ${device!}`}`));
   } else if (target !== undefined || device !== undefined) throw usage();
+  const waitMs = probe ? probeWait(ctx) : 0;
   const s = await ctx.session(nameFor(ctx, "cli"));
   try {
     const all = await s.listPeers();
@@ -1469,6 +1473,7 @@ async function peers(ctx: Ctx): Promise<number> {
     const forgotten = await list.read();
     const everything = ctx.args.flags.get("all") === true;
     const rows = everything ? all : all.filter((p) => !isStalePeer(p, ctx.io.now()) && !isForgotten(p, forgotten));
+    if (probe) return await printRollCall(ctx, s, rows.filter((p) => p.address !== s.address), waitMs);
     if (rows.length === 0) ctx.io.out("No other sessions.");
     for (const p of rows) ctx.io.out(isForgotten(p, forgotten) ? `${peerLine(p)}  forgotten` : peerLine(p));
     const gone = all.filter((p) => isForgotten(p, forgotten)).length;
@@ -1479,6 +1484,25 @@ async function peers(ctx: Ctx): Promise<number> {
   } finally {
     await ctx.finish(s);
   }
+}
+
+/** The wait of a probe or a ping: --timeout, PROBE.minS to PROBE.cliMaxS seconds, PING.waitMs by default. */
+function probeWait(ctx: Ctx): number {
+  const ms = parseDuration(flag(ctx.args, "timeout") ?? `${PING.waitMs}`);
+  if (ms < PROBE.minS * 1000 || ms > PROBE.cliMaxS * 1000) throw new SetupError(`--timeout takes ${PROBE.minS}s to ${PROBE.cliMaxS}s`);
+  return ms;
+}
+
+/**
+ * `wim peers --probe`: pings every listed session in one send and prints each one answered,
+ * silent or unknown (ping.ts), or the same rows as JSON. Exit 0 when every one answered.
+ */
+async function printRollCall(ctx: Ctx, s: MeshSession, peers: readonly PeerRow[], waitMs: number): Promise<number> {
+  const rows = await s.rollCall(probeTargets(peers), waitMs);
+  if (ctx.args.flags.get("json") === true) ctx.io.out(JSON.stringify({ v: 1, from: s.address, timeout_ms: waitMs, rows }));
+  else if (rows.length === 0) ctx.io.out("No other sessions to probe.");
+  else for (const line of probeReport(rows, s.address, waitMs)) ctx.io.out(line);
+  return rows.every((r) => r.state === "answered") ? 0 : 1;
 }
 
 /** `wim peers forget <name@device>` or `--device <name>`: hides offline sessions from this device's lists (forgotten.ts). */
@@ -1870,29 +1894,27 @@ async function waitIdle(ctx: Ctx): Promise<number> {
 
 /**
  * `wim ping`: pings sessions, each answered by the client on the other end with a pong (SPEC
- * section 12), and prints one row per session and one per device. A pong proves both directions,
- * encryption included. `--all` pings every live session on the mesh; offline sessions are not
- * pinged, so no ping waits in a queue for them.
+ * section 12), and prints one row per session (answered, silent or unknown, as `wim peers --probe`)
+ * and one per device. A pong proves both directions, encryption included. `--all` pings every
+ * session the relay lists as connected; one it does not is never pinged, so no ping waits in a queue.
  */
 async function ping(ctx: Ctx): Promise<number> {
   const all = ctx.args.flags.get("all") === true;
   const named = ctx.args.positional[0];
   if (all === (named !== undefined)) throw new SetupError("usage: wim ping <address,...> | --all");
-  const waitMs = parseDuration(flag(ctx.args, "timeout") ?? `${PING.waitMs}`);
+  const waitMs = probeWait(ctx);
   const s = await ctx.session("ping", { keyed: false });
   try {
     const live = (await s.listPeers()).filter((p) => p.address !== s.address);
-    const offline = new Set(live.filter((p) => p.status === "offline").map((p) => p.address));
-    const targets = all ? live.map((p) => p.address).filter((a) => !offline.has(a)) : MeshSession.parseTo(named!);
+    const listed = probeTargets(live);
+    const targets = all ? listed.filter((t) => t.connected) : MeshSession.parseTo(named!).map((a) => listed.find((t) => t.address === a) ?? { address: a, connected: true });
     if (targets.length === 0) {
-      ctx.io.out("No other live sessions to ping.");
+      ctx.io.out("No other connected sessions to ping.");
       return 0;
     }
-    const asked = targets.filter((a) => !offline.has(a));
-    const rows = asked.length === 0 ? [] : await s.ping(asked, waitMs);
-    const report = targets.map((a) => rows.find((r) => r.to === a) ?? { to: a, status: "offline" });
-    for (const line of pingReport(report, s.address, waitMs)) ctx.io.out(line);
-    return report.every((r) => r.ms !== undefined) ? 0 : 1;
+    const rows = await s.rollCall(targets, waitMs);
+    for (const line of pingReport(rows, s.address, waitMs)) ctx.io.out(line);
+    return rows.every((r) => r.state === "answered") ? 0 : 1;
   } finally {
     await s.stop({ ended: true });
   }

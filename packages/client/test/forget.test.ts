@@ -251,7 +251,7 @@ describe("wim peers forget", () => {
     for (const args of [["nope"], ["list", "x"], ["--device", "x"], ["forget"], ["forget", "a@b", "--device", "b"], ["forget", "a@b", "c@d"], ["unforget"], ["unforget", "a@b", "--device", "b"]]) {
       const t = term(devices[0]!.root, relay);
       expect(await run(t, "peers", ...args)).toBe(1);
-      expect(said(t)).toMatch(/usage: wim peers \[--all\] \| wim peers forget <name@device> \| wim peers forget --device <name> \| wim peers unforget/);
+      expect(said(t)).toMatch(/usage: wim peers \[--all\] \[--probe \[--timeout 5s\] \[--json\]\] \| wim peers forget <name@device> \| wim peers forget --device <name> \| wim peers unforget/);
     }
   });
 });

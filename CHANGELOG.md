@@ -54,11 +54,21 @@ body line with a bracket.
   client checks it (MAC, age, at most 6 turns an hour and 30 a day) and frames it as data. The
   Claude Code plugin, `wim hook` and channel pushes start a turn for it; one the grant does not
   vouch for is removed, never shown, and one that fails another check is spooled quiet.
+- **Roll call**: `wim peers --probe [--timeout 5s] [--json]` and the MCP `peers` tool's `probe`
+  and `timeout_s` ask each listed session's client to answer, and report each one `answered`
+  (with the round trip), `silent` (did not answer within the wait) or `unknown` (with why, such as
+  not connected to the relay, so not asked). It reuses ping and pong, so clients from 1.2.1 on answer; one
+  send asks every session, one probe per session every 10 s, and nothing reaches the probed
+  sessions' agents. By @distronode-com in #308.
 
 ### Changed
 
 - **The Cloudflare relay uploads its source maps** (`upload_source_maps` in `wrangler.jsonc`), so
   a Worker exception's stack points at the TypeScript source.
+- **`wim ping` output**: rows now read `answered`, `silent` or `unknown` with a reason, as
+  `wim peers --probe` does, instead of `pong in`, `no pong in` and `offline, not pinged`; the
+  word "offline" no longer appears. `--timeout` takes 1s to 30s; a bare number is milliseconds,
+  so `--timeout 200` is now refused. By @distronode-com in #308.
 - **Delivery states are told apart in history.** A sent item now records the relay's status for
   each recipient (`sent`: `routed` or `queued`, or `unknown` for an address no device answers
   to), and `wim history` and the `history` tool show
