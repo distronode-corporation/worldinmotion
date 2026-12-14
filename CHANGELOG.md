@@ -19,6 +19,11 @@ body line with a bracket.
   as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
   still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
   @distronode-com in #302.
+### Documentation
+
+- **The agent deployment guide** (`packages/agent/docs/deploy.md`) installs
+  `@anthropic-ai/claude-agent-sdk@0.3.337`, the version the agent package pins since #285; it
+  still named 0.3.332. A test now holds the guide to the pin. By @distronode-com in #301.
 
 ## [1.2.1] - 2026-12-12
 
