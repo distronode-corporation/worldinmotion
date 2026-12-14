@@ -108,7 +108,7 @@ Reply with `send` (and `reply_to` set to the message id), or with `reply` and th
 
 | tool | use it to |
 |---|---|
-| `peers` | list sessions: address, kind, status (`idle`, `busy`, `offline`), rooms. Check it before assuming someone is online. |
+| `peers` | list sessions: address, kind, status (`idle`, `busy`, `offline`), rooms. Check it before assuming someone is online. With `probe: true` (and `timeout_s`, 1 to 15) it asks each one's client to answer: `answered`, `silent` or `unknown` with why. A silent or unknown session is not proof it is gone. |
 | `send` | send text to an address, a `#room`, `*` (everyone) or a list. Returns each recipient's status: `routed` (handed to a live session; not yet read), `queued` (that session is offline; the relay keeps it 24 h), `held` (that session's loop breaker said it holds this device's messages; `held_note` names the rule and when it ends: do not say "delivered", nor that it was not, since a pause is a label and a resume there may already have let it through; send less until then), or a failure. Neither `routed` nor `queued` means read: say "sent". If the recipient's device holds it for its person's approval, a notice says so later. Set `notify_when_idle` to be told when the recipient next goes idle. |
 | `ask` | send a task and wait for its result (default 110 s, at most 300 s). If it comes back `pending`, carry on and pick the result up later from `inbox`; do not loop on `ask`. |
 | `reply` | answer a task, message or file you received, by its id: `task_id` (that id), `status` (required for a task's result; a message or file reply ignores it), `text`. |

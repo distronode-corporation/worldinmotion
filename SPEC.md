@@ -1307,9 +1307,23 @@ other opened it, and the other sealed the pong and the pinging device opened it.
   ping named; the client drops any other.
 - A client older than these kinds drops them as `plaintext_malformed` (section 6, step 8), so a
   ping to it gets no pong. The sender cannot tell that from a session that is not reading.
-- The reference client's `wim ping <address,...>` and `wim ping --all` ping sessions the relay
-  lists as online (an offline one would only collect a queued ping), wait 5 seconds by default, and
-  print one row per session and one per device.
+- **Roll call.** The reference client's `wim peers --probe`, `wim ping <address,...>`,
+  `wim ping --all` and the MCP `peers` tool with `probe` reuse `ping` and `pong`, so a 1.x client
+  answers them. They ping, in one send, only the sessions the relay lists as connected (one that is
+  not would only collect a queued ping, stale before it is read), wait 1 to 30 seconds (1 to 15
+  from the MCP tool, 5 by default), and allow one probe per asking session every 10 seconds. Each
+  session gets one of three states:
+  - `answered`: a pong came back, with its round trip;
+  - `silent`: the relay routed the ping and no pong came within the wait (`did not answer within
+    N s`): the session may be busy past its pong budget, refusing the device, or on an older client;
+  - `unknown`, with a reason: the relay lists it as not connected (`not asked`), the relay answered
+    another status, the connection to the relay was lost during the probe, or it is the asking
+    session itself.
+
+  The client never calls a session offline here: a probe cannot tell a stopped session from one
+  the relay has not heard from. `wim peers --probe --json` prints one object,
+  `{ "v": 1, "from", "timeout_ms", "rows" }`, each row `{ address, kind?, state, rtt_ms?, why?,
+  connected, since? }`. `wim ping` prints the same rows and one line per device.
 
 **Pause.** A receiving client whose loop and cost breaker (SECURITY-MODEL section 7.3) paused a
 sender device tells each session of that device that sends to it during the pause (directly, to a
