@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { heldWaitLine, PAUSE_GRACE_MS, receiptLine, SENT_MEANING } from "../src/cli.ts";
 import { clock as clock_ } from "../src/breaker.ts";
 import { heldForAgentLine, heldReceiptLine, MeshSession, RECEIPT_LOOKUPS_MAX, RECEIPTS_MAX, SENT_IDS_MAX } from "../src/client.ts";
-import { deliveryNote, History, parseReceipt, renderForAgent, renderForPerson, type HistoryEntry } from "../src/history.ts";
+import { deliveryNote, History, parseEntry, parseReceipt, renderForAgent, renderForPerson, type HistoryEntry } from "../src/history.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles, takesSends } from "../src/session.ts";
 import type { SpoolItem } from "../src/spool.ts";
@@ -83,6 +83,31 @@ describe("receipts in history", () => {
     }
   });
 
+  it("keep an entry whose relay statuses are damaged, without them", () => {
+    const e = { dir: "out", peer: "b@two", id: "x", kind: "msg", at: 1, text: "t" };
+    for (const sent of [{}, [null], [{ to: 1, status: "routed" }], [{ to: "b@two" }], "routed"]) expect(parseEntry(JSON.stringify({ ...e, sent }))).toEqual(e);
+    expect(parseEntry(JSON.stringify({ ...e, sent: [{ to: "b@two", status: "routed" }] }))).toEqual({ ...e, sent: [{ to: "b@two", status: "routed" }] });
+    expect(parseEntry(JSON.stringify(e))).toEqual(e);
+  });
+
+  it("are written in the order they came, and a failed write does not stop the next", async () => {
+    const dir = await scratch();
+    const h = new History(join(dir, "h.jsonl"), () => 1);
+    const writes: Array<Promise<void>> = [];
+    for (let i = 0; i < 40; i++) writes.push(h.appendReceipt("m", { to: "b@two", status: i % 2 === 0 ? "held" : "delivered", at: 1 }));
+    await Promise.all(writes);
+    const lines = (await fs.readFile(h.path, "utf8")).trim().split("\n").map((l) => parseReceipt(l)!.status);
+    expect(lines).toEqual(Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? "held" : "delivered")));
+    // A path that is a directory refuses the write; once it is a file again, writes go on.
+    const blocked = new History(join(dir, "d.jsonl"), () => 1);
+    await fs.mkdir(blocked.path);
+    const failed = blocked.appendReceipt("m", { to: "b@two", status: "held", at: 1 });
+    await expect(failed).rejects.toThrow();
+    await fs.rmdir(blocked.path);
+    await blocked.appendReceipt("m", { to: "b@two", status: "delivered", at: 2 });
+    expect(parseReceipt((await fs.readFile(blocked.path, "utf8")).trim())!.status).toBe("delivered");
+  });
+
   it("are shown with what was sent, never as proof it was read", () => {
     const e = out(5);
     expect(deliveryNote({ receipts: [] })).toBe("no receipt recorded");
@@ -105,6 +130,8 @@ describe("receipts in history", () => {
     expect(deliveryNote({ sent: [{ to: "#ops", status: "routed" }], receipts: [{ to: "m@five", status: "odd\u0007", at: 1 }] })).toBe(
       "#ops routed: handed to its live session, no receipt yet; m@five odd<U+0007>",
     );
+    // A status named like an inherited property has no words either: shown as it is.
+    expect(deliveryNote({ sent: ["constructor", "toString", "__proto__"].map((status, i) => ({ to: `y${i}@one`, status })) })).toBe("y0@one constructor; y1@one toString; y2@one __proto__");
     expect(renderForAgent({ ...e, receipts: [] })).toMatch(/^\(history: you sent a msg to b@two at .*, id .{26}; no receipt recorded\)\nm5$/);
     expect(renderForAgent({ ...e, sent: [{ to: "b@two", status: "routed" }], receipts: [] })).toContain("; b@two routed: handed to its live session, no receipt yet)");
     expect(renderForAgent({ ...e, receipts: [{ to: "b@two", status: "delivered", at: 1 }] })).toContain("; b@two delivered: its session took it, not known to be read)");
@@ -181,6 +208,10 @@ describe("a session's receipts", () => {
     expect(entry.receipts).toEqual([expect.objectContaining({ to: "taker@two", status: "delivered" })]);
     // The relay's status for each recipient is recorded with the send, apart from the receipts.
     expect(entry.sent).toEqual([{ to: "taker@two", status: "routed" }]);
+    // An address no device answers to is recorded too: never sent on.
+    const mixed = await a.send(["taker@two", "nobody@nodevice"], "both");
+    await until(async () => (await a.history.query({ receipts: true })).some((e) => e.id === mixed.id && e.receipts?.some((r) => r.status === "delivered")));
+    expect((await a.history.query({ receipts: true })).find((e) => e.id === mixed.id)!.sent).toEqual([{ to: "nobody@nodevice", status: "unknown" }, { to: "taker@two", status: "routed" }]);
     // A receipt that cannot be recorded (a full disk, say) only costs the record.
     a.history.appendReceipt = () => Promise.reject(new Error("disk full"));
     const second = await a.send("taker@two", "again");

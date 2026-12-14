@@ -2923,8 +2923,9 @@ export class MeshSession extends EventEmitter {
       id,
       kind: opts.kind ?? "msg",
       at: frame.at,
-      // Where the relay put it for each recipient (routed or queued), so history can say so until a receipt comes.
-      sent: sent.results.map((r) => ({ to: r.to, status: r.status })),
+      // Where the relay put it for each recipient (routed or queued), so history can say so until a
+      // receipt comes, and each address no device answers to (unknown, never sent on).
+      sent: [...out.local, ...sent.results].map((r) => ({ to: r.to, status: r.status })),
       // A session that keeps no message text keeps none of what it sends either (an answer can quote files).
       text: this.redacting ? "" : (text ?? ""),
       ...(this.redacting ? { redacted: true as const } : {}),

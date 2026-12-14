@@ -16,7 +16,8 @@ body line with a bracket.
 ### Changed
 
 - **Delivery states are told apart in history.** A sent item now records the relay's status for
-  each recipient (`sent`: `routed` or `queued`), and `wim history` and the `history` tool show
+  each recipient (`sent`: `routed` or `queued`, or `unknown` for an address no device answers
+  to), and `wim history` and the `history` tool show
   each recipient's furthest known state: the newest receipt (`delivered`, `held`, `refused`,
   `expired`), else the relay's status: `routed` or `queued` with "no receipt yet", or a refusal
   such as `unknown`, said as not sent. `delivered` says its session took

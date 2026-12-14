@@ -82,7 +82,13 @@ export function parseEntry(line: string): HistoryEntry | undefined {
   const e = value as Partial<HistoryEntry> | null;
   if (typeof e !== "object" || e === null || (e.dir !== "in" && e.dir !== "out")) return undefined;
   if (typeof e.peer !== "string" || typeof e.id !== "string") return undefined;
-  return typeof e.at === "number" && typeof e.text === "string" ? (e as HistoryEntry) : undefined;
+  if (typeof e.at !== "number" || typeof e.text !== "string") return undefined;
+  // A damaged `sent` is dropped and the entry kept: it lists its receipts alone, as one written before `sent`.
+  if (e.sent !== undefined && !(Array.isArray(e.sent) && e.sent.every((r: unknown) => typeof r === "object" && r !== null && typeof (r as SentStatus).to === "string" && typeof (r as SentStatus).status === "string"))) {
+    const { sent: _damaged, ...rest } = e;
+    return rest as HistoryEntry;
+  }
+  return e as HistoryEntry;
 }
 
 export const ROTATE_BYTES = 10 * 1024 * 1024;
@@ -109,7 +115,20 @@ export class History {
     return this.appendLine({ t: "receipt", id, to: r.to, status: r.status, at: r.at } satisfies ReceiptLine);
   }
 
-  private async appendLine(value: object): Promise<void> {
+  /**
+   * Lines are written one at a time, in the order they were asked for: each write reads the size
+   * before it appends, so two at once could land in either order (a `held` receipt after the
+   * `delivered` that followed it).
+   */
+  private appendLine(value: object): Promise<void> {
+    const run = this.writing.then(() => this.writeLine(value));
+    this.writing = run.catch(() => undefined);
+    return run;
+  }
+
+  private writing: Promise<void> = Promise.resolve();
+
+  private async writeLine(value: object): Promise<void> {
     const size = await fs.stat(this.path).then((s) => s.size, () => 0);
     if (size >= this.rotateBytes) await this.rotate();
     await inDir(this.path, () => fs.appendFile(this.path, `${JSON.stringify(value)}\n`, { mode: 0o600 }));
@@ -329,7 +348,7 @@ export const DELIVERY_STATE: Readonly<Record<string, string>> = {
 };
 
 /** One recipient's state in the words above, or the status itself when it is not one of them. */
-const stateOf = (status: string): string => DELIVERY_STATE[status] ?? sanitizeForDisplay(status);
+const stateOf = (status: string): string => (Object.hasOwn(DELIVERY_STATE, status) ? DELIVERY_STATE[status]! : sanitizeForDisplay(status));
 
 /**
  * The delivery state of a sent item for each recipient: the newest receipt from it, else the

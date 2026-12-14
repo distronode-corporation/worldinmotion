@@ -94065,7 +94065,12 @@ function parseEntry(line) {
   const e6 = value3;
   if (typeof e6 !== "object" || e6 === null || e6.dir !== "in" && e6.dir !== "out") return void 0;
   if (typeof e6.peer !== "string" || typeof e6.id !== "string") return void 0;
-  return typeof e6.at === "number" && typeof e6.text === "string" ? e6 : void 0;
+  if (typeof e6.at !== "number" || typeof e6.text !== "string") return void 0;
+  if (e6.sent !== void 0 && !(Array.isArray(e6.sent) && e6.sent.every((r6) => typeof r6 === "object" && r6 !== null && typeof r6.to === "string" && typeof r6.status === "string"))) {
+    const { sent: _damaged, ...rest } = e6;
+    return rest;
+  }
+  return e6;
 }
 var ROTATE_BYTES = 10 * 1024 * 1024;
 var HISTORY_MAX = 200;
@@ -94086,7 +94091,18 @@ var History = class {
   appendReceipt(id3, r6) {
     return this.appendLine({ t: "receipt", id: id3, to: r6.to, status: r6.status, at: r6.at });
   }
-  async appendLine(value3) {
+  /**
+   * Lines are written one at a time, in the order they were asked for: each write reads the size
+   * before it appends, so two at once could land in either order (a `held` receipt after the
+   * `delivered` that followed it).
+   */
+  appendLine(value3) {
+    const run2 = this.writing.then(() => this.writeLine(value3));
+    this.writing = run2.catch(() => void 0);
+    return run2;
+  }
+  writing = Promise.resolve();
+  async writeLine(value3) {
     const size = await fs4.stat(this.path).then((s3) => s3.size, () => 0);
     if (size >= this.rotateBytes) await this.rotate();
     await inDir(this.path, () => fs4.appendFile(this.path, `${JSON.stringify(value3)}
@@ -94258,7 +94274,7 @@ var DELIVERY_STATE = {
   limited: "limited: this sender was rate limited, not sent",
   invalid: "invalid: the relay refused it, not sent"
 };
-var stateOf = (status3) => DELIVERY_STATE[status3] ?? sanitizeForDisplay(status3);
+var stateOf = (status3) => Object.hasOwn(DELIVERY_STATE, status3) ? DELIVERY_STATE[status3] : sanitizeForDisplay(status3);
 function deliveryNote(e6) {
   const receipts = e6.receipts ?? [];
   const newest = /* @__PURE__ */ new Map();
@@ -98542,8 +98558,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
       id: id3,
       kind: opts.kind ?? "msg",
       at: frame.at,
-      // Where the relay put it for each recipient (routed or queued), so history can say so until a receipt comes.
-      sent: sent2.results.map((r6) => ({ to: r6.to, status: r6.status })),
+      // Where the relay put it for each recipient (routed or queued), so history can say so until a
+      // receipt comes, and each address no device answers to (unknown, never sent on).
+      sent: [...out.local, ...sent2.results].map((r6) => ({ to: r6.to, status: r6.status })),
       // A session that keeps no message text keeps none of what it sends either (an answer can quote files).
       text: this.redacting ? "" : text2 ?? "",
       ...this.redacting ? { redacted: true } : {},
