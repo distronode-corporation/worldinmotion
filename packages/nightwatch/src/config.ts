@@ -6,8 +6,10 @@
 // block is refused with every problem listed, before any secret is read or any request is made.
 // The file holds secret NAMES only; their values come from the sources it lists (secrets.ts).
 
+import { parseListen, requireTlsBeyondLoopback } from "@worldinmotion/alerts";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
+import { CLASSES, parseMatcher, type Rule } from "./matchers.ts";
 import { EnvSource, GsmSource, SECRET_NAME, type RunProgram, type SecretSource } from "./secrets.ts";
 
 /** A phone number in E.164: `+`, a country code that does not start with 0, 8 to 15 digits in all. */
@@ -29,7 +31,7 @@ export const CALL_BOUNDS = {
 /** The opening line of a call or text when the config names none. */
 export const DEFAULT_MESSAGE = "Night watch alert. Get to a computer.";
 
-const SecretName =z.string().regex(SECRET_NAME, "must be a secret name (letters, digits, _ and -), never a value");
+const SecretName = z.string().regex(SECRET_NAME, "must be a secret name (letters, digits, _ and -), never a value");
 const Phone = z.string().regex(E164, "must be an E.164 number such as +15555550100");
 const bounded = (b: { min: number; max: number; default: number }) => z.number().int().min(b.min).max(b.max).default(b.default);
 
@@ -68,8 +70,73 @@ const PhoneConfig = z.strictObject({
 
 const PageClass = z.strictObject({ channel: z.enum(CHANNELS), quietChannel: z.enum(CHANNELS).optional() });
 
+/** `HH:MM`, 24-hour. */
+const ClockTime = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "must be a 24-hour time such as 06:30");
+/** An IANA time zone this runtime knows, such as America/New_York. */
+const TimeZone = z.string().refine((tz) => {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}, "must be an IANA time zone such as America/New_York");
+/** A name in the protocol's alphabet: sources, schedules and sessions are named this way. */
+const Name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "must be 1 to 32 of a-z, 0-9 and -, starting with a letter or digit");
+/** An https URL with no credentials in it: a token goes in a secret, never in the URL. */
+const HttpsUrl = z.string().refine((value) => {
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" && u.username === "" && u.password === "";
+  } catch {
+    return false;
+  }
+}, "must be an https URL with no credentials in it");
+/** An RFC 6901 JSON pointer, `""` for the whole document. */
+const Pointer = z.string().regex(/^(\/([^~/]|~[01])*)*$/, "must be a JSON pointer such as /data/alerts");
+const SourceClass = z.enum(["wake", "agent-confirm", "morning"]);
+
+const polled = {
+  name: Name,
+  url: HttpsUrl,
+  bearerSecret: SecretName.optional(),
+  intervalSeconds: z.number().int().min(15).max(3600).default(120),
+  /** After this many failed polls in a row, the source being down is itself an alert of `downClass`. */
+  downAfter: z.number().int().min(1).max(100).default(3),
+  downClass: SourceClass.default("morning"),
+};
+const PrometheusSource = z.strictObject({ type: z.literal("prometheus"), ...polled });
+const HttpJsonSource = z.strictObject({
+  type: z.literal("http-json"),
+  ...polled,
+  /** Where the list of firing alerts is in the response. */
+  items: Pointer,
+  /** Where each field is inside one item. */
+  fields: z.strictObject({ id: Pointer, name: Pointer, severity: Pointer.optional(), labels: Pointer.optional(), summary: Pointer.optional(), value: Pointer.optional() }),
+});
+const WebhookSource = z.strictObject({
+  type: z.literal("alertmanager-webhook"),
+  name: Name,
+  listen: z.string().min(1),
+  tokenSecret: SecretName,
+  tls: z.strictObject({ certPath: z.string().min(1), keyPath: z.string().min(1) }).optional(),
+  /** Alertmanager re-sends what still fires on its repeat interval: an alert not heard again for this long is dropped. */
+  staleMinutes: z.number().int().min(10).max(1440).default(300),
+});
+const AlertSource = z.discriminatedUnion("type", [PrometheusSource, HttpJsonSource, WebhookSource]);
+
+const RuleConfig = z.strictObject({
+  match: z.array(z.string()).min(1, "must hold at least one matcher").max(16),
+  minValue: z.number().optional(),
+  class: z.enum(CLASSES),
+  /** Only alerts from these sources; every source when left out. */
+  sources: z.array(Name).min(1).optional(),
+});
+
 const ConfigSchema = z.strictObject({
   v: z.literal(1),
+  /** Where the watcher keeps its state, decisions and lock; `~` is the home directory. */
+  stateDir: z.string().min(1).default("~/.local/state/wim-night-watch"),
   secrets: z.array(SourceConfig).min(1, "must list at least one secret source").max(8),
   phone: PhoneConfig,
   classes: z.strictObject({
@@ -77,6 +144,30 @@ const ConfigSchema = z.strictObject({
     "agent-confirm": PageClass.extend({ ackWindowMinutes: z.number().int().min(1).max(60).default(10) }),
     morning: z.strictObject({ channel: z.literal("session") }),
   }),
+  /** The session on this device that judges agent-confirm alerts and gets the scheduled prompts. */
+  session: z.strictObject({ to: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}@[a-z0-9][a-z0-9-]{0,31}$/, "must be a session address name@device"), receiptSeconds: z.number().int().min(10).max(300).default(60) }).optional(),
+  sources: z.array(AlertSource).max(16).default([]),
+  rules: z.array(RuleConfig).max(200).default([]),
+  quietHours: z.strictObject({ timezone: TimeZone, start: ClockTime, end: ClockTime }).optional(),
+  schedules: z
+    .array(
+      z.strictObject({
+        name: Name,
+        at: ClockTime,
+        timezone: TimeZone,
+        prompt: z.string().trim().min(1).max(500),
+        include: z.enum(["morning-list", "none"]).default("morning-list"),
+        /** A prompt not sent by then (the watcher was down) is skipped until the next day. */
+        windowHours: z.number().int().min(1).max(12).default(4),
+      }),
+    )
+    .max(8)
+    .default([]),
+  /** A dead man's switch: a GET to this URL (held in a secret) while the watcher is healthy. */
+  health: z.strictObject({ pingUrlSecret: SecretName, everySeconds: z.number().int().min(60).max(3600).default(300) }).optional(),
+  /** A firing alert seen again within this many hours of its last sighting is the same incident. */
+  dedupeHours: z.number().int().min(1).max(168).default(24),
+  tickSeconds: z.number().int().min(1).max(60).default(5),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
@@ -94,12 +185,49 @@ export function parseConfig(text: string): Config {
   if (!parsed.success) {
     throw new ConfigError(parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("\n"));
   }
-  const two = new Set(parsed.data.secrets.map((s) => JSON.stringify(s)));
-  if (two.size !== parsed.data.secrets.length) throw new ConfigError("secrets: lists the same source twice");
-  return parsed.data;
+  const c = parsed.data;
+  const problems: string[] = [];
+  if (new Set(c.secrets.map((s) => JSON.stringify(s))).size !== c.secrets.length) problems.push("secrets: lists the same source twice");
+  const names = c.sources.map((s) => s.name);
+  if (new Set(names).size !== names.length) problems.push("sources: two sources have the same name");
+  if (new Set(c.schedules.map((s) => s.name)).size !== c.schedules.length) problems.push("schedules: two schedules have the same name");
+  for (const [i, s] of c.sources.entries()) {
+    if (s.type !== "alertmanager-webhook") continue;
+    try {
+      const l = parseListen(s.listen);
+      requireTlsBeyondLoopback(l.host, s.tls !== undefined);
+    } catch (error) {
+      problems.push(`sources.${i}.listen: ${(error as Error).message.replace("--listen", "listen").replace("--tls-cert and --tls-key", "tls")}`);
+    }
+  }
+  for (const [i, r] of c.rules.entries()) {
+    for (const [j, m] of r.match.entries()) {
+      try {
+        parseMatcher(m);
+      } catch (error) {
+        problems.push(`rules.${i}.match.${j}: ${(error as Error).message}`);
+      }
+    }
+    for (const name of r.sources ?? []) if (!names.includes(name)) problems.push(`rules.${i}.sources: no source is named ${name}`);
+  }
+  if (problems.length > 0) throw new ConfigError(problems.join("\n"));
+  return c;
 }
 
 /** The sources the config lists, in its order. */
 export function secretSources(config: Config, env: Record<string, string | undefined>, run: RunProgram): SecretSource[] {
   return config.secrets.map((s) => (s.source === "env" ? new EnvSource(env, s.prefix) : new GsmSource(s.project, run)));
+}
+
+export type SourceSettings = Config["sources"][number];
+export type ScheduleSettings = Config["schedules"][number];
+
+/** The config's rules with their matchers parsed (parseConfig has checked every one). */
+export function compileRules(config: Config): Rule[] {
+  return config.rules.map((r) => ({
+    match: r.match.map(parseMatcher),
+    class: r.class,
+    ...(r.minValue === undefined ? {} : { minValue: r.minValue }),
+    ...(r.sources === undefined ? {} : { sources: r.sources }),
+  }));
 }

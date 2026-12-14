@@ -57,6 +57,7 @@ import {
   type SendResult,
   type SentFrame,
 } from "@worldinmotion/protocol";
+import { takeDrops, watchDir, type Taken } from "@worldinmotion/nightwatch";
 import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { homedir } from "node:os";
@@ -2242,11 +2243,25 @@ export class MeshSession extends EventEmitter {
       if (this.link !== undefined) await this.sendCiRules(this.link);
       await this.retryCiParked();
       this.flushCiDrops();
+      await this.takeWatchDrops();
     } catch (error) {
       this.log(`wim: housekeeping: ${(error as Error).message}`);
     } finally {
       this.ticking = false;
     }
+  }
+
+  /**
+   * Night watch drops for this session's name (SPEC section 6a): verified against the person's
+   * grant, then spooled as `watch` items, quiet when they fail a check. No device sent them, so no
+   * receipt goes back over the mesh; night watch reads the one its drop directory gets.
+   */
+  private async takeWatchDrops(): Promise<void> {
+    const name = this.address.slice(0, this.address.indexOf("@"));
+    const spool = async (t: Taken): Promise<void> => {
+      await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, ...(t.quiet ? { quiet: true as const } : {}) }, undefined);
+    };
+    for (const line of await takeDrops(watchDir(this.o.mesh.dir, name), name, this.now(), spool)) this.log(line);
   }
 
   private async readPresence(): Promise<void> {

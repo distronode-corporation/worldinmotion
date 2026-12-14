@@ -1,56 +1,46 @@
 # @worldinmotion/nightwatch
 
-`wim night-watch`: alert-driven wake calls and texts for worldinmotion. This package holds the
-phone path: a strict JSON config, secrets by name, a provider-independent wake loop and Twilio as
-the first provider. The `wim` CLI wires it in.
+`wim night-watch`: your AI agents keep the night watch. It reads your alerts, sorts them by your
+rules, lets an agent session judge the ones you want judged, and phones you (a real call you press
+a key to acknowledge) only when it matters. The `wim` CLI wires this package in; the full guide is
+[docs/night-watch.md](../../docs/night-watch.md).
 
 ```
-wim night-watch preflight <config.json>                 # resolve the secrets, check the numbers; no call, no SMS
+wim night-watch run <config.json> [--once] [--dry-run]       the watcher
+wim night-watch check <config.json> [--alerts <file.json>]   validate; classify sample alerts
+wim night-watch status <config.json> [--json]                sources, open incidents, last page
+wim night-watch escalate|demote|ack <config.json> <id>       decide an incident
+wim night-watch enable|disable <config.json>                 grant the session its turn-start (person only)
+wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs
+wim night-watch preflight <config.json>                      resolve the secrets, check the numbers; no call, no SMS
 wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]
 wim night-watch test-sms  <config.json> [--dry-run] [--summary <text>]
 ```
 
-Exit codes: 0 done (acknowledged, accepted, or preflight passed), 1 the provider refused or no
-attempt was acknowledged, 2 a usage, config or secret problem found before any provider request,
-130 interrupted (the live call is hung up first).
+Exit codes: 0 done, 1 the provider refused, nobody acknowledged, or the incident is unknown, 2 a
+usage, config or secret problem found before any provider request, 3 another `run` holds the
+state directory's lock, 130 interrupted (a live call is hung up first).
 
-## Config
+## What is in the package
 
-```json
-{
-  "v": 1,
-  "secrets": [{ "source": "env" }, { "source": "gsm", "project": "my-project" }],
-  "phone": {
-    "provider": "twilio",
-    "toSecret": "ONCALL_PHONE",
-    "from": "+15555550199",
-    "credentials": { "accountSid": "TWILIO_ACCOUNT_SID", "keySid": "TWILIO_API_KEY_SID", "keySecret": "TWILIO_API_KEY_SECRET" },
-    "message": "Night watch alert. Get to a computer.",
-    "call": { "attempts": 20, "intervalSeconds": 120, "ringSeconds": 45, "pressWindowSeconds": 120, "amdTimeoutSeconds": 15, "finalSms": true }
-  },
-  "classes": {
-    "wake": { "channel": "both" },
-    "agent-confirm": { "channel": "sms", "quietChannel": "call", "ackWindowMinutes": 10 },
-    "morning": { "channel": "session" }
-  }
-}
-```
-
-The file names secrets; it never holds them. Each name is looked up in the `secrets` sources in
-order: `env` reads the environment variable of that name (or `prefix` + name), and `gsm` runs
-`gcloud secrets versions access latest` for it, so your own gcloud login decides access. A value
-is never printed: logs show its length and a sha256 prefix. The destination number is a secret
-too, because a phone number is personal data.
-
-An unknown key, a value out of range or a missing block is refused, every problem listed by path,
-before any secret is read.
+| file | what |
+|---|---|
+| `config.ts` | the strict JSON config: unknown keys, values out of range and bad matchers refused, every problem listed |
+| `matchers.ts` | Prometheus label matchers and the first-match rules |
+| `sources.ts` | Prometheus `/api/v1/alerts`, any JSON API by pointer, and an Alertmanager or Grafana webhook listener |
+| `watch.ts` | the watcher: classes, dedupe, deadlines, decisions, schedules, the health ping |
+| `escalate.ts` | the provider-independent wake loop: machine detection, press window, redials, final SMS |
+| `twilio.ts` | Twilio over REST, `fetch` injected |
+| `local.ts` | the trusted local turn-start: the grant, the MAC'd drop, the session-side checks and the frame |
+| `state.ts`, `files.ts`, `clock.ts`, `units.ts`, `secrets.ts` | state and lock, atomic files, time zones, service units, secret sources |
 
 ## How a call works
 
 Each attempt posts inline TwiML with synchronous answering machine detection, so no webhook
 server is needed. A machine answer is hung up at once. A person hears the message and the summary
-twice, then "press star to acknowledge". Star leaves a one-person conference and the call goes
-on. A conference reading `completed` while its call is still up is the acknowledgement. Hanging up
+twice (by design: the first time often lands while the phone is still on its way to an ear), then
+"press star to acknowledge". Star leaves a one-person conference and the call goes on. A
+conference reading `completed` while its call is still up is the acknowledgement. Hanging up
 inside the conference ends both at once, so it never counts. Attempts start every
 `intervalSeconds`. A refusal that cannot succeed on retry (a 4xx other than 429) stops the
 redials. When no attempt was acknowledged, a final SMS goes out unless `finalSms` is false.
@@ -58,3 +48,19 @@ redials. When no attempt was acknowledged, a final SMS goes out unless `finalSms
 Press-to-acknowledge uses star, not a digit: a `<Gather>` posts digits only to an absolute
 `action` URL, which needs a server. `<Dial hangupOnStar="true">` continues to the next verb with
 no URL.
+
+## Proving the phone path
+
+Run these from a terminal before anything depends on night watch, with the real secrets:
+
+1. `wim night-watch preflight <config>`: every secret resolves (shown by length and sha256 prefix
+   only), the credentials are accepted, the caller id and the SMS sender are on the account.
+2. `wim night-watch test-call <config>`: answer, hang up without pressing star (the outcome is
+   `hung-up` and it redials), then answer the second attempt and press star: `ACKNOWLEDGED`.
+3. `wim night-watch test-sms <config>`: accepted is not delivered, so check the phone.
+4. Once, later: `wim night-watch test-call <config> --attempts 1` and let nobody answer, so the
+   call reaches voicemail. The log must show `answered_by=machine_start` and the outcome
+   `machine`, which proves answering machine detection on your carrier.
+
+In some countries a text sender must be registered with the carriers first (in the US, an
+unregistered long code is refused with Twilio error 30034); `test-sms` is where that shows.

@@ -1,0 +1,80 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { emptyState, expandHome, pidAlive, readState, releaseLock, takeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
+import { scratch } from "./helpers.ts";
+
+describe("state file", () => {
+  it("starts empty, round-trips, and replaces one that does not parse", async () => {
+    const dir = scratch();
+    expect(await readState(dir)).toEqual({ state: emptyState() });
+    const s = { ...emptyState(), heartbeat: 5, schedules: { m: "2026-01-01" } };
+    await writeState(dir, s);
+    expect(await readState(dir)).toEqual({ state: s });
+    for (const text of ["{", JSON.stringify({ v: 2 })]) {
+      writeFileSync(join(dir, "state.json"), text);
+      expect(await readState(dir)).toEqual({ state: emptyState(), problem: `${join(dir, "state.json")} does not parse; starting from an empty state` });
+    }
+  });
+
+  it("expands a leading ~ only", () => {
+    expect(expandHome("~", "/h")).toBe("/h");
+    expect(expandHome("~/s", "/h")).toBe("/h/s");
+    expect(expandHome("/a/~", "/h")).toBe("/a/~");
+    expect(expandHome("~x", "/h")).toBe("~x");
+  });
+});
+
+describe("run.lock", () => {
+  it("is taken once, refused while its holder lives, taken over when it is stale", async () => {
+    const dir = join(scratch(), "state");
+    expect(await takeLock(dir, 100, () => true)).toBeUndefined();
+    expect(readFileSync(join(dir, "run.lock"), "utf8")).toBe("100\n");
+    expect(await takeLock(dir, 200, () => true)).toBe(100);
+    expect(await takeLock(dir, 200, () => false)).toBeUndefined();
+    expect(readFileSync(join(dir, "run.lock"), "utf8")).toBe("200\n");
+    // Its own pid (a restart that reused it) and a lock that holds no pid are stale.
+    expect(await takeLock(dir, 200, () => true)).toBeUndefined();
+    writeFileSync(join(dir, "run.lock"), "junk");
+    expect(await takeLock(dir, 300, () => true)).toBeUndefined();
+    await releaseLock(dir);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("reports a failure other than a lock already there", async () => {
+    const dir = scratch();
+    // A directory where the lock file belongs: neither create can succeed.
+    mkdirSync(join(dir, "run.lock", "x"), { recursive: true });
+    await expect(takeLock(dir, 1, () => false)).rejects.toThrow();
+  });
+
+  it("pidAlive knows this process, and a pid nobody has", () => {
+    expect(pidAlive(process.pid)).toBe(true);
+    const refused = (code: string) => () => {
+      throw Object.assign(new Error(code), { code });
+    };
+    // Another user's process: signalling it is refused, and it is alive.
+    expect(pidAlive(1, refused("EPERM"))).toBe(true);
+    expect(pidAlive(1, refused("ESRCH"))).toBe(false);
+    expect(pidAlive(2 ** 22 + 12345)).toBe(false);
+  });
+});
+
+describe("decisions", () => {
+  it("are written for the watcher and taken oldest first; a bad one is removed and reported", async () => {
+    const dir = scratch();
+    expect(await takeDecisions(dir)).toEqual({ decisions: [], problems: [] });
+    await writeDecision(dir, { v: 1, action: "ack", id: "0123456789", by: "agent", at: 20 });
+    await writeDecision(dir, { v: 1, action: "escalate", id: "0123456789", by: "person", at: 10 });
+    writeFileSync(join(dir, "decisions", "zzz.json"), "{");
+    writeFileSync(join(dir, "decisions", "partial.tmp"), "x");
+    const got = await takeDecisions(dir);
+    expect(got.decisions.map((d) => d.action)).toEqual(["escalate", "ack"]);
+    expect(got.problems).toEqual(["decision zzz.json does not parse; removed"]);
+    expect(readdirSync(join(dir, "decisions"))).toEqual(["partial.tmp"]);
+  });
+});

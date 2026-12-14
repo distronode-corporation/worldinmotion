@@ -331,7 +331,8 @@ set and `WIM_HOME` not, a directory of its own under `profiles/` (Files on disk,
   the relayed item is done with).
 
 **Prompts it submits, and rows it adds.** An incoming message that may wake the session (a
-message, task, result or file, or a notice the client says may start a turn) is added to the
+message, task, result or file, a night watch item its client verified, or a notice the client
+says may start a turn) is added to the
 running turn as a user-role row (`$.session.append`), or, when the session is idle, submitted as
 a new prompt (`$.prompt.submit`). A quiet notice or an item a bot, CI job or gateway relayed
 never starts a turn: it is added to a running turn, otherwise it waits in the pane. Whatever is

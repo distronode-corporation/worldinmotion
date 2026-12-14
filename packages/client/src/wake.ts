@@ -32,13 +32,15 @@ export type WakeKind = "message" | "notice" | undefined;
  * What counts: an unread message, task, result or file from a device the person trusts now, sent
  * by that peer itself, whose device the loop breaker does not hold; and an idle notice this
  * session armed (`watched` set) about a device the person still trusts and the
- * breaker does not hold. Other notices (held counts, CI notices, pauses, lapses), relayed items
- * notices for the person and quiet items never count.
+ * breaker does not hold; and a night watch item. Other notices (held counts, CI notices, pauses,
+ * lapses), relayed items notices for the person and quiet items never count.
  */
 export function wakeKind(i: SpoolItem, config: MeshConfig, paused: ReadonlySet<string>): WakeKind {
   // A quiet item never starts a turn, whatever its kind: a held item the person released while its
   // device was not trusted stays quiet after that device is trusted (mayStartTurn, spool.ts).
   if (!Number.isSafeInteger(i.cursor) || i.relayed === true || i.forPerson === true || i.quiet === true) return undefined;
+  // A night watch item comes from no device: this session's client verified it against the grant the person made.
+  if (i.kind === "watch") return "message";
   const device = i.kind === "notice" ? i.watched : ["msg", "task", "result", "file"].includes(i.kind) ? i.device : undefined;
   if (typeof device !== "string" || device === "" || !isTrusted(config, device) || paused.has(device)) return undefined;
   return i.kind === "notice" ? "notice" : "message";

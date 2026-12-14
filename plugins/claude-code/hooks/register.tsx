@@ -165,8 +165,11 @@ const sentence = (text: string): string => text.trim().replace(/\.?$/, '.')
 /** What one pass handed over: the items' pane lines, the idle batch, relayed items and quiet notices left for the pane. */
 type Pass = { seen: WimItem[]; batch: Omit<WimKept, 'isSending'>[]; relaysWaiting: number; quietWaiting: number }
 
-/** The kinds of message that may start a turn, as wakeKind lists them: nothing else does. */
-const WAKING_KINDS: readonly string[] = ['msg', 'task', 'result', 'file']
+/**
+ * The kinds of item that may start a turn, as wakeKind lists them: nothing else does. `watch` is
+ * a night watch item the client verified against the person's grant; it is local, never a wire kind.
+ */
+const WAKING_KINDS: readonly string[] = ['msg', 'task', 'result', 'file', 'watch']
 
 const FAILED = 'worldinmotion: the send failed in the plugin.'
 // What a send's statuses mean, said with them so no one is told "delivered" for a queued send.
@@ -665,7 +668,7 @@ async function sendBatch($: EngineInterface, batch: Pass['batch']): Promise<bool
 
 /**
  * Whether a spool item may start a turn, as the client's `wim hook` decides (wakeKind): a
- * message, task, result or file, or an idle notice this session armed (`watched`), and nothing
+ * message, task, result or file, a night watch item, or an idle notice this session armed (`watched`), and nothing
  * the client made quiet. Every other item (a notice in a format from before `watched`, a kind
  * missing or unknown) is quiet: an allow-list, so what the plugin does not know never starts a
  * turn. Trust is the client's: it spools a held sender's released item quiet.

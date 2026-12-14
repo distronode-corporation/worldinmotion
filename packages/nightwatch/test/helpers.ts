@@ -2,6 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { onTestFinished } from "vitest";
 import { Interrupted, ProviderError, type CallRef, type CallRequest, type CallState, type PhoneProvider } from "../src/escalate.ts";
 
 /** Reserved for fiction (555-01xx), so no test can ring a real phone. */
@@ -128,4 +132,13 @@ export function baseConfig(): Record<string, unknown> {
     },
     classes: { wake: { channel: "both" }, "agent-confirm": { channel: "sms", quietChannel: "call" }, morning: { channel: "session" } },
   };
+}
+
+/** A scratch directory removed after the test. */
+export function scratch(): string {
+  const root = process.env["WIM_TEST_TMP"] || tmpdir();
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(join(root, "wim-nw-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
 }

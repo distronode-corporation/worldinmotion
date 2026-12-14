@@ -1,0 +1,155 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// The watcher's state directory: state.json (written only by the one `run` holding run.lock),
+// decisions/ (escalate, demote and ack requests the CLI leaves for it), all private to this user.
+
+import { randomBytes } from "node:crypto";
+import { open } from "node:fs/promises";
+import { join } from "node:path";
+import { parseJson } from "@worldinmotion/protocol";
+import { z } from "zod";
+import { names, privateDir, readIfThere, remove, writeAtomic } from "./files.ts";
+
+/** The morning list's length; past it the oldest entries go. */
+export const MORNING_MAX = 200;
+/** Incidents resolved or closed this long ago are forgotten. */
+export const FORGET_MS = 7 * 86_400_000;
+
+export const STATUSES = ["open", "confirming", "waiting", "paging", "paged", "acked", "demoted", "listed", "ignored"] as const;
+export type Status = (typeof STATUSES)[number];
+
+const Incident = z.strictObject({
+  id: z.string(),
+  key: z.string(),
+  class: z.enum(["wake", "agent-confirm", "morning"]),
+  name: z.string(),
+  severity: z.string(),
+  source: z.string(),
+  summary: z.string(),
+  labels: z.record(z.string(), z.string()),
+  firstSeen: z.number(),
+  lastSeen: z.number(),
+  firing: z.boolean(),
+  status: z.enum(STATUSES),
+  /** An agent-confirm incident a session took: phoned at this time unless decided first. */
+  deadline: z.number().optional(),
+  /** Who closed it, and how: "phone", "person", "agent". */
+  by: z.string().optional(),
+  since: z.number().optional(),
+  value: z.number().optional(),
+});
+export type Incident = z.infer<typeof Incident>;
+
+const MorningEntry = z.strictObject({ at: z.number(), id: z.string(), name: z.string(), severity: z.string(), source: z.string(), summary: z.string() });
+export type MorningEntry = z.infer<typeof MorningEntry>;
+
+const SourceState = z.strictObject({ failures: z.number(), lastOk: z.number().optional(), lastError: z.string().optional(), firing: z.number() });
+export type SourceState = z.infer<typeof SourceState>;
+
+const StateFile = z.strictObject({
+  v: z.literal(1),
+  incidents: z.record(z.string(), Incident),
+  sources: z.record(z.string(), SourceState),
+  morning: z.array(MorningEntry),
+  /** Each schedule's last local date sent, YYYY-MM-DD. */
+  schedules: z.record(z.string(), z.string()),
+  heartbeat: z.number(),
+  lastPing: z.number().optional(),
+  ignored: z.number(),
+  /** The last page: when, how it ended. */
+  lastPage: z.strictObject({ at: z.number(), outcome: z.string() }).optional(),
+});
+export type State = z.infer<typeof StateFile>;
+
+export const emptyState = (): State => ({ v: 1, incidents: {}, sources: {}, morning: [], schedules: {}, heartbeat: 0, ignored: 0 });
+
+export const statePath = (dir: string): string => join(dir, "state.json");
+
+/** The state, or an empty one when there is none. A state that does not parse is reported in `problem` and replaced. */
+export async function readState(dir: string): Promise<{ state: State; problem?: string }> {
+  const text = await readIfThere(statePath(dir));
+  if (text === undefined) return { state: emptyState() };
+  const json = parseJson(text);
+  const parsed = json.ok ? StateFile.safeParse(json.value) : undefined;
+  if (parsed?.success === true) return { state: parsed.data };
+  return { state: emptyState(), problem: `${statePath(dir)} does not parse; starting from an empty state` };
+}
+
+export async function writeState(dir: string, state: State): Promise<void> {
+  await writeAtomic(statePath(dir), `${JSON.stringify(state)}\n`);
+}
+
+/** Expands a leading `~` to the home directory. */
+export function expandHome(path: string, home: string): string {
+  return path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
+}
+
+/**
+ * Takes run.lock: a file holding this process's pid, created exclusively. A lock whose pid is not
+ * alive is stale and taken over. Returns the holder's pid when another live run has it.
+ */
+export async function takeLock(dir: string, pid: number, alive: (pid: number) => boolean): Promise<number | undefined> {
+  await privateDir(dir);
+  const path = join(dir, "run.lock");
+  const create = async (): Promise<void> => {
+    const handle = await open(path, "wx", 0o600);
+    await handle.writeFile(`${pid}\n`);
+    await handle.close();
+  };
+  try {
+    await create();
+    return undefined;
+  } catch {
+    // Most likely a lock already there; any other failure comes back from the second create below.
+  }
+  // A lock removed since the create failed reads as "undefined": not a pid, so stale.
+  const holder = Number(String(await readIfThere(path)).trim());
+  if (Number.isSafeInteger(holder) && holder > 0 && holder !== pid && alive(holder)) return holder;
+  await remove(path);
+  // A second run that takes the stale lock in this gap makes this create fail (EEXIST): reported, not retried.
+  await create();
+  return undefined;
+}
+
+/** Whether a process with this pid is alive (EPERM: alive, another user's). */
+export function pidAlive(pid: number, kill: (pid: number, signal: number) => unknown = process.kill.bind(process)): boolean {
+  try {
+    kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export async function releaseLock(dir: string): Promise<void> {
+  await remove(join(dir, "run.lock"));
+}
+
+export const DECISIONS = ["escalate", "demote", "ack"] as const;
+export type DecisionAction = (typeof DECISIONS)[number];
+const Decision = z.strictObject({ v: z.literal(1), action: z.enum(DECISIONS), id: z.string().regex(/^[0-9a-f]{10}$/), by: z.enum(["person", "agent"]), at: z.number() });
+export type Decision = z.infer<typeof Decision>;
+
+/** Leaves a decision for the running watcher. */
+export async function writeDecision(dir: string, d: Decision): Promise<void> {
+  await writeAtomic(join(dir, "decisions", `${String(d.at).padStart(15, "0")}-${randomBytes(4).toString("hex")}.json`), `${JSON.stringify(d)}\n`);
+}
+
+/** Takes every waiting decision, oldest first; one that does not parse is removed and reported. */
+export async function takeDecisions(dir: string): Promise<{ decisions: Decision[]; problems: string[] }> {
+  const decisions: Decision[] = [];
+  const problems: string[] = [];
+  for (const n of await names(join(dir, "decisions"))) {
+    if (!n.endsWith(".json")) continue;
+    const path = join(dir, "decisions", n);
+    // One removed since the listing reads as "undefined", which does not parse.
+    const json = parseJson(String(await readIfThere(path)));
+    const parsed = json.ok ? Decision.safeParse(json.value) : undefined;
+    await remove(path);
+    if (parsed?.success === true) decisions.push(parsed.data);
+    else problems.push(`decision ${n} does not parse; removed`);
+  }
+  return { decisions, problems };
+}

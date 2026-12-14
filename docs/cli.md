@@ -160,6 +160,12 @@ wim alerts test [--url http://127.0.0.1:9095] [--token-env WIM_ALERTS_TOKEN]
 ### `wim night-watch`
 
 ```text
+wim night-watch run <config.json> [--once] [--dry-run]
+wim night-watch check <config.json> [--alerts <file.json>]
+wim night-watch status <config.json> [--json]
+wim night-watch escalate|demote|ack <config.json> <id>
+wim night-watch enable|disable <config.json>
+wim night-watch units <config.json> --launchd|--systemd
 wim night-watch preflight|test-call|test-sms <config.json> [--dry-run] [--attempts N] [--summary <text>]
 ```
 
@@ -236,6 +242,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 <!-- generated:flags (WIM_UPDATE_DOCS=1 npx vitest run test/docs.test.ts) -->
 | flag | commands | meaning |
 |---|---|---|
+| `--alerts` | night-watch | night-watch check: a JSON list of sample alerts to classify by the config's rules |
 | `--all` | devices, held, peers, ping | devices: trust or untrust every device; held: decide every held set; peers: include long-offline sessions; ping: every live session |
 | `--allow` | agent | agent init: the device ids allowed to wake the agent, comma-separated |
 | `--allow-agent-passphrase` | agent, signer | signer: accept a passphrase from an agent's shell (refused by default) |
@@ -249,7 +256,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--budget` | test | test: a time limit for the whole run, in whole seconds (1 to 86400) |
 | `--config` | agent | agent runner: the runner's own config file |
 | `--device` | held, peers | held clear: the sending device, by id or name; peers forget: forget every offline session of this device |
-| `--dry-run` | night-watch | night-watch test-call, test-sms: resolve the secrets and print what would be sent; no call, no SMS, no provider request |
+| `--dry-run` | night-watch | night-watch test-call, test-sms: resolve the secrets and print what would be sent; no call, no SMS, no provider request; night-watch run: log each page instead of placing it |
 | `--environment` | ci | ci allow: take only notices from jobs in this deployment environment (on GitLab, a protected one) |
 | `--event` | ci | ci allow (GitHub): the events a rule takes, comma-separated; `pull_request_target` and `workflow_run` are refused unless named |
 | `--exp` | invite | invite: how long the code stays valid (default 1h) |
@@ -258,11 +265,12 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--full` | invite, test | invite: print the long invite code instead of the short one; test: add the signer and a CI notice to the run |
 | `--help` | every command | print the command's usage lines |
 | `--hold` | ci | ci allow: hold every notice the rule matches for you instead of delivering it |
-| `--json` | events, test, wait-idle | one JSON object per line, for scripts |
+| `--json` | events, night-watch, test, wait-idle | one JSON object per line, for scripts; night-watch status: the state file as JSON |
 | `--key-env` | init, mesh, setup, test | the variable holding the relay's operator key (`WIM_CREATE_KEY`), for a relay that needs one to create a mesh |
 | `--keyring` | agent, signer | signer: keep the passphrase in the macOS keychain or libsecret (read SECURITY-MODEL.md section 5.8 first) |
 | `--kind` | mcp | mcp: the label other peers see for this session (never `claude-code`) |
 | `--kit` | agent | agent init: write the deployment kit (systemd units, sudoers line, launcher) into this new or empty directory |
+| `--launchd` | night-watch | night-watch units: print a launchd agent for `run`; never installs it |
 | `--limit` | history | history: how many items, at most 200 |
 | `--listen` | alerts | alerts serve: the `host:port` to listen on (default `127.0.0.1:9095`); beyond loopback it needs `--tls-cert` and `--tls-key` |
 | `--mark-read` | inbox | inbox: mark what was printed as read, even into a pipe or file |
@@ -271,7 +279,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--mode` | agent | agent init: `direct` (the built-in runner) or `privileged` (a root runner behind one sudoers line) |
 | `--name` | init, join, recover, setup | the device name (default: the host name) |
 | `--no-recovery` | init, mesh | create the mesh with no recovery code |
-| `--once` | agent | agent run: run one job from a runner request on stdin, without the mesh |
+| `--once` | agent, night-watch | agent run: run one job from a runner request on stdin, without the mesh; night-watch run: one pass, then exit |
 | `--passphrase-stdin` | agent, signer | signer: read the passphrase from standard input |
 | `--peek` | inbox | inbox: print without marking anything read |
 | `--peer` | history | history: only items with this address |
@@ -291,6 +299,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--session` | history | history: only this session's items |
 | `--sudoers` | agent | agent doctor: the sudoers file to check |
 | `--summary` | night-watch | night-watch test-call, test-sms: the line said or texted after the opening message |
+| `--systemd` | night-watch | night-watch units: print a systemd user service for `run`; never installs it |
 | `--tag` | ci | ci allow: the tag a rule takes; a pattern may end in one `*` |
 | `--take` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | with `--as`: take over an offline session of this device that holds the name, with its queue, held items and leases |
 | `--text` | ci | ci notify: the notice's text |

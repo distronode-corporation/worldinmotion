@@ -1,0 +1,91 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import { deliverDrop, disable, enable, watchDir, type WatchDraft } from "@worldinmotion/nightwatch";
+import { plaintextSchema } from "@worldinmotion/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import type { MeshSession } from "../src/client.ts";
+import type { MeshConfig } from "../src/mesh.ts";
+import { mayStartTurn, type SpoolItem } from "../src/spool.ts";
+import { wakeKind } from "../src/wake.ts";
+import { BY_HAND, makeMesh, openSession, pass, RelayHarness } from "./helpers.ts";
+
+// The session side of night watch's local turn-start (SPEC section 6a): a drop the grant verifies
+// is spooled as a `watch` item that may start a turn; one that fails a check is spooled quiet.
+
+const open: MeshSession[] = [];
+afterEach(async () => {
+  for (const s of open.splice(0)) await s.stop();
+});
+
+const DRAFT: WatchDraft = {
+  event: "alert",
+  entries: [{ id: "0123456789", class: "agent-confirm", severity: "critical", source: "prom", alertname: "Api", labels: {}, deadline: 600_000, summary: "5xx" }],
+  more: 0,
+  config: "/c/nw.json",
+};
+
+describe("the watch kind", () => {
+  const base = { from: "night-watch", device: "", id: "01JZZZZZZZZZZZZZZZZZZZZZZZ", at: 1, rendered: "r", cursor: 1 };
+
+  it("may start a turn unless it is quiet, from no device", () => {
+    expect(mayStartTurn({ ...base, kind: "watch" })).toBe(true);
+    expect(mayStartTurn({ ...base, kind: "watch", quiet: true })).toBe(false);
+    const config = { policy: {} } as unknown as MeshConfig;
+    expect(wakeKind({ ...base, kind: "watch" }, config, new Set())).toBe("message");
+    expect(wakeKind({ ...base, kind: "watch", quiet: true }, config, new Set())).toBeUndefined();
+  });
+
+  it("is never a wire kind: a plaintext claiming it is malformed, from any device", () => {
+    expect(plaintextSchema.options.map((o) => o.shape.kind.value)).not.toContain("watch");
+    expect(plaintextSchema.safeParse({ v: 1, kind: "watch", id: base.id, from: "a@b", to: ["c"], at: 1, roster: 1, text: "x" }).success).toBe(false);
+  });
+});
+
+describe("a session takes night watch drops", () => {
+  async function setup() {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const d = devices[0]!;
+    const s = await openSession(d, mesh, relay, { name: "oncall", ...BY_HAND });
+    open.push(s);
+    return { s, dir: watchDir(d.home.meshDir(mesh), "oncall") };
+  }
+
+  /** Drops DRAFT, running one housekeeping pass of `s` (after `before`) while the deliverer waits. */
+  async function dropAndPass(s: MeshSession, dir: string, before: () => Promise<void> = () => Promise.resolve()) {
+    let t = Date.now();
+    let ran = false;
+    return await deliverDrop(dir, DRAFT, 5000, {
+      now: () => t,
+      sleep: async (ms) => {
+        t += ms;
+        if (ran) return;
+        ran = true;
+        await before();
+        await pass(s);
+      },
+    });
+  }
+
+  it("spools a verified drop as a watch item that may start a turn, and answers turn", async () => {
+    const { s, dir } = await setup();
+    await enable(dir, "oncall", Date.now());
+    expect(await dropAndPass(s, dir)).toBe("turn");
+    const items: SpoolItem[] = await s.spool.unread();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: "watch", from: "night-watch", device: "" });
+    expect(items[0]!.quiet).toBeUndefined();
+    expect(items[0]!.rendered).toContain("[0123456789] class=agent-confirm severity=critical source=prom alertname=Api");
+  });
+
+  it("spools a drop whose grant was withdrawn quiet, and answers quiet", async () => {
+    const { s, dir } = await setup();
+    await enable(dir, "oncall", Date.now());
+    expect(await dropAndPass(s, dir, async () => void (await disable(dir)))).toBe("quiet");
+    const [item] = await s.spool.unread();
+    expect(item).toMatchObject({ kind: "watch", quiet: true });
+    expect(item!.rendered).toContain("(Held quiet: night watch is not enabled for this session.");
+  });
+});

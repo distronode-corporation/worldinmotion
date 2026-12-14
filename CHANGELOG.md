@@ -13,6 +13,31 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Added
+
+- **Night watch** (`wim night-watch`, a new package, `@worldinmotion/nightwatch`): your agents keep
+  the night watch. It polls Prometheus (`/api/v1/alerts`) or any JSON API, or receives
+  Alertmanager and Grafana webhooks, sorts each alert by Prometheus-style label rules into wake,
+  agent-confirm, morning or ignore, and phones you (a call you acknowledge by pressing star, with
+  answering machine detection, redials and a final text) only when it matters. An agent-confirm
+  alert goes to an agent session on the same machine first, which may escalate, demote or
+  acknowledge it before its deadline; an agent can never silence a wake. Also: quiet hours, a
+  daily scheduled prompt carrying the morning list, a source that keeps failing as its own alert,
+  a health ping, `status`, `check --alerts`, printed launchd and systemd units (never installed),
+  and `preflight`, `test-call` and `test-sms` to prove the phone path first. Twilio is the first
+  provider; secrets are named in the config, never held in it. See `docs/night-watch.md`.
+- **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
+  a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
+  session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own
+  client checks it (MAC, age, at most 6 turns an hour and 30 a day) and frames it as data. The
+  Claude Code plugin, `wim hook` and channel pushes start a turn for it; one that fails a check is
+  spooled quiet.
+
+### Changed
+
+- **The Cloudflare relay uploads its source maps** (`upload_source_maps` in `wrangler.jsonc`), so
+  a Worker exception's stack points at the TypeScript source.
+
 ## [1.2.1] - 2026-12-12
 
 1.2.1 lets you forget sessions and devices that are gone for good, so they stop cluttering every

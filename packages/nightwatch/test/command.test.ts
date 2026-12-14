@@ -41,18 +41,25 @@ function setup(o: { config?: unknown; env?: Record<string, string>; scenarios?: 
 
 describe("usage and config", () => {
   it("refuses a bad usage with exit 2 before reading anything", async () => {
-    for (const argv of [[], ["nope", "nw.json"], ["test-call"], ["test-call", "nw.json", "extra"]]) {
+    for (const argv of [[], ["nope", "nw.json"], ["test-call"], ["test-call", "nw.json", "extra"], ["ack", "nw.json"]]) {
       const s = setup();
       expect(await nightWatch(argv, NO_FLAGS, s.deps)).toBe(2);
-      expect(s.err).toEqual([`wim night-watch: usage: ${NIGHT_WATCH_USAGE}`]);
+      expect(s.err).toEqual(`wim night-watch: usage: ${NIGHT_WATCH_USAGE}`.split("\n"));
     }
+    const s = setup();
+    expect(await nightWatch(["ack", "nw.json", "XYZ"], NO_FLAGS, s.deps)).toBe(2);
+    expect(s.err).toEqual(['wim night-watch: "XYZ" is not an incident id (10 hex digits, from wim night-watch status)']);
   });
 
   it("refuses flags on the actions that do not take them, and bad values", async () => {
     const cases: Array<[string, NightWatchFlags, string]> = [
-      ["preflight", { dryRun: true }, "--dry-run is for test-call and test-sms; preflight never dials"],
-      ["test-sms", { dryRun: false, attempts: "2" }, "--attempts is for test-call"],
-      ["preflight", { dryRun: false, summary: "x" }, "--summary is for test-call and test-sms"],
+      ["preflight", { dryRun: true }, "--dry-run is not an option of preflight"],
+      ["test-sms", { dryRun: false, attempts: "2" }, "--attempts is not an option of test-sms"],
+      ["preflight", { dryRun: false, summary: "x" }, "--summary is not an option of preflight"],
+      ["status", { dryRun: false, once: true }, "--once is not an option of status"],
+      ["units", { dryRun: false }, "units takes one of --launchd and --systemd"],
+      ["units", { dryRun: false, launchd: true, systemd: true }, "units takes one of --launchd and --systemd"],
+      ["ack", { dryRun: false }, "usage"],
       ["test-call", { dryRun: false, attempts: "0" }, "--attempts takes a whole number from 1 to 60"],
       ["test-call", { dryRun: false, attempts: "61" }, "--attempts takes a whole number from 1 to 60"],
       ["test-call", { dryRun: false, attempts: "2.5" }, "--attempts takes a whole number from 1 to 60"],
@@ -61,7 +68,7 @@ describe("usage and config", () => {
     for (const [action, flags, line] of cases) {
       const s = setup();
       expect(await nightWatch([action, "nw.json"], flags, s.deps)).toBe(2);
-      expect(s.err).toEqual([`wim night-watch: ${line}`]);
+      expect(s.err).toEqual(`wim night-watch: ${line === "usage" ? `usage: ${NIGHT_WATCH_USAGE}` : line}`.split("\n"));
     }
   });
 

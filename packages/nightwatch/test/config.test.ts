@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { ConfigError, DEFAULT_MESSAGE, parseConfig, secretSources } from "../src/config.ts";
+import { compileRules, ConfigError, DEFAULT_MESSAGE, parseConfig, secretSources } from "../src/config.ts";
 import { EnvSource, GsmSource } from "../src/secrets.ts";
 import { baseConfig } from "./helpers.ts";
 
@@ -109,6 +109,91 @@ describe("parseConfig", () => {
     expect(refused(v)).toContain("phone.message");
     (v.phone as Record<string, unknown>).message = "x".repeat(121);
     expect(refused(v)).toContain("phone.message");
+  });
+});
+
+describe("the watcher's settings", () => {
+  const prom = { type: "prometheus", name: "prom", url: "https://prom.example.com/api/v1/alerts", bearerSecret: "PROM_TOKEN" };
+  const hook = { type: "alertmanager-webhook", name: "am", listen: "127.0.0.1:9096", tokenSecret: "AM_TOKEN" };
+  const api = { type: "http-json", name: "api", url: "https://status.example.com/a", items: "/alerts", fields: { id: "/id", name: "/title" } };
+
+  it("fills the defaults of the watcher's settings", () => {
+    const c = parse(baseConfig());
+    expect(c.stateDir).toBe("~/.local/state/wim-night-watch");
+    expect(c.sources).toEqual([]);
+    expect(c.rules).toEqual([]);
+    expect(c.schedules).toEqual([]);
+    expect([c.dedupeHours, c.tickSeconds]).toEqual([24, 5]);
+    expect(c.session).toBeUndefined();
+  });
+
+  it("accepts every source type, rules, a session, quiet hours, schedules and health", () => {
+    const c = parse({
+      ...baseConfig(),
+      sources: [prom, hook, api],
+      rules: [
+        { match: ['alertname="Watchdog"'], class: "ignore" },
+        { match: ['alertname="Finding"', 'severity="critical"'], minValue: 7, class: "wake", sources: ["prom"] },
+      ],
+      session: { to: "oncall@laptop" },
+      quietHours: { timezone: "America/New_York", start: "22:00", end: "07:00" },
+      schedules: [{ name: "morning", at: "06:30", timezone: "America/New_York", prompt: " Write the report. " }],
+      health: { pingUrlSecret: "PING_URL" },
+    });
+    expect(c.sources[0]).toMatchObject({ intervalSeconds: 120, downAfter: 3, downClass: "morning" });
+    expect(c.sources[1]).toMatchObject({ staleMinutes: 300 });
+    expect(c.session).toEqual({ to: "oncall@laptop", receiptSeconds: 60 });
+    expect(c.schedules[0]).toMatchObject({ prompt: "Write the report.", include: "morning-list", windowHours: 4 });
+    expect(c.health).toEqual({ pingUrlSecret: "PING_URL", everySeconds: 300 });
+    const rules = compileRules(c);
+    expect(rules[0]).toEqual({ match: [{ label: "alertname", op: "=", value: "Watchdog" }], class: "ignore" });
+    expect(rules[1]).toMatchObject({ minValue: 7, sources: ["prom"], class: "wake" });
+  });
+
+  it("refuses a bad URL, zone, time, name, pointer and session", () => {
+    const lines = refused({
+      ...baseConfig(),
+      sources: [
+        { ...prom, url: "http://prom.example.com/" },
+        { ...prom, name: "p2", url: "https://user:pw@prom.example.com/" },
+        { ...prom, name: "Bad Name", url: "not a url" },
+        { ...api, items: "alerts" },
+      ],
+      session: { to: "oncall" },
+      quietHours: { timezone: "Mars/Olympus", start: "24:00", end: "7:00" },
+    }).split("\n");
+    expect(lines).toEqual([
+      "session.to: must be a session address name@device",
+      "sources.0.url: must be an https URL with no credentials in it",
+      "sources.1.url: must be an https URL with no credentials in it",
+      "sources.2.name: must be 1 to 32 of a-z, 0-9 and -, starting with a letter or digit",
+      "sources.2.url: must be an https URL with no credentials in it",
+      "sources.3.items: must be a JSON pointer such as /data/alerts",
+      "quietHours.timezone: must be an IANA time zone such as America/New_York",
+      "quietHours.start: must be a 24-hour time such as 06:30",
+      "quietHours.end: must be a 24-hour time such as 06:30",
+    ]);
+  });
+
+  it("checks across entries: duplicate names, listeners, matchers and the sources a rule names", () => {
+    const lines = refused({
+      ...baseConfig(),
+      sources: [prom, prom, hook, { ...hook, name: "am2", listen: "0.0.0.0:9097" }, { ...hook, name: "am3", listen: "nowhere" }, { ...hook, name: "am4", listen: "0.0.0.0:9098", tls: { certPath: "c", keyPath: "k" } }],
+      rules: [{ match: ["nope", 'x=~"("'], class: "wake", sources: ["prom", "ghost"] }],
+      schedules: [
+        { name: "m", at: "06:30", timezone: "UTC", prompt: "a" },
+        { name: "m", at: "07:30", timezone: "UTC", prompt: "b" },
+      ],
+    }).split("\n");
+    expect(lines).toEqual([
+      "sources: two sources have the same name",
+      "schedules: two schedules have the same name",
+      "sources.3.listen: refusing to listen on 0.0.0.0 without TLS: the bearer token would cross the network in the clear (use tls, or a TLS proxy in front of a loopback listener)",
+      'sources.4.listen: listen must be host:port, with an IP address or localhost (got "nowhere")',
+      'rules.0.match.0: "nope" is not a matcher like name="value", name!="value", name=~"regex" or name!~"regex"',
+      expect.stringContaining('rules.0.match.1: "x=~\\"(\\"": the regular expression does not compile'),
+      "rules.0.sources: no source is named ghost",
+    ]);
   });
 });
 

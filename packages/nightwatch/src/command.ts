@@ -2,23 +2,52 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// `wim night-watch preflight | test-call | test-sms <config.json>`: the phone path on its own, so a
-// person can prove it end to end before anything depends on it. Exit codes: 0 done (a test call
-// acknowledged, a text accepted, preflight passed), 1 the provider refused or nobody acknowledged,
-// 2 a usage, config or secret problem found before any provider request, 130 interrupted.
+// `wim night-watch <action> <config.json>`: the watcher (`run`), its checks and status, the decisions
+// a person or a session leaves for it, the turn-start grant, service units, and the phone path on
+// its own (preflight, test-call, test-sms) so a person can prove it before anything depends on it.
+// Exit codes: 0 done, 1 the provider refused, nobody acknowledged or the decision names nothing,
+// 2 a usage, config or secret problem found before any provider request, 3 another run holds the
+// lock, 130 interrupted.
 
-import { CALL_BOUNDS, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
+import { homedir } from "node:os";
+import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
+import { deliverDrop, disable, enable, type Receipt, type WatchDraft } from "./local.ts";
+import { classify } from "./matchers.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
+import { listenWebhook, normalize, WebhookSet, type WebhookListener } from "./sources.ts";
+import { expandHome, pidAlive, readState, releaseLock, takeLock, writeDecision, type DecisionAction } from "./state.ts";
 import { buildTwiml, conferenceName, credentialProblem, TwilioProvider, type TwilioCredentials } from "./twilio.ts";
+import { launchdPlist, systemdUnit } from "./units.ts";
+import { Watcher } from "./watch.ts";
 
-export const NIGHT_WATCH_USAGE = "wim night-watch preflight|test-call|test-sms <config.json> [--dry-run] [--attempts N] [--summary <text>]";
+export const NIGHT_WATCH_USAGE = [
+  "wim night-watch run <config.json> [--once] [--dry-run]",
+  "wim night-watch check <config.json> [--alerts <file.json>]",
+  "wim night-watch status <config.json> [--json]",
+  "wim night-watch escalate|demote|ack <config.json> <id>",
+  "wim night-watch enable|disable <config.json>",
+  "wim night-watch units <config.json> --launchd|--systemd",
+  "wim night-watch preflight|test-call|test-sms <config.json> [--dry-run] [--attempts N] [--summary <text>]",
+].join("\n  ");
 /** A test call rings twice unless --attempts says otherwise: one to let go to voicemail, one to answer. */
 export const TEST_CALL_ATTEMPTS = 2;
 export const TEST_CALL_SUMMARY = "Test call. No emergency.";
 export const TEST_SMS_SUMMARY = "Test message. No emergency.";
 
-export type NightWatchFlags = { dryRun: boolean; attempts?: string; summary?: string };
+export type NightWatchFlags = {
+  dryRun: boolean;
+  attempts?: string;
+  summary?: string;
+  once?: boolean;
+  json?: boolean;
+  alerts?: string;
+  launchd?: boolean;
+  systemd?: boolean;
+};
+
+/** Where a session's grant lives on this device, or why that session cannot have one here. */
+export type LocalSession = { dir: string; name: string } | { problem: string };
 
 export type NightWatchDeps = {
   env: Record<string, string | undefined>;
@@ -32,24 +61,62 @@ export type NightWatchDeps = {
   signal?: AbortSignal;
   /** Replaces the Twilio provider (tests). */
   provider?: (creds: TwilioCredentials) => PhoneProvider;
+  /** The absolute form of a path the person gave. */
+  absolute?: (path: string) => string;
+  /** Why this process cannot speak for the person (an agent's variables, no terminal), or undefined when it can. */
+  notPerson?: () => string | undefined;
+  /** The grant directory of the session at `address` on this device (needs the mesh). */
+  local?: (address: string) => Promise<LocalSession>;
+  home?: string;
+  pid?: number;
+  alive?: (pid: number) => boolean;
+  /** How to start this wim: the node binary and the script, for service units. */
+  wimArgv?: readonly string[];
 };
 
-const ACTIONS = ["preflight", "test-call", "test-sms"] as const;
+const ACTIONS = ["preflight", "test-call", "test-sms", "run", "check", "status", "escalate", "demote", "ack", "enable", "disable", "units"] as const;
 type Action = (typeof ACTIONS)[number];
+const PHONE_ACTIONS: ReadonlySet<string> = new Set(["preflight", "test-call", "test-sms"]);
+const DECIDE: ReadonlySet<string> = new Set(["escalate", "demote", "ack"]);
 
 /** A problem found before any provider request: printed as is, exit 2. */
 class Refused extends Error {}
+/** A usage refusal: its continuation lines are printed as they are. */
+class Usage extends Refused {
+  constructor() {
+    super(`usage: ${NIGHT_WATCH_USAGE}`);
+  }
+}
+/** A refusal after the config was read: printed as is, exit 1. */
+class Failed extends Error {}
 
 export async function nightWatch(positional: readonly string[], flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
   const log = (msg: string): void => deps.out(`${new Date(deps.now()).toISOString().replace(/\.\d{3}Z$/, "Z")} night-watch: ${msg}`);
   try {
     const action = checkUsage(positional, flags);
-    const config = await loadConfig(positional[1]!, deps);
-    return await perform(action, config, flags, deps, log);
+    const configPath = positional[1]!;
+    const config = await loadConfig(configPath, deps);
+    if (PHONE_ACTIONS.has(action)) return await perform(action, config, flags, deps, log);
+    const abs = deps.absolute?.(configPath) ?? configPath;
+    switch (action) {
+      case "run":
+        return await runWatch(config, abs, flags, deps, log);
+      case "check":
+        return await check(config, flags, deps);
+      case "status":
+        return await status(config, flags, deps);
+      case "enable":
+      case "disable":
+        return await grant(action, config, deps);
+      case "units":
+        return units(abs, flags, deps);
+      default:
+        return await decide(action as DecisionAction, positional[2]!, config, deps);
+    }
   } catch (error) {
-    if (error instanceof Refused) {
-      for (const line of error.message.split("\n")) deps.err(`wim night-watch: ${line}`);
-      return 2;
+    if (error instanceof Refused || error instanceof Failed) {
+      for (const [i, line] of error.message.split("\n").entries()) deps.err(error instanceof Usage && i > 0 ? line : `wim night-watch: ${line}`);
+      return error instanceof Refused ? 2 : 1;
     }
     if (error instanceof Interrupted) {
       log("interrupted; exiting");
@@ -61,15 +128,33 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
 
 function checkUsage(positional: readonly string[], flags: NightWatchFlags): Action {
   const action = ACTIONS.find((a) => a === positional[0]);
-  if (action === undefined || positional.length !== 2) throw new Refused(`usage: ${NIGHT_WATCH_USAGE}`);
-  if (flags.dryRun && action === "preflight") throw new Refused("--dry-run is for test-call and test-sms; preflight never dials");
-  if (flags.attempts !== undefined && action !== "test-call") throw new Refused("--attempts is for test-call");
-  if (flags.summary !== undefined && action === "preflight") throw new Refused("--summary is for test-call and test-sms");
+  if (action === undefined || positional.length !== (DECIDE.has(action) ? 3 : 2)) throw new Usage();
+  const allowed: Record<Action, readonly (keyof NightWatchFlags)[]> = {
+    preflight: [],
+    "test-call": ["dryRun", "attempts", "summary"],
+    "test-sms": ["dryRun", "summary"],
+    run: ["once", "dryRun"],
+    check: ["alerts"],
+    status: ["json"],
+    escalate: [],
+    demote: [],
+    ack: [],
+    enable: [],
+    disable: [],
+    units: ["launchd", "systemd"],
+  };
+  const flagName = (k: string): string => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+  for (const [k, v] of Object.entries(flags)) {
+    if (v === undefined || v === false) continue;
+    if (!allowed[action].includes(k as keyof NightWatchFlags)) throw new Refused(`${flagName(k)} is not an option of ${action}`);
+  }
+  if (action === "units" && flags.launchd === flags.systemd) throw new Refused("units takes one of --launchd and --systemd");
   if (flags.attempts !== undefined) {
     const { min, max } = CALL_BOUNDS.attempts;
     if (!/^\d{1,2}$/.test(flags.attempts) || Number(flags.attempts) < min || Number(flags.attempts) > max) throw new Refused(`--attempts takes a whole number from ${min} to ${max}`);
   }
   if (flags.summary !== undefined && sanitizeSummary(flags.summary) === "") throw new Refused("--summary is empty");
+  if (DECIDE.has(action) && !/^[0-9a-f]{10}$/.test(positional[2]!)) throw new Refused(`${JSON.stringify(positional[2])} is not an incident id (10 hex digits, from wim night-watch status)`);
   return action;
 }
 
@@ -88,10 +173,10 @@ async function loadConfig(path: string, deps: NightWatchDeps): Promise<Config> {
   }
 }
 
-/** Every secret the phone needs, by name, from the config's sources. Logs where each came from, never a value. */
-async function phoneSecrets(config: Config, deps: NightWatchDeps, log: (msg: string) => void): Promise<{ to: string; creds: TwilioCredentials }> {
+/** A secret by name from the config's sources, logged by fingerprint only; missing is a Refused. */
+async function secretGetter(config: Config, deps: NightWatchDeps, log: (msg: string) => void): Promise<(name: string) => Promise<string>> {
   const sources = secretSources(config, deps.env, deps.run);
-  const get = async (name: string): Promise<string> => {
+  return async (name) => {
     try {
       const got = await resolveSecret(name, sources, log);
       log(`secret ${name}: from ${got.source} (${fingerprint(got.value)})`);
@@ -101,6 +186,11 @@ async function phoneSecrets(config: Config, deps: NightWatchDeps, log: (msg: str
       throw new Refused((error as SecretMissing).message);
     }
   };
+}
+
+/** Every secret the phone needs, by name, from the config's sources. Logs where each came from, never a value. */
+async function phoneSecrets(config: Config, deps: NightWatchDeps, log: (msg: string) => void): Promise<{ to: string; creds: TwilioCredentials }> {
+  const get = await secretGetter(config, deps, log);
   const { toSecret, credentials } = config.phone;
   const to = await get(toSecret);
   if (!E164.test(to)) throw new Refused(`the secret ${toSecret} is not an E.164 number (${fingerprint(to)})`);
@@ -110,7 +200,7 @@ async function phoneSecrets(config: Config, deps: NightWatchDeps, log: (msg: str
   return { to, creds };
 }
 
-async function perform(action: Action, config: Config, flags: NightWatchFlags, deps: NightWatchDeps, log: (msg: string) => void): Promise<number> {
+async function perform(action: string, config: Config, flags: NightWatchFlags, deps: NightWatchDeps, log: (msg: string) => void): Promise<number> {
   const phone = config.phone;
   const smsFrom = phone.smsFrom ?? phone.from;
   const message = sanitizeSummary(phone.message);
@@ -180,5 +270,178 @@ async function preflight(provider: PhoneProvider, from: string, smsFrom: string,
   }
   if (!ok) return 1;
   log("preflight OK: secrets resolved, credentials accepted, numbers checked; no call placed, no SMS sent");
+  return 0;
+}
+
+/** The state directory the config names, `~` expanded. */
+const stateDirOf = (config: Config, deps: NightWatchDeps): string => expandHome(config.stateDir, deps.home ?? homedir());
+
+/** The session's grant directory, refused when the config names no session or it is not on this device. */
+async function localSession(config: Config, deps: NightWatchDeps): Promise<{ dir: string; name: string; address: string }> {
+  const to = config.session?.to;
+  if (to === undefined) throw new Refused("the config names no session (session.to)");
+  const got = (await deps.local?.(to)) ?? { problem: "this wim cannot reach a mesh" };
+  if ("problem" in got) throw new Refused(`session ${to}: ${got.problem}`);
+  return { ...got, address: to };
+}
+
+async function runWatch(config: Config, configPath: string, flags: NightWatchFlags, deps: NightWatchDeps, log: (msg: string) => void): Promise<number> {
+  const stateDir = stateDirOf(config, deps);
+  const holder = await takeLock(stateDir, deps.pid ?? process.pid, deps.alive ?? pidAlive);
+  if (holder !== undefined) {
+    deps.err(`wim night-watch: another run holds ${stateDir}/run.lock (pid ${holder})`);
+    return 3;
+  }
+  const listeners: WebhookListener[] = [];
+  let watcher: Watcher | undefined;
+  try {
+    const get = await secretGetter(config, deps, log);
+    const secrets = new Map<string, string>();
+    const names = [...config.sources.flatMap((s) => (s.type === "alertmanager-webhook" ? [s.tokenSecret] : s.bearerSecret === undefined ? [] : [s.bearerSecret])), ...(config.health === undefined ? [] : [config.health.pingUrlSecret])];
+    for (const n of names) if (!secrets.has(n)) secrets.set(n, await get(n));
+    let phone: { provider: PhoneProvider; to: string } | undefined;
+    if (flags.dryRun) log("dry run: pages are logged, never placed; no provider request is made");
+    else {
+      const { to, creds } = await phoneSecrets(config, deps, log);
+      phone = { to, provider: deps.provider?.(creds) ?? new TwilioProvider(creds, { fetch: deps.fetch, now: deps.now }) };
+    }
+    let deliver: ((draft: WatchDraft) => Promise<Receipt>) | undefined;
+    if (config.session !== undefined) {
+      const { dir, address } = await localSession(config, deps);
+      const receiptMs = config.session.receiptSeconds * 1000;
+      deliver = (draft) => deliverDrop(dir, draft, receiptMs, { now: deps.now, sleep: deps.sleep });
+      log(`session ${address}: alerts to confirm and scheduled prompts go there (receipt within ${config.session.receiptSeconds}s, else a call)`);
+    }
+    const webhooks = new Map<string, WebhookSet>();
+    for (const s of config.sources) {
+      if (s.type !== "alertmanager-webhook") continue;
+      const set = new WebhookSet(s.name, s.staleMinutes * 60_000);
+      let tls: { cert: string; key: string } | undefined;
+      if (s.tls !== undefined) {
+        try {
+          tls = { cert: await deps.readFile(s.tls.certPath), key: await deps.readFile(s.tls.keyPath) };
+        } catch (error) {
+          throw new Refused(`source ${s.name}: cannot read its TLS files: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`);
+        }
+      }
+      const l = await listenWebhook(set, s.listen, secrets.get(s.tokenSecret)!, deps.now, tls);
+      listeners.push(l);
+      webhooks.set(s.name, set);
+      log(`source ${s.name}: listening at ${l.url}`);
+    }
+    const { state, problem } = await readState(stateDir);
+    if (problem !== undefined) log(problem);
+    watcher = new Watcher({
+      config,
+      configPath,
+      stateDir,
+      state,
+      now: deps.now,
+      sleep: deps.sleep,
+      log,
+      fetch: deps.fetch,
+      secret: (n) => Promise.resolve(secrets.get(n)!),
+      webhooks,
+      ...(phone === undefined ? {} : { phone }),
+      ...(deliver === undefined ? {} : { deliver }),
+      ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+    });
+    log(`watching ${config.sources.length} source(s) with ${config.rules.length} rule(s); state in ${stateDir}`);
+    for (;;) {
+      await watcher.tick();
+      if (flags.once === true) {
+        await watcher.idle();
+        log("one pass done");
+        return 0;
+      }
+      await deps.sleep(config.tickSeconds * 1000);
+    }
+  } finally {
+    for (const l of listeners) await l.close();
+    // Pages under way see the same signal and end; their outcome is saved before the lock goes.
+    await watcher?.idle();
+    await releaseLock(stateDir);
+  }
+}
+
+async function check(config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  deps.out(`config OK: ${config.sources.length} source(s), ${config.rules.length} rule(s), ${config.schedules.length} schedule(s), session ${config.session?.to ?? "none"}`);
+  if (flags.alerts === undefined) return 0;
+  let samples: unknown;
+  try {
+    samples = JSON.parse(await deps.readFile(flags.alerts));
+  } catch (error) {
+    throw new Refused(`cannot read the sample alerts ${flags.alerts}: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`);
+  }
+  if (!Array.isArray(samples)) throw new Refused(`${flags.alerts} must hold a JSON list of {"source", "labels", "value", "summary"} objects`);
+  const rules = compileRules(config);
+  for (const [i, raw] of samples.entries()) {
+    const s = (typeof raw === "object" && raw !== null ? raw : {}) as { source?: unknown; labels?: unknown; value?: unknown; summary?: unknown };
+    const labels = (typeof s.labels === "object" && s.labels !== null ? s.labels : {}) as Record<string, unknown>;
+    const str = (v: unknown): string => (typeof v === "string" ? v : "");
+    const alert = normalize(typeof s.source === "string" ? s.source : "sample", str(labels["alertname"]), str(labels["severity"]), labels, str(s.summary), typeof s.value === "number" ? s.value : undefined);
+    const c = classify(rules, alert);
+    deps.out(`${i}: ${alert.source}/${alert.name || "(no alertname)"} -> ${c === undefined ? "ignore (no rule matches)" : `${c.class} (rule ${c.rule})`}`);
+  }
+  return 0;
+}
+
+async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const stateDir = stateDirOf(config, deps);
+  const { state, problem } = await readState(stateDir);
+  if (flags.json === true) {
+    deps.out(JSON.stringify(state));
+    return 0;
+  }
+  if (problem !== undefined) deps.out(problem);
+  const now = deps.now();
+  const age = state.heartbeat === 0 ? undefined : Math.round((now - state.heartbeat) / 1000);
+  deps.out(age === undefined ? "watcher: never ran" : `watcher: last pass ${age}s ago${age > config.tickSeconds * 3 + 60 ? " (NOT RUNNING?)" : ""}`);
+  for (const s of config.sources) {
+    const st = state.sources[s.name];
+    deps.out(`source ${s.name}: ${st === undefined ? "not read yet" : st.failures > 0 ? `${st.failures} failure(s) in a row: ${st.lastError}` : `ok, ${st.firing} firing`}`);
+  }
+  const open = Object.values(state.incidents).filter((i) => i.firing || ["confirming", "waiting", "paging"].includes(i.status));
+  deps.out(`incidents: ${open.length} open; ${state.morning.length} on the morning list; ${state.ignored} ignored`);
+  for (const i of open) deps.out(`  ${i.id} ${i.class} ${i.status}${i.deadline === undefined ? "" : ` until ${new Date(i.deadline).toISOString()}`} ${i.source}/${i.name}: ${i.summary}`);
+  if (state.lastPage !== undefined) deps.out(`last page: ${new Date(state.lastPage.at).toISOString()} ${state.lastPage.outcome}`);
+  return 0;
+}
+
+async function decide(action: DecisionAction, id: string, config: Config, deps: NightWatchDeps): Promise<number> {
+  const stateDir = stateDirOf(config, deps);
+  const { state } = await readState(stateDir);
+  const inc = Object.values(state.incidents).find((i) => i.id === id);
+  if (inc === undefined) throw new Failed(`no incident ${id} (see wim night-watch status)`);
+  const why = deps.notPerson === undefined ? "this wim cannot tell" : deps.notPerson();
+  const by = why === undefined ? "person" : "agent";
+  await writeDecision(stateDir, { v: 1, action, id, by, at: deps.now() });
+  deps.out(`${action} ${id} recorded as ${by === "person" ? "the person's" : `an agent's (${why})`}; the running watcher applies it within ${config.tickSeconds}s`);
+  if (by === "agent" && action !== "escalate") deps.out("an agent's ack or demote applies only to an agent-confirm alert no call has started for");
+  return 0;
+}
+
+async function grant(action: "enable" | "disable", config: Config, deps: NightWatchDeps): Promise<number> {
+  const { dir, name, address } = await localSession(config, deps);
+  if (action === "disable") {
+    deps.out((await disable(dir)) ? `night watch can no longer start turns in ${address}` : `night watch was not enabled for ${address}`);
+    return 0;
+  }
+  const why = deps.notPerson === undefined ? "this wim cannot tell" : deps.notPerson();
+  if (why !== undefined) throw new Refused(`only the person can enable night watch, at a terminal: ${why}`);
+  const cap = await enable(dir, name, deps.now());
+  deps.out(`night watch may now start turns in ${address}: at most ${cap.perHour} an hour and ${cap.perDay} a day; any earlier grant is replaced`);
+  return 0;
+}
+
+function units(configPath: string, flags: NightWatchFlags, deps: NightWatchDeps): number {
+  const argv = [...(deps.wimArgv ?? ["wim"]), "night-watch", "run", configPath];
+  if (flags.launchd === true) {
+    deps.out(launchdPlist(argv, `${deps.home ?? homedir()}/Library/Logs/wim-night-watch.log`));
+    deps.err("wim night-watch: printed, not installed. Review it, save it as ~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist and load it with launchctl bootstrap gui/$(id -u) <that file>.");
+  } else {
+    deps.out(systemdUnit(argv));
+    deps.err("wim night-watch: printed, not installed. Review it, save it as ~/.config/systemd/user/wim-night-watch.service, then systemctl --user enable --now wim-night-watch.");
+  }
   return 0;
 }
