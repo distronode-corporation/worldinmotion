@@ -12,6 +12,7 @@ import { HEARTBEAT_TOKEN_MISSING, nightWatch, type NightWatchDeps, type NightWat
 import { readCapability } from "../src/local.ts";
 import type { RunProgram } from "../src/secrets.ts";
 import { emptyState, writeState, type Incident } from "../src/state.ts";
+import { systemdWord } from "../src/units.ts";
 import { ACCOUNT, baseConfig, Clock, FAKE_TO, FakeProvider, KEY_SECRET, KEY_SID, scratch, type Step } from "./helpers.ts";
 
 const SECRETS = { ONCALL_PHONE: FAKE_TO, TWILIO_ACCOUNT_SID: ACCOUNT, TWILIO_API_KEY_SID: KEY_SID, TWILIO_API_KEY_SECRET: KEY_SECRET, PROM_TOKEN: "t".repeat(20), AM_TOKEN: "a".repeat(20) };
@@ -351,7 +352,8 @@ describe("units", () => {
     expect(s.err[0]).toMatch(/^wim night-watch: printed, not installed\./);
     expect(s.err[1]).toBe('wim night-watch: list the keychain source first in secrets. A launch agent\'s PATH has no gcloud: a gsm source needs "gcloud" set to its absolute path (command -v gcloud).');
     expect(await nightWatch(["units", "nw.json"], { ...F, systemd: true }, s.deps)).toBe(0);
-    expect(s.out[1]).toContain(`ExecStart="/usr/bin/node" "/opt/wim.mjs" "night-watch" "run" "${join(s.dir, "nw.json")}"`);
+    // systemd reads `\` in a quoted word as an escape, so a Windows-style path prints doubled.
+    expect(s.out[1]).toContain(`ExecStart="/usr/bin/node" "/opt/wim.mjs" "night-watch" "run" ${systemdWord(join(s.dir, "nw.json"))}`);
     const m = setup({ minimal: true });
     expect(await nightWatch(["units", "nw.json"], { ...F, launchd: true }, m.deps)).toBe(0);
     expect(m.out[0]).toContain("<string>wim</string>");

@@ -120,7 +120,8 @@ describe("wim night-watch", () => {
     expect(await run(t, "night-watch", "check", "nw.json", "--alerts", "a.json")).toBe(0);
     expect(t.out.at(-1)).toBe("0: sample/X -> ignore (no rule matches)");
     expect(await run(t, "night-watch", "units", "nw.json", "--systemd")).toBe(0);
-    expect(t.out.at(-1)).toContain(`ExecStart="wim" "night-watch" "run" "${join(root, "nw.json")}"`);
+    // systemd reads `\` in a quoted word as an escape, so a Windows-style path prints doubled.
+    expect(t.out.at(-1)).toContain(`ExecStart="wim" "night-watch" "run" "${join(root, "nw.json").replace(/\\/g, "\\\\")}"`);
     const programs = { run: () => Promise.resolve({ code: 1, stdout: "", stderr: "" }), wim: ["/usr/bin/node", "/opt/wim.mjs"] } as unknown as Programs;
     const p = term(root, new RelayHarness(), { programs }, SECRETS);
     expect(await run(p, "night-watch", "units", "nw.json", "--launchd")).toBe(0);

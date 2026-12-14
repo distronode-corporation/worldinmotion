@@ -23,7 +23,7 @@ describe("state file", () => {
 
   it("expands a leading ~ only", () => {
     expect(expandHome("~", "/h")).toBe("/h");
-    expect(expandHome("~/s", "/h")).toBe("/h/s");
+    expect(expandHome("~/s", "/h")).toBe(join("/h", "s"));
     expect(expandHome("/a/~", "/h")).toBe("/a/~");
     expect(expandHome("~x", "/h")).toBe("~x");
   });
