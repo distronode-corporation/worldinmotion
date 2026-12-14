@@ -83,6 +83,8 @@ export type EscalateDeps = {
   stopped?: () => Promise<boolean>;
   /** Called as each attempt begins, before its call is placed. */
   onAttempt?: (attempt: number) => void;
+  /** The summary to speak, read again as each attempt begins (and for the final text); `req.summary` without it. */
+  summary?: () => string;
   pollMs?: number;
 };
 
@@ -197,6 +199,7 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
   for (let attempt = 1; attempt <= req.call.attempts; attempt++) {
     halt(deps);
     deps.onAttempt?.(attempt);
+    if (deps.summary !== undefined) req = { ...req, summary: deps.summary() };
     const begin = deps.now();
     let outcome: Outcome;
     try {

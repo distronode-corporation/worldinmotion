@@ -571,6 +571,24 @@ describe("Watcher: pages", () => {
     expect(h.incident("WakeB")).toMatchObject({ status: "acked", by: "phone" });
   });
 
+  it("names on each attempt, and in the final text, every alert still on the page, those that joined it included", async () => {
+    const h = harness({ scenarios: [[NO_ANSWER], [NO_ANSWER], [NO_ANSWER], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } }, phone: { call: { attempts: 3, finalSms: true } } } });
+    h.fire([{ alertname: "WakeA" }]);
+    let once = false;
+    (h.w as unknown as { d: { sleep: (ms: number) => Promise<void> } }).d.sleep = async (ms) => {
+      await h.clock.sleep(ms);
+      if (once) return;
+      once = true;
+      h.fire([{ alertname: "WakeA" }, { alertname: "WakeB" }]);
+      h.advance(15_000);
+      await h.w.tick();
+    };
+    await h.pass();
+    // The attempts after WakeB joined say it; so does the final text.
+    expect(h.provider.calls.slice(0, 3).map((c) => c.summary)).toEqual(["WakeA.", "2 alerts: WakeA, WakeB", "2 alerts: WakeA, WakeB"]);
+    expect(h.provider.sms.at(-1)!.body).toContain("2 alerts: WakeA, WakeB");
+  });
+
   it("keeps the wake channel for an incident the person escalated: riding an unacknowledged call, it is paged again by call, not by the session", async () => {
     const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
     const h = harness({ receipts: ["turn"], scenarios: [[NO_ANSWER], [NO_ANSWER], [PRESSED]], config: { classes } });
@@ -594,7 +612,7 @@ describe("Watcher: pages", () => {
     expect(h.lines).toContain("1 more alert(s) ride on the page in progress");
     expect(h.incident("WakeA").status).toBe("paged");
     // Paged again on its own, by call: no session page for it.
-    expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeA.", "WakeA.", "Api."]);
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeA.", "2 alerts: WakeA, Api", "Api."]);
     expect(h.drops.slice(drops).filter((d) => JSON.stringify(d).includes("Api"))).toHaveLength(0);
     expect(h.incident("Api")).toMatchObject({ status: "acked", by: "phone", escalated: true });
   });

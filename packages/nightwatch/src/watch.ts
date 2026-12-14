@@ -70,6 +70,9 @@ function withRequired(alerts: Alert[], required: string | undefined): Alert[] {
   throw new SourceError(`the required alert ${required} is not firing`);
 }
 
+/** A page's spoken summary: one incident's name and summary, or how many and their names. */
+const summaryOf = (incidents: readonly Incident[]): string => sanitizeSummary(incidents.length === 1 ? `${incidents[0]!.name}. ${incidents[0]!.summary}` : `${incidents.length} alerts: ${incidents.map((i) => i.name).join(", ")}`);
+
 /** The class whose channel an incident pages on: a wake's, or one someone escalated, keeps the wake channel. */
 const pageClass = (inc: Incident): "wake" | "agent-confirm" => (inc.class === "wake" || inc.escalated === true ? "wake" : "agent-confirm");
 
@@ -407,7 +410,7 @@ export class Watcher {
     const ids = new Set(incidents.map((i) => i.id));
     const page: Page = { ids, calls, joined: new Map() };
     this.pages.add(page);
-    const summary = sanitizeSummary(incidents.length === 1 ? `${incidents[0]!.name}. ${incidents[0]!.summary}` : `${incidents.length} alerts: ${incidents.map((i) => i.name).join(", ")}`);
+    const summary = summaryOf(incidents);
     this.background(
       this.sendPage(channel, summary, incidents, page).then(
         (outcome) => this.settle(page, now, outcome),
@@ -426,6 +429,20 @@ export class Watcher {
    */
   private allClosed(ids: ReadonlySet<string>): boolean {
     return !Object.values(this.state.incidents).some((i) => ids.has(i.id) && i.status === "paging");
+  }
+
+  /**
+   * What a call attempt says: every incident still paging on the page, those that joined it
+   * included, so a key press acknowledges only what the call named. Something is always still
+   * paging here: escalate asks `stopped` (allClosed) just before each attempt, with no await between.
+   */
+  private spoken(page: Page): string {
+    // The page's own incidents first, then the ones that joined, in the order they joined.
+    const order = (i: Incident): number => page.joined.get(i.id) ?? 0;
+    const open = Object.values(this.state.incidents)
+      .filter((i) => page.ids.has(i.id) && i.status === "paging")
+      .sort((a, b) => order(a) - order(b));
+    return summaryOf(open);
   }
 
   /** Adds an incident to a page already under way, noting when, against its call attempts. */
@@ -515,7 +532,7 @@ export class Watcher {
     const ids = page.ids;
     const r = await escalate(
       { to: phone.to, from: p.from, smsFrom, message, summary, call: p.call },
-      { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), onAttempt: () => void (page.attempt = ++this.mark), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },
+      { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), onAttempt: () => void (page.attempt = ++this.mark), summary: () => this.spoken(page), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },
     );
     return r.acknowledged ? "acknowledged" : r.stopped === true ? "stopped" : "unacknowledged";
   }

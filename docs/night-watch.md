@@ -243,7 +243,8 @@ every flap; the others re-arm after 15.
 One call runs at a time. An alert that pages while a call is in progress rides on that call. It is
 acknowledged with it only if it joined before the call's last attempt began; one that joins later
 (during the last ring, between the key press and the read of it, or during the final text), or
-whose page ends unacknowledged, is paged again on its own. A text or a session page cannot carry another alert: a wake, or any alert
+whose page ends unacknowledged, is paged again on its own. Each attempt, and the final text, names
+every alert still on the page, those that joined it included. A text or a session page cannot carry another alert: a wake, or any alert
 whose channel calls, that pages while one is going out starts its own page at once, beside it; any other
 alert waits for that page to end, then gets its own. A text or a session page that falls back to a
 call joins the call in progress if there is one, and otherwise becomes the call that later alerts
