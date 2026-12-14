@@ -6,32 +6,9 @@ is no secret to store. The receiving device decides which projects may send, and
 never starts work in the session that receives it. The protocol is SPEC section 18.
 Setting up the receiving device (`wim ci allow`) is in the [CI documentation](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/ci.md).
 
-The component is published in the GitLab CI/CD Catalog from the project
-[distronode-corporation/worldinmotion-notify](https://gitlab.com/distronode-corporation/worldinmotion-notify),
-one version `X.Y.Z` per worldinmotion release.
-<!-- unpublished -->
-
-**Not published yet.** This folder is that project's source (`templates/notify.yml` and its own
-`.gitlab-ci.yml`, whose `release` job lists each tag in the Catalog): worldinmotion's release
-workflow writes it there. Until the first release that does, the `component:` line below does
-not resolve. The same template works today by `include:remote` from this repository, at the
-commit a worldinmotion release tag points to, with `integrity` (GitLab 17.9 or newer):
-
-```yaml
-include:
-  - remote: https://raw.githubusercontent.com/distronode-corporation/worldinmotion/<full commit sha>/packaging/gitlab-component/templates/notify.yml
-    integrity: sha256-<base64 SHA-256 of that file>
-    inputs:
-      recipient: wimci1_...
-      audience: wimci1.<mesh>.<device>
-      to: build
-```
-
-worldinmotion's release tags are annotated, so use the commit the tag points to, never the tag
-object's own sha: `git rev-parse 'vX.Y.Z^{commit}'` in a clone prints it. The
-[CI documentation](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/ci.md)
-shows how to compute the `integrity` value.
-<!-- /unpublished -->
+Use the template file (`templates/notify.yml`) from this folder of the worldinmotion repository
+by `include:remote`, at the commit a release tag points to, with `integrity` so GitLab refuses the
+file if its bytes change.
 
 ## On the receiving device
 
@@ -56,16 +33,26 @@ Neither is a secret.
 
 ```yaml
 include:
-  - component: $CI_SERVER_FQDN/distronode-corporation/worldinmotion-notify/notify@X.Y.Z
+  - remote: https://raw.githubusercontent.com/distronode-corporation/worldinmotion/<full commit sha>/packaging/gitlab-component/templates/notify.yml
+    integrity: sha256-<base64 SHA-256 of that file>
     inputs:
       recipient: wimci1_...
       audience: wimci1.<mesh>.<device>
       to: build
 ```
 
-`X.Y.Z` is an exact version, such as the latest in the Catalog: each one runs the `wim` of the
-worldinmotion release with the same number. On a self-managed GitLab, the project must be
-mirrored there under the same path.
+Use a commit URL, never a branch. worldinmotion's release tags are annotated, so take the commit
+the tag points to, never the tag object's own sha: in a clone, `git rev-parse 'vX.Y.Z^{commit}'`
+prints it. `integrity` needs GitLab 17.9 or newer. Its value is `sha256-` followed by the Base64
+of the file's raw SHA-256 digest:
+
+```sh
+printf 'sha256-%s\n' "$(curl -fsSL '<that URL>' | openssl dgst -sha256 -binary | base64)"
+```
+
+The template's `wim_package` default is the `worldinmotion` npm release of the same version as
+the tag, which its jobs install at run time. GitLab fetches a remote include itself, so a
+self-managed instance must be able to reach `raw.githubusercontent.com`.
 
 | Input | Default | What it is |
 |---|---|---|

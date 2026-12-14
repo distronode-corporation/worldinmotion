@@ -15,10 +15,14 @@ body line with a bracket.
 
 ### Documentation
 
-- **The CI notice READMEs** (`packaging/github-action`, `packaging/gitlab-component`) show, beside
-  "Not published yet", the form that works today: the action or template pinned to this
-  repository at the commit a release tag points to. Release tags are annotated, so the pin is
-  `git rev-parse 'vX.Y.Z^{commit}'`, never the tag object's own sha. By @distronode-com in #300.
+- **The CI notice READMEs** (`packaging/github-action`, `packaging/gitlab-component`),
+  `docs/ci.md`, `docs/install.md` and `packaging/README.md` describe only the forms that work: the
+  action and the template used from this repository, pinned to the commit a release tag points
+  to. Release tags are annotated, so the pin is `git rev-parse 'vX.Y.Z^{commit}'`, never the tag
+  object's own sha. The GitLab template is included by `include:remote` at a commit URL with
+  `integrity` (GitLab 17.9 or newer). The notifiers are not published to the GitHub Marketplace or
+  the GitLab CI/CD Catalog, so the "Not published yet" notes and the published forms are gone. By
+  @distronode-com in #300.
 
 ## [1.2.1] - 2026-12-12
 

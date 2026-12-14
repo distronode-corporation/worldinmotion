@@ -18,7 +18,7 @@ After installing, go on with the [quick start](../README.md#quick-start-wim-setu
 | [VS Code extension](#vs-code-extension) | `distronode.worldinmotion` on the Visual Studio Marketplace and Open VSX | yes |
 | [MCP Registry](#mcp-registry) | `io.github.distronode-corporation/worldinmotion`, which runs `npx worldinmotion mcp` | yes |
 | [Relay container image](#relay-container-image) | `ghcr.io/distronode-corporation/worldinmotion-relay:<version>` | yes, linux/amd64, attested |
-| [GitHub Action and GitLab CI/CD component](#ci-senders-github-action-and-gitlab-component) | `distronode-corporation/worldinmotion-notify` | not yet: the lines do not resolve until a release publishes them |
+| [GitHub Action and GitLab CI/CD template](#ci-senders-github-action-and-gitlab-template) | this repository, pinned to a release tag's commit | yes |
 
 [packaging/README.md](../packaging/README.md) says how a release reaches each channel.
 
@@ -126,13 +126,13 @@ Only for running your own relay; the hosted relay needs nothing installed. Each 
 Node relay as `ghcr.io/distronode-corporation/worldinmotion-relay` with the tags `<major>.<minor>.<patch>`
 and `<major>.<minor>` (never `latest`), for linux/amd64. [Docker](docker.md) runs it.
 
-## CI senders: GitHub Action and GitLab component
+## CI senders: GitHub Action and GitLab template
 
-A CI job sends a notice to a session through a published step that runs `wim ci notify`. Both are
-built and tested in this repository ([packaging/github-action](../packaging/github-action/README.md),
-[packaging/gitlab-component](../packaging/gitlab-component/README.md)). Neither is published to the
-GitHub Marketplace or the GitLab CI/CD Catalog yet, but both work today pinned to this repository
-at the commit a release tag points to. [CI](ci.md) shows both forms.
+A CI job sends a notice to a session through a step that runs `wim ci notify`, used straight from
+this repository and pinned to the commit a release tag points to: the GitHub Action
+([packaging/github-action](../packaging/github-action/README.md)) and the GitLab CI/CD template
+([packaging/gitlab-component](../packaging/gitlab-component/README.md)). Nothing else is
+installed. [CI](ci.md) covers the rest.
 
 ## Upgrade
 
