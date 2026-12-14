@@ -211,7 +211,9 @@ describe("a session's receipts", () => {
     // An address no device answers to is recorded too: never sent on.
     const mixed = await a.send(["taker@two", "nobody@nodevice"], "both");
     await until(async () => (await a.history.query({ receipts: true })).some((e) => e.id === mixed.id && e.receipts?.some((r) => r.status === "delivered")));
-    expect((await a.history.query({ receipts: true })).find((e) => e.id === mixed.id)!.sent).toEqual([{ to: "nobody@nodevice", status: "unknown" }, { to: "taker@two", status: "routed" }]);
+    const both = (await a.history.query({ receipts: true })).find((e) => e.id === mixed.id)!;
+    expect([both.peer, both.sent]).toEqual(["nobody@nodevice,taker@two", [{ to: "nobody@nodevice", status: "unknown" }, { to: "taker@two", status: "routed" }]]);
+    expect((await a.history.query({ peer: "nobody@nodevice" })).map((e) => e.id)).toContain(mixed.id);
     // A send that reached nobody is recorded as well, as not sent.
     const none = await a.send("nobody@nodevice", "nobody");
     expect(none.results).toEqual([{ to: "nobody@nodevice", status: "unknown" }]);

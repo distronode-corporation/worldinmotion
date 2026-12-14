@@ -98555,7 +98555,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       results: [...out.local, ...sent2.results],
       ...missing.length > 0 ? { ...unprotected.length > 0 ? { unprotected } : {}, no_prekey: missing.map(name) } : {}
     };
-    return this.history.append(this.sentEntry(id3, routed.join(","), frame.at, [...out.local, ...sent2.results], text2, opts)).catch((e6) => this.log(`wim: history: ${e6.message}`)).then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e6) => this.log(`wim: sent-to: ${e6.message}`))).then(() => this.heldRows(outcome));
+    return this.history.append(this.sentEntry(id3, [...out.local.map((r6) => r6.to), ...routed].join(","), frame.at, [...out.local, ...sent2.results], text2, opts)).catch((e6) => this.log(`wim: history: ${e6.message}`)).then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e6) => this.log(`wim: sent-to: ${e6.message}`))).then(() => this.heldRows(outcome));
   }
   /** The history entry for a send: what went where, with each recipient's status when it was sent. */
   sentEntry(id3, peer, at, results, text2, opts) {
