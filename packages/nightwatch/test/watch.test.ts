@@ -438,6 +438,57 @@ describe("Watcher: pages", () => {
     expect(h.incident("WakeB")).toMatchObject({ status: "acked", by: "phone" });
   });
 
+  it("does not let a call-requiring alert ride on a text: it waits for the text, then gets its own call", async () => {
+    const h = harness({ scenarios: [[PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
+    let release!: () => void;
+    const send = h.provider.sendSms.bind(h.provider);
+    h.provider.sendSms = async (to, from, body) => {
+      await new Promise<void>((r) => (release = r));
+      return await send(to, from, body);
+    };
+    h.fire([{ alertname: "DbSlow" }]);
+    await h.w.tick();
+    h.fire([{ alertname: "DbSlow" }, { alertname: "WakeDb" }, { alertname: "WakeDisk" }]);
+    h.advance(15_000);
+    await h.w.tick();
+    expect(h.lines).toContain("2 more alert(s) wait for the page in progress, which places no call");
+    expect(h.provider.calls).toHaveLength(0);
+    // The person acks one of the waiting ones before the text goes out: the call is for the other.
+    await h.decide({ action: "ack", id: h.incident("WakeDisk").id, by: "person" });
+    h.advance(15_000);
+    await h.w.tick();
+    release();
+    await h.w.idle();
+    expect(h.provider.sms).toHaveLength(1);
+    expect(h.incident("DbSlow").status).toBe("paged");
+    expect(h.provider.calls).toHaveLength(1);
+    expect(h.provider.calls[0]!.summary).toContain("WakeDb");
+    expect(h.incident("WakeDb")).toMatchObject({ status: "acked", by: "phone" });
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "acked", by: "person" });
+  });
+
+  it("skips a waiting page whose alerts were all closed while it waited", async () => {
+    const h = harness({ noSession: true, config: { classes: { wake: { channel: "sms" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
+    let release!: () => void;
+    const send = h.provider.sendSms.bind(h.provider);
+    h.provider.sendSms = async (to, from, body) => {
+      if (h.provider.sms.length === 0) await new Promise<void>((r) => (release = r));
+      return await send(to, from, body);
+    };
+    h.fire([{ alertname: "DbSlow" }]);
+    await h.w.tick();
+    h.fire([{ alertname: "DbSlow" }, { alertname: "WakeDb" }]);
+    h.advance(15_000);
+    await h.w.tick();
+    await h.decide({ action: "ack", id: h.incident("WakeDb").id, by: "person" });
+    h.advance(15_000);
+    await h.w.tick();
+    release();
+    await h.w.idle();
+    expect(h.provider.sms).toHaveLength(1);
+    expect(h.incident("WakeDb").status).toBe("acked");
+  });
+
   it("stops the calls when the person acknowledges, and records who", async () => {
     const h = harness({ scenarios: [[NO_ANSWER], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
     h.fire([{ alertname: "WakeA" }, { alertname: "WakeB" }]);

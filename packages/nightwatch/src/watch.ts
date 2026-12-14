@@ -77,6 +77,10 @@ export class Watcher {
   private readonly scheduling = new Set<string>();
   /** The incidents the call in progress is for; undefined when no page runs. */
   private paging: Set<string> | undefined;
+  /** Whether the page in progress places a call, which new incidents can ride on. */
+  private pagingCalls = false;
+  /** Pages waiting for the one in progress, which cannot carry them (it places no call). */
+  private readonly queued: Array<{ channel: Channel; ids: string[] }> = [];
   private stopRequested = false;
   /** When the last heartbeat went out (or was due in a dry run); one per interval, never retried. */
   private lastBeat: number | undefined;
@@ -344,19 +348,29 @@ export class Watcher {
     });
   }
 
-  /** Pages for `incidents`. While a call runs, new incidents ride on it. */
+  /**
+   * Pages for `incidents`. While a page that places a call runs, new incidents ride on it: the
+   * person's key press acknowledges them all. A page that places no call (a text, a session turn)
+   * cannot carry them, so they wait for it to end and get their own.
+   */
   private page(channel: Channel, incidents: Incident[], now: number): void {
     for (const i of incidents) {
       i.status = "paging";
       delete i.deadline;
     }
-    if (this.paging !== undefined) {
+    if (this.paging !== undefined && this.pagingCalls) {
       for (const i of incidents) this.paging.add(i.id);
       this.d.log(`${incidents.length} more alert(s) ride on the page in progress`);
       return;
     }
+    if (this.paging !== undefined) {
+      this.queued.push({ channel, ids: incidents.map((i) => i.id) });
+      this.d.log(`${incidents.length} more alert(s) wait for the page in progress, which places no call`);
+      return;
+    }
     const ids = new Set(incidents.map((i) => i.id));
     this.paging = ids;
+    this.pagingCalls = channel === "call" || channel === "both";
     this.stopRequested = false;
     const summary = sanitizeSummary(incidents.length === 1 ? `${incidents[0]!.name}. ${incidents[0]!.summary}` : `${incidents.length} alerts: ${incidents.map((i) => i.name).join(", ")}`);
     this.background(
@@ -374,6 +388,7 @@ export class Watcher {
   /** Ends a page, whichever way it went: the next page may start; `outcome` undefined leaves its incidents unfinished. */
   private settle(ids: ReadonlySet<string>, at: number, outcome: string | undefined): void {
     this.paging = undefined;
+    // An interrupted run leaves the waiting ones `paging` too, so the next run pages them.
     if (outcome === undefined) return;
     const acked = outcome === "acknowledged";
     for (const inc of Object.values(this.state.incidents)) {
@@ -382,6 +397,13 @@ export class Watcher {
       if (acked) inc.by = this.stopRequested ? "person" : "phone";
     }
     this.state.lastPage = { at, outcome };
+    // The next waiting page starts, with what is still waiting for it (a decision may have closed some).
+    for (let next = this.queued.shift(); next !== undefined; next = this.queued.shift()) {
+      const still = next.ids.flatMap((id) => Object.values(this.state.incidents).filter((i) => i.id === id && i.status === "paging"));
+      if (still.length === 0) continue;
+      this.page(next.channel, still, this.d.now());
+      return;
+    }
   }
 
   /** How the page ended: acknowledged, delivered (a text or a session turn), unacknowledged, failed or dry-run. */
