@@ -92985,6 +92985,12 @@ function classify(rules, alert) {
 // ../nightwatch/src/secrets.ts
 import { createHash as createHash5 } from "node:crypto";
 var SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,254}$/;
+var SourceFailure = class {
+  why;
+  constructor(why) {
+    this.why = why;
+  }
+};
 function fingerprint(value3) {
   return `len=${value3.length} sha256=${createHash5("sha256").update(value3, "utf8").digest("hex").slice(0, 8)}`;
 }
@@ -93003,6 +93009,20 @@ var EnvSource = class {
     return Promise.resolve(value3 === void 0 || value3.trim() === "" ? void 0 : value3.trim());
   }
 };
+var GSM_TIMEOUT_MS = 45e3;
+function gsmFailure(code2, stderr) {
+  if (code2 === null) return new SourceFailure(`gcloud was stopped after ${GSM_TIMEOUT_MS / 1e3} s with no answer`);
+  if (/\bNOT_FOUND\b/.test(stderr)) return void 0;
+  if (/\bPERMISSION_DENIED\b/.test(stderr)) return new SourceFailure("permission denied: the account gcloud uses cannot read this secret");
+  if (/\bFAILED_PRECONDITION\b/.test(stderr)) return new SourceFailure("the latest version is disabled or destroyed");
+  if (/problem (refreshing|reauthenticating)|reauthentication|invalid_grant|cannot prompt during non-interactive/i.test(stderr)) {
+    return new SourceFailure("the gcloud login has expired or needs reauthentication (run gcloud auth login)");
+  }
+  if (/do not currently have an active account|default credentials were not found|could not find default credentials/i.test(stderr)) {
+    return new SourceFailure("gcloud has no login or application default credentials (run gcloud auth login)");
+  }
+  return new SourceFailure(`gcloud exited ${code2}`);
+}
 var GsmSource = class {
   label;
   project;
@@ -93013,14 +93033,16 @@ var GsmSource = class {
     this.label = `gsm project ${project}`;
   }
   async get(name) {
+    let res;
     try {
-      const res = await this.run("gcloud", ["secrets", "versions", "access", "latest", `--secret=${name}`, `--project=${this.project}`], "", { timeoutMs: 45e3 });
-      if (res.code !== 0) return void 0;
-      const value3 = res.stdout.trim();
-      return value3 === "" ? void 0 : value3;
-    } catch {
-      return void 0;
+      res = await this.run("gcloud", ["secrets", "versions", "access", "latest", `--secret=${name}`, `--project=${this.project}`], "", { timeoutMs: GSM_TIMEOUT_MS });
+    } catch (error64) {
+      const code2 = error64.code;
+      return new SourceFailure(code2 === "ENOENT" ? "gcloud is not on PATH" : `gcloud could not be started (${code2 ?? "unknown error"})`);
     }
+    if (res.code !== 0) return gsmFailure(res.code, res.stderr);
+    const value3 = res.stdout.trim();
+    return value3 === "" ? void 0 : value3;
   }
 };
 var KeychainSource = class {
@@ -93048,18 +93070,25 @@ var KeychainSource = class {
 };
 var SecretMissing = class extends Error {
   secret;
-  constructor(secret, sources) {
-    super(`no source holds the secret ${secret} (tried: ${sources.map((s3) => s3.label).join(", ")})`);
+  constructor(secret, tried) {
+    super(`no source holds the secret ${secret} (tried: ${tried.join(", ")})`);
     this.secret = secret;
   }
 };
 async function resolveSecret(name, sources, log3) {
+  const tried = [];
   for (const source2 of sources) {
     const value3 = await source2.get(name);
-    if (value3 !== void 0) return { value: value3, source: source2.label };
-    log3?.(`secret ${name}: not in ${source2.label}`);
+    if (typeof value3 === "string") return { value: value3, source: source2.label };
+    if (value3 instanceof SourceFailure) {
+      log3?.(`secret ${name}: could not read ${source2.label}: ${value3.why}`);
+      tried.push(`${source2.label} (could not read: ${value3.why})`);
+    } else {
+      log3?.(`secret ${name}: not in ${source2.label}`);
+      tried.push(source2.label);
+    }
   }
-  throw new SecretMissing(name, sources);
+  throw new SecretMissing(name, tried);
 }
 
 // ../nightwatch/src/config.ts

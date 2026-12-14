@@ -201,7 +201,7 @@ async function secretGetter(config: Config, deps: NightWatchDeps, log: Log): Pro
       log(`secret ${name}: from ${got.source} (${fingerprint(got.value)})`);
       return got.value;
     } catch (error) {
-      // resolveSecret throws only SecretMissing: every source answers a failure as "not held".
+      // resolveSecret throws only SecretMissing: a source answers a miss or a failure, never throws.
       throw new Refused((error as SecretMissing).message);
     }
   };

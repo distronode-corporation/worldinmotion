@@ -134,14 +134,19 @@ name, which an alert cannot set) and the alert's own.
 
 ### Secrets
 
-Each name is looked up in the `secrets` sources in order, and the first that holds it wins; a
-source that cannot answer (gcloud missing or signed out, an item not there, another operating
-system) is a miss, logged by the source's label, and the next is tried. Values are shown only as
-their length and a sha256 prefix.
+Each name is looked up in the `secrets` sources in order, and the first that holds it wins. A
+source that does not hold the name (no such variable, item or secret, or another operating
+system) is logged as `secret NAME: not in <source>`. A `gsm` read that fails is logged as
+`secret NAME: could not read <source>: <why>`, where why is one of: gcloud is not on PATH, gcloud
+has no login or application default credentials, the gcloud login has expired or needs
+reauthentication, permission denied, the latest version is disabled or destroyed, gcloud was
+stopped after 45 s with no answer, or gcloud's exit code. Either way the next source is tried,
+and the error for a name no source gives lists each source and why any failed. Values are shown
+only as their length and a sha256 prefix.
 
 - **`env`**: the environment variable `prefix + name`.
 - **`gsm`**: Google Secret Manager through `gcloud secrets versions access latest`, with whatever
-  login gcloud has. A login that expires overnight makes every read a miss.
+  login gcloud has. A login that expires overnight makes every read fail.
 - **`keychain`**: macOS only. The login keychain's generic password whose service is `service` and
   whose account is the secret's name, read with `/usr/bin/security find-generic-password -w` (no
   shell, 10-second limit). Elsewhere it holds nothing and is skipped. Two limits under launchd:

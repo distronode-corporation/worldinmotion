@@ -60,7 +60,7 @@ describe("wim night-watch", () => {
     expect(t.out.at(-1)).toMatch(/night-watch: dry run: no SMS sent, no provider request made$/);
   });
 
-  it("asks gcloud through the process's program runner, and without one reads GSM as holding nothing", async () => {
+  it("asks gcloud through the process's program runner, and without one says gcloud could not be started", async () => {
     const asked: string[][] = [];
     const programs = {
       run: (cmd: string, args: readonly string[]) => {
@@ -71,11 +71,13 @@ describe("wim night-watch", () => {
     const withRunner = term(await home(), new RelayHarness(), { programs }, {});
     expect(await run(withRunner, "night-watch", "preflight", "nw.json")).toBe(2);
     expect(asked).toEqual([["gcloud", "secrets", "versions", "access", "latest", "--secret=ONCALL_PHONE", "--project=my-project"]]);
-    expect(withRunner.err).toEqual(["wim night-watch: no source holds the secret ONCALL_PHONE (tried: env, gsm project my-project)"]);
+    expect(withRunner.err).toEqual(["wim night-watch: no source holds the secret ONCALL_PHONE (tried: env, gsm project my-project (could not read: gcloud exited 1))"]);
 
     const without = term(await home(), new RelayHarness(), {}, {});
     expect(await run(without, "night-watch", "preflight", "nw.json")).toBe(2);
-    expect(without.err).toEqual(["wim night-watch: no source holds the secret ONCALL_PHONE (tried: env, gsm project my-project)"]);
+    expect(without.err).toEqual([
+      "wim night-watch: no source holds the secret ONCALL_PHONE (tried: env, gsm project my-project (could not read: gcloud could not be started (unknown error)))",
+    ]);
   });
 
   it("refuses a bad usage, with controls in it made visible", async () => {

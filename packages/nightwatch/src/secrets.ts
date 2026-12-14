@@ -19,11 +19,26 @@ export type RunProgram = (
   options?: { timeoutMs?: number },
 ) => Promise<{ code: number | null; stdout: string; stderr: string }>;
 
-/** One place secrets may come from. `get` answers undefined when this source does not hold the name. */
+/**
+ * A source that could not be read, as opposed to one that does not hold the name: `why` says what
+ * went wrong in words a person can act on, and never carries a value.
+ */
+export class SourceFailure {
+  readonly why: string;
+
+  constructor(why: string) {
+    this.why = why;
+  }
+}
+
+/**
+ * One place secrets may come from. `get` answers undefined when this source does not hold the
+ * name, and a SourceFailure when it could not be asked.
+ */
 export interface SecretSource {
   /** How the source is named in logs: `env`, `gsm project p`. Never a value. */
   readonly label: string;
-  get(name: string): Promise<string | undefined>;
+  get(name: string): Promise<string | undefined | SourceFailure>;
 }
 
 /** The length and a sha256 prefix: the only form in which a secret is ever shown. */
@@ -51,11 +66,33 @@ export class EnvSource implements SecretSource {
   }
 }
 
+/** How long one gcloud read may take before it is stopped. */
+export const GSM_TIMEOUT_MS = 45_000;
+
+/**
+ * Why a gcloud read that did not exit 0 failed, from its exit and stderr, or undefined when
+ * Secret Manager answered that the secret (or a version of it) does not exist. stderr names the
+ * secret, the project and the account, never the value; only the category is kept.
+ */
+export function gsmFailure(code: number | null, stderr: string): SourceFailure | undefined {
+  if (code === null) return new SourceFailure(`gcloud was stopped after ${GSM_TIMEOUT_MS / 1000} s with no answer`);
+  if (/\bNOT_FOUND\b/.test(stderr)) return undefined;
+  if (/\bPERMISSION_DENIED\b/.test(stderr)) return new SourceFailure("permission denied: the account gcloud uses cannot read this secret");
+  if (/\bFAILED_PRECONDITION\b/.test(stderr)) return new SourceFailure("the latest version is disabled or destroyed");
+  if (/problem (refreshing|reauthenticating)|reauthentication|invalid_grant|cannot prompt during non-interactive/i.test(stderr)) {
+    return new SourceFailure("the gcloud login has expired or needs reauthentication (run gcloud auth login)");
+  }
+  if (/do not currently have an active account|default credentials were not found|could not find default credentials/i.test(stderr)) {
+    return new SourceFailure("gcloud has no login or application default credentials (run gcloud auth login)");
+  }
+  return new SourceFailure(`gcloud exited ${code}`);
+}
+
 /**
  * Google Cloud Secret Manager through the gcloud CLI, so the person's own gcloud login (or a
  * service account it impersonates) decides access, and no Google library is bundled. gcloud's
- * stderr is dropped: it names the secret and the cause, never the value, and the caller reports
- * the miss in its own words.
+ * stderr is never shown: it is read only to tell a secret that does not exist from a read that
+ * failed, and why (gsmFailure).
  */
 export class GsmSource implements SecretSource {
   readonly label: string;
@@ -68,16 +105,17 @@ export class GsmSource implements SecretSource {
     this.label = `gsm project ${project}`;
   }
 
-  async get(name: string): Promise<string | undefined> {
+  async get(name: string): Promise<string | undefined | SourceFailure> {
+    let res: Awaited<ReturnType<RunProgram>>;
     try {
-      const res = await this.run("gcloud", ["secrets", "versions", "access", "latest", `--secret=${name}`, `--project=${this.project}`], "", { timeoutMs: 45_000 });
-      if (res.code !== 0) return undefined;
-      const value = res.stdout.trim();
-      return value === "" ? undefined : value;
-    } catch {
-      // gcloud missing (ENOENT) or not runnable: this source does not hold it.
-      return undefined;
+      res = await this.run("gcloud", ["secrets", "versions", "access", "latest", `--secret=${name}`, `--project=${this.project}`], "", { timeoutMs: GSM_TIMEOUT_MS });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return new SourceFailure(code === "ENOENT" ? "gcloud is not on PATH" : `gcloud could not be started (${code ?? "unknown error"})`);
     }
+    if (res.code !== 0) return gsmFailure(res.code, res.stderr);
+    const value = res.stdout.trim();
+    return value === "" ? undefined : value;
   }
 }
 
@@ -119,22 +157,32 @@ export class KeychainSource implements SecretSource {
 /** A resolved secret and the source that held it. */
 export type Resolved = { value: string; source: string };
 
-/** Thrown when no source holds a secret. Names the secret and the sources, never a value. */
+/** Thrown when no source holds a secret. Names the secret and the sources (and why any failed), never a value. */
 export class SecretMissing extends Error {
   readonly secret: string;
 
-  constructor(secret: string, sources: readonly SecretSource[]) {
-    super(`no source holds the secret ${secret} (tried: ${sources.map((s) => s.label).join(", ")})`);
+  constructor(secret: string, tried: readonly string[]) {
+    super(`no source holds the secret ${secret} (tried: ${tried.join(", ")})`);
     this.secret = secret;
   }
 }
 
-/** The first source, in order, that holds `name`. */
+/**
+ * The first source, in order, that holds `name`. A source that does not hold it is logged as
+ * `not in`, one that could not be read as `could not read`, with why.
+ */
 export async function resolveSecret(name: string, sources: readonly SecretSource[], log?: (line: string) => void): Promise<Resolved> {
+  const tried: string[] = [];
   for (const source of sources) {
     const value = await source.get(name);
-    if (value !== undefined) return { value, source: source.label };
-    log?.(`secret ${name}: not in ${source.label}`);
+    if (typeof value === "string") return { value, source: source.label };
+    if (value instanceof SourceFailure) {
+      log?.(`secret ${name}: could not read ${source.label}: ${value.why}`);
+      tried.push(`${source.label} (could not read: ${value.why})`);
+    } else {
+      log?.(`secret ${name}: not in ${source.label}`);
+      tried.push(source.label);
+    }
   }
-  throw new SecretMissing(name, sources);
+  throw new SecretMissing(name, tried);
 }

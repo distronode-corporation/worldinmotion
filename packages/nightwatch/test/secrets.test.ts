@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { EnvSource, fingerprint, GsmSource, KeychainSource, resolveSecret, SecretMissing, type RunProgram } from "../src/secrets.ts";
+import { EnvSource, fingerprint, GsmSource, gsmFailure, KeychainSource, resolveSecret, SecretMissing, SourceFailure, type RunProgram } from "../src/secrets.ts";
 import { KEY_SECRET } from "./helpers.ts";
 
 describe("fingerprint", () => {
@@ -43,19 +43,62 @@ describe("GsmSource", () => {
     expect(calls).toEqual([["gcloud", ["secrets", "versions", "access", "latest", "--secret=ONCALL_PHONE", "--project=my-project"], "", { timeoutMs: 45_000 }]]);
   });
 
-  it("a failed, empty, killed or unrunnable gcloud is a miss", async () => {
-    const answers: Array<Awaited<ReturnType<RunProgram>> | Error> = [
-      { code: 1, stdout: "", stderr: "NOT_FOUND" },
+  it("a secret Secret Manager does not have, or an empty value, is a miss", async () => {
+    // gcloud's own words for a missing secret (579.0.0), the project number and account elided.
+    const notFound = "ERROR: (gcloud.secrets.versions.access) NOT_FOUND: Secret [projects/1/secrets/X] not found or has no versions.";
+    const answers = [
+      { code: 1, stdout: "", stderr: notFound },
       { code: 0, stdout: "  \n", stderr: "" },
-      { code: null, stdout: "partial", stderr: "" },
+    ];
+    const s = new GsmSource("my-project", () => Promise.resolve(answers.shift()!));
+    expect(await s.get("X")).toBeUndefined();
+    expect(await s.get("X")).toBeUndefined();
+  });
+
+  it("a read that failed is a failure that says why, never a miss", async () => {
+    const answers: Array<Awaited<ReturnType<RunProgram>> | Error> = [
       Object.assign(new Error("spawn gcloud ENOENT"), { code: "ENOENT" }),
+      Object.assign(new Error("spawn gcloud EACCES"), { code: "EACCES" }),
+      new Error("no code"),
+      { code: null, stdout: "partial", stderr: "" },
+      { code: 1, stdout: "", stderr: "ERROR: (gcloud.secrets.versions.access) You do not currently have an active account selected.\nPlease run:\n\n  $ gcloud auth login" },
+      { code: 1, stdout: "", stderr: "ERROR: (gcloud.secrets.versions.access) There was a problem refreshing your current auth tokens: ('invalid_grant: Bad Request')" },
     ];
     const run: RunProgram = () => {
       const a = answers.shift()!;
       return a instanceof Error ? Promise.reject(a) : Promise.resolve(a);
     };
     const s = new GsmSource("my-project", run);
-    for (let i = 0; i < 4; i++) expect(await s.get("X")).toBeUndefined();
+    const why = async (): Promise<string> => {
+      const got = await s.get("X");
+      expect(got).toBeInstanceOf(SourceFailure);
+      return (got as SourceFailure).why;
+    };
+    expect(await why()).toBe("gcloud is not on PATH");
+    expect(await why()).toBe("gcloud could not be started (EACCES)");
+    expect(await why()).toBe("gcloud could not be started (unknown error)");
+    expect(await why()).toBe("gcloud was stopped after 45 s with no answer");
+    expect(await why()).toBe("gcloud has no login or application default credentials (run gcloud auth login)");
+    expect(await why()).toBe("the gcloud login has expired or needs reauthentication (run gcloud auth login)");
+  });
+});
+
+describe("gsmFailure", () => {
+  it("sorts gcloud's exit and stderr into a miss or one failure", () => {
+    const why = (code: number | null, stderr: string): string | undefined => gsmFailure(code, stderr)?.why;
+    expect(why(1, "ERROR: NOT_FOUND: Secret [projects/1/secrets/X] not found or has no versions.")).toBeUndefined();
+    expect(why(1, "ERROR: PERMISSION_DENIED: Permission 'secretmanager.versions.access' denied")).toBe("permission denied: the account gcloud uses cannot read this secret");
+    expect(why(1, "ERROR: FAILED_PRECONDITION: Secret Version [x] is in DISABLED state.")).toBe("the latest version is disabled or destroyed");
+    const expired = "the gcloud login has expired or needs reauthentication (run gcloud auth login)";
+    expect(why(1, "There was a problem refreshing auth tokens for account a: x")).toBe(expired);
+    expect(why(1, "There was a problem reauthenticating while refreshing your current auth tokens: x")).toBe(expired);
+    expect(why(1, "Reauthentication failed. cannot prompt during non-interactive execution.")).toBe(expired);
+    expect(why(1, "invalid_grant: Token has been expired or revoked.")).toBe(expired);
+    const none = "gcloud has no login or application default credentials (run gcloud auth login)";
+    expect(why(1, "Your default credentials were not found.")).toBe(none);
+    expect(why(1, "Could not find default credentials.")).toBe(none);
+    expect(why(2, "ERROR: (gcloud) Invalid choice: 'secrets'.")).toBe("gcloud exited 2");
+    expect(why(null, "")).toBe("gcloud was stopped after 45 s with no answer");
   });
 });
 
@@ -123,9 +166,24 @@ describe("resolveSecret", () => {
   });
 
   it("names the secret and every source it tried when none holds it", async () => {
-    const err = (await resolveSecret("X", [new EnvSource({}), new GsmSource("my-project", () => Promise.resolve({ code: 1, stdout: "", stderr: "" }))]).catch((e: unknown) => e)) as SecretMissing;
+    const err = (await resolveSecret("X", [new EnvSource({}), new GsmSource("my-project", () => Promise.resolve({ code: 1, stdout: "", stderr: "NOT_FOUND" }))]).catch((e: unknown) => e)) as SecretMissing;
     expect(err).toBeInstanceOf(SecretMissing);
     expect(err.secret).toBe("X");
     expect(err.message).toBe("no source holds the secret X (tried: env, gsm project my-project)");
+  });
+
+  it("logs a source that could not be read apart from one that does not hold the name, and says why", async () => {
+    const lines: string[] = [];
+    const expired = new GsmSource("my-project", () => Promise.resolve({ code: 1, stdout: "", stderr: "There was a problem refreshing your current auth tokens: x" }));
+    const got = await resolveSecret("X", [expired, new EnvSource({}), new EnvSource({ X: "v" })], (l) => lines.push(l));
+    expect(got).toEqual({ value: "v", source: "env" });
+    expect(lines).toEqual([
+      "secret X: could not read gsm project my-project: the gcloud login has expired or needs reauthentication (run gcloud auth login)",
+      "secret X: not in env",
+    ]);
+    const err = (await resolveSecret("X", [expired, new EnvSource({})]).catch((e: unknown) => e)) as SecretMissing;
+    expect(err.message).toBe(
+      "no source holds the secret X (tried: gsm project my-project (could not read: the gcloud login has expired or needs reauthentication (run gcloud auth login)), env)",
+    );
   });
 });
