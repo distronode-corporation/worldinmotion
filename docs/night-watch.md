@@ -247,8 +247,11 @@ alert such as `absent_over_time(wim_nightwatch_heartbeat_timestamp_seconds{job="
 fires on silence. The push is sent from the pass itself, so a pass that hangs stops it. Each push
 has a 5-second limit, runs in the background (it never holds up polling or paging), is logged only
 when it fails or is refused, and is not retried before the next interval. The token is resolved
-from the `secrets` sources when `run` starts and masked in every line. A dry run does not send it
-(a second copy of the watcher would otherwise hide a dead real one), so it does not need the token.
+from the `secrets` sources when `run` starts and masked in every line. A token no source holds does
+not stop the run: it logs one warning (`heartbeat token missing; not pushing heartbeats ...`) and
+goes on without pushing, since the receiver's silence alert also fires for a series that never
+existed. A dry run does not send it (a second copy of the watcher would otherwise hide a dead real
+one), so it does not need the token.
 
 `health` is the other direction, for a check-in service: a GET to a URL while every source is up.
 

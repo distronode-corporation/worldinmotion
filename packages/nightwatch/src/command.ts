@@ -93,6 +93,10 @@ class Usage extends Refused {
 /** A refusal after the config was read: printed as is, exit 1. */
 class Failed extends Error {}
 
+/** The one warning `run` gives, and goes on, when the heartbeat's token is in no secret source. */
+export const HEARTBEAT_TOKEN_MISSING =
+  "warning: heartbeat token missing; not pushing heartbeats. Once the monitoring side's heartbeat-missing alert is live, its never-existed case fires, so the dead-man check still catches this.";
+
 /** A log line writer that also learns the secret values it must mask from then on. */
 type Log = ((msg: string) => void) & { hide: (value: string) => void };
 
@@ -314,8 +318,21 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
   try {
     const get = await secretGetter(config, deps, log);
     const secrets = new Map<string, string>();
-    const names = [...config.sources.flatMap((s) => (s.type === "alertmanager-webhook" ? [s.tokenSecret] : s.bearerSecret === undefined ? [] : [s.bearerSecret])), ...(config.health === undefined ? [] : [config.health.pingUrlSecret]), ...(config.heartbeat === undefined || flags.dryRun ? [] : [config.heartbeat.tokenSecret])];
+    const names = [...config.sources.flatMap((s) => (s.type === "alertmanager-webhook" ? [s.tokenSecret] : s.bearerSecret === undefined ? [] : [s.bearerSecret])), ...(config.health === undefined ? [] : [config.health.pingUrlSecret])];
     for (const n of names) if (!secrets.has(n)) secrets.set(n, await get(n));
+    // The heartbeat token is the one secret whose absence does not stop the run: the receiver's
+    // silence alert covers a watcher that never pushed. A dry run never pushes, so never needs it.
+    let watchConfig = config;
+    if (config.heartbeat !== undefined && !flags.dryRun) {
+      try {
+        secrets.set(config.heartbeat.tokenSecret, await get(config.heartbeat.tokenSecret));
+      } catch {
+        // The getter throws only a Refused for a secret no source holds; it has logged where it looked.
+        log(HEARTBEAT_TOKEN_MISSING);
+        watchConfig = { ...config };
+        delete watchConfig.heartbeat;
+      }
+    }
     let phone: { provider: PhoneProvider; to: string } | undefined;
     if (flags.dryRun) log("dry run: pages are logged, never placed; no provider request is made");
     else {
@@ -349,7 +366,7 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
     const { state, problem } = await readState(stateDir);
     if (problem !== undefined) log(problem);
     watcher = new Watcher({
-      config,
+      config: watchConfig,
       configPath,
       stateDir,
       state,
