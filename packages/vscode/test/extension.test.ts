@@ -261,7 +261,9 @@ describe("activate", () => {
     expect(store.unread).toBe(0);
     await exchange();
     expect(store.unread).toBe(0);
-    expect(fake.state.statusItems[0]!.text).not.toContain("$(mail)");
+    // The status bar is drawn in batches (REDRAW_MS after a change), so it shows the read count
+    // once that draw has run: waited for, since a quick round trip can finish inside the batch (#295).
+    await waitFor(() => expect(fake.state.statusItems[0]!.text).not.toContain("$(mail)"));
     wv.setVisible(false);
     await exchange();
     expect(store.unread).toBe(1);
