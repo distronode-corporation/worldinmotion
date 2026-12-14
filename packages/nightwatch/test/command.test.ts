@@ -2,12 +2,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { nightWatch, NIGHT_WATCH_USAGE, type NightWatchDeps, type NightWatchFlags } from "../src/command.ts";
 import { ProviderError } from "../src/escalate.ts";
 import { fingerprint, type RunProgram } from "../src/secrets.ts";
 import type { TwilioCredentials } from "../src/twilio.ts";
-import { ACCOUNT, baseConfig, Clock, FAKE_FROM, FAKE_TO, fakeFetch, FakeProvider, KEY_SECRET, KEY_SID, type Step } from "./helpers.ts";
+import { ACCOUNT, baseConfig, Clock, FAKE_FROM, FAKE_TO, fakeFetch, FakeProvider, KEY_SECRET, KEY_SID, scratch, type Step } from "./helpers.ts";
 
 const SECRETS = { ONCALL_PHONE: FAKE_TO, TWILIO_ACCOUNT_SID: ACCOUNT, TWILIO_API_KEY_SID: KEY_SID, TWILIO_API_KEY_SECRET: KEY_SECRET };
 const NO_FLAGS: NightWatchFlags = { dryRun: false };
@@ -20,7 +22,9 @@ function setup(o: { config?: unknown; env?: Record<string, string>; scenarios?: 
   const err: string[] = [];
   const made: TwilioCredentials[] = [];
   const net = fakeFetch([]);
+  const home = scratch();
   const deps: NightWatchDeps = {
+    home,
     env: o.env ?? SECRETS,
     out: (l) => out.push(l),
     err: (l) => err.push(l),
@@ -36,7 +40,9 @@ function setup(o: { config?: unknown; env?: Record<string, string>; scenarios?: 
   };
   /** The log lines without their timestamps. */
   const said = () => out.map((l) => l.replace(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ night-watch: /, ""));
-  return { clock, provider, out, err, made, deps, said, sent: net.sent };
+  /** A value's fingerprint under the salt the run made in its state directory. */
+  const fp = (value: string): string => fingerprint(value, Buffer.from(readFileSync(join(home, ".local", "state", "wim-night-watch", "log-salt"), "utf8").trim(), "base64"));
+  return { clock, provider, out, err, made, deps, said, fp, sent: net.sent };
 }
 
 describe("usage and config", () => {
@@ -100,7 +106,7 @@ describe("usage and config", () => {
   it("refuses a destination that is not E.164 without showing it", async () => {
     const s = setup({ env: { ...SECRETS, ONCALL_PHONE: "6135550100" } });
     expect(await nightWatch(["preflight", "nw.json"], NO_FLAGS, s.deps)).toBe(2);
-    expect(s.err).toEqual([`wim night-watch: the secret ONCALL_PHONE is not an E.164 number (${fingerprint("6135550100")})`]);
+    expect(s.err).toEqual([`wim night-watch: the secret ONCALL_PHONE is not an E.164 number (${s.fp("6135550100")})`]);
     expect(s.err.join("")).not.toContain("6135550100");
   });
 
@@ -120,7 +126,7 @@ describe("usage and config", () => {
     const s = setup({ env: {}, run });
     expect(await nightWatch(["test-sms", "nw.json"], { dryRun: true }, s.deps)).toBe(0);
     expect(asked).toEqual(["ONCALL_PHONE", "TWILIO_ACCOUNT_SID", "TWILIO_API_KEY_SID", "TWILIO_API_KEY_SECRET"]);
-    expect(s.said()).toContain(`secret TWILIO_API_KEY_SECRET: from gsm project my-project (${fingerprint(KEY_SECRET)})`);
+    expect(s.said()).toContain(`secret TWILIO_API_KEY_SECRET: from gsm project my-project (${s.fp(KEY_SECRET)})`);
   });
 
   it("passes other errors through", async () => {
@@ -141,7 +147,7 @@ describe("never prints a secret", () => {
       await nightWatch([action, "nw.json"], flags, s.deps);
       const all = [...s.out, ...s.err].join("\n");
       for (const v of Object.values(SECRETS)) expect(all).not.toContain(v);
-      expect(s.said()).toContain(`destination ${fingerprint(FAKE_TO)}; caller id ${FAKE_FROM}; texts from ${FAKE_FROM}`);
+      expect(s.said()).toContain(`destination ${s.fp(FAKE_TO)}; caller id ${FAKE_FROM}; texts from ${FAKE_FROM}`);
     }
   });
 });
@@ -209,7 +215,7 @@ describe("test-sms", () => {
   it("dry run: prints the text and sends nothing", async () => {
     const s = setup();
     expect(await nightWatch(["test-sms", "nw.json"], { dryRun: true, summary: "Hello\nthere" }, s.deps)).toBe(0);
-    expect(s.said().slice(-2)).toEqual([`dry run: would text ${fingerprint(FAKE_TO)} from ${FAKE_FROM}: "Night watch alert. Get to a computer. Hello there"`, "dry run: no SMS sent, no provider request made"]);
+    expect(s.said().slice(-2)).toEqual([`dry run: would text ${s.fp(FAKE_TO)} from ${FAKE_FROM}: "Night watch alert. Get to a computer. Hello there"`, "dry run: no SMS sent, no provider request made"]);
     expect(s.provider.sms).toEqual([]);
   });
 

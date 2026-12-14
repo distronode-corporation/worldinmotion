@@ -17,7 +17,7 @@ import { classify } from "./matchers.ts";
 import { Redactor } from "./redact.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
 import { listenWebhook, normalize, WebhookSet, type WebhookListener } from "./sources.ts";
-import { expandHome, pidAlive, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type DecisionAction } from "./state.ts";
+import { expandHome, logSalt, pidAlive, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type DecisionAction } from "./state.ts";
 import { buildTwiml, conferenceName, credentialProblem, TwilioProvider, type TwilioCredentials } from "./twilio.ts";
 import { launchdPlist, systemdUnit } from "./units.ts";
 import { Watcher } from "./watch.ts";
@@ -195,42 +195,47 @@ async function loadConfig(path: string, deps: NightWatchDeps): Promise<Config> {
   }
 }
 
+/** A secret getter, and the fingerprint it logs values by. */
+type Getter = ((name: string) => Promise<string>) & { fp: (value: string) => string };
+
 /** A secret by name from the config's sources, logged by fingerprint only; missing is a Refused. */
-async function secretGetter(config: Config, deps: NightWatchDeps, log: Log): Promise<(name: string) => Promise<string>> {
+async function secretGetter(config: Config, deps: NightWatchDeps, log: Log): Promise<Getter> {
   const sources = secretSources(config, deps.env, deps.run, deps.platform);
-  return async (name) => {
+  const salt = await logSalt(await stateDirOf(config, deps));
+  const fp = (value: string): string => fingerprint(value, salt);
+  return Object.assign(async (name: string): Promise<string> => {
     try {
       const got = await resolveSecret(name, sources, log);
       log.hide(got.value);
-      log(`secret ${name}: from ${got.source} (${fingerprint(got.value)})`);
+      log(`secret ${name}: from ${got.source} (${fp(got.value)})`);
       return got.value;
     } catch (error) {
       // resolveSecret throws only SecretMissing: a source answers a miss or a failure, never throws.
       throw new Refused((error as SecretMissing).message);
     }
-  };
+  }, { fp });
 }
 
 /** Every secret the phone needs, by name, from the config's sources. Logs where each came from, never a value. */
-async function phoneSecrets(config: Config, deps: NightWatchDeps, log: Log): Promise<{ to: string; creds: TwilioCredentials }> {
+async function phoneSecrets(config: Config, deps: NightWatchDeps, log: Log): Promise<{ to: string; creds: TwilioCredentials; fp: (value: string) => string }> {
   const get = await secretGetter(config, deps, log);
   const { toSecret, credentials } = config.phone;
   const to = await get(toSecret);
   // Also without its +, as some error texts quote a number.
   log.hide(to.slice(1));
-  if (!E164.test(to)) throw new Refused(`the secret ${toSecret} is not an E.164 number (${fingerprint(to)})`);
+  if (!E164.test(to)) throw new Refused(`the secret ${toSecret} is not an E.164 number (${get.fp(to)})`);
   const creds = { accountSid: await get(credentials.accountSid), keySid: await get(credentials.keySid), keySecret: await get(credentials.keySecret) };
   const problem = credentialProblem(creds);
   if (problem !== undefined) throw new Refused(`the Twilio credentials are malformed: ${problem}`);
-  return { to, creds };
+  return { to, creds, fp: get.fp };
 }
 
 async function perform(action: string, config: Config, flags: NightWatchFlags, deps: NightWatchDeps, log: Log): Promise<number> {
   const phone = config.phone;
   const smsFrom = phone.smsFrom ?? phone.from;
   const message = sanitizeSummary(phone.message);
-  const { to, creds } = await phoneSecrets(config, deps, log);
-  log(`destination ${fingerprint(to)}; caller id ${phone.from}; texts from ${smsFrom}`);
+  const { to, creds, fp } = await phoneSecrets(config, deps, log);
+  log(`destination ${fp(to)}; caller id ${phone.from}; texts from ${smsFrom}`);
   const provider = deps.provider?.(creds) ?? new TwilioProvider(creds, { fetch: deps.fetch, now: deps.now });
 
   if (action === "preflight") return await preflight(provider, phone.from, smsFrom, log);
@@ -238,7 +243,7 @@ async function perform(action: string, config: Config, flags: NightWatchFlags, d
   if (action === "test-sms") {
     const body = `${message} ${sanitizeSummary(flags.summary ?? TEST_SMS_SUMMARY)}`.slice(0, SMS_MAX);
     if (flags.dryRun) {
-      log(`dry run: would text ${fingerprint(to)} from ${smsFrom}: ${JSON.stringify(body)}`);
+      log(`dry run: would text ${fp(to)} from ${smsFrom}: ${JSON.stringify(body)}`);
       log("dry run: no SMS sent, no provider request made");
       return 0;
     }

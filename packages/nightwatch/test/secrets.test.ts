@@ -2,16 +2,21 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { EnvSource, fingerprint, GsmSource, gsmFailure, KeychainSource, resolveSecret, SecretMissing, SourceFailure, type RunProgram } from "../src/secrets.ts";
 import { KEY_SECRET } from "./helpers.ts";
 
 describe("fingerprint", () => {
-  it("shows the length and a sha256 prefix, never the value", () => {
-    const fp = fingerprint(KEY_SECRET);
-    expect(fp).toMatch(/^len=\d+ sha256=[0-9a-f]{8}$/);
+  it("shows the length and an HMAC prefix under the install's salt, never the value", () => {
+    const salt = Buffer.alloc(32, 1);
+    const fp = fingerprint(KEY_SECRET, salt);
+    expect(fp).toMatch(/^len=\d+ hmac=[0-9a-f]{8}$/);
     expect(fp).not.toContain(KEY_SECRET);
-    expect(fingerprint("abc")).toBe("len=3 sha256=ba7816bf");
+    expect(fingerprint("abc", salt)).toBe(`len=3 hmac=${createHmac("sha256", salt).update("abc").digest("hex").slice(0, 8)}`);
+    // Another install's salt gives another fingerprint; the unsalted sha256 prefix is never shown.
+    expect(fingerprint("abc", Buffer.alloc(32, 2))).not.toBe(fingerprint("abc", salt));
+    expect(fingerprint("abc", salt)).not.toContain("ba7816bf");
   });
 });
 

@@ -286,7 +286,8 @@ describe("status", () => {
 });
 
 describe("the state directory", () => {
-  it("is refused unless it is this user's alone, before anything reads or writes it", async () => {
+  // Windows has no owner uid or mode bits: there the directory is used as it is.
+  it.skipIf(process.platform === "win32")("is refused unless it is this user's alone, before anything reads or writes it", async () => {
     const s = setup();
     mkdirSync(s.stateDir, { recursive: true, mode: 0o777 });
     chmodSync(s.stateDir, 0o777);
@@ -295,7 +296,11 @@ describe("the state directory", () => {
       expect(s.err.at(-1)).toBe(`wim night-watch: the state directory ${s.stateDir} is refused: its mode is 777: run chmod 700 on it`);
     }
     expect(readdirSync(s.stateDir)).toEqual([]);
-    // Where modes are not access control (no uid), it is used as it is.
+  });
+
+  it("is used as it is where modes are not access control (no uid)", async () => {
+    const s = setup();
+    mkdirSync(s.stateDir, { recursive: true, mode: 0o777 });
     expect(await nightWatch(["status", "nw.json"], F, { ...s.deps, uid: undefined })).toBe(0);
   });
 });

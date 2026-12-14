@@ -53,7 +53,7 @@ no URL.
 
 Run these from a terminal before anything depends on night watch, with the real secrets:
 
-1. `wim night-watch preflight <config>`: every secret resolves (shown by length and sha256 prefix
+1. `wim night-watch preflight <config>`: every secret resolves (shown by length and a salted HMAC prefix
    only), the credentials are accepted, the caller id and the SMS sender are on the account.
 2. `wim night-watch test-call <config>`: answer, hang up without pressing star (the outcome is
    `hung-up` and it redials), then answer the second attempt and press star: `ACKNOWLEDGED`.

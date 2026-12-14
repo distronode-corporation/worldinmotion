@@ -1911,7 +1911,8 @@ the phone ring, so:
 - **Secrets by name.** The config names secrets, never holds them; values come from the
   environment, Google Secret Manager (through `gcloud`, with the person's own login) or the macOS
   login keychain (through `/usr/bin/security`, only while it is unlocked) and are
-  logged only as their length and a sha256 prefix; every log and error line is also masked for
+  logged only as their length and an HMAC-SHA256 prefix keyed with a random salt kept in the state directory (`log-salt`, mode 0600), so a phone number cannot be recovered from
+  a log by trying every candidate; every log and error line is also masked for
   each resolved value, in case a provider's error text quotes one. The heartbeat's bearer token
   is one of them; the heartbeat itself carries only the instance name and a timestamp. The phone number to call is a secret too.
 - **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,

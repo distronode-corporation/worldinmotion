@@ -6,6 +6,7 @@
 // decisions/ (escalate, demote and ack requests the CLI leaves for it), all private to this user.
 
 import { randomBytes } from "node:crypto";
+import type { Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
@@ -18,14 +19,27 @@ import { names, privateDir, readIfThere, remove, writeAtomic } from "./files.ts"
  * owned by this user, with no group or other access. `uid` is undefined where file modes do not
  * govern access (Windows), and only the kind is checked.
  */
-export async function stateDirProblem(dir: string, uid: number | undefined): Promise<string | undefined> {
+export async function stateDirProblem(dir: string, uid: number | undefined, stat: (path: string) => Promise<Pick<Stats, "isDirectory" | "uid" | "mode">> = lstat): Promise<string | undefined> {
   await privateDir(dir);
-  const st = await lstat(dir);
+  const st = await stat(dir);
   if (!st.isDirectory()) return "it is not a directory (a link is refused too)";
   if (uid === undefined) return undefined;
   if (st.uid !== uid) return `it is owned by uid ${st.uid}, not by you (${uid})`;
   if ((st.mode & 0o077) !== 0) return `its mode is ${(st.mode & 0o777).toString(8)}: run chmod 700 on it`;
   return undefined;
+}
+
+/**
+ * This install's salt for secret fingerprints: 32 random bytes in `log-salt` (mode 0600), made
+ * once. A salt that does not read as one is replaced.
+ */
+export async function logSalt(dir: string, random: (n: number) => Buffer = randomBytes): Promise<Buffer> {
+  const path = join(dir, "log-salt");
+  const have = Buffer.from(((await readIfThere(path)) ?? "").trim(), "base64");
+  if (have.length === 32) return have;
+  const salt = random(32);
+  await writeAtomic(path, `${salt.toString("base64")}\n`);
+  return salt;
 }
 
 /** The morning list's length; past it the oldest entries go. */

@@ -142,7 +142,8 @@ has no login or application default credentials, the gcloud login has expired or
 reauthentication, permission denied, the latest version is disabled or destroyed, gcloud was
 stopped after 45 s with no answer, or gcloud's exit code. Either way the next source is tried,
 and the error for a name no source gives lists each source and why any failed. Values are shown
-only as their length and a sha256 prefix.
+only as their length and an HMAC-SHA256 prefix keyed with a random salt kept in the state directory (`log-salt`, mode 0600): lines from one install match across runs, and a low-entropy value
+such as a phone number cannot be recovered from a log by hashing every candidate.
 
 - **`env`**: the environment variable `prefix + name`.
 - **`gsm`**: Google Secret Manager through `gcloud secrets versions access latest`, with whatever
@@ -300,7 +301,7 @@ source, the open incidents with their deadlines, the morning list's length, the 
 the last page. `--json` prints the state file as it is.
 
 The watcher logs one line per event to standard output, with secrets shown only as their length
-and a sha256 prefix. Every line, errors included, also passes through a mask of each secret value
+and a salted HMAC prefix (`len=13 hmac=1a2b3c4d`). Every line, errors included, also passes through a mask of each secret value
 resolved so far (the number called, with or without its `+`, the health-ping URL, tokens), so an
 error text that quotes one prints `[redacted]`. `units --launchd` prints a launch agent that restarts it and logs to
 `~/Library/Logs/wim-night-watch.log`; `units --systemd` prints a user service (`journalctl --user

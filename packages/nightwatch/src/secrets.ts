@@ -4,9 +4,9 @@
 
 // Secrets by NAME. The config names a secret ("ONCALL_PHONE"); a source turns the name into its
 // value at the moment it is needed. A value is never logged, printed or put on a command line:
-// what anyone sees is its length and a sha256 prefix (fingerprint).
+// what anyone sees is its length and a keyed hash prefix (fingerprint).
 
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 
 /** A secret's name: letters, digits, `_` and `-`, as environment variables and GCP Secret Manager both take. */
 export const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,254}$/;
@@ -41,9 +41,13 @@ export interface SecretSource {
   get(name: string): Promise<string | undefined | SourceFailure>;
 }
 
-/** The length and a sha256 prefix: the only form in which a secret is ever shown. */
-export function fingerprint(value: string): string {
-  return `len=${value.length} sha256=${createHash("sha256").update(value, "utf8").digest("hex").slice(0, 8)}`;
+/**
+ * The length and an HMAC-SHA256 prefix under this install's salt: the only form in which a secret
+ * is ever shown. Keyed, so a log line cannot be reversed by hashing every candidate of a
+ * low-entropy secret (a phone number), while lines from one install still match across runs.
+ */
+export function fingerprint(value: string, salt: Buffer): string {
+  return `len=${value.length} hmac=${createHmac("sha256", salt).update(value, "utf8").digest("hex").slice(0, 8)}`;
 }
 
 /** Environment variables: the variable named `prefix + name`. */

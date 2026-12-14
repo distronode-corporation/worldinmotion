@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { chmodSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { emptyState, expandHome, pidAlive, stateDirProblem, readState, releaseLock, takeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
+import { emptyState, expandHome, logSalt, pidAlive, stateDirProblem, readState, releaseLock, takeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
 import { scratch } from "./helpers.ts";
 
 describe("state file", () => {
@@ -29,16 +29,40 @@ describe("state file", () => {
   });
 });
 
+describe("logSalt", () => {
+  it("makes 32 random bytes once, private, keeps them across runs, and replaces one that does not read", async () => {
+    const dir = join(scratch(), "s");
+    const salt = await logSalt(dir, (n) => Buffer.alloc(n, 3));
+    expect(salt).toEqual(Buffer.alloc(32, 3));
+    if (process.platform !== "win32") expect(statSync(join(dir, "log-salt")).mode & 0o777).toBe(0o600);
+    expect(await logSalt(dir, (n) => Buffer.alloc(n, 4))).toEqual(salt);
+    writeFileSync(join(dir, "log-salt"), "short\n");
+    expect(await logSalt(dir, (n) => Buffer.alloc(n, 5))).toEqual(Buffer.alloc(32, 5));
+    expect((await logSalt(join(scratch(), "t"))).length).toBe(32);
+  });
+});
+
 describe("stateDirProblem", () => {
   it("creates a missing directory private, and refuses a link, a file, another owner or open modes", async () => {
-    const uid = process.getuid?.() ?? 0;
     const dir = join(scratch(), "s");
-    expect(await stateDirProblem(dir, uid)).toBeUndefined();
-    expect(await stateDirProblem(dir, uid + 1)).toBe(`it is owned by uid ${uid}, not by you (${uid + 1})`);
-    chmodSync(dir, 0o750);
-    expect(await stateDirProblem(dir, uid)).toBe("its mode is 750: run chmod 700 on it");
+    const real = process.getuid?.();
+    expect(await stateDirProblem(dir, real)).toBeUndefined();
+    const st = (over: { dir?: boolean; uid?: number; mode?: number }) => () => Promise.resolve({ isDirectory: () => over.dir ?? true, uid: over.uid ?? 501, mode: over.mode ?? 0o40700 });
+    expect(await stateDirProblem(dir, 501, st({}))).toBeUndefined();
+    expect(await stateDirProblem(dir, 502, st({}))).toBe("it is owned by uid 501, not by you (502)");
+    expect(await stateDirProblem(dir, 501, st({ mode: 0o40750 }))).toBe("its mode is 750: run chmod 700 on it");
+    expect(await stateDirProblem(dir, 501, st({ dir: false }))).toBe("it is not a directory (a link is refused too)");
     // Where modes are not access control, only the kind is checked.
-    expect(await stateDirProblem(dir, undefined)).toBeUndefined();
+    expect(await stateDirProblem(dir, undefined, st({ uid: 0, mode: 0o40777 }))).toBeUndefined();
+    expect(await stateDirProblem(dir, undefined, st({ dir: false }))).toBe("it is not a directory (a link is refused too)");
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a real link and a real open mode", async () => {
+    const uid = process.getuid!();
+    const dir = join(scratch(), "s");
+    mkdirSync(dir, { mode: 0o755 });
+    chmodSync(dir, 0o755);
+    expect(await stateDirProblem(dir, uid)).toBe("its mode is 755: run chmod 700 on it");
     const link = join(scratch(), "l");
     symlinkSync(dir, link);
     expect(await stateDirProblem(link, uid)).toBe("it is not a directory (a link is refused too)");
