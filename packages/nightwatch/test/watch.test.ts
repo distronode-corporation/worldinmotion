@@ -571,6 +571,52 @@ describe("Watcher: pages", () => {
     expect(h.incident("WakeB")).toMatchObject({ status: "acked", by: "phone" });
   });
 
+  it("keeps the wake channel for an incident the person escalated: riding an unacknowledged call, it is paged again by call, not by the session", async () => {
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    const h = harness({ receipts: ["turn"], scenarios: [[NO_ANSWER], [NO_ANSWER], [PRESSED]], config: { classes } });
+    // Api goes to the session, which takes it for a turn: it waits for a decision.
+    h.fire([{ alertname: "Api" }]);
+    await h.pass();
+    expect(h.incident("Api").status).toBe("waiting");
+    let once = false;
+    (h.w as unknown as { d: { sleep: (ms: number) => Promise<void> } }).d.sleep = async (ms) => {
+      await h.clock.sleep(ms);
+      if (once || h.provider.calls.length !== 1) return;
+      once = true;
+      // During WakeA's call, the person escalates Api: it rides on that call.
+      await h.decide({ action: "escalate", id: h.incident("Api").id, by: "person" });
+      await h.w.tick();
+    };
+    h.fire([{ alertname: "Api" }, { alertname: "WakeA" }]);
+    h.advance(15_000);
+    const drops = h.drops.length;
+    await h.pass();
+    expect(h.lines).toContain("1 more alert(s) ride on the page in progress");
+    expect(h.incident("WakeA").status).toBe("paged");
+    // Paged again on its own, by call: no session page for it.
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeA.", "WakeA.", "Api."]);
+    expect(h.drops.slice(drops).filter((d) => JSON.stringify(d).includes("Api"))).toHaveLength(0);
+    expect(h.incident("Api")).toMatchObject({ status: "acked", by: "phone", escalated: true });
+  });
+
+  it("keeps the wake channel for an escalated incident a restart found mid-page", async () => {
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    const first = harness({ receipts: ["turn"], config: { classes } });
+    first.fire([{ alertname: "Api" }]);
+    await first.pass();
+    const inc = first.incident("Api");
+    // The last run stopped while the escalated incident was being paged.
+    const state = structuredClone(first.w.state);
+    state.incidents[inc.key] = { ...state.incidents[inc.key]!, status: "paging", escalated: true };
+    const h = harness({ dir: first.dir, state, scenarios: [[PRESSED]], config: { classes } });
+    h.fire([{ alertname: "Api" }]);
+    const drops = h.drops.length;
+    await h.pass();
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["Api."]);
+    expect(h.drops.slice(drops).filter((d) => JSON.stringify(d).includes("Api"))).toHaveLength(0);
+    expect(h.incident("Api")).toMatchObject({ status: "acked", by: "phone" });
+  });
+
   it("does not let a key press acknowledge an alert that joined between the press and the poll that reads it", async () => {
     const RINGING: Step = { status: "ringing" };
     const h = harness({ scenarios: [[RINGING, PRESSED], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });

@@ -70,6 +70,9 @@ function withRequired(alerts: Alert[], required: string | undefined): Alert[] {
   throw new SourceError(`the required alert ${required} is not firing`);
 }
 
+/** The class whose channel an incident pages on: a wake's, or one someone escalated, keeps the wake channel. */
+const pageClass = (inc: Incident): "wake" | "agent-confirm" => (inc.class === "wake" || inc.escalated === true ? "wake" : "agent-confirm");
+
 /**
  * A page under way: the incidents it is for, whether it places a call, the mark at which each
  * incident that joined after it began joined, and the mark at which its last call attempt began.
@@ -151,7 +154,7 @@ export class Watcher {
     for (const inc of Object.values(this.state.incidents)) {
       if (inc.status === "waiting" && now >= inc.deadline!) {
         this.d.log(`incident ${inc.id}: no decision by the deadline; paging`);
-        this.page(this.channel(inc.class === "wake" ? "wake" : "agent-confirm", now), [inc], now);
+        this.page(this.channel(pageClass(inc), now), [inc], now);
       } else if (inc.status === "confirming" && now >= inc.deadline! + grace) {
         this.d.log(`incident ${inc.id}: the session's receipt never came; paging`);
         this.page(this.channel("agent-confirm", now), [inc], now);
@@ -458,8 +461,8 @@ export class Watcher {
     this.state.lastPage = { at, outcome };
     if (again.length > 0) {
       this.d.log(`${again.length} alert(s) joined the page too late to be acknowledged by it; paging them again`);
-      const wakes = again.filter((i) => i.class === "wake");
-      const others = again.filter((i) => i.class !== "wake");
+      const wakes = again.filter((i) => pageClass(i) === "wake");
+      const others = again.filter((i) => pageClass(i) !== "wake");
       if (wakes.length > 0) this.page(this.channel("wake", this.d.now()), wakes, this.d.now());
       if (others.length > 0) this.page(this.channel("agent-confirm", this.d.now()), others, this.d.now());
       return;
@@ -533,12 +536,14 @@ export class Watcher {
     // The person's escalate reopens even a closed incident, and phones again for one already paged: a demote or ack (an agent's, or an earlier one) never stands in the person's way.
     if (d.action === "escalate" && d.by === "person" && (CLOSED.has(inc.status) || inc.status === "paged")) {
       say(`was ${inc.status}; paging now`);
+      inc.escalated = true;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (CLOSED.has(inc.status)) return say(`already ${inc.status}`);
     if (d.action === "escalate") {
       if (inc.status === "paging" || inc.status === "paged") return say("already paged");
       say("paging now");
+      inc.escalated = true;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (d.by === "agent") {

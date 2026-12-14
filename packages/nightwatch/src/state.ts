@@ -72,6 +72,8 @@ const Incident = z.strictObject({
   clearedAt: z.number().optional(),
   /** It went to the morning list because it cleared before anyone decided; a re-fire asks the session again. */
   autoListed: z.boolean().optional(),
+  /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
+  escalated: z.literal(true).optional(),
   /** Who closed it, and how: "phone", "person", "agent". */
   by: z.string().optional(),
   since: z.number().optional(),

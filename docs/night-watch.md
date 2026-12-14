@@ -266,6 +266,7 @@ within one tick:
   not list one.
 - `escalate` (anyone): phones now, as a wake. The person's escalate also reopens an incident that
   was demoted, listed or acknowledged, and phones again for one already paged; an agent's does not.
+  An escalated incident keeps the wake channel whenever it is paged again, after a restart too.
 - `demote` (moves it to the morning list) and `ack` (handled): from an agent, only for an
   agent-confirm incident no call has started for.
 - `ack` from the person, at a terminal with no agent's variables: closes any other incident, and

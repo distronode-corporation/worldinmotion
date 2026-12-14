@@ -94205,6 +94205,8 @@ var Incident = external_exports.strictObject({
   clearedAt: external_exports.number().optional(),
   /** It went to the morning list because it cleared before anyone decided; a re-fire asks the session again. */
   autoListed: external_exports.boolean().optional(),
+  /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
+  escalated: external_exports.literal(true).optional(),
   /** Who closed it, and how: "phone", "person", "agent". */
   by: external_exports.string().optional(),
   since: external_exports.number().optional(),
@@ -94544,6 +94546,7 @@ function withRequired(alerts2, required2) {
   if (required2 === void 0 || alerts2.some((a5) => a5.name === required2)) return alerts2;
   throw new SourceError(`the required alert ${required2} is not firing`);
 }
+var pageClass = (inc) => inc.class === "wake" || inc.escalated === true ? "wake" : "agent-confirm";
 var Watcher = class {
   state;
   d;
@@ -94613,7 +94616,7 @@ var Watcher = class {
     for (const inc of Object.values(this.state.incidents)) {
       if (inc.status === "waiting" && now >= inc.deadline) {
         this.d.log(`incident ${inc.id}: no decision by the deadline; paging`);
-        this.page(this.channel(inc.class === "wake" ? "wake" : "agent-confirm", now), [inc], now);
+        this.page(this.channel(pageClass(inc), now), [inc], now);
       } else if (inc.status === "confirming" && now >= inc.deadline + grace) {
         this.d.log(`incident ${inc.id}: the session's receipt never came; paging`);
         this.page(this.channel("agent-confirm", now), [inc], now);
@@ -94880,8 +94883,8 @@ var Watcher = class {
     this.state.lastPage = { at, outcome };
     if (again.length > 0) {
       this.d.log(`${again.length} alert(s) joined the page too late to be acknowledged by it; paging them again`);
-      const wakes = again.filter((i6) => i6.class === "wake");
-      const others = again.filter((i6) => i6.class !== "wake");
+      const wakes = again.filter((i6) => pageClass(i6) === "wake");
+      const others = again.filter((i6) => pageClass(i6) !== "wake");
       if (wakes.length > 0) this.page(this.channel("wake", this.d.now()), wakes, this.d.now());
       if (others.length > 0) this.page(this.channel("agent-confirm", this.d.now()), others, this.d.now());
       return;
@@ -94946,12 +94949,14 @@ var Watcher = class {
     if (inc.class === "wake") return say("ignored: a wake stops only by the key press on the call");
     if (d5.action === "escalate" && d5.by === "person" && (CLOSED.has(inc.status) || inc.status === "paged")) {
       say(`was ${inc.status}; paging now`);
+      inc.escalated = true;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (CLOSED.has(inc.status)) return say(`already ${inc.status}`);
     if (d5.action === "escalate") {
       if (inc.status === "paging" || inc.status === "paged") return say("already paged");
       say("paging now");
+      inc.escalated = true;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (d5.by === "agent") {
