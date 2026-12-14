@@ -6,7 +6,8 @@
 // the old file or the new one, never half), and reads that answer undefined for a missing file.
 
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, readdir, readFile, rename, rm, type FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 
 /** Creates `dir` and its parents, private to this user. */
@@ -35,6 +36,40 @@ export async function readIfThere(path: string): Promise<string | undefined> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
+  }
+}
+
+/** Open flags that never follow a link and never wait on a FIFO; a flag a platform lacks (Windows) is left out. */
+export function safeReadFlags(c: { O_RDONLY: number; O_NOFOLLOW?: number; O_NONBLOCK?: number } = constants): number {
+  return c.O_RDONLY | (c.O_NOFOLLOW ?? 0) | (c.O_NONBLOCK ?? 0);
+}
+const SAFE_READ = safeReadFlags();
+
+/**
+ * A file another process may have planted, read safely: its text; undefined when it is not there;
+ * false when it is not a regular file of at most `max` bytes (a link, a FIFO, a directory, too big).
+ */
+export async function readRegular(path: string, max: number, openFile: (path: string, flags: number) => Promise<Pick<FileHandle, "stat" | "read" | "close">> = open): Promise<string | undefined | false> {
+  let handle;
+  try {
+    handle = await openFile(path, SAFE_READ);
+  } catch (error) {
+    // ELOOP (a link), or anything else that cannot be opened as a plain file.
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : false;
+  }
+  try {
+    if (!(await handle.stat()).isFile()) return false;
+    // Read to at most one byte past the limit, so a file that grows after the check is still caught.
+    const buf = Buffer.alloc(max + 1);
+    let got = 0;
+    while (got <= max) {
+      const { bytesRead } = await handle.read(buf, got, max + 1 - got, null);
+      if (bytesRead === 0) break;
+      got += bytesRead;
+    }
+    return got > max ? false : buf.toString("utf8", 0, got);
+  } finally {
+    await handle.close();
   }
 }
 

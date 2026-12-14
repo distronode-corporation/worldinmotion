@@ -10,23 +10,31 @@
 //   <mesh>/night-watch/<session name>/in/<id>.json      a drop, MAC'd with the key
 //   <mesh>/night-watch/<session name>/in/<id>.taken     the receipt: "turn" or "quiet"
 //   <mesh>/night-watch/<session name>/turns.json        when watch turns started, for the limits
+//   <mesh>/night-watch/<session name>/seen.json         the ids of drops taken in the last 11 minutes
 //
 // Only a person grants the capability (`wim night-watch enable`). A drop with no grant, a bad MAC,
 // an old timestamp or past a limit is spooled quiet: it waits in the inbox and its receipt says
 // so, and night watch phones instead. The key gives attribution and keeps confused or older
-// writers out; a process of the same OS user can read it, as it can already write the spool.
+// writers out; a process of the same OS user can read it, as it can already write the spool, so the
+// grant and the limits hold only against a writer that does not have the key. Every file here is
+// read without following a link or waiting on a FIFO, and only when it is a small regular file.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
-import { names, privateDir, readIfThere, remove, writeAtomic } from "./files.ts";
+import { names, privateDir, readRegular, remove, writeAtomic } from "./files.ts";
 
 /** Watch turns one capability may start, per rolling hour and per rolling day. */
 export const TURNS_PER_HOUR = 6;
 export const TURNS_PER_DAY = 30;
 /** A drop older than this when the session reads it is stale: spooled quiet. */
 export const DROP_MAX_AGE_MS = 10 * 60_000;
+/** The largest drop read, in bytes; anything bigger is no drop. Other grant files are far smaller. */
+export const DROP_MAX_BYTES = 256 * 1024;
+const SMALL_FILE_BYTES = 64 * 1024;
+/** How long a taken drop's id is remembered, so the same drop is never taken twice: its age limit plus the clock skew allowed. */
+export const SEEN_KEEP_MS = DROP_MAX_AGE_MS + 60_000;
 /** A receipt nobody collected goes after this long. */
 export const RECEIPT_KEEP_MS = 60 * 60_000;
 /** The most entries one watch item carries; more alerts than that are counted, not listed. */
@@ -116,15 +124,15 @@ export async function enable(dir: string, name: string, now: number, random: (n:
 
 /** Withdraws the grant. Returns whether there was one. */
 export async function disable(dir: string): Promise<boolean> {
-  const had = (await readIfThere(join(dir, "capability.json"))) !== undefined;
+  const had = (await readRegular(join(dir, "capability.json"), SMALL_FILE_BYTES)) !== undefined;
   await remove(join(dir, "capability.json"));
   return had;
 }
 
 /** The grant, or undefined when there is none or it does not parse. */
 export async function readCapability(dir: string): Promise<Capability | undefined> {
-  const text = await readIfThere(join(dir, "capability.json"));
-  if (text === undefined) return undefined;
+  const text = await readRegular(join(dir, "capability.json"), SMALL_FILE_BYTES);
+  if (text === undefined || text === false) return undefined;
   const json = parseJson(text);
   const cap = json.ok ? Capability.safeParse(json.value) : undefined;
   return cap?.success === true ? cap.data : undefined;
@@ -148,10 +156,12 @@ export async function deliverDrop(dir: string, draft: WatchDraft, receiptMs: num
   const taken = join(dir, "in", `${body.id}.taken`);
   const until = deps.now() + receiptMs;
   for (;;) {
-    const text = await readIfThere(taken);
+    // A receipt that is not a plain file reads as empty: not "turn", so night watch phones.
+    const text = await readRegular(taken, SMALL_FILE_BYTES);
     if (text !== undefined) {
+      const said = text === false ? "" : text;
       await remove(taken);
-      return text.split(" ")[0] === "turn" ? "turn" : "quiet";
+      return said.split(" ")[0] === "turn" ? "turn" : "quiet";
     }
     if (deps.now() >= until) {
       // Not taken in time: withdrawn, so a session that wakes later does not act on a stale alert.
@@ -200,9 +210,18 @@ export function renderWatch(d: WatchBody, boundary: string): string {
 
 /** When this grant's watch turns started, within the last day. */
 async function readTurns(dir: string, now: number): Promise<number[]> {
-  const json = parseJson((await readIfThere(join(dir, "turns.json"))) ?? "[]");
+  const json = parseJson((await readRegular(join(dir, "turns.json"), SMALL_FILE_BYTES)) || "[]");
   const list = json.ok && Array.isArray(json.value) ? json.value : [];
   return list.filter((t): t is number => typeof t === "number" && t > now - 86_400_000 && t <= now);
+}
+
+/** The ids of drops taken within SEEN_KEEP_MS, with when. */
+async function readSeen(dir: string, now: number): Promise<Record<string, number>> {
+  const json = parseJson((await readRegular(join(dir, "seen.json"), SMALL_FILE_BYTES)) || "{}");
+  const seen: Record<string, number> = {};
+  if (!json.ok || typeof json.value !== "object" || json.value === null) return seen;
+  for (const [id, at] of Object.entries(json.value)) if (DropId.safeParse(id).success && typeof at === "number" && now - at <= SEEN_KEEP_MS) seen[id] = at;
+  return seen;
 }
 
 /**
@@ -218,17 +237,19 @@ export async function takeDrops(dir: string, name: string, now: number, spool: (
     if (!/^[0-9a-f]{16}\.taken$/.test(n)) continue;
     // A receipt says when it was written: one the deliverer gave up on is removed after RECEIPT_KEEP_MS.
     // One the deliverer collected since the listing reads as "undefined", and removing it again is a no-op.
-    const at = Number(String(await readIfThere(join(inDir, n))).trim().split(" ")[1]);
+    const at = Number(String(await readRegular(join(inDir, n), SMALL_FILE_BYTES)).trim().split(" ")[1]);
     if (!(now - at <= RECEIPT_KEEP_MS)) await remove(join(inDir, n));
   }
   const cap = await readCapability(dir);
   let turns = await readTurns(dir, now);
+  const seen = await readSeen(dir, now);
   for (const n of all) {
     const m = /^([0-9a-f]{16})\.json$/.exec(n);
     if (m === null || all.includes(`${m[1]}.taken`)) continue;
     const path = join(inDir, n);
-    // A drop the deliverer withdrew between the listing and the read reads as "" and is skipped as one.
-    const json = parseJson((await readIfThere(path)) ?? "");
+    // A drop the deliverer withdrew between the listing and the read reads as "" and is skipped as
+    // one, and so does anything that is not a plain file of at most DROP_MAX_BYTES.
+    const json = parseJson((await readRegular(path, DROP_MAX_BYTES)) || "");
     const parsed = json.ok ? Drop.safeParse(json.value) : undefined;
     if (parsed?.success !== true || parsed.data.id !== m[1]) {
       await remove(path);
@@ -236,9 +257,16 @@ export async function takeDrops(dir: string, name: string, now: number, spool: (
       continue;
     }
     const { mac, ...body } = parsed.data;
+    const verified = cap !== undefined && timingSafeEqual(Buffer.from(mac, "hex"), Buffer.from(macOf(cap.key, body), "hex"));
+    // A drop taken once is never taken again: a copy of it is removed, with no receipt and no item.
+    if (verified && seen[body.id] !== undefined) {
+      await remove(path);
+      logs.push(`wim: night watch: removed ${n}: drop ${body.id} was taken already`);
+      continue;
+    }
     let why: string | undefined;
     if (cap === undefined) why = "night watch is not enabled for this session";
-    else if (!timingSafeEqual(Buffer.from(mac, "hex"), Buffer.from(macOf(cap.key, body), "hex"))) why = "its MAC does not verify";
+    else if (!verified) why = "its MAC does not verify";
     else if (body.session !== name) why = `it is for ${JSON.stringify(body.session)}`;
     else if (now - body.at > DROP_MAX_AGE_MS || body.at > now + 60_000) why = "it is stale";
     else if (turns.filter((t) => t > now - 3_600_000).length >= cap.perHour) why = `the limit of ${cap.perHour} watch turns an hour is reached`;
@@ -250,6 +278,10 @@ export async function takeDrops(dir: string, name: string, now: number, spool: (
     // or spends a turn it did not count. A drop spooled with no receipt reads as "none" to the
     // deliverer, which then phones as if no session took it.
     await remove(path);
+    if (verified) {
+      seen[body.id] = now;
+      await writeAtomic(join(dir, "seen.json"), `${JSON.stringify(seen)}\n`);
+    }
     if (!quiet) {
       turns = [...turns, now];
       await writeAtomic(join(dir, "turns.json"), `${JSON.stringify(turns)}\n`);

@@ -1925,7 +1925,13 @@ the phone ring, so:
 
 What this does not protect against: a process of the same OS user (section 5.8) can read the
 grant's key and drop items, as it can already write a spool; the MAC gives attribution and keeps
-out confused or older writers, not that process. It can also write decision files in the state
+out confused or older writers, not that process. So the grant, the MAC and the turn limits hold
+only against a writer that does not have the key; a process of the same user can also write a
+grant or the turn count itself, or the spool directly. What the client does guard against is a
+planted file stalling it or a drop being taken twice: it reads every file in the grant directory
+without following a link or waiting on a FIFO, only as a regular file of bounded size (a drop at
+most 256 KiB), and remembers the id of each drop it took for 11 minutes (the age limit plus the
+allowed skew), removing a copy of one with no item and no receipt. It can also write decision files in the state
 directory, one marked as the person's included, and so close an agent-confirm incident or stop a
 call that carries only those; the person check guards the `ack` command, not the file. No
 decision file stops a wake. Another OS user cannot do the same: the state directory must be the

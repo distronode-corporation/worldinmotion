@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -10,10 +10,12 @@ import {
   deliverDrop,
   disable,
   DROP_MAX_AGE_MS,
+  DROP_MAX_BYTES,
   enable,
   macOf,
   readCapability,
   RECEIPT_KEEP_MS,
+  SEEN_KEEP_MS,
   renderWatch,
   takeDrops,
   TURNS_PER_DAY,
@@ -99,6 +101,17 @@ describe("deliverDrop", () => {
       expect(await deliverDrop(dir, draft(), 60_000, clock)).toBe(verdict);
       expect(readdirSync(join(dir, "in")).filter((n) => n.endsWith(".taken"))).toEqual([]);
     }
+  });
+
+  it("reads a receipt that is no small plain file as quiet, so night watch phones", async () => {
+    const dir = scratch();
+    await enable(dir, "oncall", 0);
+    const clock = new Clock();
+    clock.onSleep = () => {
+      const [file] = readdirSync(join(dir, "in")).filter((n) => n.endsWith(".json"));
+      writeFileSync(join(dir, "in", file!.replace(".json", ".taken")), `turn ${"x".repeat(70_000)}`);
+    };
+    expect(await deliverDrop(dir, draft(), 60_000, clock)).toBe("quiet");
   });
 
   it("withdraws the drop when no receipt comes in time", async () => {
@@ -192,6 +205,60 @@ describe("takeDrops", () => {
     expect(JSON.parse(readFileSync(join(dir, "turns.json"), "utf8"))).toEqual([2000]);
     expect((await take(dir, "oncall", 2001)).taken).toEqual([]);
     expect(existsSync(join(dir, "in", `${id}.taken`))).toBe(false);
+  });
+
+  it("takes a drop once: a copy of one already taken is removed, with no item and no receipt", async () => {
+    const dir = await granted();
+    const id = await dropOne(dir, 1000);
+    const copy = readFileSync(join(dir, "in", `${id}.json`));
+    expect((await take(dir, "oncall", 2000)).taken).toHaveLength(1);
+    rmSync(join(dir, "in", `${id}.taken`));
+    writeFileSync(join(dir, "in", `${id}.json`), copy);
+    const again = await take(dir, "oncall", 3000);
+    expect(again.taken).toEqual([]);
+    expect(again.logs).toEqual([`wim: night watch: removed ${id}.json: drop ${id} was taken already`]);
+    expect(readdirSync(join(dir, "in"))).toEqual([]);
+    expect(JSON.parse(readFileSync(join(dir, "turns.json"), "utf8"))).toEqual([2000]);
+  });
+
+  it("remembers taken ids for SEEN_KEEP_MS, and reads a broken seen file as none", async () => {
+    const dir = await granted();
+    const T = 100_000_000;
+    const id = await dropOne(dir, T);
+    writeFileSync(join(dir, "seen.json"), JSON.stringify({ [id]: T - SEEN_KEEP_MS - 1, "1111111111111111": T, "not-an-id": T, "2222222222222222": "x" }));
+    expect((await take(dir, "oncall", T)).taken).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(dir, "seen.json"), "utf8"))).toEqual({ "1111111111111111": T, [id]: T });
+    for (const junk of ["{", "null", "[]"]) {
+      writeFileSync(join(dir, "seen.json"), junk);
+      const next = await dropOne(dir, T);
+      expect((await take(dir, "oncall", T)).taken.map((t) => t.id)).toEqual([next]);
+    }
+    // A drop that fails its MAC is not remembered, so it cannot shut out the real one.
+    const bad = await dropOne(dir, T, { id: "3333333333333333" }, Buffer.alloc(32, 9).toString("base64"));
+    await take(dir, "oncall", T);
+    expect(Object.keys(JSON.parse(readFileSync(join(dir, "seen.json"), "utf8")))).not.toContain(bad);
+  });
+
+  it("removes a drop that is no small plain file, without reading or waiting on it", async () => {
+    const dir = await granted();
+    mkdirSync(join(dir, "in"), { recursive: true });
+    writeFileSync(join(dir, "in", "4444444444444444.json"), "x".repeat(DROP_MAX_BYTES + 1));
+    const { taken, logs } = await take(dir, "oncall", 1000);
+    expect(taken).toEqual([]);
+    expect(logs).toEqual(["wim: night watch: removed 4444444444444444.json: not a watch drop"]);
+  });
+
+  it.skipIf(process.platform === "win32")("removes a link planted as a drop, leaving its target alone", async () => {
+    const dir = await granted();
+    const id = await dropOne(dir, 1000);
+    const target = join(scratch(), "real.json");
+    writeFileSync(target, readFileSync(join(dir, "in", `${id}.json`)));
+    rmSync(join(dir, "in", `${id}.json`));
+    symlinkSync(target, join(dir, "in", `${id}.json`));
+    const { taken, logs } = await take(dir, "oncall", 1000);
+    expect(taken).toEqual([]);
+    expect(logs).toEqual([`wim: night watch: removed ${id}.json: not a watch drop`]);
+    expect(existsSync(target)).toBe(true);
   });
 
   it("holds quiet: no grant, a bad MAC, another session, stale or future, past each limit", async () => {
