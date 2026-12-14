@@ -93111,6 +93111,7 @@ var PhoneConfig = external_exports.strictObject({
   message: external_exports.string().trim().min(1).max(120).default(DEFAULT_MESSAGE),
   call: CallConfig.prefault({})
 });
+var rearm = (fallback2) => external_exports.number().int().min(0).max(1440).default(fallback2);
 var PageClass = external_exports.strictObject({ channel: external_exports.enum(CHANNELS), quietChannel: external_exports.enum(CHANNELS).optional() });
 var ClockTime = external_exports.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "must be a 24-hour time such as 06:30");
 var TimeZone = external_exports.string().refine((tz) => {
@@ -93179,9 +93180,11 @@ var ConfigSchema2 = external_exports.strictObject({
   secrets: external_exports.array(SourceConfig).min(1, "must list at least one secret source").max(8),
   phone: PhoneConfig,
   classes: external_exports.strictObject({
-    wake: PageClass,
-    "agent-confirm": PageClass.extend({ ackWindowMinutes: external_exports.number().int().min(1).max(60).default(10) }),
-    morning: external_exports.strictObject({ channel: external_exports.literal("session") })
+    // A wake re-arms fast: a second real event minutes after the first cleared must phone again;
+    // 2 minutes, not 0, so an alert flapping at the resolve threshold does not phone on every flap.
+    wake: PageClass.extend({ rearmMinutes: rearm(2) }),
+    "agent-confirm": PageClass.extend({ ackWindowMinutes: external_exports.number().int().min(1).max(60).default(10), rearmMinutes: rearm(15) }),
+    morning: external_exports.strictObject({ channel: external_exports.literal("session"), rearmMinutes: rearm(15) })
   }),
   /** The session on this device that judges agent-confirm alerts and gets the scheduled prompts. */
   session: external_exports.strictObject({ to: external_exports.string().regex(/^[a-z0-9][a-z0-9-]{0,31}@[a-z0-9][a-z0-9-]{0,31}$/, "must be a session address name@device"), receiptSeconds: external_exports.number().int().min(10).max(300).default(60) }).optional(),
@@ -93203,8 +93206,6 @@ var ConfigSchema2 = external_exports.strictObject({
   health: external_exports.strictObject({ pingUrlSecret: SecretName, everySeconds: external_exports.number().int().min(60).max(3600).default(300) }).optional(),
   /** A firing alert seen again within this many hours of its last sighting is the same incident. */
   dedupeHours: external_exports.number().int().min(1).max(168).default(24),
-  /** An alert that fires again within this many minutes of clearing is the same incident; later, a new one that pages again. */
-  rearmMinutes: external_exports.number().int().min(1).max(1440).default(15),
   tickSeconds: external_exports.number().int().min(1).max(60).default(5)
 });
 var ConfigError = class extends Error {
@@ -94250,6 +94251,11 @@ var Watcher = class {
       return withHeartbeat(s3.type === "prometheus" ? await pollPrometheus(s3.name, s3.url, s3.bearerSecret, deps) : await pollHttpJson(s3, deps), s3.heartbeat);
     } catch (error64) {
       if (!(error64 instanceof SourceError)) throw error64;
+      for (const inc of Object.values(this.state.incidents)) {
+        if (inc.source !== s3.name) continue;
+        delete inc.missing;
+        delete inc.missingSince;
+      }
       const st = this.sourceState(s3.name);
       st.failures += 1;
       st.lastError = error64.message;
@@ -94277,7 +94283,7 @@ var Watcher = class {
     }
     const old = this.state.incidents[alert.key];
     if (old?.missingSince !== void 0 && now - old.missingSince >= RESOLVE_MS) this.resolve(old, old.missingSince);
-    if (old !== void 0 && (old.firing ? now - old.lastSeen <= this.d.config.dedupeHours * 36e5 : now - old.clearedAt <= this.d.config.rearmMinutes * 6e4)) {
+    if (old !== void 0 && (old.firing ? now - old.lastSeen <= this.d.config.dedupeHours * 36e5 : now - old.clearedAt <= this.d.config.classes[old.class].rearmMinutes * 6e4)) {
       const refired = !old.firing;
       old.lastSeen = now;
       old.firing = true;
@@ -94325,8 +94331,10 @@ var Watcher = class {
     delete inc.missingSince;
     this.d.log(`incident ${inc.id}: resolved at the source`);
     if (inc.class === "agent-confirm" && (inc.status === "confirming" || inc.status === "waiting")) {
+      const deadline = inc.deadline;
       this.list(inc, now);
       inc.autoListed = true;
+      inc.deadline = deadline;
     }
   }
   list(inc, now) {
@@ -94360,9 +94368,9 @@ var Watcher = class {
       ...inc.summary === "" ? {} : { summary: inc.summary }
     };
   }
-  draft(event, incidents, deadline) {
+  draft(event, incidents, withDeadlines = false) {
     const ev = incidents.every((i6) => i6.name === SOURCE_DOWN) ? "source-down" : event;
-    return { event: ev, entries: incidents.slice(0, ENTRIES_MAX).map((i6) => this.entry(i6, deadline)), more: Math.max(0, incidents.length - ENTRIES_MAX), config: this.d.configPath };
+    return { event: ev, entries: incidents.slice(0, ENTRIES_MAX).map((i6) => this.entry(i6, withDeadlines ? i6.deadline : void 0)), more: Math.max(0, incidents.length - ENTRIES_MAX), config: this.d.configPath };
   }
   /** Hands agent-confirm alerts to the session; phones when it does not start a turn for them. */
   confirm(incidents, now) {
@@ -94372,21 +94380,18 @@ var Watcher = class {
       this.page(this.channel("agent-confirm", now), incidents, now);
       return;
     }
-    const deadline = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 6e4;
+    const fresh = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 6e4;
     for (const inc of incidents) {
       inc.status = "confirming";
-      inc.deadline = deadline;
+      inc.deadline ??= fresh;
     }
     this.background(
-      this.drop(incidents, deadline).then((receipt) => {
+      this.drop(incidents, true).then((receipt) => {
         const open5 = incidents.filter((i6) => i6.status === "confirming");
         if (open5.length === 0) return;
         if (receipt === "turn") {
-          for (const i6 of open5) {
-            i6.status = "waiting";
-            i6.deadline = deadline;
-          }
-          this.d.log(`the session took ${open5.length} alert(s); deciding by ${new Date(deadline).toISOString()}`);
+          for (const i6 of open5) i6.status = "waiting";
+          this.d.log(`the session took ${open5.length} alert(s); deciding by ${new Date(Math.min(...open5.map((i6) => i6.deadline))).toISOString()}`);
           return;
         }
         this.d.log(`the session did not take ${open5.length} alert(s) (receipt ${receipt}); paging`);
@@ -94395,8 +94400,8 @@ var Watcher = class {
     );
   }
   /** Drops a watch item for the session; a drop that fails (a full disk, say) is a receipt of `none`, so the caller phones. */
-  drop(incidents, deadline) {
-    return this.d.deliver(this.draft("alert", incidents, deadline)).catch((error64) => {
+  drop(incidents, withDeadlines = false) {
+    return this.d.deliver(this.draft("alert", incidents, withDeadlines)).catch((error64) => {
       this.d.log(`the watch item for the session could not be dropped: ${error64.message}`);
       return "none";
     });
@@ -94478,7 +94483,7 @@ var Watcher = class {
     const inc = Object.values(this.state.incidents).find((i6) => i6.id === d5.id);
     const say = (msg) => this.d.log(`decision ${d5.action} ${d5.id} by ${d5.by}: ${msg}`);
     if (inc === void 0) return say("no such incident");
-    if (d5.action === "escalate" && d5.by === "person" && CLOSED.has(inc.status)) {
+    if (d5.action === "escalate" && d5.by === "person" && (CLOSED.has(inc.status) || inc.status === "paged")) {
       say(`was ${inc.status}; paging now`);
       return this.page(this.channel("wake", now), [inc], now);
     }
@@ -94609,6 +94614,10 @@ async function nightWatch(positional2, flags, deps) {
     if (error64 instanceof Interrupted) {
       log3("interrupted; exiting");
       return 130;
+    }
+    if (error64 instanceof Error) {
+      error64.message = redactor3.apply(error64.message);
+      error64.stack = redactor3.apply(String(error64.stack));
     }
     throw error64;
   }

@@ -162,6 +162,13 @@ export class Watcher {
     } catch (error) {
       // The pollers turn every transport and parse failure into a SourceError; anything else is a bug and stops the run.
       if (!(error instanceof SourceError)) throw error;
+      // A read that failed says nothing about what is missing: start the count again, so an outage between a miss and the
+      // alert's return cannot read as "missing for RESOLVE_MS" and phone again for an alert that never cleared.
+      for (const inc of Object.values(this.state.incidents)) {
+        if (inc.source !== s.name) continue;
+        delete inc.missing;
+        delete inc.missingSince;
+      }
       const st = this.sourceState(s.name);
       st.failures += 1;
       st.lastError = error.message;
@@ -193,7 +200,7 @@ export class Watcher {
     if (old?.missingSince !== undefined && now - old.missingSince >= RESOLVE_MS) this.resolve(old, old.missingSince);
     // While it fires, a sighting is the same incident (up to dedupeHours across a gap in the reads);
     // once it has cleared, only within the re-arm time: a cleared wake that fires again phones again.
-    if (old !== undefined && (old.firing ? now - old.lastSeen <= this.d.config.dedupeHours * 3_600_000 : now - old.clearedAt! <= this.d.config.rearmMinutes * 60_000)) {
+    if (old !== undefined && (old.firing ? now - old.lastSeen <= this.d.config.dedupeHours * 3_600_000 : now - old.clearedAt! <= this.d.config.classes[old.class].rearmMinutes * 60_000)) {
       const refired = !old.firing;
       old.lastSeen = now;
       old.firing = true;
@@ -245,8 +252,11 @@ export class Watcher {
     this.d.log(`incident ${inc.id}: resolved at the source`);
     // An agent-confirm alert that clears before anyone decides is not worth a call: it waits for the morning.
     if (inc.class === "agent-confirm" && (inc.status === "confirming" || inc.status === "waiting")) {
+      // Its deadline stays: a re-fire goes back to the session with the time it had, so a flap never pushes the call back.
+      const deadline = inc.deadline!;
       this.list(inc, now);
       inc.autoListed = true;
+      inc.deadline = deadline;
     }
   }
 
@@ -287,9 +297,9 @@ export class Watcher {
     };
   }
 
-  private draft(event: WatchEvent, incidents: readonly Incident[], deadline?: number): WatchDraft {
+  private draft(event: WatchEvent, incidents: readonly Incident[], withDeadlines = false): WatchDraft {
     const ev = incidents.every((i) => i.name === SOURCE_DOWN) ? "source-down" : event;
-    return { event: ev, entries: incidents.slice(0, ENTRIES_MAX).map((i) => this.entry(i, deadline)), more: Math.max(0, incidents.length - ENTRIES_MAX), config: this.d.configPath };
+    return { event: ev, entries: incidents.slice(0, ENTRIES_MAX).map((i) => this.entry(i, withDeadlines ? i.deadline : undefined)), more: Math.max(0, incidents.length - ENTRIES_MAX), config: this.d.configPath };
   }
 
   /** Hands agent-confirm alerts to the session; phones when it does not start a turn for them. */
@@ -300,22 +310,20 @@ export class Watcher {
       this.page(this.channel("agent-confirm", now), incidents, now);
       return;
     }
-    const deadline = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 60_000;
+    const fresh = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 60_000;
     for (const inc of incidents) {
       inc.status = "confirming";
-      inc.deadline = deadline;
+      // A new alert gets the full window; one back from the morning list keeps its first deadline.
+      inc.deadline ??= fresh;
     }
     this.background(
-      this.drop(incidents, deadline).then((receipt) => {
+      this.drop(incidents, true).then((receipt) => {
         // A decision may have closed some while the drop waited.
         const open = incidents.filter((i) => i.status === "confirming");
         if (open.length === 0) return;
         if (receipt === "turn") {
-          for (const i of open) {
-            i.status = "waiting";
-            i.deadline = deadline;
-          }
-          this.d.log(`the session took ${open.length} alert(s); deciding by ${new Date(deadline).toISOString()}`);
+          for (const i of open) i.status = "waiting";
+          this.d.log(`the session took ${open.length} alert(s); deciding by ${new Date(Math.min(...open.map((i) => i.deadline!))).toISOString()}`);
           return;
         }
         this.d.log(`the session did not take ${open.length} alert(s) (receipt ${receipt}); paging`);
@@ -325,8 +333,8 @@ export class Watcher {
   }
 
   /** Drops a watch item for the session; a drop that fails (a full disk, say) is a receipt of `none`, so the caller phones. */
-  private drop(incidents: readonly Incident[], deadline?: number): Promise<Receipt> {
-    return this.d.deliver!(this.draft("alert", incidents, deadline)).catch((error: unknown): Receipt => {
+  private drop(incidents: readonly Incident[], withDeadlines = false): Promise<Receipt> {
+    return this.d.deliver!(this.draft("alert", incidents, withDeadlines)).catch((error: unknown): Receipt => {
       this.d.log(`the watch item for the session could not be dropped: ${(error as Error).message}`);
       return "none";
     });
@@ -414,8 +422,8 @@ export class Watcher {
     const inc = Object.values(this.state.incidents).find((i) => i.id === d.id);
     const say = (msg: string): void => this.d.log(`decision ${d.action} ${d.id} by ${d.by}: ${msg}`);
     if (inc === undefined) return say("no such incident");
-    // The person's escalate reopens even a closed incident: a demote or ack (an agent's, or an earlier one) never stands in the person's way.
-    if (d.action === "escalate" && d.by === "person" && CLOSED.has(inc.status)) {
+    // The person's escalate reopens even a closed incident, and phones again for one already paged: a demote or ack (an agent's, or an earlier one) never stands in the person's way.
+    if (d.action === "escalate" && d.by === "person" && (CLOSED.has(inc.status) || inc.status === "paged")) {
       say(`was ${inc.status}; paging now`);
       return this.page(this.channel("wake", now), [inc], now);
     }

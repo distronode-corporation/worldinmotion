@@ -24,7 +24,7 @@ describe("parseConfig", () => {
     expect(c.phone.call).toEqual({ attempts: 20, intervalSeconds: 120, ringSeconds: 45, pressWindowSeconds: 120, amdTimeoutSeconds: 15, finalSms: true });
     expect(c.phone.message).toBe(DEFAULT_MESSAGE);
     expect(c.phone.smsFrom).toBeUndefined();
-    expect(c.classes["agent-confirm"]).toEqual({ channel: "sms", quietChannel: "call", ackWindowMinutes: 10 });
+    expect(c.classes["agent-confirm"]).toEqual({ channel: "sms", quietChannel: "call", ackWindowMinutes: 10, rearmMinutes: 15 });
   });
 
   it("keeps what the config sets", () => {
@@ -123,7 +123,8 @@ describe("the watcher's settings", () => {
     expect(c.sources).toEqual([]);
     expect(c.rules).toEqual([]);
     expect(c.schedules).toEqual([]);
-    expect([c.dedupeHours, c.tickSeconds, c.rearmMinutes]).toEqual([24, 5, 15]);
+    expect([c.dedupeHours, c.tickSeconds]).toEqual([24, 5]);
+    expect([c.classes.wake.rearmMinutes, c.classes["agent-confirm"].rearmMinutes, c.classes.morning.rearmMinutes]).toEqual([2, 15, 15]);
     expect(c.session).toBeUndefined();
   });
 

@@ -73,6 +73,8 @@ const PhoneConfig = z.strictObject({
   call: CallConfig.prefault({}),
 });
 
+/** Minutes after it clears within which the same alert firing again is still the same incident. */
+const rearm = (fallback: number) => z.number().int().min(0).max(1440).default(fallback);
 const PageClass = z.strictObject({ channel: z.enum(CHANNELS), quietChannel: z.enum(CHANNELS).optional() });
 
 /** `HH:MM`, 24-hour. */
@@ -150,9 +152,11 @@ const ConfigSchema = z.strictObject({
   secrets: z.array(SourceConfig).min(1, "must list at least one secret source").max(8),
   phone: PhoneConfig,
   classes: z.strictObject({
-    wake: PageClass,
-    "agent-confirm": PageClass.extend({ ackWindowMinutes: z.number().int().min(1).max(60).default(10) }),
-    morning: z.strictObject({ channel: z.literal("session") }),
+    // A wake re-arms fast: a second real event minutes after the first cleared must phone again;
+    // 2 minutes, not 0, so an alert flapping at the resolve threshold does not phone on every flap.
+    wake: PageClass.extend({ rearmMinutes: rearm(2) }),
+    "agent-confirm": PageClass.extend({ ackWindowMinutes: z.number().int().min(1).max(60).default(10), rearmMinutes: rearm(15) }),
+    morning: z.strictObject({ channel: z.literal("session"), rearmMinutes: rearm(15) }),
   }),
   /** The session on this device that judges agent-confirm alerts and gets the scheduled prompts. */
   session: z.strictObject({ to: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}@[a-z0-9][a-z0-9-]{0,31}$/, "must be a session address name@device"), receiptSeconds: z.number().int().min(10).max(300).default(60) }).optional(),
@@ -177,8 +181,6 @@ const ConfigSchema = z.strictObject({
   health: z.strictObject({ pingUrlSecret: SecretName, everySeconds: z.number().int().min(60).max(3600).default(300) }).optional(),
   /** A firing alert seen again within this many hours of its last sighting is the same incident. */
   dedupeHours: z.number().int().min(1).max(168).default(24),
-  /** An alert that fires again within this many minutes of clearing is the same incident; later, a new one that pages again. */
-  rearmMinutes: z.number().int().min(1).max(1440).default(15),
   tickSeconds: z.number().int().min(1).max(60).default(5),
 });
 

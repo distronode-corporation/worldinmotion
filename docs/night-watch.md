@@ -96,14 +96,13 @@ request is made. The file holds secret **names** only.
 | `secrets` | where secret names are looked up, in order: `env` (optional `prefix`), `gsm` (runs `gcloud secrets versions access` with your own login), `keychain` (macOS only, `service`; see Secrets) | required |
 | `sources[]` | up to 16; see Sources | none |
 | `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted | none |
-| `classes` | each class's `channel` (`call`, `sms`, `both`, `session`) and optional `quietChannel` for quiet hours; agent-confirm's `ackWindowMinutes` (1 to 60) | required |
+| `classes` | each class's `channel` (`call`, `sms`, `both`, `session`) and optional `quietChannel` for quiet hours; agent-confirm's `ackWindowMinutes` (1 to 60); each class's `rearmMinutes` (0 to 1440: wake 2, the others 15), see What happens to an alert | required |
 | `session.to` | the agent session on this device that confirms alerts and gets the prompts; `receiptSeconds` (10 to 300) | none, so agent-confirm alerts page at once |
 | `phone` | the provider, the caller id, the secret names and the call schedule ([packages/nightwatch](../packages/nightwatch/README.md)) | required |
 | `quietHours` | a local window (it may cross midnight) in which `quietChannel` replaces `channel` | none |
 | `schedules[]` | up to 8 prompts, each sent once a day at `at` local time, within `windowHours` (1 to 12, default 4), with the morning list unless `include` is `none` | none |
 | `health` | a URL (from a secret) fetched every `everySeconds` (60 to 3600, default 300) while every source is up: a dead man's switch | none |
 | `dedupeHours` | while an alert fires, a sighting within this many hours of the last one (across a gap in the reads) is the same incident | 24 |
-| `rearmMinutes` | an alert that cleared and fires again within this many minutes (1 to 1440) is the same incident; later, it is a new one and pages again | 15 |
 | `tickSeconds` | how often the watcher makes a pass | 5 |
 
 ### Sources
@@ -164,8 +163,12 @@ An alert is keyed by its source and all its labels. A new one opens an incident 
 id (`wim night-watch status` lists them). While it keeps firing it is the same incident and does
 nothing new. It resolves after three successful reads of its source without it, spanning at least
 5 minutes, so one poll that misses it does not close it; an alert seen again after missing that
-long cleared in between. Once cleared, the same alert firing again within `rearmMinutes` is still
-the same incident; after that it is a new incident and acts again, a wake included.
+long cleared in between; a failed read starts that count again, so an outage does not count as
+missing. Once cleared, the same alert firing again within its class's `rearmMinutes` is still the
+same incident; after that it is a new incident and acts again. A wake re-arms after 2 minutes, so
+a second real event phones even minutes after the first cleared, while an alert flapping right at
+the resolve threshold (off just long enough to resolve, back a minute later) phones once, not on
+every flap; the others re-arm after 15.
 
 - **wake**: pages on `channel` (or `quietChannel` in quiet hours). `both` texts, then calls; a
   text that fails falls back to a call. The session, if one is configured, gets the alert too,
@@ -175,7 +178,8 @@ the same incident; after that it is a new incident and acts again, a wake includ
   until the deadline, then pages. When the item is held quiet, not taken in time, or there is no
   session, it pages at once (a drop that fails, on a full disk say, counts as not taken). An alert
   that clears at the source before anyone decides goes to the morning list instead; if it fires
-  again within `rearmMinutes`, it goes back to the session.
+  again within `rearmMinutes`, it goes back to the session with its first deadline, so a flapping
+  alert cannot push the page back.
 - **morning**: joins the morning list, sent with the next scheduled prompt and then cleared.
 
 One call runs at a time. An alert that pages while a call is ringing rides on that call, and is
@@ -194,7 +198,7 @@ call), is paged on the first pass.
 within one tick:
 
 - `escalate` (anyone): phones now, as a wake. The person's escalate also reopens an incident that
-  was demoted, listed or acknowledged; an agent's does not.
+  was demoted, listed or acknowledged, and phones again for one already paged; an agent's does not.
 - `demote` (moves it to the morning list) and `ack` (handled): from an agent, only for an
   agent-confirm incident no call has started for. An agent can never silence a wake.
 - `ack` from the person, at a terminal with no agent's variables: closes any incident, and stops a

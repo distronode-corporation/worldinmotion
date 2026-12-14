@@ -389,6 +389,21 @@ describe("Watcher: incidents over time", () => {
     await h.pass();
     expect(h.incident("Disk").source).toBe("am");
   });
+
+  it("a failed poll restarts only its own source's missing counts", async () => {
+    const set = new WebhookSet("am", 60 * 60_000);
+    const h = harness({
+      config: { sources: [{ type: "prometheus", name: "prom", url: PROM, intervalSeconds: 15, downAfter: 5 }, { type: "alertmanager-webhook", name: "am", listen: "127.0.0.1:9096", tokenSecret: "AM" }] },
+      webhooks: new Map([["am", set]]),
+    });
+    set.apply({ version: "4", status: "firing", receiver: "x", alerts: [{ status: "firing", labels: { alertname: "Disk", severity: "warning" } }] }, h.clock.t);
+    await h.pass();
+    set.apply({ version: "4", status: "resolved", receiver: "x", alerts: [{ status: "resolved", labels: { alertname: "Disk", severity: "warning" } }] }, h.clock.t);
+    h.failProm(503);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("Disk").missing).toBe(1);
+  });
 });
 
 describe("Watcher: pages", () => {
@@ -756,5 +771,93 @@ describe("Watcher: a required heartbeat alert", () => {
     h.advance(15_000);
     await h.pass();
     expect(h.incident(SOURCE_DOWN).firing).toBe(false);
+  });
+});
+
+describe("Watcher: re-arm, flaps and outages (verify pass)", () => {
+  // A minute-by-minute run: one poll a minute, as a real source.
+  const minutes = async (h: ReturnType<typeof harness>, n: number): Promise<void> => {
+    for (let i = 0; i < n; i++) {
+      h.advance(60_000);
+      await h.pass();
+    }
+  };
+  const presses = Array.from({ length: 30 }, () => [PRESSED]);
+  const minutely = { sources: [{ type: "prometheus", name: "prom", url: PROM, intervalSeconds: 60, downAfter: 2, downClass: "agent-confirm" }] };
+
+  it("G4: phones again for a second wake 11 minutes after the first, though the default re-arm is 15 for other classes", async () => {
+    const h = harness({ scenarios: presses, config: minutely });
+    h.fire([{ alertname: "WakeRoot" }]);
+    await minutes(h, 1);
+    h.fire([]);
+    await minutes(h, 11);
+    h.fire([{ alertname: "WakeRoot" }]);
+    await minutes(h, 3);
+    expect(h.provider.calls).toHaveLength(2);
+  });
+
+  it("G2: a wake flapping 6 minutes off and 4 on for 3 hours phones once (the 2-minute wake re-arm)", async () => {
+    const h = harness({ scenarios: presses, config: minutely });
+    h.fire([{ alertname: "WakeRoot" }]);
+    await minutes(h, 1);
+    for (let k = 0; k < 18; k++) {
+      h.fire([]);
+      await minutes(h, 6);
+      h.fire([{ alertname: "WakeRoot" }]);
+      await minutes(h, 4);
+    }
+    expect(h.provider.calls).toHaveLength(1);
+    expect(Object.values(h.w.state.incidents)).toHaveLength(1);
+  });
+
+  it("G3: an outage between one missed read and the alert's return does not phone again", async () => {
+    const h = harness({ scenarios: presses, config: minutely });
+    h.fire([{ alertname: "WakeRoot" }]);
+    await minutes(h, 1);
+    h.fire([]);
+    await minutes(h, 1);
+    expect(h.incident("WakeRoot").missing).toBe(1);
+    h.fire([{ alertname: "WakeRoot" }]);
+    h.failProm(503);
+    await minutes(h, 20);
+    expect(h.incident("WakeRoot").missing).toBeUndefined();
+    h.failProm(undefined);
+    await minutes(h, 5);
+    // One call for the wake, one for the source-down alert of class agent-confirm (a text), none again for the wake.
+    expect(h.provider.calls).toHaveLength(1);
+    expect(h.incident("WakeRoot")).toMatchObject({ status: "acked", firing: true });
+  });
+
+  it("G6: an agent-confirm alert flapping 3 on and 6 off is paged at its first deadline, not pushed back by each flap", async () => {
+    const h = harness({ config: minutely });
+    const first = h.clock.t + 60_000;
+    for (let k = 0; k < 4; k++) {
+      h.fire([{ alertname: "Db" }]);
+      await minutes(h, 3);
+      h.fire([]);
+      await minutes(h, 6);
+    }
+    expect(h.provider.sms).toHaveLength(1);
+    expect(h.drops.length).toBeGreaterThan(1);
+    // Every drop carried the first deadline.
+    expect(new Set(h.drops.map((d) => d.entries[0]!.deadline))).toEqual(new Set([first + 10 * 60_000]));
+  });
+
+  it("lets the person escalate an incident already paged, and not an agent", async () => {
+    const h = harness({ scenarios: [[NO_ANSWER], [PRESSED]], config: { phone: { call: { attempts: 1, finalSms: false } }, classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
+    h.fire([{ alertname: "WakeDisk" }]);
+    await h.pass();
+    const id = h.incident("WakeDisk").id;
+    expect(h.incident("WakeDisk").status).toBe("paged");
+    await h.decide({ action: "escalate", id, by: "agent" });
+    h.advance(5_000);
+    await h.pass();
+    expect(h.lines).toContain(`decision escalate ${id} by agent: already paged`);
+    await h.decide({ action: "escalate", id, by: "person" });
+    h.advance(5_000);
+    await h.pass();
+    expect(h.lines).toContain(`decision escalate ${id} by person: was paged; paging now`);
+    expect(h.provider.calls).toHaveLength(2);
+    expect(h.incident("WakeDisk").status).toBe("acked");
   });
 });

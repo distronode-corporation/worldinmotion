@@ -233,6 +233,15 @@ describe("test-sms", () => {
     const b = setup();
     b.provider.sendSms = () => Promise.reject(new TypeError("bug"));
     await expect(nightWatch(["test-sms", "nw.json"], NO_FLAGS, b.deps)).rejects.toThrow("bug");
+    // A bug's error that quotes a secret is masked before it goes on; something thrown that is not an Error passes as is.
+    const c = setup();
+    c.provider.sendSms = (to) => Promise.reject(new TypeError(`bug with ${to}`));
+    const thrown = (await nightWatch(["test-sms", "nw.json"], NO_FLAGS, c.deps).catch((e: unknown) => e)) as Error;
+    expect(thrown.message).toBe("bug with [redacted]");
+    expect(thrown.stack).not.toContain(FAKE_TO);
+    const d = setup();
+    d.provider.sendSms = () => Promise.reject("plain");
+    await expect(nightWatch(["test-sms", "nw.json"], NO_FLAGS, d.deps)).rejects.toBe("plain");
   });
 });
 
