@@ -157,6 +157,12 @@ wim alerts serve --to <session@device | #room> [--listen 127.0.0.1:9095] [--min-
 wim alerts test [--url http://127.0.0.1:9095] [--token-env WIM_ALERTS_TOKEN]
 ```
 
+### `wim night-watch`
+
+```text
+wim night-watch preflight|test-call|test-sms <config.json> [--dry-run] [--attempts N] [--summary <text>]
+```
+
 ### `wim recover`
 
 ```text
@@ -237,11 +243,13 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--any` | wait-idle | end the wait when any one address finishes, not all |
 | `--as` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | run as this session name instead of the command's default (`cli`, `bot`, `ci`, `alerts`, `a2a`, ...) |
 | `--ask-gui` | agent, signer | signer: ask for the passphrase in a dialog of its own |
+| `--attempts` | night-watch | night-watch test-call: how many calls to place before the final SMS (default 2, 1 to 60) |
 | `--auth` | agent | agent init: how the privileged runner signs in to Anthropic, `api-key` or `wif` (Workload Identity Federation) |
 | `--auto` | invite | invite: admit the first device that uses the code, with no comparison code (for an unattended machine you control); never trusts it |
 | `--budget` | test | test: a time limit for the whole run, in whole seconds (1 to 86400) |
 | `--config` | agent | agent runner: the runner's own config file |
 | `--device` | held, peers | held clear: the sending device, by id or name; peers forget: forget every offline session of this device |
+| `--dry-run` | night-watch | night-watch test-call, test-sms: resolve the secrets and print what would be sent; no call, no SMS, no provider request |
 | `--environment` | ci | ci allow: take only notices from jobs in this deployment environment (on GitLab, a protected one) |
 | `--event` | ci | ci allow (GitHub): the events a rule takes, comma-separated; `pull_request_target` and `workflow_run` are refused unless named |
 | `--exp` | invite | invite: how long the code stays valid (default 1h) |
@@ -282,6 +290,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--service` | agent | agent doctor: the systemd unit to check (default `wim-agent.service`) |
 | `--session` | history | history: only this session's items |
 | `--sudoers` | agent | agent doctor: the sudoers file to check |
+| `--summary` | night-watch | night-watch test-call, test-sms: the line said or texted after the opening message |
 | `--tag` | ci | ci allow: the tag a rule takes; a pattern may end in one `*` |
 | `--take` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | with `--as`: take over an offline session of this device that holds the name, with its queue, held items and leases |
 | `--text` | ci | ci notify: the notice's text |
