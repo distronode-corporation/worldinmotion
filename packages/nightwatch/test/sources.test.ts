@@ -33,6 +33,18 @@ describe("fold and normalize", () => {
     const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`l${i}`, "v"]));
     expect(Object.keys(normalize("p", "X", "", many, "").labels)).toHaveLength(32 + 3);
   });
+
+  it("keys on every label, past the display limit and in any order", () => {
+    const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`l${String(i).padStart(2, "0")}`, "v"]));
+    const one = normalize("h", "X", "", { ...many, id: "1" }, "");
+    const two = normalize("h", "X", "", { ...many, id: "2" }, "");
+    expect(one.key).not.toBe(two.key);
+    expect(Object.keys(one.labels)).toHaveLength(32 + 3);
+    const reversed = Object.fromEntries(Object.entries({ ...many, id: "1" }).reverse());
+    const back = normalize("h", "X", "", reversed, "");
+    expect(back.key).toBe(one.key);
+    expect(back.labels).toEqual(one.labels);
+  });
 });
 
 describe("pointer", () => {
@@ -78,6 +90,8 @@ describe("pollPrometheus", () => {
       [new TypeError("fetch failed"), "unreachable: TypeError: fetch failed"],
       [{ status: 503 }, "HTTP 503"],
       [{ body: "x".repeat(MAX_BODY + 1) }, `the response is over ${MAX_BODY} bytes`],
+      // Counted in bytes, not characters: two bytes each.
+      [{ body: "é".repeat(MAX_BODY / 2 + 1) }, `the response is over ${MAX_BODY} bytes`],
       [{ body: "<html>" }, "the response is not JSON"],
       [{ body: JSON.stringify({ status: "error" }) }, "the response is not a Prometheus alerts answer"],
       [{ body: JSON.stringify({ status: "success", data: { alerts: {} } }) }, "the response is not a Prometheus alerts answer"],
@@ -89,6 +103,18 @@ describe("pollPrometheus", () => {
       expect(got).toBeInstanceOf(SourceError);
       expect((got as Error).message).toBe(message);
     }
+    // A token a header cannot carry is refused by name before any request; a transport error that
+    // quotes the token has it masked, so neither reaches the log or state.json.
+    const bad = fakeFetch([{ body: promBody([]) }]);
+    const odd = (): Promise<string> => Promise.resolve("tok-1234\nsecret-part");
+    await expect(pollPrometheus("prom", "https://p.example/", "PROM_TOKEN", { fetch: bad.fetch, secret: odd })).rejects.toThrow(/^the secret PROM_TOKEN is not a bearer token a header can carry$/);
+    expect(bad.sent).toEqual([]);
+    const quoting = fakeFetch([new TypeError("invalid header Bearer tok-abcdef")]);
+    const tok = (): Promise<string> => Promise.resolve("tok-abcdef");
+    await expect(pollPrometheus("prom", "https://p.example/", "PROM_TOKEN", { fetch: quoting.fetch, secret: tok })).rejects.toThrow(/^unreachable: TypeError: invalid header Bearer \[redacted\]$/);
+    // A response with no body at all reads as empty.
+    const empty = (() => Promise.resolve(new Response(null, { status: 204 }))) as unknown as typeof fetch;
+    await expect(pollPrometheus("prom", "https://p.example/", undefined, { fetch: empty, secret })).rejects.toThrow("the response is not JSON");
   });
 });
 
@@ -149,6 +175,24 @@ describe("WebhookSet", () => {
     expect(set.apply(payload("resolved", [{ status: "resolved", labels: { alertname: "A", severity: "warning" } }]), 600)).toBe(1);
     expect(set.current(700).map((a) => a.name)).toEqual([""]);
     expect(set.current(1001)).toEqual([]);
+  });
+
+  it(`holds at most ${MAX_SOURCE_ALERTS}: new ones past it are dropped and logged, refreshes and resolutions still apply`, () => {
+    const logs: string[] = [];
+    const set = new WebhookSet("am", 60_000, (l) => logs.push(l));
+    const firing = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ status: "firing", labels: { alertname: `A${from + i}` } }));
+    expect(set.apply(payload("firing", firing(MAX_SOURCE_ALERTS + 1)), 0)).toBe(MAX_SOURCE_ALERTS + 1);
+    expect(set.current(0)).toHaveLength(MAX_SOURCE_ALERTS);
+    expect(logs).toEqual([`source am: ${MAX_SOURCE_ALERTS} alerts held already; 1 new firing alert(s) dropped`]);
+    set.apply(payload("firing", [...firing(1), { status: "resolved", labels: { alertname: "A1" } }]), 10);
+    expect(set.current(10)).toHaveLength(MAX_SOURCE_ALERTS - 1);
+    expect(logs).toHaveLength(1);
+    // With room again, a new one goes in; with no log, the drop is silent.
+    set.apply(payload("firing", firing(2, 1000)), 20);
+    expect(set.current(20)).toHaveLength(MAX_SOURCE_ALERTS);
+    const quiet = new WebhookSet("q", 60_000);
+    quiet.apply(payload("firing", firing(MAX_SOURCE_ALERTS + 1)), 0);
+    expect(quiet.current(0)).toHaveLength(MAX_SOURCE_ALERTS);
   });
 });
 

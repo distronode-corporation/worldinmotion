@@ -33,25 +33,32 @@ export function fold(text: string, max: number): string {
   return one.length > max ? `${one.slice(0, max - 3)}...` : one;
 }
 
-/** A normalized alert from raw fields. The key is the source and every label, sorted, hashed. */
+/**
+ * A normalized alert from raw fields. The key is the source and every label, sorted, hashed: all of
+ * them, so two alerts that differ only past the LABELS_MAX kept for display (an http-json item's
+ * `id`, say) stay two, and the order a source lists labels in never matters.
+ */
 export function normalize(source: string, name: string, severity: string, rawLabels: Readonly<Record<string, unknown>>, summary: string, value?: number, since?: number): Alert {
-  const labels: Record<string, string> = {};
-  for (const [k, v] of Object.entries(rawLabels).slice(0, LABELS_MAX)) {
+  const all: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawLabels)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) || typeof v !== "string") continue;
-    labels[k] = fold(v, LABEL_MAX);
+    all[k] = fold(v, LABEL_MAX);
   }
-  labels["alertname"] = fold(name, LABEL_MAX);
-  labels["severity"] = fold(severity, LABEL_MAX);
-  labels["source"] = source;
-  const sorted = Object.keys(labels)
+  all["alertname"] = fold(name, LABEL_MAX);
+  all["severity"] = fold(severity, LABEL_MAX);
+  all["source"] = source;
+  const sorted = Object.keys(all)
     .sort()
-    .map((k) => [k, labels[k]]);
+    .map((k): [string, string] => [k, all[k]!]);
   const key = createHash("sha256").update(JSON.stringify(sorted)).digest("hex").slice(0, 32);
+  // The three fixed labels are always kept; the rest fill the display limit in name order.
+  const fixed = new Set(["alertname", "severity", "source"]);
+  const labels = Object.fromEntries([...sorted.filter(([k]) => !fixed.has(k)).slice(0, LABELS_MAX), ...sorted.filter(([k]) => fixed.has(k))]);
   return {
     key,
     source,
-    name: labels["alertname"],
-    severity: labels["severity"],
+    name: all["alertname"],
+    severity: all["severity"],
     labels,
     summary: fold(summary, SOURCE_SUMMARY_MAX),
     ...(value !== undefined && Number.isFinite(value) ? { value } : {}),
@@ -87,20 +94,50 @@ function capped(name: string, alerts: Alert[], log?: (msg: string) => void): Ale
   return alerts.slice(0, MAX_SOURCE_ALERTS);
 }
 
+/** A response body as text, counting bytes as they arrive: one past MAX_BODY is cancelled, unread. */
+async function readCapped(res: Response): Promise<string> {
+  if (res.body === null) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY) {
+      await reader.cancel();
+      throw new SourceError(`the response is over ${MAX_BODY} bytes`);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 /** One GET with an optional bearer token: the parsed JSON body, or a SourceError. */
 async function getJson(url: string, bearerSecret: string | undefined, deps: PollDeps): Promise<unknown> {
   const headers: Record<string, string> = { accept: "application/json" };
-  if (bearerSecret !== undefined) headers["authorization"] = `Bearer ${await deps.secret(bearerSecret)}`;
-  let res: Response;
+  let token: string | undefined;
+  if (bearerSecret !== undefined) {
+    token = await deps.secret(bearerSecret);
+    // fetch quotes a header value it refuses in its error, and that error is logged and saved in
+    // state: a token a header cannot carry is refused here, by name only.
+    if (!/^[\x21-\x7e]+$/.test(token)) throw new SourceError(`the secret ${bearerSecret} is not a bearer token a header can carry`);
+    headers["authorization"] = `Bearer ${token}`;
+  }
   let text: string;
   try {
-    res = await deps.fetch(url, { headers, signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
-    text = await res.text();
+    const res = await deps.fetch(url, { headers, signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
+    // An error's body is never read; a body is read only up to MAX_BODY bytes, then dropped.
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new SourceError(`HTTP ${res.status}`);
+    }
+    text = await readCapped(res);
   } catch (error) {
-    throw new SourceError(`unreachable: ${(error as Error).name}: ${(error as Error).message}`);
+    if (error instanceof SourceError) throw error;
+    const said = `${(error as Error).name}: ${(error as Error).message}`;
+    throw new SourceError(`unreachable: ${token === undefined ? said : said.split(token).join("[redacted]")}`);
   }
-  if (!res.ok) throw new SourceError(`HTTP ${res.status}`);
-  if (text.length > MAX_BODY) throw new SourceError(`the response is over ${MAX_BODY} bytes`);
   try {
     return JSON.parse(text);
   } catch {
@@ -161,21 +198,30 @@ export class WebhookSet {
   private readonly firing = new Map<string, { alert: Alert; heard: number }>();
   readonly name: string;
   private readonly staleMs: number;
+  private readonly log: ((msg: string) => void) | undefined;
 
-  constructor(name: string, staleMs: number) {
+  constructor(name: string, staleMs: number, log?: (msg: string) => void) {
     this.name = name;
     this.staleMs = staleMs;
+    this.log = log;
   }
 
-  /** Applies one parsed payload. Returns how many alerts it named. */
+  /**
+   * Applies one parsed payload. Returns how many alerts it named. The set holds at most
+   * MAX_SOURCE_ALERTS: a new firing alert past that is dropped and counted (`log`), while a resolved
+   * one or a refresh of one already held always applies.
+   */
   apply(payload: unknown, now: number): number | undefined {
     const parsed = WebhookSchema.safeParse(payload);
     if (!parsed.success) return undefined;
+    let dropped = 0;
     for (const a of parsed.data.alerts) {
       const alert = normalize(this.name, a.labels["alertname"] ?? "", a.labels["severity"] ?? "", a.labels, a.annotations["summary"] ?? "", undefined, a.startsAt === undefined ? undefined : Date.parse(a.startsAt));
       if (a.status === "resolved") this.firing.delete(alert.key);
-      else this.firing.set(alert.key, { alert, heard: now });
+      else if (this.firing.has(alert.key) || this.firing.size < MAX_SOURCE_ALERTS) this.firing.set(alert.key, { alert, heard: now });
+      else dropped++;
     }
+    if (dropped > 0) this.log?.(`source ${this.name}: ${MAX_SOURCE_ALERTS} alerts held already; ${dropped} new firing alert(s) dropped`);
     return parsed.data.alerts.length;
   }
 

@@ -351,7 +351,7 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
     const webhooks = new Map<string, WebhookSet>();
     for (const s of config.sources) {
       if (s.type !== "alertmanager-webhook") continue;
-      const set = new WebhookSet(s.name, s.staleMinutes * 60_000);
+      const set = new WebhookSet(s.name, s.staleMinutes * 60_000, log);
       let tls: { cert: string; key: string } | undefined;
       if (s.tls !== undefined) {
         try {
