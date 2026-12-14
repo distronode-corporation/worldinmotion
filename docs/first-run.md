@@ -303,8 +303,8 @@ session. Then, in another terminal on each machine:
 wim ping --all
 ```
 
-It pings every live session, and each device's client answers with a pong by itself (no agent,
-no inbox). A pong proves both directions between the two devices, encryption included, so three
+It pings every session the relay lists as connected, and each device's client answers with a pong
+by itself (no agent, no inbox); each row reads `answered`, `silent` or `unknown`. A pong proves both directions between the two devices, encryption included, so three
 machines that each print `both directions ok` for the other two have tested all six routes.
 
 To test real messages as well, send to the other two from each machine and wait for the

@@ -15,6 +15,7 @@ import { pauseEnd, pauseRule } from "./breaker.ts";
 import { ClientError, heldSendLine, MeshSession, prekeyNote, type PeerRow, type SendOutcome, type SessionOptions } from "./client.ts";
 import { HISTORY_MAX, renderForAgent } from "./history.ts";
 import { setFields } from "./heldsets.ts";
+import { PING, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { isStalePeer, peerLine } from "./render.ts";
 import { ForgottenList, isForgotten } from "./forgotten.ts";
 import { POINTER_LEVELS, type Ancestor } from "./ancestry.ts";
@@ -53,7 +54,11 @@ const Status = z.enum(RESULT_STATUSES);
  * as zod; the advertised JSON Schema is derived from it, with bounds from the protocol's LIMITS.
  */
 const PUBLIC = {
-  peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones.", input: z.object({ all: z.boolean().optional() }) },
+  peers: {
+    description:
+      "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
+    input: z.object({ all: z.boolean().optional(), probe: z.boolean().optional(), timeout_s: z.number().int().min(PROBE.minS).max(PROBE.mcpMaxS).optional() }),
+  },
   send: {
     description:
       "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
@@ -540,8 +545,17 @@ export class WimMcp {
       case "peers": {
         const rows = await s.listPeers();
         const forgotten = await new ForgottenList(s.mesh.forgottenPath, s.mesh.env, Date.now).read();
+        const i = a as In<"peers">;
+        if (i.probe === true) {
+          // A roll call from the agent's own session, so the relay can rate-limit it; nothing starts a turn anywhere.
+          const listed = rows.filter((p) => p.address !== s.address && (i.all === true || (!isStalePeer(p, Date.now()) && !isForgotten(p, forgotten))));
+          const waitMs = (i.timeout_s ?? PING.waitMs / 1000) * 1000;
+          const probed = await s.rollCall(probeTargets(listed), waitMs);
+          return text(probed.length === 0 ? "No other sessions to probe." : probeReport(probed, s.address, waitMs).join("\n"));
+        }
+        if (i.timeout_s !== undefined) return fail("invalid input: timeout_s: goes with probe");
         // With `all`, everything, a forgotten session marked so; else neither stale nor forgotten ones.
-        if ((a as { all?: boolean }).all === true) return text(rows.map((p) => (isForgotten(p, forgotten) ? `${peerLine(p)}  forgotten` : peerLine(p))).join("\n"));
+        if (i.all === true) return text(rows.map((p) => (isForgotten(p, forgotten) ? `${peerLine(p)}  forgotten` : peerLine(p))).join("\n"));
         return text(rows.filter((p) => !isStalePeer(p, Date.now()) && !isForgotten(p, forgotten)).map(peerLine).join("\n"));
       }
       case "send": {
