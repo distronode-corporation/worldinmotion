@@ -61,7 +61,7 @@ const PUBLIC = {
   },
   send: {
     description:
-      "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
+      "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device possibly read once its agent was shown it; advisory, and a missing read means nothing: only a recipient and relay that support it send one, and the relay drops any receipt while this session is offline). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: z.object({ to: To, text: z.string().optional(), reply_to: z.string().optional(), notify_when_idle: z.boolean().optional() }),
   },
   ask: {
@@ -72,8 +72,8 @@ const PUBLIC = {
     description: "Answer a task, message or file you received, by the id inbox showed (task_id): sends text to its sender; status (done, failed, declined or timeout) is required for a task's result and ignored for a message or file.",
     input: z.object({ task_id: z.string(), status: Status.optional(), text: z.string() }),
   },
-  inbox: { description: "Unread items; marks them read unless peek.", input: z.object({ peek: z.boolean().optional() }) },
-  wait: { description: `Block until the next item arrives ${waiting}.`, input: z.object({ timeout_s: WaitS.optional() }) },
+  inbox: { description: "Unread items; marks them read unless peek. For a message addressed to this session by name, its sender may get a read receipt (advisory) once the item is taken, so after a peek only when a later inbox takes it; none when this device turned them off or the relay does not support them.", input: z.object({ peek: z.boolean().optional() }) },
+  wait: { description: `Block until the next item arrives ${waiting}. For a message addressed to this session by name, its sender may get a read receipt (advisory); none when this device turned them off or the relay does not support them.`, input: z.object({ timeout_s: WaitS.optional() }) },
   rooms: {
     description: "Join, leave or list rooms, or read a room's history: the newest page first, its messages oldest first, and before (the cursor a page names when older messages exist) reads the page older than it.",
     input: z.object({ action: z.enum(["join", "leave", "list", "history"]), room: z.string().optional(), limit: z.number().int().min(1).max(LIMITS.roomHistoryPageMax).optional(), before: z.number().int().min(1).optional() }),
@@ -94,7 +94,7 @@ const PUBLIC = {
     input: z.object({ to: To, path: z.string().min(1), caption: z.string().optional() }),
   },
   history: {
-    description: "Past items for this session, newest last. A sent item lists each recipient's state: its newest receipt (delivered: that session took it; held, refused or expired), else the relay's answer when it was sent (routed or queued with no receipt yet, or a refusal such as unknown). Items sent by an older client list their receipts only. Nothing reports whether anyone read it.",
+    description: "Past items for this session, newest last. A sent item lists each recipient's state: its furthest receipt (delivered: that session took it; read: its agent was shown it, advisory, only for a send to name@device and only if its device reports reads; held: on that device, by its loop breaker or for its person's approval; refused or expired), else the relay's answer when it was sent (routed or queued with no receipt yet, or a refusal such as unknown). Items sent by an older client list their receipts only.",
     input: z.object({ peer: z.string().optional(), limit: z.number().int().min(1).max(HISTORY_MAX).optional(), before: z.number().int().optional() }),
   },
   rename: {
@@ -462,7 +462,17 @@ export class WimMcp {
   private linkOf(s: MeshSession): Record<string, unknown> {
     // Where the plugin's pane leaves the person's decisions: `<held>/<id>.approve|refuse`, `<dismiss>/<id>.dismiss`.
     // `decide: "signer"`: the keys are in the signer, so the pane's marks would be refused; it says where to decide.
-    return { spool: s.files.spoolDir, sid: s.sid, address: s.address, token: this.token, held: s.files.heldDir, dismiss: s.files.dismissDir, ...(s.signed ? { decide: "signer" } : {}) };
+    // `read`: where the plugin marks each item it handed into a turn, absent when this device sends no read receipts.
+    return {
+      spool: s.files.spoolDir,
+      sid: s.sid,
+      address: s.address,
+      token: this.token,
+      held: s.files.heldDir,
+      dismiss: s.files.dismissDir,
+      ...(s.sendsReads ? { read: s.files.readDir } : {}),
+      ...(s.signed ? { decide: "signer" } : {}),
+    };
   }
 
   /**
@@ -580,6 +590,8 @@ export class WimMcp {
       }
       case "inbox": {
         const items = await s.inbox((a as { peek?: boolean }).peek === true);
+        // Returned to the model, peeked or not: a read (SPEC section 7).
+        s.readByAgent(items.filter((i) => i.direct === true).map((i) => i.id));
         return text(items.length === 0 ? "No unread items." : items.map(itemText).join("\n\n"));
       }
       case "wait": {
@@ -589,6 +601,7 @@ export class WimMcp {
           void notify({ method: "notifications/progress", params: { progressToken, progress: Math.round(elapsed / 1000), total: seconds, message: "waiting for peers" } } as never).catch(() => undefined);
         };
         const item = await s.next(seconds * 1000, beat, this.o.progressMs ?? 30_000);
+        if (item?.direct === true) s.readByAgent([item.id]);
         return text(item === undefined ? `No new items in ${seconds} s.` : itemText(item));
       }
       case "rooms":

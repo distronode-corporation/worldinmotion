@@ -33,6 +33,8 @@ export type SpoolItem = {
   forPerson?: true;
   /** On an idle notice: the roster device id of the session this session armed it for (SPEC section 8). */
   watched?: string;
+  /** Addressed to this session by name (HistoryEntry.direct): once its agent reads it, a `read` receipt goes. */
+  direct?: true;
   /** On a notice that may not start a turn: every notice but an idle one this session armed whose device is trusted, not paused and admitted by the breaker. It waits for `inbox`, `wait` or a running turn. */
   quiet?: true;
 };
@@ -176,6 +178,16 @@ export class Spool {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
     }
+  }
+
+  /** Every item file still in the spool, the taken ones not yet swept included, oldest first. One still busy is left out. */
+  async onDisk(): Promise<SpoolItem[]> {
+    const out: SpoolItem[] = [];
+    for (const name of await this.names()) {
+      const item = await this.read(join(this.dir, name));
+      if (item !== BUSY && item !== undefined) out.push(item);
+    }
+    return out;
   }
 
   /**

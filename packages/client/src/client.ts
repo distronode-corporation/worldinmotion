@@ -71,7 +71,7 @@ import { ensureDir, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
-import { frameEntry, History, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
+import { directOf, frameEntry, History, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
 import type { Device } from "./home.ts";
 import { heldFeedLimits, RosterBook, type MeshConfig, type MeshFiles, type Policy } from "./mesh.ts";
 import { resumeEverywhere } from "./offline.ts";
@@ -408,6 +408,8 @@ export const PARKED_MAX = 64;
 export const SENT_IDS_MAX = 4096;
 /** How many sent ids keep their receipts in memory (MeshSession.receipts). */
 export const RECEIPTS_MAX = 1024;
+/** How many ids a session keeps waiting for their `read` receipt, on either side (MeshSession.flushReads). */
+export const READ_IDS_MAX = 1024;
 /** How many history lookups for receipts of unknown ids may run at once; more are dropped. */
 export const RECEIPT_LOOKUPS_MAX = 4;
 
@@ -461,6 +463,13 @@ function keyless(file: FileInfo | undefined): { fileInfo?: KeylessFile } {
   if (file === undefined) return {};
   const { key: _key, ...rest } = file;
   return { fileInfo: rest };
+}
+
+/** Adds `id` to a set kept to its newest READ_IDS_MAX. */
+function remember(set: Set<string>, id: string): void {
+  set.delete(id);
+  set.add(id);
+  if (set.size > READ_IDS_MAX) set.delete(set.values().next().value!);
 }
 
 function entryOf(p: Message, from: string): HistoryEntry {
@@ -605,6 +614,12 @@ export class MeshSession extends EventEmitter {
   private sweeping: Promise<void> = Promise.resolve();
   /** Relayed items an agent read through `inbox`, so they are not kept for later. */
   private readonly readRelayed = new Set<string>();
+  /** The link whose relay listed `read` in its `ready` (SPEC section 8): read receipts go only there. */
+  private readLink: Link | undefined;
+  /** Direct items whose `delivered` this process sent, which may get a `read` once (newest READ_IDS_MAX). */
+  private readonly readable = new Set<string>();
+  /** Items the agent was shown, whose `read` waits for them to be readable (newest READ_IDS_MAX). */
+  private readonly readWanted = new Set<string>();
   /** How many pings this session answers (SPEC section 12). */
   private readonly pongBudget = new PongBudget();
   /** When this session last probed (`rollCall`), for its one-per-PROBE.everyMs limit. */
@@ -844,6 +859,8 @@ export class MeshSession extends EventEmitter {
     this.config = await this.o.mesh.loadConfig();
     this.book = await RosterBook.open(this.o.mesh);
     this.spool = await Spool.open(this.files.spoolDir, this.o.env, this.state.spool);
+    // The plugin's read marks: here for a session an older version made too.
+    await ensureDir(this.files.readDir);
     this.prekeys = new PrekeyStore({ path: this.o.mesh.prekeysPath, env: this.o.env, device: this.device, mesh: this.config.mesh, now: this.now });
     // Store, rotate, delete: every process that opens the mesh runs the schedule once (SPEC section 6b).
     await this.prekeys.maintain();
@@ -1033,6 +1050,9 @@ export class MeshSession extends EventEmitter {
     this.peers.clear();
     for (const p of ready.peers) this.peers.set(p.address, p);
     this.emit("peers");
+    // A relay that does not list `read` refuses the status as malformed: none goes to it.
+    this.readLink = ready.features?.includes("read") === true ? link : undefined;
+    this.flushReads();
     this.sentPresence = undefined;
     this.cardsIn = new Promise((resolve) => (this.gotCards = resolve));
     this.emit("ready", this.address);
@@ -1408,8 +1428,54 @@ export class MeshSession extends EventEmitter {
     this.retryDelay = RETRY_FIRST_MS;
   }
 
-  private receipt(id: string, status: "delivered" | "held" | "refused"): void {
-    this.sendIfOpen({ t: "receipt", id, to: this.address, status });
+  /** Whether it went: while offline a receipt is dropped. */
+  private receipt(id: string, status: "delivered" | "held" | "refused"): boolean {
+    return this.sendIfOpen({ t: "receipt", id, to: this.address, status });
+  }
+
+  /** Whether this device's sessions send read receipts (`read_receipts` in mesh.json, on unless false). */
+  get sendsReads(): boolean {
+    return this.config.read_receipts !== false;
+  }
+
+  /**
+   * The agent was shown these items' text: an `inbox` or `wait` result (with or without `peek`),
+   * or a turn the plugin handed them into (its `<id>.read` marks). Only a direct item gets a `read`
+   * receipt, once, after its `delivered`. A person's `wim inbox` is not a read and never calls this.
+   */
+  readByAgent(ids: readonly string[]): void {
+    if (!this.sendsReads) return;
+    for (const id of ids) remember(this.readWanted, id);
+    this.flushReads();
+  }
+
+  /**
+   * The plugin marks every item it hands into a turn; only a direct one this session holds (its
+   * `delivered` sent, or its file still in the spool, whether or not the cursor has passed it) is
+   * kept, so a stream of room or `*` items, or marks for ids it never had, cannot push a direct
+   * one out of the bounded wait.
+   */
+  private async directOnly(ids: readonly string[]): Promise<string[]> {
+    const unknown = ids.filter((id) => !this.readable.has(id));
+    const spooled = unknown.length === 0 ? new Set<string>() : new Set((await this.spool.onDisk()).filter((i) => i.direct === true).map((i) => i.id));
+    return ids.filter((id) => this.readable.has(id) || spooled.has(id));
+  }
+
+  /**
+   * Sends `read` for each item that is both wanted and readable, on a link whose relay lists the
+   * feature. Each such id is dropped from both sets whatever happens to the frame, so a read goes
+   * at most once. While no link is open they wait (bounded); a relay that does not list `read`
+   * gets none, and the ids are dropped.
+   */
+  private flushReads(): void {
+    const link = this.link;
+    if (link === undefined || !link.isOpen) return;
+    for (const id of [...this.readWanted]) {
+      if (!this.readable.has(id)) continue;
+      this.readWanted.delete(id);
+      this.readable.delete(id);
+      if (this.sendsReads && link === this.readLink) link.send({ t: "receipt", id, to: this.address, status: "read" });
+    }
   }
 
   private async handleDeliver(cursor: number, msg: SendFrame, via: Link | undefined): Promise<void> {
@@ -1787,7 +1853,9 @@ export class MeshSession extends EventEmitter {
       return;
     }
     const unsolicited = p.kind === "result" && !(await this.solicited(p.reply_to, p.from.device, p.from.session));
-    const entry: HistoryEntry = { ...entryOf(p, from), ...(unsolicited ? { unsolicited: true as const } : {}) };
+    // Addressed by name, not only through a room or `*`: the one kind of item a `read` receipt is for.
+    const direct = p.to.includes(this.address);
+    const entry: HistoryEntry = { ...entryOf(p, from), ...(unsolicited ? { unsolicited: true as const } : {}), ...(direct ? { direct: true as const } : {}) };
     if (p.kind === "task") await this.recordTask(p.id, from, p.at);
     const held: Omit<HeldItem, "reason"> = {
       id: p.id,
@@ -1878,7 +1946,7 @@ export class MeshSession extends EventEmitter {
     // A session that keeps no message content does not fetch a file to disk either (and holds one without its key).
     if (file !== undefined) entry.savedTo = "key" in file && !this.redacting ? await this.fetchFile(item.id, file).catch((e: unknown) => `(not saved: ${(e as Error).message})`) : REDACTED_FILE;
     // The same trust decision as a release applied on disk (offline.ts).
-    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry) }, entry, written);
+    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry), ...directOf(entry) }, entry, written);
   }
 
   /** `pause`: the breaker tripped on this item, which the person and (once) the agent are told. */
@@ -2218,8 +2286,17 @@ export class MeshSession extends EventEmitter {
   /** One sweep at a time: two at once could both copy a relayed item to its box, one after a dismiss. */
   private sweep(): Promise<void> {
     const run = this.sweeping.then(async () => {
-      // Notices are the client's own, and CI notices (no device) get no receipt.
-      for (const item of await this.spool.sweep(this.readRelayed)) if (item.kind !== "notice" && item.device !== "") this.receipt(item.id, "delivered");
+      // Notices are the client's own, and CI notices (no device) get no receipt. A direct item
+      // whose `delivered` went may get a `read` after it, once its agent is shown it.
+      for (const item of await this.spool.sweep(this.readRelayed)) {
+        if (item.kind === "notice" || item.device === "") continue;
+        if (this.receipt(item.id, "delivered") && item.direct === true) remember(this.readable, item.id);
+      }
+      // The plugin's marks for items it handed into a turn, taken even when reads are off. Inside
+      // the sweep, so no other sweep moves an item between the spool and `readable` meanwhile.
+      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m) => m.id);
+      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
+      this.flushReads();
     });
     this.sweeping = run.catch(() => undefined);
     return run;

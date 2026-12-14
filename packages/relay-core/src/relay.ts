@@ -22,6 +22,7 @@ import {
   parseRecoverAuthFrame,
   randomBytes,
   relayDialUrl,
+  RELAY_FEATURES,
   utf8,
   verifyAuth,
   verifyGenesisRoster,
@@ -39,6 +40,7 @@ import {
   type JoinFrame,
   type Peer,
   type RdvPutFrame,
+  type ReceiptFrame,
   type RecoverAuthFrame,
   type Roster,
   type SendFrame,
@@ -557,6 +559,7 @@ export class MeshRelay {
       roster,
       more: roster.seq > f.pin.seq + 1,
       peers: this.peerRows(row.sid),
+      features: [...RELAY_FEATURES],
     });
     this.sendCards(conn);
     // CI notices go out in cursor order with the messages; a client that does not know them ignores them.
@@ -930,10 +933,11 @@ export class MeshRelay {
     this.store.putSession({ ...s, acked: cursor });
   }
 
-  private receipt(conn: Conn, s: SessionRow, id: string, status: "delivered" | "held" | "refused" | "expired"): void {
+  private receipt(conn: Conn, s: SessionRow, id: string, status: ReceiptFrame["status"]): void {
     if (status === "expired") return this.error(conn, "malformed", "only the relay sends expired receipts", "receipt");
     const m = this.store.getMessage(id);
-    // Receipts are advisory, so one the relay cannot route is dropped without an answer.
+    // Receipts are advisory, so one the relay cannot route is dropped without an answer. A `read`
+    // is routed as any other: only from an addressee, and only while the message row is kept.
     if (m === undefined || !m.rcpts.includes(s.sid)) return;
     const sender = this.connFor(this.store.getSession(m.sender));
     if (sender) this.emit(sender, { t: "receipt", id, to: this.address(s), status });

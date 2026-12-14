@@ -38,6 +38,11 @@ export type HistoryEntry = {
   unsolicited?: true;
   /** Written while its sender handled another agent's message (revision 8): information only. */
   derived?: true;
+  /**
+   * For `in`: addressed to this session by name, not only through a room or `*`. Only such an
+   * item gets a `read` receipt (SPEC section 7).
+   */
+  direct?: true;
   /** A CI notice (SPEC section 18): where its verified token says it comes from. Always information only. */
   ci?: CiLabel;
   /**
@@ -51,6 +56,11 @@ export type HistoryEntry = {
 
 /** The relay's status for one recipient of a send (SPEC section 7): where it went, never a receipt. */
 export type SentStatus = { to: string; status: string };
+
+/** The spool item's `direct` flag for an inbound entry: set only on one addressed to the session by name. */
+export function directOf(e: Pick<HistoryEntry, "direct">): { direct?: true } {
+  return e.direct === true ? { direct: true } : {};
+}
 
 /** A recipient's receipt for a message a session sent (SPEC section 7): what its client did with it, never whether anyone read it. */
 export type Receipt = { to: string; status: string; at: number };
@@ -340,14 +350,16 @@ export function renderForAgent(e: HistoryEntry): string {
 
 /**
  * Each recipient's furthest known state, in words: its newest receipt (SPEC section 7), else the
- * relay's status when it was sent. `delivered` means its session took the item; nothing reports
- * whether anyone read it. No receipt can mean only that none came while the sending session was
- * connected: the relay drops a receipt for a session that is offline.
+ * relay's status when it was sent. `delivered` means its session took the item; `read` that its
+ * text was put in front of that session's agent, which a recipient that opted out, an older
+ * client and a room or `*` send never report. No receipt can mean only that none came while the
+ * sending session was connected: the relay drops a receipt for a session that is offline.
  */
 export const DELIVERY_STATE: Readonly<Record<string, string>> = {
   routed: "routed: handed to its live session, no receipt yet",
   queued: "queued: its session was offline, the relay keeps it 24 h, no receipt yet",
   delivered: "delivered: its session took it, not known to be read",
+  read: "read: put in front of its agent (advisory, not proof that anyone acted on it)",
   held: "held on that device, by its loop breaker or for its person's approval",
   refused: "refused by that device's inbound policy",
   expired: "expired: nothing took it within 24 h",
@@ -370,7 +382,8 @@ const stateOf = (status: string): string => (Object.hasOwn(DELIVERY_STATE, statu
 export function deliveryNote(e: Pick<HistoryEntry, "sent" | "receipts">): string {
   const receipts = e.receipts ?? [];
   const newest = new Map<string, string>();
-  for (const r of receipts) newest.set(r.to, r.status);
+  // A read is further on than delivered, whichever was recorded last.
+  for (const r of receipts) if (!(r.status === "delivered" && newest.get(r.to) === "read")) newest.set(r.to, r.status);
   const rows = (e.sent ?? []).map((r) => ({ to: r.to, status: newest.get(r.to) ?? r.status }));
   for (const [to, status] of newest) if (!rows.some((r) => r.to === to)) rows.push({ to, status });
   if (rows.length === 0) return "no receipt recorded";

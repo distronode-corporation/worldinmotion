@@ -15,6 +15,14 @@ body line with a bracket.
 
 ### Added
 
+- **Read receipts for direct messages.** A recipient's client now sends a `read` receipt once a
+  direct message's text was put in front of its agent (the `inbox` or `wait` tool returned it, or
+  the Claude Code plugin handed it into a turn), once per message and after `delivered`. History,
+  the `history` tool and `wim send --wait` show it; it never wakes the sender or starts a turn.
+  Room and `*` messages stay at `delivered`, and a person's `wim inbox` is not a read. A client
+  sends it only to a relay that lists `read` in its `ready` (relays from this release do), and an
+  older client ignores it. It reveals when the agent looked: `"read_receipts": false` in
+  `mesh.json` turns it off for the device (SECURITY-MODEL section 6.10). SPEC sections 7 and 8.
 - **Missed-mail notices.** When a queued message expires unread after 24 hours, the relay now
   tells the sender's session even if it was offline at that moment (at its next connection), with
   the message ids, the recipient, how many and when they were queued, and tells the recipient's

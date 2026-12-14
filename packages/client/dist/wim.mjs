@@ -90026,7 +90026,12 @@ var receiptFields = {
   t: external_exports.literal("receipt"),
   id: ulidSchema,
   to: sessionAddressSchema,
-  status: external_exports.enum(["delivered", "held", "refused", "expired"])
+  /**
+   * `read` (2.0): the message's text was put in front of the addressed session's model. A client
+   * sends it only to a relay that lists `read` in `ready.features`; an older client drops a frame
+   * with it as one that does not parse.
+   */
+  status: external_exports.enum(["delivered", "held", "refused", "expired", "read"])
 };
 var authFrameSchema = external_exports.strictObject({
   t: external_exports.literal("auth"),
@@ -90205,6 +90210,7 @@ var helloFrameSchema = external_exports.looseObject({
   nonce: nonceSchema,
   at: timeSchema
 });
+var RELAY_FEATURES = ["read"];
 var readyFrameSchema = external_exports.looseObject({
   t: external_exports.literal("ready"),
   sid: ulidSchema,
@@ -90214,7 +90220,9 @@ var readyFrameSchema = external_exports.looseObject({
   roster: rosterSchema,
   /** True when rosters exist between the client's pin and `roster`; walk them with `roster.get`. */
   more: external_exports.boolean(),
-  peers: external_exports.array(peerSchema)
+  peers: external_exports.array(peerSchema),
+  /** The relay's features (RELAY_FEATURES); a client ignores one it does not know. Absent from older relays. */
+  features: external_exports.array(external_exports.string().min(1).max(64)).max(64).optional()
 });
 var sentFrameSchema = external_exports.looseObject({
   t: external_exports.literal("sent"),
@@ -94070,6 +94078,9 @@ function policyNow(item, config2, inRoster) {
 // src/history.ts
 import { promises as fs4 } from "node:fs";
 import { basename as basename3, dirname as dirname3, join as join5 } from "node:path";
+function directOf(e6) {
+  return e6.direct === true ? { direct: true } : {};
+}
 function parseReceipt(line) {
   let value3;
   try {
@@ -94301,6 +94312,7 @@ var DELIVERY_STATE = {
   routed: "routed: handed to its live session, no receipt yet",
   queued: "queued: its session was offline, the relay keeps it 24 h, no receipt yet",
   delivered: "delivered: its session took it, not known to be read",
+  read: "read: put in front of its agent (advisory, not proof that anyone acted on it)",
   held: "held on that device, by its loop breaker or for its person's approval",
   refused: "refused by that device's inbound policy",
   expired: "expired: nothing took it within 24 h",
@@ -94315,7 +94327,7 @@ var stateOf = (status3) => Object.hasOwn(DELIVERY_STATE, status3) ? DELIVERY_STA
 function deliveryNote(e6) {
   const receipts = e6.receipts ?? [];
   const newest = /* @__PURE__ */ new Map();
-  for (const r6 of receipts) newest.set(r6.to, r6.status);
+  for (const r6 of receipts) if (!(r6.status === "delivered" && newest.get(r6.to) === "read")) newest.set(r6.to, r6.status);
   const rows = (e6.sent ?? []).map((r6) => ({ to: r6.to, status: newest.get(r6.to) ?? r6.status }));
   for (const [to, status3] of newest) if (!rows.some((r6) => r6.to === to)) rows.push({ to, status: status3 });
   if (rows.length === 0) return "no receipt recorded";
@@ -94383,6 +94395,7 @@ function parseMeshConfig(raw, path2) {
     breaker: breaker2,
     ...c5.heldFeeds === void 0 ? {} : { heldFeeds: heldFeedLimits(c5) },
     share_cards: c5.share_cards === "full" ? "full" : c5.share_cards !== false,
+    ...c5.read_receipts === false ? { read_receipts: false } : {},
     ...c5.tls === void 0 ? {} : { tls: c5.tls },
     ...c5.fork ? { fork: c5.fork } : {}
   };
@@ -94712,6 +94725,10 @@ var SessionFiles = class {
   /** The loop breaker's running pauses in this session, for `wim held list` (pauses.ts). */
   get breakerPath() {
     return join7(this.dir, "breaker.json");
+  }
+  /** Read marks (`<id>.read`), left by the plugin for each item it handed into a turn (SPEC section 7). */
+  get readDir() {
+    return join7(this.dir, "read");
   }
   /** Dismiss marks for relayed items (`<id>.dismiss`), left by the plugin's pane. */
   get dismissDir() {
@@ -95043,6 +95060,15 @@ var Spool = class _Spool {
       }
     }
   }
+  /** Every item file still in the spool, the taken ones not yet swept included, oldest first. One still busy is left out. */
+  async onDisk() {
+    const out = [];
+    for (const name of await this.names()) {
+      const item = await this.read(join8(this.dir, name));
+      if (item !== BUSY && item !== void 0) out.push(item);
+    }
+    return out;
+  }
   /**
    * Items not yet taken, oldest first. A file that does not parse is skipped. The list stops
    * before an item that is still busy after a moment's wait (Windows), so nothing after it is
@@ -95196,7 +95222,7 @@ var OfflineSession = class {
     this.opened ??= this.files.load().then((state2) => Spool.open(this.files.spoolDir, this.env, state2?.spool ?? 0));
     const spool = await this.opened;
     const framed = item.ci === void 0 ? releasedFrame(this.config, item.device, item.entry) : { rendered: item.rendered, relayed: true, informs: true };
-    await spool.write({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed });
+    await spool.write({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...item.ci === void 0 ? directOf(item.entry) : {} });
     this.wrote = true;
     await this.box.markDelivered(item.id);
     await new History(this.files.historyPath, this.now).append(item.entry);
@@ -96556,6 +96582,7 @@ var CARD_EVERY_MS = 6e4;
 var PARKED_MAX = 64;
 var SENT_IDS_MAX = 4096;
 var RECEIPTS_MAX = 1024;
+var READ_IDS_MAX = 1024;
 var RECEIPT_LOOKUPS_MAX = 4;
 var EXPIRED_SEEN_MAX = 256;
 var RECEIPT_SKEW_MS = 5 * 6e4;
@@ -96577,6 +96604,11 @@ function keyless(file2) {
   if (file2 === void 0) return {};
   const { key: _key, ...rest } = file2;
   return { fileInfo: rest };
+}
+function remember(set2, id3) {
+  set2.delete(id3);
+  set2.add(id3);
+  if (set2.size > READ_IDS_MAX) set2.delete(set2.values().next().value);
 }
 function entryOf(p3, from) {
   return {
@@ -96688,6 +96720,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
   sweeping = Promise.resolve();
   /** Relayed items an agent read through `inbox`, so they are not kept for later. */
   readRelayed = /* @__PURE__ */ new Set();
+  /** The link whose relay listed `read` in its `ready` (SPEC section 8): read receipts go only there. */
+  readLink;
+  /** Direct items whose `delivered` this process sent, which may get a `read` once (newest READ_IDS_MAX). */
+  readable = /* @__PURE__ */ new Set();
+  /** Items the agent was shown, whose `read` waits for them to be readable (newest READ_IDS_MAX). */
+  readWanted = /* @__PURE__ */ new Set();
   /** How many pings this session answers (SPEC section 12). */
   pongBudget = new PongBudget();
   /** When this session last probed (`rollCall`), for its one-per-PROBE.everyMs limit. */
@@ -96908,6 +96946,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.config = await this.o.mesh.loadConfig();
     this.book = await RosterBook.open(this.o.mesh);
     this.spool = await Spool.open(this.files.spoolDir, this.o.env, this.state.spool);
+    await ensureDir(this.files.readDir);
     this.prekeys = new PrekeyStore({ path: this.o.mesh.prekeysPath, env: this.o.env, device: this.device, mesh: this.config.mesh, now: this.now });
     await this.prekeys.maintain();
     this.peerKeys = new PeerPrekeys({ path: this.o.mesh.peerPrekeysPath, env: this.o.env, now: this.now });
@@ -97066,6 +97105,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.peers.clear();
     for (const p3 of ready.peers) this.peers.set(p3.address, p3);
     this.emit("peers");
+    this.readLink = ready.features?.includes("read") === true ? link2 : void 0;
+    this.flushReads();
     this.sentPresence = void 0;
     this.cardsIn = new Promise((resolve5) => this.gotCards = resolve5);
     this.emit("ready", this.address);
@@ -97370,8 +97411,50 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.state = { ...this.state, cursor: Math.max(this.state.cursor, cursor2) };
     this.retryDelay = RETRY_FIRST_MS;
   }
+  /** Whether it went: while offline a receipt is dropped. */
   receipt(id3, status3) {
-    this.sendIfOpen({ t: "receipt", id: id3, to: this.address, status: status3 });
+    return this.sendIfOpen({ t: "receipt", id: id3, to: this.address, status: status3 });
+  }
+  /** Whether this device's sessions send read receipts (`read_receipts` in mesh.json, on unless false). */
+  get sendsReads() {
+    return this.config.read_receipts !== false;
+  }
+  /**
+   * The agent was shown these items' text: an `inbox` or `wait` result (with or without `peek`),
+   * or a turn the plugin handed them into (its `<id>.read` marks). Only a direct item gets a `read`
+   * receipt, once, after its `delivered`. A person's `wim inbox` is not a read and never calls this.
+   */
+  readByAgent(ids) {
+    if (!this.sendsReads) return;
+    for (const id3 of ids) remember(this.readWanted, id3);
+    this.flushReads();
+  }
+  /**
+   * The plugin marks every item it hands into a turn; only a direct one this session holds (its
+   * `delivered` sent, or its file still in the spool, whether or not the cursor has passed it) is
+   * kept, so a stream of room or `*` items, or marks for ids it never had, cannot push a direct
+   * one out of the bounded wait.
+   */
+  async directOnly(ids) {
+    const unknown2 = ids.filter((id3) => !this.readable.has(id3));
+    const spooled = unknown2.length === 0 ? /* @__PURE__ */ new Set() : new Set((await this.spool.onDisk()).filter((i6) => i6.direct === true).map((i6) => i6.id));
+    return ids.filter((id3) => this.readable.has(id3) || spooled.has(id3));
+  }
+  /**
+   * Sends `read` for each item that is both wanted and readable, on a link whose relay lists the
+   * feature. Each such id is dropped from both sets whatever happens to the frame, so a read goes
+   * at most once. While no link is open they wait (bounded); a relay that does not list `read`
+   * gets none, and the ids are dropped.
+   */
+  flushReads() {
+    const link2 = this.link;
+    if (link2 === void 0 || !link2.isOpen) return;
+    for (const id3 of [...this.readWanted]) {
+      if (!this.readable.has(id3)) continue;
+      this.readWanted.delete(id3);
+      this.readable.delete(id3);
+      if (this.sendsReads && link2 === this.readLink) link2.send({ t: "receipt", id: id3, to: this.address, status: "read" });
+    }
   }
   async handleDeliver(cursor2, msg, via) {
     await this.check(msg);
@@ -97702,7 +97785,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
       return;
     }
     const unsolicited = p3.kind === "result" && !await this.solicited(p3.reply_to, p3.from.device, p3.from.session);
-    const entry = { ...entryOf(p3, from), ...unsolicited ? { unsolicited: true } : {} };
+    const direct2 = p3.to.includes(this.address);
+    const entry = { ...entryOf(p3, from), ...unsolicited ? { unsolicited: true } : {}, ...direct2 ? { direct: true } : {} };
     if (p3.kind === "task") await this.recordTask(p3.id, from, p3.at);
     const held2 = {
       id: p3.id,
@@ -97775,7 +97859,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     }
     const entry = { ...item.entry };
     if (file2 !== void 0) entry.savedTo = "key" in file2 && !this.redacting ? await this.fetchFile(item.id, file2).catch((e6) => `(not saved: ${e6.message})`) : REDACTED_FILE;
-    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry) }, entry, written2);
+    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry), ...directOf(entry) }, entry, written2);
   }
   /** `pause`: the breaker tripped on this item, which the person and (once) the agent are told. */
   async hold(item, pause) {
@@ -98063,7 +98147,13 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** One sweep at a time: two at once could both copy a relayed item to its box, one after a dismiss. */
   sweep() {
     const run2 = this.sweeping.then(async () => {
-      for (const item of await this.spool.sweep(this.readRelayed)) if (item.kind !== "notice" && item.device !== "") this.receipt(item.id, "delivered");
+      for (const item of await this.spool.sweep(this.readRelayed)) {
+        if (item.kind === "notice" || item.device === "") continue;
+        if (this.receipt(item.id, "delivered") && item.direct === true) remember(this.readable, item.id);
+      }
+      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m4) => m4.id);
+      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
+      this.flushReads();
     });
     this.sweeping = run2.catch(() => void 0);
     return run2;
@@ -130347,7 +130437,7 @@ async function runEvents(d5) {
   let forgotten = [];
   let forgottenJson = "[]";
   const shownRows = (rows) => rows.filter((p3) => !isForgotten(p3, forgotten));
-  const remember = (rows, key3) => new Map(rows.map((r6) => [key3(r6), JSON.stringify(r6)]));
+  const remember2 = (rows, key3) => new Map(rows.map((r6) => [key3(r6), JSON.stringify(r6)]));
   async function joinsNow() {
     const rows = await new PendingJoins(d5.mesh, d5.env).list(s3.roster, new Invites(d5.mesh, d5.env, d5.now), d5.now());
     return rows.map((r6) => ({ name: r6.name, id: r6.id, invite: r6.invite, at: r6.at, exp: r6.exp, own: r6.own }));
@@ -130361,7 +130451,7 @@ async function runEvents(d5) {
   }
   async function joinsPassNow() {
     const rows = await joinsNow();
-    const next = remember(rows, joinKey);
+    const next = remember2(rows, joinKey);
     for (const r6 of rows) if (!joins.has(joinKey(r6))) emit("join", { op: "add", request: r6 });
     for (const [k5, text2] of joins) if (!next.has(k5)) emit("join", { op: "remove", request: JSON.parse(text2) });
     joins = next;
@@ -130427,10 +130517,10 @@ async function runEvents(d5) {
     held2 = await heldNow();
     const heldRows = [...held2.values()].map((h6) => h6.row);
     const joinRows = await joinsNow();
-    joins = remember(joinRows, joinKey);
+    joins = remember2(joinRows, joinKey);
     const devs = await deviceRows2();
-    devices2 = remember(devs, (r6) => r6["id"]);
-    leases = remember(leaseRows, (l3) => l3.name);
+    devices2 = remember2(devs, (r6) => r6["id"]);
+    leases = remember2(leaseRows, (l3) => l3.name);
     for (const p3 of await listAllPauses(d5.mesh, d5.env, d5.now())) {
       if (!paused.has(p3.from)) paused.set(p3.from, { peer: p3.from, at: p3.at, reason: p3.rule, until: p3.until, auto: p3.auto });
     }
@@ -130441,7 +130531,7 @@ async function runEvents(d5) {
     forgotten = await hideList.read();
     forgottenJson = JSON.stringify(forgotten);
     const rows = shownRows(all);
-    peers2 = remember(rows.map(sessionRow), (r6) => r6["address"]);
+    peers2 = remember2(rows.map(sessionRow), (r6) => r6["address"]);
     synced = true;
     emit("snapshot", { devices: devs, sessions: rows.map(sessionRow), rooms: roomsOf(rows), leases: leaseRows, held: heldRows, breakers: [...paused.values()], joins: joinRows, forgotten });
   }
@@ -130561,7 +130651,7 @@ async function runEvents(d5) {
   async function leasePass() {
     if (s3.link === void 0) return;
     const rows = await s3.listLeases();
-    const next = remember(rows, (l3) => l3.name);
+    const next = remember2(rows, (l3) => l3.name);
     for (const l3 of rows) if (leases.get(l3.name) !== JSON.stringify(l3)) emit("lease", l3);
     for (const name of leases.keys()) if (!next.has(name)) emit("lease", { name, released: true });
     leases = next;
@@ -130737,8 +130827,8 @@ async function runEvents(d5) {
   forgotten = await hideList.read();
   forgottenJson = JSON.stringify(forgotten);
   held2 = await heldNow();
-  joins = remember(await joinsNow(), joinKey);
-  devices2 = remember(await deviceRows2(), (r6) => r6["id"]);
+  joins = remember2(await joinsNow(), joinKey);
+  devices2 = remember2(await deviceRows2(), (r6) => r6["id"]);
   s3.start();
   let busy = false;
   const tick = setInterval(() => {
@@ -133088,7 +133178,7 @@ var PUBLIC = {
     input: external_exports.object({ all: external_exports.boolean().optional(), probe: external_exports.boolean().optional(), timeout_s: external_exports.number().int().min(PROBE3.minS).max(PROBE3.mcpMaxS).optional() })
   },
   send: {
-    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
+    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device possibly read once its agent was shown it; advisory, and a missing read means nothing: only a recipient and relay that support it send one, and the relay drops any receipt while this session is offline). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: external_exports.object({ to: To2, text: external_exports.string().optional(), reply_to: external_exports.string().optional(), notify_when_idle: external_exports.boolean().optional() })
   },
   ask: {
@@ -133099,8 +133189,8 @@ var PUBLIC = {
     description: "Answer a task, message or file you received, by the id inbox showed (task_id): sends text to its sender; status (done, failed, declined or timeout) is required for a task's result and ignored for a message or file.",
     input: external_exports.object({ task_id: external_exports.string(), status: Status3.optional(), text: external_exports.string() })
   },
-  inbox: { description: "Unread items; marks them read unless peek.", input: external_exports.object({ peek: external_exports.boolean().optional() }) },
-  wait: { description: `Block until the next item arrives ${waiting2}.`, input: external_exports.object({ timeout_s: WaitS.optional() }) },
+  inbox: { description: "Unread items; marks them read unless peek. For a message addressed to this session by name, its sender may get a read receipt (advisory) once the item is taken, so after a peek only when a later inbox takes it; none when this device turned them off or the relay does not support them.", input: external_exports.object({ peek: external_exports.boolean().optional() }) },
+  wait: { description: `Block until the next item arrives ${waiting2}. For a message addressed to this session by name, its sender may get a read receipt (advisory); none when this device turned them off or the relay does not support them.`, input: external_exports.object({ timeout_s: WaitS.optional() }) },
   rooms: {
     description: "Join, leave or list rooms, or read a room's history: the newest page first, its messages oldest first, and before (the cursor a page names when older messages exist) reads the page older than it.",
     input: external_exports.object({ action: external_exports.enum(["join", "leave", "list", "history"]), room: external_exports.string().optional(), limit: external_exports.number().int().min(1).max(LIMITS.roomHistoryPageMax).optional(), before: external_exports.number().int().min(1).optional() })
@@ -133120,7 +133210,7 @@ var PUBLIC = {
     input: external_exports.object({ to: To2, path: external_exports.string().min(1), caption: external_exports.string().optional() })
   },
   history: {
-    description: "Past items for this session, newest last. A sent item lists each recipient's state: its newest receipt (delivered: that session took it; held, refused or expired), else the relay's answer when it was sent (routed or queued with no receipt yet, or a refusal such as unknown). Items sent by an older client list their receipts only. Nothing reports whether anyone read it.",
+    description: "Past items for this session, newest last. A sent item lists each recipient's state: its furthest receipt (delivered: that session took it; read: its agent was shown it, advisory, only for a send to name@device and only if its device reports reads; held: on that device, by its loop breaker or for its person's approval; refused or expired), else the relay's answer when it was sent (routed or queued with no receipt yet, or a refusal such as unknown). Items sent by an older client list their receipts only.",
     input: external_exports.object({ peer: external_exports.string().optional(), limit: external_exports.number().int().min(1).max(HISTORY_MAX).optional(), before: external_exports.number().int().optional() })
   },
   rename: {
@@ -133365,7 +133455,16 @@ var WimMcp = class {
   }
   /** What the plugin links to: the session's spool, address and token, and its mark directories. */
   linkOf(s3) {
-    return { spool: s3.files.spoolDir, sid: s3.sid, address: s3.address, token: this.token, held: s3.files.heldDir, dismiss: s3.files.dismissDir, ...s3.signed ? { decide: "signer" } : {} };
+    return {
+      spool: s3.files.spoolDir,
+      sid: s3.sid,
+      address: s3.address,
+      token: this.token,
+      held: s3.files.heldDir,
+      dismiss: s3.files.dismissDir,
+      ...s3.sendsReads ? { read: s3.files.readDir } : {},
+      ...s3.signed ? { decide: "signer" } : {}
+    };
   }
   /**
    * Takes back the session `claudeSessionId` had before, if any, in place of `s`; else maps it to
@@ -133467,6 +133566,7 @@ var WimMcp = class {
       }
       case "inbox": {
         const items = await s3.inbox(a5.peek === true);
+        s3.readByAgent(items.filter((i6) => i6.direct === true).map((i6) => i6.id));
         return text(items.length === 0 ? "No unread items." : items.map(itemText).join("\n\n"));
       }
       case "wait": {
@@ -133476,6 +133576,7 @@ var WimMcp = class {
           void notify2({ method: "notifications/progress", params: { progressToken, progress: Math.round(elapsed / 1e3), total: seconds3, message: "waiting for peers" } }).catch(() => void 0);
         };
         const item = await s3.next(seconds3 * 1e3, beat, this.o.progressMs ?? 3e4);
+        if (item?.direct === true) s3.readByAgent([item.id]);
         return text(item === void 0 ? `No new items in ${seconds3} s.` : itemText(item));
       }
       case "rooms":
@@ -143969,7 +144070,8 @@ var MeshRelay = class {
       cursor: row2.acked,
       roster,
       more: roster.seq > f7.pin.seq + 1,
-      peers: this.peerRows(row2.sid)
+      peers: this.peerRows(row2.sid),
+      features: [...RELAY_FEATURES]
     });
     this.sendCards(conn);
     for (const item of queued) conn.send(item.kind === "ci" ? ciDeliverText(item.cur, item.msg) : deliverText(item.cur, item.msg));
@@ -148256,6 +148358,8 @@ function receiptLine(to, status3, id3) {
       return `${to}: refused by that device's inbound policy`;
     case "expired":
       return `${to}: expired (no session took it within 24 hours)`;
+    case "read":
+      return `${to}: read (put in front of that session's agent; advisory, not proof that anyone acted on it)`;
     default:
       return `${to}: ${sanitizeForDisplay(status3)}`;
   }

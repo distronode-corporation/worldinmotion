@@ -98,7 +98,7 @@ describe("wim mcp", () => {
     expect(props("rooms")["limit"]).toEqual({ type: "integer", minimum: 1, maximum: 50 });
     expect(props("send")["to"]!["description"]).toBe("name@device, #room, *, or a list");
     expect(byName["send"]!.inputSchema["required"]).toEqual(["to"]);
-    expect(byName["wait"]!.description).toBe("Block until the next item arrives (default 110 s, max 300).");
+    expect(byName["wait"]!.description).toBe("Block until the next item arrives (default 110 s, max 300). For a message addressed to this session by name, its sender may get a read receipt (advisory); none when this device turned them off or the relay does not support them.");
     expect(byName["send_file"]!.description).toContain("at most 25 MiB");
     for (const t of [...PUBLIC_TOOLS, ...INTERNAL_TOOLS]) expect(t.inputSchema["$schema"]).toBeUndefined();
     expect((INTERNAL_TOOLS[0]!.inputSchema["properties"] as Record<string, { enum?: string[] }>)["op"]!.enum).toEqual(["hello", "peers", "route", "held", "leases", "status"]);
