@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -24,6 +24,18 @@ describe("the deployment kit", () => {
     expect(await findKit([join(dir, "nowhere"), REPO_KIT])).toBe(REPO_KIT);
     expect(await findKit([join(dir, "nowhere")])).toBeUndefined();
     expect(KIT_ENTRIES).toContain("deploy");
+  });
+
+  it("has the deployment guide install the Agent SDK version this package pins", async () => {
+    type Deps = Record<string, string>;
+    const pkg = JSON.parse(await readFile(join(REPO_KIT, "package.json"), "utf8")) as { peerDependencies: Deps; devDependencies: Deps };
+    const pinned = pkg.peerDependencies["@anthropic-ai/claude-agent-sdk"];
+    expect(pkg.devDependencies["@anthropic-ai/claude-agent-sdk"]).toBe(pinned);
+    expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
+    const guide = await readFile(join(REPO_KIT, "docs", "deploy.md"), "utf8");
+    const named = [...guide.matchAll(/@anthropic-ai\/claude-agent-sdk@(\S+)/g)].map((m) => m[1]);
+    expect(named.length).toBeGreaterThan(0);
+    for (const version of named) expect(version).toBe(pinned);
   });
 
   it("is copied whole, modes kept, into a new directory", async () => {

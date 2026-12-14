@@ -23,6 +23,11 @@ body line with a bracket.
   the item and that nothing says it was read, since no receipt reports reading. The `send` tool's
   description, the plugin skill and the docs no longer let `routed` read as received. `wim events`
   `message` rows for sent items carry `sent` too. No protocol change. By @distronode-com in #303.
+### Documentation
+
+- **The agent deployment guide** (`packages/agent/docs/deploy.md`) installs
+  `@anthropic-ai/claude-agent-sdk@0.3.337`, the version the agent package pins since #285; it
+  still named 0.3.332. A test now holds the guide to the pin. By @distronode-com in #301.
 
 ## [1.2.1] - 2026-12-12
 
