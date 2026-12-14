@@ -131,6 +131,11 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
       log("interrupted; exiting");
       return 130;
     }
+    // A bug's error goes on to the caller, which prints it: masked like every other line.
+    if (error instanceof Error) {
+      error.message = redactor.apply(error.message);
+      error.stack = redactor.apply(String(error.stack));
+    }
     throw error;
   }
 }
