@@ -23,6 +23,9 @@ body line with a bracket.
   `integrity` (GitLab 17.9 or newer). The notifiers are not published to the GitHub Marketplace or
   the GitLab CI/CD Catalog, so the "Not published yet" notes and the published forms are gone. By
   @distronode-com in #300.
+- **The agent deployment guide** (`packages/agent/docs/deploy.md`) installs
+  `@anthropic-ai/claude-agent-sdk@0.3.337`, the version the agent package pins since #285; it
+  still named 0.3.332. A test now holds the guide to the pin. By @distronode-com in #301.
 
 ## [1.2.1] - 2026-12-12
 
