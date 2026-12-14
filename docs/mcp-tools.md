@@ -30,7 +30,7 @@ List mesh sessions: address, kind, status, rooms, one per line. all: include lon
 
 ### `send`
 
-Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). None means delivered or read; history shows receipts that come back (delivered, or held on that device). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.
+Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.
 
 | parameter | type | required | notes |
 |---|---|---|---|
@@ -110,7 +110,7 @@ Encrypt and send a file (at most 25 MiB) with an optional caption.
 
 ### `history`
 
-Past items for this session, newest last.
+Past items for this session, newest last. A sent item lists each recipient's state: routed or queued (the relay's answer, no receipt yet), then delivered (that session took it), held, refused or expired. Nothing reports whether anyone read it.
 
 | parameter | type | required | notes |
 |---|---|---|---|

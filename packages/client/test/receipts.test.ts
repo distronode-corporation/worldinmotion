@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { heldWaitLine, PAUSE_GRACE_MS, receiptLine, SENT_MEANING } from "../src/cli.ts";
 import { clock as clock_ } from "../src/breaker.ts";
 import { heldForAgentLine, heldReceiptLine, MeshSession, RECEIPT_LOOKUPS_MAX, RECEIPTS_MAX, SENT_IDS_MAX } from "../src/client.ts";
-import { History, parseReceipt, receiptNote, renderForAgent, renderForPerson, type HistoryEntry } from "../src/history.ts";
+import { deliveryNote, History, parseReceipt, renderForAgent, renderForPerson, type HistoryEntry } from "../src/history.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles, takesSends } from "../src/session.ts";
 import type { SpoolItem } from "../src/spool.ts";
@@ -85,12 +85,27 @@ describe("receipts in history", () => {
 
   it("are shown with what was sent, never as proof it was read", () => {
     const e = out(5);
-    expect(receiptNote([])).toBe("no receipt recorded");
-    expect(receiptNote([{ to: "b@two", status: "held", at: 1 }, { to: "c@\u0007", status: "delivered", at: 2 }])).toBe("receipts: b@two held, c@<U+0007> delivered");
+    expect(deliveryNote({ receipts: [] })).toBe("no receipt recorded");
+    expect(deliveryNote({})).toBe("no receipt recorded");
+    // Without the relay's statuses (an entry written before they were recorded): the receipts alone.
+    expect(deliveryNote({ receipts: [{ to: "b@two", status: "held", at: 1 }, { to: "c@\u0007", status: "delivered", at: 2 }] })).toBe(
+      "b@two held for the approval of that device's person; c@<U+0007> delivered: its session took it, not known to be read",
+    );
+    // With them, each recipient's furthest known state: its newest receipt, else where the relay put it.
+    const sent = [{ to: "b@two", status: "routed" }, { to: "c@three", status: "queued" }, { to: "d@four", status: "routed" }];
+    expect(deliveryNote({ sent, receipts: [{ to: "b@two", status: "held", at: 1 }, { to: "b@two", status: "delivered", at: 2 }, { to: "d@four", status: "expired", at: 3 }] })).toBe(
+      "b@two delivered: its session took it, not known to be read; c@three queued: its session was offline, the relay keeps it 24 h, no receipt yet; d@four expired: nothing took it within 24 h",
+    );
+    expect(deliveryNote({ sent: [{ to: "b@two", status: "routed" }], receipts: [{ to: "b@two", status: "refused", at: 1 }] })).toBe("b@two refused by that device's inbound policy");
+    // A room's member answers for itself; a status with no words is shown as it is, made visible.
+    expect(deliveryNote({ sent: [{ to: "#ops", status: "routed" }], receipts: [{ to: "m@five", status: "odd\u0007", at: 1 }] })).toBe(
+      "#ops routed: handed to its live session, no receipt yet; m@five odd<U+0007>",
+    );
     expect(renderForAgent({ ...e, receipts: [] })).toMatch(/^\(history: you sent a msg to b@two at .*, id .{26}; no receipt recorded\)\nm5$/);
-    expect(renderForAgent({ ...e, receipts: [{ to: "b@two", status: "delivered", at: 1 }] })).toContain("; receipts: b@two delivered)");
+    expect(renderForAgent({ ...e, sent: [{ to: "b@two", status: "routed" }], receipts: [] })).toContain("; b@two routed: handed to its live session, no receipt yet)");
+    expect(renderForAgent({ ...e, receipts: [{ to: "b@two", status: "delivered", at: 1 }] })).toContain("; b@two delivered: its session took it, not known to be read)");
     expect(renderForAgent(e)).toMatch(/, id .{26}\)\n/);
-    expect(renderForPerson({ ...e, receipts: [{ to: "b@two", status: "held", at: 1 }] })).toMatch(/-> b@two msg \[receipts: b@two held\]: m5$/);
+    expect(renderForPerson({ ...e, receipts: [{ to: "b@two", status: "held", at: 1 }] })).toMatch(/-> b@two msg \[b@two held for the approval of that device's person\]: m5$/);
     expect(renderForPerson(e)).toMatch(/-> b@two msg: m5$/);
   });
 });
@@ -158,7 +173,10 @@ describe("a session's receipts", () => {
     const sent = await a.send("taker@two", "hi");
     await until(async () => (await a.history.query({ receipts: true })).some((e) => e.receipts?.some((r) => r.status === "delivered")));
     expect((await a.spool.unread()).filter((i) => i.heldBy !== undefined)).toEqual([]);
-    expect((await a.history.query({ receipts: true })).find((e) => e.id === sent.id)!.receipts).toEqual([expect.objectContaining({ to: "taker@two", status: "delivered" })]);
+    const entry = (await a.history.query({ receipts: true })).find((e) => e.id === sent.id)!;
+    expect(entry.receipts).toEqual([expect.objectContaining({ to: "taker@two", status: "delivered" })]);
+    // The relay's status for each recipient is recorded with the send, apart from the receipts.
+    expect(entry.sent).toEqual([{ to: "taker@two", status: "routed" }]);
     // A receipt that cannot be recorded (a full disk, say) only costs the record.
     a.history.appendReceipt = () => Promise.reject(new Error("disk full"));
     const second = await a.send("taker@two", "again");
@@ -312,7 +330,7 @@ describe("wim send", () => {
     expect(t.out).not.toContain("Neither routed nor queued means it was read. `wim send --wait 30s` waits for each recipient's receipt.");
     // The CLI session recorded the receipt in its history while it waited.
     expect(await run(t, "history", "--session", "cli")).toBe(0);
-    expect(said(t)).toMatch(/-> taker@two msg \[receipts: taker@two delivered\]: hi/);
+    expect(said(t)).toMatch(/-> taker@two msg \[taker@two delivered: its session took it, not known to be read\]: hi/);
   });
 
   it("--wait says how a held message gets approved, and keeps waiting through the hold", async () => {
@@ -388,7 +406,7 @@ describe("wim send", () => {
     expect(await sending).toBe(0);
     expect(t.out.at(-1)).toBe("taker@two: delivered (the session took it; that does not mean anyone read it)");
     expect(await run(t, "history", "--session", "cli")).toBe(0);
-    expect(said(t)).toMatch(/-> taker@two msg \[receipts: taker@two held, taker@two delivered\]: approve me/);
+    expect(said(t)).toMatch(/-> taker@two msg \[taker@two delivered: its session took it, not known to be read\]: approve me/);
   });
 
   it("--wait fails when the person there refuses a held message", async () => {

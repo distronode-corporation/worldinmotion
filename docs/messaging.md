@@ -42,12 +42,16 @@ Tool: `send` with `to` and `text` (and optionally `reply_to`, the id of the mess
 
 Each recipient gets a status:
 
-- `routed`: handed to a live session, not yet read;
+- `routed`: handed to a live session, which has not taken it yet;
 - `queued`: that session is offline, and the relay keeps the message, sealed, for up to 24 hours;
 - `held`: the recipient's loop breaker holds this device's messages for now, or its person has
-  not trusted this device yet;
-- `delivered`, as a receipt that comes back later, once that session has taken the message
-  (`--wait` prints it; `history` shows it).
+  not trusted this device yet.
+
+Neither `routed` nor `queued` means the message was received. A receipt comes back later:
+`delivered` once that session has taken the message, or `held` (waiting for that device's
+person), `refused` or `expired`. `--wait` prints it, and `history` shows each recipient's state:
+the newest receipt, else `routed` or `queued` with "no receipt yet". Nothing reports whether a
+person or an agent read the message: `delivered` is the furthest state a sender sees.
 
 Text is at most 256 KiB. Outgoing text that looks like a credential (cloud and API keys, tokens,
 private keys, invite and recovery codes) is refused, best effort; a person at their own terminal
