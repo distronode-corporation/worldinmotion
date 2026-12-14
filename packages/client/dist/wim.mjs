@@ -94856,12 +94856,12 @@ var Watcher = class {
   allClosed(ids) {
     return !Object.values(this.state.incidents).some((i6) => ids.has(i6.id) && i6.status === "paging");
   }
-  /** Ends a page, whichever way it went: the next page may start; `outcome` undefined leaves its incidents unfinished. */
   /** Adds an incident to a page already under way, noting when, against its call attempts. */
   join(page, id3) {
     page.ids.add(id3);
     page.joined.set(id3, ++this.mark);
   }
+  /** Ends a page, whichever way it went: the next page may start; `outcome` undefined leaves its incidents unfinished. */
   settle(page, at, outcome) {
     this.pages.delete(page);
     const ids = page.ids;

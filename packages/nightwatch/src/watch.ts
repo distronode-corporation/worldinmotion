@@ -425,12 +425,13 @@ export class Watcher {
     return !Object.values(this.state.incidents).some((i) => ids.has(i.id) && i.status === "paging");
   }
 
-  /** Ends a page, whichever way it went: the next page may start; `outcome` undefined leaves its incidents unfinished. */
   /** Adds an incident to a page already under way, noting when, against its call attempts. */
   private join(page: Page, id: string): void {
     page.ids.add(id);
     page.joined.set(id, ++this.mark);
   }
+
+  /** Ends a page, whichever way it went: the next page may start; `outcome` undefined leaves its incidents unfinished. */
 
   private settle(page: Page, at: number, outcome: string | undefined): void {
     this.pages.delete(page);
