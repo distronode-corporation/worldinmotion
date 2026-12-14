@@ -28,9 +28,15 @@ body line with a bracket.
   Hardening before release: a webhook token needs at least 16 printable characters, as for
   `wim alerts`; a polled answer is refused past 4 MiB as it arrives; an alert whose session
   receipt never comes pages after its deadline and a grace; an alert that needs a call never
-  rides on a page that only texts; the agent's frame quotes severity and summary; a session
-  takes each watch item once and reads its grant files only as small plain files; and
-  `units --mesh` keeps the mesh in the printed service. Also: quiet hours, a
+  rides on a page that only texts; a wake's channel must place a call (`call` or `both`); an
+  alert that joins a call after its last attempt began, or one that went unacknowledged, is paged
+  again on its own, and each attempt names every alert still on the call; an escalated alert
+  keeps the wake channel; a webhook source that drops alerts at its cap pages a wake; regular
+  expressions are refused when their shape can backtrack past a bound, nest past 32 groups or
+  leave a parenthesis unbalanced; the agent's frame quotes severity and summary; a session
+  takes each watch item once and reads its grant files only as small plain files; Twilio's
+  answers are read with a bound; and `units --mesh` keeps the mesh in the printed service,
+  refusing anything that is not a mesh id or that holds a control character. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
   its always-firing required alert) as its own alert,
   a health ping, a heartbeat pushed to an OTLP/HTTP JSON metrics endpoint so a dead or wedged
@@ -50,8 +56,22 @@ body line with a bracket.
 - **The Cloudflare relay uploads its source maps** (`upload_source_maps` in `wrangler.jsonc`), so
   a Worker exception's stack points at the TypeScript source.
 
+### Fixed
+
+- **An intermittent VS Code extension test** (#276's read-count test) read the status bar as soon
+  as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
+  still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
+  @distronode-com in #302.
 ### Documentation
 
+- **The CI notice READMEs** (`packaging/github-action`, `packaging/gitlab-component`),
+  `docs/ci.md`, `docs/install.md` and `packaging/README.md` describe only the forms that work: the
+  action and the template used from this repository, pinned to the commit a release tag points
+  to. Release tags are annotated, so the pin is `git rev-parse 'vX.Y.Z^{commit}'`, never the tag
+  object's own sha. The GitLab template is included by `include:remote` at a commit URL with
+  `integrity` (GitLab 17.9 or newer). The notifiers are not published to the GitHub Marketplace or
+  the GitLab CI/CD Catalog, so the "Not published yet" notes and the published forms are gone. By
+  @distronode-com in #300.
 - **The agent deployment guide** (`packages/agent/docs/deploy.md`) installs
   `@anthropic-ai/claude-agent-sdk@0.3.337`, the version the agent package pins since #285; it
   still named 0.3.332. A test now holds the guide to the pin. By @distronode-com in #301.
