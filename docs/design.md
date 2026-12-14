@@ -536,7 +536,9 @@ CLI session's name like any running command: only a session whose `handover` fil
 process holding `live.lock` counts as a `wim watch`, so a second `wim send` meanwhile sends on a
 throwaway session of its own instead of handing over, and `wim watch` and `wim inbox` say the name
 is busy (try again, or `--as` another name). `wim history` and the
-`history` tool show a sent item's receipts with it.
+`history` tool show, for each recipient of a sent item, its furthest known state: the newest
+receipt, else the relay's status when it was sent (recorded with the item as `sent`, a list of `{
+to, status }`; items written by a client that predates `sent` have none and list their receipts alone).
 
 What each status means, as the CLI, the `send` tool and the plugin word it: `routed`, handed to a
 live session; `queued`, that session is offline and the relay keeps it 24 hours. Neither means
