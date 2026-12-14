@@ -10,7 +10,7 @@
 // (packages/relay-core/test/idle-notices.test.ts and messages.test.ts pin them).
 
 import { describe, expect, it } from "vitest";
-import { parseClientFrame, parseRelayFrame, ulid } from "../src/index.ts";
+import { EXPIRED_IDS_MAX, parseClientFrame, parseRelayFrame, ulid } from "../src/index.ts";
 import { mesh, T0 } from "./helpers.ts";
 import * as v010 from "./v010-frames.ts";
 
@@ -69,5 +69,41 @@ describe("idle notice frames under 0.1.10's schemas and today's", () => {
     const extra = JSON.stringify({ t: "notify_idle", of: "reviewer@server", why: "idle" });
     expect(v010.parseClientFrame(extra)).toEqual({ ok: false, reason: "malformed" });
     expect(parseClientFrame(extra)).toEqual({ ok: false, reason: "malformed" });
+  });
+});
+
+describe("expiry notices (SPEC section 7) under 0.1.10's schemas and today's", () => {
+  const ids = [ulid(), ulid()];
+  const sender = { t: "notice", kind: "expired", role: "sender", to: "reviewer@server", ids, count: 3, bytes: 900, first: T0, last: T0 + 1000 };
+  const recipient = { t: "notice", kind: "expired", role: "recipient", from: "writer@laptop", count: 2, first: T0, last: T0 };
+  const ci = { t: "notice", kind: "expired", role: "recipient", from: "ci", count: 1, first: T0, last: T0 };
+
+  it("today's client reads each; a client that predates them drops the frame, as one that does not parse", () => {
+    for (const frame of [sender, recipient, ci]) {
+      const text = JSON.stringify(frame);
+      expect(parseRelayFrame(text)).toEqual({ ok: true, value: frame });
+      expect(v010.parseRelayFrame(text)).toEqual({ ok: false, reason: "malformed" });
+    }
+  });
+
+  it(`refuses one that names no id, more than ${EXPIRED_IDS_MAX}, no count, a recipient's ids in place of a sender, or a sender that is not an address`, () => {
+    const bad = [
+      { ...sender, ids: [] },
+      { ...sender, ids: Array.from({ length: EXPIRED_IDS_MAX + 1 }, () => ulid()) },
+      { ...sender, ids: ["x"] },
+      { ...sender, count: 0 },
+      { ...sender, bytes: -1 },
+      { ...sender, to: "ci" },
+      { ...recipient, from: "*" },
+      { ...recipient, first: -1 },
+      { ...recipient, role: "witness" },
+      // Impossible metadata: more ids than items, a span that runs backwards, a time no Date holds.
+      { ...sender, count: 1 },
+      { ...sender, first: T0 + 2000 },
+      { ...recipient, first: T0 + 1 },
+      { ...recipient, last: 8_640_000_000_000_001 },
+      { t: "notice", kind: "expired", role: "sender", to: "reviewer@server", count: 1, first: T0, last: T0 },
+    ];
+    for (const frame of bad) expect(parseRelayFrame(JSON.stringify(frame)), JSON.stringify(frame)).toEqual({ ok: false, reason: "malformed" });
   });
 });

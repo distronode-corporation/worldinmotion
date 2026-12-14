@@ -12,6 +12,12 @@ that predates them drops a forwarded `read` as a frame that does not parse, and 
 unknown `features` key. Every existing client and relay stays compatible, so this is a `wim/1`
 change.
 
+Version note, unreleased: section 12 adds the roll call (`wim peers --probe`, `wim ping --all`
+and the MCP `peers` tool's `probe`), a client feature built only on `ping` and `pong` as 1.x
+already defines them. No frame, kind or field changes, so every existing client and relay is
+compatible: a client from 1.2.1 on answers a roll call's ping, and one older than ping is reported
+`silent`. This is a `wim/1` change.
+
 Version note, unreleased: section 7 says that when the relay forgets an offline session after
 its 24 hours, every connected session gets a new `peers` list. The reference relay sent none,
 so the forgotten session stayed in other sessions' lists until something else changed them.
@@ -24,6 +30,15 @@ device could take a forgotten sid, and with it the receipts still routed by it. 
 random sids and never present another device's, so every existing client and relay is compatible
 and this is a `wim/1` change. A relay that upgrades binds the sids it forgets from then on; a sid
 it forgot before has no binding.
+
+Version note, unreleased: section 7 adds expiry notices: when queued items expire unread, the
+relay keeps a `notice { kind: "expired" }` for the sender session (the ids, the recipient, how
+many, their size and queue times) and one for the recipient session (the sender, how many, queue
+times), by device and session name for up to 72 hours, and sends each at once or after that
+name's next `ready`. Before, only a sender connected at that moment heard, by an `expired`
+receipt, which it still gets. A client that predates the notice drops the frame as one that does
+not parse, and an older relay simply sends none, so every existing client and relay is compatible
+and this is a `wim/1` change.
 
 Version note, unreleased: section 8 lets a relay make room when a device is at its session
 cap (section 9): instead of refusing `auth` with `limited`, it forgets the device's session that
@@ -772,8 +787,9 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   `until`. A relay that withholds new cards can hold a sender on an older prekey, which weakens
   forward secrecy to that prekey's window, never further.
 - **A recipient offline longer than the retention.** Nothing waits for it: the relay expires a
-  queued message after 24 hours and sends the sender the `expired` receipt (section 7), which is
-  sooner than any secret it needs is deleted. After 48 hours offline its last prekey has expired,
+  queued message after 24 hours and tells the sender (section 7: the `expired` receipt to a sender
+  connected then, and the expiry notice at once or on its return), which is sooner than any secret
+  it needs is deleted. After 48 hours offline its last prekey has expired,
   and senders fall back (window) or refuse (after 1.0) at send time, so the sender is told then.
   A room history entry sealed to a prekey the device no longer holds fails as `key_expired` and
   is skipped, like any history entry that does not open.
@@ -819,7 +835,8 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   a receipt only from an addressee of that message, and remembers which session sent each `id` for
   24 hours so it can route the receipt back. `status` is `delivered` (accepted into the inbox or
   shown to the agent), `held` (waiting for the person's approval), `refused` (inbound policy),
-  `expired` (sent by the relay when a queued message reaches its 24 hours) or `read`.
+  `expired` (sent by the relay when a queued message reaches its 24 hours, to a sender session
+  that is connected then) or `read`.
 - **Read receipts.** `read` says that the message's text was put in front of the addressed
   session's model: a tool result returned it to the model, or the agent's host took it into a turn
   (in the reference client: the `inbox` tool, with or without `peek`, the `wait` tool, or the
@@ -836,6 +853,30 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   does not parse. On the sending side a `read` is recorded and shown, and never starts a turn or
   wakes the session. It is advisory, as every receipt is, and reveals when the recipient's agent
   was shown the message.
+- **Expiry notices.** When queued items expire, the relay also merges each into two notices it
+  keeps: one for the sender session, naming the recipient address, and one for the recipient
+  session, naming the sender address. A CI notice (section 18) owes only the recipient's, whose
+  sender is `ci`. Each is kept per target device and session name, role and peer, not per `sid`:
+  the relay forgets an abandoned session once its queue is empty (section 8), and a later session
+  under that name on that device is told. The relay sends a notice at once when a session holds
+  that name and is connected, else after the next `ready` under that name (after `ready`, the
+  queued messages and any held idle notices), and deletes it once sent; one not sent within 72
+  hours of its last change lapses. A revoked device's notices go with it. The frames:
+
+  ```json
+  { "t": "notice", "kind": "expired", "role": "sender", "to": "reviewer@laptop", "ids": ["<ULID>"], "count": 3, "bytes": 2048, "first": 1765700000000, "last": 1765702000000 }
+  { "t": "notice", "kind": "expired", "role": "recipient", "from": "writer@server", "count": 3, "first": 1765700000000, "last": 1765702000000 }
+  ```
+
+  `ids` are the first 50 to expire, `count` how many expired, `bytes` the total size of their
+  queued send frames (the JSON text the relay holds, sealed boxes and clear headers),
+  `first` and `last` when the first and the last were queued; `from` is a session address or `ci`.
+  The recipient's notice carries no ids: it never saw them. The notice is relay-authored metadata,
+  unsigned and advisory like a receipt; the relay never had any of the items' text. It is a relay
+  frame, never a queued message, so it cannot expire into another notice. A client MUST NOT start
+  an agent turn for one, and shows it as the relay's word about metadata only (the reference client
+  labels it "relay notice (metadata only)" and marks the ids it sent `expired`). A client that
+  predates these frames drops them as frames that do not parse.
 - Receipts and `sent` statuses are advisory. They MUST NOT be treated as proof that a person read
   or approved anything.
 - Message order per sender session is preserved per recipient queue.
@@ -972,6 +1013,7 @@ ending for good (its name is freed, it leaves its rooms, its leases end, and lat
 
 **Relay frames:** `hello`, `ready`, `sent`, `deliver`, `receipt`, `peers { peers }`,
 `peer { peer }` (one row changed), `notice { kind: "idle", of: "<address>", why? }`,
+`notice { kind: "expired", role, ... }` (section 7),
 `idle.armed { of, exp }` (an answer to `notify_idle`),
 `roster { chain, more }`, `join.request { join }` (to admins), `joined { chain, more }` (to a
 joiner), `invite.created { invite }`, `recover.ready { roster }` (section 4a), `room.joined { room, members }`, `room.history { room, msgs, more }`,
@@ -1093,6 +1135,7 @@ ignores `idle.armed`, an unknown type, and the new keys. None of them adds a key
 | fanned-out bytes per sender device | 32 MiB a minute |
 | queue per recipient session | 50 messages, at most 10 from any one sender device |
 | queue lifetime | 24 hours |
+| expiry notice (section 7) | 50 message ids, kept 72 hours after its last change |
 | auth deadline after `hello` | 10 seconds |
 | auth clock skew | 5 minutes |
 | `create`, `join` and recovery `auth` per source address | 10 an hour, together, across every mesh on the relay |
@@ -1334,9 +1377,27 @@ other opened it, and the other sealed the pong and the pinging device opened it.
   ping named; the client drops any other.
 - A client older than these kinds drops them as `plaintext_malformed` (section 6, step 8), so a
   ping to it gets no pong. The sender cannot tell that from a session that is not reading.
-- The reference client's `wim ping <address,...>` and `wim ping --all` ping sessions the relay
-  lists as online (an offline one would only collect a queued ping), wait 5 seconds by default, and
-  print one row per session and one per device.
+- **Roll call.** The reference client's `wim peers --probe`, `wim ping <address,...>`,
+  `wim ping --all` and the MCP `peers` tool with `probe` reuse `ping` and `pong`, so a 1.x client
+  answers them. They ping, in one send, only the sessions the relay lists as connected (one that is
+  not would only collect a queued ping, stale before it is read); a session `wim ping` names that
+  the relay does not list at all is asked too, and the relay's status for it says whether the ping
+  was passed on. They wait 1 to 30 seconds (1 to 15
+  from the MCP tool, 5 by default), and allow one probe per asking session every 10 seconds. Each
+  session gets one of three states:
+  - `answered`: a pong came back, with its round trip;
+  - `silent`: the relay routed the ping and no pong came within the wait (`did not answer within
+    N s`): the session may be busy past its pong budget, refusing the device, or on an older client;
+  - `unknown`, with a reason: the relay lists it as not connected (`not asked`), its device has no
+    current prekey and the asking device refuses v0.1 boxes (section 6b; `not asked`, so the one
+    send still goes to the rest), the relay answered another status (each said as not passed on,
+    with its meaning), the connection to the relay was lost before its answer came (a pong that
+    came anyway still counts as `answered`), or it is the asking session itself.
+
+  The client never calls a session offline here: a probe cannot tell a stopped session from one
+  the relay has not heard from. `wim peers --probe --json` prints one object,
+  `{ "v": 1, "from", "timeout_ms", "rows" }`, each row `{ address, kind?, state, rtt_ms?, why?,
+  connected, since? }`. `wim ping` prints the same rows and one line per device.
 
 **Pause.** A receiving client whose loop and cost breaker (SECURITY-MODEL section 7.3) paused a
 sender device tells each session of that device that sends to it during the pause (directly, to a

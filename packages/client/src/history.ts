@@ -219,6 +219,18 @@ export class History {
     return found;
   }
 
+  /** Which of `ids` this session sent (entries `out`), in one pass that stops once every one is found. */
+  async sentAmong(ids: readonly string[]): Promise<Set<string>> {
+    const want = new Set(ids);
+    const found = new Set<string>();
+    if (want.size === 0) return found;
+    await this.scan((entry) => {
+      if (entry.dir === "out" && want.has(entry.id)) found.add(entry.id);
+      return found.size === want.size;
+    });
+    return found;
+  }
+
   /** Visits entries (and receipts, to `receipt`) newest first, damaged lines skipped, until `visit` returns true. */
   private async scan(visit: (entry: HistoryEntry) => boolean, receipt: (r: ReceiptLine) => void = () => undefined): Promise<void> {
     const files = [...(await this.rotated()).map((n) => join(dirname(this.path), n)), this.path];

@@ -36386,20 +36386,20 @@ var require_ms = __commonJS({
     function fmtLong(ms) {
       var msAbs = Math.abs(ms);
       if (msAbs >= d5) {
-        return plural3(ms, msAbs, d5, "day");
+        return plural4(ms, msAbs, d5, "day");
       }
       if (msAbs >= h6) {
-        return plural3(ms, msAbs, h6, "hour");
+        return plural4(ms, msAbs, h6, "hour");
       }
       if (msAbs >= m4) {
-        return plural3(ms, msAbs, m4, "minute");
+        return plural4(ms, msAbs, m4, "minute");
       }
       if (msAbs >= s3) {
-        return plural3(ms, msAbs, s3, "second");
+        return plural4(ms, msAbs, s3, "second");
       }
       return ms + " ms";
     }
-    function plural3(ms, msAbs, n3, name) {
+    function plural4(ms, msAbs, n3, name) {
       var isPlural = msAbs >= n3 * 1.5;
       return Math.round(ms / n3) + " " + name + (isPlural ? "s" : "");
     }
@@ -41938,12 +41938,12 @@ var init_fetch_blob = __esm({
         const { size } = this;
         let relativeStart = start3 < 0 ? Math.max(size + start3, 0) : Math.min(start3, size);
         let relativeEnd = end2 < 0 ? Math.max(size + end2, 0) : Math.min(end2, size);
-        const span = Math.max(relativeEnd - relativeStart, 0);
+        const span2 = Math.max(relativeEnd - relativeStart, 0);
         const parts = this.#parts;
         const blobParts = [];
         let added = 0;
         for (const part of parts) {
-          if (added >= span) {
+          if (added >= span2) {
             break;
           }
           const size2 = ArrayBuffer.isView(part) ? part.byteLength : part.size;
@@ -41965,7 +41965,7 @@ var init_fetch_blob = __esm({
           }
         }
         const blob = new Blob2([], { type: String(type).toLowerCase() });
-        blob.#size = span;
+        blob.#size = span2;
         blob.#parts = blobParts;
         return blob;
       }
@@ -74385,8 +74385,8 @@ var error43 = () => {
       case "not_multiple_of":
         return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
       case "unrecognized_keys": {
-        const plural3 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural3} inv\xE1lida${plural3}: ${joinValues(issue2.keys, ", ")}`;
+        const plural4 = issue2.keys.length > 1 ? "s" : "";
+        return `Chave${plural4} inv\xE1lida${plural4}: ${joinValues(issue2.keys, ", ")}`;
       }
       case "invalid_key":
         return `Entrada inv\xE1lida n${translateOriginWithArticle(issue2.origin, "definite")}`;
@@ -74530,8 +74530,8 @@ var error44 = () => {
       case "not_multiple_of":
         return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
       case "unrecognized_keys": {
-        const plural3 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural3} inv\xE1lida${plural3}: ${joinValues(issue2.keys, ", ")}`;
+        const plural4 = issue2.keys.length > 1 ? "s" : "";
+        return `Chave${plural4} inv\xE1lida${plural4}: ${joinValues(issue2.keys, ", ")}`;
       }
       case "invalid_key":
         return `Entrada inv\xE1lida n${translateOriginWithArticle(issue2.origin, "definite")}`;
@@ -90243,7 +90243,7 @@ function knownIdleWhy(why) {
   const parsed2 = idleWhySchema.safeParse(why);
   return parsed2.success ? parsed2.data : void 0;
 }
-var noticeFrameSchema = external_exports.looseObject({
+var idleNoticeFrameSchema = external_exports.looseObject({
   t: external_exports.literal("notice"),
   kind: external_exports.literal("idle"),
   of: sessionAddressSchema,
@@ -90254,6 +90254,32 @@ var noticeFrameSchema = external_exports.looseObject({
    */
   why: external_exports.string().min(1).max(64).optional()
 });
+var EXPIRED_IDS_MAX = 50;
+var queueTimeSchema = timeSchema.max(864e13);
+var expiredFields = {
+  t: external_exports.literal("notice"),
+  kind: external_exports.literal("expired"),
+  /** How many queued items expired, at least the ids named. */
+  count: external_exports.int().min(1),
+  /** When the first and the last of them were queued. */
+  first: queueTimeSchema,
+  last: queueTimeSchema
+};
+var inOrder = (f7) => f7.first <= f7.last;
+var expiredSenderNoticeSchema = external_exports.looseObject({
+  ...expiredFields,
+  role: external_exports.literal("sender"),
+  to: sessionAddressSchema,
+  ids: external_exports.array(ulidSchema).min(1).max(EXPIRED_IDS_MAX),
+  bytes: external_exports.int().min(0)
+}).refine((f7) => inOrder(f7) && f7.count >= f7.ids.length);
+var expiredRecipientNoticeSchema = external_exports.looseObject({
+  ...expiredFields,
+  role: external_exports.literal("recipient"),
+  from: external_exports.union([sessionAddressSchema, external_exports.literal("ci")])
+}).refine(inOrder);
+var expiredNoticeFrameSchema = external_exports.discriminatedUnion("role", [expiredSenderNoticeSchema, expiredRecipientNoticeSchema]);
+var noticeFrameSchema = external_exports.discriminatedUnion("kind", [idleNoticeFrameSchema, expiredNoticeFrameSchema]);
 var idleArmedFrameSchema = external_exports.looseObject({ t: external_exports.literal("idle.armed"), of: sessionAddressSchema, exp: timeSchema });
 var chainPage = external_exports.array(rosterSchema).min(1).max(LIMITS.rosterPageMax);
 var rosterFrameSchema = external_exports.looseObject({ t: external_exports.literal("roster"), chain: chainPage, more: external_exports.boolean() });
@@ -91983,9 +92009,9 @@ var RemoteAgent = class {
         task = got.data;
       }
     } catch (err) {
-      const what2 = err instanceof RemoteError ? "answered with an error" : "failed";
+      const what = err instanceof RemoteError ? "answered with an error" : "failed";
       const msg = clip(err.message, MAX_ERROR_CHARS);
-      return { status: "failed", text: `${this.name} ${what2}: ${msg}${taskId === void 0 ? "" : ` (task ${taskId})`}` };
+      return { status: "failed", text: `${this.name} ${what}: ${msg}${taskId === void 0 ? "" : ` (task ${taskId})`}` };
     }
   }
   /** The JSON-RPC endpoint from the agent card, fetched again once `cardTtlMs` has passed. */
@@ -93962,8 +93988,8 @@ function decider(o3) {
   return (req, stop) => requestDecision(o3, req, stop);
 }
 var NEEDS_SIGNER = "this device's keys are in the signer, so a decision on held messages needs the signer to confirm it with you";
-function unsignedRefusal(what2) {
-  return `refused an unsigned ${what2}: this device's keys are in the signer, so a decision on held messages is taken only with the signer's confirmation (\`wim held\` in your own terminal, or VS Code). A file anything can write is not one`;
+function unsignedRefusal(what) {
+  return `refused an unsigned ${what}: this device's keys are in the signer, so a decision on held messages is taken only with the signer's confirmation (\`wim held\` in your own terminal, or VS Code). A file anything can write is not one`;
 }
 var SHOWN = 10;
 function one(text2, max = 100) {
@@ -93972,11 +93998,11 @@ function one(text2, max = 100) {
 function decisionView(req, copies, peer) {
   const ids = [...new Set(copies.map((c5) => c5.item.id))];
   const n3 = ids.length === 1 ? "1 held message" : `${ids.length} held messages`;
-  const what2 = req.verdict === "approve" ? `Approve ${n3}: they are delivered to your agents.` : req.verdict === "refuse" ? `Refuse ${n3}: they are dropped, never delivered.` : `Resume ${one(peer.session, 64)}@${one(peer.device, 64)} (device id ${peer.id}): lift the loop breaker's pause on its device and release ${n3}.`;
+  const what = req.verdict === "approve" ? `Approve ${n3}: they are delivered to your agents.` : req.verdict === "refuse" ? `Refuse ${n3}: they are dropped, never delivered.` : `Resume ${one(peer.session, 64)}@${one(peer.device, 64)} (device id ${peer.id}): lift the loop breaker's pause on its device and release ${n3}.`;
   const lines = [
     "worldinmotion signer: a process on this computer asks you to decide on held messages.",
     `Code ${req.code}: confirm only if you just asked for this yourself (wim held, VS Code) and it showed you this code. If not, choose Cancel.`,
-    what2
+    what
   ];
   for (const [i6, id3] of ids.slice(0, SHOWN).entries()) {
     const mine = copies.filter((c5) => c5.item.id === id3);
@@ -94187,6 +94213,17 @@ var History = class {
     });
     return found2;
   }
+  /** Which of `ids` this session sent (entries `out`), in one pass that stops once every one is found. */
+  async sentAmong(ids) {
+    const want = new Set(ids);
+    const found2 = /* @__PURE__ */ new Set();
+    if (want.size === 0) return found2;
+    await this.scan((entry) => {
+      if (entry.dir === "out" && want.has(entry.id)) found2.add(entry.id);
+      return found2.size === want.size;
+    });
+    return found2;
+  }
   /** Visits entries (and receipts, to `receipt`) newest first, damaged lines skipped, until `visit` returns true. */
   async scan(visit3, receipt = () => void 0) {
     const files = [...(await this.rotated()).map((n3) => join5(dirname3(this.path), n3)), this.path];
@@ -94266,9 +94303,9 @@ ${frameEntry(e6)}`;
       return `(history: an unreadable entry ${sanitizeForDisplay(String(e6.id))})`;
     }
   }
-  const what2 = e6.kind === "result" ? `result (${e6.status ?? "done"}) for ${e6.reply_to ?? "?"}` : e6.kind;
+  const what = e6.kind === "result" ? `result (${e6.status ?? "done"}) for ${e6.reply_to ?? "?"}` : e6.kind;
   const receipts = e6.receipts === void 0 ? "" : `; ${deliveryNote(e6)}`;
-  return `(history: you sent a ${what2} to ${e6.peer} at ${new Date(e6.at).toISOString()}, id ${e6.id}${receipts})
+  return `(history: you sent a ${what} to ${e6.peer} at ${new Date(e6.at).toISOString()}, id ${e6.id}${receipts})
 ${sanitizeForDisplay(e6.text)}`;
 }
 var DELIVERY_STATE = {
@@ -94337,8 +94374,8 @@ function isPolicy(v) {
 }
 function parseMeshConfig(raw, path2) {
   const c5 = raw;
-  const bad = (what2) => {
-    throw new Error(`${path2}: ${what2}`);
+  const bad = (what) => {
+    throw new Error(`${path2}: ${what}`);
   };
   if (typeof c5 !== "object" || c5 === null || c5.v !== 1) return bad("not a mesh file");
   if (typeof c5.mesh !== "string" || typeof c5.device !== "string") return bad("mesh or device missing");
@@ -95342,6 +95379,47 @@ function refusedLine(noPrekey) {
   return `refused: no current prekey for ${noPrekey.join(", ")} (a v0.1 client, or offline for over 48 hours), and this device refuses v0.1 boxes, so nothing was sent. It goes once that device is online with a current client; \`wim legacy-boxes\` shows the setting.`;
 }
 
+// src/expired.ts
+var EXPIRED_LABEL = "relay notice (metadata only)";
+var EXPIRED_COUNT_FILE = "relay-expired";
+var plural2 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
+function span(first, last) {
+  return first === last ? `queued ${clock(first)}` : `queued ${clock(first)} to ${clock(last)}`;
+}
+function expiredLine(f7) {
+  if (f7.role === "sender") {
+    const more = f7.count > f7.ids.length ? `, the first ${f7.ids.length} of them` : "";
+    return `${EXPIRED_LABEL}: ${plural2(f7.count, "message", "messages")} to ${f7.to} expired unread in the relay queue (${span(f7.first, f7.last)}; ${f7.bytes} bytes; ids ${f7.ids.join(", ")}${more}). They were not delivered; send again if they still matter.`;
+  }
+  const from = f7.from === "ci" ? "CI senders" : f7.from;
+  return `${EXPIRED_LABEL}: ${plural2(f7.count, "item", "items")} from ${from} expired in the relay queue while this session was away (${span(f7.first, f7.last)}). Their text never reached this device.`;
+}
+async function expiredCounts(path2) {
+  const [a5, b5] = (await readText(path2) ?? "").trim().split(" ");
+  const n3 = (v) => {
+    const x2 = Number(v ?? "0");
+    return Number.isSafeInteger(x2) && x2 >= 0 ? x2 : 0;
+  };
+  return { sent: n3(a5), received: n3(b5) };
+}
+function countExpired(path2, role, count, env4) {
+  return withLock(
+    `${path2}.lock`,
+    async () => {
+      const c5 = await expiredCounts(path2);
+      if (role === "sender") c5.sent += count;
+      else c5.received += count;
+      await writeAtomic(path2, `${c5.sent} ${c5.received}
+`, env4);
+    },
+    env4
+  );
+}
+function expiredStatusLine(c5) {
+  if (c5.sent === 0 && c5.received === 0) return void 0;
+  return `Queued items that expired unread (relay notices, metadata only): ${c5.sent} sent from this device's sessions, ${c5.received} sent to them.`;
+}
+
 // src/prekeys.ts
 function decode32(text2) {
   const bytes3 = b64u.decode(text2);
@@ -95698,26 +95776,73 @@ var PongBudget = class {
     return true;
   }
 };
-var deviceOf = (address) => address.slice(address.indexOf("@") + 1);
-function what(r6, waitMs) {
-  if (r6.ms !== void 0) return `pong in ${r6.ms} ms`;
-  if (r6.status === "routed") return `no pong in ${waitMs / 1e3} s (an older client, or a session that is not reading)`;
-  if (r6.status === "offline") return "offline, not pinged";
-  if (r6.status === "queued") return "offline: the relay queued it, so no pong now";
-  return r6.status;
+var PROBE3 = {
+  /** The wait, in seconds: 1 to 30 from the command line, 1 to 15 from the MCP tool. */
+  minS: 1,
+  cliMaxS: 30,
+  mcpMaxS: 15,
+  /** One probe per asking session in this long. */
+  everyMs: 1e4
+};
+function probeTargets(peers2) {
+  return peers2.map((p3) => p3.status === "offline" ? { address: p3.address, kind: p3.kind, connected: false, since: p3.since } : { address: p3.address, kind: p3.kind, connected: true });
 }
+var DATE_MAX = 864e13;
+var when = (t2) => t2 <= DATE_MAX ? ` since ${new Date(t2).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
+function relaySaid(status3) {
+  switch (status3) {
+    case "queued":
+      return "the relay holds it for later, so it is not connected now";
+    case "unknown":
+      return "no device in the mesh answers to this address";
+    case "ended":
+      return "the session said goodbye, so the relay did not pass the ping on";
+    case "full":
+      return "the relay did not pass the ping on: the session's queue is full (50 messages, or 10 from this device)";
+    case "limited":
+      return "the relay did not pass the ping on: this device is sending too fast for now";
+    case "invalid":
+      return "the relay refused the ping as invalid, so it was not passed on";
+    case "lost":
+      return "the connection to the relay was lost before its answer came";
+    default:
+      return `the relay answered ${status3}, so the ping was not passed on`;
+  }
+}
+function probeRows(targets, asked, self2, waitMs, unkeyed = /* @__PURE__ */ new Set()) {
+  return targets.map((t2) => {
+    const base2 = { address: t2.address, ...t2.kind === void 0 ? {} : { kind: t2.kind }, connected: t2.connected, ...t2.since === void 0 ? {} : { since: t2.since } };
+    if (t2.address === self2) return { ...base2, state: "unknown", why: "this session" };
+    if (!t2.connected) return { ...base2, state: "unknown", why: `not connected to the relay${t2.since === void 0 ? "" : when(t2.since)} (not asked)` };
+    if (unkeyed.has(t2.address)) return { ...base2, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" };
+    const r6 = asked.find((x2) => x2.to === t2.address);
+    if (r6.ms !== void 0) return { ...base2, state: "answered", rtt_ms: r6.ms };
+    if (r6.status === "routed") return { ...base2, state: "silent", why: `did not answer within ${waitMs / 1e3} s` };
+    return { ...base2, state: "unknown", why: relaySaid(r6.status) };
+  });
+}
+var detail = (r6) => r6.state === "answered" ? `${r6.rtt_ms} ms` : r6.why;
+function probeReport(rows, from, waitMs) {
+  const width = Math.max(0, ...rows.map((r6) => r6.address.length));
+  const lines = [`Probed from ${from}, waited ${waitMs / 1e3} s:`, ...rows.map((r6) => `  ${r6.address.padEnd(width)}  ${r6.state.padEnd(8)}  ${detail(r6)}`)];
+  const count = (s3) => rows.filter((r6) => r6.state === s3).length;
+  lines.push(`${rows.length} session(s): ${count("answered")} answered, ${count("silent")} silent, ${count("unknown")} unknown`);
+  if (count("silent") > 0) lines.push("A silent session may be busy past its answer budget, refusing this device, or on a client older than ping.");
+  return lines;
+}
+var deviceOf = (address) => address.slice(address.indexOf("@") + 1);
 function pingReport(rows, from, waitMs) {
-  const width = Math.max(...rows.map((r6) => r6.to.length));
-  const lines = [`Pinged from ${from}:`, ...rows.map((r6) => `  ${r6.to.padEnd(width)}  ${what(r6, waitMs)}`)];
+  const lines = probeReport(rows, from, waitMs);
+  lines[0] = `Pinged from ${from}, waited ${waitMs / 1e3} s:`;
   const devices2 = /* @__PURE__ */ new Map();
   for (const r6 of rows) {
-    const d5 = devices2.get(deviceOf(r6.to)) ?? { asked: 0, answered: 0 };
+    const d5 = devices2.get(deviceOf(r6.address)) ?? { asked: 0, answered: 0 };
     d5.asked++;
-    if (r6.ms !== void 0) d5.answered++;
-    devices2.set(deviceOf(r6.to), d5);
+    if (r6.state === "answered") d5.answered++;
+    devices2.set(deviceOf(r6.address), d5);
   }
   const here = deviceOf(from);
-  lines.push(`Devices (a pong means ${here} -> device and device -> ${here} both work, encryption included):`);
+  lines.push(`Devices (an answer means ${here} -> device and device -> ${here} both work, encryption included):`);
   const nameWidth = Math.max(...[...devices2.keys()].map((n3) => n3.length));
   for (const [name, d5] of devices2) {
     const verdict = d5.answered > 0 ? `both directions ok (${d5.answered} of ${d5.asked} answered)` : "no answer";
@@ -96120,9 +96245,9 @@ var Link = class _Link {
       this.isClosed = true;
       for (const w of this.waiters) {
         clearTimeout(w.timer);
-        const what2 = `the relay closed the connection (${code2})`;
-        const quote2 = reason === "" ? void 0 : { what: what2, said: relayText(reason) };
-        w.reject(new WireError(quote2 === void 0 ? what2 : `the relay closed the connection (${code2} ${quote2.said})`, "closed", quote2));
+        const what = `the relay closed the connection (${code2})`;
+        const quote2 = reason === "" ? void 0 : { what, said: relayText(reason) };
+        w.reject(new WireError(quote2 === void 0 ? what : `the relay closed the connection (${code2} ${quote2.said})`, "closed", quote2));
       }
       this.waiters.clear();
       done({ code: code2, reason });
@@ -96293,9 +96418,9 @@ var Connection = class {
       for (const w of this.readyWaiters.splice(0)) w.resolve(link2);
       const closed = await link2.closed;
       this.link = void 0;
-      const detail2 = `connection closed (code ${closed.code}${closed.reason === "" ? "" : `, ${relayText(closed.reason)}`})`;
-      this.o.log(`wim: ${detail2}`);
-      this.o.onState?.("closed", detail2);
+      const detail3 = `connection closed (code ${closed.code}${closed.reason === "" ? "" : `, ${relayText(closed.reason)}`})`;
+      this.o.log(`wim: ${detail3}`);
+      this.o.onState?.("closed", detail3);
       this.lost(closed.code, closed.reason);
     } catch (error64) {
       link2?.close();
@@ -96381,9 +96506,9 @@ var ClientError = class extends Error {
     this.quote = quote2;
   }
 };
-function relayRefusal(what2, frame) {
+function relayRefusal(what, frame) {
   const said2 = relayText(frame.message);
-  return new ClientError(`${what2}: ${said2}`, relayCode(frame.code), { what: what2, said: said2 });
+  return new ClientError(`${what}: ${said2}`, relayCode(frame.code), { what, said: said2 });
 }
 function accepted(status3) {
   return status3 === "routed" || status3 === "queued" || status3 === "held";
@@ -96459,6 +96584,7 @@ var SENT_IDS_MAX = 4096;
 var RECEIPTS_MAX = 1024;
 var READ_IDS_MAX = 1024;
 var RECEIPT_LOOKUPS_MAX = 4;
+var EXPIRED_SEEN_MAX = 256;
 var RECEIPT_SKEW_MS = 5 * 6e4;
 var ANSWER_KEEP_MS = 5 * 6e4;
 var GROUP = (to) => to.some((a5) => a5 === "*" || isRoom(a5));
@@ -96585,6 +96711,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   gotCards;
   /** Sender devices already told about once: a message this device could no longer read. */
   unreadable = /* @__PURE__ */ new Set();
+  /** Expiry notices taken by this run, by role, peer and span, so one the relay sends twice is shown once. */
+  expiredSeen = /* @__PURE__ */ new Set();
   /** Sender devices already told about once: a message dropped for its v0.1 box. */
   legacyTold = /* @__PURE__ */ new Set();
   stopped = false;
@@ -96600,6 +96728,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   readWanted = /* @__PURE__ */ new Set();
   /** How many pings this session answers (SPEC section 12). */
   pongBudget = new PongBudget();
+  /** When this session last probed (`rollCall`), for its one-per-PROBE.everyMs limit. */
+  lastProbe;
   /** Per paused sender device: its pause's record (PauseEntry). Changed only with the breaker's pause, on the inbound queue. */
   pauseFrom = /* @__PURE__ */ new Map();
   /** `breaker.json` writes, one at a time, each taking the rows when its turn comes. */
@@ -96881,9 +97011,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
         this.emit("fatal", reason);
       },
       log: this.log,
-      onState: (state2, detail2) => {
+      onState: (state2, detail3) => {
         this.online = state2 === "open";
-        this.emit("connection", state2, detail2);
+        this.emit("connection", state2, detail3);
       },
       random: this.o.random ?? Math.random,
       debug: this.o.debug === true,
@@ -97044,9 +97174,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
     while (this.roster.seq < upto) {
       const page = await link2.request({ t: "roster.get", from: this.roster.seq }, (f7) => f7.t === "roster" || errorFor("roster.get")(f7), this.answerMs);
       if (page.t !== "roster") {
-        const what2 = "the relay would not serve the roster chain";
+        const what = "the relay would not serve the roster chain";
         const said2 = relayText(page.message);
-        throw new WireError(`${what2}: ${said2}`, "roster", { what: what2, said: said2 });
+        throw new WireError(`${what}: ${said2}`, "roster", { what, said: said2 });
       }
       const result = await this.book.accept(page.chain);
       if (!result.ok) {
@@ -97094,7 +97224,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
         this.onReceipt(f7);
         return;
       case "notice":
-        void this.idleNotice(f7.of, knownIdleWhy(f7.why)).catch((e6) => this.log(`wim: notice: ${e6.message}`));
+        if (f7.kind === "expired") this.inbound = this.inbound.then(() => this.expiredNotice(f7)).catch((e6) => this.log(`wim: notice: ${e6.message}`));
+        else void this.idleNotice(f7.of, knownIdleWhy(f7.why)).catch((e6) => this.log(`wim: notice: ${e6.message}`));
         return;
       case "error":
         if (f7.ref === "notify_idle") this.inbound = this.inbound.then(() => this.armRefused(f7)).catch((e6) => this.log(`wim: watches: ${e6.message}`));
@@ -97822,6 +97953,29 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.watchNotice(watch2.of, `${watch2.of} is now idle (or has ended).`, device?.id, !wakes, { of: watch2.of, end: "idle", until: watch2.until, ...why === void 0 ? {} : { why } });
   }
   /**
+   * The relay's notice of queued items that expired unread (SPEC section 7). Relay-authored and
+   * advisory like a receipt (SECURITY-MODEL section 6.8): it is shown under a fixed label as a
+   * quiet notice, so it never starts an agent turn (the agent sees it at its next inbox or hook),
+   * and counted for `wim status`. A sender's ids that this session sent are marked `expired` in
+   * its receipts, as the per-id receipt does for an online sender; an id it did not send is
+   * ignored. Taken once per role, peer and span.
+   */
+  async expiredNotice(f7) {
+    const peer = f7.role === "sender" ? f7.to : f7.from;
+    const key3 = JSON.stringify([f7.role, peer, f7.first, f7.last, f7.count]);
+    if (this.expiredSeen.has(key3)) return;
+    this.expiredSeen.add(key3);
+    if (this.expiredSeen.size > EXPIRED_SEEN_MAX) this.expiredSeen.delete(this.expiredSeen.values().next().value);
+    this.emit("expired", f7);
+    if (f7.role === "sender") {
+      const unknown2 = f7.ids.filter((id3) => !this.sentIds.has(id3));
+      const sent2 = await this.history.sentAmong(unknown2);
+      for (const id3 of f7.ids) if (this.sentIds.has(id3) || sent2.has(id3)) this.takeReceipt({ id: id3, to: f7.to, status: "expired" });
+    }
+    if (this.o.expiredCountPath !== void 0) await countExpired(this.o.expiredCountPath, f7.role, f7.count, this.o.env).catch((e6) => this.log(`wim: expired count: ${e6.message}`));
+    await this.notice(peer, expiredLine(f7));
+  }
+  /**
    * Whether an idle notice about `device` (the device the armed address `from` names) may start a
    * turn (SECURITY-MODEL 7.3, "Finished notices count"): the person trusts that device now, the
    * loop breaker does not pause it, and the breaker admits one more notice wake from it, which it
@@ -97936,6 +98090,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** A receipt for a message this session sent: kept for `send --wait` (the newest RECEIPTS_MAX ids), told, recorded. */
   takeReceipt(f7) {
     const list4 = this.receipts.get(f7.id) ?? [];
+    if (f7.status === "expired" && list4.some((r6) => r6.to === f7.to && r6.status === "expired")) return;
     list4.push({ to: f7.to, status: f7.status });
     this.receipts.delete(f7.id);
     this.receipts.set(f7.id, list4);
@@ -98780,16 +98935,55 @@ var MeshSession = class _MeshSession extends EventEmitter {
       check3();
     });
     try {
-      const results = pingResults(await this.post(to, void 0, { kind: "ping", id: id3 }));
+      let results;
+      try {
+        results = pingResults(await this.post(to, void 0, { kind: "ping", id: id3 }));
+      } catch (error64) {
+        if (!(error64 instanceof WireError) || !["closed", "offline", "timeout"].includes(error64.code)) throw error64;
+        return to.map((a5) => pongs.has(a5) ? { to: a5, status: "routed", ms: pongs.get(a5) } : { to: a5, status: "lost" });
+      }
       waiting3 = results.filter((r6) => r6.status === "routed").map((r6) => r6.to);
       check3();
+      let lost = false;
       let timer;
-      await Promise.race([all, new Promise((resolve5) => timer = setTimeout(resolve5, waitMs))]);
+      const gone = this.link.closed.then(() => void (lost = true));
+      await Promise.race([all, gone, new Promise((resolve5) => timer = setTimeout(resolve5, waitMs))]);
       clearTimeout(timer);
-      return to.map((a5) => pingRow(a5, results, pongs));
+      return to.map((a5) => {
+        const row2 = pingRow(a5, results, pongs);
+        return lost && row2.ms === void 0 && row2.status === "routed" ? { to: a5, status: "lost" } : row2;
+      });
     } finally {
       this.pongWaiters.delete(id3);
     }
+  }
+  /**
+   * A roll call (SPEC section 12): pings, in one send, every target the relay lists as connected,
+   * and classes each target answered, silent or unknown (`probeRows`). A target that is not
+   * connected is not pinged. At most one probe per session every PROBE.everyMs.
+   */
+  async rollCall(targets, waitMs) {
+    const now = this.now();
+    if (this.lastProbe !== void 0 && now - this.lastProbe < PROBE3.everyMs) {
+      throw new ClientError(`one probe per session every ${PROBE3.everyMs / 1e3} s: try again in ${Math.ceil((PROBE3.everyMs - (now - this.lastProbe)) / 1e3)} s`, "limited");
+    }
+    this.lastProbe = now;
+    let ask3 = targets.filter((t2) => t2.connected && t2.address !== this.address).map((t2) => t2.address);
+    const unkeyed = /* @__PURE__ */ new Set();
+    let asked = [];
+    if (ask3.length > 0 && await this.refusesLegacy()) {
+      const deviceOf4 = (a5) => this.pairOf(a5).split("/")[0];
+      const ids = [...new Set(ask3.map(deviceOf4))];
+      let missing = this.keysFor(ids, false, true).missing;
+      if (missing.length > 0) {
+        await this.prekeysArrive(missing);
+        missing = this.keysFor(ids, false, true).missing;
+      }
+      for (const a5 of ask3) if (missing.includes(deviceOf4(a5))) unkeyed.add(a5);
+      ask3 = ask3.filter((a5) => !unkeyed.has(a5));
+    }
+    if (ask3.length > 0) asked = await this.ping(ask3, waitMs);
+    return probeRows(targets, asked, this.address, waitMs, unkeyed);
   }
   serially(fn) {
     const run2 = this.sending.then(fn);
@@ -127821,12 +128015,12 @@ function composeParts(header3, blocks, truncatedBySender = 0) {
   if (more > 0) lines.push(moreLine(more, truncatedBySender));
   return { text: lines.join("\n"), listed: listed3 };
 }
-function refuseSecrets(text2, what2, own2 = [], scan = []) {
+function refuseSecrets(text2, what, own2 = [], scan = []) {
   const all = [text2, ...scan].join("\n");
   const found2 = [...findSecrets(all), ...own2.some((s3) => s3 !== "" && all.includes(s3)) ? ["wim_alerts_own_secret"] : []];
   if (found2.length === 0) return { text: text2, refused: [] };
   const notice = `${RELAYED_LINE}
-${what2}: withheld by wim alerts, because its text looks like it carries a credential (${found2.join(", ")}). Check the alert at its source.`;
+${what}: withheld by wim alerts, because its text looks like it carries a credential (${found2.join(", ")}). Check the alert at its source.`;
   return { text: own2.reduce((t2, s3) => s3 === "" ? t2 : t2.split(s3).join(" [redacted] "), notice), refused: found2 };
 }
 
@@ -127865,8 +128059,8 @@ function block(a5) {
   if (summary !== void 0) lines.push(`  summary: ${oneLine(summary, LONG_MAX)}`);
   if (description !== void 0) lines.push(`  description: ${oneLine(description, LONG_MAX)}`);
   const times = [a5.startsAt === void 0 ? void 0 : `since ${oneLine(a5.startsAt)}`, a5.status === "resolved" && ended(a5.endsAt) !== void 0 ? `resolved ${oneLine(a5.endsAt)}` : void 0];
-  const when = times.filter((t2) => t2 !== void 0);
-  if (when.length > 0) lines.push(`  ${when.join(", ")}`);
+  const when2 = times.filter((t2) => t2 !== void 0);
+  if (when2.length > 0) lines.push(`  ${when2.join(", ")}`);
   const source2 = link(a5.generatorURL);
   if (source2 !== void 0) lines.push(`  source: ${source2}`);
   const raw = [name, sev, ...SHOWN_LABELS.map((k5) => a5.labels[k5]), summary, description, source2 === void 0 ? void 0 : a5.generatorURL];
@@ -127879,11 +128073,11 @@ function renderWebhook(w, min) {
   const resolved = kept.length - firing;
   const counts = [firing > 0 ? `FIRING:${firing}` : void 0, resolved > 0 ? `RESOLVED:${resolved}` : void 0].filter((c5) => c5 !== void 0).join(", ");
   const source2 = w.version === "1" ? "Grafana" : "Alertmanager";
-  const what2 = `${source2} alert group [${counts}]`;
+  const what = `${source2} alert group [${counts}]`;
   const header3 = [`[${counts}] ${source2} alert, receiver ${oneLine(w.receiver)}`];
   const blocks = kept.map(block);
   const { text: text2, listed: listed3 } = composeParts(header3, blocks.map((b5) => b5.lines), w.truncatedAlerts);
-  return { text: text2, what: what2, scan: [w.receiver, ...blocks.slice(0, listed3).flatMap((b5) => b5.raw)] };
+  return { text: text2, what, scan: [w.receiver, ...blocks.slice(0, listed3).flatMap((b5) => b5.raw)] };
 }
 
 // ../alerts/src/auth.ts
@@ -128284,10 +128478,10 @@ var AlertsServer = class {
     }
     return reply2(res, 200, { t: "alerts.sent", delivered: true, results: delivery.results });
   }
-  undelivered(res, what2, text2, sentryKey, results) {
+  undelivered(res, what, text2, sentryKey, results) {
     if (sentryKey !== void 0 && this.kept.length < SENTRY_QUEUE_MAX) {
-      this.kept.push({ text: text2, what: what2, key: sentryKey, until: this.now() + SENTRY_RETRY_FOR_MS });
-      this.opts.io.log(`alerts: ${what2} kept, to be tried again`);
+      this.kept.push({ text: text2, what, key: sentryKey, until: this.now() + SENTRY_RETRY_FOR_MS });
+      this.opts.io.log(`alerts: ${what} kept, to be tried again`);
       return reply2(res, 202, { t: "alerts.kept", results });
     }
     if (sentryKey !== void 0) this.replay.release(sentryKey);
@@ -128504,12 +128698,12 @@ function formatDuration(ms) {
   const h6 = Math.floor(m4 / 60);
   return m4 % 60 === 0 ? `${h6}h` : `${h6}h ${m4 % 60}m`;
 }
-function jobList(names, what2) {
+function jobList(names, what) {
   const unique = [...new Set(names)];
   const shown3 = unique.slice(0, 5).join(", ");
   const more = unique.length > 5 ? ` and ${unique.length - 5} more` : "";
   const noun = unique.length === 1 ? "job" : "jobs";
-  return `${unique.length} ${noun} ${what2}: ${shown3}${more}`;
+  return `${unique.length} ${noun} ${what}: ${shown3}${more}`;
 }
 function between(start3, end2) {
   const a5 = Date.parse(start3 ?? "");
@@ -128941,10 +129135,10 @@ var GitLabWatcher = class {
       const key3 = String(d5.id);
       if (st.deployments[key3]?.phase === d5.status) continue;
       if (modeFor(this.ctx, d5.updated_at) === "announce" && stateAllowed(d5.status, this.source.deploymentStates)) {
-        const what2 = d5.status === "blocked" ? "blocked, waiting for approval" : d5.status;
+        const what = d5.status === "blocked" ? "blocked, waiting for approval" : d5.status;
         const url2 = d5.deployable?.web_url ?? `${webUrl}/-/environments`;
         await this.ctx.post(
-          `${prefix} deploy ${d5.environment.name} #${d5.iid} ${d5.ref} ${d5.sha.slice(0, 8)} ${what2} ${url2}`
+          `${prefix} deploy ${d5.environment.name} #${d5.iid} ${d5.ref} ${d5.sha.slice(0, 8)} ${what} ${url2}`
         );
       }
       st.deployments[key3] = { phase: d5.status, touched: this.ctx.now() };
@@ -130191,8 +130385,8 @@ function pausedFromHold(row2) {
   const pause = row2["pause"];
   return { peer: row2["from"], at: row2["at"], ...pause === void 0 ? {} : { reason: pause.rule, until: pause.until, auto: pause.auto } };
 }
-function personOnly2(agent, what2) {
-  if (agent !== void 0) throw new RequestError("refused", `${what2} is the person's: this events process runs with an agent's variables (${agent})`);
+function personOnly2(agent, what) {
+  if (agent !== void 0) throw new RequestError("refused", `${what} is the person's: this events process runs with an agent's variables (${agent})`);
 }
 async function runEvents(d5) {
   const s3 = d5.session;
@@ -130614,9 +130808,9 @@ async function runEvents(d5) {
     relay: relayHost(s3.config.relay),
     mesh: `${s3.config.mesh.slice(0, 4)}\u2026`
   });
-  s3.on("connection", (state2, detail2) => {
+  s3.on("connection", (state2, detail3) => {
     synced = false;
-    emit("connection", { state: state2, ...detail2 === void 0 ? {} : { detail: detail2 } });
+    emit("connection", { state: state2, ...detail3 === void 0 ? {} : { detail: detail3 } });
     if (state2 === "open") void snapshot().catch(() => void 0);
   });
   s3.on("peers", () => {
@@ -130624,6 +130818,10 @@ async function runEvents(d5) {
     peers2 = diff("peer", shownRows(s3.knownPeers()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
   });
   s3.on("receipt", (f7) => emit("receipt", { id: f7.id, to: f7.to, status: f7.status }));
+  s3.on(
+    "expired",
+    (f7) => emit("expired", f7.role === "sender" ? { role: f7.role, to: f7.to, ids: f7.ids, count: f7.count, bytes: f7.bytes, first: f7.first, last: f7.last } : { role: f7.role, from: f7.from, count: f7.count, first: f7.first, last: f7.last })
+  );
   s3.on("breaker", (b5) => breaker2(b5));
   await follow(true);
   forgotten = await hideList.read();
@@ -132724,13 +132922,13 @@ function wakeKind(i6, config2, paused) {
   if (typeof device !== "string" || device === "" || !isTrusted(config2, device) || paused.has(device)) return void 0;
   return i6.kind === "notice" ? "notice" : "message";
 }
-var plural2 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
+var plural3 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
 function wakeText(messages, notices = 0) {
-  const m4 = plural2(messages, "message from another AI session", "messages from other AI sessions");
-  const n3 = plural2(notices, "notice this session asked for", "notices this session asked for");
-  const what2 = notices === 0 ? m4 : messages === 0 ? n3 : `${m4} and ${n3}`;
+  const m4 = plural3(messages, "message from another AI session", "messages from other AI sessions");
+  const n3 = plural3(notices, "notice this session asked for", "notices this session asked for");
+  const what = notices === 0 ? m4 : messages === 0 ? n3 : `${m4} and ${n3}`;
   const one2 = messages + notices === 1;
-  return `${what2} ${one2 ? "is" : "are"} waiting in worldinmotion. Call the worldinmotion inbox tool to read ${one2 ? "it" : "them"}.`;
+  return `${what} ${one2 ? "is" : "are"} waiting in worldinmotion. Call the worldinmotion inbox tool to read ${one2 ? "it" : "them"}.`;
 }
 async function waitingIn(mesh, files, env4, now) {
   const config2 = await mesh.loadConfig();
@@ -132975,9 +133173,12 @@ var WaitS = external_exports.number().int().min(1).max(WAIT_MAX_S);
 var waiting2 = `(default ${WAIT_DEFAULT_S} s, max ${WAIT_MAX_S})`;
 var Status3 = external_exports.enum(RESULT_STATUSES);
 var PUBLIC = {
-  peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones.", input: external_exports.object({ all: external_exports.boolean().optional() }) },
+  peers: {
+    description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
+    input: external_exports.object({ all: external_exports.boolean().optional(), probe: external_exports.boolean().optional(), timeout_s: external_exports.number().int().min(PROBE3.minS).max(PROBE3.mcpMaxS).optional() })
+  },
   send: {
-    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device possibly read once its agent was shown it; advisory, and a missing read means nothing: only a recipient and relay that support it send one, and the relay drops any receipt while this session is offline). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
+    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device possibly read once its agent was shown it; advisory, and a missing read means nothing: only a recipient and relay that support it send one, and the relay drops any receipt while this session is offline). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: external_exports.object({ to: To2, text: external_exports.string().optional(), reply_to: external_exports.string().optional(), notify_when_idle: external_exports.boolean().optional() })
   },
   ask: {
@@ -133334,7 +133535,15 @@ var WimMcp = class {
       case "peers": {
         const rows = await s3.listPeers();
         const forgotten = await new ForgottenList(s3.mesh.forgottenPath, s3.mesh.env, Date.now).read();
-        if (a5.all === true) return text(rows.map((p3) => isForgotten(p3, forgotten) ? `${peerLine(p3)}  forgotten` : peerLine(p3)).join("\n"));
+        const i6 = a5;
+        if (i6.probe === true) {
+          const listed3 = rows.filter((p3) => p3.address !== s3.address && (i6.all === true || !isStalePeer(p3, Date.now()) && !isForgotten(p3, forgotten)));
+          const waitMs = (i6.timeout_s ?? PING.waitMs / 1e3) * 1e3;
+          const probed = await s3.rollCall(probeTargets(listed3), waitMs);
+          return text(probed.length === 0 ? "No other sessions to probe." : probeReport(probed, s3.address, waitMs).join("\n"));
+        }
+        if (i6.timeout_s !== void 0) return fail3("invalid input: timeout_s: goes with probe");
+        if (i6.all === true) return text(rows.map((p3) => isForgotten(p3, forgotten) ? `${peerLine(p3)}  forgotten` : peerLine(p3)).join("\n"));
         return text(rows.filter((p3) => !isStalePeer(p3, Date.now()) && !isForgotten(p3, forgotten)).map(peerLine).join("\n"));
       }
       case "send": {
@@ -134479,20 +134688,20 @@ async function enableAutostart(o3, source2) {
   return item;
 }
 function created(r6) {
-  if (r6.code !== 0) throw new SetupError(`schtasks could not create the logon task: ${detail(r6)}`);
+  if (r6.code !== 0) throw new SetupError(`schtasks could not create the logon task: ${detail2(r6)}`);
 }
-function detail(r6) {
+function detail2(r6) {
   return (r6.stderr.trim() || r6.stdout.trim() || `exit code ${r6.code}`).slice(0, 300);
 }
 async function taskExists(o3, name) {
   return listed(await o3.programs.run(systemProgram("schtasks", windowsRoot(o3.env["SystemRoot"])), ["/Query", "/FO", "CSV", "/NH"]), name);
 }
 function listed(r6, name) {
-  if (r6.code !== 0) throw new SetupError(`schtasks could not list the scheduled tasks: ${detail(r6)}`);
+  if (r6.code !== 0) throw new SetupError(`schtasks could not list the scheduled tasks: ${detail2(r6)}`);
   return r6.stdout.includes(`"\\${name}"`);
 }
-function unlessThere(exists2, what2, r6) {
-  if (exists2) throw new SetupError(`schtasks could not ${what2} the logon task: ${detail(r6)}`);
+function unlessThere(exists2, what, r6) {
+  if (exists2) throw new SetupError(`schtasks could not ${what} the logon task: ${detail2(r6)}`);
   return void 0;
 }
 async function disableAutostart(o3) {
@@ -134970,17 +135179,17 @@ async function decrypt(ctx) {
   return 0;
 }
 async function autostart(ctx) {
-  const what2 = ctx.args[1];
+  const what = ctx.args[1];
   const p3 = programs(ctx);
   const o3 = { platform: p3.platform, homedir: ctx.io.homedir, env: ctx.env, root: ctx.home.root, programs: p3, fsEnv: { platform: ctx.io.platform, pid: ctx.io.pid } };
-  if (what2 === "enable") return autostartEnable(ctx, o3);
-  if (what2 === "disable") {
+  if (what === "enable") return autostartEnable(ctx, o3);
+  if (what === "disable") {
     const removed = await disableAutostart(o3);
     await keyringClear(o3.platform, o3.programs.run, o3.programs.trust, keyringAccount(o3.root));
     ctx.io.out(removed ? "Removed the login item, and any passphrase it kept in the keyring. A signer running now keeps running until `wim signer stop`." : "No login item starts the signer here.");
     return 0;
   }
-  if (what2 !== "status") throw new SetupError("usage: wim signer autostart enable [--keyring] | wim signer autostart disable | wim signer autostart status");
+  if (what !== "status") throw new SetupError("usage: wim signer autostart enable [--keyring] | wim signer autostart disable | wim signer autostart status");
   const found2 = await autostartStatus(o3);
   if (found2 === void 0) {
     ctx.io.out("autostart: off. `wim signer autostart enable` starts the signer at each log in.");
@@ -135976,26 +136185,26 @@ async function directProfiles(config2, deps, peer, as, asRoot, say) {
   const keys = [rc.keyFile, ...Object.values(listed3).map((p3) => p3.keyFile)].filter((k5) => typeof k5 === "string");
   for (const file2 of keys) await peerSecret("key file", file2, deps, peer, as, asRoot, say);
 }
-async function peerSecret(what2, file2, deps, peer, as, asRoot, say) {
+async function peerSecret(what, file2, deps, peer, as, asRoot, say) {
   let st;
   try {
     st = await deps.stat(file2);
   } catch (err) {
-    say(problem(`${what2} ${file2}: ${codeOf(err)}`));
+    say(problem(`${what} ${file2}: ${codeOf(err)}`));
     return;
   }
   if ((st.mode & 23) !== 0) {
-    say(problem(`${what2} ${file2} is open to others or writable by its group (mode ${(st.mode & 511).toString(8)}): chmod 600, or 640 with the peer user's group`));
+    say(problem(`${what} ${file2} is open to others or writable by its group (mode ${(st.mode & 511).toString(8)}): chmod 600, or 640 with the peer user's group`));
     return;
   }
   if (peer === void 0) {
-    say(ok2(`${what2} ${file2} is closed to others (not shown)`));
+    say(ok2(`${what} ${file2} is closed to others (not shown)`));
     return;
   }
   const a5 = await as(peer, { op: "read", path: file2 });
-  if (a5 === "yes") say(ok2(`${what2} ${file2} is closed to others and readable by the peer user ${peer.name} (not shown)`));
-  else if (a5 === "skip") say(skip(`${what2} ${file2} readable by ${peer.name}: ${asRoot}`));
-  else say(problem(`${what2} ${file2}: the peer user ${peer.name} cannot read it, and the worker needs to`));
+  if (a5 === "yes") say(ok2(`${what} ${file2} is closed to others and readable by the peer user ${peer.name} (not shown)`));
+  else if (a5 === "skip") say(skip(`${what} ${file2} readable by ${peer.name}: ${asRoot}`));
+  else say(problem(`${what} ${file2}: the peer user ${peer.name} cannot read it, and the worker needs to`));
 }
 async function privileged(config2, input2, deps, peer, as, noMetadata, asRoot, say) {
   const peerName = input2.peerUser ?? deps.userName;
@@ -136096,14 +136305,14 @@ async function privileged(config2, input2, deps, peer, as, noMetadata, asRoot, s
     else say(problem(`peer user ${peer.name}: the read probe of ${p3.runDir} failed to run`));
   }
 }
-async function rootDir(path2, what2, deps, say) {
+async function rootDir(path2, what, deps, say) {
   try {
     const st = await deps.stat(path2);
-    if (st.kind !== "dir" || st.uid !== 0 || (st.mode & 63) !== 0) say(problem(`${what2} ${path2} must be a directory of root's alone (mode 700)`));
-    else say(ok2(`${what2} ${path2} is root's alone`));
+    if (st.kind !== "dir" || st.uid !== 0 || (st.mode & 63) !== 0) say(problem(`${what} ${path2} must be a directory of root's alone (mode 700)`));
+    else say(ok2(`${what} ${path2} is root's alone`));
   } catch (err) {
     const c5 = codeOf(err);
-    say(c5 === "ENOENT" ? info(`${what2} ${path2} does not exist yet: the runner creates it`) : problem(`${what2} ${path2}: ${c5}`));
+    say(c5 === "ENOENT" ? info(`${what} ${path2} does not exist yet: the runner creates it`) : problem(`${what} ${path2}: ${c5}`));
   }
 }
 async function recipientFiles(r6, deps, say) {
@@ -136142,13 +136351,13 @@ async function recipientFiles(r6, deps, say) {
     else say(problem(`${file2} is encrypted (wim signer encrypt), so the runner cannot open frames: the worker's device keeps a plaintext key file (\`wim signer decrypt\`)`));
   }
 }
-async function rootFile(path2, what2, deps, say) {
+async function rootFile(path2, what, deps, say) {
   try {
     const st = await deps.stat(path2);
-    if (st.uid !== 0 || (st.mode & 18) !== 0) say(problem(`${what2} ${path2} must be owned by root and not group or other writable`));
-    else say(ok2(`${what2} ${path2} is root's`));
+    if (st.uid !== 0 || (st.mode & 18) !== 0) say(problem(`${what} ${path2} must be owned by root and not group or other writable`));
+    else say(ok2(`${what} ${path2} is root's`));
   } catch (err) {
-    say(problem(`${what2} ${path2}: ${codeOf(err)}`));
+    say(problem(`${what} ${path2}: ${codeOf(err)}`));
   }
 }
 function sdk(deps, say) {
@@ -136548,13 +136757,13 @@ var timeout = () => AbortSignal.timeout(IDENTITY_TIMEOUT_MS);
 var IdentityError = class extends Error {
   name = "IdentityError";
 };
-async function body(res, what2) {
-  if (!res.ok) throw new IdentityError(`${what2} answered HTTP ${res.status}`);
+async function body(res, what) {
+  if (!res.ok) throw new IdentityError(`${what} answered HTTP ${res.status}`);
   return res.text();
 }
-function nonEmpty(token, what2) {
+function nonEmpty(token, what) {
   const t2 = token.trim();
-  if (t2 === "") throw new IdentityError(`${what2} returned an empty token`);
+  if (t2 === "") throw new IdentityError(`${what} returned an empty token`);
   return t2;
 }
 async function fetchIdentityToken(identity, audience, deps) {
@@ -136600,10 +136809,10 @@ async function loadAnthropicCredentials() {
   const cache5 = await Promise.resolve().then(() => (init_token_cache(), token_cache_exports));
   return { oidcFederationProvider: federation.oidcFederationProvider, TokenCache: cache5.TokenCache };
 }
-function within2(p3, ms, what2) {
+function within2(p3, ms, what) {
   let timer;
   const late = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what2} took longer than ${ms / 1e3} s`)), ms);
+    timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms / 1e3} s`)), ms);
   });
   return Promise.race([p3, late]).finally(() => clearTimeout(timer));
 }
@@ -137162,8 +137371,8 @@ function defaultScope(euid, pid, booted, cgroup = () => readFileSync("/proc/self
 var UNIT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}$/;
 var SLICE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,193}\.slice$/;
 var CONTROL = /[\u0000-\u001f\u007f]/;
-function refuseJob(what2) {
-  throw new Error(`refusing to start the job: ${what2}`);
+function refuseJob(what) {
+  throw new Error(`refusing to start the job: ${what}`);
 }
 function checkJob(spec) {
   if (!isAbsolutePath(spec.command)) refuseJob("the command is not an absolute path");
@@ -137952,8 +138161,8 @@ async function firstMesh(d5, existing) {
   await d5.register(made.mesh);
   return void 0;
 }
-async function ask(io, what2, fallback2) {
-  const typed = (await io.prompt(`${what2} [${fallback2}]: `)).trim();
+async function ask(io, what, fallback2) {
+  const typed = (await io.prompt(`${what} [${fallback2}]: `)).trim();
   return typed === "" ? fallback2 : typed;
 }
 function failure3(r6) {
@@ -139174,11 +139383,11 @@ function editJson(read, plan) {
     throw new Refused(`it is not valid JSON (${error64.message}); a file with comments is edited by hand`);
   }
   if (!isObject4(doc)) throw new Refused("it does not hold a JSON object");
-  const what2 = [];
+  const what = [];
   if (plan.version === true && doc["version"] === void 0) doc["version"] = 1;
-  if (plan.server !== void 0) what2.push(editServer(doc, plan.server) ?? "");
-  for (const h6 of plan.hooks) what2.push(editHook(doc, h6) ?? "");
-  const changed = what2.filter((w) => w !== "");
+  if (plan.server !== void 0) what.push(editServer(doc, plan.server) ?? "");
+  for (const h6 of plan.hooks) what.push(editHook(doc, h6) ?? "");
+  const changed = what.filter((w) => w !== "");
   if (changed.length === 0) return void 0;
   const ending2 = read.exists && !body2.endsWith("\n") ? "" : "\n";
   return { text: `${bom}${JSON.stringify(doc, null, indentOf(body2))}${ending2}`, what: changed };
@@ -139207,13 +139416,13 @@ function editToml(read, s3) {
   const want = JSON.parse(canon2(doc));
   const servers = objectAt(want, "mcp_servers", "mcp_servers");
   let text2;
-  let what2;
+  let what;
   if (have === void 0) {
     servers[SERVER] = { command: s3.command, args: s3.args, enabled_tools: [...READ_ONLY_TOOLS3], tool_timeout_sec: CALL_LIMIT_S, env: { WIM_HOME: s3.home, WIM_KIND: s3.kind } };
     const block2 = [`[mcp_servers.${SERVER}]`, tomlLine("command", s3.command), tomlLine("args", s3.args), tomlLine("enabled_tools", READ_ONLY_TOOLS3), `tool_timeout_sec = ${CALL_LIMIT_S}`, "", `[mcp_servers.${SERVER}.env]`, tomlLine("WIM_HOME", s3.home), tomlLine("WIM_KIND", s3.kind), ""].join("\n");
     const gap = read.text === "" ? "" : read.text.endsWith("\n\n") ? "" : read.text.endsWith("\n") ? "\n" : "\n\n";
     text2 = `${read.text}${gap}${block2}`;
-    what2 = "adds the worldinmotion MCP server";
+    what = "adds the worldinmotion MCP server";
   } else {
     if (!isObject4(have)) throw new Refused(`mcp_servers.${SERVER} is not a table`);
     const entry = servers[SERVER];
@@ -139230,7 +139439,7 @@ function editToml(read, s3) {
     if (envAt >= 0) setKey2(lines, envAt, "WIM_HOME", s3.home);
     else lines.push(`[mcp_servers.${SERVER}.env]`, tomlLine("WIM_HOME", s3.home), "");
     text2 = lines.join("\n");
-    what2 = "updates the worldinmotion MCP server's launch";
+    what = "updates the worldinmotion MCP server's launch";
   }
   let after;
   try {
@@ -139239,7 +139448,7 @@ function editToml(read, s3) {
     after = void 0;
   }
   if (canon2(after) !== canon2(want)) throw new Refused(`setup cannot change mcp_servers.${SERVER} in the form it is written in`);
-  return { text: text2, what: [what2] };
+  return { text: text2, what: [what] };
 }
 function lineDiff(before, after) {
   const split3 = (t2) => t2 === "" ? [] : t2.replace(/\n$/, "").split("\n");
@@ -139535,9 +139744,9 @@ var JsonRpc = class {
     }
   }
 };
-function shaped(schema, value3, what2) {
+function shaped(schema, value3, what) {
   const r6 = schema.safeParse(value3);
-  if (!r6.success) throw new Error(`the agent's ${what2} is not what ACP describes`);
+  if (!r6.success) throw new Error(`the agent's ${what} is not what ACP describes`);
   return r6.data;
 }
 function initializeParams(version2) {
@@ -140147,12 +140356,12 @@ function convertToPlainObject(value3) {
     ...getOwnProperties(value3)
   };
   if (isEvent(value3)) {
-    const { type, target, currentTarget, detail: detail2 } = value3;
+    const { type, target, currentTarget, detail: detail3 } = value3;
     return {
       type,
       target,
       currentTarget,
-      ...detail2 ? { detail: detail2 } : {},
+      ...detail3 ? { detail: detail3 } : {},
       ...getOwnProperties(value3)
     };
   }
@@ -141236,8 +141445,8 @@ function derefWeakRef(ref2) {
 // ../../node_modules/@sentry/core/build/esm/tracing/utils.js
 var SCOPE_ON_START_SPAN_FIELD = "_sentryScope";
 var ISOLATION_SCOPE_ON_START_SPAN_FIELD = "_sentryIsolationScope";
-function getCapturedScopesOnSpan(span) {
-  const spanWithScopes = span;
+function getCapturedScopesOnSpan(span2) {
+  const spanWithScopes = span2;
   return {
     scope: spanWithScopes[SCOPE_ON_START_SPAN_FIELD],
     isolationScope: derefWeakRef(spanWithScopes[ISOLATION_SCOPE_ON_START_SPAN_FIELD])
@@ -141398,10 +141607,10 @@ function _getSpanForScope(scope) {
 }
 
 // ../../node_modules/@sentry/core/build/esm/utils/spanUtils.js
-function spanToTraceContext(span) {
-  const { spanId, traceId: trace_id, isRemote } = span.spanContext();
-  const parent_span_id = isRemote ? spanId : spanToStaticSpanJSON(span).parent_span_id;
-  const scope = getCapturedScopesOnSpan(span).scope;
+function spanToTraceContext(span2) {
+  const { spanId, traceId: trace_id, isRemote } = span2.spanContext();
+  const parent_span_id = isRemote ? spanId : spanToStaticSpanJSON(span2).parent_span_id;
+  const scope = getCapturedScopesOnSpan(span2).scope;
   return {
     parent_span_id,
     span_id: isRemote ? scope?.getPropagationContext().propagationSpanId || generateSpanId() : spanId,
@@ -141427,17 +141636,17 @@ function spanTimeInputToSeconds(input2) {
 function ensureTimestampInSeconds(timestamp) {
   return timestamp > 9999999999 ? timestamp / 1e3 : timestamp;
 }
-function spanToStaticSpanJSON(span) {
-  if (spanIsSentrySpan(span)) return span.getStaticSpanJSON();
-  const { spanId: span_id, traceId: trace_id } = span.spanContext();
-  if (spanIsOpenTelemetrySdkTraceBaseSpan(span)) {
-    const { attributes, startTime, name, endTime, status: status3, links } = span;
+function spanToStaticSpanJSON(span2) {
+  if (spanIsSentrySpan(span2)) return span2.getStaticSpanJSON();
+  const { spanId: span_id, traceId: trace_id } = span2.spanContext();
+  if (spanIsOpenTelemetrySdkTraceBaseSpan(span2)) {
+    const { attributes, startTime, name, endTime, status: status3, links } = span2;
     return {
       span_id,
       trace_id,
       data: attributes,
       description: name,
-      parent_span_id: getOtelParentSpanId(span),
+      parent_span_id: getOtelParentSpanId(span2),
       start_timestamp: spanTimeInputToSeconds(startTime),
       timestamp: spanTimeInputToSeconds(endTime) || void 0,
       status: getStatusMessage(status3),
@@ -141454,8 +141663,8 @@ function spanToStaticSpanJSON(span) {
     data: {}
   };
 }
-function getOtelParentSpanId(span) {
-  return "parentSpanId" in span ? span.parentSpanId : "parentSpanContext" in span ? span.parentSpanContext?.spanId : void 0;
+function getOtelParentSpanId(span2) {
+  return "parentSpanId" in span2 ? span2.parentSpanId : "parentSpanContext" in span2 ? span2.parentSpanContext?.spanId : void 0;
 }
 function streamedSpanJsonToSerializedSpan(spanJson) {
   return {
@@ -141468,15 +141677,15 @@ function streamedSpanJsonToSerializedSpan(spanJson) {
     }))
   };
 }
-function spanIsOpenTelemetrySdkTraceBaseSpan(span) {
-  const castSpan = span;
+function spanIsOpenTelemetrySdkTraceBaseSpan(span2) {
+  const castSpan = span2;
   return !!castSpan.attributes && !!castSpan.startTime && !!castSpan.name && !!castSpan.endTime && !!castSpan.status;
 }
-function spanIsSentrySpan(span) {
-  return typeof span.getSpanJSON === "function";
+function spanIsSentrySpan(span2) {
+  return typeof span2.getSpanJSON === "function";
 }
-function spanIsSampled(span) {
-  const { traceFlags } = span.spanContext();
+function spanIsSampled(span2) {
+  const { traceFlags } = span2.spanContext();
   return traceFlags === 1;
 }
 function getStatusMessage(status3) {
@@ -141486,8 +141695,8 @@ function getStatusMessage(status3) {
 }
 var ROOT_SPAN_FIELD = "_sentryRootSpan";
 var getRootSpan = INTERNAL_getSegmentSpan;
-function INTERNAL_getSegmentSpan(span) {
-  return span[ROOT_SPAN_FIELD] || span;
+function INTERNAL_getSegmentSpan(span2) {
+  return span2[ROOT_SPAN_FIELD] || span2;
 }
 function getActiveSpan(scope) {
   const carrier = getMainCarrier();
@@ -141507,23 +141716,23 @@ function hasSpansEnabled(maybeOptions) {
 function logIgnoredSpan(droppedSpan) {
   debug.log(`Ignoring span ${droppedSpan.op} - ${droppedSpan.description} because it matches \`ignoreSpans\`.`);
 }
-function shouldIgnoreSpan(span, ignoreSpans) {
+function shouldIgnoreSpan(span2, ignoreSpans) {
   if (!ignoreSpans?.length) return false;
   for (const pattern of ignoreSpans) {
     if (isStringOrRegExp(pattern)) {
-      if (span.description && isMatchingPattern(span.description, pattern)) {
-        DEBUG_BUILD && logIgnoredSpan(span);
+      if (span2.description && isMatchingPattern(span2.description, pattern)) {
+        DEBUG_BUILD && logIgnoredSpan(span2);
         return true;
       }
       continue;
     }
     const hasAttributes = !!pattern.attributes && Object.keys(pattern.attributes).length > 0;
     if (!pattern.name && !pattern.op && !hasAttributes) continue;
-    const nameMatches = pattern.name ? span.description && isMatchingPattern(span.description, pattern.name) : true;
-    const opMatches = pattern.op ? span.op && isMatchingPattern(span.op, pattern.op) : true;
-    const attrsMatch = pattern.attributes ? Object.entries(pattern.attributes).every(([key3, valuePattern]) => _matchesAttributeValue(span.attributes?.[key3], valuePattern)) : true;
+    const nameMatches = pattern.name ? span2.description && isMatchingPattern(span2.description, pattern.name) : true;
+    const opMatches = pattern.op ? span2.op && isMatchingPattern(span2.op, pattern.op) : true;
+    const attrsMatch = pattern.attributes ? Object.entries(pattern.attributes).every(([key3, valuePattern]) => _matchesAttributeValue(span2.attributes?.[key3], valuePattern)) : true;
     if (nameMatches && opMatches && attrsMatch) {
-      DEBUG_BUILD && logIgnoredSpan(span);
+      DEBUG_BUILD && logIgnoredSpan(span2);
       return true;
     }
   }
@@ -141538,7 +141747,7 @@ function reparentChildSpans(spans, dropSpan) {
   const droppedSpanParentId = dropSpan.parent_span_id;
   const droppedSpanId = dropSpan.span_id;
   if (!droppedSpanParentId) return;
-  for (const span of spans) if (span.parent_span_id === droppedSpanId) span.parent_span_id = droppedSpanParentId;
+  for (const span2 of spans) if (span2.parent_span_id === droppedSpanId) span2.parent_span_id = droppedSpanParentId;
 }
 function isStringOrRegExp(value3) {
   return typeof value3 === "string" || value3 instanceof RegExp;
@@ -141581,7 +141790,7 @@ function setupIntegration(client, integration, integrationIndex) {
   }
   ["processSpan", "processSegmentSpan"].forEach((hook2) => {
     const callback = integration[hook2];
-    if (typeof callback === "function") client.on(hook2, (span) => callback.call(integration, span, client));
+    if (typeof callback === "function") client.on(hook2, (span2) => callback.call(integration, span2, client));
   });
   DEBUG_BUILD && debug.log(`Integration installed: ${integration.name}`);
 }
@@ -141591,8 +141800,8 @@ var DEFAULT_ENVIRONMENT = "production";
 
 // ../../node_modules/@sentry/core/build/esm/tracing/sentryNonRecordingSpan.js
 var NON_RECORDING_SPAN_FIELD = /* @__PURE__ */ Symbol.for("sentry.nonRecordingSpan");
-function spanIsNonRecordingSpan(span) {
-  return !!span && span[NON_RECORDING_SPAN_FIELD] === true;
+function spanIsNonRecordingSpan(span2) {
+  return !!span2 && span2[NON_RECORDING_SPAN_FIELD] === true;
 }
 
 // ../../node_modules/@sentry/core/build/esm/tracing/dynamicSamplingContext.js
@@ -141615,10 +141824,10 @@ function getDynamicSamplingContextFromScope(client, scope) {
   const propagationContext = scope.getPropagationContext();
   return propagationContext.dsc || getDynamicSamplingContextFromClient(propagationContext.traceId, client);
 }
-function getDynamicSamplingContextFromSpan(span) {
+function getDynamicSamplingContextFromSpan(span2) {
   const client = getClient();
   if (!client) return {};
-  const rootSpan = getRootSpan(span);
+  const rootSpan = getRootSpan(span2);
   const rootSpanJson = spanToStaticSpanJSON(rootSpan);
   const rootSpanAttributes = rootSpanJson.data;
   const traceState = rootSpan.spanContext().traceState;
@@ -141643,7 +141852,7 @@ function getDynamicSamplingContextFromSpan(span) {
   const traceStateDsc = traceState?.get("sentry.dsc");
   const dscOnTraceState = traceStateDsc && baggageHeaderToDynamicSamplingContext(traceStateDsc);
   if (dscOnTraceState) return applyLocalSampleRateToDsc(dscOnTraceState);
-  const dsc = getDynamicSamplingContextFromClient(span.spanContext().traceId, client);
+  const dsc = getDynamicSamplingContextFromClient(span2.spanContext().traceId, client);
   const source2 = rootSpanAttributes[ug];
   const name = rootSpanJson.description;
   if (source2 !== "url" && name) dsc.transaction = name;
@@ -141726,16 +141935,16 @@ function applySdkMetadataToEvent(event, sdkProcessingMetadata) {
     ...sdkProcessingMetadata
   };
 }
-function applySpanToEvent(event, span) {
+function applySpanToEvent(event, span2) {
   event.contexts = {
-    trace: spanToTraceContext(span),
+    trace: spanToTraceContext(span2),
     ...event.contexts
   };
   event.sdkProcessingMetadata = {
-    dynamicSamplingContext: getDynamicSamplingContextFromSpan(span),
+    dynamicSamplingContext: getDynamicSamplingContextFromSpan(span2),
     ...event.sdkProcessingMetadata
   };
-  const rootSpan = getRootSpan(span);
+  const rootSpan = getRootSpan(span2);
   const transactionName = spanToStaticSpanJSON(rootSpan).description;
   if (transactionName && !event.transaction && event.type === "transaction") event.transaction = transactionName;
 }
@@ -141765,23 +141974,23 @@ function recover(message4, error64, fallback2) {
 function isStaticBeforeSendSpanCallback(callback) {
   return !!callback && typeof callback === "function" && "_static" in callback && !!callback._static;
 }
-function applyBeforeSendSpanCallback(span, beforeSendSpan) {
-  return safeCallback(DEBUG_BUILD ? "The `beforeSendSpan` callback threw an error, sending the span unmodified:" : "", () => beforeSendSpan(span), () => span) || span;
+function applyBeforeSendSpanCallback(span2, beforeSendSpan) {
+  return safeCallback(DEBUG_BUILD ? "The `beforeSendSpan` callback threw an error, sending the span unmodified:" : "", () => beforeSendSpan(span2), () => span2) || span2;
 }
 
 // ../../node_modules/@sentry/core/build/esm/tracing/spans/spanJsonToStreamedSpan.js
-function spanJsonToSerializedStreamedSpan(span) {
+function spanJsonToSerializedStreamedSpan(span2) {
   const streamedSpan = {
-    trace_id: span.trace_id,
-    span_id: span.span_id,
-    parent_span_id: span.parent_span_id,
-    name: span.description || "",
-    start_timestamp: span.start_timestamp,
-    end_timestamp: span.timestamp,
-    status: !span.status || span.status === "ok" || span.status === "cancelled" ? "ok" : "error",
+    trace_id: span2.trace_id,
+    span_id: span2.span_id,
+    parent_span_id: span2.parent_span_id,
+    name: span2.description || "",
+    start_timestamp: span2.start_timestamp,
+    end_timestamp: span2.timestamp,
+    status: !span2.status || span2.status === "ok" || span2.status === "cancelled" ? "ok" : "error",
     is_segment: false,
-    attributes: { ...span.data },
-    links: span.links
+    attributes: { ...span2.data },
+    links: span2.links
   };
   return streamedSpanJsonToSerializedSpan(streamedSpan);
 }
@@ -142215,8 +142424,8 @@ function prepareEvent(options, event, hint, scope, client, isolationScope) {
   const attachments = [...hint.attachments || [], ...data.attachments];
   if (attachments.length) hint.attachments = attachments;
   applyScopeDataToEvent(prepared, data);
-  const span = getActiveSpan(finalScope);
-  if (span) applySpanToEvent(prepared, span);
+  const span2 = getActiveSpan(finalScope);
+  if (span2) applySpanToEvent(prepared, span2);
   applyEscapedErrorSpanToEvent(prepared, hint, finalScope);
   const eventProcessors = [...clientEventProcessors, ...data.eventProcessors];
   const isTransaction = event.type === "transaction";
@@ -142300,10 +142509,10 @@ function normalizeEvent(event, depth, maxBreadth) {
     normalized.contexts.trace = event.contexts.trace;
     if (event.contexts.trace.data) normalized.contexts.trace.data = normalize(event.contexts.trace.data, depth, maxBreadth);
   }
-  if (event.spans) normalized.spans = event.spans.map((span) => {
+  if (event.spans) normalized.spans = event.spans.map((span2) => {
     return {
-      ...span,
-      ...span.data && { data: normalize(span.data, depth, maxBreadth) }
+      ...span2,
+      ...span2.data && { data: normalize(span2.data, depth, maxBreadth) }
     };
   });
   if (event.contexts?.flags && normalized.contexts) normalized.contexts.flags = normalize(event.contexts.flags, 3, maxBreadth);
@@ -142340,8 +142549,8 @@ function extractGenAiSpansFromEvent(event, client) {
   if (event.type !== "transaction" || !event.spans?.length || !event.sdkProcessingMetadata?.hasGenAiSpans || hasSpanStreamingEnabled(client)) return;
   const genAiSpans = [];
   const remainingSpans = [];
-  for (const span of event.spans) if (span.op?.startsWith("gen_ai.")) genAiSpans.push(spanJsonToSerializedStreamedSpan(span));
-  else remainingSpans.push(span);
+  for (const span2 of event.spans) if (span2.op?.startsWith("gen_ai.")) genAiSpans.push(spanJsonToSerializedStreamedSpan(span2));
+  else remainingSpans.push(span2);
   if (genAiSpans.length === 0) return;
   event.spans = remainingSpans;
   return createSpanContainerItem(genAiSpans, client);
@@ -142503,27 +142712,27 @@ function convertTransactionEventToSpanJson(event) {
     is_segment: true
   };
 }
-function convertSpanJsonToTransactionEvent(span) {
+function convertSpanJsonToTransactionEvent(span2) {
   return {
     type: "transaction",
-    timestamp: span.timestamp,
-    start_timestamp: span.start_timestamp,
-    transaction: span.description,
+    timestamp: span2.timestamp,
+    start_timestamp: span2.start_timestamp,
+    transaction: span2.description,
     contexts: { trace: {
-      trace_id: span.trace_id,
-      span_id: span.span_id,
-      parent_span_id: span.parent_span_id,
-      op: span.op,
-      status: span.status,
-      origin: span.origin,
-      links: span.links,
+      trace_id: span2.trace_id,
+      span_id: span2.span_id,
+      parent_span_id: span2.parent_span_id,
+      op: span2.op,
+      status: span2.status,
+      origin: span2.origin,
+      links: span2.links,
       data: {
-        ...span.data,
-        ...span.profile_id && { [Jb]: span.profile_id },
-        ...span.exclusive_time && { [yb]: span.exclusive_time }
+        ...span2.data,
+        ...span2.profile_id && { [Jb]: span2.profile_id },
+        ...span2.exclusive_time && { [yb]: span2.exclusive_time }
       }
     } },
-    measurements: span.measurements
+    measurements: span2.measurements
   };
 }
 
@@ -143218,17 +143427,17 @@ function processBeforeSend(options, event, hint, onDrop, onIgnoredSpans) {
       if (processedEvent.spans) {
         const processedSpans = [];
         const initialSpans = processedEvent.spans;
-        for (const span of initialSpans) {
+        for (const span2 of initialSpans) {
           if (ignoreSpans?.length && shouldIgnoreSpan({
-            description: span.description,
-            op: span.op,
-            attributes: span.data
+            description: span2.description,
+            op: span2.op,
+            attributes: span2.data
           }, ignoreSpans)) {
-            reparentChildSpans(initialSpans, span);
+            reparentChildSpans(initialSpans, span2);
             continue;
           }
-          if (beforeSendSpan) processedSpans.push(applyBeforeSendSpanCallback(span, beforeSendSpan));
-          else processedSpans.push(span);
+          if (beforeSendSpan) processedSpans.push(applyBeforeSendSpanCallback(span2, beforeSendSpan));
+          else processedSpans.push(span2);
         }
         onIgnoredSpans(initialSpans.length - processedSpans.length);
         processedEvent.spans = processedSpans;
@@ -143663,13 +143872,22 @@ var MeshRelay = class {
     }
     if (forgotAbandoned) this.pushPeers();
     this.fireOffline(sessions, now);
+    const told = /* @__PURE__ */ new Map();
     for (const item of this.store.expiredQueue(now - L.queueLifetimeMs)) {
       this.store.dropQueueItem(item.sid, item.cur);
       const m4 = this.store.getMessage(item.id);
-      const sender = this.connFor(this.store.getSession(m4.sender));
+      const senderRow = this.store.getSession(m4.sender);
+      const sender = this.connFor(senderRow);
       const rcpt = this.store.getSession(item.sid);
-      if (sender) this.emit(sender, { t: "receipt", id: item.id, to: this.address(rcpt), status: "expired" });
+      const to = this.address(rcpt);
+      if (sender) this.emit(sender, { t: "receipt", id: item.id, to, status: "expired" });
+      this.noteExpired(item, rcpt, to, senderRow, now, told);
     }
+    for (const t2 of told.values()) {
+      const c5 = this.connFor(this.liveSession(t2.device, t2.name));
+      if (c5) this.sendExpired(c5, t2.device, t2.name, now);
+    }
+    this.store.pruneExpiries(now - RETENTION_MS);
     this.store.pruneMessages(now - L.queueLifetimeMs);
     this.store.pruneRetired(now - L.queueLifetimeMs);
     this.store.pruneJtis(now);
@@ -143862,6 +144080,7 @@ var MeshRelay = class {
     }
     this.pushPeer(row2);
     this.sendHeld(conn, row2.sid, now);
+    this.sendExpired(conn, row2.device, row2.name, now);
   }
   /**
    * Finds or creates the session an `auth` claims (SPEC section 8, names). Returns the row to
@@ -144255,6 +144474,56 @@ var MeshRelay = class {
       if (row2.exp > now) this.emit(conn, { t: "notice", kind: "idle", of: this.address(this.store.getSession(row2.target)), why: row2.fired });
     }
   }
+  /**
+   * Merges one expired queue item into the notices it owes (SPEC section 7): the sender's, naming
+   * the recipient, and the recipient's, naming the sender. A CI notice owes only the recipient's
+   * (`from` `ci`): its sender is not a session. The sender is the session that holds the sender's
+   * sid now, under its current name: the one that sent it, renamed or not, or a later process of
+   * that session that came back under its sid (only its own device may, SPEC section 8), whose
+   * history the ids are in. Once the relay has forgotten the sid, it is the send frame's `from`,
+   * which the relay checked against the session when it took the message.
+   */
+  noteExpired(item, rcpt, to, sender, now, told) {
+    let from = "ci";
+    if (item.kind === "msg") {
+      const f7 = sender === void 0 ? JSON.parse(item.msg).from : { device: sender.device, session: sender.name };
+      from = this.addressAt(f7.device, f7.session);
+      this.mergeExpiry(f7.device, f7.session, "sender", to, item, now, told);
+    }
+    this.mergeExpiry(rcpt.device, rcpt.name, "recipient", from, item, now, told);
+  }
+  mergeExpiry(device, name, role, peer, item, now, told) {
+    const kept = this.store.getExpiry(device, name, role, peer);
+    const row2 = kept !== void 0 && kept.at > now - RETENTION_MS ? kept : { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
+    if (role === "sender" && row2.ids.length < EXPIRED_IDS_MAX && !row2.ids.includes(item.id)) row2.ids.push(item.id);
+    this.store.putExpiry({
+      ...row2,
+      count: row2.count + 1,
+      bytes: row2.bytes + item.bytes,
+      first: Math.min(row2.first, item.queuedAt),
+      last: Math.max(row2.last, item.queuedAt),
+      at: now
+    });
+    told.set(JSON.stringify([device, name]), { device, name });
+  }
+  /**
+   * Sends a session the expiry notices kept for its device and name, and deletes them: from the
+   * sweep that made them when it is connected, else after its next `ready`. One past the
+   * retention that the sweep has not reached yet is dropped.
+   */
+  sendExpired(conn, device, name, now) {
+    for (const row2 of this.store.expiriesFor(device, name)) {
+      this.store.deleteExpiry(row2.device, row2.name, row2.role, row2.peer);
+      if (row2.at <= now - RETENTION_MS) continue;
+      const span2 = { count: row2.count, first: row2.first, last: row2.last };
+      if (row2.role === "sender") this.emit(conn, { t: "notice", kind: "expired", role: "sender", to: row2.peer, ids: row2.ids, bytes: row2.bytes, ...span2 });
+      else this.emit(conn, { t: "notice", kind: "expired", role: "recipient", from: row2.peer, ...span2 });
+    }
+  }
+  /** The session that holds `name` on `device` now, if any (a tombstone holds no name). */
+  liveSession(device, name) {
+    return this.store.sessionsOf(device).find((s3) => s3.ended === null && s3.name === name);
+  }
   bye(conn, st, s3, ended3, now) {
     this.shut(conn, st, CLOSE.bye, "bye");
     if (!ended3) return this.goOffline(s3);
@@ -144346,6 +144615,7 @@ var MeshRelay = class {
       this.forget(s3, now);
     }
     this.store.dropQueueFrom(device);
+    this.store.dropExpiriesOf(device);
     this.store.dropChunksFrom(device);
     this.blobUsed = void 0;
     this.store.deleteCiRules(device);
@@ -144757,7 +145027,11 @@ var MeshRelay = class {
   }
   /** A session's address, `name@device`, with the device name from the current roster. */
   address(s3) {
-    return `${s3.name}@${this.roster().devices.find((d5) => d5.id === s3.device).name}`;
+    return this.addressAt(s3.device, s3.name);
+  }
+  /** The address of session `name` on the device with id `device`, which the roster lists. */
+  addressAt(device, name) {
+    return `${name}@${this.roster().devices.find((d5) => d5.id === device).name}`;
   }
   /** The live session at `name@device`, or the `sent` status for an address that has none. */
   resolve(address) {
@@ -145096,6 +145370,17 @@ var MIGRATIONS = [
         PRIMARY KEY (mesh, sid))`,
       `CREATE INDEX retired_sids_age ON retired_sids (mesh, at)`
     ]
+  },
+  // Notices of queued items that expired unread (SPEC section 7). Additive, so its reader stays 1:
+  // an older relay never reads the table, and tells only an online sender, by receipt, as it did.
+  {
+    reader: 1,
+    sql: [
+      `CREATE TABLE expiry_notices (mesh TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
+        peer TEXT NOT NULL, ids TEXT NOT NULL, count INTEGER NOT NULL, bytes INTEGER NOT NULL, first INTEGER NOT NULL,
+        last INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mesh, device, name, role, peer))`,
+      `CREATE INDEX expiry_notices_age ON expiry_notices (mesh, at)`
+    ]
   }
 ];
 var SCHEMA_VERSION = MIGRATIONS.length;
@@ -145173,6 +145458,19 @@ var toIdle = (r6) => ({
   fired: strOrNull(r6["fired"])
 });
 var IDLE_COLS = "sub, target, exp, fired";
+var toExpiry = (r6) => ({
+  device: str2(r6["device"]),
+  name: str2(r6["name"]),
+  role: str2(r6["role"]),
+  peer: str2(r6["peer"]),
+  ids: JSON.parse(str2(r6["ids"])),
+  count: num(r6["count"]),
+  bytes: num(r6["bytes"]),
+  first: num(r6["first"]),
+  last: num(r6["last"]),
+  at: num(r6["at"])
+});
+var EXPIRY_COLS = "device, name, role, peer, ids, count, bytes, first, last, at";
 var toHistory = (r6) => ({ room: str2(r6["room"]), cur: num(r6["cur"]), at: num(r6["at"]), msg: str2(r6["msg"]) });
 var toLease = (r6) => ({
   key: str2(r6["lkey"]),
@@ -145454,6 +145752,39 @@ var SqlStore = class {
   }
   pruneIdle(now) {
     this.run("DELETE FROM idle WHERE mesh = ? AND exp <= ?", now);
+  }
+  getExpiry(device, name, role, peer) {
+    const r6 = this.one(`SELECT ${EXPIRY_COLS} FROM expiry_notices WHERE mesh = ? AND device = ? AND name = ? AND role = ? AND peer = ?`, device, name, role, peer);
+    return r6 && toExpiry(r6);
+  }
+  putExpiry(row2) {
+    this.run(
+      `INSERT INTO expiry_notices (mesh, ${EXPIRY_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (mesh, device, name, role, peer) DO UPDATE SET ids = excluded.ids, count = excluded.count,
+        bytes = excluded.bytes, first = excluded.first, last = excluded.last, at = excluded.at`,
+      row2.device,
+      row2.name,
+      row2.role,
+      row2.peer,
+      JSON.stringify(row2.ids),
+      row2.count,
+      row2.bytes,
+      row2.first,
+      row2.last,
+      row2.at
+    );
+  }
+  expiriesFor(device, name) {
+    return this.all(`SELECT ${EXPIRY_COLS} FROM expiry_notices WHERE mesh = ? AND device = ? AND name = ? ORDER BY role DESC, peer`, device, name).map(toExpiry);
+  }
+  deleteExpiry(device, name, role, peer) {
+    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND device = ? AND name = ? AND role = ? AND peer = ?", device, name, role, peer);
+  }
+  dropExpiriesOf(device) {
+    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND device = ?", device);
+  }
+  pruneExpiries(before) {
+    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND at <= ?", before);
   }
   getBucket(bkey) {
     const r6 = this.one("SELECT bkey, tokens, at FROM buckets WHERE mesh = ? AND bkey = ?", bkey);
@@ -146273,24 +146604,24 @@ function passed(rows) {
 var STEP_MS = 6e4;
 var PERSON_STEP_MS = 6e5;
 var sleep3 = (ms) => new Promise((r6) => setTimeout(r6, ms));
-async function waitFor(get2, ms, what2) {
+async function waitFor(get2, ms, what) {
   const end2 = Date.now() + ms;
   for (; ; ) {
     const v = await get2();
     if (v !== void 0) return v;
-    if (Date.now() > end2) throw new Error(`timed out waiting for ${what2}`);
+    if (Date.now() > end2) throw new Error(`timed out waiting for ${what}`);
     await sleep3(25);
   }
 }
-function shows(t2, re, ms, what2) {
-  return waitFor(() => re.test(said(t2)) ? true : void 0, ms, what2);
+function shows(t2, re, ms, what) {
+  return waitFor(() => re.test(said(t2)) ? true : void 0, ms, what);
 }
-function need(ok3, what2) {
-  if (!ok3) throw new Error(what2);
+function need(ok3, what) {
+  if (!ok3) throw new Error(what);
 }
-function grab(text2, re, what2) {
+function grab(text2, re, what) {
   const m4 = re.exec(text2);
-  if (m4 === null) throw new Error(`no ${what2} in the output`);
+  if (m4 === null) throw new Error(`no ${what} in the output`);
   return m4[1];
 }
 function within3(p3, ms, signal, why = `timed out after ${ms / 1e3} s`) {
@@ -146482,11 +146813,11 @@ var Run2 = class {
     const term = this.term(dev, answers2);
     const r6 = { term, done: this.main(argv, term.env, term.io) };
     this.running.push(r6);
-    const what2 = `\`wim ${argv.join(" ")}\` on ${dev.name}`;
-    const first = await Promise.race([shows(term, ready, this.readyMs, what2).then(() => void 0), r6.done]).catch((error64) => {
+    const what = `\`wim ${argv.join(" ")}\` on ${dev.name}`;
+    const first = await Promise.race([shows(term, ready, this.readyMs, what).then(() => void 0), r6.done]).catch((error64) => {
       throw new Error(`${error64.message}: ${lastLine(said(term))}`);
     });
-    need(first === void 0, `${what2} exited ${String(first)} before it was ready: ${lastLine(said(term))}`);
+    need(first === void 0, `${what} exited ${String(first)} before it was ready: ${lastLine(said(term))}`);
     return r6;
   }
   /** Stops a running command (Ctrl-C) and waits for it to end. */
@@ -146707,8 +147038,11 @@ function sandboxSteps(run2) {
       run: async () => {
         const wa = await run2.background(A2(), ["watch", "--as", "qa"], /Watching as/);
         const wb = await run2.background(B(), ["watch", "--as", "qa"], /Watching as/);
-        need((await run2.ok(A2(), ["ping", "qa@test-b"])).includes("pong in"), "no pong from qa@test-b");
-        need((await run2.ok(B(), ["ping", "qa@test-a"])).includes("pong in"), "no pong from qa@test-a");
+        need(/qa@test-b +answered +\d+ ms/.test(await run2.ok(A2(), ["ping", "qa@test-b"])), "no pong from qa@test-b");
+        need(/qa@test-a +answered +\d+ ms/.test(await run2.ok(B(), ["ping", "qa@test-a"])), "no pong from qa@test-a");
+        const probe3 = await run2.cmd(A2(), ["peers", "--probe", "--json"]);
+        const rows = JSON.parse(lastLine(probe3.text)).rows;
+        need(rows.some((r6) => r6.address === "qa@test-b" && r6.state === "answered"), "peers --probe did not show qa@test-b answered");
         await run2.stop(wa);
         await run2.stop(wb);
       }
@@ -146888,7 +147222,7 @@ async function selfTest(o3) {
 
 // src/cli.ts
 var VERSION2 = "1.2.1";
-var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
+var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "probe"]);
 var OPTIONAL_VALUE_FLAGS = /* @__PURE__ */ new Set(["wait"]);
 var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"]);
 var COMMON_FLAGS = ["mesh", "help"];
@@ -146899,7 +147233,7 @@ var COMMAND_FLAGS = {
   invite: ["exp", "auto", "full"],
   join: ["name"],
   devices: ["relayed", "all"],
-  peers: ["all", "as", "take", "device"],
+  peers: ["all", "as", "take", "device", "probe", "timeout", "json"],
   send: ["allow-secret", "as", "take", "wait", "wait-idle", "timeout"],
   "wait-idle": ["any", "json", "timeout", "as", "take"],
   ping: ["all", "timeout"],
@@ -146982,7 +147316,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim join <code> [--name <device>]
   wim devices [list | trust <name>|--all [--relayed] | untrust <name>|--all | revoke <name> | promote <name>]
   wim devices pending | wim devices admit <name> <code>
-  wim peers [--all] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
+  wim peers [--all] [--probe [--timeout 5s] [--json]] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
   wim send <to> <text...> [--allow-secret] [--as <name> [--take]] [--wait <30s> | --wait-idle [--timeout 12h]]
   wim wait-idle <address,...> [--any] [--timeout 12h] [--json] [--as <name> [--take]]
   wim ping <address,...> | --all [--timeout 5s]
@@ -147083,6 +147417,7 @@ var Ctx = class {
       cwd: this.io.cwd,
       ...notifier === void 0 ? {} : { notifier },
       legacyBoxesPath: pathJoin(this.home.root, LEGACY_BOXES_FILE),
+      expiredCountPath: pathJoin(this.home.root, EXPIRED_COUNT_FILE),
       // A claim of an offline session's name is only ever asked for (design.md, taking a session back).
       ...this.args.flags.get("take") === true || this.env["WIM_TAKE"] === "1" && this.env["WIM_NAME"] === name ? { take: true } : {}
     };
@@ -147943,6 +148278,9 @@ async function peers(ctx) {
   const device = flag2(ctx.args, "device");
   const usage = () => new SetupError(`usage: ${commandUsage("peers")}`);
   if (!PEER_ACTIONS.includes(action) || extra !== void 0) throw usage();
+  const probe3 = ctx.args.flags.get("probe") === true;
+  if (!probe3 && (flag2(ctx.args, "timeout") !== void 0 || ctx.args.flags.get("json") === true)) throw new SetupError("--timeout and --json go with --probe");
+  if (probe3 && action !== "list") throw usage();
   if (action === "unforget") {
     if (target === void 0 || device !== void 0) throw usage();
     return unforget(ctx, target);
@@ -147952,6 +148290,7 @@ async function peers(ctx) {
     const agent = agentEnv(ctx.env);
     if (agent !== void 0) throw new SetupError(personOnly(`${agent} is set: forgetting a session hides it from the person's lists, so it is the person's`, `wim peers forget ${target ?? `--device ${device}`}`));
   } else if (target !== void 0 || device !== void 0) throw usage();
+  const waitMs = probe3 ? probeWait(ctx) : 0;
   const s3 = await ctx.session(nameFor(ctx, "cli"));
   try {
     const all = await s3.listPeers();
@@ -147960,6 +148299,7 @@ async function peers(ctx) {
     const forgotten = await list4.read();
     const everything = ctx.args.flags.get("all") === true;
     const rows = everything ? all : all.filter((p3) => !isStalePeer(p3, ctx.io.now()) && !isForgotten(p3, forgotten));
+    if (probe3) return await printRollCall(ctx, s3, rows.filter((p3) => p3.address !== s3.address), waitMs);
     if (rows.length === 0) ctx.io.out("No other sessions.");
     for (const p3 of rows) ctx.io.out(isForgotten(p3, forgotten) ? `${peerLine(p3)}  forgotten` : peerLine(p3));
     const gone = all.filter((p3) => isForgotten(p3, forgotten)).length;
@@ -147970,6 +148310,18 @@ async function peers(ctx) {
   } finally {
     await ctx.finish(s3);
   }
+}
+function probeWait(ctx) {
+  const ms = parseDuration(flag2(ctx.args, "timeout") ?? `${PING.waitMs}`);
+  if (ms < PROBE3.minS * 1e3 || ms > PROBE3.cliMaxS * 1e3) throw new SetupError(`--timeout takes ${PROBE3.minS}s to ${PROBE3.cliMaxS}s`);
+  return ms;
+}
+async function printRollCall(ctx, s3, peers2, waitMs) {
+  const rows = await s3.rollCall(probeTargets(peers2), waitMs);
+  if (ctx.args.flags.get("json") === true) ctx.io.out(JSON.stringify({ v: 1, from: s3.address, timeout_ms: waitMs, rows }));
+  else if (rows.length === 0) ctx.io.out("No other sessions to probe.");
+  else for (const line of probeReport(rows, s3.address, waitMs)) ctx.io.out(line);
+  return rows.every((r6) => r6.state === "answered") ? 0 : 1;
 }
 async function forget(ctx, s3, list4, all, target, device) {
   if (target !== void 0) {
@@ -148256,21 +148608,19 @@ async function ping(ctx) {
   const all = ctx.args.flags.get("all") === true;
   const named = ctx.args.positional[0];
   if (all === (named !== void 0)) throw new SetupError("usage: wim ping <address,...> | --all");
-  const waitMs = parseDuration(flag2(ctx.args, "timeout") ?? `${PING.waitMs}`);
+  const waitMs = probeWait(ctx);
   const s3 = await ctx.session("ping", { keyed: false });
   try {
     const live = (await s3.listPeers()).filter((p3) => p3.address !== s3.address);
-    const offline = new Set(live.filter((p3) => p3.status === "offline").map((p3) => p3.address));
-    const targets = all ? live.map((p3) => p3.address).filter((a5) => !offline.has(a5)) : MeshSession.parseTo(named);
+    const listed3 = probeTargets(live);
+    const targets = all ? listed3.filter((t2) => t2.connected) : MeshSession.parseTo(named).map((a5) => listed3.find((t2) => t2.address === a5) ?? { address: a5, connected: true });
     if (targets.length === 0) {
-      ctx.io.out("No other live sessions to ping.");
+      ctx.io.out("No other connected sessions to ping.");
       return 0;
     }
-    const asked = targets.filter((a5) => !offline.has(a5));
-    const rows = asked.length === 0 ? [] : await s3.ping(asked, waitMs);
-    const report2 = targets.map((a5) => rows.find((r6) => r6.to === a5) ?? { to: a5, status: "offline" });
-    for (const line of pingReport(report2, s3.address, waitMs)) ctx.io.out(line);
-    return report2.every((r6) => r6.ms !== void 0) ? 0 : 1;
+    const rows = await s3.rollCall(targets, waitMs);
+    for (const line of pingReport(rows, s3.address, waitMs)) ctx.io.out(line);
+    return rows.every((r6) => r6.state === "answered") ? 0 : 1;
   } finally {
     await s3.stop({ ended: true });
   }
@@ -148543,9 +148893,9 @@ async function decideBulk(ctx, files, action, pick2) {
   for (const id3 of [...picked].filter((x2) => !covered.includes(x2))) ctx.io.out(`Not in this approval: ${id3} pins its rule's ids, so it is approved only on its own: wim held approve ${id3}`);
   if (covered.length === 0) return 1;
   const verb = action === "approve" ? "Approve" : "Refuse";
-  const what2 = `${covered.length === ids.length ? `all ${ids.length} held${source2}` : `${covered.length} of the ${ids.length} shown${source2 === "" ? "" : ` (those${source2})`}`}, in ${sets.length} set${sets.length === 1 ? "" : "s"}`;
+  const what = `${covered.length === ids.length ? `all ${ids.length} held${source2}` : `${covered.length} of the ${ids.length} shown${source2 === "" ? "" : ` (those${source2})`}`}, in ${sets.length} set${sets.length === 1 ? "" : "s"}`;
   const means = action === "approve" ? "they are delivered" : "they are dropped, never delivered";
-  if (!await confirmed(ctx, [], `${verb} ${what2}? (${means})`)) return 1;
+  if (!await confirmed(ctx, [], `${verb} ${what}? (${means})`)) return 1;
   const decisions = await signerDecision(ctx, files, { verdict: action, ids: covered });
   let done = 0;
   for (const id3 of covered) if (await decideHeld(files, id3, action, ctx.fsEnv, ctx.io.now, void 0, decisionFor(decisions, id3)) > 0) done++;
@@ -149017,6 +149367,8 @@ async function status2(ctx) {
     ctx.io.out(`${legacyBoxesLine(refuse2)}.`);
     const dropped = await droppedCount(droppedPath(setting));
     if (dropped > 0) ctx.io.out(droppedLine(dropped));
+    const expired = expiredStatusLine(await expiredCounts(pathJoin(ctx.home.root, EXPIRED_COUNT_FILE)));
+    if (expired !== void 0) ctx.io.out(expired);
     if (meshes.length === 0) ctx.io.out("It is in no mesh yet: `wim mesh create --relay <url>` makes one, or `wim join <code>` joins one with an invite.");
     for (const m4 of meshes) for (const line of meshStatus(m4)) ctx.io.out(line);
   }

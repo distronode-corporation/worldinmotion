@@ -31,6 +31,7 @@ import {
   isUlid,
   type BlobChunkFrame,
   type ErrorFrame,
+  type ExpiredNoticeFrame,
   type Card,
   type CiClaims,
   type CiNotice,
@@ -77,12 +78,13 @@ import { resumeEverywhere } from "./offline.ts";
 import { PausedBy, readBreakerFile, savePauses, SentTo, type PausedByEntry, type PauseRow } from "./pauses.ts";
 import type { Notifier } from "./notify.ts";
 import { countDropped, droppedNotice, droppedPath, refusedLine, refusesLegacy, skippedNote } from "./legacyboxes.ts";
+import { countExpired, expiredLine } from "./expired.ts";
 import { PeerPrekeys, PrekeyStore } from "./prekeys.ts";
 import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
 import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
 import { NeedsSigner } from "./keyring.ts";
-import { PongBudget, type PingRow } from "./ping.ts";
+import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
 import { Invites, PendingJoins, screenJoin } from "./joins.ts";
 import { SignerError } from "./signer.ts";
 import { keptInBox, mayStartTurn, Spool, type SpoolItem } from "./spool.ts";
@@ -199,6 +201,8 @@ export type SessionOptions = {
    * session refuses v0.1 boxes, as from 1.0.
    */
   legacyBoxesPath?: string;
+  /** The device's count of expired items it was told of (expired.ts), which `wim status` shows. Without a path, none is kept. */
+  expiredCountPath?: string;
   /**
    * Keeps no message text on disk (`wim worker`): an inbound item's spool file and history entry
    * keep every field but the text, so ids, receipts and the audit trail still work while a wake
@@ -408,6 +412,9 @@ export const RECEIPTS_MAX = 1024;
 export const READ_IDS_MAX = 1024;
 /** How many history lookups for receipts of unknown ids may run at once; more are dropped. */
 export const RECEIPT_LOOKUPS_MAX = 4;
+
+/** Expiry notices one run remembers having taken (expiredNotice). */
+export const EXPIRED_SEEN_MAX = 256;
 /** How far ahead of this clock a send id's time may be and still be this session's. */
 const RECEIPT_SKEW_MS = 5 * 60_000;
 /** How long an answer to a handed-over send waits for the CLI that asked. */
@@ -598,6 +605,8 @@ export class MeshSession extends EventEmitter {
   private gotCards!: () => void;
   /** Sender devices already told about once: a message this device could no longer read. */
   private readonly unreadable = new Set<string>();
+  /** Expiry notices taken by this run, by role, peer and span, so one the relay sends twice is shown once. */
+  private readonly expiredSeen = new Set<string>();
   /** Sender devices already told about once: a message dropped for its v0.1 box. */
   private readonly legacyTold = new Set<string>();
   private stopped = false;
@@ -613,6 +622,8 @@ export class MeshSession extends EventEmitter {
   private readonly readWanted = new Set<string>();
   /** How many pings this session answers (SPEC section 12). */
   private readonly pongBudget = new PongBudget();
+  /** When this session last probed (`rollCall`), for its one-per-PROBE.everyMs limit. */
+  private lastProbe: number | undefined;
   /** Per paused sender device: its pause's record (PauseEntry). Changed only with the breaker's pause, on the inbound queue. */
   private readonly pauseFrom = new Map<string, PauseEntry>();
   /** `breaker.json` writes, one at a time, each taking the rows when its turn comes. */
@@ -1178,7 +1189,11 @@ export class MeshSession extends EventEmitter {
         this.onReceipt(f);
         return;
       case "notice":
-        void this.idleNotice(f.of, knownIdleWhy(f.why)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
+        // On the inbound queue, which `settled` and `stop` wait for: the relay deleted the notice
+        // when it sent it, so a one-shot command must not end before it is spooled. One at a time,
+        // so a burst of notices runs one history scan after another, never all at once.
+        if (f.kind === "expired") this.inbound = this.inbound.then(() => this.expiredNotice(f)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
+        else void this.idleNotice(f.of, knownIdleWhy(f.why)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
         return;
       case "error":
         // Other refusals go to the request that waits for them; one for an arm has no waiter.
@@ -2042,6 +2057,33 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
+   * The relay's notice of queued items that expired unread (SPEC section 7). Relay-authored and
+   * advisory like a receipt (SECURITY-MODEL section 6.8): it is shown under a fixed label as a
+   * quiet notice, so it never starts an agent turn (the agent sees it at its next inbox or hook),
+   * and counted for `wim status`. A sender's ids that this session sent are marked `expired` in
+   * its receipts, as the per-id receipt does for an online sender; an id it did not send is
+   * ignored. Taken once per role, peer and span.
+   */
+  private async expiredNotice(f: ExpiredNoticeFrame): Promise<void> {
+    const peer = f.role === "sender" ? f.to : f.from;
+    const key = JSON.stringify([f.role, peer, f.first, f.last, f.count]);
+    if (this.expiredSeen.has(key)) return;
+    this.expiredSeen.add(key);
+    if (this.expiredSeen.size > EXPIRED_SEEN_MAX) this.expiredSeen.delete(this.expiredSeen.values().next().value!);
+    this.emit("expired", f);
+    if (f.role === "sender") {
+      // Ids this run sent are known at once; the rest are looked up in history in one pass.
+      // takeReceipt drops one the per-id receipt already gave.
+      const unknown = f.ids.filter((id) => !this.sentIds.has(id));
+      const sent = await this.history.sentAmong(unknown);
+      for (const id of f.ids) if (this.sentIds.has(id) || sent.has(id)) this.takeReceipt({ id, to: f.to, status: "expired" });
+    }
+    // The count is for `wim status` only: a count that cannot be written never costs the notice.
+    if (this.o.expiredCountPath !== undefined) await countExpired(this.o.expiredCountPath, f.role, f.count, this.o.env).catch((e: unknown) => this.log(`wim: expired count: ${(e as Error).message}`));
+    await this.notice(peer, expiredLine(f));
+  }
+
+  /**
    * Whether an idle notice about `device` (the device the armed address `from` names) may start a
    * turn (SECURITY-MODEL 7.3, "Finished notices count"): the person trusts that device now, the
    * loop breaker does not pause it, and the breaker admits one more notice wake from it, which it
@@ -2173,6 +2215,9 @@ export class MeshSession extends EventEmitter {
   /** A receipt for a message this session sent: kept for `send --wait` (the newest RECEIPTS_MAX ids), told, recorded. */
   private takeReceipt(f: { id: string; to: string; status: string }): void {
     const list = this.receipts.get(f.id) ?? [];
+    // An expiry comes as a receipt and in the relay's notice, whose lookups may finish in either
+    // order: it is taken once.
+    if (f.status === "expired" && list.some((r) => r.to === f.to && r.status === "expired")) return;
     list.push({ to: f.to, status: f.status });
     this.receipts.delete(f.id);
     this.receipts.set(f.id, list);
@@ -3172,16 +3217,62 @@ export class MeshSession extends EventEmitter {
       check();
     });
     try {
-      const results = pingResults(await this.post(to, undefined, { kind: "ping", id }));
+      let results: SendResult[];
+      try {
+        results = pingResults(await this.post(to, undefined, { kind: "ping", id }));
+      } catch (error) {
+        // The relay went away before it said where the ping went: a pong that came anyway counts.
+        if (!(error instanceof WireError) || !["closed", "offline", "timeout"].includes(error.code)) throw error;
+        return to.map((a) => (pongs.has(a) ? { to: a, status: "routed", ms: pongs.get(a)! } : { to: a, status: "lost" }));
+      }
       waiting = results.filter((r) => r.status === "routed").map((r) => r.to);
       check();
+      // A connection lost while waiting ends the wait: what has not answered by then is not silent.
+      // The relay's `sent` came over the current link with no I/O since, so there is one.
+      let lost = false;
       let timer: NodeJS.Timeout | undefined;
-      await Promise.race([all, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
+      const gone = this.link!.closed.then(() => void (lost = true));
+      await Promise.race([all, gone, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
       clearTimeout(timer);
-      return to.map((a) => pingRow(a, results, pongs));
+      return to.map((a) => {
+        const row = pingRow(a, results, pongs);
+        return lost && row.ms === undefined && row.status === "routed" ? { to: a, status: "lost" } : row;
+      });
     } finally {
       this.pongWaiters.delete(id);
     }
+  }
+
+  /**
+   * A roll call (SPEC section 12): pings, in one send, every target the relay lists as connected,
+   * and classes each target answered, silent or unknown (`probeRows`). A target that is not
+   * connected is not pinged. At most one probe per session every PROBE.everyMs.
+   */
+  async rollCall(targets: readonly ProbeTarget[], waitMs: number): Promise<ProbeRow[]> {
+    const now = this.now();
+    if (this.lastProbe !== undefined && now - this.lastProbe < PROBE.everyMs) {
+      throw new ClientError(`one probe per session every ${PROBE.everyMs / 1000} s: try again in ${Math.ceil((PROBE.everyMs - (now - this.lastProbe)) / 1000)} s`, "limited");
+    }
+    this.lastProbe = now;
+    let ask = targets.filter((t) => t.connected && t.address !== this.address).map((t) => t.address);
+    const unkeyed = new Set<string>();
+    let asked: PingRow[] = [];
+    // On a device that refuses v0.1 boxes, a direct send naming a device with no prekey is refused
+    // whole (SPEC section 6b): such targets are left out of the one send and said as not asked.
+    if (ask.length > 0 && (await this.refusesLegacy())) {
+      const deviceOf = (a: string): string => this.pairOf(a).split("/")[0]!;
+      const ids = [...new Set(ask.map(deviceOf))];
+      let missing = this.keysFor(ids, false, true).missing;
+      if (missing.length > 0) {
+        await this.prekeysArrive(missing);
+        missing = this.keysFor(ids, false, true).missing;
+      }
+      for (const a of ask) if (missing.includes(deviceOf(a))) unkeyed.add(a);
+      ask = ask.filter((a) => !unkeyed.has(a));
+    }
+    // A relay lost while asking makes the unanswered rows unknown, not silent (`ping`).
+    if (ask.length > 0) asked = await this.ping(ask, waitMs);
+    return probeRows(targets, asked, this.address, waitMs, unkeyed);
   }
 
   private serially<T>(fn: () => Promise<T>): Promise<T> {

@@ -37,6 +37,10 @@ $WIM_HOME/
                                ChaCha20-Poly1305) under the passphrase
   crash-reports          0600  `on` or `off`, written by `wim crash-reports`: no file, or anything else,
                                is off (crash-reports.md)
+  relay-expired                two counts, `<sent> <received>`: queued items that expired unread
+                               that the relay told this device's sessions of, as sender and as
+                               recipient (SPEC section 7), which `wim status` shows; counts only,
+                               no address or id, added to under `relay-expired.lock`
   agent/                 0700  the signer (`wim signer`), when one was ever started here
     sock                 0600  its Unix socket (Windows: a named pipe `\\.\pipe\wim-agent-<token>`)
     pipe                 0600  Windows only: the pipe's random token
@@ -272,7 +276,7 @@ Tools (few and short, to keep the per-request cost down):
 
 | tool | input | does |
 |---|---|---|
-| `peers` | `{ all? }` | lists sessions: address, kind, status, rooms. One line each. Long-offline sessions without a card, and sessions the person forgot on this device, are left out unless `all` (which marks a forgotten one `forgotten`). |
+| `peers` | `{ all?, probe?, timeout_s? }` | lists sessions: address, kind, status, rooms. One line each. Long-offline sessions without a card, and sessions the person forgot on this device, are left out unless `all` (which marks a forgotten one `forgotten`). With `probe`, a roll call (SPEC section 12): each listed session answered (with the round trip), silent (did not answer within `timeout_s`, 1 to 15, default 5) or unknown (with why); one send, at most one probe every 10 s, and no turn starts. `timeout_s` goes with `probe`. |
 | `send` | `{ to, text?, reply_to?, notify_when_idle? }` | sends a message. `to` is an address, `#room`, `*`, or a list. Returns the per-recipient status. With `notify_when_idle`, also arms one idle notice per `name@device` (SPEC section 8) and returns `watching: [{ to, until }]`, with `watch_note` for what was not armed (a room, `*`, past 16 open watches, or a watch that could not be recorded); with no `text` (or empty text) it only arms. `text` is required otherwise. |
 | `ask` | `{ to, task, timeout_s? }` | sends a `task` and waits (up to `timeout_s`, default 110, max 300) for its `result`; returns the result, or `pending` with the task id so the agent can pick the result up later from `inbox`. The result is framed as `inbox` would frame it (relayed or derived text says so and only informs, and then starts the derived window). |
 | `reply` | `{ task_id, status?, text }` | answers a task, message or file you received, by its id. For a task it sends the `result`, and `status` (`done`, `failed`, `declined` or `timeout`) is required; for a message or file it sends a message with `reply_to` set to that id, and ignores `status`. Any other id is refused. |

@@ -163,6 +163,20 @@ describe("wim events --json", () => {
     await until(() => e.of("message").some((m) => m["text"] === "rotated"));
   });
 
+  it("reports the relay's expiry notices to this process's session as expired events, metadata only", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const e = await start(devices[0]!, mesh, relay);
+    const id = ulid();
+    relay.inject(mesh, JSON.stringify({ t: "notice", kind: "expired", role: "sender", to: "b@two", ids: [id], count: 2, bytes: 40, first: 1, last: 2 }));
+    relay.inject(mesh, JSON.stringify({ t: "notice", kind: "expired", role: "recipient", from: "ci", count: 1, first: 3, last: 3, extra: "kept out" }));
+    await until(() => e.of("expired").length === 2);
+    expect(e.of("expired").map(({ v: _v, at: _at, ...rest }) => rest)).toEqual([
+      { type: "expired", role: "sender", to: "b@two", ids: [id], count: 2, bytes: 40, first: 1, last: 2 },
+      { type: "expired", role: "recipient", from: "ci", count: 1, first: 3, last: 3 },
+    ]);
+  });
+
   it("answers history requests across sessions, filtered and paged", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);

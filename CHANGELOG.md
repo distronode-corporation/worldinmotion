@@ -23,9 +23,30 @@ body line with a bracket.
   sends it only to a relay that lists `read` in its `ready` (relays from this release do), and an
   older client ignores it. It reveals when the agent looked: `"read_receipts": false` in
   `mesh.json` turns it off for the device (SECURITY-MODEL section 6.10). SPEC sections 7 and 8.
+- **Missed-mail notices.** When a queued message expires unread after 24 hours, the relay now
+  tells the sender's session even if it was offline at that moment (at its next connection), with
+  the message ids, the recipient, how many and when they were queued, and tells the recipient's
+  session, at once or on its return, how many items from whom it missed. An expired CI notice
+  tells only the recipient, as from `ci`. Before, only a sender connected at that moment heard of
+  it, by an `expired` receipt, which it still gets. Both relays (Cloudflare
+  and self-hosted) keep the notice by device and session name for up to 72 hours; it is metadata
+  only, unsigned and advisory like a receipt, and never text. The client shows it under a fixed
+  "relay notice (metadata only)" label as a quiet notice that never starts an agent turn, marks
+  the ids it sent `expired`, emits an `expired` event in `wim events --json`, and `wim status`
+  counts them. A client that predates the notice ignores it. By @distronode-com in #305.
+- **Roll call**: `wim peers --probe [--timeout 5s] [--json]` and the MCP `peers` tool's `probe`
+  and `timeout_s` ask each listed session's client to answer, and report each one `answered`
+  (with the round trip), `silent` (did not answer within the wait) or `unknown` (with why, such as
+  not connected to the relay, so not asked). It reuses ping and pong, so clients from 1.2.1 on answer; one
+  send asks every session, one probe per session every 10 s, and nothing reaches the probed
+  sessions' agents. By @distronode-com in #308.
 
 ### Changed
 
+- **`wim ping` output**: rows now read `answered`, `silent` or `unknown` with a reason, as
+  `wim peers --probe` does, instead of `pong in`, `no pong in` and `offline, not pinged`; the
+  word "offline" no longer appears. `--timeout` takes 1s to 30s; a bare number is milliseconds,
+  so `--timeout 200` is now refused. By @distronode-com in #308.
 - **Delivery states are told apart in history.** A sent item now records the relay's status for
   each recipient (`sent`: `routed` or `queued`, or `unknown` for an address no device answers
   to), and `wim history` and the `history` tool show

@@ -4,7 +4,7 @@
 
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { dropMesh, meshCount, migrate, SCHEMA_VERSION, SqlStore, type IdleRow, type SessionRow } from "../src/index.ts";
+import { dropMesh, meshCount, migrate, SCHEMA_VERSION, SqlStore, type ExpiryRow, type IdleRow, type SessionRow } from "../src/index.ts";
 import { positional } from "../src/sql-store.ts";
 import { KINDS, makeStore, MESH, sqlDb } from "./helpers.ts";
 
@@ -179,6 +179,36 @@ describe.each(KINDS)("store contract (%s)", (kind) => {
     expect(byTarget(s.idleBy("Z")).map((r) => r.fired)).toEqual(["ended", null]);
   });
 
+  it("keeps expiry rows per device, name, role and peer: senders first, then by peer, pruned by age and by device", () => {
+    const s = makeStore(kind);
+    const row = (over: Partial<ExpiryRow>): ExpiryRow => ({ device: "d1", name: "w", role: "sender", peer: "b@x", ids: ["i1"], count: 1, bytes: 5, first: 1, last: 1, at: 10, ...over });
+    s.putExpiry(row({ role: "recipient", peer: "a@x", ids: [] }));
+    s.putExpiry(row({ peer: "c@x" }));
+    s.putExpiry(row({ peer: "b@x" }));
+    s.putExpiry(row({ peer: "b@x", ids: ["i1", "i2"], count: 2, last: 2, at: 20 }));
+    s.putExpiry(row({ name: "other", at: 5 }));
+    s.putExpiry(row({ device: "d2", at: 30 }));
+    expect(s.expiriesFor("d1", "w").map((r) => [r.role, r.peer])).toEqual([
+      ["sender", "b@x"],
+      ["sender", "c@x"],
+      ["recipient", "a@x"],
+    ]);
+    expect(s.getExpiry("d1", "w", "sender", "b@x")).toEqual(row({ peer: "b@x", ids: ["i1", "i2"], count: 2, last: 2, at: 20 }));
+    expect(s.getExpiry("d1", "w", "recipient", "b@x")).toBeUndefined();
+    // Rows read are copies: changing one changes nothing stored.
+    s.getExpiry("d1", "w", "sender", "b@x")!.ids.push("x");
+    s.expiriesFor("d1", "w")[0]!.ids.push("x");
+    expect(s.getExpiry("d1", "w", "sender", "b@x")!.ids).toEqual(["i1", "i2"]);
+    s.deleteExpiry("d1", "w", "sender", "c@x");
+    expect(s.expiriesFor("d1", "w")).toHaveLength(2);
+    s.pruneExpiries(10);
+    expect(s.expiriesFor("d1", "w").map((r) => r.peer)).toEqual(["b@x"]);
+    expect(s.expiriesFor("d1", "other")).toEqual([]);
+    s.dropExpiriesOf("d1");
+    expect(s.expiriesFor("d1", "w")).toEqual([]);
+    expect(s.expiriesFor("d2", "w")).toHaveLength(1);
+  });
+
   it("stores chunks with their last flag, and totals their bytes", () => {
     const s = makeStore(kind);
     s.putChunk({ blob: "b", idx: 0, last: false, n: "n", data: "d", bytes: 10, device: "x", at: 1 });
@@ -256,11 +286,26 @@ describe("sql schema", () => {
     expect(st.queue("A", 0)).toHaveLength(1);
   });
 
+  it("adds the expiry notices table to a database an older relay wrote, and an older relay runs on it", () => {
+    const raw = new DatabaseSync(":memory:");
+    const db = sqlDb(raw);
+    migrate(db);
+    // A database as schema 4 left it.
+    db.exec("DROP TABLE expiry_notices");
+    raw.prepare("UPDATE wim_meta SET v = 4 WHERE k = 'schema'").run();
+    migrate(db);
+    expect(db.one("SELECT v FROM wim_meta WHERE k = 'schema'")!["v"]).toBe(SCHEMA_VERSION);
+    expect(db.one("SELECT v FROM wim_meta WHERE k = 'reader'")!["v"]).toBe(1);
+    const st = new SqlStore(db, MESH);
+    expect(st.expiriesFor("d", "n")).toEqual([]);
+  });
+
   it("adds the retired sids table to a database an older relay wrote, binding nothing it forgot before", () => {
     const raw = new DatabaseSync(":memory:");
     const db = sqlDb(raw);
     migrate(db);
     // A database as schema 3 left it: a message from a session that relay already forgot.
+    db.exec("DROP TABLE expiry_notices");
     db.exec("DROP TABLE retired_sids");
     raw.prepare("UPDATE wim_meta SET v = 3 WHERE k = 'schema'").run();
     db.exec("INSERT INTO messages (mesh, id, sender, at) VALUES (?, 'm', 'A', 1)", MESH);
@@ -285,6 +330,7 @@ describe("sql schema", () => {
     migrate(db);
     // The idle table as schema 2 left it, with a row an older relay armed (and no later table).
     db.exec("ALTER TABLE idle DROP COLUMN fired");
+    db.exec("DROP TABLE expiry_notices");
     db.exec("DROP TABLE retired_sids");
     raw.prepare("UPDATE wim_meta SET v = 2 WHERE k = 'schema'").run();
     db.exec("INSERT INTO idle (mesh, sub, target, exp) VALUES (?, 'A', 'B', 9)", MESH);
