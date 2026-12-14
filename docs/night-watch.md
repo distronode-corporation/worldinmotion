@@ -238,7 +238,9 @@ within one tick:
 - `demote` (moves it to the morning list) and `ack` (handled): from an agent, only for an
   agent-confirm incident no call has started for.
 - `ack` from the person, at a terminal with no agent's variables: closes any other incident, and
-  stops the call in progress once nothing else on it still pages.
+  stops the call in progress once nothing else on it still pages. The call checks that each time
+  it polls, so an alert that joins it later keeps it ringing. A call stopped this way acknowledges
+  nothing: an alert that joined while it was being ended is paged again.
 
 Whether a decision is the person's is decided the way every person-only command decides it (an
 interactive terminal, no agent's variables), and the line it prints says which it was recorded as. That check guards the command: a process running as your own OS user could write a decision

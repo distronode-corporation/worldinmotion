@@ -86,7 +86,8 @@ export type EscalateDeps = {
 
 export type EscalateRequest = { to: string; from: string; smsFrom: string; message: string; summary: string; call: CallSettings };
 
-export type EscalateResult = { acknowledged: boolean; attempts: number; outcomes: Outcome[]; sms?: { id: string; status: string } | { error: string } };
+/** `stopped`: the calls ended because `stopped()` said so, which is not an acknowledgement. */
+export type EscalateResult = { acknowledged: boolean; stopped?: true; attempts: number; outcomes: Outcome[]; sms?: { id: string; status: string } | { error: string } };
 
 /** One spoken or texted line: no control characters, spaces collapsed, at most SUMMARY_MAX characters. */
 export function sanitizeSummary(text: string): string {
@@ -209,10 +210,11 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
     }
     outcomes.push(outcome);
     log(`attempt ${attempt}: outcome ${outcome}`);
-    if (outcome === "acknowledged" || outcome === "stopped") {
+    if (outcome === "acknowledged") {
       log(`ACKNOWLEDGED on attempt ${attempt}`);
       return { acknowledged: true, attempts: attempt, outcomes };
     }
+    if (outcome === "stopped") return { acknowledged: false, stopped: true, attempts: attempt, outcomes };
     if (attempt === req.call.attempts) break;
     let wait = Math.max(begin + req.call.intervalSeconds * 1000 - deps.now(), MIN_GAP_MS);
     log(`next attempt in ${Math.round(wait / 1000)}s`);
@@ -220,7 +222,7 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
     while (wait > 0) {
       if (deps.stopped !== undefined && (await deps.stopped())) {
         log("acknowledged elsewhere; stopping");
-        return { acknowledged: true, attempts: attempt, outcomes };
+        return { acknowledged: false, stopped: true, attempts: attempt, outcomes };
       }
       const slice = Math.min(step, wait);
       await deps.sleep(slice);

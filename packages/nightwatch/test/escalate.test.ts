@@ -96,7 +96,7 @@ describe("one attempt", () => {
     let n = 0;
     const h = harness([[RINGING, HUMAN]]);
     const r = await escalate(req(), { ...h.deps, stopped: () => Promise.resolve(++n > 3) });
-    expect(r).toEqual({ acknowledged: true, attempts: 1, outcomes: ["stopped"] });
+    expect(r).toEqual({ acknowledged: false, stopped: true, attempts: 1, outcomes: ["stopped"] });
     expect(h.provider.ended).toEqual([{ id: "CA1", status: "in-progress" }]);
     expect(h.lines).toContain("attempt 1: acknowledged elsewhere; ending call CA1");
 
@@ -280,7 +280,7 @@ describe("the attempt loop", () => {
       if (h.provider.calls.length === 1 && c.sleeps === 10) stop = true;
     };
     const r = await escalate(req(), { ...h.deps, stopped: () => Promise.resolve(stop) });
-    expect(r).toEqual({ acknowledged: true, attempts: 1, outcomes: ["no-answer"] });
+    expect(r).toEqual({ acknowledged: false, stopped: true, attempts: 1, outcomes: ["no-answer"] });
     expect(h.lines.at(-1)).toBe("acknowledged elsewhere; stopping");
     expect(h.provider.calls).toHaveLength(1);
   });

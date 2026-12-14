@@ -84,7 +84,6 @@ export class Watcher {
   private pagingCalls = false;
   /** Pages waiting for the one in progress, which cannot carry them (it places no call). */
   private readonly queued: Array<{ channel: Channel; ids: string[] }> = [];
-  private stopRequested = false;
   /** When the last heartbeat went out (or was due in a dry run); one per interval, never retried. */
   private lastBeat: number | undefined;
 
@@ -381,10 +380,9 @@ export class Watcher {
     const ids = new Set(incidents.map((i) => i.id));
     this.paging = ids;
     this.pagingCalls = channel === "call" || channel === "both";
-    this.stopRequested = false;
     const summary = sanitizeSummary(incidents.length === 1 ? `${incidents[0]!.name}. ${incidents[0]!.summary}` : `${incidents.length} alerts: ${incidents.map((i) => i.name).join(", ")}`);
     this.background(
-      this.sendPage(channel, summary, incidents).then(
+      this.sendPage(channel, summary, incidents, ids).then(
         (outcome) => this.settle(ids, now, outcome),
         (error: unknown) => {
           // Interrupted: the run is stopping mid-page, so its incidents stay `paging` and the next run pages them again.
@@ -395,19 +393,39 @@ export class Watcher {
     );
   }
 
+  /**
+   * Whether every incident on a page is closed, read live each time the calls ask: an incident
+   * that joins the page after a decision closed the rest keeps them ringing.
+   */
+  private allClosed(ids: ReadonlySet<string>): boolean {
+    return !Object.values(this.state.incidents).some((i) => ids.has(i.id) && i.status === "paging");
+  }
+
   /** Ends a page, whichever way it went: the next page may start; `outcome` undefined leaves its incidents unfinished. */
   private settle(ids: ReadonlySet<string>, at: number, outcome: string | undefined): void {
     this.paging = undefined;
     // An interrupted run leaves the waiting ones `paging` too, so the next run pages them.
     if (outcome === undefined) return;
-    const acked = outcome === "acknowledged";
+    // Only a key press acknowledges. The calls stopped because everything on the page was closed,
+    // so one still paging joined after that: it is paged again, never marked acknowledged.
+    const again: Incident[] = [];
     for (const inc of Object.values(this.state.incidents)) {
       if (!ids.has(inc.id) || inc.status !== "paging") continue;
-      inc.status = acked ? "acked" : "paged";
-      // Still paging at the end, so no decision closed it: a stop request comes only once all are closed.
-      if (acked) inc.by = "phone";
+      if (outcome === "stopped") again.push(inc);
+      else if (outcome === "acknowledged") {
+        inc.status = "acked";
+        inc.by = "phone";
+      } else inc.status = "paged";
     }
     this.state.lastPage = { at, outcome };
+    if (again.length > 0) {
+      this.d.log(`${again.length} alert(s) joined the page after its calls stopped; paging them again`);
+      const wakes = again.filter((i) => i.class === "wake");
+      const others = again.filter((i) => i.class !== "wake");
+      if (wakes.length > 0) this.page(this.channel("wake", this.d.now()), wakes, this.d.now());
+      if (others.length > 0) this.page(this.channel("agent-confirm", this.d.now()), others, this.d.now());
+      return;
+    }
     // The next waiting page starts, with what is still waiting for it (a decision may have closed some).
     for (let next = this.queued.shift(); next !== undefined; next = this.queued.shift()) {
       const still = next.ids.flatMap((id) => Object.values(this.state.incidents).filter((i) => i.id === id && i.status === "paging"));
@@ -417,8 +435,8 @@ export class Watcher {
     }
   }
 
-  /** How the page ended: acknowledged, delivered (a text or a session turn), unacknowledged, failed or dry-run. */
-  private async sendPage(channel: Channel, summary: string, incidents: Incident[]): Promise<string> {
+  /** How the page ended: acknowledged, stopped (everything on it closed), delivered (a text or a session turn), unacknowledged, failed or dry-run. */
+  private async sendPage(channel: Channel, summary: string, incidents: Incident[], ids: ReadonlySet<string>): Promise<string> {
     const phone = this.d.phone;
     if (phone === undefined) {
       this.d.log(`dry run: would page by ${channel}: ${JSON.stringify(summary)}`);
@@ -444,9 +462,9 @@ export class Watcher {
     }
     const r = await escalate(
       { to: phone.to, from: p.from, smsFrom, message, summary, call: p.call },
-      { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.stopRequested), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },
+      { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },
     );
-    return r.acknowledged ? "acknowledged" : "unacknowledged";
+    return r.acknowledged ? "acknowledged" : r.stopped === true ? "stopped" : "unacknowledged";
   }
 
   private async applyDecisions(now: number): Promise<void> {
@@ -488,9 +506,9 @@ export class Watcher {
     inc.by = d.by;
     delete inc.deadline;
     // The calls stop only when nothing else on the page still needs them (a wake riding on it, say).
+    // The calls read allClosed live, so a wake that joins the page later keeps them up.
     const page = this.paging;
-    if (page?.has(inc.id) === true && !Object.values(this.state.incidents).some((i) => page.has(i.id) && i.status === "paging")) this.stopRequested = true;
-    say(this.stopRequested ? "acknowledged; the calls stop" : "acknowledged");
+    say(page?.has(inc.id) === true && this.allClosed(page) ? "acknowledged; the calls stop" : "acknowledged");
   }
 
   private schedules(now: number): void {
