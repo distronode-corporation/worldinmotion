@@ -75,7 +75,7 @@ describe("a session takes night watch drops", () => {
     expect(await dropAndPass(s, dir)).toBe("turn");
     const items: SpoolItem[] = await s.spool.unread();
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ kind: "watch", from: "night-watch", device: "" });
+    expect(items[0]).toMatchObject({ kind: "watch", from: "night-watch", device: "", informs: true });
     expect(items[0]!.quiet).toBeUndefined();
     expect(items[0]!.rendered).toContain("[0123456789] class=agent-confirm severity=critical source=prom alertname=Api");
   });
@@ -85,7 +85,7 @@ describe("a session takes night watch drops", () => {
     await enable(dir, "oncall", Date.now());
     expect(await dropAndPass(s, dir, async () => void (await disable(dir)))).toBe("quiet");
     const [item] = await s.spool.unread();
-    expect(item).toMatchObject({ kind: "watch", quiet: true });
+    expect(item).toMatchObject({ kind: "watch", quiet: true, informs: true });
     expect(item!.rendered).toContain("(Held quiet: night watch is not enabled for this session.");
   });
 });

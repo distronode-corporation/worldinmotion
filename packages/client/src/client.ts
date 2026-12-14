@@ -2259,7 +2259,8 @@ export class MeshSession extends EventEmitter {
   private async takeWatchDrops(): Promise<void> {
     const name = this.address.slice(0, this.address.indexOf("@"));
     const spool = async (t: Taken): Promise<void> => {
-      await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, ...(t.quiet ? { quiet: true as const } : {}) }, undefined);
+      // A watch item is no work assignment (SPEC section 6a), so reading it starts the derived window.
+      await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true, ...(t.quiet ? { quiet: true as const } : {}) }, undefined);
     };
     for (const line of await takeDrops(watchDir(this.o.mesh.dir, name), name, this.now(), spool)) this.log(line);
   }
