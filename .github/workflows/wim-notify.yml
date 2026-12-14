@@ -13,11 +13,11 @@ name: CI failure notice
 # action is pinned by commit; it runs the client bundle committed at that commit and downloads
 # nothing at run time.
 #
-# Where it goes comes from two Actions variables: WIM_CI_RECIPIENT, the `wimci1_` code that
-# `wim ci allow github` printed on the receiving device (not a secret), and WIM_CI_TO, the
-# receiving session. While either is unset the action logs a warning and sends nothing. The
-# device accepts the notice only because its owner allowed this repository, this workflow file
-# (`wim-notify.yml`), the default branch and the `workflow_run` event there.
+# Where it goes comes from two Actions variables: WIM_CI_RECIPIENT, the recipient code the
+# receiving device printed when its owner allowed this workflow (not a secret), and WIM_CI_TO,
+# the receiving session. While either is unset the action logs a warning annotation and sends
+# nothing. The device accepts a notice only from the repository, workflow file
+# (`wim-notify.yml`), branch and event its owner allowed.
 on:
   # zizmor: ignore[dangerous-triggers] the job checks out nothing, runs no code from the run it
   # reports on, holds no secret and only an ID token, and passes the run's fields to the action
