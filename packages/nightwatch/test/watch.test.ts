@@ -20,6 +20,14 @@ const BEAT = "https://metrics.example/v1/metrics";
 
 type Fire = { alertname: string; severity?: string; summary?: string; value?: string; activeAt?: string; [k: string]: string | undefined };
 
+/** Waits, a macrotask at a time, until `ok` holds; fails after 1000 turns. */
+async function until(ok: () => boolean): Promise<void> {
+  for (let n = 0; !ok(); n++) {
+    if (n > 1000) throw new Error("timed out waiting for the condition");
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
 /** A deferred receipt, so a test decides when the session answers. */
 function deferred(): { promise: Promise<Receipt>; resolve: (r: Receipt) => void } {
   let resolve!: (r: Receipt) => void;
@@ -439,7 +447,7 @@ describe("Watcher: pages", () => {
     expect(h.incident("WakeB")).toMatchObject({ status: "acked", by: "phone" });
   });
 
-  it("does not let a call-requiring alert ride on a text: it waits for the text, then gets its own call", async () => {
+  it("never holds a wake behind a text: it is called at once, beside the text, which it does not ride on", async () => {
     const h = harness({ scenarios: [[PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
     let release!: () => void;
     const send = h.provider.sendSms.bind(h.provider);
@@ -452,16 +460,46 @@ describe("Watcher: pages", () => {
     h.fire([{ alertname: "DbSlow" }, { alertname: "WakeDb" }, { alertname: "WakeDisk" }]);
     h.advance(15_000);
     await h.w.tick();
-    expect(h.lines).toContain("2 more alert(s) wait for the page in progress, which places no call");
-    expect(h.provider.calls).toHaveLength(0);
-    release();
-    await h.w.idle();
-    expect(h.provider.sms).toHaveLength(1);
-    expect(h.incident("DbSlow").status).toBe("paged");
+    expect(h.lines).toContain("2 more alert(s) page at once, beside the page in progress, which places no call");
+    // The text is still going out, and the wakes' call is already acknowledged.
+    await until(() => h.incident("WakeDb").status === "acked");
     expect(h.provider.calls).toHaveLength(1);
     expect(h.provider.calls[0]!.summary).toBe("2 alerts: WakeDb, WakeDisk");
     expect(h.incident("WakeDb")).toMatchObject({ status: "acked", by: "phone" });
     expect(h.incident("WakeDisk")).toMatchObject({ status: "acked", by: "phone" });
+    expect(h.incident("DbSlow").status).toBe("paging");
+    release();
+    await h.w.idle();
+    expect(h.provider.sms).toHaveLength(1);
+    expect(h.incident("DbSlow").status).toBe("paged");
+  });
+
+  it("calls at once for a wake that fires while a session page hangs, and still queues a text behind it", async () => {
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    let hang!: (r: Receipt) => void;
+    // The confirm drop is not taken, so DbSlow pages through the session, whose drop hangs; the
+    // third drop tells the session of the wake, and later ones are not taken.
+    let drops = 0;
+    const h = harness({ scenarios: [[PRESSED], [PRESSED]], config: { classes, rules: [{ match: ['alertname=~"Wake.*"'], class: "wake" }, { match: ['alertname=~"Db.*"'], class: "agent-confirm" }] }, deliverFn: () => (++drops === 2 ? new Promise<Receipt>((r) => (hang = r)) : Promise.resolve(drops === 3 ? "turn" : "none")) });
+    h.fire([{ alertname: "DbSlow" }]);
+    await h.w.tick();
+    h.fire([{ alertname: "DbSlow" }, { alertname: "WakeDb" }]);
+    h.advance(15_000);
+    await h.w.tick();
+    expect(h.lines).toContain("1 more alert(s) page at once, beside the page in progress, which places no call");
+    await until(() => h.incident("WakeDb").status === "acked");
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeDb."]);
+    expect(h.incident("DbSlow").status).toBe("paging");
+    // A second alert for the session's channel waits for the hung page rather than starting one beside it.
+    h.fire([{ alertname: "DbSlow" }, { alertname: "WakeDb" }, { alertname: "DbFull" }]);
+    h.advance(15_000);
+    await h.w.tick();
+    await until(() => h.lines.includes("1 more alert(s) wait for the page in progress, which places no call"));
+    hang("turn");
+    await h.w.idle();
+    expect(h.incident("DbSlow").status).toBe("paged");
+    // DbFull's own page started once the hung one ended: the session did not take it, so it called.
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeDb.", "DbFull."]);
   });
 
   it("skips a waiting page whose alerts were all closed while it waited", async () => {

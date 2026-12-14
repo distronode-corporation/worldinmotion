@@ -234,8 +234,9 @@ every flap; the others re-arm after 15.
 - **morning**: joins the morning list, sent with the next scheduled prompt and then cleared.
 
 One call runs at a time. An alert that pages while a call is in progress rides on that call, and is
-acknowledged with it. One that pages while a text or a session page is going out waits for that
-page to end, then gets its own.
+acknowledged with it. A text or a session page cannot carry another alert: a wake, or any alert
+whose channel calls, that pages while one is going out is called at once, beside it; any other
+alert waits for that page to end, then gets its own.
 
 A page on `session` is delivered to the session as a turn; when the session does not take it,
 night watch calls. The final word is always the phone: a wake never depends on an agent.

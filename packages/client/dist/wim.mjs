@@ -94513,11 +94513,12 @@ var Watcher = class {
   pending = /* @__PURE__ */ new Set();
   ignoredKeys = /* @__PURE__ */ new Set();
   scheduling = /* @__PURE__ */ new Set();
-  /** The incidents the call in progress is for; undefined when no page runs. */
-  paging;
-  /** Whether the page in progress places a call, which new incidents can ride on. */
-  pagingCalls = false;
-  /** Pages waiting for the one in progress, which cannot carry them (it places no call). */
+  /**
+   * The pages under way, each with the incidents it is for and whether it places a call, which new
+   * incidents ride on. At most one places a call; a page that places none can run beside it.
+   */
+  pages = /* @__PURE__ */ new Set();
+  /** Pages that place no call, waiting for one in progress that places none either. */
   queued = [];
   /** When the last heartbeat went out (or was due in a dry run); one per interval, never retried. */
   lastBeat;
@@ -94761,32 +94762,38 @@ var Watcher = class {
   /**
    * Pages for `incidents`. While a page that places a call runs, new incidents ride on it: the
    * person's key press acknowledges them all. A page that places no call (a text, a session turn)
-   * cannot carry them, so they wait for it to end and get their own.
+   * cannot carry them: a wake, or anything paged by a call, starts its own page at once beside it;
+   * anything else waits for it to end and gets its own.
    */
   page(channel, incidents, now) {
     for (const i6 of incidents) {
       i6.status = "paging";
       delete i6.deadline;
     }
-    if (this.paging !== void 0 && this.pagingCalls) {
-      for (const i6 of incidents) this.paging.add(i6.id);
+    const calling = [...this.pages].find((p3) => p3.calls);
+    if (calling !== void 0) {
+      for (const i6 of incidents) calling.ids.add(i6.id);
       this.d.log(`${incidents.length} more alert(s) ride on the page in progress`);
       return;
     }
-    if (this.paging !== void 0) {
-      this.queued.push({ channel, ids: incidents.map((i6) => i6.id) });
-      this.d.log(`${incidents.length} more alert(s) wait for the page in progress, which places no call`);
-      return;
+    const calls = channel === "call" || channel === "both";
+    if (this.pages.size > 0) {
+      if (!calls && !incidents.some((i6) => i6.class === "wake")) {
+        this.queued.push({ channel, ids: incidents.map((i6) => i6.id) });
+        this.d.log(`${incidents.length} more alert(s) wait for the page in progress, which places no call`);
+        return;
+      }
+      this.d.log(`${incidents.length} more alert(s) page at once, beside the page in progress, which places no call`);
     }
     const ids = new Set(incidents.map((i6) => i6.id));
-    this.paging = ids;
-    this.pagingCalls = channel === "call" || channel === "both";
+    const page = { ids, calls };
+    this.pages.add(page);
     const summary = sanitizeSummary(incidents.length === 1 ? `${incidents[0].name}. ${incidents[0].summary}` : `${incidents.length} alerts: ${incidents.map((i6) => i6.name).join(", ")}`);
     this.background(
       this.sendPage(channel, summary, incidents, ids).then(
-        (outcome) => this.settle(ids, now, outcome),
+        (outcome) => this.settle(page, now, outcome),
         (error64) => {
-          this.settle(ids, now, error64 instanceof Interrupted ? void 0 : "failed");
+          this.settle(page, now, error64 instanceof Interrupted ? void 0 : "failed");
           throw error64;
         }
       )
@@ -94800,8 +94807,9 @@ var Watcher = class {
     return !Object.values(this.state.incidents).some((i6) => ids.has(i6.id) && i6.status === "paging");
   }
   /** Ends a page, whichever way it went: the next page may start; `outcome` undefined leaves its incidents unfinished. */
-  settle(ids, at, outcome) {
-    this.paging = void 0;
+  settle(page, at, outcome) {
+    this.pages.delete(page);
+    const ids = page.ids;
     if (outcome === void 0) return;
     const again = [];
     for (const inc of Object.values(this.state.incidents)) {
@@ -94892,8 +94900,8 @@ var Watcher = class {
     inc.status = "acked";
     inc.by = d5.by;
     delete inc.deadline;
-    const page = this.paging;
-    say(page?.has(inc.id) === true && this.allClosed(page) ? "acknowledged; the calls stop" : "acknowledged");
+    const page = [...this.pages].find((p3) => p3.calls && p3.ids.has(inc.id));
+    say(page !== void 0 && this.allClosed(page.ids) ? "acknowledged; the calls stop" : "acknowledged");
   }
   schedules(now) {
     for (const s3 of this.d.config.schedules) {
