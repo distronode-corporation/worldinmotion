@@ -180,8 +180,9 @@ export function renderWatch(d: WatchBody, boundary: string): string {
   const lines = [head, `-----BEGIN WATCH DATA ${boundary}-----`];
   if (d.prompt !== undefined) lines.push(`prompt: ${fold(d.prompt)}`);
   for (const e of d.entries) {
-    lines.push(`${e.id === undefined ? "" : `[${e.id}] `}class=${e.class} severity=${e.severity || "-"} source=${e.source} alertname=${e.alertname}${e.since === undefined ? "" : ` since=${new Date(e.since).toISOString()}`}${e.deadline === undefined ? "" : ` deadline=${new Date(e.deadline).toISOString()}`}`);
-    if (e.summary !== undefined && e.summary !== "") lines.push(`  summary: ${e.summary}`);
+    lines.push(`${e.id === undefined ? "" : `[${e.id}] `}class=${e.class} severity=${JSON.stringify(e.severity)} source=${e.source} alertname=${e.alertname}${e.since === undefined ? "" : ` since=${new Date(e.since).toISOString()}`}${e.deadline === undefined ? "" : ` deadline=${new Date(e.deadline).toISOString()}`}`);
+    // Severity and summary are alert text: quoted like label values, so neither can pose as a field or a line of the frame.
+    if (e.summary !== undefined && e.summary !== "") lines.push(`  summary: ${JSON.stringify(e.summary)}`);
     const labels = Object.entries(e.labels).map(([k, v]) => `${k}=${JSON.stringify(v)}`);
     if (labels.length > 0) lines.push(`  labels: ${labels.join(" ")}`);
   }

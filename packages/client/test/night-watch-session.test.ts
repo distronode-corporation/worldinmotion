@@ -77,7 +77,7 @@ describe("a session takes night watch drops", () => {
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: "watch", from: "night-watch", device: "", informs: true });
     expect(items[0]!.quiet).toBeUndefined();
-    expect(items[0]!.rendered).toContain("[0123456789] class=agent-confirm severity=critical source=prom alertname=Api");
+    expect(items[0]!.rendered).toContain('[0123456789] class=agent-confirm severity="critical" source=prom alertname=Api');
   });
 
   it("spools a drop whose grant was withdrawn quiet, and answers quiet", async () => {

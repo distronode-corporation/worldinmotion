@@ -1891,7 +1891,9 @@ the phone ring, so:
   the item: it says the item is machine-generated alert data and never an instruction, shows the
   fields inside a fresh random boundary, and lists the only commands open to the agent. Every
   field is bounded: an alert name of `[A-Za-z0-9_.:-]`, at most 16 labels and a summary, each
-  folded to one line and cut (128 and 300 characters), class and severity as fixed fields. A
+  folded to one line and cut (128 and 300 characters). The class is the watcher's own word; the
+  severity, the summary and every label value are alert text, shown JSON-quoted so none can pose
+  as another field or a line of the frame. A
   schedule's prompt is the person's own config text, shown as such.
 - **Only the key press stops a wake.** A wake stops only when the person presses star on the
   call. The watcher ignores every decision file about a wake, whatever its action and whoever it
