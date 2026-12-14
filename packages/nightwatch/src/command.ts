@@ -11,7 +11,7 @@
 
 import { homedir } from "node:os";
 import { MIN_SECRET_LENGTH } from "@worldinmotion/alerts";
-import { isMeshId } from "@worldinmotion/protocol";
+import { isMeshId, sanitizeForDisplay } from "@worldinmotion/protocol";
 import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
 import { deliverDrop, disable, enable, type Receipt, type WatchDraft } from "./local.ts";
@@ -19,7 +19,7 @@ import { classify } from "./matchers.ts";
 import { Redactor } from "./redact.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
 import { listenWebhook, normalize, WebhookSet, type WebhookListener } from "./sources.ts";
-import { expandHome, logSalt, pidAlive, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type DecisionAction } from "./state.ts";
+import { configFileProblem, expandHome, logSalt, pidAlive, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type DecisionAction } from "./state.ts";
 import { buildTwiml, conferenceName, credentialProblem, TwilioProvider, type TwilioCredentials } from "./twilio.ts";
 import { launchdPlist, systemdUnit } from "./units.ts";
 import { Watcher } from "./watch.ts";
@@ -189,6 +189,11 @@ async function loadConfig(path: string, deps: NightWatchDeps): Promise<Config> {
   } catch (error) {
     throw new Refused(`cannot read the config ${path}: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`);
   }
+  // Where the file is on disk (the CLI says), it must be this user's to change alone.
+  if (deps.absolute !== undefined) {
+    const problem = await configFileProblem(deps.absolute(path), "uid" in deps ? deps.uid : process.getuid?.());
+    if (problem !== undefined) throw new Refused(`the config ${path} is refused: ${problem}`);
+  }
   try {
     return parseConfig(text);
   } catch (error) {
@@ -233,6 +238,12 @@ async function phoneSecrets(config: Config, deps: NightWatchDeps, log: Log): Pro
 }
 
 async function perform(action: string, config: Config, flags: NightWatchFlags, deps: NightWatchDeps, log: Log): Promise<number> {
+  // A test call or text reaches the person's phone: the person's to start, like enable. Preflight
+  // places nothing, so it stays open.
+  if (action !== "preflight") {
+    const why = deps.notPerson === undefined ? "this wim cannot tell" : deps.notPerson();
+    if (why !== undefined) throw new Refused(`only the person can run ${action}, at a terminal: ${why}`);
+  }
   const phone = config.phone;
   const smsFrom = phone.smsFrom ?? phone.from;
   const message = sanitizeSummary(phone.message);
@@ -320,6 +331,9 @@ async function localSession(config: Config, deps: NightWatchDeps): Promise<{ dir
   if (to === undefined) throw new Refused("the config names no session (session.to)");
   const got = (await deps.local?.(to)) ?? { problem: "this wim cannot reach a mesh" };
   if ("problem" in got) throw new Refused(`session ${to}: ${got.problem}`);
+  // The grant's key is in it: refused unless it is this user's alone, as the state directory is.
+  const problem = await stateDirProblem(got.dir, "uid" in deps ? deps.uid : process.getuid?.());
+  if (problem !== undefined) throw new Refused(`session ${to}: its night watch directory ${got.dir} is refused: ${problem}`);
   return { ...got, address: to };
 }
 
@@ -360,7 +374,13 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
     if (config.session !== undefined) {
       const { dir, address } = await localSession(config, deps);
       const receiptMs = config.session.receiptSeconds * 1000;
-      deliver = (draft) => deliverDrop(dir, draft, receiptMs, { now: deps.now, sleep: deps.sleep });
+      // A dry run writes no drop: the session would take it, start a turn and spend its quota.
+      deliver = flags.dryRun
+        ? (draft) => {
+            log(`dry run: no ${draft.event} drop written to session ${address} (${draft.entries.length + draft.more} alert(s)); taken as if it started a turn`);
+            return Promise.resolve("turn");
+          }
+        : (draft) => deliverDrop(dir, draft, receiptMs, { now: deps.now, sleep: deps.sleep });
       log(`session ${address}: alerts to confirm and scheduled prompts go there (receipt within ${config.session.receiptSeconds}s, else a call)`);
     }
     const webhooks = new Map<string, WebhookSet>();
@@ -494,10 +514,15 @@ function units(configPath: string, flags: NightWatchFlags, deps: NightWatchDeps)
   if (deps.mesh !== undefined && !isMeshId(deps.mesh)) throw new Refused("--mesh or WIM_MESH is not a mesh id");
   // A service has neither this shell's WIM_MESH nor its flags, so the mesh goes in its argv.
   const argv = [...(deps.wimArgv ?? ["wim"]), "night-watch", "run", configPath, ...(deps.mesh === undefined ? [] : ["--mesh", deps.mesh])];
-  // Neither format escapes a line break, so a control character in any argument is refused, not printed.
-  if (argv.some((a) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a))) throw new Refused("a service argument (the config path or the wim command) has a control character; use a path without one");
+  // Neither format escapes a line break, and the terminal shows invisible characters escaped, so the
+  // printed unit would name another file: any argument, or the log path, that display would change
+  // is refused, not printed.
+  const log = `${deps.home ?? homedir()}/Library/Logs/wim-night-watch.log`;
+  if ([...argv, ...(flags.launchd === true ? [log] : [])].some((a) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a) || sanitizeForDisplay(a) !== a)) {
+    throw new Refused("a service argument (the config path, the wim command or the home directory) has a control or invisible character; use a path without one");
+  }
   if (flags.launchd === true) {
-    deps.out(launchdPlist(argv, `${deps.home ?? homedir()}/Library/Logs/wim-night-watch.log`));
+    deps.out(launchdPlist(argv, log));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist and load it with launchctl bootstrap gui/$(id -u) <that file>.");
     deps.err('wim night-watch: list the keychain source first in secrets. A launch agent\'s PATH has no gcloud: a gsm source needs "gcloud" set to its absolute path (command -v gcloud).');
   } else {

@@ -57,7 +57,7 @@ describe("matches", () => {
     // Escapes are read as the character they stand for, so two spellings of one character overlap.
     for (const re of ["\\d+-\\w+", "\\p{L}+x", "(?:\\cJ|\\cK)+", "(?:\\ud83d\\ude00|\\u{1F601})+"]) expect(regexRisk(re), re).toBeUndefined();
     for (const re of ["(?:\\cJ|\\n)+", "(?:\\ud83d\\ude00|\\u{1F600})+"]) expect(regexRisk(re), re).toMatch(/^it repeats an alternation/);
-    expect(regexRisk("(?i:a)")).toBe("it uses a group modifier, which Prometheus's RE2 does not support");
+    expect(regexRisk("(?i:a)")).toBe("it uses a group modifier such as (?i:...), which this check does not read; match the case you mean instead");
     // A stray `)` would close the anchored wrapper; nothing after it may go unread.
     for (const re of ["x)|(a|a)+$|(?:x", "x)|(\\w|\\d)+$|(?:x", "a)", "(a))(b"]) expect(regexRisk(re), re).toBe("it has an unbalanced parenthesis");
     // The same as whole matchers, as a config holds them: refused when the config is read.

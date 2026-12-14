@@ -36,7 +36,8 @@ async function home(extra: Record<string, unknown> = {}, root?: string): Promise
     classes: { wake: { channel: "both" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } },
     ...extra,
   };
-  await fs.writeFile(join(root, "nw.json"), JSON.stringify(config));
+  // Mode 600 whatever the umask: a config group or others can write is refused.
+  await fs.writeFile(join(root, "nw.json"), JSON.stringify(config), { mode: 0o600 });
   return root;
 }
 
@@ -46,7 +47,8 @@ describe("wim night-watch", () => {
   });
 
   it("dry-runs a test call from a config named relative to the working directory, with no request made", async () => {
-    const t = term(await home(), new RelayHarness(), {}, SECRETS);
+    // The person's own terminal: a test call is theirs to start.
+    const t = term(await home(), new RelayHarness(), { isTTY: true, inputIsTTY: true }, SECRETS);
     expect(await run(t, "night-watch", "test-call", "nw.json", "--dry-run", "--attempts", "3", "--summary", "Hello")).toBe(0);
     expect(t.out.some((l) => l.endsWith("night-watch: dry run: 3 attempts, one every 120s (start to start), ring 45s, answering machine detection up to 15s, star within 120s of the answer"))).toBe(true);
     expect(t.out.some((l) => l.includes("Night watch alert. Get to a computer. Hello"))).toBe(true);
@@ -55,9 +57,15 @@ describe("wim night-watch", () => {
   });
 
   it("dry-runs a test SMS with no flags but --dry-run", async () => {
-    const t = term(await home(), new RelayHarness(), {}, SECRETS);
+    const t = term(await home(), new RelayHarness(), { isTTY: true, inputIsTTY: true }, SECRETS);
     expect(await run(t, "night-watch", "test-sms", "nw.json", "--dry-run")).toBe(0);
     expect(t.out.at(-1)).toMatch(/night-watch: dry run: no SMS sent, no provider request made$/);
+    // Not from an agent's shell, nor from input that is not a terminal.
+    const agent = term(await home(), new RelayHarness(), { isTTY: true, inputIsTTY: true }, { ...SECRETS, CLAUDECODE: "1" });
+    expect(await run(agent, "night-watch", "test-sms", "nw.json", "--dry-run")).toBe(2);
+    expect(agent.err[0]).toMatch(/^wim night-watch: only the person can run test-sms, at a terminal: CLAUDECODE is set/);
+    const piped = term(await home(), new RelayHarness(), { isTTY: true, inputIsTTY: false }, SECRETS);
+    expect(await run(piped, "night-watch", "test-call", "nw.json", "--dry-run")).toBe(2);
   });
 
   it("asks gcloud through the process's program runner, and without one says gcloud could not be started", async () => {
@@ -113,7 +121,8 @@ describe("wim night-watch", () => {
     const t = term(root, new RelayHarness(), {}, SECRETS);
     expect(await run(t, "night-watch", "run", "nw.json", "--once", "--dry-run")).toBe(0);
     expect(t.out.at(-1)).toMatch(/night-watch: one pass done$/);
-    expect(JSON.parse(await fs.readFile(join(root, "nw-state", "state.json"), "utf8")).heartbeat).toBeGreaterThan(0);
+    // A dry run saves no state: a real run never reads a rehearsal's.
+    await expect(fs.readFile(join(root, "nw-state", "state.json"), "utf8")).rejects.toThrow(/ENOENT/);
     expect(await run(t, "night-watch", "status", "nw.json", "--json")).toBe(0);
     expect(JSON.parse(t.out.at(-1)!).v).toBe(1);
     await fs.writeFile(join(root, "a.json"), JSON.stringify([{ labels: { alertname: "X" } }]));

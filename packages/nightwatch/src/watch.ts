@@ -101,6 +101,8 @@ export class Watcher {
   private mark = 0;
   /** Pages that place no call, waiting for one in progress that places none either. */
   private readonly queued: Array<{ channel: Channel; ids: string[] }> = [];
+  /** When the health ping was last due in a dry run, which sends none and saves no state. */
+  private dryPing: number | undefined;
   /** When the last heartbeat went out (or was due in a dry run); one per interval, never retried. */
   private lastBeat: number | undefined;
 
@@ -123,8 +125,16 @@ export class Watcher {
     const now = this.d.now();
     await this.applyDecisions(now);
     const fresh: Fresh[] = [];
-    for (const s of this.d.config.sources) {
-      const answer = await this.read(s, now, fresh);
+    // Every source is polled at once, so a wake waits for the slowest poll, never for the sum of
+    // them; what they found is then taken in the config's order, as one pass.
+    const polled = await Promise.all(
+      this.d.config.sources.map(async (s) => {
+        const own: Fresh[] = [];
+        return { s, own, answer: await this.read(s, now, own) };
+      }),
+    );
+    for (const { s, own, answer } of polled) {
+      fresh.push(...own);
       if (answer === undefined) continue;
       const st = this.sourceState(s.name);
       st.failures = 0;
@@ -177,7 +187,9 @@ export class Watcher {
     await this.save();
   }
 
+  /** Saves the state; a dry run saves nothing, so a rehearsal leaves no record a real run would read. */
   async save(): Promise<void> {
+    if (this.d.phone === undefined) return;
     await writeState(this.d.stateDir, this.state);
   }
 
@@ -518,6 +530,11 @@ export class Watcher {
         this.d.log(`page SMS FAILED: ${error.message}; calling instead`);
       }
     }
+    // Acknowledged or cleared while the text or the session's receipt was pending: no call.
+    if (this.allClosed(page.ids)) {
+      this.d.log("every alert on the page was closed meanwhile; no call");
+      return "stopped";
+    }
     // A text or session page that falls back to a call: one call runs at a time, so it joins the
     // call already under way, or else becomes the page that calls, which later alerts ride on.
     if (!page.calls) {
@@ -538,6 +555,8 @@ export class Watcher {
   }
 
   private async applyDecisions(now: number): Promise<void> {
+    // A dry run leaves decision files for the real watcher: taking one would remove it.
+    if (this.d.phone === undefined) return;
     const { decisions, problems } = await takeDecisions(this.d.stateDir);
     for (const p of problems) this.d.log(p);
     for (const d of decisions) this.decide(d, now);
@@ -595,24 +614,33 @@ export class Watcher {
         continue;
       }
       const listed = s.include === "morning-list" ? [...this.state.morning] : [];
-      const entries = listed.slice(-ENTRIES_MAX).map(
+      // Only the items the prompt lists leave the morning list; the rest wait for the next one.
+      const shown = listed.slice(-ENTRIES_MAX);
+      const entries = shown.map(
         (m): WatchEntry => ({ id: m.id, class: "morning", severity: m.severity, source: m.source, alertname: itemName(m.name), labels: {}, since: m.at, ...(m.summary === "" ? {} : { summary: m.summary }) }),
       );
       const draft: WatchDraft = { event: "schedule", entries, more: Math.max(0, listed.length - ENTRIES_MAX), prompt: s.prompt, config: this.d.configPath };
       this.scheduling.add(s.name);
       this.background(
         deliver(draft)
-          .then((receipt) => {
-            if (receipt === "none") {
-              // Not delivered: tried again on the next tick while the window lasts.
+          .then(
+            (receipt) => {
+              if (receipt === "none") {
+                // Not delivered: tried again on the next tick while the window lasts.
+                delete this.state.schedules[s.name];
+                this.d.log(`schedule ${s.name}: the session did not take the prompt; trying again`);
+                return;
+              }
+              const sent = new Set(shown.map((m) => m.id));
+              this.state.morning = this.state.morning.filter((m) => !sent.has(m.id));
+              this.d.log(`schedule ${s.name}: sent for ${date} with ${shown.length} morning item(s)${listed.length > shown.length ? `, ${listed.length - shown.length} kept for the next` : ""} (receipt ${receipt})`);
+            },
+            (error: unknown) => {
+              // A drop that could not be written (a full disk, say) is not delivered either.
               delete this.state.schedules[s.name];
-              this.d.log(`schedule ${s.name}: the session did not take the prompt; trying again`);
-              return;
-            }
-            const sent = new Set(listed.map((m) => m.id));
-            this.state.morning = this.state.morning.filter((m) => !sent.has(m.id));
-            this.d.log(`schedule ${s.name}: sent for ${date} with ${listed.length} morning item(s) (receipt ${receipt})`);
-          })
+              this.d.log(`schedule ${s.name}: the prompt could not be delivered (${(error as Error).message}); trying again`);
+            },
+          )
           .finally(() => this.scheduling.delete(s.name)),
       );
     }
@@ -640,7 +668,13 @@ export class Watcher {
 
   private async ping(now: number): Promise<void> {
     const h = this.d.config.health;
-    if (h === undefined || now - (this.state.lastPing ?? 0) < h.everySeconds * 1000) return;
+    const dry = this.d.phone === undefined;
+    if (h === undefined || now - ((dry ? this.dryPing : this.state.lastPing) ?? 0) < h.everySeconds * 1000) return;
+    // Like the heartbeat: a dry run's check-in would tell the dead-man check a watcher runs.
+    if (dry) {
+      this.dryPing = now;
+      return this.d.log("dry run: the health ping is not sent");
+    }
     // Every polled source has a state by now: the first tick polls each one.
     const down = this.d.config.sources.filter((s) => "downAfter" in s && this.state.sources[s.name]!.failures >= s.downAfter);
     if (down.length > 0) return this.d.log(`health ping withheld: ${down.map((s) => s.name).join(", ")} down`);

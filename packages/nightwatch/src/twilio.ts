@@ -110,7 +110,8 @@ export class TwilioProvider implements PhoneProvider {
       const e = error as Error;
       throw new ProviderError(undefined, undefined, `transport: ${e.name}: ${e.message}`);
     }
-    if (read === undefined) throw new ProviderError(undefined, undefined, `transport: HTTP ${status} with a body over ${TWILIO_MAX_BODY} bytes`);
+    // An oversized refusal keeps its status, so a 4xx that cannot succeed is not tried again.
+    if (read === undefined) throw ok ? new ProviderError(undefined, undefined, `transport: HTTP ${status} with a body over ${TWILIO_MAX_BODY} bytes`) : new ProviderError(status, undefined, `a body over ${TWILIO_MAX_BODY} bytes`);
     const text = read;
     let parsed: unknown;
     try {

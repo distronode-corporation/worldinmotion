@@ -35,8 +35,12 @@ body line with a bracket.
   expressions are refused when their shape can backtrack past a bound, nest past 32 groups or
   leave a parenthesis unbalanced; the agent's frame quotes severity and summary; a session
   takes each watch item once and reads its grant files only as small plain files; Twilio's
-  answers are read with a bound; and `units --mesh` keeps the mesh in the printed service,
-  refusing anything that is not a mesh id or that holds a control character. Also: quiet hours, a
+  answers are read with a bound; `units --mesh` keeps the mesh in the printed service,
+  refusing anything that is not a mesh id or that holds a control or invisible character;
+  `test-call` and `test-sms` run only for a person at a terminal, like `enable`; the config must
+  be a plain file only you can write; a session's grant directory is checked like the state
+  directory; a dry run writes no state, takes no decision file and sends no health ping; sources
+  are polled at once; and the turn count survives a clock set back. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
   its always-firing required alert) as its own alert,
   a health ping, a heartbeat pushed to an OTLP/HTTP JSON metrics endpoint so a dead or wedged
@@ -48,8 +52,8 @@ body line with a bracket.
   a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
   session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own
   client checks it (MAC, age, at most 6 turns an hour and 30 a day) and frames it as data. The
-  Claude Code plugin, `wim hook` and channel pushes start a turn for it; one that fails a check is
-  spooled quiet.
+  Claude Code plugin, `wim hook` and channel pushes start a turn for it; one the grant does not
+  vouch for is removed, never shown, and one that fails another check is spooled quiet.
 
 ### Changed
 

@@ -176,7 +176,7 @@ class Shape {
       }
       if (re.startsWith("(?:", this.i)) this.i += 3;
       else if (re.startsWith("(?<", this.i)) this.i = re.indexOf(">", this.i) + 1;
-      else if (re.startsWith("(?", this.i)) throw new Refused("it uses a group modifier, which Prometheus's RE2 does not support");
+      else if (re.startsWith("(?", this.i)) throw new Refused("it uses a group modifier such as (?i:...), which this check does not read; match the case you mean instead");
       else this.i++;
       if (++this.depth > DEPTH_MAX) throw new Refused(`it nests groups more than ${DEPTH_MAX} deep`);
       const inner = this.alternation();

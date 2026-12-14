@@ -30725,7 +30725,7 @@ var require_dist_cjs14 = __commonJS({
     var { createHash: createHash14, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
     var { promises } = __require("node:fs");
     var { homedir: homedir5 } = __require("node:os");
-    var { dirname: dirname13, join: join31 } = __require("node:path");
+    var { dirname: dirname14, join: join31 } = __require("node:path");
     var LoginCredentialsFetcher = class _LoginCredentialsFetcher {
       profileData;
       init;
@@ -30883,7 +30883,7 @@ var require_dist_cjs14 = __commonJS({
       }
       async saveToken(token) {
         const tokenFilePath = this.getTokenFilePath();
-        const directory = dirname13(tokenFilePath);
+        const directory = dirname14(tokenFilePath);
         try {
           await promises.mkdir(directory, { recursive: true });
         } catch (error64) {
@@ -49863,9 +49863,9 @@ var require_jwtaccess = __commonJS({
           };
         }
         if (additionalClaims) {
-          for (const claim2 in defaultClaims) {
-            if (additionalClaims[claim2]) {
-              throw new Error(`The '${claim2}' property is not allowed when passing additionalClaims. This claim is included in the JWT by default.`);
+          for (const claim3 in defaultClaims) {
+            if (additionalClaims[claim3]) {
+              throw new Error(`The '${claim3}' property is not allowed when passing additionalClaims. This claim is included in the JWT by default.`);
             }
           }
         }
@@ -93040,7 +93040,7 @@ var Shape = class {
       }
       if (re.startsWith("(?:", this.i)) this.i += 3;
       else if (re.startsWith("(?<", this.i)) this.i = re.indexOf(">", this.i) + 1;
-      else if (re.startsWith("(?", this.i)) throw new Refused("it uses a group modifier, which Prometheus's RE2 does not support");
+      else if (re.startsWith("(?", this.i)) throw new Refused("it uses a group modifier such as (?i:...), which this check does not read; match the case you mean instead");
       else this.i++;
       if (++this.depth > DEPTH_MAX) throw new Refused(`it nests groups more than ${DEPTH_MAX} deep`);
       const inner = this.alternation();
@@ -93634,8 +93634,9 @@ function abortableSleep(signal, setTimer = setTimeout, clearTimer = clearTimeout
 }
 
 // ../nightwatch/src/local.ts
-import { createHmac as createHmac3, randomBytes as randomBytes6, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
-import { join } from "node:path";
+import { createHmac as createHmac3, randomBytes as randomBytes7, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
+import { unlink } from "node:fs/promises";
+import { join as join2 } from "node:path";
 
 // ../nightwatch/src/files.ts
 import { randomBytes as randomBytes5 } from "node:crypto";
@@ -93702,6 +93703,186 @@ async function remove(path2) {
   await rm(path2, { force: true });
 }
 
+// ../nightwatch/src/state.ts
+import { randomBytes as randomBytes6 } from "node:crypto";
+import { link as link2, lstat, open as open3 } from "node:fs/promises";
+import { dirname as dirname2, join } from "node:path";
+async function stateDirProblem(dir, uid, stat3 = lstat) {
+  await privateDir(dir);
+  const st = await stat3(dir);
+  if (!st.isDirectory()) return "it is not a directory (a link is refused too)";
+  if (uid === void 0) return void 0;
+  if (st.uid !== uid) return `it is owned by uid ${st.uid}, not by you (${uid})`;
+  if ((st.mode & 63) !== 0) return `its mode is ${(st.mode & 511).toString(8)}: run chmod 700 on it`;
+  return void 0;
+}
+async function configFileProblem(path2, uid, stat3 = lstat) {
+  const st = await stat3(path2);
+  if (st.isSymbolicLink()) return "it is a symbolic link; name the file itself";
+  if (uid === void 0) return void 0;
+  if ((st.mode & 18) !== 0) return `group or others can write it (mode ${(st.mode & 511).toString(8)}): run chmod go-w on it`;
+  return void 0;
+}
+async function logSalt(dir, random = randomBytes6) {
+  const path2 = join(dir, "log-salt");
+  const read = async () => {
+    const have2 = Buffer.from((await readIfThere(path2) ?? "").trim(), "base64");
+    return have2.length === 32 ? have2 : void 0;
+  };
+  const have = await read();
+  if (have !== void 0) return have;
+  const salt = random(32);
+  const text2 = `${salt.toString("base64")}
+`;
+  if (await publish(path2, text2)) return salt;
+  const won = await read();
+  if (won !== void 0) return won;
+  await writeAtomic(path2, text2);
+  return salt;
+}
+async function publish(path2, text2) {
+  await privateDir(dirname2(path2));
+  const tmp = `${path2}.${randomBytes6(6).toString("hex")}.tmp`;
+  try {
+    const handle = await open3(tmp, "wx", 384);
+    try {
+      await handle.writeFile(text2);
+    } finally {
+      await handle.close();
+    }
+    await link2(tmp, path2);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await remove(tmp);
+  }
+}
+var MORNING_MAX = 200;
+var FORGET_MS = 7 * 864e5;
+var STATUSES = ["open", "confirming", "waiting", "paging", "paged", "acked", "demoted", "listed", "ignored"];
+var Incident = external_exports.strictObject({
+  id: external_exports.string(),
+  key: external_exports.string(),
+  class: external_exports.enum(["wake", "agent-confirm", "morning"]),
+  name: external_exports.string(),
+  severity: external_exports.string(),
+  source: external_exports.string(),
+  summary: external_exports.string(),
+  labels: external_exports.record(external_exports.string(), external_exports.string()),
+  firstSeen: external_exports.number(),
+  lastSeen: external_exports.number(),
+  firing: external_exports.boolean(),
+  status: external_exports.enum(STATUSES),
+  /** When it is phoned unless decided first: an agent-confirm incident handed to the session, or one a restart found unfinished. */
+  deadline: external_exports.number().optional(),
+  /** Successful reads of its source in a row that did not hold it, and since when; it resolves after RESOLVE_READS and RESOLVE_MS. */
+  missing: external_exports.number().optional(),
+  missingSince: external_exports.number().optional(),
+  /** When it stopped firing; a re-fire within the source's re-arm time is the same incident. */
+  clearedAt: external_exports.number().optional(),
+  /** It went to the morning list because it cleared before anyone decided; a re-fire asks the session again. */
+  autoListed: external_exports.boolean().optional(),
+  /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
+  escalated: external_exports.literal(true).optional(),
+  /** Who closed it, and how: "phone", "person", "agent". */
+  by: external_exports.string().optional(),
+  since: external_exports.number().optional(),
+  value: external_exports.number().optional()
+});
+var MorningEntry = external_exports.strictObject({ at: external_exports.number(), id: external_exports.string(), name: external_exports.string(), severity: external_exports.string(), source: external_exports.string(), summary: external_exports.string() });
+var SourceState = external_exports.strictObject({ failures: external_exports.number(), lastOk: external_exports.number().optional(), lastError: external_exports.string().optional(), firing: external_exports.number() });
+var StateFile = external_exports.strictObject({
+  v: external_exports.literal(1),
+  incidents: external_exports.record(external_exports.string(), Incident),
+  sources: external_exports.record(external_exports.string(), SourceState),
+  morning: external_exports.array(MorningEntry),
+  /** Each schedule's last local date sent, YYYY-MM-DD. */
+  schedules: external_exports.record(external_exports.string(), external_exports.string()),
+  heartbeat: external_exports.number(),
+  lastPing: external_exports.number().optional(),
+  ignored: external_exports.number(),
+  /** The last page: when, how it ended. */
+  lastPage: external_exports.strictObject({ at: external_exports.number(), outcome: external_exports.string() }).optional()
+});
+var emptyState = () => ({ v: 1, incidents: {}, sources: {}, morning: [], schedules: {}, heartbeat: 0, ignored: 0 });
+var statePath = (dir) => join(dir, "state.json");
+async function readState(dir) {
+  const text2 = await readIfThere(statePath(dir));
+  if (text2 === void 0) return { state: emptyState() };
+  const json4 = parseJson(text2);
+  const parsed2 = json4.ok ? StateFile.safeParse(json4.value) : void 0;
+  if (parsed2?.success === true) return { state: parsed2.data };
+  return { state: emptyState(), problem: `${statePath(dir)} does not parse; starting from an empty state` };
+}
+async function writeState(dir, state2) {
+  await writeAtomic(statePath(dir), `${JSON.stringify(state2)}
+`);
+}
+function expandHome(path2, home2) {
+  return path2 === "~" ? home2 : path2.startsWith("~/") ? join(home2, path2.slice(2)) : path2;
+}
+async function takeLock(dir, pid, alive) {
+  await privateDir(dir);
+  const path2 = join(dir, "run.lock");
+  const create2 = async () => {
+    const tmp = `${path2}.${pid}.${randomBytes6(6).toString("hex")}.tmp`;
+    const handle = await open3(tmp, "wx", 384);
+    try {
+      await handle.writeFile(`${pid}
+`);
+    } finally {
+      await handle.close();
+    }
+    try {
+      await link2(tmp, path2);
+    } finally {
+      await remove(tmp);
+    }
+  };
+  try {
+    await create2();
+    return void 0;
+  } catch {
+  }
+  const holder = Number(String(await readIfThere(path2)).trim());
+  if (Number.isSafeInteger(holder) && holder > 0 && holder !== pid && alive(holder)) return holder;
+  await remove(path2);
+  await create2();
+  return void 0;
+}
+function pidAlive(pid, kill = process.kill.bind(process)) {
+  try {
+    kill(pid, 0);
+    return true;
+  } catch (error64) {
+    return error64.code === "EPERM";
+  }
+}
+async function releaseLock(dir) {
+  await remove(join(dir, "run.lock"));
+}
+var DECISIONS = ["escalate", "demote", "ack"];
+var Decision = external_exports.strictObject({ v: external_exports.literal(1), action: external_exports.enum(DECISIONS), id: external_exports.string().regex(/^[0-9a-f]{10}$/), by: external_exports.enum(["person", "agent"]), at: external_exports.number() });
+async function writeDecision(dir, d5) {
+  await writeAtomic(join(dir, "decisions", `${String(d5.at).padStart(15, "0")}-${randomBytes6(4).toString("hex")}.json`), `${JSON.stringify(d5)}
+`);
+}
+async function takeDecisions(dir) {
+  const decisions = [];
+  const problems = [];
+  for (const n3 of await names(join(dir, "decisions"))) {
+    if (!n3.endsWith(".json")) continue;
+    const path2 = join(dir, "decisions", n3);
+    const json4 = parseJson(String(await readIfThere(path2)));
+    const parsed2 = json4.ok ? Decision.safeParse(json4.value) : void 0;
+    await remove(path2);
+    if (parsed2?.success === true) decisions.push(parsed2.data);
+    else problems.push(`decision ${n3} does not parse; removed`);
+  }
+  return { decisions, problems };
+}
+
 // ../nightwatch/src/local.ts
 var TURNS_PER_HOUR = 6;
 var TURNS_PER_DAY = 30;
@@ -93714,6 +93895,7 @@ var ENTRIES_MAX = 20;
 var RECEIPT_POLL_MS = 1e3;
 var WATCH_EVENTS = ["alert", "schedule", "source-down"];
 var DropId = external_exports.string().regex(/^[0-9a-f]{16}$/);
+var DATE_MAX = 864e13;
 var Folded = (max) => external_exports.string().max(max).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u);
 var Entry = external_exports.strictObject({
   /** Every entry but a wake's: the id its decision commands name. */
@@ -93723,8 +93905,9 @@ var Entry = external_exports.strictObject({
   source: external_exports.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/),
   alertname: external_exports.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/),
   labels: external_exports.record(external_exports.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/), Folded(128)).refine((l3) => Object.keys(l3).length <= 16, "at most 16 labels"),
-  since: external_exports.number().int().nonnegative().optional(),
-  deadline: external_exports.number().int().nonnegative().optional(),
+  // Within JavaScript's Date range, so rendering one as a date never throws.
+  since: external_exports.number().int().nonnegative().max(DATE_MAX).optional(),
+  deadline: external_exports.number().int().nonnegative().max(DATE_MAX).optional(),
   summary: Folded(300).optional()
 }).refine((e6) => e6.class === "wake" === (e6.id === void 0), "a wake entry has no id, and every other entry has one");
 var Body = external_exports.strictObject({
@@ -93751,7 +93934,7 @@ var Capability = external_exports.strictObject({
   perDay: external_exports.number().int().min(0).max(500)
 });
 function watchDir(meshDir, name) {
-  return join(meshDir, "night-watch", name);
+  return join2(meshDir, "night-watch", name);
 }
 function canonical(value3) {
   if (Array.isArray(value3)) return `[${value3.map(canonical).join(",")}]`;
@@ -93764,20 +93947,20 @@ function canonical(value3) {
 function macOf(key3, body2) {
   return createHmac3("sha256", Buffer.from(key3, "base64")).update(canonical(body2)).digest("hex");
 }
-async function enable(dir, name, now, random = randomBytes6) {
+async function enable(dir, name, now, random = randomBytes7) {
   const cap = { v: 1, session: name, key: random(32).toString("base64"), created: now, perHour: TURNS_PER_HOUR, perDay: TURNS_PER_DAY };
-  await privateDir(join(dir, "in"));
-  await writeAtomic(join(dir, "capability.json"), `${JSON.stringify(cap)}
+  await privateDir(join2(dir, "in"));
+  await writeAtomic(join2(dir, "capability.json"), `${JSON.stringify(cap)}
 `);
   return cap;
 }
 async function disable(dir) {
-  const had = await readRegular(join(dir, "capability.json"), SMALL_FILE_BYTES) !== void 0;
-  await remove(join(dir, "capability.json"));
+  const had = await readRegular(join2(dir, "capability.json"), SMALL_FILE_BYTES) !== void 0;
+  await remove(join2(dir, "capability.json"));
   return had;
 }
 async function readCapability(dir) {
-  const text2 = await readRegular(join(dir, "capability.json"), SMALL_FILE_BYTES);
+  const text2 = await readRegular(join2(dir, "capability.json"), SMALL_FILE_BYTES);
   if (text2 === void 0 || text2 === false) return void 0;
   const json4 = parseJson(text2);
   const cap = json4.ok ? Capability.safeParse(json4.value) : void 0;
@@ -93786,24 +93969,29 @@ async function readCapability(dir) {
 async function deliverDrop(dir, draft, receiptMs, deps) {
   const cap = await readCapability(dir);
   if (cap === void 0) return "none";
-  const body2 = { v: 1, id: (deps.random ?? randomBytes6)(8).toString("hex"), session: cap.session, at: deps.now(), ...draft };
+  const body2 = { v: 1, id: (deps.random ?? randomBytes7)(8).toString("hex"), session: cap.session, at: deps.now(), ...draft };
   const drop = { ...body2, mac: macOf(cap.key, body2) };
-  await writeAtomic(join(dir, "in", `${body2.id}.json`), `${JSON.stringify(drop)}
+  await writeAtomic(join2(dir, "in", `${body2.id}.json`), `${JSON.stringify(drop)}
 `);
-  const taken = join(dir, "in", `${body2.id}.taken`);
+  const taken = join2(dir, "in", `${body2.id}.taken`);
   const until = deps.now() + receiptMs;
-  for (; ; ) {
-    const text2 = await readRegular(taken, SMALL_FILE_BYTES);
-    if (text2 !== void 0) {
-      const said2 = text2 === false ? "" : text2;
-      await remove(taken);
-      return said2.split(" ")[0] === "turn" ? "turn" : "quiet";
+  try {
+    for (; ; ) {
+      const text2 = await readRegular(taken, SMALL_FILE_BYTES);
+      if (text2 !== void 0) {
+        const said2 = text2 === false ? "" : text2;
+        await remove(taken);
+        return said2.split(" ")[0] === "turn" ? "turn" : "quiet";
+      }
+      if (deps.now() >= until) {
+        await remove(join2(dir, "in", `${body2.id}.json`));
+        return "none";
+      }
+      await deps.sleep(RECEIPT_POLL_MS);
     }
-    if (deps.now() >= until) {
-      await remove(join(dir, "in", `${body2.id}.json`));
-      return "none";
-    }
-    await deps.sleep(RECEIPT_POLL_MS);
+  } catch (error64) {
+    await remove(join2(dir, "in", `${body2.id}.json`));
+    throw error64;
   }
 }
 var fold = (s3) => s3.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
@@ -93829,34 +94017,48 @@ function renderWatch(d5, boundary) {
   }
   return lines.join("\n");
 }
+function claim2(path2) {
+  return unlink(path2).then(
+    () => true,
+    (error64) => error64.code === "ENOENT" ? false : Promise.reject(error64)
+  );
+}
 async function readTurns(dir, now) {
-  const json4 = parseJson(await readRegular(join(dir, "turns.json"), SMALL_FILE_BYTES) || "[]");
+  const json4 = parseJson(await readRegular(join2(dir, "turns.json"), SMALL_FILE_BYTES) || "[]");
   const list4 = json4.ok && Array.isArray(json4.value) ? json4.value : [];
-  return list4.filter((t2) => typeof t2 === "number" && t2 > now - 864e5 && t2 <= now);
+  return list4.filter((t2) => typeof t2 === "number" && t2 > now - 864e5);
 }
 async function readSeen(dir, now) {
-  const json4 = parseJson(await readRegular(join(dir, "seen.json"), SMALL_FILE_BYTES) || "{}");
+  const json4 = parseJson(await readRegular(join2(dir, "seen.json"), SMALL_FILE_BYTES) || "{}");
   const seen = {};
   if (!json4.ok || typeof json4.value !== "object" || json4.value === null) return seen;
   for (const [id3, at] of Object.entries(json4.value)) if (DropId.safeParse(id3).success && typeof at === "number" && now - at <= SEEN_KEEP_MS) seen[id3] = at;
   return seen;
 }
-async function takeDrops(dir, name, now, spool, random = randomBytes6) {
-  const inDir2 = join(dir, "in");
+async function takeDrops(dir, name, now, spool, random = randomBytes7, pid = process.pid, alive = pidAlive) {
+  const all = await names(join2(dir, "in"));
+  if (all.length === 0) return [];
+  if (await takeLock(dir, pid, alive) !== void 0) return [];
+  try {
+    return await takeLocked(dir, name, now, spool, random, all);
+  } finally {
+    await releaseLock(dir);
+  }
+}
+async function takeLocked(dir, name, now, spool, random, all) {
+  const inDir2 = join2(dir, "in");
   const logs = [];
-  const all = await names(inDir2);
   for (const n3 of all) {
     if (!/^[0-9a-f]{16}\.taken$/.test(n3)) continue;
-    const at = Number(String(await readRegular(join(inDir2, n3), SMALL_FILE_BYTES)).trim().split(" ")[1]);
-    if (!(now - at <= RECEIPT_KEEP_MS)) await remove(join(inDir2, n3));
+    const at = Number(String(await readRegular(join2(inDir2, n3), SMALL_FILE_BYTES)).trim().split(" ")[1]);
+    if (!(now - at <= RECEIPT_KEEP_MS)) await remove(join2(inDir2, n3));
   }
-  const cap = await readCapability(dir);
   let turns = await readTurns(dir, now);
   const seen = await readSeen(dir, now);
   for (const n3 of all) {
     const m4 = /^([0-9a-f]{16})\.json$/.exec(n3);
     if (m4 === null || all.includes(`${m4[1]}.taken`)) continue;
-    const path2 = join(inDir2, n3);
+    const path2 = join2(inDir2, n3);
     const json4 = parseJson(await readRegular(path2, DROP_MAX_BYTES) || "");
     const parsed2 = json4.ok ? Drop.safeParse(json4.value) : void 0;
     if (parsed2?.success !== true || parsed2.data.id !== m4[1]) {
@@ -93865,16 +94067,20 @@ async function takeDrops(dir, name, now, spool, random = randomBytes6) {
       continue;
     }
     const { mac: mac3, ...body2 } = parsed2.data;
+    const cap = await readCapability(dir);
     const verified = cap !== void 0 && timingSafeEqual4(Buffer.from(mac3, "hex"), Buffer.from(macOf(cap.key, body2), "hex"));
-    if (verified && seen[body2.id] !== void 0) {
+    if (!verified) {
+      await remove(path2);
+      logs.push(`wim: night watch: removed ${n3}: ${cap === void 0 ? "night watch is not enabled for this session" : "its MAC does not verify"}, so it is not shown`);
+      continue;
+    }
+    if (seen[body2.id] !== void 0) {
       await remove(path2);
       logs.push(`wim: night watch: removed ${n3}: drop ${body2.id} was taken already`);
       continue;
     }
     let why;
-    if (cap === void 0) why = "night watch is not enabled for this session";
-    else if (!verified) why = "its MAC does not verify";
-    else if (body2.session !== name) why = `it is for ${JSON.stringify(body2.session)}`;
+    if (body2.session !== name) why = `it is for ${JSON.stringify(body2.session)}`;
     else if (now - body2.at > DROP_MAX_AGE_MS || body2.at > now + 6e4) why = "it is stale";
     else if (turns.filter((t2) => t2 > now - 36e5).length >= cap.perHour) why = `the limit of ${cap.perHour} watch turns an hour is reached`;
     else if (turns.length >= cap.perDay) why = `the limit of ${cap.perDay} watch turns a day is reached`;
@@ -93883,19 +94089,20 @@ async function takeDrops(dir, name, now, spool, random = randomBytes6) {
     const after = body2.event === "schedule" ? "It waits here; nobody is phoned for a scheduled prompt." : "Night watch phones the person instead.";
     const rendered = quiet2 ? `${renderWatch(body2, boundary)}
 (Held quiet: ${why}. ${after})` : renderWatch(body2, boundary);
-    await remove(path2);
-    if (verified) {
-      seen[body2.id] = now;
-      await writeAtomic(join(dir, "seen.json"), `${JSON.stringify(seen)}
-`);
+    if (!await claim2(path2)) {
+      logs.push(`wim: night watch: drop ${body2.id} was withdrawn before it was taken`);
+      continue;
     }
+    seen[body2.id] = now;
+    await writeAtomic(join2(dir, "seen.json"), `${JSON.stringify(seen)}
+`);
     if (!quiet2) {
       turns = [...turns, now];
-      await writeAtomic(join(dir, "turns.json"), `${JSON.stringify(turns)}
+      await writeAtomic(join2(dir, "turns.json"), `${JSON.stringify(turns)}
 `);
     }
     await spool({ id: body2.id, rendered, quiet: quiet2, ...quiet2 ? { why } : {} });
-    await writeAtomic(join(inDir2, `${body2.id}.taken`), `${quiet2 ? "quiet" : "turn"} ${now}
+    await writeAtomic(join2(inDir2, `${body2.id}.taken`), `${quiet2 ? "quiet" : "turn"} ${now}
 `);
     logs.push(`wim: night watch: drop ${body2.id} ${quiet2 ? `held quiet (${why})` : "started a turn"}`);
   }
@@ -93953,16 +94160,18 @@ function fold2(text2, max) {
   return one2.length > max ? `${one2.slice(0, max - 3)}...` : one2;
 }
 function normalize(source2, name, severity, rawLabels, summary, value3, since) {
-  const all = {};
+  const whole = {};
   for (const [k5, v] of Object.entries(rawLabels)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k5) || typeof v !== "string") continue;
-    all[k5] = fold2(v, LABEL_MAX);
+    whole[k5] = v;
   }
-  all["alertname"] = fold2(name, LABEL_MAX);
-  all["severity"] = fold2(severity, LABEL_MAX);
-  all["source"] = source2;
-  const sorted = Object.keys(all).sort().map((k5) => [k5, all[k5]]);
-  const key3 = createHash5("sha256").update(JSON.stringify(sorted)).digest("hex").slice(0, 32);
+  whole["alertname"] = name;
+  whole["severity"] = severity;
+  whole["source"] = source2;
+  const keys = Object.keys(whole).sort();
+  const key3 = createHash5("sha256").update(JSON.stringify(keys.map((k5) => [k5, whole[k5]]))).digest("hex").slice(0, 32);
+  const sorted = keys.map((k5) => [k5, fold2(whole[k5], LABEL_MAX)]);
+  const all = Object.fromEntries(sorted);
   const fixed = /* @__PURE__ */ new Set(["alertname", "severity", "source"]);
   const labels = Object.fromEntries([...sorted.filter(([k5]) => !fixed.has(k5)).slice(0, LABELS_MAX), ...sorted.filter(([k5]) => fixed.has(k5))]);
   return {
@@ -93973,7 +94182,8 @@ function normalize(source2, name, severity, rawLabels, summary, value3, since) {
     labels,
     summary: fold2(summary, SOURCE_SUMMARY_MAX),
     ...value3 !== void 0 && Number.isFinite(value3) ? { value: value3 } : {},
-    ...since !== void 0 && Number.isFinite(since) ? { since } : {}
+    // A start time outside what a date can show (before 1970, say) is left out, not passed on.
+    ...since !== void 0 && Number.isFinite(since) && since >= 0 && since <= 864e13 ? { since } : {}
   };
 }
 var isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -94072,9 +94282,14 @@ async function pollHttpJson(s3, deps) {
 var SOURCE_OVER_CAPACITY = "NightWatchSourceOverCapacity";
 var WebhookSet = class {
   firing = /* @__PURE__ */ new Map();
-  /** New firing alerts dropped at the cap since the set last held room, and when the last was dropped. */
-  dropped = 0;
-  lastDrop;
+  /**
+   * The new firing alerts dropped at the cap, by key, with when each was last dropped: a re-send of
+   * the same alert counts once. Each is forgotten `staleMs` after its last drop; at most
+   * MAX_SOURCE_ALERTS are kept, the oldest going first.
+   */
+  dropped = /* @__PURE__ */ new Map();
+  /** The alerts the sender itself left out of its last payload that left any out (`truncatedAlerts`), and when. */
+  truncated;
   name;
   staleMs;
   log;
@@ -94086,35 +94301,46 @@ var WebhookSet = class {
   /**
    * Applies one parsed payload. Returns how many alerts it named. The set holds at most
    * MAX_SOURCE_ALERTS: a new firing alert past that is dropped and counted (`log`), while a resolved
-   * one or a refresh of one already held always applies.
+   * one or a refresh of one already held always applies. Resolutions apply first, so the room they
+   * free in a payload counts for that payload's new firing alerts.
    */
   apply(payload2, now) {
     const parsed2 = WebhookSchema.safeParse(payload2);
     if (!parsed2.success) return void 0;
+    const { alerts: alerts2, truncatedAlerts } = parsed2.data;
     let dropped = 0;
-    for (const a5 of parsed2.data.alerts) {
+    for (const a5 of [...alerts2.filter((x2) => x2.status === "resolved"), ...alerts2.filter((x2) => x2.status !== "resolved")]) {
       const alert = normalize(this.name, a5.labels["alertname"] ?? "", a5.labels["severity"] ?? "", a5.labels, a5.annotations["summary"] ?? "", void 0, a5.startsAt === void 0 ? void 0 : Date.parse(a5.startsAt));
       if (a5.status === "resolved") this.firing.delete(alert.key);
       else if (this.firing.has(alert.key) || this.firing.size < MAX_SOURCE_ALERTS) this.firing.set(alert.key, { alert, heard: now });
-      else dropped++;
+      else {
+        dropped++;
+        this.dropped.delete(alert.key);
+        this.dropped.set(alert.key, now);
+        if (this.dropped.size > MAX_SOURCE_ALERTS) this.dropped.delete(this.dropped.keys().next().value);
+      }
     }
-    if (dropped > 0) {
-      this.log?.(`source ${this.name}: ${MAX_SOURCE_ALERTS} alerts held already; ${dropped} new firing alert(s) dropped`);
-      if (this.lastDrop === void 0 || now - this.lastDrop > this.staleMs) this.dropped = 0;
-      this.dropped += dropped;
-      this.lastDrop = now;
+    if (dropped > 0) this.log?.(`source ${this.name}: ${MAX_SOURCE_ALERTS} alerts held already; ${dropped} new firing alert(s) dropped`);
+    if (truncatedAlerts > 0) {
+      this.log?.(`source ${this.name}: the sender left ${truncatedAlerts} alert(s) out of its payload`);
+      this.truncated = { count: truncatedAlerts, at: now };
     }
-    return parsed2.data.alerts.length;
+    return alerts2.length;
   }
   /**
-   * While new firing alerts were dropped at the cap within the source's stale time, the alert that
-   * says so: a real wake could be among them, so the watcher pages it as a wake whatever the rules
-   * say. It is a new object, never one a payload sent, and its key is outside the label hashes
+   * While new firing alerts were dropped at the cap, or the sender said it left alerts out of a
+   * payload (`truncatedAlerts`), within the source's stale time, the alert that says so: a real
+   * wake could be among them, so the watcher pages it as a wake whatever the rules say. It is a new object, never one a payload sent, and its key is outside the label hashes
    * every other alert gets, so a payload that names it is a different incident and cannot hold it.
    */
   overCapacity(now) {
-    if (this.lastDrop === void 0 || now - this.lastDrop > this.staleMs) return void 0;
-    const alert = normalize(this.name, SOURCE_OVER_CAPACITY, "critical", {}, `source ${this.name} holds ${MAX_SOURCE_ALERTS} alerts and dropped ${this.dropped} new firing alert(s); some may be wakes`);
+    for (const [k5, at] of this.dropped) if (now - at > this.staleMs) this.dropped.delete(k5);
+    if (this.truncated !== void 0 && now - this.truncated.at > this.staleMs) this.truncated = void 0;
+    const lost = [];
+    if (this.dropped.size > 0) lost.push(`holds ${MAX_SOURCE_ALERTS} alerts and dropped ${this.dropped.size}${this.dropped.size === MAX_SOURCE_ALERTS ? " or more" : ""} new firing alert(s)`);
+    if (this.truncated !== void 0) lost.push(`was sent a payload that left out ${this.truncated.count} alert(s)`);
+    if (lost.length === 0) return void 0;
+    const alert = normalize(this.name, SOURCE_OVER_CAPACITY, "critical", {}, `source ${this.name} ${lost.join(" and ")}; some may be wakes`);
     return { ...alert, key: `over-capacity:${this.name}` };
   }
   current(now) {
@@ -94157,153 +94383,6 @@ async function listenWebhook(set2, listen, token, now, tls3) {
     url: `${tls3 === void 0 ? "http" : "https"}://${shownHost}:${addr.port}/alertmanager`,
     close: () => new Promise((resolve5) => server.close(() => resolve5()))
   };
-}
-
-// ../nightwatch/src/state.ts
-import { randomBytes as randomBytes7 } from "node:crypto";
-import { link as link2, lstat, open as open3 } from "node:fs/promises";
-import { join as join2 } from "node:path";
-async function stateDirProblem(dir, uid, stat3 = lstat) {
-  await privateDir(dir);
-  const st = await stat3(dir);
-  if (!st.isDirectory()) return "it is not a directory (a link is refused too)";
-  if (uid === void 0) return void 0;
-  if (st.uid !== uid) return `it is owned by uid ${st.uid}, not by you (${uid})`;
-  if ((st.mode & 63) !== 0) return `its mode is ${(st.mode & 511).toString(8)}: run chmod 700 on it`;
-  return void 0;
-}
-async function logSalt(dir, random = randomBytes7) {
-  const path2 = join2(dir, "log-salt");
-  const have = Buffer.from((await readIfThere(path2) ?? "").trim(), "base64");
-  if (have.length === 32) return have;
-  const salt = random(32);
-  await writeAtomic(path2, `${salt.toString("base64")}
-`);
-  return salt;
-}
-var MORNING_MAX = 200;
-var FORGET_MS = 7 * 864e5;
-var STATUSES = ["open", "confirming", "waiting", "paging", "paged", "acked", "demoted", "listed", "ignored"];
-var Incident = external_exports.strictObject({
-  id: external_exports.string(),
-  key: external_exports.string(),
-  class: external_exports.enum(["wake", "agent-confirm", "morning"]),
-  name: external_exports.string(),
-  severity: external_exports.string(),
-  source: external_exports.string(),
-  summary: external_exports.string(),
-  labels: external_exports.record(external_exports.string(), external_exports.string()),
-  firstSeen: external_exports.number(),
-  lastSeen: external_exports.number(),
-  firing: external_exports.boolean(),
-  status: external_exports.enum(STATUSES),
-  /** When it is phoned unless decided first: an agent-confirm incident handed to the session, or one a restart found unfinished. */
-  deadline: external_exports.number().optional(),
-  /** Successful reads of its source in a row that did not hold it, and since when; it resolves after RESOLVE_READS and RESOLVE_MS. */
-  missing: external_exports.number().optional(),
-  missingSince: external_exports.number().optional(),
-  /** When it stopped firing; a re-fire within the source's re-arm time is the same incident. */
-  clearedAt: external_exports.number().optional(),
-  /** It went to the morning list because it cleared before anyone decided; a re-fire asks the session again. */
-  autoListed: external_exports.boolean().optional(),
-  /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
-  escalated: external_exports.literal(true).optional(),
-  /** Who closed it, and how: "phone", "person", "agent". */
-  by: external_exports.string().optional(),
-  since: external_exports.number().optional(),
-  value: external_exports.number().optional()
-});
-var MorningEntry = external_exports.strictObject({ at: external_exports.number(), id: external_exports.string(), name: external_exports.string(), severity: external_exports.string(), source: external_exports.string(), summary: external_exports.string() });
-var SourceState = external_exports.strictObject({ failures: external_exports.number(), lastOk: external_exports.number().optional(), lastError: external_exports.string().optional(), firing: external_exports.number() });
-var StateFile = external_exports.strictObject({
-  v: external_exports.literal(1),
-  incidents: external_exports.record(external_exports.string(), Incident),
-  sources: external_exports.record(external_exports.string(), SourceState),
-  morning: external_exports.array(MorningEntry),
-  /** Each schedule's last local date sent, YYYY-MM-DD. */
-  schedules: external_exports.record(external_exports.string(), external_exports.string()),
-  heartbeat: external_exports.number(),
-  lastPing: external_exports.number().optional(),
-  ignored: external_exports.number(),
-  /** The last page: when, how it ended. */
-  lastPage: external_exports.strictObject({ at: external_exports.number(), outcome: external_exports.string() }).optional()
-});
-var emptyState = () => ({ v: 1, incidents: {}, sources: {}, morning: [], schedules: {}, heartbeat: 0, ignored: 0 });
-var statePath = (dir) => join2(dir, "state.json");
-async function readState(dir) {
-  const text2 = await readIfThere(statePath(dir));
-  if (text2 === void 0) return { state: emptyState() };
-  const json4 = parseJson(text2);
-  const parsed2 = json4.ok ? StateFile.safeParse(json4.value) : void 0;
-  if (parsed2?.success === true) return { state: parsed2.data };
-  return { state: emptyState(), problem: `${statePath(dir)} does not parse; starting from an empty state` };
-}
-async function writeState(dir, state2) {
-  await writeAtomic(statePath(dir), `${JSON.stringify(state2)}
-`);
-}
-function expandHome(path2, home2) {
-  return path2 === "~" ? home2 : path2.startsWith("~/") ? join2(home2, path2.slice(2)) : path2;
-}
-async function takeLock(dir, pid, alive) {
-  await privateDir(dir);
-  const path2 = join2(dir, "run.lock");
-  const create2 = async () => {
-    const tmp = `${path2}.${pid}.${randomBytes7(6).toString("hex")}.tmp`;
-    const handle = await open3(tmp, "wx", 384);
-    try {
-      await handle.writeFile(`${pid}
-`);
-    } finally {
-      await handle.close();
-    }
-    try {
-      await link2(tmp, path2);
-    } finally {
-      await remove(tmp);
-    }
-  };
-  try {
-    await create2();
-    return void 0;
-  } catch {
-  }
-  const holder = Number(String(await readIfThere(path2)).trim());
-  if (Number.isSafeInteger(holder) && holder > 0 && holder !== pid && alive(holder)) return holder;
-  await remove(path2);
-  await create2();
-  return void 0;
-}
-function pidAlive(pid, kill = process.kill.bind(process)) {
-  try {
-    kill(pid, 0);
-    return true;
-  } catch (error64) {
-    return error64.code === "EPERM";
-  }
-}
-async function releaseLock(dir) {
-  await remove(join2(dir, "run.lock"));
-}
-var DECISIONS = ["escalate", "demote", "ack"];
-var Decision = external_exports.strictObject({ v: external_exports.literal(1), action: external_exports.enum(DECISIONS), id: external_exports.string().regex(/^[0-9a-f]{10}$/), by: external_exports.enum(["person", "agent"]), at: external_exports.number() });
-async function writeDecision(dir, d5) {
-  await writeAtomic(join2(dir, "decisions", `${String(d5.at).padStart(15, "0")}-${randomBytes7(4).toString("hex")}.json`), `${JSON.stringify(d5)}
-`);
-}
-async function takeDecisions(dir) {
-  const decisions = [];
-  const problems = [];
-  for (const n3 of await names(join2(dir, "decisions"))) {
-    if (!n3.endsWith(".json")) continue;
-    const path2 = join2(dir, "decisions", n3);
-    const json4 = parseJson(String(await readIfThere(path2)));
-    const parsed2 = json4.ok ? Decision.safeParse(json4.value) : void 0;
-    await remove(path2);
-    if (parsed2?.success === true) decisions.push(parsed2.data);
-    else problems.push(`decision ${n3} does not parse; removed`);
-  }
-  return { decisions, problems };
 }
 
 // ../nightwatch/src/twilio.ts
@@ -94368,7 +94447,7 @@ var TwilioProvider = class {
       const e6 = error64;
       throw new ProviderError(void 0, void 0, `transport: ${e6.name}: ${e6.message}`);
     }
-    if (read === void 0) throw new ProviderError(void 0, void 0, `transport: HTTP ${status4} with a body over ${TWILIO_MAX_BODY} bytes`);
+    if (read === void 0) throw ok3 ? new ProviderError(void 0, void 0, `transport: HTTP ${status4} with a body over ${TWILIO_MAX_BODY} bytes`) : new ProviderError(status4, void 0, `a body over ${TWILIO_MAX_BODY} bytes`);
     const text2 = read;
     let parsed2;
     try {
@@ -94568,6 +94647,8 @@ var Watcher = class {
   mark = 0;
   /** Pages that place no call, waiting for one in progress that places none either. */
   queued = [];
+  /** When the health ping was last due in a dry run, which sends none and saves no state. */
+  dryPing;
   /** When the last heartbeat went out (or was due in a dry run); one per interval, never retried. */
   lastBeat;
   constructor(d5) {
@@ -94587,8 +94668,14 @@ var Watcher = class {
     const now = this.d.now();
     await this.applyDecisions(now);
     const fresh = [];
-    for (const s3 of this.d.config.sources) {
-      const answer = await this.read(s3, now, fresh);
+    const polled2 = await Promise.all(
+      this.d.config.sources.map(async (s3) => {
+        const own2 = [];
+        return { s: s3, own: own2, answer: await this.read(s3, now, own2) };
+      })
+    );
+    for (const { s: s3, own: own2, answer } of polled2) {
+      fresh.push(...own2);
       if (answer === void 0) continue;
       const st = this.sourceState(s3.name);
       st.failures = 0;
@@ -94636,7 +94723,9 @@ var Watcher = class {
     while (this.pending.size > 0) await Promise.all([...this.pending]);
     await this.save();
   }
+  /** Saves the state; a dry run saves nothing, so a rehearsal leaves no record a real run would read. */
   async save() {
+    if (this.d.phone === void 0) return;
     await writeState(this.d.stateDir, this.state);
   }
   sourceState(name) {
@@ -94933,6 +95022,10 @@ var Watcher = class {
         this.d.log(`page SMS FAILED: ${error64.message}; calling instead`);
       }
     }
+    if (this.allClosed(page.ids)) {
+      this.d.log("every alert on the page was closed meanwhile; no call");
+      return "stopped";
+    }
     if (!page.calls) {
       const calling = [...this.pages].find((other) => other.calls);
       if (calling !== void 0) {
@@ -94950,6 +95043,7 @@ var Watcher = class {
     return r6.acknowledged ? "acknowledged" : r6.stopped === true ? "stopped" : "unacknowledged";
   }
   async applyDecisions(now) {
+    if (this.d.phone === void 0) return;
     const { decisions, problems } = await takeDecisions(this.d.stateDir);
     for (const p3 of problems) this.d.log(p3);
     for (const d5 of decisions) this.decide(d5, now);
@@ -94999,22 +95093,29 @@ var Watcher = class {
         continue;
       }
       const listed3 = s3.include === "morning-list" ? [...this.state.morning] : [];
-      const entries = listed3.slice(-ENTRIES_MAX).map(
+      const shown3 = listed3.slice(-ENTRIES_MAX);
+      const entries = shown3.map(
         (m4) => ({ id: m4.id, class: "morning", severity: m4.severity, source: m4.source, alertname: itemName(m4.name), labels: {}, since: m4.at, ...m4.summary === "" ? {} : { summary: m4.summary } })
       );
       const draft = { event: "schedule", entries, more: Math.max(0, listed3.length - ENTRIES_MAX), prompt: s3.prompt, config: this.d.configPath };
       this.scheduling.add(s3.name);
       this.background(
-        deliver(draft).then((receipt) => {
-          if (receipt === "none") {
+        deliver(draft).then(
+          (receipt) => {
+            if (receipt === "none") {
+              delete this.state.schedules[s3.name];
+              this.d.log(`schedule ${s3.name}: the session did not take the prompt; trying again`);
+              return;
+            }
+            const sent2 = new Set(shown3.map((m4) => m4.id));
+            this.state.morning = this.state.morning.filter((m4) => !sent2.has(m4.id));
+            this.d.log(`schedule ${s3.name}: sent for ${date6} with ${shown3.length} morning item(s)${listed3.length > shown3.length ? `, ${listed3.length - shown3.length} kept for the next` : ""} (receipt ${receipt})`);
+          },
+          (error64) => {
             delete this.state.schedules[s3.name];
-            this.d.log(`schedule ${s3.name}: the session did not take the prompt; trying again`);
-            return;
+            this.d.log(`schedule ${s3.name}: the prompt could not be delivered (${error64.message}); trying again`);
           }
-          const sent2 = new Set(listed3.map((m4) => m4.id));
-          this.state.morning = this.state.morning.filter((m4) => !sent2.has(m4.id));
-          this.d.log(`schedule ${s3.name}: sent for ${date6} with ${listed3.length} morning item(s) (receipt ${receipt})`);
-        }).finally(() => this.scheduling.delete(s3.name))
+        ).finally(() => this.scheduling.delete(s3.name))
       );
     }
   }
@@ -95035,7 +95136,12 @@ var Watcher = class {
   }
   async ping(now) {
     const h6 = this.d.config.health;
-    if (h6 === void 0 || now - (this.state.lastPing ?? 0) < h6.everySeconds * 1e3) return;
+    const dry = this.d.phone === void 0;
+    if (h6 === void 0 || now - ((dry ? this.dryPing : this.state.lastPing) ?? 0) < h6.everySeconds * 1e3) return;
+    if (dry) {
+      this.dryPing = now;
+      return this.d.log("dry run: the health ping is not sent");
+    }
     const down = this.d.config.sources.filter((s3) => "downAfter" in s3 && this.state.sources[s3.name].failures >= s3.downAfter);
     if (down.length > 0) return this.d.log(`health ping withheld: ${down.map((s3) => s3.name).join(", ")} down`);
     try {
@@ -95154,6 +95260,10 @@ async function loadConfig2(path2, deps) {
   } catch (error64) {
     throw new Refused2(`cannot read the config ${path2}: ${error64.code ?? error64.message}`);
   }
+  if (deps.absolute !== void 0) {
+    const problem2 = await configFileProblem(deps.absolute(path2), "uid" in deps ? deps.uid : process.getuid?.());
+    if (problem2 !== void 0) throw new Refused2(`the config ${path2} is refused: ${problem2}`);
+  }
   try {
     return parseConfig(text2);
   } catch (error64) {
@@ -95188,6 +95298,10 @@ async function phoneSecrets(config2, deps, log3) {
   return { to, creds, fp: get2.fp };
 }
 async function perform(action, config2, flags, deps, log3) {
+  if (action !== "preflight") {
+    const why = deps.notPerson === void 0 ? "this wim cannot tell" : deps.notPerson();
+    if (why !== void 0) throw new Refused2(`only the person can run ${action}, at a terminal: ${why}`);
+  }
   const phone = config2.phone;
   const smsFrom = phone.smsFrom ?? phone.from;
   const message4 = sanitizeSummary(phone.message);
@@ -95266,6 +95380,8 @@ async function localSession(config2, deps) {
   if (to === void 0) throw new Refused2("the config names no session (session.to)");
   const got = await deps.local?.(to) ?? { problem: "this wim cannot reach a mesh" };
   if ("problem" in got) throw new Refused2(`session ${to}: ${got.problem}`);
+  const problem2 = await stateDirProblem(got.dir, "uid" in deps ? deps.uid : process.getuid?.());
+  if (problem2 !== void 0) throw new Refused2(`session ${to}: its night watch directory ${got.dir} is refused: ${problem2}`);
   return { ...got, address: to };
 }
 async function runWatch(config2, configPath2, flags, deps, log3) {
@@ -95302,7 +95418,10 @@ async function runWatch(config2, configPath2, flags, deps, log3) {
     if (config2.session !== void 0) {
       const { dir, address } = await localSession(config2, deps);
       const receiptMs = config2.session.receiptSeconds * 1e3;
-      deliver = (draft) => deliverDrop(dir, draft, receiptMs, { now: deps.now, sleep: deps.sleep });
+      deliver = flags.dryRun ? (draft) => {
+        log3(`dry run: no ${draft.event} drop written to session ${address} (${draft.entries.length + draft.more} alert(s)); taken as if it started a turn`);
+        return Promise.resolve("turn");
+      } : (draft) => deliverDrop(dir, draft, receiptMs, { now: deps.now, sleep: deps.sleep });
       log3(`session ${address}: alerts to confirm and scheduled prompts go there (receipt within ${config2.session.receiptSeconds}s, else a call)`);
     }
     const webhooks = /* @__PURE__ */ new Map();
@@ -95427,9 +95546,12 @@ async function grant(action, config2, deps) {
 function units(configPath2, flags, deps) {
   if (deps.mesh !== void 0 && !isMeshId(deps.mesh)) throw new Refused2("--mesh or WIM_MESH is not a mesh id");
   const argv = [...deps.wimArgv ?? ["wim"], "night-watch", "run", configPath2, ...deps.mesh === void 0 ? [] : ["--mesh", deps.mesh]];
-  if (argv.some((a5) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a5))) throw new Refused2("a service argument (the config path or the wim command) has a control character; use a path without one");
+  const log3 = `${deps.home ?? homedir()}/Library/Logs/wim-night-watch.log`;
+  if ([...argv, ...flags.launchd === true ? [log3] : []].some((a5) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a5) || sanitizeForDisplay(a5) !== a5)) {
+    throw new Refused2("a service argument (the config path, the wim command or the home directory) has a control or invisible character; use a path without one");
+  }
   if (flags.launchd === true) {
-    deps.out(launchdPlist(argv, `${deps.home ?? homedir()}/Library/Logs/wim-night-watch.log`));
+    deps.out(launchdPlist(argv, log3));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist and load it with launchctl bootstrap gui/$(id -u) <that file>.");
     deps.err(`wim night-watch: list the keychain source first in secrets. A launch agent's PATH has no gcloud: a gsm source needs "gcloud" set to its absolute path (command -v gcloud).`);
   } else {
@@ -95704,11 +95826,11 @@ function releasedNotice(peer, p3, released, kept, why) {
 }
 
 // src/cards.ts
-import { basename, dirname as dirname3, isAbsolute as isAbsolute2, join as join3, resolve } from "node:path";
+import { basename, dirname as dirname4, isAbsolute as isAbsolute2, join as join3, resolve } from "node:path";
 
 // src/fsx.ts
 import { constants as constants2, promises as fs } from "node:fs";
-import { dirname as dirname2 } from "node:path";
+import { dirname as dirname3 } from "node:path";
 
 // src/platform.ts
 import { posix, win32 } from "node:path";
@@ -95827,7 +95949,7 @@ async function inDir(path2, create2) {
   } catch (error64) {
     if (code(error64) !== "ENOENT") throw error64;
   }
-  await ensureDir(dirname2(path2));
+  await ensureDir(dirname3(path2));
   return create2();
 }
 async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384) {
@@ -96024,7 +96146,7 @@ async function create(path2, env4) {
   }
 }
 async function withLock(lockPath, fn, env4 = realFsEnv, timeoutMs = 1e4) {
-  await ensureDir(dirname2(lockPath));
+  await ensureDir(dirname3(lockPath));
   const started2 = Date.now();
   while (!await create(lockPath, env4)) {
     if (await contend(lockPath, env4, false) === "retry") continue;
@@ -96038,7 +96160,7 @@ async function withLock(lockPath, fn, env4 = realFsEnv, timeoutMs = 1e4) {
   }
 }
 async function claimLock(lockPath, env4 = realFsEnv) {
-  await ensureDir(dirname2(lockPath));
+  await ensureDir(dirname3(lockPath));
   while (!await create(lockPath, env4)) {
     const state2 = await contend(lockPath, env4, true);
     if (state2 === "mine") return true;
@@ -96082,7 +96204,7 @@ async function readBranch(cwd) {
       if (ref2 !== null) return ref2[1].slice(0, CARD_LIMITS.branch);
       return /^[0-9a-f]{7,64}$/.test(text2) ? `detached ${text2.slice(0, 12)}` : void 0;
     }
-    const up = dirname3(dir);
+    const up = dirname4(dir);
     if (up === dir) return void 0;
     dir = up;
   }
@@ -97209,7 +97331,7 @@ function policyNow(item, config2, inRoster) {
 
 // src/history.ts
 import { promises as fs4 } from "node:fs";
-import { basename as basename3, dirname as dirname4, join as join7 } from "node:path";
+import { basename as basename3, dirname as dirname5, join as join7 } from "node:path";
 function parseReceipt(line) {
   let value3;
   try {
@@ -97260,17 +97382,17 @@ var History = class {
   }
   rotated() {
     const stem = basename3(this.path, ".jsonl");
-    return listDir(dirname4(this.path)).then(
+    return listDir(dirname5(this.path)).then(
       (names2) => names2.filter((n3) => n3.startsWith(`${stem}-`) && n3.endsWith(".jsonl")).sort()
     );
   }
   async rotate() {
     const now = this.now();
     const stem = basename3(this.path, ".jsonl");
-    await fs4.rename(this.path, join7(dirname4(this.path), `${stem}-${ulid3(now)}.jsonl`));
+    await fs4.rename(this.path, join7(dirname5(this.path), `${stem}-${ulid3(now)}.jsonl`));
     for (const name of await this.rotated()) {
       const id3 = name.slice(stem.length + 1, -6);
-      if (!isUlid(id3) || ulidTime(id3) < now - KEEP_MS) await removeFile(join7(dirname4(this.path), name));
+      if (!isUlid(id3) || ulidTime(id3) < now - KEEP_MS) await removeFile(join7(dirname5(this.path), name));
     }
   }
   /**
@@ -97328,7 +97450,7 @@ var History = class {
   }
   /** Visits entries (and receipts, to `receipt`) newest first, damaged lines skipped, until `visit` returns true. */
   async scan(visit3, receipt = () => void 0) {
-    const files = [...(await this.rotated()).map((n3) => join7(dirname4(this.path), n3)), this.path];
+    const files = [...(await this.rotated()).map((n3) => join7(dirname5(this.path), n3)), this.path];
     for (const file2 of files.reverse()) {
       const lines = (await readText(file2) ?? "").split("\n").filter((l3) => l3 !== "").reverse();
       if (visitLines(lines, visit3, receipt)) return;
@@ -98396,7 +98518,7 @@ async function unsignedMarks(mesh, env4) {
 
 // src/legacyboxes.ts
 import { promises as fs5 } from "node:fs";
-import { dirname as dirname5, join as join12 } from "node:path";
+import { dirname as dirname6, join as join12 } from "node:path";
 var LEGACY_BOXES_FILE = "legacy-boxes";
 var LEGACY_DROPPED_FILE = "legacy-boxes-dropped";
 var MAX_BYTES = 16;
@@ -98420,7 +98542,7 @@ function setLegacyBoxes(path2, refuse2, env4) {
   return writeAtomic2(path2, refuse2 ? "refuse\n" : "accept\n", env4);
 }
 function droppedPath(settingPath) {
-  return join12(dirname5(settingPath), LEGACY_DROPPED_FILE);
+  return join12(dirname6(settingPath), LEGACY_DROPPED_FILE);
 }
 async function droppedCount(path2) {
   const n3 = Number(await readText(path2) ?? "0");
@@ -130182,7 +130304,7 @@ function connectionRefused(err) {
 // ../bot/src/budget.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { mkdir as mkdir2, readFile as readFile6, rename as rename2, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname as dirname6 } from "node:path";
+import { dirname as dirname7 } from "node:path";
 var Ledger = external_exports.object({
   v: external_exports.literal(1),
   days: external_exports.record(
@@ -130316,7 +130438,7 @@ var Budget = class _Budget {
       if (key3 < oldest) delete this.ledger.days[key3];
     }
     const path2 = this.options.path;
-    await mkdir2(dirname6(path2), { recursive: true, mode: 448 });
+    await mkdir2(dirname7(path2), { recursive: true, mode: 448 });
     const tmp = `${path2}.${randomUUID3()}.tmp`;
     await writeFile2(tmp, `${JSON.stringify(this.ledger, null, 2)}
 `, { mode: 384 });
@@ -131010,7 +131132,7 @@ var HttpClient = class {
 // ../ci/src/state.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { mkdir as mkdir3, readFile as readFile7, rename as rename3, writeFile as writeFile3 } from "node:fs/promises";
-import { dirname as dirname7 } from "node:path";
+import { dirname as dirname8 } from "node:path";
 var KEEP_MS2 = 7 * 24 * 36e5;
 var Child = external_exports.strictObject({ name: external_exports.string(), phase: external_exports.string() });
 var Pipeline = external_exports.strictObject({
@@ -131097,7 +131219,7 @@ var StateStore = class _StateStore {
   }
   async write() {
     this.prune();
-    await mkdir3(dirname7(this.path), { recursive: true, mode: 448 });
+    await mkdir3(dirname8(this.path), { recursive: true, mode: 448 });
     const tmp = `${this.path}.${randomUUID4()}.tmp`;
     await writeFile3(tmp, `${JSON.stringify(this.data, null, 2)}
 `, { mode: 384 });
@@ -136514,11 +136636,11 @@ var AgentServer = class {
 // src/autostart.ts
 import { spawn as nodeSpawn } from "node:child_process";
 import { promises as fs14 } from "node:fs";
-import { dirname as dirname8 } from "node:path";
+import { dirname as dirname9 } from "node:path";
 function realToolTrust(platform2, stat3 = fs14.stat) {
   return async (path2) => {
     if (platform2 === "win32") return "ok";
-    for (const p3 of [path2, dirname8(path2)]) {
+    for (const p3 of [path2, dirname9(path2)]) {
       let st;
       try {
         st = await stat3(p3);
@@ -137787,7 +137909,7 @@ function parseProfile(text2, allowed, fallback2) {
 
 // ../agent/src/limits.ts
 import { mkdir as mkdir4, readFile as readFile8, rename as rename4, writeFile as writeFile4 } from "node:fs/promises";
-import { dirname as dirname9 } from "node:path";
+import { dirname as dirname10 } from "node:path";
 var HOUR_MS2 = 36e5;
 var RateLimit = class {
   seen = /* @__PURE__ */ new Map();
@@ -137876,7 +137998,7 @@ var DailyLedger = class _DailyLedger {
     await this.save();
   }
   async save() {
-    await mkdir4(dirname9(this.path), { recursive: true });
+    await mkdir4(dirname10(this.path), { recursive: true });
     const tmp = `${this.path}.${process.pid}.tmp`;
     await writeFile4(tmp, `${JSON.stringify({ day: this.day, jobs: this.jobs })}
 `, { mode: 384 });
@@ -139490,7 +139612,7 @@ async function privilegedMain(argv, env4, self2, deps) {
 import { execFile as execFile4, spawn } from "node:child_process";
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { constants as constants4, promises as fs15 } from "node:fs";
-import { dirname as dirname10 } from "node:path";
+import { dirname as dirname11 } from "node:path";
 
 // ../agent/src/privileged/jobscope.ts
 import { execFile as execFile3, execFileSync, spawn as nodeSpawn5 } from "node:child_process";
@@ -139711,7 +139833,7 @@ async function codeProblem(paths) {
     for (; ; ) {
       const st = await fs15.lstat(at);
       if (st.uid !== 0 || (st.mode & 18) !== 0) return `${at} is not root's alone`;
-      const up = dirname10(at);
+      const up = dirname11(at);
       if (up === at) break;
       at = up;
     }
@@ -139948,7 +140070,7 @@ async function runnerMain(argv, io) {
 
 // ../agent/src/kit.ts
 import { constants as constants5, promises as fs16 } from "node:fs";
-import { dirname as dirname11, join as join26 } from "node:path";
+import { dirname as dirname12, join as join26 } from "node:path";
 var KIT_ENTRIES = ["deploy", "docs/deploy.md", "docs/privileged-runner.md"];
 async function findKit(candidates) {
   for (const root5 of candidates) {
@@ -139969,7 +140091,7 @@ async function copyKit(from, to) {
       return;
     }
     const dst = join26(to, rel);
-    await fs16.mkdir(dirname11(dst), { recursive: true });
+    await fs16.mkdir(dirname12(dst), { recursive: true });
     await fs16.copyFile(src, dst, constants5.COPYFILE_EXCL);
     await fs16.chmod(dst, st.mode & 511);
     written2.push(rel);
@@ -139983,7 +140105,7 @@ import { fileURLToPath } from "node:url";
 import { constants as constants6, promises as fs17, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
-import { delimiter, dirname as dirname12, isAbsolute as isAbsolute5, join as join27, resolve as resolve3 } from "node:path";
+import { delimiter, dirname as dirname13, isAbsolute as isAbsolute5, join as join27, resolve as resolve3 } from "node:path";
 var WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
   wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
   wim agent run --once <config> (one runner request, as JSON, on stdin)
@@ -140077,7 +140199,7 @@ async function init(c5, path2) {
   if (await exists(path2)) throw new SetupError(`${path2} exists: edit it, or remove it first`);
   const { device, files } = await c5.mesh();
   const roster = (await RosterBook.open(files)).current.devices.map((d5) => ({ id: d5.id, name: d5.name, sign: d5.sign, box: d5.box }));
-  const dir = dirname12(resolve3(c5.cwd, path2));
+  const dir = dirname13(resolve3(c5.cwd, path2));
   const room = value2(c5, "room");
   const wakeFile = value2(c5, "wake-file");
   const o3 = {
@@ -140164,7 +140286,7 @@ async function which(command5, path2) {
 function sdkFrom(from) {
   try {
     const entry = createRequire(from).resolve("@anthropic-ai/claude-agent-sdk");
-    const pkg = JSON.parse(readFileSync2(join27(dirname12(entry), "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync2(join27(dirname13(entry), "package.json"), "utf8"));
     return { version: typeof pkg.version === "string" ? pkg.version : "(unknown version)" };
   } catch {
     return void 0;
@@ -146199,9 +146321,9 @@ var MeshRelay = class {
       this.store.addFork(fork);
       this.host.log("fork", fork);
     }
-    const claim2 = this.claim(f7, now);
-    if (typeof claim2 === "string") return refuse2(claim2 === "limited" ? "limited" : "unauthorized", claim2);
-    const row2 = claim2;
+    const claim3 = this.claim(f7, now);
+    if (typeof claim3 === "string") return refuse2(claim3 === "limited" ? "limited" : "unauthorized", claim3);
+    const row2 = claim3;
     row2.kind = f7.session.kind;
     row2.resume = hash2(f7.session.resume);
     row2.conn = conn.id;

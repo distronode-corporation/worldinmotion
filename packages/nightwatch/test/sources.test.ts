@@ -26,8 +26,10 @@ describe("fold and normalize", () => {
     expect(a.labels).toEqual({ team: "a b", alertname: "Disk", severity: "critical", source: "prom" });
     expect(a).toMatchObject({ source: "prom", name: "Disk", severity: "critical", summary: "full", value: 3, since: 1000 });
     expect(a.key).toMatch(/^[0-9a-f]{32}$/);
-    expect(normalize("prom", "Disk", "critical", { team: "a b" }, "other summary").key).toBe(a.key);
-    expect(normalize("other", "Disk", "critical", { team: "a b" }, "").key).not.toBe(a.key);
+    expect(normalize("prom", "Disk", "critical", { team: "a\nb" }, "other summary").key).toBe(a.key);
+    expect(normalize("other", "Disk", "critical", { team: "a\nb" }, "").key).not.toBe(a.key);
+    // The key reads the raw value, so two values that fold to the same display stay two alerts.
+    expect(normalize("prom", "Disk", "critical", { team: "a b" }, "").key).not.toBe(a.key);
     const b = normalize("prom", "X", "", {}, "", Number.NaN, Number.NaN);
     expect("value" in b || "since" in b).toBe(false);
     const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`l${i}`, "v"]));
@@ -44,6 +46,20 @@ describe("fold and normalize", () => {
     const back = normalize("h", "X", "", reversed, "");
     expect(back.key).toBe(one.key);
     expect(back.labels).toEqual(one.labels);
+  });
+
+  it("keys on the whole value, past the display cut", () => {
+    const stem = "x".repeat(125);
+    const one = normalize("h", "X", "", { id: `${stem}AAAA` }, "");
+    const two = normalize("h", "X", "", { id: `${stem}BBBB` }, "");
+    expect(one.labels["id"]).toBe(two.labels["id"]);
+    expect(one.key).not.toBe(two.key);
+  });
+
+  it("keeps a start time only when it is a real date", () => {
+    for (const bad of [-1, 8_640_000_000_000_001, Number.POSITIVE_INFINITY]) expect("since" in normalize("h", "X", "", {}, "", undefined, bad)).toBe(false);
+    expect(normalize("h", "X", "", {}, "", undefined, 0).since).toBe(0);
+    expect(normalize("h", "X", "", {}, "", undefined, 8_640_000_000_000_000).since).toBe(8_640_000_000_000_000);
   });
 });
 
@@ -220,6 +236,42 @@ describe("WebhookSet", () => {
     // A drop after the stale time counts afresh. The held alerts are not refreshed here, so the set is still full.
     set.apply(payload("firing", firing(1, 3000)), 100_000);
     expect(set.overCapacity(100_000)!.summary).toContain("dropped 1 new");
+  });
+
+  it("counts a dropped alert once however often it is re-sent, and at most its cap", () => {
+    const set = new WebhookSet("am", 60_000);
+    const firing = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ status: "firing", labels: { alertname: `A${from + i}` } }));
+    set.apply(payload("firing", firing(MAX_SOURCE_ALERTS)), 0);
+    for (const at of [0, 10, 20]) set.apply(payload("firing", firing(10, 5000)), at);
+    expect(set.overCapacity(20)!.summary).toBe(`source am holds ${MAX_SOURCE_ALERTS} alerts and dropped 10 new firing alert(s); some may be wakes`);
+    // Each dropped alert is forgotten a stale time after it was last dropped.
+    expect(set.overCapacity(60_020)).toBeDefined();
+    expect(set.overCapacity(60_021)).toBeUndefined();
+    // Past its cap, the oldest dropped alert goes first and the count says there may be more.
+    set.apply(payload("firing", firing(MAX_SOURCE_ALERTS + 1, 9000)), 70_000);
+    expect(set.overCapacity(70_000)!.summary).toContain(`dropped ${MAX_SOURCE_ALERTS} or more new`);
+  });
+
+  it("applies a payload's resolutions before its new firing alerts", () => {
+    const set = new WebhookSet("am", 60_000);
+    const firing = (n: number) => Array.from({ length: n }, (_, i) => ({ status: "firing", labels: { alertname: `A${i}` } }));
+    set.apply(payload("firing", firing(MAX_SOURCE_ALERTS)), 0);
+    set.apply(payload("firing", [{ status: "firing", labels: { alertname: "New" } }, { status: "resolved", labels: { alertname: "A0" } }]), 10);
+    expect(set.current(10).map((a) => a.name)).toContain("New");
+    expect(set.overCapacity(10)).toBeUndefined();
+  });
+
+  it("raises the over-capacity alert when the sender says it left alerts out", () => {
+    const logs: string[] = [];
+    const set = new WebhookSet("am", 60_000, (l) => logs.push(l));
+    set.apply({ ...payload("firing", [{ status: "firing", labels: { alertname: "Watchdog" } }]), truncatedAlerts: 1 }, 0);
+    expect(set.overCapacity(0)!.summary).toBe("source am was sent a payload that left out 1 alert(s); some may be wakes");
+    expect(logs).toEqual(["source am: the sender left 1 alert(s) out of its payload"]);
+    expect(set.overCapacity(60_001)).toBeUndefined();
+    // With drops at the cap as well, the alert names both; a quiet set logs nothing.
+    const both = new WebhookSet("b", 60_000);
+    both.apply({ ...payload("firing", Array.from({ length: MAX_SOURCE_ALERTS + 1 }, (_, i) => ({ status: "firing", labels: { alertname: `A${i}` } }))), truncatedAlerts: 3 }, 0);
+    expect(both.overCapacity(0)!.summary).toBe(`source b holds ${MAX_SOURCE_ALERTS} alerts and dropped 1 new firing alert(s) and was sent a payload that left out 3 alert(s); some may be wakes`);
   });
 });
 

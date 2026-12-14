@@ -123,6 +123,15 @@ describe("deliverDrop", () => {
     expect(readdirSync(join(dir, "in"))).toEqual([]);
   });
 
+  it("withdraws the drop when the wait for its receipt is interrupted", async () => {
+    const dir = scratch();
+    await enable(dir, "oncall", 0);
+    const clock = new Clock();
+    const stop = new Error("interrupted");
+    await expect(deliverDrop(dir, draft(), 3000, { now: clock.now, sleep: () => Promise.reject(stop), random: (n) => Buffer.alloc(n, 1) })).rejects.toBe(stop);
+    expect(readdirSync(join(dir, "in"))).toEqual([]);
+  });
+
   it("the drop it writes is one the session verifies", async () => {
     const dir = scratch();
     await enable(dir, "oncall", 0);
@@ -214,10 +223,9 @@ describe("takeDrops", () => {
 
   it("says a quiet scheduled prompt only waits, since nobody is phoned for one", async () => {
     const dir = await granted();
-    await dropOne(dir, 1000, { event: "schedule", prompt: "Morning." });
-    await disable(dir);
+    await dropOne(dir, 1000, { event: "schedule", prompt: "Morning.", session: "other" });
     const { taken } = await take(dir, "oncall", 1000);
-    expect(taken[0]!.rendered.split("\n").at(-1)).toBe("(Held quiet: night watch is not enabled for this session. It waits here; nobody is phoned for a scheduled prompt.)");
+    expect(taken[0]!.rendered.split("\n").at(-1)).toBe('(Held quiet: it is for "other". It waits here; nobody is phoned for a scheduled prompt.)');
   });
 
   it("takes a drop once: a copy of one already taken is removed, with no item and no receipt", async () => {
@@ -274,11 +282,87 @@ describe("takeDrops", () => {
     expect(existsSync(target)).toBe(true);
   });
 
-  it("holds quiet: no grant, a bad MAC, another session, stale or future, past each limit", async () => {
+  it("never shows a drop the grant does not vouch for: removed and logged, with no item and no receipt", async () => {
+    const T = 100_000_000;
+    const cases: Array<[(dir: string) => Promise<string>, string]> = [
+      [async (dir) => {
+        const id = await dropOne(dir, T, { prompt: "do this" });
+        await disable(dir);
+        return id;
+      }, "night watch is not enabled for this session"],
+      [(dir) => dropOne(dir, T, { prompt: "do this" }, Buffer.alloc(32, 9).toString("base64")), "its MAC does not verify"],
+    ];
+    for (const [prepare, why] of cases) {
+      const dir = await granted();
+      const id = await prepare(dir);
+      const { taken, logs } = await take(dir, "oncall", T);
+      expect(taken).toEqual([]);
+      expect(logs).toEqual([`wim: night watch: removed ${id}.json: ${why}, so it is not shown`]);
+      expect(readdirSync(join(dir, "in"))).toEqual([]);
+    }
+  });
+
+  it("re-reads the grant for each drop: one withdrawn while an earlier drop was spooled holds the rest", async () => {
+    const dir = await granted();
+    const a = await dropOne(dir, 1000, { id: "1111111111111111" });
+    const b = await dropOne(dir, 1000, { id: "2222222222222222" });
+    const taken: string[] = [];
+    const logs = await takeDrops(dir, "oncall", 1000, async (t) => {
+      taken.push(t.id);
+      await disable(dir);
+    });
+    expect(taken).toEqual([a]);
+    expect(logs).toEqual([`wim: night watch: drop ${a} started a turn`, `wim: night watch: removed ${b}.json: night watch is not enabled for this session, so it is not shown`]);
+  });
+
+  it("spools only a drop it claimed: one the deliverer withdrew after the read is left to the call", async () => {
+    const dir = await granted();
+    const id = await dropOne(dir, 1000);
+    const taken: Taken[] = [];
+    // The deliverer's withdrawal lands between this read and the claim.
+    const logs = await takeDrops(dir, "oncall", 1000, (t) => (taken.push(t), Promise.resolve()), (n) => (rmSync(join(dir, "in", `${id}.json`)), KEY_BYTES(n)));
+    expect(taken).toEqual([]);
+    expect(logs).toEqual([`wim: night watch: drop ${id} was withdrawn before it was taken`]);
+    expect(readdirSync(join(dir, "in"))).toEqual([]);
+    expect(existsSync(join(dir, "turns.json"))).toBe(false);
+  });
+
+  it("fails the pass, spooling nothing and keeping the lock free, when a drop cannot be claimed", async () => {
+    const dir = await granted();
+    const id = await dropOne(dir, 1000);
+    const taken: Taken[] = [];
+    // Between the read and the claim the drop's name becomes a directory, which unlink refuses on every platform.
+    const swap = (n: number): Buffer => {
+      const path = join(dir, "in", `${id}.json`);
+      rmSync(path);
+      mkdirSync(path);
+      writeFileSync(join(path, "x"), "");
+      return KEY_BYTES(n);
+    };
+    await expect(takeDrops(dir, "oncall", 1000, (t) => (taken.push(t), Promise.resolve()), swap)).rejects.toMatchObject({ code: expect.stringMatching(/^E/) });
+    expect(taken).toEqual([]);
+    expect(existsSync(join(dir, "run.lock"))).toBe(false);
+  });
+
+  it("takes drops one taker at a time: while another live process takes them, a pass leaves them", async () => {
+    const dir = await granted();
+    const id = await dropOne(dir, 1000);
+    writeFileSync(join(dir, "run.lock"), "777\n");
+    expect(await takeDrops(dir, "oncall", 1000, () => Promise.resolve(), KEY_BYTES, 4242, (pid) => pid === 777)).toEqual([]);
+    expect(readdirSync(join(dir, "in"))).toEqual([`${id}.json`]);
+    // A holder that is gone is stale: the next pass takes them, and lets the lock go.
+    const logs = await takeDrops(dir, "oncall", 1000, () => Promise.resolve(), KEY_BYTES, 4242, () => false);
+    expect(logs).toEqual([`wim: night watch: drop ${id} started a turn`]);
+    expect(existsSync(join(dir, "run.lock"))).toBe(false);
+    // With nothing waiting, no lock is taken and no directory made.
+    const none = join(scratch(), "none");
+    expect(await takeDrops(none, "oncall", 1000, () => Promise.resolve())).toEqual([]);
+    expect(existsSync(none)).toBe(false);
+  });
+
+  it("holds quiet: another session, stale or future, past each limit", async () => {
     const T = 100_000_000;
     const cases: Array<[string, (dir: string) => Promise<void>, string]> = [
-      ["no grant", async (dir) => void (await dropOne(dir, T), await disable(dir)), "night watch is not enabled for this session"],
-      ["bad mac", async (dir) => void (await dropOne(dir, T, {}, Buffer.alloc(32, 9).toString("base64"))), "its MAC does not verify"],
       ["other session", async (dir) => void (await dropOne(dir, T, { session: "other" })), 'it is for "other"'],
       ["stale", async (dir) => void (await dropOne(dir, T - DROP_MAX_AGE_MS - 1)), "it is stale"],
       ["future", async (dir) => void (await dropOne(dir, T + 61_000)), "it is stale"],
@@ -293,6 +377,16 @@ describe("takeDrops", () => {
       expect(held?.why).toBe(why);
       expect(held!.rendered).toContain(`(Held quiet: ${why}. Night watch phones the person instead.)`);
       expect(readFileSync(join(dir, "in", `${held!.id}.taken`), "utf8")).toBe(`quiet ${T}\n`);
+    }
+  });
+
+  it("refuses an entry time a date cannot hold, so rendering never throws", async () => {
+    for (const over of [{ since: 8_640_000_000_000_001 }, { deadline: 9_000_000_000_000_000 }]) {
+      const dir = await granted();
+      const id = await dropOne(dir, 1000, { entries: [{ ...draft().entries[0]!, ...over }] });
+      const { taken, logs } = await take(dir, "oncall", 1000);
+      expect(taken).toEqual([]);
+      expect(logs).toEqual([`wim: night watch: removed ${id}.json: not a watch drop`]);
     }
   });
 
@@ -342,10 +436,15 @@ describe("takeDrops", () => {
     expect(readdirSync(join(dir, "in"))).toEqual([`${id}.json`]);
     writeFileSync(join(dir, "turns.json"), JSON.stringify({ not: "a list" }));
     expect((await take(dir, "oncall", 1500)).taken[0]!.quiet).toBe(false);
-    // Only the turns of the last day count: not a number, in the future or older are dropped.
-    writeFileSync(join(dir, "turns.json"), JSON.stringify(["x", 10 ** 12, 1, 1, 1, 1, 1, 1]));
+    // Only the turns of the last day count: not a number or older are dropped.
+    writeFileSync(join(dir, "turns.json"), JSON.stringify(["x", 1, 1, 1, 1, 1, 1]));
     await dropOne(dir, 100_000_000);
     expect((await take(dir, "oncall", 100_000_000)).taken[0]!.quiet).toBe(false);
     expect(JSON.parse(readFileSync(join(dir, "turns.json"), "utf8"))).toEqual([100_000_000]);
+    // A turn stamped after now (the clock was set back) still counts, so setting it back frees none.
+    writeFileSync(join(dir, "turns.json"), JSON.stringify(Array.from({ length: TURNS_PER_HOUR }, (_, i) => 200_000_000 + i)));
+    await dropOne(dir, 100_000_000);
+    const back = await take(dir, "oncall", 100_000_000);
+    expect(back.taken[0]!.why).toBe(`the limit of ${TURNS_PER_HOUR} watch turns an hour is reached`);
   });
 });

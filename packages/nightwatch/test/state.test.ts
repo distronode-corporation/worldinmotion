@@ -5,7 +5,7 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { emptyState, expandHome, logSalt, pidAlive, stateDirProblem, readState, releaseLock, takeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
+import { configFileProblem, emptyState, expandHome, logSalt, pidAlive, stateDirProblem, readState, releaseLock, takeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
 import { scratch } from "./helpers.ts";
 
 describe("state file", () => {
@@ -39,6 +39,34 @@ describe("logSalt", () => {
     writeFileSync(join(dir, "log-salt"), "short\n");
     expect(await logSalt(dir, (n) => Buffer.alloc(n, 5))).toEqual(Buffer.alloc(32, 5));
     expect((await logSalt(join(scratch(), "t"))).length).toBe(32);
+  });
+
+  it("uses the salt another command published first, never its own", async () => {
+    const dir = join(scratch(), "s");
+    const other = Buffer.alloc(32, 9);
+    // The other command publishes between this one's read and its own publication.
+    const salt = await logSalt(dir, (n) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "log-salt"), `${other.toString("base64")}\n`);
+      return Buffer.alloc(n, 4);
+    });
+    expect(salt).toEqual(other);
+    expect(await logSalt(dir)).toEqual(other);
+    expect(readdirSync(dir)).toEqual(["log-salt"]);
+  });
+});
+
+describe("configFileProblem", () => {
+  it("refuses a link, and a file group or others can write where modes are access control", async () => {
+    const st = (over: { link?: boolean; mode?: number }) => () => Promise.resolve({ isSymbolicLink: () => over.link ?? false, mode: over.mode ?? 0o100600 });
+    expect(await configFileProblem("c.json", 501, st({}))).toBeUndefined();
+    expect(await configFileProblem("c.json", 501, st({ mode: 0o100644 }))).toBeUndefined();
+    expect(await configFileProblem("c.json", 501, st({ link: true }))).toBe("it is a symbolic link; name the file itself");
+    expect(await configFileProblem("c.json", 501, st({ mode: 0o100664 }))).toBe("group or others can write it (mode 664): run chmod go-w on it");
+    expect(await configFileProblem("c.json", 501, st({ mode: 0o100602 }))).toBe("group or others can write it (mode 602): run chmod go-w on it");
+    // Where modes are not access control (no uid), only the link is checked.
+    expect(await configFileProblem("c.json", undefined, st({ mode: 0o100666 }))).toBeUndefined();
+    expect(await configFileProblem("c.json", undefined, st({ link: true }))).toBe("it is a symbolic link; name the file itself");
   });
 });
 

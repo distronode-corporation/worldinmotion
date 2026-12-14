@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { HEARTBEAT_TOKEN_MISSING, nightWatch, type NightWatchDeps, type NightWatchFlags } from "../src/command.ts";
 import { readCapability } from "../src/local.ts";
 import type { RunProgram } from "../src/secrets.ts";
-import { emptyState, writeState, type Incident } from "../src/state.ts";
+import { emptyState, writeDecision, writeState, type Incident } from "../src/state.ts";
 import { systemdWord } from "../src/units.ts";
 import { ACCOUNT, baseConfig, Clock, FAKE_TO, FakeProvider, KEY_SECRET, KEY_SID, scratch, type Step } from "./helpers.ts";
 
@@ -24,7 +24,8 @@ function setup(o: { config?: Record<string, unknown>; scenarios?: Step[][]; env?
   const dir = scratch();
   const stateDir = join(dir, "state");
   const sessionDir = join(dir, "mesh", "night-watch", "oncall");
-  writeFileSync(join(dir, "nw.json"), JSON.stringify({ ...baseConfig(), stateDir, ...o.config }));
+  // Mode 600 whatever the umask: a config group or others can write is refused.
+  writeFileSync(join(dir, "nw.json"), JSON.stringify({ ...baseConfig(), stateDir, ...o.config }), { mode: 0o600 });
   const clock = new Clock();
   const provider = new FakeProvider(o.scenarios ?? [], [], clock);
   const out: string[] = [];
@@ -86,6 +87,25 @@ describe("run", () => {
     expect(await nightWatch(["run", "nw.json"], { dryRun: true, once: true }, s.deps)).toBe(0);
     expect(s.said()).toContain("dry run: pages are logged, never placed; no provider request is made");
     expect(s.said()).toContain('dry run: would page by sms: "Api."');
+  });
+
+  it("rehearses with --dry-run without touching what a real run uses: no drop, no health ping, no state, decisions left", async () => {
+    const s = setup({
+      env: { ...SECRETS, PING: "https://ping.example/x" },
+      config: { sources: [promSource], rules, session: { to: "oncall@laptop" }, health: { pingUrlSecret: "PING" } },
+      firing: [{ state: "firing", labels: { alertname: "Api", severity: "critical" } }],
+    });
+    expect(await nightWatch(["enable", "nw.json"], F, s.deps)).toBe(0);
+    await writeDecision(s.stateDir, { v: 1, id: "0123456789", action: "ack", by: "agent", at: 1 });
+    const decisions = readdirSync(join(s.stateDir, "decisions"));
+    expect(decisions).toHaveLength(1);
+    expect(await nightWatch(["run", "nw.json"], { dryRun: true, once: true }, s.deps)).toBe(0);
+    expect(s.said()).toContain("dry run: no alert drop written to session oncall@laptop (1 alert(s)); taken as if it started a turn");
+    expect(s.said()).toContain("dry run: the health ping is not sent");
+    expect(existsSync(join(s.sessionDir, "in")) ? readdirSync(join(s.sessionDir, "in")) : []).toEqual([]);
+    expect(s.fetched).not.toContain("https://ping.example/x");
+    expect(existsSync(join(s.stateDir, "state.json"))).toBe(false);
+    expect(readdirSync(join(s.stateDir, "decisions"))).toEqual(decisions);
   });
 
   it("exits 3 while another run holds the lock, and 2 for a missing secret (lock released)", async () => {
@@ -194,7 +214,7 @@ describe("run", () => {
     const url = "https://ping.example/secret-check-id";
     const fetchFn = ((u: string | URL | Request) => Promise.reject(new TypeError(`Failed to parse URL from ${String(u)}`))) as typeof fetch;
     const s = setup({ minimal: true, local: null, config: { health: { pingUrlSecret: "PING" } }, env: { ...SECRETS, PING: url }, fetch: fetchFn });
-    expect(await nightWatch(["run", "nw.json"], { ...F, once: true, dryRun: true }, s.deps)).toBe(0);
+    expect(await nightWatch(["run", "nw.json"], { ...F, once: true }, s.deps)).toBe(0);
     expect(s.said()).toContain("health ping failed: Failed to parse URL from [redacted]");
     expect(s.out.join("\n")).not.toContain("secret-check-id");
   });
@@ -295,6 +315,16 @@ describe("status", () => {
   });
 });
 
+describe("the config file", () => {
+  it("is refused when group or others can write it, where modes are access control", async () => {
+    const s = setup();
+    chmodSync(join(s.dir, "nw.json"), 0o666);
+    // An injected uid makes the mode count on every platform (Windows reports 666 for a writable file).
+    expect(await nightWatch(["status", "nw.json"], F, { ...s.deps, uid: 4242 })).toBe(2);
+    expect(s.err).toEqual(["wim night-watch: the config nw.json is refused: group or others can write it (mode 666): run chmod go-w on it"]);
+  });
+});
+
 describe("the state directory", () => {
   // Windows has no owner uid or mode bits: there the directory is used as it is.
   it.skipIf(process.platform === "win32")("is refused unless it is this user's alone, before anything reads or writes it", async () => {
@@ -313,6 +343,13 @@ describe("the state directory", () => {
     mkdirSync(s.stateDir, { recursive: true, mode: 0o700 });
     expect(await nightWatch(["status", "nw.json"], F, { ...s.deps, uid: 4242 })).toBe(2);
     expect(s.err.at(-1)).toMatch(new RegExp(`^wim night-watch: the state directory .+ is refused: it is owned by uid \\d+, not by you \\(4242\\)$`));
+  });
+
+  it("refuses a session's night watch directory another uid owns, on every platform", async () => {
+    const s = setup({ config: { session: { to: "oncall@laptop" } } });
+    mkdirSync(s.sessionDir, { recursive: true, mode: 0o700 });
+    expect(await nightWatch(["enable", "nw.json"], F, { ...s.deps, uid: 4242 })).toBe(2);
+    expect(s.err.at(-1)).toMatch(/^wim night-watch: session oncall@laptop: its night watch directory .+ is refused: it is owned by uid \d+, not by you \(4242\)$/);
   });
 
   it("is used as it is where modes are not access control (no uid)", async () => {
@@ -410,12 +447,24 @@ describe("units", () => {
     expect(m.out[0]).toContain(`${homedir()}/Library/Logs/wim-night-watch.log`);
   });
 
+  it("refuses a launch agent whose log path, under the home directory, has an invisible character", async () => {
+    const s = setup();
+    expect(await nightWatch(["units", "nw.json"], { ...F, launchd: true }, { ...s.deps, home: "/Users/a\u200Db" })).toBe(2);
+    expect(s.out).toEqual([]);
+    // A systemd unit names no log path, so the same home does not matter there.
+    const t = setup();
+    expect(await nightWatch(["units", "nw.json"], { ...F, systemd: true }, { ...t.deps, home: "/Users/a\u200Db" })).toBe(0);
+  });
+
   it("refuses a mesh that is not a mesh id, and any argument with a control character, printing nothing", async () => {
     for (const [deps, line] of [
       [{ mesh: "m1" }, "--mesh or WIM_MESH is not a mesh id"],
       [{ mesh: `${MESH}\nExecStartPre=/bin/true` }, "--mesh or WIM_MESH is not a mesh id"],
-      [{ wimArgv: ["/usr/bin/node", "/opt/w\nim.mjs"] }, "a service argument (the config path or the wim command) has a control character; use a path without one"],
-      [{ wimArgv: ["/usr/bin/node", "/opt/w\u2028im.mjs"] }, "a service argument (the config path or the wim command) has a control character; use a path without one"],
+      [{ wimArgv: ["/usr/bin/node", "/opt/w\nim.mjs"] }, "a service argument (the config path, the wim command or the home directory) has a control or invisible character; use a path without one"],
+      [{ wimArgv: ["/usr/bin/node", "/opt/w\u2028im.mjs"] }, "a service argument (the config path, the wim command or the home directory) has a control or invisible character; use a path without one"],
+      // A joiner or a bidi control would be shown escaped, so the printed unit would name another file.
+      [{ wimArgv: ["/usr/bin/node", "/opt/w\u200Dim.mjs"] }, "a service argument (the config path, the wim command or the home directory) has a control or invisible character; use a path without one"],
+      [{ wimArgv: ["/usr/bin/node", "/opt/w\u202Eim.mjs"] }, "a service argument (the config path, the wim command or the home directory) has a control or invisible character; use a path without one"],
     ] as const) {
       for (const kind of [{ launchd: true }, { systemd: true }]) {
         const s = setup();

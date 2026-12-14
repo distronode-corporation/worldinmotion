@@ -37,33 +37,39 @@ export function fold(text: string, max: number): string {
 /**
  * A normalized alert from raw fields. The key is the source and every label, sorted, hashed: all of
  * them, so two alerts that differ only past the LABELS_MAX kept for display (an http-json item's
- * `id`, say) stay two, and the order a source lists labels in never matters.
+ * `id`, say) stay two, and the order a source lists labels in never matters. The key hashes each
+ * value whole, before it is folded and cut for display, so two values that differ only past
+ * LABEL_MAX stay two alerts as well.
  */
 export function normalize(source: string, name: string, severity: string, rawLabels: Readonly<Record<string, unknown>>, summary: string, value?: number, since?: number): Alert {
-  const all: Record<string, string> = {};
+  const whole: Record<string, string> = {};
   for (const [k, v] of Object.entries(rawLabels)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) || typeof v !== "string") continue;
-    all[k] = fold(v, LABEL_MAX);
+    whole[k] = v;
   }
-  all["alertname"] = fold(name, LABEL_MAX);
-  all["severity"] = fold(severity, LABEL_MAX);
-  all["source"] = source;
-  const sorted = Object.keys(all)
-    .sort()
-    .map((k): [string, string] => [k, all[k]!]);
-  const key = createHash("sha256").update(JSON.stringify(sorted)).digest("hex").slice(0, 32);
+  whole["alertname"] = name;
+  whole["severity"] = severity;
+  whole["source"] = source;
+  const keys = Object.keys(whole).sort();
+  const key = createHash("sha256")
+    .update(JSON.stringify(keys.map((k) => [k, whole[k]!])))
+    .digest("hex")
+    .slice(0, 32);
+  const sorted = keys.map((k): [string, string] => [k, fold(whole[k]!, LABEL_MAX)]);
+  const all = Object.fromEntries(sorted);
   // The three fixed labels are always kept; the rest fill the display limit in name order.
   const fixed = new Set(["alertname", "severity", "source"]);
   const labels = Object.fromEntries([...sorted.filter(([k]) => !fixed.has(k)).slice(0, LABELS_MAX), ...sorted.filter(([k]) => fixed.has(k))]);
   return {
     key,
     source,
-    name: all["alertname"],
-    severity: all["severity"],
+    name: all["alertname"]!,
+    severity: all["severity"]!,
     labels,
     summary: fold(summary, SOURCE_SUMMARY_MAX),
     ...(value !== undefined && Number.isFinite(value) ? { value } : {}),
-    ...(since !== undefined && Number.isFinite(since) ? { since } : {}),
+    // A start time outside what a date can show (before 1970, say) is left out, not passed on.
+    ...(since !== undefined && Number.isFinite(since) && since >= 0 && since <= 8_640_000_000_000_000 ? { since } : {}),
   };
 }
 
@@ -193,9 +199,14 @@ export const SOURCE_OVER_CAPACITY = "NightWatchSourceOverCapacity";
  */
 export class WebhookSet {
   private readonly firing = new Map<string, { alert: Alert; heard: number }>();
-  /** New firing alerts dropped at the cap since the set last held room, and when the last was dropped. */
-  private dropped = 0;
-  private lastDrop: number | undefined;
+  /**
+   * The new firing alerts dropped at the cap, by key, with when each was last dropped: a re-send of
+   * the same alert counts once. Each is forgotten `staleMs` after its last drop; at most
+   * MAX_SOURCE_ALERTS are kept, the oldest going first.
+   */
+  private readonly dropped = new Map<string, number>();
+  /** The alerts the sender itself left out of its last payload that left any out (`truncatedAlerts`), and when. */
+  private truncated: { count: number; at: number } | undefined;
   readonly name: string;
   private readonly staleMs: number;
   private readonly log: ((msg: string) => void) | undefined;
@@ -209,36 +220,47 @@ export class WebhookSet {
   /**
    * Applies one parsed payload. Returns how many alerts it named. The set holds at most
    * MAX_SOURCE_ALERTS: a new firing alert past that is dropped and counted (`log`), while a resolved
-   * one or a refresh of one already held always applies.
+   * one or a refresh of one already held always applies. Resolutions apply first, so the room they
+   * free in a payload counts for that payload's new firing alerts.
    */
   apply(payload: unknown, now: number): number | undefined {
     const parsed = WebhookSchema.safeParse(payload);
     if (!parsed.success) return undefined;
+    const { alerts, truncatedAlerts } = parsed.data;
     let dropped = 0;
-    for (const a of parsed.data.alerts) {
+    for (const a of [...alerts.filter((x) => x.status === "resolved"), ...alerts.filter((x) => x.status !== "resolved")]) {
       const alert = normalize(this.name, a.labels["alertname"] ?? "", a.labels["severity"] ?? "", a.labels, a.annotations["summary"] ?? "", undefined, a.startsAt === undefined ? undefined : Date.parse(a.startsAt));
       if (a.status === "resolved") this.firing.delete(alert.key);
       else if (this.firing.has(alert.key) || this.firing.size < MAX_SOURCE_ALERTS) this.firing.set(alert.key, { alert, heard: now });
-      else dropped++;
+      else {
+        dropped++;
+        this.dropped.delete(alert.key);
+        this.dropped.set(alert.key, now);
+        if (this.dropped.size > MAX_SOURCE_ALERTS) this.dropped.delete(this.dropped.keys().next().value!);
+      }
     }
-    if (dropped > 0) {
-      this.log?.(`source ${this.name}: ${MAX_SOURCE_ALERTS} alerts held already; ${dropped} new firing alert(s) dropped`);
-      if (this.lastDrop === undefined || now - this.lastDrop > this.staleMs) this.dropped = 0;
-      this.dropped += dropped;
-      this.lastDrop = now;
+    if (dropped > 0) this.log?.(`source ${this.name}: ${MAX_SOURCE_ALERTS} alerts held already; ${dropped} new firing alert(s) dropped`);
+    if (truncatedAlerts > 0) {
+      this.log?.(`source ${this.name}: the sender left ${truncatedAlerts} alert(s) out of its payload`);
+      this.truncated = { count: truncatedAlerts, at: now };
     }
-    return parsed.data.alerts.length;
+    return alerts.length;
   }
 
   /**
-   * While new firing alerts were dropped at the cap within the source's stale time, the alert that
-   * says so: a real wake could be among them, so the watcher pages it as a wake whatever the rules
-   * say. It is a new object, never one a payload sent, and its key is outside the label hashes
+   * While new firing alerts were dropped at the cap, or the sender said it left alerts out of a
+   * payload (`truncatedAlerts`), within the source's stale time, the alert that says so: a real
+   * wake could be among them, so the watcher pages it as a wake whatever the rules say. It is a new object, never one a payload sent, and its key is outside the label hashes
    * every other alert gets, so a payload that names it is a different incident and cannot hold it.
    */
   overCapacity(now: number): Alert | undefined {
-    if (this.lastDrop === undefined || now - this.lastDrop > this.staleMs) return undefined;
-    const alert = normalize(this.name, SOURCE_OVER_CAPACITY, "critical", {}, `source ${this.name} holds ${MAX_SOURCE_ALERTS} alerts and dropped ${this.dropped} new firing alert(s); some may be wakes`);
+    for (const [k, at] of this.dropped) if (now - at > this.staleMs) this.dropped.delete(k);
+    if (this.truncated !== undefined && now - this.truncated.at > this.staleMs) this.truncated = undefined;
+    const lost: string[] = [];
+    if (this.dropped.size > 0) lost.push(`holds ${MAX_SOURCE_ALERTS} alerts and dropped ${this.dropped.size}${this.dropped.size === MAX_SOURCE_ALERTS ? " or more" : ""} new firing alert(s)`);
+    if (this.truncated !== undefined) lost.push(`was sent a payload that left out ${this.truncated.count} alert(s)`);
+    if (lost.length === 0) return undefined;
+    const alert = normalize(this.name, SOURCE_OVER_CAPACITY, "critical", {}, `source ${this.name} ${lost.join(" and ")}; some may be wakes`);
     return { ...alert, key: `over-capacity:${this.name}` };
   }
 

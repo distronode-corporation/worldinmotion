@@ -868,6 +868,22 @@ describe("Watcher: pages", () => {
     expect(c.provider.calls).toHaveLength(1);
   });
 
+  it("places no call when everything on a session page closed while its receipt was pending", async () => {
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    const later = deferred();
+    const h = harness({ receipts: ["none", later.promise], scenarios: [[PRESSED]], config: { classes } });
+    h.fire([{ alertname: "Api" }]);
+    await h.w.tick();
+    await h.decide({ action: "ack", id: h.incident("Api").id, by: "person" });
+    h.advance(15_000);
+    await h.w.tick();
+    later.resolve("none");
+    await h.w.idle();
+    expect(h.lines).toContain("every alert on the page was closed meanwhile; no call");
+    expect(h.provider.calls).toHaveLength(0);
+    expect(h.w.state.lastPage?.outcome).toBe("stopped");
+  });
+
   it("calls when a text fails, and reports a failure that is not the provider's", async () => {
     const h = harness({ scenarios: [[PRESSED]], noSession: true });
     h.provider.smsError = new ProviderError(400, 21610, "unsubscribed");
@@ -995,6 +1011,40 @@ describe("Watcher: schedules and health", () => {
     await b.pass();
     expect(b.drops[0]).toMatchObject({ more: 2 });
     expect(b.drops[0]!.entries).toHaveLength(20);
+    await b.w.idle();
+    // Only what the prompt listed leaves the list; the two it counted wait for the next one.
+    expect(b.w.state.morning.map((m) => m.name)).toEqual(["D0", "D1"]);
+    expect(b.lines).toContain("schedule morning: sent for 2027-01-15 with 20 morning item(s), 2 kept for the next (receipt turn)");
+  });
+
+  it("tries again when the prompt cannot be delivered at all", async () => {
+    let first = true;
+    const h = harness({
+      config: { schedules: [{ ...schedule, include: "none" }] },
+      deliverFn: () => {
+        if (!first) return Promise.resolve("turn");
+        first = false;
+        return Promise.reject(new Error("no space left"));
+      },
+    });
+    await h.pass();
+    expect(h.lines).toContain("schedule morning: the prompt could not be delivered (no space left); trying again");
+    expect(h.w.state.schedules["morning"]).toBeUndefined();
+    await h.pass();
+    expect(h.lines.at(-1)).toBe("schedule morning: sent for 2027-01-15 with 0 morning item(s) (receipt turn)");
+  });
+
+  it("sends no health ping in a dry run, and says so once an interval", async () => {
+    const h = harness({ dryRun: true, config: { health: { pingUrlSecret: "PING_URL", everySeconds: 60 } } });
+    await h.pass();
+    h.advance(30_000);
+    await h.pass();
+    expect(h.fetched).not.toContain(PING);
+    expect(h.lines.filter((l) => l === "dry run: the health ping is not sent")).toHaveLength(1);
+    h.advance(30_000);
+    await h.pass();
+    expect(h.lines.filter((l) => l === "dry run: the health ping is not sent")).toHaveLength(2);
+    expect(h.w.state.lastPing).toBeUndefined();
   });
 
   it("pings the health URL while every source is up, and reports a failed ping", async () => {

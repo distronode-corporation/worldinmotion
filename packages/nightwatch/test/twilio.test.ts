@@ -193,7 +193,11 @@ describe("TwilioProvider over REST", () => {
     expect(await at.tw.sendSms(FAKE_TO, FAKE_FROM, "x")).toEqual({ id: "(no sid)", status: "unknown" });
     const over = provider([{ status: 500, body: " ".repeat(TWILIO_MAX_BODY + 1) }]);
     const e = (await over.tw.sendSms(FAKE_TO, FAKE_FROM, "x").catch((x: unknown) => x)) as ProviderError;
-    expect([e.message, e.retryable]).toEqual([`transport: HTTP 500 with a body over ${TWILIO_MAX_BODY} bytes`, true]);
+    expect([e.status, e.message, e.retryable]).toEqual([500, `HTTP 500: a body over ${TWILIO_MAX_BODY} bytes`, true]);
+    // A refusal that cannot succeed on retry keeps its status, oversized or not.
+    const refused = provider([{ status: 401, body: " ".repeat(TWILIO_MAX_BODY + 1) }]);
+    const r = (await refused.tw.sendSms(FAKE_TO, FAKE_FROM, "x").catch((x: unknown) => x)) as ProviderError;
+    expect([r.status, r.retryable]).toEqual([401, false]);
     let pulled = 0;
     let cancelled = false;
     const chunk = new Uint8Array(64 * 1024);

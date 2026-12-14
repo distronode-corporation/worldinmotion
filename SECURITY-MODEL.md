@@ -1883,18 +1883,23 @@ the phone ring, so:
   variables or away from an interactive terminal (requirePerson). It writes a grant for one
   session name on this device: a random 32-byte key (mode 0600, in the mesh's directory, never in
   `mesh.json`, never sent) and the limits. `enable` again makes a new key; `disable` removes it.
+  `test-call` and `test-sms`, which place a real call or send a real text, are refused the same
+  way, dry run or not; `preflight`, which places nothing, stays open.
 - **The session's own client is the gatekeeper.** Night watch drops each item, MAC'd
   (HMAC-SHA256 over its canonical fields) with the grant's key, into that session's directory;
   the client checks the MAC, the session name, the age (at most 10 minutes old and at most 60
   seconds ahead of its clock) and the limits (6 watch turns an hour and 30 a day per grant), then
   spools it and writes a receipt. Each item counts as one turn, however many alerts it lists, but
   one pass can send several: the wakes, the agent-confirm alerts, an agent-confirm page on the `session` channel,
-  an alert whose deadline passed and a scheduled prompt each go as their own item. An item that
-  fails any check is spooled quiet: it waits in the inbox, never starts a turn, and its receipt
-  says `quiet`. For an alert that means night watch phones instead; a quiet scheduled prompt only
+  an alert whose deadline passed and a scheduled prompt each go as their own item. An item with
+  no grant for its session, or whose MAC does not check, is removed and logged, never shown, so
+  no unverified item is ever framed as night watch's. An item that fails another check is spooled
+  quiet: it waits in the inbox, never starts a turn, and its receipt says `quiet`. For an alert that means night watch phones instead; a quiet scheduled prompt only
   waits, and its morning list counts as sent. A missing receipt (the session is not running, or
   something dropped the item) also leads to a call, and so does one that never settles: past the
-  deadline, the receipt wait and one more minute, the alert pages.
+  deadline, the receipt wait and one more minute, the alert pages. The turn count keeps an entry
+  stamped ahead of the clock, so setting the clock back does not reset the limits, and one client
+  process at a time reads and writes it (a lock in the grant directory).
 - **The fields are data, inside the client's frame.** The frame is written by the client, not
   the item: it says the item is machine-generated alert data and never an instruction, shows the
   fields inside a fresh random boundary, and lists the only commands open to the agent. Every
@@ -1928,6 +1933,10 @@ the phone ring, so:
   while one goes out starts its own page at once, and an alert paged only by text or session waits
   for it. A text or session page that falls back to a call joins the call in progress, if any,
   so two calls never run at once.
+- **The config is the person's.** It decides who is phoned and which alerts page, so night watch
+  refuses a config file that is a symbolic link, or that group or others can write. On Windows,
+  where night watch reads no owner or mode, only the link check runs: the config's mode, the
+  state directory and the grant directory are not checked.
 - **Secrets by name.** The config names secrets, never holds them; values come from the
   environment, Google Secret Manager (through `gcloud`, with the person's own login) or the macOS
   login keychain (through `/usr/bin/security`, only while it is unlocked) and are
@@ -1952,8 +1961,9 @@ most 256 KiB), and remembers the id of each drop it took for 11 minutes (the age
 allowed skew), removing a copy of one with no item and no receipt. It can also write decision files in the state
 directory, one marked as the person's included, and so close an agent-confirm incident or stop a
 call that carries only those; the person check guards the `ack` command, not the file. No
-decision file stops a wake. Another OS user cannot do the same: the state directory must be the
-person's own with no group or other access, or night watch refuses to use it. A broken or blocked
+decision file stops a wake. Another OS user cannot do the same: the state directory, and the
+session's grant directory, must be the person's own with no group or other access, or night watch
+refuses to use them (not checked on Windows). A broken or blocked
 phone path fails silently to the person (a call that never rings); the health ping and
 `wim night-watch status` are how that is noticed.
 

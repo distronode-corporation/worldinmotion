@@ -20,10 +20,12 @@
 // read without following a link or waiting on a FIFO, and only when it is a small regular file.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
 import { names, privateDir, readRegular, remove, writeAtomic } from "./files.ts";
+import { pidAlive, releaseLock, takeLock } from "./state.ts";
 
 /** Watch turns one capability may start, per rolling hour and per rolling day. */
 export const TURNS_PER_HOUR = 6;
@@ -46,6 +48,8 @@ export const WATCH_EVENTS = ["alert", "schedule", "source-down"] as const;
 export type WatchEvent = (typeof WATCH_EVENTS)[number];
 
 const DropId = z.string().regex(/^[0-9a-f]{16}$/);
+/** The latest time a Date can hold, in ms. */
+const DATE_MAX = 8_640_000_000_000_000;
 const Folded = (max: number) => z.string().max(max).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u);
 const Entry = z.strictObject({
   /** Every entry but a wake's: the id its decision commands name. */
@@ -55,8 +59,9 @@ const Entry = z.strictObject({
   source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/),
   alertname: z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/),
   labels: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/), Folded(128)).refine((l) => Object.keys(l).length <= 16, "at most 16 labels"),
-  since: z.number().int().nonnegative().optional(),
-  deadline: z.number().int().nonnegative().optional(),
+  // Within JavaScript's Date range, so rendering one as a date never throws.
+  since: z.number().int().nonnegative().max(DATE_MAX).optional(),
+  deadline: z.number().int().nonnegative().max(DATE_MAX).optional(),
   summary: Folded(300).optional(),
 }).refine((e) => (e.class === "wake") === (e.id === undefined), "a wake entry has no id, and every other entry has one");
 export type WatchEntry = z.infer<typeof Entry>;
@@ -155,20 +160,26 @@ export async function deliverDrop(dir: string, draft: WatchDraft, receiptMs: num
   await writeAtomic(join(dir, "in", `${body.id}.json`), `${JSON.stringify(drop)}\n`);
   const taken = join(dir, "in", `${body.id}.taken`);
   const until = deps.now() + receiptMs;
-  for (;;) {
-    // A receipt that is not a plain file reads as empty: not "turn", so night watch phones.
-    const text = await readRegular(taken, SMALL_FILE_BYTES);
-    if (text !== undefined) {
-      const said = text === false ? "" : text;
-      await remove(taken);
-      return said.split(" ")[0] === "turn" ? "turn" : "quiet";
+  try {
+    for (;;) {
+      // A receipt that is not a plain file reads as empty: not "turn", so night watch phones.
+      const text = await readRegular(taken, SMALL_FILE_BYTES);
+      if (text !== undefined) {
+        const said = text === false ? "" : text;
+        await remove(taken);
+        return said.split(" ")[0] === "turn" ? "turn" : "quiet";
+      }
+      if (deps.now() >= until) {
+        // Not taken in time: withdrawn, so a session that wakes later does not act on a stale alert.
+        await remove(join(dir, "in", `${body.id}.json`));
+        return "none";
+      }
+      await deps.sleep(RECEIPT_POLL_MS);
     }
-    if (deps.now() >= until) {
-      // Not taken in time: withdrawn, so a session that wakes later does not act on a stale alert.
-      await remove(join(dir, "in", `${body.id}.json`));
-      return "none";
-    }
-    await deps.sleep(RECEIPT_POLL_MS);
+  } catch (error) {
+    // Interrupted while waiting (the run is stopping): withdrawn too, so no session takes it after.
+    await remove(join(dir, "in", `${body.id}.json`));
+    throw error;
   }
 }
 
@@ -209,11 +220,20 @@ export function renderWatch(d: WatchBody, boundary: string): string {
   return lines.join("\n");
 }
 
+/** Removes a drop to take it: false when it was gone already (withdrawn by the deliverer). */
+function claim(path: string): Promise<boolean> {
+  return unlink(path).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? false : Promise.reject(error)),
+  );
+}
+
 /** When this grant's watch turns started, within the last day. */
 async function readTurns(dir: string, now: number): Promise<number[]> {
   const json = parseJson((await readRegular(join(dir, "turns.json"), SMALL_FILE_BYTES)) || "[]");
   const list = json.ok && Array.isArray(json.value) ? json.value : [];
-  return list.filter((t): t is number => typeof t === "number" && t > now - 86_400_000 && t <= now);
+  // A turn stamped after now (the clock was set back) still counts, so setting it back frees no turn.
+  return list.filter((t): t is number => typeof t === "number" && t > now - 86_400_000);
 }
 
 /** The ids of drops taken within SEEN_KEEP_MS, with when. */
@@ -230,10 +250,22 @@ async function readSeen(dir: string, now: number): Promise<Record<string, number
  * name, age, limits), spooled through `spool`, then answered with its receipt. A drop that is not a
  * drop at all is removed and logged. Old receipts nobody collected are removed.
  */
-export async function takeDrops(dir: string, name: string, now: number, spool: (t: Taken) => Promise<void>, random: (n: number) => Buffer = randomBytes): Promise<string[]> {
+export async function takeDrops(dir: string, name: string, now: number, spool: (t: Taken) => Promise<void>, random: (n: number) => Buffer = randomBytes, pid = process.pid, alive: (pid: number) => boolean = pidAlive): Promise<string[]> {
+  const all = await names(join(dir, "in"));
+  if (all.length === 0) return [];
+  // turns.json and seen.json are read, changed and written whole: one taker at a time, by its pid.
+  // Another live process taking this name's drops now takes them; this pass leaves them.
+  if ((await takeLock(dir, pid, alive)) !== undefined) return [];
+  try {
+    return await takeLocked(dir, name, now, spool, random, all);
+  } finally {
+    await releaseLock(dir);
+  }
+}
+
+async function takeLocked(dir: string, name: string, now: number, spool: (t: Taken) => Promise<void>, random: (n: number) => Buffer, all: string[]): Promise<string[]> {
   const inDir = join(dir, "in");
   const logs: string[] = [];
-  const all = await names(inDir);
   for (const n of all) {
     if (!/^[0-9a-f]{16}\.taken$/.test(n)) continue;
     // A receipt says when it was written: one the deliverer gave up on is removed after RECEIPT_KEEP_MS.
@@ -241,7 +273,6 @@ export async function takeDrops(dir: string, name: string, now: number, spool: (
     const at = Number(String(await readRegular(join(inDir, n), SMALL_FILE_BYTES)).trim().split(" ")[1]);
     if (!(now - at <= RECEIPT_KEEP_MS)) await remove(join(inDir, n));
   }
-  const cap = await readCapability(dir);
   let turns = await readTurns(dir, now);
   const seen = await readSeen(dir, now);
   for (const n of all) {
@@ -258,17 +289,23 @@ export async function takeDrops(dir: string, name: string, now: number, spool: (
       continue;
     }
     const { mac, ...body } = parsed.data;
+    // Read for each drop: a grant withdrawn while an earlier one was spooled holds the rest.
+    const cap = await readCapability(dir);
     const verified = cap !== undefined && timingSafeEqual(Buffer.from(mac, "hex"), Buffer.from(macOf(cap.key, body), "hex"));
+    // A drop the grant does not vouch for is never shown: its text is not night watch's.
+    if (!verified) {
+      await remove(path);
+      logs.push(`wim: night watch: removed ${n}: ${cap === undefined ? "night watch is not enabled for this session" : "its MAC does not verify"}, so it is not shown`);
+      continue;
+    }
     // A drop taken once is never taken again: a copy of it is removed, with no receipt and no item.
-    if (verified && seen[body.id] !== undefined) {
+    if (seen[body.id] !== undefined) {
       await remove(path);
       logs.push(`wim: night watch: removed ${n}: drop ${body.id} was taken already`);
       continue;
     }
     let why: string | undefined;
-    if (cap === undefined) why = "night watch is not enabled for this session";
-    else if (!verified) why = "its MAC does not verify";
-    else if (body.session !== name) why = `it is for ${JSON.stringify(body.session)}`;
+    if (body.session !== name) why = `it is for ${JSON.stringify(body.session)}`;
     else if (now - body.at > DROP_MAX_AGE_MS || body.at > now + 60_000) why = "it is stale";
     else if (turns.filter((t) => t > now - 3_600_000).length >= cap.perHour) why = `the limit of ${cap.perHour} watch turns an hour is reached`;
     else if (turns.length >= cap.perDay) why = `the limit of ${cap.perDay} watch turns a day is reached`;
@@ -279,12 +316,15 @@ export async function takeDrops(dir: string, name: string, now: number, spool: (
     const rendered = quiet ? `${renderWatch(body, boundary)}\n(Held quiet: ${why}. ${after})` : renderWatch(body, boundary);
     // Claimed and counted before it is spooled, so a pass that fails partway never spools it twice
     // or spends a turn it did not count. A drop spooled with no receipt reads as "none" to the
-    // deliverer, which then phones as if no session took it.
-    await remove(path);
-    if (verified) {
-      seen[body.id] = now;
-      await writeAtomic(join(dir, "seen.json"), `${JSON.stringify(seen)}\n`);
+    // deliverer, which then phones as if no session took it. The claim and the deliverer's
+    // withdrawal both remove the file, and only one removal succeeds: a drop withdrawn first is
+    // left alone, since the deliverer phones instead.
+    if (!(await claim(path))) {
+      logs.push(`wim: night watch: drop ${body.id} was withdrawn before it was taken`);
+      continue;
     }
+    seen[body.id] = now;
+    await writeAtomic(join(dir, "seen.json"), `${JSON.stringify(seen)}\n`);
     if (!quiet) {
       turns = [...turns, now];
       await writeAtomic(join(dir, "turns.json"), `${JSON.stringify(turns)}\n`);

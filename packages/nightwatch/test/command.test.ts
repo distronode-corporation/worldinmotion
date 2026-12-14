@@ -15,7 +15,7 @@ const SECRETS = { ONCALL_PHONE: FAKE_TO, TWILIO_ACCOUNT_SID: ACCOUNT, TWILIO_API
 const NO_FLAGS: NightWatchFlags = { dryRun: false };
 const NO_GCLOUD: RunProgram = () => Promise.reject(Object.assign(new Error("spawn gcloud ENOENT"), { code: "ENOENT" }));
 
-function setup(o: { config?: unknown; env?: Record<string, string>; scenarios?: Step[][]; run?: RunProgram; readError?: Error } = {}) {
+function setup(o: { config?: unknown; env?: Record<string, string>; scenarios?: Step[][]; run?: RunProgram; readError?: Error; notPerson?: NightWatchDeps["notPerson"] | null } = {}) {
   const clock = new Clock();
   const provider = new FakeProvider(o.scenarios ?? [], [], clock);
   const out: string[] = [];
@@ -37,6 +37,7 @@ function setup(o: { config?: unknown; env?: Record<string, string>; scenarios?: 
       made.push(c);
       return provider;
     },
+    ...(o.notPerson === null ? {} : { notPerson: o.notPerson ?? (() => undefined) }),
   };
   /** The log lines without their timestamps. */
   const said = () => out.map((l) => l.replace(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ night-watch: /, ""));
@@ -44,6 +45,23 @@ function setup(o: { config?: unknown; env?: Record<string, string>; scenarios?: 
   const fp = (value: string): string => fingerprint(value, Buffer.from(readFileSync(join(home, ".local", "state", "wim-night-watch", "log-salt"), "utf8").trim(), "base64"));
   return { clock, provider, out, err, made, deps, said, fp, sent: net.sent };
 }
+
+describe("who may phone", () => {
+  it("refuses test-call and test-sms, dry or not, unless the person runs them; preflight stays open", async () => {
+    for (const [notPerson, why] of [[() => "an agent's variables are set", "an agent's variables are set"], [null, "this wim cannot tell"]] as const) {
+      for (const [action, flags] of [["test-call", NO_FLAGS], ["test-sms", NO_FLAGS], ["test-call", { dryRun: true }], ["test-sms", { dryRun: true }]] as const) {
+        const s = setup({ notPerson });
+        expect(await nightWatch([action, "nw.json"], flags, s.deps)).toBe(2);
+        expect(s.err).toEqual([`wim night-watch: only the person can run ${action}, at a terminal: ${why}`]);
+        // Refused before any secret is read or any provider made.
+        expect(s.made).toEqual([]);
+        expect(s.provider.calls).toEqual([]);
+      }
+      const p = setup({ notPerson });
+      expect(await nightWatch(["preflight", "nw.json"], NO_FLAGS, p.deps)).not.toBe(2);
+    }
+  });
+});
 
 describe("usage and config", () => {
   it("refuses a bad usage with exit 2 before reading anything", async () => {

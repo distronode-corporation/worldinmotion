@@ -80,12 +80,31 @@ describe("a session takes night watch drops", () => {
     expect(items[0]!.rendered).toContain('[0123456789] class=agent-confirm severity="critical" source=prom alertname=Api');
   });
 
-  it("spools a drop whose grant was withdrawn quiet, and answers quiet", async () => {
+  it("spools a verified drop that fails another check quiet, and answers quiet", async () => {
     const { s, dir } = await setup();
     await enable(dir, "oncall", Date.now());
-    expect(await dropAndPass(s, dir, async () => void (await disable(dir)))).toBe("quiet");
+    // Written eleven minutes ago: past the age a drop may have when it is taken.
+    let t = Date.now() - 11 * 60_000;
+    let ran = false;
+    const receipt = await deliverDrop(dir, DRAFT, 5000, {
+      now: () => t,
+      sleep: async (ms) => {
+        t += ms;
+        if (ran) return;
+        ran = true;
+        await pass(s);
+      },
+    });
+    expect(receipt).toBe("quiet");
     const [item] = await s.spool.unread();
     expect(item).toMatchObject({ kind: "watch", quiet: true, informs: true });
-    expect(item!.rendered).toContain("(Held quiet: night watch is not enabled for this session.");
+    expect(item!.rendered).toContain("(Held quiet: ");
+  });
+
+  it("never shows a drop whose grant was withdrawn: it is removed, and no receipt leaves it to the call", async () => {
+    const { s, dir } = await setup();
+    await enable(dir, "oncall", Date.now());
+    expect(await dropAndPass(s, dir, async () => void (await disable(dir)))).toBe("none");
+    expect(await s.spool.unread()).toEqual([]);
   });
 });

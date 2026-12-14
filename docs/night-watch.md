@@ -17,8 +17,8 @@ service and no inbound webhook from the phone provider. Twilio is the first phon
 ```
 wim night-watch check <config.json> [--alerts <file.json>]   validate the config; classify sample alerts
 wim night-watch preflight <config.json>                      resolve the secrets, check the numbers; no call
-wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]
-wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]
+wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]   (person only)
+wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]                  (person only)
 wim night-watch enable <config.json>                         let night watch start turns in the session (person only)
 wim night-watch run <config.json> [--once] [--dry-run]       the watcher
 wim night-watch status <config.json> [--json]                sources, open incidents, the last page
@@ -37,7 +37,8 @@ state directory's lock, 130 interrupted.
    Add `--alerts samples.json` (a list of `{"source", "labels", "value", "summary"}`) to see which
    rule each sample alert meets.
 2. Prove the phone path from a terminal: `preflight`, then `test-call` (answer once without
-   pressing star, then press star on the redial), then `test-sms`. See
+   pressing star, then press star on the redial), then `test-sms`. Like `enable`, `test-call` and
+   `test-sms` run only for a person at a terminal, dry run or not. See
    [packages/nightwatch](../packages/nightwatch/README.md#proving-the-phone-path), which also has
    the one later run to make with nobody answering, to prove voicemail detection.
 3. Start the agent session that will confirm alerts (its address is `session.to`), and in your
@@ -51,7 +52,9 @@ state directory's lock, 130 interrupted.
 
 JSON, strict: an unknown key, a value out of range, a bad matcher or a rule naming a source that
 does not exist is refused with every problem listed by path, before any secret is read or any
-request is made. The file holds secret **names** only.
+request is made. The file holds secret **names** only. It decides who is phoned, so it must be a
+regular file, not a symbolic link, that only you can write (`chmod go-w` it); on Windows only the
+link check runs.
 
 ```json
 {
@@ -119,10 +122,12 @@ request is made. The file holds secret **names** only.
   time before the body is read; the body is strict UTF-8 JSON of at most 4 MiB. Beyond loopback
   it needs `tls` (`certPath`, `keyPath`). A resolved alert leaves the set; one not sent again for
   `staleMinutes` (default 300, past Alertmanager's default repeat interval of 4 hours) is dropped.
-  The set holds at most 500 firing alerts; new ones past that are dropped and logged. While it
-  drops them, the source raises `NightWatchSourceOverCapacity`, always a wake whatever the rules
-  say, since a real wake could be among the dropped ones. It clears once nothing has been dropped
-  for `staleMinutes`. An alert a payload sends under that name is an ordinary alert, classed by
+  The set holds at most 500 firing alerts; new ones past that are dropped and logged, and a
+  payload's resolved alerts apply before its new firing ones. While alerts are dropped, or the
+  sender says it left alerts out of a payload (`truncatedAlerts`), the source raises
+  `NightWatchSourceOverCapacity`, always a wake whatever the rules say, since a real wake could be
+  among them. It counts each dropped alert once however often it is re-sent, and clears once
+  nothing has been dropped or left out for `staleMinutes`. An alert a payload sends under that name is an ordinary alert, classed by
   the rules, and a separate incident.
 
 A polled source has `intervalSeconds` (15 to 3600, default 120). After `downAfter` failed polls
@@ -201,8 +206,9 @@ matcher and the shape:
 - too many ways to match one value in all: the optional parts (`?`), ranges (`{n,m}`) and
   overlapping alternatives multiplied together, beside the unbounded repeats (`.{0,64}` four
   times, or `a?` twenty times then `a` twenty times, is refused; `.*-?.*` and `.{0,1024}.*x` are not);
-- lookarounds, backreferences and group modifiers such as `(?i:...)`, which Prometheus's RE2
-  does not support either;
+- lookarounds and backreferences, which Prometheus's RE2 does not support either, and group
+  modifiers such as `(?i:...)`, which RE2 has but which this check does not read, so it refuses
+  them to keep the shape check small;
 - groups nested more than 32 deep;
 - an unbalanced parenthesis: the check reads the whole pattern, and a stray `)` is refused.
 
@@ -292,11 +298,18 @@ made with `enable`, and the session's own client checks it on its next housekeep
   alerts it lists, but one pass may send several (the wakes, the alerts to confirm, a session
   page, a passed deadline and a scheduled prompt each go as their own item);
 - then it spools the item as kind `watch`, which may start a turn, and writes the receipt (`turn`);
-- an item that fails a check is spooled quiet (it waits in the inbox and never starts a turn) and
+- an item with no grant for the session, or whose MAC does not check, is removed and logged,
+  never shown, and writes no receipt, so night watch phones instead;
+- an item that fails another check is spooled quiet (it waits in the inbox and never starts a turn) and
   the receipt says `quiet`: for an alert, night watch phones instead; a quiet scheduled prompt just
   waits, and its morning list counts as sent;
 - an item it took once is never taken again, and a file in that directory that is not a small
-  plain file (a link, a FIFO, a drop over 256 KiB) is removed unread.
+  plain file (a link, a FIFO, a drop over 256 KiB) is removed unread;
+- one client process at a time takes items for a session (a lock in its directory), and the turn
+  count keeps a turn stamped ahead of the clock, so setting the clock back does not reset it.
+
+Night watch writes a drop only into a session directory that is yours alone (no group or other
+access), as it checks its own state directory; on Windows neither is checked.
 
 The grant and the limits keep out a writer that does not have the key. Any process running as
 your OS user can read the key, as it can write your session's spool, so they are no bound on that
@@ -340,7 +353,8 @@ one), so it does not need the token.
   and inhibition rules do not apply: silence or inhibit an alert in night watch's rules too
   (`ignore`), or read Alertmanager through the webhook source.
 - An alert that pages while a call is ringing rides on that call, and the star press acknowledges
-  all of them together.
+  all of them together, except one that joined during the last attempt or after it: that one is
+  paged again on its own.
 - A page by text in the daytime is not repeated by a call when quiet hours begin.
 - The run lock decides that its holder is gone by its process id only; after a reboot a reused pid
   can make a new `run` refuse with exit 3 until the stale `run.lock` is removed.
@@ -357,5 +371,6 @@ resolved so far (the number called, with or without its `+`, the health-ping URL
 error text that quotes one prints `[redacted]`. `units --launchd` prints a launch agent that restarts it and logs to
 `~/Library/Logs/wim-night-watch.log`; `units --systemd` prints a user service (`journalctl --user
 -u wim-night-watch`). Review, save and enable it yourself. The mesh from `--mesh` or `WIM_MESH`
-goes into the service's arguments only if it is a mesh id, and an argument with a control
-character (a line break in the config path, say) is refused rather than printed.
+goes into the service's arguments; `units` is refused when it is not a mesh id, and when an
+argument or the log path has a control or invisible character (a line break or a zero-width
+joiner in the config path, say), since the unit would name another file than the one shown.

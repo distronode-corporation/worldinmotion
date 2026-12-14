@@ -8,7 +8,7 @@
 import { randomBytes } from "node:crypto";
 import type { Stats } from "node:fs";
 import { link, lstat, open } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
 import { names, privateDir, readIfThere, remove, writeAtomic } from "./files.ts";
@@ -30,16 +30,61 @@ export async function stateDirProblem(dir: string, uid: number | undefined, stat
 }
 
 /**
+ * Why the config file at `path` is refused, or undefined: a symbolic link (the file it names could
+ * change under the watcher), or one group or others can write, since it decides who is phoned and
+ * what may start a turn. With no uid (Windows) the mode bits are not access control: only the
+ * link is checked.
+ */
+export async function configFileProblem(path: string, uid: number | undefined, stat: (path: string) => Promise<Pick<Stats, "isSymbolicLink" | "mode">> = lstat): Promise<string | undefined> {
+  const st = await stat(path);
+  if (st.isSymbolicLink()) return "it is a symbolic link; name the file itself";
+  if (uid === undefined) return undefined;
+  if ((st.mode & 0o022) !== 0) return `group or others can write it (mode ${(st.mode & 0o777).toString(8)}): run chmod go-w on it`;
+  return undefined;
+}
+
+/**
  * This install's salt for secret fingerprints: 32 random bytes in `log-salt` (mode 0600), made
  * once. A salt that does not read as one is replaced.
  */
 export async function logSalt(dir: string, random: (n: number) => Buffer = randomBytes): Promise<Buffer> {
   const path = join(dir, "log-salt");
-  const have = Buffer.from(((await readIfThere(path)) ?? "").trim(), "base64");
-  if (have.length === 32) return have;
+  const read = async (): Promise<Buffer | undefined> => {
+    const have = Buffer.from(((await readIfThere(path)) ?? "").trim(), "base64");
+    return have.length === 32 ? have : undefined;
+  };
+  const have = await read();
+  if (have !== undefined) return have;
   const salt = random(32);
-  await writeAtomic(path, `${salt.toString("base64")}\n`);
+  const text = `${salt.toString("base64")}\n`;
+  // Published exclusively, so two commands that both find none (a run and a test call) end with
+  // one salt: the later reads the one that won.
+  if (await publish(path, text)) return salt;
+  const won = await read();
+  if (won !== undefined) return won;
+  // What is there is no salt: replaced.
+  await writeAtomic(path, text);
   return salt;
+}
+
+/** Creates `path` holding `text` only if it does not exist: false when it does (or cannot be made). */
+async function publish(path: string, text: string): Promise<boolean> {
+  await privateDir(dirname(path));
+  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    const handle = await open(tmp, "wx", 0o600);
+    try {
+      await handle.writeFile(text);
+    } finally {
+      await handle.close();
+    }
+    await link(tmp, path);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await remove(tmp);
+  }
 }
 
 /** The morning list's length; past it the oldest entries go. */
