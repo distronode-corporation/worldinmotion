@@ -95649,15 +95649,29 @@ function probeTargets(peers2) {
 }
 var when = (t2) => `${new Date(t2).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 function relaySaid(status3) {
-  if (status3 === "queued") return "the relay holds it for later, so it is not connected now";
-  if (status3 === "unknown") return "no device in the mesh answers to this address";
-  return `the relay answered ${status3}`;
+  switch (status3) {
+    case "queued":
+      return "the relay holds it for later, so it is not connected now";
+    case "unknown":
+      return "no device in the mesh answers to this address";
+    case "ended":
+      return "the session said goodbye, so the relay did not pass the ping on";
+    case "full":
+      return "the relay did not pass the ping on: the session's queue is full (50 messages, or 10 from this device)";
+    case "limited":
+      return "the relay did not pass the ping on: this device is sending too fast for now";
+    case "invalid":
+      return "the relay refused the ping as invalid, so it was not passed on";
+    default:
+      return `the relay answered ${status3}, so the ping was not passed on`;
+  }
 }
-function probeRows(targets, asked, self2, waitMs) {
+function probeRows(targets, asked, self2, waitMs, unkeyed = /* @__PURE__ */ new Set()) {
   return targets.map((t2) => {
     const base2 = { address: t2.address, ...t2.kind === void 0 ? {} : { kind: t2.kind }, connected: t2.connected, ...t2.since === void 0 ? {} : { since: t2.since } };
     if (t2.address === self2) return { ...base2, state: "unknown", why: "this session" };
     if (!t2.connected) return { ...base2, state: "unknown", why: `not connected to the relay${t2.since === void 0 ? "" : ` since ${when(t2.since)}`} (not asked)` };
+    if (unkeyed.has(t2.address)) return { ...base2, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" };
     const r6 = asked?.find((x2) => x2.to === t2.address);
     if (r6 === void 0) return { ...base2, state: "unknown", why: "the connection to the relay was lost during the probe" };
     if (r6.ms !== void 0) return { ...base2, state: "answered", rtt_ms: r6.ms };
@@ -98701,15 +98715,27 @@ var MeshSession = class _MeshSession extends EventEmitter {
       throw new ClientError(`one probe per session every ${PROBE3.everyMs / 1e3} s: try again in ${Math.ceil((PROBE3.everyMs - (now - this.lastProbe)) / 1e3)} s`, "limited");
     }
     this.lastProbe = now;
-    const ask3 = targets.filter((t2) => t2.connected && t2.address !== this.address).map((t2) => t2.address);
+    let ask3 = targets.filter((t2) => t2.connected && t2.address !== this.address).map((t2) => t2.address);
+    const unkeyed = /* @__PURE__ */ new Set();
     let asked = [];
     try {
+      if (ask3.length > 0 && await this.refusesLegacy()) {
+        const deviceOf4 = (a5) => this.pairOf(a5).split("/")[0];
+        const ids = [...new Set(ask3.map(deviceOf4))];
+        let missing = this.keysFor(ids, false, true).missing;
+        if (missing.length > 0) {
+          await this.prekeysArrive(missing);
+          missing = this.keysFor(ids, false, true).missing;
+        }
+        for (const a5 of ask3) if (missing.includes(deviceOf4(a5))) unkeyed.add(a5);
+        ask3 = ask3.filter((a5) => !unkeyed.has(a5));
+      }
       if (ask3.length > 0) asked = await this.ping(ask3, waitMs);
     } catch (error64) {
       if (!(error64 instanceof WireError) || !["closed", "offline", "timeout"].includes(error64.code)) throw error64;
       asked = void 0;
     }
-    return probeRows(targets, asked, this.address, waitMs);
+    return probeRows(targets, asked, this.address, waitMs, unkeyed);
   }
   serially(fn) {
     const run2 = this.sending.then(fn);
@@ -146810,7 +146836,7 @@ async function selfTest(o3) {
 
 // src/cli.ts
 var VERSION2 = "1.2.1";
-var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
+var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "probe"]);
 var OPTIONAL_VALUE_FLAGS = /* @__PURE__ */ new Set(["wait"]);
 var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"]);
 var COMMON_FLAGS = ["mesh", "help"];
@@ -147865,6 +147891,9 @@ async function peers(ctx) {
   const device = flag2(ctx.args, "device");
   const usage = () => new SetupError(`usage: ${commandUsage("peers")}`);
   if (!PEER_ACTIONS.includes(action) || extra !== void 0) throw usage();
+  const probe3 = ctx.args.flags.get("probe") === true;
+  if (!probe3 && (flag2(ctx.args, "timeout") !== void 0 || ctx.args.flags.get("json") === true)) throw new SetupError("--timeout and --json go with --probe");
+  if (probe3 && action !== "list") throw usage();
   if (action === "unforget") {
     if (target === void 0 || device !== void 0) throw usage();
     return unforget(ctx, target);
@@ -147874,9 +147903,6 @@ async function peers(ctx) {
     const agent = agentEnv(ctx.env);
     if (agent !== void 0) throw new SetupError(personOnly(`${agent} is set: forgetting a session hides it from the person's lists, so it is the person's`, `wim peers forget ${target ?? `--device ${device}`}`));
   } else if (target !== void 0 || device !== void 0) throw usage();
-  const probe3 = ctx.args.flags.get("probe") === true;
-  if (!probe3 && (flag2(ctx.args, "timeout") !== void 0 || ctx.args.flags.get("json") === true)) throw new SetupError("--timeout and --json go with --probe");
-  if (probe3 && action !== "list") throw usage();
   const waitMs = probe3 ? probeWait(ctx) : 0;
   const s3 = await ctx.session(nameFor(ctx, "cli"));
   try {
