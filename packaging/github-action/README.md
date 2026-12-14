@@ -6,14 +6,9 @@ is no secret to store. The receiving device decides which repositories may send,
 never starts work in the session that receives it. The protocol is SPEC section 18.
 Setting up the receiving device (`wim ci allow`) is in the [CI documentation](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/ci.md).
 
-The action is published as [distronode-corporation/worldinmotion-notify](https://github.com/distronode-corporation/worldinmotion-notify),
-one tag `vX.Y.Z` per worldinmotion release, holding the client bundle of that release.
-<!-- unpublished -->
-
-**Not published yet.** This folder is that repository's source: worldinmotion's release workflow
-writes it there with the release's `wim.mjs`. Until the first release that does, the
-`uses:` line below does not resolve.
-<!-- /unpublished -->
+Use it from this folder of the worldinmotion repository, pinned by the full commit sha of a
+release tag. It runs the client bundle committed at that same commit
+(`packages/client/dist/wim.mjs`), so the sha you pin is the code that runs.
 
 ## On the receiving device
 
@@ -44,7 +39,7 @@ jobs:
       id-token: write   # the notice is proven with the job's ID token
     steps:
       # ... the job's own steps ...
-      - uses: distronode-corporation/worldinmotion-notify@<full commit sha> # vX.Y.Z
+      - uses: distronode-corporation/worldinmotion/packaging/github-action@<full commit sha> # vX.Y.Z
         if: always()
         with:
           recipient: ${{ vars.WIM_CI_RECIPIENT }}
@@ -52,9 +47,11 @@ jobs:
           status: ${{ job.status }}
 ```
 
-Pin the full commit sha of the release tag, with the tag as a comment, as for any action.
-`git ls-remote https://github.com/distronode-corporation/worldinmotion-notify refs/tags/vX.Y.Z`
-prints it.
+Pin the full 40-character commit sha of a release tag, with the tag as a comment, as for any
+action. worldinmotion's release tags are annotated, so pin the commit the tag points to, never the
+tag object's own sha: in a clone, `git rev-parse 'vX.Y.Z^{commit}'` prints it; without one,
+`git ls-remote https://github.com/distronode-corporation/worldinmotion 'refs/tags/vX.Y.Z*'` prints
+it on the `refs/tags/vX.Y.Z^{}` line.
 
 | Input | Required | What it is |
 |---|---|---|
@@ -68,8 +65,9 @@ workflow file, the ref, the commit, the event and the run id.
 
 ## What it does, and does not do
 
-- It runs `wim ci notify` from the client bundle shipped with the action, so the commit you pin
-  is the code that runs. It downloads nothing at run time.
+- It runs `wim ci notify` from the client bundle committed at the commit you pin
+  (`packages/client/dist/wim.mjs`), so that commit is the code that runs. It downloads nothing at
+  run time.
 - It asks GitHub for a token whose audience names a one-time key, signs the notice with that key,
   and seals it to the device. A copied token is useless without the key.
 - It never fails your job. Every outcome is one line in the log; a missing input is a warning.
