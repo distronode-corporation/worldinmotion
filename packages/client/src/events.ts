@@ -6,7 +6,7 @@
 // session of its own; the UI sees what the device's sessions do and acts through it, without
 // ever touching keys or the relay itself.
 
-import { hash, HOSTED_RELAY, isName, isRecoveryName, isUlid, LIMITS, parseInvite, sanitizeForDisplay } from "@worldinmotion/protocol";
+import { hash, HOSTED_RELAY, isName, isRecoveryName, isUlid, LIMITS, parseInvite, sanitizeForDisplay, type ExpiredNoticeFrame } from "@worldinmotion/protocol";
 import { constants, promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { createInterface } from "node:readline";
@@ -705,6 +705,10 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
   });
   s.on("receipt", (f: { id: string; to: string; status: string }) => emit("receipt", { id: f.id, to: f.to, status: f.status }));
+  // The relay's notice of queued items that expired unread: metadata only, never text.
+  s.on("expired", (f: ExpiredNoticeFrame) =>
+    emit("expired", f.role === "sender" ? { role: f.role, to: f.to, ids: f.ids, count: f.count, bytes: f.bytes, first: f.first, last: f.last } : { role: f.role, from: f.from, count: f.count, first: f.first, last: f.last }),
+  );
   s.on("breaker", (b: Row) => breaker(b));
 
   await follow(true);

@@ -11,6 +11,7 @@ import {
   clientFrameSchema,
   CLOSE,
   detectFork,
+  EXPIRED_IDS_MAX,
   fitsUtf8,
   hash,
   isRecoveryName,
@@ -44,7 +45,7 @@ import {
   type SendResult,
 } from "@worldinmotion/protocol";
 import type { RdvOutcome, RdvPut } from "./rdv.ts";
-import type { IdleRow, LeaseRow, MeshStore, RoomRow, SessionRow } from "./store.ts";
+import type { ExpiryRow, IdleRow, LeaseRow, MeshStore, QueueItem, RoomRow, SessionRow } from "./store.ts";
 
 /** One client connection, as the host's transport presents it. */
 export type Conn = {
@@ -327,13 +328,25 @@ export class MeshRelay {
     if (forgotAbandoned) this.pushPeers();
     this.fireOffline(sessions, now);
 
+    // Each expiry is merged into its notices first, so a sweep that expires many items tells each
+    // target one notice per peer, not one per item.
+    const told = new Map<string, { device: string; name: string }>();
     for (const item of this.store.expiredQueue(now - L.queueLifetimeMs)) {
       this.store.dropQueueItem(item.sid, item.cur);
       const m = this.store.getMessage(item.id)!;
-      const sender = this.connFor(this.store.getSession(m.sender));
+      const senderRow = this.store.getSession(m.sender);
+      const sender = this.connFor(senderRow);
       const rcpt = this.store.getSession(item.sid)!;
-      if (sender) this.emit(sender, { t: "receipt", id: item.id, to: this.address(rcpt), status: "expired" });
+      const to = this.address(rcpt);
+      // The per-id receipt stays for an online sender: a client that predates the notice reads it.
+      if (sender) this.emit(sender, { t: "receipt", id: item.id, to, status: "expired" });
+      this.noteExpired(item, rcpt, to, senderRow, now, told);
     }
+    for (const t of told.values()) {
+      const c = this.connFor(this.liveSession(t.device, t.name));
+      if (c) this.sendExpired(c, t.device, t.name, now);
+    }
+    this.store.pruneExpiries(now - RETENTION_MS);
     this.store.pruneMessages(now - L.queueLifetimeMs);
     this.store.pruneRetired(now - L.queueLifetimeMs);
     this.store.pruneJtis(now);
@@ -553,6 +566,7 @@ export class MeshRelay {
     }
     this.pushPeer(row);
     this.sendHeld(conn, row.sid, now);
+    this.sendExpired(conn, row.device, row.name, now);
   }
 
   /**
@@ -1009,6 +1023,63 @@ export class MeshRelay {
     }
   }
 
+  /**
+   * Merges one expired queue item into the notices it owes (SPEC section 7): the sender's, naming
+   * the recipient, and the recipient's, naming the sender. A CI notice owes only the recipient's
+   * (`from` `ci`): its sender is not a session. The sender is the session that holds the sender's
+   * sid now, under its current name: the one that sent it, renamed or not, or a later process of
+   * that session that came back under its sid (only its own device may, SPEC section 8), whose
+   * history the ids are in. Once the relay has forgotten the sid, it is the send frame's `from`,
+   * which the relay checked against the session when it took the message.
+   */
+  private noteExpired(item: QueueItem, rcpt: SessionRow, to: string, sender: SessionRow | undefined, now: number, told: Map<string, { device: string; name: string }>): void {
+    let from = "ci";
+    if (item.kind === "msg") {
+      const f = sender === undefined ? (JSON.parse(item.msg) as SendFrame).from : { device: sender.device, session: sender.name };
+      from = this.addressAt(f.device, f.session);
+      this.mergeExpiry(f.device, f.session, "sender", to, item, now, told);
+    }
+    this.mergeExpiry(rcpt.device, rcpt.name, "recipient", from, item, now, told);
+  }
+
+  private mergeExpiry(device: string, name: string, role: ExpiryRow["role"], peer: string, item: QueueItem, now: number, told: Map<string, { device: string; name: string }>): void {
+    // A row past the retention that no sweep has pruned yet (a relay that was down) starts over.
+    const kept = this.store.getExpiry(device, name, role, peer);
+    const row = kept !== undefined && kept.at > now - RETENTION_MS ? kept : { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
+    // A sender's row keeps the first ids to expire; `count` goes on past them. A retried message
+    // queued twice for one recipient is named once.
+    if (role === "sender" && row.ids.length < EXPIRED_IDS_MAX && !row.ids.includes(item.id)) row.ids.push(item.id);
+    this.store.putExpiry({
+      ...row,
+      count: row.count + 1,
+      bytes: row.bytes + item.bytes,
+      first: Math.min(row.first, item.queuedAt),
+      last: Math.max(row.last, item.queuedAt),
+      at: now,
+    });
+    told.set(JSON.stringify([device, name]), { device, name });
+  }
+
+  /**
+   * Sends a session the expiry notices kept for its device and name, and deletes them: from the
+   * sweep that made them when it is connected, else after its next `ready`. One past the
+   * retention that the sweep has not reached yet is dropped.
+   */
+  private sendExpired(conn: Conn, device: string, name: string, now: number): void {
+    for (const row of this.store.expiriesFor(device, name)) {
+      this.store.deleteExpiry(row.device, row.name, row.role, row.peer);
+      if (row.at <= now - RETENTION_MS) continue;
+      const span = { count: row.count, first: row.first, last: row.last };
+      if (row.role === "sender") this.emit(conn, { t: "notice", kind: "expired", role: "sender", to: row.peer, ids: row.ids, bytes: row.bytes, ...span });
+      else this.emit(conn, { t: "notice", kind: "expired", role: "recipient", from: row.peer, ...span });
+    }
+  }
+
+  /** The session that holds `name` on `device` now, if any (a tombstone holds no name). */
+  private liveSession(device: string, name: string): SessionRow | undefined {
+    return this.store.sessionsOf(device).find((s) => s.ended === null && s.name === name);
+  }
+
   private bye(conn: Conn, st: ConnState, s: SessionRow, ended: boolean, now: number): void {
     this.shut(conn, st, CLOSE.bye, "bye");
     if (!ended) return this.goOffline(s);
@@ -1116,6 +1187,7 @@ export class MeshRelay {
       this.forget(s, now);
     }
     this.store.dropQueueFrom(device);
+    this.store.dropExpiriesOf(device);
     this.store.dropChunksFrom(device);
     this.blobUsed = undefined;
     this.store.deleteCiRules(device);
@@ -1611,7 +1683,12 @@ export class MeshRelay {
 
   /** A session's address, `name@device`, with the device name from the current roster. */
   private address(s: SessionRow): string {
-    return `${s.name}@${this.roster().devices.find((d) => d.id === s.device)!.name}`;
+    return this.addressAt(s.device, s.name);
+  }
+
+  /** The address of session `name` on the device with id `device`, which the roster lists. */
+  private addressAt(device: string, name: string): string {
+    return `${name}@${this.roster().devices.find((d) => d.id === device)!.name}`;
   }
 
   /** The live session at `name@device`, or the `sent` status for an address that has none. */

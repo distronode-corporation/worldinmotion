@@ -5,6 +5,7 @@
 import type {
   BucketRow,
   ChunkRow,
+  ExpiryRow,
   ForkRow,
   HistoryRow,
   IdleRow,
@@ -27,6 +28,10 @@ const copy = <T>(row: T): T => ({ ...row });
 
 // Session ids, room names, lease keys and blob ids never contain a space, so pair keys are unambiguous.
 const pair = (a: string, b: string | number): string => `${a} ${b}`;
+
+// A device name and a session name hold no space, but an address may hold anything a roster
+// allows, so the expiry key is JSON, which no two different tuples share.
+const expiryKey = (device: string, name: string, role: string, peer: string): string => JSON.stringify([device, name, role, peer]);
 
 /** An in-memory `MeshStore` for tests and for embedding a relay that needs no durability. */
 export class MemoryStore implements MeshStore {
@@ -52,6 +57,7 @@ export class MemoryStore implements MeshStore {
   private readonly ciRuleRows = new Map<string, { tags: string[]; gitlab: boolean }>();
   private readonly jtis = new Map<string, number>();
   private readonly retired = new Map<string, { device: string; at: number }>();
+  private readonly expiries = new Map<string, ExpiryRow>();
 
   rosterHead(): number {
     // Rosters are stored only as the next seq of an unbroken chain from 1.
@@ -264,6 +270,35 @@ export class MemoryStore implements MeshStore {
 
   pruneIdle(now: number): void {
     for (const [k, row] of this.idle) if (row.exp <= now) this.idle.delete(k);
+  }
+
+  getExpiry(device: string, name: string, role: ExpiryRow["role"], peer: string): ExpiryRow | undefined {
+    const row = this.expiries.get(expiryKey(device, name, role, peer));
+    return row && { ...row, ids: [...row.ids] };
+  }
+
+  putExpiry(row: ExpiryRow): void {
+    this.expiries.set(expiryKey(row.device, row.name, row.role, row.peer), { ...row, ids: [...row.ids] });
+  }
+
+  expiriesFor(device: string, name: string): ExpiryRow[] {
+    return [...this.expiries.values()]
+      .filter((r) => r.device === device && r.name === name)
+      // Senders first, then by peer in code unit order, as SQL orders text.
+      .sort((a, b) => Number(a.role === "recipient") - Number(b.role === "recipient") || Number(a.peer > b.peer) - Number(a.peer < b.peer))
+      .map((r) => ({ ...r, ids: [...r.ids] }));
+  }
+
+  deleteExpiry(device: string, name: string, role: ExpiryRow["role"], peer: string): void {
+    this.expiries.delete(expiryKey(device, name, role, peer));
+  }
+
+  dropExpiriesOf(device: string): void {
+    for (const [k, row] of this.expiries) if (row.device === device) this.expiries.delete(k);
+  }
+
+  pruneExpiries(before: number): void {
+    for (const [k, row] of this.expiries) if (row.at <= before) this.expiries.delete(k);
   }
 
   getBucket(bkey: string): BucketRow | undefined {

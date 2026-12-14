@@ -33,6 +33,7 @@ export { Rendezvous, type RdvGetAnswer, type RdvOutcome, type RdvPut } from "./r
 export { dropMesh, meshCount, migrate, SCHEMA_VERSION, SqlStore, type SqlDb, type SqlValue } from "./sql-store.ts";
 export type {
   BucketRow,
+  ExpiryRow,
   ForkRow,
   IdleRow,
   InviteRow,

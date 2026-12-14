@@ -56,6 +56,17 @@ describe("receipts in history", () => {
     expect((await h.query({ limit: 2, receipts: true })).map((e) => e.id)).toEqual([inbound.id, c.id]);
   });
 
+  it("finds which of some ids this session sent, in one pass, and none for none", async () => {
+    const h = new History(join(await scratch("sentamong"), "history.jsonl"), () => 0);
+    const [a, b, c] = [out(1), out(2), out(3)];
+    const inbound: HistoryEntry = { dir: "in", peer: "b@two", device: "D", id: ulid(5), kind: "msg", at: 5, text: "in" };
+    for (const e of [a, b, inbound, c]) await h.append(e);
+    expect(await h.sentAmong([])).toEqual(new Set());
+    // An inbound id is not one it sent; an id it never saw is not found.
+    expect(await h.sentAmong([a.id, inbound.id, ulid(9)])).toEqual(new Set([a.id]));
+    expect(await h.sentAmong([c.id])).toEqual(new Set([c.id]));
+  });
+
   it("are read from a point on, which a rotation resets, with a line still being written left for later", async () => {
     const h = new History(join(await scratch("rcptfrom"), "history.jsonl"), () => 0);
     expect(await h.size()).toBe(0);

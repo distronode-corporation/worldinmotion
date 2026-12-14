@@ -59,6 +59,7 @@ import { npxSetup, type Relaunch } from "./npxsetup.ts";
 import { loadCiRules, pinRule, updateCiRules, type CiPins, type CiRule } from "./cirules.ts";
 import { bakedDsn, CRASH_REPORTS_FILE, CrashReporter, forcedOff, readConsent } from "./crash.ts";
 import { droppedCount, droppedLine, droppedPath, LEGACY_BOXES_FILE, legacyBoxesLine, refusesLegacy, setLegacyBoxes } from "./legacyboxes.ts";
+import { EXPIRED_COUNT_FILE, expiredCounts, expiredStatusLine } from "./expired.ts";
 import { selfTest } from "./selftest.ts";
 
 export const VERSION = "1.2.1";
@@ -376,6 +377,7 @@ class Ctx {
       cwd: this.io.cwd,
       ...(notifier === undefined ? {} : { notifier }),
       legacyBoxesPath: pathJoin(this.home.root, LEGACY_BOXES_FILE),
+      expiredCountPath: pathJoin(this.home.root, EXPIRED_COUNT_FILE),
       // A claim of an offline session's name is only ever asked for (design.md, taking a session back).
       ...(this.args.flags.get("take") === true || (this.env["WIM_TAKE"] === "1" && this.env["WIM_NAME"] === name) ? { take: true } : {}),
     };
@@ -2910,6 +2912,8 @@ async function status(ctx: Ctx): Promise<number> {
     // Shown once there is a count to show: refusing is the default from 1.0, and a count of none is no news.
     const dropped = await droppedCount(droppedPath(setting));
     if (dropped > 0) ctx.io.out(droppedLine(dropped));
+    const expired = expiredStatusLine(await expiredCounts(pathJoin(ctx.home.root, EXPIRED_COUNT_FILE)));
+    if (expired !== undefined) ctx.io.out(expired);
     if (meshes.length === 0) ctx.io.out("It is in no mesh yet: `wim mesh create --relay <url>` makes one, or `wim join <code>` joins one with an invite.");
     for (const m of meshes) for (const line of meshStatus(m)) ctx.io.out(line);
   }

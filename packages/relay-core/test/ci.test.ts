@@ -372,6 +372,22 @@ describe.each(KINDS)("CI senders at the relay (%s store)", (kind) => {
     expect(s.h.store.queueCount(s.deploys.sid, "ci")).toBe(0);
   });
 
+  it("tells only the recipient when CI notices expire: their sender is not a session", async () => {
+    const s = setup(kind);
+    s.h.drop(s.deploys.conn);
+    const first = s.h.now;
+    await post(s.h, gitlab(s));
+    s.h.now += 1000;
+    await post(s.h, gitlab(s));
+    s.h.advance(LIMITS.queueLifetimeMs);
+    expect(s.h.store.expiriesFor(s.laptop.id, "deploys")).toMatchObject([{ role: "recipient", peer: "ci", ids: [], count: 2 }]);
+    expect(s.h.store.expiriesFor(s.admin.id, "root")).toEqual([]);
+    expect(s.root.conn.of("notice")).toEqual([]);
+    // The session comes back with its resume secret, as the CI session's process does.
+    const back = new Client(s.h, s.laptop, "deploys", { sid: s.deploys.sid, resume: s.deploys.resume });
+    expect(back.connect().filter((f) => f["t"] === "notice")).toEqual([{ t: "notice", kind: "expired", role: "recipient", from: "ci", count: 2, first, last: first + 1000 }]);
+  });
+
   it("keeps an abandoned session while a notice waits for it, as for a message", async () => {
     const s = setup(kind);
     s.h.drop(s.deploys.conn);

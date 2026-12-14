@@ -36386,20 +36386,20 @@ var require_ms = __commonJS({
     function fmtLong(ms) {
       var msAbs = Math.abs(ms);
       if (msAbs >= d5) {
-        return plural3(ms, msAbs, d5, "day");
+        return plural4(ms, msAbs, d5, "day");
       }
       if (msAbs >= h6) {
-        return plural3(ms, msAbs, h6, "hour");
+        return plural4(ms, msAbs, h6, "hour");
       }
       if (msAbs >= m4) {
-        return plural3(ms, msAbs, m4, "minute");
+        return plural4(ms, msAbs, m4, "minute");
       }
       if (msAbs >= s3) {
-        return plural3(ms, msAbs, s3, "second");
+        return plural4(ms, msAbs, s3, "second");
       }
       return ms + " ms";
     }
-    function plural3(ms, msAbs, n3, name) {
+    function plural4(ms, msAbs, n3, name) {
       var isPlural = msAbs >= n3 * 1.5;
       return Math.round(ms / n3) + " " + name + (isPlural ? "s" : "");
     }
@@ -41938,12 +41938,12 @@ var init_fetch_blob = __esm({
         const { size } = this;
         let relativeStart = start3 < 0 ? Math.max(size + start3, 0) : Math.min(start3, size);
         let relativeEnd = end2 < 0 ? Math.max(size + end2, 0) : Math.min(end2, size);
-        const span = Math.max(relativeEnd - relativeStart, 0);
+        const span2 = Math.max(relativeEnd - relativeStart, 0);
         const parts = this.#parts;
         const blobParts = [];
         let added = 0;
         for (const part of parts) {
-          if (added >= span) {
+          if (added >= span2) {
             break;
           }
           const size2 = ArrayBuffer.isView(part) ? part.byteLength : part.size;
@@ -41965,7 +41965,7 @@ var init_fetch_blob = __esm({
           }
         }
         const blob = new Blob2([], { type: String(type).toLowerCase() });
-        blob.#size = span;
+        blob.#size = span2;
         blob.#parts = blobParts;
         return blob;
       }
@@ -74385,8 +74385,8 @@ var error43 = () => {
       case "not_multiple_of":
         return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
       case "unrecognized_keys": {
-        const plural3 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural3} inv\xE1lida${plural3}: ${joinValues(issue2.keys, ", ")}`;
+        const plural4 = issue2.keys.length > 1 ? "s" : "";
+        return `Chave${plural4} inv\xE1lida${plural4}: ${joinValues(issue2.keys, ", ")}`;
       }
       case "invalid_key":
         return `Entrada inv\xE1lida n${translateOriginWithArticle(issue2.origin, "definite")}`;
@@ -74530,8 +74530,8 @@ var error44 = () => {
       case "not_multiple_of":
         return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
       case "unrecognized_keys": {
-        const plural3 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural3} inv\xE1lida${plural3}: ${joinValues(issue2.keys, ", ")}`;
+        const plural4 = issue2.keys.length > 1 ? "s" : "";
+        return `Chave${plural4} inv\xE1lida${plural4}: ${joinValues(issue2.keys, ", ")}`;
       }
       case "invalid_key":
         return `Entrada inv\xE1lida n${translateOriginWithArticle(issue2.origin, "definite")}`;
@@ -90235,7 +90235,7 @@ function knownIdleWhy(why) {
   const parsed2 = idleWhySchema.safeParse(why);
   return parsed2.success ? parsed2.data : void 0;
 }
-var noticeFrameSchema = external_exports.looseObject({
+var idleNoticeFrameSchema = external_exports.looseObject({
   t: external_exports.literal("notice"),
   kind: external_exports.literal("idle"),
   of: sessionAddressSchema,
@@ -90246,6 +90246,32 @@ var noticeFrameSchema = external_exports.looseObject({
    */
   why: external_exports.string().min(1).max(64).optional()
 });
+var EXPIRED_IDS_MAX = 50;
+var queueTimeSchema = timeSchema.max(864e13);
+var expiredFields = {
+  t: external_exports.literal("notice"),
+  kind: external_exports.literal("expired"),
+  /** How many queued items expired, at least the ids named. */
+  count: external_exports.int().min(1),
+  /** When the first and the last of them were queued. */
+  first: queueTimeSchema,
+  last: queueTimeSchema
+};
+var inOrder = (f7) => f7.first <= f7.last;
+var expiredSenderNoticeSchema = external_exports.looseObject({
+  ...expiredFields,
+  role: external_exports.literal("sender"),
+  to: sessionAddressSchema,
+  ids: external_exports.array(ulidSchema).min(1).max(EXPIRED_IDS_MAX),
+  bytes: external_exports.int().min(0)
+}).refine((f7) => inOrder(f7) && f7.count >= f7.ids.length);
+var expiredRecipientNoticeSchema = external_exports.looseObject({
+  ...expiredFields,
+  role: external_exports.literal("recipient"),
+  from: external_exports.union([sessionAddressSchema, external_exports.literal("ci")])
+}).refine(inOrder);
+var expiredNoticeFrameSchema = external_exports.discriminatedUnion("role", [expiredSenderNoticeSchema, expiredRecipientNoticeSchema]);
+var noticeFrameSchema = external_exports.discriminatedUnion("kind", [idleNoticeFrameSchema, expiredNoticeFrameSchema]);
 var idleArmedFrameSchema = external_exports.looseObject({ t: external_exports.literal("idle.armed"), of: sessionAddressSchema, exp: timeSchema });
 var chainPage = external_exports.array(rosterSchema).min(1).max(LIMITS.rosterPageMax);
 var rosterFrameSchema = external_exports.looseObject({ t: external_exports.literal("roster"), chain: chainPage, more: external_exports.boolean() });
@@ -94176,6 +94202,17 @@ var History = class {
     });
     return found2;
   }
+  /** Which of `ids` this session sent (entries `out`), in one pass that stops once every one is found. */
+  async sentAmong(ids) {
+    const want = new Set(ids);
+    const found2 = /* @__PURE__ */ new Set();
+    if (want.size === 0) return found2;
+    await this.scan((entry) => {
+      if (entry.dir === "out" && want.has(entry.id)) found2.add(entry.id);
+      return found2.size === want.size;
+    });
+    return found2;
+  }
   /** Visits entries (and receipts, to `receipt`) newest first, damaged lines skipped, until `visit` returns true. */
   async scan(visit3, receipt = () => void 0) {
     const files = [...(await this.rotated()).map((n3) => join5(dirname3(this.path), n3)), this.path];
@@ -95314,6 +95351,47 @@ function skippedNote(noPrekey) {
 }
 function refusedLine(noPrekey) {
   return `refused: no current prekey for ${noPrekey.join(", ")} (a v0.1 client, or offline for over 48 hours), and this device refuses v0.1 boxes, so nothing was sent. It goes once that device is online with a current client; \`wim legacy-boxes\` shows the setting.`;
+}
+
+// src/expired.ts
+var EXPIRED_LABEL = "relay notice (metadata only)";
+var EXPIRED_COUNT_FILE = "relay-expired";
+var plural2 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
+function span(first, last) {
+  return first === last ? `queued ${clock(first)}` : `queued ${clock(first)} to ${clock(last)}`;
+}
+function expiredLine(f7) {
+  if (f7.role === "sender") {
+    const more = f7.count > f7.ids.length ? `, the first ${f7.ids.length} of them` : "";
+    return `${EXPIRED_LABEL}: ${plural2(f7.count, "message", "messages")} to ${f7.to} expired unread in the relay queue (${span(f7.first, f7.last)}; ${f7.bytes} bytes; ids ${f7.ids.join(", ")}${more}). They were not delivered; send again if they still matter.`;
+  }
+  const from = f7.from === "ci" ? "CI senders" : f7.from;
+  return `${EXPIRED_LABEL}: ${plural2(f7.count, "item", "items")} from ${from} expired in the relay queue while this session was away (${span(f7.first, f7.last)}). Their text never reached this device.`;
+}
+async function expiredCounts(path2) {
+  const [a5, b5] = (await readText(path2) ?? "").trim().split(" ");
+  const n3 = (v) => {
+    const x2 = Number(v ?? "0");
+    return Number.isSafeInteger(x2) && x2 >= 0 ? x2 : 0;
+  };
+  return { sent: n3(a5), received: n3(b5) };
+}
+function countExpired(path2, role, count, env4) {
+  return withLock(
+    `${path2}.lock`,
+    async () => {
+      const c5 = await expiredCounts(path2);
+      if (role === "sender") c5.sent += count;
+      else c5.received += count;
+      await writeAtomic(path2, `${c5.sent} ${c5.received}
+`, env4);
+    },
+    env4
+  );
+}
+function expiredStatusLine(c5) {
+  if (c5.sent === 0 && c5.received === 0) return void 0;
+  return `Queued items that expired unread (relay notices, metadata only): ${c5.sent} sent from this device's sessions, ${c5.received} sent to them.`;
 }
 
 // src/prekeys.ts
@@ -96479,6 +96557,7 @@ var PARKED_MAX = 64;
 var SENT_IDS_MAX = 4096;
 var RECEIPTS_MAX = 1024;
 var RECEIPT_LOOKUPS_MAX = 4;
+var EXPIRED_SEEN_MAX = 256;
 var RECEIPT_SKEW_MS = 5 * 6e4;
 var ANSWER_KEEP_MS = 5 * 6e4;
 var GROUP = (to) => to.some((a5) => a5 === "*" || isRoom(a5));
@@ -96600,6 +96679,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   gotCards;
   /** Sender devices already told about once: a message this device could no longer read. */
   unreadable = /* @__PURE__ */ new Set();
+  /** Expiry notices taken by this run, by role, peer and span, so one the relay sends twice is shown once. */
+  expiredSeen = /* @__PURE__ */ new Set();
   /** Sender devices already told about once: a message dropped for its v0.1 box. */
   legacyTold = /* @__PURE__ */ new Set();
   stopped = false;
@@ -97102,7 +97183,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
         this.onReceipt(f7);
         return;
       case "notice":
-        void this.idleNotice(f7.of, knownIdleWhy(f7.why)).catch((e6) => this.log(`wim: notice: ${e6.message}`));
+        if (f7.kind === "expired") this.inbound = this.inbound.then(() => this.expiredNotice(f7)).catch((e6) => this.log(`wim: notice: ${e6.message}`));
+        else void this.idleNotice(f7.of, knownIdleWhy(f7.why)).catch((e6) => this.log(`wim: notice: ${e6.message}`));
         return;
       case "error":
         if (f7.ref === "notify_idle") this.inbound = this.inbound.then(() => this.armRefused(f7)).catch((e6) => this.log(`wim: watches: ${e6.message}`));
@@ -97787,6 +97869,29 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.watchNotice(watch2.of, `${watch2.of} is now idle (or has ended).`, device?.id, !wakes, { of: watch2.of, end: "idle", until: watch2.until, ...why === void 0 ? {} : { why } });
   }
   /**
+   * The relay's notice of queued items that expired unread (SPEC section 7). Relay-authored and
+   * advisory like a receipt (SECURITY-MODEL section 6.8): it is shown under a fixed label as a
+   * quiet notice, so it never starts an agent turn (the agent sees it at its next inbox or hook),
+   * and counted for `wim status`. A sender's ids that this session sent are marked `expired` in
+   * its receipts, as the per-id receipt does for an online sender; an id it did not send is
+   * ignored. Taken once per role, peer and span.
+   */
+  async expiredNotice(f7) {
+    const peer = f7.role === "sender" ? f7.to : f7.from;
+    const key3 = JSON.stringify([f7.role, peer, f7.first, f7.last, f7.count]);
+    if (this.expiredSeen.has(key3)) return;
+    this.expiredSeen.add(key3);
+    if (this.expiredSeen.size > EXPIRED_SEEN_MAX) this.expiredSeen.delete(this.expiredSeen.values().next().value);
+    this.emit("expired", f7);
+    if (f7.role === "sender") {
+      const unknown2 = f7.ids.filter((id3) => !this.sentIds.has(id3));
+      const sent2 = await this.history.sentAmong(unknown2);
+      for (const id3 of f7.ids) if (this.sentIds.has(id3) || sent2.has(id3)) this.takeReceipt({ id: id3, to: f7.to, status: "expired" });
+    }
+    if (this.o.expiredCountPath !== void 0) await countExpired(this.o.expiredCountPath, f7.role, f7.count, this.o.env).catch((e6) => this.log(`wim: expired count: ${e6.message}`));
+    await this.notice(peer, expiredLine(f7));
+  }
+  /**
    * Whether an idle notice about `device` (the device the armed address `from` names) may start a
    * turn (SECURITY-MODEL 7.3, "Finished notices count"): the person trusts that device now, the
    * loop breaker does not pause it, and the breaker admits one more notice wake from it, which it
@@ -97901,6 +98006,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** A receipt for a message this session sent: kept for `send --wait` (the newest RECEIPTS_MAX ids), told, recorded. */
   takeReceipt(f7) {
     const list4 = this.receipts.get(f7.id) ?? [];
+    if (f7.status === "expired" && list4.some((r6) => r6.to === f7.to && r6.status === "expired")) return;
     list4.push({ to: f7.to, status: f7.status });
     this.receipts.delete(f7.id);
     this.receipts.set(f7.id, list4);
@@ -130622,6 +130728,10 @@ async function runEvents(d5) {
     peers2 = diff("peer", shownRows(s3.knownPeers()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
   });
   s3.on("receipt", (f7) => emit("receipt", { id: f7.id, to: f7.to, status: f7.status }));
+  s3.on(
+    "expired",
+    (f7) => emit("expired", f7.role === "sender" ? { role: f7.role, to: f7.to, ids: f7.ids, count: f7.count, bytes: f7.bytes, first: f7.first, last: f7.last } : { role: f7.role, from: f7.from, count: f7.count, first: f7.first, last: f7.last })
+  );
   s3.on("breaker", (b5) => breaker2(b5));
   await follow(true);
   forgotten = await hideList.read();
@@ -132722,10 +132832,10 @@ function wakeKind(i6, config2, paused) {
   if (typeof device !== "string" || device === "" || !isTrusted(config2, device) || paused.has(device)) return void 0;
   return i6.kind === "notice" ? "notice" : "message";
 }
-var plural2 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
+var plural3 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
 function wakeText(messages, notices = 0) {
-  const m4 = plural2(messages, "message from another AI session", "messages from other AI sessions");
-  const n3 = plural2(notices, "notice this session asked for", "notices this session asked for");
+  const m4 = plural3(messages, "message from another AI session", "messages from other AI sessions");
+  const n3 = plural3(notices, "notice this session asked for", "notices this session asked for");
   const what = notices === 0 ? m4 : messages === 0 ? n3 : `${m4} and ${n3}`;
   const one2 = messages + notices === 1;
   return `${what} ${one2 ? "is" : "are"} waiting in worldinmotion. Call the worldinmotion inbox tool to read ${one2 ? "it" : "them"}.`;
@@ -132978,7 +133088,7 @@ var PUBLIC = {
     input: external_exports.object({ all: external_exports.boolean().optional(), probe: external_exports.boolean().optional(), timeout_s: external_exports.number().int().min(PROBE3.minS).max(PROBE3.mcpMaxS).optional() })
   },
   send: {
-    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
+    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: external_exports.object({ to: To2, text: external_exports.string().optional(), reply_to: external_exports.string().optional(), notify_when_idle: external_exports.boolean().optional() })
   },
   ask: {
@@ -141234,8 +141344,8 @@ function derefWeakRef(ref2) {
 // ../../node_modules/@sentry/core/build/esm/tracing/utils.js
 var SCOPE_ON_START_SPAN_FIELD = "_sentryScope";
 var ISOLATION_SCOPE_ON_START_SPAN_FIELD = "_sentryIsolationScope";
-function getCapturedScopesOnSpan(span) {
-  const spanWithScopes = span;
+function getCapturedScopesOnSpan(span2) {
+  const spanWithScopes = span2;
   return {
     scope: spanWithScopes[SCOPE_ON_START_SPAN_FIELD],
     isolationScope: derefWeakRef(spanWithScopes[ISOLATION_SCOPE_ON_START_SPAN_FIELD])
@@ -141396,10 +141506,10 @@ function _getSpanForScope(scope) {
 }
 
 // ../../node_modules/@sentry/core/build/esm/utils/spanUtils.js
-function spanToTraceContext(span) {
-  const { spanId, traceId: trace_id, isRemote } = span.spanContext();
-  const parent_span_id = isRemote ? spanId : spanToStaticSpanJSON(span).parent_span_id;
-  const scope = getCapturedScopesOnSpan(span).scope;
+function spanToTraceContext(span2) {
+  const { spanId, traceId: trace_id, isRemote } = span2.spanContext();
+  const parent_span_id = isRemote ? spanId : spanToStaticSpanJSON(span2).parent_span_id;
+  const scope = getCapturedScopesOnSpan(span2).scope;
   return {
     parent_span_id,
     span_id: isRemote ? scope?.getPropagationContext().propagationSpanId || generateSpanId() : spanId,
@@ -141425,17 +141535,17 @@ function spanTimeInputToSeconds(input2) {
 function ensureTimestampInSeconds(timestamp) {
   return timestamp > 9999999999 ? timestamp / 1e3 : timestamp;
 }
-function spanToStaticSpanJSON(span) {
-  if (spanIsSentrySpan(span)) return span.getStaticSpanJSON();
-  const { spanId: span_id, traceId: trace_id } = span.spanContext();
-  if (spanIsOpenTelemetrySdkTraceBaseSpan(span)) {
-    const { attributes, startTime, name, endTime, status: status3, links } = span;
+function spanToStaticSpanJSON(span2) {
+  if (spanIsSentrySpan(span2)) return span2.getStaticSpanJSON();
+  const { spanId: span_id, traceId: trace_id } = span2.spanContext();
+  if (spanIsOpenTelemetrySdkTraceBaseSpan(span2)) {
+    const { attributes, startTime, name, endTime, status: status3, links } = span2;
     return {
       span_id,
       trace_id,
       data: attributes,
       description: name,
-      parent_span_id: getOtelParentSpanId(span),
+      parent_span_id: getOtelParentSpanId(span2),
       start_timestamp: spanTimeInputToSeconds(startTime),
       timestamp: spanTimeInputToSeconds(endTime) || void 0,
       status: getStatusMessage(status3),
@@ -141452,8 +141562,8 @@ function spanToStaticSpanJSON(span) {
     data: {}
   };
 }
-function getOtelParentSpanId(span) {
-  return "parentSpanId" in span ? span.parentSpanId : "parentSpanContext" in span ? span.parentSpanContext?.spanId : void 0;
+function getOtelParentSpanId(span2) {
+  return "parentSpanId" in span2 ? span2.parentSpanId : "parentSpanContext" in span2 ? span2.parentSpanContext?.spanId : void 0;
 }
 function streamedSpanJsonToSerializedSpan(spanJson) {
   return {
@@ -141466,15 +141576,15 @@ function streamedSpanJsonToSerializedSpan(spanJson) {
     }))
   };
 }
-function spanIsOpenTelemetrySdkTraceBaseSpan(span) {
-  const castSpan = span;
+function spanIsOpenTelemetrySdkTraceBaseSpan(span2) {
+  const castSpan = span2;
   return !!castSpan.attributes && !!castSpan.startTime && !!castSpan.name && !!castSpan.endTime && !!castSpan.status;
 }
-function spanIsSentrySpan(span) {
-  return typeof span.getSpanJSON === "function";
+function spanIsSentrySpan(span2) {
+  return typeof span2.getSpanJSON === "function";
 }
-function spanIsSampled(span) {
-  const { traceFlags } = span.spanContext();
+function spanIsSampled(span2) {
+  const { traceFlags } = span2.spanContext();
   return traceFlags === 1;
 }
 function getStatusMessage(status3) {
@@ -141484,8 +141594,8 @@ function getStatusMessage(status3) {
 }
 var ROOT_SPAN_FIELD = "_sentryRootSpan";
 var getRootSpan = INTERNAL_getSegmentSpan;
-function INTERNAL_getSegmentSpan(span) {
-  return span[ROOT_SPAN_FIELD] || span;
+function INTERNAL_getSegmentSpan(span2) {
+  return span2[ROOT_SPAN_FIELD] || span2;
 }
 function getActiveSpan(scope) {
   const carrier = getMainCarrier();
@@ -141505,23 +141615,23 @@ function hasSpansEnabled(maybeOptions) {
 function logIgnoredSpan(droppedSpan) {
   debug.log(`Ignoring span ${droppedSpan.op} - ${droppedSpan.description} because it matches \`ignoreSpans\`.`);
 }
-function shouldIgnoreSpan(span, ignoreSpans) {
+function shouldIgnoreSpan(span2, ignoreSpans) {
   if (!ignoreSpans?.length) return false;
   for (const pattern of ignoreSpans) {
     if (isStringOrRegExp(pattern)) {
-      if (span.description && isMatchingPattern(span.description, pattern)) {
-        DEBUG_BUILD && logIgnoredSpan(span);
+      if (span2.description && isMatchingPattern(span2.description, pattern)) {
+        DEBUG_BUILD && logIgnoredSpan(span2);
         return true;
       }
       continue;
     }
     const hasAttributes = !!pattern.attributes && Object.keys(pattern.attributes).length > 0;
     if (!pattern.name && !pattern.op && !hasAttributes) continue;
-    const nameMatches = pattern.name ? span.description && isMatchingPattern(span.description, pattern.name) : true;
-    const opMatches = pattern.op ? span.op && isMatchingPattern(span.op, pattern.op) : true;
-    const attrsMatch = pattern.attributes ? Object.entries(pattern.attributes).every(([key3, valuePattern]) => _matchesAttributeValue(span.attributes?.[key3], valuePattern)) : true;
+    const nameMatches = pattern.name ? span2.description && isMatchingPattern(span2.description, pattern.name) : true;
+    const opMatches = pattern.op ? span2.op && isMatchingPattern(span2.op, pattern.op) : true;
+    const attrsMatch = pattern.attributes ? Object.entries(pattern.attributes).every(([key3, valuePattern]) => _matchesAttributeValue(span2.attributes?.[key3], valuePattern)) : true;
     if (nameMatches && opMatches && attrsMatch) {
-      DEBUG_BUILD && logIgnoredSpan(span);
+      DEBUG_BUILD && logIgnoredSpan(span2);
       return true;
     }
   }
@@ -141536,7 +141646,7 @@ function reparentChildSpans(spans, dropSpan) {
   const droppedSpanParentId = dropSpan.parent_span_id;
   const droppedSpanId = dropSpan.span_id;
   if (!droppedSpanParentId) return;
-  for (const span of spans) if (span.parent_span_id === droppedSpanId) span.parent_span_id = droppedSpanParentId;
+  for (const span2 of spans) if (span2.parent_span_id === droppedSpanId) span2.parent_span_id = droppedSpanParentId;
 }
 function isStringOrRegExp(value3) {
   return typeof value3 === "string" || value3 instanceof RegExp;
@@ -141579,7 +141689,7 @@ function setupIntegration(client, integration, integrationIndex) {
   }
   ["processSpan", "processSegmentSpan"].forEach((hook2) => {
     const callback = integration[hook2];
-    if (typeof callback === "function") client.on(hook2, (span) => callback.call(integration, span, client));
+    if (typeof callback === "function") client.on(hook2, (span2) => callback.call(integration, span2, client));
   });
   DEBUG_BUILD && debug.log(`Integration installed: ${integration.name}`);
 }
@@ -141589,8 +141699,8 @@ var DEFAULT_ENVIRONMENT = "production";
 
 // ../../node_modules/@sentry/core/build/esm/tracing/sentryNonRecordingSpan.js
 var NON_RECORDING_SPAN_FIELD = /* @__PURE__ */ Symbol.for("sentry.nonRecordingSpan");
-function spanIsNonRecordingSpan(span) {
-  return !!span && span[NON_RECORDING_SPAN_FIELD] === true;
+function spanIsNonRecordingSpan(span2) {
+  return !!span2 && span2[NON_RECORDING_SPAN_FIELD] === true;
 }
 
 // ../../node_modules/@sentry/core/build/esm/tracing/dynamicSamplingContext.js
@@ -141613,10 +141723,10 @@ function getDynamicSamplingContextFromScope(client, scope) {
   const propagationContext = scope.getPropagationContext();
   return propagationContext.dsc || getDynamicSamplingContextFromClient(propagationContext.traceId, client);
 }
-function getDynamicSamplingContextFromSpan(span) {
+function getDynamicSamplingContextFromSpan(span2) {
   const client = getClient();
   if (!client) return {};
-  const rootSpan = getRootSpan(span);
+  const rootSpan = getRootSpan(span2);
   const rootSpanJson = spanToStaticSpanJSON(rootSpan);
   const rootSpanAttributes = rootSpanJson.data;
   const traceState = rootSpan.spanContext().traceState;
@@ -141641,7 +141751,7 @@ function getDynamicSamplingContextFromSpan(span) {
   const traceStateDsc = traceState?.get("sentry.dsc");
   const dscOnTraceState = traceStateDsc && baggageHeaderToDynamicSamplingContext(traceStateDsc);
   if (dscOnTraceState) return applyLocalSampleRateToDsc(dscOnTraceState);
-  const dsc = getDynamicSamplingContextFromClient(span.spanContext().traceId, client);
+  const dsc = getDynamicSamplingContextFromClient(span2.spanContext().traceId, client);
   const source2 = rootSpanAttributes[ug];
   const name = rootSpanJson.description;
   if (source2 !== "url" && name) dsc.transaction = name;
@@ -141724,16 +141834,16 @@ function applySdkMetadataToEvent(event, sdkProcessingMetadata) {
     ...sdkProcessingMetadata
   };
 }
-function applySpanToEvent(event, span) {
+function applySpanToEvent(event, span2) {
   event.contexts = {
-    trace: spanToTraceContext(span),
+    trace: spanToTraceContext(span2),
     ...event.contexts
   };
   event.sdkProcessingMetadata = {
-    dynamicSamplingContext: getDynamicSamplingContextFromSpan(span),
+    dynamicSamplingContext: getDynamicSamplingContextFromSpan(span2),
     ...event.sdkProcessingMetadata
   };
-  const rootSpan = getRootSpan(span);
+  const rootSpan = getRootSpan(span2);
   const transactionName = spanToStaticSpanJSON(rootSpan).description;
   if (transactionName && !event.transaction && event.type === "transaction") event.transaction = transactionName;
 }
@@ -141763,23 +141873,23 @@ function recover(message4, error64, fallback2) {
 function isStaticBeforeSendSpanCallback(callback) {
   return !!callback && typeof callback === "function" && "_static" in callback && !!callback._static;
 }
-function applyBeforeSendSpanCallback(span, beforeSendSpan) {
-  return safeCallback(DEBUG_BUILD ? "The `beforeSendSpan` callback threw an error, sending the span unmodified:" : "", () => beforeSendSpan(span), () => span) || span;
+function applyBeforeSendSpanCallback(span2, beforeSendSpan) {
+  return safeCallback(DEBUG_BUILD ? "The `beforeSendSpan` callback threw an error, sending the span unmodified:" : "", () => beforeSendSpan(span2), () => span2) || span2;
 }
 
 // ../../node_modules/@sentry/core/build/esm/tracing/spans/spanJsonToStreamedSpan.js
-function spanJsonToSerializedStreamedSpan(span) {
+function spanJsonToSerializedStreamedSpan(span2) {
   const streamedSpan = {
-    trace_id: span.trace_id,
-    span_id: span.span_id,
-    parent_span_id: span.parent_span_id,
-    name: span.description || "",
-    start_timestamp: span.start_timestamp,
-    end_timestamp: span.timestamp,
-    status: !span.status || span.status === "ok" || span.status === "cancelled" ? "ok" : "error",
+    trace_id: span2.trace_id,
+    span_id: span2.span_id,
+    parent_span_id: span2.parent_span_id,
+    name: span2.description || "",
+    start_timestamp: span2.start_timestamp,
+    end_timestamp: span2.timestamp,
+    status: !span2.status || span2.status === "ok" || span2.status === "cancelled" ? "ok" : "error",
     is_segment: false,
-    attributes: { ...span.data },
-    links: span.links
+    attributes: { ...span2.data },
+    links: span2.links
   };
   return streamedSpanJsonToSerializedSpan(streamedSpan);
 }
@@ -142213,8 +142323,8 @@ function prepareEvent(options, event, hint, scope, client, isolationScope) {
   const attachments = [...hint.attachments || [], ...data.attachments];
   if (attachments.length) hint.attachments = attachments;
   applyScopeDataToEvent(prepared, data);
-  const span = getActiveSpan(finalScope);
-  if (span) applySpanToEvent(prepared, span);
+  const span2 = getActiveSpan(finalScope);
+  if (span2) applySpanToEvent(prepared, span2);
   applyEscapedErrorSpanToEvent(prepared, hint, finalScope);
   const eventProcessors = [...clientEventProcessors, ...data.eventProcessors];
   const isTransaction = event.type === "transaction";
@@ -142298,10 +142408,10 @@ function normalizeEvent(event, depth, maxBreadth) {
     normalized.contexts.trace = event.contexts.trace;
     if (event.contexts.trace.data) normalized.contexts.trace.data = normalize(event.contexts.trace.data, depth, maxBreadth);
   }
-  if (event.spans) normalized.spans = event.spans.map((span) => {
+  if (event.spans) normalized.spans = event.spans.map((span2) => {
     return {
-      ...span,
-      ...span.data && { data: normalize(span.data, depth, maxBreadth) }
+      ...span2,
+      ...span2.data && { data: normalize(span2.data, depth, maxBreadth) }
     };
   });
   if (event.contexts?.flags && normalized.contexts) normalized.contexts.flags = normalize(event.contexts.flags, 3, maxBreadth);
@@ -142338,8 +142448,8 @@ function extractGenAiSpansFromEvent(event, client) {
   if (event.type !== "transaction" || !event.spans?.length || !event.sdkProcessingMetadata?.hasGenAiSpans || hasSpanStreamingEnabled(client)) return;
   const genAiSpans = [];
   const remainingSpans = [];
-  for (const span of event.spans) if (span.op?.startsWith("gen_ai.")) genAiSpans.push(spanJsonToSerializedStreamedSpan(span));
-  else remainingSpans.push(span);
+  for (const span2 of event.spans) if (span2.op?.startsWith("gen_ai.")) genAiSpans.push(spanJsonToSerializedStreamedSpan(span2));
+  else remainingSpans.push(span2);
   if (genAiSpans.length === 0) return;
   event.spans = remainingSpans;
   return createSpanContainerItem(genAiSpans, client);
@@ -142501,27 +142611,27 @@ function convertTransactionEventToSpanJson(event) {
     is_segment: true
   };
 }
-function convertSpanJsonToTransactionEvent(span) {
+function convertSpanJsonToTransactionEvent(span2) {
   return {
     type: "transaction",
-    timestamp: span.timestamp,
-    start_timestamp: span.start_timestamp,
-    transaction: span.description,
+    timestamp: span2.timestamp,
+    start_timestamp: span2.start_timestamp,
+    transaction: span2.description,
     contexts: { trace: {
-      trace_id: span.trace_id,
-      span_id: span.span_id,
-      parent_span_id: span.parent_span_id,
-      op: span.op,
-      status: span.status,
-      origin: span.origin,
-      links: span.links,
+      trace_id: span2.trace_id,
+      span_id: span2.span_id,
+      parent_span_id: span2.parent_span_id,
+      op: span2.op,
+      status: span2.status,
+      origin: span2.origin,
+      links: span2.links,
       data: {
-        ...span.data,
-        ...span.profile_id && { [Jb]: span.profile_id },
-        ...span.exclusive_time && { [yb]: span.exclusive_time }
+        ...span2.data,
+        ...span2.profile_id && { [Jb]: span2.profile_id },
+        ...span2.exclusive_time && { [yb]: span2.exclusive_time }
       }
     } },
-    measurements: span.measurements
+    measurements: span2.measurements
   };
 }
 
@@ -143216,17 +143326,17 @@ function processBeforeSend(options, event, hint, onDrop, onIgnoredSpans) {
       if (processedEvent.spans) {
         const processedSpans = [];
         const initialSpans = processedEvent.spans;
-        for (const span of initialSpans) {
+        for (const span2 of initialSpans) {
           if (ignoreSpans?.length && shouldIgnoreSpan({
-            description: span.description,
-            op: span.op,
-            attributes: span.data
+            description: span2.description,
+            op: span2.op,
+            attributes: span2.data
           }, ignoreSpans)) {
-            reparentChildSpans(initialSpans, span);
+            reparentChildSpans(initialSpans, span2);
             continue;
           }
-          if (beforeSendSpan) processedSpans.push(applyBeforeSendSpanCallback(span, beforeSendSpan));
-          else processedSpans.push(span);
+          if (beforeSendSpan) processedSpans.push(applyBeforeSendSpanCallback(span2, beforeSendSpan));
+          else processedSpans.push(span2);
         }
         onIgnoredSpans(initialSpans.length - processedSpans.length);
         processedEvent.spans = processedSpans;
@@ -143661,13 +143771,22 @@ var MeshRelay = class {
     }
     if (forgotAbandoned) this.pushPeers();
     this.fireOffline(sessions, now);
+    const told = /* @__PURE__ */ new Map();
     for (const item of this.store.expiredQueue(now - L.queueLifetimeMs)) {
       this.store.dropQueueItem(item.sid, item.cur);
       const m4 = this.store.getMessage(item.id);
-      const sender = this.connFor(this.store.getSession(m4.sender));
+      const senderRow = this.store.getSession(m4.sender);
+      const sender = this.connFor(senderRow);
       const rcpt = this.store.getSession(item.sid);
-      if (sender) this.emit(sender, { t: "receipt", id: item.id, to: this.address(rcpt), status: "expired" });
+      const to = this.address(rcpt);
+      if (sender) this.emit(sender, { t: "receipt", id: item.id, to, status: "expired" });
+      this.noteExpired(item, rcpt, to, senderRow, now, told);
     }
+    for (const t2 of told.values()) {
+      const c5 = this.connFor(this.liveSession(t2.device, t2.name));
+      if (c5) this.sendExpired(c5, t2.device, t2.name, now);
+    }
+    this.store.pruneExpiries(now - RETENTION_MS);
     this.store.pruneMessages(now - L.queueLifetimeMs);
     this.store.pruneRetired(now - L.queueLifetimeMs);
     this.store.pruneJtis(now);
@@ -143859,6 +143978,7 @@ var MeshRelay = class {
     }
     this.pushPeer(row2);
     this.sendHeld(conn, row2.sid, now);
+    this.sendExpired(conn, row2.device, row2.name, now);
   }
   /**
    * Finds or creates the session an `auth` claims (SPEC section 8, names). Returns the row to
@@ -144252,6 +144372,56 @@ var MeshRelay = class {
       if (row2.exp > now) this.emit(conn, { t: "notice", kind: "idle", of: this.address(this.store.getSession(row2.target)), why: row2.fired });
     }
   }
+  /**
+   * Merges one expired queue item into the notices it owes (SPEC section 7): the sender's, naming
+   * the recipient, and the recipient's, naming the sender. A CI notice owes only the recipient's
+   * (`from` `ci`): its sender is not a session. The sender is the session that holds the sender's
+   * sid now, under its current name: the one that sent it, renamed or not, or a later process of
+   * that session that came back under its sid (only its own device may, SPEC section 8), whose
+   * history the ids are in. Once the relay has forgotten the sid, it is the send frame's `from`,
+   * which the relay checked against the session when it took the message.
+   */
+  noteExpired(item, rcpt, to, sender, now, told) {
+    let from = "ci";
+    if (item.kind === "msg") {
+      const f7 = sender === void 0 ? JSON.parse(item.msg).from : { device: sender.device, session: sender.name };
+      from = this.addressAt(f7.device, f7.session);
+      this.mergeExpiry(f7.device, f7.session, "sender", to, item, now, told);
+    }
+    this.mergeExpiry(rcpt.device, rcpt.name, "recipient", from, item, now, told);
+  }
+  mergeExpiry(device, name, role, peer, item, now, told) {
+    const kept = this.store.getExpiry(device, name, role, peer);
+    const row2 = kept !== void 0 && kept.at > now - RETENTION_MS ? kept : { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
+    if (role === "sender" && row2.ids.length < EXPIRED_IDS_MAX && !row2.ids.includes(item.id)) row2.ids.push(item.id);
+    this.store.putExpiry({
+      ...row2,
+      count: row2.count + 1,
+      bytes: row2.bytes + item.bytes,
+      first: Math.min(row2.first, item.queuedAt),
+      last: Math.max(row2.last, item.queuedAt),
+      at: now
+    });
+    told.set(JSON.stringify([device, name]), { device, name });
+  }
+  /**
+   * Sends a session the expiry notices kept for its device and name, and deletes them: from the
+   * sweep that made them when it is connected, else after its next `ready`. One past the
+   * retention that the sweep has not reached yet is dropped.
+   */
+  sendExpired(conn, device, name, now) {
+    for (const row2 of this.store.expiriesFor(device, name)) {
+      this.store.deleteExpiry(row2.device, row2.name, row2.role, row2.peer);
+      if (row2.at <= now - RETENTION_MS) continue;
+      const span2 = { count: row2.count, first: row2.first, last: row2.last };
+      if (row2.role === "sender") this.emit(conn, { t: "notice", kind: "expired", role: "sender", to: row2.peer, ids: row2.ids, bytes: row2.bytes, ...span2 });
+      else this.emit(conn, { t: "notice", kind: "expired", role: "recipient", from: row2.peer, ...span2 });
+    }
+  }
+  /** The session that holds `name` on `device` now, if any (a tombstone holds no name). */
+  liveSession(device, name) {
+    return this.store.sessionsOf(device).find((s3) => s3.ended === null && s3.name === name);
+  }
   bye(conn, st, s3, ended3, now) {
     this.shut(conn, st, CLOSE.bye, "bye");
     if (!ended3) return this.goOffline(s3);
@@ -144343,6 +144513,7 @@ var MeshRelay = class {
       this.forget(s3, now);
     }
     this.store.dropQueueFrom(device);
+    this.store.dropExpiriesOf(device);
     this.store.dropChunksFrom(device);
     this.blobUsed = void 0;
     this.store.deleteCiRules(device);
@@ -144754,7 +144925,11 @@ var MeshRelay = class {
   }
   /** A session's address, `name@device`, with the device name from the current roster. */
   address(s3) {
-    return `${s3.name}@${this.roster().devices.find((d5) => d5.id === s3.device).name}`;
+    return this.addressAt(s3.device, s3.name);
+  }
+  /** The address of session `name` on the device with id `device`, which the roster lists. */
+  addressAt(device, name) {
+    return `${name}@${this.roster().devices.find((d5) => d5.id === device).name}`;
   }
   /** The live session at `name@device`, or the `sent` status for an address that has none. */
   resolve(address) {
@@ -145093,6 +145268,17 @@ var MIGRATIONS = [
         PRIMARY KEY (mesh, sid))`,
       `CREATE INDEX retired_sids_age ON retired_sids (mesh, at)`
     ]
+  },
+  // Notices of queued items that expired unread (SPEC section 7). Additive, so its reader stays 1:
+  // an older relay never reads the table, and tells only an online sender, by receipt, as it did.
+  {
+    reader: 1,
+    sql: [
+      `CREATE TABLE expiry_notices (mesh TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
+        peer TEXT NOT NULL, ids TEXT NOT NULL, count INTEGER NOT NULL, bytes INTEGER NOT NULL, first INTEGER NOT NULL,
+        last INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mesh, device, name, role, peer))`,
+      `CREATE INDEX expiry_notices_age ON expiry_notices (mesh, at)`
+    ]
   }
 ];
 var SCHEMA_VERSION = MIGRATIONS.length;
@@ -145170,6 +145356,19 @@ var toIdle = (r6) => ({
   fired: strOrNull(r6["fired"])
 });
 var IDLE_COLS = "sub, target, exp, fired";
+var toExpiry = (r6) => ({
+  device: str2(r6["device"]),
+  name: str2(r6["name"]),
+  role: str2(r6["role"]),
+  peer: str2(r6["peer"]),
+  ids: JSON.parse(str2(r6["ids"])),
+  count: num(r6["count"]),
+  bytes: num(r6["bytes"]),
+  first: num(r6["first"]),
+  last: num(r6["last"]),
+  at: num(r6["at"])
+});
+var EXPIRY_COLS = "device, name, role, peer, ids, count, bytes, first, last, at";
 var toHistory = (r6) => ({ room: str2(r6["room"]), cur: num(r6["cur"]), at: num(r6["at"]), msg: str2(r6["msg"]) });
 var toLease = (r6) => ({
   key: str2(r6["lkey"]),
@@ -145451,6 +145650,39 @@ var SqlStore = class {
   }
   pruneIdle(now) {
     this.run("DELETE FROM idle WHERE mesh = ? AND exp <= ?", now);
+  }
+  getExpiry(device, name, role, peer) {
+    const r6 = this.one(`SELECT ${EXPIRY_COLS} FROM expiry_notices WHERE mesh = ? AND device = ? AND name = ? AND role = ? AND peer = ?`, device, name, role, peer);
+    return r6 && toExpiry(r6);
+  }
+  putExpiry(row2) {
+    this.run(
+      `INSERT INTO expiry_notices (mesh, ${EXPIRY_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (mesh, device, name, role, peer) DO UPDATE SET ids = excluded.ids, count = excluded.count,
+        bytes = excluded.bytes, first = excluded.first, last = excluded.last, at = excluded.at`,
+      row2.device,
+      row2.name,
+      row2.role,
+      row2.peer,
+      JSON.stringify(row2.ids),
+      row2.count,
+      row2.bytes,
+      row2.first,
+      row2.last,
+      row2.at
+    );
+  }
+  expiriesFor(device, name) {
+    return this.all(`SELECT ${EXPIRY_COLS} FROM expiry_notices WHERE mesh = ? AND device = ? AND name = ? ORDER BY role DESC, peer`, device, name).map(toExpiry);
+  }
+  deleteExpiry(device, name, role, peer) {
+    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND device = ? AND name = ? AND role = ? AND peer = ?", device, name, role, peer);
+  }
+  dropExpiriesOf(device) {
+    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND device = ?", device);
+  }
+  pruneExpiries(before) {
+    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND at <= ?", before);
   }
   getBucket(bkey) {
     const r6 = this.one("SELECT bkey, tokens, at FROM buckets WHERE mesh = ? AND bkey = ?", bkey);
@@ -147083,6 +147315,7 @@ var Ctx = class {
       cwd: this.io.cwd,
       ...notifier === void 0 ? {} : { notifier },
       legacyBoxesPath: pathJoin(this.home.root, LEGACY_BOXES_FILE),
+      expiredCountPath: pathJoin(this.home.root, EXPIRED_COUNT_FILE),
       // A claim of an offline session's name is only ever asked for (design.md, taking a session back).
       ...this.args.flags.get("take") === true || this.env["WIM_TAKE"] === "1" && this.env["WIM_NAME"] === name ? { take: true } : {}
     };
@@ -149030,6 +149263,8 @@ async function status2(ctx) {
     ctx.io.out(`${legacyBoxesLine(refuse2)}.`);
     const dropped = await droppedCount(droppedPath(setting));
     if (dropped > 0) ctx.io.out(droppedLine(dropped));
+    const expired = expiredStatusLine(await expiredCounts(pathJoin(ctx.home.root, EXPIRED_COUNT_FILE)));
+    if (expired !== void 0) ctx.io.out(expired);
     if (meshes.length === 0) ctx.io.out("It is in no mesh yet: `wim mesh create --relay <url>` makes one, or `wim join <code>` joins one with an invite.");
     for (const m4 of meshes) for (const line of meshStatus(m4)) ctx.io.out(line);
   }

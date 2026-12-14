@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Limits, SqlDb, SqlValue } from "@worldinmotion/relay-core";
+import { RETENTION_MS, type Limits, type SqlDb, type SqlValue } from "@worldinmotion/relay-core";
 
 type Row = Record<string, SqlValue>;
 
@@ -53,6 +53,8 @@ export function nextStoreDue(db: SqlDb, mesh: string, L: Limits): number | undef
     // A forgotten sid's binding goes with the same cutoff as the messages (SPEC section 8).
     ["SELECT MIN(at) + ? AS due FROM retired_sids WHERE mesh = ?", Q, mesh],
     ["SELECT MIN(exp) AS due FROM idle WHERE mesh = ?", mesh],
+    // An expiry notice nobody came back for lapses at the retention after it last changed.
+    ["SELECT MIN(at) + ? AS due FROM expiry_notices WHERE mesh = ?", RETENTION_MS, mesh],
     // A session offline with a notice armed on it fires that notice once it has been offline the
     // grace period (a fired notice waits for its subscriber's `ready`, and lapses at `exp` above).
     [

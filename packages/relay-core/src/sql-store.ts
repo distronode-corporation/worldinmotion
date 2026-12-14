@@ -5,6 +5,7 @@
 import type {
   BucketRow,
   ChunkRow,
+  ExpiryRow,
   ForkRow,
   HistoryRow,
   IdleRow,
@@ -150,6 +151,17 @@ const MIGRATIONS: { reader: number; sql: string[] }[] = [
       `CREATE INDEX retired_sids_age ON retired_sids (mesh, at)`,
     ],
   },
+  // Notices of queued items that expired unread (SPEC section 7). Additive, so its reader stays 1:
+  // an older relay never reads the table, and tells only an online sender, by receipt, as it did.
+  {
+    reader: 1,
+    sql: [
+      `CREATE TABLE expiry_notices (mesh TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
+        peer TEXT NOT NULL, ids TEXT NOT NULL, count INTEGER NOT NULL, bytes INTEGER NOT NULL, first INTEGER NOT NULL,
+        last INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mesh, device, name, role, peer))`,
+      `CREATE INDEX expiry_notices_age ON expiry_notices (mesh, at)`,
+    ],
+  },
 ];
 
 /** The schema version this code writes. */
@@ -248,6 +260,19 @@ const toIdle = (r: SqlRow): IdleRow => ({
   fired: strOrNull(r["fired"]) as IdleRow["fired"],
 });
 const IDLE_COLS = "sub, target, exp, fired";
+const toExpiry = (r: SqlRow): ExpiryRow => ({
+  device: str(r["device"]),
+  name: str(r["name"]),
+  role: str(r["role"]) as ExpiryRow["role"],
+  peer: str(r["peer"]),
+  ids: JSON.parse(str(r["ids"])) as string[],
+  count: num(r["count"]),
+  bytes: num(r["bytes"]),
+  first: num(r["first"]),
+  last: num(r["last"]),
+  at: num(r["at"]),
+});
+const EXPIRY_COLS = "device, name, role, peer, ids, count, bytes, first, last, at";
 const toHistory = (r: SqlRow): HistoryRow => ({ room: str(r["room"]), cur: num(r["cur"]), at: num(r["at"]), msg: str(r["msg"]) });
 const toLease = (r: SqlRow): LeaseRow => ({
   key: str(r["lkey"]),
@@ -585,6 +610,46 @@ export class SqlStore implements MeshStore {
 
   pruneIdle(now: number): void {
     this.run("DELETE FROM idle WHERE mesh = ? AND exp <= ?", now);
+  }
+
+  getExpiry(device: string, name: string, role: ExpiryRow["role"], peer: string): ExpiryRow | undefined {
+    const r = this.one(`SELECT ${EXPIRY_COLS} FROM expiry_notices WHERE mesh = ? AND device = ? AND name = ? AND role = ? AND peer = ?`, device, name, role, peer);
+    return r && toExpiry(r);
+  }
+
+  putExpiry(row: ExpiryRow): void {
+    this.run(
+      `INSERT INTO expiry_notices (mesh, ${EXPIRY_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (mesh, device, name, role, peer) DO UPDATE SET ids = excluded.ids, count = excluded.count,
+        bytes = excluded.bytes, first = excluded.first, last = excluded.last, at = excluded.at`,
+      row.device,
+      row.name,
+      row.role,
+      row.peer,
+      JSON.stringify(row.ids),
+      row.count,
+      row.bytes,
+      row.first,
+      row.last,
+      row.at,
+    );
+  }
+
+  expiriesFor(device: string, name: string): ExpiryRow[] {
+    // `recipient` sorts after `sender` backwards, so senders come first by descending role.
+    return this.all(`SELECT ${EXPIRY_COLS} FROM expiry_notices WHERE mesh = ? AND device = ? AND name = ? ORDER BY role DESC, peer`, device, name).map(toExpiry);
+  }
+
+  deleteExpiry(device: string, name: string, role: ExpiryRow["role"], peer: string): void {
+    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND device = ? AND name = ? AND role = ? AND peer = ?", device, name, role, peer);
+  }
+
+  dropExpiriesOf(device: string): void {
+    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND device = ?", device);
+  }
+
+  pruneExpiries(before: number): void {
+    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND at <= ?", before);
   }
 
   getBucket(bkey: string): BucketRow | undefined {
