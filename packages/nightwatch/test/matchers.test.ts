@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { classify, matches, parseMatcher, type Alert, type Rule } from "../src/matchers.ts";
+import { classify, matches, nestedRepeat, parseMatcher, type Alert, type Rule } from "../src/matchers.ts";
 
 const alert = (labels: Record<string, string>, extra: Partial<Alert> = {}): Alert => ({
   key: "k",
@@ -35,6 +35,16 @@ describe("parseMatcher", () => {
 });
 
 describe("matches", () => {
+  it("refuses a regex that repeats a repeating group, and keeps the ordinary shapes", () => {
+    for (const re of ["(a+)+", "(\\d*,)*", "((a)+)+", "(?:a|b+){2,}", "(x[a-z]?)+", "(a{2,})*", "(a+){10}", "([\\]x]+)+"]) {
+      expect(nestedRepeat(re), re).toBe(true);
+    }
+    for (const re of ["(ab)+", "api|web", "[(a+)]+", "\\(a+\\)+", "(?:prod|staging)-[0-9]+", "(a+)", "(a+){1}", "(?<n>a)+", "x+(y)?"]) {
+      expect(nestedRepeat(re), re).toBe(false);
+    }
+    expect(() => parseMatcher('x=~"(a+)+"')).toThrow('"x=~\\"(a+)+\\"": the regular expression repeats a group that itself repeats, which can take exponential time; rewrite it without the nesting');
+  });
+
   it("anchors a regex to the whole value, as Prometheus does", () => {
     const m = parseMatcher('alertname=~"Disk"');
     expect(matches(m, { alertname: "Disk" })).toBe(true);

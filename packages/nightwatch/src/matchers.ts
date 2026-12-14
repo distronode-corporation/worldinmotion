@@ -31,6 +31,35 @@ export type Rule = { match: Matcher[]; minValue?: number; class: AlertClass; sou
 
 const MATCHER = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"\s*$/;
 
+/**
+ * Whether a regular expression repeats a group that itself repeats (`(a+)+`, `(\d*,)*`): the shape
+ * that backtracks for exponential time on a near miss. JavaScript has no bounded-time engine, and
+ * a matcher runs on every alert of every pass, so this shape is refused when the config is read.
+ */
+export function nestedRepeat(re: string): boolean {
+  const groups: boolean[] = [];
+  let inner = false;
+  for (let i = 0; i < re.length; i++) {
+    const c = re[i]!;
+    if (c === "\\") {
+      i++;
+    } else if (c === "[") {
+      // A class is one atom: skip to its closing bracket, past escapes.
+      for (i++; i < re.length && re[i] !== "]"; i++) if (re[i] === "\\") i++;
+    } else if (c === "(") {
+      groups.push(inner);
+      inner = false;
+    } else if (c === ")") {
+      const repeated = /^(?:[*+]|\{\d*,\d*\}|\{\d{2,}\}|\{[2-9]\})/.test(re.slice(i + 1));
+      if (repeated && inner) return true;
+      inner = groups.pop()! || inner || repeated;
+    } else if (c === "*" || c === "+" || c === "{" || (c === "?" && re[i - 1] !== "(")) {
+      inner = true;
+    }
+  }
+  return false;
+}
+
 /** Parses one matcher, or throws an Error saying what is wrong with it. */
 export function parseMatcher(text: string): Matcher {
   const m = MATCHER.exec(text);
@@ -45,6 +74,7 @@ export function parseMatcher(text: string): Matcher {
     } catch (error) {
       throw new Error(`${JSON.stringify(text)}: the regular expression does not compile (${(error as Error).message})`);
     }
+    if (nestedRepeat(value)) throw new Error(`${JSON.stringify(text)}: the regular expression repeats a group that itself repeats, which can take exponential time; rewrite it without the nesting`);
     return { label, op, value, re };
   }
   return { label, op, value };

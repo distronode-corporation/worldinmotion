@@ -181,7 +181,10 @@ Secrets are resolved once, when `run` starts: one that no source holds stops it 
 
 Each `match` entry is a Prometheus label matcher: `name="value"`, `name!="value"`, `name=~"regex"`
 or `name!~"regex"`. A regular expression matches the whole value, as in Prometheus, and a missing
-label reads as the empty string. `minValue` also requires the alert's value to be at least that;
+label reads as the empty string. JavaScript's engine, unlike Prometheus's RE2, can take
+exponential time on some patterns, so a regular expression that repeats a group which itself
+repeats (`(a+)+`, `(x,?)*`) is refused when the config is read; write such a pattern without the
+nesting. Overlapping alternatives inside a repeat (`(a|a)*`) are not detected: keep them out. `minValue` also requires the alert's value to be at least that;
 `sources` limits a rule to the sources it names.
 
 ## What happens to an alert
