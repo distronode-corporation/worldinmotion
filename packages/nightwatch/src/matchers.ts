@@ -37,6 +37,9 @@ export const MATCH_VALUE_MAX = 4096;
 /** At most this many unbounded repeats (`*`, `+`, `{n,}`) in one regular expression. */
 export const UNBOUNDED_MAX = 2;
 
+/** Groups nest at most this deep, which keeps the check's own recursion far from the stack limit. */
+export const DEPTH_MAX = 32;
+
 /**
  * The bounds on how many ways a regular expression has to match one value, which is how long a
  * backtracking engine can take on a near miss. Each `?` or `{n,m}` multiplies the ways by its
@@ -100,6 +103,7 @@ class Shape {
   private unbounded = 0;
   private ways = 1;
   private atoms = 0;
+  private depth = 0;
   private readonly re: string;
 
   constructor(re: string) {
@@ -171,7 +175,9 @@ class Shape {
       else if (re.startsWith("(?<", this.i)) this.i = re.indexOf(">", this.i) + 1;
       else if (re.startsWith("(?", this.i)) throw new Refused("it uses a group modifier, which Prometheus's RE2 does not support");
       else this.i++;
+      if (++this.depth > DEPTH_MAX) throw new Refused(`it nests groups more than ${DEPTH_MAX} deep`);
       const inner = this.alternation();
+      this.depth--;
       this.i++;
       return inner;
     }
@@ -209,8 +215,8 @@ export function regexRisk(re: string): string | undefined {
     new Shape(re).check();
     return undefined;
   } catch (error) {
-    if (error instanceof Refused) return error.message;
-    throw error;
+    // Shape throws only Refused: with groups capped at DEPTH_MAX, its recursion cannot overflow the stack.
+    return (error as Refused).message;
   }
 }
 

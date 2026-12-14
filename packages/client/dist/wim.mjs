@@ -92948,6 +92948,7 @@ var CLASSES = ["wake", "agent-confirm", "morning", "ignore"];
 var MATCHER = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"\s*$/;
 var MATCH_VALUE_MAX = 4096;
 var UNBOUNDED_MAX = 2;
+var DEPTH_MAX = 32;
 var CHOICES_MAX = 2 ** 22;
 var WAYS_MAX = 2 ** 26;
 var Refused = class extends Error {
@@ -92977,6 +92978,7 @@ var Shape = class {
   unbounded = 0;
   ways = 1;
   atoms = 0;
+  depth = 0;
   re;
   constructor(re) {
     this.re = re;
@@ -93039,7 +93041,9 @@ var Shape = class {
       else if (re.startsWith("(?<", this.i)) this.i = re.indexOf(">", this.i) + 1;
       else if (re.startsWith("(?", this.i)) throw new Refused("it uses a group modifier, which Prometheus's RE2 does not support");
       else this.i++;
+      if (++this.depth > DEPTH_MAX) throw new Refused(`it nests groups more than ${DEPTH_MAX} deep`);
       const inner = this.alternation();
+      this.depth--;
       this.i++;
       return inner;
     }
@@ -93067,8 +93071,7 @@ function regexRisk(re) {
     new Shape(re).check();
     return void 0;
   } catch (error64) {
-    if (error64 instanceof Refused) return error64.message;
-    throw error64;
+    return error64.message;
   }
 }
 function parseMatcher(text2) {

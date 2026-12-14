@@ -201,7 +201,9 @@ matcher and the shape:
 - too many ways to match one value in all: the optional parts (`?`), ranges (`{n,m}`) and
   overlapping alternatives multiplied together, beside the unbounded repeats (`.{0,64}` four
   times, or `a?` twenty times then `a` twenty times, is refused; `.*-?.*` and `.{0,1024}.*x` are not);
-- lookarounds and backreferences, which Prometheus's RE2 does not support either.
+- lookarounds, backreferences and group modifiers such as `(?i:...)`, which Prometheus's RE2
+  does not support either;
+- groups nested more than 32 deep.
 
 A regular expression is matched against at most the first 4096 characters of a value, and every
 source already cuts label values to 128 characters. On a 128-character value, every shape the

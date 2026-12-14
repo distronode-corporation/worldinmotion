@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { classify, MATCH_VALUE_MAX, matches, parseMatcher, regexRisk, type Alert, type Rule } from "../src/matchers.ts";
+import { classify, DEPTH_MAX, MATCH_VALUE_MAX, matches, parseMatcher, regexRisk, type Alert, type Rule } from "../src/matchers.ts";
 
 const alert = (labels: Record<string, string>, extra: Partial<Alert> = {}): Alert => ({
   key: "k",
@@ -54,6 +54,14 @@ describe("matches", () => {
     for (const re of [".*-?prod", ".*-?.*", "a?".repeat(16) + "a".repeat(16), "(?:a|aa)x", ".{0,1024}.*x"]) expect(regexRisk(re), re).toBeUndefined();
     for (const re of ["(?=a)a", "(?!a)b", "(?<=a)b", "(?<!a)b"]) expect(regexRisk(re), re).toBe("it uses a lookaround, which Prometheus's RE2 does not support");
     for (const re of ["(a)\\1", "(?<n>a)\\k<n>"]) expect(regexRisk(re), re).toMatch(/^it uses a backreference/);
+    // Escapes are read as the character they stand for, so two spellings of one character overlap.
+    for (const re of ["\\d+-\\w+", "\\p{L}+x", "(?:\\cJ|\\cK)+", "(?:\\ud83d\\ude00|\\u{1F601})+"]) expect(regexRisk(re), re).toBeUndefined();
+    for (const re of ["(?:\\cJ|\\n)+", "(?:\\ud83d\\ude00|\\u{1F600})+"]) expect(regexRisk(re), re).toMatch(/^it repeats an alternation/);
+    expect(regexRisk("(?i:a)")).toBe("it uses a group modifier, which Prometheus's RE2 does not support");
+    // Deep nesting is refused before the check's recursion could overflow the stack (3000 levels did).
+    const nest = (n: number): string => "(".repeat(n) + "a" + ")".repeat(n);
+    expect(regexRisk(nest(DEPTH_MAX))).toBeUndefined();
+    for (const n of [DEPTH_MAX + 1, 3000, 30_000]) expect(regexRisk(nest(n)), String(n)).toBe(`it nests groups more than ${DEPTH_MAX} deep`);
   });
 
   it("refuses at load, or matches a hostile 128-character value within 50 ms, each shape that backtracks", () => {
