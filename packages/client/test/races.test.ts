@@ -189,6 +189,19 @@ describe("busy files on Windows", () => {
     expect(await spool.dismissRelayed()).toEqual({ removed: 1, left: [] });
   });
 
+  it("onDisk lists every item file, the taken ones too, and leaves out a busy or damaged one", async () => {
+    const spool = await Spool.open(join(await scratch("disk"), "spool"), win, 0);
+    for (let i = 1; i <= 3; i++) await spool.write(item(i));
+    await spool.take(2);
+    await fs.writeFile(join(spool.dir, "000000000009.json"), "not an item");
+    const second = join(spool.dir, "000000000002.json");
+    fsOps.sleep = async () => undefined;
+    fsOps.readFile = async (path) => (path === second ? busy() : real.readFile(path));
+    expect((await spool.onDisk()).map((i) => i.id)).toEqual(["01", "03"]);
+    fsOps.readFile = real.readFile;
+    expect((await spool.onDisk()).map((i) => i.id)).toEqual(["01", "02", "03"]);
+  });
+
   it("a session leaves a control request it cannot remove yet for a later pass", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);

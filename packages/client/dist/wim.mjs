@@ -95028,6 +95028,15 @@ var Spool = class _Spool {
    * before an item that is still busy after a moment's wait (Windows), so nothing after it is
    * handed out and taken past it: it comes first on a later call.
    */
+  /** Every item file still in the spool, the taken ones not yet swept included, oldest first. One still busy is left out. */
+  async onDisk() {
+    const out = [];
+    for (const name of await this.names()) {
+      const item = await this.read(join8(this.dir, name));
+      if (item !== BUSY && item !== void 0) out.push(item);
+    }
+    return out;
+  }
   async unread() {
     const after = await this.cursor();
     const out = [];
@@ -97291,12 +97300,13 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /**
    * The plugin marks every item it hands into a turn; only a direct one this session holds (its
-   * `delivered` sent, or still in the spool) is kept, so a stream of room or `*` items, or marks
-   * for ids it never had, cannot push a direct one out of the bounded wait.
+   * `delivered` sent, or its file still in the spool, whether or not the cursor has passed it) is
+   * kept, so a stream of room or `*` items, or marks for ids it never had, cannot push a direct
+   * one out of the bounded wait.
    */
   async directOnly(ids) {
     const unknown2 = ids.filter((id3) => !this.readable.has(id3));
-    const spooled = unknown2.length === 0 ? /* @__PURE__ */ new Set() : new Set((await this.spool.unread()).filter((i6) => i6.direct === true).map((i6) => i6.id));
+    const spooled = unknown2.length === 0 ? /* @__PURE__ */ new Set() : new Set((await this.spool.onDisk()).filter((i6) => i6.direct === true).map((i6) => i6.id));
     return ids.filter((id3) => this.readable.has(id3) || spooled.has(id3));
   }
   /**
@@ -97986,6 +97996,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
         if (item.kind === "notice" || item.device === "") continue;
         if (this.receipt(item.id, "delivered") && item.direct === true) remember(this.readable, item.id);
       }
+      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m4) => m4.id);
+      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
       this.flushReads();
     });
     this.sweeping = run2.catch(() => void 0);
@@ -98002,8 +98014,6 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.ticking = true;
     try {
       await this.sweep();
-      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m4) => m4.id);
-      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
       await this.pruneLeases();
       await this.lapseWatches();
       await this.readPresence();

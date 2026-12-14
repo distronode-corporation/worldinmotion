@@ -185,6 +185,26 @@ describe("read receipts", () => {
     expect(readFrames(relay)).toHaveLength(1);
   });
 
+  it("a mark for an item the cursor passed after the sweep looked is kept until that item is delivered", async () => {
+    const { relay, sender, reader } = await world();
+    const readDir = reader.link["read"] as string;
+    const sent = await sender.send("reader@two", "raced");
+    await unread(reader.s);
+    const [item] = await reader.s.spool.unread();
+    // A sweep that read the cursor just before the plugin moved it: it takes nothing this time.
+    const spool = reader.s.spool as unknown as { sweep: () => Promise<unknown[]> };
+    const real = spool.sweep.bind(spool);
+    spool.sweep = async () => ((spool.sweep = real), []);
+    await fs.writeFile(join(reader.s.files.dir, "spool", "cursor"), itemName(item!.cursor));
+    await fs.writeFile(join(readDir, `${sent.id}.read`), "");
+    await pass(reader.s);
+    expect([...(reader.s as unknown as { readWanted: Set<string> }).readWanted]).toEqual([sent.id]);
+    expect(readFrames(relay)).toHaveLength(0);
+    await pass(reader.s);
+    await until(async () => (await statuses(sender, sent.id)).includes("read"), undefined, "the read receipt");
+    expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
+  });
+
   it("with read_receipts false in mesh.json, no read is sent and the plugin is given no read directory", async () => {
     const { relay, sender, reader } = await world({ optOut: true });
     expect(reader.link["read"]).toBeUndefined();

@@ -1436,12 +1436,13 @@ export class MeshSession extends EventEmitter {
 
   /**
    * The plugin marks every item it hands into a turn; only a direct one this session holds (its
-   * `delivered` sent, or still in the spool) is kept, so a stream of room or `*` items, or marks
-   * for ids it never had, cannot push a direct one out of the bounded wait.
+   * `delivered` sent, or its file still in the spool, whether or not the cursor has passed it) is
+   * kept, so a stream of room or `*` items, or marks for ids it never had, cannot push a direct
+   * one out of the bounded wait.
    */
   private async directOnly(ids: readonly string[]): Promise<string[]> {
     const unknown = ids.filter((id) => !this.readable.has(id));
-    const spooled = unknown.length === 0 ? new Set<string>() : new Set((await this.spool.unread()).filter((i) => i.direct === true).map((i) => i.id));
+    const spooled = unknown.length === 0 ? new Set<string>() : new Set((await this.spool.onDisk()).filter((i) => i.direct === true).map((i) => i.id));
     return ids.filter((id) => this.readable.has(id) || spooled.has(id));
   }
 
@@ -2246,6 +2247,10 @@ export class MeshSession extends EventEmitter {
         if (item.kind === "notice" || item.device === "") continue;
         if (this.receipt(item.id, "delivered") && item.direct === true) remember(this.readable, item.id);
       }
+      // The plugin's marks for items it handed into a turn, taken even when reads are off. Inside
+      // the sweep, so no other sweep moves an item between the spool and `readable` meanwhile.
+      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m) => m.id);
+      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
       this.flushReads();
     });
     this.sweeping = run.catch(() => undefined);
@@ -2265,9 +2270,6 @@ export class MeshSession extends EventEmitter {
     this.ticking = true;
     try {
       await this.sweep();
-      // The plugin's marks for items it handed into a turn; taken even when reads are off.
-      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m) => m.id);
-      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
       await this.pruneLeases();
       await this.lapseWatches();
       await this.readPresence();

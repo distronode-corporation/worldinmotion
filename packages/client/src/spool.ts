@@ -185,6 +185,16 @@ export class Spool {
    * before an item that is still busy after a moment's wait (Windows), so nothing after it is
    * handed out and taken past it: it comes first on a later call.
    */
+  /** Every item file still in the spool, the taken ones not yet swept included, oldest first. One still busy is left out. */
+  async onDisk(): Promise<SpoolItem[]> {
+    const out: SpoolItem[] = [];
+    for (const name of await this.names()) {
+      const item = await this.read(join(this.dir, name));
+      if (item !== BUSY && item !== undefined) out.push(item);
+    }
+    return out;
+  }
+
   async unread(): Promise<SpoolItem[]> {
     const after = await this.cursor();
     const out: SpoolItem[] = [];
