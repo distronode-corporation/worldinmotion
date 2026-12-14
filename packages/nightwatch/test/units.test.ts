@@ -15,6 +15,16 @@ describe("units", () => {
     expect(p).toContain("<key>KeepAlive</key><true/>");
   });
 
+  it("recommends the keychain source first on macOS, in a comment the plist allows", () => {
+    const p = launchdPlist(["wim", "night-watch", "run", "nw.json"], "/l/x.log");
+    expect(p).toContain("<!-- On macOS, list the keychain source first in the config's secrets.");
+    expect(p).toContain('a gsm source needs "gcloud" set to its');
+    const comment = p.slice(p.indexOf("<!--") + 4, p.indexOf("-->"));
+    // XML refuses "--" inside a comment.
+    expect(comment).not.toContain("--");
+    expect(p.indexOf("-->")).toBeLessThan(p.indexOf("<dict>"));
+  });
+
   it("writes a systemd user service with each argument one quoted word", () => {
     expect(systemdWord('a "b" \\ 50% $HOME')).toBe('"a \\"b\\" \\\\ 50%% $$HOME"');
     const u = systemdUnit(["/usr/bin/node", "/w/wim.mjs", "night-watch", "run", "/c/nw.json"]);

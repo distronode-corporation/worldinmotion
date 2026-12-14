@@ -8,6 +8,7 @@
 
 import { parseListen, requireTlsBeyondLoopback } from "@worldinmotion/alerts";
 import { parseJson } from "@worldinmotion/protocol";
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { CLASSES, parseMatcher, type Rule } from "./matchers.ts";
 import { EnvSource, GsmSource, KeychainSource, SECRET_NAME, type RunProgram, type SecretSource } from "./secrets.ts";
@@ -43,6 +44,11 @@ const EnvSourceConfig = z.strictObject({
 const GsmSourceConfig = z.strictObject({
   source: z.literal("gsm"),
   project: z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/, "must be a Google Cloud project id"),
+  /**
+   * gcloud by its absolute path, for a service whose PATH has none (a launch agent's is
+   * /usr/bin:/bin:/usr/sbin:/sbin). Unset, gcloud is looked up on PATH.
+   */
+  gcloud: z.string().refine(isAbsolute, "must be an absolute path (command -v gcloud prints it)").optional(),
 });
 const KeychainSourceConfig = z.strictObject({
   source: z.literal("keychain"),
@@ -247,7 +253,7 @@ export function secretSources(config: Config, env: Record<string, string | undef
       case "env":
         return new EnvSource(env, s.prefix);
       case "gsm":
-        return new GsmSource(s.project, run);
+        return new GsmSource(s.project, run, s.gcloud);
       case "keychain":
         return new KeychainSource(s.service, run, platform);
     }

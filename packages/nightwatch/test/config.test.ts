@@ -216,6 +216,21 @@ describe("secretSources", () => {
     expect(await env!.get("A")).toBe("x");
   });
 
+  it("builds a gsm source that runs gcloud by the absolute path the config gives", async () => {
+    const v = baseConfig();
+    v.secrets = [{ source: "gsm", project: "my-project", gcloud: "/opt/homebrew/bin/gcloud" }];
+    const cmds: string[] = [];
+    const run = (cmd: string) => (cmds.push(cmd), Promise.resolve({ code: 0, stdout: "v", stderr: "" }));
+    expect(await secretSources(parse(v), {}, run)[0]!.get("A")).toBe("v");
+    expect(cmds).toEqual(["/opt/homebrew/bin/gcloud"]);
+  });
+
+  it("refuses a gcloud path that is not absolute", () => {
+    expect(refused({ ...baseConfig(), secrets: [{ source: "gsm", project: "my-project", gcloud: "bin/gcloud" }] })).toBe(
+      "secrets.0.gcloud: must be an absolute path (command -v gcloud prints it)",
+    );
+  });
+
   it("builds a keychain source, which holds nothing off macOS", async () => {
     const v = baseConfig();
     v.secrets = [{ source: "keychain", service: "wim-night-watch" }, { source: "env" }];

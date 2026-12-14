@@ -92,26 +92,30 @@ export function gsmFailure(code: number | null, stderr: string): SourceFailure |
  * Google Cloud Secret Manager through the gcloud CLI, so the person's own gcloud login (or a
  * service account it impersonates) decides access, and no Google library is bundled. gcloud's
  * stderr is never shown: it is read only to tell a secret that does not exist from a read that
- * failed, and why (gsmFailure).
+ * failed, and why (gsmFailure). `gcloud` is its absolute path when the config gives one, else it
+ * is looked up on PATH.
  */
 export class GsmSource implements SecretSource {
   readonly label: string;
   private readonly project: string;
   private readonly run: RunProgram;
+  private readonly gcloud: string | undefined;
 
-  constructor(project: string, run: RunProgram) {
+  constructor(project: string, run: RunProgram, gcloud?: string) {
     this.project = project;
     this.run = run;
+    this.gcloud = gcloud;
     this.label = `gsm project ${project}`;
   }
 
   async get(name: string): Promise<string | undefined | SourceFailure> {
     let res: Awaited<ReturnType<RunProgram>>;
     try {
-      res = await this.run("gcloud", ["secrets", "versions", "access", "latest", `--secret=${name}`, `--project=${this.project}`], "", { timeoutMs: GSM_TIMEOUT_MS });
+      res = await this.run(this.gcloud ?? "gcloud", ["secrets", "versions", "access", "latest", `--secret=${name}`, `--project=${this.project}`], "", { timeoutMs: GSM_TIMEOUT_MS });
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      return new SourceFailure(code === "ENOENT" ? "gcloud is not on PATH" : `gcloud could not be started (${code ?? "unknown error"})`);
+      if (code !== "ENOENT") return new SourceFailure(`gcloud could not be started (${code ?? "unknown error"})`);
+      return new SourceFailure(this.gcloud === undefined ? 'gcloud is not on PATH (give its absolute path as "gcloud" in this gsm source)' : `${this.gcloud} does not exist`);
     }
     if (res.code !== 0) return gsmFailure(res.code, res.stderr);
     const value = res.stdout.trim();

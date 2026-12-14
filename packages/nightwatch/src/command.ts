@@ -473,6 +473,7 @@ function units(configPath: string, flags: NightWatchFlags, deps: NightWatchDeps)
   if (flags.launchd === true) {
     deps.out(launchdPlist(argv, `${deps.home ?? homedir()}/Library/Logs/wim-night-watch.log`));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist and load it with launchctl bootstrap gui/$(id -u) <that file>.");
+    deps.err('wim night-watch: list the keychain source first in secrets. A launch agent\'s PATH has no gcloud: a gsm source needs "gcloud" set to its absolute path (command -v gcloud).');
   } else {
     deps.out(systemdUnit(argv));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/.config/systemd/user/wim-night-watch.service, then systemctl --user enable --now wim-night-watch.");

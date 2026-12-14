@@ -74,12 +74,30 @@ describe("GsmSource", () => {
       expect(got).toBeInstanceOf(SourceFailure);
       return (got as SourceFailure).why;
     };
-    expect(await why()).toBe("gcloud is not on PATH");
+    expect(await why()).toBe('gcloud is not on PATH (give its absolute path as "gcloud" in this gsm source)');
     expect(await why()).toBe("gcloud could not be started (EACCES)");
     expect(await why()).toBe("gcloud could not be started (unknown error)");
     expect(await why()).toBe("gcloud was stopped after 45 s with no answer");
     expect(await why()).toBe("gcloud has no login or application default credentials (run gcloud auth login)");
     expect(await why()).toBe("the gcloud login has expired or needs reauthentication (run gcloud auth login)");
+  });
+
+  it("runs gcloud by the absolute path the config gives, and says when it is not there", async () => {
+    const cmds: string[] = [];
+    const answers: Array<Awaited<ReturnType<RunProgram>> | Error> = [
+      { code: 0, stdout: "value\n", stderr: "" },
+      Object.assign(new Error("spawn /opt/homebrew/bin/gcloud ENOENT"), { code: "ENOENT" }),
+    ];
+    const run: RunProgram = (cmd) => {
+      cmds.push(cmd);
+      const a = answers.shift()!;
+      return a instanceof Error ? Promise.reject(a) : Promise.resolve(a);
+    };
+    const s = new GsmSource("my-project", run, "/opt/homebrew/bin/gcloud");
+    expect(s.label).toBe("gsm project my-project");
+    expect(await s.get("X")).toBe("value");
+    expect(await s.get("X")).toEqual(new SourceFailure("/opt/homebrew/bin/gcloud does not exist"));
+    expect(cmds).toEqual(["/opt/homebrew/bin/gcloud", "/opt/homebrew/bin/gcloud"]);
   });
 });
 

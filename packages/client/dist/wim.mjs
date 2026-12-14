@@ -92940,6 +92940,9 @@ async function sendTestPair(baseUrl, token, deps) {
   return { ok: ok3, lines };
 }
 
+// ../nightwatch/src/config.ts
+import { isAbsolute } from "node:path";
+
 // ../nightwatch/src/matchers.ts
 var CLASSES = ["wake", "agent-confirm", "morning", "ignore"];
 var MATCHER = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"\s*$/;
@@ -93027,18 +93030,21 @@ var GsmSource = class {
   label;
   project;
   run;
-  constructor(project, run2) {
+  gcloud;
+  constructor(project, run2, gcloud) {
     this.project = project;
     this.run = run2;
+    this.gcloud = gcloud;
     this.label = `gsm project ${project}`;
   }
   async get(name) {
     let res;
     try {
-      res = await this.run("gcloud", ["secrets", "versions", "access", "latest", `--secret=${name}`, `--project=${this.project}`], "", { timeoutMs: GSM_TIMEOUT_MS });
+      res = await this.run(this.gcloud ?? "gcloud", ["secrets", "versions", "access", "latest", `--secret=${name}`, `--project=${this.project}`], "", { timeoutMs: GSM_TIMEOUT_MS });
     } catch (error64) {
       const code2 = error64.code;
-      return new SourceFailure(code2 === "ENOENT" ? "gcloud is not on PATH" : `gcloud could not be started (${code2 ?? "unknown error"})`);
+      if (code2 !== "ENOENT") return new SourceFailure(`gcloud could not be started (${code2 ?? "unknown error"})`);
+      return new SourceFailure(this.gcloud === void 0 ? 'gcloud is not on PATH (give its absolute path as "gcloud" in this gsm source)' : `${this.gcloud} does not exist`);
     }
     if (res.code !== 0) return gsmFailure(res.code, res.stderr);
     const value3 = res.stdout.trim();
@@ -93112,7 +93118,12 @@ var EnvSourceConfig = external_exports.strictObject({
 });
 var GsmSourceConfig = external_exports.strictObject({
   source: external_exports.literal("gsm"),
-  project: external_exports.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/, "must be a Google Cloud project id")
+  project: external_exports.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/, "must be a Google Cloud project id"),
+  /**
+   * gcloud by its absolute path, for a service whose PATH has none (a launch agent's is
+   * /usr/bin:/bin:/usr/sbin:/sbin). Unset, gcloud is looked up on PATH.
+   */
+  gcloud: external_exports.string().refine(isAbsolute, "must be an absolute path (command -v gcloud prints it)").optional()
 });
 var KeychainSourceConfig = external_exports.strictObject({
   source: external_exports.literal("keychain"),
@@ -93290,7 +93301,7 @@ function secretSources(config2, env4, run2, platform2) {
       case "env":
         return new EnvSource(env4, s3.prefix);
       case "gsm":
-        return new GsmSource(s3.project, run2);
+        return new GsmSource(s3.project, run2, s3.gcloud);
       case "keychain":
         return new KeychainSource(s3.service, run2, platform2);
     }
@@ -94135,6 +94146,9 @@ function launchdPlist(argv, logPath) {
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
     `<plist version="1.0">`,
+    `<!-- On macOS, list the keychain source first in the config's secrets. A launch agent's PATH`,
+    `     (/usr/bin:/bin:/usr/sbin:/sbin) has no gcloud, so a gsm source needs "gcloud" set to its`,
+    `     absolute path, and a gcloud login that expires overnight fails every read when it counts. -->`,
     `<dict>`,
     `  <key>Label</key><string>${LAUNCHD_LABEL}</string>`,
     `  <key>ProgramArguments</key>`,
@@ -95018,6 +95032,7 @@ function units(configPath2, flags, deps) {
   if (flags.launchd === true) {
     deps.out(launchdPlist(argv, `${deps.home ?? homedir()}/Library/Logs/wim-night-watch.log`));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist and load it with launchctl bootstrap gui/$(id -u) <that file>.");
+    deps.err(`wim night-watch: list the keychain source first in secrets. A launch agent's PATH has no gcloud: a gsm source needs "gcloud" set to its absolute path (command -v gcloud).`);
   } else {
     deps.out(systemdUnit(argv));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/.config/systemd/user/wim-night-watch.service, then systemctl --user enable --now wim-night-watch.");
@@ -95290,7 +95305,7 @@ function releasedNotice(peer, p3, released, kept, why) {
 }
 
 // src/cards.ts
-import { basename, dirname as dirname3, isAbsolute, join as join3, resolve } from "node:path";
+import { basename, dirname as dirname3, isAbsolute as isAbsolute2, join as join3, resolve } from "node:path";
 
 // src/fsx.ts
 import { constants, promises as fs } from "node:fs";
@@ -95658,7 +95673,7 @@ async function readBranch(cwd) {
       const pointer2 = await readText(dotGit).catch(() => void 0);
       const m4 = pointer2 === void 0 ? null : /^gitdir: (.+)$/m.exec(pointer2);
       if (m4 !== null) {
-        const gitdir = isAbsolute(m4[1].trim()) ? m4[1].trim() : join3(dir, m4[1].trim());
+        const gitdir = isAbsolute2(m4[1].trim()) ? m4[1].trim() : join3(dir, m4[1].trim());
         head = await readText(join3(gitdir, "HEAD")).catch(() => void 0);
       }
     }
@@ -95998,7 +96013,7 @@ function noticeId(raw) {
 
 // src/files.ts
 import { promises as fs2 } from "node:fs";
-import { basename as basename2, extname, isAbsolute as isAbsolute2, join as join4, relative } from "node:path";
+import { basename as basename2, extname, isAbsolute as isAbsolute3, join as join4, relative } from "node:path";
 function safeFileName(id3, name) {
   const reduced = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+/, "").slice(0, 80);
   return `${id3}-${reduced === "" ? "file" : reduced}`;
@@ -96047,14 +96062,14 @@ function credentialDirsFrom(vars) {
   const dirs = [];
   for (const [variable, sub] of ENV_CREDENTIAL_DIRS) {
     const base2 = vars[variable];
-    if (base2 === void 0 || !isAbsolute2(base2)) continue;
+    if (base2 === void 0 || !isAbsolute3(base2)) continue;
     dirs.push(sub === void 0 ? { dir: base2, label: `$${variable}` } : { dir: join4(base2, sub), label: `%${variable}%\\${sub}` });
   }
   return dirs;
 }
 function inside(dir, path2) {
   const r6 = relative(dir, path2);
-  return r6 === "" || !r6.startsWith("..") && !isAbsolute2(r6);
+  return r6 === "" || !r6.startsWith("..") && !isAbsolute3(r6);
 }
 function unsendable(path2, wimHome, userHome, envDirs = []) {
   if (inside(wimHome, path2)) return "it is in the worldinmotion state directory";
@@ -131751,7 +131766,7 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
 // src/events.ts
 import { constants as constants2, promises as fs11 } from "node:fs";
 import { createInterface } from "node:readline";
-import { isAbsolute as isAbsolute3, join as join20 } from "node:path";
+import { isAbsolute as isAbsolute4, join as join20 } from "node:path";
 
 // src/heldsets.ts
 function setKey(item, rules) {
@@ -132467,7 +132482,7 @@ async function runEvents(d5) {
       }
       case "send_file": {
         const i6 = a5;
-        if (!isAbsolute3(i6.path)) throw new RequestError("input", "path must be absolute");
+        if (!isAbsolute4(i6.path)) throw new RequestError("input", "path must be absolute");
         return s3.sendFile(i6.to, i6.path);
       }
       case "approve":
@@ -139569,7 +139584,7 @@ import { fileURLToPath } from "node:url";
 import { constants as constants5, promises as fs17, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
-import { delimiter, dirname as dirname12, isAbsolute as isAbsolute4, join as join27, resolve as resolve3 } from "node:path";
+import { delimiter, dirname as dirname12, isAbsolute as isAbsolute5, join as join27, resolve as resolve3 } from "node:path";
 var WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
   wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
   wim agent run --once <config> (one runner request, as JSON, on stdin)
@@ -139739,7 +139754,7 @@ async function which(command5, path2) {
     () => p3,
     () => void 0
   );
-  if (isAbsolute4(command5)) return exec(command5);
+  if (isAbsolute5(command5)) return exec(command5);
   if (command5.includes("/")) return void 0;
   for (const dir of (path2 ?? "").split(delimiter).filter((d5) => d5 !== "")) {
     const found2 = await exec(join27(dir, command5));
@@ -148053,7 +148068,7 @@ TLS pin (SPKI SHA-256, for the invite): ${tls3.pin}`);
 // src/selftest.ts
 import { promises as fs21 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute as isAbsolute5, join as join29, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
+import { isAbsolute as isAbsolute6, join as join29, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 import { PassThrough as PassThrough4 } from "node:stream";
 var SandboxError = class extends Error {
@@ -148093,7 +148108,7 @@ function scriptedTerm(spec) {
 var said = (t2) => [...t2.out, ...t2.err].join("\n");
 function inside2(root5, path2) {
   const rel = relative3(root5, path2);
-  return rel !== ".." && !rel.startsWith(`..${sep2}`) && !isAbsolute5(rel);
+  return rel !== ".." && !rel.startsWith(`..${sep2}`) && !isAbsolute6(rel);
 }
 function onLoopback(url2) {
   let u;

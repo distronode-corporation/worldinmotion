@@ -93,8 +93,8 @@ describe("usage and config", () => {
   it("names a secret no source holds, and the sources tried", async () => {
     const s = setup({ env: {} });
     expect(await nightWatch(["preflight", "nw.json"], NO_FLAGS, s.deps)).toBe(2);
-    expect(s.err).toEqual(["wim night-watch: no source holds the secret ONCALL_PHONE (tried: env, gsm project my-project (could not read: gcloud is not on PATH))"]);
-    expect(s.said()).toEqual(["secret ONCALL_PHONE: not in env", "secret ONCALL_PHONE: could not read gsm project my-project: gcloud is not on PATH"]);
+    expect(s.err).toEqual(["wim night-watch: no source holds the secret ONCALL_PHONE (tried: env, gsm project my-project (could not read: gcloud is not on PATH (give its absolute path as \"gcloud\" in this gsm source)))"]);
+    expect(s.said()).toEqual(["secret ONCALL_PHONE: not in env", 'secret ONCALL_PHONE: could not read gsm project my-project: gcloud is not on PATH (give its absolute path as "gcloud" in this gsm source)']);
   });
 
   it("refuses a destination that is not E.164 without showing it", async () => {

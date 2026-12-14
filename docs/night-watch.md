@@ -93,7 +93,7 @@ request is made. The file holds secret **names** only.
 | key | what | default |
 |---|---|---|
 | `stateDir` | state, decisions and the run lock; `~` is your home | `~/.local/state/wim-night-watch` |
-| `secrets` | where secret names are looked up, in order: `env` (optional `prefix`), `gsm` (runs `gcloud secrets versions access` with your own login), `keychain` (macOS only, `service`; see Secrets) | required |
+| `secrets` | where secret names are looked up, in the order listed: `env` (optional `prefix`), `gsm` (`project`; runs `gcloud secrets versions access` with your own login; optional `gcloud`, its absolute path), `keychain` (macOS only, `service`); see Secrets | required |
 | `sources[]` | up to 16; see Sources | none |
 | `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted | none |
 | `classes` | each class's `channel` (`call`, `sms`, `both`, `session`) and optional `quietChannel` for quiet hours; agent-confirm's `ackWindowMinutes` (1 to 60); each class's `rearmMinutes` (0 to 1440: wake 2, the others 15), see What happens to an alert | required |
@@ -146,13 +146,31 @@ only as their length and a sha256 prefix.
 
 - **`env`**: the environment variable `prefix + name`.
 - **`gsm`**: Google Secret Manager through `gcloud secrets versions access latest`, with whatever
-  login gcloud has. A login that expires overnight makes every read fail.
+  login gcloud has. A login that expires overnight makes every read fail. gcloud is looked up on
+  PATH unless the source gives `"gcloud"`, its absolute path (what `command -v gcloud` prints in
+  your shell). Under launchd or systemd the PATH is not your shell's: a launch agent's is
+  `/usr/bin:/bin:/usr/sbin:/sbin`, which has no gcloud.
 - **`keychain`**: macOS only. The login keychain's generic password whose service is `service` and
   whose account is the secret's name, read with `/usr/bin/security find-generic-password -w` (no
   shell, 10-second limit). Elsewhere it holds nothing and is skipped. Two limits under launchd:
   a launch agent can read the login keychain only while your login session has it unlocked (after
   a reboot, not until you log in), and an item must trust `/usr/bin/security` (`-T` when you add
   it), or macOS asks in a dialog that nobody sees, the read fails and the next source is tried.
+
+The order is the order of the `secrets` list. **On macOS, list `keychain` first** when night
+watch runs as a launch agent: the keychain needs no PATH and no login that can expire, so the
+secrets a page needs do not depend on gcloud at 3 a.m. Keep `gsm` after it, with `"gcloud"` set,
+for anything not in the keychain:
+
+```json
+"secrets": [
+  { "source": "keychain", "service": "wim-night-watch" },
+  { "source": "gsm", "project": "my-project", "gcloud": "/opt/homebrew/bin/gcloud" }
+]
+```
+
+`units --launchd` prints the same advice, in the plist and on standard error. The watcher's log
+says which source gave each secret when `run` starts.
 
 Secrets are resolved once, when `run` starts: one that no source holds stops it with exit 2.
 

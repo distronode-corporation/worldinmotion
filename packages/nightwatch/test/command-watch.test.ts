@@ -349,6 +349,7 @@ describe("units", () => {
     expect(s.out[0]).toContain("<string>/opt/wim.mjs</string>");
     expect(s.out[0]).toContain(`<string>${s.dir}/Library/Logs/wim-night-watch.log</string>`);
     expect(s.err[0]).toMatch(/^wim night-watch: printed, not installed\./);
+    expect(s.err[1]).toBe('wim night-watch: list the keychain source first in secrets. A launch agent\'s PATH has no gcloud: a gsm source needs "gcloud" set to its absolute path (command -v gcloud).');
     expect(await nightWatch(["units", "nw.json"], { ...F, systemd: true }, s.deps)).toBe(0);
     expect(s.out[1]).toContain(`ExecStart="/usr/bin/node" "/opt/wim.mjs" "night-watch" "run" "${join(s.dir, "nw.json")}"`);
     const m = setup({ minimal: true });
