@@ -65,8 +65,9 @@ jobs:
           status: ${{ job.status }}
 ```
 
-`git ls-remote https://github.com/distronode-corporation/worldinmotion refs/tags/vX.Y.Z` prints
-the sha. The recipient code and the session name are not secrets, so repository or organization
+`git ls-remote https://github.com/distronode-corporation/worldinmotion 'refs/tags/vX.Y.Z*'` prints
+the sha: release tags are annotated, so pin the commit on the `refs/tags/vX.Y.Z^{}` line, not
+the tag object's sha on the line without `^{}`. The recipient code and the session name are not secrets, so repository or organization
 variables are a good place for them.
 
 On GitLab, include the template file from this repository by `include:remote`, at a commit URL
@@ -87,7 +88,7 @@ The `integrity` value is `sha256-` followed by the Base64 of the file's raw SHA-
 same form as a browser's subresource integrity:
 
 ```sh
-curl -fsSL <that URL> | openssl dgst -sha256 -binary | base64
+printf 'sha256-%s\n' "$(curl -fsSL '<that URL>' | openssl dgst -sha256 -binary | base64)"
 ```
 
 The inputs are the component's: `recipient` and `audience` are the two values `wim ci allow
@@ -147,7 +148,8 @@ jobs:
 
 The token names this workflow file and the `workflow_run` event, not the workflows it watches,
 and a device refuses `workflow_run` notices unless its rule names that event. Allow this file
-with the event, for the default branch (the ref a `workflow_run` run carries):
+with the event, for the repository's default branch (the ref a `workflow_run` run carries; put
+its name in place of `main` if it differs):
 
 ```
 wim ci allow github <owner>/<repo> --ref main --workflow <file> --event workflow_run
