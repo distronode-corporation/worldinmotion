@@ -1902,7 +1902,8 @@ the phone ring, so:
   peer that talks the agent into "ack everything" reaches only agent-confirm alerts and the
   morning list, and the person's own `escalate` reopens anything an agent closed. A restart never silences an incident: one left mid-page or awaiting the session's
   receipt is paged on the next run's first pass.
-- **Sources are hostile input.** A polled answer is at most 4 MiB of JSON, a webhook body at most
+- **Sources are hostile input.** A polled answer is at most 4 MiB of JSON (a declared length past that is refused, and
+  the body is counted in bytes as it arrives and dropped past it), a webhook body at most
   4 MiB of strict UTF-8 JSON with no duplicate key behind a bearer token compared in constant time
   before the body is read, and beyond loopback a listener needs TLS. Nothing in an alert is
   evaluated, and an alert cannot change the rules, the classes or who is phoned. What it can do is

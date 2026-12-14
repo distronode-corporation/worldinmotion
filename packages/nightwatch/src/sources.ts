@@ -132,6 +132,11 @@ async function getJson(url: string, bearerSecret: string | undefined, deps: Poll
       await res.body?.cancel();
       throw new SourceError(`HTTP ${res.status}`);
     }
+    // A declared length past the limit is refused before a byte is read.
+    if (Number(res.headers.get("content-length") ?? 0) > MAX_BODY) {
+      await res.body?.cancel();
+      throw new SourceError(`the response is over ${MAX_BODY} bytes`);
+    }
     text = await readCapped(res);
   } catch (error) {
     if (error instanceof SourceError) throw error;

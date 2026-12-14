@@ -112,6 +112,14 @@ describe("pollPrometheus", () => {
     const quoting = fakeFetch([new TypeError("invalid header Bearer tok-abcdef")]);
     const tok = (): Promise<string> => Promise.resolve("tok-abcdef");
     await expect(pollPrometheus("prom", "https://p.example/", "PROM_TOKEN", { fetch: quoting.fetch, secret: tok })).rejects.toThrow(/^unreachable: TypeError: invalid header Bearer \[redacted\]$/);
+    // A declared length past the limit is refused without reading the body.
+    let pulled = 0;
+    const declared = (() =>
+      Promise.resolve(
+        new Response(new ReadableStream({ pull: (c) => void (pulled++, c.enqueue(new TextEncoder().encode("{}")), c.close()) }), { headers: { "content-length": String(MAX_BODY + 1) } }),
+      )) as unknown as typeof fetch;
+    await expect(pollPrometheus("prom", "https://p.example/", undefined, { fetch: declared, secret })).rejects.toThrow(`the response is over ${MAX_BODY} bytes`);
+    expect(pulled).toBeLessThanOrEqual(1);
     // A response with no body at all reads as empty.
     const empty = (() => Promise.resolve(new Response(null, { status: 204 }))) as unknown as typeof fetch;
     await expect(pollPrometheus("prom", "https://p.example/", undefined, { fetch: empty, secret })).rejects.toThrow("the response is not JSON");
