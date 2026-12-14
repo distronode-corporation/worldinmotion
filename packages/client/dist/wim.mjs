@@ -90247,27 +90247,29 @@ var idleNoticeFrameSchema = external_exports.looseObject({
   why: external_exports.string().min(1).max(64).optional()
 });
 var EXPIRED_IDS_MAX = 50;
+var queueTimeSchema = timeSchema.max(864e13);
 var expiredFields = {
   t: external_exports.literal("notice"),
   kind: external_exports.literal("expired"),
   /** How many queued items expired, at least the ids named. */
   count: external_exports.int().min(1),
   /** When the first and the last of them were queued. */
-  first: timeSchema,
-  last: timeSchema
+  first: queueTimeSchema,
+  last: queueTimeSchema
 };
+var inOrder = (f7) => f7.first <= f7.last;
 var expiredSenderNoticeSchema = external_exports.looseObject({
   ...expiredFields,
   role: external_exports.literal("sender"),
   to: sessionAddressSchema,
   ids: external_exports.array(ulidSchema).min(1).max(EXPIRED_IDS_MAX),
   bytes: external_exports.int().min(0)
-});
+}).refine((f7) => inOrder(f7) && f7.count >= f7.ids.length);
 var expiredRecipientNoticeSchema = external_exports.looseObject({
   ...expiredFields,
   role: external_exports.literal("recipient"),
   from: external_exports.union([sessionAddressSchema, external_exports.literal("ci")])
-});
+}).refine(inOrder);
 var expiredNoticeFrameSchema = external_exports.discriminatedUnion("role", [expiredSenderNoticeSchema, expiredRecipientNoticeSchema]);
 var noticeFrameSchema = external_exports.discriminatedUnion("kind", [idleNoticeFrameSchema, expiredNoticeFrameSchema]);
 var idleArmedFrameSchema = external_exports.looseObject({ t: external_exports.literal("idle.armed"), of: sessionAddressSchema, exp: timeSchema });
@@ -95324,7 +95326,8 @@ function span(first, last) {
 }
 function expiredLine(f7) {
   if (f7.role === "sender") {
-    return `${EXPIRED_LABEL}: ${plural2(f7.count, "message", "messages")} to ${f7.to} expired unread in the relay queue (${span(f7.first, f7.last)}). They were not delivered; send again if they still matter.`;
+    const more = f7.count > f7.ids.length ? `, the first ${f7.ids.length} of them` : "";
+    return `${EXPIRED_LABEL}: ${plural2(f7.count, "message", "messages")} to ${f7.to} expired unread in the relay queue (${span(f7.first, f7.last)}; ${f7.bytes} bytes; ids ${f7.ids.join(", ")}${more}). They were not delivered; send again if they still matter.`;
   }
   const from = f7.from === "ci" ? "CI senders" : f7.from;
   return `${EXPIRED_LABEL}: ${plural2(f7.count, "item", "items")} from ${from} expired in the relay queue while this session was away (${span(f7.first, f7.last)}). Their text never reached this device.`;
@@ -97095,7 +97098,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
         this.onReceipt(f7);
         return;
       case "notice":
-        if (f7.kind === "expired") void this.expiredNotice(f7).catch((e6) => this.log(`wim: notice: ${e6.message}`));
+        if (f7.kind === "expired") this.inbound = this.inbound.then(() => this.expiredNotice(f7)).catch((e6) => this.log(`wim: notice: ${e6.message}`));
         else void this.idleNotice(f7.of, knownIdleWhy(f7.why)).catch((e6) => this.log(`wim: notice: ${e6.message}`));
         return;
       case "error":
@@ -97796,12 +97799,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (this.expiredSeen.size > EXPIRED_SEEN_MAX) this.expiredSeen.delete(this.expiredSeen.values().next().value);
     this.emit("expired", f7);
     if (f7.role === "sender") {
-      const told = new Set(f7.ids.filter((id3) => (this.receipts.get(id3) ?? []).some((r6) => r6.to === f7.to && r6.status === "expired")));
-      const unknown2 = f7.ids.filter((id3) => !told.has(id3) && !this.sentIds.has(id3));
+      const unknown2 = f7.ids.filter((id3) => !this.sentIds.has(id3));
       const sent2 = await this.history.sentAmong(unknown2);
-      for (const id3 of f7.ids) if (!told.has(id3) && (this.sentIds.has(id3) || sent2.has(id3))) this.takeReceipt({ id: id3, to: f7.to, status: "expired" });
+      for (const id3 of f7.ids) if (this.sentIds.has(id3) || sent2.has(id3)) this.takeReceipt({ id: id3, to: f7.to, status: "expired" });
     }
-    if (this.o.expiredCountPath !== void 0) await countExpired(this.o.expiredCountPath, f7.role, f7.count, this.o.env);
+    if (this.o.expiredCountPath !== void 0) await countExpired(this.o.expiredCountPath, f7.role, f7.count, this.o.env).catch((e6) => this.log(`wim: expired count: ${e6.message}`));
     await this.notice(peer, expiredLine(f7));
   }
   /**
@@ -97919,6 +97921,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** A receipt for a message this session sent: kept for `send --wait` (the newest RECEIPTS_MAX ids), told, recorded. */
   takeReceipt(f7) {
     const list4 = this.receipts.get(f7.id) ?? [];
+    if (f7.status === "expired" && list4.some((r6) => r6.to === f7.to && r6.status === "expired")) return;
     list4.push({ to: f7.to, status: f7.status });
     this.receipts.delete(f7.id);
     this.receipts.set(f7.id, list4);
@@ -144229,8 +144232,11 @@ var MeshRelay = class {
   /**
    * Merges one expired queue item into the notices it owes (SPEC section 7): the sender's, naming
    * the recipient, and the recipient's, naming the sender. A CI notice owes only the recipient's
-   * (`from` `ci`): its sender is not a session. A sender the relay has forgotten is found by the send
-   * frame's `from`, which the relay checked against the session when it took the message.
+   * (`from` `ci`): its sender is not a session. The sender is the session that holds the sender's
+   * sid now, under its current name: the one that sent it, renamed or not, or a later process of
+   * that session that came back under its sid (only its own device may, SPEC section 8), whose
+   * history the ids are in. Once the relay has forgotten the sid, it is the send frame's `from`,
+   * which the relay checked against the session when it took the message.
    */
   noteExpired(item, rcpt, to, sender, now, told) {
     let from = "ci";
@@ -144242,7 +144248,8 @@ var MeshRelay = class {
     this.mergeExpiry(rcpt.device, rcpt.name, "recipient", from, item, now, told);
   }
   mergeExpiry(device, name, role, peer, item, now, told) {
-    const row2 = this.store.getExpiry(device, name, role, peer) ?? { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
+    const kept = this.store.getExpiry(device, name, role, peer);
+    const row2 = kept !== void 0 && kept.at > now - RETENTION_MS ? kept : { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
     if (role === "sender" && row2.ids.length < EXPIRED_IDS_MAX && !row2.ids.includes(item.id)) row2.ids.push(item.id);
     this.store.putExpiry({
       ...row2,
