@@ -140,6 +140,14 @@ describe("run", () => {
     expect(said.filter((l) => l.startsWith("secret AM_TOKEN:"))).toHaveLength(1);
   });
 
+  it("refuses a webhook token shorter than 16 characters or not one header word, as wim alerts does", async () => {
+    for (const token of ["a".repeat(15), `${"a".repeat(16)} b`, `${"a".repeat(16)}\u00e9`]) {
+      const s = setup({ config: { sources: [{ type: "alertmanager-webhook", name: "am", listen: "127.0.0.1:0", tokenSecret: "AM_TOKEN" }] }, env: { ...SECRETS, AM_TOKEN: token } });
+      expect(await nightWatch(["run", "nw.json"], { ...F, once: true }, s.deps)).toBe(2);
+      expect(s.err).toEqual(["wim night-watch: source am: the secret AM_TOKEN must hold at least 16 printable ASCII characters, with no spaces"]);
+    }
+  });
+
   it("refuses TLS files it cannot read", async () => {
     const s = setup({ config: { sources: [{ type: "alertmanager-webhook", name: "am", listen: "127.0.0.1:0", tokenSecret: "AM_TOKEN", tls: { certPath: "none.pem", keyPath: "k.pem" } }] } });
     expect(await nightWatch(["run", "nw.json"], { ...F, once: true }, s.deps)).toBe(2);

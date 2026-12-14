@@ -114,10 +114,12 @@ request is made. The file holds secret **names** only.
 - **`http-json`**: any JSON API. `items` is a JSON pointer to the list of firing alerts, and each
   of `fields` a pointer inside one item; `id` and `name` are required.
 - **`alertmanager-webhook`**: a listener for Alertmanager's webhook (version 4) or Grafana's
-  webhook contact point, at `/alertmanager` or `/grafana`. The bearer token is checked in constant
+  webhook contact point, at `/alertmanager` or `/grafana`. The bearer token (`tokenSecret`, at
+  least 16 printable ASCII characters with no spaces, as for `wim alerts`) is checked in constant
   time before the body is read; the body is strict UTF-8 JSON of at most 4 MiB. Beyond loopback
   it needs `tls` (`certPath`, `keyPath`). A resolved alert leaves the set; one not sent again for
   `staleMinutes` (default 300, past Alertmanager's default repeat interval of 4 hours) is dropped.
+  The set holds at most 500 firing alerts; new ones past that are dropped and logged.
 
 A polled source has `intervalSeconds` (15 to 3600, default 120). After `downAfter` failed polls
 in a row (default 3) the source being down is itself an alert, `NightWatchSourceDown`, of

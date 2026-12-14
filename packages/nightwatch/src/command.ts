@@ -10,6 +10,7 @@
 // lock, 130 interrupted.
 
 import { homedir } from "node:os";
+import { MIN_SECRET_LENGTH } from "@worldinmotion/alerts";
 import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
 import { deliverDrop, disable, enable, type Receipt, type WatchDraft } from "./local.ts";
@@ -364,6 +365,9 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
     const webhooks = new Map<string, WebhookSet>();
     for (const s of config.sources) {
       if (s.type !== "alertmanager-webhook") continue;
+      // The same rule as wim alerts: a token that is short or not one header word is refused.
+      const token = secrets.get(s.tokenSecret)!;
+      if (token.length < MIN_SECRET_LENGTH || !/^[\x21-\x7e]+$/.test(token)) throw new Refused(`source ${s.name}: the secret ${s.tokenSecret} must hold at least ${MIN_SECRET_LENGTH} printable ASCII characters, with no spaces`);
       const set = new WebhookSet(s.name, s.staleMinutes * 60_000, log);
       let tls: { cert: string; key: string } | undefined;
       if (s.tls !== undefined) {
@@ -373,7 +377,7 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
           throw new Refused(`source ${s.name}: cannot read its TLS files: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`);
         }
       }
-      const l = await listenWebhook(set, s.listen, secrets.get(s.tokenSecret)!, deps.now, tls);
+      const l = await listenWebhook(set, s.listen, token, deps.now, tls);
       listeners.push(l);
       webhooks.set(s.name, set);
       log(`source ${s.name}: listening at ${l.url}`);
