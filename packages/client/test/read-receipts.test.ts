@@ -16,8 +16,8 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import type { MeshSession } from "../src/client.ts";
-import { deliveryNote } from "../src/history.ts";
+import { READ_IDS_MAX, type MeshSession } from "../src/client.ts";
+import { deliveryNote, type HistoryEntry } from "../src/history.ts";
 import { WimMcp } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { itemName } from "../src/spool.ts";
@@ -160,6 +160,31 @@ describe("read receipts", () => {
     expect(readFrames(relay)).toHaveLength(1);
   });
 
+  it("a mark written before the cursor passes the item waits for its delivered; a room item's mark is dropped", async () => {
+    const { relay, sender, reader } = await world();
+    const readDir = reader.link["read"] as string;
+    const wanted = (reader.s as unknown as { readWanted: Set<string> }).readWanted;
+    await reader.call("rooms", { action: "join", room: "#ops" });
+    await sender.joinRoom("#ops");
+    const room = await sender.send("#ops", "room item");
+    const sent = await sender.send("reader@two", "direct item");
+    await until(async () => (await reader.s.spool.unread()).length >= 2, undefined, "both items");
+    // Marked as the engine takes the turn, before the plugin moves the cursor.
+    await fs.writeFile(join(readDir, `${room.id}.read`), "");
+    await fs.writeFile(join(readDir, `${sent.id}.read`), "");
+    await pass(reader.s);
+    expect([...wanted]).toEqual([sent.id]);
+    expect(readFrames(relay)).toHaveLength(0);
+    const last = Math.max(...(await reader.s.spool.unread()).map((i) => i.cursor));
+    await fs.writeFile(join(reader.s.files.dir, "spool", "cursor"), itemName(last));
+    await pass(reader.s);
+    await until(async () => (await statuses(sender, sent.id)).includes("read"), undefined, "the read receipt");
+    expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
+    await until(async () => (await statuses(sender, room.id)).length > 0, undefined, "the room item's delivered");
+    expect(await statuses(sender, room.id)).toEqual(["delivered"]);
+    expect(readFrames(relay)).toHaveLength(1);
+  });
+
   it("with read_receipts false in mesh.json, no read is sent and the plugin is given no read directory", async () => {
     const { relay, sender, reader } = await world({ optOut: true });
     expect(reader.link["read"]).toBeUndefined();
@@ -207,5 +232,32 @@ describe("read receipts", () => {
     expect(await statuses(sender, sent.id)).toEqual(["delivered"]);
     expect(readFrames(relay)).toHaveLength(0);
     void mesh;
+  });
+
+  it("keeps read waiting to its newest READ_IDS_MAX ids, the oldest dropped first", async () => {
+    const { reader } = await world();
+    const wanted = (reader.s as unknown as { readWanted: Set<string> }).readWanted;
+    const ids = Array.from({ length: READ_IDS_MAX + 2 }, () => ulid());
+    reader.s.readByAgent(ids);
+    // Asked again, an id moves to the newest end instead of growing the set.
+    reader.s.readByAgent([ids.at(-1)!]);
+    expect(wanted.size).toBe(READ_IDS_MAX);
+    expect(wanted.has(ids[0]!)).toBe(false);
+    expect(wanted.has(ids[1]!)).toBe(false);
+    expect(wanted.has(ids[2]!)).toBe(true);
+    expect([...wanted].at(-1)).toBe(ids.at(-1));
+  });
+
+  it("history shows read as further on than delivered, whichever was recorded last", () => {
+    const at = 1;
+    const e: Pick<HistoryEntry, "sent" | "receipts"> = {
+      sent: [{ to: "a@one", status: "routed" }, { to: "b@two", status: "routed" }],
+      receipts: [
+        { to: "a@one", status: "read", at },
+        { to: "a@one", status: "delivered", at },
+        { to: "b@two", status: "delivered", at },
+      ],
+    };
+    expect(deliveryNote(e)).toBe("a@one read: put in front of its agent (advisory, not proof that anyone acted on it); b@two delivered: its session took it, not known to be read");
   });
 });

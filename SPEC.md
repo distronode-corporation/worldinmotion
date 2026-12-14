@@ -4,6 +4,14 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 7 adds the receipt status `read` (the message's text was put in
+front of the addressed session's model) and section 8 adds `ready.features`, in which a relay
+lists `read` when it forwards such receipts. A relay that predates them refuses a `read` receipt
+as malformed, so a client sends one only on a connection whose `ready` listed `read`; a client
+that predates them drops a forwarded `read` as a frame that does not parse, and ignores the
+unknown `features` key. Every existing client and relay stays compatible, so this is a `wim/1`
+change.
+
 Version note, unreleased: section 7 says that when the relay forgets an offline session after
 its 24 hours, every connected session gets a new `peers` list. The reference relay sent none,
 so the forgotten session stayed in other sessions' lists until something else changed them.

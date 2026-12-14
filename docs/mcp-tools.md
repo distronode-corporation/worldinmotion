@@ -30,7 +30,7 @@ List mesh sessions: address, kind, status, rooms, one per line. all: include lon
 
 ### `send`
 
-Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device read once its agent was shown it, if its device reports that; advisory). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.
+Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device possibly read once its agent was shown it; advisory, and a missing read means nothing: only a recipient and relay that support it send one, and the relay drops any receipt while this session is offline). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.
 
 | parameter | type | required | notes |
 |---|---|---|---|
@@ -61,7 +61,7 @@ Answer a task, message or file you received, by the id inbox showed (task_id): s
 
 ### `inbox`
 
-Unread items; marks them read unless peek. Either way, the sender of a message addressed to this session gets a read receipt, unless this device turned them off.
+Unread items; marks them read unless peek. For a message addressed to this session by name, its sender may get a read receipt (advisory) once the item is taken, so after a peek only when a later inbox takes it; none when this device turned them off or the relay does not support them.
 
 | parameter | type | required | notes |
 |---|---|---|---|
@@ -69,7 +69,7 @@ Unread items; marks them read unless peek. Either way, the sender of a message a
 
 ### `wait`
 
-Block until the next item arrives (default 110 s, max 300). The sender of a message addressed to this session gets a read receipt, unless this device turned them off.
+Block until the next item arrives (default 110 s, max 300). For a message addressed to this session by name, its sender may get a read receipt (advisory); none when this device turned them off or the relay does not support them.
 
 | parameter | type | required | notes |
 |---|---|---|---|
@@ -110,7 +110,7 @@ Encrypt and send a file (at most 25 MiB) with an optional caption.
 
 ### `history`
 
-Past items for this session, newest last. A sent item lists each recipient's state: its furthest receipt (delivered: that session took it; read: its agent was shown it, advisory, only for a send to name@device and only if its device reports reads; held, refused or expired), else the relay's answer when it was sent (routed or queued with no receipt yet, or a refusal such as unknown). Items sent by an older client list their receipts only.
+Past items for this session, newest last. A sent item lists each recipient's state: its furthest receipt (delivered: that session took it; read: its agent was shown it, advisory, only for a send to name@device and only if its device reports reads; held: on that device, by its loop breaker or for its person's approval; refused or expired), else the relay's answer when it was sent (routed or queued with no receipt yet, or a refusal such as unknown). Items sent by an older client list their receipts only.
 
 | parameter | type | required | notes |
 |---|---|---|---|

@@ -1435,6 +1435,17 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
+   * The plugin marks every item it hands into a turn; only a direct one this session holds (its
+   * `delivered` sent, or still in the spool) is kept, so a stream of room or `*` items, or marks
+   * for ids it never had, cannot push a direct one out of the bounded wait.
+   */
+  private async directOnly(ids: readonly string[]): Promise<string[]> {
+    const unknown = ids.filter((id) => !this.readable.has(id));
+    const spooled = unknown.length === 0 ? new Set<string>() : new Set((await this.spool.unread()).filter((i) => i.direct === true).map((i) => i.id));
+    return ids.filter((id) => this.readable.has(id) || spooled.has(id));
+  }
+
+  /**
    * Sends `read` for each item that is both wanted and readable, on a link whose relay lists the
    * feature. Each such id is dropped from both sets whatever happens to the frame, so a read goes
    * at most once. While no link is open they wait (bounded); a relay that does not list `read`
@@ -2255,8 +2266,8 @@ export class MeshSession extends EventEmitter {
     try {
       await this.sweep();
       // The plugin's marks for items it handed into a turn; taken even when reads are off.
-      const reads = await takeMarks(this.files.readDir, ["read"], this.o.env);
-      if (reads.length > 0) this.readByAgent(reads.map((m) => m.id));
+      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m) => m.id);
+      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
       await this.pruneLeases();
       await this.lapseWatches();
       await this.readPresence();

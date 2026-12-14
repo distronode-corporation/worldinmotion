@@ -97290,6 +97290,16 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.flushReads();
   }
   /**
+   * The plugin marks every item it hands into a turn; only a direct one this session holds (its
+   * `delivered` sent, or still in the spool) is kept, so a stream of room or `*` items, or marks
+   * for ids it never had, cannot push a direct one out of the bounded wait.
+   */
+  async directOnly(ids) {
+    const unknown2 = ids.filter((id3) => !this.readable.has(id3));
+    const spooled = unknown2.length === 0 ? /* @__PURE__ */ new Set() : new Set((await this.spool.unread()).filter((i6) => i6.direct === true).map((i6) => i6.id));
+    return ids.filter((id3) => this.readable.has(id3) || spooled.has(id3));
+  }
+  /**
    * Sends `read` for each item that is both wanted and readable, on a link whose relay lists the
    * feature. Each such id is dropped from both sets whatever happens to the frame, so a read goes
    * at most once. While no link is open they wait (bounded); a relay that does not list `read`
@@ -97992,8 +98002,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.ticking = true;
     try {
       await this.sweep();
-      const reads = await takeMarks(this.files.readDir, ["read"], this.o.env);
-      if (reads.length > 0) this.readByAgent(reads.map((m4) => m4.id));
+      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m4) => m4.id);
+      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
       await this.pruneLeases();
       await this.lapseWatches();
       await this.readPresence();
@@ -132957,7 +132967,7 @@ var Status3 = external_exports.enum(RESULT_STATUSES);
 var PUBLIC = {
   peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones.", input: external_exports.object({ all: external_exports.boolean().optional() }) },
   send: {
-    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device read once its agent was shown it, if its device reports that; advisory). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
+    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device possibly read once its agent was shown it; advisory, and a missing read means nothing: only a recipient and relay that support it send one, and the relay drops any receipt while this session is offline). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: external_exports.object({ to: To2, text: external_exports.string().optional(), reply_to: external_exports.string().optional(), notify_when_idle: external_exports.boolean().optional() })
   },
   ask: {
@@ -132968,8 +132978,8 @@ var PUBLIC = {
     description: "Answer a task, message or file you received, by the id inbox showed (task_id): sends text to its sender; status (done, failed, declined or timeout) is required for a task's result and ignored for a message or file.",
     input: external_exports.object({ task_id: external_exports.string(), status: Status3.optional(), text: external_exports.string() })
   },
-  inbox: { description: "Unread items; marks them read unless peek. Either way, the sender of a message addressed to this session gets a read receipt, unless this device turned them off.", input: external_exports.object({ peek: external_exports.boolean().optional() }) },
-  wait: { description: `Block until the next item arrives ${waiting2}. The sender of a message addressed to this session gets a read receipt, unless this device turned them off.`, input: external_exports.object({ timeout_s: WaitS.optional() }) },
+  inbox: { description: "Unread items; marks them read unless peek. For a message addressed to this session by name, its sender may get a read receipt (advisory) once the item is taken, so after a peek only when a later inbox takes it; none when this device turned them off or the relay does not support them.", input: external_exports.object({ peek: external_exports.boolean().optional() }) },
+  wait: { description: `Block until the next item arrives ${waiting2}. For a message addressed to this session by name, its sender may get a read receipt (advisory); none when this device turned them off or the relay does not support them.`, input: external_exports.object({ timeout_s: WaitS.optional() }) },
   rooms: {
     description: "Join, leave or list rooms, or read a room's history: the newest page first, its messages oldest first, and before (the cursor a page names when older messages exist) reads the page older than it.",
     input: external_exports.object({ action: external_exports.enum(["join", "leave", "list", "history"]), room: external_exports.string().optional(), limit: external_exports.number().int().min(1).max(LIMITS.roomHistoryPageMax).optional(), before: external_exports.number().int().min(1).optional() })
@@ -132989,7 +132999,7 @@ var PUBLIC = {
     input: external_exports.object({ to: To2, path: external_exports.string().min(1), caption: external_exports.string().optional() })
   },
   history: {
-    description: "Past items for this session, newest last. A sent item lists each recipient's state: its furthest receipt (delivered: that session took it; read: its agent was shown it, advisory, only for a send to name@device and only if its device reports reads; held, refused or expired), else the relay's answer when it was sent (routed or queued with no receipt yet, or a refusal such as unknown). Items sent by an older client list their receipts only.",
+    description: "Past items for this session, newest last. A sent item lists each recipient's state: its furthest receipt (delivered: that session took it; read: its agent was shown it, advisory, only for a send to name@device and only if its device reports reads; held: on that device, by its loop breaker or for its person's approval; refused or expired), else the relay's answer when it was sent (routed or queued with no receipt yet, or a refusal such as unknown). Items sent by an older client list their receipts only.",
     input: external_exports.object({ peer: external_exports.string().optional(), limit: external_exports.number().int().min(1).max(HISTORY_MAX).optional(), before: external_exports.number().int().optional() })
   },
   rename: {
