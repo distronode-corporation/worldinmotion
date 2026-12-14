@@ -20,14 +20,14 @@ body line with a bracket.
   (with the round trip), `silent` (did not answer within the wait) or `unknown` (with why, such as
   not connected to the relay, so not asked). It reuses ping and pong, so 1.x clients answer; one
   send asks every session, one probe per session every 10 s, and nothing reaches the probed
-  sessions' agents. By @distronode-com in #NNN.
+  sessions' agents. By @distronode-com in #308.
 
 ### Changed
 
 - **`wim ping` output**: rows now read `answered`, `silent` or `unknown` with a reason, as
   `wim peers --probe` does, instead of `pong in`, `no pong in` and `offline, not pinged`; the
   word "offline" no longer appears. `--timeout` takes 1s to 30s; a bare number is milliseconds,
-  so `--timeout 200` is now refused. By @distronode-com in #NNN.
+  so `--timeout 200` is now refused. By @distronode-com in #308.
 
 ### Fixed
 
