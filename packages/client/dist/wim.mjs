@@ -93145,7 +93145,7 @@ var polled = {
    * An alert that always fires (Prometheus's Watchdog, say): an answer without it counts as a failed
    * poll, so a source that stopped evaluating its rules is down rather than all clear.
    */
-  heartbeat: external_exports.string().min(1).max(128).optional()
+  requireAlert: external_exports.string().min(1).max(128).optional()
 };
 var PrometheusSource = external_exports.strictObject({ type: external_exports.literal("prometheus"), ...polled });
 var HttpJsonSource = external_exports.strictObject({
@@ -93202,6 +93202,16 @@ var ConfigSchema2 = external_exports.strictObject({
       windowHours: external_exports.number().int().min(1).max(12).default(4)
     })
   ).max(8).default([]),
+  /**
+   * The watcher's heartbeat, pushed every `intervalSeconds` to an OTLP/HTTP JSON metrics endpoint
+   * (heartbeat.ts), with a bearer token from a secret; `instance` names this watcher there.
+   */
+  heartbeat: external_exports.strictObject({
+    url: HttpsUrl,
+    tokenSecret: SecretName,
+    intervalSeconds: external_exports.number().int().min(15).max(600).default(60),
+    instance: external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "must be 1 to 64 of letters, digits, ., _ and -")
+  }).optional(),
   /** A dead man's switch: a GET to this URL (held in a secret) while the watcher is healthy. */
   health: external_exports.strictObject({ pingUrlSecret: SecretName, everySeconds: external_exports.number().int().min(60).max(3600).default(300) }).optional(),
   /** A firing alert seen again within this many hours of its last sighting is the same incident. */
@@ -94152,6 +94162,41 @@ function dueDate(ms, s3, lastDate) {
   return date6 !== lastDate && minute >= at && minute < at + s3.windowHours * 60 ? date6 : void 0;
 }
 
+// ../nightwatch/src/heartbeat.ts
+var HEARTBEAT_SERVICE = "wim-nightwatch";
+var HEARTBEAT_METRIC = "wim_nightwatch_heartbeat_timestamp_seconds";
+var HEARTBEAT_TIMEOUT_MS = 5e3;
+function heartbeatBody(instance, nowMs) {
+  const seconds3 = Math.floor(nowMs / 1e3);
+  return JSON.stringify({
+    resourceMetrics: [
+      {
+        resource: {
+          attributes: [
+            { key: "service.name", value: { stringValue: HEARTBEAT_SERVICE } },
+            { key: "service.instance.id", value: { stringValue: instance } }
+          ]
+        },
+        scopeMetrics: [
+          {
+            scope: { name: HEARTBEAT_SERVICE },
+            metrics: [{ name: HEARTBEAT_METRIC, gauge: { dataPoints: [{ asDouble: seconds3, timeUnixNano: `${seconds3}000000000` }] } }]
+          }
+        ]
+      }
+    ]
+  });
+}
+async function sendHeartbeat(url2, token, instance, nowMs, fetchFn) {
+  const res = await fetchFn(url2, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: heartbeatBody(instance, nowMs),
+    signal: AbortSignal.timeout(HEARTBEAT_TIMEOUT_MS)
+  });
+  return res.status;
+}
+
 // ../nightwatch/src/watch.ts
 var SOURCE_DOWN = "NightWatchSourceDown";
 var PING_TIMEOUT_MS = 1e4;
@@ -94160,9 +94205,9 @@ var RESOLVE_MS = 5 * 6e4;
 var CLOSED = /* @__PURE__ */ new Set(["acked", "demoted", "listed", "ignored"]);
 var UNFINISHED = /* @__PURE__ */ new Set(["confirming", "paging"]);
 var itemName = (name) => name.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) || "unnamed";
-function withHeartbeat(alerts2, heartbeat) {
-  if (heartbeat === void 0 || alerts2.some((a5) => a5.name === heartbeat)) return alerts2;
-  throw new SourceError(`the heartbeat alert ${heartbeat} is not firing`);
+function withRequired(alerts2, required2) {
+  if (required2 === void 0 || alerts2.some((a5) => a5.name === required2)) return alerts2;
+  throw new SourceError(`the required alert ${required2} is not firing`);
 }
 var Watcher = class {
   state;
@@ -94175,6 +94220,8 @@ var Watcher = class {
   /** The incidents the call in progress is for; undefined when no page runs. */
   paging;
   stopRequested = false;
+  /** When the last heartbeat went out (or was due in a dry run); one per interval, never retried. */
+  lastBeat;
   constructor(d5) {
     this.d = d5;
     this.state = d5.state;
@@ -94225,6 +94272,7 @@ var Watcher = class {
       }
     }
     this.schedules(now);
+    this.beat(now);
     await this.ping(now);
     for (const [k5, inc] of Object.entries(this.state.incidents)) if (!inc.firing && now - inc.lastSeen > FORGET_MS) delete this.state.incidents[k5];
     this.state.heartbeat = now;
@@ -94248,7 +94296,7 @@ var Watcher = class {
     this.due.set(s3.name, now + s3.intervalSeconds * 1e3);
     const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log };
     try {
-      return withHeartbeat(s3.type === "prometheus" ? await pollPrometheus(s3.name, s3.url, s3.bearerSecret, deps) : await pollHttpJson(s3, deps), s3.heartbeat);
+      return withRequired(s3.type === "prometheus" ? await pollPrometheus(s3.name, s3.url, s3.bearerSecret, deps) : await pollHttpJson(s3, deps), s3.requireAlert);
     } catch (error64) {
       if (!(error64 instanceof SourceError)) throw error64;
       for (const inc of Object.values(this.state.incidents)) {
@@ -94540,6 +94588,21 @@ var Watcher = class {
       );
     }
   }
+  /** Pushes the heartbeat when it is due, in the background: a failure is logged, and the next try is the next interval. */
+  beat(now) {
+    const b5 = this.d.config.heartbeat;
+    if (b5 === void 0 || this.lastBeat !== void 0 && now - this.lastBeat < b5.intervalSeconds * 1e3) return;
+    this.lastBeat = now;
+    if (this.d.phone === void 0) return this.d.log("dry run: the heartbeat is not sent");
+    this.background(
+      this.d.secret(b5.tokenSecret).then((token) => sendHeartbeat(b5.url, token, b5.instance, now, this.d.fetch)).then(
+        (status4) => {
+          if (status4 < 200 || status4 > 299) this.d.log(`heartbeat refused: HTTP ${status4}${status4 === 401 ? " (the token is wrong or not yet accepted)" : ""}`);
+        },
+        (error64) => this.d.log(`heartbeat failed: ${error64.name}: ${error64.message}`)
+      )
+    );
+  }
   async ping(now) {
     const h6 = this.d.config.health;
     if (h6 === void 0 || now - (this.state.lastPing ?? 0) < h6.everySeconds * 1e3) return;
@@ -94779,7 +94842,7 @@ async function runWatch(config2, configPath2, flags, deps, log3) {
   try {
     const get2 = await secretGetter(config2, deps, log3);
     const secrets = /* @__PURE__ */ new Map();
-    const names2 = [...config2.sources.flatMap((s3) => s3.type === "alertmanager-webhook" ? [s3.tokenSecret] : s3.bearerSecret === void 0 ? [] : [s3.bearerSecret]), ...config2.health === void 0 ? [] : [config2.health.pingUrlSecret]];
+    const names2 = [...config2.sources.flatMap((s3) => s3.type === "alertmanager-webhook" ? [s3.tokenSecret] : s3.bearerSecret === void 0 ? [] : [s3.bearerSecret]), ...config2.health === void 0 ? [] : [config2.health.pingUrlSecret], ...config2.heartbeat === void 0 || flags.dryRun ? [] : [config2.heartbeat.tokenSecret]];
     for (const n3 of names2) if (!secrets.has(n3)) secrets.set(n3, await get2(n3));
     let phone;
     if (flags.dryRun) log3("dry run: pages are logged, never placed; no provider request is made");

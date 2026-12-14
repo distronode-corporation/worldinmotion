@@ -115,7 +115,7 @@ const polled = {
    * An alert that always fires (Prometheus's Watchdog, say): an answer without it counts as a failed
    * poll, so a source that stopped evaluating its rules is down rather than all clear.
    */
-  heartbeat: z.string().min(1).max(128).optional(),
+  requireAlert: z.string().min(1).max(128).optional(),
 };
 const PrometheusSource = z.strictObject({ type: z.literal("prometheus"), ...polled });
 const HttpJsonSource = z.strictObject({
@@ -177,6 +177,18 @@ const ConfigSchema = z.strictObject({
     )
     .max(8)
     .default([]),
+  /**
+   * The watcher's heartbeat, pushed every `intervalSeconds` to an OTLP/HTTP JSON metrics endpoint
+   * (heartbeat.ts), with a bearer token from a secret; `instance` names this watcher there.
+   */
+  heartbeat: z
+    .strictObject({
+      url: HttpsUrl,
+      tokenSecret: SecretName,
+      intervalSeconds: z.number().int().min(15).max(600).default(60),
+      instance: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "must be 1 to 64 of letters, digits, ., _ and -"),
+    })
+    .optional(),
   /** A dead man's switch: a GET to this URL (held in a secret) while the watcher is healthy. */
   health: z.strictObject({ pingUrlSecret: SecretName, everySeconds: z.number().int().min(60).max(3600).default(300) }).optional(),
   /** A firing alert seen again within this many hours of its last sighting is the same incident. */

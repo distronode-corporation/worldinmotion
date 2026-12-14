@@ -158,6 +158,21 @@ describe("run", () => {
     expect(s.fetched).toEqual([PROM]);
   });
 
+  it("resolves the heartbeat token at start and masks it", async () => {
+    const token = "beat-token-value-123";
+    const fetchFn = ((u: string | URL | Request) =>
+      String(u) === "https://metrics.example/v1/metrics" ? Promise.reject(new TypeError(`refused with ${token}`)) : Promise.resolve(new Response(JSON.stringify({ status: "success", data: { alerts: [] } })))) as typeof fetch;
+    const s = setup({ config: { heartbeat: { url: "https://metrics.example/v1/metrics", tokenSecret: "BEAT", instance: "host-a" } }, env: { ...SECRETS, BEAT: token }, fetch: fetchFn, scenarios: [] });
+    expect(await nightWatch(["run", "nw.json"], { ...F, once: true }, s.deps)).toBe(0);
+    expect(s.said().some((l) => l.startsWith("secret BEAT: from env (len=20"))).toBe(true);
+    expect(s.said()).toContain("heartbeat failed: TypeError: refused with [redacted]");
+    expect(s.out.join("\n")).not.toContain(token);
+    // A dry run never sends it, so it does not need the token either.
+    const d = setup({ config: { heartbeat: { url: "https://metrics.example/v1/metrics", tokenSecret: "BEAT", instance: "host-a" } } });
+    expect(await nightWatch(["run", "nw.json"], { ...F, once: true, dryRun: true }, d.deps)).toBe(0);
+    expect(d.said()).toContain("dry run: the heartbeat is not sent");
+  });
+
   it("never prints the health ping URL, even when an error quotes it", async () => {
     const url = "https://ping.example/secret-check-id";
     const fetchFn = ((u: string | URL | Request) => Promise.reject(new TypeError(`Failed to parse URL from ${String(u)}`))) as typeof fetch;

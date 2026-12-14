@@ -8,6 +8,7 @@ import { ProviderError } from "../src/escalate.ts";
 import type { Receipt, WatchDraft } from "../src/local.ts";
 import { WebhookSet } from "../src/sources.ts";
 import { emptyState, FORGET_MS, readState, writeDecision, type Decision, type State } from "../src/state.ts";
+import { heartbeatBody } from "../src/heartbeat.ts";
 import { itemName, RESOLVE_MS, SOURCE_DOWN, Watcher } from "../src/watch.ts";
 import { baseConfig, Clock, FAKE_TO, FakeProvider, scratch, type Step } from "./helpers.ts";
 
@@ -15,6 +16,7 @@ const PRESSED: Step = { status: "in-progress", answeredBy: "human", ack: true };
 const NO_ANSWER: Step = { status: "no-answer" };
 const PROM = "https://prom.example/api/v1/alerts";
 const PING = "https://ping.example/x";
+const BEAT = "https://metrics.example/v1/metrics";
 
 type Fire = { alertname: string; severity?: string; summary?: string; value?: string; activeAt?: string; [k: string]: string | undefined };
 
@@ -35,9 +37,18 @@ function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; re
   let firing: Fire[] = [];
   let promError: number | Error | undefined;
   let pingStatus: number | Error = 200;
+  let beatStatus: number | Error = 200;
+  let promHang = false;
   const fetched: string[] = [];
-  const fetchFn = (async (url: string | URL | Request) => {
+  const beats: RequestInit[] = [];
+  const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
     fetched.push(String(url));
+    if (String(url) === BEAT) {
+      beats.push(init!);
+      if (beatStatus instanceof Error) throw beatStatus;
+      return new Response("", { status: beatStatus });
+    }
+    if (promHang) return new Promise<Response>(() => undefined);
     if (String(url) === PING) {
       if (pingStatus instanceof Error) throw pingStatus;
       return new Response("", { status: pingStatus });
@@ -97,6 +108,9 @@ function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; re
     incident,
     decide,
     fetched,
+    beats,
+    beat: (s: number | Error) => void (beatStatus = s),
+    hangProm: () => void (promHang = true),
     fire: (f: Fire[]) => void (firing = f),
     failProm: (e: number | Error | undefined) => void (promError = e),
     ping: (s: number | Error) => void (pingStatus = s),
@@ -752,17 +766,17 @@ describe("Watcher: the person's escalate", () => {
   });
 });
 
-describe("Watcher: a required heartbeat alert", () => {
-  it("counts an answer without the heartbeat as a failed poll, so the source goes down instead of all clear", async () => {
-    const h = harness({ scenarios: [[PRESSED]], config: { sources: [{ type: "prometheus", name: "prom", url: PROM, intervalSeconds: 15, downAfter: 2, downClass: "wake", heartbeat: "Watchdog" }] } });
+describe("Watcher: a required alert", () => {
+  it("counts an answer without the required alert as a failed poll, so the source goes down instead of all clear", async () => {
+    const h = harness({ scenarios: [[PRESSED]], config: { sources: [{ type: "prometheus", name: "prom", url: PROM, intervalSeconds: 15, downAfter: 2, downClass: "wake", requireAlert: "Watchdog" }] } });
     h.fire([{ alertname: "Watchdog", severity: "none" }]);
     await h.pass();
     expect(h.w.state.sources["prom"]).toMatchObject({ failures: 0, firing: 1 });
-    // Other alerts without the heartbeat are no better than none.
+    // Other alerts without the required one are no better than none.
     h.fire([{ alertname: "Other", severity: "warning" }]);
     h.advance(15_000);
     await h.pass();
-    expect(h.lines).toContain("source prom: poll failed (1 in a row): the heartbeat alert Watchdog is not firing");
+    expect(h.lines).toContain("source prom: poll failed (1 in a row): the required alert Watchdog is not firing");
     h.advance(15_000);
     await h.pass();
     expect(h.incident(SOURCE_DOWN)).toMatchObject({ class: "wake", status: "acked" });
@@ -859,5 +873,63 @@ describe("Watcher: re-arm, flaps and outages (verify pass)", () => {
     expect(h.lines).toContain(`decision escalate ${id} by person: was paged; paging now`);
     expect(h.provider.calls).toHaveLength(2);
     expect(h.incident("WakeDisk").status).toBe("acked");
+  });
+});
+
+describe("Watcher: the heartbeat push", () => {
+  const beatConfig = { heartbeat: { url: BEAT, tokenSecret: "BEAT_TOKEN", instance: "host-a" } };
+
+  it("pushes on the first pass, once per interval, with the token and the contract body", async () => {
+    const h = harness({ config: beatConfig });
+    await h.pass();
+    expect(h.beats).toHaveLength(1);
+    expect(h.beats[0]!.headers).toEqual({ authorization: "Bearer v-BEAT_TOKEN", "content-type": "application/json" });
+    expect(h.beats[0]!.body).toBe(heartbeatBody("host-a", h.clock.t));
+    h.advance(59_000);
+    await h.pass();
+    expect(h.beats).toHaveLength(1);
+    h.advance(1_000);
+    await h.pass();
+    expect(h.beats).toHaveLength(2);
+    expect(h.lines.filter((l) => l.startsWith("heartbeat"))).toEqual([]);
+  });
+
+  it("logs a refusal or a failure and does not retry before the next interval; polling goes on", async () => {
+    const h = harness({ config: beatConfig });
+    h.beat(401);
+    await h.pass();
+    h.beat(500);
+    h.advance(60_000);
+    await h.pass();
+    h.beat(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }));
+    h.advance(60_000);
+    await h.pass();
+    h.advance(15_000);
+    await h.pass();
+    expect(h.lines.filter((l) => l.startsWith("heartbeat"))).toEqual([
+      "heartbeat refused: HTTP 401 (the token is wrong or not yet accepted)",
+      "heartbeat refused: HTTP 500",
+      "heartbeat failed: TimeoutError: The operation was aborted due to timeout",
+    ]);
+    expect(h.beats).toHaveLength(3);
+    expect(h.fetched.filter((u) => u === PROM)).toHaveLength(4);
+  });
+
+  it("is not sent in a dry run, where it could hide a dead real watcher", async () => {
+    const h = harness({ config: beatConfig, dryRun: true });
+    await h.pass();
+    expect(h.beats).toHaveLength(0);
+    expect(h.lines).toContain("dry run: the heartbeat is not sent");
+  });
+
+  it("stops when a pass hangs: it is sent from the pass itself", async () => {
+    const h = harness({ config: beatConfig });
+    h.hangProm();
+    void h.w.tick();
+    // Wait (bounded) until the pass is stuck in its poll, then let it sit there a while longer.
+    for (let i = 0; i < 1000 && h.fetched.length === 0; i++) await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+    expect(h.fetched).toEqual([PROM]);
+    expect(h.beats).toHaveLength(0);
   });
 });
