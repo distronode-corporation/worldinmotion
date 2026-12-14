@@ -182,7 +182,8 @@ const fold = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " 
  * fields inside a boundary it cannot guess. Every field is data.
  */
 export function renderWatch(d: WatchBody, boundary: string): string {
-  const cmd = (action: string, id: string): string => `wim night-watch ${action} ${JSON.stringify(d.config)} ${id}`;
+  // Single-quoted for a POSIX shell, so nothing in the path is expanded.
+  const cmd = (action: string, id: string): string => `wim night-watch ${action} '${d.config.replace(/'/g, "'\\''")}' ${id}`;
   const head =
     d.event === "schedule"
       ? "Scheduled prompt from wim night-watch on this device. The prompt is the person's own text from the night watch config; the entries are alert data."

@@ -154,10 +154,15 @@ describe("renderWatch", () => {
       "(2 more not listed; see wim night-watch status)",
       "-----END WATCH DATA BOUNDARY-----",
       "Each agent-confirm entry phones the person at its deadline unless you decide first. Your only actions:",
-      '  wim night-watch escalate "/c/nw.json" 0123456789   (phone now)',
-      '  wim night-watch demote "/c/nw.json" 0123456789   (morning list, no call)',
-      '  wim night-watch ack "/c/nw.json" 0123456789   (handled, no call)',
+      "  wim night-watch escalate '/c/nw.json' 0123456789   (phone now)",
+      "  wim night-watch demote '/c/nw.json' 0123456789   (morning list, no call)",
+      "  wim night-watch ack '/c/nw.json' 0123456789   (handled, no call)",
     ]);
+  });
+
+  it("single-quotes the config path in the commands, so a shell expands nothing in it", () => {
+    const text = renderWatch(body({ config: "/c/$(x)/it's.json" }), "B");
+    expect(text).toContain(`  wim night-watch ack '/c/$(x)/it'\\''s.json' 0123456789   (handled, no call)`);
   });
 
   it("quotes severity and summary, so their text stays one value", () => {
