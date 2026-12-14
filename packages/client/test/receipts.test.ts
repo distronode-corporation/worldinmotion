@@ -99,7 +99,7 @@ describe("receipts in history", () => {
     expect(deliveryNote({ sent: [{ to: "b@two", status: "routed" }], receipts: [{ to: "b@two", status: "refused", at: 1 }] })).toBe("b@two refused by that device's inbound policy");
     // A relay refusal: never sent on, so no receipt follows.
     expect(deliveryNote({ sent: ["unknown", "ended", "full", "limited", "invalid"].map((status, i) => ({ to: `x${i}@one`, status })), receipts: [] })).toBe(
-      "x0@one unknown: no such address, not sent; x1@one ended: that session said goodbye, not sent; x2@one full: its queue was full, not sent; x3@one limited: this sender was rate limited, not sent; x4@one invalid: the relay refused it, not sent",
+      "x0@one unknown: no such address, not sent; x1@one ended: that session said goodbye, not sent; x2@one full: its queue, or this device's share of it, was full, not sent; x3@one limited: this sender was rate limited, not sent; x4@one invalid: the relay refused it, not sent",
     );
     // A room's member answers for itself; a status with no words is shown as it is, made visible.
     expect(deliveryNote({ sent: [{ to: "#ops", status: "routed" }], receipts: [{ to: "m@five", status: "odd\u0007", at: 1 }] })).toBe(

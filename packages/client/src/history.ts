@@ -323,7 +323,7 @@ export const DELIVERY_STATE: Readonly<Record<string, string>> = {
   // The relay's refusals (SPEC section 7): never sent on, so no receipt follows.
   unknown: "unknown: no such address, not sent",
   ended: "ended: that session said goodbye, not sent",
-  full: "full: its queue was full, not sent",
+  full: "full: its queue, or this device's share of it, was full, not sent",
   limited: "limited: this sender was rate limited, not sent",
   invalid: "invalid: the relay refused it, not sent",
 };
