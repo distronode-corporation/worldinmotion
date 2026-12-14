@@ -55,6 +55,9 @@ const CLOSED: ReadonlySet<string> = new Set(["acked", "demoted", "listed", "igno
  * The statuses a stop (a restart, SIGTERM, a crash) can leave half done: the session's receipt or
  * the call was still under way. `open` is not one: it never outlives the pass that set it.
  */
+/** How long past its deadline and the receipt wait an incident may stay confirming before it pages anyway. */
+export const CONFIRM_GRACE_MS = 60_000;
+
 const UNFINISHED: ReadonlySet<string> = new Set(["confirming", "paging"]);
 
 /** An alert name the watch item accepts: other characters become `_`, cut to 64. */
@@ -131,10 +134,16 @@ export class Watcher {
       if (this.d.deliver !== undefined) this.background(this.d.deliver(this.draft("alert", wakes)).then(() => undefined));
     }
     if (confirms.length > 0) this.confirm(confirms, now);
+    // A drop whose receipt never settles (a hung file system, say) leaves its incidents confirming:
+    // past the deadline and the receipt's own wait, they page like a missed decision.
+    const grace = (this.d.config.session?.receiptSeconds ?? 0) * 1000 + CONFIRM_GRACE_MS;
     for (const inc of Object.values(this.state.incidents)) {
       if (inc.status === "waiting" && now >= inc.deadline!) {
         this.d.log(`incident ${inc.id}: no decision by the deadline; paging`);
         this.page(this.channel(inc.class === "wake" ? "wake" : "agent-confirm", now), [inc], now);
+      } else if (inc.status === "confirming" && now >= inc.deadline! + grace) {
+        this.d.log(`incident ${inc.id}: the session's receipt never came; paging`);
+        this.page(this.channel("agent-confirm", now), [inc], now);
       }
     }
     this.schedules(now);

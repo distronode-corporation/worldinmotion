@@ -9,7 +9,7 @@ import type { Receipt, WatchDraft } from "../src/local.ts";
 import { WebhookSet } from "../src/sources.ts";
 import { emptyState, FORGET_MS, readState, writeDecision, type Decision, type State } from "../src/state.ts";
 import { heartbeatBody } from "../src/heartbeat.ts";
-import { itemName, RESOLVE_MS, SOURCE_DOWN, Watcher } from "../src/watch.ts";
+import { CONFIRM_GRACE_MS, itemName, RESOLVE_MS, SOURCE_DOWN, Watcher } from "../src/watch.ts";
 import { baseConfig, Clock, FAKE_TO, FakeProvider, scratch, type Step } from "./helpers.ts";
 
 const PRESSED: Step = { status: "in-progress", answeredBy: "human", ack: true };
@@ -761,6 +761,27 @@ describe("Watcher: a stop and a restart", () => {
     expect(b.provider.sms).toHaveLength(1);
     expect(b.incident("DbDown").status).toBe("paged");
   });
+});
+
+describe("Watcher: a receipt that never comes", () => {
+  for (const receiptSeconds of [undefined, 30]) {
+    it(`pages a confirming alert once its deadline and the receipt wait are past (${receiptSeconds === undefined ? "no session config" : `receipt ${receiptSeconds}s`})`, async () => {
+      const config = { phone: { call: { attempts: 1, finalSms: false } }, ...(receiptSeconds === undefined ? {} : { session: { to: "oncall@laptop", receiptSeconds } }) };
+      const h = harness({ deliverFn: () => new Promise<Receipt>(() => undefined), scenarios: [[NO_ANSWER]], config });
+      h.fire([{ alertname: "DbDown" }]);
+      await h.w.tick();
+      const grace = (receiptSeconds ?? 0) * 1000 + CONFIRM_GRACE_MS;
+      h.advance(10 * 60_000 + grace - 1);
+      await h.w.tick();
+      expect(h.incident("DbDown").status).toBe("confirming");
+      h.advance(1);
+      await h.w.tick();
+      expect(h.lines).toContain(`incident ${h.incident("DbDown").id}: the session's receipt never came; paging`);
+      // The hung drop never settles, so only the page is waited for.
+      while (h.provider.sms.length === 0 || h.incident("DbDown").status === "paging") await new Promise((r) => setImmediate(r));
+      expect(h.incident("DbDown").status).toBe("paged");
+    });
+  }
 });
 
 describe("Watcher: failures inside a page", () => {

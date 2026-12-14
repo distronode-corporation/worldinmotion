@@ -201,7 +201,9 @@ every flap; the others re-arm after 15.
 - **agent-confirm**: the session gets the alert with a deadline (`ackWindowMinutes`). When its
   client takes the item for a turn within `receiptSeconds`, night watch waits for a decision
   until the deadline, then pages. When the item is held quiet, not taken in time, or there is no
-  session, it pages at once (a drop that fails, on a full disk say, counts as not taken). An alert
+  session, it pages at once (a drop that fails, on a full disk say, counts as not taken). A drop
+  whose receipt never comes at all (a hung file system, say) pages once the deadline, the
+  `receiptSeconds` wait and one more minute have passed. An alert
   that clears at the source before anyone decides goes to the morning list instead; if it fires
   again within `rearmMinutes`, it goes back to the session with its first deadline, so a flapping
   alert cannot push the page back.
