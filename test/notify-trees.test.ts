@@ -97,18 +97,20 @@ describe("the trees", () => {
     for (const tag of ["v0.1.10", "0.1", "01.1.1", "0.1.10-rc.1", "0.1.10\nx", "main"]) expect(rule.test(tag), tag).toBe(false);
   });
 
-  it("publish each README with only the published lines", () => {
+  it("keep each README to the forms pinned to this repository, with no published form promised", () => {
     const github = text(trees.github, "README.md");
     const gitlab = text(trees.gitlab, "README.md");
-    for (const readme of [github, gitlab]) {
-      expect(readme).not.toMatch(/unpublished|not published yet|packaging\/|does not resolve/i);
+    // The notifiers are used from this repository at a release tag's commit; nothing publishes
+    // them elsewhere, so no README names a published copy or says one is coming.
+    for (const readme of [github, gitlab, read("packaging/github-action/README.md"), read("packaging/gitlab-component/README.md")]) {
+      expect(readme).not.toMatch(/unpublished|not published|worldinmotion-notify|Catalog|Marketplace|does not resolve|\]\(\.\.?\//i);
+      // A pin is the commit a tag points to, never an annotated tag object's own sha.
+      expect(readme).toContain("`git rev-parse 'vX.Y.Z^{commit}'`");
     }
-    expect(github).toContain("      - uses: distronode-corporation/worldinmotion-notify@<full commit sha> # vX.Y.Z\n");
+    expect(github).toContain("      - uses: distronode-corporation/worldinmotion/packaging/github-action@<full commit sha> # vX.Y.Z\n");
     expect(github).toContain("      id-token: write");
-    expect(gitlab).toContain("  - component: $CI_SERVER_FQDN/distronode-corporation/worldinmotion-notify/notify@X.Y.Z\n");
-    // In this repository, the same READMEs say plainly that the lines do not resolve yet.
-    expect(read("packaging/github-action/README.md")).toContain("**Not published yet.**");
-    expect(read("packaging/gitlab-component/README.md")).toContain("**Not published yet.**");
+    expect(gitlab).toContain("  - remote: https://raw.githubusercontent.com/distronode-corporation/worldinmotion/<full commit sha>/packaging/gitlab-component/templates/notify.yml\n");
+    expect(gitlab).toContain("    integrity: sha256-<base64 SHA-256 of that file>\n");
   });
 
   it("list each source folder whole, and take the bundle only from the command line", () => {

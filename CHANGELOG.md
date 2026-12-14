@@ -15,6 +15,14 @@ body line with a bracket.
 
 ### Documentation
 
+- **The CI notice READMEs** (`packaging/github-action`, `packaging/gitlab-component`),
+  `docs/ci.md`, `docs/install.md` and `packaging/README.md` describe only the forms that work: the
+  action and the template used from this repository, pinned to the commit a release tag points
+  to. Release tags are annotated, so the pin is `git rev-parse 'vX.Y.Z^{commit}'`, never the tag
+  object's own sha. The GitLab template is included by `include:remote` at a commit URL with
+  `integrity` (GitLab 17.9 or newer). The notifiers are not published to the GitHub Marketplace or
+  the GitLab CI/CD Catalog, so the "Not published yet" notes and the published forms are gone. By
+  @distronode-com in #300.
 - **The agent deployment guide** (`packages/agent/docs/deploy.md`) installs
   `@anthropic-ai/claude-agent-sdk@0.3.337`, the version the agent package pins since #285; it
   still named 0.3.332. A test now holds the guide to the pin. By @distronode-com in #301.
