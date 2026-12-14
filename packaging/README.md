@@ -12,7 +12,7 @@ For users, [docs/install.md](../docs/install.md) shows how to install from each 
 | VS Code Marketplace | the extension `distronode.worldinmotion` | `packages/vscode` | `release.yml` `marketplace` (gated) |
 | Open VSX | the same extension, for Cursor, VSCodium and others | `packages/vscode` | `release.yml` `openvsx` (gated) |
 | CI notice, GitHub | the action `packaging/github-action`, used from this repository at a release tag's commit | `packaging/github-action` + the committed `packages/client/dist/wim.mjs` | nothing: the tag itself (see CI senders below) |
-| CI notice, GitLab | the template `packaging/gitlab-component/templates/notify.yml`, by `include:remote` at a release tag's commit | `packaging/gitlab-component` | nothing: the tag itself (see CI senders below) |
+| CI notice, GitLab | the template `packaging/gitlab-component/templates/notify.yml`, by `include:remote` at a release tag's commit | `packaging/gitlab-component` | no publish of its own; its jobs install the `worldinmotion` npm release of the same version (the npm row) |
 | Claude Code plugin | `/plugin marketplace add distronode-corporation/worldinmotion`, then `/plugin install worldinmotion@worldinmotion`; the plugin runs the npm package at the release version (`npx -y worldinmotion@X.Y.Z mcp --kind claude-code`) | `plugins/claude-code` | the plugin pin pull request after each tag (CONTRIBUTING.md, Releasing) |
 
 ## npm: `packaging/npm`
@@ -77,8 +77,8 @@ daily run (or a run by hand) once the release is on npm.
 ## CI senders: `packaging/github-action` and `packaging/gitlab-component`
 
 The two ways a CI job sends a notice (SPEC section 18). Both are used straight from this
-repository, pinned to the commit a release tag points to, so a release needs no publish step for
-them: the GitHub Action by `uses: distronode-corporation/worldinmotion/packaging/github-action@<sha>`,
+repository, pinned to the commit a release tag points to, so a release needs no publish step of
+their own (the GitLab template's jobs install the npm release, above): the GitHub Action by `uses: distronode-corporation/worldinmotion/packaging/github-action@<sha>`,
 and the GitLab template by `include:remote` of its raw file at that commit, with `integrity`.
 [docs/ci.md](../docs/ci.md) and each folder's README show the job. `.github/workflows/ci-notice-staging.yml`
 runs the action from this repository by hand against a relay.

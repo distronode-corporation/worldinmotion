@@ -88,7 +88,7 @@ The `integrity` value is `sha256-` followed by the Base64 of the file's raw SHA-
 same form as a browser's subresource integrity:
 
 ```sh
-printf 'sha256-%s\n' "$(curl -fsSL '<that URL>' | openssl dgst -sha256 -binary | base64)"
+curl -fsSL '<that URL>' -o notify.yml && printf 'sha256-%s\n' "$(openssl dgst -sha256 -binary notify.yml | base64)"
 ```
 
 The inputs are the template's: `recipient` and `audience` are the two values `wim ci allow

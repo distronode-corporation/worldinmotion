@@ -65,8 +65,9 @@ workflow file, the ref, the commit, the event and the run id.
 
 ## What it does, and does not do
 
-- It runs `wim ci notify` from the client bundle committed beside it, so the commit you pin is
-  the code that runs. It downloads nothing at run time.
+- It runs `wim ci notify` from the client bundle committed at the commit you pin
+  (`packages/client/dist/wim.mjs`), so that commit is the code that runs. It downloads nothing at
+  run time.
 - It asks GitHub for a token whose audience names a one-time key, signs the notice with that key,
   and seals it to the device. A copied token is useless without the key.
 - It never fails your job. Every outcome is one line in the log; a missing input is a warning.

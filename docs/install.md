@@ -18,7 +18,7 @@ After installing, go on with the [quick start](../README.md#quick-start-wim-setu
 | [VS Code extension](#vs-code-extension) | `distronode.worldinmotion` on the Visual Studio Marketplace and Open VSX | yes |
 | [MCP Registry](#mcp-registry) | `io.github.distronode-corporation/worldinmotion`, which runs `npx worldinmotion mcp` | yes |
 | [Relay container image](#relay-container-image) | `ghcr.io/distronode-corporation/worldinmotion-relay:<version>` | yes, linux/amd64, attested |
-| [GitHub Action and GitLab CI/CD template](#ci-senders-github-action-and-gitlab-template) | this repository, pinned to a release tag's commit | yes |
+| [GitHub Action and GitLab CI/CD template](#ci-senders-github-action-and-gitlab-template) | this repository, pinned to a release tag's commit | not published to a registry: used from this repository; the GitLab form needs GitLab 17.9 or newer |
 
 [packaging/README.md](../packaging/README.md) says how a release reaches each channel.
 
@@ -131,8 +131,10 @@ and `<major>.<minor>` (never `latest`), for linux/amd64. [Docker](docker.md) run
 A CI job sends a notice to a session through a step that runs `wim ci notify`, used straight from
 this repository and pinned to the commit a release tag points to: the GitHub Action
 ([packaging/github-action](../packaging/github-action/README.md)) and the GitLab CI/CD template
-([packaging/gitlab-component](../packaging/gitlab-component/README.md)). Nothing else is
-installed. [CI](ci.md) covers the rest.
+([packaging/gitlab-component](../packaging/gitlab-component/README.md)). The GitHub Action
+downloads nothing at run time; the GitLab jobs install the `worldinmotion` npm release of the same
+version, and their `include:remote` with `integrity` needs GitLab 17.9 or newer. [CI](ci.md)
+covers the rest.
 
 ## Upgrade
 

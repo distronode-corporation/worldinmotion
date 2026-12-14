@@ -47,7 +47,7 @@ prints it. `integrity` needs GitLab 17.9 or newer. Its value is `sha256-` follow
 of the file's raw SHA-256 digest:
 
 ```sh
-printf 'sha256-%s\n' "$(curl -fsSL '<that URL>' | openssl dgst -sha256 -binary | base64)"
+curl -fsSL '<that URL>' -o notify.yml && printf 'sha256-%s\n' "$(openssl dgst -sha256 -binary notify.yml | base64)"
 ```
 
 The template's `wim_package` default is the `worldinmotion` npm release of the same version as
