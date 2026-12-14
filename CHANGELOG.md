@@ -50,6 +50,12 @@ body line with a bracket.
 - **The Cloudflare relay uploads its source maps** (`upload_source_maps` in `wrangler.jsonc`), so
   a Worker exception's stack points at the TypeScript source.
 
+### Documentation
+
+- **The agent deployment guide** (`packages/agent/docs/deploy.md`) installs
+  `@anthropic-ai/claude-agent-sdk@0.3.337`, the version the agent package pins since #285; it
+  still named 0.3.332. A test now holds the guide to the pin. By @distronode-com in #301.
+
 ## [1.2.1] - 2026-12-12
 
 1.2.1 lets you forget sessions and devices that are gone for good, so they stop cluttering every
