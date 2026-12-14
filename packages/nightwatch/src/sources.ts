@@ -92,13 +92,17 @@ export function pointer(doc: unknown, ptr: string): unknown {
 /** A poll that failed: the reason, shown in logs and status, never with a token in it. */
 export class SourceError extends Error {}
 
-export type PollDeps = { fetch: typeof fetch; secret: (name: string) => Promise<string>; log?: (msg: string) => void };
+export type PollDeps = { fetch: typeof fetch; secret: (name: string) => Promise<string>; log?: (msg: string) => void; required?: string };
 
-/** The first MAX_SOURCE_ALERTS of a source's firing alerts; how many more there were is logged. */
-function capped(name: string, alerts: Alert[], log?: (msg: string) => void): Alert[] {
+/**
+ * The first MAX_SOURCE_ALERTS of a source's firing alerts; how many more there were is logged.
+ * The source's required alert goes first, so the cap never drops the proof that it is evaluating.
+ */
+function capped(name: string, alerts: Alert[], deps: Pick<PollDeps, "log" | "required">): Alert[] {
   if (alerts.length <= MAX_SOURCE_ALERTS) return alerts;
-  log?.(`source ${name}: ${alerts.length} alerts firing; the ${alerts.length - MAX_SOURCE_ALERTS} past ${MAX_SOURCE_ALERTS} are dropped`);
-  return alerts.slice(0, MAX_SOURCE_ALERTS);
+  deps.log?.(`source ${name}: ${alerts.length} alerts firing; the ${alerts.length - MAX_SOURCE_ALERTS} past ${MAX_SOURCE_ALERTS} are dropped`);
+  const required = alerts.filter((a) => a.name === deps.required);
+  return [...required, ...alerts.filter((a) => a.name !== deps.required)].slice(0, MAX_SOURCE_ALERTS);
 }
 
 /** A response body as text, counting bytes as they arrive: one past MAX_BODY is cancelled, unread. */
@@ -159,7 +163,7 @@ export async function pollPrometheus(name: string, url: string, bearerSecret: st
     const since = typeof a["activeAt"] === "string" ? Date.parse(a["activeAt"]) : undefined;
     return [normalize(name, asString(labels["alertname"]) ?? "", asString(labels["severity"]) ?? "", labels, asString(annotations["summary"]) ?? "", value, since)];
   });
-  return capped(name, firing, deps.log);
+  return capped(name, firing, deps);
 }
 
 type HttpJsonSettings = Extract<SourceSettings, { type: "http-json" }>;
@@ -186,7 +190,7 @@ export async function pollHttpJson(s: HttpJsonSettings, deps: PollDeps): Promise
       ),
     ];
   });
-  return capped(s.name, firing, deps.log);
+  return capped(s.name, firing, deps);
 }
 
 /** The alert a webhook source raises itself while it drops new firing alerts at its cap; always a wake. */
@@ -309,6 +313,12 @@ export async function listenWebhook(set: WebhookSet, listen: string, token: stri
   const shownHost = host.includes(":") ? `[${host}]` : host;
   return {
     url: `${tls === undefined ? "http" : "https"}://${shownHost}:${addr.port}/alertmanager`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    // Stopping ends every connection, one mid-body included, so a stalled sender cannot hold the
+    // run (and its lock) open; a sender whose request was cut sends it again.
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
   };
 }

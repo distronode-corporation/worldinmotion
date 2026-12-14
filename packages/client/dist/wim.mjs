@@ -93845,7 +93845,8 @@ async function takeLock(dir, pid, alive) {
     return void 0;
   } catch {
   }
-  const holder = Number(String(await readIfThere(path2)).trim());
+  const held2 = await readRegular(path2, 32);
+  const holder = typeof held2 === "string" ? Number(held2.trim()) : Number.NaN;
   if (Number.isSafeInteger(holder) && holder > 0 && holder !== pid && alive(holder)) return holder;
   await remove(path2);
   await create2();
@@ -94048,10 +94049,19 @@ async function takeDrops(dir, name, now, spool, random = randomBytes7, pid = pro
 async function takeLocked(dir, name, now, spool, random, all) {
   const inDir2 = join2(dir, "in");
   const logs = [];
+  const discard2 = async (n3) => {
+    try {
+      await remove(join2(inDir2, n3));
+      return true;
+    } catch (error64) {
+      logs.push(`wim: night watch: could not remove ${n3} (${error64.message}); left as it is`);
+      return false;
+    }
+  };
   for (const n3 of all) {
     if (!/^[0-9a-f]{16}\.taken$/.test(n3)) continue;
     const at = Number(String(await readRegular(join2(inDir2, n3), SMALL_FILE_BYTES)).trim().split(" ")[1]);
-    if (!(now - at <= RECEIPT_KEEP_MS)) await remove(join2(inDir2, n3));
+    if (!(now - at <= RECEIPT_KEEP_MS)) await discard2(n3);
   }
   let turns = await readTurns(dir, now);
   const seen = await readSeen(dir, now);
@@ -94062,8 +94072,7 @@ async function takeLocked(dir, name, now, spool, random, all) {
     const json4 = parseJson(await readRegular(path2, DROP_MAX_BYTES) || "");
     const parsed2 = json4.ok ? Drop.safeParse(json4.value) : void 0;
     if (parsed2?.success !== true || parsed2.data.id !== m4[1]) {
-      await remove(path2);
-      logs.push(`wim: night watch: removed ${n3}: not a watch drop`);
+      if (await discard2(n3)) logs.push(`wim: night watch: removed ${n3}: not a watch drop`);
       continue;
     }
     const { mac: mac3, ...body2 } = parsed2.data;
@@ -94201,10 +94210,11 @@ function pointer(doc, ptr) {
 }
 var SourceError = class extends Error {
 };
-function capped(name, alerts2, log3) {
+function capped(name, alerts2, deps) {
   if (alerts2.length <= MAX_SOURCE_ALERTS) return alerts2;
-  log3?.(`source ${name}: ${alerts2.length} alerts firing; the ${alerts2.length - MAX_SOURCE_ALERTS} past ${MAX_SOURCE_ALERTS} are dropped`);
-  return alerts2.slice(0, MAX_SOURCE_ALERTS);
+  deps.log?.(`source ${name}: ${alerts2.length} alerts firing; the ${alerts2.length - MAX_SOURCE_ALERTS} past ${MAX_SOURCE_ALERTS} are dropped`);
+  const required2 = alerts2.filter((a5) => a5.name === deps.required);
+  return [...required2, ...alerts2.filter((a5) => a5.name !== deps.required)].slice(0, MAX_SOURCE_ALERTS);
 }
 async function readCapped2(res) {
   const text2 = await readBounded(res, MAX_BODY);
@@ -94254,7 +94264,7 @@ async function pollPrometheus(name, url2, bearerSecret, deps) {
     const since = typeof a5["activeAt"] === "string" ? Date.parse(a5["activeAt"]) : void 0;
     return [normalize(name, asString(labels["alertname"]) ?? "", asString(labels["severity"]) ?? "", labels, asString(annotations["summary"]) ?? "", value3, since)];
   });
-  return capped(name, firing, deps.log);
+  return capped(name, firing, deps);
 }
 async function pollHttpJson(s3, deps) {
   const body2 = await getJson(s3.url, s3.bearerSecret, deps);
@@ -94277,7 +94287,7 @@ async function pollHttpJson(s3, deps) {
       )
     ];
   });
-  return capped(s3.name, firing, deps.log);
+  return capped(s3.name, firing, deps);
 }
 var SOURCE_OVER_CAPACITY = "NightWatchSourceOverCapacity";
 var WebhookSet = class {
@@ -94381,7 +94391,12 @@ async function listenWebhook(set2, listen, token, now, tls3) {
   const shownHost = host.includes(":") ? `[${host}]` : host;
   return {
     url: `${tls3 === void 0 ? "http" : "https"}://${shownHost}:${addr.port}/alertmanager`,
-    close: () => new Promise((resolve5) => server.close(() => resolve5()))
+    // Stopping ends every connection, one mid-body included, so a stalled sender cannot hold the
+    // run (and its lock) open; a sender whose request was cut sends it again.
+    close: () => new Promise((resolve5) => {
+      server.close(() => resolve5());
+      server.closeAllConnections();
+    })
   };
 }
 
@@ -94729,7 +94744,8 @@ var Watcher = class {
     await writeState(this.d.stateDir, this.state);
   }
   sourceState(name) {
-    return this.state.sources[name] ??= { failures: 0, firing: 0 };
+    if (!Object.hasOwn(this.state.sources, name)) this.state.sources[name] = { failures: 0, firing: 0 };
+    return this.state.sources[name];
   }
   /** A source's alerts; undefined when it is not due or its poll failed (which `failed` handles). */
   async read(s3, now, fresh) {
@@ -94742,7 +94758,7 @@ var Watcher = class {
     }
     if (now < (this.due.get(s3.name) ?? 0)) return void 0;
     this.due.set(s3.name, now + s3.intervalSeconds * 1e3);
-    const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log };
+    const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log, ...s3.requireAlert === void 0 ? {} : { required: s3.requireAlert } };
     try {
       return withRequired(s3.type === "prometheus" ? await pollPrometheus(s3.name, s3.url, s3.bearerSecret, deps) : await pollHttpJson(s3, deps), s3.requireAlert);
     } catch (error64) {
@@ -94845,7 +94861,7 @@ var Watcher = class {
     return c5.quietChannel !== void 0 && q3 !== void 0 && inWindow(now, q3) ? c5.quietChannel : c5.channel;
   }
   background(p3) {
-    const tracked = p3.catch((error64) => this.d.log(`background step failed: ${error64.message}`)).finally(() => this.pending.delete(tracked));
+    const tracked = p3.catch((error64) => this.d.log(error64 instanceof Interrupted ? "stopped mid-step; the next run takes it up" : `background step failed: ${error64.message}`)).finally(() => this.pending.delete(tracked));
     this.pending.add(tracked);
   }
   entry(inc, deadline) {
@@ -94896,9 +94912,14 @@ var Watcher = class {
       })
     );
   }
-  /** Drops a watch item for the session; a drop that fails (a full disk, say) is a receipt of `none`, so the caller phones. */
+  /**
+   * Drops a watch item for the session; a drop that fails (a full disk, say) is a receipt of `none`,
+   * so the caller phones. A run stopping while it waits is no answer: that goes up, and its
+   * incidents stay as they are for the next run's first pass.
+   */
   drop(incidents, withDeadlines = false) {
     return this.d.deliver(this.draft("alert", incidents, withDeadlines)).catch((error64) => {
+      if (error64 instanceof Interrupted) throw error64;
       this.d.log(`the watch item for the session could not be dropped: ${error64.message}`);
       return "none";
     });
@@ -95009,9 +95030,18 @@ var Watcher = class {
     const message4 = sanitizeSummary(p3.message);
     if (channel === "session") {
       const receipt = this.d.deliver === void 0 ? "none" : await this.drop(incidents);
-      if (receipt === "turn") return "delivered";
+      if (receipt === "turn") {
+        const rest = incidents.slice(ENTRIES_MAX);
+        if (rest.length > 0) {
+          for (const i6 of rest) page.ids.delete(i6.id);
+          this.d.log(`${rest.length} alert(s) past the ${ENTRIES_MAX} the session was shown page on their own`);
+          this.page(channel, rest, this.d.now());
+        }
+        return "delivered";
+      }
       this.d.log(`the session did not take the page (receipt ${receipt}); calling instead`);
     }
+    if (this.d.signal?.aborted === true) throw new Interrupted();
     if (channel === "sms" || channel === "both") {
       try {
         const sms = await phone.provider.sendSms(phone.to, smsFrom, `${message4} ${summary}`.slice(0, 320));
@@ -95162,7 +95192,9 @@ var NIGHT_WATCH_USAGE = [
   "wim night-watch escalate|demote|ack <config.json> <id>",
   "wim night-watch enable|disable <config.json>",
   "wim night-watch units <config.json> --launchd|--systemd",
-  "wim night-watch preflight|test-call|test-sms <config.json> [--dry-run] [--attempts N] [--summary <text>]"
+  "wim night-watch preflight <config.json>",
+  "wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]",
+  "wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]"
 ].join("\n  ");
 var TEST_CALL_ATTEMPTS = 2;
 var TEST_CALL_SUMMARY = "Test call. No emergency.";
@@ -95509,7 +95541,7 @@ async function status(config2, flags, deps) {
   const age = state2.heartbeat === 0 ? void 0 : Math.round((now - state2.heartbeat) / 1e3);
   deps.out(age === void 0 ? "watcher: never ran" : `watcher: last pass ${age}s ago${age > config2.tickSeconds * 3 + 60 ? " (NOT RUNNING?)" : ""}`);
   for (const s3 of config2.sources) {
-    const st = state2.sources[s3.name];
+    const st = Object.hasOwn(state2.sources, s3.name) ? state2.sources[s3.name] : void 0;
     deps.out(`source ${s3.name}: ${st === void 0 ? "not read yet" : st.failures > 0 ? `${st.failures} failure(s) in a row: ${st.lastError}` : `ok, ${st.firing} firing`}`);
   }
   const open5 = Object.values(state2.incidents).filter((i6) => i6.firing || ["confirming", "waiting", "paging"].includes(i6.status));
@@ -149584,11 +149616,15 @@ function parseArgs(argv) {
     if (eq !== -1 && BOOLEAN_FLAGS.has(name)) throw new SetupError(`--${name} takes no value`);
     if (eq !== -1) flags.set(name, a5.slice(eq + 1));
     else if (!VALUE_FLAGS.has(name)) flags.set(name, true);
-    else if (i6 + 1 < argv.length && !(OPTIONAL_VALUE_FLAGS.has(name) && argv[i6 + 1].startsWith("--"))) flags.set(name, argv[++i6]);
+    else if (i6 + 1 < argv.length && !(argv[i6 + 1].startsWith("--") && (OPTIONAL_VALUE_FLAGS.has(name) || isFlag(argv[i6 + 1])))) flags.set(name, argv[++i6]);
     else if (OPTIONAL_VALUE_FLAGS.has(name)) flags.set(name, true);
-    else throw new SetupError(`--${name} needs a value`);
+    else throw new SetupError(`--${name} needs a value${i6 + 1 < argv.length ? ` (to give one that starts with --, write --${name}=<value>)` : ""}`);
   }
   return { positional: positional2, flags };
+}
+function isFlag(a5) {
+  const name = a5.slice(2).split("=")[0];
+  return BOOLEAN_FLAGS.has(name) || VALUE_FLAGS.has(name);
 }
 function unknownFlag(command5, flags) {
   const allowed = [...COMMON_FLAGS, ...command5 === void 0 ? [] : COMMAND_FLAGS[command5] ?? []];

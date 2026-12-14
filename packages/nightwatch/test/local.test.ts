@@ -269,6 +269,20 @@ describe("takeDrops", () => {
     expect(logs).toEqual(["wim: night watch: removed 4444444444444444.json: not a watch drop"]);
   });
 
+  it("logs and leaves a directory planted under a drop's or a receipt's name, and still takes the drops after it", async () => {
+    const dir = await granted();
+    mkdirSync(join(dir, "in", "0000000000000000.json", "x"), { recursive: true });
+    mkdirSync(join(dir, "in", "0000000000000001.taken", "x"), { recursive: true });
+    const id = await dropOne(dir, 1000, { id: "ffffffffffffffff" });
+    const { taken, logs } = await take(dir, "oncall", 2000);
+    expect(taken.map((t) => t.id)).toEqual([id]);
+    expect(logs).toEqual([
+      expect.stringMatching(/^wim: night watch: could not remove 0000000000000001\.taken \(.+\); left as it is$/),
+      expect.stringMatching(/^wim: night watch: could not remove 0000000000000000\.json \(.+\); left as it is$/),
+      `wim: night watch: drop ${id} started a turn`,
+    ]);
+  });
+
   it.skipIf(process.platform === "win32")("removes a link planted as a drop, leaving its target alone", async () => {
     const dir = await granted();
     const id = await dropOne(dir, 1000);

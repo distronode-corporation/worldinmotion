@@ -4,6 +4,7 @@
 
 import { randomBytes } from "node:crypto";
 import { request as httpsRequest } from "node:https";
+import { connect } from "node:net";
 import { selfSignedCert } from "@worldinmotion/relay-node";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.ts";
@@ -321,6 +322,19 @@ describe("listenWebhook", () => {
     }
   });
 
+  it("stops at once although a sender is still mid-body", async () => {
+    const l = await listenWebhook(new WebhookSet("am", 60_000), "127.0.0.1:0", TOKEN, () => 0);
+    const u = new URL(l.url);
+    const socket = connect(Number(u.port), "127.0.0.1");
+    await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+    socket.on("error", () => undefined);
+    socket.write(`POST /alertmanager HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${TOKEN}\r\nContent-Length: 1000\r\n\r\n{"alerts":`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    await l.close();
+    await closed;
+  });
+
   it("rejects when the port is taken", async () => {
     const a = await listenWebhook(new WebhookSet("a", 1), "127.0.0.1:0", TOKEN, () => 0);
     try {
@@ -349,5 +363,14 @@ describe("the per-source cap", () => {
     expect(lines).toEqual([`source prom: ${MAX_SOURCE_ALERTS + 7} alerts firing; the 7 past ${MAX_SOURCE_ALERTS} are dropped`]);
     const b = fakeFetch([{ body: promBody(firing) }]);
     expect(await pollPrometheus("prom", "https://p.example/", undefined, { fetch: b.fetch, secret })).toHaveLength(MAX_SOURCE_ALERTS);
+  });
+
+  it("keeps the required alert when the cap drops others, wherever it was in the answer", async () => {
+    const firing = [...Array.from({ length: MAX_SOURCE_ALERTS }, (_, i) => ({ state: "firing", labels: { alertname: `F${i}` } })), { state: "firing", labels: { alertname: "Watchdog" } }];
+    const net = fakeFetch([{ body: promBody(firing) }]);
+    const got = await pollPrometheus("prom", "https://p.example/", undefined, { fetch: net.fetch, secret, required: "Watchdog" });
+    expect(got).toHaveLength(MAX_SOURCE_ALERTS);
+    expect(got[0]!.name).toBe("Watchdog");
+    expect(got.at(-1)!.name).toBe(`F${MAX_SOURCE_ALERTS - 2}`);
   });
 });

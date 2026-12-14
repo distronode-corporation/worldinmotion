@@ -268,9 +268,9 @@ const incident = (over: Partial<Incident>): Incident => ({
 
 describe("status", () => {
   it("says a watcher never ran, then shows sources, open incidents and the last page", async () => {
-    const s = setup({ config: { sources: [promSource, { ...promSource, name: "p2" }, { ...promSource, name: "p3" }] } });
+    const s = setup({ config: { sources: [promSource, { ...promSource, name: "p2" }, { ...promSource, name: "p3" }, { ...promSource, name: "constructor" }] } });
     expect(await nightWatch(["status", "nw.json"], F, s.deps)).toBe(0);
-    expect(s.out).toEqual(["watcher: never ran", "source prom: not read yet", "source p2: not read yet", "source p3: not read yet", "incidents: 0 open; 0 on the morning list; 0 ignored"]);
+    expect(s.out).toEqual(["watcher: never ran", "source prom: not read yet", "source p2: not read yet", "source p3: not read yet", "source constructor: not read yet", "incidents: 0 open; 0 on the morning list; 0 ignored"]);
     const state = {
       ...emptyState(),
       heartbeat: s.clock.t - 10_000,
@@ -291,6 +291,7 @@ describe("status", () => {
       "source prom: ok, 2 firing",
       "source p2: 2 failure(s) in a row: HTTP 503",
       "source p3: not read yet",
+      "source constructor: not read yet",
       "incidents: 2 open; 0 on the morning list; 3 ignored",
       "  0123456789 agent-confirm waiting until 1970-01-01T00:10:00.000Z prom/Api: 5xx",
       "  2222222222 wake paging prom/WakeX: 5xx",
@@ -314,6 +315,13 @@ describe("status", () => {
     expect(s.out[0]).toBe(`${join(s.stateDir, "state.json")} does not parse; starting from an empty state`);
   });
 });
+
+/** Deps without `absolute`, so the config file's own check does not run (Windows reports a file's mode as 666). */
+function noConfigCheck<T extends { absolute?: unknown }>(deps: T): Omit<T, "absolute"> {
+  const copy = { ...deps };
+  delete copy.absolute;
+  return copy;
+}
 
 describe("the config file", () => {
   it("is refused when group or others can write it, where modes are access control", async () => {
@@ -341,14 +349,14 @@ describe("the state directory", () => {
   it("is refused when another uid owns it, on every platform", async () => {
     const s = setup();
     mkdirSync(s.stateDir, { recursive: true, mode: 0o700 });
-    expect(await nightWatch(["status", "nw.json"], F, { ...s.deps, uid: 4242 })).toBe(2);
+    expect(await nightWatch(["status", "nw.json"], F, { ...noConfigCheck(s.deps), uid: 4242 })).toBe(2);
     expect(s.err.at(-1)).toMatch(new RegExp(`^wim night-watch: the state directory .+ is refused: it is owned by uid \\d+, not by you \\(4242\\)$`));
   });
 
   it("refuses a session's night watch directory another uid owns, on every platform", async () => {
     const s = setup({ config: { session: { to: "oncall@laptop" } } });
     mkdirSync(s.sessionDir, { recursive: true, mode: 0o700 });
-    expect(await nightWatch(["enable", "nw.json"], F, { ...s.deps, uid: 4242 })).toBe(2);
+    expect(await nightWatch(["enable", "nw.json"], F, { ...noConfigCheck(s.deps), uid: 4242 })).toBe(2);
     expect(s.err.at(-1)).toMatch(/^wim night-watch: session oncall@laptop: its night watch directory .+ is refused: it is owned by uid \d+, not by you \(4242\)$/);
   });
 

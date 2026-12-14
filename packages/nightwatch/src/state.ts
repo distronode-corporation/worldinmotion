@@ -11,7 +11,7 @@ import { link, lstat, open } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
-import { names, privateDir, readIfThere, remove, writeAtomic } from "./files.ts";
+import { names, privateDir, readIfThere, readRegular, remove, writeAtomic } from "./files.ts";
 
 /**
  * Creates the state directory when it is missing, then says what is wrong with it, if anything:
@@ -199,8 +199,10 @@ export async function takeLock(dir: string, pid: number, alive: (pid: number) =>
   } catch {
     // Most likely a lock already there; any other failure comes back from the second create below.
   }
-  // A lock removed since the create failed reads as "undefined": not a pid, so stale.
-  const holder = Number(String(await readIfThere(path)).trim());
+  // Read without following a link or waiting on a FIFO, and bounded: a lock removed since the
+  // create failed, or anything that is not a small plain file, is not a pid, so stale.
+  const held = await readRegular(path, 32);
+  const holder = typeof held === "string" ? Number(held.trim()) : Number.NaN;
   if (Number.isSafeInteger(holder) && holder > 0 && holder !== pid && alive(holder)) return holder;
   await remove(path);
   // A second run that takes the stale lock in this gap makes this create fail (EEXIST): reported, not retried.

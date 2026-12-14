@@ -31,7 +31,9 @@ export const NIGHT_WATCH_USAGE = [
   "wim night-watch escalate|demote|ack <config.json> <id>",
   "wim night-watch enable|disable <config.json>",
   "wim night-watch units <config.json> --launchd|--systemd",
-  "wim night-watch preflight|test-call|test-sms <config.json> [--dry-run] [--attempts N] [--summary <text>]",
+  "wim night-watch preflight <config.json>",
+  "wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]",
+  "wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]",
 ].join("\n  ");
 /** A test call rings twice unless --attempts says otherwise: one to let go to voicemail, one to answer. */
 export const TEST_CALL_ATTEMPTS = 2;
@@ -472,7 +474,8 @@ async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDe
   const age = state.heartbeat === 0 ? undefined : Math.round((now - state.heartbeat) / 1000);
   deps.out(age === undefined ? "watcher: never ran" : `watcher: last pass ${age}s ago${age > config.tickSeconds * 3 + 60 ? " (NOT RUNNING?)" : ""}`);
   for (const s of config.sources) {
-    const st = state.sources[s.name];
+    // Own entries only: a source may be named `constructor`.
+    const st = Object.hasOwn(state.sources, s.name) ? state.sources[s.name] : undefined;
     deps.out(`source ${s.name}: ${st === undefined ? "not read yet" : st.failures > 0 ? `${st.failures} failure(s) in a row: ${st.lastError}` : `ok, ${st.firing} firing`}`);
   }
   const open = Object.values(state.incidents).filter((i) => i.firing || ["confirming", "waiting", "paging"].includes(i.status));

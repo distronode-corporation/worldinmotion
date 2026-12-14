@@ -194,7 +194,9 @@ export class Watcher {
   }
 
   private sourceState(name: string): State["sources"][string] {
-    return (this.state.sources[name] ??= { failures: 0, firing: 0 });
+    // Own entries only: a source may be named `constructor`, which every object inherits.
+    if (!Object.hasOwn(this.state.sources, name)) this.state.sources[name] = { failures: 0, firing: 0 };
+    return this.state.sources[name]!;
   }
 
   /** A source's alerts; undefined when it is not due or its poll failed (which `failed` handles). */
@@ -208,7 +210,7 @@ export class Watcher {
     }
     if (now < (this.due.get(s.name) ?? 0)) return undefined;
     this.due.set(s.name, now + s.intervalSeconds * 1000);
-    const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log };
+    const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log, ...(s.requireAlert === undefined ? {} : { required: s.requireAlert }) };
     try {
       return withRequired(s.type === "prometheus" ? await pollPrometheus(s.name, s.url, s.bearerSecret, deps) : await pollHttpJson(s, deps), s.requireAlert);
     } catch (error) {
@@ -326,7 +328,9 @@ export class Watcher {
   }
 
   private background(p: Promise<void>): void {
-    const tracked = p.catch((error: unknown) => this.d.log(`background step failed: ${(error as Error).message}`)).finally(() => this.pending.delete(tracked));
+    const tracked = p
+      .catch((error: unknown) => this.d.log(error instanceof Interrupted ? "stopped mid-step; the next run takes it up" : `background step failed: ${(error as Error).message}`))
+      .finally(() => this.pending.delete(tracked));
     this.pending.add(tracked);
   }
 
@@ -385,9 +389,14 @@ export class Watcher {
     );
   }
 
-  /** Drops a watch item for the session; a drop that fails (a full disk, say) is a receipt of `none`, so the caller phones. */
+  /**
+   * Drops a watch item for the session; a drop that fails (a full disk, say) is a receipt of `none`,
+   * so the caller phones. A run stopping while it waits is no answer: that goes up, and its
+   * incidents stay as they are for the next run's first pass.
+   */
   private drop(incidents: readonly Incident[], withDeadlines = false): Promise<Receipt> {
     return this.d.deliver!(this.draft("alert", incidents, withDeadlines)).catch((error: unknown): Receipt => {
+      if (error instanceof Interrupted) throw error;
       this.d.log(`the watch item for the session could not be dropped: ${(error as Error).message}`);
       return "none";
     });
@@ -517,9 +526,20 @@ export class Watcher {
     const message = sanitizeSummary(p.message);
     if (channel === "session") {
       const receipt = this.d.deliver === undefined ? "none" : await this.drop(incidents);
-      if (receipt === "turn") return "delivered";
+      if (receipt === "turn") {
+        // The item lists ENTRIES_MAX; the rest were only counted, so they page again on their own.
+        const rest = incidents.slice(ENTRIES_MAX);
+        if (rest.length > 0) {
+          for (const i of rest) page.ids.delete(i.id);
+          this.d.log(`${rest.length} alert(s) past the ${ENTRIES_MAX} the session was shown page on their own`);
+          this.page(channel, rest, this.d.now());
+        }
+        return "delivered";
+      }
       this.d.log(`the session did not take the page (receipt ${receipt}); calling instead`);
     }
+    // A run that is stopping starts no new text or call: its incidents stay paging for the next run.
+    if (this.d.signal?.aborted === true) throw new Interrupted();
     if (channel === "sms" || channel === "both") {
       try {
         const sms = await phone.provider.sendSms(phone.to, smsFrom, `${message} ${summary}`.slice(0, 320));

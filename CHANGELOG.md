@@ -40,7 +40,9 @@ body line with a bracket.
   `test-call` and `test-sms` run only for a person at a terminal, like `enable`; the config must
   be a plain file only you can write; a session's grant directory is checked like the state
   directory; a dry run writes no state, takes no decision file and sends no health ping; sources
-  are polled at once; and the turn count survives a clock set back. Also: quiet hours, a
+  are polled at once; the turn count survives a clock set back; a value flag never takes the
+  flag after it as its value (`--summary --dry-run` is refused); a stopping run starts no new text
+  or call; and a session page settles only the alerts it listed. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
   its always-firing required alert) as its own alert,
   a health ping, a heartbeat pushed to an OTLP/HTTP JSON metrics endpoint so a dead or wedged

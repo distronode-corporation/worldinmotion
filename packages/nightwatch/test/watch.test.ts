@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.ts";
-import { ProviderError } from "../src/escalate.ts";
+import { Interrupted, ProviderError } from "../src/escalate.ts";
 import type { Receipt, WatchDraft } from "../src/local.ts";
 import { MAX_SOURCE_ALERTS, SOURCE_OVER_CAPACITY, WebhookSet } from "../src/sources.ts";
 import { emptyState, FORGET_MS, readState, writeDecision, type Decision, type State } from "../src/state.ts";
@@ -868,6 +868,18 @@ describe("Watcher: pages", () => {
     expect(c.provider.calls).toHaveLength(1);
   });
 
+  it("pages again, on their own, the alerts a session page could only count", async () => {
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    const h = harness({ receipts: ["none", "turn", "turn"], config: { classes } });
+    h.fire(Array.from({ length: 22 }, (_, i) => ({ alertname: `A${i}` })));
+    await h.pass();
+    await h.w.idle();
+    expect(h.drops.map((d) => [d.entries.length, d.more])).toEqual([[20, 2], [20, 2], [2, 0]]);
+    expect(h.lines).toContain("2 alert(s) past the 20 the session was shown page on their own");
+    expect(h.provider.calls).toHaveLength(0);
+    expect(Object.values(h.w.state.incidents).every((i) => i.status !== "paging")).toBe(true);
+  });
+
   it("places no call when everything on a session page closed while its receipt was pending", async () => {
     const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
     const later = deferred();
@@ -882,6 +894,25 @@ describe("Watcher: pages", () => {
     expect(h.lines).toContain("every alert on the page was closed meanwhile; no call");
     expect(h.provider.calls).toHaveLength(0);
     expect(h.w.state.lastPage?.outcome).toBe("stopped");
+  });
+
+  it("leaves an alert confirming, with no text or call, when the run stops while the session's receipt is awaited", async () => {
+    const h = harness({ deliverFn: () => Promise.reject(new Interrupted()), config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
+    h.fire([{ alertname: "Api" }]);
+    await h.pass();
+    expect(h.lines).toContain("stopped mid-step; the next run takes it up");
+    expect(h.incident("Api").status).toBe("confirming");
+    expect([h.provider.sms, h.provider.calls]).toEqual([[], []]);
+  });
+
+  it("starts no text or call once the run is stopping, and leaves the incident paging for the next run", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const h = harness({ noSession: true, signal: stop.signal, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
+    h.fire([{ alertname: "Api" }]);
+    await h.pass();
+    expect(h.incident("Api").status).toBe("paging");
+    expect([h.provider.sms, h.provider.calls]).toEqual([[], []]);
   });
 
   it("calls when a text fails, and reports a failure that is not the provider's", async () => {
@@ -1088,7 +1119,7 @@ describe("Watcher: a stop and a restart", () => {
     const saved = (await readState(a.dir)).state;
     expect(Object.values(saved.incidents)[0]!.status).toBe("paging");
     expect(saved.lastPage).toBeUndefined();
-    expect(a.lines.some((l) => l.startsWith("background step failed"))).toBe(true);
+    expect(a.lines.some((l) => l === "stopped mid-step; the next run takes it up")).toBe(true);
     const b = harness({ dir: a.dir, state: structuredClone(saved), scenarios: [[PRESSED]] });
     b.fire([{ alertname: "WakeDisk" }]);
     const id = Object.values(saved.incidents)[0]!.id;
@@ -1235,6 +1266,17 @@ describe("Watcher: a required alert", () => {
     h.advance(15_000);
     await h.pass();
     expect(h.incident(SOURCE_DOWN).firing).toBe(false);
+  });
+});
+
+describe("Watcher: a source named like an object's own property", () => {
+  it("counts the failures of a source named constructor", async () => {
+    const h = harness({ config: { sources: [{ type: "prometheus", name: "constructor", url: PROM, intervalSeconds: 15, downAfter: 2, requireAlert: "Watchdog" }] } });
+    h.fire([{ alertname: "Other", severity: "warning" }]);
+    await h.pass();
+    expect(Object.hasOwn(h.w.state.sources, "constructor")).toBe(true);
+    expect(h.w.state.sources["constructor"]).toMatchObject({ failures: 1 });
+    expect(h.lines).toContain("source constructor: poll failed (1 in a row): the required alert Watchdog is not firing");
   });
 });
 

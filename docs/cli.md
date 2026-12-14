@@ -166,7 +166,9 @@ wim night-watch status <config.json> [--json]
 wim night-watch escalate|demote|ack <config.json> <id>
 wim night-watch enable|disable <config.json>
 wim night-watch units <config.json> --launchd|--systemd
-wim night-watch preflight|test-call|test-sms <config.json> [--dry-run] [--attempts N] [--summary <text>]
+wim night-watch preflight <config.json>
+wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]
+wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]
 ```
 
 ### `wim recover`

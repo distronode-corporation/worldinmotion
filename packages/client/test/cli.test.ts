@@ -19,6 +19,10 @@ describe("argument parsing", () => {
   it("parses flags, durations and names", () => {
     expect(parseArgs(["a", "--name", "x", "--auto", "--exp=2h", "--", "--not"])).toEqual({ positional: ["a", "--not"], flags: new Map<string, string | true>([["name", "x"], ["auto", true], ["exp", "2h"]]) });
     expect(() => parseArgs(["--name"])).toThrow(/needs a value/);
+    // A missing value is never the flag after it, so a dry run cannot become a summary.
+    expect(() => parseArgs(["test-call", "nw.json", "--summary", "--dry-run"])).toThrow("--summary needs a value (to give one that starts with --, write --summary=<value>)");
+    expect(() => parseArgs(["--text", "--name=x"])).toThrow(/--text needs a value/);
+    expect(parseArgs(["--summary=--dry-run", "--text", "--not-a-flag"]).flags).toEqual(new Map([["summary", "--dry-run"], ["text", "--not-a-flag"]]));
     expect(parseDuration("90")).toBe(90);
     expect(parseDuration("30s")).toBe(30_000);
     expect(parseDuration("2d")).toBe(172_800_000);

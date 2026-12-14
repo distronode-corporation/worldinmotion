@@ -124,10 +124,6 @@ describe("wim ci allow", () => {
       [["ci", "allow", "gitlab", "nope", "--ref", "main"], "not a GitLab group/project: nope"],
       [["ci", "allow", "github", "a/b", "--workflow", "d.yml"], "--ref or --tag is required"],
       [["ci", "allow", "github", "a/b", "--ref", "v1", "--tag", "v1", "--workflow", "d.yml"], "give one of --ref and --tag"],
-      // 0.1.9's boolean --tag after --ref: refused. --tag takes the next word, so the workflow's
-      // file is left over as an argument, and the command line is refused as a whole.
-      [["ci", "allow", "github", "a/b", "--ref", "v1", "--tag", "--workflow", "d.yml"], "usage: wim ci allow github"],
-      [["ci", "allow", "github", "a/b", "--workflow", "d.yml", "--tag", "--hold"], "--tag needs a tag name or a pattern ending in * (quoted: --tag 'v*')"],
       [["ci", "allow", "github", "a/b", "--ref=", "--workflow", "d.yml"], "--ref needs a branch name, a full ref or a pattern ending in * (quoted: --ref 'release/*')"],
       [["ci", "allow", "gitlab", "a/b", "--tag="], "--tag needs a tag name"],
       [["ci", "allow", "github", "a/b", "--ref=-x", "--workflow", "d.yml"], "--ref needs a branch name, a full ref or a pattern"],
@@ -164,7 +160,13 @@ describe("wim ci allow", () => {
     // There is no --branch: a branch is --ref.
     expect(await run(w.t, "ci", "allow", "gitlab", "a/b", "--branch", "main")).toBe(2);
     expect(said(w.t)).toContain("unknown flag --branch for wim ci");
-    // A bare --tag at the end, 0.1.9's spelling, is a bad command line.
+    // 0.1.9's boolean --tag, before another flag or at the end: a bad command line, since a value
+    // is never taken from the flag after it.
+    for (const argv of [["--ref", "v1", "--tag", "--workflow", "d.yml"], ["--workflow", "d.yml", "--tag", "--hold"]]) {
+      w.t.err.length = 0;
+      expect(await run(w.t, "ci", "allow", "github", "a/b", ...argv)).toBe(2);
+      expect(said(w.t)).toContain("--tag needs a value (to give one that starts with --, write --tag=<value>)");
+    }
     expect(await run(w.t, "ci", "allow", "github", "a/b", "--ref", "v1", "--workflow", "d.yml", "--tag")).toBe(2);
     expect(said(w.t)).toContain("--tag needs a value");
     const many = Array.from({ length: 64 }, (_, i): CiRule => ({ id: ulid(), via: "github", repo: `o/r${i}`, ref: "refs/heads/main", workflow: "d.yml" }));

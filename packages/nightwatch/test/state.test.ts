@@ -111,6 +111,10 @@ describe("run.lock", () => {
     expect(await takeLock(dir, 200, () => true)).toBeUndefined();
     writeFileSync(join(dir, "run.lock"), "junk");
     expect(await takeLock(dir, 300, () => true)).toBeUndefined();
+    // Read bounded: a planted lock past 32 bytes is not a pid, even one that starts with a live pid.
+    writeFileSync(join(dir, "run.lock"), `300${" ".repeat(40)}\n`);
+    expect(await takeLock(dir, 400, () => true)).toBeUndefined();
+    expect(readFileSync(join(dir, "run.lock"), "utf8")).toBe("400\n");
     await releaseLock(dir);
     expect(readdirSync(dir)).toEqual([]);
   });

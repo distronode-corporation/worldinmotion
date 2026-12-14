@@ -266,12 +266,23 @@ export async function takeDrops(dir: string, name: string, now: number, spool: (
 async function takeLocked(dir: string, name: string, now: number, spool: (t: Taken) => Promise<void>, random: (n: number) => Buffer, all: string[]): Promise<string[]> {
   const inDir = join(dir, "in");
   const logs: string[] = [];
+  // Something planted under a drop's or receipt's name that cannot be removed (a directory) is
+  // logged and left, so it never stops the pass from reaching the drops after it.
+  const discard = async (n: string): Promise<boolean> => {
+    try {
+      await remove(join(inDir, n));
+      return true;
+    } catch (error) {
+      logs.push(`wim: night watch: could not remove ${n} (${(error as Error).message}); left as it is`);
+      return false;
+    }
+  };
   for (const n of all) {
     if (!/^[0-9a-f]{16}\.taken$/.test(n)) continue;
     // A receipt says when it was written: one the deliverer gave up on is removed after RECEIPT_KEEP_MS.
     // One the deliverer collected since the listing reads as "undefined", and removing it again is a no-op.
     const at = Number(String(await readRegular(join(inDir, n), SMALL_FILE_BYTES)).trim().split(" ")[1]);
-    if (!(now - at <= RECEIPT_KEEP_MS)) await remove(join(inDir, n));
+    if (!(now - at <= RECEIPT_KEEP_MS)) await discard(n);
   }
   let turns = await readTurns(dir, now);
   const seen = await readSeen(dir, now);
@@ -284,8 +295,7 @@ async function takeLocked(dir: string, name: string, now: number, spool: (t: Tak
     const json = parseJson((await readRegular(path, DROP_MAX_BYTES)) || "");
     const parsed = json.ok ? Drop.safeParse(json.value) : undefined;
     if (parsed?.success !== true || parsed.data.id !== m[1]) {
-      await remove(path);
-      logs.push(`wim: night watch: removed ${n}: not a watch drop`);
+      if (await discard(n)) logs.push(`wim: night watch: removed ${n}: not a watch drop`);
       continue;
     }
     const { mac, ...body } = parsed.data;
