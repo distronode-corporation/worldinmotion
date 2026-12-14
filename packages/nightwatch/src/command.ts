@@ -14,6 +14,7 @@ import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Confi
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
 import { deliverDrop, disable, enable, type Receipt, type WatchDraft } from "./local.ts";
 import { classify } from "./matchers.ts";
+import { Redactor } from "./redact.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
 import { listenWebhook, normalize, WebhookSet, type WebhookListener } from "./sources.ts";
 import { expandHome, pidAlive, readState, releaseLock, takeLock, writeDecision, type DecisionAction } from "./state.ts";
@@ -92,8 +93,14 @@ class Usage extends Refused {
 /** A refusal after the config was read: printed as is, exit 1. */
 class Failed extends Error {}
 
+/** A log line writer that also learns the secret values it must mask from then on. */
+type Log = ((msg: string) => void) & { hide: (value: string) => void };
+
 export async function nightWatch(positional: readonly string[], flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
-  const log = (msg: string): void => deps.out(`${new Date(deps.now()).toISOString().replace(/\.\d{3}Z$/, "Z")} night-watch: ${msg}`);
+  const redactor = new Redactor();
+  const log: Log = Object.assign((msg: string): void => deps.out(`${new Date(deps.now()).toISOString().replace(/\.\d{3}Z$/, "Z")} night-watch: ${redactor.apply(msg)}`), {
+    hide: (value: string) => redactor.add(value),
+  });
   try {
     const action = checkUsage(positional, flags);
     const configPath = positional[1]!;
@@ -117,7 +124,7 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
     }
   } catch (error) {
     if (error instanceof Refused || error instanceof Failed) {
-      for (const [i, line] of error.message.split("\n").entries()) deps.err(error instanceof Usage && i > 0 ? line : `wim night-watch: ${line}`);
+      for (const [i, line] of error.message.split("\n").entries()) deps.err(redactor.apply(error instanceof Usage && i > 0 ? line : `wim night-watch: ${line}`));
       return error instanceof Refused ? 2 : 1;
     }
     if (error instanceof Interrupted) {
@@ -176,11 +183,12 @@ async function loadConfig(path: string, deps: NightWatchDeps): Promise<Config> {
 }
 
 /** A secret by name from the config's sources, logged by fingerprint only; missing is a Refused. */
-async function secretGetter(config: Config, deps: NightWatchDeps, log: (msg: string) => void): Promise<(name: string) => Promise<string>> {
+async function secretGetter(config: Config, deps: NightWatchDeps, log: Log): Promise<(name: string) => Promise<string>> {
   const sources = secretSources(config, deps.env, deps.run, deps.platform);
   return async (name) => {
     try {
       const got = await resolveSecret(name, sources, log);
+      log.hide(got.value);
       log(`secret ${name}: from ${got.source} (${fingerprint(got.value)})`);
       return got.value;
     } catch (error) {
@@ -191,10 +199,12 @@ async function secretGetter(config: Config, deps: NightWatchDeps, log: (msg: str
 }
 
 /** Every secret the phone needs, by name, from the config's sources. Logs where each came from, never a value. */
-async function phoneSecrets(config: Config, deps: NightWatchDeps, log: (msg: string) => void): Promise<{ to: string; creds: TwilioCredentials }> {
+async function phoneSecrets(config: Config, deps: NightWatchDeps, log: Log): Promise<{ to: string; creds: TwilioCredentials }> {
   const get = await secretGetter(config, deps, log);
   const { toSecret, credentials } = config.phone;
   const to = await get(toSecret);
+  // Also without its +, as some error texts quote a number.
+  log.hide(to.slice(1));
   if (!E164.test(to)) throw new Refused(`the secret ${toSecret} is not an E.164 number (${fingerprint(to)})`);
   const creds = { accountSid: await get(credentials.accountSid), keySid: await get(credentials.keySid), keySecret: await get(credentials.keySecret) };
   const problem = credentialProblem(creds);
@@ -202,7 +212,7 @@ async function phoneSecrets(config: Config, deps: NightWatchDeps, log: (msg: str
   return { to, creds };
 }
 
-async function perform(action: string, config: Config, flags: NightWatchFlags, deps: NightWatchDeps, log: (msg: string) => void): Promise<number> {
+async function perform(action: string, config: Config, flags: NightWatchFlags, deps: NightWatchDeps, log: Log): Promise<number> {
   const phone = config.phone;
   const smsFrom = phone.smsFrom ?? phone.from;
   const message = sanitizeSummary(phone.message);
@@ -287,7 +297,7 @@ async function localSession(config: Config, deps: NightWatchDeps): Promise<{ dir
   return { ...got, address: to };
 }
 
-async function runWatch(config: Config, configPath: string, flags: NightWatchFlags, deps: NightWatchDeps, log: (msg: string) => void): Promise<number> {
+async function runWatch(config: Config, configPath: string, flags: NightWatchFlags, deps: NightWatchDeps, log: Log): Promise<number> {
   const stateDir = stateDirOf(config, deps);
   const holder = await takeLock(stateDir, deps.pid ?? process.pid, deps.alive ?? pidAlive);
   if (holder !== undefined) {

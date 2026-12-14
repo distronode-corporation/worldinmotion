@@ -109,6 +109,11 @@ const polled = {
   /** After this many failed polls in a row, the source being down is itself an alert of `downClass`. */
   downAfter: z.number().int().min(1).max(100).default(3),
   downClass: SourceClass.default("morning"),
+  /**
+   * An alert that always fires (Prometheus's Watchdog, say): an answer without it counts as a failed
+   * poll, so a source that stopped evaluating its rules is down rather than all clear.
+   */
+  heartbeat: z.string().min(1).max(128).optional(),
 };
 const PrometheusSource = z.strictObject({ type: z.literal("prometheus"), ...polled });
 const HttpJsonSource = z.strictObject({
@@ -172,6 +177,8 @@ const ConfigSchema = z.strictObject({
   health: z.strictObject({ pingUrlSecret: SecretName, everySeconds: z.number().int().min(60).max(3600).default(300) }).optional(),
   /** A firing alert seen again within this many hours of its last sighting is the same incident. */
   dedupeHours: z.number().int().min(1).max(168).default(24),
+  /** An alert that fires again within this many minutes of clearing is the same incident; later, a new one that pages again. */
+  rearmMinutes: z.number().int().min(1).max(1440).default(15),
   tickSeconds: z.number().int().min(1).max(60).default(5),
 });
 

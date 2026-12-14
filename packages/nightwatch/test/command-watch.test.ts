@@ -19,7 +19,7 @@ const F: NightWatchFlags = { dryRun: false };
 const NO_GCLOUD: RunProgram = () => Promise.reject(Object.assign(new Error("spawn gcloud ENOENT"), { code: "ENOENT" }));
 const PROM = "https://prom.example/api/v1/alerts";
 
-function setup(o: { config?: Record<string, unknown>; scenarios?: Step[][]; env?: Record<string, string>; person?: boolean; local?: NightWatchDeps["local"] | null; minimal?: boolean; firing?: unknown[] } = {}) {
+function setup(o: { config?: Record<string, unknown>; scenarios?: Step[][]; env?: Record<string, string>; person?: boolean; local?: NightWatchDeps["local"] | null; minimal?: boolean; firing?: unknown[]; fetch?: typeof fetch } = {}) {
   const dir = scratch();
   const stateDir = join(dir, "state");
   const sessionDir = join(dir, "mesh", "night-watch", "oncall");
@@ -37,7 +37,7 @@ function setup(o: { config?: Record<string, unknown>; scenarios?: Step[][]; env?
     env: o.env ?? SECRETS,
     out: (l) => out.push(l),
     err: (l) => err.push(l),
-    fetch: fetchFn,
+    fetch: o.fetch ?? fetchFn,
     now: clock.now,
     sleep: clock.sleep,
     run: NO_GCLOUD,
@@ -156,6 +156,15 @@ describe("run", () => {
     expect(await nightWatch(["run", "nw.json"], { ...F, once: true }, s.deps)).toBe(0);
     // The only request was the poll: a source without a token sends none.
     expect(s.fetched).toEqual([PROM]);
+  });
+
+  it("never prints the health ping URL, even when an error quotes it", async () => {
+    const url = "https://ping.example/secret-check-id";
+    const fetchFn = ((u: string | URL | Request) => Promise.reject(new TypeError(`Failed to parse URL from ${String(u)}`))) as typeof fetch;
+    const s = setup({ minimal: true, local: null, config: { health: { pingUrlSecret: "PING" } }, env: { ...SECRETS, PING: url }, fetch: fetchFn });
+    expect(await nightWatch(["run", "nw.json"], { ...F, once: true, dryRun: true }, s.deps)).toBe(0);
+    expect(s.said()).toContain("health ping failed: Failed to parse URL from [redacted]");
+    expect(s.out.join("\n")).not.toContain("secret-check-id");
   });
 
   it("resolves the health ping secret, and works with only the required dependencies", async () => {

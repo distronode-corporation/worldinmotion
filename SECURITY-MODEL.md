@@ -1897,7 +1897,9 @@ the phone ring, so:
   agent apply only to an agent-confirm incident no call has started for. A wake stops only when the
   person presses star on the call, or runs `ack` at their own terminal with no agent's variables
   (the same check as `enable`). A peer that talks the agent into "ack everything" reaches only
-  agent-confirm alerts and the morning list.
+  agent-confirm alerts and the morning list, and the person's own `escalate` reopens anything an
+  agent closed. A restart never silences an incident: one left mid-page or awaiting the session's
+  receipt is paged on the next run's first pass.
 - **Sources are hostile input.** A polled answer is at most 4 MiB of JSON, a webhook body at most
   4 MiB of strict UTF-8 JSON with no duplicate key behind a bearer token compared in constant time
   before the body is read, and beyond loopback a listener needs TLS. Nothing in an alert is
@@ -1907,7 +1909,8 @@ the phone ring, so:
 - **Secrets by name.** The config names secrets, never holds them; values come from the
   environment, Google Secret Manager (through `gcloud`, with the person's own login) or the macOS
   login keychain (through `/usr/bin/security`, only while it is unlocked) and are
-  logged only as their length and a sha256 prefix. The phone number to call is a secret too.
+  logged only as their length and a sha256 prefix; every log and error line is also masked for
+  each resolved value, in case a provider's error text quotes one. The phone number to call is a secret too.
 - **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,
   the spoken message and the alert summary in it. The acknowledgement is read back over Twilio's
   REST API (a one-person conference the star press leaves), so no webhook from the provider is

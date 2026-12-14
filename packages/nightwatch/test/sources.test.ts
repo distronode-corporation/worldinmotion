@@ -7,7 +7,7 @@ import { request as httpsRequest } from "node:https";
 import { selfSignedCert } from "@worldinmotion/relay-node";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.ts";
-import { fold, listenWebhook, MAX_BODY, normalize, pointer, pollHttpJson, pollPrometheus, SourceError, WebhookSet } from "../src/sources.ts";
+import { fold, listenWebhook, MAX_BODY, MAX_SOURCE_ALERTS, normalize, pointer, pollHttpJson, pollPrometheus, SourceError, WebhookSet } from "../src/sources.ts";
 import { baseConfig, fakeFetch } from "./helpers.ts";
 
 const TOKEN = randomBytes(16).toString("hex");
@@ -120,6 +120,14 @@ describe("pollHttpJson", () => {
     expect((await pollHttpJson(settings({ id: "/id", name: "/title" }, ""), { fetch: bare.fetch, secret }))[0]).toMatchObject({ name: "T", severity: "", summary: "" });
   });
 
+  it("caps the items at MAX_SOURCE_ALERTS after skipping unusable ones, and logs the count", async () => {
+    const items = [...Array.from({ length: 50 }, () => ({ title: "no id" })), ...Array.from({ length: MAX_SOURCE_ALERTS + 1 }, (_, i) => ({ id: i, title: "A" }))];
+    const lines: string[] = [];
+    const net = fakeFetch([{ body: JSON.stringify(items) }]);
+    expect(await pollHttpJson(settings({ id: "/id", name: "/title" }, ""), { fetch: net.fetch, secret, log: (l) => lines.push(l) })).toHaveLength(MAX_SOURCE_ALERTS);
+    expect(lines).toEqual([`source api: ${MAX_SOURCE_ALERTS + 1} alerts firing; the 1 past ${MAX_SOURCE_ALERTS} are dropped`]);
+  });
+
   it("refuses a response with no list where items points", async () => {
     for (const items of ["/alerts", ""]) {
       const net = fakeFetch([{ body: JSON.stringify({ alerts: {} }) }]);
@@ -197,5 +205,26 @@ describe("listenWebhook", () => {
     } finally {
       await a.close();
     }
+  });
+});
+
+describe("the per-source cap", () => {
+  it("drops pending alerts before the cap, so they cannot push a firing one out (regression)", async () => {
+    const pending = Array.from({ length: MAX_SOURCE_ALERTS + 100 }, (_, i) => ({ state: "pending", labels: { alertname: `P${i}` } }));
+    const net = fakeFetch([{ body: promBody([...pending, { state: "firing", labels: { alertname: "Real" } }]) }]);
+    const lines: string[] = [];
+    const got = await pollPrometheus("prom", "https://p.example/", undefined, { fetch: net.fetch, secret, log: (l) => lines.push(l) });
+    expect(got.map((a) => a.name)).toEqual(["Real"]);
+    expect(lines).toEqual([]);
+  });
+
+  it("keeps the first MAX_SOURCE_ALERTS firing alerts and logs how many were dropped, with or without a log", async () => {
+    const firing = Array.from({ length: MAX_SOURCE_ALERTS + 7 }, (_, i) => ({ state: "firing", labels: { alertname: `F${i}` } }));
+    const lines: string[] = [];
+    const a = fakeFetch([{ body: promBody(firing) }]);
+    expect(await pollPrometheus("prom", "https://p.example/", undefined, { fetch: a.fetch, secret, log: (l) => lines.push(l) })).toHaveLength(MAX_SOURCE_ALERTS);
+    expect(lines).toEqual([`source prom: ${MAX_SOURCE_ALERTS + 7} alerts firing; the 7 past ${MAX_SOURCE_ALERTS} are dropped`]);
+    const b = fakeFetch([{ body: promBody(firing) }]);
+    expect(await pollPrometheus("prom", "https://p.example/", undefined, { fetch: b.fetch, secret })).toHaveLength(MAX_SOURCE_ALERTS);
   });
 });

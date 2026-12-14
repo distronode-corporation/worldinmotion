@@ -7,8 +7,8 @@ import { parseConfig } from "../src/config.ts";
 import { ProviderError } from "../src/escalate.ts";
 import type { Receipt, WatchDraft } from "../src/local.ts";
 import { WebhookSet } from "../src/sources.ts";
-import { emptyState, FORGET_MS, readState, writeDecision, type Decision } from "../src/state.ts";
-import { itemName, SOURCE_DOWN, Watcher } from "../src/watch.ts";
+import { emptyState, FORGET_MS, readState, writeDecision, type Decision, type State } from "../src/state.ts";
+import { itemName, RESOLVE_MS, SOURCE_DOWN, Watcher } from "../src/watch.ts";
 import { baseConfig, Clock, FAKE_TO, FakeProvider, scratch, type Step } from "./helpers.ts";
 
 const PRESSED: Step = { status: "in-progress", answeredBy: "human", ack: true };
@@ -25,8 +25,8 @@ function deferred(): { promise: Promise<Receipt>; resolve: (r: Receipt) => void 
   return { promise, resolve };
 }
 
-function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; receipts?: Array<Receipt | Promise<Receipt>>; noSession?: boolean; dryRun?: boolean; webhooks?: Map<string, WebhookSet>; signal?: AbortSignal } = {}) {
-  const dir = scratch();
+function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; receipts?: Array<Receipt | Promise<Receipt>>; noSession?: boolean; dryRun?: boolean; webhooks?: Map<string, WebhookSet>; signal?: AbortSignal; state?: State; dir?: string; deliverFn?: (d: WatchDraft) => Promise<Receipt> } = {}) {
+  const dir = o.dir ?? scratch();
   const clock = new Clock();
   const provider = new FakeProvider(o.scenarios ?? [], [], clock);
   const lines: string[] = [];
@@ -63,13 +63,13 @@ function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; re
   );
   const deliver = (d: WatchDraft): Promise<Receipt> => {
     drops.push(d);
-    return Promise.resolve(receipts.shift() ?? "turn");
+    return o.deliverFn?.(d) ?? Promise.resolve(receipts.shift() ?? "turn");
   };
   const w = new Watcher({
     config,
     configPath: "/c/nw.json",
     stateDir: dir,
-    state: emptyState(),
+    state: o.state ?? emptyState(),
     now: clock.now,
     sleep: clock.sleep,
     log: (l) => lines.push(l),
@@ -101,6 +101,14 @@ function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; re
     failProm: (e: number | Error | undefined) => void (promError = e),
     ping: (s: number | Error) => void (pingStatus = s),
     advance: (ms: number) => void (clock.t += ms),
+    /** Stops everything firing and runs the reads it takes to resolve: three, over RESOLVE_MS. */
+    clearAll: async (): Promise<void> => {
+      firing = [];
+      for (const ms of [15_000, 15_000, RESOLVE_MS]) {
+        clock.t += ms;
+        await pass();
+      }
+    },
   };
 }
 
@@ -222,18 +230,96 @@ describe("Watcher: incidents over time", () => {
     const h = harness();
     h.fire([{ alertname: "Api" }, { alertname: "Disk", severity: "warning" }]);
     await h.pass();
-    h.fire([]);
-    h.advance(15_000);
-    await h.pass();
-    expect(h.incident("Api")).toMatchObject({ firing: false, status: "listed" });
+    await h.clearAll();
+    expect(h.incident("Api")).toMatchObject({ firing: false, status: "listed", autoListed: true });
     expect(h.incident("Disk").firing).toBe(false);
     expect(h.w.state.morning.map((m) => m.name)).toEqual(["Disk", "Api"]);
-    // Firing again within the dedupe window: the same incident, nothing new.
+    // Firing again within the re-arm time, before anyone decided: back to the session, off the morning list.
     h.fire([{ alertname: "Api" }]);
     h.advance(15_000);
     await h.pass();
-    expect(h.drops).toHaveLength(1);
-    expect(h.incident("Api").firing).toBe(true);
+    expect(h.drops).toHaveLength(2);
+    expect(h.incident("Api")).toMatchObject({ firing: true, status: "waiting" });
+    expect(h.incident("Api").autoListed).toBeUndefined();
+    expect(h.w.state.morning.map((m) => m.name)).toEqual(["Disk"]);
+    expect(h.lines).toContain(`incident ${h.incident("Api").id}: fires again before anyone decided; back to the session`);
+    // The morning alert firing again within the re-arm time is the same incident, and nothing new.
+    h.fire([{ alertname: "Api" }, { alertname: "Disk", severity: "warning" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.drops).toHaveLength(2);
+    expect(h.w.state.morning.map((m) => m.name)).toEqual(["Disk"]);
+  });
+
+  it("does not resolve an alert one read misses, nor before RESOLVE_MS has passed (regression: a flap sent agent-confirm to the morning list)", async () => {
+    const h = harness({ scenarios: [[NO_ANSWER]], config: { phone: { call: { attempts: 1, finalSms: false } } } });
+    h.fire([{ alertname: "Api" }]);
+    await h.pass();
+    h.fire([]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("Api")).toMatchObject({ firing: true, status: "waiting", missing: 1 });
+    h.fire([{ alertname: "Api" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("Api").missing).toBeUndefined();
+    // Missing for many reads but under RESOLVE_MS: still firing.
+    h.fire([]);
+    for (let i = 0; i < 5; i++) {
+      h.advance(15_000);
+      await h.pass();
+    }
+    expect(h.incident("Api")).toMatchObject({ firing: true, missing: 5 });
+    h.fire([{ alertname: "Api" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("Api").missing).toBeUndefined();
+    // Past the deadline with no decision: paged (a text, this class's channel), as the flap never resolved it.
+    h.advance(10 * 60_000);
+    await h.pass();
+    expect(h.provider.sms).toHaveLength(1);
+    expect(h.incident("Api").status).toBe("paged");
+  });
+
+  it("phones again for a wake that cleared and fires again past the re-arm time (regression: deduped for a day)", async () => {
+    const h = harness({ scenarios: [[PRESSED], [PRESSED]] });
+    h.fire([{ alertname: "WakeRoot", userArn: "root" }]);
+    await h.pass();
+    const first = h.incident("WakeRoot").id;
+    expect(h.provider.calls).toHaveLength(1);
+    await h.clearAll();
+    expect(h.incident("WakeRoot")).toMatchObject({ firing: false, status: "acked" });
+    h.advance(3 * 3_600_000);
+    h.fire([{ alertname: "WakeRoot", userArn: "root" }]);
+    await h.pass();
+    expect(h.incident("WakeRoot").id).not.toBe(first);
+    expect(h.provider.calls).toHaveLength(2);
+    expect(h.incident("WakeRoot")).toMatchObject({ status: "acked", firing: true });
+  });
+
+  it("phones again for a wake missing from one read and back hours later (it cleared in between)", async () => {
+    const h = harness({ scenarios: [[PRESSED], [PRESSED]] });
+    h.fire([{ alertname: "WakeRoot" }]);
+    await h.pass();
+    h.fire([]);
+    h.advance(15_000);
+    await h.pass();
+    h.fire([{ alertname: "WakeRoot" }]);
+    h.advance(3 * 3_600_000);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(2);
+  });
+
+  it("treats a wake that fires again within the re-arm time as the same incident", async () => {
+    const h = harness({ scenarios: [[PRESSED]] });
+    h.fire([{ alertname: "WakeRoot" }]);
+    await h.pass();
+    await h.clearAll();
+    h.advance(60_000);
+    h.fire([{ alertname: "WakeRoot" }]);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(1);
+    expect(h.incident("WakeRoot")).toMatchObject({ status: "acked", firing: true });
   });
 
   it("opens a new incident for a re-fire past the dedupe window, and forgets old resolved ones", async () => {
@@ -244,9 +330,7 @@ describe("Watcher: incidents over time", () => {
     h.advance(25 * 3_600_000);
     await h.pass();
     expect(h.incident("Disk").id).not.toBe(first);
-    h.fire([]);
-    h.advance(15_000);
-    await h.pass();
+    await h.clearAll();
     h.advance(FORGET_MS + 1);
     await h.pass();
     expect(h.w.state.incidents).toEqual({});
@@ -534,5 +618,143 @@ describe("Watcher: schedules and health", () => {
     const h = harness({ config: { sources: [{ type: "alertmanager-webhook", name: "am", listen: "127.0.0.1:9096", tokenSecret: "AM" }], health: { pingUrlSecret: "PING_URL" } }, webhooks: new Map([["am", new WebhookSet("am", 1000)]]) });
     await h.pass();
     expect(h.fetched).toEqual([PING]);
+  });
+});
+
+describe("Watcher: a stop and a restart", () => {
+  it("pages again a wake whose call a stop interrupted (regression: it stayed paging, silenced for good)", async () => {
+    const a = harness({ scenarios: [[{ status: "ringing" }]] });
+    a.clock.interruptAt(2);
+    a.fire([{ alertname: "WakeDisk" }]);
+    await a.pass();
+    const saved = (await readState(a.dir)).state;
+    expect(Object.values(saved.incidents)[0]!.status).toBe("paging");
+    expect(saved.lastPage).toBeUndefined();
+    expect(a.lines.some((l) => l.startsWith("background step failed"))).toBe(true);
+    const b = harness({ dir: a.dir, state: structuredClone(saved), scenarios: [[PRESSED]] });
+    b.fire([{ alertname: "WakeDisk" }]);
+    const id = Object.values(saved.incidents)[0]!.id;
+    expect(b.lines).toEqual([`incident ${id}: still paging when the watcher last stopped; paging on the first pass`]);
+    expect(b.incident("WakeDisk")).toMatchObject({ status: "waiting", deadline: b.clock.t });
+    await b.pass();
+    expect(b.provider.calls).toHaveLength(1);
+    expect(b.provider.sms).toHaveLength(1);
+    expect(b.incident("WakeDisk")).toMatchObject({ status: "acked", by: "phone" });
+    // An agent cannot ack or demote a wake made to wait by a restart.
+    const c = harness({ dir: a.dir, state: structuredClone(saved) });
+    await c.decide({ action: "ack", id, by: "agent" });
+    await c.pass();
+    expect(c.lines).toContain(`decision ack ${id} by agent: refused: an agent may only ack or demote an agent-confirm alert before a call starts`);
+    // A settled incident is left as it is by the next restart.
+    const d = harness({ dir: a.dir, state: structuredClone(b.w.state) });
+    expect(d.lines).toEqual([]);
+  });
+
+  it("pages an agent-confirm alert a stop caught waiting for the receipt (regression: never paged)", async () => {
+    const a = harness({ deliverFn: () => new Promise<Receipt>(() => undefined) });
+    a.fire([{ alertname: "DbDown" }]);
+    await a.w.tick();
+    const saved = (await readState(a.dir)).state;
+    expect(Object.values(saved.incidents)[0]).toMatchObject({ status: "confirming", deadline: a.clock.t + 10 * 60_000 });
+    const b = harness({ dir: a.dir, state: saved, scenarios: [[NO_ANSWER]], config: { phone: { call: { attempts: 1, finalSms: false } } } });
+    b.fire([{ alertname: "DbDown" }]);
+    await b.pass();
+    expect(b.provider.sms).toHaveLength(1);
+    expect(b.incident("DbDown").status).toBe("paged");
+  });
+});
+
+describe("Watcher: failures inside a page", () => {
+  it("phones when the watch item cannot be dropped (regression: stuck confirming)", async () => {
+    const h = harness({ deliverFn: () => Promise.reject(Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" })) });
+    h.fire([{ alertname: "DbDown" }]);
+    await h.pass();
+    expect(h.lines).toContain("the watch item for the session could not be dropped: ENOSPC: no space left on device");
+    expect(h.provider.sms).toHaveLength(1);
+    expect(h.incident("DbDown").status).toBe("paged");
+  });
+
+  it("calls when a session page cannot be dropped", async () => {
+    const h = harness({
+      scenarios: [[PRESSED]],
+      config: { classes: { wake: { channel: "session" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } },
+      deliverFn: () => Promise.reject(new Error("EIO")),
+    });
+    h.fire([{ alertname: "WakeDisk" }]);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(1);
+    expect(h.incident("WakeDisk").status).toBe("acked");
+  });
+
+  it("ends a page that failed outright, so the next page can start", async () => {
+    const h = harness({ scenarios: [[PRESSED]] });
+    h.provider.smsError = new Error("provider bug") as unknown as ProviderError;
+    h.fire([{ alertname: "WakeOne" }]);
+    await h.pass();
+    expect(h.incident("WakeOne").status).toBe("paged");
+    expect(h.w.state.lastPage?.outcome).toBe("failed");
+    delete h.provider.smsError;
+    h.fire([{ alertname: "WakeOne" }, { alertname: "WakeTwo" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.lines).not.toContain("1 more alert(s) ride on the page in progress");
+    expect(h.incident("WakeTwo").status).toBe("acked");
+  });
+});
+
+describe("Watcher: the person's escalate", () => {
+  for (const close of ["demote", "ack"] as const) {
+    it(`reopens an incident an agent closed with ${close} (regression: refused)`, async () => {
+      const h = harness({ scenarios: [[PRESSED]] });
+      h.fire([{ alertname: "DbDown" }]);
+      await h.pass();
+      const id = h.incident("DbDown").id;
+      await h.decide({ action: close, id, by: "agent" });
+      h.advance(5_000);
+      await h.pass();
+      await h.decide({ action: "escalate", id, by: "person" });
+      h.advance(5_000);
+      await h.pass();
+      expect(h.lines).toContain(`decision escalate ${id} by person: was ${close === "ack" ? "acked" : "demoted"}; paging now`);
+      expect(h.provider.calls).toHaveLength(1);
+      expect(h.incident("DbDown").status).toBe("acked");
+    });
+  }
+
+  it("still refuses an agent's escalate of a closed incident", async () => {
+    const h = harness();
+    h.fire([{ alertname: "DbDown" }]);
+    await h.pass();
+    const id = h.incident("DbDown").id;
+    await h.decide({ action: "demote", id, by: "agent" });
+    h.advance(5_000);
+    await h.pass();
+    await h.decide({ action: "escalate", id, by: "agent" });
+    h.advance(5_000);
+    await h.pass();
+    expect(h.lines).toContain(`decision escalate ${id} by agent: already demoted`);
+    expect(h.provider.calls).toHaveLength(0);
+  });
+});
+
+describe("Watcher: a required heartbeat alert", () => {
+  it("counts an answer without the heartbeat as a failed poll, so the source goes down instead of all clear", async () => {
+    const h = harness({ scenarios: [[PRESSED]], config: { sources: [{ type: "prometheus", name: "prom", url: PROM, intervalSeconds: 15, downAfter: 2, downClass: "wake", heartbeat: "Watchdog" }] } });
+    h.fire([{ alertname: "Watchdog", severity: "none" }]);
+    await h.pass();
+    expect(h.w.state.sources["prom"]).toMatchObject({ failures: 0, firing: 1 });
+    // Other alerts without the heartbeat are no better than none.
+    h.fire([{ alertname: "Other", severity: "warning" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.lines).toContain("source prom: poll failed (1 in a row): the heartbeat alert Watchdog is not firing");
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident(SOURCE_DOWN)).toMatchObject({ class: "wake", status: "acked" });
+    // Back: the down alert resolves at the first good answer.
+    h.fire([{ alertname: "Watchdog", severity: "none" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident(SOURCE_DOWN).firing).toBe(false);
   });
 });

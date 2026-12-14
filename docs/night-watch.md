@@ -102,7 +102,8 @@ request is made. The file holds secret **names** only.
 | `quietHours` | a local window (it may cross midnight) in which `quietChannel` replaces `channel` | none |
 | `schedules[]` | up to 8 prompts, each sent once a day at `at` local time, within `windowHours` (1 to 12, default 4), with the morning list unless `include` is `none` | none |
 | `health` | a URL (from a secret) fetched every `everySeconds` (60 to 3600, default 300) while every source is up: a dead man's switch | none |
-| `dedupeHours` | an alert seen again within this many hours of its last sighting is the same incident | 24 |
+| `dedupeHours` | while an alert fires, a sighting within this many hours of the last one (across a gap in the reads) is the same incident | 24 |
+| `rearmMinutes` | an alert that cleared and fires again within this many minutes (1 to 1440) is the same incident; later, it is a new one and pages again | 15 |
 | `tickSeconds` | how often the watcher makes a pass | 5 |
 
 ### Sources
@@ -121,6 +122,11 @@ request is made. The file holds secret **names** only.
 A polled source has `intervalSeconds` (15 to 3600, default 120). After `downAfter` failed polls
 in a row (default 3) the source being down is itself an alert, `NightWatchSourceDown`, of
 `downClass` (default `morning`), which resolves when the source answers again.
+
+A polled source can also name a `heartbeat`: an alert that always fires, such as Prometheus's
+`Watchdog`. An answer without it counts as a failed poll, so a Prometheus that stopped evaluating
+its rules goes down instead of reading as all clear. A rule can still `ignore` the heartbeat
+itself. Without `heartbeat`, an empty answer is trusted.
 
 Every value from a source is folded to one line and cut (labels to 128 characters, at most 32 of
 them, a summary to 300). Labels a matcher reads are `alertname`, `severity`, `source` (the source's
@@ -155,8 +161,11 @@ label reads as the empty string. `minValue` also requires the alert's value to b
 ## What happens to an alert
 
 An alert is keyed by its source and all its labels. A new one opens an incident with a 10-digit
-id (`wim night-watch status` lists them); the same alert firing again within `dedupeHours` is the
-same incident and does nothing new.
+id (`wim night-watch status` lists them). While it keeps firing it is the same incident and does
+nothing new. It resolves after three successful reads of its source without it, spanning at least
+5 minutes, so one poll that misses it does not close it; an alert seen again after missing that
+long cleared in between. Once cleared, the same alert firing again within `rearmMinutes` is still
+the same incident; after that it is a new incident and acts again, a wake included.
 
 - **wake**: pages on `channel` (or `quietChannel` in quiet hours). `both` texts, then calls; a
   text that fails falls back to a call. The session, if one is configured, gets the alert too,
@@ -164,8 +173,9 @@ same incident and does nothing new.
 - **agent-confirm**: the session gets the alert with a deadline (`ackWindowMinutes`). When its
   client takes the item for a turn within `receiptSeconds`, night watch waits for a decision
   until the deadline, then pages. When the item is held quiet, not taken in time, or there is no
-  session, it pages at once. An alert that clears at the source before anyone decides goes to the
-  morning list instead.
+  session, it pages at once (a drop that fails, on a full disk say, counts as not taken). An alert
+  that clears at the source before anyone decides goes to the morning list instead; if it fires
+  again within `rearmMinutes`, it goes back to the session.
 - **morning**: joins the morning list, sent with the next scheduled prompt and then cleared.
 
 One call runs at a time. An alert that pages while a call is ringing rides on that call, and is
@@ -174,12 +184,17 @@ acknowledged with it.
 A page on `session` is delivered to the session as a turn; when the session does not take it,
 night watch calls. The final word is always the phone: a wake never depends on an agent.
 
+A stop never silences an incident. When the watcher starts, an incident the last run left waiting
+for the session's receipt, or in the middle of a page (a restart, SIGTERM or a crash during a
+call), is paged on the first pass.
+
 ### Decisions
 
 `wim night-watch escalate|demote|ack <config> <id>` leaves a decision the running watcher applies
 within one tick:
 
-- `escalate` (anyone): phones now, as a wake.
+- `escalate` (anyone): phones now, as a wake. The person's escalate also reopens an incident that
+  was demoted, listed or acknowledged; an agent's does not.
 - `demote` (moves it to the morning list) and `ack` (handled): from an agent, only for an
   agent-confirm incident no call has started for. An agent can never silence a wake.
 - `ack` from the person, at a terminal with no agent's variables: closes any incident, and stops a
@@ -210,6 +225,17 @@ relay included, can make one. `disable` withdraws the grant; `enable` again make
 
 The [security model](../SECURITY-MODEL.md#710-night-watch-wim-night-watch) has the threat model.
 
+## Known limits
+
+- The `prometheus` source reads alerts as Prometheus evaluates them, so Alertmanager's silences
+  and inhibition rules do not apply: silence or inhibit an alert in night watch's rules too
+  (`ignore`), or read Alertmanager through the webhook source.
+- An alert that pages while a call is ringing rides on that call, and the star press acknowledges
+  all of them together.
+- A page by text in the daytime is not repeated by a call when quiet hours begin.
+- The run lock decides that its holder is gone by its process id only; after a reboot a reused pid
+  can make a new `run` refuse with exit 3 until the stale `run.lock` is removed.
+
 ## Status, logs and the service
 
 `wim night-watch status` shows the last pass's age (and `NOT RUNNING?` when it is old), each
@@ -217,6 +243,8 @@ source, the open incidents with their deadlines, the morning list's length, the 
 the last page. `--json` prints the state file as it is.
 
 The watcher logs one line per event to standard output, with secrets shown only as their length
-and a sha256 prefix. `units --launchd` prints a launch agent that restarts it and logs to
+and a sha256 prefix. Every line, errors included, also passes through a mask of each secret value
+resolved so far (the number called, with or without its `+`, the health-ping URL, tokens), so an
+error text that quotes one prints `[redacted]`. `units --launchd` prints a launch agent that restarts it and logs to
 `~/Library/Logs/wim-night-watch.log`; `units --systemd` prints a user service (`journalctl --user
 -u wim-night-watch`). Review, save and enable it yourself.

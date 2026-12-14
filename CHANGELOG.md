@@ -22,7 +22,8 @@ body line with a bracket.
   answering machine detection, redials and a final text) only when it matters. An agent-confirm
   alert goes to an agent session on the same machine first, which may escalate, demote or
   acknowledge it before its deadline; an agent can never silence a wake. Also: quiet hours, a
-  daily scheduled prompt carrying the morning list, a source that keeps failing as its own alert,
+  daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
+  its always-firing heartbeat alert) as its own alert,
   a health ping, `status`, `check --alerts`, printed launchd and systemd units (never installed),
   and `preflight`, `test-call` and `test-sms` to prove the phone path first. Twilio is the first
   provider; secrets are named in the config, never held in it, and come from the environment,
