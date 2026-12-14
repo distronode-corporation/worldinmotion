@@ -74,6 +74,8 @@ describe("run.lock", () => {
     const dir = join(scratch(), "state");
     expect(await takeLock(dir, 100, () => true)).toBeUndefined();
     expect(readFileSync(join(dir, "run.lock"), "utf8")).toBe("100\n");
+    // Linked into place from a temp file that is gone afterwards, so it never exists empty.
+    expect(readdirSync(dir).filter((n) => n.startsWith("run.lock"))).toEqual(["run.lock"]);
     expect(await takeLock(dir, 200, () => true)).toBe(100);
     expect(await takeLock(dir, 200, () => false)).toBeUndefined();
     expect(readFileSync(join(dir, "run.lock"), "utf8")).toBe("200\n");

@@ -7,7 +7,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { Stats } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { link, lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
@@ -130,10 +130,21 @@ export function expandHome(path: string, home: string): string {
 export async function takeLock(dir: string, pid: number, alive: (pid: number) => boolean): Promise<number | undefined> {
   await privateDir(dir);
   const path = join(dir, "run.lock");
+  // The pid is written to a private temp file first and linked into place, so run.lock never
+  // exists without its pid: a run that reads it at the wrong instant cannot take it for stale.
   const create = async (): Promise<void> => {
-    const handle = await open(path, "wx", 0o600);
-    await handle.writeFile(`${pid}\n`);
-    await handle.close();
+    const tmp = `${path}.${pid}.${randomBytes(6).toString("hex")}.tmp`;
+    const handle = await open(tmp, "wx", 0o600);
+    try {
+      await handle.writeFile(`${pid}\n`);
+    } finally {
+      await handle.close();
+    }
+    try {
+      await link(tmp, path);
+    } finally {
+      await remove(tmp);
+    }
   };
   try {
     await create();
