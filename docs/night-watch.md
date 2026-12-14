@@ -92,7 +92,7 @@ request is made. The file holds secret **names** only.
 
 | key | what | default |
 |---|---|---|
-| `stateDir` | state, decisions and the run lock; `~` is your home | `~/.local/state/wim-night-watch` |
+| `stateDir` | state, decisions and the run lock; `~` is your home. Created private when missing; an existing one must be a directory (not a link) owned by you with no group or other access (`chmod 700`), or every command that uses it refuses | `~/.local/state/wim-night-watch` |
 | `secrets` | where secret names are looked up, in the order listed: `env` (optional `prefix`), `gsm` (`project`; runs `gcloud secrets versions access` with your own login; optional `gcloud`, its absolute path), `keychain` (macOS only, `service`); see Secrets | required |
 | `sources[]` | up to 16; see Sources | none |
 | `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted | none |

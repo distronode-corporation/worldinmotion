@@ -6,11 +6,27 @@
 // decisions/ (escalate, demote and ack requests the CLI leaves for it), all private to this user.
 
 import { randomBytes } from "node:crypto";
-import { open } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
 import { names, privateDir, readIfThere, remove, writeAtomic } from "./files.ts";
+
+/**
+ * Creates the state directory when it is missing, then says what is wrong with it, if anything:
+ * whoever can write it can leave decisions in it, so it must be a real directory (not a link),
+ * owned by this user, with no group or other access. `uid` is undefined where file modes do not
+ * govern access (Windows), and only the kind is checked.
+ */
+export async function stateDirProblem(dir: string, uid: number | undefined): Promise<string | undefined> {
+  await privateDir(dir);
+  const st = await lstat(dir);
+  if (!st.isDirectory()) return "it is not a directory (a link is refused too)";
+  if (uid === undefined) return undefined;
+  if (st.uid !== uid) return `it is owned by uid ${st.uid}, not by you (${uid})`;
+  if ((st.mode & 0o077) !== 0) return `its mode is ${(st.mode & 0o777).toString(8)}: run chmod 700 on it`;
+  return undefined;
+}
 
 /** The morning list's length; past it the oldest entries go. */
 export const MORNING_MAX = 200;

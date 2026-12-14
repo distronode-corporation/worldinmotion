@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { emptyState, expandHome, pidAlive, readState, releaseLock, takeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
+import { emptyState, expandHome, pidAlive, stateDirProblem, readState, releaseLock, takeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
 import { scratch } from "./helpers.ts";
 
 describe("state file", () => {
@@ -26,6 +26,22 @@ describe("state file", () => {
     expect(expandHome("~/s", "/h")).toBe(join("/h", "s"));
     expect(expandHome("/a/~", "/h")).toBe("/a/~");
     expect(expandHome("~x", "/h")).toBe("~x");
+  });
+});
+
+describe("stateDirProblem", () => {
+  it("creates a missing directory private, and refuses a link, a file, another owner or open modes", async () => {
+    const uid = process.getuid?.() ?? 0;
+    const dir = join(scratch(), "s");
+    expect(await stateDirProblem(dir, uid)).toBeUndefined();
+    expect(await stateDirProblem(dir, uid + 1)).toBe(`it is owned by uid ${uid}, not by you (${uid + 1})`);
+    chmodSync(dir, 0o750);
+    expect(await stateDirProblem(dir, uid)).toBe("its mode is 750: run chmod 700 on it");
+    // Where modes are not access control, only the kind is checked.
+    expect(await stateDirProblem(dir, undefined)).toBeUndefined();
+    const link = join(scratch(), "l");
+    symlinkSync(dir, link);
+    expect(await stateDirProblem(link, uid)).toBe("it is not a directory (a link is refused too)");
   });
 });
 

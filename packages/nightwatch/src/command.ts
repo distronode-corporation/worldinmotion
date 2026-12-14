@@ -17,7 +17,7 @@ import { classify } from "./matchers.ts";
 import { Redactor } from "./redact.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
 import { listenWebhook, normalize, WebhookSet, type WebhookListener } from "./sources.ts";
-import { expandHome, pidAlive, readState, releaseLock, takeLock, writeDecision, type DecisionAction } from "./state.ts";
+import { expandHome, pidAlive, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type DecisionAction } from "./state.ts";
 import { buildTwiml, conferenceName, credentialProblem, TwilioProvider, type TwilioCredentials } from "./twilio.ts";
 import { launchdPlist, systemdUnit } from "./units.ts";
 import { Watcher } from "./watch.ts";
@@ -73,6 +73,8 @@ export type NightWatchDeps = {
   home?: string;
   pid?: number;
   alive?: (pid: number) => boolean;
+  /** This user's id, for the state directory's owner; undefined where modes are not ACLs (tests). */
+  uid?: number | undefined;
   /** How to start this wim: the node binary and the script, for service units. */
   wimArgv?: readonly string[];
   /** The mesh this command was pointed at (`--mesh` or WIM_MESH), carried into service units. */
@@ -297,7 +299,13 @@ async function preflight(provider: PhoneProvider, from: string, smsFrom: string,
 }
 
 /** The state directory the config names, `~` expanded. */
-const stateDirOf = (config: Config, deps: NightWatchDeps): string => expandHome(config.stateDir, deps.home ?? homedir());
+/** The state directory, refused unless it is this user's alone (stateDirProblem). */
+async function stateDirOf(config: Config, deps: NightWatchDeps): Promise<string> {
+  const dir = expandHome(config.stateDir, deps.home ?? homedir());
+  const problem = await stateDirProblem(dir, "uid" in deps ? deps.uid : process.getuid?.());
+  if (problem !== undefined) throw new Refused(`the state directory ${dir} is refused: ${problem}`);
+  return dir;
+}
 
 /** The session's grant directory, refused when the config names no session or it is not on this device. */
 async function localSession(config: Config, deps: NightWatchDeps): Promise<{ dir: string; name: string; address: string }> {
@@ -309,7 +317,7 @@ async function localSession(config: Config, deps: NightWatchDeps): Promise<{ dir
 }
 
 async function runWatch(config: Config, configPath: string, flags: NightWatchFlags, deps: NightWatchDeps, log: Log): Promise<number> {
-  const stateDir = stateDirOf(config, deps);
+  const stateDir = await stateDirOf(config, deps);
   const holder = await takeLock(stateDir, deps.pid ?? process.pid, deps.alive ?? pidAlive);
   if (holder !== undefined) {
     deps.err(`wim night-watch: another run holds ${stateDir}/run.lock (pid ${holder})`);
@@ -423,7 +431,7 @@ async function check(config: Config, flags: NightWatchFlags, deps: NightWatchDep
 }
 
 async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
-  const stateDir = stateDirOf(config, deps);
+  const stateDir = await stateDirOf(config, deps);
   const { state, problem } = await readState(stateDir);
   if (flags.json === true) {
     deps.out(JSON.stringify(state));
@@ -445,7 +453,7 @@ async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDe
 }
 
 async function decide(action: DecisionAction, id: string, config: Config, deps: NightWatchDeps): Promise<number> {
-  const stateDir = stateDirOf(config, deps);
+  const stateDir = await stateDirOf(config, deps);
   const { state } = await readState(stateDir);
   const inc = Object.values(state.incidents).find((i) => i.id === id);
   if (inc === undefined) throw new Failed(`no incident ${id} (see wim night-watch status)`);

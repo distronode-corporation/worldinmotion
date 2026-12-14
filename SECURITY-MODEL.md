@@ -1924,7 +1924,8 @@ grant's key and drop items, as it can already write a spool; the MAC gives attri
 out confused or older writers, not that process. It can also write decision files in the state
 directory, one marked as the person's included, and so close an agent-confirm incident or stop a
 call that carries only those; the person check guards the `ack` command, not the file. No
-decision file stops a wake. A broken or blocked
+decision file stops a wake. Another OS user cannot do the same: the state directory must be the
+person's own with no group or other access, or night watch refuses to use it. A broken or blocked
 phone path fails silently to the person (a call that never rings); the health ping and
 `wim night-watch status` are how that is noticed.
 

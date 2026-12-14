@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -89,7 +89,7 @@ describe("run", () => {
   it("exits 3 while another run holds the lock, and 2 for a missing secret (lock released)", async () => {
     const s = setup();
     const { mkdirSync } = await import("node:fs");
-    mkdirSync(s.stateDir, { recursive: true });
+    mkdirSync(s.stateDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(s.stateDir, "run.lock"), "777\n");
     expect(await nightWatch(["run", "nw.json"], { ...F, once: true }, s.deps)).toBe(3);
     expect(s.err).toEqual([`wim night-watch: another run holds ${s.stateDir}/run.lock (pid 777)`]);
@@ -129,7 +129,7 @@ describe("run", () => {
     writeFileSync(join(s.dir, "c.pem"), made.cert);
     writeFileSync(join(s.dir, "k.pem"), made.key);
     const { mkdirSync } = await import("node:fs");
-    mkdirSync(s.stateDir, { recursive: true });
+    mkdirSync(s.stateDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(s.stateDir, "state.json"), "{");
     expect(await nightWatch(["run", "nw.json"], { ...F, once: true }, s.deps)).toBe(0);
     const said = s.said();
@@ -278,10 +278,25 @@ describe("status", () => {
   it("reports a state file that does not parse", async () => {
     const s = setup();
     const { mkdirSync } = await import("node:fs");
-    mkdirSync(s.stateDir, { recursive: true });
+    mkdirSync(s.stateDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(s.stateDir, "state.json"), "{");
     await nightWatch(["status", "nw.json"], F, s.deps);
     expect(s.out[0]).toBe(`${join(s.stateDir, "state.json")} does not parse; starting from an empty state`);
+  });
+});
+
+describe("the state directory", () => {
+  it("is refused unless it is this user's alone, before anything reads or writes it", async () => {
+    const s = setup();
+    mkdirSync(s.stateDir, { recursive: true, mode: 0o777 });
+    chmodSync(s.stateDir, 0o777);
+    for (const [args, flags] of [[["status", "nw.json"], F], [["ack", "nw.json", "0123456789"], F], [["run", "nw.json"], { ...F, once: true }]] as const) {
+      expect(await nightWatch(args, flags, s.deps)).toBe(2);
+      expect(s.err.at(-1)).toBe(`wim night-watch: the state directory ${s.stateDir} is refused: its mode is 777: run chmod 700 on it`);
+    }
+    expect(readdirSync(s.stateDir)).toEqual([]);
+    // Where modes are not access control (no uid), it is used as it is.
+    expect(await nightWatch(["status", "nw.json"], F, { ...s.deps, uid: undefined })).toBe(0);
   });
 });
 
