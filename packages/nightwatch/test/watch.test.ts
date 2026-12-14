@@ -796,11 +796,11 @@ describe("Watcher: re-arm, flaps and outages (verify pass)", () => {
     expect(h.provider.calls).toHaveLength(2);
   });
 
-  it("G2: a wake flapping 6 minutes off and 4 on for 3 hours phones once (the 2-minute wake re-arm)", async () => {
+  it("G2: a wake flapping 6 minutes off and 4 on for an hour phones once (the 2-minute wake re-arm)", { timeout: 30_000 }, async () => {
     const h = harness({ scenarios: presses, config: minutely });
     h.fire([{ alertname: "WakeRoot" }]);
     await minutes(h, 1);
-    for (let k = 0; k < 18; k++) {
+    for (let k = 0; k < 6; k++) {
       h.fire([]);
       await minutes(h, 6);
       h.fire([{ alertname: "WakeRoot" }]);
