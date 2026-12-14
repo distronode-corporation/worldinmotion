@@ -78,6 +78,8 @@ export class Watcher {
   private readonly pending = new Set<Promise<void>>();
   private readonly ignoredKeys = new Set<string>();
   private readonly scheduling = new Set<string>();
+  /** The over-capacity alerts the webhook sets raised this pass: wakes whatever the rules say. */
+  private readonly overCapacity = new Set<Alert>();
   /**
    * The pages under way, each with the incidents it is for and whether it places a call, which new
    * incidents ride on. At most one places a call; a page that places none can run beside it.
@@ -120,11 +122,12 @@ export class Watcher {
         if (inc.source === s.name && inc.firing && !keys.has(inc.key)) this.miss(inc, now);
       }
       for (const alert of answer) {
-        const c = classify(this.rules, alert);
-        const got = this.see(alert, c?.class ?? "ignore", now);
+        const cls = this.overCapacity.has(alert) ? "wake" : (classify(this.rules, alert)?.class ?? "ignore");
+        const got = this.see(alert, cls, now);
         if (got !== undefined) fresh.push(got);
       }
     }
+    this.overCapacity.clear();
     const wakes = fresh.filter((f) => f.cls === "wake").map((f) => f.incident);
     const confirms = fresh.filter((f) => f.cls === "agent-confirm").map((f) => f.incident);
     for (const f of fresh.filter((f) => f.cls === "morning")) this.list(f.incident, now);
@@ -170,7 +173,13 @@ export class Watcher {
 
   /** A source's alerts; undefined when it is not due or its poll failed (which `failed` handles). */
   private async read(s: Config["sources"][number], now: number, fresh: Fresh[]): Promise<Alert[] | undefined> {
-    if (s.type === "alertmanager-webhook") return this.d.webhooks.get(s.name)!.current(now);
+    if (s.type === "alertmanager-webhook") {
+      const set = this.d.webhooks.get(s.name)!;
+      const over = set.overCapacity(now);
+      if (over === undefined) return set.current(now);
+      this.overCapacity.add(over);
+      return [...set.current(now), over];
+    }
     if (now < (this.due.get(s.name) ?? 0)) return undefined;
     this.due.set(s.name, now + s.intervalSeconds * 1000);
     const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log };

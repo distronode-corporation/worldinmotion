@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.ts";
 import { ProviderError } from "../src/escalate.ts";
 import type { Receipt, WatchDraft } from "../src/local.ts";
-import { WebhookSet } from "../src/sources.ts";
+import { MAX_SOURCE_ALERTS, SOURCE_OVER_CAPACITY, WebhookSet } from "../src/sources.ts";
 import { emptyState, FORGET_MS, readState, writeDecision, type Decision, type State } from "../src/state.ts";
 import { heartbeatBody } from "../src/heartbeat.ts";
 import { CONFIRM_GRACE_MS, itemName, RESOLVE_MS, SOURCE_DOWN, Watcher } from "../src/watch.ts";
@@ -411,6 +411,29 @@ describe("Watcher: incidents over time", () => {
     set.apply({ version: "4", status: "firing", receiver: "x", alerts: [{ status: "firing", labels: { alertname: "Disk", severity: "warning" } }] }, h.clock.t);
     await h.pass();
     expect(h.incident("Disk").source).toBe("am");
+  });
+
+  it("phones a wake when a webhook source drops new firing alerts at its cap, whatever the rules say, and not for a payload that names it", async () => {
+    const set = new WebhookSet("am", 60_000);
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } };
+    // Every alert the rules know is a morning one, so only the over-capacity alert can phone.
+    const h = harness({ scenarios: [[PRESSED]], noSession: true, config: { classes, rules: [{ match: ['alertname=~".+"'], class: "morning" }], sources: [{ type: "alertmanager-webhook", name: "am", listen: "127.0.0.1:9096", tokenSecret: "AM" }] }, webhooks: new Map([["am", set]]) });
+    const firing = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ status: "firing", labels: { alertname: `A${from + i}`, severity: "warning" } }));
+    // A payload that names the alert itself is an ordinary alert, classed by the rules.
+    set.apply({ version: "4", status: "firing", receiver: "x", alerts: [{ status: "firing", labels: { alertname: SOURCE_OVER_CAPACITY, severity: "critical" } }] }, h.clock.t);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(0);
+    set.apply({ version: "4", status: "firing", receiver: "x", alerts: firing(MAX_SOURCE_ALERTS + 3) }, h.clock.t);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(1);
+    expect(h.provider.calls[0]!.summary).toBe(`${SOURCE_OVER_CAPACITY}. source am holds ${MAX_SOURCE_ALERTS} alerts and dropped 4 new firing alert(s); some may be wakes`);
+    const over = Object.values(h.w.state.incidents).filter((i) => i.name === SOURCE_OVER_CAPACITY && i.class === "wake");
+    expect(over).toHaveLength(1);
+    expect(over[0]).toMatchObject({ status: "acked", by: "phone" });
+    // Once no alert has been dropped for the source's stale time, it is missing, and resolves.
+    h.advance(61_000);
+    await h.clearAll();
+    expect(over[0]!.firing).toBe(false);
   });
 
   it("a failed poll restarts only its own source's missing counts", async () => {

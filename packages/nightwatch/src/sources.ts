@@ -194,6 +194,9 @@ export async function pollHttpJson(s: HttpJsonSettings, deps: PollDeps): Promise
   return capped(s.name, firing, deps.log);
 }
 
+/** The alert a webhook source raises itself while it drops new firing alerts at its cap; always a wake. */
+export const SOURCE_OVER_CAPACITY = "NightWatchSourceOverCapacity";
+
 /**
  * The alerts an Alertmanager or Grafana webhook described: firing ones are added, resolved ones
  * removed, by the key their labels make. Alertmanager re-sends what still fires on its repeat
@@ -201,6 +204,9 @@ export async function pollHttpJson(s: HttpJsonSettings, deps: PollDeps): Promise
  */
 export class WebhookSet {
   private readonly firing = new Map<string, { alert: Alert; heard: number }>();
+  /** New firing alerts dropped at the cap since the set last held room, and when the last was dropped. */
+  private dropped = 0;
+  private lastDrop: number | undefined;
   readonly name: string;
   private readonly staleMs: number;
   private readonly log: ((msg: string) => void) | undefined;
@@ -226,8 +232,25 @@ export class WebhookSet {
       else if (this.firing.has(alert.key) || this.firing.size < MAX_SOURCE_ALERTS) this.firing.set(alert.key, { alert, heard: now });
       else dropped++;
     }
-    if (dropped > 0) this.log?.(`source ${this.name}: ${MAX_SOURCE_ALERTS} alerts held already; ${dropped} new firing alert(s) dropped`);
+    if (dropped > 0) {
+      this.log?.(`source ${this.name}: ${MAX_SOURCE_ALERTS} alerts held already; ${dropped} new firing alert(s) dropped`);
+      if (this.lastDrop === undefined || now - this.lastDrop > this.staleMs) this.dropped = 0;
+      this.dropped += dropped;
+      this.lastDrop = now;
+    }
     return parsed.data.alerts.length;
+  }
+
+  /**
+   * While new firing alerts were dropped at the cap within the source's stale time, the alert that
+   * says so: a real wake could be among them, so the watcher pages it as a wake whatever the rules
+   * say. It is a new object, never one a payload sent, and its key is outside the label hashes
+   * every other alert gets, so a payload that names it is a different incident and cannot hold it.
+   */
+  overCapacity(now: number): Alert | undefined {
+    if (this.lastDrop === undefined || now - this.lastDrop > this.staleMs) return undefined;
+    const alert = normalize(this.name, SOURCE_OVER_CAPACITY, "critical", {}, `source ${this.name} holds ${MAX_SOURCE_ALERTS} alerts and dropped ${this.dropped} new firing alert(s); some may be wakes`);
+    return { ...alert, key: `over-capacity:${this.name}` };
   }
 
   current(now: number): Alert[] {

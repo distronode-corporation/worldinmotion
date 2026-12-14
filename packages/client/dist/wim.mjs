@@ -94052,8 +94052,12 @@ async function pollHttpJson(s3, deps) {
   });
   return capped(s3.name, firing, deps.log);
 }
+var SOURCE_OVER_CAPACITY = "NightWatchSourceOverCapacity";
 var WebhookSet = class {
   firing = /* @__PURE__ */ new Map();
+  /** New firing alerts dropped at the cap since the set last held room, and when the last was dropped. */
+  dropped = 0;
+  lastDrop;
   name;
   staleMs;
   log;
@@ -94077,8 +94081,24 @@ var WebhookSet = class {
       else if (this.firing.has(alert.key) || this.firing.size < MAX_SOURCE_ALERTS) this.firing.set(alert.key, { alert, heard: now });
       else dropped++;
     }
-    if (dropped > 0) this.log?.(`source ${this.name}: ${MAX_SOURCE_ALERTS} alerts held already; ${dropped} new firing alert(s) dropped`);
+    if (dropped > 0) {
+      this.log?.(`source ${this.name}: ${MAX_SOURCE_ALERTS} alerts held already; ${dropped} new firing alert(s) dropped`);
+      if (this.lastDrop === void 0 || now - this.lastDrop > this.staleMs) this.dropped = 0;
+      this.dropped += dropped;
+      this.lastDrop = now;
+    }
     return parsed2.data.alerts.length;
+  }
+  /**
+   * While new firing alerts were dropped at the cap within the source's stale time, the alert that
+   * says so: a real wake could be among them, so the watcher pages it as a wake whatever the rules
+   * say. It is a new object, never one a payload sent, and its key is outside the label hashes
+   * every other alert gets, so a payload that names it is a different incident and cannot hold it.
+   */
+  overCapacity(now) {
+    if (this.lastDrop === void 0 || now - this.lastDrop > this.staleMs) return void 0;
+    const alert = normalize(this.name, SOURCE_OVER_CAPACITY, "critical", {}, `source ${this.name} holds ${MAX_SOURCE_ALERTS} alerts and dropped ${this.dropped} new firing alert(s); some may be wakes`);
+    return { ...alert, key: `over-capacity:${this.name}` };
   }
   current(now) {
     for (const [k5, v] of this.firing) if (now - v.heard > this.staleMs) this.firing.delete(k5);
@@ -94513,6 +94533,8 @@ var Watcher = class {
   pending = /* @__PURE__ */ new Set();
   ignoredKeys = /* @__PURE__ */ new Set();
   scheduling = /* @__PURE__ */ new Set();
+  /** The over-capacity alerts the webhook sets raised this pass: wakes whatever the rules say. */
+  overCapacity = /* @__PURE__ */ new Set();
   /**
    * The pages under way, each with the incidents it is for and whether it places a call, which new
    * incidents ride on. At most one places a call; a page that places none can run beside it.
@@ -94552,11 +94574,12 @@ var Watcher = class {
         if (inc.source === s3.name && inc.firing && !keys.has(inc.key)) this.miss(inc, now);
       }
       for (const alert of answer) {
-        const c5 = classify(this.rules, alert);
-        const got = this.see(alert, c5?.class ?? "ignore", now);
+        const cls = this.overCapacity.has(alert) ? "wake" : classify(this.rules, alert)?.class ?? "ignore";
+        const got = this.see(alert, cls, now);
         if (got !== void 0) fresh.push(got);
       }
     }
+    this.overCapacity.clear();
     const wakes = fresh.filter((f7) => f7.cls === "wake").map((f7) => f7.incident);
     const confirms = fresh.filter((f7) => f7.cls === "agent-confirm").map((f7) => f7.incident);
     for (const f7 of fresh.filter((f8) => f8.cls === "morning")) this.list(f7.incident, now);
@@ -94595,7 +94618,13 @@ var Watcher = class {
   }
   /** A source's alerts; undefined when it is not due or its poll failed (which `failed` handles). */
   async read(s3, now, fresh) {
-    if (s3.type === "alertmanager-webhook") return this.d.webhooks.get(s3.name).current(now);
+    if (s3.type === "alertmanager-webhook") {
+      const set2 = this.d.webhooks.get(s3.name);
+      const over = set2.overCapacity(now);
+      if (over === void 0) return set2.current(now);
+      this.overCapacity.add(over);
+      return [...set2.current(now), over];
+    }
     if (now < (this.due.get(s3.name) ?? 0)) return void 0;
     this.due.set(s3.name, now + s3.intervalSeconds * 1e3);
     const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log };

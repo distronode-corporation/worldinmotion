@@ -119,7 +119,11 @@ request is made. The file holds secret **names** only.
   time before the body is read; the body is strict UTF-8 JSON of at most 4 MiB. Beyond loopback
   it needs `tls` (`certPath`, `keyPath`). A resolved alert leaves the set; one not sent again for
   `staleMinutes` (default 300, past Alertmanager's default repeat interval of 4 hours) is dropped.
-  The set holds at most 500 firing alerts; new ones past that are dropped and logged.
+  The set holds at most 500 firing alerts; new ones past that are dropped and logged. While it
+  drops them, the source raises `NightWatchSourceOverCapacity`, always a wake whatever the rules
+  say, since a real wake could be among the dropped ones. It clears once nothing has been dropped
+  for `staleMinutes`. An alert a payload sends under that name is an ordinary alert, classed by
+  the rules, and a separate incident.
 
 A polled source has `intervalSeconds` (15 to 3600, default 120). After `downAfter` failed polls
 in a row (default 3) the source being down is itself an alert, `NightWatchSourceDown`, of

@@ -7,7 +7,7 @@ import { request as httpsRequest } from "node:https";
 import { selfSignedCert } from "@worldinmotion/relay-node";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.ts";
-import { fold, listenWebhook, MAX_BODY, MAX_SOURCE_ALERTS, normalize, pointer, pollHttpJson, pollPrometheus, SourceError, WebhookSet } from "../src/sources.ts";
+import { fold, listenWebhook, MAX_BODY, MAX_SOURCE_ALERTS, normalize, pointer, pollHttpJson, pollPrometheus, SOURCE_OVER_CAPACITY, SourceError, WebhookSet } from "../src/sources.ts";
 import { baseConfig, fakeFetch } from "./helpers.ts";
 
 const TOKEN = randomBytes(16).toString("hex");
@@ -201,6 +201,25 @@ describe("WebhookSet", () => {
     const quiet = new WebhookSet("q", 60_000);
     quiet.apply(payload("firing", firing(MAX_SOURCE_ALERTS + 1)), 0);
     expect(quiet.current(0)).toHaveLength(MAX_SOURCE_ALERTS);
+  });
+
+  it("raises its own over-capacity alert while it drops, counting drops within the stale time and starting again after it", () => {
+    const set = new WebhookSet("am", 60_000);
+    const firing = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ status: "firing", labels: { alertname: `A${from + i}` } }));
+    expect(set.overCapacity(0)).toBeUndefined();
+    set.apply(payload("firing", firing(MAX_SOURCE_ALERTS + 2)), 0);
+    const first = set.overCapacity(0)!;
+    expect(first).toMatchObject({ key: "over-capacity:am", name: SOURCE_OVER_CAPACITY, severity: "critical", source: "am", summary: `source am holds ${MAX_SOURCE_ALERTS} alerts and dropped 2 new firing alert(s); some may be wakes` });
+    // A payload alert with the same labels gets a label-hash key, never this one, so it cannot stand in for it.
+    expect(normalize("am", SOURCE_OVER_CAPACITY, "critical", {}, "").key).toMatch(/^[0-9a-f]{32}$/);
+    set.apply(payload("firing", [{ status: "firing", labels: { alertname: SOURCE_OVER_CAPACITY, severity: "critical" } }]), 10);
+    set.apply(payload("firing", firing(1, 2000)), 30_000);
+    expect(set.overCapacity(30_000)!.summary).toContain("dropped 4 new");
+    expect(set.overCapacity(90_000)).toBeDefined();
+    expect(set.overCapacity(90_001)).toBeUndefined();
+    // A drop after the stale time counts afresh. The held alerts are not refreshed here, so the set is still full.
+    set.apply(payload("firing", firing(1, 3000)), 100_000);
+    expect(set.overCapacity(100_000)!.summary).toContain("dropped 1 new");
   });
 });
 
