@@ -18,7 +18,7 @@ body line with a bracket.
 - **Roll call**: `wim peers --probe [--timeout 5s] [--json]` and the MCP `peers` tool's `probe`
   and `timeout_s` ask each listed session's client to answer, and report each one `answered`
   (with the round trip), `silent` (did not answer within the wait) or `unknown` (with why, such as
-  not connected to the relay, so not asked). It reuses ping and pong, so 1.x clients answer; one
+  not connected to the relay, so not asked). It reuses ping and pong, so clients from 1.2.1 on answer; one
   send asks every session, one probe per session every 10 s, and nothing reaches the probed
   sessions' agents. By @distronode-com in #308.
 
@@ -28,6 +28,15 @@ body line with a bracket.
   `wim peers --probe` does, instead of `pong in`, `no pong in` and `offline, not pinged`; the
   word "offline" no longer appears. `--timeout` takes 1s to 30s; a bare number is milliseconds,
   so `--timeout 200` is now refused. By @distronode-com in #308.
+- **Delivery states are told apart in history.** A sent item now records the relay's status for
+  each recipient (`sent`: `routed` or `queued`, or `unknown` for an address no device answers
+  to), and `wim history` and the `history` tool show
+  each recipient's furthest known state: the newest receipt (`delivered`, `held`, `refused`,
+  `expired`), else the relay's status: `routed` or `queued` with "no receipt yet", or a refusal
+  such as `unknown`, said as not sent. `delivered` says its session took
+  the item and that nothing says it was read, since no receipt reports reading. The `send` tool's
+  description, the plugin skill and the docs no longer let `routed` read as received. `wim events`
+  `message` rows for sent items carry `sent` too. No protocol change. By @distronode-com in #303.
 
 ### Fixed
 
@@ -35,6 +44,14 @@ body line with a bracket.
   as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
   still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
   @distronode-com in #302.
+
+### Maintenance
+
+- **A regression test for received file names**: a file whose sender named it with zero-width,
+  BOM, bidi, C0, C1, tag or lone-surrogate characters, or in NFC or NFD form, is saved under the
+  message id and only `[A-Za-z0-9._-]`, as the file system lists it. This already held on main
+  (`safeFileName`); the test keeps it so. By @distronode-com in #304.
+
 ### Documentation
 
 - **The CI notice READMEs** (`packaging/github-action`, `packaging/gitlab-component`),
