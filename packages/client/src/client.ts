@@ -2906,7 +2906,14 @@ export class MeshSession extends EventEmitter {
 
   /** What a sent message adds to the post: the breaker's count and history. Not async (see publishCard). */
   private recordSend(out: Awaited<ReturnType<MeshSession["post"]>>, text: string | undefined, opts: SendOptions): Promise<SendOutcome> {
-    if (out.sent === undefined) return Promise.resolve({ id: out.id, results: out.local });
+    if (out.sent === undefined) {
+      // Nothing reached the relay: every address was one no device answers to. History says so too.
+      const outcome = { id: out.id, results: out.local };
+      return this.history
+        .append(this.sentEntry(out.id, out.local.map((r) => r.to).join(","), this.now(), out.local, text, opts))
+        .catch((e: unknown) => this.log(`wim: history: ${(e as Error).message}`))
+        .then(() => outcome);
+    }
     const { id, routed, frame, missing, sent } = out;
     for (const a of routed) if (!isRoom(a) && a !== "*") this.breaker.noteSent(this.pairOf(a).split("/")[0]!, (text ?? "").length);
     const name = (d: string): string => this.roster.devices.find((r) => r.id === d)!.name;
@@ -2917,15 +2924,25 @@ export class MeshSession extends EventEmitter {
       results: [...out.local, ...sent.results],
       ...(missing.length > 0 ? { ...(unprotected.length > 0 ? { unprotected } : {}), no_prekey: missing.map(name) } : {}),
     };
-    return this.history.append({
+    // Where the relay put it for each recipient (routed or queued), so history can say so until a
+    // receipt comes, and each address no device answers to (unknown, never sent on).
+    return this.history.append(this.sentEntry(id, routed.join(","), frame.at, [...out.local, ...sent.results], text, opts))
+      // Bookkeeping only: the relay took the message, so a failure here never fails the send (a
+      // caller that read it as one would send again, as `wim alerts` retries do).
+      .catch((e: unknown) => this.log(`wim: history: ${(e as Error).message}`))
+      .then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e: unknown) => this.log(`wim: sent-to: ${(e as Error).message}`)))
+      .then(() => this.heldRows(outcome));
+  }
+
+  /** The history entry for a send: what went where, with each recipient's status when it was sent. */
+  private sentEntry(id: string, peer: string, at: number, results: readonly SendResult[], text: string | undefined, opts: SendOptions): HistoryEntry {
+    return {
       dir: "out",
-      peer: routed.join(","),
+      peer,
       id,
       kind: opts.kind ?? "msg",
-      at: frame.at,
-      // Where the relay put it for each recipient (routed or queued), so history can say so until a
-      // receipt comes, and each address no device answers to (unknown, never sent on).
-      sent: [...out.local, ...sent.results].map((r) => ({ to: r.to, status: r.status })),
+      at,
+      sent: results.map((r) => ({ to: r.to, status: r.status })),
       // A session that keeps no message text keeps none of what it sends either (an answer can quote files).
       text: this.redacting ? "" : (text ?? ""),
       ...(this.redacting ? { redacted: true as const } : {}),
@@ -2933,12 +2950,7 @@ export class MeshSession extends EventEmitter {
       ...(opts.status === undefined ? {} : { status: opts.status }),
       ...(opts.file === undefined ? {} : { file: { name: opts.file.name, size: opts.file.size, mime: opts.file.mime } }),
       ...(opts.relayed === true ? { relayed: true as const } : {}),
-    })
-      // Bookkeeping only: the relay took the message, so a failure here never fails the send (a
-      // caller that read it as one would send again, as `wim alerts` retries do).
-      .catch((e: unknown) => this.log(`wim: history: ${(e as Error).message}`))
-      .then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e: unknown) => this.log(`wim: sent-to: ${(e as Error).message}`)))
-      .then(() => this.heldRows(outcome));
+    };
   }
 
   /**

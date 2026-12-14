@@ -98542,7 +98542,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /** What a sent message adds to the post: the breaker's count and history. Not async (see publishCard). */
   recordSend(out, text2, opts) {
-    if (out.sent === void 0) return Promise.resolve({ id: out.id, results: out.local });
+    if (out.sent === void 0) {
+      const outcome2 = { id: out.id, results: out.local };
+      return this.history.append(this.sentEntry(out.id, out.local.map((r6) => r6.to).join(","), this.now(), out.local, text2, opts)).catch((e6) => this.log(`wim: history: ${e6.message}`)).then(() => outcome2);
+    }
     const { id: id3, routed, frame, missing, sent: sent2 } = out;
     for (const a5 of routed) if (!isRoom(a5) && a5 !== "*") this.breaker.noteSent(this.pairOf(a5).split("/")[0], (text2 ?? "").length);
     const name = (d5) => this.roster.devices.find((r6) => r6.id === d5).name;
@@ -98552,15 +98555,17 @@ var MeshSession = class _MeshSession extends EventEmitter {
       results: [...out.local, ...sent2.results],
       ...missing.length > 0 ? { ...unprotected.length > 0 ? { unprotected } : {}, no_prekey: missing.map(name) } : {}
     };
-    return this.history.append({
+    return this.history.append(this.sentEntry(id3, routed.join(","), frame.at, [...out.local, ...sent2.results], text2, opts)).catch((e6) => this.log(`wim: history: ${e6.message}`)).then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e6) => this.log(`wim: sent-to: ${e6.message}`))).then(() => this.heldRows(outcome));
+  }
+  /** The history entry for a send: what went where, with each recipient's status when it was sent. */
+  sentEntry(id3, peer, at, results, text2, opts) {
+    return {
       dir: "out",
-      peer: routed.join(","),
+      peer,
       id: id3,
       kind: opts.kind ?? "msg",
-      at: frame.at,
-      // Where the relay put it for each recipient (routed or queued), so history can say so until a
-      // receipt comes, and each address no device answers to (unknown, never sent on).
-      sent: [...out.local, ...sent2.results].map((r6) => ({ to: r6.to, status: r6.status })),
+      at,
+      sent: results.map((r6) => ({ to: r6.to, status: r6.status })),
       // A session that keeps no message text keeps none of what it sends either (an answer can quote files).
       text: this.redacting ? "" : text2 ?? "",
       ...this.redacting ? { redacted: true } : {},
@@ -98568,7 +98573,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       ...opts.status === void 0 ? {} : { status: opts.status },
       ...opts.file === void 0 ? {} : { file: { name: opts.file.name, size: opts.file.size, mime: opts.file.mime } },
       ...opts.relayed === true ? { relayed: true } : {}
-    }).catch((e6) => this.log(`wim: history: ${e6.message}`)).then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e6) => this.log(`wim: sent-to: ${e6.message}`))).then(() => this.heldRows(outcome));
+    };
   }
   /**
    * The peer sessions (`deviceId/session`) a send reached, as far as this session knows them: each

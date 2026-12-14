@@ -212,11 +212,20 @@ describe("a session's receipts", () => {
     const mixed = await a.send(["taker@two", "nobody@nodevice"], "both");
     await until(async () => (await a.history.query({ receipts: true })).some((e) => e.id === mixed.id && e.receipts?.some((r) => r.status === "delivered")));
     expect((await a.history.query({ receipts: true })).find((e) => e.id === mixed.id)!.sent).toEqual([{ to: "nobody@nodevice", status: "unknown" }, { to: "taker@two", status: "routed" }]);
+    // A send that reached nobody is recorded as well, as not sent.
+    const none = await a.send("nobody@nodevice", "nobody");
+    expect(none.results).toEqual([{ to: "nobody@nodevice", status: "unknown" }]);
+    const nobody = (await a.history.query({ receipts: true })).find((e) => e.id === none.id)!;
+    expect([nobody.peer, nobody.sent, nobody.text]).toEqual(["nobody@nodevice", [{ to: "nobody@nodevice", status: "unknown" }], "nobody"]);
     // A receipt that cannot be recorded (a full disk, say) only costs the record.
     a.history.appendReceipt = () => Promise.reject(new Error("disk full"));
     const second = await a.send("taker@two", "again");
     await until(() => logs.includes("wim: receipt: disk full"));
     expect(a.receipts.get(second.id)).toEqual([{ to: "taker@two", status: "delivered" }]);
+    // Nor does a failed record of a send that reached nobody fail that send.
+    a.history.append = () => Promise.reject(new Error("history full"));
+    expect((await a.send("nobody@nodevice", "x")).results).toEqual([{ to: "nobody@nodevice", status: "unknown" }]);
+    expect(logs).toContain("wim: history: history full");
   });
 });
 
