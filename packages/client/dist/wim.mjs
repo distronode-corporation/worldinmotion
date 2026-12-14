@@ -94240,18 +94240,32 @@ ${frameEntry(e6)}`;
     }
   }
   const what2 = e6.kind === "result" ? `result (${e6.status ?? "done"}) for ${e6.reply_to ?? "?"}` : e6.kind;
-  const receipts = e6.receipts === void 0 ? "" : `; ${receiptNote(e6.receipts)}`;
+  const receipts = e6.receipts === void 0 ? "" : `; ${deliveryNote(e6)}`;
   return `(history: you sent a ${what2} to ${e6.peer} at ${new Date(e6.at).toISOString()}, id ${e6.id}${receipts})
 ${sanitizeForDisplay(e6.text)}`;
 }
-function receiptNote(receipts) {
-  if (receipts.length === 0) return "no receipt recorded";
-  return `receipts: ${receipts.map((r6) => `${sanitizeForDisplay(r6.to)} ${sanitizeForDisplay(r6.status)}`).join(", ")}`;
+var DELIVERY_STATE = {
+  routed: "routed: handed to its live session, no receipt yet",
+  queued: "queued: its session was offline, the relay keeps it 24 h, no receipt yet",
+  delivered: "delivered: its session took it, not known to be read",
+  held: "held for the approval of that device's person",
+  refused: "refused by that device's inbound policy",
+  expired: "expired: nothing took it within 24 h"
+};
+var stateOf = (status3) => DELIVERY_STATE[status3] ?? sanitizeForDisplay(status3);
+function deliveryNote(e6) {
+  const receipts = e6.receipts ?? [];
+  const newest = /* @__PURE__ */ new Map();
+  for (const r6 of receipts) newest.set(r6.to, r6.status);
+  const rows = (e6.sent ?? []).map((r6) => ({ to: r6.to, status: newest.get(r6.to) ?? r6.status }));
+  for (const [to, status3] of newest) if (!rows.some((r6) => r6.to === to)) rows.push({ to, status: status3 });
+  if (rows.length === 0) return "no receipt recorded";
+  return rows.map((r6) => `${sanitizeForDisplay(r6.to)} ${stateOf(r6.status)}`).join("; ");
 }
 function renderForPerson(e6) {
   const arrow = e6.dir === "in" ? "<-" : "->";
   const extra = e6.file === void 0 ? "" : ` [file ${sanitizeForDisplay(e6.file.name)} ${e6.file.size} bytes]`;
-  const receipts = e6.receipts === void 0 ? "" : ` [${receiptNote(e6.receipts)}]`;
+  const receipts = e6.receipts === void 0 ? "" : ` [${deliveryNote(e6)}]`;
   return `${new Date(e6.at).toISOString()} ${arrow} ${sanitizeForDisplay(e6.peer)} ${e6.kind}${extra}${receipts}: ${sanitizeForDisplay(e6.text)}`;
 }
 
@@ -98522,6 +98536,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
       id: id3,
       kind: opts.kind ?? "msg",
       at: frame.at,
+      // Where the relay put it for each recipient (routed or queued), so history can say so until a receipt comes.
+      sent: sent2.results.map((r6) => ({ to: r6.to, status: r6.status })),
       // A session that keeps no message text keeps none of what it sends either (an answer can quote files).
       text: this.redacting ? "" : text2 ?? "",
       ...this.redacting ? { redacted: true } : {},
@@ -132843,7 +132859,7 @@ var Status3 = external_exports.enum(RESULT_STATUSES);
 var PUBLIC = {
   peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones.", input: external_exports.object({ all: external_exports.boolean().optional() }) },
   send: {
-    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). None means delivered or read; history shows receipts that come back (delivered, or held on that device). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
+    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: external_exports.object({ to: To2, text: external_exports.string().optional(), reply_to: external_exports.string().optional(), notify_when_idle: external_exports.boolean().optional() })
   },
   ask: {
@@ -132875,7 +132891,7 @@ var PUBLIC = {
     input: external_exports.object({ to: To2, path: external_exports.string().min(1), caption: external_exports.string().optional() })
   },
   history: {
-    description: "Past items for this session, newest last.",
+    description: "Past items for this session, newest last. A sent item lists each recipient's state: routed or queued (the relay's answer, no receipt yet), then delivered (that session took it), held, refused or expired. Nothing reports whether anyone read it.",
     input: external_exports.object({ peer: external_exports.string().optional(), limit: external_exports.number().int().min(1).max(HISTORY_MAX).optional(), before: external_exports.number().int().optional() })
   },
   rename: {
