@@ -21,6 +21,13 @@ import { FORGET_MS, MORNING_MAX, takeDecisions, writeState, type Decision, type 
 
 /** The alert name of the alert a source that keeps failing becomes. */
 export const SOURCE_DOWN = "NightWatchSourceDown";
+
+/**
+ * The key of a source's own down alert: outside the label hashes every polled alert gets, so a
+ * real alert with the same name and labels is a different incident and can neither stand in for
+ * it nor resolve it.
+ */
+const sourceDownKey = (source: string): string => `source-down:${source}`;
 /** The health ping's limit, in ms. */
 export const PING_TIMEOUT_MS = 10_000;
 /** An alert that stops showing resolves only after this many successful reads of its source without it... */
@@ -78,9 +85,10 @@ const pageClass = (inc: Incident): "wake" | "agent-confirm" => (inc.class === "w
 
 /**
  * A page under way: the incidents it is for, whether it places a call, the mark at which each
- * incident that joined after it began joined, and the mark at which its last call attempt began.
+ * incident that joined after it began joined, the mark at which its last call attempt began, and
+ * its attempt number (`owner`): it settles only the incidents it still owns.
  */
-type Page = { ids: Set<string>; calls: boolean; joined: Map<string, number>; attempt?: number };
+type Page = { ids: Set<string>; calls: boolean; joined: Map<string, number>; attempt?: number; owner: number };
 
 export class Watcher {
   readonly state: State;
@@ -100,7 +108,15 @@ export class Watcher {
   /** Orders joins against call attempts: each takes the next mark. */
   private mark = 0;
   /** Pages that place no call, waiting for one in progress that places none either. */
-  private readonly queued: Array<{ channel: Channel; ids: string[] }> = [];
+  private readonly queued: Array<{ channel: Channel; ids: string[]; owner: number }> = [];
+  /**
+   * Which attempt (a confirmation drop or a page) owns each incident now, by incident id. Each
+   * attempt takes the next number; an attempt's outcome applies only to the incidents it still
+   * owns, so a late receipt from one that was superseded (an incident reopened, escalated, or
+   * handed to the session again) changes nothing.
+   */
+  private readonly owner = new Map<string, number>();
+  private attempts = 0;
   /** When the health ping was last due in a dry run, which sends none and saves no state. */
   private dryPing: number | undefined;
   /** When the last heartbeat went out (or was due in a dry run); one per interval, never retried. */
@@ -130,10 +146,11 @@ export class Watcher {
     const polled = await Promise.all(
       this.d.config.sources.map(async (s) => {
         const own: Fresh[] = [];
-        return { s, own, answer: await this.read(s, now, own) };
+        const cut = { truncated: false };
+        return { s, own, cut, answer: await this.read(s, now, own, cut) };
       }),
     );
-    for (const { s, own, answer } of polled) {
+    for (const { s, own, cut, answer } of polled) {
       fresh.push(...own);
       if (answer === undefined) continue;
       const st = this.sourceState(s.name);
@@ -142,8 +159,9 @@ export class Watcher {
       delete st.lastError;
       st.firing = answer.length;
       const keys = new Set(answer.map((a) => a.key));
+      // An answer the cap cut short does not show what cleared: an alert left out may still fire.
       for (const inc of Object.values(this.state.incidents)) {
-        if (inc.source === s.name && inc.firing && !keys.has(inc.key)) this.miss(inc, now);
+        if (inc.source === s.name && inc.firing && !keys.has(inc.key) && !cut.truncated) this.miss(inc, now);
       }
       for (const alert of answer) {
         const cls = this.overCapacity.has(alert) ? "wake" : (classify(this.rules, alert)?.class ?? "ignore");
@@ -176,7 +194,11 @@ export class Watcher {
     this.schedules(now);
     this.beat(now);
     await this.ping(now);
-    for (const [k, inc] of Object.entries(this.state.incidents)) if (!inc.firing && now - inc.lastSeen > FORGET_MS) delete this.state.incidents[k];
+    for (const [k, inc] of Object.entries(this.state.incidents)) {
+      if (inc.firing || now - inc.lastSeen <= FORGET_MS) continue;
+      delete this.state.incidents[k];
+      this.owner.delete(inc.id);
+    }
     this.state.heartbeat = now;
     await this.save();
   }
@@ -200,7 +222,7 @@ export class Watcher {
   }
 
   /** A source's alerts; undefined when it is not due or its poll failed (which `failed` handles). */
-  private async read(s: Config["sources"][number], now: number, fresh: Fresh[]): Promise<Alert[] | undefined> {
+  private async read(s: Config["sources"][number], now: number, fresh: Fresh[], cut: { truncated: boolean }): Promise<Alert[] | undefined> {
     if (s.type === "alertmanager-webhook") {
       const set = this.d.webhooks.get(s.name)!;
       const over = set.overCapacity(now);
@@ -210,7 +232,7 @@ export class Watcher {
     }
     if (now < (this.due.get(s.name) ?? 0)) return undefined;
     this.due.set(s.name, now + s.intervalSeconds * 1000);
-    const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log, ...(s.requireAlert === undefined ? {} : { required: s.requireAlert }) };
+    const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log, truncated: () => void (cut.truncated = true), ...(s.requireAlert === undefined ? {} : { required: s.requireAlert }) };
     try {
       return withRequired(s.type === "prometheus" ? await pollPrometheus(s.name, s.url, s.bearerSecret, deps) : await pollHttpJson(s, deps), s.requireAlert);
     } catch (error) {
@@ -229,7 +251,7 @@ export class Watcher {
       this.d.log(`source ${s.name}: poll failed (${st.failures} in a row): ${error.message}`);
       if (st.failures >= s.downAfter) {
         const down = normalize(s.name, SOURCE_DOWN, "critical", {}, `source ${s.name} failed ${st.failures} polls in a row: ${error.message}`);
-        const got = this.see(down, s.downClass, now);
+        const got = this.see({ ...down, key: sourceDownKey(s.name) }, s.downClass, now);
         if (got !== undefined) fresh.push(got);
       }
       return undefined;
@@ -292,7 +314,7 @@ export class Watcher {
   /** A successful read of its source without it: it resolves after RESOLVE_READS such reads over RESOLVE_MS. */
   private miss(inc: Incident, now: number): void {
     // The source answering is what resolves its own down alert.
-    if (inc.name === SOURCE_DOWN) return this.resolve(inc, now);
+    if (inc.key === sourceDownKey(inc.source)) return this.resolve(inc, now);
     inc.missing = (inc.missing ?? 0) + 1;
     inc.missingSince ??= now;
     if (inc.missing >= RESOLVE_READS && now - inc.missingSince >= RESOLVE_MS) this.resolve(inc, now);
@@ -355,7 +377,7 @@ export class Watcher {
   }
 
   private draft(event: WatchEvent, incidents: readonly Incident[], withDeadlines = false): WatchDraft {
-    const ev = incidents.every((i) => i.name === SOURCE_DOWN) ? "source-down" : event;
+    const ev = incidents.every((i) => i.key === sourceDownKey(i.source)) ? "source-down" : event;
     return { event: ev, entries: incidents.slice(0, ENTRIES_MAX).map((i) => this.entry(i, withDeadlines ? i.deadline : undefined)), more: Math.max(0, incidents.length - ENTRIES_MAX), config: this.d.configPath };
   }
 
@@ -368,19 +390,30 @@ export class Watcher {
       return;
     }
     const fresh = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 60_000;
+    const owner = ++this.attempts;
     for (const inc of incidents) {
+      this.owner.set(inc.id, owner);
       inc.status = "confirming";
       // A new alert gets the full window; one back from the morning list keeps its first deadline.
       inc.deadline ??= fresh;
     }
     this.background(
       this.drop(incidents, true).then((receipt) => {
-        // A decision may have closed some while the drop waited.
-        const open = incidents.filter((i) => i.status === "confirming");
+        // A decision may have closed some while the drop waited, or a later attempt taken them over.
+        const open = incidents.filter((i) => i.status === "confirming" && this.owner.get(i.id) === owner);
         if (open.length === 0) return;
         if (receipt === "turn") {
-          for (const i of open) i.status = "waiting";
-          this.d.log(`the session took ${open.length} alert(s); deciding by ${new Date(Math.min(...open.map((i) => i.deadline!))).toISOString()}`);
+          // The item lists ENTRIES_MAX; the session never saw the ids of the rest, so it cannot
+          // decide them: they page now.
+          const shown = new Set(incidents.slice(0, ENTRIES_MAX));
+          const seen = open.filter((i) => shown.has(i));
+          const unseen = open.filter((i) => !shown.has(i));
+          for (const i of seen) i.status = "waiting";
+          if (seen.length > 0) this.d.log(`the session took ${seen.length} alert(s); deciding by ${new Date(Math.min(...seen.map((i) => i.deadline!))).toISOString()}`);
+          if (unseen.length > 0) {
+            this.d.log(`${unseen.length} alert(s) past the ${ENTRIES_MAX} the session was shown; paging`);
+            this.page(this.channel("agent-confirm", this.d.now()), unseen, this.d.now());
+          }
           return;
         }
         this.d.log(`the session did not take ${open.length} alert(s) (receipt ${receipt}); paging`);
@@ -409,7 +442,9 @@ export class Watcher {
    * anything else waits for it to end and gets its own.
    */
   private page(channel: Channel, incidents: Incident[], now: number): void {
+    const owner = ++this.attempts;
     for (const i of incidents) {
+      this.owner.set(i.id, owner);
       i.status = "paging";
       delete i.deadline;
     }
@@ -422,14 +457,14 @@ export class Watcher {
     const calls = channel === "call" || channel === "both";
     if (this.pages.size > 0) {
       if (!calls && !incidents.some((i) => i.class === "wake")) {
-        this.queued.push({ channel, ids: incidents.map((i) => i.id) });
+        this.queued.push({ channel, ids: incidents.map((i) => i.id), owner });
         this.d.log(`${incidents.length} more alert(s) wait for the page in progress, which places no call`);
         return;
       }
       this.d.log(`${incidents.length} more alert(s) page at once, beside the page in progress, which places no call`);
     }
     const ids = new Set(incidents.map((i) => i.id));
-    const page: Page = { ids, calls, joined: new Map() };
+    const page: Page = { ids, calls, joined: new Map(), owner };
     this.pages.add(page);
     const summary = summaryOf(incidents);
     this.background(
@@ -468,6 +503,7 @@ export class Watcher {
 
   /** Adds an incident to a page already under way, noting when, against its call attempts. */
   private join(page: Page, id: string): void {
+    this.owner.set(id, page.owner);
     page.ids.add(id);
     page.joined.set(id, ++this.mark);
   }
@@ -487,7 +523,8 @@ export class Watcher {
     // not get acknowledged.
     const again: Incident[] = [];
     for (const inc of Object.values(this.state.incidents)) {
-      if (!ids.has(inc.id) || inc.status !== "paging") continue;
+      // One a later page took over (reopened and escalated, say) is that page's to settle.
+      if (!ids.has(inc.id) || inc.status !== "paging" || this.owner.get(inc.id) !== page.owner) continue;
       const joined = page.joined.get(inc.id);
       const late = joined !== undefined && (outcome !== "acknowledged" || joined > page.attempt!);
       if (outcome === "stopped" || late) again.push(inc);
@@ -507,7 +544,8 @@ export class Watcher {
     }
     // The next waiting page starts, with what is still waiting for it (a decision may have closed some).
     for (let next = this.queued.shift(); next !== undefined; next = this.queued.shift()) {
-      const still = next.ids.flatMap((id) => Object.values(this.state.incidents).filter((i) => i.id === id && i.status === "paging"));
+      const owner = next.owner;
+      const still = next.ids.flatMap((id) => Object.values(this.state.incidents).filter((i) => i.id === id && i.status === "paging" && this.owner.get(i.id) === owner));
       if (still.length === 0) continue;
       this.page(next.channel, still, this.d.now());
       return;
@@ -527,10 +565,12 @@ export class Watcher {
     if (channel === "session") {
       const receipt = this.d.deliver === undefined ? "none" : await this.drop(incidents);
       if (receipt === "turn") {
-        // The item lists ENTRIES_MAX; the rest were only counted, so they page again on their own.
-        const rest = incidents.slice(ENTRIES_MAX);
+        // The item lists ENTRIES_MAX; the rest were only counted, so they page again on their own:
+        // those still paging on this page, never one acknowledged or taken over meanwhile.
+        const past = incidents.slice(ENTRIES_MAX);
+        for (const i of past) page.ids.delete(i.id);
+        const rest = past.filter((i) => i.status === "paging" && this.owner.get(i.id) === page.owner);
         if (rest.length > 0) {
-          for (const i of rest) page.ids.delete(i.id);
           this.d.log(`${rest.length} alert(s) past the ${ENTRIES_MAX} the session was shown page on their own`);
           this.page(channel, rest, this.d.now());
         }

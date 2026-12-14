@@ -192,4 +192,16 @@ describe("decisions", () => {
     expect(got.problems).toEqual(["decision zzz.json does not parse; removed"]);
     expect(readdirSync(join(dir, "decisions"))).toEqual(["partial.tmp"]);
   });
+
+  it("keeps the decisions taken when a later one cannot be taken, and leaves that one", async () => {
+    const dir = scratch();
+    await writeDecision(dir, { v: 1, action: "ack", id: "0123456789", by: "agent", at: 10 });
+    mkdirSync(join(dir, "decisions", "zzz.json"));
+    await writeDecision(dir, { v: 1, action: "demote", id: "0123456789", by: "agent", at: 20 });
+    const got = await takeDecisions(dir);
+    expect(got.decisions.map((d) => d.action)).toEqual(["ack", "demote"]);
+    expect(got.problems).toHaveLength(1);
+    expect(got.problems[0]).toMatch(/^decision zzz\.json could not be taken \(.+\); left as it is$/);
+    expect(readdirSync(join(dir, "decisions"))).toEqual(["zzz.json"]);
+  });
 });

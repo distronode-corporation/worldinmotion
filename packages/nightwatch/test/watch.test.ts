@@ -1368,6 +1368,141 @@ describe("Watcher: re-arm, flaps and outages (verify pass)", () => {
   });
 });
 
+describe("Watcher: what an attempt still owns, and answers cut short", () => {
+  const settle = async (): Promise<void> => {
+    for (let n = 0; n < 20; n++) await new Promise((r) => setImmediate(r));
+  };
+
+  it("does not count an alert a capped answer left out as missing", async () => {
+    const h = harness();
+    h.fire([{ alertname: "Old", severity: "warning" }]);
+    await h.pass();
+    // 500 others come first, so the cap leaves Old out of every answer: it may still fire.
+    h.fire([...Array.from({ length: MAX_SOURCE_ALERTS }, (_, i) => ({ alertname: `N${i}`, severity: "warning" })), { alertname: "Old", severity: "warning" }]);
+    for (const ms of [15_000, 15_000, RESOLVE_MS]) {
+      h.advance(ms);
+      await h.pass();
+    }
+    expect(h.incident("Old").firing).toBe(true);
+    // A whole answer without it does count.
+    await h.clearAll();
+    expect(h.incident("Old").firing).toBe(false);
+  });
+
+  it("keeps a source's own down alert apart from a real alert with the same name and labels", async () => {
+    const h = harness({ receipts: ["turn", "turn"] });
+    h.fire([{ alertname: SOURCE_DOWN }]);
+    await h.pass();
+    const real = h.incident(SOURCE_DOWN);
+    h.failProm(new TypeError("fetch failed"));
+    for (const ms of [15_000, 15_000]) {
+      h.advance(ms);
+      await h.pass();
+    }
+    const down = h.w.state.incidents["source-down:prom"]!;
+    expect(down.id).not.toBe(real.id);
+    expect(h.drops.map((d) => d.event)).toEqual(["alert", "source-down"]);
+    // The source answers again: its down alert resolves at once; the real one fires on.
+    h.failProm(undefined);
+    h.advance(15_000);
+    await h.pass();
+    expect(down.firing).toBe(false);
+    expect(h.w.state.incidents[real.key]!.firing).toBe(true);
+  });
+
+  it("ignores a receipt from a confirmation the session was handed again since", async () => {
+    const first = deferred();
+    const second = deferred();
+    const h = harness({ receipts: [first.promise, second.promise] });
+    h.fire([{ alertname: "Api" }]);
+    await h.w.tick();
+    // It clears before the session answers, then fires again within the re-arm time: back to the session.
+    h.fire([]);
+    for (const ms of [15_000, 15_000, RESOLVE_MS]) {
+      h.advance(ms);
+      await h.w.tick();
+    }
+    h.fire([{ alertname: "Api" }]);
+    h.advance(15_000);
+    await h.w.tick();
+    expect(h.drops).toHaveLength(2);
+    first.resolve("turn");
+    await settle();
+    expect(h.incident("Api").status).toBe("confirming");
+    second.resolve("none");
+    await h.w.idle();
+    expect(h.lines).toContain("the session did not take 1 alert(s) (receipt none); paging");
+    expect(h.provider.sms).toHaveLength(1);
+  });
+
+  it("waits for a decision only on the alerts the session was shown, and pages the rest", async () => {
+    const h = harness({ receipts: ["turn"] });
+    h.fire(Array.from({ length: 21 }, (_, i) => ({ alertname: `A${i}` })));
+    await h.pass();
+    expect(h.drops.map((d) => [d.entries.length, d.more])).toEqual([[20, 1]]);
+    expect(h.lines).toContain("1 alert(s) past the 20 the session was shown; paging");
+    expect(h.incident("A0").status).toBe("waiting");
+    expect(h.incident("A19").status).toBe("waiting");
+    expect(h.incident("A20").status).toBe("paged");
+    expect(h.provider.sms).toHaveLength(1);
+    // Every listed one decided before the receipt: only the unlisted one is left, and it pages.
+    const later = deferred();
+    const g = harness({ receipts: [later.promise] });
+    g.fire(Array.from({ length: 21 }, (_, i) => ({ alertname: `A${i}` })));
+    await g.w.tick();
+    for (let i = 0; i < 20; i++) await g.decide({ action: "ack", id: g.incident(`A${i}`).id, by: "agent" });
+    g.advance(1_000);
+    await g.w.tick();
+    later.resolve("turn");
+    await g.w.idle();
+    expect(g.lines.some((l) => l.startsWith("the session took"))).toBe(false);
+    expect(g.incident("A20").status).toBe("paged");
+  });
+
+  it("does not let an old session page settle an incident the person reopened and escalated", async () => {
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    const old = deferred();
+    const h = harness({ receipts: ["none", old.promise], scenarios: [[NO_ANSWER], [NO_ANSWER]], config: { classes } });
+    h.fire([{ alertname: "Api" }]);
+    await h.w.tick();
+    await settle();
+    const id = h.incident("Api").id;
+    expect(h.incident("Api").status).toBe("paging");
+    await h.decide({ action: "ack", id, by: "person" });
+    h.advance(1_000);
+    await h.w.tick();
+    await h.decide({ action: "escalate", id, by: "person" });
+    h.advance(1_000);
+    // The old page's receipt comes while the new call runs: it settles nothing the call now owns.
+    h.clock.onSleep = () => {
+      old.resolve("turn");
+      delete h.clock.onSleep;
+    };
+    await h.w.tick();
+    await h.w.idle();
+    expect(h.provider.calls).toHaveLength(2);
+    expect(h.w.state.lastPage?.outcome).toBe("unacknowledged");
+  });
+
+  it("pages again, past the ones a session page could only count, only those still paging on it", async () => {
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    const page = deferred();
+    const h = harness({ receipts: ["none", page.promise, "turn"], config: { classes } });
+    h.fire(Array.from({ length: 22 }, (_, i) => ({ alertname: `A${i}` })));
+    await h.w.tick();
+    await settle();
+    await h.decide({ action: "ack", id: h.incident("A21").id, by: "person" });
+    h.advance(1_000);
+    await h.w.tick();
+    page.resolve("turn");
+    await h.w.idle();
+    expect(h.drops.map((d) => [d.entries.length, d.more])).toEqual([[20, 2], [20, 2], [1, 0]]);
+    expect(h.lines).toContain("1 alert(s) past the 20 the session was shown page on their own");
+    expect(h.incident("A21").status).toBe("acked");
+    expect(h.incident("A20").status).toBe("paged");
+  });
+});
+
 describe("Watcher: the heartbeat push", () => {
   const beatConfig = { heartbeat: { url: BEAT, tokenSecret: "BEAT_TOKEN", instance: "host-a" } };
 

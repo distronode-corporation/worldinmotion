@@ -165,7 +165,7 @@ describe("wim ci allow", () => {
     for (const argv of [["--ref", "v1", "--tag", "--workflow", "d.yml"], ["--workflow", "d.yml", "--tag", "--hold"]]) {
       w.t.err.length = 0;
       expect(await run(w.t, "ci", "allow", "github", "a/b", ...argv)).toBe(2);
-      expect(said(w.t)).toContain("--tag needs a value (to give one that starts with --, write --tag=<value>)");
+      expect(said(w.t)).toContain("--tag needs a value (to give one that starts with -, write --tag=<value>)");
     }
     expect(await run(w.t, "ci", "allow", "github", "a/b", "--ref", "v1", "--workflow", "d.yml", "--tag")).toBe(2);
     expect(said(w.t)).toContain("--tag needs a value");

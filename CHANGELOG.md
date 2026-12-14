@@ -38,11 +38,17 @@ body line with a bracket.
   answers are read with a bound; `units --mesh` keeps the mesh in the printed service,
   refusing anything that is not a mesh id or that holds a control or invisible character;
   `test-call` and `test-sms` run only for a person at a terminal, like `enable`; the config must
-  be a plain file you own and only you can write, checked on the open file it is read from; a session's grant directory is checked like the state
+  be a plain file you own and only you can write (on Windows, owner and mode are not checked),
+  checked on the open file it is read from; a session's grant directory is checked like the state
   directory; a dry run writes no state, takes no decision file and sends no health ping; sources
   are polled at once; the turn count survives a clock set back; a value flag never takes the
-  flag after it as its value (`--summary --dry-run` is refused); a stopping run starts no new text
-  or call; and a session page settles only the alerts it listed. Also: quiet hours, a
+  flag after it as its value (`--summary --dry-run` and `--summary -h` are refused); a stopping run starts no new text
+  or call; a session page settles only the alerts it listed; a late answer from a page or a
+  confirmation that a later one took over changes nothing; only the alerts a confirmation listed
+  wait for a decision, and the rest page; an answer cut short by the 500-alert cap clears nothing;
+  a source's own down alert is never confused with a polled alert of the same name; a webhook
+  source forgets stale alerts before it counts its cap; and one unreadable decision file no longer
+  costs the decisions taken before it. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
   its always-firing required alert) as its own alert,
   a health ping, a heartbeat pushed to an OTLP/HTTP JSON metrics endpoint so a dead or wedged

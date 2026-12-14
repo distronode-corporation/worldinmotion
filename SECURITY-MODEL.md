@@ -1947,9 +1947,8 @@ the phone ring, so:
 - **The config is the person's.** It decides who is phoned and which alerts page, so night watch
   refuses a config file that is a symbolic link, is not a regular file, is owned by another user,
   or that group or others can write. The checks run on the opened file, and the text parsed is
-  read from that same open file. On Windows, where night watch reads no owner or mode, only the
-  link check runs: the config's owner and mode, the state directory and the grant directory are
-  not checked.
+  read from that same open file. On Windows, where night watch reads no owner or mode, the config's
+  owner and mode, the state directory and the grant directory are not checked.
 - **Secrets by name.** The config names secrets, never holds them; values come from the
   environment, Google Secret Manager (through `gcloud`, with the person's own login) or the macOS
   login keychain (through `/usr/bin/security`, only while it is unlocked) and are

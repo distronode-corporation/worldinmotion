@@ -92,14 +92,23 @@ export function pointer(doc: unknown, ptr: string): unknown {
 /** A poll that failed: the reason, shown in logs and status, never with a token in it. */
 export class SourceError extends Error {}
 
-export type PollDeps = { fetch: typeof fetch; secret: (name: string) => Promise<string>; log?: (msg: string) => void; required?: string };
+export type PollDeps = {
+  fetch: typeof fetch;
+  secret: (name: string) => Promise<string>;
+  log?: (msg: string) => void;
+  required?: string;
+  /** Told when the cap left firing alerts out, so an alert missing from this answer may still fire. */
+  truncated?: () => void;
+};
 
 /**
- * The first MAX_SOURCE_ALERTS of a source's firing alerts; how many more there were is logged.
+ * The first MAX_SOURCE_ALERTS of a source's firing alerts; how many more there were is logged, and
+ * `truncated` is told.
  * The source's required alert goes first, so the cap never drops the proof that it is evaluating.
  */
-function capped(name: string, alerts: Alert[], deps: Pick<PollDeps, "log" | "required">): Alert[] {
+function capped(name: string, alerts: Alert[], deps: Pick<PollDeps, "log" | "required" | "truncated">): Alert[] {
   if (alerts.length <= MAX_SOURCE_ALERTS) return alerts;
+  deps.truncated?.();
   deps.log?.(`source ${name}: ${alerts.length} alerts firing; the ${alerts.length - MAX_SOURCE_ALERTS} past ${MAX_SOURCE_ALERTS} are dropped`);
   const required = alerts.filter((a) => a.name === deps.required);
   return [...required, ...alerts.filter((a) => a.name !== deps.required)].slice(0, MAX_SOURCE_ALERTS);
@@ -231,6 +240,8 @@ export class WebhookSet {
     const parsed = WebhookSchema.safeParse(payload);
     if (!parsed.success) return undefined;
     const { alerts, truncatedAlerts } = parsed.data;
+    // What went stale is gone before the cap is counted, so it never keeps a new firing alert out.
+    this.expire(now);
     let dropped = 0;
     for (const a of [...alerts.filter((x) => x.status === "resolved"), ...alerts.filter((x) => x.status !== "resolved")]) {
       const alert = normalize(this.name, a.labels["alertname"] ?? "", a.labels["severity"] ?? "", a.labels, a.annotations["summary"] ?? "", undefined, a.startsAt === undefined ? undefined : Date.parse(a.startsAt));
@@ -269,8 +280,13 @@ export class WebhookSet {
   }
 
   current(now: number): Alert[] {
-    for (const [k, v] of this.firing) if (now - v.heard > this.staleMs) this.firing.delete(k);
+    this.expire(now);
     return [...this.firing.values()].map((v) => v.alert);
+  }
+
+  /** Forgets the firing alerts not heard again within the stale time. */
+  private expire(now: number): void {
+    for (const [k, v] of this.firing) if (now - v.heard > this.staleMs) this.firing.delete(k);
   }
 }
 

@@ -234,8 +234,13 @@ describe("WebhookSet", () => {
     expect(set.overCapacity(30_000)!.summary).toContain("dropped 4 new");
     expect(set.overCapacity(90_000)).toBeDefined();
     expect(set.overCapacity(90_001)).toBeUndefined();
-    // A drop after the stale time counts afresh. The held alerts are not refreshed here, so the set is still full.
+    // What went stale is gone before the cap is counted: a new alert past the stale time is held.
     set.apply(payload("firing", firing(1, 3000)), 100_000);
+    expect(set.overCapacity(100_000)).toBeUndefined();
+    expect(set.current(100_000).map((a) => a.name)).toEqual(["A3000"]);
+    // A drop after the stale time counts afresh.
+    set.apply(payload("firing", firing(MAX_SOURCE_ALERTS - 1, 4000)), 100_000);
+    set.apply(payload("firing", firing(1, 5000)), 100_000);
     expect(set.overCapacity(100_000)!.summary).toContain("dropped 1 new");
   });
 
@@ -248,7 +253,9 @@ describe("WebhookSet", () => {
     // Each dropped alert is forgotten a stale time after it was last dropped.
     expect(set.overCapacity(60_020)).toBeDefined();
     expect(set.overCapacity(60_021)).toBeUndefined();
-    // Past its cap, the oldest dropped alert goes first and the count says there may be more.
+    // Past its cap, the oldest dropped alert goes first and the count says there may be more. The
+    // held alerts are re-sent first, so the set is still full.
+    set.apply(payload("firing", firing(MAX_SOURCE_ALERTS)), 70_000);
     set.apply(payload("firing", firing(MAX_SOURCE_ALERTS + 1, 9000)), 70_000);
     expect(set.overCapacity(70_000)!.summary).toContain(`dropped ${MAX_SOURCE_ALERTS} or more new`);
   });

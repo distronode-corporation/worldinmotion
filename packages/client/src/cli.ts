@@ -214,19 +214,25 @@ export function parseArgs(argv: readonly string[]): Args {
     if (eq !== -1 && BOOLEAN_FLAGS.has(name)) throw new SetupError(`--${name} takes no value`);
     if (eq !== -1) flags.set(name, a.slice(eq + 1));
     else if (!VALUE_FLAGS.has(name)) flags.set(name, true);
-    // A missing value is never taken from the flag after it (`--summary --dry-run` is not a summary):
-    // a value that starts with -- and names a flag is given as --name=value.
-    else if (i + 1 < argv.length && !(argv[i + 1]!.startsWith("--") && (OPTIONAL_VALUE_FLAGS.has(name) || isFlag(argv[i + 1]!)))) flags.set(name, argv[++i]!);
+    // A missing value is never taken from the flag after it (`--summary --dry-run` is not a summary),
+    // nor from -h or the -- terminator: such a value is given as --name=value.
+    else if (i + 1 < argv.length && !boundary(argv[i + 1]!, OPTIONAL_VALUE_FLAGS.has(name))) flags.set(name, argv[++i]!);
     else if (OPTIONAL_VALUE_FLAGS.has(name)) flags.set(name, true);
-    else throw new SetupError(`--${name} needs a value${i + 1 < argv.length ? ` (to give one that starts with --, write --${name}=<value>)` : ""}`);
+    else throw new SetupError(`--${name} needs a value${i + 1 < argv.length ? ` (to give one that starts with -, write --${name}=<value>)` : ""}`);
   }
   return { positional, flags };
 }
 
-/** Whether an argument is a flag this CLI knows (`--name` or `--name=value`). */
-function isFlag(a: string): boolean {
+/**
+ * Whether the argument after a value flag ends it rather than being its value: -h, the --
+ * terminator, a flag this CLI knows (`--name` or `--name=value`), or, after a flag whose value is
+ * optional, anything that starts with --.
+ */
+function boundary(a: string, optional: boolean): boolean {
+  if (a === "-h" || a === "--") return true;
+  if (!a.startsWith("--")) return false;
   const name = a.slice(2).split("=")[0]!;
-  return BOOLEAN_FLAGS.has(name) || VALUE_FLAGS.has(name);
+  return optional || BOOLEAN_FLAGS.has(name) || VALUE_FLAGS.has(name);
 }
 
 /** The first flag `command` does not take, as an error line with the closest one it does take. */

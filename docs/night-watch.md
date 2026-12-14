@@ -47,6 +47,11 @@ state directory's lock, 130 interrupted.
 4. Run `wim night-watch run <config> --once --dry-run` to see one pass with every page logged
    instead of placed, then `wim night-watch units <config> --launchd` (macOS) or `--systemd`
    (Linux) and install the printed service yourself. Night watch never installs or starts one.
+   The service does not inherit what you exported in your shell: with an `env` source, set the
+   variables in the service itself (`EnvironmentVariables` in the plist, `Environment=` or
+   `EnvironmentFile=` in the unit), or use a source the service can read (`keychain`, `gsm` with
+   `"gcloud"`). Then check `wim night-watch status` until it shows a recent pass from the service
+   before you rely on it.
 
 ## Config
 
@@ -54,7 +59,7 @@ JSON, strict: an unknown key, a value out of range, a bad matcher or a rule nami
 does not exist is refused with every problem listed by path, before any secret is read or any
 request is made. The file holds secret **names** only. It decides who is phoned, so it must be a
 regular file, not a symbolic link, that you own and only you can write (`chmod go-w` it); on
-Windows only the link check runs.
+Windows owner and mode are not checked.
 
 ```json
 {
@@ -156,7 +161,8 @@ and the error for a name no source gives lists each source and why any failed. V
 only as their length and an HMAC-SHA256 prefix keyed with a random salt kept in the state directory (`log-salt`, mode 0600): lines from one install match across runs, and a low-entropy value
 such as a phone number cannot be recovered from a log by hashing every candidate.
 
-- **`env`**: the environment variable `prefix + name`.
+- **`env`**: the environment variable `prefix + name`, in the watcher's own environment: a
+  launchd or systemd service sees only what its definition sets, not your shell's exports.
 - **`gsm`**: Google Secret Manager through `gcloud secrets versions access latest`, with whatever
   login gcloud has. A login that expires overnight makes every read fail. gcloud is looked up on
   PATH unless the source gives `"gcloud"`, its absolute path (what `command -v gcloud` prints in

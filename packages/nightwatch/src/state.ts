@@ -39,7 +39,7 @@ const LINK = "it is a symbolic link; name the file itself";
  * file read: it decides who is phoned and what may start a turn. Refused: a symbolic link (the file
  * it names could change under the watcher), anything but a regular file, and, where file modes
  * are access control, one another user owns or group or others can write. With no uid (Windows)
- * only the link is checked. Throws when it cannot be read.
+ * owner and mode are not checked; the rest is. Throws when it cannot be read.
  */
 export async function readConfigFile(path: string, uid: number | undefined, openFile: (path: string, flags: number) => Promise<Pick<FileHandle, "stat" | "readFile" | "close">> = open, statLink: (path: string) => Promise<Pick<Stats, "isSymbolicLink">> = lstat): Promise<ConfigRead> {
   // Where opening cannot refuse a link (no O_NOFOLLOW: Windows), the path's own kind is the check.
@@ -259,17 +259,28 @@ export async function writeDecision(dir: string, d: Decision): Promise<void> {
   await writeAtomic(join(dir, "decisions", `${String(d.at).padStart(15, "0")}-${randomBytes(4).toString("hex")}.json`), `${JSON.stringify(d)}\n`);
 }
 
-/** Takes every waiting decision, oldest first; one that does not parse is removed and reported. */
+/**
+ * Takes every waiting decision, oldest first; one that does not parse is removed and reported. One
+ * that cannot be read or removed (a directory under its name, say) is reported and left: it never
+ * costs the decisions already taken, nor the rest of the pass.
+ */
 export async function takeDecisions(dir: string): Promise<{ decisions: Decision[]; problems: string[] }> {
   const decisions: Decision[] = [];
   const problems: string[] = [];
   for (const n of await names(join(dir, "decisions"))) {
     if (!n.endsWith(".json")) continue;
     const path = join(dir, "decisions", n);
+    let text: string | undefined;
+    try {
+      text = await readIfThere(path);
+      await remove(path);
+    } catch (error) {
+      problems.push(`decision ${n} could not be taken (${(error as Error).message}); left as it is`);
+      continue;
+    }
     // One removed since the listing reads as "undefined", which does not parse.
-    const json = parseJson(String(await readIfThere(path)));
+    const json = parseJson(String(text));
     const parsed = json.ok ? Decision.safeParse(json.value) : undefined;
-    await remove(path);
     if (parsed?.success === true) decisions.push(parsed.data);
     else problems.push(`decision ${n} does not parse; removed`);
   }
