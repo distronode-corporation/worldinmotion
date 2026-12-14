@@ -317,7 +317,7 @@ wim send cli@build "hello from laptop" --wait 2m
 # on desk, then on build: the same to the other two
 ```
 
-Each send answers `routed` (handed to a live session; not yet read) while a `wim watch` reads
+Each send answers `routed` (handed to a live session; that alone does not confirm it was taken) while a `wim watch` reads
 there, else `queued`. The `wim watch` on the other machine prints the message, and the waiting
 `wim send` prints `delivered` once that session has taken it. Answer each one to test the way
 back, for example on `desk`: `wim send cli@laptop "reply from desk" --wait 2m`. Without a

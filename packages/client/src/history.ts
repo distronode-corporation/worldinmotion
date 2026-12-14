@@ -40,9 +40,17 @@ export type HistoryEntry = {
   derived?: true;
   /** A CI notice (SPEC section 18): where its verified token says it comes from. Always information only. */
   ci?: CiLabel;
+  /**
+   * For `out`, the relay's answer for each recipient when it was sent (SPEC section 7): `routed`,
+   * `queued` or a refusal such as `unknown`. Entries written before it was recorded have none.
+   */
+  sent?: SentStatus[];
   /** For `out`, the receipts recorded for it, oldest first, when a query asks for them. Never stored in the entry's own line. */
   receipts?: Receipt[];
 };
+
+/** The relay's status for one recipient of a send (SPEC section 7): where it went, never a receipt. */
+export type SentStatus = { to: string; status: string };
 
 /** A recipient's receipt for a message a session sent (SPEC section 7): what its client did with it, never whether anyone read it. */
 export type Receipt = { to: string; status: string; at: number };
@@ -74,7 +82,13 @@ export function parseEntry(line: string): HistoryEntry | undefined {
   const e = value as Partial<HistoryEntry> | null;
   if (typeof e !== "object" || e === null || (e.dir !== "in" && e.dir !== "out")) return undefined;
   if (typeof e.peer !== "string" || typeof e.id !== "string") return undefined;
-  return typeof e.at === "number" && typeof e.text === "string" ? (e as HistoryEntry) : undefined;
+  if (typeof e.at !== "number" || typeof e.text !== "string") return undefined;
+  // A damaged `sent` is dropped and the entry kept: it lists its receipts alone, as one written before `sent`.
+  if (e.sent !== undefined && !(Array.isArray(e.sent) && e.sent.every((r: unknown) => typeof r === "object" && r !== null && typeof (r as SentStatus).to === "string" && typeof (r as SentStatus).status === "string"))) {
+    const { sent: _damaged, ...rest } = e;
+    return rest as HistoryEntry;
+  }
+  return e as HistoryEntry;
 }
 
 export const ROTATE_BYTES = 10 * 1024 * 1024;
@@ -101,7 +115,20 @@ export class History {
     return this.appendLine({ t: "receipt", id, to: r.to, status: r.status, at: r.at } satisfies ReceiptLine);
   }
 
-  private async appendLine(value: object): Promise<void> {
+  /**
+   * Lines are written one at a time, in the order they were asked for: each write reads the size
+   * before it appends, so two at once could land in either order (a `held` receipt after the
+   * `delivered` that followed it).
+   */
+  private appendLine(value: object): Promise<void> {
+    const run = this.writing.then(() => this.writeLine(value));
+    this.writing = run.catch(() => undefined);
+    return run;
+  }
+
+  private writing: Promise<void> = Promise.resolve();
+
+  private async writeLine(value: object): Promise<void> {
     const size = await fs.stat(this.path).then((s) => s.size, () => 0);
     if (size >= this.rotateBytes) await this.rotate();
     await inDir(this.path, () => fs.appendFile(this.path, `${JSON.stringify(value)}\n`, { mode: 0o600 }));
@@ -295,23 +322,53 @@ export function renderForAgent(e: HistoryEntry): string {
     }
   }
   const what = e.kind === "result" ? `result (${e.status ?? "done"}) for ${e.reply_to ?? "?"}` : e.kind;
-  const receipts = e.receipts === undefined ? "" : `; ${receiptNote(e.receipts)}`;
+  const receipts = e.receipts === undefined ? "" : `; ${deliveryNote(e)}`;
   return `(history: you sent a ${what} to ${e.peer} at ${new Date(e.at).toISOString()}, id ${e.id}${receipts})\n${sanitizeForDisplay(e.text)}`;
 }
 
 /**
- * The receipts of a sent item in plain words. None recorded means only that no receipt came while
- * the sending session was connected: the relay drops a receipt for a session that is offline.
+ * Each recipient's furthest known state, in words: its newest receipt (SPEC section 7), else the
+ * relay's status when it was sent. `delivered` means its session took the item; nothing reports
+ * whether anyone read it. No receipt can mean only that none came while the sending session was
+ * connected: the relay drops a receipt for a session that is offline.
  */
-export function receiptNote(receipts: readonly Receipt[]): string {
-  if (receipts.length === 0) return "no receipt recorded";
-  return `receipts: ${receipts.map((r) => `${sanitizeForDisplay(r.to)} ${sanitizeForDisplay(r.status)}`).join(", ")}`;
+export const DELIVERY_STATE: Readonly<Record<string, string>> = {
+  routed: "routed: handed to its live session, no receipt yet",
+  queued: "queued: its session was offline, the relay keeps it 24 h, no receipt yet",
+  delivered: "delivered: its session took it, not known to be read",
+  held: "held on that device, by its loop breaker or for its person's approval",
+  refused: "refused by that device's inbound policy",
+  expired: "expired: nothing took it within 24 h",
+  // The relay's refusals (SPEC section 7): never sent on, so no receipt follows.
+  unknown: "unknown: no such address, not sent",
+  ended: "ended: that session said goodbye, not sent",
+  full: "full: its queue, or this device's share of it, was full, not sent",
+  limited: "limited: this sender was rate limited, not sent",
+  invalid: "invalid: the relay refused it, not sent",
+};
+
+/** One recipient's state in the words above, or the status itself when it is not one of them. */
+const stateOf = (status: string): string => (Object.hasOwn(DELIVERY_STATE, status) ? DELIVERY_STATE[status]! : sanitizeForDisplay(status));
+
+/**
+ * The delivery state of a sent item for each recipient: the newest receipt from it, else the
+ * relay's status when it was sent. An entry recorded without the relay's statuses lists its
+ * receipts alone.
+ */
+export function deliveryNote(e: Pick<HistoryEntry, "sent" | "receipts">): string {
+  const receipts = e.receipts ?? [];
+  const newest = new Map<string, string>();
+  for (const r of receipts) newest.set(r.to, r.status);
+  const rows = (e.sent ?? []).map((r) => ({ to: r.to, status: newest.get(r.to) ?? r.status }));
+  for (const [to, status] of newest) if (!rows.some((r) => r.to === to)) rows.push({ to, status });
+  if (rows.length === 0) return "no receipt recorded";
+  return rows.map((r) => `${sanitizeForDisplay(r.to)} ${stateOf(r.status)}`).join("; ");
 }
 
 /** One history entry for a person at a terminal. */
 export function renderForPerson(e: HistoryEntry): string {
   const arrow = e.dir === "in" ? "<-" : "->";
   const extra = e.file === undefined ? "" : ` [file ${sanitizeForDisplay(e.file.name)} ${e.file.size} bytes]`;
-  const receipts = e.receipts === undefined ? "" : ` [${receiptNote(e.receipts)}]`;
+  const receipts = e.receipts === undefined ? "" : ` [${deliveryNote(e)}]`;
   return `${new Date(e.at).toISOString()} ${arrow} ${sanitizeForDisplay(e.peer)} ${e.kind}${extra}${receipts}: ${sanitizeForDisplay(e.text)}`;
 }

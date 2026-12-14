@@ -97353,7 +97353,12 @@ function parseEntry(line) {
   const e6 = value3;
   if (typeof e6 !== "object" || e6 === null || e6.dir !== "in" && e6.dir !== "out") return void 0;
   if (typeof e6.peer !== "string" || typeof e6.id !== "string") return void 0;
-  return typeof e6.at === "number" && typeof e6.text === "string" ? e6 : void 0;
+  if (typeof e6.at !== "number" || typeof e6.text !== "string") return void 0;
+  if (e6.sent !== void 0 && !(Array.isArray(e6.sent) && e6.sent.every((r6) => typeof r6 === "object" && r6 !== null && typeof r6.to === "string" && typeof r6.status === "string"))) {
+    const { sent: _damaged, ...rest } = e6;
+    return rest;
+  }
+  return e6;
 }
 var ROTATE_BYTES = 10 * 1024 * 1024;
 var HISTORY_MAX = 200;
@@ -97374,7 +97379,18 @@ var History = class {
   appendReceipt(id3, r6) {
     return this.appendLine({ t: "receipt", id: id3, to: r6.to, status: r6.status, at: r6.at });
   }
-  async appendLine(value3) {
+  /**
+   * Lines are written one at a time, in the order they were asked for: each write reads the size
+   * before it appends, so two at once could land in either order (a `held` receipt after the
+   * `delivered` that followed it).
+   */
+  appendLine(value3) {
+    const run2 = this.writing.then(() => this.writeLine(value3));
+    this.writing = run2.catch(() => void 0);
+    return run2;
+  }
+  writing = Promise.resolve();
+  async writeLine(value3) {
     const size = await fs4.stat(this.path).then((s3) => s3.size, () => 0);
     if (size >= this.rotateBytes) await this.rotate();
     await inDir(this.path, () => fs4.appendFile(this.path, `${JSON.stringify(value3)}
@@ -97528,18 +97544,38 @@ ${frameEntry(e6)}`;
     }
   }
   const what2 = e6.kind === "result" ? `result (${e6.status ?? "done"}) for ${e6.reply_to ?? "?"}` : e6.kind;
-  const receipts = e6.receipts === void 0 ? "" : `; ${receiptNote(e6.receipts)}`;
+  const receipts = e6.receipts === void 0 ? "" : `; ${deliveryNote(e6)}`;
   return `(history: you sent a ${what2} to ${e6.peer} at ${new Date(e6.at).toISOString()}, id ${e6.id}${receipts})
 ${sanitizeForDisplay(e6.text)}`;
 }
-function receiptNote(receipts) {
-  if (receipts.length === 0) return "no receipt recorded";
-  return `receipts: ${receipts.map((r6) => `${sanitizeForDisplay(r6.to)} ${sanitizeForDisplay(r6.status)}`).join(", ")}`;
+var DELIVERY_STATE = {
+  routed: "routed: handed to its live session, no receipt yet",
+  queued: "queued: its session was offline, the relay keeps it 24 h, no receipt yet",
+  delivered: "delivered: its session took it, not known to be read",
+  held: "held on that device, by its loop breaker or for its person's approval",
+  refused: "refused by that device's inbound policy",
+  expired: "expired: nothing took it within 24 h",
+  // The relay's refusals (SPEC section 7): never sent on, so no receipt follows.
+  unknown: "unknown: no such address, not sent",
+  ended: "ended: that session said goodbye, not sent",
+  full: "full: its queue, or this device's share of it, was full, not sent",
+  limited: "limited: this sender was rate limited, not sent",
+  invalid: "invalid: the relay refused it, not sent"
+};
+var stateOf = (status4) => Object.hasOwn(DELIVERY_STATE, status4) ? DELIVERY_STATE[status4] : sanitizeForDisplay(status4);
+function deliveryNote(e6) {
+  const receipts = e6.receipts ?? [];
+  const newest = /* @__PURE__ */ new Map();
+  for (const r6 of receipts) newest.set(r6.to, r6.status);
+  const rows = (e6.sent ?? []).map((r6) => ({ to: r6.to, status: newest.get(r6.to) ?? r6.status }));
+  for (const [to, status4] of newest) if (!rows.some((r6) => r6.to === to)) rows.push({ to, status: status4 });
+  if (rows.length === 0) return "no receipt recorded";
+  return rows.map((r6) => `${sanitizeForDisplay(r6.to)} ${stateOf(r6.status)}`).join("; ");
 }
 function renderForPerson(e6) {
   const arrow = e6.dir === "in" ? "<-" : "->";
   const extra = e6.file === void 0 ? "" : ` [file ${sanitizeForDisplay(e6.file.name)} ${e6.file.size} bytes]`;
-  const receipts = e6.receipts === void 0 ? "" : ` [${receiptNote(e6.receipts)}]`;
+  const receipts = e6.receipts === void 0 ? "" : ` [${deliveryNote(e6)}]`;
   return `${new Date(e6.at).toISOString()} ${arrow} ${sanitizeForDisplay(e6.peer)} ${e6.kind}${extra}${receipts}: ${sanitizeForDisplay(e6.text)}`;
 }
 
@@ -101807,7 +101843,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /** What a sent message adds to the post: the breaker's count and history. Not async (see publishCard). */
   recordSend(out, text2, opts) {
-    if (out.sent === void 0) return Promise.resolve({ id: out.id, results: out.local });
+    if (out.sent === void 0) {
+      const outcome2 = { id: out.id, results: out.local };
+      return this.history.append(this.sentEntry(out.id, out.local.map((r6) => r6.to).join(","), this.now(), out.local, text2, opts)).catch((e6) => this.log(`wim: history: ${e6.message}`)).then(() => outcome2);
+    }
     const { id: id3, routed, frame, missing, sent: sent2 } = out;
     for (const a5 of routed) if (!isRoom(a5) && a5 !== "*") this.breaker.noteSent(this.pairOf(a5).split("/")[0], (text2 ?? "").length);
     const name = (d5) => this.roster.devices.find((r6) => r6.id === d5).name;
@@ -101817,12 +101856,17 @@ var MeshSession = class _MeshSession extends EventEmitter {
       results: [...out.local, ...sent2.results],
       ...missing.length > 0 ? { ...unprotected.length > 0 ? { unprotected } : {}, no_prekey: missing.map(name) } : {}
     };
-    return this.history.append({
+    return this.history.append(this.sentEntry(id3, [...out.local.map((r6) => r6.to), ...routed].join(","), frame.at, [...out.local, ...sent2.results], text2, opts)).catch((e6) => this.log(`wim: history: ${e6.message}`)).then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e6) => this.log(`wim: sent-to: ${e6.message}`))).then(() => this.heldRows(outcome));
+  }
+  /** The history entry for a send: what went where, with each recipient's status when it was sent. */
+  sentEntry(id3, peer, at, results, text2, opts) {
+    return {
       dir: "out",
-      peer: routed.join(","),
+      peer,
       id: id3,
       kind: opts.kind ?? "msg",
-      at: frame.at,
+      at,
+      sent: results.map((r6) => ({ to: r6.to, status: r6.status })),
       // A session that keeps no message text keeps none of what it sends either (an answer can quote files).
       text: this.redacting ? "" : text2 ?? "",
       ...this.redacting ? { redacted: true } : {},
@@ -101830,7 +101874,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       ...opts.status === void 0 ? {} : { status: opts.status },
       ...opts.file === void 0 ? {} : { file: { name: opts.file.name, size: opts.file.size, mime: opts.file.mime } },
       ...opts.relayed === true ? { relayed: true } : {}
-    }).catch((e6) => this.log(`wim: history: ${e6.message}`)).then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e6) => this.log(`wim: sent-to: ${e6.message}`))).then(() => this.heldRows(outcome));
+    };
   }
   /**
    * The peer sessions (`deviceId/session`) a send reached, as far as this session knows them: each
@@ -135481,7 +135525,7 @@ var Status3 = external_exports.enum(RESULT_STATUSES);
 var PUBLIC = {
   peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones.", input: external_exports.object({ all: external_exports.boolean().optional() }) },
   send: {
-    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). None means delivered or read; history shows receipts that come back (delivered, or held on that device). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
+    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: external_exports.object({ to: To2, text: external_exports.string().optional(), reply_to: external_exports.string().optional(), notify_when_idle: external_exports.boolean().optional() })
   },
   ask: {
@@ -135513,7 +135557,7 @@ var PUBLIC = {
     input: external_exports.object({ to: To2, path: external_exports.string().min(1), caption: external_exports.string().optional() })
   },
   history: {
-    description: "Past items for this session, newest last.",
+    description: "Past items for this session, newest last. A sent item lists each recipient's state: its newest receipt (delivered: that session took it; held, refused or expired), else the relay's answer when it was sent (routed or queued with no receipt yet, or a refusal such as unknown). Items sent by an older client list their receipts only. Nothing reports whether anyone read it.",
     input: external_exports.object({ peer: external_exports.string().optional(), limit: external_exports.number().int().min(1).max(HISTORY_MAX).optional(), before: external_exports.number().int().optional() })
   },
   rename: {
