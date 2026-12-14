@@ -93023,6 +93023,29 @@ var GsmSource = class {
     }
   }
 };
+var KeychainSource = class {
+  label;
+  service;
+  run;
+  platform;
+  constructor(service2, run2, platform2 = process.platform) {
+    this.service = service2;
+    this.run = run2;
+    this.platform = platform2;
+    this.label = `keychain service ${service2}`;
+  }
+  async get(name) {
+    if (this.platform !== "darwin") return void 0;
+    try {
+      const res = await this.run("/usr/bin/security", ["find-generic-password", "-s", this.service, "-a", name, "-w"], "", { timeoutMs: 1e4 });
+      if (res.code !== 0) return void 0;
+      const value3 = res.stdout.trim();
+      return value3 === "" ? void 0 : value3;
+    } catch {
+      return void 0;
+    }
+  }
+};
 var SecretMissing = class extends Error {
   secret;
   constructor(secret, sources) {
@@ -93062,7 +93085,12 @@ var GsmSourceConfig = external_exports.strictObject({
   source: external_exports.literal("gsm"),
   project: external_exports.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/, "must be a Google Cloud project id")
 });
-var SourceConfig = external_exports.discriminatedUnion("source", [EnvSourceConfig, GsmSourceConfig]);
+var KeychainSourceConfig = external_exports.strictObject({
+  source: external_exports.literal("keychain"),
+  /** The keychain items' service; each item's account is the secret's name. macOS only. */
+  service: external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, "must be 1 to 128 of letters, digits, ., _ and -")
+});
+var SourceConfig = external_exports.discriminatedUnion("source", [EnvSourceConfig, GsmSourceConfig, KeychainSourceConfig]);
 var CallConfig = external_exports.strictObject({
   attempts: bounded(CALL_BOUNDS.attempts),
   intervalSeconds: bounded(CALL_BOUNDS.intervalSeconds),
@@ -93209,8 +93237,17 @@ function parseConfig(text2) {
   if (problems.length > 0) throw new ConfigError(problems.join("\n"));
   return c5;
 }
-function secretSources(config2, env4, run2) {
-  return config2.secrets.map((s3) => s3.source === "env" ? new EnvSource(env4, s3.prefix) : new GsmSource(s3.project, run2));
+function secretSources(config2, env4, run2, platform2) {
+  return config2.secrets.map((s3) => {
+    switch (s3.source) {
+      case "env":
+        return new EnvSource(env4, s3.prefix);
+      case "gsm":
+        return new GsmSource(s3.project, run2);
+      case "keychain":
+        return new KeychainSource(s3.service, run2, platform2);
+    }
+  });
 }
 function compileRules(config2) {
   return config2.rules.map((r6) => ({
@@ -94520,7 +94557,7 @@ ${error64.message}`);
   }
 }
 async function secretGetter(config2, deps, log3) {
-  const sources = secretSources(config2, deps.env, deps.run);
+  const sources = secretSources(config2, deps.env, deps.run, deps.platform);
   return async (name) => {
     try {
       const got = await resolveSecret(name, sources, log3);

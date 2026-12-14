@@ -25,7 +25,8 @@ body line with a bracket.
   daily scheduled prompt carrying the morning list, a source that keeps failing as its own alert,
   a health ping, `status`, `check --alerts`, printed launchd and systemd units (never installed),
   and `preflight`, `test-call` and `test-sms` to prove the phone path first. Twilio is the first
-  provider; secrets are named in the config, never held in it. See `docs/night-watch.md`.
+  provider; secrets are named in the config, never held in it, and come from the environment,
+  Google Secret Manager or the macOS login keychain. See `docs/night-watch.md`.
 - **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
   a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
   session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own

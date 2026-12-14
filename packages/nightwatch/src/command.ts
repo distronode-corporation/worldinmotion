@@ -57,6 +57,8 @@ export type NightWatchDeps = {
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   run: RunProgram;
+  /** The operating system, for the keychain source (macOS only); this process's when left out. */
+  platform?: NodeJS.Platform;
   readFile: (path: string) => Promise<string>;
   signal?: AbortSignal;
   /** Replaces the Twilio provider (tests). */
@@ -175,7 +177,7 @@ async function loadConfig(path: string, deps: NightWatchDeps): Promise<Config> {
 
 /** A secret by name from the config's sources, logged by fingerprint only; missing is a Refused. */
 async function secretGetter(config: Config, deps: NightWatchDeps, log: (msg: string) => void): Promise<(name: string) => Promise<string>> {
-  const sources = secretSources(config, deps.env, deps.run);
+  const sources = secretSources(config, deps.env, deps.run, deps.platform);
   return async (name) => {
     try {
       const got = await resolveSecret(name, sources, log);

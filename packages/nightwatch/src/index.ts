@@ -21,5 +21,5 @@ export {
   type Outcome,
   type PhoneProvider,
 } from "./escalate.ts";
-export { EnvSource, fingerprint, GsmSource, resolveSecret, SecretMissing, type Resolved, type RunProgram, type SecretSource } from "./secrets.ts";
+export { EnvSource, fingerprint, GsmSource, KeychainSource, resolveSecret, SecretMissing, type Resolved, type RunProgram, type SecretSource } from "./secrets.ts";
 export { buildTwiml, conferenceName, credentialProblem, escapeXml, TwilioProvider, TWILIO_API, type TwilioCredentials } from "./twilio.ts";

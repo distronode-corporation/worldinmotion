@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compileRules, ConfigError, DEFAULT_MESSAGE, parseConfig, secretSources } from "../src/config.ts";
-import { EnvSource, GsmSource } from "../src/secrets.ts";
+import { EnvSource, GsmSource, KeychainSource } from "../src/secrets.ts";
 import { baseConfig } from "./helpers.ts";
 
 const parse = (v: unknown) => parseConfig(JSON.stringify(v));
@@ -207,5 +207,20 @@ describe("secretSources", () => {
     expect(env).toBeInstanceOf(EnvSource);
     expect(gsm!.label).toBe("gsm project my-project");
     expect(await env!.get("A")).toBe("x");
+  });
+
+  it("builds a keychain source, which holds nothing off macOS", async () => {
+    const v = baseConfig();
+    v.secrets = [{ source: "keychain", service: "wim-night-watch" }, { source: "env" }];
+    const run = () => Promise.resolve({ code: 0, stdout: "v", stderr: "" });
+    const [kc] = secretSources(parse(v), {}, run, "linux");
+    expect(kc).toBeInstanceOf(KeychainSource);
+    expect(kc!.label).toBe("keychain service wim-night-watch");
+    expect(await kc!.get("A")).toBeUndefined();
+    expect(await secretSources(parse(v), {}, run, "darwin")[0]!.get("A")).toBe("v");
+  });
+
+  it("refuses a keychain service that is not a plain name", () => {
+    expect(refused({ ...baseConfig(), secrets: [{ source: "keychain", service: "a b" }] })).toBe("secrets.0.service: must be 1 to 128 of letters, digits, ., _ and -");
   });
 });

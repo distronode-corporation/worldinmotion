@@ -10,7 +10,7 @@ import { parseListen, requireTlsBeyondLoopback } from "@worldinmotion/alerts";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
 import { CLASSES, parseMatcher, type Rule } from "./matchers.ts";
-import { EnvSource, GsmSource, SECRET_NAME, type RunProgram, type SecretSource } from "./secrets.ts";
+import { EnvSource, GsmSource, KeychainSource, SECRET_NAME, type RunProgram, type SecretSource } from "./secrets.ts";
 
 /** A phone number in E.164: `+`, a country code that does not start with 0, 8 to 15 digits in all. */
 export const E164 = /^\+[1-9][0-9]{7,14}$/;
@@ -44,7 +44,12 @@ const GsmSourceConfig = z.strictObject({
   source: z.literal("gsm"),
   project: z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/, "must be a Google Cloud project id"),
 });
-const SourceConfig = z.discriminatedUnion("source", [EnvSourceConfig, GsmSourceConfig]);
+const KeychainSourceConfig = z.strictObject({
+  source: z.literal("keychain"),
+  /** The keychain items' service; each item's account is the secret's name. macOS only. */
+  service: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, "must be 1 to 128 of letters, digits, ., _ and -"),
+});
+const SourceConfig = z.discriminatedUnion("source", [EnvSourceConfig, GsmSourceConfig, KeychainSourceConfig]);
 
 const CallConfig = z.strictObject({
   attempts: bounded(CALL_BOUNDS.attempts),
@@ -215,8 +220,17 @@ export function parseConfig(text: string): Config {
 }
 
 /** The sources the config lists, in its order. */
-export function secretSources(config: Config, env: Record<string, string | undefined>, run: RunProgram): SecretSource[] {
-  return config.secrets.map((s) => (s.source === "env" ? new EnvSource(env, s.prefix) : new GsmSource(s.project, run)));
+export function secretSources(config: Config, env: Record<string, string | undefined>, run: RunProgram, platform?: NodeJS.Platform): SecretSource[] {
+  return config.secrets.map((s) => {
+    switch (s.source) {
+      case "env":
+        return new EnvSource(env, s.prefix);
+      case "gsm":
+        return new GsmSource(s.project, run);
+      case "keychain":
+        return new KeychainSource(s.service, run, platform);
+    }
+  });
 }
 
 export type SourceSettings = Config["sources"][number];
