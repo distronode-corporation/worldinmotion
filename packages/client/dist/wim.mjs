@@ -92001,9 +92001,9 @@ var RemoteAgent = class {
         task = got.data;
       }
     } catch (err) {
-      const what2 = err instanceof RemoteError ? "answered with an error" : "failed";
+      const what = err instanceof RemoteError ? "answered with an error" : "failed";
       const msg = clip(err.message, MAX_ERROR_CHARS);
-      return { status: "failed", text: `${this.name} ${what2}: ${msg}${taskId === void 0 ? "" : ` (task ${taskId})`}` };
+      return { status: "failed", text: `${this.name} ${what}: ${msg}${taskId === void 0 ? "" : ` (task ${taskId})`}` };
     }
   }
   /** The JSON-RPC endpoint from the agent card, fetched again once `cardTtlMs` has passed. */
@@ -93980,8 +93980,8 @@ function decider(o3) {
   return (req, stop) => requestDecision(o3, req, stop);
 }
 var NEEDS_SIGNER = "this device's keys are in the signer, so a decision on held messages needs the signer to confirm it with you";
-function unsignedRefusal(what2) {
-  return `refused an unsigned ${what2}: this device's keys are in the signer, so a decision on held messages is taken only with the signer's confirmation (\`wim held\` in your own terminal, or VS Code). A file anything can write is not one`;
+function unsignedRefusal(what) {
+  return `refused an unsigned ${what}: this device's keys are in the signer, so a decision on held messages is taken only with the signer's confirmation (\`wim held\` in your own terminal, or VS Code). A file anything can write is not one`;
 }
 var SHOWN = 10;
 function one(text2, max = 100) {
@@ -93990,11 +93990,11 @@ function one(text2, max = 100) {
 function decisionView(req, copies, peer) {
   const ids = [...new Set(copies.map((c5) => c5.item.id))];
   const n3 = ids.length === 1 ? "1 held message" : `${ids.length} held messages`;
-  const what2 = req.verdict === "approve" ? `Approve ${n3}: they are delivered to your agents.` : req.verdict === "refuse" ? `Refuse ${n3}: they are dropped, never delivered.` : `Resume ${one(peer.session, 64)}@${one(peer.device, 64)} (device id ${peer.id}): lift the loop breaker's pause on its device and release ${n3}.`;
+  const what = req.verdict === "approve" ? `Approve ${n3}: they are delivered to your agents.` : req.verdict === "refuse" ? `Refuse ${n3}: they are dropped, never delivered.` : `Resume ${one(peer.session, 64)}@${one(peer.device, 64)} (device id ${peer.id}): lift the loop breaker's pause on its device and release ${n3}.`;
   const lines = [
     "worldinmotion signer: a process on this computer asks you to decide on held messages.",
     `Code ${req.code}: confirm only if you just asked for this yourself (wim held, VS Code) and it showed you this code. If not, choose Cancel.`,
-    what2
+    what
   ];
   for (const [i6, id3] of ids.slice(0, SHOWN).entries()) {
     const mine = copies.filter((c5) => c5.item.id === id3);
@@ -94292,9 +94292,9 @@ ${frameEntry(e6)}`;
       return `(history: an unreadable entry ${sanitizeForDisplay(String(e6.id))})`;
     }
   }
-  const what2 = e6.kind === "result" ? `result (${e6.status ?? "done"}) for ${e6.reply_to ?? "?"}` : e6.kind;
+  const what = e6.kind === "result" ? `result (${e6.status ?? "done"}) for ${e6.reply_to ?? "?"}` : e6.kind;
   const receipts = e6.receipts === void 0 ? "" : `; ${deliveryNote(e6)}`;
-  return `(history: you sent a ${what2} to ${e6.peer} at ${new Date(e6.at).toISOString()}, id ${e6.id}${receipts})
+  return `(history: you sent a ${what} to ${e6.peer} at ${new Date(e6.at).toISOString()}, id ${e6.id}${receipts})
 ${sanitizeForDisplay(e6.text)}`;
 }
 var DELIVERY_STATE = {
@@ -94362,8 +94362,8 @@ function isPolicy(v) {
 }
 function parseMeshConfig(raw, path2) {
   const c5 = raw;
-  const bad = (what2) => {
-    throw new Error(`${path2}: ${what2}`);
+  const bad = (what) => {
+    throw new Error(`${path2}: ${what}`);
   };
   if (typeof c5 !== "object" || c5 === null || c5.v !== 1) return bad("not a mesh file");
   if (typeof c5.mesh !== "string" || typeof c5.device !== "string") return bad("mesh or device missing");
@@ -95750,26 +95750,73 @@ var PongBudget = class {
     return true;
   }
 };
-var deviceOf = (address) => address.slice(address.indexOf("@") + 1);
-function what(r6, waitMs) {
-  if (r6.ms !== void 0) return `pong in ${r6.ms} ms`;
-  if (r6.status === "routed") return `no pong in ${waitMs / 1e3} s (an older client, or a session that is not reading)`;
-  if (r6.status === "offline") return "offline, not pinged";
-  if (r6.status === "queued") return "offline: the relay queued it, so no pong now";
-  return r6.status;
+var PROBE3 = {
+  /** The wait, in seconds: 1 to 30 from the command line, 1 to 15 from the MCP tool. */
+  minS: 1,
+  cliMaxS: 30,
+  mcpMaxS: 15,
+  /** One probe per asking session in this long. */
+  everyMs: 1e4
+};
+function probeTargets(peers2) {
+  return peers2.map((p3) => p3.status === "offline" ? { address: p3.address, kind: p3.kind, connected: false, since: p3.since } : { address: p3.address, kind: p3.kind, connected: true });
 }
+var DATE_MAX = 864e13;
+var when = (t2) => t2 <= DATE_MAX ? ` since ${new Date(t2).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
+function relaySaid(status3) {
+  switch (status3) {
+    case "queued":
+      return "the relay holds it for later, so it is not connected now";
+    case "unknown":
+      return "no device in the mesh answers to this address";
+    case "ended":
+      return "the session said goodbye, so the relay did not pass the ping on";
+    case "full":
+      return "the relay did not pass the ping on: the session's queue is full (50 messages, or 10 from this device)";
+    case "limited":
+      return "the relay did not pass the ping on: this device is sending too fast for now";
+    case "invalid":
+      return "the relay refused the ping as invalid, so it was not passed on";
+    case "lost":
+      return "the connection to the relay was lost before its answer came";
+    default:
+      return `the relay answered ${status3}, so the ping was not passed on`;
+  }
+}
+function probeRows(targets, asked, self2, waitMs, unkeyed = /* @__PURE__ */ new Set()) {
+  return targets.map((t2) => {
+    const base2 = { address: t2.address, ...t2.kind === void 0 ? {} : { kind: t2.kind }, connected: t2.connected, ...t2.since === void 0 ? {} : { since: t2.since } };
+    if (t2.address === self2) return { ...base2, state: "unknown", why: "this session" };
+    if (!t2.connected) return { ...base2, state: "unknown", why: `not connected to the relay${t2.since === void 0 ? "" : when(t2.since)} (not asked)` };
+    if (unkeyed.has(t2.address)) return { ...base2, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" };
+    const r6 = asked.find((x2) => x2.to === t2.address);
+    if (r6.ms !== void 0) return { ...base2, state: "answered", rtt_ms: r6.ms };
+    if (r6.status === "routed") return { ...base2, state: "silent", why: `did not answer within ${waitMs / 1e3} s` };
+    return { ...base2, state: "unknown", why: relaySaid(r6.status) };
+  });
+}
+var detail = (r6) => r6.state === "answered" ? `${r6.rtt_ms} ms` : r6.why;
+function probeReport(rows, from, waitMs) {
+  const width = Math.max(0, ...rows.map((r6) => r6.address.length));
+  const lines = [`Probed from ${from}, waited ${waitMs / 1e3} s:`, ...rows.map((r6) => `  ${r6.address.padEnd(width)}  ${r6.state.padEnd(8)}  ${detail(r6)}`)];
+  const count = (s3) => rows.filter((r6) => r6.state === s3).length;
+  lines.push(`${rows.length} session(s): ${count("answered")} answered, ${count("silent")} silent, ${count("unknown")} unknown`);
+  if (count("silent") > 0) lines.push("A silent session may be busy past its answer budget, refusing this device, or on a client older than ping.");
+  return lines;
+}
+var deviceOf = (address) => address.slice(address.indexOf("@") + 1);
 function pingReport(rows, from, waitMs) {
-  const width = Math.max(...rows.map((r6) => r6.to.length));
-  const lines = [`Pinged from ${from}:`, ...rows.map((r6) => `  ${r6.to.padEnd(width)}  ${what(r6, waitMs)}`)];
+  const lines = probeReport(rows, from, waitMs);
+  lines[0] = `Pinged from ${from}, waited ${waitMs / 1e3} s:`;
   const devices2 = /* @__PURE__ */ new Map();
   for (const r6 of rows) {
-    const d5 = devices2.get(deviceOf(r6.to)) ?? { asked: 0, answered: 0 };
+    const d5 = devices2.get(deviceOf(r6.address)) ?? { asked: 0, answered: 0 };
     d5.asked++;
-    if (r6.ms !== void 0) d5.answered++;
-    devices2.set(deviceOf(r6.to), d5);
+    if (r6.state === "answered") d5.answered++;
+    devices2.set(deviceOf(r6.address), d5);
   }
   const here = deviceOf(from);
-  lines.push(`Devices (a pong means ${here} -> device and device -> ${here} both work, encryption included):`);
+  lines.push(`Devices (an answer means ${here} -> device and device -> ${here} both work, encryption included):`);
   const nameWidth = Math.max(...[...devices2.keys()].map((n3) => n3.length));
   for (const [name, d5] of devices2) {
     const verdict = d5.answered > 0 ? `both directions ok (${d5.answered} of ${d5.asked} answered)` : "no answer";
@@ -96172,9 +96219,9 @@ var Link = class _Link {
       this.isClosed = true;
       for (const w of this.waiters) {
         clearTimeout(w.timer);
-        const what2 = `the relay closed the connection (${code2})`;
-        const quote2 = reason === "" ? void 0 : { what: what2, said: relayText(reason) };
-        w.reject(new WireError(quote2 === void 0 ? what2 : `the relay closed the connection (${code2} ${quote2.said})`, "closed", quote2));
+        const what = `the relay closed the connection (${code2})`;
+        const quote2 = reason === "" ? void 0 : { what, said: relayText(reason) };
+        w.reject(new WireError(quote2 === void 0 ? what : `the relay closed the connection (${code2} ${quote2.said})`, "closed", quote2));
       }
       this.waiters.clear();
       done({ code: code2, reason });
@@ -96345,9 +96392,9 @@ var Connection = class {
       for (const w of this.readyWaiters.splice(0)) w.resolve(link2);
       const closed = await link2.closed;
       this.link = void 0;
-      const detail2 = `connection closed (code ${closed.code}${closed.reason === "" ? "" : `, ${relayText(closed.reason)}`})`;
-      this.o.log(`wim: ${detail2}`);
-      this.o.onState?.("closed", detail2);
+      const detail3 = `connection closed (code ${closed.code}${closed.reason === "" ? "" : `, ${relayText(closed.reason)}`})`;
+      this.o.log(`wim: ${detail3}`);
+      this.o.onState?.("closed", detail3);
       this.lost(closed.code, closed.reason);
     } catch (error64) {
       link2?.close();
@@ -96433,9 +96480,9 @@ var ClientError = class extends Error {
     this.quote = quote2;
   }
 };
-function relayRefusal(what2, frame) {
+function relayRefusal(what, frame) {
   const said2 = relayText(frame.message);
-  return new ClientError(`${what2}: ${said2}`, relayCode(frame.code), { what: what2, said: said2 });
+  return new ClientError(`${what}: ${said2}`, relayCode(frame.code), { what, said: said2 });
 }
 function accepted(status3) {
   return status3 === "routed" || status3 === "queued" || status3 === "held";
@@ -96643,6 +96690,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   readRelayed = /* @__PURE__ */ new Set();
   /** How many pings this session answers (SPEC section 12). */
   pongBudget = new PongBudget();
+  /** When this session last probed (`rollCall`), for its one-per-PROBE.everyMs limit. */
+  lastProbe;
   /** Per paused sender device: its pause's record (PauseEntry). Changed only with the breaker's pause, on the inbound queue. */
   pauseFrom = /* @__PURE__ */ new Map();
   /** `breaker.json` writes, one at a time, each taking the rows when its turn comes. */
@@ -96923,9 +96972,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
         this.emit("fatal", reason);
       },
       log: this.log,
-      onState: (state2, detail2) => {
+      onState: (state2, detail3) => {
         this.online = state2 === "open";
-        this.emit("connection", state2, detail2);
+        this.emit("connection", state2, detail3);
       },
       random: this.o.random ?? Math.random,
       debug: this.o.debug === true,
@@ -97084,9 +97133,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
     while (this.roster.seq < upto) {
       const page = await link2.request({ t: "roster.get", from: this.roster.seq }, (f7) => f7.t === "roster" || errorFor("roster.get")(f7), this.answerMs);
       if (page.t !== "roster") {
-        const what2 = "the relay would not serve the roster chain";
+        const what = "the relay would not serve the roster chain";
         const said2 = relayText(page.message);
-        throw new WireError(`${what2}: ${said2}`, "roster", { what: what2, said: said2 });
+        throw new WireError(`${what}: ${said2}`, "roster", { what, said: said2 });
       }
       const result = await this.book.accept(page.chain);
       if (!result.ok) {
@@ -98796,16 +98845,55 @@ var MeshSession = class _MeshSession extends EventEmitter {
       check3();
     });
     try {
-      const results = pingResults(await this.post(to, void 0, { kind: "ping", id: id3 }));
+      let results;
+      try {
+        results = pingResults(await this.post(to, void 0, { kind: "ping", id: id3 }));
+      } catch (error64) {
+        if (!(error64 instanceof WireError) || !["closed", "offline", "timeout"].includes(error64.code)) throw error64;
+        return to.map((a5) => pongs.has(a5) ? { to: a5, status: "routed", ms: pongs.get(a5) } : { to: a5, status: "lost" });
+      }
       waiting3 = results.filter((r6) => r6.status === "routed").map((r6) => r6.to);
       check3();
+      let lost = false;
       let timer;
-      await Promise.race([all, new Promise((resolve5) => timer = setTimeout(resolve5, waitMs))]);
+      const gone = this.link.closed.then(() => void (lost = true));
+      await Promise.race([all, gone, new Promise((resolve5) => timer = setTimeout(resolve5, waitMs))]);
       clearTimeout(timer);
-      return to.map((a5) => pingRow(a5, results, pongs));
+      return to.map((a5) => {
+        const row2 = pingRow(a5, results, pongs);
+        return lost && row2.ms === void 0 && row2.status === "routed" ? { to: a5, status: "lost" } : row2;
+      });
     } finally {
       this.pongWaiters.delete(id3);
     }
+  }
+  /**
+   * A roll call (SPEC section 12): pings, in one send, every target the relay lists as connected,
+   * and classes each target answered, silent or unknown (`probeRows`). A target that is not
+   * connected is not pinged. At most one probe per session every PROBE.everyMs.
+   */
+  async rollCall(targets, waitMs) {
+    const now = this.now();
+    if (this.lastProbe !== void 0 && now - this.lastProbe < PROBE3.everyMs) {
+      throw new ClientError(`one probe per session every ${PROBE3.everyMs / 1e3} s: try again in ${Math.ceil((PROBE3.everyMs - (now - this.lastProbe)) / 1e3)} s`, "limited");
+    }
+    this.lastProbe = now;
+    let ask3 = targets.filter((t2) => t2.connected && t2.address !== this.address).map((t2) => t2.address);
+    const unkeyed = /* @__PURE__ */ new Set();
+    let asked = [];
+    if (ask3.length > 0 && await this.refusesLegacy()) {
+      const deviceOf4 = (a5) => this.pairOf(a5).split("/")[0];
+      const ids = [...new Set(ask3.map(deviceOf4))];
+      let missing = this.keysFor(ids, false, true).missing;
+      if (missing.length > 0) {
+        await this.prekeysArrive(missing);
+        missing = this.keysFor(ids, false, true).missing;
+      }
+      for (const a5 of ask3) if (missing.includes(deviceOf4(a5))) unkeyed.add(a5);
+      ask3 = ask3.filter((a5) => !unkeyed.has(a5));
+    }
+    if (ask3.length > 0) asked = await this.ping(ask3, waitMs);
+    return probeRows(targets, asked, this.address, waitMs, unkeyed);
   }
   serially(fn) {
     const run2 = this.sending.then(fn);
@@ -127837,12 +127925,12 @@ function composeParts(header3, blocks, truncatedBySender = 0) {
   if (more > 0) lines.push(moreLine(more, truncatedBySender));
   return { text: lines.join("\n"), listed: listed3 };
 }
-function refuseSecrets(text2, what2, own2 = [], scan = []) {
+function refuseSecrets(text2, what, own2 = [], scan = []) {
   const all = [text2, ...scan].join("\n");
   const found2 = [...findSecrets(all), ...own2.some((s3) => s3 !== "" && all.includes(s3)) ? ["wim_alerts_own_secret"] : []];
   if (found2.length === 0) return { text: text2, refused: [] };
   const notice = `${RELAYED_LINE}
-${what2}: withheld by wim alerts, because its text looks like it carries a credential (${found2.join(", ")}). Check the alert at its source.`;
+${what}: withheld by wim alerts, because its text looks like it carries a credential (${found2.join(", ")}). Check the alert at its source.`;
   return { text: own2.reduce((t2, s3) => s3 === "" ? t2 : t2.split(s3).join(" [redacted] "), notice), refused: found2 };
 }
 
@@ -127881,8 +127969,8 @@ function block(a5) {
   if (summary !== void 0) lines.push(`  summary: ${oneLine(summary, LONG_MAX)}`);
   if (description !== void 0) lines.push(`  description: ${oneLine(description, LONG_MAX)}`);
   const times = [a5.startsAt === void 0 ? void 0 : `since ${oneLine(a5.startsAt)}`, a5.status === "resolved" && ended(a5.endsAt) !== void 0 ? `resolved ${oneLine(a5.endsAt)}` : void 0];
-  const when = times.filter((t2) => t2 !== void 0);
-  if (when.length > 0) lines.push(`  ${when.join(", ")}`);
+  const when2 = times.filter((t2) => t2 !== void 0);
+  if (when2.length > 0) lines.push(`  ${when2.join(", ")}`);
   const source2 = link(a5.generatorURL);
   if (source2 !== void 0) lines.push(`  source: ${source2}`);
   const raw = [name, sev, ...SHOWN_LABELS.map((k5) => a5.labels[k5]), summary, description, source2 === void 0 ? void 0 : a5.generatorURL];
@@ -127895,11 +127983,11 @@ function renderWebhook(w, min) {
   const resolved = kept.length - firing;
   const counts = [firing > 0 ? `FIRING:${firing}` : void 0, resolved > 0 ? `RESOLVED:${resolved}` : void 0].filter((c5) => c5 !== void 0).join(", ");
   const source2 = w.version === "1" ? "Grafana" : "Alertmanager";
-  const what2 = `${source2} alert group [${counts}]`;
+  const what = `${source2} alert group [${counts}]`;
   const header3 = [`[${counts}] ${source2} alert, receiver ${oneLine(w.receiver)}`];
   const blocks = kept.map(block);
   const { text: text2, listed: listed3 } = composeParts(header3, blocks.map((b5) => b5.lines), w.truncatedAlerts);
-  return { text: text2, what: what2, scan: [w.receiver, ...blocks.slice(0, listed3).flatMap((b5) => b5.raw)] };
+  return { text: text2, what, scan: [w.receiver, ...blocks.slice(0, listed3).flatMap((b5) => b5.raw)] };
 }
 
 // ../alerts/src/auth.ts
@@ -128300,10 +128388,10 @@ var AlertsServer = class {
     }
     return reply2(res, 200, { t: "alerts.sent", delivered: true, results: delivery.results });
   }
-  undelivered(res, what2, text2, sentryKey, results) {
+  undelivered(res, what, text2, sentryKey, results) {
     if (sentryKey !== void 0 && this.kept.length < SENTRY_QUEUE_MAX) {
-      this.kept.push({ text: text2, what: what2, key: sentryKey, until: this.now() + SENTRY_RETRY_FOR_MS });
-      this.opts.io.log(`alerts: ${what2} kept, to be tried again`);
+      this.kept.push({ text: text2, what, key: sentryKey, until: this.now() + SENTRY_RETRY_FOR_MS });
+      this.opts.io.log(`alerts: ${what} kept, to be tried again`);
       return reply2(res, 202, { t: "alerts.kept", results });
     }
     if (sentryKey !== void 0) this.replay.release(sentryKey);
@@ -128520,12 +128608,12 @@ function formatDuration(ms) {
   const h6 = Math.floor(m4 / 60);
   return m4 % 60 === 0 ? `${h6}h` : `${h6}h ${m4 % 60}m`;
 }
-function jobList(names, what2) {
+function jobList(names, what) {
   const unique = [...new Set(names)];
   const shown3 = unique.slice(0, 5).join(", ");
   const more = unique.length > 5 ? ` and ${unique.length - 5} more` : "";
   const noun = unique.length === 1 ? "job" : "jobs";
-  return `${unique.length} ${noun} ${what2}: ${shown3}${more}`;
+  return `${unique.length} ${noun} ${what}: ${shown3}${more}`;
 }
 function between(start3, end2) {
   const a5 = Date.parse(start3 ?? "");
@@ -128957,10 +129045,10 @@ var GitLabWatcher = class {
       const key3 = String(d5.id);
       if (st.deployments[key3]?.phase === d5.status) continue;
       if (modeFor(this.ctx, d5.updated_at) === "announce" && stateAllowed(d5.status, this.source.deploymentStates)) {
-        const what2 = d5.status === "blocked" ? "blocked, waiting for approval" : d5.status;
+        const what = d5.status === "blocked" ? "blocked, waiting for approval" : d5.status;
         const url2 = d5.deployable?.web_url ?? `${webUrl}/-/environments`;
         await this.ctx.post(
-          `${prefix} deploy ${d5.environment.name} #${d5.iid} ${d5.ref} ${d5.sha.slice(0, 8)} ${what2} ${url2}`
+          `${prefix} deploy ${d5.environment.name} #${d5.iid} ${d5.ref} ${d5.sha.slice(0, 8)} ${what} ${url2}`
         );
       }
       st.deployments[key3] = { phase: d5.status, touched: this.ctx.now() };
@@ -130207,8 +130295,8 @@ function pausedFromHold(row2) {
   const pause = row2["pause"];
   return { peer: row2["from"], at: row2["at"], ...pause === void 0 ? {} : { reason: pause.rule, until: pause.until, auto: pause.auto } };
 }
-function personOnly2(agent, what2) {
-  if (agent !== void 0) throw new RequestError("refused", `${what2} is the person's: this events process runs with an agent's variables (${agent})`);
+function personOnly2(agent, what) {
+  if (agent !== void 0) throw new RequestError("refused", `${what} is the person's: this events process runs with an agent's variables (${agent})`);
 }
 async function runEvents(d5) {
   const s3 = d5.session;
@@ -130630,9 +130718,9 @@ async function runEvents(d5) {
     relay: relayHost(s3.config.relay),
     mesh: `${s3.config.mesh.slice(0, 4)}\u2026`
   });
-  s3.on("connection", (state2, detail2) => {
+  s3.on("connection", (state2, detail3) => {
     synced = false;
-    emit("connection", { state: state2, ...detail2 === void 0 ? {} : { detail: detail2 } });
+    emit("connection", { state: state2, ...detail3 === void 0 ? {} : { detail: detail3 } });
     if (state2 === "open") void snapshot().catch(() => void 0);
   });
   s3.on("peers", () => {
@@ -132748,9 +132836,9 @@ var plural3 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
 function wakeText(messages, notices = 0) {
   const m4 = plural3(messages, "message from another AI session", "messages from other AI sessions");
   const n3 = plural3(notices, "notice this session asked for", "notices this session asked for");
-  const what2 = notices === 0 ? m4 : messages === 0 ? n3 : `${m4} and ${n3}`;
+  const what = notices === 0 ? m4 : messages === 0 ? n3 : `${m4} and ${n3}`;
   const one2 = messages + notices === 1;
-  return `${what2} ${one2 ? "is" : "are"} waiting in worldinmotion. Call the worldinmotion inbox tool to read ${one2 ? "it" : "them"}.`;
+  return `${what} ${one2 ? "is" : "are"} waiting in worldinmotion. Call the worldinmotion inbox tool to read ${one2 ? "it" : "them"}.`;
 }
 async function waitingIn(mesh, files, env4, now) {
   const config2 = await mesh.loadConfig();
@@ -132995,7 +133083,10 @@ var WaitS = external_exports.number().int().min(1).max(WAIT_MAX_S);
 var waiting2 = `(default ${WAIT_DEFAULT_S} s, max ${WAIT_MAX_S})`;
 var Status3 = external_exports.enum(RESULT_STATUSES);
 var PUBLIC = {
-  peers: { description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones.", input: external_exports.object({ all: external_exports.boolean().optional() }) },
+  peers: {
+    description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
+    input: external_exports.object({ all: external_exports.boolean().optional(), probe: external_exports.boolean().optional(), timeout_s: external_exports.number().int().min(PROBE3.minS).max(PROBE3.mcpMaxS).optional() })
+  },
   send: {
     description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired). Nothing reports whether anyone read it. notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: external_exports.object({ to: To2, text: external_exports.string().optional(), reply_to: external_exports.string().optional(), notify_when_idle: external_exports.boolean().optional() })
@@ -133345,7 +133436,15 @@ var WimMcp = class {
       case "peers": {
         const rows = await s3.listPeers();
         const forgotten = await new ForgottenList(s3.mesh.forgottenPath, s3.mesh.env, Date.now).read();
-        if (a5.all === true) return text(rows.map((p3) => isForgotten(p3, forgotten) ? `${peerLine(p3)}  forgotten` : peerLine(p3)).join("\n"));
+        const i6 = a5;
+        if (i6.probe === true) {
+          const listed3 = rows.filter((p3) => p3.address !== s3.address && (i6.all === true || !isStalePeer(p3, Date.now()) && !isForgotten(p3, forgotten)));
+          const waitMs = (i6.timeout_s ?? PING.waitMs / 1e3) * 1e3;
+          const probed = await s3.rollCall(probeTargets(listed3), waitMs);
+          return text(probed.length === 0 ? "No other sessions to probe." : probeReport(probed, s3.address, waitMs).join("\n"));
+        }
+        if (i6.timeout_s !== void 0) return fail3("invalid input: timeout_s: goes with probe");
+        if (i6.all === true) return text(rows.map((p3) => isForgotten(p3, forgotten) ? `${peerLine(p3)}  forgotten` : peerLine(p3)).join("\n"));
         return text(rows.filter((p3) => !isStalePeer(p3, Date.now()) && !isForgotten(p3, forgotten)).map(peerLine).join("\n"));
       }
       case "send": {
@@ -134488,20 +134587,20 @@ async function enableAutostart(o3, source2) {
   return item;
 }
 function created(r6) {
-  if (r6.code !== 0) throw new SetupError(`schtasks could not create the logon task: ${detail(r6)}`);
+  if (r6.code !== 0) throw new SetupError(`schtasks could not create the logon task: ${detail2(r6)}`);
 }
-function detail(r6) {
+function detail2(r6) {
   return (r6.stderr.trim() || r6.stdout.trim() || `exit code ${r6.code}`).slice(0, 300);
 }
 async function taskExists(o3, name) {
   return listed(await o3.programs.run(systemProgram("schtasks", windowsRoot(o3.env["SystemRoot"])), ["/Query", "/FO", "CSV", "/NH"]), name);
 }
 function listed(r6, name) {
-  if (r6.code !== 0) throw new SetupError(`schtasks could not list the scheduled tasks: ${detail(r6)}`);
+  if (r6.code !== 0) throw new SetupError(`schtasks could not list the scheduled tasks: ${detail2(r6)}`);
   return r6.stdout.includes(`"\\${name}"`);
 }
-function unlessThere(exists2, what2, r6) {
-  if (exists2) throw new SetupError(`schtasks could not ${what2} the logon task: ${detail(r6)}`);
+function unlessThere(exists2, what, r6) {
+  if (exists2) throw new SetupError(`schtasks could not ${what} the logon task: ${detail2(r6)}`);
   return void 0;
 }
 async function disableAutostart(o3) {
@@ -134979,17 +135078,17 @@ async function decrypt(ctx) {
   return 0;
 }
 async function autostart(ctx) {
-  const what2 = ctx.args[1];
+  const what = ctx.args[1];
   const p3 = programs(ctx);
   const o3 = { platform: p3.platform, homedir: ctx.io.homedir, env: ctx.env, root: ctx.home.root, programs: p3, fsEnv: { platform: ctx.io.platform, pid: ctx.io.pid } };
-  if (what2 === "enable") return autostartEnable(ctx, o3);
-  if (what2 === "disable") {
+  if (what === "enable") return autostartEnable(ctx, o3);
+  if (what === "disable") {
     const removed = await disableAutostart(o3);
     await keyringClear(o3.platform, o3.programs.run, o3.programs.trust, keyringAccount(o3.root));
     ctx.io.out(removed ? "Removed the login item, and any passphrase it kept in the keyring. A signer running now keeps running until `wim signer stop`." : "No login item starts the signer here.");
     return 0;
   }
-  if (what2 !== "status") throw new SetupError("usage: wim signer autostart enable [--keyring] | wim signer autostart disable | wim signer autostart status");
+  if (what !== "status") throw new SetupError("usage: wim signer autostart enable [--keyring] | wim signer autostart disable | wim signer autostart status");
   const found2 = await autostartStatus(o3);
   if (found2 === void 0) {
     ctx.io.out("autostart: off. `wim signer autostart enable` starts the signer at each log in.");
@@ -135985,26 +136084,26 @@ async function directProfiles(config2, deps, peer, as, asRoot, say) {
   const keys = [rc.keyFile, ...Object.values(listed3).map((p3) => p3.keyFile)].filter((k5) => typeof k5 === "string");
   for (const file2 of keys) await peerSecret("key file", file2, deps, peer, as, asRoot, say);
 }
-async function peerSecret(what2, file2, deps, peer, as, asRoot, say) {
+async function peerSecret(what, file2, deps, peer, as, asRoot, say) {
   let st;
   try {
     st = await deps.stat(file2);
   } catch (err) {
-    say(problem(`${what2} ${file2}: ${codeOf(err)}`));
+    say(problem(`${what} ${file2}: ${codeOf(err)}`));
     return;
   }
   if ((st.mode & 23) !== 0) {
-    say(problem(`${what2} ${file2} is open to others or writable by its group (mode ${(st.mode & 511).toString(8)}): chmod 600, or 640 with the peer user's group`));
+    say(problem(`${what} ${file2} is open to others or writable by its group (mode ${(st.mode & 511).toString(8)}): chmod 600, or 640 with the peer user's group`));
     return;
   }
   if (peer === void 0) {
-    say(ok2(`${what2} ${file2} is closed to others (not shown)`));
+    say(ok2(`${what} ${file2} is closed to others (not shown)`));
     return;
   }
   const a5 = await as(peer, { op: "read", path: file2 });
-  if (a5 === "yes") say(ok2(`${what2} ${file2} is closed to others and readable by the peer user ${peer.name} (not shown)`));
-  else if (a5 === "skip") say(skip(`${what2} ${file2} readable by ${peer.name}: ${asRoot}`));
-  else say(problem(`${what2} ${file2}: the peer user ${peer.name} cannot read it, and the worker needs to`));
+  if (a5 === "yes") say(ok2(`${what} ${file2} is closed to others and readable by the peer user ${peer.name} (not shown)`));
+  else if (a5 === "skip") say(skip(`${what} ${file2} readable by ${peer.name}: ${asRoot}`));
+  else say(problem(`${what} ${file2}: the peer user ${peer.name} cannot read it, and the worker needs to`));
 }
 async function privileged(config2, input2, deps, peer, as, noMetadata, asRoot, say) {
   const peerName = input2.peerUser ?? deps.userName;
@@ -136105,14 +136204,14 @@ async function privileged(config2, input2, deps, peer, as, noMetadata, asRoot, s
     else say(problem(`peer user ${peer.name}: the read probe of ${p3.runDir} failed to run`));
   }
 }
-async function rootDir(path2, what2, deps, say) {
+async function rootDir(path2, what, deps, say) {
   try {
     const st = await deps.stat(path2);
-    if (st.kind !== "dir" || st.uid !== 0 || (st.mode & 63) !== 0) say(problem(`${what2} ${path2} must be a directory of root's alone (mode 700)`));
-    else say(ok2(`${what2} ${path2} is root's alone`));
+    if (st.kind !== "dir" || st.uid !== 0 || (st.mode & 63) !== 0) say(problem(`${what} ${path2} must be a directory of root's alone (mode 700)`));
+    else say(ok2(`${what} ${path2} is root's alone`));
   } catch (err) {
     const c5 = codeOf(err);
-    say(c5 === "ENOENT" ? info(`${what2} ${path2} does not exist yet: the runner creates it`) : problem(`${what2} ${path2}: ${c5}`));
+    say(c5 === "ENOENT" ? info(`${what} ${path2} does not exist yet: the runner creates it`) : problem(`${what} ${path2}: ${c5}`));
   }
 }
 async function recipientFiles(r6, deps, say) {
@@ -136151,13 +136250,13 @@ async function recipientFiles(r6, deps, say) {
     else say(problem(`${file2} is encrypted (wim signer encrypt), so the runner cannot open frames: the worker's device keeps a plaintext key file (\`wim signer decrypt\`)`));
   }
 }
-async function rootFile(path2, what2, deps, say) {
+async function rootFile(path2, what, deps, say) {
   try {
     const st = await deps.stat(path2);
-    if (st.uid !== 0 || (st.mode & 18) !== 0) say(problem(`${what2} ${path2} must be owned by root and not group or other writable`));
-    else say(ok2(`${what2} ${path2} is root's`));
+    if (st.uid !== 0 || (st.mode & 18) !== 0) say(problem(`${what} ${path2} must be owned by root and not group or other writable`));
+    else say(ok2(`${what} ${path2} is root's`));
   } catch (err) {
-    say(problem(`${what2} ${path2}: ${codeOf(err)}`));
+    say(problem(`${what} ${path2}: ${codeOf(err)}`));
   }
 }
 function sdk(deps, say) {
@@ -136557,13 +136656,13 @@ var timeout = () => AbortSignal.timeout(IDENTITY_TIMEOUT_MS);
 var IdentityError = class extends Error {
   name = "IdentityError";
 };
-async function body(res, what2) {
-  if (!res.ok) throw new IdentityError(`${what2} answered HTTP ${res.status}`);
+async function body(res, what) {
+  if (!res.ok) throw new IdentityError(`${what} answered HTTP ${res.status}`);
   return res.text();
 }
-function nonEmpty(token, what2) {
+function nonEmpty(token, what) {
   const t2 = token.trim();
-  if (t2 === "") throw new IdentityError(`${what2} returned an empty token`);
+  if (t2 === "") throw new IdentityError(`${what} returned an empty token`);
   return t2;
 }
 async function fetchIdentityToken(identity, audience, deps) {
@@ -136609,10 +136708,10 @@ async function loadAnthropicCredentials() {
   const cache5 = await Promise.resolve().then(() => (init_token_cache(), token_cache_exports));
   return { oidcFederationProvider: federation.oidcFederationProvider, TokenCache: cache5.TokenCache };
 }
-function within2(p3, ms, what2) {
+function within2(p3, ms, what) {
   let timer;
   const late = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what2} took longer than ${ms / 1e3} s`)), ms);
+    timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms / 1e3} s`)), ms);
   });
   return Promise.race([p3, late]).finally(() => clearTimeout(timer));
 }
@@ -137171,8 +137270,8 @@ function defaultScope(euid, pid, booted, cgroup = () => readFileSync("/proc/self
 var UNIT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}$/;
 var SLICE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,193}\.slice$/;
 var CONTROL = /[\u0000-\u001f\u007f]/;
-function refuseJob(what2) {
-  throw new Error(`refusing to start the job: ${what2}`);
+function refuseJob(what) {
+  throw new Error(`refusing to start the job: ${what}`);
 }
 function checkJob(spec) {
   if (!isAbsolutePath(spec.command)) refuseJob("the command is not an absolute path");
@@ -137961,8 +138060,8 @@ async function firstMesh(d5, existing) {
   await d5.register(made.mesh);
   return void 0;
 }
-async function ask(io, what2, fallback2) {
-  const typed = (await io.prompt(`${what2} [${fallback2}]: `)).trim();
+async function ask(io, what, fallback2) {
+  const typed = (await io.prompt(`${what} [${fallback2}]: `)).trim();
   return typed === "" ? fallback2 : typed;
 }
 function failure3(r6) {
@@ -139183,11 +139282,11 @@ function editJson(read, plan) {
     throw new Refused(`it is not valid JSON (${error64.message}); a file with comments is edited by hand`);
   }
   if (!isObject4(doc)) throw new Refused("it does not hold a JSON object");
-  const what2 = [];
+  const what = [];
   if (plan.version === true && doc["version"] === void 0) doc["version"] = 1;
-  if (plan.server !== void 0) what2.push(editServer(doc, plan.server) ?? "");
-  for (const h6 of plan.hooks) what2.push(editHook(doc, h6) ?? "");
-  const changed = what2.filter((w) => w !== "");
+  if (plan.server !== void 0) what.push(editServer(doc, plan.server) ?? "");
+  for (const h6 of plan.hooks) what.push(editHook(doc, h6) ?? "");
+  const changed = what.filter((w) => w !== "");
   if (changed.length === 0) return void 0;
   const ending2 = read.exists && !body2.endsWith("\n") ? "" : "\n";
   return { text: `${bom}${JSON.stringify(doc, null, indentOf(body2))}${ending2}`, what: changed };
@@ -139216,13 +139315,13 @@ function editToml(read, s3) {
   const want = JSON.parse(canon2(doc));
   const servers = objectAt(want, "mcp_servers", "mcp_servers");
   let text2;
-  let what2;
+  let what;
   if (have === void 0) {
     servers[SERVER] = { command: s3.command, args: s3.args, enabled_tools: [...READ_ONLY_TOOLS3], tool_timeout_sec: CALL_LIMIT_S, env: { WIM_HOME: s3.home, WIM_KIND: s3.kind } };
     const block2 = [`[mcp_servers.${SERVER}]`, tomlLine("command", s3.command), tomlLine("args", s3.args), tomlLine("enabled_tools", READ_ONLY_TOOLS3), `tool_timeout_sec = ${CALL_LIMIT_S}`, "", `[mcp_servers.${SERVER}.env]`, tomlLine("WIM_HOME", s3.home), tomlLine("WIM_KIND", s3.kind), ""].join("\n");
     const gap = read.text === "" ? "" : read.text.endsWith("\n\n") ? "" : read.text.endsWith("\n") ? "\n" : "\n\n";
     text2 = `${read.text}${gap}${block2}`;
-    what2 = "adds the worldinmotion MCP server";
+    what = "adds the worldinmotion MCP server";
   } else {
     if (!isObject4(have)) throw new Refused(`mcp_servers.${SERVER} is not a table`);
     const entry = servers[SERVER];
@@ -139239,7 +139338,7 @@ function editToml(read, s3) {
     if (envAt >= 0) setKey2(lines, envAt, "WIM_HOME", s3.home);
     else lines.push(`[mcp_servers.${SERVER}.env]`, tomlLine("WIM_HOME", s3.home), "");
     text2 = lines.join("\n");
-    what2 = "updates the worldinmotion MCP server's launch";
+    what = "updates the worldinmotion MCP server's launch";
   }
   let after;
   try {
@@ -139248,7 +139347,7 @@ function editToml(read, s3) {
     after = void 0;
   }
   if (canon2(after) !== canon2(want)) throw new Refused(`setup cannot change mcp_servers.${SERVER} in the form it is written in`);
-  return { text: text2, what: [what2] };
+  return { text: text2, what: [what] };
 }
 function lineDiff(before, after) {
   const split3 = (t2) => t2 === "" ? [] : t2.replace(/\n$/, "").split("\n");
@@ -139544,9 +139643,9 @@ var JsonRpc = class {
     }
   }
 };
-function shaped(schema, value3, what2) {
+function shaped(schema, value3, what) {
   const r6 = schema.safeParse(value3);
-  if (!r6.success) throw new Error(`the agent's ${what2} is not what ACP describes`);
+  if (!r6.success) throw new Error(`the agent's ${what} is not what ACP describes`);
   return r6.data;
 }
 function initializeParams(version2) {
@@ -140156,12 +140255,12 @@ function convertToPlainObject(value3) {
     ...getOwnProperties(value3)
   };
   if (isEvent(value3)) {
-    const { type, target, currentTarget, detail: detail2 } = value3;
+    const { type, target, currentTarget, detail: detail3 } = value3;
     return {
       type,
       target,
       currentTarget,
-      ...detail2 ? { detail: detail2 } : {},
+      ...detail3 ? { detail: detail3 } : {},
       ...getOwnProperties(value3)
     };
   }
@@ -146403,24 +146502,24 @@ function passed(rows) {
 var STEP_MS = 6e4;
 var PERSON_STEP_MS = 6e5;
 var sleep3 = (ms) => new Promise((r6) => setTimeout(r6, ms));
-async function waitFor(get2, ms, what2) {
+async function waitFor(get2, ms, what) {
   const end2 = Date.now() + ms;
   for (; ; ) {
     const v = await get2();
     if (v !== void 0) return v;
-    if (Date.now() > end2) throw new Error(`timed out waiting for ${what2}`);
+    if (Date.now() > end2) throw new Error(`timed out waiting for ${what}`);
     await sleep3(25);
   }
 }
-function shows(t2, re, ms, what2) {
-  return waitFor(() => re.test(said(t2)) ? true : void 0, ms, what2);
+function shows(t2, re, ms, what) {
+  return waitFor(() => re.test(said(t2)) ? true : void 0, ms, what);
 }
-function need(ok3, what2) {
-  if (!ok3) throw new Error(what2);
+function need(ok3, what) {
+  if (!ok3) throw new Error(what);
 }
-function grab(text2, re, what2) {
+function grab(text2, re, what) {
   const m4 = re.exec(text2);
-  if (m4 === null) throw new Error(`no ${what2} in the output`);
+  if (m4 === null) throw new Error(`no ${what} in the output`);
   return m4[1];
 }
 function within3(p3, ms, signal, why = `timed out after ${ms / 1e3} s`) {
@@ -146612,11 +146711,11 @@ var Run2 = class {
     const term = this.term(dev, answers2);
     const r6 = { term, done: this.main(argv, term.env, term.io) };
     this.running.push(r6);
-    const what2 = `\`wim ${argv.join(" ")}\` on ${dev.name}`;
-    const first = await Promise.race([shows(term, ready, this.readyMs, what2).then(() => void 0), r6.done]).catch((error64) => {
+    const what = `\`wim ${argv.join(" ")}\` on ${dev.name}`;
+    const first = await Promise.race([shows(term, ready, this.readyMs, what).then(() => void 0), r6.done]).catch((error64) => {
       throw new Error(`${error64.message}: ${lastLine(said(term))}`);
     });
-    need(first === void 0, `${what2} exited ${String(first)} before it was ready: ${lastLine(said(term))}`);
+    need(first === void 0, `${what} exited ${String(first)} before it was ready: ${lastLine(said(term))}`);
     return r6;
   }
   /** Stops a running command (Ctrl-C) and waits for it to end. */
@@ -146837,8 +146936,11 @@ function sandboxSteps(run2) {
       run: async () => {
         const wa = await run2.background(A2(), ["watch", "--as", "qa"], /Watching as/);
         const wb = await run2.background(B(), ["watch", "--as", "qa"], /Watching as/);
-        need((await run2.ok(A2(), ["ping", "qa@test-b"])).includes("pong in"), "no pong from qa@test-b");
-        need((await run2.ok(B(), ["ping", "qa@test-a"])).includes("pong in"), "no pong from qa@test-a");
+        need(/qa@test-b +answered +\d+ ms/.test(await run2.ok(A2(), ["ping", "qa@test-b"])), "no pong from qa@test-b");
+        need(/qa@test-a +answered +\d+ ms/.test(await run2.ok(B(), ["ping", "qa@test-a"])), "no pong from qa@test-a");
+        const probe3 = await run2.cmd(A2(), ["peers", "--probe", "--json"]);
+        const rows = JSON.parse(lastLine(probe3.text)).rows;
+        need(rows.some((r6) => r6.address === "qa@test-b" && r6.state === "answered"), "peers --probe did not show qa@test-b answered");
         await run2.stop(wa);
         await run2.stop(wb);
       }
@@ -147018,7 +147120,7 @@ async function selfTest(o3) {
 
 // src/cli.ts
 var VERSION2 = "1.2.1";
-var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
+var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "probe"]);
 var OPTIONAL_VALUE_FLAGS = /* @__PURE__ */ new Set(["wait"]);
 var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"]);
 var COMMON_FLAGS = ["mesh", "help"];
@@ -147029,7 +147131,7 @@ var COMMAND_FLAGS = {
   invite: ["exp", "auto", "full"],
   join: ["name"],
   devices: ["relayed", "all"],
-  peers: ["all", "as", "take", "device"],
+  peers: ["all", "as", "take", "device", "probe", "timeout", "json"],
   send: ["allow-secret", "as", "take", "wait", "wait-idle", "timeout"],
   "wait-idle": ["any", "json", "timeout", "as", "take"],
   ping: ["all", "timeout"],
@@ -147112,7 +147214,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim join <code> [--name <device>]
   wim devices [list | trust <name>|--all [--relayed] | untrust <name>|--all | revoke <name> | promote <name>]
   wim devices pending | wim devices admit <name> <code>
-  wim peers [--all] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
+  wim peers [--all] [--probe [--timeout 5s] [--json]] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
   wim send <to> <text...> [--allow-secret] [--as <name> [--take]] [--wait <30s> | --wait-idle [--timeout 12h]]
   wim wait-idle <address,...> [--any] [--timeout 12h] [--json] [--as <name> [--take]]
   wim ping <address,...> | --all [--timeout 5s]
@@ -148074,6 +148176,9 @@ async function peers(ctx) {
   const device = flag2(ctx.args, "device");
   const usage = () => new SetupError(`usage: ${commandUsage("peers")}`);
   if (!PEER_ACTIONS.includes(action) || extra !== void 0) throw usage();
+  const probe3 = ctx.args.flags.get("probe") === true;
+  if (!probe3 && (flag2(ctx.args, "timeout") !== void 0 || ctx.args.flags.get("json") === true)) throw new SetupError("--timeout and --json go with --probe");
+  if (probe3 && action !== "list") throw usage();
   if (action === "unforget") {
     if (target === void 0 || device !== void 0) throw usage();
     return unforget(ctx, target);
@@ -148083,6 +148188,7 @@ async function peers(ctx) {
     const agent = agentEnv(ctx.env);
     if (agent !== void 0) throw new SetupError(personOnly(`${agent} is set: forgetting a session hides it from the person's lists, so it is the person's`, `wim peers forget ${target ?? `--device ${device}`}`));
   } else if (target !== void 0 || device !== void 0) throw usage();
+  const waitMs = probe3 ? probeWait(ctx) : 0;
   const s3 = await ctx.session(nameFor(ctx, "cli"));
   try {
     const all = await s3.listPeers();
@@ -148091,6 +148197,7 @@ async function peers(ctx) {
     const forgotten = await list4.read();
     const everything = ctx.args.flags.get("all") === true;
     const rows = everything ? all : all.filter((p3) => !isStalePeer(p3, ctx.io.now()) && !isForgotten(p3, forgotten));
+    if (probe3) return await printRollCall(ctx, s3, rows.filter((p3) => p3.address !== s3.address), waitMs);
     if (rows.length === 0) ctx.io.out("No other sessions.");
     for (const p3 of rows) ctx.io.out(isForgotten(p3, forgotten) ? `${peerLine(p3)}  forgotten` : peerLine(p3));
     const gone = all.filter((p3) => isForgotten(p3, forgotten)).length;
@@ -148101,6 +148208,18 @@ async function peers(ctx) {
   } finally {
     await ctx.finish(s3);
   }
+}
+function probeWait(ctx) {
+  const ms = parseDuration(flag2(ctx.args, "timeout") ?? `${PING.waitMs}`);
+  if (ms < PROBE3.minS * 1e3 || ms > PROBE3.cliMaxS * 1e3) throw new SetupError(`--timeout takes ${PROBE3.minS}s to ${PROBE3.cliMaxS}s`);
+  return ms;
+}
+async function printRollCall(ctx, s3, peers2, waitMs) {
+  const rows = await s3.rollCall(probeTargets(peers2), waitMs);
+  if (ctx.args.flags.get("json") === true) ctx.io.out(JSON.stringify({ v: 1, from: s3.address, timeout_ms: waitMs, rows }));
+  else if (rows.length === 0) ctx.io.out("No other sessions to probe.");
+  else for (const line of probeReport(rows, s3.address, waitMs)) ctx.io.out(line);
+  return rows.every((r6) => r6.state === "answered") ? 0 : 1;
 }
 async function forget(ctx, s3, list4, all, target, device) {
   if (target !== void 0) {
@@ -148385,21 +148504,19 @@ async function ping(ctx) {
   const all = ctx.args.flags.get("all") === true;
   const named = ctx.args.positional[0];
   if (all === (named !== void 0)) throw new SetupError("usage: wim ping <address,...> | --all");
-  const waitMs = parseDuration(flag2(ctx.args, "timeout") ?? `${PING.waitMs}`);
+  const waitMs = probeWait(ctx);
   const s3 = await ctx.session("ping", { keyed: false });
   try {
     const live = (await s3.listPeers()).filter((p3) => p3.address !== s3.address);
-    const offline = new Set(live.filter((p3) => p3.status === "offline").map((p3) => p3.address));
-    const targets = all ? live.map((p3) => p3.address).filter((a5) => !offline.has(a5)) : MeshSession.parseTo(named);
+    const listed3 = probeTargets(live);
+    const targets = all ? listed3.filter((t2) => t2.connected) : MeshSession.parseTo(named).map((a5) => listed3.find((t2) => t2.address === a5) ?? { address: a5, connected: true });
     if (targets.length === 0) {
-      ctx.io.out("No other live sessions to ping.");
+      ctx.io.out("No other connected sessions to ping.");
       return 0;
     }
-    const asked = targets.filter((a5) => !offline.has(a5));
-    const rows = asked.length === 0 ? [] : await s3.ping(asked, waitMs);
-    const report2 = targets.map((a5) => rows.find((r6) => r6.to === a5) ?? { to: a5, status: "offline" });
-    for (const line of pingReport(report2, s3.address, waitMs)) ctx.io.out(line);
-    return report2.every((r6) => r6.ms !== void 0) ? 0 : 1;
+    const rows = await s3.rollCall(targets, waitMs);
+    for (const line of pingReport(rows, s3.address, waitMs)) ctx.io.out(line);
+    return rows.every((r6) => r6.state === "answered") ? 0 : 1;
   } finally {
     await s3.stop({ ended: true });
   }
@@ -148672,9 +148789,9 @@ async function decideBulk(ctx, files, action, pick2) {
   for (const id3 of [...picked].filter((x2) => !covered.includes(x2))) ctx.io.out(`Not in this approval: ${id3} pins its rule's ids, so it is approved only on its own: wim held approve ${id3}`);
   if (covered.length === 0) return 1;
   const verb = action === "approve" ? "Approve" : "Refuse";
-  const what2 = `${covered.length === ids.length ? `all ${ids.length} held${source2}` : `${covered.length} of the ${ids.length} shown${source2 === "" ? "" : ` (those${source2})`}`}, in ${sets.length} set${sets.length === 1 ? "" : "s"}`;
+  const what = `${covered.length === ids.length ? `all ${ids.length} held${source2}` : `${covered.length} of the ${ids.length} shown${source2 === "" ? "" : ` (those${source2})`}`}, in ${sets.length} set${sets.length === 1 ? "" : "s"}`;
   const means = action === "approve" ? "they are delivered" : "they are dropped, never delivered";
-  if (!await confirmed(ctx, [], `${verb} ${what2}? (${means})`)) return 1;
+  if (!await confirmed(ctx, [], `${verb} ${what}? (${means})`)) return 1;
   const decisions = await signerDecision(ctx, files, { verdict: action, ids: covered });
   let done = 0;
   for (const id3 of covered) if (await decideHeld(files, id3, action, ctx.fsEnv, ctx.io.now, void 0, decisionFor(decisions, id3)) > 0) done++;
