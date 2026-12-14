@@ -75,6 +75,8 @@ export type NightWatchDeps = {
   alive?: (pid: number) => boolean;
   /** How to start this wim: the node binary and the script, for service units. */
   wimArgv?: readonly string[];
+  /** The mesh this command was pointed at (`--mesh` or WIM_MESH), carried into service units. */
+  mesh?: string;
 };
 
 const ACTIONS = ["preflight", "test-call", "test-sms", "run", "check", "status", "escalate", "demote", "ack", "enable", "disable", "units"] as const;
@@ -469,7 +471,8 @@ async function grant(action: "enable" | "disable", config: Config, deps: NightWa
 }
 
 function units(configPath: string, flags: NightWatchFlags, deps: NightWatchDeps): number {
-  const argv = [...(deps.wimArgv ?? ["wim"]), "night-watch", "run", configPath];
+  // A service has neither this shell's WIM_MESH nor its flags, so the mesh goes in its argv.
+  const argv = [...(deps.wimArgv ?? ["wim"]), "night-watch", "run", configPath, ...(deps.mesh === undefined ? [] : ["--mesh", deps.mesh])];
   if (flags.launchd === true) {
     deps.out(launchdPlist(argv, `${deps.home ?? homedir()}/Library/Logs/wim-night-watch.log`));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist and load it with launchctl bootstrap gui/$(id -u) <that file>.");

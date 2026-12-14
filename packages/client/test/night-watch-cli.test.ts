@@ -126,6 +126,8 @@ describe("wim night-watch", () => {
     const p = term(root, new RelayHarness(), { programs }, SECRETS);
     expect(await run(p, "night-watch", "units", "nw.json", "--launchd")).toBe(0);
     expect(p.out[0]).toContain("<string>/opt/wim.mjs</string>");
+    expect(await run(t, "night-watch", "units", "nw.json", "--systemd", "--mesh", "m-other")).toBe(0);
+    expect(t.out.at(-1)).toContain('"--mesh" "m-other"\n');
   });
 
   it("refuses its flags on other commands", async () => {

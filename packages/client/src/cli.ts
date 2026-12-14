@@ -2722,6 +2722,7 @@ async function nightWatchCommand(ctx: Ctx): Promise<number> {
   const attempts = flag(ctx.args, "attempts");
   const summary = flag(ctx.args, "summary");
   const alerts = flag(ctx.args, "alerts");
+  const mesh = flag(ctx.args, "mesh") ?? ctx.env["WIM_MESH"];
   const on = (name: string): boolean => ctx.args.flags.get(name) === true;
   // The grant directory of a session on this device: per session name, in the mesh's directory.
   const local = async (address: string): Promise<LocalSession> => {
@@ -2758,6 +2759,7 @@ async function nightWatchCommand(ctx: Ctx): Promise<number> {
       local,
       home: ctx.io.homedir,
       ...(ctx.io.programs === undefined ? {} : { wimArgv: ctx.io.programs.wim }),
+      ...(mesh === undefined || mesh === "" ? {} : { mesh }),
     },
   );
 }

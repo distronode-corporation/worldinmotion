@@ -354,6 +354,8 @@ describe("units", () => {
     expect(await nightWatch(["units", "nw.json"], { ...F, systemd: true }, s.deps)).toBe(0);
     // systemd reads `\` in a quoted word as an escape, so a Windows-style path prints doubled.
     expect(s.out[1]).toContain(`ExecStart="/usr/bin/node" "/opt/wim.mjs" "night-watch" "run" ${systemdWord(join(s.dir, "nw.json"))}`);
+    expect(await nightWatch(["units", "nw.json"], { ...F, systemd: true }, { ...s.deps, mesh: "m1" })).toBe(0);
+    expect(s.out[2]).toContain(`"night-watch" "run" ${systemdWord(join(s.dir, "nw.json"))} "--mesh" "m1"\n`);
     const m = setup({ minimal: true });
     expect(await nightWatch(["units", "nw.json"], { ...F, launchd: true }, m.deps)).toBe(0);
     expect(m.out[0]).toContain("<string>wim</string>");
