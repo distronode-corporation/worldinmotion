@@ -621,6 +621,36 @@ describe("Watcher: pages", () => {
     expect(h.incident("WakeB")).toMatchObject({ status: "acked", by: "phone" });
   });
 
+  it("pages again, on its own class's channel, for an agent-confirm incident that joined while a stopped call was being ended", async () => {
+    const RINGING: Step = { status: "ringing" };
+    const h = harness({ scenarios: [[RINGING], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
+    h.fire([{ alertname: "Api" }]);
+    let once = false;
+    (h.w as unknown as { d: { sleep: (ms: number) => Promise<void> } }).d.sleep = async (ms) => {
+      await h.clock.sleep(ms);
+      if (once || h.provider.calls.length !== 1) return;
+      once = true;
+      await h.decide({ action: "ack", id: h.incident("Api").id, by: "person" });
+      await h.w.tick();
+    };
+    const end = h.provider.endCall.bind(h.provider);
+    let joined = false;
+    h.provider.endCall = async (ref, status) => {
+      if (!joined) {
+        joined = true;
+        h.fire([{ alertname: "Api" }, { alertname: "Db" }]);
+        h.advance(15_000);
+        await h.w.tick();
+      }
+      return await end(ref, status);
+    };
+    await h.pass();
+    expect(h.lines).toContain("1 alert(s) joined the page after its calls stopped; paging them again");
+    expect(h.provider.calls).toHaveLength(2);
+    expect(h.provider.calls[1]!.summary).toBe("Db.");
+    expect(h.incident("Db")).toMatchObject({ class: "agent-confirm", status: "acked", by: "phone" });
+  });
+
   it("records an unacknowledged page, and logs instead of paging in a dry run", async () => {
     const h = harness({ scenarios: [[NO_ANSWER], [NO_ANSWER]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
     h.fire([{ alertname: "WakeA", summary: "x" }, { alertname: "WakeB" }]);
