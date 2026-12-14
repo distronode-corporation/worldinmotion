@@ -36,8 +36,70 @@ be reached, and saves the rule all the same. GitLab rules need no such relay, si
 never filters GitLab notices.
 
 `allow` prints a recipient code (`wimci1_...`, not a secret) for the job. The job side is a
-published step pinned to a release, which runs `wim ci notify`: the GitHub Action (the job needs
-`permissions: id-token: write`) or the GitLab CI/CD component.
+step pinned to an exact commit, which runs `wim ci notify`: the GitHub Action (the job needs
+`permissions: id-token: write`) or the GitLab CI/CD template. Their READMEs show the whole job
+and every input: [packaging/github-action](../packaging/github-action/README.md) and
+[packaging/gitlab-component](../packaging/gitlab-component/README.md).
+
+### Pinned to this repository (works today)
+
+On GitHub, use the action from its folder in this repository, pinned by the full 40-character
+commit sha of a release tag, with the tag as a comment. The action runs the client bundle
+committed at that same commit (`packages/client/dist/wim.mjs`), so the sha you pin is the
+code that runs, and nothing is downloaded at run time.
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write   # the notice is proven with the job's ID token
+    steps:
+      # ... the job's own steps ...
+      - uses: distronode-corporation/worldinmotion/packaging/github-action@<full commit sha> # vX.Y.Z
+        if: always()
+        with:
+          recipient: ${{ vars.WIM_CI_RECIPIENT }}   # the code `wim ci allow github` printed
+          to: ${{ vars.WIM_CI_TO }}                 # the receiving session
+          status: ${{ job.status }}
+```
+
+`git ls-remote https://github.com/distronode-corporation/worldinmotion 'refs/tags/vX.Y.Z*'` prints
+the sha: release tags are annotated, so pin the commit on the `refs/tags/vX.Y.Z^{}` line, not
+the tag object's sha on the line without `^{}`. The recipient code and the session name are not secrets, so repository or organization
+variables are a good place for them.
+
+On GitLab, include the template file from this repository by `include:remote`, at a commit URL
+(never a branch), with `integrity` so GitLab refuses the file if its bytes change. `integrity`
+needs GitLab 17.9 or newer.
+
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/distronode-corporation/worldinmotion/<full commit sha>/packaging/gitlab-component/templates/notify.yml
+    integrity: sha256-<base64 SHA-256 of that file>
+    inputs:
+      recipient: <recipient code>
+      audience: wimci1.<mesh>.<device>
+      to: <session>
+```
+
+The `integrity` value is `sha256-` followed by the Base64 of the file's raw SHA-256 digest, the
+same form as a browser's subresource integrity:
+
+```sh
+printf 'sha256-%s\n' "$(curl -fsSL '<that URL>' | openssl dgst -sha256 -binary | base64)"
+```
+
+The inputs are the component's: `recipient` and `audience` are the two values `wim ci allow
+gitlab` printed, and the template's `wim_package` default is the `worldinmotion` npm release of
+the same version, which its job installs at run time.
+
+### Published (once released)
+
+These two forms are the same step, published from a release: the GitHub Marketplace action in
+its own repository, and the GitLab CI/CD Catalog component. Neither is published yet, and until a
+release publishes them these lines do not resolve; use the forms above.
 
 ```yaml
 - uses: distronode-corporation/worldinmotion-notify@<full commit sha> # vX.Y.Z
@@ -48,12 +110,60 @@ include:
   - component: $CI_SERVER_FQDN/distronode-corporation/worldinmotion-notify/notify@X.Y.Z
 ```
 
-Their READMEs show the whole job and every input:
-[packaging/github-action](../packaging/github-action/README.md) and
-[packaging/gitlab-component](../packaging/gitlab-component/README.md). Neither is published yet:
-the GitHub Marketplace and the GitLab CI/CD Catalog get them from a coming release, and until
-then these two lines do not resolve. The relay must take CI senders:
-the hosted relay does (see [docs/hosted-relay.md](hosted-relay.md) for what it sees), and a
+### Only when a run fails (GitHub)
+
+To hear only about failures of other workflows, without touching them, add a separate workflow
+that `workflow_run` starts when they complete. It checks out nothing and holds only its own ID
+token:
+
+```yaml
+name: CI failure notice
+
+on:
+  workflow_run:
+    workflows: [CI, Release]   # the `name:` of each workflow to watch
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  notice:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write   # nothing else is granted
+    steps:
+      - uses: distronode-corporation/worldinmotion/packaging/github-action@<full commit sha> # vX.Y.Z
+        with:
+          recipient: ${{ vars.WIM_CI_RECIPIENT }}
+          to: ${{ vars.WIM_CI_TO }}
+          text: >-
+            ${{ github.event.workflow_run.name }} failed on
+            ${{ github.event.workflow_run.head_branch }}. ${{ github.event.workflow_run.html_url }}
+```
+
+The token names this workflow file and the `workflow_run` event, not the workflows it watches,
+and a device refuses `workflow_run` notices unless its rule names that event. Allow this file
+with the event, for the repository's default branch (the ref a `workflow_run` run carries; put
+its name in place of `main` if it differs):
+
+```
+wim ci allow github <owner>/<repo> --ref main --workflow <file> --event workflow_run
+```
+
+`<file>` is this workflow's file name under `.github/workflows/`. `allow` warns that a pull
+request from a fork can steer a `workflow_run` run; the `if:` above sends only for push runs on
+the default branch, and the job passes the run's fields to the action as inputs, never to a
+shell, which is also why a scanner's `workflow_run` finding (zizmor's `dangerous-triggers`) can
+be suppressed for it. The [action's README](../packaging/github-action/README.md) has every input.
+
+### The relay
+
+The relay must take CI senders: the hosted relay does (see [docs/hosted-relay.md](hosted-relay.md) for what it sees), and a
 self-hosted one takes them with `WIM_CI=1`. The protocol is [SPEC.md](../SPEC.md) section 18.
 
 ## Pipeline watching: `wim ci <config.json>`
