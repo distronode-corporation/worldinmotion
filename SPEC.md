@@ -4,6 +4,12 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 12 adds the roll call (`wim peers --probe`, `wim ping --all`
+and the MCP `peers` tool's `probe`), a client feature built only on `ping` and `pong` as 1.x
+already defines them. No frame, kind or field changes, so every existing client and relay is
+compatible: a client from 1.2.1 on answers a roll call's ping, and one older than ping is reported
+`silent`. This is a `wim/1` change.
+
 Version note, unreleased: section 7 says that when the relay forgets an offline session after
 its 24 hours, every connected session gets a new `peers` list. The reference relay sent none,
 so the forgotten session stayed in other sessions' lists until something else changed them.
@@ -1310,7 +1316,9 @@ other opened it, and the other sealed the pong and the pinging device opened it.
 - **Roll call.** The reference client's `wim peers --probe`, `wim ping <address,...>`,
   `wim ping --all` and the MCP `peers` tool with `probe` reuse `ping` and `pong`, so a 1.x client
   answers them. They ping, in one send, only the sessions the relay lists as connected (one that is
-  not would only collect a queued ping, stale before it is read), wait 1 to 30 seconds (1 to 15
+  not would only collect a queued ping, stale before it is read); a session `wim ping` names that
+  the relay does not list at all is asked too, and the relay's status for it says whether the ping
+  was passed on. They wait 1 to 30 seconds (1 to 15
   from the MCP tool, 5 by default), and allow one probe per asking session every 10 seconds. Each
   session gets one of three states:
   - `answered`: a pong came back, with its round trip;
@@ -1319,8 +1327,8 @@ other opened it, and the other sealed the pong and the pinging device opened it.
   - `unknown`, with a reason: the relay lists it as not connected (`not asked`), its device has no
     current prekey and the asking device refuses v0.1 boxes (section 6b; `not asked`, so the one
     send still goes to the rest), the relay answered another status (each said as not passed on,
-    with its meaning), the connection to the relay was lost during the probe, or it is the asking
-    session itself.
+    with its meaning), the connection to the relay was lost before its answer came (a pong that
+    came anyway still counts as `answered`), or it is the asking session itself.
 
   The client never calls a session offline here: a probe cannot tell a stopped session from one
   the relay has not heard from. `wim peers --probe --json` prints one object,

@@ -95647,7 +95647,8 @@ var PROBE3 = {
 function probeTargets(peers2) {
   return peers2.map((p3) => p3.status === "offline" ? { address: p3.address, kind: p3.kind, connected: false, since: p3.since } : { address: p3.address, kind: p3.kind, connected: true });
 }
-var when = (t2) => `${new Date(t2).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+var DATE_MAX = 864e13;
+var when = (t2) => t2 <= DATE_MAX ? ` since ${new Date(t2).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
 function relaySaid(status3) {
   switch (status3) {
     case "queued":
@@ -95662,6 +95663,8 @@ function relaySaid(status3) {
       return "the relay did not pass the ping on: this device is sending too fast for now";
     case "invalid":
       return "the relay refused the ping as invalid, so it was not passed on";
+    case "lost":
+      return "the connection to the relay was lost before its answer came";
     default:
       return `the relay answered ${status3}, so the ping was not passed on`;
   }
@@ -95670,10 +95673,9 @@ function probeRows(targets, asked, self2, waitMs, unkeyed = /* @__PURE__ */ new 
   return targets.map((t2) => {
     const base2 = { address: t2.address, ...t2.kind === void 0 ? {} : { kind: t2.kind }, connected: t2.connected, ...t2.since === void 0 ? {} : { since: t2.since } };
     if (t2.address === self2) return { ...base2, state: "unknown", why: "this session" };
-    if (!t2.connected) return { ...base2, state: "unknown", why: `not connected to the relay${t2.since === void 0 ? "" : ` since ${when(t2.since)}`} (not asked)` };
+    if (!t2.connected) return { ...base2, state: "unknown", why: `not connected to the relay${t2.since === void 0 ? "" : when(t2.since)} (not asked)` };
     if (unkeyed.has(t2.address)) return { ...base2, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" };
-    const r6 = asked?.find((x2) => x2.to === t2.address);
-    if (r6 === void 0) return { ...base2, state: "unknown", why: "the connection to the relay was lost during the probe" };
+    const r6 = asked.find((x2) => x2.to === t2.address);
     if (r6.ms !== void 0) return { ...base2, state: "answered", rtt_ms: r6.ms };
     if (r6.status === "routed") return { ...base2, state: "silent", why: `did not answer within ${waitMs / 1e3} s` };
     return { ...base2, state: "unknown", why: relaySaid(r6.status) };
@@ -98693,13 +98695,24 @@ var MeshSession = class _MeshSession extends EventEmitter {
       check3();
     });
     try {
-      const results = pingResults(await this.post(to, void 0, { kind: "ping", id: id3 }));
+      let results;
+      try {
+        results = pingResults(await this.post(to, void 0, { kind: "ping", id: id3 }));
+      } catch (error64) {
+        if (!(error64 instanceof WireError) || !["closed", "offline", "timeout"].includes(error64.code)) throw error64;
+        return to.map((a5) => pongs.has(a5) ? { to: a5, status: "routed", ms: pongs.get(a5) } : { to: a5, status: "lost" });
+      }
       waiting3 = results.filter((r6) => r6.status === "routed").map((r6) => r6.to);
       check3();
+      let lost = false;
       let timer;
-      await Promise.race([all, new Promise((resolve5) => timer = setTimeout(resolve5, waitMs))]);
+      const gone = this.link.closed.then(() => void (lost = true));
+      await Promise.race([all, gone, new Promise((resolve5) => timer = setTimeout(resolve5, waitMs))]);
       clearTimeout(timer);
-      return to.map((a5) => pingRow(a5, results, pongs));
+      return to.map((a5) => {
+        const row2 = pingRow(a5, results, pongs);
+        return lost && row2.ms === void 0 && row2.status === "routed" ? { to: a5, status: "lost" } : row2;
+      });
     } finally {
       this.pongWaiters.delete(id3);
     }
@@ -98718,23 +98731,18 @@ var MeshSession = class _MeshSession extends EventEmitter {
     let ask3 = targets.filter((t2) => t2.connected && t2.address !== this.address).map((t2) => t2.address);
     const unkeyed = /* @__PURE__ */ new Set();
     let asked = [];
-    try {
-      if (ask3.length > 0 && await this.refusesLegacy()) {
-        const deviceOf4 = (a5) => this.pairOf(a5).split("/")[0];
-        const ids = [...new Set(ask3.map(deviceOf4))];
-        let missing = this.keysFor(ids, false, true).missing;
-        if (missing.length > 0) {
-          await this.prekeysArrive(missing);
-          missing = this.keysFor(ids, false, true).missing;
-        }
-        for (const a5 of ask3) if (missing.includes(deviceOf4(a5))) unkeyed.add(a5);
-        ask3 = ask3.filter((a5) => !unkeyed.has(a5));
+    if (ask3.length > 0 && await this.refusesLegacy()) {
+      const deviceOf4 = (a5) => this.pairOf(a5).split("/")[0];
+      const ids = [...new Set(ask3.map(deviceOf4))];
+      let missing = this.keysFor(ids, false, true).missing;
+      if (missing.length > 0) {
+        await this.prekeysArrive(missing);
+        missing = this.keysFor(ids, false, true).missing;
       }
-      if (ask3.length > 0) asked = await this.ping(ask3, waitMs);
-    } catch (error64) {
-      if (!(error64 instanceof WireError) || !["closed", "offline", "timeout"].includes(error64.code)) throw error64;
-      asked = void 0;
+      for (const a5 of ask3) if (missing.includes(deviceOf4(a5))) unkeyed.add(a5);
+      ask3 = ask3.filter((a5) => !unkeyed.has(a5));
     }
+    if (ask3.length > 0) asked = await this.ping(ask3, waitMs);
     return probeRows(targets, asked, this.address, waitMs, unkeyed);
   }
   serially(fn) {

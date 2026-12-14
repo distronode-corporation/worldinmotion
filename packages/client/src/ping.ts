@@ -72,8 +72,11 @@ export function probeTargets(peers: ReadonlyArray<{ address: string; kind: strin
   return peers.map((p) => (p.status === "offline" ? { address: p.address, kind: p.kind, connected: false, since: p.since } : { address: p.address, kind: p.kind, connected: true }));
 }
 
-/** A relay time as the person reads it, to the minute, in UTC. */
-const when = (t: number): string => `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+/** The latest time a Date can hold (ECMA-262), in ms since the epoch. */
+const DATE_MAX = 8_640_000_000_000_000;
+
+/** A relay time as the person reads it, to the minute, in UTC; nothing for one no date can show. */
+const when = (t: number): string => (t <= DATE_MAX ? ` since ${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC` : "");
 
 /** What a relay send status other than `routed` means for a ping. */
 function relaySaid(status: string): string {
@@ -90,25 +93,27 @@ function relaySaid(status: string): string {
       return "the relay did not pass the ping on: this device is sending too fast for now";
     case "invalid":
       return "the relay refused the ping as invalid, so it was not passed on";
+    case "lost":
+      return "the connection to the relay was lost before its answer came";
     default:
       return `the relay answered ${status}, so the ping was not passed on`;
   }
 }
 
 /**
- * The rows of a roll call: `asked` is what `MeshSession.ping` returned for the connected targets,
- * or undefined when the relay was lost during the probe. A target that is not connected was not
+ * The rows of a roll call: `asked` is what `MeshSession.ping` returned for the connected targets
+ * (`lost` for one the connection to the relay was lost before). A target that is not connected was not
  * pinged at all, since a ping would only wait in its queue and be stale before it could be read;
  * nor was one in `unkeyed`, whose device has no prekey on a device that refuses v0.1 boxes.
  */
-export function probeRows(targets: readonly ProbeTarget[], asked: readonly PingRow[] | undefined, self: string, waitMs: number, unkeyed: ReadonlySet<string> = new Set()): ProbeRow[] {
+export function probeRows(targets: readonly ProbeTarget[], asked: readonly PingRow[], self: string, waitMs: number, unkeyed: ReadonlySet<string> = new Set()): ProbeRow[] {
   return targets.map((t): ProbeRow => {
     const base = { address: t.address, ...(t.kind === undefined ? {} : { kind: t.kind }), connected: t.connected, ...(t.since === undefined ? {} : { since: t.since }) };
     if (t.address === self) return { ...base, state: "unknown", why: "this session" };
-    if (!t.connected) return { ...base, state: "unknown", why: `not connected to the relay${t.since === undefined ? "" : ` since ${when(t.since)}`} (not asked)` };
+    if (!t.connected) return { ...base, state: "unknown", why: `not connected to the relay${t.since === undefined ? "" : when(t.since)} (not asked)` };
     if (unkeyed.has(t.address)) return { ...base, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" };
-    const r = asked?.find((x) => x.to === t.address);
-    if (r === undefined) return { ...base, state: "unknown", why: "the connection to the relay was lost during the probe" };
+    // Every other target was in the one send, so it has a row.
+    const r = asked.find((x) => x.to === t.address)!;
     if (r.ms !== undefined) return { ...base, state: "answered", rtt_ms: r.ms };
     if (r.status === "routed") return { ...base, state: "silent", why: `did not answer within ${waitMs / 1000} s` };
     return { ...base, state: "unknown", why: relaySaid(r.status) };

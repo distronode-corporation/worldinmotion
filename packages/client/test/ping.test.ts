@@ -115,14 +115,15 @@ describe("the roll call rows and reports", () => {
       "the relay refused the ping as invalid, so it was not passed on",
       "the relay answered later, so the ping was not passed on",
     ]);
+    // A relay time no date can show is left out of the reason, and the row still comes.
+    expect(probeRows([{ address: "far@desk", connected: false, since: 8_640_000_000_000_001 }], [], "me@laptop", 2000)[0]!.why).toBe("not connected to the relay (not asked)");
     // A session whose device has no prekey, on a device that refuses v0.1 boxes, is not asked.
     expect(probeRows([{ address: "old@v01", connected: true }], [], "me@laptop", 2000, new Set(["old@v01"]))).toEqual([
       { address: "old@v01", connected: true, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" },
     ]);
-    // With the relay lost during the probe, a connected session is unknown, never silent.
-    expect(probeRows(targets.slice(0, 2), undefined, "me@laptop", 2000).map((r) => [r.state, r.why])).toEqual([
-      ["unknown", "the connection to the relay was lost during the probe"],
-      ["unknown", "the connection to the relay was lost during the probe"],
+    // With the relay lost before an answer came, a connected session is unknown, never silent.
+    expect(probeRows(targets.slice(0, 1), [{ to: "cli@desk", status: "lost" }], "me@laptop", 2000).map((r) => [r.state, r.why])).toEqual([
+      ["unknown", "the connection to the relay was lost before its answer came"],
     ]);
   });
 
@@ -391,6 +392,8 @@ describe("the roll call (wim peers --probe)", () => {
     const sends = sendsOf(relay).slice(before).filter((t) => t.includes('"session":"a"'));
     expect(sends).toHaveLength(1);
     expect(sends[0]).not.toContain("o@old");
+    // Pinged directly, such a session's refusal is not a lost relay: it fails the ping.
+    await expect(a.ping(["o@old"], 1000)).rejects.toThrow(/prekey/);
     // With the window open on one, old is asked like any other session.
     const opened = await session(devices[0]!, mesh, relay, { name: "a2", answerMs: 500, ...(await windowOpen(devices[0]!)) });
     const again = await opened.rollCall([{ address: "o@old", connected: true }], 1000);
@@ -406,10 +409,53 @@ describe("the roll call (wim peers --probe)", () => {
     relay.toRelay = (text) => (text.startsWith('{"t":"send"') && text.includes('"session":"a"') ? undefined : text);
     const rows = await a.rollCall([{ address: "b@two", connected: true }], 1000);
     relay.toRelay = undefined;
-    expect(rows).toEqual([{ address: "b@two", connected: true, state: "unknown", why: "the connection to the relay was lost during the probe" }]);
+    expect(rows).toEqual([{ address: "b@two", connected: true, state: "unknown", why: "the connection to the relay was lost before its answer came" }]);
     // Anything else still fails the probe.
     await expect((await session(devices[0]!, mesh, relay, { name: "a2" })).rollCall([{ address: "*", connected: true }], 1000)).rejects.toThrow(/never \* or a room/);
   }, 20_000);
+
+  it("keeps a pong that came back although the relay's answer to the send never did", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const mine = new Set<string>();
+    relay.toRelay = (text, conn) => {
+      if (text.startsWith('{"t":"auth"') && text.includes(`"device":"${devices[0]!.device.id}"`)) mine.add(conn);
+      return text;
+    };
+    const a = await session(devices[0]!, mesh, relay, { name: "a", answerMs: 1500 });
+    await session(devices[1]!, mesh, relay, { name: "b" });
+    relay.toRelay = undefined;
+    // The ping is passed on and answered; only the relay's `sent` for it is lost on the way back.
+    relay.toClient = (text, conn) => (mine.has(conn) && text.startsWith('{"t":"sent"') ? undefined : text);
+    const rows = await a.rollCall([{ address: "b@two", connected: true }], 5000);
+    relay.toClient = undefined;
+    expect(rows).toEqual([{ address: "b@two", connected: true, state: "answered", rtt_ms: expect.any(Number) }]);
+  }, 20_000);
+
+  it("ends the wait when the connection drops after the ping was passed on: no answer then is unknown, not silent", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const mine = new Set<string>();
+    const theirs = new Set<string>();
+    relay.toRelay = (text, conn) => {
+      if (text.startsWith('{"t":"auth"')) (text.includes(`"device":"${devices[0]!.device.id}"`) ? mine : theirs).add(conn);
+      return text;
+    };
+    const a = await session(devices[0]!, mesh, relay, { name: "a" });
+    await session(devices[1]!, mesh, relay, { name: "b" });
+    relay.toRelay = undefined;
+    // b never gets the ping; once the relay says it routed it, a's connection drops.
+    relay.toClient = (text, conn) => {
+      if (theirs.has(conn) && text.startsWith('{"t":"deliver"')) return undefined;
+      if (mine.has(conn) && text.startsWith('{"t":"sent"')) setTimeout(() => a.link!.close(), 20);
+      return text;
+    };
+    const started = Date.now();
+    const rows = await a.rollCall([{ address: "b@two", connected: true }], 20_000);
+    relay.toClient = undefined;
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(rows).toEqual([{ address: "b@two", connected: true, state: "unknown", why: "the connection to the relay was lost before its answer came" }]);
+  }, 30_000);
 
   it("prints a table or JSON, refuses a wait outside 1 to 30 s, and exits 0 only when every session answered", async () => {
     const relay = new RelayHarness();

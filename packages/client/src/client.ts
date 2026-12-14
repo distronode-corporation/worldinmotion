@@ -3081,13 +3081,27 @@ export class MeshSession extends EventEmitter {
       check();
     });
     try {
-      const results = pingResults(await this.post(to, undefined, { kind: "ping", id }));
+      let results: SendResult[];
+      try {
+        results = pingResults(await this.post(to, undefined, { kind: "ping", id }));
+      } catch (error) {
+        // The relay went away before it said where the ping went: a pong that came anyway counts.
+        if (!(error instanceof WireError) || !["closed", "offline", "timeout"].includes(error.code)) throw error;
+        return to.map((a) => (pongs.has(a) ? { to: a, status: "routed", ms: pongs.get(a)! } : { to: a, status: "lost" }));
+      }
       waiting = results.filter((r) => r.status === "routed").map((r) => r.to);
       check();
+      // A connection lost while waiting ends the wait: what has not answered by then is not silent.
+      // The relay's `sent` came over the current link with no I/O since, so there is one.
+      let lost = false;
       let timer: NodeJS.Timeout | undefined;
-      await Promise.race([all, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
+      const gone = this.link!.closed.then(() => void (lost = true));
+      await Promise.race([all, gone, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
       clearTimeout(timer);
-      return to.map((a) => pingRow(a, results, pongs));
+      return to.map((a) => {
+        const row = pingRow(a, results, pongs);
+        return lost && row.ms === undefined && row.status === "routed" ? { to: a, status: "lost" } : row;
+      });
     } finally {
       this.pongWaiters.delete(id);
     }
@@ -3106,27 +3120,22 @@ export class MeshSession extends EventEmitter {
     this.lastProbe = now;
     let ask = targets.filter((t) => t.connected && t.address !== this.address).map((t) => t.address);
     const unkeyed = new Set<string>();
-    let asked: PingRow[] | undefined = [];
-    try {
-      // On a device that refuses v0.1 boxes, a direct send naming a device with no prekey is refused
-      // whole (SPEC section 6b): such targets are left out of the one send and said as not asked.
-      if (ask.length > 0 && (await this.refusesLegacy())) {
-        const deviceOf = (a: string): string => this.pairOf(a).split("/")[0]!;
-        const ids = [...new Set(ask.map(deviceOf))];
-        let missing = this.keysFor(ids, false, true).missing;
-        if (missing.length > 0) {
-          await this.prekeysArrive(missing);
-          missing = this.keysFor(ids, false, true).missing;
-        }
-        for (const a of ask) if (missing.includes(deviceOf(a))) unkeyed.add(a);
-        ask = ask.filter((a) => !unkeyed.has(a));
+    let asked: PingRow[] = [];
+    // On a device that refuses v0.1 boxes, a direct send naming a device with no prekey is refused
+    // whole (SPEC section 6b): such targets are left out of the one send and said as not asked.
+    if (ask.length > 0 && (await this.refusesLegacy())) {
+      const deviceOf = (a: string): string => this.pairOf(a).split("/")[0]!;
+      const ids = [...new Set(ask.map(deviceOf))];
+      let missing = this.keysFor(ids, false, true).missing;
+      if (missing.length > 0) {
+        await this.prekeysArrive(missing);
+        missing = this.keysFor(ids, false, true).missing;
       }
-      if (ask.length > 0) asked = await this.ping(ask, waitMs);
-    } catch (error) {
-      // The relay went away while asking: every connected target is unknown, not silent.
-      if (!(error instanceof WireError) || !["closed", "offline", "timeout"].includes(error.code)) throw error;
-      asked = undefined;
+      for (const a of ask) if (missing.includes(deviceOf(a))) unkeyed.add(a);
+      ask = ask.filter((a) => !unkeyed.has(a));
     }
+    // A relay lost while asking makes the unanswered rows unknown, not silent (`ping`).
+    if (ask.length > 0) asked = await this.ping(ask, waitMs);
     return probeRows(targets, asked, this.address, waitMs, unkeyed);
   }
 
