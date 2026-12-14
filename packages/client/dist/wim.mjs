@@ -93284,6 +93284,7 @@ var PhoneConfig = external_exports.strictObject({
 });
 var rearm = (fallback2) => external_exports.number().int().min(0).max(1440).default(fallback2);
 var PageClass = external_exports.strictObject({ channel: external_exports.enum(CHANNELS), quietChannel: external_exports.enum(CHANNELS).optional() });
+var WakeChannel = external_exports.enum(["call", "both"], { error: 'a wake must place a call: use "call" or "both"' });
 var ClockTime = external_exports.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "must be a 24-hour time such as 06:30");
 var TimeZone = external_exports.string().refine((tz) => {
   try {
@@ -93353,7 +93354,8 @@ var ConfigSchema2 = external_exports.strictObject({
   classes: external_exports.strictObject({
     // A wake re-arms fast: a second real event minutes after the first cleared must phone again;
     // 2 minutes, not 0, so an alert flapping at the resolve threshold does not phone on every flap.
-    wake: PageClass.extend({ rearmMinutes: rearm(2) }),
+    // A wake always places a call: a text can go unnoticed, and a session turn is an agent's to take.
+    wake: external_exports.strictObject({ channel: WakeChannel, quietChannel: WakeChannel.optional(), rearmMinutes: rearm(2) }),
     "agent-confirm": PageClass.extend({ ackWindowMinutes: external_exports.number().int().min(1).max(60).default(10), rearmMinutes: rearm(15) }),
     morning: external_exports.strictObject({ channel: external_exports.literal("session"), rearmMinutes: rearm(15) })
   }),

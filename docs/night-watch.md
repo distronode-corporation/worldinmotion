@@ -96,7 +96,7 @@ request is made. The file holds secret **names** only.
 | `secrets` | where secret names are looked up, in the order listed: `env` (optional `prefix`), `gsm` (`project`; runs `gcloud secrets versions access` with your own login; optional `gcloud`, its absolute path), `keychain` (macOS only, `service`); see Secrets | required |
 | `sources[]` | up to 16; see Sources | none |
 | `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted | none |
-| `classes` | each class's `channel` (`call`, `sms`, `both`, `session`) and optional `quietChannel` for quiet hours; agent-confirm's `ackWindowMinutes` (1 to 60); each class's `rearmMinutes` (0 to 1440: wake 2, the others 15), see What happens to an alert | required |
+| `classes` | each class's `channel` (`call`, `sms`, `both`, `session`; a wake takes only `call` or `both`) and optional `quietChannel` for quiet hours; agent-confirm's `ackWindowMinutes` (1 to 60); each class's `rearmMinutes` (0 to 1440: wake 2, the others 15), see What happens to an alert | required |
 | `session.to` | the agent session on this device that confirms alerts and gets the prompts; `receiptSeconds` (10 to 300) | none, so agent-confirm alerts page at once |
 | `phone` | the provider, the caller id, the secret names and the call schedule ([packages/nightwatch](../packages/nightwatch/README.md)) | required |
 | `quietHours` | a local window (it may cross midnight) in which `quietChannel` replaces `channel` | none |
@@ -226,8 +226,8 @@ a second real event phones even minutes after the first cleared, while an alert 
 the resolve threshold (off just long enough to resolve, back a minute later) phones once, not on
 every flap; the others re-arm after 15.
 
-- **wake**: pages on `channel` (or `quietChannel` in quiet hours). `both` texts, then calls; a
-  text that fails falls back to a call. The session, if one is configured, gets the alert too,
+- **wake**: pages on `channel` (or `quietChannel` in quiet hours), which must place a call: `call`,
+  or `both`, which texts, then calls. A config giving a wake `sms` or `session` is refused. The session, if one is configured, gets the alert too,
   marked as already paging: it can help, but nothing it does stops the call.
 - **agent-confirm**: the session gets the alert with a deadline (`ackWindowMinutes`). When its
   client takes the item for a turn within `receiptSeconds`, night watch waits for a decision
@@ -248,8 +248,8 @@ alert waits for that page to end, then gets its own. A text or a session page th
 call joins the call in progress if there is one, and otherwise becomes the call that later alerts
 ride on, so two calls never run at once.
 
-A page on `session` is delivered to the session as a turn; when the session does not take it,
-night watch calls. The final word is always the phone: a wake never depends on an agent.
+A page on `session` (agent-confirm only) is delivered to the session as a turn; when the session
+does not take it, night watch calls. A wake always places a call, so it never depends on an agent.
 
 A stop never silences an incident. When the watcher starts, an incident the last run left waiting
 for the session's receipt, or in the middle of a page (a restart, SIGTERM or a crash during a

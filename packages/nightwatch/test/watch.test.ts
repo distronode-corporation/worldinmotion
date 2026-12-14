@@ -576,16 +576,16 @@ describe("Watcher: pages", () => {
   });
 
   it("skips a waiting page whose alerts were all closed while it waited", async () => {
-    const h = harness({ noSession: true, config: { classes: { wake: { channel: "sms" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
+    const h = harness({ noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
     let release!: () => void;
     const send = h.provider.sendSms.bind(h.provider);
     h.provider.sendSms = async (to, from, body) => {
       if (h.provider.sms.length === 0) await new Promise<void>((r) => (release = r));
       return await send(to, from, body);
     };
-    h.fire([{ alertname: "WakeDb" }]);
+    h.fire([{ alertname: "DbFirst" }]);
     await h.w.tick();
-    h.fire([{ alertname: "WakeDb" }, { alertname: "DbSlow" }]);
+    h.fire([{ alertname: "DbFirst" }, { alertname: "DbSlow" }]);
     h.advance(15_000);
     await h.w.tick();
     await h.decide({ action: "ack", id: h.incident("DbSlow").id, by: "person" });
@@ -739,19 +739,20 @@ describe("Watcher: pages", () => {
   });
 
   it("pages a session channel through the session, calling when it does not take it", async () => {
-    const classes = { wake: { channel: "session" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } };
-    const a = harness({ receipts: ["turn", "turn"], config: { classes } });
-    a.fire([{ alertname: "WakeA" }]);
+    // An agent-confirm alert the session does not take for a turn pages at once, here through the session again.
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    const a = harness({ receipts: ["none", "turn"], config: { classes } });
+    a.fire([{ alertname: "Api" }]);
     await a.pass();
     expect(a.w.state.lastPage?.outcome).toBe("delivered");
     expect(a.provider.calls).toHaveLength(0);
-    const b = harness({ receipts: ["none", "turn"], scenarios: [[PRESSED]], config: { classes } });
-    b.fire([{ alertname: "WakeA" }]);
+    const b = harness({ receipts: ["none", "none"], scenarios: [[PRESSED]], config: { classes } });
+    b.fire([{ alertname: "Api" }]);
     await b.pass();
     expect(b.lines).toContain("the session did not take the page (receipt none); calling instead");
     expect(b.provider.calls).toHaveLength(1);
     const c = harness({ noSession: true, scenarios: [[PRESSED]], config: { classes } });
-    c.fire([{ alertname: "WakeA" }]);
+    c.fire([{ alertname: "Api" }]);
     await c.pass();
     expect(c.provider.calls).toHaveLength(1);
   });
@@ -994,13 +995,13 @@ describe("Watcher: failures inside a page", () => {
   it("calls when a session page cannot be dropped", async () => {
     const h = harness({
       scenarios: [[PRESSED]],
-      config: { classes: { wake: { channel: "session" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } },
+      config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } } },
       deliverFn: () => Promise.reject(new Error("EIO")),
     });
-    h.fire([{ alertname: "WakeDisk" }]);
+    h.fire([{ alertname: "DbDisk" }]);
     await h.pass();
     expect(h.provider.calls).toHaveLength(1);
-    expect(h.incident("WakeDisk").status).toBe("acked");
+    expect(h.incident("DbDisk").status).toBe("acked");
   });
 
   it("ends a page that failed outright, so the next page can start", async () => {

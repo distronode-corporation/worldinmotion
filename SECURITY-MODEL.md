@@ -1888,7 +1888,7 @@ the phone ring, so:
   the client checks the MAC, the session name, the age (at most 10 minutes old and at most 60
   seconds ahead of its clock) and the limits (6 watch turns an hour and 30 a day per grant), then
   spools it and writes a receipt. Each item counts as one turn, however many alerts it lists, but
-  one pass can send several: the wakes, the agent-confirm alerts, a page on the `session` channel,
+  one pass can send several: the wakes, the agent-confirm alerts, an agent-confirm page on the `session` channel,
   an alert whose deadline passed and a scheduled prompt each go as their own item. An item that
   fails any check is spooled quiet: it waits in the inbox, never starts a turn, and its receipt
   says `quiet`. For an alert that means night watch phones instead; a quiet scheduled prompt only
@@ -1903,8 +1903,9 @@ the phone ring, so:
   severity, the summary and every label value are alert text, shown JSON-quoted so none can pose
   as another field or a line of the frame. A
   schedule's prompt is the person's own config text, shown as such.
-- **Only the key press stops a wake.** A wake stops only when the person presses star on the
-  call. The watcher ignores every decision file about a wake, whatever its action and whoever it
+- **Only the key press stops a wake.** A wake always places a call: the config refuses `sms`
+  and `session` as a wake's channel or quiet channel, so no text and no session turn stands in for
+  the phone. A wake stops only when the person presses star on the call. The watcher ignores every decision file about a wake, whatever its action and whoever it
   says wrote it; `escalate`, `demote` and `ack` refuse a wake at the command line; and the item an
   agent reads carries no id for a wake. For the other classes, `escalate` is open to anyone, and
   `demote` and `ack` from an agent apply only to an agent-confirm incident no call has started for.

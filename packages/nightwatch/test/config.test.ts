@@ -85,6 +85,17 @@ describe("parseConfig", () => {
     ]);
   });
 
+  it("refuses a wake channel that places no call, by day or in quiet hours", () => {
+    for (const [key, channel] of [["channel", "sms"], ["channel", "session"], ["quietChannel", "sms"], ["quietChannel", "session"]] as const) {
+      const v = baseConfig();
+      (v.classes as Record<string, Record<string, unknown>>).wake![key] = channel;
+      expect(refused(v), `${key} ${channel}`).toBe(`classes.wake.${key}: a wake must place a call: use "call" or "both"`);
+    }
+    const ok = baseConfig();
+    (ok.classes as Record<string, Record<string, unknown>>).wake = { channel: "call", quietChannel: "both" };
+    expect(parseConfig(JSON.stringify(ok)).classes.wake).toEqual({ channel: "call", quietChannel: "both", rearmMinutes: 2 });
+  });
+
   it("refuses a secret value where a secret name belongs, and a number that is not E.164", () => {
     const v = baseConfig();
     (v.phone as Record<string, unknown>).toSecret = "+15555550100";

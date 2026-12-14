@@ -82,6 +82,8 @@ const PhoneConfig = z.strictObject({
 /** Minutes after it clears within which the same alert firing again is still the same incident. */
 const rearm = (fallback: number) => z.number().int().min(0).max(1440).default(fallback);
 const PageClass = z.strictObject({ channel: z.enum(CHANNELS), quietChannel: z.enum(CHANNELS).optional() });
+/** A wake's channel: one that calls. */
+const WakeChannel = z.enum(["call", "both"], { error: 'a wake must place a call: use "call" or "both"' });
 
 /** `HH:MM`, 24-hour. */
 const ClockTime = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "must be a 24-hour time such as 06:30");
@@ -160,7 +162,8 @@ const ConfigSchema = z.strictObject({
   classes: z.strictObject({
     // A wake re-arms fast: a second real event minutes after the first cleared must phone again;
     // 2 minutes, not 0, so an alert flapping at the resolve threshold does not phone on every flap.
-    wake: PageClass.extend({ rearmMinutes: rearm(2) }),
+    // A wake always places a call: a text can go unnoticed, and a session turn is an agent's to take.
+    wake: z.strictObject({ channel: WakeChannel, quietChannel: WakeChannel.optional(), rearmMinutes: rearm(2) }),
     "agent-confirm": PageClass.extend({ ackWindowMinutes: z.number().int().min(1).max(60).default(10), rearmMinutes: rearm(15) }),
     morning: z.strictObject({ channel: z.literal("session"), rearmMinutes: rearm(15) }),
   }),
