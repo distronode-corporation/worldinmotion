@@ -19,7 +19,7 @@ import { classify } from "./matchers.ts";
 import { Redactor } from "./redact.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
 import { listenWebhook, normalize, WebhookSet, type WebhookListener } from "./sources.ts";
-import { configFileProblem, expandHome, logSalt, pidAlive, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type DecisionAction } from "./state.ts";
+import { expandHome, logSalt, pidAlive, readConfigFile, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type ConfigRead, type DecisionAction } from "./state.ts";
 import { buildTwiml, conferenceName, credentialProblem, TwilioProvider, type TwilioCredentials } from "./twilio.ts";
 import { launchdPlist, systemdUnit } from "./units.ts";
 import { Watcher } from "./watch.ts";
@@ -185,17 +185,16 @@ function checkUsage(positional: readonly string[], flags: NightWatchFlags): Acti
 }
 
 async function loadConfig(path: string, deps: NightWatchDeps): Promise<Config> {
-  let text: string;
+  let got: ConfigRead;
   try {
-    text = await deps.readFile(path);
+    // Where the file is on disk (the CLI says), it must be this user's to change alone, and the
+    // text parsed is read from the very file checked.
+    got = deps.absolute !== undefined ? await readConfigFile(deps.absolute(path), "uid" in deps ? deps.uid : process.getuid?.()) : { text: await deps.readFile(path) };
   } catch (error) {
     throw new Refused(`cannot read the config ${path}: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`);
   }
-  // Where the file is on disk (the CLI says), it must be this user's to change alone.
-  if (deps.absolute !== undefined) {
-    const problem = await configFileProblem(deps.absolute(path), "uid" in deps ? deps.uid : process.getuid?.());
-    if (problem !== undefined) throw new Refused(`the config ${path} is refused: ${problem}`);
-  }
+  if ("problem" in got) throw new Refused(`the config ${path} is refused: ${got.problem}`);
+  const text = got.text;
   try {
     return parseConfig(text);
   } catch (error) {

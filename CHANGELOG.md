@@ -38,7 +38,7 @@ body line with a bracket.
   answers are read with a bound; `units --mesh` keeps the mesh in the printed service,
   refusing anything that is not a mesh id or that holds a control or invisible character;
   `test-call` and `test-sms` run only for a person at a terminal, like `enable`; the config must
-  be a plain file only you can write; a session's grant directory is checked like the state
+  be a plain file you own and only you can write, checked on the open file it is read from; a session's grant directory is checked like the state
   directory; a dry run writes no state, takes no decision file and sends no health ping; sources
   are polled at once; the turn count survives a clock set back; a value flag never takes the
   flag after it as its value (`--summary --dry-run` is refused); a stopping run starts no new text

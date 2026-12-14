@@ -53,8 +53,8 @@ state directory's lock, 130 interrupted.
 JSON, strict: an unknown key, a value out of range, a bad matcher or a rule naming a source that
 does not exist is refused with every problem listed by path, before any secret is read or any
 request is made. The file holds secret **names** only. It decides who is phoned, so it must be a
-regular file, not a symbolic link, that only you can write (`chmod go-w` it); on Windows only the
-link check runs.
+regular file, not a symbolic link, that you own and only you can write (`chmod go-w` it); on
+Windows only the link check runs.
 
 ```json
 {

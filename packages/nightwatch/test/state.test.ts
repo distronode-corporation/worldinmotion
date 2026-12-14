@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { configFileProblem, emptyState, expandHome, logSalt, pidAlive, stateDirProblem, readState, releaseLock, takeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
+import { emptyState, expandHome, logSalt, pidAlive, readConfigFile, stateDirProblem, readState, releaseLock, takeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
 import { scratch } from "./helpers.ts";
 
 describe("state file", () => {
@@ -56,17 +57,57 @@ describe("logSalt", () => {
   });
 });
 
-describe("configFileProblem", () => {
-  it("refuses a link, and a file group or others can write where modes are access control", async () => {
-    const st = (over: { link?: boolean; mode?: number }) => () => Promise.resolve({ isSymbolicLink: () => over.link ?? false, mode: over.mode ?? 0o100600 });
-    expect(await configFileProblem("c.json", 501, st({}))).toBeUndefined();
-    expect(await configFileProblem("c.json", 501, st({ mode: 0o100644 }))).toBeUndefined();
-    expect(await configFileProblem("c.json", 501, st({ link: true }))).toBe("it is a symbolic link; name the file itself");
-    expect(await configFileProblem("c.json", 501, st({ mode: 0o100664 }))).toBe("group or others can write it (mode 664): run chmod go-w on it");
-    expect(await configFileProblem("c.json", 501, st({ mode: 0o100602 }))).toBe("group or others can write it (mode 602): run chmod go-w on it");
-    // Where modes are not access control (no uid), only the link is checked.
-    expect(await configFileProblem("c.json", undefined, st({ mode: 0o100666 }))).toBeUndefined();
-    expect(await configFileProblem("c.json", undefined, st({ link: true }))).toBe("it is a symbolic link; name the file itself");
+describe("readConfigFile", () => {
+  /** A fake open file that records what was done to it, in order. */
+  const fake = (st: { file?: boolean; uid?: number; mode?: number }) => {
+    const calls: string[] = [];
+    const handle = {
+      stat: () => (calls.push("stat"), Promise.resolve({ isFile: () => st.file ?? true, uid: st.uid ?? 501, mode: st.mode ?? 0o100600 })),
+      readFile: () => (calls.push("readFile"), Promise.resolve("{}")),
+      close: () => (calls.push("close"), Promise.resolve()),
+    } as unknown as FileHandle;
+    return { calls, open: () => Promise.resolve(handle) };
+  };
+  const notLink = () => Promise.resolve({ isSymbolicLink: () => false });
+
+  it("checks the opened file and reads the text from that same file, only once it passes", async () => {
+    const ok = fake({});
+    expect(await readConfigFile("c.json", 501, ok.open, notLink)).toEqual({ text: "{}" });
+    expect(ok.calls).toEqual(["stat", "readFile", "close"]);
+    // The path looks fine; the file actually opened is another user's: refused, and never read.
+    const theirs = fake({ uid: 502 });
+    expect(await readConfigFile("c.json", 501, theirs.open, notLink)).toEqual({ problem: "it is owned by uid 502, not by you (501)" });
+    expect(theirs.calls).toEqual(["stat", "close"]);
+  });
+
+  it("refuses a link, anything but a regular file, another owner, and a file group or others can write", async () => {
+    const link = () => Promise.resolve({ isSymbolicLink: () => true });
+    expect(await readConfigFile("c.json", 501, fake({}).open, link)).toEqual({ problem: "it is a symbolic link; name the file itself" });
+    // A name that becomes a link after the path's check is refused when opened.
+    const loop = () => Promise.reject(Object.assign(new Error("loop"), { code: "ELOOP" }));
+    expect(await readConfigFile("c.json", 501, loop, notLink)).toEqual({ problem: "it is a symbolic link; name the file itself" });
+    expect(await readConfigFile("c.json", 501, fake({ file: false }).open, notLink)).toEqual({ problem: "it is not a regular file" });
+    expect(await readConfigFile("c.json", 501, fake({ mode: 0o100644 }).open, notLink)).toEqual({ text: "{}" });
+    expect(await readConfigFile("c.json", 501, fake({ mode: 0o100664 }).open, notLink)).toEqual({ problem: "group or others can write it (mode 664): run chmod go-w on it" });
+    expect(await readConfigFile("c.json", 501, fake({ mode: 0o100602 }).open, notLink)).toEqual({ problem: "group or others can write it (mode 602): run chmod go-w on it" });
+    // Where modes are not access control (no uid), owner and mode are not checked.
+    expect(await readConfigFile("c.json", undefined, fake({ uid: 0, mode: 0o100666 }).open, notLink)).toEqual({ text: "{}" });
+    // Anything else that stops the open is thrown, for the caller to report.
+    const gone = () => Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" }));
+    await expect(readConfigFile("c.json", 501, gone, notLink)).rejects.toThrow("gone");
+  });
+
+  it("reads a real file, and refuses a real link and a missing file", async () => {
+    const dir = scratch();
+    const path = join(dir, "c.json");
+    writeFileSync(path, '{"a":1}', { mode: 0o600 });
+    expect(await readConfigFile(path, undefined)).toEqual({ text: '{"a":1}' });
+    if (process.platform !== "win32") {
+      expect(await readConfigFile(path, statSync(path).uid)).toEqual({ text: '{"a":1}' });
+      symlinkSync(path, join(dir, "l.json"));
+      expect(await readConfigFile(join(dir, "l.json"), undefined)).toEqual({ problem: "it is a symbolic link; name the file itself" });
+    }
+    await expect(readConfigFile(join(dir, "none.json"), undefined)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

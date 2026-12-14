@@ -93742,12 +93742,27 @@ async function stateDirProblem(dir, uid, stat3 = lstat) {
   if ((st.mode & 63) !== 0) return `its mode is ${(st.mode & 511).toString(8)}: run chmod 700 on it`;
   return void 0;
 }
-async function configFileProblem(path2, uid, stat3 = lstat) {
-  const st = await stat3(path2);
-  if (st.isSymbolicLink()) return "it is a symbolic link; name the file itself";
-  if (uid === void 0) return void 0;
-  if ((st.mode & 18) !== 0) return `group or others can write it (mode ${(st.mode & 511).toString(8)}): run chmod go-w on it`;
-  return void 0;
+var LINK = "it is a symbolic link; name the file itself";
+async function readConfigFile(path2, uid, openFile = open3, statLink = lstat) {
+  if ((await statLink(path2)).isSymbolicLink()) return { problem: LINK };
+  let handle;
+  try {
+    handle = await openFile(path2, safeReadFlags());
+  } catch (error64) {
+    if (error64.code === "ELOOP") return { problem: LINK };
+    throw error64;
+  }
+  try {
+    const st = await handle.stat();
+    if (!st.isFile()) return { problem: "it is not a regular file" };
+    if (uid !== void 0) {
+      if (st.uid !== uid) return { problem: `it is owned by uid ${st.uid}, not by you (${uid})` };
+      if ((st.mode & 18) !== 0) return { problem: `group or others can write it (mode ${(st.mode & 511).toString(8)}): run chmod go-w on it` };
+    }
+    return { text: await handle.readFile("utf8") };
+  } finally {
+    await handle.close();
+  }
 }
 async function logSalt(dir, random = randomBytes6) {
   const path2 = join(dir, "log-salt");
@@ -95312,16 +95327,14 @@ function checkUsage(positional2, flags) {
   return action;
 }
 async function loadConfig2(path2, deps) {
-  let text2;
+  let got;
   try {
-    text2 = await deps.readFile(path2);
+    got = deps.absolute !== void 0 ? await readConfigFile(deps.absolute(path2), "uid" in deps ? deps.uid : process.getuid?.()) : { text: await deps.readFile(path2) };
   } catch (error64) {
     throw new Refused2(`cannot read the config ${path2}: ${error64.code ?? error64.message}`);
   }
-  if (deps.absolute !== void 0) {
-    const problem2 = await configFileProblem(deps.absolute(path2), "uid" in deps ? deps.uid : process.getuid?.());
-    if (problem2 !== void 0) throw new Refused2(`the config ${path2} is refused: ${problem2}`);
-  }
+  if ("problem" in got) throw new Refused2(`the config ${path2} is refused: ${got.problem}`);
+  const text2 = got.text;
   try {
     return parseConfig(text2);
   } catch (error64) {
@@ -140446,7 +140459,7 @@ function needPath(path2) {
   if (path2 === void 0) throw new SetupError("a worker config path is required");
   return path2;
 }
-async function readConfigFile(path2) {
+async function readConfigFile2(path2) {
   const parsed2 = parseJson(await fs17.readFile(path2, "utf8"));
   if (!parsed2.ok) throw new SetupError(`${path2}: not valid JSON (${parsed2.reason})`);
   const left = placeholders(parsed2.value);
@@ -140530,11 +140543,11 @@ async function init(c5, path2) {
   return 0;
 }
 async function once(c5, path2, write2) {
-  const config2 = await readConfigFile(path2);
+  const config2 = await readConfigFile2(path2);
   return runOnce(config2, await readAll2(c5.stdin), { out: write2, err: c5.err, env: c5.env });
 }
 async function serve2(c5, path2) {
-  const config2 = await readConfigFile(path2);
+  const config2 = await readConfigFile2(path2);
   const { files } = await c5.mesh();
   const s3 = await c5.session(c5.name);
   s3.start();

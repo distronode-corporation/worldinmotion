@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -327,9 +327,22 @@ describe("the config file", () => {
   it("is refused when group or others can write it, where modes are access control", async () => {
     const s = setup();
     chmodSync(join(s.dir, "nw.json"), 0o666);
-    // An injected uid makes the mode count on every platform (Windows reports 666 for a writable file).
-    expect(await nightWatch(["status", "nw.json"], F, { ...s.deps, uid: 4242 })).toBe(2);
+    // The file owner's uid, injected, makes the mode count on every platform (Windows reports 666 for a writable file).
+    expect(await nightWatch(["status", "nw.json"], F, { ...s.deps, uid: statSync(join(s.dir, "nw.json")).uid })).toBe(2);
     expect(s.err).toEqual(["wim night-watch: the config nw.json is refused: group or others can write it (mode 666): run chmod go-w on it"]);
+  });
+
+  it("is refused when another uid owns it, on every platform", async () => {
+    const s = setup();
+    const owner = statSync(join(s.dir, "nw.json")).uid;
+    expect(await nightWatch(["status", "nw.json"], F, { ...s.deps, uid: owner + 1 })).toBe(2);
+    expect(s.err).toEqual([`wim night-watch: the config nw.json is refused: it is owned by uid ${owner}, not by you (${owner + 1})`]);
+  });
+
+  it("says when it cannot be read", async () => {
+    const s = setup();
+    expect(await nightWatch(["status", "missing.json"], F, s.deps)).toBe(2);
+    expect(s.err).toEqual(["wim night-watch: cannot read the config missing.json: ENOENT"]);
   });
 });
 

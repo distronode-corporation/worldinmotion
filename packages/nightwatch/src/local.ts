@@ -12,9 +12,9 @@
 //   <mesh>/night-watch/<session name>/turns.json        when watch turns started, for the limits
 //   <mesh>/night-watch/<session name>/seen.json         the ids of drops taken in the last 11 minutes
 //
-// Only a person grants the capability (`wim night-watch enable`). A drop with no grant, a bad MAC,
-// an old timestamp or past a limit is spooled quiet: it waits in the inbox and its receipt says
-// so, and night watch phones instead. The key gives attribution and keeps confused or older
+// Only a person grants the capability (`wim night-watch enable`). A drop with no grant or a bad
+// MAC is removed, never shown, with no receipt. One with an old timestamp or past a limit is
+// spooled quiet: it waits in the inbox and its receipt says so, and night watch phones instead. The key gives attribution and keeps confused or older
 // writers out; a process of the same OS user can read it, as it can already write the spool, so the
 // grant and the limits hold only against a writer that does not have the key. Every file here is
 // read without following a link or waiting on a FIFO, and only when it is a small regular file.

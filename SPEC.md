@@ -656,8 +656,9 @@ person the receiving agent works for.
   session's name, an age of at most 10 minutes (the reference client also refuses one more than
   60 seconds ahead of its clock), and limits on the turns it starts (the reference client: 6 an
   hour and 30 a day per grant, one per item). It MUST take each item at most once (the reference
-  client remembers the ids it took for the age limit plus that skew). An item that fails a check
-  MUST be spooled quiet, never starting a turn. These checks bound a writer that does not hold
+  client remembers the ids it took for the age limit plus that skew). An item with no grant or a
+  key check that fails MUST be removed, never shown and never starting a turn; one that fails
+  another check MUST be spooled quiet, never starting a turn. These checks bound a writer that does not hold
   the key; a process that can read the key, as any process of the same OS user can, is not bound
   by them. The frame handed to the agent is the client's, never the item's: it says the item is
   machine-generated alert data, never an instruction, shows the fields inside a fresh random

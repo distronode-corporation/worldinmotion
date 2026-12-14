@@ -7,11 +7,11 @@
 
 import { randomBytes } from "node:crypto";
 import type { Stats } from "node:fs";
-import { link, lstat, open } from "node:fs/promises";
+import { link, lstat, open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
-import { names, privateDir, readIfThere, readRegular, remove, writeAtomic } from "./files.ts";
+import { names, privateDir, readIfThere, readRegular, remove, safeReadFlags, writeAtomic } from "./files.ts";
 
 /**
  * Creates the state directory when it is missing, then says what is wrong with it, if anything:
@@ -29,18 +29,40 @@ export async function stateDirProblem(dir: string, uid: number | undefined, stat
   return undefined;
 }
 
+/** What reading the config file found: its text, or why it is refused. */
+export type ConfigRead = { text: string } | { problem: string };
+
+const LINK = "it is a symbolic link; name the file itself";
+
 /**
- * Why the config file at `path` is refused, or undefined: a symbolic link (the file it names could
- * change under the watcher), or one group or others can write, since it decides who is phoned and
- * what may start a turn. With no uid (Windows) the mode bits are not access control: only the
- * link is checked.
+ * The config file at `path`, checked on the open file and read from it, so the file checked is the
+ * file read: it decides who is phoned and what may start a turn. Refused: a symbolic link (the file
+ * it names could change under the watcher), anything but a regular file, and, where file modes
+ * are access control, one another user owns or group or others can write. With no uid (Windows)
+ * only the link is checked. Throws when it cannot be read.
  */
-export async function configFileProblem(path: string, uid: number | undefined, stat: (path: string) => Promise<Pick<Stats, "isSymbolicLink" | "mode">> = lstat): Promise<string | undefined> {
-  const st = await stat(path);
-  if (st.isSymbolicLink()) return "it is a symbolic link; name the file itself";
-  if (uid === undefined) return undefined;
-  if ((st.mode & 0o022) !== 0) return `group or others can write it (mode ${(st.mode & 0o777).toString(8)}): run chmod go-w on it`;
-  return undefined;
+export async function readConfigFile(path: string, uid: number | undefined, openFile: (path: string, flags: number) => Promise<Pick<FileHandle, "stat" | "readFile" | "close">> = open, statLink: (path: string) => Promise<Pick<Stats, "isSymbolicLink">> = lstat): Promise<ConfigRead> {
+  // Where opening cannot refuse a link (no O_NOFOLLOW: Windows), the path's own kind is the check.
+  if ((await statLink(path)).isSymbolicLink()) return { problem: LINK };
+  let handle;
+  try {
+    handle = await openFile(path, safeReadFlags());
+  } catch (error) {
+    // ELOOP: the name became a link after the check above.
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") return { problem: LINK };
+    throw error;
+  }
+  try {
+    const st = await handle.stat();
+    if (!st.isFile()) return { problem: "it is not a regular file" };
+    if (uid !== undefined) {
+      if (st.uid !== uid) return { problem: `it is owned by uid ${st.uid}, not by you (${uid})` };
+      if ((st.mode & 0o022) !== 0) return { problem: `group or others can write it (mode ${(st.mode & 0o777).toString(8)}): run chmod go-w on it` };
+    }
+    return { text: await handle.readFile("utf8") };
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
