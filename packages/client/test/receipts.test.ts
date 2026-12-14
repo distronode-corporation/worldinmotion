@@ -526,8 +526,9 @@ describe("wim send", () => {
     expect((await w.history.query({ receipts: true })).at(-1)).toMatchObject({ text: "via the watch", receipts: [expect.objectContaining({ status: "delivered" })] });
   });
 
-  it("prints a receipt status it does not know as it is", () => {
+  it("prints a receipt status it does not know as it is, and a read as advisory", () => {
     expect(receiptLine("b@two", "read\u0007", "I")).toBe("b@two: read<U+0007>");
+    expect(receiptLine("b@two", "read", "I")).toBe("b@two: read (put in front of that session's agent; advisory, not proof that anyone acted on it)");
   });
 });
 

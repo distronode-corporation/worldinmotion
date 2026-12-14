@@ -1509,7 +1509,7 @@ export const SENT_MEANING: Readonly<Record<string, string>> = {
 /** The longest `wim send --wait`. */
 export const WAIT_MAX_MS = 3_600_000;
 
-/** One recipient's receipt for a person: what its client did with the message, never whether anyone read it. */
+/** One recipient's receipt for a person: what its client did with the message. `read` is advisory, never proof that a person read it. */
 export function receiptLine(to: string, status: string, id: string): string {
   switch (status) {
     case "delivered":
@@ -1520,6 +1520,8 @@ export function receiptLine(to: string, status: string, id: string): string {
       return `${to}: refused by that device's inbound policy`;
     case "expired":
       return `${to}: expired (no session took it within 24 hours)`;
+    case "read":
+      return `${to}: read (put in front of that session's agent; advisory, not proof that anyone acted on it)`;
     default:
       return `${to}: ${sanitizeForDisplay(status)}`;
   }

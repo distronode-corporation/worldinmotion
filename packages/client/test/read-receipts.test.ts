@@ -1,0 +1,211 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// Read receipts (SPEC section 7): a session sends `read` for a message addressed to it by name
+// once its text was put in front of its model (an `inbox` or `wait` result, or the Claude Code
+// plugin's turn, told by a `<id>.read` mark), once per id and only after `delivered`, and only to
+// a relay whose `ready` lists the feature. Room and `*` messages stay at delivered, a person's
+// `wim inbox` is not a read, and `read_receipts: false` in mesh.json stops the device sending any.
+// The sender records a read in history only: no spool item, no turn.
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { promises as fs } from "node:fs";
+import { join } from "node:path";
+import { ulid } from "@worldinmotion/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import type { MeshSession } from "../src/client.ts";
+import { deliveryNote } from "../src/history.ts";
+import { WimMcp } from "../src/mcp.ts";
+import { MeshFiles } from "../src/mesh.ts";
+import { itemName } from "../src/spool.ts";
+import { BY_HAND, FS, makeMesh, openSession, pass, RelayHarness, run, said, sessionOpts, sleep, term, until, type TestDevice } from "./helpers.ts";
+
+const cleanup: Array<() => Promise<unknown>> = [];
+afterEach(async () => {
+  for (const f of cleanup.splice(0).reverse()) await f().catch(() => undefined);
+});
+
+type Text = { content: Array<{ type: string; text: string }>; structuredContent?: Record<string, unknown> };
+const text = (r: Text): string => r.content.map((c) => c.text).join("\n");
+
+/** The reading session behind an MCP server, as Claude Code runs it, and a call that plays the model (or, for `_` ops, the plugin). */
+async function mcpOn(device: TestDevice, mesh: string, relay: RelayHarness, name = "reader") {
+  const server = new WimMcp({ channel: false, internalTools: true, version: "test", session: sessionOpts(device, mesh, relay, { name, kind: "claude-code", ...BY_HAND }) });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test", version: "1" });
+  await server.server.connect(b);
+  await client.connect(a);
+  cleanup.push(async () => {
+    await client.close();
+    await server.close();
+  });
+  let token: string | undefined;
+  const call = async (tool: string, args: Record<string, unknown> = {}): Promise<Text> => {
+    const wire = tool.startsWith("_") ? { name: "_internal", arguments: { op: tool.slice(1), args, ...(token === undefined ? {} : { token }) } } : { name: tool, arguments: args };
+    const r = (await client.callTool(wire, CallToolResultSchema)) as Text;
+    if (tool === "_hello" && typeof r.structuredContent?.["token"] === "string") token = r.structuredContent["token"] as string;
+    return r;
+  };
+  const link = (await call("_hello", { claudeSessionId: `claude-${name}` })).structuredContent!;
+  const s = server.current!;
+  return { server, call, link, s };
+}
+
+/** A sender on device one and a reader (an MCP session) on device two. */
+async function world(opts: { optOut?: boolean; relay?: RelayHarness } = {}) {
+  const relay = opts.relay ?? new RelayHarness();
+  const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+  if (opts.optOut === true) await new MeshFiles(devices[1]!.home.meshDir(mesh), FS).updateConfig((c) => ({ ...c, read_receipts: false }));
+  const sender = await openSession(devices[0]!, mesh, relay, { name: "sender" });
+  cleanup.push(() => sender.stop());
+  const reader = await mcpOn(devices[1]!, mesh, relay);
+  return { relay, mesh, devices, sender, reader };
+}
+
+/** The receipt statuses the sender's history holds for message `id`, oldest first. */
+async function statuses(sender: MeshSession, id: string): Promise<string[]> {
+  const entry = (await sender.history.query({ receipts: true })).find((e) => e.id === id);
+  return (entry?.receipts ?? []).map((r) => r.status);
+}
+
+/** The `read` receipt frames the clients sent the relay. */
+const readFrames = (relay: RelayHarness): Array<Record<string, unknown>> =>
+  relay.sentByClients.map((t) => JSON.parse(t) as Record<string, unknown>).filter((f) => f["t"] === "receipt" && f["status"] === "read");
+
+const unread = (s: MeshSession) => until(async () => (await s.spool.unread()).length > 0, undefined, "an unread item");
+
+describe("read receipts", () => {
+  it("an inbox result is a read: delivered first, then read, once per id; the sender records it and is not woken", async () => {
+    const { relay, sender, reader } = await world();
+    const sent = await sender.send("reader@two", "please look");
+    await unread(reader.s);
+    expect(text(await reader.call("inbox"))).toContain("please look");
+    await pass(reader.s);
+    await until(async () => (await statuses(sender, sent.id)).includes("read"), undefined, "the read receipt");
+    expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
+    // Asked again, and another pass: nothing more is sent for it.
+    expect(text(await reader.call("inbox"))).toBe("No unread items.");
+    await pass(reader.s);
+    await sleep(100);
+    expect(readFrames(relay)).toHaveLength(1);
+    expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
+    // History only: the sender's spool holds nothing, so no turn starts for it.
+    expect(await sender.spool.unread()).toEqual([]);
+    const entry = (await sender.history.query({ receipts: true })).find((e) => e.id === sent.id)!;
+    expect(deliveryNote(entry)).toBe("reader@two read: put in front of its agent (advisory, not proof that anyone acted on it)");
+  });
+
+  it("an inbox peek is a read too, sent only once the item is delivered", async () => {
+    const { relay, sender, reader } = await world();
+    const sent = await sender.send("reader@two", "peeked");
+    await unread(reader.s);
+    expect(text(await reader.call("inbox", { peek: true }))).toContain("peeked");
+    await pass(reader.s);
+    await sleep(100);
+    // Still unread on this side: nothing is delivered, so no read goes either.
+    expect(readFrames(relay)).toHaveLength(0);
+    expect(await statuses(sender, sent.id)).toEqual([]);
+    expect(text(await reader.call("inbox"))).toContain("peeked");
+    await until(async () => (await statuses(sender, sent.id)).length === 2, undefined, "both receipts");
+    expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
+    expect(readFrames(relay)).toHaveLength(1);
+  });
+
+  it("a wait result is a read", async () => {
+    const { sender, reader } = await world();
+    const sent = await sender.send("reader@two", "waited for");
+    expect(text(await reader.call("wait", { timeout_s: 3 }))).toContain("waited for");
+    await until(async () => (await statuses(sender, sent.id)).includes("read"), undefined, "the read receipt");
+    expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
+  });
+
+  it("room and * messages stay at delivered", async () => {
+    const { relay, sender, reader } = await world();
+    await reader.call("rooms", { action: "join", room: "#ops" });
+    await sender.joinRoom("#ops");
+    const room = await sender.send("#ops", "to the room");
+    const all = await sender.send("*", "to everyone");
+    await until(async () => (await reader.s.spool.unread()).length >= 2, undefined, "both items");
+    expect(text(await reader.call("inbox"))).toContain("to everyone");
+    await until(async () => (await statuses(sender, room.id)).length > 0 && (await statuses(sender, all.id)).length > 0, undefined, "the delivered receipts");
+    await pass(reader.s);
+    await sleep(100);
+    expect(await statuses(sender, room.id)).toEqual(["delivered"]);
+    expect(await statuses(sender, all.id)).toEqual(["delivered"]);
+    expect(readFrames(relay)).toHaveLength(0);
+  });
+
+  it("the plugin's mark for an item it handed into a turn is a read; a mark for any other id sends nothing", async () => {
+    const { relay, sender, reader } = await world();
+    const readDir = reader.link["read"];
+    expect(readDir).toBe(join(reader.s.files.dir, "read"));
+    const sent = await sender.send("reader@two", "for the turn");
+    await unread(reader.s);
+    const [item] = await reader.s.spool.unread();
+    // As the plugin does: the mark once the engine took the turn, then the cursor past the item.
+    await fs.writeFile(join(readDir as string, `${sent.id}.read`), "");
+    await fs.writeFile(join(reader.s.files.dir, "spool", "cursor"), itemName(item!.cursor));
+    await pass(reader.s);
+    await until(async () => (await statuses(sender, sent.id)).includes("read"), undefined, "the read receipt");
+    expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
+    expect(await fs.readdir(readDir as string)).toEqual([]);
+    // An id this session never had delivered to it: the mark is taken and nothing is sent.
+    await fs.writeFile(join(readDir as string, `${ulid()}.read`), "");
+    await pass(reader.s);
+    await pass(reader.s);
+    expect(await fs.readdir(readDir as string)).toEqual([]);
+    expect(readFrames(relay)).toHaveLength(1);
+  });
+
+  it("with read_receipts false in mesh.json, no read is sent and the plugin is given no read directory", async () => {
+    const { relay, sender, reader } = await world({ optOut: true });
+    expect(reader.link["read"]).toBeUndefined();
+    const sent = await sender.send("reader@two", "not told");
+    await unread(reader.s);
+    expect(text(await reader.call("inbox"))).toContain("not told");
+    await until(async () => (await statuses(sender, sent.id)).length > 0, undefined, "the delivered receipt");
+    await pass(reader.s);
+    await sleep(100);
+    expect(await statuses(sender, sent.id)).toEqual(["delivered"]);
+    expect(readFrames(relay)).toHaveLength(0);
+  });
+
+  it("a relay that does not list the feature gets no read receipt", async () => {
+    const relay = new RelayHarness();
+    // An older relay: its ready names no features.
+    relay.toClient = (t) => {
+      const f = JSON.parse(t) as Record<string, unknown>;
+      if (f["t"] !== "ready") return t;
+      delete f["features"];
+      return JSON.stringify(f);
+    };
+    const { sender, reader } = await world({ relay });
+    const sent = await sender.send("reader@two", "old relay");
+    await unread(reader.s);
+    expect(text(await reader.call("inbox"))).toContain("old relay");
+    await until(async () => (await statuses(sender, sent.id)).length > 0, undefined, "the delivered receipt");
+    await pass(reader.s);
+    await sleep(100);
+    expect(readFrames(relay)).toHaveLength(0);
+    expect(await statuses(sender, sent.id)).toEqual(["delivered"]);
+  });
+
+  it("a person's wim inbox printing an item is not a read", async () => {
+    const { relay, mesh, devices, sender } = await world();
+    const t = term(devices[1]!.root, relay);
+    expect(await run(t, "inbox")).toBe(0);
+    const sent = await sender.send(`cli@two`, "for the person");
+    expect(sent.results[0]!.status).toBe("queued");
+    const shown = term(devices[1]!.root, relay);
+    expect(await run(shown, "inbox")).toBe(0);
+    expect(said(shown)).toContain("for the person");
+    await until(async () => (await statuses(sender, sent.id)).length > 0, undefined, "the delivered receipt");
+    await sleep(100);
+    expect(await statuses(sender, sent.id)).toEqual(["delivered"]);
+    expect(readFrames(relay)).toHaveLength(0);
+    void mesh;
+  });
+});

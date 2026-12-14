@@ -12,7 +12,7 @@ import { covers, type Decision } from "./decisions.ts";
 import { expiredFeedLines } from "./feeds.ts";
 import { listFiles, writeAtomic, type FsEnv } from "./fsx.ts";
 import { HeldBox, type HeldItem, type Verdict } from "./held.ts";
-import { History, releasedFrame } from "./history.ts";
+import { directOf, History, releasedFrame } from "./history.ts";
 import { heldFeedLimits, type MeshConfig, type MeshFiles } from "./mesh.ts";
 import { readBreakerFile, savePauses } from "./pauses.ts";
 import { listSessions, SessionFiles } from "./session.ts";
@@ -89,7 +89,7 @@ class OfflineSession {
     const framed = item.ci === undefined ? releasedFrame(this.config, item.device, item.entry) : { rendered: item.rendered, relayed: true as const, informs: true as const };
     // In the spool before it leaves held/, as in a live session: if this stops in between, the
     // session's next process finds it delivered and only takes it out of held/.
-    await spool.write({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed });
+    await spool.write({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...(item.ci === undefined ? directOf(item.entry) : {}) });
     this.wrote = true;
     await this.box.markDelivered(item.id);
     await new History(this.files.historyPath, this.now).append(item.entry);

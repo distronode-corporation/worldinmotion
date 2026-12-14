@@ -205,6 +205,28 @@ describe.each(KINDS)("receipts and expiry (%s store)", (kind) => {
     expect(b.frame({ t: "receipt", id, to: b.address, status: "refused" })).toEqual([]);
   });
 
+  it("lists read receipts in ready, and forwards a read receipt only from an addressee, as any receipt", () => {
+    const w = world(kind, ["laptop", "server"]);
+    const a = new Client(w.h, w.members[0]!, "writer");
+    const b = new Client(w.h, w.members[1]!, "reviewer");
+    const root = w.root;
+    expect(a.connect().find((f) => f["t"] === "ready")).toMatchObject({ t: "ready", features: ["read"] });
+    b.connect();
+    const id = a.send([b.address])["id"] as string;
+    for (const c of [root, a, b]) c.conn.take();
+    b.frame({ t: "receipt", id, to: b.address, status: "delivered" });
+    b.frame({ t: "receipt", id, to: "spoof@admin", status: "read" });
+    expect(a.conn.take()).toEqual([
+      { t: "receipt", id, to: "reviewer@server", status: "delivered" },
+      { t: "receipt", id, to: "reviewer@server", status: "read" },
+    ]);
+    // Not an addressee, or no message the relay remembers: dropped without an answer.
+    root.conn.take();
+    expect(root.frame({ t: "receipt", id, to: root.address, status: "read" })).toEqual([]);
+    expect(b.frame({ t: "receipt", id: ulid(), to: b.address, status: "read" })).toEqual([]);
+    expect(a.conn.take()).toEqual([]);
+  });
+
   it("expires queued messages after 24 hours with an expired receipt to an online sender", () => {
     const { h, a, b } = pair(kind);
     h.drop(b.conn);

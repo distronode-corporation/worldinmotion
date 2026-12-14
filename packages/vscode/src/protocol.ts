@@ -71,7 +71,8 @@ export type LeaseRow = { name: string; holder: string; token: number; expires_at
 export type BreakerReason = "peer" | "total" | "pingpong";
 /** `until`: when the pause ends, from a client that reports it (0.1.9); else it lapses after an hour. */
 export type BreakerRow = { peer: string; reason?: BreakerReason; at: number; until?: number };
-export type ReceiptStatus = "delivered" | "held" | "refused" | "expired";
+/** `read` (2.0): the message was put in front of the recipient session's agent; advisory. */
+export type ReceiptStatus = "delivered" | "held" | "refused" | "expired" | "read";
 /** A device waiting to join (an admin device only): never its comparison code, which the person types. */
 /** `own` (from 0.2.0): the invite was made for one of the person's own devices, so admitting it trusts it. */
 export type JoinRow = { name: string; id: string; invite: string; at: number; exp: number; own?: boolean };
@@ -344,7 +345,7 @@ function event(o: Obj, type: string, at: number): WimEvent | undefined {
     case "message":
       return { type, at, message: messageRow(o) };
     case "receipt":
-      return { type, at, id: str(o, "id"), to: str(o, "to"), status: oneOf(o, "status", ["delivered", "held", "refused", "expired"]) };
+      return { type, at, id: str(o, "id"), to: str(o, "to"), status: oneOf(o, "status", ["delivered", "held", "refused", "expired", "read"]) };
     case "held":
       return { type, at, op: oneOf(o, "op", ["add", "remove"]), item: heldRow(o.item) };
     case "lease":

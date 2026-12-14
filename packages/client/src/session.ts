@@ -175,6 +175,10 @@ export class SessionFiles {
   get breakerPath(): string {
     return join(this.dir, "breaker.json");
   }
+  /** Read marks (`<id>.read`), left by the plugin for each item it handed into a turn (SPEC section 7). */
+  get readDir(): string {
+    return join(this.dir, "read");
+  }
   /** Dismiss marks for relayed items (`<id>.dismiss`), left by the plugin's pane. */
   get dismissDir(): string {
     return join(this.dir, "dismiss");

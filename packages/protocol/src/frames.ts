@@ -101,7 +101,12 @@ const receiptFields = {
   t: z.literal("receipt"),
   id: ulidSchema,
   to: sessionAddressSchema,
-  status: z.enum(["delivered", "held", "refused", "expired"]),
+  /**
+   * `read` (2.0): the message's text was put in front of the addressed session's model. A client
+   * sends it only to a relay that lists `read` in `ready.features`; an older client drops a frame
+   * with it as one that does not parse.
+   */
+  status: z.enum(["delivered", "held", "refused", "expired", "read"]),
 };
 
 
@@ -314,6 +319,12 @@ export const helloFrameSchema = z.looseObject({
   nonce: nonceSchema,
   at: timeSchema,
 });
+/**
+ * What this relay version does beyond the base protocol, listed in `ready.features` (SPEC section
+ * 8): `read`, it forwards `read` receipts (section 7). A relay that lists nothing predates them.
+ */
+export const RELAY_FEATURES = ["read"] as const;
+
 export const readyFrameSchema = z.looseObject({
   t: z.literal("ready"),
   sid: ulidSchema,
@@ -324,6 +335,8 @@ export const readyFrameSchema = z.looseObject({
   /** True when rosters exist between the client's pin and `roster`; walk them with `roster.get`. */
   more: z.boolean(),
   peers: z.array(peerSchema),
+  /** The relay's features (RELAY_FEATURES); a client ignores one it does not know. Absent from older relays. */
+  features: z.array(z.string().min(1).max(64)).max(64).optional(),
 });
 export const sentFrameSchema = z.looseObject({
   t: z.literal("sent"),

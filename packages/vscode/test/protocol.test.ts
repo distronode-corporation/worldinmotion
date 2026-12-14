@@ -189,7 +189,8 @@ describe("parseLine: events", () => {
 
   it("parses receipt and refuses an unknown status", () => {
     expect(ev({ type: "receipt", id: "m", to: "a@b", status: "delivered" })).toEqual({ type: "receipt", at: 5, id: "m", to: "a@b", status: "delivered" });
-    expect(invalid({ type: "receipt", id: "m", to: "a@b", status: "queued" })).toBe("receipt: status is not one of delivered, held, refused, expired");
+    expect(ev({ type: "receipt", id: "m", to: "a@b", status: "read" })).toEqual({ type: "receipt", at: 5, id: "m", to: "a@b", status: "read" });
+    expect(invalid({ type: "receipt", id: "m", to: "a@b", status: "queued" })).toBe("receipt: status is not one of delivered, held, refused, expired, read");
   });
 
   it("parses held add and remove", () => {

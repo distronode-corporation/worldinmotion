@@ -119,6 +119,11 @@ export type MeshConfig = {
   heldFeeds?: HeldFeedLimits;
   /** Peer cards: on (the directory's base name and branch), off, or `full` (the whole path). */
   share_cards: boolean | "full";
+  /**
+   * Read receipts (SPEC section 7): absent or true, this device's sessions send `read` for a direct
+   * message once its text was put in front of their agent; false, they send none.
+   */
+  read_receipts?: boolean;
   /** b64u SHA-256 of the relay certificate's SPKI, from the invite (revision 3b). */
   tls?: string;
   fork?: ForkState;
@@ -152,6 +157,7 @@ export function parseMeshConfig(raw: unknown, path: string): MeshConfig {
     breaker,
     ...(c.heldFeeds === undefined ? {} : { heldFeeds: heldFeedLimits(c) }),
     share_cards: c.share_cards === "full" ? "full" : c.share_cards !== false,
+    ...(c.read_receipts === false ? { read_receipts: false } : {}),
     ...(c.tls === undefined ? {} : { tls: c.tls }),
     ...(c.fork ? { fork: c.fork } : {}),
   };
