@@ -4,15 +4,20 @@
 
 name: CI failure notice
 
-# Sends one information-only worldinmotion notice when a run fails on the default branch: a
-# push run of a workflow listed below, or any `Release` run that is not a pull request
-# check. Pull request, merge queue and scheduled runs of the other workflows send nothing, and
-# neither does a success. The notice is proven with this job's own ID token, so there is no
-# secret, and it never fails or retries anything. The worldinmotion action is pinned by commit;
-# it runs the client bundle committed at that commit and downloads nothing at run time.
+# Sends one information-only worldinmotion notice when one of these runs fails: a push run on
+# the default branch of a workflow listed below, or a `Release` run on any branch and from
+# any event (a tag push, a dispatch, a schedule) other than a pull request or merge queue
+# check. A success sends nothing, and neither does any other run of the other workflows (pull
+# request, merge queue, scheduled or dispatched). The notice is proven with this job's own ID
+# token, so there is no secret, and the job never fails or retries anything. The worldinmotion
+# action is pinned by commit; it runs the client bundle committed at that commit and downloads
+# nothing at run time.
 #
-# The receiving device accepts the notice only because its owner allowed this repository, this
-# workflow file (`wim-notify.yml`), the default branch and the `workflow_run` event there.
+# Where it goes comes from two Actions variables: WIM_CI_RECIPIENT, the `wimci1_` code that
+# `wim ci allow github` printed on the receiving device (not a secret), and WIM_CI_TO, the
+# receiving session. While either is unset the action logs a warning and sends nothing. The
+# device accepts the notice only because its owner allowed this repository, this workflow file
+# (`wim-notify.yml`), the default branch and the `workflow_run` event there.
 on:
   # zizmor: ignore[dangerous-triggers] the job checks out nothing, runs no code from the run it
   # reports on, holds no secret and only an ID token, and passes the run's fields to the action
@@ -52,9 +57,8 @@ jobs:
           egress-policy: audit
       - uses: distronode-corporation/worldinmotion/packaging/github-action@92120e84584755cadd37a95bc491c0e288af2db1 # v1.2.1
         with:
-          # The recipient code names the receiving device and its relay; it is not a secret.
-          recipient: wimci1_eyJtZXNoIjoiN1RuUjczRTQ3NGUzT1pXbk5GQ1QxdyIsInJlbGF5Ijoid3NzOi8vd29ybGRpbm1vdGlvbi5kaXN0cm9ub2RlLmNvbSIsInNpZ24iOiIzOUgwNi1hMDZybXJOQURxTDZjYTJCTFJuc2lpODIzelpaUVU3R2FLUVlVIn0
-          to: imac-coordinator
+          recipient: ${{ vars.WIM_CI_RECIPIENT }}
+          to: ${{ vars.WIM_CI_TO }}
           text: >-
             ${{ github.repository }}: ${{ github.event.workflow_run.name }}
             ${{ github.event.workflow_run.event }} run on ${{ github.event.workflow_run.head_branch }}
