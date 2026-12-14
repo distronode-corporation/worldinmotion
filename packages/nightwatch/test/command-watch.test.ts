@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { selfSignedCert } from "@worldinmotion/relay-node";
 import { describe, expect, it } from "vitest";
-import { nightWatch, type NightWatchDeps, type NightWatchFlags } from "../src/command.ts";
+import { HEARTBEAT_TOKEN_MISSING, nightWatch, type NightWatchDeps, type NightWatchFlags } from "../src/command.ts";
 import { readCapability } from "../src/local.ts";
 import type { RunProgram } from "../src/secrets.ts";
 import { emptyState, writeState, type Incident } from "../src/state.ts";
@@ -167,6 +167,12 @@ describe("run", () => {
     expect(s.said().some((l) => l.startsWith("secret BEAT: from env (len=20"))).toBe(true);
     expect(s.said()).toContain("heartbeat failed: TypeError: refused with [redacted]");
     expect(s.out.join("\n")).not.toContain(token);
+    // A token no source holds: one warning, and the run goes on without pushing.
+    const m = setup({ config: { heartbeat: { url: "https://metrics.example/v1/metrics", tokenSecret: "BEAT", instance: "host-a" } }, scenarios: [] });
+    expect(await nightWatch(["run", "nw.json"], { ...F, once: true }, m.deps)).toBe(0);
+    expect(m.said().filter((l) => l.startsWith("warning:"))).toEqual([HEARTBEAT_TOKEN_MISSING]);
+    expect(m.said()).toContain("secret BEAT: not in env");
+    expect(m.fetched).not.toContain("https://metrics.example/v1/metrics");
     // A dry run never sends it, so it does not need the token either.
     const d = setup({ config: { heartbeat: { url: "https://metrics.example/v1/metrics", tokenSecret: "BEAT", instance: "host-a" } } });
     expect(await nightWatch(["run", "nw.json"], { ...F, once: true, dryRun: true }, d.deps)).toBe(0);

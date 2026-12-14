@@ -94643,6 +94643,7 @@ var Usage = class extends Refused {
 };
 var Failed = class extends Error {
 };
+var HEARTBEAT_TOKEN_MISSING = "warning: heartbeat token missing; not pushing heartbeats. Once the monitoring side's heartbeat-missing alert is live, its never-existed case fires, so the dead-man check still catches this.";
 async function nightWatch(positional2, flags, deps) {
   const redactor3 = new Redactor();
   const log3 = Object.assign((msg) => deps.out(`${new Date(deps.now()).toISOString().replace(/\.\d{3}Z$/, "Z")} night-watch: ${redactor3.apply(msg)}`), {
@@ -94842,8 +94843,18 @@ async function runWatch(config2, configPath2, flags, deps, log3) {
   try {
     const get2 = await secretGetter(config2, deps, log3);
     const secrets = /* @__PURE__ */ new Map();
-    const names2 = [...config2.sources.flatMap((s3) => s3.type === "alertmanager-webhook" ? [s3.tokenSecret] : s3.bearerSecret === void 0 ? [] : [s3.bearerSecret]), ...config2.health === void 0 ? [] : [config2.health.pingUrlSecret], ...config2.heartbeat === void 0 || flags.dryRun ? [] : [config2.heartbeat.tokenSecret]];
+    const names2 = [...config2.sources.flatMap((s3) => s3.type === "alertmanager-webhook" ? [s3.tokenSecret] : s3.bearerSecret === void 0 ? [] : [s3.bearerSecret]), ...config2.health === void 0 ? [] : [config2.health.pingUrlSecret]];
     for (const n3 of names2) if (!secrets.has(n3)) secrets.set(n3, await get2(n3));
+    let watchConfig = config2;
+    if (config2.heartbeat !== void 0 && !flags.dryRun) {
+      try {
+        secrets.set(config2.heartbeat.tokenSecret, await get2(config2.heartbeat.tokenSecret));
+      } catch {
+        log3(HEARTBEAT_TOKEN_MISSING);
+        watchConfig = { ...config2 };
+        delete watchConfig.heartbeat;
+      }
+    }
     let phone;
     if (flags.dryRun) log3("dry run: pages are logged, never placed; no provider request is made");
     else {
@@ -94877,7 +94888,7 @@ async function runWatch(config2, configPath2, flags, deps, log3) {
     const { state: state2, problem: problem2 } = await readState(stateDir);
     if (problem2 !== void 0) log3(problem2);
     watcher = new Watcher({
-      config: config2,
+      config: watchConfig,
       configPath: configPath2,
       stateDir,
       state: state2,
