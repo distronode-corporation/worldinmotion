@@ -13,6 +13,13 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An intermittent VS Code extension test** (#276's read-count test) read the status bar as soon
+  as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
+  still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
+  @distronode-com in #302.
+
 ## [1.2.1] - 2026-12-12
 
 1.2.1 lets you forget sessions and devices that are gone for good, so they stop cluttering every
