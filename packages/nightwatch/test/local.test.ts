@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -174,6 +174,16 @@ describe("takeDrops", () => {
     expect(readFileSync(join(dir, "in", `${id}.taken`), "utf8")).toBe("turn 2000\n");
     expect(JSON.parse(readFileSync(join(dir, "turns.json"), "utf8"))).toEqual([2000]);
     expect((await take(dir, "oncall", 2001)).taken).toEqual([]);
+  });
+
+  it("claims and counts a drop before spooling it, so a failed spool never delivers it twice", async () => {
+    const dir = await granted();
+    const id = await dropOne(dir, 1000);
+    await expect(takeDrops(dir, "oncall", 2000, () => Promise.reject(new Error("spool full")))).rejects.toThrow("spool full");
+    expect(readdirSync(join(dir, "in"))).toEqual([]);
+    expect(JSON.parse(readFileSync(join(dir, "turns.json"), "utf8"))).toEqual([2000]);
+    expect((await take(dir, "oncall", 2001)).taken).toEqual([]);
+    expect(existsSync(join(dir, "in", `${id}.taken`))).toBe(false);
   });
 
   it("holds quiet: no grant, a bad MAC, another session, stale or future, past each limit", async () => {

@@ -244,13 +244,16 @@ export async function takeDrops(dir: string, name: string, now: number, spool: (
     const quiet = why !== undefined;
     const boundary = random(9).toString("hex");
     const rendered = quiet ? `${renderWatch(body, boundary)}\n(Held quiet: ${why}. Night watch phones the person instead.)` : renderWatch(body, boundary);
-    await spool({ id: body.id, rendered, quiet, ...(quiet ? { why: why! } : {}) });
+    // Claimed and counted before it is spooled, so a pass that fails partway never spools it twice
+    // or spends a turn it did not count. A drop spooled with no receipt reads as "none" to the
+    // deliverer, which then phones as if no session took it.
+    await remove(path);
     if (!quiet) {
       turns = [...turns, now];
       await writeAtomic(join(dir, "turns.json"), `${JSON.stringify(turns)}\n`);
     }
+    await spool({ id: body.id, rendered, quiet, ...(quiet ? { why: why! } : {}) });
     await writeAtomic(join(inDir, `${body.id}.taken`), `${quiet ? "quiet" : "turn"} ${now}\n`);
-    await remove(path);
     logs.push(`wim: night watch: drop ${body.id} ${quiet ? `held quiet (${why})` : "started a turn"}`);
   }
   return logs;
