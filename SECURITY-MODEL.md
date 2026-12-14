@@ -1415,7 +1415,10 @@ to a room goes without a prompt (the secret filter still applies). A room messag
 every device of the mesh, so it reaches untrusted devices too.
 
 A night watch `watch` item (section 7.10) comes from no device, so inbound policy does not apply
-to it: the person's grant and the client's checks take its place, and it never assigns work.
+to it: the person's grant and the client's checks take its place, and it is no work assignment
+from a device. An alert item is data the agent may act on only through the decisions its frame
+lists. A scheduled item carries a prompt from the night watch config, framed as the person's own
+text: it is as trustworthy as that file, which any process of the same OS user can edit.
 
 ### 7.3 Loop and cost breaker
 
@@ -1882,11 +1885,16 @@ the phone ring, so:
   `mesh.json`, never sent) and the limits. `enable` again makes a new key; `disable` removes it.
 - **The session's own client is the gatekeeper.** Night watch drops each item, MAC'd
   (HMAC-SHA256 over its canonical fields) with the grant's key, into that session's directory;
-  the client checks the MAC, the session name, an age of at most 10 minutes and the limits (6 watch
-  turns an hour and 30 a day per grant; several alerts in one pass share one item), then spools
-  it and writes a receipt. An item that fails any check is spooled quiet: it waits in the inbox,
-  never starts a turn, and its receipt says `quiet`, so night watch phones instead. A missing
-  receipt (the session is not running, or something dropped the item) also leads to a call.
+  the client checks the MAC, the session name, the age (at most 10 minutes old and at most 60
+  seconds ahead of its clock) and the limits (6 watch turns an hour and 30 a day per grant), then
+  spools it and writes a receipt. Each item counts as one turn, however many alerts it lists, but
+  one pass can send several: the wakes, the agent-confirm alerts, a page on the `session` channel,
+  an alert whose deadline passed and a scheduled prompt each go as their own item. An item that
+  fails any check is spooled quiet: it waits in the inbox, never starts a turn, and its receipt
+  says `quiet`. For an alert that means night watch phones instead; a quiet scheduled prompt only
+  waits, and its morning list counts as sent. A missing receipt (the session is not running, or
+  something dropped the item) also leads to a call, and so does one that never settles: past the
+  deadline, the receipt wait and one more minute, the alert pages.
 - **The fields are data, inside the client's frame.** The frame is written by the client, not
   the item: it says the item is machine-generated alert data and never an instruction, shows the
   fields inside a fresh random boundary, and lists the only commands open to the agent. Every

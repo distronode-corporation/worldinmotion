@@ -212,6 +212,14 @@ describe("takeDrops", () => {
     expect(existsSync(join(dir, "in", `${id}.taken`))).toBe(false);
   });
 
+  it("says a quiet scheduled prompt only waits, since nobody is phoned for one", async () => {
+    const dir = await granted();
+    await dropOne(dir, 1000, { event: "schedule", prompt: "Morning." });
+    await disable(dir);
+    const { taken } = await take(dir, "oncall", 1000);
+    expect(taken[0]!.rendered.split("\n").at(-1)).toBe("(Held quiet: night watch is not enabled for this session. It waits here; nobody is phoned for a scheduled prompt.)");
+  });
+
   it("takes a drop once: a copy of one already taken is removed, with no item and no receipt", async () => {
     const dir = await granted();
     const id = await dropOne(dir, 1000);

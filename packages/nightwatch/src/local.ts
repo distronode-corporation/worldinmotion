@@ -274,7 +274,9 @@ export async function takeDrops(dir: string, name: string, now: number, spool: (
     else if (turns.length >= cap.perDay) why = `the limit of ${cap.perDay} watch turns a day is reached`;
     const quiet = why !== undefined;
     const boundary = random(9).toString("hex");
-    const rendered = quiet ? `${renderWatch(body, boundary)}\n(Held quiet: ${why}. Night watch phones the person instead.)` : renderWatch(body, boundary);
+    // A quiet alert item is followed by a call; a quiet scheduled prompt only waits in the inbox.
+    const after = body.event === "schedule" ? "It waits here; nobody is phoned for a scheduled prompt." : "Night watch phones the person instead.";
+    const rendered = quiet ? `${renderWatch(body, boundary)}\n(Held quiet: ${why}. ${after})` : renderWatch(body, boundary);
     // Claimed and counted before it is spooled, so a pass that fails partway never spools it twice
     // or spends a turn it did not count. A drop spooled with no receipt reads as "none" to the
     // deliverer, which then phones as if no session took it.
