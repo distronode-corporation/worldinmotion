@@ -19,6 +19,11 @@ body line with a bracket.
   BOM, bidi, C0, C1, tag or lone-surrogate characters, or in NFC or NFD form, is saved under the
   message id and only `[A-Za-z0-9._-]`, as the file system lists it. This already held on main
   (`safeFileName`); the test keeps it so. By @distronode-com in #304.
+### Documentation
+
+- **The agent deployment guide** (`packages/agent/docs/deploy.md`) installs
+  `@anthropic-ai/claude-agent-sdk@0.3.337`, the version the agent package pins since #285; it
+  still named 0.3.332. A test now holds the guide to the pin. By @distronode-com in #301.
 
 ## [1.2.1] - 2026-12-12
 
