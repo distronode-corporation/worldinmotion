@@ -203,7 +203,8 @@ matcher and the shape:
   times, or `a?` twenty times then `a` twenty times, is refused; `.*-?.*` and `.{0,1024}.*x` are not);
 - lookarounds, backreferences and group modifiers such as `(?i:...)`, which Prometheus's RE2
   does not support either;
-- groups nested more than 32 deep.
+- groups nested more than 32 deep;
+- an unbalanced parenthesis: the check reads the whole pattern, and a stray `)` is refused.
 
 A regular expression is matched against at most the first 4096 characters of a value, and every
 source already cuts label values to 128 characters. On a 128-character value, every shape the

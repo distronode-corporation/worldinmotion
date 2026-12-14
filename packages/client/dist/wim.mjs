@@ -92985,6 +92985,7 @@ var Shape = class {
   }
   check() {
     this.alternation();
+    if (this.i !== this.re.length) throw new Refused("it has an unbalanced parenthesis");
     if (this.unbounded > UNBOUNDED_MAX) throw new Refused(`it has ${this.unbounded} unbounded repeats (*, + or {n,}), and at most ${UNBOUNDED_MAX} are allowed`);
     if (this.ways * this.atoms > CHOICES_MAX || this.ways * (MATCH_VALUE_MAX + 1) ** this.unbounded > WAYS_MAX) throw new Refused("it has too many ways to match one value (optional parts, ranges and alternatives that overlap, beside its unbounded repeats)");
   }

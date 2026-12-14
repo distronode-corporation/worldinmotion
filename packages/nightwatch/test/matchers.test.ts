@@ -58,6 +58,10 @@ describe("matches", () => {
     for (const re of ["\\d+-\\w+", "\\p{L}+x", "(?:\\cJ|\\cK)+", "(?:\\ud83d\\ude00|\\u{1F601})+"]) expect(regexRisk(re), re).toBeUndefined();
     for (const re of ["(?:\\cJ|\\n)+", "(?:\\ud83d\\ude00|\\u{1F600})+"]) expect(regexRisk(re), re).toMatch(/^it repeats an alternation/);
     expect(regexRisk("(?i:a)")).toBe("it uses a group modifier, which Prometheus's RE2 does not support");
+    // A stray `)` would close the anchored wrapper; nothing after it may go unread.
+    for (const re of ["x)|(a|a)+$|(?:x", "x)|(\\w|\\d)+$|(?:x", "a)", "(a))(b"]) expect(regexRisk(re), re).toBe("it has an unbalanced parenthesis");
+    // The same as whole matchers, as a config holds them: refused when the config is read.
+    for (const m of ['l=~"x)|(a|a)+$|(?:x"', 'l=~"x)|(\\\\w|\\\\d)+$|(?:x"']) expect(() => parseMatcher(m), m).toThrow(`${JSON.stringify(m)}: the regular expression is refused: it has an unbalanced parenthesis`);
     // Deep nesting is refused before the check's recursion could overflow the stack (3000 levels did).
     const nest = (n: number): string => "(".repeat(n) + "a" + ")".repeat(n);
     expect(regexRisk(nest(DEPTH_MAX))).toBeUndefined();
