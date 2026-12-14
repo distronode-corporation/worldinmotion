@@ -2989,8 +2989,9 @@ export class MeshSession extends EventEmitter {
       ...(missing.length > 0 ? { ...(unprotected.length > 0 ? { unprotected } : {}), no_prekey: missing.map(name) } : {}),
     };
     // Where the relay put it for each recipient (routed or queued), so history can say so until a
-    // receipt comes, and each address no device answers to (unknown, never sent on).
-    return this.history.append(this.sentEntry(id, routed.join(","), frame.at, [...out.local, ...sent.results], text, opts))
+    // receipt comes, and each address no device answers to (unknown, never sent on), so `peer` names
+    // every requested address and a filter on one of them finds the send.
+    return this.history.append(this.sentEntry(id, [...out.local.map((r) => r.to), ...routed].join(","), frame.at, [...out.local, ...sent.results], text, opts))
       // Bookkeeping only: the relay took the message, so a failure here never fails the send (a
       // caller that read it as one would send again, as `wim alerts` retries do).
       .catch((e: unknown) => this.log(`wim: history: ${(e as Error).message}`))
