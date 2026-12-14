@@ -308,6 +308,13 @@ describe("the state directory", () => {
     expect(readdirSync(s.stateDir)).toEqual([]);
   });
 
+  it("is refused when another uid owns it, on every platform", async () => {
+    const s = setup();
+    mkdirSync(s.stateDir, { recursive: true, mode: 0o700 });
+    expect(await nightWatch(["status", "nw.json"], F, { ...s.deps, uid: 4242 })).toBe(2);
+    expect(s.err.at(-1)).toMatch(new RegExp(`^wim night-watch: the state directory .+ is refused: it is owned by uid \\d+, not by you \\(4242\\)$`));
+  });
+
   it("is used as it is where modes are not access control (no uid)", async () => {
     const s = setup();
     mkdirSync(s.stateDir, { recursive: true, mode: 0o777 });
