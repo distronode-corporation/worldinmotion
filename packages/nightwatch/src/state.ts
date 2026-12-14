@@ -33,8 +33,15 @@ const Incident = z.strictObject({
   lastSeen: z.number(),
   firing: z.boolean(),
   status: z.enum(STATUSES),
-  /** An agent-confirm incident a session took: phoned at this time unless decided first. */
+  /** When it is phoned unless decided first: an agent-confirm incident handed to the session, or one a restart found unfinished. */
   deadline: z.number().optional(),
+  /** Successful reads of its source in a row that did not hold it, and since when; it resolves after RESOLVE_READS and RESOLVE_MS. */
+  missing: z.number().optional(),
+  missingSince: z.number().optional(),
+  /** When it stopped firing; a re-fire within the source's re-arm time is the same incident. */
+  clearedAt: z.number().optional(),
+  /** It went to the morning list because it cleared before anyone decided; a re-fire asks the session again. */
+  autoListed: z.boolean().optional(),
   /** Who closed it, and how: "phone", "person", "agent". */
   by: z.string().optional(),
   since: z.number().optional(),

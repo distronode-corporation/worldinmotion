@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { dueDate, inWindow } from "./clock.ts";
 import type { Channel, Config } from "./config.ts";
 import { compileRules } from "./config.ts";
-import { escalate, ProviderError, sanitizeSummary, type PhoneProvider } from "./escalate.ts";
+import { escalate, Interrupted, ProviderError, sanitizeSummary, type PhoneProvider } from "./escalate.ts";
 import { ENTRIES_MAX, type Receipt, type WatchDraft, type WatchEntry, type WatchEvent } from "./local.ts";
 import { classify, type Alert, type AlertClass, type Rule } from "./matchers.ts";
 import { normalize, pollHttpJson, pollPrometheus, SourceError, type WebhookSet } from "./sources.ts";
@@ -22,6 +22,10 @@ import { FORGET_MS, MORNING_MAX, takeDecisions, writeState, type Decision, type 
 export const SOURCE_DOWN = "NightWatchSourceDown";
 /** The health ping's limit, in ms. */
 export const PING_TIMEOUT_MS = 10_000;
+/** An alert that stops showing resolves only after this many successful reads of its source without it... */
+export const RESOLVE_READS = 3;
+/** ...spanning at least this long, so one poll that misses it (a flap, a slow rule) does not close it. */
+export const RESOLVE_MS = 5 * 60_000;
 
 export type WatcherDeps = {
   config: Config;
@@ -46,9 +50,21 @@ export type WatcherDeps = {
 type Fresh = { incident: Incident; cls: Exclude<AlertClass, "ignore"> };
 
 const CLOSED: ReadonlySet<string> = new Set(["acked", "demoted", "listed", "ignored"]);
+/**
+ * The statuses a stop (a restart, SIGTERM, a crash) can leave half done: the session's receipt or
+ * the call was still under way. `open` is not one: it never outlives the pass that set it.
+ */
+const UNFINISHED: ReadonlySet<string> = new Set(["confirming", "paging"]);
 
 /** An alert name the watch item accepts: other characters become `_`, cut to 64. */
 export const itemName = (name: string): string => name.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) || "unnamed";
+
+/** The answer, when it holds the source's heartbeat alert (or the source names none); a SourceError otherwise. */
+function withHeartbeat(alerts: Alert[], heartbeat: string | undefined): Alert[] {
+  // An answer without the always-firing alert is from a source that stopped evaluating: it would read as all clear.
+  if (heartbeat === undefined || alerts.some((a) => a.name === heartbeat)) return alerts;
+  throw new SourceError(`the heartbeat alert ${heartbeat} is not firing`);
+}
 
 export class Watcher {
   readonly state: State;
@@ -66,6 +82,14 @@ export class Watcher {
     this.d = d;
     this.state = d.state;
     this.rules = compileRules(d.config);
+    // Nothing is in flight in a new watcher, so an unfinished incident would never be paged: page it on the first pass.
+    const now = d.now();
+    for (const inc of Object.values(this.state.incidents)) {
+      if (!UNFINISHED.has(inc.status)) continue;
+      d.log(`incident ${inc.id}: still ${inc.status} when the watcher last stopped; paging on the first pass`);
+      inc.status = "waiting";
+      inc.deadline = now;
+    }
   }
 
   /** One pass. Pages and deliveries it starts run on; `idle()` waits for them. */
@@ -83,7 +107,7 @@ export class Watcher {
       st.firing = answer.length;
       const keys = new Set(answer.map((a) => a.key));
       for (const inc of Object.values(this.state.incidents)) {
-        if (inc.source === s.name && inc.firing && !keys.has(inc.key)) this.resolve(inc);
+        if (inc.source === s.name && inc.firing && !keys.has(inc.key)) this.miss(inc, now);
       }
       for (const alert of answer) {
         const c = classify(this.rules, alert);
@@ -103,7 +127,7 @@ export class Watcher {
     for (const inc of Object.values(this.state.incidents)) {
       if (inc.status === "waiting" && now >= inc.deadline!) {
         this.d.log(`incident ${inc.id}: no decision by the deadline; paging`);
-        this.page(this.channel("agent-confirm", now), [inc], now);
+        this.page(this.channel(inc.class === "wake" ? "wake" : "agent-confirm", now), [inc], now);
       }
     }
     this.schedules(now);
@@ -132,9 +156,9 @@ export class Watcher {
     if (s.type === "alertmanager-webhook") return this.d.webhooks.get(s.name)!.current(now);
     if (now < (this.due.get(s.name) ?? 0)) return undefined;
     this.due.set(s.name, now + s.intervalSeconds * 1000);
-    const deps = { fetch: this.d.fetch, secret: this.d.secret };
+    const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log };
     try {
-      return s.type === "prometheus" ? await pollPrometheus(s.name, s.url, s.bearerSecret, deps) : await pollHttpJson(s, deps);
+      return withHeartbeat(s.type === "prometheus" ? await pollPrometheus(s.name, s.url, s.bearerSecret, deps) : await pollHttpJson(s, deps), s.heartbeat);
     } catch (error) {
       // The pollers turn every transport and parse failure into a SourceError; anything else is a bug and stops the run.
       if (!(error instanceof SourceError)) throw error;
@@ -151,7 +175,11 @@ export class Watcher {
     }
   }
 
-  /** Records a sighting. Returns the incident when it is new (or a re-fire past the dedupe window) and needs action. */
+  /**
+   * Records a sighting. Returns the incident when it needs action: a new alert, one that fires again
+   * after it cleared and the re-arm time passed (a new incident), or one that cleared before the
+   * session decided and fires again within the re-arm time (back to the session).
+   */
   private see(alert: Alert, cls: AlertClass, now: number): Fresh | undefined {
     if (cls === "ignore") {
       if (!this.ignoredKeys.has(alert.key)) {
@@ -161,11 +189,23 @@ export class Watcher {
       return undefined;
     }
     const old = this.state.incidents[alert.key];
-    if (old !== undefined && now - old.lastSeen <= this.d.config.dedupeHours * 3_600_000) {
+    // Missing for RESOLVE_MS, however few reads saw it missing (a source that was down meanwhile): it cleared back then.
+    if (old?.missingSince !== undefined && now - old.missingSince >= RESOLVE_MS) this.resolve(old, old.missingSince);
+    // While it fires, a sighting is the same incident (up to dedupeHours across a gap in the reads);
+    // once it has cleared, only within the re-arm time: a cleared wake that fires again phones again.
+    if (old !== undefined && (old.firing ? now - old.lastSeen <= this.d.config.dedupeHours * 3_600_000 : now - old.clearedAt! <= this.d.config.rearmMinutes * 60_000)) {
+      const refired = !old.firing;
       old.lastSeen = now;
       old.firing = true;
       old.summary = alert.summary;
-      return undefined;
+      delete old.missing;
+      delete old.missingSince;
+      delete old.clearedAt;
+      if (!refired || old.autoListed !== true) return undefined;
+      delete old.autoListed;
+      this.state.morning = this.state.morning.filter((m) => m.id !== old.id);
+      this.d.log(`incident ${old.id}: fires again before anyone decided; back to the session`);
+      return { incident: old, cls: old.class };
     }
     const incident: Incident = {
       id: createHash("sha256").update(`${alert.key}:${now}`).digest("hex").slice(0, 10),
@@ -188,11 +228,26 @@ export class Watcher {
     return { incident, cls };
   }
 
-  private resolve(inc: Incident): void {
+  /** A successful read of its source without it: it resolves after RESOLVE_READS such reads over RESOLVE_MS. */
+  private miss(inc: Incident, now: number): void {
+    // The source answering is what resolves its own down alert.
+    if (inc.name === SOURCE_DOWN) return this.resolve(inc, now);
+    inc.missing = (inc.missing ?? 0) + 1;
+    inc.missingSince ??= now;
+    if (inc.missing >= RESOLVE_READS && now - inc.missingSince >= RESOLVE_MS) this.resolve(inc, now);
+  }
+
+  private resolve(inc: Incident, now: number): void {
     inc.firing = false;
+    inc.clearedAt = now;
+    delete inc.missing;
+    delete inc.missingSince;
     this.d.log(`incident ${inc.id}: resolved at the source`);
     // An agent-confirm alert that clears before anyone decides is not worth a call: it waits for the morning.
-    if (inc.status === "confirming" || inc.status === "waiting") this.list(inc, this.d.now());
+    if (inc.class === "agent-confirm" && (inc.status === "confirming" || inc.status === "waiting")) {
+      this.list(inc, now);
+      inc.autoListed = true;
+    }
   }
 
   private list(inc: Incident, now: number): void {
@@ -246,9 +301,12 @@ export class Watcher {
       return;
     }
     const deadline = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 60_000;
-    for (const inc of incidents) inc.status = "confirming";
+    for (const inc of incidents) {
+      inc.status = "confirming";
+      inc.deadline = deadline;
+    }
     this.background(
-      deliver(this.draft("alert", incidents, deadline)).then((receipt) => {
+      this.drop(incidents, deadline).then((receipt) => {
         // A decision may have closed some while the drop waited.
         const open = incidents.filter((i) => i.status === "confirming");
         if (open.length === 0) return;
@@ -264,6 +322,14 @@ export class Watcher {
         this.page(this.channel("agent-confirm", this.d.now()), open, this.d.now());
       }),
     );
+  }
+
+  /** Drops a watch item for the session; a drop that fails (a full disk, say) is a receipt of `none`, so the caller phones. */
+  private drop(incidents: readonly Incident[], deadline?: number): Promise<Receipt> {
+    return this.d.deliver!(this.draft("alert", incidents, deadline)).catch((error: unknown): Receipt => {
+      this.d.log(`the watch item for the session could not be dropped: ${(error as Error).message}`);
+      return "none";
+    });
   }
 
   /** Pages for `incidents`. While a call runs, new incidents ride on it. */
@@ -282,17 +348,28 @@ export class Watcher {
     this.stopRequested = false;
     const summary = sanitizeSummary(incidents.length === 1 ? `${incidents[0]!.name}. ${incidents[0]!.summary}` : `${incidents.length} alerts: ${incidents.map((i) => i.name).join(", ")}`);
     this.background(
-      this.sendPage(channel, summary, incidents).then((outcome) => {
-        const acked = outcome === "acknowledged";
-        for (const inc of Object.values(this.state.incidents)) {
-          if (!ids.has(inc.id) || inc.status !== "paging") continue;
-          inc.status = acked ? "acked" : "paged";
-          if (acked) inc.by = this.stopRequested ? "person" : "phone";
-        }
-        this.state.lastPage = { at: now, outcome };
-        this.paging = undefined;
-      }),
+      this.sendPage(channel, summary, incidents).then(
+        (outcome) => this.settle(ids, now, outcome),
+        (error: unknown) => {
+          // Interrupted: the run is stopping mid-page, so its incidents stay `paging` and the next run pages them again.
+          this.settle(ids, now, error instanceof Interrupted ? undefined : "failed");
+          throw error;
+        },
+      ),
     );
+  }
+
+  /** Ends a page, whichever way it went: the next page may start; `outcome` undefined leaves its incidents unfinished. */
+  private settle(ids: ReadonlySet<string>, at: number, outcome: string | undefined): void {
+    this.paging = undefined;
+    if (outcome === undefined) return;
+    const acked = outcome === "acknowledged";
+    for (const inc of Object.values(this.state.incidents)) {
+      if (!ids.has(inc.id) || inc.status !== "paging") continue;
+      inc.status = acked ? "acked" : "paged";
+      if (acked) inc.by = this.stopRequested ? "person" : "phone";
+    }
+    this.state.lastPage = { at, outcome };
   }
 
   /** How the page ended: acknowledged, delivered (a text or a session turn), unacknowledged, failed or dry-run. */
@@ -306,7 +383,7 @@ export class Watcher {
     const smsFrom = p.smsFrom ?? p.from;
     const message = sanitizeSummary(p.message);
     if (channel === "session") {
-      const receipt = this.d.deliver === undefined ? "none" : await this.d.deliver(this.draft("alert", incidents));
+      const receipt = this.d.deliver === undefined ? "none" : await this.drop(incidents);
       if (receipt === "turn") return "delivered";
       this.d.log(`the session did not take the page (receipt ${receipt}); calling instead`);
     }
@@ -337,6 +414,11 @@ export class Watcher {
     const inc = Object.values(this.state.incidents).find((i) => i.id === d.id);
     const say = (msg: string): void => this.d.log(`decision ${d.action} ${d.id} by ${d.by}: ${msg}`);
     if (inc === undefined) return say("no such incident");
+    // The person's escalate reopens even a closed incident: a demote or ack (an agent's, or an earlier one) never stands in the person's way.
+    if (d.action === "escalate" && d.by === "person" && CLOSED.has(inc.status)) {
+      say(`was ${inc.status}; paging now`);
+      return this.page(this.channel("wake", now), [inc], now);
+    }
     if (CLOSED.has(inc.status)) return say(`already ${inc.status}`);
     if (d.action === "escalate") {
       if (inc.status === "paging" || inc.status === "paged") return say("already paged");

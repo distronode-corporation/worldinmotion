@@ -6354,8 +6354,8 @@ var init_poller = __esm({
         return maxDelayMs;
       }
       const delay4 = minDelayMs * 2 ** (attempt - 1);
-      const capped = Math.min(delay4, maxDelayMs);
-      const waitFor2 = randomInRange(minDelayMs, capped);
+      const capped2 = Math.min(delay4, maxDelayMs);
+      const waitFor2 = randomInRange(minDelayMs, capped2);
       if (Date.now() + waitFor2 > waitUntil) {
         const timeRemaining = waitUntil - Date.now();
         return Math.max(0, timeRemaining - 500);
@@ -93139,7 +93139,12 @@ var polled = {
   intervalSeconds: external_exports.number().int().min(15).max(3600).default(120),
   /** After this many failed polls in a row, the source being down is itself an alert of `downClass`. */
   downAfter: external_exports.number().int().min(1).max(100).default(3),
-  downClass: SourceClass.default("morning")
+  downClass: SourceClass.default("morning"),
+  /**
+   * An alert that always fires (Prometheus's Watchdog, say): an answer without it counts as a failed
+   * poll, so a source that stopped evaluating its rules is down rather than all clear.
+   */
+  heartbeat: external_exports.string().min(1).max(128).optional()
 };
 var PrometheusSource = external_exports.strictObject({ type: external_exports.literal("prometheus"), ...polled });
 var HttpJsonSource = external_exports.strictObject({
@@ -93198,6 +93203,8 @@ var ConfigSchema2 = external_exports.strictObject({
   health: external_exports.strictObject({ pingUrlSecret: SecretName, everySeconds: external_exports.number().int().min(60).max(3600).default(300) }).optional(),
   /** A firing alert seen again within this many hours of its last sighting is the same incident. */
   dedupeHours: external_exports.number().int().min(1).max(168).default(24),
+  /** An alert that fires again within this many minutes of clearing is the same incident; later, a new one that pages again. */
+  rearmMinutes: external_exports.number().int().min(1).max(1440).default(15),
   tickSeconds: external_exports.number().int().min(1).max(60).default(5)
 });
 var ConfigError = class extends Error {
@@ -93651,6 +93658,21 @@ async function takeDrops(dir, name, now, spool, random = randomBytes6) {
   return logs;
 }
 
+// ../nightwatch/src/redact.ts
+var REDACT_MIN = 6;
+var Redactor = class {
+  values = [];
+  add(value3) {
+    if (value3.length < REDACT_MIN || this.values.includes(value3)) return;
+    this.values = [...this.values, value3].sort((a5, b5) => b5.length - a5.length);
+  }
+  apply(text2) {
+    let out = text2;
+    for (const v of this.values) out = out.split(v).join("[redacted]");
+    return out;
+  }
+};
+
 // ../nightwatch/src/sources.ts
 import { createHash as createHash6 } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
@@ -93702,6 +93724,11 @@ function pointer(doc, ptr) {
 }
 var SourceError = class extends Error {
 };
+function capped(name, alerts2, log3) {
+  if (alerts2.length <= MAX_SOURCE_ALERTS) return alerts2;
+  log3?.(`source ${name}: ${alerts2.length} alerts firing; the ${alerts2.length - MAX_SOURCE_ALERTS} past ${MAX_SOURCE_ALERTS} are dropped`);
+  return alerts2.slice(0, MAX_SOURCE_ALERTS);
+}
 async function getJson(url2, bearerSecret, deps) {
   const headers = { accept: "application/json" };
   if (bearerSecret !== void 0) headers["authorization"] = `Bearer ${await deps.secret(bearerSecret)}`;
@@ -93725,7 +93752,7 @@ async function pollPrometheus(name, url2, bearerSecret, deps) {
   const body2 = await getJson(url2, bearerSecret, deps);
   const alerts2 = isRecord(body2) && body2["status"] === "success" && isRecord(body2["data"]) ? body2["data"]["alerts"] : void 0;
   if (!Array.isArray(alerts2)) throw new SourceError("the response is not a Prometheus alerts answer");
-  return alerts2.slice(0, MAX_SOURCE_ALERTS).flatMap((a5) => {
+  const firing = alerts2.flatMap((a5) => {
     if (!isRecord(a5) || a5["state"] !== "firing" || !isRecord(a5["labels"])) return [];
     const labels = a5["labels"];
     const annotations = isRecord(a5["annotations"]) ? a5["annotations"] : {};
@@ -93733,12 +93760,13 @@ async function pollPrometheus(name, url2, bearerSecret, deps) {
     const since = typeof a5["activeAt"] === "string" ? Date.parse(a5["activeAt"]) : void 0;
     return [normalize(name, asString(labels["alertname"]) ?? "", asString(labels["severity"]) ?? "", labels, asString(annotations["summary"]) ?? "", value3, since)];
   });
+  return capped(name, firing, deps.log);
 }
 async function pollHttpJson(s3, deps) {
   const body2 = await getJson(s3.url, s3.bearerSecret, deps);
   const items = pointer(body2, s3.items);
   if (!Array.isArray(items)) throw new SourceError(`nothing is a list at ${s3.items || "the top"}`);
-  return items.slice(0, MAX_SOURCE_ALERTS).flatMap((item) => {
+  const firing = items.flatMap((item) => {
     const id3 = asString(pointer(item, s3.fields.id));
     const name = asString(pointer(item, s3.fields.name));
     if (id3 === void 0 || name === void 0) return [];
@@ -93755,6 +93783,7 @@ async function pollHttpJson(s3, deps) {
       )
     ];
   });
+  return capped(s3.name, firing, deps.log);
 }
 var WebhookSet = class {
   firing = /* @__PURE__ */ new Map();
@@ -93837,8 +93866,15 @@ var Incident = external_exports.strictObject({
   lastSeen: external_exports.number(),
   firing: external_exports.boolean(),
   status: external_exports.enum(STATUSES),
-  /** An agent-confirm incident a session took: phoned at this time unless decided first. */
+  /** When it is phoned unless decided first: an agent-confirm incident handed to the session, or one a restart found unfinished. */
   deadline: external_exports.number().optional(),
+  /** Successful reads of its source in a row that did not hold it, and since when; it resolves after RESOLVE_READS and RESOLVE_MS. */
+  missing: external_exports.number().optional(),
+  missingSince: external_exports.number().optional(),
+  /** When it stopped firing; a re-fire within the source's re-arm time is the same incident. */
+  clearedAt: external_exports.number().optional(),
+  /** It went to the morning list because it cleared before anyone decided; a re-fire asks the session again. */
+  autoListed: external_exports.boolean().optional(),
   /** Who closed it, and how: "phone", "person", "agent". */
   by: external_exports.string().optional(),
   since: external_exports.number().optional(),
@@ -94118,8 +94154,15 @@ function dueDate(ms, s3, lastDate) {
 // ../nightwatch/src/watch.ts
 var SOURCE_DOWN = "NightWatchSourceDown";
 var PING_TIMEOUT_MS = 1e4;
+var RESOLVE_READS = 3;
+var RESOLVE_MS = 5 * 6e4;
 var CLOSED = /* @__PURE__ */ new Set(["acked", "demoted", "listed", "ignored"]);
+var UNFINISHED = /* @__PURE__ */ new Set(["confirming", "paging"]);
 var itemName = (name) => name.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) || "unnamed";
+function withHeartbeat(alerts2, heartbeat) {
+  if (heartbeat === void 0 || alerts2.some((a5) => a5.name === heartbeat)) return alerts2;
+  throw new SourceError(`the heartbeat alert ${heartbeat} is not firing`);
+}
 var Watcher = class {
   state;
   d;
@@ -94135,6 +94178,13 @@ var Watcher = class {
     this.d = d5;
     this.state = d5.state;
     this.rules = compileRules(d5.config);
+    const now = d5.now();
+    for (const inc of Object.values(this.state.incidents)) {
+      if (!UNFINISHED.has(inc.status)) continue;
+      d5.log(`incident ${inc.id}: still ${inc.status} when the watcher last stopped; paging on the first pass`);
+      inc.status = "waiting";
+      inc.deadline = now;
+    }
   }
   /** One pass. Pages and deliveries it starts run on; `idle()` waits for them. */
   async tick() {
@@ -94151,7 +94201,7 @@ var Watcher = class {
       st.firing = answer.length;
       const keys = new Set(answer.map((a5) => a5.key));
       for (const inc of Object.values(this.state.incidents)) {
-        if (inc.source === s3.name && inc.firing && !keys.has(inc.key)) this.resolve(inc);
+        if (inc.source === s3.name && inc.firing && !keys.has(inc.key)) this.miss(inc, now);
       }
       for (const alert of answer) {
         const c5 = classify(this.rules, alert);
@@ -94170,7 +94220,7 @@ var Watcher = class {
     for (const inc of Object.values(this.state.incidents)) {
       if (inc.status === "waiting" && now >= inc.deadline) {
         this.d.log(`incident ${inc.id}: no decision by the deadline; paging`);
-        this.page(this.channel("agent-confirm", now), [inc], now);
+        this.page(this.channel(inc.class === "wake" ? "wake" : "agent-confirm", now), [inc], now);
       }
     }
     this.schedules(now);
@@ -94195,9 +94245,9 @@ var Watcher = class {
     if (s3.type === "alertmanager-webhook") return this.d.webhooks.get(s3.name).current(now);
     if (now < (this.due.get(s3.name) ?? 0)) return void 0;
     this.due.set(s3.name, now + s3.intervalSeconds * 1e3);
-    const deps = { fetch: this.d.fetch, secret: this.d.secret };
+    const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log };
     try {
-      return s3.type === "prometheus" ? await pollPrometheus(s3.name, s3.url, s3.bearerSecret, deps) : await pollHttpJson(s3, deps);
+      return withHeartbeat(s3.type === "prometheus" ? await pollPrometheus(s3.name, s3.url, s3.bearerSecret, deps) : await pollHttpJson(s3, deps), s3.heartbeat);
     } catch (error64) {
       if (!(error64 instanceof SourceError)) throw error64;
       const st = this.sourceState(s3.name);
@@ -94212,7 +94262,11 @@ var Watcher = class {
       return void 0;
     }
   }
-  /** Records a sighting. Returns the incident when it is new (or a re-fire past the dedupe window) and needs action. */
+  /**
+   * Records a sighting. Returns the incident when it needs action: a new alert, one that fires again
+   * after it cleared and the re-arm time passed (a new incident), or one that cleared before the
+   * session decided and fires again within the re-arm time (back to the session).
+   */
   see(alert, cls, now) {
     if (cls === "ignore") {
       if (!this.ignoredKeys.has(alert.key)) {
@@ -94222,11 +94276,20 @@ var Watcher = class {
       return void 0;
     }
     const old = this.state.incidents[alert.key];
-    if (old !== void 0 && now - old.lastSeen <= this.d.config.dedupeHours * 36e5) {
+    if (old?.missingSince !== void 0 && now - old.missingSince >= RESOLVE_MS) this.resolve(old, old.missingSince);
+    if (old !== void 0 && (old.firing ? now - old.lastSeen <= this.d.config.dedupeHours * 36e5 : now - old.clearedAt <= this.d.config.rearmMinutes * 6e4)) {
+      const refired = !old.firing;
       old.lastSeen = now;
       old.firing = true;
       old.summary = alert.summary;
-      return void 0;
+      delete old.missing;
+      delete old.missingSince;
+      delete old.clearedAt;
+      if (!refired || old.autoListed !== true) return void 0;
+      delete old.autoListed;
+      this.state.morning = this.state.morning.filter((m4) => m4.id !== old.id);
+      this.d.log(`incident ${old.id}: fires again before anyone decided; back to the session`);
+      return { incident: old, cls: old.class };
     }
     const incident = {
       id: createHash7("sha256").update(`${alert.key}:${now}`).digest("hex").slice(0, 10),
@@ -94248,10 +94311,23 @@ var Watcher = class {
     this.d.log(`incident ${incident.id}: ${alert.source}/${alert.name} severity=${alert.severity || "-"} class=${cls}`);
     return { incident, cls };
   }
-  resolve(inc) {
+  /** A successful read of its source without it: it resolves after RESOLVE_READS such reads over RESOLVE_MS. */
+  miss(inc, now) {
+    if (inc.name === SOURCE_DOWN) return this.resolve(inc, now);
+    inc.missing = (inc.missing ?? 0) + 1;
+    inc.missingSince ??= now;
+    if (inc.missing >= RESOLVE_READS && now - inc.missingSince >= RESOLVE_MS) this.resolve(inc, now);
+  }
+  resolve(inc, now) {
     inc.firing = false;
+    inc.clearedAt = now;
+    delete inc.missing;
+    delete inc.missingSince;
     this.d.log(`incident ${inc.id}: resolved at the source`);
-    if (inc.status === "confirming" || inc.status === "waiting") this.list(inc, this.d.now());
+    if (inc.class === "agent-confirm" && (inc.status === "confirming" || inc.status === "waiting")) {
+      this.list(inc, now);
+      inc.autoListed = true;
+    }
   }
   list(inc, now) {
     inc.status = "listed";
@@ -94297,9 +94373,12 @@ var Watcher = class {
       return;
     }
     const deadline = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 6e4;
-    for (const inc of incidents) inc.status = "confirming";
+    for (const inc of incidents) {
+      inc.status = "confirming";
+      inc.deadline = deadline;
+    }
     this.background(
-      deliver(this.draft("alert", incidents, deadline)).then((receipt) => {
+      this.drop(incidents, deadline).then((receipt) => {
         const open5 = incidents.filter((i6) => i6.status === "confirming");
         if (open5.length === 0) return;
         if (receipt === "turn") {
@@ -94314,6 +94393,13 @@ var Watcher = class {
         this.page(this.channel("agent-confirm", this.d.now()), open5, this.d.now());
       })
     );
+  }
+  /** Drops a watch item for the session; a drop that fails (a full disk, say) is a receipt of `none`, so the caller phones. */
+  drop(incidents, deadline) {
+    return this.d.deliver(this.draft("alert", incidents, deadline)).catch((error64) => {
+      this.d.log(`the watch item for the session could not be dropped: ${error64.message}`);
+      return "none";
+    });
   }
   /** Pages for `incidents`. While a call runs, new incidents ride on it. */
   page(channel, incidents, now) {
@@ -94331,17 +94417,26 @@ var Watcher = class {
     this.stopRequested = false;
     const summary = sanitizeSummary(incidents.length === 1 ? `${incidents[0].name}. ${incidents[0].summary}` : `${incidents.length} alerts: ${incidents.map((i6) => i6.name).join(", ")}`);
     this.background(
-      this.sendPage(channel, summary, incidents).then((outcome) => {
-        const acked = outcome === "acknowledged";
-        for (const inc of Object.values(this.state.incidents)) {
-          if (!ids.has(inc.id) || inc.status !== "paging") continue;
-          inc.status = acked ? "acked" : "paged";
-          if (acked) inc.by = this.stopRequested ? "person" : "phone";
+      this.sendPage(channel, summary, incidents).then(
+        (outcome) => this.settle(ids, now, outcome),
+        (error64) => {
+          this.settle(ids, now, error64 instanceof Interrupted ? void 0 : "failed");
+          throw error64;
         }
-        this.state.lastPage = { at: now, outcome };
-        this.paging = void 0;
-      })
+      )
     );
+  }
+  /** Ends a page, whichever way it went: the next page may start; `outcome` undefined leaves its incidents unfinished. */
+  settle(ids, at, outcome) {
+    this.paging = void 0;
+    if (outcome === void 0) return;
+    const acked = outcome === "acknowledged";
+    for (const inc of Object.values(this.state.incidents)) {
+      if (!ids.has(inc.id) || inc.status !== "paging") continue;
+      inc.status = acked ? "acked" : "paged";
+      if (acked) inc.by = this.stopRequested ? "person" : "phone";
+    }
+    this.state.lastPage = { at, outcome };
   }
   /** How the page ended: acknowledged, delivered (a text or a session turn), unacknowledged, failed or dry-run. */
   async sendPage(channel, summary, incidents) {
@@ -94354,7 +94449,7 @@ var Watcher = class {
     const smsFrom = p3.smsFrom ?? p3.from;
     const message4 = sanitizeSummary(p3.message);
     if (channel === "session") {
-      const receipt = this.d.deliver === void 0 ? "none" : await this.d.deliver(this.draft("alert", incidents));
+      const receipt = this.d.deliver === void 0 ? "none" : await this.drop(incidents);
       if (receipt === "turn") return "delivered";
       this.d.log(`the session did not take the page (receipt ${receipt}); calling instead`);
     }
@@ -94383,6 +94478,10 @@ var Watcher = class {
     const inc = Object.values(this.state.incidents).find((i6) => i6.id === d5.id);
     const say = (msg) => this.d.log(`decision ${d5.action} ${d5.id} by ${d5.by}: ${msg}`);
     if (inc === void 0) return say("no such incident");
+    if (d5.action === "escalate" && d5.by === "person" && CLOSED.has(inc.status)) {
+      say(`was ${inc.status}; paging now`);
+      return this.page(this.channel("wake", now), [inc], now);
+    }
     if (CLOSED.has(inc.status)) return say(`already ${inc.status}`);
     if (d5.action === "escalate") {
       if (inc.status === "paging" || inc.status === "paged") return say("already paged");
@@ -94477,7 +94576,10 @@ var Usage = class extends Refused {
 var Failed = class extends Error {
 };
 async function nightWatch(positional2, flags, deps) {
-  const log3 = (msg) => deps.out(`${new Date(deps.now()).toISOString().replace(/\.\d{3}Z$/, "Z")} night-watch: ${msg}`);
+  const redactor3 = new Redactor();
+  const log3 = Object.assign((msg) => deps.out(`${new Date(deps.now()).toISOString().replace(/\.\d{3}Z$/, "Z")} night-watch: ${redactor3.apply(msg)}`), {
+    hide: (value3) => redactor3.add(value3)
+  });
   try {
     const action = checkUsage(positional2, flags);
     const configPath2 = positional2[1];
@@ -94501,7 +94603,7 @@ async function nightWatch(positional2, flags, deps) {
     }
   } catch (error64) {
     if (error64 instanceof Refused || error64 instanceof Failed) {
-      for (const [i6, line] of error64.message.split("\n").entries()) deps.err(error64 instanceof Usage && i6 > 0 ? line : `wim night-watch: ${line}`);
+      for (const [i6, line] of error64.message.split("\n").entries()) deps.err(redactor3.apply(error64 instanceof Usage && i6 > 0 ? line : `wim night-watch: ${line}`));
       return error64 instanceof Refused ? 2 : 1;
     }
     if (error64 instanceof Interrupted) {
@@ -94561,6 +94663,7 @@ async function secretGetter(config2, deps, log3) {
   return async (name) => {
     try {
       const got = await resolveSecret(name, sources, log3);
+      log3.hide(got.value);
       log3(`secret ${name}: from ${got.source} (${fingerprint(got.value)})`);
       return got.value;
     } catch (error64) {
@@ -94572,6 +94675,7 @@ async function phoneSecrets(config2, deps, log3) {
   const get2 = await secretGetter(config2, deps, log3);
   const { toSecret, credentials } = config2.phone;
   const to = await get2(toSecret);
+  log3.hide(to.slice(1));
   if (!E164.test(to)) throw new Refused(`the secret ${toSecret} is not an E.164 number (${fingerprint(to)})`);
   const creds = { accountSid: await get2(credentials.accountSid), keySid: await get2(credentials.keySid), keySecret: await get2(credentials.keySecret) };
   const problem2 = credentialProblem(creds);

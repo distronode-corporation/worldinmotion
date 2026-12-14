@@ -225,6 +225,11 @@ describe("test-sms", () => {
     s.provider.smsError = new ProviderError(400, 30034, "unregistered sender");
     expect(await nightWatch(["test-sms", "nw.json"], NO_FLAGS, s.deps)).toBe(1);
     expect(s.said().at(-1)).toBe("test SMS FAILED: HTTP 400, code 30034: unregistered sender");
+    // A provider's error text that quotes the number or a credential is masked (the number with or without its +).
+    const r = setup();
+    r.provider.smsError = new ProviderError(400, 21211, `The 'To' number ${FAKE_TO} (${FAKE_TO.slice(1)}) is not valid for key ${SECRETS["TWILIO_API_KEY_SECRET"]}`);
+    expect(await nightWatch(["test-sms", "nw.json"], NO_FLAGS, r.deps)).toBe(1);
+    expect(r.said().at(-1)).toBe("test SMS FAILED: HTTP 400, code 21211: The 'To' number [redacted] ([redacted]) is not valid for key [redacted]");
     const b = setup();
     b.provider.sendSms = () => Promise.reject(new TypeError("bug"));
     await expect(nightWatch(["test-sms", "nw.json"], NO_FLAGS, b.deps)).rejects.toThrow("bug");

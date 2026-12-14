@@ -78,7 +78,14 @@ export function pointer(doc: unknown, ptr: string): unknown {
 /** A poll that failed: the reason, shown in logs and status, never with a token in it. */
 export class SourceError extends Error {}
 
-export type PollDeps = { fetch: typeof fetch; secret: (name: string) => Promise<string> };
+export type PollDeps = { fetch: typeof fetch; secret: (name: string) => Promise<string>; log?: (msg: string) => void };
+
+/** The first MAX_SOURCE_ALERTS of a source's firing alerts; how many more there were is logged. */
+function capped(name: string, alerts: Alert[], log?: (msg: string) => void): Alert[] {
+  if (alerts.length <= MAX_SOURCE_ALERTS) return alerts;
+  log?.(`source ${name}: ${alerts.length} alerts firing; the ${alerts.length - MAX_SOURCE_ALERTS} past ${MAX_SOURCE_ALERTS} are dropped`);
+  return alerts.slice(0, MAX_SOURCE_ALERTS);
+}
 
 /** One GET with an optional bearer token: the parsed JSON body, or a SourceError. */
 async function getJson(url: string, bearerSecret: string | undefined, deps: PollDeps): Promise<unknown> {
@@ -106,7 +113,8 @@ export async function pollPrometheus(name: string, url: string, bearerSecret: st
   const body = await getJson(url, bearerSecret, deps);
   const alerts = isRecord(body) && body["status"] === "success" && isRecord(body["data"]) ? body["data"]["alerts"] : undefined;
   if (!Array.isArray(alerts)) throw new SourceError("the response is not a Prometheus alerts answer");
-  return alerts.slice(0, MAX_SOURCE_ALERTS).flatMap((a): Alert[] => {
+  // Pending alerts are dropped before the cap, so a crowd of them cannot push a firing one out.
+  const firing = alerts.flatMap((a): Alert[] => {
     if (!isRecord(a) || a["state"] !== "firing" || !isRecord(a["labels"])) return [];
     const labels = a["labels"];
     const annotations = isRecord(a["annotations"]) ? a["annotations"] : {};
@@ -114,6 +122,7 @@ export async function pollPrometheus(name: string, url: string, bearerSecret: st
     const since = typeof a["activeAt"] === "string" ? Date.parse(a["activeAt"]) : undefined;
     return [normalize(name, asString(labels["alertname"]) ?? "", asString(labels["severity"]) ?? "", labels, asString(annotations["summary"]) ?? "", value, since)];
   });
+  return capped(name, firing, deps.log);
 }
 
 type HttpJsonSettings = Extract<SourceSettings, { type: "http-json" }>;
@@ -123,7 +132,7 @@ export async function pollHttpJson(s: HttpJsonSettings, deps: PollDeps): Promise
   const body = await getJson(s.url, s.bearerSecret, deps);
   const items = pointer(body, s.items);
   if (!Array.isArray(items)) throw new SourceError(`nothing is a list at ${s.items || "the top"}`);
-  return items.slice(0, MAX_SOURCE_ALERTS).flatMap((item): Alert[] => {
+  const firing = items.flatMap((item): Alert[] => {
     const id = asString(pointer(item, s.fields.id));
     const name = asString(pointer(item, s.fields.name));
     if (id === undefined || name === undefined) return [];
@@ -140,6 +149,7 @@ export async function pollHttpJson(s: HttpJsonSettings, deps: PollDeps): Promise
       ),
     ];
   });
+  return capped(s.name, firing, deps.log);
 }
 
 /**

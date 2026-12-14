@@ -123,8 +123,14 @@ describe("the watcher's settings", () => {
     expect(c.sources).toEqual([]);
     expect(c.rules).toEqual([]);
     expect(c.schedules).toEqual([]);
-    expect([c.dedupeHours, c.tickSeconds]).toEqual([24, 5]);
+    expect([c.dedupeHours, c.tickSeconds, c.rearmMinutes]).toEqual([24, 5, 15]);
     expect(c.session).toBeUndefined();
+  });
+
+  it("accepts a required heartbeat alert on a polled source", () => {
+    const c = parse({ ...baseConfig(), sources: [{ ...api, heartbeat: "Watchdog" }] });
+    expect(c.sources[0]).toMatchObject({ heartbeat: "Watchdog" });
+    expect(refused({ ...baseConfig(), sources: [{ ...api, heartbeat: "" }] })).toMatch(/^sources\.0\.heartbeat: /);
   });
 
   it("accepts every source type, rules, a session, quiet hours, schedules and health", () => {
