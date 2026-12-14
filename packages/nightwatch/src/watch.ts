@@ -70,6 +70,12 @@ function withRequired(alerts: Alert[], required: string | undefined): Alert[] {
   throw new SourceError(`the required alert ${required} is not firing`);
 }
 
+/**
+ * A page under way: the incidents it is for, whether it places a call, the mark at which each
+ * incident that joined after it began joined, and the mark at which its last call attempt began.
+ */
+type Page = { ids: Set<string>; calls: boolean; joined: Map<string, number>; attempt?: number };
+
 export class Watcher {
   readonly state: State;
   private readonly d: WatcherDeps;
@@ -84,7 +90,9 @@ export class Watcher {
    * The pages under way, each with the incidents it is for and whether it places a call, which new
    * incidents ride on. At most one places a call; a page that places none can run beside it.
    */
-  private readonly pages = new Set<{ ids: Set<string>; calls: boolean }>();
+  private readonly pages = new Set<Page>();
+  /** Orders joins against call attempts: each takes the next mark. */
+  private mark = 0;
   /** Pages that place no call, waiting for one in progress that places none either. */
   private readonly queued: Array<{ channel: Channel; ids: string[] }> = [];
   /** When the last heartbeat went out (or was due in a dry run); one per interval, never retried. */
@@ -380,7 +388,7 @@ export class Watcher {
     }
     const calling = [...this.pages].find((p) => p.calls);
     if (calling !== undefined) {
-      for (const i of incidents) calling.ids.add(i.id);
+      for (const i of incidents) this.join(calling, i.id);
       this.d.log(`${incidents.length} more alert(s) ride on the page in progress`);
       return;
     }
@@ -394,7 +402,7 @@ export class Watcher {
       this.d.log(`${incidents.length} more alert(s) page at once, beside the page in progress, which places no call`);
     }
     const ids = new Set(incidents.map((i) => i.id));
-    const page = { ids, calls };
+    const page: Page = { ids, calls, joined: new Map() };
     this.pages.add(page);
     const summary = sanitizeSummary(incidents.length === 1 ? `${incidents[0]!.name}. ${incidents[0]!.summary}` : `${incidents.length} alerts: ${incidents.map((i) => i.name).join(", ")}`);
     this.background(
@@ -418,18 +426,29 @@ export class Watcher {
   }
 
   /** Ends a page, whichever way it went: the next page may start; `outcome` undefined leaves its incidents unfinished. */
-  private settle(page: { ids: Set<string>; calls: boolean }, at: number, outcome: string | undefined): void {
+  /** Adds an incident to a page already under way, noting when, against its call attempts. */
+  private join(page: Page, id: string): void {
+    page.ids.add(id);
+    page.joined.set(id, ++this.mark);
+  }
+
+  private settle(page: Page, at: number, outcome: string | undefined): void {
     this.pages.delete(page);
     const ids = page.ids;
     // An interrupted run leaves the waiting ones `paging` too, so the next run pages them. A page
     // whose incidents joined the call in progress ends with that call, which settles them.
     if (outcome === undefined || outcome === "joined") return;
     // Only a key press acknowledges. The calls stopped because everything on the page was closed,
-    // so one still paging joined after that: it is paged again, never marked acknowledged.
+    // so one still paging joined after that: it is paged again, never marked acknowledged. One
+    // that joined during or after the last attempt (its last ring, the key press, the final text)
+    // was never rung for on its own, so it is paged again too, and so is any joiner the page did
+    // not get acknowledged.
     const again: Incident[] = [];
     for (const inc of Object.values(this.state.incidents)) {
       if (!ids.has(inc.id) || inc.status !== "paging") continue;
-      if (outcome === "stopped") again.push(inc);
+      const joined = page.joined.get(inc.id);
+      const late = joined !== undefined && (outcome !== "acknowledged" || joined > page.attempt!);
+      if (outcome === "stopped" || late) again.push(inc);
       else if (outcome === "acknowledged") {
         inc.status = "acked";
         inc.by = "phone";
@@ -437,7 +456,7 @@ export class Watcher {
     }
     this.state.lastPage = { at, outcome };
     if (again.length > 0) {
-      this.d.log(`${again.length} alert(s) joined the page after its calls stopped; paging them again`);
+      this.d.log(`${again.length} alert(s) joined the page too late to be acknowledged by it; paging them again`);
       const wakes = again.filter((i) => i.class === "wake");
       const others = again.filter((i) => i.class !== "wake");
       if (wakes.length > 0) this.page(this.channel("wake", this.d.now()), wakes, this.d.now());
@@ -454,7 +473,7 @@ export class Watcher {
   }
 
   /** How the page ended: acknowledged, stopped (everything on it closed), delivered (a text or a session turn), unacknowledged, failed, dry-run, or joined (its incidents rode on the call in progress). */
-  private async sendPage(channel: Channel, summary: string, incidents: Incident[], page: { ids: Set<string>; calls: boolean }): Promise<string> {
+  private async sendPage(channel: Channel, summary: string, incidents: Incident[], page: Page): Promise<string> {
     const phone = this.d.phone;
     if (phone === undefined) {
       this.d.log(`dry run: would page by ${channel}: ${JSON.stringify(summary)}`);
@@ -483,7 +502,7 @@ export class Watcher {
     if (!page.calls) {
       const calling = [...this.pages].find((other) => other.calls);
       if (calling !== undefined) {
-        for (const id of page.ids) calling.ids.add(id);
+        for (const id of page.ids) this.join(calling, id);
         this.d.log(`${page.ids.size} alert(s) join the call in progress instead of placing another`);
         return "joined";
       }
@@ -492,7 +511,7 @@ export class Watcher {
     const ids = page.ids;
     const r = await escalate(
       { to: phone.to, from: p.from, smsFrom, message, summary, call: p.call },
-      { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },
+      { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), onAttempt: () => void (page.attempt = ++this.mark), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },
     );
     return r.acknowledged ? "acknowledged" : r.stopped === true ? "stopped" : "unacknowledged";
   }

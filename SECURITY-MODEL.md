@@ -1912,7 +1912,9 @@ the phone ring, so:
   An `ack` of one incident on a call stops the call only once nothing else on it still pages,
   checked again each time the call polls, so an incident that joins the call after the `ack`
   keeps it ringing; a call stopped this way acknowledges nothing, and an incident that joined as
-  it ended is paged again. A
+  it ended is paged again. An incident that rides on a call is acknowledged by its key press only
+  if it joined before the last attempt began; one that joined later, or whose page went
+  unacknowledged, is paged again on its own. A
   peer that talks the agent into "ack everything" reaches only agent-confirm alerts and the
   morning list, and the person's own `escalate` reopens anything an agent closed. A restart never silences an incident: one left mid-page or awaiting the session's
   receipt is paged on the next run's first pass.

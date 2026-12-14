@@ -497,8 +497,8 @@ describe("Watcher: pages", () => {
     expect(h.incident("DbSlow").status).toBe("paged");
   });
 
-  it("never places a second call: a text page that falls back to calling joins the call in progress, and a later alert rides on a fallback call", async () => {
-    const h = harness({ scenarios: [[PRESSED], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
+  it("never places a second call at once: a text page that falls back to calling joins the call in progress, and a later alert rides on a fallback call", async () => {
+    const h = harness({ scenarios: [[PRESSED], [PRESSED], [PRESSED], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
     let failSms!: () => void;
     let texts = 0;
     h.provider.sendSms = () => (++texts === 1 ? new Promise((_, reject) => (failSms = () => reject(new ProviderError(500, 20500, "down")))) : Promise.reject(new ProviderError(500, 20500, "down")));
@@ -520,7 +520,9 @@ describe("Watcher: pages", () => {
     await h.w.tick();
     await h.w.idle();
     expect(h.lines).toContain("1 alert(s) join the call in progress instead of placing another");
-    expect(h.provider.calls).toHaveLength(1);
+    // It joined once the attempt had begun, so that key press does not count for it: it gets its own call, after.
+    expect(h.lines).toContain("1 alert(s) joined the page too late to be acknowledged by it; paging them again");
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeDb.", "DbSlow."]);
     expect(h.incident("DbSlow")).toMatchObject({ status: "acked", by: "phone" });
     expect(h.incident("WakeDb")).toMatchObject({ status: "acked", by: "phone" });
     expect(h.w.state.lastPage?.outcome).toBe("acknowledged");
@@ -541,10 +543,55 @@ describe("Watcher: pages", () => {
     await h.w.tick();
     await h.w.idle();
     expect(h.lines).toContain("1 more alert(s) ride on the page in progress");
-    expect(h.provider.calls).toHaveLength(2);
-    expect(h.provider.calls[1]!.summary).toBe("DbFull.");
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeDb.", "DbSlow.", "DbFull.", "WakeDisk."]);
     expect(h.incident("DbFull")).toMatchObject({ status: "acked", by: "phone" });
     expect(h.incident("WakeDisk")).toMatchObject({ status: "acked", by: "phone" });
+  });
+
+  it("pages again an alert that joins during the final text, instead of leaving it paged", async () => {
+    const h = harness({ scenarios: [[NO_ANSWER], [NO_ANSWER], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } }, phone: { call: { attempts: 2, finalSms: true } } } });
+    h.fire([{ alertname: "WakeA" }]);
+    const send = h.provider.sendSms.bind(h.provider);
+    let joined = false;
+    h.provider.sendSms = async (to, from, body) => {
+      if (!joined) {
+        joined = true;
+        // Both attempts went unanswered; the final text is going out when WakeB fires and rides on the page.
+        h.fire([{ alertname: "WakeA" }, { alertname: "WakeB" }]);
+        h.advance(15_000);
+        await h.w.tick();
+      }
+      return await send(to, from, body);
+    };
+    await h.pass();
+    expect(h.lines).toContain("1 more alert(s) ride on the page in progress");
+    expect(h.lines).toContain("1 alert(s) joined the page too late to be acknowledged by it; paging them again");
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeA.", "WakeA.", "WakeB."]);
+    expect(h.incident("WakeA").status).toBe("paged");
+    expect(h.incident("WakeB")).toMatchObject({ status: "acked", by: "phone" });
+  });
+
+  it("does not let a key press acknowledge an alert that joined between the press and the poll that reads it", async () => {
+    const RINGING: Step = { status: "ringing" };
+    const h = harness({ scenarios: [[RINGING, PRESSED], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
+    h.fire([{ alertname: "WakeA" }]);
+    const read = h.provider.readCall.bind(h.provider);
+    let reads = 0;
+    h.provider.readCall = async () => {
+      // The second read of the first call returns the key press: the person pressed before it, and WakeB fires in between.
+      if (++reads === 2) {
+        h.fire([{ alertname: "WakeA" }, { alertname: "WakeB" }]);
+        h.advance(15_000);
+        await h.w.tick();
+      }
+      return await read();
+    };
+    await h.pass();
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeA.", "WakeB."]);
+    expect(h.lines).toContain("1 alert(s) joined the page too late to be acknowledged by it; paging them again");
+    expect(h.incident("WakeA")).toMatchObject({ status: "acked", by: "phone" });
+    expect(h.incident("WakeB")).toMatchObject({ status: "acked", by: "phone" });
+    expect(h.w.state.lastPage?.outcome).toBe("acknowledged");
   });
 
   it("calls at once for a wake that fires while a session page hangs, and still queues a text behind it", async () => {
@@ -718,7 +765,7 @@ describe("Watcher: pages", () => {
       return await end(ref, status);
     };
     await h.pass();
-    expect(h.lines).toContain("1 alert(s) joined the page after its calls stopped; paging them again");
+    expect(h.lines).toContain("1 alert(s) joined the page too late to be acknowledged by it; paging them again");
     expect(h.provider.calls).toHaveLength(2);
     expect(h.provider.calls[1]!.summary).toBe("Db.");
     expect(h.incident("Db")).toMatchObject({ class: "agent-confirm", status: "acked", by: "phone" });

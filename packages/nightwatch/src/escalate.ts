@@ -81,6 +81,8 @@ export type EscalateDeps = {
   signal?: AbortSignal;
   /** True once someone acknowledged another way (`wim night-watch ack`): the calls stop. */
   stopped?: () => Promise<boolean>;
+  /** Called as each attempt begins, before its call is placed. */
+  onAttempt?: (attempt: number) => void;
   pollMs?: number;
 };
 
@@ -194,6 +196,7 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
   const outcomes: Outcome[] = [];
   for (let attempt = 1; attempt <= req.call.attempts; attempt++) {
     halt(deps);
+    deps.onAttempt?.(attempt);
     const begin = deps.now();
     let outcome: Outcome;
     try {

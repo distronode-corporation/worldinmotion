@@ -240,8 +240,10 @@ every flap; the others re-arm after 15.
   alert cannot push the page back.
 - **morning**: joins the morning list, sent with the next scheduled prompt and then cleared.
 
-One call runs at a time. An alert that pages while a call is in progress rides on that call, and is
-acknowledged with it. A text or a session page cannot carry another alert: a wake, or any alert
+One call runs at a time. An alert that pages while a call is in progress rides on that call. It is
+acknowledged with it only if it joined before the call's last attempt began; one that joins later
+(during the last ring, between the key press and the read of it, or during the final text), or
+whose page ends unacknowledged, is paged again on its own. A text or a session page cannot carry another alert: a wake, or any alert
 whose channel calls, that pages while one is going out starts its own page at once, beside it (a
 wake whose channel, or quiet channel in quiet hours, is `sms` sends a text, not a call); any other
 alert waits for that page to end, then gets its own. A text or a session page that falls back to a
