@@ -140,6 +140,43 @@ describe("the alarm", () => {
   });
 });
 
+describe("expiry notices on the alarm path", () => {
+  it("keeps both notices while no socket is open, and sends each after the next ready under its name", async () => {
+    const m = await createMesh();
+    m.sock.close();
+    const laptop = dev("laptop");
+    const root = new Session(m.mesh, m.admin, "root");
+    await root.connect(m.genesis);
+    const r2: Roster = nextRoster(m.genesis, { add: [laptop.record] }, m.admin, Date.now());
+    await root.sock.ask({ t: "roster.publish", roster: r2 }, "roster");
+    const writer = new Session(m.mesh, laptop, "writer");
+    await writer.connect(r2);
+    writer.sock.close();
+    await root.sock.next((f) => f["t"] === "peer" && f["peer"]["status"] === "offline");
+    const f = root.seal(r2, [writer.address], [laptop.id]);
+    expect(await root.sock.ask(f, "sent")).toMatchObject({ results: [{ status: "queued" }] });
+    root.sock.close();
+    await vi.waitFor(async () => expect(await runInDurableObject(meshStub(m.mesh), (_o, st) => st.getWebSockets().length)).toBe(0));
+
+    clock.advance(DAY + 1_000);
+    expect(await runDurableObjectAlarm(meshStub(m.mesh))).toBe(true);
+    expect(await count(m.mesh, "expiry_notices")).toBe(2);
+    // Both sessions are forgotten (the writer one sweep after its queue emptied); the notices stay, keyed by name.
+    clock.advance(MIN_ALARM_MS);
+    expect(await runDurableObjectAlarm(meshStub(m.mesh))).toBe(true);
+    expect(await count(m.mesh, "sessions")).toBe(0);
+    expect(await count(m.mesh, "expiry_notices")).toBe(2);
+
+    const sender = new Session(m.mesh, m.admin, "root");
+    await sender.connect(r2);
+    expect(await sender.sock.next("notice")).toMatchObject({ kind: "expired", role: "sender", to: writer.address, ids: [f.id], count: 1 });
+    const back = new Session(m.mesh, laptop, "writer");
+    await back.connect(r2);
+    expect(await back.sock.next("notice")).toMatchObject({ kind: "expired", role: "recipient", from: root.address, count: 1 });
+    expect(await count(m.mesh, "expiry_notices")).toBe(0);
+  });
+});
+
 describe("socket events", () => {
   it("closes a socket that sends a binary frame and takes its session offline", async () => {
     const m = await createMesh();

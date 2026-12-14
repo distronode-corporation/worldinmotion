@@ -239,7 +239,8 @@ describe("parseJson", () => {
 // ---- frame parsers ----
 
 const clientTypes = clientFrameSchema.options.flatMap((o) => [...o.shape.t.values]);
-const relayTypes = relayFrameSchema.options.flatMap((o) => [...o.shape.t.values]);
+// A relay type with several shapes (`notice`) is a union of its own, whose `t` zod records as a prop value.
+const relayTypes = relayFrameSchema.options.flatMap((o) => [...o._zod.propValues["t"]!].map(String));
 const FRAME_REASONS = ["not_text", "too_large", "not_json", "duplicate_key", "unknown_type", "malformed"];
 
 /** Frame-shaped text: a known or unknown `t`, with arbitrary other fields. */
