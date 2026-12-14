@@ -82,7 +82,7 @@ import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
 import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
 import { NeedsSigner } from "./keyring.ts";
-import { PongBudget, type PingRow } from "./ping.ts";
+import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
 import { Invites, PendingJoins, screenJoin } from "./joins.ts";
 import { SignerError } from "./signer.ts";
 import { keptInBox, mayStartTurn, Spool, type SpoolItem } from "./spool.ts";
@@ -598,6 +598,8 @@ export class MeshSession extends EventEmitter {
   private readonly readRelayed = new Set<string>();
   /** How many pings this session answers (SPEC section 12). */
   private readonly pongBudget = new PongBudget();
+  /** When this session last probed (`rollCall`), for its one-per-PROBE.everyMs limit. */
+  private lastProbe: number | undefined;
   /** Per paused sender device: its pause's record (PauseEntry). Changed only with the breaker's pause, on the inbound queue. */
   private readonly pauseFrom = new Map<string, PauseEntry>();
   /** `breaker.json` writes, one at a time, each taking the rows when its turn comes. */
@@ -3089,6 +3091,29 @@ export class MeshSession extends EventEmitter {
     } finally {
       this.pongWaiters.delete(id);
     }
+  }
+
+  /**
+   * A roll call (SPEC section 12): pings, in one send, every target the relay lists as connected,
+   * and classes each target answered, silent or unknown (`probeRows`). A target that is not
+   * connected is not pinged. At most one probe per session every PROBE.everyMs.
+   */
+  async rollCall(targets: readonly ProbeTarget[], waitMs: number): Promise<ProbeRow[]> {
+    const now = this.now();
+    if (this.lastProbe !== undefined && now - this.lastProbe < PROBE.everyMs) {
+      throw new ClientError(`one probe per session every ${PROBE.everyMs / 1000} s: try again in ${Math.ceil((PROBE.everyMs - (now - this.lastProbe)) / 1000)} s`, "limited");
+    }
+    this.lastProbe = now;
+    const ask = targets.filter((t) => t.connected && t.address !== this.address).map((t) => t.address);
+    let asked: PingRow[] | undefined = [];
+    try {
+      if (ask.length > 0) asked = await this.ping(ask, waitMs);
+    } catch (error) {
+      // The relay went away while asking: every connected target is unknown, not silent.
+      if (!(error instanceof WireError) || !["closed", "offline", "timeout"].includes(error.code)) throw error;
+      asked = undefined;
+    }
+    return probeRows(targets, asked, this.address, waitMs);
   }
 
   private serially<T>(fn: () => Promise<T>): Promise<T> {

@@ -517,3 +517,47 @@ describe("forgotten sessions in wim mcp (#281)", () => {
     expect(((await call("_peers")).structuredContent!["peers"] as Array<{ address: string }>).map((p) => p.address)).not.toContain("gone@two");
   });
 });
+
+describe("the peers tool's roll call", () => {
+  it("probes from the agent's own session: answered, unknown for one not connected, within its bounds, at most every 10 s", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const gone = await MeshSession.open({ ...sessionOpts(devices[1]!, mesh, relay, { name: "gone" }), sessionKey: "k:gone" });
+    gone.start();
+    await gone.ready(3000);
+    await gone.stop();
+    // The probed side is itself an MCP server, in the middle of a tool call (an ask that waits for
+    // its answer): its client still answers the ping, and nothing reaches its agent.
+    const busy = await connect({ device: devices[1]!, mesh, relay, name: "busy" });
+    await busy.server.start();
+    await busy.server.current!.ready(3000);
+    const asking = busy.call("ask", { to: "gone@two", task: "never answered", timeout_s: 4 });
+    const { call, server } = await connect({ device: devices[0]!, mesh, relay, name: "me" });
+    await server.start();
+    await server.current!.ready(3000);
+    const out = text(await call("peers", { probe: true, timeout_s: 3 }));
+    expect(out).toMatch(/^Probed from me@one, waited 3 s:$/m);
+    expect(out).toMatch(/^ {2}busy@two {2}answered {2}\d+ ms$/m);
+    expect(out).toMatch(/^ {2}gone@two {2}unknown {3}not connected to the relay since .* UTC \(not asked\)$/m);
+    expect(out).not.toMatch(/offline/);
+    expect(text(await asking)).toMatch(/pending/);
+    expect(await busy.server.current!.spool.unread()).toEqual([]);
+    // Again within 10 s: refused.
+    const again = await call("peers", { probe: true });
+    expect(again.isError).toBe(true);
+    expect(text(again)).toMatch(/one probe per session every 10 s/);
+    // The wait is 1 to 15 s, and goes only with probe.
+    for (const timeout_s of [0, 16, 1.5]) expect((await call("peers", { probe: true, timeout_s })).isError).toBe(true);
+    const lone = await call("peers", { timeout_s: 3 });
+    expect([lone.isError, text(lone)]).toEqual([true, "invalid input: timeout_s: goes with probe"]);
+  }, 30_000);
+
+  it("says when there is nobody to probe", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["solo"]);
+    const { call, server } = await connect({ device: devices[0]!, mesh, relay, name: "me" });
+    await server.start();
+    await server.current!.ready(3000);
+    expect(text(await call("peers", { probe: true, all: true }))).toBe("No other sessions to probe.");
+  });
+});
