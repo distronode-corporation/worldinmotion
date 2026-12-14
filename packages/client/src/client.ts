@@ -31,6 +31,7 @@ import {
   isUlid,
   type BlobChunkFrame,
   type ErrorFrame,
+  type ExpiredNoticeFrame,
   type Card,
   type CiClaims,
   type CiNotice,
@@ -78,6 +79,7 @@ import { resumeEverywhere } from "./offline.ts";
 import { PausedBy, readBreakerFile, savePauses, SentTo, type PausedByEntry, type PauseRow } from "./pauses.ts";
 import type { Notifier } from "./notify.ts";
 import { countDropped, droppedNotice, droppedPath, refusedLine, refusesLegacy, skippedNote } from "./legacyboxes.ts";
+import { countExpired, expiredLine } from "./expired.ts";
 import { PeerPrekeys, PrekeyStore } from "./prekeys.ts";
 import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
@@ -200,6 +202,8 @@ export type SessionOptions = {
    * session refuses v0.1 boxes, as from 1.0.
    */
   legacyBoxesPath?: string;
+  /** The device's count of expired items it was told of (expired.ts), which `wim status` shows. Without a path, none is kept. */
+  expiredCountPath?: string;
   /**
    * Keeps no message text on disk (`wim worker`): an inbound item's spool file and history entry
    * keep every field but the text, so ids, receipts and the audit trail still work while a wake
@@ -407,6 +411,9 @@ export const SENT_IDS_MAX = 4096;
 export const RECEIPTS_MAX = 1024;
 /** How many history lookups for receipts of unknown ids may run at once; more are dropped. */
 export const RECEIPT_LOOKUPS_MAX = 4;
+
+/** Expiry notices one run remembers having taken (expiredNotice). */
+export const EXPIRED_SEEN_MAX = 256;
 /** How far ahead of this clock a send id's time may be and still be this session's. */
 const RECEIPT_SKEW_MS = 5 * 60_000;
 /** How long an answer to a handed-over send waits for the CLI that asked. */
@@ -590,6 +597,8 @@ export class MeshSession extends EventEmitter {
   private gotCards!: () => void;
   /** Sender devices already told about once: a message this device could no longer read. */
   private readonly unreadable = new Set<string>();
+  /** Expiry notices taken by this run, by role, peer and span, so one the relay sends twice is shown once. */
+  private readonly expiredSeen = new Set<string>();
   /** Sender devices already told about once: a message dropped for its v0.1 box. */
   private readonly legacyTold = new Set<string>();
   private stopped = false;
@@ -1161,7 +1170,11 @@ export class MeshSession extends EventEmitter {
         this.onReceipt(f);
         return;
       case "notice":
-        void this.idleNotice(f.of, knownIdleWhy(f.why)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
+        // On the inbound queue, which `settled` and `stop` wait for: the relay deleted the notice
+        // when it sent it, so a one-shot command must not end before it is spooled. One at a time,
+        // so a burst of notices runs one history scan after another, never all at once.
+        if (f.kind === "expired") this.inbound = this.inbound.then(() => this.expiredNotice(f)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
+        else void this.idleNotice(f.of, knownIdleWhy(f.why)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
         return;
       case "error":
         // Other refusals go to the request that waits for them; one for an arm has no waiter.
@@ -1977,6 +1990,33 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
+   * The relay's notice of queued items that expired unread (SPEC section 7). Relay-authored and
+   * advisory like a receipt (SECURITY-MODEL section 6.8): it is shown under a fixed label as a
+   * quiet notice, so it never starts an agent turn (the agent sees it at its next inbox or hook),
+   * and counted for `wim status`. A sender's ids that this session sent are marked `expired` in
+   * its receipts, as the per-id receipt does for an online sender; an id it did not send is
+   * ignored. Taken once per role, peer and span.
+   */
+  private async expiredNotice(f: ExpiredNoticeFrame): Promise<void> {
+    const peer = f.role === "sender" ? f.to : f.from;
+    const key = JSON.stringify([f.role, peer, f.first, f.last, f.count]);
+    if (this.expiredSeen.has(key)) return;
+    this.expiredSeen.add(key);
+    if (this.expiredSeen.size > EXPIRED_SEEN_MAX) this.expiredSeen.delete(this.expiredSeen.values().next().value!);
+    this.emit("expired", f);
+    if (f.role === "sender") {
+      // Ids this run sent are known at once; the rest are looked up in history in one pass.
+      // takeReceipt drops one the per-id receipt already gave.
+      const unknown = f.ids.filter((id) => !this.sentIds.has(id));
+      const sent = await this.history.sentAmong(unknown);
+      for (const id of f.ids) if (this.sentIds.has(id) || sent.has(id)) this.takeReceipt({ id, to: f.to, status: "expired" });
+    }
+    // The count is for `wim status` only: a count that cannot be written never costs the notice.
+    if (this.o.expiredCountPath !== undefined) await countExpired(this.o.expiredCountPath, f.role, f.count, this.o.env).catch((e: unknown) => this.log(`wim: expired count: ${(e as Error).message}`));
+    await this.notice(peer, expiredLine(f));
+  }
+
+  /**
    * Whether an idle notice about `device` (the device the armed address `from` names) may start a
    * turn (SECURITY-MODEL 7.3, "Finished notices count"): the person trusts that device now, the
    * loop breaker does not pause it, and the breaker admits one more notice wake from it, which it
@@ -2108,6 +2148,9 @@ export class MeshSession extends EventEmitter {
   /** A receipt for a message this session sent: kept for `send --wait` (the newest RECEIPTS_MAX ids), told, recorded. */
   private takeReceipt(f: { id: string; to: string; status: string }): void {
     const list = this.receipts.get(f.id) ?? [];
+    // An expiry comes as a receipt and in the relay's notice, whose lookups may finish in either
+    // order: it is taken once.
+    if (f.status === "expired" && list.some((r) => r.to === f.to && r.status === "expired")) return;
     list.push({ to: f.to, status: f.status });
     this.receipts.delete(f.id);
     this.receipts.set(f.id, list);

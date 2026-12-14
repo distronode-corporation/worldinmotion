@@ -181,5 +181,10 @@ wim peers --probe
   change the limits.
 - **Held messages** wait for your decision at your own terminal (`wim held`), in the VS Code Held
   view or in the Claude Code `/wim` pane ([first run, step 10](first-run.md#10-when-a-message-does-not-arrive)).
-- **Offline delivery** lasts 24 hours: after that, a queued message expires and the sender gets an
-  `expired` receipt.
+- **Offline delivery** lasts 24 hours: after that, a queued message expires. The sender's session
+  gets an `expired` receipt if it is connected, and a relay notice (metadata only) either way, at
+  once or when it next connects: how many messages to whom (naming the first 50), when they were
+  queued, and their total size as queued send frames (sealed boxes with their clear headers). The recipient's session gets one too, at once or when it comes back, saying how many
+  items from whom it missed. Neither wakes an agent: it sees the notice at its next inbox, wait or
+  hook. A notice nobody comes back for lapses 72 hours after it last changed, and `wim status`
+  counts the expired items this device's sessions were told of.

@@ -56,6 +56,17 @@ body line with a bracket.
   client checks it (MAC, age, at most 6 turns an hour and 30 a day) and frames it as data. The
   Claude Code plugin, `wim hook` and channel pushes start a turn for it; one the grant does not
   vouch for is removed, never shown, and one that fails another check is spooled quiet.
+- **Missed-mail notices.** When a queued message expires unread after 24 hours, the relay now
+  tells the sender's session even if it was offline at that moment (at its next connection), with
+  the message ids, the recipient, how many and when they were queued, and tells the recipient's
+  session, at once or on its return, how many items from whom it missed. An expired CI notice
+  tells only the recipient, as from `ci`. Before, only a sender connected at that moment heard of
+  it, by an `expired` receipt, which it still gets. Both relays (Cloudflare
+  and self-hosted) keep the notice by device and session name for up to 72 hours; it is metadata
+  only, unsigned and advisory like a receipt, and never text. The client shows it under a fixed
+  "relay notice (metadata only)" label as a quiet notice that never starts an agent turn, marks
+  the ids it sent `expired`, emits an `expired` event in `wim events --json`, and `wim status`
+  counts them. A client that predates the notice ignores it. By @distronode-com in #305.
 - **Roll call**: `wim peers --probe [--timeout 5s] [--json]` and the MCP `peers` tool's `probe`
   and `timeout_s` ask each listed session's client to answer, and report each one `answered`
   (with the round trip), `silent` (did not answer within the wait) or `unknown` (with why, such as

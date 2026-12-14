@@ -213,7 +213,7 @@ describe.each(KINDS)("receipts and expiry (%s store)", (kind) => {
     expect(h.store.queueCount(b.sid)).toBe(1);
     h.advance(1);
     expect(h.store.queueCount(b.sid)).toBe(0);
-    expect(a.conn.last()).toEqual({ t: "receipt", id, to: "reviewer@server", status: "expired" });
+    expect(a.conn.last("receipt")).toEqual({ t: "receipt", id, to: "reviewer@server", status: "expired" });
   });
 
   it("never holds a box for an offline device past the 72-hour retention, even when a host raises the queue lifetime", () => {
@@ -226,7 +226,7 @@ describe.each(KINDS)("receipts and expiry (%s store)", (kind) => {
     expect(h.store.queueCount(b.sid)).toBe(1);
     h.advance(1);
     expect(h.store.queueCount(b.sid)).toBe(0);
-    expect(a.conn.last()).toEqual({ t: "receipt", id, to: "reviewer@server", status: "expired" });
+    expect(a.conn.last("receipt")).toEqual({ t: "receipt", id, to: "reviewer@server", status: "expired" });
   });
 
   it("counts the queue in a sweep only for a session that could be deleted", () => {
