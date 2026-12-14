@@ -13,6 +13,7 @@ import { dueDate, inWindow } from "./clock.ts";
 import type { Channel, Config } from "./config.ts";
 import { compileRules } from "./config.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, type PhoneProvider } from "./escalate.ts";
+import { sendHeartbeat } from "./heartbeat.ts";
 import { ENTRIES_MAX, type Receipt, type WatchDraft, type WatchEntry, type WatchEvent } from "./local.ts";
 import { classify, type Alert, type AlertClass, type Rule } from "./matchers.ts";
 import { normalize, pollHttpJson, pollPrometheus, SourceError, type WebhookSet } from "./sources.ts";
@@ -59,11 +60,11 @@ const UNFINISHED: ReadonlySet<string> = new Set(["confirming", "paging"]);
 /** An alert name the watch item accepts: other characters become `_`, cut to 64. */
 export const itemName = (name: string): string => name.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) || "unnamed";
 
-/** The answer, when it holds the source's heartbeat alert (or the source names none); a SourceError otherwise. */
-function withHeartbeat(alerts: Alert[], heartbeat: string | undefined): Alert[] {
+/** The answer, when it holds the source's required alert (or the source names none); a SourceError otherwise. */
+function withRequired(alerts: Alert[], required: string | undefined): Alert[] {
   // An answer without the always-firing alert is from a source that stopped evaluating: it would read as all clear.
-  if (heartbeat === undefined || alerts.some((a) => a.name === heartbeat)) return alerts;
-  throw new SourceError(`the heartbeat alert ${heartbeat} is not firing`);
+  if (required === undefined || alerts.some((a) => a.name === required)) return alerts;
+  throw new SourceError(`the required alert ${required} is not firing`);
 }
 
 export class Watcher {
@@ -77,6 +78,8 @@ export class Watcher {
   /** The incidents the call in progress is for; undefined when no page runs. */
   private paging: Set<string> | undefined;
   private stopRequested = false;
+  /** When the last heartbeat went out (or was due in a dry run); one per interval, never retried. */
+  private lastBeat: number | undefined;
 
   constructor(d: WatcherDeps) {
     this.d = d;
@@ -131,6 +134,7 @@ export class Watcher {
       }
     }
     this.schedules(now);
+    this.beat(now);
     await this.ping(now);
     for (const [k, inc] of Object.entries(this.state.incidents)) if (!inc.firing && now - inc.lastSeen > FORGET_MS) delete this.state.incidents[k];
     this.state.heartbeat = now;
@@ -158,7 +162,7 @@ export class Watcher {
     this.due.set(s.name, now + s.intervalSeconds * 1000);
     const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log };
     try {
-      return withHeartbeat(s.type === "prometheus" ? await pollPrometheus(s.name, s.url, s.bearerSecret, deps) : await pollHttpJson(s, deps), s.heartbeat);
+      return withRequired(s.type === "prometheus" ? await pollPrometheus(s.name, s.url, s.bearerSecret, deps) : await pollHttpJson(s, deps), s.requireAlert);
     } catch (error) {
       // The pollers turn every transport and parse failure into a SourceError; anything else is a bug and stops the run.
       if (!(error instanceof SourceError)) throw error;
@@ -484,6 +488,26 @@ export class Watcher {
           .finally(() => this.scheduling.delete(s.name)),
       );
     }
+  }
+
+  /** Pushes the heartbeat when it is due, in the background: a failure is logged, and the next try is the next interval. */
+  private beat(now: number): void {
+    const b = this.d.config.heartbeat;
+    if (b === undefined || (this.lastBeat !== undefined && now - this.lastBeat < b.intervalSeconds * 1000)) return;
+    this.lastBeat = now;
+    // A dry run is often a second copy of the watcher: its heartbeat would hide a dead real one.
+    if (this.d.phone === undefined) return this.d.log("dry run: the heartbeat is not sent");
+    this.background(
+      this.d
+        .secret(b.tokenSecret)
+        .then((token) => sendHeartbeat(b.url, token, b.instance, now, this.d.fetch))
+        .then(
+          (status) => {
+            if (status < 200 || status > 299) this.d.log(`heartbeat refused: HTTP ${status}${status === 401 ? " (the token is wrong or not yet accepted)" : ""}`);
+          },
+          (error: unknown) => this.d.log(`heartbeat failed: ${(error as Error).name}: ${(error as Error).message}`),
+        ),
+    );
   }
 
   private async ping(now: number): Promise<void> {

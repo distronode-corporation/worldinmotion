@@ -314,7 +314,7 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
   try {
     const get = await secretGetter(config, deps, log);
     const secrets = new Map<string, string>();
-    const names = [...config.sources.flatMap((s) => (s.type === "alertmanager-webhook" ? [s.tokenSecret] : s.bearerSecret === undefined ? [] : [s.bearerSecret])), ...(config.health === undefined ? [] : [config.health.pingUrlSecret])];
+    const names = [...config.sources.flatMap((s) => (s.type === "alertmanager-webhook" ? [s.tokenSecret] : s.bearerSecret === undefined ? [] : [s.bearerSecret])), ...(config.health === undefined ? [] : [config.health.pingUrlSecret]), ...(config.heartbeat === undefined || flags.dryRun ? [] : [config.heartbeat.tokenSecret])];
     for (const n of names) if (!secrets.has(n)) secrets.set(n, await get(n));
     let phone: { provider: PhoneProvider; to: string } | undefined;
     if (flags.dryRun) log("dry run: pages are logged, never placed; no provider request is made");

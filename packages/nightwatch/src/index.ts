@@ -23,3 +23,4 @@ export {
 } from "./escalate.ts";
 export { EnvSource, fingerprint, GsmSource, KeychainSource, resolveSecret, SecretMissing, type Resolved, type RunProgram, type SecretSource } from "./secrets.ts";
 export { buildTwiml, conferenceName, credentialProblem, escapeXml, TwilioProvider, TWILIO_API, type TwilioCredentials } from "./twilio.ts";
+export { HEARTBEAT_METRIC, HEARTBEAT_SERVICE, HEARTBEAT_TIMEOUT_MS, heartbeatBody, sendHeartbeat } from "./heartbeat.ts";

@@ -1910,7 +1910,8 @@ the phone ring, so:
   environment, Google Secret Manager (through `gcloud`, with the person's own login) or the macOS
   login keychain (through `/usr/bin/security`, only while it is unlocked) and are
   logged only as their length and a sha256 prefix; every log and error line is also masked for
-  each resolved value, in case a provider's error text quotes one. The phone number to call is a secret too.
+  each resolved value, in case a provider's error text quotes one. The heartbeat's bearer token
+  is one of them; the heartbeat itself carries only the instance name and a timestamp. The phone number to call is a secret too.
 - **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,
   the spoken message and the alert summary in it. The acknowledgement is read back over Twilio's
   REST API (a one-person conference the star press leaves), so no webhook from the provider is

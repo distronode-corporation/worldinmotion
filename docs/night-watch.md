@@ -102,6 +102,7 @@ request is made. The file holds secret **names** only.
 | `quietHours` | a local window (it may cross midnight) in which `quietChannel` replaces `channel` | none |
 | `schedules[]` | up to 8 prompts, each sent once a day at `at` local time, within `windowHours` (1 to 12, default 4), with the morning list unless `include` is `none` | none |
 | `health` | a URL (from a secret) fetched every `everySeconds` (60 to 3600, default 300) while every source is up: a dead man's switch | none |
+| `heartbeat` | the watcher's own heartbeat, pushed to an OTLP/HTTP JSON metrics endpoint: `url`, `tokenSecret` (a bearer token), `instance` (this watcher's name there), `intervalSeconds` (15 to 600); see The heartbeat | none |
 | `dedupeHours` | while an alert fires, a sighting within this many hours of the last one (across a gap in the reads) is the same incident | 24 |
 | `tickSeconds` | how often the watcher makes a pass | 5 |
 
@@ -122,10 +123,10 @@ A polled source has `intervalSeconds` (15 to 3600, default 120). After `downAfte
 in a row (default 3) the source being down is itself an alert, `NightWatchSourceDown`, of
 `downClass` (default `morning`), which resolves when the source answers again.
 
-A polled source can also name a `heartbeat`: an alert that always fires, such as Prometheus's
+A polled source can also name a `requireAlert`: an alert that always fires, such as Prometheus's
 `Watchdog`. An answer without it counts as a failed poll, so a Prometheus that stopped evaluating
-its rules goes down instead of reading as all clear. A rule can still `ignore` the heartbeat
-itself. Without `heartbeat`, an empty answer is trusted.
+its rules goes down instead of reading as all clear. A rule can still `ignore` that alert itself.
+Without `requireAlert`, an empty answer is trusted.
 
 Every value from a source is folded to one line and cut (labels to 128 characters, at most 32 of
 them, a summary to 300). Labels a matcher reads are `alertname`, `severity`, `source` (the source's
@@ -228,6 +229,28 @@ random boundary, and the only commands it may run. `watch` is never a wire kind,
 relay included, can make one. `disable` withdraws the grant; `enable` again makes a fresh key.
 
 The [security model](../SECURITY-MODEL.md#710-night-watch-wim-night-watch) has the threat model.
+
+## The heartbeat
+
+A watcher that is down or wedged cannot phone about itself, so something else has to notice its
+silence. With `heartbeat`, each pass that is due (every `intervalSeconds`, default 60) POSTs one
+OTLP metrics request in its JSON encoding to `url`, with `Authorization: Bearer <token>` and
+`Content-Type: application/json`:
+
+- resource attributes `service.name` = `wim-nightwatch` and `service.instance.id` = `instance`;
+- one gauge, `wim_nightwatch_heartbeat_timestamp_seconds`, with no unit and no data-point
+  attributes, whose value is the send time in unix seconds (`timeUnixNano` as a decimal string).
+
+A Prometheus OTLP receiver turns that into
+`wim_nightwatch_heartbeat_timestamp_seconds{job="wim-nightwatch", instance="<instance>"}`, and an
+alert such as `absent_over_time(wim_nightwatch_heartbeat_timestamp_seconds{job="wim-nightwatch"}[10m])`
+fires on silence. The push is sent from the pass itself, so a pass that hangs stops it. Each push
+has a 5-second limit, runs in the background (it never holds up polling or paging), is logged only
+when it fails or is refused, and is not retried before the next interval. The token is resolved
+from the `secrets` sources when `run` starts and masked in every line. A dry run does not send it
+(a second copy of the watcher would otherwise hide a dead real one), so it does not need the token.
+
+`health` is the other direction, for a check-in service: a GET to a URL while every source is up.
 
 ## Known limits
 
