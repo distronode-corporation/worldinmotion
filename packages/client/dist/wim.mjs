@@ -95023,11 +95023,6 @@ var Spool = class _Spool {
       }
     }
   }
-  /**
-   * Items not yet taken, oldest first. A file that does not parse is skipped. The list stops
-   * before an item that is still busy after a moment's wait (Windows), so nothing after it is
-   * handed out and taken past it: it comes first on a later call.
-   */
   /** Every item file still in the spool, the taken ones not yet swept included, oldest first. One still busy is left out. */
   async onDisk() {
     const out = [];
@@ -95037,6 +95032,11 @@ var Spool = class _Spool {
     }
     return out;
   }
+  /**
+   * Items not yet taken, oldest first. A file that does not parse is skipped. The list stops
+   * before an item that is still busy after a moment's wait (Windows), so nothing after it is
+   * handed out and taken past it: it comes first on a later call.
+   */
   async unread() {
     const after = await this.cursor();
     const out = [];
