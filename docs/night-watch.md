@@ -93,7 +93,7 @@ request is made. The file holds secret **names** only.
 | key | what | default |
 |---|---|---|
 | `stateDir` | state, decisions and the run lock; `~` is your home | `~/.local/state/wim-night-watch` |
-| `secrets` | where secret names are looked up, in order: `env` (optional `prefix`), `gsm` (runs `gcloud secrets versions access` with your own login) | required |
+| `secrets` | where secret names are looked up, in order: `env` (optional `prefix`), `gsm` (runs `gcloud secrets versions access` with your own login), `keychain` (macOS only, `service`; see Secrets) | required |
 | `sources[]` | up to 16; see Sources | none |
 | `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted | none |
 | `classes` | each class's `channel` (`call`, `sms`, `both`, `session`) and optional `quietChannel` for quiet hours; agent-confirm's `ackWindowMinutes` (1 to 60) | required |
@@ -125,6 +125,25 @@ in a row (default 3) the source being down is itself an alert, `NightWatchSource
 Every value from a source is folded to one line and cut (labels to 128 characters, at most 32 of
 them, a summary to 300). Labels a matcher reads are `alertname`, `severity`, `source` (the source's
 name, which an alert cannot set) and the alert's own.
+
+### Secrets
+
+Each name is looked up in the `secrets` sources in order, and the first that holds it wins; a
+source that cannot answer (gcloud missing or signed out, an item not there, another operating
+system) is a miss, logged by the source's label, and the next is tried. Values are shown only as
+their length and a sha256 prefix.
+
+- **`env`**: the environment variable `prefix + name`.
+- **`gsm`**: Google Secret Manager through `gcloud secrets versions access latest`, with whatever
+  login gcloud has. A login that expires overnight makes every read a miss.
+- **`keychain`**: macOS only. The login keychain's generic password whose service is `service` and
+  whose account is the secret's name, read with `/usr/bin/security find-generic-password -w` (no
+  shell, 10-second limit). Elsewhere it holds nothing and is skipped. Two limits under launchd:
+  a launch agent can read the login keychain only while your login session has it unlocked (after
+  a reboot, not until you log in), and an item must trust `/usr/bin/security` (`-T` when you add
+  it), or macOS asks in a dialog that nobody sees, the read fails and the next source is tried.
+
+Secrets are resolved once, when `run` starts: one that no source holds stops it with exit 2.
 
 ### Rules
 

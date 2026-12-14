@@ -1905,7 +1905,8 @@ the phone ring, so:
   make calls within the classes the rules give it: one call runs at a time, and alerts that page
   meanwhile ride on it.
 - **Secrets by name.** The config names secrets, never holds them; values come from the
-  environment or Google Secret Manager (through `gcloud`, with the person's own login) and are
+  environment, Google Secret Manager (through `gcloud`, with the person's own login) or the macOS
+  login keychain (through `/usr/bin/security`, only while it is unlocked) and are
   logged only as their length and a sha256 prefix. The phone number to call is a secret too.
 - **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,
   the spoken message and the alert summary in it. The acknowledgement is read back over Twilio's

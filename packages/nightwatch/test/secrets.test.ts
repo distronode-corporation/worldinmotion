@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { EnvSource, fingerprint, GsmSource, resolveSecret, SecretMissing, type RunProgram } from "../src/secrets.ts";
+import { EnvSource, fingerprint, GsmSource, KeychainSource, resolveSecret, SecretMissing, type RunProgram } from "../src/secrets.ts";
 import { KEY_SECRET } from "./helpers.ts";
 
 describe("fingerprint", () => {
@@ -56,6 +56,60 @@ describe("GsmSource", () => {
     };
     const s = new GsmSource("my-project", run);
     for (let i = 0; i < 4; i++) expect(await s.get("X")).toBeUndefined();
+  });
+});
+
+describe("KeychainSource", () => {
+  it("on macOS runs /usr/bin/security with no shell and the exact arguments, and reads stdout", async () => {
+    const calls: Array<[string, readonly string[], string | undefined, unknown]> = [];
+    const run: RunProgram = (cmd, args, input, options) => {
+      calls.push([cmd, args, input, options]);
+      return Promise.resolve({ code: 0, stdout: "value\n", stderr: "" });
+    };
+    const s = new KeychainSource("wim-night-watch", run, "darwin");
+    expect(s.label).toBe("keychain service wim-night-watch");
+    expect(await s.get("ONCALL_PHONE")).toBe("value");
+    expect(calls).toEqual([["/usr/bin/security", ["find-generic-password", "-s", "wim-night-watch", "-a", "ONCALL_PHONE", "-w"], "", { timeoutMs: 10_000 }]]);
+  });
+
+  it("holds nothing off macOS, and never runs a program there", async () => {
+    let ran = 0;
+    const run: RunProgram = () => {
+      ran++;
+      return Promise.resolve({ code: 0, stdout: "value", stderr: "" });
+    };
+    expect(await new KeychainSource("svc", run, "linux").get("X")).toBeUndefined();
+    expect(await new KeychainSource("svc", run, "win32").get("X")).toBeUndefined();
+    expect(ran).toBe(0);
+  });
+
+  it("defaults to this process's platform", async () => {
+    const run: RunProgram = () => Promise.resolve({ code: 0, stdout: "value", stderr: "" });
+    expect(await new KeychainSource("svc", run).get("X")).toBe(process.platform === "darwin" ? "value" : undefined);
+  });
+
+  it("a missing item, a locked keychain, an empty, killed or unrunnable security is a miss", async () => {
+    const answers: Array<Awaited<ReturnType<RunProgram>> | Error> = [
+      { code: 44, stdout: "", stderr: "The specified item could not be found in the keychain." },
+      { code: 36, stdout: "", stderr: "User interaction is not allowed." },
+      { code: 0, stdout: " \n", stderr: "" },
+      { code: null, stdout: "partial", stderr: "" },
+      Object.assign(new Error("spawn /usr/bin/security ENOENT"), { code: "ENOENT" }),
+    ];
+    const run: RunProgram = () => {
+      const a = answers.shift()!;
+      return a instanceof Error ? Promise.reject(a) : Promise.resolve(a);
+    };
+    const s = new KeychainSource("svc", run, "darwin");
+    for (let i = 0; i < 5; i++) expect(await s.get("X")).toBeUndefined();
+  });
+
+  it("falls through to the next source, logging the miss by label only", async () => {
+    const lines: string[] = [];
+    const run: RunProgram = () => Promise.resolve({ code: 44, stdout: "", stderr: "" });
+    const got = await resolveSecret("A", [new KeychainSource("svc", run, "darwin"), new EnvSource({ A: "v" })], (l) => lines.push(l));
+    expect(got).toEqual({ value: "v", source: "env" });
+    expect(lines).toEqual(["secret A: not in keychain service svc"]);
   });
 });
 

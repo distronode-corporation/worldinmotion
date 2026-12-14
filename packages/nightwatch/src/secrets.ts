@@ -81,6 +81,41 @@ export class GsmSource implements SecretSource {
   }
 }
 
+/**
+ * The macOS login keychain through `/usr/bin/security` (by absolute path, never looked up on PATH):
+ * the generic password whose service is `service` and whose account is the secret's name. A launch
+ * agent can read it only while the login keychain is unlocked, and only when the item trusts
+ * `/usr/bin/security` (`-T`): otherwise macOS would ask in a dialog nobody sees, so the read fails
+ * and the next source is tried. On any other system this source holds nothing.
+ */
+export class KeychainSource implements SecretSource {
+  readonly label: string;
+  private readonly service: string;
+  private readonly run: RunProgram;
+  private readonly platform: NodeJS.Platform;
+
+  constructor(service: string, run: RunProgram, platform: NodeJS.Platform = process.platform) {
+    this.service = service;
+    this.run = run;
+    this.platform = platform;
+    this.label = `keychain service ${service}`;
+  }
+
+  async get(name: string): Promise<string | undefined> {
+    if (this.platform !== "darwin") return undefined;
+    try {
+      // `-w` prints only the password; stderr (the item is missing, the keychain is locked, the
+      // dialog was refused) never holds the value and is dropped, as gcloud's is.
+      const res = await this.run("/usr/bin/security", ["find-generic-password", "-s", this.service, "-a", name, "-w"], "", { timeoutMs: 10_000 });
+      if (res.code !== 0) return undefined;
+      const value = res.stdout.trim();
+      return value === "" ? undefined : value;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
 /** A resolved secret and the source that held it. */
 export type Resolved = { value: string; source: string };
 
