@@ -26,7 +26,13 @@ export async function writeAtomic(path: string, data: string): Promise<void> {
   } finally {
     await handle.close();
   }
-  await renameOver(tmp, path);
+  try {
+    await renameOver(tmp, path);
+  } catch (error) {
+    // A rename that never went through leaves no temp file behind (as the client's writeAtomic).
+    await remove(tmp);
+    throw error;
+  }
 }
 
 /** Waits `ms`: the default wait between renameOver's tries. */

@@ -227,12 +227,16 @@ export function installPlan(w: ServiceWhere, argv: readonly string[], taskFile: 
   };
 }
 
-/** The uninstall of what installPlan made: the service stopped and unregistered, then its file removed. */
-export function uninstallPlan(w: ServiceWhere): ServicePlan {
+/**
+ * The uninstall of what installPlan made: the service stopped and unregistered, then its file
+ * removed. `loaded`: launchd has the agent loaded (inspect). Only then is it booted out, and a
+ * failure stops the uninstall before the file goes, so the agent is never left running without it.
+ */
+export function uninstallPlan(w: ServiceWhere, loaded: boolean): ServicePlan {
   const at = serviceLocation(w);
   const base = { ...at, argv: [] };
   if (at.kind === "launchd") {
-    return { ...base, steps: [{ run: { cmd: LAUNCHCTL, args: ["bootout", `${domain(w)}/${LAUNCHD_LABEL}`], tolerate: "it fails when the agent is not loaded" } }, { remove: at.where }] };
+    return { ...base, steps: [...(loaded ? [{ run: { cmd: LAUNCHCTL, args: ["bootout", `${domain(w)}/${LAUNCHD_LABEL}`] } }] : []), { remove: at.where }] };
   }
   if (at.kind === "systemd") {
     return {

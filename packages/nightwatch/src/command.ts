@@ -11,7 +11,7 @@
 // lock, 130 interrupted.
 
 import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
+import { isAbsolute, posix, win32 } from "node:path";
 import { MIN_SECRET_LENGTH } from "@worldinmotion/alerts";
 import { isMeshId, sanitizeForDisplay } from "@worldinmotion/protocol";
 import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
@@ -593,6 +593,14 @@ function notOurs(where: string): Refused {
   return new Refused(`${where} is there but was not written by wim night-watch service install (a unit saved from wim night-watch units, perhaps): stop and remove it yourself, then run this again`);
 }
 
+/**
+ * What to tell a person whose service manager has the service loaded with no file where install
+ * puts it (loaded from elsewhere, or its file removed since): no install made what runs now.
+ */
+function loadedElsewhere(where: string, state: string): Refused {
+  return new Refused(`a night watch service is loaded (${state}) but ${where} is not there, so it is not one wim night-watch service install can vouch for: stop and remove it yourself, then run this again`);
+}
+
 /** Asks the person; only a typed yes is a yes. */
 async function confirmed(deps: NightWatchDeps, question: string): Promise<boolean> {
   const answer = deps.prompt === undefined ? "" : await deps.prompt(`${question} [y/N] `);
@@ -622,29 +630,36 @@ async function serviceInstall(where: ServiceWhere, sys: ServiceSystem, configPat
   const argv = [launch.node, launch.script, "night-watch", "run", abs, ...(deps.mesh === undefined ? [] : ["--mesh", deps.mesh])];
   const at = serviceLocation(where);
   const p = where.platform === "win32" ? win32 : posix;
-  const taskFile = p.join(expandHome(config.stateDir, where.home), "service-task.xml");
+  // The service does not start in this directory, so a relative state directory would be another
+  // one. It is a path on this machine, which the watcher makes and checks (stateDirOf).
+  const stateDir = expandHome(config.stateDir, where.home);
+  if (!isAbsolute(stateDir)) throw new Refused(`the config's stateDir ${JSON.stringify(config.stateDir)} is relative, and the service does not start in this directory: make it absolute, or start it with ~/`);
+  const taskFile = p.join(stateDir, "service-task.xml");
   const files = where.platform === "darwin" ? [at.where, at.log] : where.platform === "win32" ? [taskFile] : [at.where];
   const problem = argvProblem([...argv, ...files], [launch.node, launch.script, abs, ...files], where.platform);
   if (problem !== undefined) throw new Refused(problem);
   const found = await inspect(where, sys);
   if (found.text !== undefined && recorded(found.text) === undefined) throw notOurs(at.where);
+  if (found.text === undefined && found.loaded) throw loadedElsewhere(at.where, found.state);
   const plan = installPlan(where, argv, taskFile);
   deps.out(`wim night-watch service install${flags.dryRun ? " (dry run: nothing is written or changed)" : ""}`);
   if (found.text !== undefined) deps.out(`It replaces the one installed now (${found.state}).`);
   for (const line of preview(plan, "install")) deps.out(line);
   if (flags.dryRun) return 0;
   if (!(await confirmed(deps, "Install this service?"))) return 1;
-  // The task's XML is put in the private state directory for the moment schtasks reads it.
-  if (where.platform === "win32") await stateDirOf(config, deps);
+  // The watcher refuses a state directory that is not this user's alone at every start, so it is
+  // made and checked now (the task's XML is put there, too, for the moment schtasks reads it).
+  await stateDirOf(config, deps);
   await performOrFail(plan, sys, "install");
   deps.out(`installed: ${at.where}. It runs now and at each log in. Check it with wim night-watch service status, then wim night-watch status <config> until a recent pass shows.`);
   return 0;
 }
 
 async function serviceUninstall(where: ServiceWhere, sys: ServiceSystem, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
-  const plan = uninstallPlan(where);
   const found = await inspect(where, sys);
+  const plan = uninstallPlan(where, found.loaded);
   if (found.text === undefined) {
+    if (found.loaded) throw loadedElsewhere(plan.where, found.state);
     deps.out(`no night watch service is installed at ${plan.where} (${found.state}); nothing to remove`);
     return 0;
   }

@@ -23,6 +23,14 @@ describe("files", () => {
     expect(await names(join(dir, "none"))).toEqual([]);
   });
 
+  it("leaves no temp file behind when the rename fails", async () => {
+    const dir = scratch();
+    // A directory with something in it cannot be renamed over, on any system.
+    mkdirSync(join(dir, "taken", "inside"), { recursive: true });
+    await expect(writeAtomic(join(dir, "taken"), "x")).rejects.toThrow();
+    expect(await names(dir)).toEqual(["taken"]);
+  });
+
   it("throws any failure other than a missing file", async () => {
     const dir = scratch();
     writeFileSync(join(dir, "f"), "x");

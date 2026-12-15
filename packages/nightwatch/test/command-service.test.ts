@@ -335,6 +335,65 @@ describe("service install", () => {
     expect(s.m.files.size).toBe(0);
   });
 
+  it("refuses a relative state directory, which the service, started elsewhere, would not find", async () => {
+    const s = setup("linux", { config: { stateDir: "state" } });
+    expect(await nightWatch(["service", "install", s.arg], DRY, s.deps)).toBe(2);
+    expect(s.err).toEqual([`wim night-watch: the config's stateDir "state" is relative, and the service does not start in this directory: make it absolute, or start it with ~/`]);
+    expect(mutating(s.m.ran)).toEqual([]);
+  });
+
+  it("checks the state directory on macOS and Linux too, after the yes and before writing anything", async () => {
+    for (const platform of ["darwin", "linux"]) {
+      // The watcher would refuse it at every start: owned by another uid than this one.
+      const s = setup(platform);
+      expect(await nightWatch(["service", "install", s.arg], F, { ...s.deps, uid: 12345 })).toBe(2);
+      expect(s.asked).toEqual(["Install this service? [y/N] "]);
+      expect(s.err).toHaveLength(1);
+      expect(s.err[0]).toMatch(/^wim night-watch: the state directory .* is refused: it is owned by uid \d+, not by you \(12345\)$/);
+      expect(s.m.files.size).toBe(0);
+      expect(mutating(s.m.ran)).toEqual([]);
+    }
+  });
+
+  it("refuses to replace or remove a service its manager has loaded with no file where install puts it", async () => {
+    const plist = "/Users/me/Library/LaunchAgents/dev.worldinmotion.night-watch.plist";
+    const unit = "/home/me/.config/systemd/user/wim-night-watch.service";
+    const line = (where: string, state: string) => `wim night-watch: a night watch service is loaded (${state}) but ${where} is not there, so it is not one wim night-watch service install can vouch for: stop and remove it yourself, then run this again`;
+    const d = setup("darwin");
+    d.m.loaded = true;
+    const l = setup("linux");
+    l.m.showOut = "LoadState=loaded\nActiveState=active\nSubState=running\nUnitFileState=enabled\nMainPID=9\n";
+    for (const [s, where, state] of [[d, plist, "running, pid 4321"], [l, unit, "active (running), enabled, pid 9"]] as const) {
+      expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(2);
+      expect(await nightWatch(["service", "uninstall"], F, s.deps)).toBe(2);
+      expect(await nightWatch(["service", "uninstall"], DRY, s.deps)).toBe(2);
+      expect(s.err).toEqual([line(where, state), line(where, state), line(where, state)]);
+      expect(s.asked).toEqual([]);
+      expect(s.m.files.size).toBe(0);
+      expect(mutating(s.m.ran)).toEqual([]);
+    }
+    expect(d.m.loaded).toBe(true);
+  });
+
+  it("removes a launch agent's file only once launchd has let the agent go, and boots out only a loaded one", async () => {
+    const s = setup("darwin");
+    const plist = "/Users/me/Library/LaunchAgents/dev.worldinmotion.night-watch.plist";
+    expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(0);
+    s.m.ran.length = 0;
+    s.m.fail = "bootout";
+    expect(await nightWatch(["service", "uninstall"], F, s.deps)).toBe(1);
+    expect(s.err).toEqual(["wim night-watch: /bin/launchctl bootout gui/501/dev.worldinmotion.night-watch failed: it went wrong<U+001B>[31m", "wim night-watch: the steps after it were not done"]);
+    expect(s.m.files.has(plist)).toBe(true);
+    expect(s.m.removed).toEqual([]);
+    // Not loaded (booted out by hand, say): there is nothing to boot out, and the file goes.
+    s.m.fail = undefined;
+    s.m.loaded = false;
+    s.m.ran.length = 0;
+    expect(await nightWatch(["service", "uninstall"], F, s.deps)).toBe(0);
+    expect(mutating(s.m.ran)).toEqual([]);
+    expect(s.m.removed).toEqual([plist]);
+  });
+
   it("says when the Node.js or wim the service names is gone", async () => {
     const s = setup("linux");
     expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(0);

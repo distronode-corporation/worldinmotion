@@ -179,7 +179,9 @@ describe("the plans and their preview", () => {
       { run: { cmd: "/bin/launchctl", args: ["bootout", "gui/501/dev.worldinmotion.night-watch"], tolerate: "it fails when no earlier copy is loaded" } },
       { run: { cmd: "/bin/launchctl", args: ["bootstrap", "gui/501", i.where] } },
     ]);
-    expect(uninstallPlan(MAC).steps).toEqual([{ run: { cmd: "/bin/launchctl", args: ["bootout", "gui/501/dev.worldinmotion.night-watch"], tolerate: "it fails when the agent is not loaded" } }, { remove: i.where }]);
+    // Uninstall boots out only an agent launchd has loaded, and a failure to is not ignored.
+    expect(uninstallPlan(MAC, true).steps).toEqual([{ run: { cmd: "/bin/launchctl", args: ["bootout", "gui/501/dev.worldinmotion.night-watch"] } }, { remove: i.where }]);
+    expect(uninstallPlan(MAC, false).steps).toEqual([{ remove: i.where }]);
   });
 
   it("installs and uninstalls a systemd user unit", () => {
@@ -187,7 +189,7 @@ describe("the plans and their preview", () => {
     expect(i.where).toBe("/home/me/.config/systemd/user/wim-night-watch.service");
     expect(i.log).toBe("journalctl --user -u wim-night-watch.service");
     expect(i.steps.slice(1).map((s) => ("run" in s ? s.run.args.join(" ") : ""))).toEqual(["--user daemon-reload", "--user enable wim-night-watch.service", "--user restart wim-night-watch.service"]);
-    expect(uninstallPlan(LINUX).steps).toEqual([{ run: { cmd: "/usr/bin/systemctl", args: ["--user", "disable", "--now", "wim-night-watch.service"] } }, { remove: i.where }, { run: { cmd: "/usr/bin/systemctl", args: ["--user", "daemon-reload"] } }]);
+    expect(uninstallPlan(LINUX, true).steps).toEqual([{ run: { cmd: "/usr/bin/systemctl", args: ["--user", "disable", "--now", "wim-night-watch.service"] } }, { remove: i.where }, { run: { cmd: "/usr/bin/systemctl", args: ["--user", "daemon-reload"] } }]);
   });
 
   it("installs and uninstalls a logon task through schtasks in System32, its XML in a file removed afterwards", () => {
@@ -200,7 +202,7 @@ describe("the plans and their preview", () => {
       { run: { cmd: exe, args: ["/Create", "/TN", "worldinmotion night watch", "/XML", "C:\\state\\service-task.xml", "/F"] } },
       { run: { cmd: exe, args: ["/Run", "/TN", "worldinmotion night watch"] } },
     ]);
-    expect(uninstallPlan({ ...WIN, env: { SystemRoot: "D:\\Win" } }).steps.map((s) => ("run" in s ? s.run.cmd : ""))).toEqual(["D:\\Win\\System32\\schtasks.exe", "D:\\Win\\System32\\schtasks.exe"]);
+    expect(uninstallPlan({ ...WIN, env: { SystemRoot: "D:\\Win" } }, true).steps.map((s) => ("run" in s ? s.run.cmd : ""))).toEqual(["D:\\Win\\System32\\schtasks.exe", "D:\\Win\\System32\\schtasks.exe"]);
   });
 
   it("previews every file in full and every command, words quoted where they are not plain", () => {
@@ -212,7 +214,7 @@ describe("the plans and their preview", () => {
     expect(lines).toContain('2. run C:\\Windows\\System32\\schtasks.exe /End /TN "worldinmotion night watch" (a failure is ignored: it fails when no earlier copy is running)');
     expect(lines.filter((l) => l === "-----")).toHaveLength(2);
     expect(lines).toContain("</Task>");
-    const u = preview(uninstallPlan(LINUX), "uninstall");
+    const u = preview(uninstallPlan(LINUX, true), "uninstall");
     expect(u).toEqual(["Steps, in order (no shell; each program by its path):", "1. run /usr/bin/systemctl --user disable --now wim-night-watch.service", "2. remove /home/me/.config/systemd/user/wim-night-watch.service", "3. run /usr/bin/systemctl --user daemon-reload"]);
     expect(preview(installPlan(LINUX, ARGV, ""), "install")).toContain("1. write /home/me/.config/systemd/user/wim-night-watch.service:");
     expect(shownWord("")).toBe('""');
