@@ -138,6 +138,12 @@ export class Watcher {
     const now = d.now();
     for (const inc of Object.values(this.state.incidents)) {
       if (!UNFINISHED.has(inc.status)) continue;
+      // One that cleared while it was being paged is not paged again on a restart: it is listed.
+      if (inc.status === "paging" && !inc.firing) {
+        d.log(`incident ${inc.id}: was paging when the watcher last stopped, and has cleared since; listed, not paged`);
+        this.closeResolved(inc, now);
+        continue;
+      }
       d.log(`incident ${inc.id}: still ${inc.status} when the watcher last stopped; paging on the first pass`);
       inc.status = "waiting";
       inc.deadline = now;
@@ -317,6 +323,7 @@ export class Watcher {
       delete old.clearedAt;
       if (!refired || old.autoListed !== true) return undefined;
       delete old.autoListed;
+      delete old.by;
       this.state.morning = this.state.morning.filter((m) => m.id !== old.id);
       this.d.log(`incident ${old.id}: fires again before anyone decided; back to the session`);
       return { incident: old, cls: old.class };
@@ -364,7 +371,22 @@ export class Watcher {
       this.list(inc, now);
       inc.autoListed = true;
       inc.deadline = deadline;
+    } else if (inc.status === "paging") {
+      // Resolved while it was being paged: its calls stop. escalate asks `stopped` (allClosed) on
+      // every poll and before every redial, and this incident no longer counts as paging there.
+      this.d.log(`incident ${inc.id}: resolved while paging; its calls stop`);
+      this.closeResolved(inc, now);
     }
+  }
+
+  /**
+   * Takes an incident that cleared while paging off the page: listed for the morning, once (the
+   * only notice it gets), and a re-fire within the re-arm time pages it again as `see` does.
+   */
+  private closeResolved(inc: Incident, now: number): void {
+    this.list(inc, now);
+    inc.autoListed = true;
+    inc.by = "resolved";
   }
 
   private list(inc: Incident, now: number): void {

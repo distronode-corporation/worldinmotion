@@ -243,6 +243,11 @@ a second real event phones even minutes after the first cleared, while an alert 
 the resolve threshold (off just long enough to resolve, back a minute later) phones once, not on
 every flap; the others re-arm after 15.
 
+An alert that resolves while it is being paged stops its calls: the live call is ended at the
+next poll, no further attempt is placed and no final text goes out. It goes to the morning list
+once, and a re-fire within its re-arm time pages again. A restart that finds an incident still
+paging after it cleared lists it the same way instead of phoning.
+
 - **wake**: pages on `channel` (or `quietChannel` in quiet hours), which must place a call: `call`,
   or `both`, which texts, then calls. A config giving a wake `sms` or `session` is refused. The session, if one is configured, gets the alert too,
   marked as already paging: it can help, but nothing it does stops the call.
@@ -279,7 +284,8 @@ call), is paged on the first pass.
 `wim night-watch escalate|demote|ack <config> <id>` leaves a decision the running watcher applies
 within one tick:
 
-- None of them applies to a wake: only the key press on the call stops a wake. The commands
+- None of them applies to a wake: only the key press on the call, or the alert resolving at its
+  source, stops a wake. The commands
   refuse a wake's id, the watcher ignores a decision file about one, and the session's item does
   not list one.
 - `escalate` (anyone): phones now, as a wake. The person's escalate also reopens an incident that

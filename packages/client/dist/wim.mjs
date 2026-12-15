@@ -94538,9 +94538,11 @@ function conferenceName(attempt, at, random = () => randomBytes8(3).toString("he
   const stamp = new Date(at).toISOString().replace(/[-:T]/g, "").slice(0, 14);
   return `wake-${stamp}-${attempt}-${random()}`;
 }
+var FALLBACK_LINE = "Night watch alert.";
 function buildTwiml(message4, summary, conference) {
-  const line = escapeXml(`${message4} ${summary}`.trim());
-  const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="2"/><Say loop="2">${line}</Say><Say>Press star to acknowledge. If you do not press star, this call will repeat.</Say><Dial hangupOnStar="true"><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${escapeXml(conference)}</Conference></Dial><Say loop="2">Acknowledged. Get to a computer now.</Say><Hangup/></Response>`;
+  const said2 = `${message4} ${summary}`.trim();
+  const line = escapeXml(said2 === "" ? FALLBACK_LINE : said2);
+  const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Say loop="2">${line}</Say><Say>Press star to acknowledge. If you do not press star, this call will repeat.</Say><Dial hangupOnStar="true"><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${escapeXml(conference)}</Conference></Dial><Say loop="2">Acknowledged. Get to a computer now.</Say><Hangup/></Response>`;
   if (twiml.length > TWIML_MAX) throw new ProviderError(void 0, void 0, `the TwiML is ${twiml.length} characters, over Twilio's ${TWIML_MAX}`);
   return twiml;
 }
@@ -94601,9 +94603,7 @@ var TwilioProvider = class {
       To: r6.to,
       From: r6.from,
       Twiml: buildTwiml(r6.message, r6.summary, marker),
-      Timeout: String(r6.ringSeconds),
-      MachineDetection: "Enable",
-      MachineDetectionTimeout: String(r6.amdTimeoutSeconds)
+      Timeout: String(r6.ringSeconds)
     });
     const id3 = str2(call.sid);
     if (id3 === void 0) throw new ProviderError(void 0, void 0, "Twilio created a call but named no sid");
@@ -94804,6 +94804,11 @@ var Watcher = class {
     const now = d5.now();
     for (const inc of Object.values(this.state.incidents)) {
       if (!UNFINISHED.has(inc.status)) continue;
+      if (inc.status === "paging" && !inc.firing) {
+        d5.log(`incident ${inc.id}: was paging when the watcher last stopped, and has cleared since; listed, not paged`);
+        this.closeResolved(inc, now);
+        continue;
+      }
       d5.log(`incident ${inc.id}: still ${inc.status} when the watcher last stopped; paging on the first pass`);
       inc.status = "waiting";
       inc.deadline = now;
@@ -94958,6 +94963,7 @@ var Watcher = class {
       delete old.clearedAt;
       if (!refired || old.autoListed !== true) return void 0;
       delete old.autoListed;
+      delete old.by;
       this.state.morning = this.state.morning.filter((m4) => m4.id !== old.id);
       this.d.log(`incident ${old.id}: fires again before anyone decided; back to the session`);
       return { incident: old, cls: old.class };
@@ -95000,7 +95006,19 @@ var Watcher = class {
       this.list(inc, now);
       inc.autoListed = true;
       inc.deadline = deadline;
+    } else if (inc.status === "paging") {
+      this.d.log(`incident ${inc.id}: resolved while paging; its calls stop`);
+      this.closeResolved(inc, now);
     }
+  }
+  /**
+   * Takes an incident that cleared while paging off the page: listed for the morning, once (the
+   * only notice it gets), and a re-fire within the re-arm time pages it again as `see` does.
+   */
+  closeResolved(inc, now) {
+    this.list(inc, now);
+    inc.autoListed = true;
+    inc.by = "resolved";
   }
   list(inc, now) {
     inc.status = "listed";
@@ -95547,7 +95565,7 @@ async function perform(action, config2, flags, deps, log3) {
   const call = { ...phone.call, attempts: flags.attempts === void 0 ? TEST_CALL_ATTEMPTS : Number(flags.attempts) };
   const summary = sanitizeSummary(flags.summary ?? TEST_CALL_SUMMARY);
   if (flags.dryRun) {
-    log3(`dry run: ${call.attempts} attempts, one every ${call.intervalSeconds}s (start to start), ring ${call.ringSeconds}s, answering machine detection up to ${call.amdTimeoutSeconds}s, star within ${call.pressWindowSeconds}s of the answer`);
+    log3(`dry run: ${call.attempts} attempts, one every ${call.intervalSeconds}s (start to start), ring ${call.ringSeconds}s, no answering machine detection, star within ${call.pressWindowSeconds}s of the answer`);
     log3(`dry run: final SMS ${call.finalSms ? `from ${smsFrom} if no attempt is acknowledged` : "off"}`);
     log3("dry run: the TwiML of attempt 1:");
     deps.out(buildTwiml(message4, summary, conferenceName(1, deps.now())));

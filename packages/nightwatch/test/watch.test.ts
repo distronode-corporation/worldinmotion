@@ -1448,18 +1448,37 @@ describe("Watcher: what an attempt still owns, and answers cut short", () => {
   });
 
   it("keeps an incident still being paged however old, so its call ends with the key press", async () => {
-    const first = harness({ noSession: true, scenarios: [[PRESSED]], config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } };
+    const first = harness({ noSession: true, scenarios: [[PRESSED]], config: { classes } });
     first.fire([{ alertname: "WakeDisk" }]);
     await first.pass();
     const inc = first.incident("WakeDisk");
-    // The last run stopped mid-page more than FORGET_MS ago, after the alert cleared.
+    // The last run stopped mid-page while the alert still fired; its source is down now, so
+    // nothing reads it again, and the pass runs more than FORGET_MS after its last sighting.
     const state = structuredClone(first.w.state);
-    state.incidents[inc.key] = { ...state.incidents[inc.key]!, status: "paging", firing: false, clearedAt: inc.lastSeen };
-    const h = harness({ dir: first.dir, state, noSession: true, scenarios: [[PRESSED]], config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
+    state.incidents[inc.key] = { ...state.incidents[inc.key]!, status: "paging" };
+    const h = harness({ dir: first.dir, state, noSession: true, scenarios: [[PRESSED]], config: { classes } });
+    h.failProm(503);
     h.advance(FORGET_MS + 60_000);
     await h.pass();
-    expect(h.provider.calls).toHaveLength(1);
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeDisk."]);
     expect(h.w.state.incidents[inc.key]).toMatchObject({ status: "acked", by: "phone" });
+  });
+
+  it("forgets, without a call, an old incident a restart found paging after it cleared: listed for the morning instead", async () => {
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } };
+    const first = harness({ noSession: true, scenarios: [[PRESSED]], config: { classes } });
+    first.fire([{ alertname: "WakeDisk" }]);
+    await first.pass();
+    const inc = first.incident("WakeDisk");
+    const state = structuredClone(first.w.state);
+    state.incidents[inc.key] = { ...state.incidents[inc.key]!, status: "paging", firing: false, clearedAt: inc.lastSeen };
+    const h = harness({ dir: first.dir, state, noSession: true, config: { classes } });
+    h.advance(FORGET_MS + 60_000);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(0);
+    expect(h.w.state.incidents[inc.key]).toBeUndefined();
+    expect(h.w.state.morning.filter((m) => m.id === inc.id)).toHaveLength(1);
   });
 
   it("removes a decision file only after the state that records it is saved, so a stopped run's decision is acted on by the next", async () => {
@@ -1774,5 +1793,91 @@ describe("Watcher: the heartbeat push", () => {
     for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
     expect(h.fetched).toEqual([PROM]);
     expect(h.beats).toHaveLength(0);
+  });
+});
+
+describe("Watcher: an alert that resolves while it is paged", () => {
+  const RINGING: Step = { status: "ringing" };
+  const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } };
+
+  it("stops the calls, lists it once, and never phones again for it (regression: 2026-12-15, resolved PostgresFatal kept re-paging)", async () => {
+    // The person answered and the call is up, unacknowledged, as on 2026-12-15.
+    const UP: Step = { status: "in-progress", answeredBy: "human" };
+    const h = harness({ noSession: true, scenarios: [[UP], [UP], [UP]], config: { classes, phone: { call: { attempts: 3, finalSms: true } } } });
+    h.fire([{ alertname: "PostgresFatal", summary: "FATAL in the cell" }]);
+    const read = h.provider.readCall.bind(h.provider);
+    let reads = 0;
+    h.provider.readCall = async () => {
+      // While the first call rings, the alert stops firing and the source reads it gone for RESOLVE_MS.
+      if (++reads === 1) {
+        h.fire([]);
+        for (const ms of [15_000, 15_000, RESOLVE_MS]) {
+          h.advance(ms);
+          await h.w.tick();
+        }
+      }
+      return await read();
+    };
+    await h.pass();
+    const inc = h.incident("PostgresFatal");
+    expect(h.lines).toContain(`incident ${inc.id}: resolved while paging; its calls stop`);
+    expect(h.lines).toContain(`attempt 1: acknowledged elsewhere; ending call CA1`);
+    expect(h.provider.calls).toHaveLength(1);
+    expect(h.provider.ended).toEqual([{ id: "CA1", status: "in-progress" }]);
+    // No final text either: a resolved alert is not "not acknowledged".
+    expect(h.provider.sms).toHaveLength(0);
+    expect(inc).toMatchObject({ status: "listed", by: "resolved", firing: false, autoListed: true });
+    expect(h.w.state.morning.filter((m) => m.id === inc.id)).toHaveLength(1);
+    expect(h.w.state.lastPage?.outcome).toBe("stopped");
+    // Later passes, well past every redial: nothing more.
+    for (let n = 0; n < 20; n++) {
+      h.advance(60_000);
+      await h.pass();
+    }
+    expect(h.provider.calls).toHaveLength(1);
+    expect(h.provider.sms).toHaveLength(0);
+    expect(h.w.state.morning.filter((m) => m.id === inc.id)).toHaveLength(1);
+    expect(h.lines.filter((l) => l.includes("resolved while paging"))).toHaveLength(1);
+  });
+
+  it("pages again when it fires again within the re-arm time", async () => {
+    const h = harness({ noSession: true, scenarios: [[RINGING], [PRESSED]], config: { classes, phone: { call: { attempts: 3, finalSms: false } } } });
+    h.fire([{ alertname: "WakeDb" }]);
+    const read = h.provider.readCall.bind(h.provider);
+    let reads = 0;
+    h.provider.readCall = async () => {
+      if (++reads === 1) {
+        h.fire([]);
+        for (const ms of [15_000, 15_000, RESOLVE_MS]) {
+          h.advance(ms);
+          await h.w.tick();
+        }
+      }
+      return await read();
+    };
+    await h.pass();
+    expect(h.incident("WakeDb")).toMatchObject({ status: "listed", by: "resolved" });
+    h.fire([{ alertname: "WakeDb" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(2);
+    expect(h.incident("WakeDb")).toMatchObject({ status: "acked", by: "phone", firing: true });
+    expect(h.incident("WakeDb").autoListed).toBeUndefined();
+  });
+
+  it("is listed, not paged, when a restart finds it paging but no longer firing", async () => {
+    const first = harness({ noSession: true, config: { classes } });
+    first.fire([{ alertname: "PostgresFatal" }]);
+    await first.w.tick();
+    const fresh = structuredClone(first.w.state);
+    const inc = Object.values(fresh.incidents)[0]!;
+    // The last run stopped mid-page, and the alert had cleared by then.
+    fresh.incidents[inc.key] = { ...inc, status: "paging", firing: false, clearedAt: first.clock.t };
+    const h = harness({ dir: first.dir, state: fresh, noSession: true, config: { classes } });
+    expect(h.lines).toContain(`incident ${inc.id}: was paging when the watcher last stopped, and has cleared since; listed, not paged`);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(0);
+    expect(h.incident("PostgresFatal")).toMatchObject({ status: "listed", by: "resolved" });
+    expect(h.w.state.morning.filter((m) => m.id === inc.id)).toHaveLength(1);
   });
 });
