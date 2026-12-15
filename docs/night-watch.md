@@ -25,6 +25,9 @@ wim night-watch status <config.json> [--json]                sources, open incid
 wim night-watch escalate|demote|ack <config.json> <id>       decide an incident
 wim night-watch disable <config.json>                        withdraw the turn-start
 wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs
+wim night-watch service install <config.json> [--dry-run] [--wim <path>]   install it as your own service (person only)
+wim night-watch service uninstall [--dry-run]                remove exactly what install made (person only)
+wim night-watch service status [--json]                      is it installed, running, and are its paths still there
 ```
 
 Exit codes: 0 done, 1 the provider refused, nobody acknowledged, or the incident is unknown, 2 a
@@ -45,8 +48,10 @@ state directory's lock, 130 interrupted.
    own terminal run `wim night-watch enable <config>`. Only a person can: it refuses under an
    agent's variables or without a terminal.
 4. Run `wim night-watch run <config> --once --dry-run` to see one pass with every page logged
-   instead of placed, then `wim night-watch units <config> --launchd` (macOS) or `--systemd`
-   (Linux) and install the printed service yourself. Night watch never installs or starts one.
+   instead of placed, then `wim night-watch service install <config> --dry-run` to see the service
+   it would install, and `wim night-watch service install <config>` in your own terminal to
+   install it ([Run it as a service](#run-it-as-a-service)). If you would rather install it
+   yourself, `wim night-watch units <config> --launchd` (macOS) or `--systemd` (Linux) prints one.
    The service does not inherit what you exported in your shell: with an `env` source, set the
    variables in the service itself (`EnvironmentVariables` in the plist, `Environment=` or
    `EnvironmentFile=` in the unit), or use a source the service can read (on macOS `keychain`;
@@ -369,6 +374,48 @@ one), so it does not need the token.
 - A page by text in the daytime is not repeated by a call when quiet hours begin.
 - The run lock decides that its holder is gone by its process id only; after a reboot a reused pid
   can make a new `run` refuse with exit 3 until the stale `run.lock` is removed.
+
+## Run it as a service
+
+`wim night-watch service install <config>` makes the watcher a service of your own user, started
+now and at each log in, restarted when it exits. It never needs root or an administrator:
+
+| | what it writes | how it is started |
+|---|---|---|
+| macOS | a launch agent, `~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist`, logging to `~/Library/Logs/wim-night-watch.log` | `launchctl bootstrap gui/<your uid>` |
+| Linux | a systemd user unit, `~/.config/systemd/user/wim-night-watch.service` (`journalctl --user -u wim-night-watch.service`) | `systemctl --user daemon-reload`, `enable`, `restart` |
+| Windows | a scheduled task, `worldinmotion night watch`, at your log on, as you, with least privilege (not a Windows service, which needs an administrator) | `schtasks /Create /XML`, then `/Run`; its output is in the console window it opens |
+
+- **Preview first.** `--dry-run` prints every file in full and every command, in order, and
+  changes nothing; any session, an agent's included, may run it. Without it, install and
+  uninstall run only for a person at a terminal (the check `enable` makes), show the same preview
+  and go on only after a typed `y`.
+- **The service runs a standalone wim**, by absolute paths it records: a Node.js binary and the
+  `wim.mjs` of an npm install (`npm install --global worldinmotion`), a Homebrew install (by its
+  `opt` path, which survives `brew upgrade`) or the release file. With `--wim <path>` you name it
+  (a `wim.mjs`, or the `wim` command npm installed); otherwise it is this wim, or the `wim` on
+  `PATH`. It is refused when it is the VS Code extension's own copy (its directory changes at
+  each extension update), npx's cache (which npm prunes), or, on Windows, a batch file it cannot
+  trace to the package's `wim.mjs`: the task runs `node.exe` itself, never `cmd.exe`. VS Code's
+  runtime is never used: under VS Code, Node.js comes from `PATH`.
+- **No shell, anywhere.** Each program is run by its absolute path (`/bin/launchctl`,
+  `/usr/bin/systemctl` or `/bin/systemctl`, `schtasks.exe` in System32) with a list of
+  arguments. Each file is escaped for what reads it: XML in the plist, systemd's quoting (`\`,
+  `"`, `%` and `$` escaped) in the unit, and on Windows each argument quoted as Node reads its
+  command line, inside the task's XML. A path with a line break, a control or invisible
+  character is refused, as `units` refuses it, and on Windows so is a `%`, which Task Scheduler
+  expands with no escape.
+- **Uninstall removes exactly what install made**: the service stopped and unregistered, then its
+  file (the launch agent's log stays). Each file and task install writes carries a mark with the
+  command it runs; uninstall refuses one without it (a unit you saved from `units`, say) rather
+  than remove it, and says there is nothing to remove when nothing is installed, so it can run
+  twice. Install replaces only its own earlier copy.
+- **Status** says whether it is installed, what the service manager says of it, the command it
+  runs, and whether that Node.js and `wim.mjs` are still there: after a Node.js upgrade or a move
+  of wim, run `service install` again. It does not say whether the watcher passes; `wim
+  night-watch status <config>` does.
+- A systemd user service runs while you are logged in. To keep it running after you log out,
+  `loginctl enable-linger` is yours to decide; install does not run it.
 
 ## Status, logs and the service
 

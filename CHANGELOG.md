@@ -66,6 +66,13 @@ body line with a bracket.
   and `preflight`, `test-call` and `test-sms` to prove the phone path first. Twilio is the first
   provider; secrets are named in the config, never held in it, and come from the environment,
   Google Secret Manager or the macOS login keychain. See `docs/night-watch.md`.
+- **Night watch as your own service** (#319): `wim night-watch service install <config>
+  [--dry-run] [--wim <path>]`, `service uninstall [--dry-run]` and `service status [--json]`
+  install the watcher as a launch agent (macOS), a systemd user unit (Linux) or a logon scheduled
+  task (Windows), with no root or administrator. A dry run prints every file and command; a real
+  install or uninstall runs only for a person at a terminal, after a typed `y`. The service runs a
+  standalone wim (npm, Homebrew or `--wim`), never VS Code's runtime or the extension's copy, and
+  no shell; uninstall removes only what install marked. `units` still prints one to install yourself.
 - **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
   a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
   session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own

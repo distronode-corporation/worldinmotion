@@ -3,13 +3,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // `wim night-watch <action> <config.json>`: the watcher (`run`), its checks and status, the decisions
-// a person or a session leaves for it, the turn-start grant, service units, and the phone path on
+// a person or a session leaves for it, the turn-start grant, service units and the service itself
+// (`service install|uninstall|status`, service.ts), and the phone path on
 // its own (preflight, test-call, test-sms) so a person can prove it before anything depends on it.
 // Exit codes: 0 done, 1 the provider refused, nobody acknowledged or the decision names nothing,
 // 2 a usage, config or secret problem found before any provider request, 3 another run holds the
 // lock, 130 interrupted.
 
 import { homedir } from "node:os";
+import { posix, win32 } from "node:path";
 import { MIN_SECRET_LENGTH } from "@worldinmotion/alerts";
 import { isMeshId, sanitizeForDisplay } from "@worldinmotion/protocol";
 import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
@@ -22,6 +24,7 @@ import { listenWebhook, normalize, WebhookSet, type WebhookListener } from "./so
 import { expandHome, logSalt, pidAlive, readConfigFile, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type ConfigRead, type DecisionAction } from "./state.ts";
 import { buildTwiml, conferenceName, credentialProblem, TwilioProvider, type TwilioCredentials } from "./twilio.ts";
 import { launchdPlist, systemdUnit } from "./units.ts";
+import { argvProblem, inspect, installPlan, perform as performSteps, preview, recorded, SERVICE_PLATFORMS, serviceLocation, StepFailed, SYSTEMCTL, uninstallPlan, windowsUser, type Launch, type ServicePlatform, type ServiceSystem, type ServiceWhere } from "./service.ts";
 import { Watcher } from "./watch.ts";
 
 export const NIGHT_WATCH_USAGE = [
@@ -31,6 +34,9 @@ export const NIGHT_WATCH_USAGE = [
   "wim night-watch escalate|demote|ack <config.json> <id>",
   "wim night-watch enable|disable <config.json>",
   "wim night-watch units <config.json> --launchd|--systemd",
+  "wim night-watch service install <config.json> [--dry-run] [--wim <path>]",
+  "wim night-watch service uninstall [--dry-run]",
+  "wim night-watch service status [--json]",
   "wim night-watch preflight <config.json>",
   "wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]",
   "wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]",
@@ -49,6 +55,8 @@ export type NightWatchFlags = {
   alerts?: string;
   launchd?: boolean;
   systemd?: boolean;
+  /** The standalone wim a service runs (`service install --wim`). */
+  wim?: string;
 };
 
 /** Where a session's grant lives on this device, or why that session cannot have one here. */
@@ -83,6 +91,15 @@ export type NightWatchDeps = {
   wimArgv?: readonly string[];
   /** The mesh this command was pointed at (`--mesh` or WIM_MESH), carried into service units. */
   mesh?: string;
+  /**
+   * The standalone wim a service runs: the Node.js binary and wim.mjs, found from `--wim` or else
+   * from this wim or the one on PATH; a string says why there is none.
+   */
+  launch?: (wim: string | undefined) => Promise<Launch | string>;
+  /** The files and programs `service` uses (realServiceSystem). */
+  service?: ServiceSystem;
+  /** Asks the person at the terminal; the answer typed. */
+  prompt?: (question: string) => Promise<string>;
 };
 
 const ACTIONS = ["preflight", "test-call", "test-sms", "run", "check", "status", "escalate", "demote", "ack", "enable", "disable", "units"] as const;
@@ -114,6 +131,7 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
     hide: (value: string) => redactor.add(value),
   });
   try {
+    if (positional[0] === "service") return await service(positional, flags, deps);
     const action = checkUsage(positional, flags);
     const configPath = positional[1]!;
     const config = await loadConfig(configPath, deps);
@@ -134,7 +152,9 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
       default:
         return await decide(action as DecisionAction, positional[2]!, config, deps);
     }
-  } catch (error) {
+  } catch (caught) {
+    // A service manager that cannot be read (service.ts) is a refusal by the provider's rule: exit 1.
+    const error = caught instanceof StepFailed ? new Failed(caught.message) : caught;
     if (error instanceof Refused || error instanceof Failed) {
       for (const [i, line] of error.message.split("\n").entries()) deps.err(redactor.apply(error instanceof Usage && i > 0 ? line : `wim night-watch: ${line}`));
       return error instanceof Refused ? 2 : 1;
@@ -169,11 +189,7 @@ function checkUsage(positional: readonly string[], flags: NightWatchFlags): Acti
     disable: [],
     units: ["launchd", "systemd"],
   };
-  const flagName = (k: string): string => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
-  for (const [k, v] of Object.entries(flags)) {
-    if (v === undefined || v === false) continue;
-    if (!allowed[action].includes(k as keyof NightWatchFlags)) throw new Refused(`${flagName(k)} is not an option of ${action}`);
-  }
+  onlyFlags(flags, allowed[action], action);
   if (action === "units" && flags.launchd === flags.systemd) throw new Refused("units takes one of --launchd and --systemd");
   if (flags.attempts !== undefined) {
     const { min, max } = CALL_BOUNDS.attempts;
@@ -182,6 +198,16 @@ function checkUsage(positional: readonly string[], flags: NightWatchFlags): Acti
   if (flags.summary !== undefined && sanitizeSummary(flags.summary) === "") throw new Refused("--summary is empty");
   if (DECIDE.has(action) && !/^[0-9a-f]{10}$/.test(positional[2]!)) throw new Refused(`${JSON.stringify(positional[2])} is not an incident id (10 hex digits, from wim night-watch status)`);
   return action;
+}
+
+const flagName = (k: string): string => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+
+/** Refuses any flag set that `action` does not take. */
+function onlyFlags(flags: NightWatchFlags, allowed: readonly (keyof NightWatchFlags)[], action: string): void {
+  for (const [k, v] of Object.entries(flags)) {
+    if (v === undefined || v === false) continue;
+    if (!allowed.includes(k as keyof NightWatchFlags)) throw new Refused(`${flagName(k)} is not an option of ${action}`);
+  }
 }
 
 async function loadConfig(path: string, deps: NightWatchDeps): Promise<Config> {
@@ -531,5 +557,129 @@ function units(configPath: string, flags: NightWatchFlags, deps: NightWatchDeps)
     deps.out(systemdUnit(argv));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/.config/systemd/user/wim-night-watch.service, then systemctl --user enable --now wim-night-watch.");
   }
+  return 0;
+}
+
+const SERVICE_FLAGS: Record<string, readonly (keyof NightWatchFlags)[]> = { install: ["dryRun", "wim"], uninstall: ["dryRun"], status: ["json"] };
+
+/** `service install|uninstall|status` (service.ts): the watcher as this user's own service. */
+async function service(positional: readonly string[], flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const action = positional[1] ?? "";
+  if (!Object.hasOwn(SERVICE_FLAGS, action) || positional.length !== (action === "install" ? 3 : 2)) throw new Usage();
+  onlyFlags(flags, SERVICE_FLAGS[action]!, `service ${action}`);
+  // A service runs without anyone watching: installing or removing one is the person's to decide.
+  // An agent may preview either (--dry-run), and read the status.
+  if (action !== "status" && !flags.dryRun) {
+    const why = deps.notPerson === undefined ? "this wim cannot tell" : deps.notPerson();
+    if (why !== undefined) throw new Refused(`only the person can ${action} the night watch service, at a terminal: ${why}. --dry-run shows what it would do.`);
+  }
+  const sys = deps.service;
+  if (sys === undefined) throw new Refused("this wim cannot install a service");
+  if (!SERVICE_PLATFORMS.includes(sys.platform)) throw new Refused(`a night watch service is made on macOS, Linux and Windows only; on ${sys.platform}, run wim night-watch run under your own service manager`);
+  const platform = sys.platform as ServicePlatform;
+  if (platform === "darwin" && sys.uid === undefined) throw new Refused("this wim cannot tell your user id, which launchd needs");
+  let systemctl = "";
+  if (platform === "linux") {
+    for (const p of SYSTEMCTL) if (systemctl === "" && (await sys.exists(p))) systemctl = p;
+    if (systemctl === "") throw new Refused(`systemctl is not in ${SYSTEMCTL.join(" or ")}, so this Linux has no systemd user manager to run the service; run wim night-watch run under your own service manager`);
+  }
+  const where: ServiceWhere = { platform, home: deps.home ?? homedir(), uid: sys.uid, env: deps.env, systemctl };
+  if (action === "status") return await serviceStatus(where, sys, flags, deps);
+  return action === "install" ? await serviceInstall(where, sys, positional[2]!, flags, deps) : await serviceUninstall(where, sys, flags, deps);
+}
+
+/** What to tell a person whose service file was not written by `service install`: it is theirs to remove. */
+function notOurs(where: string): Refused {
+  return new Refused(`${where} is there but was not written by wim night-watch service install (a unit saved from wim night-watch units, perhaps): stop and remove it yourself, then run this again`);
+}
+
+/** Asks the person; only a typed yes is a yes. */
+async function confirmed(deps: NightWatchDeps, question: string): Promise<boolean> {
+  const answer = deps.prompt === undefined ? "" : await deps.prompt(`${question} [y/N] `);
+  if (/^y(es)?$/i.test(answer.trim())) return true;
+  deps.err("wim night-watch: nothing changed.");
+  return false;
+}
+
+async function performOrFail(plan: Parameters<typeof performSteps>[0], sys: ServiceSystem, action: string): Promise<void> {
+  try {
+    await performSteps(plan, sys);
+  } catch (error) {
+    if (!(error instanceof StepFailed)) throw error;
+    throw new Failed(`${error.message}\nthe steps after it were not done${action === "install" ? "; wim night-watch service uninstall removes what was" : ""}`);
+  }
+}
+
+async function serviceInstall(where: ServiceWhere, sys: ServiceSystem, configPath: string, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  // The config the service will read is checked now, as every other action checks it.
+  const config = await loadConfig(configPath, deps);
+  const abs = deps.absolute?.(configPath) ?? configPath;
+  if (deps.mesh !== undefined && !isMeshId(deps.mesh)) throw new Refused("--mesh or WIM_MESH is not a mesh id");
+  if (where.platform === "win32" && windowsUser(deps.env) === undefined) throw new Refused("USERNAME is not set, so the scheduled task cannot name its user");
+  const launch = deps.launch === undefined ? "this wim cannot look for one" : await deps.launch(flags.wim);
+  if (typeof launch === "string") throw new Refused(`the service needs a standalone wim: ${launch}`);
+  // A service has neither this shell's WIM_MESH nor its flags, so the mesh goes in its argv.
+  const argv = [launch.node, launch.script, "night-watch", "run", abs, ...(deps.mesh === undefined ? [] : ["--mesh", deps.mesh])];
+  const at = serviceLocation(where);
+  const p = where.platform === "win32" ? win32 : posix;
+  const taskFile = p.join(expandHome(config.stateDir, where.home), "service-task.xml");
+  const files = where.platform === "darwin" ? [at.where, at.log] : where.platform === "win32" ? [taskFile] : [at.where];
+  const problem = argvProblem([...argv, ...files], [launch.node, launch.script, abs, ...files], where.platform);
+  if (problem !== undefined) throw new Refused(problem);
+  const found = await inspect(where, sys);
+  if (found.text !== undefined && recorded(found.text) === undefined) throw notOurs(at.where);
+  const plan = installPlan(where, argv, taskFile);
+  deps.out(`wim night-watch service install${flags.dryRun ? " (dry run: nothing is written or changed)" : ""}`);
+  if (found.text !== undefined) deps.out(`It replaces the one installed now (${found.state}).`);
+  for (const line of preview(plan, "install")) deps.out(line);
+  if (flags.dryRun) return 0;
+  if (!(await confirmed(deps, "Install this service?"))) return 1;
+  // The task's XML is put in the private state directory for the moment schtasks reads it.
+  if (where.platform === "win32") await stateDirOf(config, deps);
+  await performOrFail(plan, sys, "install");
+  deps.out(`installed: ${at.where}. It runs now and at each log in. Check it with wim night-watch service status, then wim night-watch status <config> until a recent pass shows.`);
+  return 0;
+}
+
+async function serviceUninstall(where: ServiceWhere, sys: ServiceSystem, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const plan = uninstallPlan(where);
+  const found = await inspect(where, sys);
+  if (found.text === undefined) {
+    deps.out(`no night watch service is installed at ${plan.where} (${found.state}); nothing to remove`);
+    return 0;
+  }
+  if (recorded(found.text) === undefined) throw notOurs(plan.where);
+  deps.out(`wim night-watch service uninstall${flags.dryRun ? " (dry run: nothing is removed or changed)" : ""}: the service is ${found.state}`);
+  for (const line of preview(plan, "uninstall")) deps.out(line);
+  if (flags.dryRun) return 0;
+  if (!(await confirmed(deps, "Stop and remove this service? Nothing watches your alerts after that."))) return 1;
+  await performOrFail(plan, sys, "uninstall");
+  deps.out(`removed: ${plan.where}${plan.kind === "launchd" ? ` (its log ${plan.log} is kept)` : ""}`);
+  return 0;
+}
+
+async function serviceStatus(where: ServiceWhere, sys: ServiceSystem, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const at = serviceLocation(where);
+  const found = await inspect(where, sys);
+  const argv = found.text === undefined ? undefined : recorded(found.text);
+  // The binaries the service names must still be there: an upgrade of Node.js or a move of wim
+  // leaves a service that fails at every start.
+  const missing: string[] = [];
+  for (const path of (argv ?? []).slice(0, 2)) if (!(await sys.exists(path))) missing.push(path);
+  const installed = found.text !== undefined;
+  if (flags.json === true) {
+    deps.out(JSON.stringify({ installed, ours: installed && argv !== undefined, kind: at.kind, where: at.where, log: at.log, state: found.state, argv: argv ?? null, missing }));
+    return 0;
+  }
+  if (!installed) {
+    deps.out(`service: not installed (${at.where}: ${found.state})`);
+    return 0;
+  }
+  deps.out(`service: ${at.where}, ${found.state}`);
+  if (argv === undefined) deps.out("it was not written by wim night-watch service install");
+  else if (argv === null) deps.out("its record of the command it runs does not read");
+  else deps.out(`runs: ${argv.join(" ")}`);
+  for (const path of missing) deps.out(`MISSING: ${path}; run wim night-watch service install again from the wim you use now`);
+  deps.out(`output: ${at.log}`);
   return 0;
 }
