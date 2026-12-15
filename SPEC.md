@@ -841,7 +841,8 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   session's model: a tool result returned it to the model, or the agent's host took it into a turn
   (in the reference client: the `inbox` tool, with or without `peek`, the `wait` tool, or the
   Claude Code plugin's submitted or appended turn). Being stored, spooled, counted by a hook,
-  shown in a UI or printed to a person (`wim inbox`) is not a read. A client sends `read` at most
+  shown in a UI or printed to a person (`wim inbox`) is not a read, and nor is an MCP channel
+  notification, which the host does not acknowledge. A client sends `read` at most
   once per message id, only after it sent `delivered` for it, and only for a message whose `to`
   names the receiving session's address: a message that reached it only through a room or `*`
   stays at `delivered`. It sends `read` only on a connection whose `ready` listed `read` in
@@ -849,7 +850,9 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   turn read receipts off (the reference client: `"read_receipts": false` in `mesh.json`); its
   sessions then send none, which looks like an older client. The relay forwards a `read` as any
   receipt: only from an addressee, and only while it remembers the message's sender (24 hours);
-  a later one is dropped. A client that predates `read` drops the forwarded frame as one that
+  a later one is dropped. The relay's addressees include room and `*` members, so a sending
+  client MUST record a `read` only when its `to` is an address the send itself named
+  (`name@device`), and drop any other. A client that predates `read` drops the forwarded frame as one that
   does not parse. On the sending side a `read` is recorded and shown, and never starts a turn or
   wakes the session. It is advisory, as every receipt is, and reveals when the recipient's agent
   was shown the message.

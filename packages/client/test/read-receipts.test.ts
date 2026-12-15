@@ -75,6 +75,13 @@ async function statuses(sender: MeshSession, id: string): Promise<string[]> {
 const readFrames = (relay: RelayHarness): Array<Record<string, unknown>> =>
   relay.sentByClients.map((t) => JSON.parse(t) as Record<string, unknown>).filter((f) => f["t"] === "receipt" && f["status"] === "read");
 
+/** Moves the cursor past every unread item, as the plugin does, with no read mark: each gets its delivered only. */
+async function takeAll(s: MeshSession): Promise<void> {
+  const last = Math.max(...(await s.spool.unread()).map((i) => i.cursor));
+  await fs.writeFile(join(s.files.dir, "spool", "cursor"), itemName(last));
+  await pass(s);
+}
+
 const unread = (s: MeshSession) => until(async () => (await s.spool.unread()).length > 0, undefined, "an unread item");
 
 describe("read receipts", () => {
@@ -136,6 +143,89 @@ describe("read receipts", () => {
     expect(await statuses(sender, room.id)).toEqual(["delivered"]);
     expect(await statuses(sender, all.id)).toEqual(["delivered"]);
     expect(readFrames(relay)).toHaveLength(0);
+  });
+
+  it("a read from a room or * member is dropped by the sender, whether it knows the send from this run or from history", async () => {
+    const { sender, reader } = await world();
+    await reader.call("rooms", { action: "join", room: "#ops" });
+    await sender.joinRoom("#ops");
+    const room = await sender.send("#ops", "to the room");
+    const all = await sender.send("*", "to everyone");
+    const both = await sender.send(["reader@two", "#ops"], "named and in the room");
+    await until(async () => (await reader.s.spool.unread()).length >= 3, undefined, "the three items");
+    await takeAll(reader.s);
+    await until(async () => (await statuses(sender, room.id)).length > 0 && (await statuses(sender, all.id)).length > 0 && (await statuses(sender, both.id)).length > 0, undefined, "the delivered receipts");
+    // A modified client in the room claims to have read what it was not sent by name.
+    const forge = (id: string) => reader.s.link!.send({ t: "receipt", id, to: reader.s.address, status: "read" });
+    forge(room.id);
+    forge(all.id);
+    forge(both.id);
+    await until(async () => (await statuses(sender, both.id)).includes("read"), undefined, "the named recipient's read");
+    // As a new process: the sends are known from history only.
+    (sender as unknown as { sentIds: Map<string, unknown> }).sentIds.clear();
+    const later = await sender.send("reader@two", "after a restart");
+    (sender as unknown as { sentIds: Map<string, unknown> }).sentIds.clear();
+    await unread(reader.s);
+    await takeAll(reader.s);
+    await until(async () => (await statuses(sender, later.id)).length > 0, undefined, "its delivered receipt");
+    forge(room.id);
+    forge(later.id);
+    await until(async () => (await statuses(sender, later.id)).includes("read"), undefined, "the read found through history");
+    await sleep(100);
+    expect(await statuses(sender, room.id)).toEqual(["delivered"]);
+    expect(await statuses(sender, all.id)).toEqual(["delivered"]);
+    expect(await statuses(sender, both.id)).toEqual(["delivered", "read"]);
+    expect(await statuses(sender, later.id)).toEqual(["delivered", "read"]);
+  });
+
+  it("reads wanted while the relay does not list the feature wait, and go on the first link whose relay does", async () => {
+    const relay = new RelayHarness();
+    let old = true;
+    relay.toClient = (t) => {
+      const f = JSON.parse(t) as Record<string, unknown>;
+      if (f["t"] !== "ready" || !old) return t;
+      delete f["features"];
+      return JSON.stringify(f);
+    };
+    const { sender, reader } = await world({ relay });
+    const sent = await sender.send("reader@two", "read before the upgrade");
+    await unread(reader.s);
+    expect(text(await reader.call("inbox"))).toContain("read before the upgrade");
+    await until(async () => (await statuses(sender, sent.id)).length > 0, undefined, "the delivered receipt");
+    await pass(reader.s);
+    await sleep(100);
+    expect(readFrames(relay)).toHaveLength(0);
+    // The relay is upgraded: the next connection's ready lists `read`.
+    old = false;
+    relay.dropAll();
+    await until(async () => (await statuses(sender, sent.id)).includes("read"), undefined, "the read on the new link");
+    expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
+    expect(readFrames(relay)).toHaveLength(1);
+  });
+
+  it("a read wanted while a reconnect's ready is being handled goes when that ready is handled, not lost", async () => {
+    const { relay, sender, reader } = await world();
+    const sent = await sender.send("reader@two", "read across a reconnect");
+    await unread(reader.s);
+    const [item] = await reader.s.spool.unread();
+    // Taken without a mark, so its delivered goes and nothing is wanted yet.
+    await fs.writeFile(join(reader.s.files.dir, "spool", "cursor"), itemName(item!.cursor));
+    await pass(reader.s);
+    await until(async () => (await statuses(sender, sent.id)).length > 0, undefined, "the delivered receipt");
+    // The agent is shown it while the new connection's ready is still being handled.
+    const inside = reader.s as unknown as { onReady: (...a: unknown[]) => Promise<void> };
+    const real = inside.onReady.bind(reader.s);
+    inside.onReady = (...a: unknown[]) => {
+      inside.onReady = real;
+      reader.s.readByAgent([sent.id]);
+      return real(...a);
+    };
+    const atReady = new Promise<number>((resolve) => reader.s.once("ready", () => resolve(readFrames(relay).length)));
+    relay.dropAll();
+    // Sent as that ready is handled, without waiting for the next sweep.
+    expect(await atReady).toBe(1);
+    await until(async () => (await statuses(sender, sent.id)).includes("read"), undefined, "the read receipt");
+    expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
   });
 
   it("the plugin's mark for an item it handed into a turn is a read; a mark for any other id sends nothing", async () => {
