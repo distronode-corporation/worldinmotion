@@ -271,6 +271,19 @@ describe("running a background command", () => {
     expect(hung.killed).toEqual([undefined, "SIGKILL"]);
   });
 
+  it("puts the time-limit message on its own line, after a stderr line left unfinished or none at all", async () => {
+    const midLine = new FakeChild();
+    midLine.ends = "never";
+    const done = runCapture(cmd, (() => midLine) as unknown as SpawnFn, 5, 5);
+    midLine.stderr.emit("data", Buffer.from("reading secret TO"));
+    const r = await done;
+    expect(r.stderr).toBe("reading secret TO\nthe command did not end after 0.01 s and was killed");
+    expect(lastLine(r)).toBe("the command did not end after 0.01 s and was killed");
+    const silent = new FakeChild();
+    silent.ends = "never";
+    expect((await runCapture(cmd, (() => silent) as unknown as SpawnFn, 5, 5)).stderr).toBe("the command did not end after 0.01 s and was killed");
+  });
+
   it("says why a command could not start, thrown or as an error event", async () => {
     const thrown = await runCapture(cmd, (() => {
       throw new Error("ENOENT");

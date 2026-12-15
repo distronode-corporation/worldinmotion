@@ -313,7 +313,11 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   /** The Night Watch view: `wim night-watch` status and controls (src/nightwatch/panel.ts). */
   const clientOptions = () => ({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd: homedir() });
   const nightOut = vscode.window.createOutputChannel("worldinmotion night watch");
-  const nightConfigPath = (): string => vscode.workspace.getConfiguration("worldinmotion").get<string>("nightWatch.configPath", "").trim();
+  // A hand-edited value that is not a string counts as no config chosen.
+  const nightConfigPath = (): string => {
+    const v: unknown = vscode.workspace.getConfiguration("worldinmotion").get("nightWatch.configPath", "");
+    return typeof v === "string" ? v.trim() : "";
+  };
   const night = new NightWatchPanel({
     configPath: nightConfigPath,
     setConfigPath: (path) => vscode.workspace.getConfiguration("worldinmotion").update("nightWatch.configPath", path, vscode.ConfigurationTarget.Global),

@@ -715,6 +715,15 @@ describe("the Night Watch view", () => {
     poll();
     await flush();
     expect(statuses()).toBe(now);
+    // A hand-edited value that is not a string counts as none chosen: the poll neither throws nor reads.
+    for (const bad of [42, null, ["/x.json"], { path: "/x.json" }]) {
+      fake.setConfig("worldinmotion.nightWatch.configPath", bad);
+      expect(() => poll()).not.toThrow();
+      await fake.run("worldinmotion.nightWatch.refresh");
+      await waitFor(() => expect(fake.state.context.get("worldinmotion.nightWatch.configured")).toBe(false));
+    }
+    await flush();
+    expect(statuses()).toBe(now);
     spy.mockRestore();
   });
 

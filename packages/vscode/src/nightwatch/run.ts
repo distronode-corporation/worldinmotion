@@ -82,7 +82,9 @@ export function runCapture(command: Command, spawn: SpawnFn, timeoutMs = RUN_TIM
       child.kill();
       grace = setTimeout(() => {
         child.kill("SIGKILL");
-        resolve({ code: null, stdout: streams.out.text, stderr: `${streams.err.text}the command did not end after ${(timeoutMs + graceMs) / 1000} s and was killed` });
+        // On its own line, so lastLine() reads it, whatever the command left unfinished on stderr.
+        const err = streams.err.text === "" || streams.err.text.endsWith("\n") ? streams.err.text : `${streams.err.text}\n`;
+        resolve({ code: null, stdout: streams.out.text, stderr: `${err}the command did not end after ${(timeoutMs + graceMs) / 1000} s and was killed` });
       }, graceMs);
     }, timeoutMs);
     child.on("error", (e: Error) => {
