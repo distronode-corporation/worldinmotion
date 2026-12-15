@@ -444,6 +444,31 @@ describe("on Windows, a terminal runs wim on a real node.exe (Code.exe as Node g
     expect(() => signerTerminal({ ...base, nodePath: "D:\\gone\\node.exe", exists: only(node), locked: false })).toThrow('worldinmotion.nodePath is "D:\\gone\\node.exe", which is not a file');
   });
 
+  it("passes over a Path folder it may not read (EACCES, EPERM) and finds node.exe in a later one", () => {
+    const denied = (code: string) => Object.assign(new Error(`${code}: operation not permitted, stat`), { code });
+    const path = (code: string) => (p: string): boolean => {
+      if (p === "C:\\Windows\\system32\\node.exe") throw denied(code);
+      return p === node;
+    };
+    for (const code of ["EACCES", "EPERM"]) {
+      expect(signerTerminal({ ...base, exists: path(code), locked: false }).shellPath).toBe(node);
+      // Denied everywhere it looks: no node.exe found, said as such.
+      expect(() => recoveryTerminal({ ...base, exists: () => { throw denied(code); } })).toThrow("No node.exe was found on Path");
+    }
+  });
+
+  it("throws any other error looking on Path as it is, and a set nodePath it may not read is still refused", () => {
+    const failing = (code: string) => () => {
+      throw Object.assign(new Error(`${code}: stat failed`), { code });
+    };
+    expect(() => signerTerminal({ ...base, exists: failing("EIO"), locked: false })).toThrow("EIO: stat failed");
+    // A thrown value with no code is not taken for a denied folder either.
+    expect(() => signerTerminal({ ...base, exists: () => { throw new Error("no code"); }, locked: false })).toThrow("no code");
+    // nodePath is never passed over for Path: denied or missing, it is refused.
+    expect(() => signerTerminal({ ...base, nodePath: "D:\\locked\\node.exe", exists: failing("EACCES"), locked: false })).toThrow("EACCES: stat failed");
+    expect(() => signerTerminal({ ...base, nodePath: "D:\\locked\\node.exe", exists: (p) => p === node, locked: false })).toThrow(NodeNotFound);
+  });
+
   it("leaves an executable wimPath, the background client and other systems as they were", () => {
     expect(signerTerminal({ ...base, wimPath: "C:\\bin\\wim.exe", exists: only(), locked: false })).toMatchObject({ shellPath: "C:\\bin\\wim.exe", env: { ELECTRON_RUN_AS_NODE: null } });
     expect(signerTerminal({ ...base, platform: "linux", exists: only(), locked: false })).toMatchObject({ shellPath: "C:\\VS Code\\Code.exe", env: { ELECTRON_RUN_AS_NODE: "1" } });

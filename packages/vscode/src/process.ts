@@ -429,6 +429,8 @@ export class NodeNotFound extends Error {}
  * variable names are case-insensitive). Code.exe as Node is no stand-in: Windows starts it, a GUI
  * program, with no standard input, so the client's person check refuses every answer typed there
  * (#328). With no node.exe this throws NodeNotFound rather than open a terminal that cannot work.
+ * A Path folder this account may not read (EACCES, EPERM) is passed over, as Windows itself
+ * passes it over; any other error looking there, or any error on a set nodePath, is thrown as is.
  */
 function windowsNode(o: TerminalOptions): string {
   const exists = o.exists ?? isFile;
@@ -444,9 +446,20 @@ function windowsNode(o: TerminalOptions): string {
     .map((d) => d.trim().replace(/^"(.*)"$/, "$1"))
     .filter((d) => win32.isAbsolute(d))
     .map((d) => win32.join(d, "node.exe"))
-    .find((p) => exists(p));
+    .find((p) => readable(exists, p));
   if (found !== undefined) return found;
   throw new NodeNotFound(`${why} No node.exe was found on Path: install Node.js 22.18 or later, or set worldinmotion.nodePath to its node.exe, then try again.`);
+}
+
+/** Whether `path` exists, false when this account may not look (EACCES, EPERM). */
+function readable(exists: (path: string) => boolean, path: string): boolean {
+  try {
+    return exists(path);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM") return false;
+    throw e;
+  }
 }
 
 /**
