@@ -21,6 +21,7 @@ import { stat, writeFile } from "node:fs/promises";
 export type ServicePlatform = "darwin" | "linux" | "win32";
 export const SERVICE_PLATFORMS: readonly string[] = ["darwin", "linux", "win32"];
 export const SYSTEMD_UNIT = "wim-night-watch.service";
+/** The start of the task's name; the rest names its user (taskName), since task names are machine-wide. */
 export const TASK_NAME = "worldinmotion night watch";
 
 /**
@@ -172,13 +173,23 @@ export type ServiceWhere = {
 };
 
 const schtasks = (w: ServiceWhere): string => `${windowsRoot(w.env["SystemRoot"])}\\System32\\schtasks.exe`;
+
+/**
+ * The task's name for this user: task names are one namespace for the whole machine, so another
+ * person's task of the same name would refuse this one, or be replaced by it where rights allow.
+ * A Windows user or domain name has no character a task name refuses (\\ / : * ? " < > |).
+ */
+export function taskName(env: Record<string, string | undefined>): string {
+  const dom = env["USERDOMAIN"];
+  return `${TASK_NAME} (${env["USERNAME"]}${dom === undefined || dom === "" ? "" : `@${dom}`})`;
+}
 const domain = (w: ServiceWhere): string => `gui/${w.uid}`;
 
 /** The file (or task name) the service is, and its log, for `w`. */
 export function serviceLocation(w: ServiceWhere): { kind: ServicePlan["kind"]; where: string; log: string } {
   if (w.platform === "darwin") return { kind: "launchd", where: posix.join(w.home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`), log: posix.join(w.home, "Library", "Logs", "wim-night-watch.log") };
   if (w.platform === "linux") return { kind: "systemd", where: posix.join(w.home, ".config", "systemd", "user", SYSTEMD_UNIT), log: `journalctl --user -u ${SYSTEMD_UNIT}` };
-  return { kind: "task", where: TASK_NAME, log: "the console window the task opens" };
+  return { kind: "task", where: taskName(w.env), log: "the console window the task opens" };
 }
 
 /** The Windows account the task is for: DOMAIN\user. */
@@ -220,9 +231,9 @@ export function installPlan(w: ServiceWhere, argv: readonly string[], taskFile: 
     ...base,
     steps: [
       { write: taskFile, text: taskXml(argv, windowsUser(w.env)!), transient: true },
-      { run: { cmd: exe, args: ["/End", "/TN", TASK_NAME], tolerate: "it fails when no earlier copy is running" } },
-      { run: { cmd: exe, args: ["/Create", "/TN", TASK_NAME, "/XML", taskFile, "/F"] } },
-      { run: { cmd: exe, args: ["/Run", "/TN", TASK_NAME] } },
+      { run: { cmd: exe, args: ["/End", "/TN", at.where], tolerate: "it fails when no earlier copy is running" } },
+      { run: { cmd: exe, args: ["/Create", "/TN", at.where, "/XML", taskFile, "/F"] } },
+      { run: { cmd: exe, args: ["/Run", "/TN", at.where] } },
     ],
   };
 }
@@ -245,7 +256,7 @@ export function uninstallPlan(w: ServiceWhere, loaded: boolean): ServicePlan {
     };
   }
   const exe = schtasks(w);
-  return { ...base, steps: [{ run: { cmd: exe, args: ["/End", "/TN", TASK_NAME], tolerate: "it fails when the task is not running" } }, { run: { cmd: exe, args: ["/Delete", "/TN", TASK_NAME, "/F"] } }] };
+  return { ...base, steps: [{ run: { cmd: exe, args: ["/End", "/TN", at.where], tolerate: "it fails when the task is not running" } }, { run: { cmd: exe, args: ["/Delete", "/TN", at.where, "/F"] } }] };
 }
 
 /** One word of a command as a person reads it: bare when plain, else JSON-quoted (unambiguous, every escape visible). */
@@ -301,8 +312,11 @@ export async function perform(plan: ServicePlan, sys: ServiceSystem): Promise<vo
   }
 }
 
-/** What is there now: the service's file or task text (undefined: none), and what its manager says of it. */
-export type Found = { text: string | undefined; loaded: boolean; state: string };
+/**
+ * What is there now: the service's file or task text (undefined: none), and what its manager says
+ * of it; `origin` is the file the manager loaded it from, when it says (launchd, systemd).
+ */
+export type Found = { text: string | undefined; loaded: boolean; state: string; origin?: string };
 
 /** Reads what is installed, without changing anything. */
 export async function inspect(w: ServiceWhere, sys: ServiceSystem): Promise<Found> {
@@ -314,24 +328,26 @@ export async function inspect(w: ServiceWhere, sys: ServiceSystem): Promise<Foun
     if (r.code !== 0) return { text, loaded: false, state: "not loaded" };
     const state = /^\s*state = (.+)$/m.exec(r.stdout)?.[1]?.trim() ?? "loaded";
     const pid = /^\s*pid = (\d+)$/m.exec(r.stdout)?.[1];
-    return { text, loaded: true, state: pid === undefined ? state : `${state}, pid ${pid}` };
+    const origin = /^\s*path = (.+)$/m.exec(r.stdout)?.[1]?.trim();
+    return { text, loaded: true, state: pid === undefined ? state : `${state}, pid ${pid}`, ...(origin === undefined ? {} : { origin }) };
   }
   if (at.kind === "systemd") {
     const text = await sys.read(at.where);
-    const r = await ran(w.systemctl, ["--user", "show", SYSTEMD_UNIT, "--property=LoadState,ActiveState,SubState,UnitFileState,MainPID"]);
+    const r = await ran(w.systemctl, ["--user", "show", SYSTEMD_UNIT, "--property=LoadState,ActiveState,SubState,UnitFileState,MainPID,FragmentPath"]);
     const p = Object.fromEntries(r.stdout.split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
     if (r.code !== 0 || p["LoadState"] === undefined) return { text, loaded: false, state: "the user manager did not answer" };
     const loaded = p["LoadState"] === "loaded";
-    return { text, loaded, state: loaded ? `${p["ActiveState"]} (${p["SubState"]}), ${p["UnitFileState"]}${p["MainPID"] !== undefined && p["MainPID"] !== "0" ? `, pid ${p["MainPID"]}` : ""}` : p["LoadState"] };
+    const origin = p["FragmentPath"];
+    return { text, loaded, ...(origin === undefined || origin === "" ? {} : { origin }), state: loaded ? `${p["ActiveState"]} (${p["SubState"]}), ${p["UnitFileState"]}${p["MainPID"] !== undefined && p["MainPID"] !== "0" ? `, pid ${p["MainPID"]}` : ""}` : p["LoadState"] };
   }
   // A failed query does not say why in a form to rely on (Windows translates it), so the list of
   // every task decides between "no such task" and a real failure, which is reported.
-  const r = await ran(schtasks(w), ["/Query", "/TN", TASK_NAME, "/XML"]);
+  const r = await ran(schtasks(w), ["/Query", "/TN", at.where, "/XML"]);
   const list = await ran(schtasks(w), ["/Query", "/FO", "CSV", "/NH"]);
-  const row = list.stdout.split(/\r?\n/).find((l) => l.startsWith(`"\\${TASK_NAME}"`));
+  const row = list.stdout.split(/\r?\n/).find((l) => l.startsWith(`"\\${at.where}"`));
   if (r.code !== 0) {
     if (list.code === 0 && row === undefined) return { text: undefined, loaded: false, state: "no such task" };
-    throw new StepFailed(`schtasks could not read the task ${JSON.stringify(TASK_NAME)}: ${sanitizeForDisplay(said(r))}`);
+    throw new StepFailed(`schtasks could not read the task ${JSON.stringify(at.where)}: ${sanitizeForDisplay(said(r))}`);
   }
   // The status column is in the system's language; it is shown as Windows gives it.
   return { text: r.stdout, loaded: true, state: /"([^"]*)"\s*$/.exec(row ?? "")?.[1] ?? "registered" };

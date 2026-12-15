@@ -18,6 +18,9 @@ const NODE = "/usr/bin/node";
 const WIM = "/usr/lib/node_modules/worldinmotion/wim.mjs";
 const WIN_NODE = "C:\\Program Files\\nodejs\\node.exe";
 const WIN_WIM = "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\worldinmotion\\wim.mjs";
+const TASK = "worldinmotion night watch (me@PC)";
+const PLIST = "/Users/me/Library/LaunchAgents/dev.worldinmotion.night-watch.plist";
+const UNIT = "/home/me/.config/systemd/user/wim-night-watch.service";
 
 type Result = { code: number | null; stdout: string; stderr: string };
 
@@ -37,7 +40,7 @@ class Machine {
   fail: string | undefined;
   throwOn: string | undefined;
   listFails = false;
-  printOut = "\tstate = running\n\tpid = 4321\n";
+  printOut = `\tpath = ${PLIST}\n\tstate = running\n\tstdout path = /Users/me/Library/Logs/wim-night-watch.log\n\tpid = 4321\n`;
   showOut: string | undefined;
   readonly sys: ServiceSystem;
 
@@ -83,8 +86,8 @@ class Machine {
         return ok();
       case "show": {
         if (this.showOut !== undefined) return ok(this.showOut);
-        const unit = this.files.has("/home/me/.config/systemd/user/wim-night-watch.service");
-        return ok(`LoadState=${unit ? "loaded" : "not-found"}\nActiveState=${this.active ? "active" : "inactive"}\nSubState=${this.active ? "running" : "dead"}\nUnitFileState=${this.enabled ? "enabled" : "disabled"}\nMainPID=${this.active ? 77 : 0}\n`);
+        const unit = this.files.has(UNIT);
+        return ok(`LoadState=${unit ? "loaded" : "not-found"}\nActiveState=${this.active ? "active" : "inactive"}\nSubState=${this.active ? "running" : "dead"}\nUnitFileState=${this.enabled ? "enabled" : "disabled"}\nMainPID=${this.active ? 77 : 0}\nFragmentPath=${unit ? UNIT : ""}\n`);
       }
       case "/End":
         return this.task === undefined ? no() : ok();
@@ -100,7 +103,7 @@ class Machine {
         // /Query: one task as XML, or the list of every task as CSV.
         if (args.includes("/XML")) return this.task === undefined ? no() : ok(this.task);
         if (this.listFails) return no();
-        return ok(`"\\Other","N/A","Ready"\r\n${this.task === undefined ? "" : `"\\worldinmotion night watch","N/A","Running"\r\n`}`);
+        return ok(`"\\Other","N/A","Ready"\r\n${this.task === undefined ? "" : `"\\${TASK}","N/A","Running"\r\n`}`);
     }
   }
 }
@@ -196,7 +199,7 @@ describe("service usage", () => {
     // Before a merged /usr, systemctl is in /bin.
     l.m.present.add("/bin/systemctl");
     expect(await nightWatch(["service", "status"], F, l.deps)).toBe(0);
-    expect(l.m.ran).toEqual(["/bin/systemctl --user show wim-night-watch.service --property=LoadState,ActiveState,SubState,UnitFileState,MainPID"]);
+    expect(l.m.ran).toEqual(["/bin/systemctl --user show wim-night-watch.service --property=LoadState,ActiveState,SubState,UnitFileState,MainPID,FragmentPath"]);
   });
 });
 
@@ -264,33 +267,41 @@ describe("service install", () => {
     const s = setup("win32");
     expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(0);
     const xmlFile = mutating(s.m.ran).find((l) => l.includes("/Create"))!.split(" /XML ")[1]!.replace(/ \/F$/, "");
-    expect(xmlFile.endsWith("service-task.xml")).toBe(true);
+    // Each install its own file, so two at once never register each other's task.
+    expect(xmlFile).toMatch(/[\\/]service-task-[0-9a-f]{12}\.xml$/);
     expect(s.m.files.has(xmlFile)).toBe(false);
     expect(s.m.removed).toEqual([xmlFile]);
     expect(recorded(s.m.task!)).toEqual([WIN_NODE, WIN_WIM, "night-watch", "run", s.cfg]);
     expect(s.m.task).toContain(`<Command>${WIN_NODE}</Command>`);
     expect(mutating(s.m.ran).map((l) => l.split(" ")[1])).toEqual(["/End", "/Create", "/Run"]);
     expect(await nightWatch(["service", "status"], F, s.deps)).toBe(0);
-    expect(s.out.at(-3)).toBe("service: worldinmotion night watch, Running");
+    expect(s.out.at(-3)).toBe(`service: ${TASK}, Running`);
     s.m.listFails = true;
     expect(await nightWatch(["service", "status"], F, s.deps)).toBe(0);
-    expect(s.out.at(-3)).toBe("service: worldinmotion night watch, registered");
+    expect(s.out.at(-3)).toBe(`service: ${TASK}, registered`);
     s.m.listFails = false;
     expect(await nightWatch(["service", "uninstall"], F, s.deps)).toBe(0);
     expect(s.m.task).toBeUndefined();
-    expect(s.out.at(-1)).toBe("removed: worldinmotion night watch");
+    expect(s.out.at(-1)).toBe(`removed: ${TASK}`);
     expect(await nightWatch(["service", "uninstall"], F, s.deps)).toBe(0);
-    expect(s.out.at(-1)).toBe("no night watch service is installed at worldinmotion night watch (no such task); nothing to remove");
+    expect(s.out.at(-1)).toBe(`no night watch service is installed at ${TASK} (no such task); nothing to remove`);
   });
 
   it("refuses a Windows task when it cannot tell whether one is there, or cannot name the user", async () => {
     const s = setup("win32");
     s.m.listFails = true;
     expect(await nightWatch(["service", "status"], F, s.deps)).toBe(1);
-    expect(s.err).toEqual(['wim night-watch: schtasks could not read the task "worldinmotion night watch": exit code 1']);
-    const u = setup("win32", { env: {} });
-    expect(await nightWatch(["service", "install", u.arg], DRY, u.deps)).toBe(2);
-    expect(u.err).toEqual(["wim night-watch: USERNAME is not set, so the scheduled task cannot name its user"]);
+    expect(s.err).toEqual([`wim night-watch: schtasks could not read the task "${TASK}": exit code 1`]);
+    // The task's name carries its user, so status and uninstall need USERNAME too.
+    for (const argv of [["service", "install", "nw.json"], ["service", "status"], ["service", "uninstall"]]) {
+      const u = setup("win32", { env: {} });
+      expect(await nightWatch(argv, argv[1] === "status" ? F : DRY, u.deps)).toBe(2);
+      expect(u.err).toEqual(["wim night-watch: USERNAME is not set, so the scheduled task cannot name its user"]);
+    }
+    // Without a domain the name is the user's alone.
+    const n = setup("win32", { env: { USERNAME: "me" } });
+    expect(await nightWatch(["service", "install", n.arg], DRY, n.deps)).toBe(0);
+    expect(n.out).toContain('4. run C:\\Windows\\System32\\schtasks.exe /Run /TN "worldinmotion night watch (me)"');
     const p = setup("win32", { launch: () => Promise.resolve({ node: WIN_NODE, script: "C:\\100%\\wim.mjs" }) });
     expect(await nightWatch(["service", "install", p.arg], DRY, p.deps)).toBe(2);
     expect(p.err).toEqual(["wim night-watch: a scheduled task expands %NAME% in its command and arguments, with no way to escape it: use paths without a % sign"]);
@@ -373,6 +384,49 @@ describe("service install", () => {
       expect(mutating(s.m.ran)).toEqual([]);
     }
     expect(d.m.loaded).toBe(true);
+  });
+
+  it("refuses to replace or remove a service its manager loaded from another file than install's", async () => {
+    const line = (from: string, where: string, state: string) => `wim night-watch: a night watch service is loaded (${state}) from ${from}, not from ${where}, so it is not one wim night-watch service install can vouch for: stop and remove it yourself, then run this again`;
+    const d = setup("darwin");
+    expect(await nightWatch(["service", "install", d.arg], F, d.deps)).toBe(0);
+    d.m.printOut = "\tpath = /Users/me/elsewhere.plist\n\tstate = running\n";
+    const l = setup("linux");
+    expect(await nightWatch(["service", "install", l.arg], F, l.deps)).toBe(0);
+    l.m.showOut = "LoadState=loaded\nActiveState=active\nSubState=running\nUnitFileState=enabled\nFragmentPath=/etc/systemd/user/wim-night-watch.service\n";
+    for (const [s, from, where, state] of [[d, "/Users/me/elsewhere.plist", PLIST, "running"], [l, "/etc/systemd/user/wim-night-watch.service", UNIT, "active (running), enabled"]] as const) {
+      s.m.ran.length = 0;
+      expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(2);
+      expect(await nightWatch(["service", "uninstall"], F, s.deps)).toBe(2);
+      expect(s.err).toEqual([line(from, where, state), line(from, where, state)]);
+      expect(mutating(s.m.ran)).toEqual([]);
+      expect(s.m.files.size).toBe(1);
+    }
+  });
+
+  it("refuses a relative TLS file of a webhook source, which the service would not find", async () => {
+    const hook = { type: "alertmanager-webhook", name: "am", listen: "127.0.0.1:9096", tokenSecret: "AM_TOKEN" };
+    const prom = { type: "prometheus", name: "prom", url: "https://prom.example.com/api/v1/alerts" };
+    for (const [tls, bad] of [[{ certPath: "cert.pem", keyPath: "/etc/k.pem" }, "cert.pem"], [{ certPath: "/etc/c.pem", keyPath: "./key.pem" }, "./key.pem"]] as const) {
+      const s = setup("linux", { config: { sources: [prom, { ...hook, tls }] } });
+      expect(await nightWatch(["service", "install", s.arg], DRY, s.deps)).toBe(2);
+      expect(s.err).toEqual([`wim night-watch: source am: its TLS file ${JSON.stringify(bad)} is relative, and the service does not start in this directory: make it absolute`]);
+    }
+    const ok = setup("linux", { config: { sources: [prom, hook, { ...hook, name: "am2", tls: { certPath: "/etc/c.pem", keyPath: "/etc/k.pem" } }] } });
+    expect(await nightWatch(["service", "install", ok.arg], DRY, ok.deps)).toBe(0);
+  });
+
+  it("refuses a config with a session when the service would use another wim home than this one", async () => {
+    const homes = { now: "/srv/wim-b", service: "/home/me/.config/worldinmotion" };
+    const s = setup("linux", { config: { session: { to: "oncall@laptop" } } });
+    expect(await nightWatch(["service", "install", s.arg], DRY, { ...s.deps, wimHomes: homes })).toBe(2);
+    expect(s.err).toEqual([
+      "wim night-watch: the config names a session, whose grant is in /srv/wim-b, and the service would use /home/me/.config/worldinmotion: it starts without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME. Run wim night-watch run under your own service manager with them set",
+    ]);
+    // The same home, or no session, is fine.
+    expect(await nightWatch(["service", "install", s.arg], DRY, { ...s.deps, wimHomes: { ...homes, now: homes.service } })).toBe(0);
+    const n = setup("linux");
+    expect(await nightWatch(["service", "install", n.arg], DRY, { ...n.deps, wimHomes: homes })).toBe(0);
   });
 
   it("removes a launch agent's file only once launchd has let the agent go, and boots out only a loaded one", async () => {

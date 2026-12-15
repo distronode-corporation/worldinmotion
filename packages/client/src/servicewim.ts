@@ -57,7 +57,8 @@ async function scriptOf(command: string, d: Required<Omit<ServiceWimDeps, "runni
   if (real === undefined || !(await d.exists(real))) return undefined;
   if (d.platform !== "win32" || !/^wim\.cmd$/i.test(pathFor("win32").basename(real))) return real;
   const beside = pathFor("win32").join(pathFor("win32").dirname(real), "node_modules", "worldinmotion", "wim.mjs");
-  return (await d.exists(beside)) ? beside : real;
+  // The package may be a link (npm link, a junction): what it leads to is what gets checked.
+  return (await d.exists(beside)) ? await d.realpath(beside) : real;
 }
 
 /** The Node.js binary and wim.mjs for a service, or why there is none. */

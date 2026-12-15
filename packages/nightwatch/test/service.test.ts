@@ -195,12 +195,12 @@ describe("the plans and their preview", () => {
   it("installs and uninstalls a logon task through schtasks in System32, its XML in a file removed afterwards", () => {
     const exe = "C:\\Windows\\System32\\schtasks.exe";
     const i = installPlan(WIN, ARGV, "C:\\state\\service-task.xml");
-    expect(i.where).toBe("worldinmotion night watch");
+    expect(i.where).toBe("worldinmotion night watch (me@PC)");
     expect(i.steps[0]).toMatchObject({ write: "C:\\state\\service-task.xml", transient: true });
     expect(i.steps.slice(1)).toEqual([
-      { run: { cmd: exe, args: ["/End", "/TN", "worldinmotion night watch"], tolerate: "it fails when no earlier copy is running" } },
-      { run: { cmd: exe, args: ["/Create", "/TN", "worldinmotion night watch", "/XML", "C:\\state\\service-task.xml", "/F"] } },
-      { run: { cmd: exe, args: ["/Run", "/TN", "worldinmotion night watch"] } },
+      { run: { cmd: exe, args: ["/End", "/TN", "worldinmotion night watch (me@PC)"], tolerate: "it fails when no earlier copy is running" } },
+      { run: { cmd: exe, args: ["/Create", "/TN", "worldinmotion night watch (me@PC)", "/XML", "C:\\state\\service-task.xml", "/F"] } },
+      { run: { cmd: exe, args: ["/Run", "/TN", "worldinmotion night watch (me@PC)"] } },
     ]);
     expect(uninstallPlan({ ...WIN, env: { SystemRoot: "D:\\Win" } }, true).steps.map((s) => ("run" in s ? s.run.cmd : ""))).toEqual(["D:\\Win\\System32\\schtasks.exe", "D:\\Win\\System32\\schtasks.exe"]);
   });
@@ -210,8 +210,8 @@ describe("the plans and their preview", () => {
     expect(lines[0]).toBe('The service runs: /usr/bin/node /opt/wim/wim.mjs night-watch run "C:\\\\a b\\\\nw.json"');
     expect(lines[1]).toBe("Its output: the console window the task opens");
     expect(lines).toContain("1. write C:\\s\\t.xml (removed again once schtasks has read it):");
-    expect(lines).toContain('3. run C:\\Windows\\System32\\schtasks.exe /Create /TN "worldinmotion night watch" /XML C:\\s\\t.xml /F');
-    expect(lines).toContain('2. run C:\\Windows\\System32\\schtasks.exe /End /TN "worldinmotion night watch" (a failure is ignored: it fails when no earlier copy is running)');
+    expect(lines).toContain('3. run C:\\Windows\\System32\\schtasks.exe /Create /TN "worldinmotion night watch (me@PC)" /XML C:\\s\\t.xml /F');
+    expect(lines).toContain('2. run C:\\Windows\\System32\\schtasks.exe /End /TN "worldinmotion night watch (me@PC)" (a failure is ignored: it fails when no earlier copy is running)');
     expect(lines.filter((l) => l === "-----")).toHaveLength(2);
     expect(lines).toContain("</Task>");
     const u = preview(uninstallPlan(LINUX, true), "uninstall");

@@ -11,7 +11,7 @@ import { runGateway } from "./run-a2a.ts";
 import { loadConfig as loadGatewayConfig } from "@worldinmotion/a2a";
 import { loadConfig as loadBotConfig, runBot } from "@worldinmotion/bot";
 import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, requireTlsBeyondLoopback, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
-import { abortableSleep, nightWatch, NIGHT_WATCH_USAGE, realServiceSystem, watchDir, type LocalSession, type RunProgram } from "@worldinmotion/nightwatch";
+import { abortableSleep, nightWatch, NIGHT_WATCH_USAGE, realServiceSystem, watchDir, type LocalSession, type RunProgram, type ServiceSystem } from "@worldinmotion/nightwatch";
 import { loadConfig as loadCiConfig, runCi } from "@worldinmotion/ci";
 import { b64u, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
@@ -120,6 +120,8 @@ export type CliIO = {
   workerDoctor?: Partial<DoctorDeps>;
   /** Where `wim agent init --kit` looks for the deployment kit (tests). */
   workerKit?: readonly string[];
+  /** Replaces the service manager and files `wim night-watch service` uses (tests). */
+  nightWatchService?: ServiceSystem;
   /** HTTP for `wim ci`, `wim a2a` and crash reports. */
   fetch: typeof fetch;
   /**
@@ -2805,8 +2807,11 @@ async function nightWatchCommand(ctx: Ctx): Promise<number> {
       ...(mesh === undefined || mesh === "" ? {} : { mesh }),
       // `service install` writes a standalone wim into the service, never VS Code's runtime.
       launch: (w) => serviceWim(w, { platform: ctx.io.platform, env: ctx.env, running: ctx.io.programs?.wim, electron: process.versions.electron !== undefined }),
-      service: realServiceSystem(ctx.io.platform, ctx.io.uid, ctx.io.programs?.run ?? NO_PROGRAMS),
+      service: ctx.io.nightWatchService ?? realServiceSystem(ctx.io.platform, ctx.io.uid, ctx.io.programs?.run ?? NO_PROGRAMS),
       prompt: ctx.io.prompt,
+      // A service starts without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME
+      // (Windows gives a task the person's APPDATA), so it uses the default home.
+      wimHomes: { now: ctx.home.root, service: homeChoice({ APPDATA: ctx.env["APPDATA"] }, ctx.io.platform, ctx.io.homedir).root },
     },
   );
 }
