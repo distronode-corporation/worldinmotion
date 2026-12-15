@@ -78,7 +78,9 @@ body line with a bracket.
   file, nor removes a launch agent's file while launchctl cannot say whether it is loaded. A
   relative `stateDir` or TLS file (on Windows, one with neither a drive nor a UNC root), a state directory the watcher would refuse, or a
   session config whose grant is in another wim home than the service would use, fails the
-  install before anything is written. `units` still prints one to install yourself.
+  install before anything is written. `units` still prints one to install yourself. In VS Code,
+  the Night Watch view's **Install as a Service...** and **Remove the Service...** preview the dry
+  run, ask, then run it in a terminal.
 - **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
   a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
   session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own

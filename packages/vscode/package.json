@@ -380,6 +380,16 @@
         "category": "worldinmotion"
       },
       {
+        "command": "worldinmotion.nightWatch.installService",
+        "title": "Night Watch: Install as a Service...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.uninstallService",
+        "title": "Night Watch: Remove the Service...",
+        "category": "worldinmotion"
+      },
+      {
         "command": "worldinmotion.nightWatch.editSettings",
         "title": "Night Watch: Edit Settings...",
         "category": "worldinmotion",
@@ -494,6 +504,16 @@
         },
         {
           "command": "worldinmotion.nightWatch.showLog",
+          "when": "view == worldinmotion.nightWatch",
+          "group": "nightWatch@5"
+        },
+        {
+          "command": "worldinmotion.nightWatch.installService",
+          "when": "view == worldinmotion.nightWatch",
+          "group": "nightWatch@5"
+        },
+        {
+          "command": "worldinmotion.nightWatch.uninstallService",
           "when": "view == worldinmotion.nightWatch",
           "group": "nightWatch@5"
         },

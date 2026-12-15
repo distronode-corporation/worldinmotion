@@ -513,6 +513,10 @@ now and at each log in, restarted when it exits. It never needs root or an admin
   runs, and whether that Node.js and `wim.mjs` are still there: after a Node.js upgrade or a move
   of wim, run `service install` again. It does not say whether the watcher passes; `wim
   night-watch status <config>` does.
+- **In VS Code**, the Night Watch view's **Install as a Service...** and **Remove the
+  Service...** show this dry run in a preview, ask, and then run the command in a terminal, where
+  the same person check and typed `y` apply. They use `worldinmotion.wimPath` as `--wim` when it
+  is set.
 - A systemd user service runs while you are logged in. To keep it running after you log out,
   `loginctl enable-linger` is yours to decide; install does not run it.
 

@@ -34,7 +34,7 @@ type World = {
   failRemove?: boolean;
 };
 
-function world(over: { configPath?: string; platform?: NodeJS.Platform; status?: string; home?: string } = {}): World {
+function world(over: { configPath?: string; platform?: NodeJS.Platform; status?: string; home?: string; wimPath?: string } = {}): World {
   const w = { runs: [] as string[][], timeouts: [] as (number | undefined)[], results: [] as RunResult[], files: new Map([[CONFIG, CONFIG_TEXT]]), channel: [] as string[], terminals: [] as World["terminals"], logs: [] as string[] } as World;
   let path = over.configPath ?? CONFIG;
   w.deps = {
@@ -59,6 +59,7 @@ function world(over: { configPath?: string; platform?: NodeJS.Platform; status?:
     },
     channel: { appendLine: (l) => w.channel.push(l), show: () => (fake.state.outputShown += 1) },
     now: () => T,
+    wimPath: () => over.wimPath ?? "",
     platform: over.platform ?? "linux",
     home: over.home ?? "/home/me",
     log: (l) => w.logs.push(l),
@@ -362,6 +363,51 @@ describe("person-only actions", () => {
     await flush();
     expect(fake.state.messages.length).toBe(before);
     expect(w.logs).toEqual(["could not read the night watch status: settings gone"]);
+  });
+
+  it("installs and removes the service in a terminal, only after its dry run is shown in full and the modal is answered", async () => {
+    const preview = (action: string): RunResult => ({ code: 0, stdout: `wim night-watch service ${action} (dry run: nothing is written or changed)\nSteps, in order (no shell; each program by its path):\n1. run /usr/bin/systemctl --user daemon-reload\n`, stderr: "" });
+    const w = world({ wimPath: " /usr/lib/node_modules/worldinmotion/wim.mjs " });
+    w.results.push(preview("install"), preview("install"), preview("uninstall"));
+    fake.state.messageAnswers.push("Not Now", "Install in a Terminal", "Remove in a Terminal");
+    await w.panel.service(true);
+    // The dry run ran in the background, and its whole text opened as a preview; Not Now did nothing.
+    expect(w.runs).toEqual([["service", "install", CONFIG, "--wim", "/usr/lib/node_modules/worldinmotion/wim.mjs", "--dry-run"]]);
+    expect(fake.state.shown.at(-1)!.getText()).toBe(preview("install").stdout);
+    expect(w.terminals).toEqual([]);
+    expect(fake.state.messages[0]!).toMatchObject({ message: "Install night watch as your own service?", items: ["Not Now", "Install in a Terminal", "Cancel"] });
+    expect((fake.state.messages[0]!.options as { detail: string }).detail).toMatch(/^The preview shows every file it writes and every command it runs, exactly; nothing needs an administrator\. The watcher then runs now and at each log in\./);
+    await w.panel.service(true);
+    await w.panel.service(false);
+    expect(fake.state.messages[2]!.message).toBe("Stop and remove the night watch service?");
+    expect(w.runs.at(-1)).toEqual(["service", "uninstall", "--dry-run"]);
+    // The change itself runs without --dry-run, in a terminal: the CLI checks the person there and asks again.
+    expect(w.terminals.map((t) => [t.name, t.args])).toEqual([
+      ["worldinmotion night watch service install", ["service", "install", CONFIG, "--wim", "/usr/lib/node_modules/worldinmotion/wim.mjs"]],
+      ["worldinmotion night watch service uninstall", ["service", "uninstall"]],
+    ]);
+    for (const [i, done] of [[0, "night watch is installed as your service. Its status shows here once its first pass is saved."], [1, "the night watch service is stopped and removed."]] as const) {
+      w.terminals[i]!.t.exitStatus = { code: 0 };
+      w.panel.terminalClosed(w.terminals[i]!.t as never, true);
+      expect(fake.state.messages.at(-1)!.message).toBe(`worldinmotion: ${done}`);
+    }
+  });
+
+  it("shows why a service preview failed, says when there is nothing to remove, and needs a config to install", async () => {
+    const w = world();
+    w.results.push({ code: 2, stdout: "", stderr: "wim night-watch: the service needs a standalone wim: this wim is not a standalone install, and no wim on PATH is one: install wim with npm install --global worldinmotion\n" });
+    w.results.push({ code: 0, stdout: "no night watch service is installed at /home/me/.config/systemd/user/wim-night-watch.service (not-found); nothing to remove\n", stderr: "" });
+    await w.panel.service(true);
+    // No --wim without the setting: the CLI finds the wim on PATH.
+    expect(w.runs[0]).toEqual(["service", "install", CONFIG, "--dry-run"]);
+    expect(fake.state.messages[0]!).toMatchObject({ level: "error", message: "worldinmotion: the night watch service install cannot go ahead: wim night-watch: the service needs a standalone wim: this wim is not a standalone install, and no wim on PATH is one: install wim with npm install --global worldinmotion" });
+    await w.panel.service(false);
+    expect(fake.state.messages[1]!).toMatchObject({ level: "info", message: "worldinmotion: no night watch service is installed at /home/me/.config/systemd/user/wim-night-watch.service (not-found); nothing to remove" });
+    expect([fake.state.shown, w.terminals]).toEqual([[], []]);
+    const none = world({ configPath: "" });
+    await none.panel.service(true);
+    expect(none.runs).toEqual([]);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: choose the night watch config first (worldinmotion: Night Watch: Choose Config...).");
   });
 
   it("enable and disable the session's turn-start in a terminal after the modal", async () => {

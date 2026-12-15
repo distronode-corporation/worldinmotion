@@ -760,6 +760,15 @@ describe("the Night Watch view", () => {
     await fake.run("worldinmotion.nightWatch.showLog");
     expect(fake.state.terminals.length).toBe(process.platform === "linux" || process.platform === "darwin" ? 8 : 7);
 
+    // The service commands preview with this window's client first; the fake's dry run lists no
+    // steps, so each says what it printed and opens no terminal.
+    const terminals = fake.state.terminals.length;
+    await fake.run("worldinmotion.nightWatch.installService");
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: fake wim: night-watch service done");
+    await fake.run("worldinmotion.nightWatch.uninstallService");
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: fake wim: night-watch service done");
+    expect(fake.state.terminals.length).toBe(terminals);
+
     // The settings editor saves through a private file that check accepted, and removes one it refused.
     fake.state.quickPickAnswers.push((items) => items.find((i) => (i as { label: string }).label === "Text after an unanswered call"));
     await fake.run("worldinmotion.nightWatch.editSettings");
