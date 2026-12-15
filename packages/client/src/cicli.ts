@@ -313,7 +313,8 @@ async function signedRuleChange(files: MeshFiles, signer: SignedChange, req: CiC
   say("Confirm it in the signer too: its dialog, or the terminal it runs in.");
   say(`The signer shows the code ${req.code}: confirm only if it does.`);
   const change = await signer(req);
-  await writeSignedChange(files.ciRulesPath, files.env, change);
+  const kept = await writeSignedChange(files.ciRulesPath, files.env, change);
+  if (kept !== undefined) say(`The CI rules file is now in the 2.0 format, which 1.x cannot read. A copy of the 1.x file is kept at ${kept}; no client reads it. To go back to 1.x, move it to ${files.ciRulesPath} (rules changed since are not in it).`);
 }
 
 /** `wim ci allow`: the person adds a rule. */

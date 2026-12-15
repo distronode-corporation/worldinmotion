@@ -1118,6 +1118,12 @@ job, sealed to the recipient device's prekey like any box.
   signer: wim ci approve N", each session logs once that rules are not honoured, and the VS Code
   extension's CI Rules view marks them and offers Approve Again. Their notices are not delivered
   meanwhile. Without the signer, every rule counts, as before.
+- **The 1.x copy.** The first signed write keeps the version 1 file it replaces as
+  `ci-rules.1x-backup.json` (0600, never written over), so a downgrade can restore it. It is an
+  unsigned allow-list, so no client reads it under that name: its rules count only once the person
+  moves it back to `ci-rules.json`, which under 2.0 with the signer still honours none of them
+  until approved again. A process of the user could already write such a file itself, so the copy
+  gives it nothing new. Delete it once going back to 1.x is not wanted.
 - **The recipient code is not a secret.** It names the relay, mesh and device's public key; a
   public workflow shows it. The device's rules, not the code, decide what is delivered. A recipient
   code cannot be rotated, since `wim/1` has no key change: a new one means revoking the device and

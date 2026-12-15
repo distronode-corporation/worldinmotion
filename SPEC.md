@@ -9,7 +9,9 @@ a device with its keys in the signer honours only once the person approved them 
 is local to the device and never sent: the relay still receives only tags in `ci.rules`, so no
 frame, kind or field changes, and every existing client and relay stays compatible on the wire.
 A client from before 2.0 cannot open a version 2 file on its own disk: it reads it as not a valid
-rules file and takes no CI notice until it is upgraded (fail closed). This is a `wim/1` change.
+rules file and takes no CI notice until it is upgraded (fail closed). The first signed write keeps
+the version 1 file it replaces as `ci-rules.1x-backup.json`, which no client reads; moving it back
+to `ci-rules.json` under 1.x restores those rules. This is a `wim/1` change.
 
 Version note, unreleased: section 7 adds the receipt status `read` (the message's text was put in
 front of the addressed session's model) and section 8 adds `ready.features`, in which a relay
@@ -1936,6 +1938,15 @@ again, with its ids read again, and `wim ci remove <n>` drops one without asking
 logs once that rules are not honoured, and tells the relay no tag for them. A client from before
 2.0 reads a version 2 file as not a valid rules file: its sessions log that and take no CI notice
 until it is upgraded, and its `wim ci` commands stop with the same error (fail closed).
+
+**Going back to 1.x.** When a signed write replaces a version 1 file that holds rules (the first
+one on a device), the client first keeps that file's text, as it was, beside it as
+`ci-rules.1x-backup.json` (0600), created exclusively: an existing copy is never written over, and
+a later one is `ci-rules.1x-backup-1.json`, then `-2`, and so on. No client reads these files, so
+their rules count nowhere, under any version, until the person moves one back. `wim ci` says
+where the copy is. To go back to 1.x: move `ci-rules.json` out of the way, then move
+`ci-rules.1x-backup.json` (or the newest numbered copy) to `ci-rules.json`. Rules allowed or
+removed after that write are not in the copy; `wim ci list` under 2.0 shows them first.
 
 **What GitLab cannot have.** Anything that can read a GitLab job's variables (every line of its
 script and every dependency it runs) can send one notice as that project until the job times out,

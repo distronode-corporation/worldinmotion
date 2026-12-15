@@ -71,6 +71,9 @@ $WIM_HOME/
                                written by the signer, `{ v: 2, rules, signed, unsigned? }`, whose
                                `rules` the device key signed once the person confirmed the change in
                                the signer; with the keys in the signer only those count. Locked writes
+    ci-rules.1x-backup.json 0600  the version 1 file as it was when the first signed write replaced it,
+                               kept for going back to 1.x; no client reads it. Never written over:
+                               a later one is ci-rules.1x-backup-1.json, and so on (SPEC section 18)
     ci-jwks.json         0600  the CI providers' public keys this device fetched, with when (a cache)
     sessions/<sid>/
       session.json             name, kind, resume secret (0600), cursor, rooms

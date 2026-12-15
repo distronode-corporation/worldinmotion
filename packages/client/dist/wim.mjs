@@ -5499,7 +5499,7 @@ var init_getProfileName = __esm({
 
 // ../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFilepath.js
 import { createHash as createHash8 } from "node:crypto";
-import { join as join15 } from "node:path";
+import { join as join16 } from "node:path";
 var getSSOTokenFilepath;
 var init_getSSOTokenFilepath = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFilepath.js"() {
@@ -5507,7 +5507,7 @@ var init_getSSOTokenFilepath = __esm({
     getSSOTokenFilepath = (id3) => {
       const hasher = createHash8("sha1");
       const cacheName = hasher.update(id3).digest("hex");
-      return join15(getHomeDir(), ".aws", "sso", "cache", `${cacheName}.json`);
+      return join16(getHomeDir(), ".aws", "sso", "cache", `${cacheName}.json`);
     };
   }
 });
@@ -5562,24 +5562,24 @@ var init_getConfigData = __esm({
 });
 
 // ../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigFilepath.js
-import { join as join16 } from "node:path";
+import { join as join17 } from "node:path";
 var ENV_CONFIG_PATH, getConfigFilepath;
 var init_getConfigFilepath = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigFilepath.js"() {
     init_getHomeDir();
     ENV_CONFIG_PATH = "AWS_CONFIG_FILE";
-    getConfigFilepath = () => process.env[ENV_CONFIG_PATH] || join16(getHomeDir(), ".aws", "config");
+    getConfigFilepath = () => process.env[ENV_CONFIG_PATH] || join17(getHomeDir(), ".aws", "config");
   }
 });
 
 // ../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getCredentialsFilepath.js
-import { join as join17 } from "node:path";
+import { join as join18 } from "node:path";
 var ENV_CREDENTIALS_PATH, getCredentialsFilepath;
 var init_getCredentialsFilepath = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getCredentialsFilepath.js"() {
     init_getHomeDir();
     ENV_CREDENTIALS_PATH = "AWS_SHARED_CREDENTIALS_FILE";
-    getCredentialsFilepath = () => process.env[ENV_CREDENTIALS_PATH] || join17(getHomeDir(), ".aws", "credentials");
+    getCredentialsFilepath = () => process.env[ENV_CREDENTIALS_PATH] || join18(getHomeDir(), ".aws", "credentials");
   }
 });
 
@@ -5659,7 +5659,7 @@ var init_readFile = __esm({
 });
 
 // ../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSharedConfigFiles.js
-import { join as join18 } from "node:path";
+import { join as join19 } from "node:path";
 var swallowError, loadSharedConfigFiles;
 var init_loadSharedConfigFiles = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSharedConfigFiles.js"() {
@@ -5677,11 +5677,11 @@ var init_loadSharedConfigFiles = __esm({
       const relativeHomeDirPrefix = "~/";
       let resolvedFilepath = filepath;
       if (filepath.startsWith(relativeHomeDirPrefix)) {
-        resolvedFilepath = join18(homeDir, filepath.slice(2));
+        resolvedFilepath = join19(homeDir, filepath.slice(2));
       }
       let resolvedConfigFilepath = configFilepath;
       if (configFilepath.startsWith(relativeHomeDirPrefix)) {
-        resolvedConfigFilepath = join18(homeDir, configFilepath.slice(2));
+        resolvedConfigFilepath = join19(homeDir, configFilepath.slice(2));
       }
       const parsedFiles = await Promise.all([
         readFile5(resolvedConfigFilepath, {
@@ -30725,7 +30725,7 @@ var require_dist_cjs14 = __commonJS({
     var { createHash: createHash14, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
     var { promises } = __require("node:fs");
     var { homedir: homedir5 } = __require("node:os");
-    var { dirname: dirname16, join: join31 } = __require("node:path");
+    var { dirname: dirname17, join: join32 } = __require("node:path");
     var LoginCredentialsFetcher = class _LoginCredentialsFetcher {
       profileData;
       init;
@@ -30883,7 +30883,7 @@ var require_dist_cjs14 = __commonJS({
       }
       async saveToken(token) {
         const tokenFilePath = this.getTokenFilePath();
-        const directory = dirname16(tokenFilePath);
+        const directory = dirname17(tokenFilePath);
         try {
           await promises.mkdir(directory, { recursive: true });
         } catch (error64) {
@@ -30891,10 +30891,10 @@ var require_dist_cjs14 = __commonJS({
         await promises.writeFile(tokenFilePath, JSON.stringify(token, null, 2), "utf8");
       }
       getTokenFilePath() {
-        const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join31(homedir5(), ".aws", "login", "cache");
+        const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join32(homedir5(), ".aws", "login", "cache");
         const loginSessionBytes = Buffer.from(this.loginSession, "utf8");
         const loginSessionSha256 = createHash14("sha256").update(loginSessionBytes).digest("hex");
-        return join31(directory, `${loginSessionSha256}.json`);
+        return join32(directory, `${loginSessionSha256}.json`);
       }
       derToRawSignature(derSignature) {
         let offset = 2;
@@ -89645,8 +89645,8 @@ function joinBody(invite2, name, keys, nonce) {
   if (!secret32Schema.safeParse(nonce).success) throw new TypeError("createJoin: nonce must be the 32-byte hello nonce");
   return { body: { t: "join", mesh: invite2.mesh, invite: invite2.inviteId, device, nonce }, device };
 }
-function verifyJoin(join31, secret, nonce) {
-  const parsed2 = safeParse3(joinOrBodySchema, join31);
+function verifyJoin(join32, secret, nonce) {
+  const parsed2 = safeParse3(joinOrBodySchema, join32);
   if (!parsed2.success) return fail("join_malformed");
   const { t: _t, ...j5 } = parsed2.data;
   if (j5.device.name.startsWith("recovery")) return fail("join_reserved_name");
@@ -95783,7 +95783,7 @@ function units(configPath2, flags, deps) {
 import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs6 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { basename as basename6, dirname as dirname8, join as join14, resolve as resolve3 } from "node:path";
+import { basename as basename6, dirname as dirname9, join as join15, resolve as resolve3 } from "node:path";
 
 // src/breaker.ts
 var HOUR2 = 36e5;
@@ -96446,6 +96446,7 @@ function cardLabel(card) {
 
 // src/cirules.ts
 import { sign as edSign, verify } from "node:crypto";
+import { dirname as dirname6, join as join4 } from "node:path";
 
 // src/channel.ts
 import { createHash as createHash7, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync } from "node:crypto";
@@ -96596,7 +96597,35 @@ async function updateCiRulesFile(path2, env4, change) {
   await withLock(`${path2}.lock`, async () => await saveCiRulesFile(path2, change(parseCiRulesFile(path2, await readText(path2))), env4), env4);
 }
 async function writeSignedChange(path2, env4, change) {
-  await withLock(`${path2}.lock`, async () => await saveCiRulesFile(path2, signedChange(await readText(path2), change), env4), env4);
+  return await withLock(
+    `${path2}.lock`,
+    async () => {
+      const text2 = await readText(path2);
+      const file2 = signedChange(text2, change);
+      const kept = plainWithRules(path2, text2) ? await keepPlainCopy(path2, text2, env4) : void 0;
+      await saveCiRulesFile(path2, file2, env4);
+      return kept;
+    },
+    env4
+  );
+}
+function plainWithRules(path2, text2) {
+  try {
+    const file2 = parseCiRulesFile(path2, text2);
+    return file2?.v === 1 && file2.rules.length > 0;
+  } catch {
+    return false;
+  }
+}
+function ciRulesBackupPath(path2, n3) {
+  return join4(dirname6(path2), n3 === 0 ? "ci-rules.1x-backup.json" : `ci-rules.1x-backup-${n3}.json`);
+}
+async function keepPlainCopy(path2, text2, env4) {
+  let n3 = 0;
+  while (await readText(ciRulesBackupPath(path2, n3)) !== void 0) n3++;
+  const backup = ciRulesBackupPath(path2, n3);
+  await writeNew(backup, text2, env4);
+  return backup;
 }
 async function updateCiRules(path2, env4, change) {
   await updateCiRulesFile(path2, env4, (file2) => ({ v: 1, rules: change(allRules(file2)) }));
@@ -96907,14 +96936,14 @@ function noticeId(raw) {
 
 // src/files.ts
 import { promises as fs2 } from "node:fs";
-import { basename as basename4, extname, isAbsolute as isAbsolute3, join as join4, relative } from "node:path";
+import { basename as basename4, extname, isAbsolute as isAbsolute3, join as join5, relative } from "node:path";
 function safeFileName(id3, name) {
   const reduced = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+/, "").slice(0, 80);
   return `${id3}-${reduced === "" ? "file" : reduced}`;
 }
 async function saveReceived(dir, id3, name, bytes3) {
   await ensureDir(dir);
-  const path2 = join4(dir, safeFileName(id3, name));
+  const path2 = join5(dir, safeFileName(id3, name));
   await fs2.writeFile(path2, bytes3, { mode: 384, flag: "wx" });
   return path2;
 }
@@ -96947,17 +96976,17 @@ function wireFileName(base2) {
   const cleaned = [...replaceHidden(base2.replace(/[/\\\u0000-\u001F\u007F-\u009F]/g, "_"), "_")].slice(0, 255).join("");
   return cleaned === "" || cleaned === "." || cleaned === ".." ? "file" : cleaned;
 }
-var CREDENTIAL_DIRS = [".ssh", ".aws", join4(".config", "gcloud"), ".gnupg", ".kube", ".docker", join4(".config", "gh")];
+var CREDENTIAL_DIRS = [".ssh", ".aws", join5(".config", "gcloud"), ".gnupg", ".kube", ".docker", join5(".config", "gh")];
 var ENV_CREDENTIAL_DIRS = [["APPDATA", "gcloud"], ["APPDATA", "GitHub CLI"], ["CLOUDSDK_CONFIG"], ["GH_CONFIG_DIR"]];
 function homeCredentialDirs(userHome) {
-  return CREDENTIAL_DIRS.map((d5) => ({ dir: join4(userHome, d5), label: `~/${d5}` }));
+  return CREDENTIAL_DIRS.map((d5) => ({ dir: join5(userHome, d5), label: `~/${d5}` }));
 }
 function credentialDirsFrom(vars) {
   const dirs = [];
   for (const [variable, sub] of ENV_CREDENTIAL_DIRS) {
     const base2 = vars[variable];
     if (base2 === void 0 || !isAbsolute3(base2)) continue;
-    dirs.push(sub === void 0 ? { dir: base2, label: `$${variable}` } : { dir: join4(base2, sub), label: `%${variable}%\\${sub}` });
+    dirs.push(sub === void 0 ? { dir: base2, label: `$${variable}` } : { dir: join5(base2, sub), label: `%${variable}%\\${sub}` });
   }
   return dirs;
 }
@@ -96967,7 +96996,7 @@ function inside(dir, path2) {
 }
 function unsendable(path2, wimHome, userHome, envDirs = []) {
   if (inside(wimHome, path2)) return "it is in the worldinmotion state directory";
-  for (const d5 of CREDENTIAL_DIRS) if (inside(join4(userHome, d5), path2)) return `it is under ~/${d5}, which holds credentials`;
+  for (const d5 of CREDENTIAL_DIRS) if (inside(join5(userHome, d5), path2)) return `it is under ~/${d5}, which holds credentials`;
   for (const d5 of envDirs) if (inside(d5.dir, path2)) return `it is under ${d5.label}, which holds credentials`;
   const name = basename4(path2).toLowerCase();
   if (name === ".env" || name.startsWith(".env.")) return "it is an environment file";
@@ -96985,7 +97014,7 @@ import { randomInt, sign as edSign2, verify as verify3 } from "node:crypto";
 
 // src/agentpath.ts
 import { promises as fs3 } from "node:fs";
-import { join as join5 } from "node:path";
+import { join as join6 } from "node:path";
 
 // src/errors.ts
 var SetupError = class extends Error {
@@ -96996,13 +97025,13 @@ var NotReadyYet = class extends SetupError {
 
 // src/agentpath.ts
 function agentDir(root5) {
-  return join5(root5, "agent");
+  return join6(root5, "agent");
 }
 function agentLogPath(root5) {
-  return join5(agentDir(root5), "log.jsonl");
+  return join6(agentDir(root5), "log.jsonl");
 }
 function settingsPath(root5) {
-  return join5(agentDir(root5), "config.json");
+  return join6(agentDir(root5), "config.json");
 }
 async function agentEndpoint(root5, env4, create2) {
   const dir = agentDir(root5);
@@ -97013,7 +97042,7 @@ async function agentEndpoint(root5, env4, create2) {
   } catch {
     return void 0;
   }
-  const token = env4.platform === "win32" ? await pipeToken(join5(dir, "pipe"), env4, create2) : "";
+  const token = env4.platform === "win32" ? await pipeToken(join6(dir, "pipe"), env4, create2) : "";
   if (token === void 0) return void 0;
   const endpoint2 = agentEndpointFor(dir, env4.platform, token);
   const tooLong = endpointProblem(endpoint2, env4.platform);
@@ -97029,11 +97058,11 @@ async function pipeToken(path2, env4, create2) {
   return token;
 }
 function startLockPath(root5) {
-  return join5(agentDir(root5), "start.lock");
+  return join6(agentDir(root5), "start.lock");
 }
 async function retireEndpoint(root5, env4, endpoint2) {
   if (env4.platform !== "win32") return;
-  if (await agentEndpoint(root5, env4, false) === endpoint2) await fs3.rm(join5(agentDir(root5), "pipe"), { force: true });
+  if (await agentEndpoint(root5, env4, false) === endpoint2) await fs3.rm(join6(agentDir(root5), "pipe"), { force: true });
 }
 async function readAgentSettings(root5) {
   const raw = await readJson(settingsPath(root5));
@@ -97052,7 +97081,7 @@ function endpointFiles(platform2) {
 }
 
 // src/held.ts
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 function preview(text2, max = 120) {
   const line = sanitizeForDisplay(text2).replace(/\s+/g, " ").trim();
   return line.length > max ? `${line.slice(0, max - 1)}\u2026` : line;
@@ -97065,7 +97094,7 @@ var HeldBox = class {
     this.env = env4;
   }
   path(id3) {
-    return join6(this.dir, `${id3}.json`);
+    return join7(this.dir, `${id3}.json`);
   }
   async add(item) {
     await writeJson(this.path(item.id), item, this.env);
@@ -97101,16 +97130,16 @@ var HeldBox = class {
    * (`settle`); one that stops before the mark leaves the item in the spool, which the next reads.
    */
   async markDelivered(id3) {
-    await writeEmpty(join6(this.dir, `${id3}.delivered`), this.env);
+    await writeEmpty(join7(this.dir, `${id3}.delivered`), this.env);
   }
   /** Whether `id` was written to the spool already (markDelivered). */
   async wasDelivered(id3) {
-    return await readText(join6(this.dir, `${id3}.delivered`)) !== void 0;
+    return await readText(join7(this.dir, `${id3}.delivered`)) !== void 0;
   }
   /** Takes a delivered item out of held/: its entry first, then its mark. */
   async settle(id3) {
     await this.remove(id3);
-    await removeFile(join6(this.dir, `${id3}.delivered`));
+    await removeFile(join7(this.dir, `${id3}.delivered`));
   }
   /** The ids with a delivered mark, entry or not. */
   async deliveredMarks() {
@@ -97121,11 +97150,11 @@ var HeldBox = class {
   }
   /** Leaves a decision for the process that runs this session. */
   async mark(id3, verdict) {
-    await writeAtomic2(join6(this.dir, `${id3}.${verdict}`), "", this.env);
+    await writeAtomic2(join7(this.dir, `${id3}.${verdict}`), "", this.env);
   }
   /** Leaves a signed decision for the process that runs this session (a device whose keys are in the signer). */
   async leaveDecision(d5) {
-    await writeJson(join6(this.dir, `${d5.n}.decision`), d5, this.env);
+    await writeJson(join7(this.dir, `${d5.n}.decision`), d5, this.env);
   }
   /**
    * Signed decisions left by other processes, consumed as they are read: what each file holds,
@@ -97135,7 +97164,7 @@ var HeldBox = class {
     const out = [];
     for (const name of (await listFiles(this.dir)).sort()) {
       if (!/^[0-9A-Z]{26}\.decision$/.test(name)) continue;
-      const path2 = join6(this.dir, name);
+      const path2 = join7(this.dir, name);
       const raw = await readJson(path2).catch(() => void 0);
       if (await tryRemove(path2, this.env)) out.push(raw);
     }
@@ -97151,7 +97180,7 @@ async function takeMarks(dir, marks, env4) {
   for (const name of (await listFiles(dir)).sort()) {
     const m4 = /^([0-9A-Z]{26})\.([a-z]+)$/.exec(name);
     if (m4 === null || !marks.includes(m4[2])) continue;
-    if (!await tryRemove(join6(dir, name), env4)) continue;
+    if (!await tryRemove(join7(dir, name), env4)) continue;
     out.push({ id: m4[1], mark: m4[2] });
   }
   return out;
@@ -97653,7 +97682,7 @@ function policyNow(item, config2, inRoster) {
 
 // src/history.ts
 import { promises as fs4 } from "node:fs";
-import { basename as basename5, dirname as dirname6, join as join7 } from "node:path";
+import { basename as basename5, dirname as dirname7, join as join8 } from "node:path";
 function directOf(e6) {
   return e6.direct === true ? { direct: true } : {};
 }
@@ -97723,17 +97752,17 @@ var History = class {
   }
   rotated() {
     const stem = basename5(this.path, ".jsonl");
-    return listDir(dirname6(this.path)).then(
+    return listDir(dirname7(this.path)).then(
       (names2) => names2.filter((n3) => n3.startsWith(`${stem}-`) && n3.endsWith(".jsonl")).sort()
     );
   }
   async rotate() {
     const now = this.now();
     const stem = basename5(this.path, ".jsonl");
-    await fs4.rename(this.path, join7(dirname6(this.path), `${stem}-${ulid3(now)}.jsonl`));
+    await fs4.rename(this.path, join8(dirname7(this.path), `${stem}-${ulid3(now)}.jsonl`));
     for (const name of await this.rotated()) {
       const id3 = name.slice(stem.length + 1, -6);
-      if (!isUlid(id3) || ulidTime(id3) < now - KEEP_MS) await removeFile(join7(dirname6(this.path), name));
+      if (!isUlid(id3) || ulidTime(id3) < now - KEEP_MS) await removeFile(join8(dirname7(this.path), name));
     }
   }
   /**
@@ -97802,7 +97831,7 @@ var History = class {
   }
   /** Visits entries (and receipts, to `receipt`) newest first, damaged lines skipped, until `visit` returns true. */
   async scan(visit3, receipt = () => void 0) {
-    const files = [...(await this.rotated()).map((n3) => join7(dirname6(this.path), n3)), this.path];
+    const files = [...(await this.rotated()).map((n3) => join8(dirname7(this.path), n3)), this.path];
     for (const file2 of files.reverse()) {
       const lines = (await readText(file2) ?? "").split("\n").filter((l3) => l3 !== "").reverse();
       if (visitLines(lines, visit3, receipt)) return;
@@ -97917,7 +97946,7 @@ function renderForPerson(e6) {
 }
 
 // src/mesh.ts
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 var COOLDOWN_MAX_MINUTES = 60;
 var DEFAULT_BREAKER = { perPeerPerHour: 120, totalPerHour: 300, pingPong: true, pingPongExchanges: 32, cooldownMinutes: 10 };
 var WRITTEN_BREAKER = { perPeerPerHour: 20, totalPerHour: 60, pingPong: true, pingPongExchanges: 8 };
@@ -97984,70 +98013,70 @@ var MeshFiles = class {
     this.env = env4;
   }
   get configPath() {
-    return join8(this.dir, "mesh.json");
+    return join9(this.dir, "mesh.json");
   }
   get rostersDir() {
-    return join8(this.dir, "rosters");
+    return join9(this.dir, "rosters");
   }
   get invitesDir() {
-    return join8(this.dir, "invites");
+    return join9(this.dir, "invites");
   }
   /** Join requests this admin device keeps for its person (`wim devices pending`). */
   get joinsDir() {
-    return join8(this.dir, "joins");
+    return join9(this.dir, "joins");
   }
   get sessionsDir() {
-    return join8(this.dir, "sessions");
+    return join9(this.dir, "sessions");
   }
   get keysDir() {
-    return join8(this.dir, "claude");
+    return join9(this.dir, "claude");
   }
   get seenPath() {
-    return join8(this.dir, "seen.json");
+    return join9(this.dir, "seen.json");
   }
   get seqPath() {
-    return join8(this.dir, "seq.json");
+    return join9(this.dir, "seq.json");
   }
   get leaseNamesPath() {
-    return join8(this.dir, "leases.json");
+    return join9(this.dir, "leases.json");
   }
   /** This device's prekeys and their secrets (SPEC section 6b), shared by its sessions. */
   get prekeysPath() {
-    return join8(this.dir, "prekeys.json");
+    return join9(this.dir, "prekeys.json");
   }
   /** The newest verified prekey of each peer device. */
   get peerPrekeysPath() {
-    return join8(this.dir, "peer-prekeys.json");
+    return join9(this.dir, "peer-prekeys.json");
   }
   /** The person's CI sender rules (SPEC section 18): which repositories may send this device notices. */
   get ciRulesPath() {
-    return join8(this.dir, "ci-rules.json");
+    return join9(this.dir, "ci-rules.json");
   }
   /** The CI providers' token keys this device fetched itself, kept at most 24 hours. */
   get ciJwksPath() {
-    return join8(this.dir, "ci-jwks.json");
+    return join9(this.dir, "ci-jwks.json");
   }
   /**
    * The peer sessions whose loop breaker said it holds this device's messages (a `pause`, SPEC
    * section 12), so every session of this device reports a send to them as `held`.
    */
   get pausedByPath() {
-    return join8(this.dir, "paused-by.json");
+    return join9(this.dir, "paused-by.json");
   }
   /** The peer sessions this device's sessions sent to in the last hour: a `pause` counts only from one (pauses.ts). */
   get sentToPath() {
-    return join8(this.dir, "sent-to.json");
+    return join9(this.dir, "sent-to.json");
   }
   /** Sessions the person forgot on this device (forgotten.ts): a local hide-list, never a revocation. */
   get forgottenPath() {
-    return join8(this.dir, "forgotten.json");
+    return join9(this.dir, "forgotten.json");
   }
   /** The admin signing lock (SPEC section 4): one writer signs a roster at a time. */
   get rosterLock() {
-    return join8(this.dir, "roster.lock");
+    return join9(this.dir, "roster.lock");
   }
   sessionDir(sid) {
-    return join8(this.sessionsDir, sid);
+    return join9(this.sessionsDir, sid);
   }
   async loadConfig() {
     const raw = await readJson(this.configPath);
@@ -98067,17 +98096,17 @@ var MeshFiles = class {
     }, this.env);
   }
   async saveRoster(r6) {
-    await writeJson(join8(this.rostersDir, `${r6.seq}.json`), r6, this.env);
+    await writeJson(join9(this.rostersDir, `${r6.seq}.json`), r6, this.env);
   }
   async loadRoster(seq2) {
-    const raw = await readJson(join8(this.rostersDir, `${seq2}.json`));
+    const raw = await readJson(join9(this.rostersDir, `${seq2}.json`));
     if (raw === void 0) return void 0;
     const parsed2 = rosterSchema.safeParse(raw);
     if (!parsed2.success) throw new Error(`${this.rostersDir}/${seq2}.json is not a roster`);
     return parsed2.data;
   }
   async saveForkEvidence(a5, b5) {
-    await writeJson(join8(this.rostersDir, `fork-${a5.seq}.json`), { a: a5, b: b5 }, this.env);
+    await writeJson(join9(this.rostersDir, `fork-${a5.seq}.json`), { a: a5, b: b5 }, this.env);
   }
 };
 var RosterBook = class _RosterBook {
@@ -98207,10 +98236,10 @@ function joinApproval(adders, me, issuer) {
 }
 
 // src/offline.ts
-import { join as join11, relative as relative2 } from "node:path";
+import { join as join12, relative as relative2 } from "node:path";
 
 // src/session.ts
-import { join as join9 } from "node:path";
+import { join as join10 } from "node:path";
 var CLAIM_SHOWN_MS = 24 * 3600 * 1e3;
 function parseClaims(raw) {
   return raw.flatMap(
@@ -98284,64 +98313,64 @@ var SessionFiles = class {
     this.dir = mesh.sessionDir(sid);
   }
   get statePath() {
-    return join9(this.dir, "session.json");
+    return join10(this.dir, "session.json");
   }
   get spoolDir() {
-    return join9(this.dir, "spool");
+    return join10(this.dir, "spool");
   }
   get cursorPath() {
-    return join9(this.dir, "spool", "cursor");
+    return join10(this.dir, "spool", "cursor");
   }
   get presencePath() {
-    return join9(this.dir, "presence");
+    return join10(this.dir, "presence");
   }
   get heldDir() {
-    return join9(this.dir, "held");
+    return join10(this.dir, "held");
   }
   /** The loop breaker's running pauses in this session, for `wim held list` (pauses.ts). */
   get breakerPath() {
-    return join9(this.dir, "breaker.json");
+    return join10(this.dir, "breaker.json");
   }
   /** Read marks (`<id>.read`), left by the plugin for each item it handed into a turn (SPEC section 7). */
   get readDir() {
-    return join9(this.dir, "read");
+    return join10(this.dir, "read");
   }
   /** Dismiss marks for relayed items (`<id>.dismiss`), left by the plugin's pane. */
   get dismissDir() {
-    return join9(this.dir, "dismiss");
+    return join10(this.dir, "dismiss");
   }
   get filesDir() {
-    return join9(this.dir, "files");
+    return join10(this.dir, "files");
   }
   get historyPath() {
-    return join9(this.dir, "history.jsonl");
+    return join10(this.dir, "history.jsonl");
   }
   /** CI notices acknowledged while their provider's keys could not be fetched, to be checked again. */
   get ciParkedPath() {
-    return join9(this.dir, "ci-parked.json");
+    return join10(this.dir, "ci-parked.json");
   }
   /** The idle notices this session armed, so a notice nobody asked for is dropped (watches.ts). */
   get watchesPath() {
-    return join9(this.dir, "watches.json");
+    return join10(this.dir, "watches.json");
   }
   get tasksPath() {
-    return join9(this.dir, "tasks.json");
+    return join10(this.dir, "tasks.json");
   }
   get sentTasksPath() {
-    return join9(this.dir, "sent-tasks.json");
+    return join10(this.dir, "sent-tasks.json");
   }
   get behindDir() {
-    return join9(this.dir, "behind");
+    return join10(this.dir, "behind");
   }
   get controlDir() {
-    return join9(this.dir, "control");
+    return join10(this.dir, "control");
   }
   get liveLock() {
-    return join9(this.dir, "live.lock");
+    return join10(this.dir, "live.lock");
   }
   /** Written by a session that takes handed-over sends (`wim watch`): the pid of its process. */
   get handoverPath() {
-    return join9(this.dir, "handover");
+    return join10(this.dir, "handover");
   }
   async load() {
     return parseSessionState(await readJson(this.statePath));
@@ -98405,7 +98434,7 @@ var SessionKeys = class {
     this.now = now;
   }
   path(key3) {
-    return join9(this.mesh.keysDir, `${b64u.encode(sha2562(utf8(key3))).slice(0, 22)}.json`);
+    return join10(this.mesh.keysDir, `${b64u.encode(sha2562(utf8(key3))).slice(0, 22)}.json`);
   }
   /** The session a key names, if its mapping is still fresh. Expired mappings are deleted. */
   async lookup(key3) {
@@ -98420,7 +98449,7 @@ var SessionKeys = class {
   async prune() {
     const cutoff = this.now() - SESSION_KEY_TTL_MS;
     for (const name of await listDir(this.mesh.keysDir)) {
-      const path2 = join9(this.mesh.keysDir, name);
+      const path2 = join10(this.mesh.keysDir, name);
       const raw = await readJson(path2).catch(() => void 0);
       if (raw === void 0 || typeof raw.used !== "number" || raw.used < cutoff) await removeFile(path2);
     }
@@ -98536,7 +98565,7 @@ var SentTo = class {
 };
 
 // src/spool.ts
-import { join as join10 } from "node:path";
+import { join as join11 } from "node:path";
 var NAME2 = /^(\d{12})\.json$/;
 var itemName2 = (cursor2) => `${String(cursor2).padStart(12, "0")}.json`;
 var BUSY = /* @__PURE__ */ Symbol("busy");
@@ -98580,12 +98609,12 @@ var Spool = class _Spool {
   env;
   constructor(dir, env4, last) {
     this.dir = dir;
-    this.relayedDir = join10(dir, "..", "relayed");
+    this.relayedDir = join11(dir, "..", "relayed");
     this.env = env4;
     this.last = last;
   }
   get cursorPath() {
-    return join10(this.dir, "cursor");
+    return join11(this.dir, "cursor");
   }
   /** Opens a spool, numbering after the highest of `last`, any item on disk and the cursor. */
   static async open(dir, env4, last) {
@@ -98628,7 +98657,7 @@ var Spool = class _Spool {
       this.last = cursor2;
       const full = { cursor: cursor2, ...item };
       try {
-        await writeNew(join10(this.dir, itemName2(cursor2)), `${JSON.stringify(full, null, 1)}
+        await writeNew(join11(this.dir, itemName2(cursor2)), `${JSON.stringify(full, null, 1)}
 `, this.env);
         return full;
       } catch (error64) {
@@ -98640,7 +98669,7 @@ var Spool = class _Spool {
   async onDisk() {
     const out = [];
     for (const name of await this.names()) {
-      const item = await this.read(join10(this.dir, name));
+      const item = await this.read(join11(this.dir, name));
       if (item !== BUSY && item !== void 0) out.push(item);
     }
     return out;
@@ -98655,7 +98684,7 @@ var Spool = class _Spool {
     const out = [];
     for (const name of await this.names()) {
       if (Number(NAME2.exec(name)[1]) <= after) continue;
-      const item = await this.read(join10(this.dir, name));
+      const item = await this.read(join11(this.dir, name));
       if (item === BUSY) break;
       if (item !== void 0) out.push(item);
     }
@@ -98703,13 +98732,13 @@ var Spool = class _Spool {
     const gone = [];
     for (const name of await this.names()) {
       if (Number(NAME2.exec(name)[1]) > upto) break;
-      const item = await this.read(join10(this.dir, name));
+      const item = await this.read(join11(this.dir, name));
       if (item === BUSY) continue;
       if (item !== void 0 && keptInBox(item) && !alreadyRead.has(item.id) && !this.boxed.has(name)) {
-        await writeJson(join10(this.relayedDir, name), item, this.env);
+        await writeJson(join11(this.relayedDir, name), item, this.env);
         this.boxed.add(name);
       }
-      if (!await tryRemove(join10(this.dir, name), this.env)) continue;
+      if (!await tryRemove(join11(this.dir, name), this.env)) continue;
       if (item !== void 0) gone.push(item);
     }
     return gone;
@@ -98723,7 +98752,7 @@ var Spool = class _Spool {
     const items = [];
     let busy = false;
     for (const name of (await listDir(this.relayedDir)).filter((n3) => NAME2.test(n3)).sort()) {
-      const item = await this.read(join10(this.relayedDir, name));
+      const item = await this.read(join11(this.relayedDir, name));
       if (item === BUSY) busy = true;
       else if (item !== void 0) items.push(item);
     }
@@ -98740,7 +98769,7 @@ var Spool = class _Spool {
     const left = [];
     for (const item of items) {
       if (ids !== void 0 && !ids.includes(item.id)) continue;
-      if (await tryRemove(join10(this.relayedDir, itemName2(item.cursor)), this.env)) removed++;
+      if (await tryRemove(join11(this.relayedDir, itemName2(item.cursor)), this.env)) removed++;
       else left.push(item.id);
     }
     if (busy) {
@@ -98856,7 +98885,7 @@ async function resumeEverywhere(mesh, peer, env4, now, skipSid, decision) {
     const ours = await files.holds();
     if (!ours && !await files.claim()) {
       if (decision !== void 0) await new HeldBox(files.heldDir, env4).leaveDecision(decision);
-      else await writeAtomic2(join11(files.controlDir, `resume-${peer}`), "", env4);
+      else await writeAtomic2(join12(files.controlDir, `resume-${peer}`), "", env4);
       continue;
     }
     try {
@@ -98897,15 +98926,15 @@ async function unsignedMarks(mesh, env4) {
   const out = [];
   for (const sid of await listSessions(mesh)) {
     const files = new SessionFiles(mesh, sid, env4);
-    for (const name of await listFiles(files.heldDir)) if (/^[0-9A-Z]{26}\.(approve|refuse|resume)$/.test(name)) out.push(relative2(mesh.dir, join11(files.heldDir, name)));
-    for (const name of await listFiles(files.controlDir)) if (name.startsWith("resume-") && !name.endsWith(".tmp")) out.push(relative2(mesh.dir, join11(files.controlDir, name)));
+    for (const name of await listFiles(files.heldDir)) if (/^[0-9A-Z]{26}\.(approve|refuse|resume)$/.test(name)) out.push(relative2(mesh.dir, join12(files.heldDir, name)));
+    for (const name of await listFiles(files.controlDir)) if (name.startsWith("resume-") && !name.endsWith(".tmp")) out.push(relative2(mesh.dir, join12(files.controlDir, name)));
   }
   return out.sort();
 }
 
 // src/legacyboxes.ts
 import { promises as fs5 } from "node:fs";
-import { dirname as dirname7, join as join12 } from "node:path";
+import { dirname as dirname8, join as join13 } from "node:path";
 var LEGACY_BOXES_FILE = "legacy-boxes";
 var LEGACY_DROPPED_FILE = "legacy-boxes-dropped";
 var MAX_BYTES = 16;
@@ -98929,7 +98958,7 @@ function setLegacyBoxes(path2, refuse2, env4) {
   return writeAtomic2(path2, refuse2 ? "refuse\n" : "accept\n", env4);
 }
 function droppedPath(settingPath) {
-  return join12(dirname7(settingPath), LEGACY_DROPPED_FILE);
+  return join13(dirname8(settingPath), LEGACY_DROPPED_FILE);
 }
 async function droppedCount(path2) {
   const n3 = Number(await readText(path2) ?? "0");
@@ -99428,7 +99457,7 @@ function pingReport(rows, from, waitMs) {
 }
 
 // src/joins.ts
-import { join as join13 } from "node:path";
+import { join as join14 } from "node:path";
 function ownInvite(r6) {
   return r6.own === true && !r6.auto;
 }
@@ -99442,7 +99471,7 @@ var Invites = class {
     this.now = now;
   }
   path(id3) {
-    return join13(this.files.invitesDir, `${id3}.json`);
+    return join14(this.files.invitesDir, `${id3}.json`);
   }
   async get(id3) {
     if (!/^[A-Za-z0-9_-]{22}$/.test(id3)) return void 0;
@@ -99495,7 +99524,7 @@ var PendingJoins = class {
     this.env = env4;
   }
   path(invite2, device) {
-    return join13(this.files.joinsDir, `${invite2}.${device}.json`);
+    return join14(this.files.joinsDir, `${invite2}.${device}.json`);
   }
   /** Keeps a screened request. True when it was not kept before. */
   async save(body2, exp, now) {
@@ -99503,15 +99532,15 @@ var PendingJoins = class {
     const fresh = await readJson(path2).catch(() => void 0) === void 0;
     await writeJson(path2, { v: 1, at: now, exp, body: body2 }, this.env);
     const names2 = (await this.entries()).sort((x2, y) => x2.file.at - y.file.at).map((e6) => e6.name);
-    for (const name of names2.slice(0, Math.max(0, names2.length - PENDING_MAX))) await tryRemove(join13(this.files.joinsDir, name), this.env);
+    for (const name of names2.slice(0, Math.max(0, names2.length - PENDING_MAX))) await tryRemove(join14(this.files.joinsDir, name), this.env);
     return fresh;
   }
   async entries() {
     const out = [];
     for (const name of await listFiles(this.files.joinsDir)) {
       if (!name.endsWith(".json")) continue;
-      const file2 = await readJson(join13(this.files.joinsDir, name)).catch(() => void 0);
-      if (typeof file2?.at !== "number" || typeof file2.exp !== "number" || verifyJoin(file2.body).ok !== true) await tryRemove(join13(this.files.joinsDir, name), this.env);
+      const file2 = await readJson(join14(this.files.joinsDir, name)).catch(() => void 0);
+      if (typeof file2?.at !== "number" || typeof file2.exp !== "number" || verifyJoin(file2.body).ok !== true) await tryRemove(join14(this.files.joinsDir, name), this.env);
       else out.push({ name, file: file2 });
     }
     return out;
@@ -99527,7 +99556,7 @@ var PendingJoins = class {
       const known = roster.devices.some((x2) => x2.id === d5.id) || roster.revoked.includes(d5.id);
       const record2 = await invites.get(file2.body.invite);
       const live = file2.exp > now && record2?.used === false;
-      if (known || !live) await tryRemove(join13(this.files.joinsDir, name), this.env);
+      if (known || !live) await tryRemove(join14(this.files.joinsDir, name), this.env);
       else rows.push({ name: d5.name, id: d5.id, invite: file2.body.invite, at: file2.at, exp: file2.exp, own: ownInvite(record2), body: file2.body });
     }
     return rows.sort((x2, y) => x2.at - y.at);
@@ -99535,7 +99564,7 @@ var PendingJoins = class {
   /** Drops every request on an invite (it was used), or one device's request on it. */
   async remove(invite2, device) {
     for (const name of await listFiles(this.files.joinsDir)) {
-      if (name.startsWith(`${invite2}.${device ?? ""}`)) await tryRemove(join13(this.files.joinsDir, name), this.env);
+      if (name.startsWith(`${invite2}.${device ?? ""}`)) await tryRemove(join14(this.files.joinsDir, name), this.env);
     }
   }
 };
@@ -101098,23 +101127,23 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async park(msg) {
     const mesh = this.o.mesh;
-    await withLock(join14(mesh.dir, "behind.lock"), async () => {
+    await withLock(join15(mesh.dir, "behind.lock"), async () => {
       const waiting3 = [];
       for (const sid of await listSessions(mesh)) {
         const files = new SessionFiles(mesh, sid, this.o.env);
         const dir = files.behindDir;
         const ended3 = sid !== this.state.sid && (await files.load())?.ended === true;
         for (const name of await listDir(dir)) {
-          if (ended3) await tryRemove(join14(dir, name), this.o.env);
+          if (ended3) await tryRemove(join15(dir, name), this.o.env);
           else waiting3.push(`${name}\0${dir}`);
         }
       }
       waiting3.sort();
       for (const w of waiting3.slice(0, Math.max(0, waiting3.length - (PARKED_MAX - 1)))) {
         const cut = w.indexOf("\0");
-        await tryRemove(join14(w.slice(cut + 1), w.slice(0, cut)), this.o.env);
+        await tryRemove(join15(w.slice(cut + 1), w.slice(0, cut)), this.o.env);
       }
-      await writeJson(join14(this.files.behindDir, `${msg.id}.json`), msg, this.o.env);
+      await writeJson(join15(this.files.behindDir, `${msg.id}.json`), msg, this.o.env);
     }, this.o.env);
   }
   /**
@@ -101158,7 +101187,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async retryParked() {
     for (const name of await listDir(this.files.behindDir)) {
-      const path2 = join14(this.files.behindDir, name);
+      const path2 = join15(this.files.behindDir, name);
       const msg = await readJson(path2).catch(() => void 0);
       const outcome = msg === void 0 ? "dropped" : await this.check(msg, true).catch((e6) => this.parkedFailed(name, e6));
       if (outcome !== "behind") await tryRemove(path2, this.o.env);
@@ -101778,19 +101807,19 @@ var MeshSession = class _MeshSession extends EventEmitter {
       const dismissed = (await takeMarks(this.files.dismissDir, ["dismiss"], this.o.env)).map((m4) => m4.id);
       if (dismissed.length > 0) {
         const { left } = await this.spool.dismissRelayed(dismissed);
-        for (const id3 of left) await writeAtomic2(join14(this.files.dismissDir, `${id3}.dismiss`), "", this.o.env);
+        for (const id3 of left) await writeAtomic2(join15(this.files.dismissDir, `${id3}.dismiss`), "", this.o.env);
       }
       for (const name of await listDir(this.files.controlDir)) {
         if (name.endsWith(".tmp")) continue;
         const done = /^send-([0-9A-Z]{26})\.done\.json$/.exec(name);
         if (done !== null) {
-          if (ulidTime(done[1]) < this.now() - ANSWER_KEEP_MS) await removeFile(join14(this.files.controlDir, name));
+          if (ulidTime(done[1]) < this.now() - ANSWER_KEEP_MS) await removeFile(join15(this.files.controlDir, name));
           continue;
         }
         const m4 = /^resume-(.+)$/.exec(name);
         const req = /^send-([0-9A-Z]{26})\.json$/.exec(name);
         if (req !== null && this.o.handover !== true) continue;
-        const path2 = join14(this.files.controlDir, name);
+        const path2 = join15(this.files.controlDir, name);
         const body2 = req === null ? void 0 : await readJson(path2).catch(() => void 0);
         if (!await tryRemove(path2, this.o.env)) continue;
         if (m4 !== null && this.signed) this.log(`wim: ${unsignedRefusal(`resume of ${sanitizeForDisplay(m4[1])}`)}`);
@@ -101821,7 +101850,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid3(this.now()), at: this.now(), rendered: t2.rendered, informs: true, ...t2.quiet ? { quiet: true } : {} }, void 0);
     };
     const dir = watchDir(this.o.mesh.dir, name);
-    const problem2 = await grantDirProblem(dir, dirname8(dirname8(this.o.mesh.dir)), process.getuid?.());
+    const problem2 = await grantDirProblem(dir, dirname9(dirname9(this.o.mesh.dir)), process.getuid?.());
     if (problem2 !== void 0) {
       if (this.watchRefused !== problem2) this.log(`wim: night watch: the grant directory ${dir} is refused: ${problem2}; its drops are not taken`);
       this.watchRefused = problem2;
@@ -101926,7 +101955,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async firstUse(d5) {
     try {
-      return await useDecision(join14(this.o.mesh.dir, "decisions.used"), `${this.sid} ${d5.n}`, d5.at + DECISION_TTL_MS + DECISION_SKEW_MS, this.now(), this.o.env);
+      return await useDecision(join15(this.o.mesh.dir, "decisions.used"), `${this.sid} ${d5.n}`, d5.at + DECISION_TTL_MS + DECISION_SKEW_MS, this.now(), this.o.env);
     } catch (error64) {
       throw new ClientError(`${NEEDS_SIGNER}: the record of decisions acted on cannot be read (${error64.message}), so decision ${d5.n} is not taken`, "needs_signer");
     }
@@ -102012,7 +102041,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async handOverSend(id3, body2) {
     const r6 = body2;
-    const answer = join14(this.files.controlDir, `send-${id3}.done.json`);
+    const answer = join15(this.files.controlDir, `send-${id3}.done.json`);
     try {
       if (typeof r6?.to !== "string" || typeof r6.text !== "string") throw new ClientError("malformed send request", "malformed");
       const out = await this.send(r6.to, r6.text);
@@ -130947,7 +130976,7 @@ function connectionRefused(err) {
 // ../bot/src/budget.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { mkdir as mkdir2, readFile as readFile6, rename as rename2, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname as dirname9 } from "node:path";
+import { dirname as dirname10 } from "node:path";
 var Ledger = external_exports.object({
   v: external_exports.literal(1),
   days: external_exports.record(
@@ -131081,7 +131110,7 @@ var Budget = class _Budget {
       if (key3 < oldest) delete this.ledger.days[key3];
     }
     const path2 = this.options.path;
-    await mkdir2(dirname9(path2), { recursive: true, mode: 448 });
+    await mkdir2(dirname10(path2), { recursive: true, mode: 448 });
     const tmp = `${path2}.${randomUUID3()}.tmp`;
     await writeFile2(tmp, `${JSON.stringify(this.ledger, null, 2)}
 `, { mode: 384 });
@@ -131775,7 +131804,7 @@ var HttpClient = class {
 // ../ci/src/state.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { mkdir as mkdir3, readFile as readFile7, rename as rename3, writeFile as writeFile3 } from "node:fs/promises";
-import { dirname as dirname10 } from "node:path";
+import { dirname as dirname11 } from "node:path";
 var KEEP_MS2 = 7 * 24 * 36e5;
 var Child = external_exports.strictObject({ name: external_exports.string(), phase: external_exports.string() });
 var Pipeline = external_exports.strictObject({
@@ -131862,7 +131891,7 @@ var StateStore = class _StateStore {
   }
   async write() {
     this.prune();
-    await mkdir3(dirname10(this.path), { recursive: true, mode: 448 });
+    await mkdir3(dirname11(this.path), { recursive: true, mode: 448 });
     const tmp = `${this.path}.${randomUUID4()}.tmp`;
     await writeFile3(tmp, `${JSON.stringify(this.data, null, 2)}
 `, { mode: 384 });
@@ -132349,7 +132378,7 @@ import { rm as rm2 } from "node:fs/promises";
 
 // src/home.ts
 import { promises as fs9 } from "node:fs";
-import { join as join19 } from "node:path";
+import { join as join20 } from "node:path";
 
 // src/vault.ts
 import { scrypt } from "node:crypto";
@@ -132447,10 +132476,10 @@ function openPrekeySecret(data, prekey, sealed) {
 
 // src/home.ts
 async function deviceDirs(base2) {
-  const candidates = [base2, ...(await listDir(join19(base2, "profiles"))).sort().map((p3) => join19(base2, "profiles", p3))];
+  const candidates = [base2, ...(await listDir(join20(base2, "profiles"))).sort().map((p3) => join20(base2, "profiles", p3))];
   const found2 = [];
   for (const dir of candidates) {
-    if (await fs9.lstat(join19(dir, "device.json")).then(() => true, () => false)) found2.push(dir);
+    if (await fs9.lstat(join20(dir, "device.json")).then(() => true, () => false)) found2.push(dir);
   }
   return found2;
 }
@@ -132465,10 +132494,10 @@ var Home = class {
     this.env = env4;
   }
   get devicePath() {
-    return join19(this.root, "device.json");
+    return join20(this.root, "device.json");
   }
   meshDir(mesh) {
-    return join19(this.root, "meshes", mesh);
+    return join20(this.root, "meshes", mesh);
   }
   /**
    * The key file as it is on disk, refusing one that other users could read: a plaintext one
@@ -132562,10 +132591,10 @@ var Home = class {
     return dirProblem2(mode, this.env.platform);
   }
   async meshIds() {
-    const names2 = await listDir(join19(this.root, "meshes"));
+    const names2 = await listDir(join20(this.root, "meshes"));
     const ids = [];
     for (const name of names2.sort()) {
-      if (await readJson(join19(this.root, "meshes", name, "mesh.json")) !== void 0) ids.push(name);
+      if (await readJson(join20(this.root, "meshes", name, "mesh.json")) !== void 0) ids.push(name);
     }
     return ids;
   }
@@ -132930,7 +132959,7 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
 // src/events.ts
 import { constants as constants3, promises as fs11 } from "node:fs";
 import { createInterface } from "node:readline";
-import { isAbsolute as isAbsolute4, join as join20 } from "node:path";
+import { isAbsolute as isAbsolute4, join as join21 } from "node:path";
 
 // src/cisend.ts
 var GITLAB_TOKEN_VAR = "WIM_CI_ID_TOKEN";
@@ -133433,7 +133462,8 @@ async function signedRuleChange(files, signer, req, say) {
   say("Confirm it in the signer too: its dialog, or the terminal it runs in.");
   say(`The signer shows the code ${req.code}: confirm only if it does.`);
   const change = await signer(req);
-  await writeSignedChange(files.ciRulesPath, files.env, change);
+  const kept = await writeSignedChange(files.ciRulesPath, files.env, change);
+  if (kept !== void 0) say(`The CI rules file is now in the 2.0 format, which 1.x cannot read. A copy of the 1.x file is kept at ${kept}; no client reads it. To go back to 1.x, move it to ${files.ciRulesPath} (rules changed since are not in it).`);
 }
 async function allow(c5) {
   requirePerson(c5.env, c5.io, `wim ci allow ${c5.positional.slice(1).join(" ")}`);
@@ -134018,7 +134048,7 @@ async function runEvents(d5) {
   async function drainRotated(files, was, sid) {
     for (const name of await fs11.readdir(files.dir)) {
       if (!/^history-[0-9A-Z]{26}\.jsonl$/.test(name)) continue;
-      const handle2 = await openHistory(join20(files.dir, name));
+      const handle2 = await openHistory(join21(files.dir, name));
       if (handle2 === void 0) continue;
       try {
         const st = await handle2.stat({ bigint: true });
@@ -134418,7 +134448,7 @@ async function runSetupEvents(d5) {
       throw error64;
     }
   }
-  async function join31(a5) {
+  async function join32(a5) {
     personOnly2(d5.agent, "joining a mesh");
     if (joining || creating) throw new RequestError("busy", joining ? "a join is already waiting for an admin" : "a mesh is being created on this device");
     joining = true;
@@ -134489,7 +134519,7 @@ async function runSetupEvents(d5) {
       if (op2 !== "join" && op2 !== "create") throw new RequestError("setup", "this device is in no mesh yet: create or join one first");
       const args = (op2 === "join" ? SetupArgs : CreateArgs).safeParse(req.data.args ?? {});
       if (!args.success) throw new RequestError("input", args.error.issues.map((i6) => `${i6.path.join(".")}: ${i6.message}`).join("; "));
-      const answer = op2 === "join" ? join31(args.data) : making = create2(args.data);
+      const answer = op2 === "join" ? join32(args.data) : making = create2(args.data);
       emit("response", { id: id3, ok: true, result: await answer });
     } catch (error64) {
       const code2 = error64 instanceof RequestError ? error64.code : "error";
@@ -136268,7 +136298,7 @@ var Server = class extends Protocol {
 };
 
 // src/mcp.ts
-import { join as join23 } from "node:path";
+import { join as join24 } from "node:path";
 
 // src/ancestry.ts
 import { execFile } from "node:child_process";
@@ -136382,10 +136412,10 @@ function realSignerChecks(d5, rdev0) {
 }
 
 // src/hook.ts
-import { join as join22 } from "node:path";
+import { join as join23 } from "node:path";
 
 // src/wake.ts
-import { join as join21 } from "node:path";
+import { join as join22 } from "node:path";
 var ANNOUNCED_FILE = "hook-announced.json";
 var ANNOUNCED_TTL_MS = 7 * 24 * 3600 * 1e3;
 var ANNOUNCED_MAX = 64;
@@ -136415,7 +136445,7 @@ async function waitingIn(mesh, files, env4, now) {
 }
 var NOTHING_NEW = "nothing new since the last announcement";
 async function announce(files, sessionKey, newest, now, env4) {
-  const path2 = join21(files.dir, ANNOUNCED_FILE);
+  const path2 = join22(files.dir, ANNOUNCED_FILE);
   const id3 = b64u.encode(sha2562(utf8(sessionKey))).slice(0, 22);
   return withLock(`${path2}.lock`, async () => {
     const raw = await readJson(path2).catch(() => void 0);
@@ -136575,13 +136605,13 @@ async function settle2(at, why, now) {
   );
 }
 async function writePointer(dir, pid, chain2, env4) {
-  await writeJson(join22(dir, POINTER_FILE), { v: 1, pid, chain: chain2 }, env4);
+  await writeJson(join23(dir, POINTER_FILE), { v: 1, pid, chain: chain2 }, env4);
 }
 async function removePointer(dir, env4) {
-  await tryRemove(join22(dir, POINTER_FILE), env4).catch(() => void 0);
+  await tryRemove(join23(dir, POINTER_FILE), env4).catch(() => void 0);
 }
 async function readPointer(dir) {
-  const raw = await readJson(join22(dir, POINTER_FILE)).catch(() => void 0);
+  const raw = await readJson(join23(dir, POINTER_FILE)).catch(() => void 0);
   const chain2 = parseChain(raw?.chain);
   return raw?.v === 1 && Number.isSafeInteger(raw.pid) && chain2 !== void 0 && chain2.length > 0 ? { pid: raw.pid, chain: chain2 } : void 0;
 }
@@ -136844,7 +136874,7 @@ var WimMcp = class {
   }
   /** Writes the link file a pending handshake waits on: the link, or the problem that stands. */
   async writeLinkFile(body2) {
-    await ensureDir(join23(this.pending.file, ".."));
+    await ensureDir(join24(this.pending.file, ".."));
     await writeJson(this.pending.file, body2, this.sessionOpts?.env ?? LOCAL_FS);
   }
   async openWith(key3) {
@@ -136972,7 +137002,7 @@ var WimMcp = class {
     } catch (error64) {
       if (this.retry === void 0 || this.o.stateDir === void 0) throw error64;
       this.token ??= b64u.encode(randomBytes2(32));
-      this.pending ??= { claudeSessionId: input2.claudeSessionId, file: join23(this.o.stateDir.path, "links", `${b64u.encode(randomBytes2(12))}.json`) };
+      this.pending ??= { claudeSessionId: input2.claudeSessionId, file: join24(this.o.stateDir.path, "links", `${b64u.encode(randomBytes2(12))}.json`) };
       return json3({ pending: true, problem: error64.message, link: this.pending.file, token: this.token });
     }
     this.token ??= b64u.encode(randomBytes2(32));
@@ -137163,7 +137193,7 @@ var WimMcp = class {
 
 // src/notify.ts
 import { execFile as execFile2 } from "node:child_process";
-import { join as join24 } from "node:path";
+import { join as join25 } from "node:path";
 var CommandNotifier = class {
   last = Number.NEGATIVE_INFINITY;
   command;
@@ -137196,7 +137226,7 @@ function quiet(n3, log3) {
   return { notify: (text2) => n3.notify(text2).catch((e6) => log3(`wim: notification failed: ${e6.message}`)) };
 }
 async function loadNotifier(home2, now = Date.now) {
-  const raw = await readJson(join24(home2, "notify.json"));
+  const raw = await readJson(join25(home2, "notify.json"));
   if (raw === void 0) return void 0;
   if (raw.provider !== "command" || !Array.isArray(raw.command)) throw new Error('notify.json: provider must be "command" with a command list');
   return new CommandNotifier(raw.command, raw.minIntervalMs ?? 6e4, now);
@@ -137204,7 +137234,7 @@ async function loadNotifier(home2, now = Date.now) {
 
 // src/agentcli.ts
 import { spawn as nodeSpawn2 } from "node:child_process";
-import { join as join25 } from "node:path";
+import { join as join26 } from "node:path";
 
 // src/agent.ts
 import { createPrivateKey, sign as edSign3 } from "node:crypto";
@@ -137863,11 +137893,11 @@ var AgentServer = class {
 // src/autostart.ts
 import { spawn as nodeSpawn } from "node:child_process";
 import { promises as fs14 } from "node:fs";
-import { dirname as dirname11 } from "node:path";
+import { dirname as dirname12 } from "node:path";
 function realToolTrust(platform2, stat4 = fs14.stat) {
   return async (path2) => {
     if (platform2 === "win32") return "ok";
-    for (const p3 of [path2, dirname11(path2)]) {
+    for (const p3 of [path2, dirname12(path2)]) {
       let st;
       try {
         st = await stat4(p3);
@@ -138613,7 +138643,7 @@ async function unlock(ctx) {
 }
 async function eachPrekeyFile(home2, rewrite) {
   for (const mesh of await home2.meshIds()) {
-    const path2 = join25(home2.meshDir(mesh), "prekeys.json");
+    const path2 = join26(home2.meshDir(mesh), "prekeys.json");
     await withLock(`${path2}.lock`, async () => {
       const raw = await readJson(path2).catch(() => void 0);
       if (raw?.v !== 1 || !Array.isArray(raw.keys)) return;
@@ -138860,7 +138890,7 @@ function parseProfile(text2, allowed2, fallback2) {
 
 // ../agent/src/limits.ts
 import { mkdir as mkdir4, readFile as readFile8, rename as rename4, writeFile as writeFile4 } from "node:fs/promises";
-import { dirname as dirname12 } from "node:path";
+import { dirname as dirname13 } from "node:path";
 var HOUR_MS2 = 36e5;
 var RateLimit = class {
   seen = /* @__PURE__ */ new Map();
@@ -138949,7 +138979,7 @@ var DailyLedger = class _DailyLedger {
     await this.save();
   }
   async save() {
-    await mkdir4(dirname12(this.path), { recursive: true });
+    await mkdir4(dirname13(this.path), { recursive: true });
     const tmp = `${this.path}.${process.pid}.tmp`;
     await writeFile4(tmp, `${JSON.stringify({ day: this.day, jobs: this.jobs })}
 `, { mode: 384 });
@@ -140563,7 +140593,7 @@ async function privilegedMain(argv, env4, self2, deps) {
 import { execFile as execFile4, spawn } from "node:child_process";
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { constants as constants4, promises as fs15 } from "node:fs";
-import { dirname as dirname13 } from "node:path";
+import { dirname as dirname14 } from "node:path";
 
 // ../agent/src/privileged/jobscope.ts
 import { execFile as execFile3, execFileSync, spawn as nodeSpawn5 } from "node:child_process";
@@ -140784,7 +140814,7 @@ async function codeProblem(paths) {
     for (; ; ) {
       const st = await fs15.lstat(at);
       if (st.uid !== 0 || (st.mode & 18) !== 0) return `${at} is not root's alone`;
-      const up = dirname13(at);
+      const up = dirname14(at);
       if (up === at) break;
       at = up;
     }
@@ -141021,11 +141051,11 @@ async function runnerMain(argv, io) {
 
 // ../agent/src/kit.ts
 import { constants as constants5, promises as fs16 } from "node:fs";
-import { dirname as dirname14, join as join26 } from "node:path";
+import { dirname as dirname15, join as join27 } from "node:path";
 var KIT_ENTRIES = ["deploy", "docs/deploy.md", "docs/privileged-runner.md"];
 async function findKit(candidates) {
   for (const root5 of candidates) {
-    const all = await Promise.all(KIT_ENTRIES.map((e6) => fs16.access(join26(root5, e6)).then(() => true, () => false)));
+    const all = await Promise.all(KIT_ENTRIES.map((e6) => fs16.access(join27(root5, e6)).then(() => true, () => false)));
     if (all.every(Boolean)) return root5;
   }
   return void 0;
@@ -141035,14 +141065,14 @@ async function copyKit(from, to) {
   if (there !== void 0 && there.length > 0) throw new Error(`${to} is not empty: the kit is written only into a new or empty directory`);
   const written2 = [];
   const copy = async (rel) => {
-    const src = join26(from, rel);
+    const src = join27(from, rel);
     const st = await fs16.stat(src);
     if (st.isDirectory()) {
       for (const name of (await fs16.readdir(src)).sort()) await copy(`${rel}/${name}`);
       return;
     }
-    const dst = join26(to, rel);
-    await fs16.mkdir(dirname14(dst), { recursive: true });
+    const dst = join27(to, rel);
+    await fs16.mkdir(dirname15(dst), { recursive: true });
     await fs16.copyFile(src, dst, constants5.COPYFILE_EXCL);
     await fs16.chmod(dst, st.mode & 511);
     written2.push(rel);
@@ -141056,7 +141086,7 @@ import { fileURLToPath } from "node:url";
 import { constants as constants6, promises as fs17, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
-import { delimiter, dirname as dirname15, isAbsolute as isAbsolute5, join as join27, resolve as resolve4 } from "node:path";
+import { delimiter, dirname as dirname16, isAbsolute as isAbsolute5, join as join28, resolve as resolve4 } from "node:path";
 var WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
   wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
   wim agent run --once <config> (one runner request, as JSON, on stdin)
@@ -141140,7 +141170,7 @@ async function kit(c5, dir) {
   const files = await copyKit(from, to).catch((err) => {
     throw new SetupError(err.message);
   });
-  c5.out(`Wrote the deployment kit to ${to} (${files.length} files). Its guide is ${join27(to, "docs", "deploy.md")}.`);
+  c5.out(`Wrote the deployment kit to ${to} (${files.length} files). Its guide is ${join28(to, "docs", "deploy.md")}.`);
 }
 async function init(c5, path2) {
   const mode = value2(c5, "mode") ?? "direct";
@@ -141150,7 +141180,7 @@ async function init(c5, path2) {
   if (await exists(path2)) throw new SetupError(`${path2} exists: edit it, or remove it first`);
   const { device, files } = await c5.mesh();
   const roster = (await RosterBook.open(files)).current.devices.map((d5) => ({ id: d5.id, name: d5.name, sign: d5.sign, box: d5.box }));
-  const dir = dirname15(resolve4(c5.cwd, path2));
+  const dir = dirname16(resolve4(c5.cwd, path2));
   const room = value2(c5, "room");
   const wakeFile = value2(c5, "wake-file");
   const o3 = {
@@ -141161,7 +141191,7 @@ async function init(c5, path2) {
     profiles: list3(c5, "profiles"),
     auth,
     wim: c5.wim,
-    ledgerPath: join27(dir, "worker-ledger.json"),
+    ledgerPath: join28(dir, "worker-ledger.json"),
     launcher: PRIVILEGED_RUNNER_PATH,
     // The worker's own session, as `wim agent serve` will run it, under the peer user.
     recipient: { home: c5.home, mesh: (await files.loadConfig()).mesh, address: `${c5.name}@${device.name}`, user: value2(c5, "peer-user") ?? "wim-agent" },
@@ -141173,7 +141203,7 @@ async function init(c5, path2) {
   const worker = workerTemplate(o3);
   const written2 = [];
   if (mode === "direct" && o3.profiles.length > 0) {
-    const runnerPath = join27(dir, "runner.json");
+    const runnerPath = join28(dir, "runner.json");
     if (await exists(runnerPath)) throw new SetupError(`${runnerPath} exists: edit it, or remove it first`);
     await writeAtomic2(runnerPath, `${JSON.stringify({ profiles: Object.fromEntries(o3.profiles.map((p3) => [p3, {}])) }, null, 2)}
 `, c5.fsEnv);
@@ -141181,7 +141211,7 @@ async function init(c5, path2) {
     written2.push(runnerPath);
   }
   if (mode === "privileged") {
-    const privPath = join27(dir, "privileged.json");
+    const privPath = join28(dir, "privileged.json");
     if (await exists(privPath)) throw new SetupError(`${privPath} exists: edit it, or remove it first`);
     await writeAtomic2(privPath, `${JSON.stringify(privilegedTemplate(o3), null, 2)}
 `, c5.fsEnv);
@@ -141229,7 +141259,7 @@ async function which(command5, path2) {
   if (isAbsolute5(command5)) return exec(command5);
   if (command5.includes("/")) return void 0;
   for (const dir of (path2 ?? "").split(delimiter).filter((d5) => d5 !== "")) {
-    const found2 = await exec(join27(dir, command5));
+    const found2 = await exec(join28(dir, command5));
     if (found2 !== void 0) return found2;
   }
   return void 0;
@@ -141237,7 +141267,7 @@ async function which(command5, path2) {
 function sdkFrom(from) {
   try {
     const entry = createRequire(from).resolve("@anthropic-ai/claude-agent-sdk");
-    const pkg = JSON.parse(readFileSync2(join27(dirname15(entry), "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync2(join28(dirname16(entry), "package.json"), "utf8"));
     return { version: typeof pkg.version === "string" ? pkg.version : "(unknown version)" };
   } catch {
     return void 0;
@@ -141497,7 +141527,7 @@ async function isAdminAnywhere(d5) {
 
 // src/agentsetup.ts
 import { constants as constants8, promises as fs19 } from "node:fs";
-import { join as join28 } from "node:path";
+import { join as join29 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // ../../node_modules/smol-toml/dist/error.js
@@ -142825,7 +142855,7 @@ async function whichPath(command5, env4, platform2) {
   for (const dir of (env4["PATH"] ?? "").split(pathFor(platform2).delimiter)) {
     if (dir === "") continue;
     for (const ext of exts) {
-      const path2 = join28(dir, command5 + ext);
+      const path2 = join29(dir, command5 + ext);
       const facts = await fs19.stat(path2).catch(() => void 0);
       if (facts?.isFile() === true && runnable(facts.mode, platform2)) return path2;
     }
@@ -149663,7 +149693,7 @@ TLS pin (SPKI SHA-256, for the invite): ${tls3.pin}`);
 // src/selftest.ts
 import { promises as fs21 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute as isAbsolute6, join as join29, relative as relative3, resolve as resolve5, sep as sep2 } from "node:path";
+import { isAbsolute as isAbsolute6, join as join30, relative as relative3, resolve as resolve5, sep as sep2 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 import { PassThrough as PassThrough4 } from "node:stream";
 var SandboxError = class extends Error {
@@ -149719,7 +149749,7 @@ async function noLinks(root5, path2) {
   if (!inside2(root5, path2)) throw new SandboxError(`${path2} is outside the sandbox ${root5}`);
   let at = root5;
   for (const part of relative3(root5, path2).split(sep2).filter((p3) => p3 !== "")) {
-    at = join29(at, part);
+    at = join30(at, part);
     const st = await fs21.lstat(at).catch(() => void 0);
     if (st === void 0) return;
     if (st.isSymbolicLink()) throw new SandboxError(`${at} is a symbolic link`);
@@ -149744,10 +149774,10 @@ async function sweepStale(base2, now, ops = SWEEP_OPS) {
   const removed = [];
   for (const name of await fs21.readdir(base2).catch(() => [])) {
     if (!name.startsWith("wim-test-")) continue;
-    const dir = join29(base2, name);
+    const dir = join30(base2, name);
     const st = await ops.lstat(dir).catch(() => void 0);
     if (st === void 0 || !st.isDirectory() || ops.uid !== void 0 && st.uid !== ops.uid) continue;
-    const mark = await ops.lstat(join29(dir, SANDBOX_MARK)).catch(() => void 0);
+    const mark = await ops.lstat(join30(dir, SANDBOX_MARK)).catch(() => void 0);
     if (mark === void 0 || !mark.isFile() || now - mark.mtimeMs < STALE_MS) continue;
     if (await ops.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).then(() => true, () => false)) removed.push(dir);
   }
@@ -149757,7 +149787,7 @@ var SIGNER_DEVICE = "sig";
 var SHORT_TMP = "/tmp";
 async function runBase(base2, platform2, fallback2 = SHORT_TMP) {
   const fits = async (dir) => {
-    const sock = agentEndpointFor(agentDir(join29(await fs21.realpath(dir), "wim-test-XXXXXX", SIGNER_DEVICE)), platform2, "");
+    const sock = agentEndpointFor(agentDir(join30(await fs21.realpath(dir), "wim-test-XXXXXX", SIGNER_DEVICE)), platform2, "");
     return endpointProblem(sock, platform2) === void 0;
   };
   if (await fits(base2)) return base2;
@@ -149784,8 +149814,8 @@ var Sandbox = class _Sandbox {
       if (inside2(resolved, at)) throw new SandboxError(`the temporary directory ${at} is inside this device's state ${resolved}: set TMPDIR to another directory`);
     }
     await sweepStale(at, Date.now());
-    const root5 = await fs21.mkdtemp(join29(at, "wim-test-"));
-    await fs21.writeFile(join29(root5, SANDBOX_MARK), "", { flag: "wx", mode: 384 }).catch(async (error64) => {
+    const root5 = await fs21.mkdtemp(join30(at, "wim-test-"));
+    await fs21.writeFile(join30(root5, SANDBOX_MARK), "", { flag: "wx", mode: 384 }).catch(async (error64) => {
       await fs21.rm(root5, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       throw error64;
     });
@@ -149806,7 +149836,7 @@ var Sandbox = class _Sandbox {
   }
   /** A new device's state directory, made now. Refused when anything is at its path already. */
   async device(name) {
-    const dir = join29(this.root, name);
+    const dir = join30(this.root, name);
     await noLinks(this.root, dir);
     await fs21.mkdir(dir, { mode: 448 }).catch((error64) => {
       throw new SandboxError(`refusing the state directory ${dir}: ${error64.message}`);
@@ -149816,7 +149846,7 @@ var Sandbox = class _Sandbox {
   }
   /** A device's state directory that the run never makes (a device not set up). Refused when anything is there. */
   async absent(name) {
-    const dir = join29(this.root, name);
+    const dir = join30(this.root, name);
     if (await fs21.lstat(dir).then(() => true, () => false)) throw new SandboxError(`refusing the state directory ${dir}: it already exists`);
     this.dirs.set(name, dir);
     return dir;
@@ -150328,10 +150358,10 @@ function sandboxSteps(run2) {
         need((await b5.joinRoom("#qa")).includes("qa-a@test-a"), "the room does not list qa-a");
         await a5.send("#qa", "to the room");
         await arrived(b5, "to the room");
-        const dir = join29(run2.box.root, "files");
+        const dir = join30(run2.box.root, "files");
         await fs21.mkdir(dir);
-        await fs21.writeFile(join29(dir, "hello.txt"), "a small file");
-        await a5.sendFile("qa-b@test-b", join29(dir, "hello.txt"));
+        await fs21.writeFile(join30(dir, "hello.txt"), "a small file");
+        await a5.sendFile("qa-b@test-b", join30(dir, "hello.txt"));
         const saved = grab((await arrived(b5, "hello.txt")).rendered, /saved to (\S+)\./, "saved file");
         need(inside2(run2.box.root, saved) && await fs21.readFile(saved, "utf8") === "a small file", "the file did not arrive intact in the sandbox");
         need((await a5.acquireLease("qa", 6e4, false)).status === "granted", "the lease was not granted");
@@ -150855,7 +150885,7 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
       case "invite":
         return await invite(ctx);
       case "join":
-        return await join30(ctx);
+        return await join31(ctx);
       case "devices":
         return await devices(ctx);
       case "peers":
@@ -151345,7 +151375,7 @@ async function askJoinTrust(ctx, files, roster, me, issuer) {
   }
   for (const name of held2) ctx.io.out(`Messages from ${name} are held for your approval. If it is your own: wim devices trust ${name}`);
 }
-async function join30(ctx) {
+async function join31(ctx) {
   const typed = ctx.args.positional[0];
   if (typed === void 0) throw new SetupError("usage: wim join <code>");
   await joinWith(ctx, typed, true);

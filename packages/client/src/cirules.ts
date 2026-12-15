@@ -17,9 +17,10 @@
 
 import { b64u, canonBytes, CI_REF_MAX, ciRefMatches, ciRuleRefSchema, ciRuleTag, GITHUB_ISSUER, isCiRefPattern, isCiRuleRef, isId22, isUlid, parseJson, sanitizeForDisplay, sha256, utf8, type CiClaims } from "@worldinmotion/protocol";
 import { sign as edSign, verify, type KeyObject } from "node:crypto";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { ed25519Public } from "./channel.ts";
-import { readText, withLock, writeJson, type FsEnv } from "./fsx.ts";
+import { readText, withLock, writeJson, writeNew, type FsEnv } from "./fsx.ts";
 
 /** At most this many rules (the relay holds at most 64 tags per device). */
 export const CI_RULES_MAX = 64;
@@ -178,10 +179,54 @@ export async function updateCiRulesFile(path: string, env: FsEnv, change: (file:
 /**
  * Writes a change the signer signed (`signedChange`) under the file's lock, only over the text the
  * signer read. That text is compared, not parsed: a damaged file the signer read and said it
- * replaces is replaced, and any text that changed after it read is refused.
+ * replaces is replaced, and any text that changed after it read is refused. When it replaces a
+ * version 1 file that holds rules (the first signed write), a copy of that file is kept first
+ * (`keepPlainCopy`); returns its path, or undefined when none was kept.
  */
-export async function writeSignedChange(path: string, env: FsEnv, change: { file: CiRulesFile; base: string }): Promise<void> {
-  await withLock(`${path}.lock`, async () => await saveCiRulesFile(path, signedChange(await readText(path), change), env), env);
+export async function writeSignedChange(path: string, env: FsEnv, change: { file: CiRulesFile; base: string }): Promise<string | undefined> {
+  return await withLock(
+    `${path}.lock`,
+    async () => {
+      const text = await readText(path);
+      const file = signedChange(text, change);
+      const kept = plainWithRules(path, text) ? await keepPlainCopy(path, text!, env) : undefined;
+      await saveCiRulesFile(path, file, env);
+      return kept;
+    },
+    env,
+  );
+}
+
+/** Whether `text` is a version 1 rules file with at least one rule: what a 1.x client could go back to. */
+function plainWithRules(path: string, text: string | undefined): boolean {
+  try {
+    const file = parseCiRulesFile(path, text);
+    return file?.v === 1 && file.rules.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Where a copy of the version 1 file is kept (`n` 0 for the first, then 1, 2...): beside
+ * `ci-rules.json`, under a name no client reads, so its rules count nowhere until the person
+ * moves it back in place under 1.x (SPEC section 18).
+ */
+export function ciRulesBackupPath(path: string, n: number): string {
+  return join(dirname(path), n === 0 ? "ci-rules.1x-backup.json" : `ci-rules.1x-backup-${n}.json`);
+}
+
+/**
+ * Keeps the version 1 file's text as it is (0600), for going back to 1.x: under the first name no
+ * file holds yet, so an earlier copy is never written over.
+ */
+async function keepPlainCopy(path: string, text: string, env: FsEnv): Promise<string> {
+  let n = 0;
+  while ((await readText(ciRulesBackupPath(path, n))) !== undefined) n++;
+  const backup = ciRulesBackupPath(path, n);
+  // Created exclusively: a file that appeared there meanwhile stops the change, never written over.
+  await writeNew(backup, text, env);
+  return backup;
 }
 
 /**

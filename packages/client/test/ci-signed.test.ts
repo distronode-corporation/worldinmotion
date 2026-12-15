@@ -11,7 +11,7 @@
 import { b64u, deviceIdFromSignPub, generateDeviceKeys, randomBytes, ulid, type DeviceKeys } from "@worldinmotion/protocol";
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentServer, Signer, type Desk } from "../src/agent.ts";
@@ -21,6 +21,7 @@ import { MeshSession } from "../src/client.ts";
 import {
   allRules,
   checkRule,
+  ciRulesBackupPath,
   CI_RULES_MAX,
   honouredRules,
   isCiRuleId,
@@ -438,17 +439,22 @@ describe("wim ci, with the keys in the signer", () => {
     w.answers.next.push(true);
     expect(await run(a, ...allow)).toBe(0);
     expect(said(a)).toContain("Confirm it in the signer too: its dialog, or the terminal it runs in.");
+    // The first signed write keeps the 1.x file as it was, and says where and how to go back.
+    const backup = ciRulesBackupPath(w.files.ciRulesPath, 0);
+    expect(said(a)).toContain(`A copy of the 1.x file is kept at ${backup}; no client reads it. To go back to 1.x, move it to ${w.files.ciRulesPath}`);
+    expect(JSON.parse((await readText(backup))!)).toEqual({ v: 1, rules: [old] });
     const code = /The signer shows the code (\d{6}): confirm only if it does\./.exec(said(a))![1]!;
     expect(w.answers.said[0]![1]).toContain(`Code ${code}:`);
     let h = await honoured(w);
     expect(h.honoured.map((r) => r.repo)).toEqual(["octo/deploys"]);
     expect(h.unhonoured).toEqual([old]);
-    // Approved again: a new id, its terms, signed.
+    // Approved again: a new id, its terms, signed. The file is signed already: no copy is kept again.
     const b = term(w.d.root, w.relay);
     b.answers.push("y");
     w.answers.next.push(true);
     expect(await run(b, "ci", "approve", "2")).toBe(0);
     expect(said(b)).toContain("Allowed.");
+    expect(said(b)).not.toContain("A copy of the 1.x file");
     h = await honoured(w);
     expect(h.honoured.map((r) => r.repo)).toEqual(["octo/deploys", "group/project"]);
     expect(h.unhonoured).toEqual([]);
@@ -532,6 +538,36 @@ describe("wim ci, with the keys in the signer", () => {
     w.answers.next.push(true);
     expect(await run(t, "held", "approve", notice.id)).toBe(1);
     expect(said(t)).toContain(`no held message ${notice.id}`);
+  });
+
+  it("keeps the 1.x file it replaces at the first signed write, 0600, never over an earlier copy", async () => {
+    const w = await signerWorld();
+    const path = w.files.ciRulesPath;
+    const ask = async () => {
+      w.answers.next.push(true);
+      return requestCiChange(w.signer, { mesh: w.mesh, verdict: "ci-allow", rule: github({ repo: `octo/r${ulid().toLowerCase()}` }), code: CODE });
+    };
+    const plain = JSON.stringify({ v: 1, rules: [gitlab()] });
+    await fs.writeFile(path, plain);
+    expect(await writeSignedChange(path, FS, await ask())).toBe(ciRulesBackupPath(path, 0));
+    expect(await readText(ciRulesBackupPath(path, 0))).toBe(plain);
+    if (process.platform !== "win32") expect((await fs.stat(ciRulesBackupPath(path, 0))).mode & 0o777).toBe(0o600);
+    // Signed already: nothing more is kept.
+    expect(await writeSignedChange(path, FS, await ask())).toBeUndefined();
+    // A 1.x file again (the person went back and forth): the earlier copy stays, the new one goes beside it.
+    const again = JSON.stringify({ v: 1, rules: [gitlab({ repo: "group/again" })] });
+    await fs.writeFile(path, again);
+    expect(await writeSignedChange(path, FS, await ask())).toBe(ciRulesBackupPath(path, 1));
+    expect(await readText(ciRulesBackupPath(path, 0))).toBe(plain);
+    expect(await readText(ciRulesBackupPath(path, 1))).toBe(again);
+    // Nothing to go back to: no file, a 1.x file with no rule, or a damaged one.
+    for (const text of [undefined, JSON.stringify({ v: 1, rules: [] }), "{ damaged"]) {
+      if (text === undefined) await fs.rm(path, { force: true });
+      else await fs.writeFile(path, text);
+      expect(await writeSignedChange(path, FS, await ask())).toBeUndefined();
+    }
+    expect(ciRulesBackupPath(path, 2)).toBe(join(dirname(path), "ci-rules.1x-backup-2.json"));
+    expect(await fs.readdir(dirname(path))).not.toContain("ci-rules.1x-backup-2.json");
   });
 
   it("starts an allow from no rule on a damaged file only with the signer, and stops on anything else it cannot read", async () => {
