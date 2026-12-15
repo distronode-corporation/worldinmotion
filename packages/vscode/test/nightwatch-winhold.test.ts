@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { RUN_VAR, quoteWindowsArg, WIN_HOLD_OPEN_ENCODED, WIN_HOLD_OPEN_SCRIPT, WIN_MAX_COMMAND_LINE, windowsHoldOpen, WindowsArgRefused } from "../src/nightwatch/winhold.ts";
 import { nightWatchTerminal } from "../src/process.ts";
@@ -145,7 +145,33 @@ describe("the Windows hold-open wrapper (#324)", () => {
       },
       cwd: "C:\\Users\\me",
     });
-    expect(() => nightWatchTerminal({ ...base, wimPath: "C:\\npm\\wim.cmd", platform: "win32" }, "nw", ["enable", "C:\\nw.json"])).toThrow(WindowsArgRefused);
+    expect(() => nightWatchTerminal({ ...base, wimPath: "C:\\npm\\wim.cmd", exists: () => false, platform: "win32" }, "nw", ["enable", "C:\\nw.json"])).toThrow(
+      /point worldinmotion\.wimPath at the wim \.js or \.mjs file, or leave it unset/,
+    );
+  });
+
+  it("never goes through a batch file by default: no wimPath runs the bundled script on VS Code's own program", () => {
+    const base = { extensionPath: "C:\\ext", wimPath: "", execPath: "C:\\Code\\Code.exe", env: {}, telemetry: true, cwd: "C:\\" };
+    const run = JSON.parse(nightWatchTerminal({ ...base, platform: "win32" }, "nw", ["enable", "C:\\nw.json"]).env[RUN_VAR]!) as { file: string; commandLine: string };
+    expect(run.file).toBe("C:\\Code\\Code.exe");
+    expect(run.file).not.toMatch(/\.(cmd|bat)$/i);
+    expect(parseWindowsArgs(run.commandLine)).toEqual([join("C:\\ext", "dist", "wim.mjs"), "night-watch", "enable", "C:\\nw.json"]);
+  });
+
+  it("runs the script npm's wim.cmd wraps, on VS Code's own program, when wimPath is that shim", () => {
+    const npm = "C:\\Users\\me\\AppData\\Roaming\\npm";
+    const o = { extensionPath: "C:\\ext", execPath: "C:\\Code\\Code.exe", env: {}, telemetry: true, cwd: "C:\\", platform: "win32" as const };
+    for (const name of ["wim.cmd", "WIM.BAT"]) {
+      const shim = `${npm}\\${name}`;
+      // Beside the shim, by this platform's own path rules, as the extension finds it.
+      const script = join(dirname(shim), "node_modules", "worldinmotion", "wim.mjs");
+      const seen: string[] = [];
+      const t = nightWatchTerminal({ ...o, wimPath: ` ${shim} `, exists: (p) => (seen.push(p), p === script) }, "nw", ["enable", "C:\\nw.json"]);
+      const run = JSON.parse(t.env[RUN_VAR]!) as { file: string; commandLine: string };
+      expect(run.file).toBe("C:\\Code\\Code.exe");
+      expect(parseWindowsArgs(run.commandLine)).toEqual([script, "night-watch", "enable", "C:\\nw.json"]);
+      expect([t.env["ELECTRON_RUN_AS_NODE"], seen]).toEqual(["1", [script]]);
+    }
   });
 
   // The real Windows PowerShell 5.1 (windows-2025 ships it) running the real encoded script.

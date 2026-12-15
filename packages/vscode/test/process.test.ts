@@ -4,6 +4,7 @@
 
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -420,6 +421,21 @@ describe("night watch commands", () => {
       env: { HOME: "/h", ELECTRON_RUN_AS_NODE: "1" },
       cwd: "/h",
     });
+  });
+
+  it("runs npm's wim.cmd shim as the script it wraps, and keeps a .cmd whose script is not there", () => {
+    const shim = join("/npm", "wim.cmd");
+    const wrapped = join("/npm", "node_modules", "worldinmotion", "wim.mjs");
+    expect(nightWatchCommand({ ...base, wimPath: shim, exists: (p) => p === wrapped }, ["status", "/h/nw.json", "--json"])).toEqual({
+      cmd: "/electron",
+      args: [wrapped, "night-watch", "status", "/h/nw.json", "--json"],
+      env: { HOME: "/h", ELECTRON_RUN_AS_NODE: "1" },
+      cwd: "/h",
+    });
+    expect(nightWatchCommand({ ...base, wimPath: shim, exists: () => false }, ["status"])).toMatchObject({ cmd: shim, args: ["night-watch", "status"] });
+    // Without a test's own check, the file system decides: nothing is at this path.
+    const missing = join(tmpdir(), `wim-no-such-${process.pid}`, "wim.bat");
+    expect(nightWatchCommand({ ...base, wimPath: missing }, ["status"]).cmd).toBe(missing);
   });
 
   it("runs a person-only action in a terminal held open until Enter: /bin/sh, or PowerShell on Windows", () => {

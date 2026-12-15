@@ -82,8 +82,8 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
   variables), and refuses otherwise. The terminal stays open with the exit code until you press
   Enter (under `/bin/sh`, or Windows PowerShell on Windows), and a message says the outcome when
   it closes, with the exit code when the command failed. On Windows an action whose arguments
-  Windows cannot pass on exactly (a NUL character, say) or a `worldinmotion.wimPath` that is a
-  `.cmd` or `.bat` file is refused with the reason instead.
+  Windows cannot pass on exactly (a NUL character, say), or a `worldinmotion.wimPath` that is a
+  `.cmd` or `.bat` file other than npm's `wim.cmd` shim, is refused with the reason instead.
 - On an open **agent-confirm** incident, **Acknowledge**, **Demote to the Morning List** and
   **Escalate (Call Me Now)** ask in a modal, then run `wim night-watch ack|demote|escalate` in a
   terminal, so wim records the decision as yours. Demote is offered only until a call starts (the
@@ -242,7 +242,7 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
 | Setting | Default | |
 |---|---|---|
 | `worldinmotion.sessionName` | `vscode` | The session name on the mesh: lowercase letters, digits and hyphens, up to 32. Peers reach it as `<name>@<device>`. |
-| `worldinmotion.wimPath` | (empty) | Another `wim` client to run instead of the bundled one. A `.mjs`, `.cjs` or `.js` path runs on VS Code's Node; anything else runs as an executable, without a shell. |
+| `worldinmotion.wimPath` | (empty) | Another `wim` client to run instead of the bundled one. A `.mjs`, `.cjs` or `.js` path runs on VS Code's Node; so does npm's `wim.cmd` on Windows, as the `node_modules\worldinmotion\wim.mjs` it wraps beside it; anything else runs as an executable, without a shell. |
 | `worldinmotion.notifyOnMessage` | `true` | A notification when a message arrives for this window's session. |
 | `worldinmotion.notifyForClaudeTabs` | `false` | Also a notification when a message arrives for any Claude Code session on this device, naming the tab it went to (`<folder>@<device>`). Needs `notifyOnMessage`. |
 | `worldinmotion.hideOfflineAfterDays` | `7` | The Mesh view leaves out an offline session not seen for more than this many days (0 lists every one). Nothing is deleted. |

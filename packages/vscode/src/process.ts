@@ -6,7 +6,8 @@
 // responses to requests by id, and restarts it with backoff when it exits. No `vscode` import.
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { NAME_RE } from "./display.ts";
 import { windowsHoldOpen } from "./nightwatch/winhold.ts";
@@ -284,7 +285,11 @@ export class EventsProcess {
  * own switch (`vscode.env.isTelemetryEnabled`): while it is off, the client is told to send no
  * crash report (WIM_NO_CRASH_REPORTS) whatever `wim crash-reports` says.
  */
-type ClientOptions = { extensionPath: string; wimPath: string; execPath: string; env: NodeJS.ProcessEnv; telemetry: boolean };
+/** `exists` (fs.existsSync unless a test gives its own) is how a `.cmd` wimPath finds the script it wraps. */
+type ClientOptions = { extensionPath: string; wimPath: string; execPath: string; env: NodeJS.ProcessEnv; telemetry: boolean; exists?: (path: string) => boolean };
+
+/** Where npm's global install puts the script its `wim.cmd` shim runs, beside the shim. */
+export const NPM_SHIM_SCRIPT = ["node_modules", "worldinmotion", "wim.mjs"] as const;
 
 /** The variable that keeps the client's crash reports off, set while VS Code's telemetry is off. */
 const NO_CRASH_REPORTS = { WIM_NO_CRASH_REPORTS: "1" } as const;
@@ -292,12 +297,19 @@ const NO_CRASH_REPORTS = { WIM_NO_CRASH_REPORTS: "1" } as const;
 /**
  * A command line of the client: the bundled client on VS Code's own Node (Electron run as Node),
  * or `wimPath` instead. A `.mjs`, `.cjs` or `.js` path also runs on VS Code's Node; anything else
- * runs as an executable, without a shell.
+ * runs as an executable, without a shell. A `.cmd` or `.bat` path (npm's `wim.cmd` on Windows,
+ * which Node cannot start without a shell) runs the script the shim wraps, found beside it, on
+ * VS Code's Node like any other script; when that script is not there the path is kept, and
+ * whatever starts it says why it cannot.
  */
 function wimInvocation(o: ClientOptions, rest: string[]): { cmd: string; args: string[]; env: NodeJS.ProcessEnv; script: boolean } {
   const env: NodeJS.ProcessEnv = { ...o.env, ...(o.telemetry ? {} : NO_CRASH_REPORTS) };
   delete env.ELECTRON_RUN_AS_NODE;
-  const path = o.wimPath.trim();
+  let path = o.wimPath.trim();
+  if (/\.(cmd|bat)$/i.test(path)) {
+    const wrapped = join(dirname(path), ...NPM_SHIM_SCRIPT);
+    if ((o.exists ?? existsSync)(wrapped)) path = wrapped;
+  }
   if (path !== "" && !/\.[cm]?js$/i.test(path)) return { cmd: path, args: rest, env, script: false };
   const script = path === "" ? join(o.extensionPath, "dist", "wim.mjs") : path;
   return { cmd: o.execPath, args: [script, ...rest], env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, script: true };
