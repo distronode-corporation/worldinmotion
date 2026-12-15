@@ -244,7 +244,7 @@ describe("a session's receipts", () => {
 
 describe("a receipt for a message this session did not send", () => {
   /** The private steps a receipt goes through, reached as the relay's frame would reach them. */
-  type Inside = { onReceipt(f: { id: string; to: string; status: string }): void; sentIds: Set<string>; noteSentId(id: string): void; receiptLookups: number };
+  type Inside = { onReceipt(f: { id: string; to: string; status: string }): void; sentIds: Map<string, readonly string[]>; noteSentId(id: string, to: readonly string[]): void; receiptLookups: number };
   const inside = (s: MeshSession): Inside => s as unknown as Inside;
 
   it("from the relay is dropped before it is kept, told or recorded, however many come", async () => {
@@ -335,12 +335,12 @@ describe("a receipt for a message this session did not send", () => {
     const a = await openSession(devices[0]!, mesh, relay, { name: "sender" });
     open.push(a);
     const s = inside(a);
-    for (let i = 0; i <= SENT_IDS_MAX; i++) s.noteSentId(`id${i}`);
+    for (let i = 0; i <= SENT_IDS_MAX; i++) s.noteSentId(`id${i}`, []);
     expect(s.sentIds.size).toBe(SENT_IDS_MAX);
     expect(s.sentIds.has("id0")).toBe(false);
     // Noted again, an id is the newest: the next one forgets id2, not id1.
-    s.noteSentId("id1");
-    s.noteSentId("another");
+    s.noteSentId("id1", []);
+    s.noteSentId("another", []);
     expect(s.sentIds.has("id1")).toBe(true);
     expect(s.sentIds.has("id2")).toBe(false);
     // Receipts in memory: the newest RECEIPTS_MAX ids, one receipt more making an id the newest.

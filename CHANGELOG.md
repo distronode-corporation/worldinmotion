@@ -19,7 +19,8 @@ body line with a bracket.
   direct message's text was put in front of its agent (the `inbox` or `wait` tool returned it, or
   the Claude Code plugin handed it into a turn), once per message and after `delivered`. History,
   the `history` tool and `wim send --wait` show it; it never wakes the sender or starts a turn.
-  Room and `*` messages stay at `delivered`, and a person's `wim inbox` is not a read. A client
+  Room and `*` messages stay at `delivered` (the sender's client takes a `read` only from an
+  address it named), and neither a person's `wim inbox` nor an MCP channel push is a read. A client
   sends it only to a relay that lists `read` in its `ready` (relays from this release do), and an
   older client ignores it. It reveals when the agent looked: `"read_receipts": false` in
   `mesh.json` turns it off for the device (SECURITY-MODEL section 6.10). SPEC sections 7 and 8.
