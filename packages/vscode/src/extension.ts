@@ -185,7 +185,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       // client, so the card keeps the folder it started with; opening another folder reloads
       // the window, which starts a new client there.
       const cwd = clientCwd(vscode.workspace.workspaceFolders?.map((f) => f.uri), homedir());
-      return clientCommand({ extensionPath: context.extensionPath, wimPath: s.wimPath, sessionName: s.sessionName, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd });
+      return clientCommand({ extensionPath: context.extensionPath, wimPath: s.wimPath, sessionName: s.sessionName, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd });
     },
     onEvent: (ev) => {
       store.apply(ev);
@@ -270,7 +270,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const startSigner = (): void => {
     const s = settings();
     const t = vscode.window.createTerminal(
-      signerTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, locked: signerState(store) === "locked", cwd: homedir() }),
+      signerTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, locked: signerState(store) === "locked", cwd: homedir() }),
     );
     signer = t;
     t.show();
@@ -278,14 +278,14 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   /** Opens the terminal where `wim recovery show --wait` shows a new mesh's recovery code. */
   const showRecovery = (): void => {
     const s = settings();
-    vscode.window.createTerminal(recoveryTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd: homedir() })).show();
+    vscode.window.createTerminal(recoveryTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd: homedir() })).show();
   };
   /** The crash-reports terminals still open, and whether each turns reports on. */
   const crashTerminals = new Map<vscode.Terminal, boolean>();
   /** Opens a terminal running `wim crash-reports on` (which asks first) or `off`. */
   const crashReports = (on: boolean): void => {
     const s = settings();
-    const t = vscode.window.createTerminal(crashReportsTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, on, cwd: homedir() }));
+    const t = vscode.window.createTerminal(crashReportsTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, on, cwd: homedir() }));
     crashTerminals.set(t, on);
     t.show();
   };
@@ -311,7 +311,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   };
 
   /** The Night Watch view: `wim night-watch` status and controls (src/nightwatch/panel.ts). */
-  const clientOptions = () => ({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd: homedir() });
+  const clientOptions = () => ({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd: homedir() });
   const nightOut = vscode.window.createOutputChannel("worldinmotion night watch");
   // A command stopped at its time limit is stopped with everything it started (run.ts).
   const nightStop = treeStopper(process.platform, systemStopperDeps());
@@ -325,7 +325,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     setConfigPath: (path) => vscode.workspace.getConfiguration("worldinmotion").update("nightWatch.configPath", path, vscode.ConfigurationTarget.Global),
     run: (args, timeoutMs) => runCapture(nightWatchCommand(clientOptions(), args), nodeSpawn as unknown as SpawnFn, nightStop, timeoutMs),
     terminal: (name, args) => {
-      const t = vscode.window.createTerminal(nightWatchTerminal({ ...clientOptions(), platform: process.platform }, name, args));
+      const t = vscode.window.createTerminal(nightWatchTerminal(clientOptions(), name, args));
       t.show();
       return t;
     },
@@ -365,7 +365,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       window: vscode.window,
       notification: vscode.ProgressLocation.Notification,
       channel: selfTestOut,
-      command: () => selfTestCommand({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd: homedir() }),
+      command: () => selfTestCommand({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd: homedir() }),
       spawn: nodeSpawn as unknown as SpawnFn,
     });
   };

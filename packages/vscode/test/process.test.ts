@@ -300,7 +300,7 @@ describe("EventsProcess", () => {
 });
 
 describe("clientCommand", () => {
-  const base = { extensionPath: "/ext", wimPath: "", sessionName: "vscode", execPath: "/electron", env: { HOME: "/h", ELECTRON_RUN_AS_NODE: "0" }, telemetry: true, cwd: "/work/app" };
+  const base = { extensionPath: "/ext", wimPath: "", sessionName: "vscode", execPath: "/electron", env: { HOME: "/h", ELECTRON_RUN_AS_NODE: "0" }, telemetry: true, platform: "linux" as const, cwd: "/work/app" };
 
   it("runs the bundled client on VS Code's Node", () => {
     expect(clientCommand(base)).toEqual({
@@ -349,7 +349,7 @@ describe("clientCwd", () => {
 });
 
 describe("signerTerminal", () => {
-  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, cwd: "/h", locked: false };
+  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, platform: "linux" as const, cwd: "/h", locked: false };
 
   it("runs the bundled client's wim signer start on VS Code's Node, or unlock when the signer is locked", () => {
     expect(signerTerminal(base)).toEqual({
@@ -372,7 +372,7 @@ describe("signerTerminal", () => {
 });
 
 describe("recoveryTerminal", () => {
-  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, cwd: "/h" };
+  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, platform: "linux" as const, cwd: "/h" };
 
   it("runs wim recovery show --wait with the bundled client, or wimPath, with crash reports off while telemetry is", () => {
     expect(recoveryTerminal(base)).toEqual({
@@ -388,7 +388,7 @@ describe("recoveryTerminal", () => {
 });
 
 describe("crashReportsTerminal", () => {
-  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, cwd: "/h" };
+  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, platform: "linux" as const, cwd: "/h" };
 
   it("runs wim crash-reports on or off with the bundled client", () => {
     expect(crashReportsTerminal({ ...base, on: true })).toEqual({
@@ -411,7 +411,7 @@ describe("crashReportsTerminal", () => {
 });
 
 describe("night watch commands", () => {
-  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, cwd: "/h" };
+  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, platform: "linux" as const, cwd: "/h" };
   const script = join("/ext", "dist", "wim.mjs");
 
   it("runs wim night-watch in the background with the bundled client", () => {
@@ -423,19 +423,54 @@ describe("night watch commands", () => {
     });
   });
 
-  it("runs npm's wim.cmd shim as the script it wraps, and keeps a .cmd whose script is not there", () => {
-    const shim = join("/npm", "wim.cmd");
-    const wrapped = join("/npm", "node_modules", "worldinmotion", "wim.mjs");
-    expect(nightWatchCommand({ ...base, wimPath: shim, exists: (p) => p === wrapped }, ["status", "/h/nw.json", "--json"])).toEqual({
+  it("runs npm's wim.cmd shim on Windows as the script it wraps, and keeps a wim.cmd whose script is not there", () => {
+    const win = { ...base, platform: "win32" as const };
+    const shim = "C:\\npm\\wim.cmd";
+    const wrapped = "C:\\npm\\node_modules\\worldinmotion\\wim.mjs";
+    expect(nightWatchCommand({ ...win, wimPath: shim, exists: (p) => p === wrapped }, ["status", "/h/nw.json", "--json"])).toEqual({
       cmd: "/electron",
       args: [wrapped, "night-watch", "status", "/h/nw.json", "--json"],
       env: { HOME: "/h", ELECTRON_RUN_AS_NODE: "1" },
       cwd: "/h",
     });
-    expect(nightWatchCommand({ ...base, wimPath: shim, exists: () => false }, ["status"])).toMatchObject({ cmd: shim, args: ["night-watch", "status"] });
+    // The file name is the shim's whatever its case, as Windows names are.
+    expect(nightWatchCommand({ ...win, wimPath: "C:\\npm\\WIM.CMD", exists: (p) => p === wrapped }, ["status"]).args[0]).toBe(wrapped);
+    expect(nightWatchCommand({ ...win, wimPath: shim, exists: () => false }, ["status"])).toMatchObject({ cmd: shim, args: ["night-watch", "status"] });
     // Without a test's own check, the file system decides: nothing is at this path.
-    const missing = join(tmpdir(), `wim-no-such-${process.pid}`, "wim.bat");
-    expect(nightWatchCommand({ ...base, wimPath: missing }, ["status"]).cmd).toBe(missing);
+    const missing = join(tmpdir(), `wim-no-such-${process.pid}`, "wim.cmd");
+    expect(nightWatchCommand({ ...win, wimPath: missing }, ["status"]).cmd).toBe(missing);
+  });
+
+  it("looks for the shim's script only on Windows: elsewhere a .cmd wimPath runs as the executable it names", () => {
+    const seen: string[] = [];
+    const exists = (p: string): boolean => (seen.push(p), true);
+    for (const platform of ["linux", "darwin"] as const) {
+      expect(nightWatchCommand({ ...base, platform, wimPath: "/opt/npm/wim.cmd", exists }, ["status"])).toMatchObject({ cmd: "/opt/npm/wim.cmd", args: ["night-watch", "status"] });
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it("resolves only npm's own wim.cmd: any other batch file is kept, for whatever starts it to refuse", () => {
+    const win = { ...base, platform: "win32" as const, exists: () => true };
+    for (const wimPath of ["C:\\npm\\wim.bat", "C:\\npm\\WIM.BAT", "C:\\tools\\other.cmd", "C:\\tools\\run-wim.cmd"]) {
+      expect(nightWatchCommand({ ...win, wimPath }, ["status"]).cmd).toBe(wimPath);
+    }
+  });
+
+  it("finds a bare wim.cmd through PATH, as Windows would, and runs the script beside the first one found", () => {
+    const npm = "C:\\Users\\me\\AppData\\Roaming\\npm";
+    const wrapped = `${npm}\\node_modules\\worldinmotion\\wim.mjs`;
+    const files = new Set([`${npm}\\wim.cmd`, wrapped]);
+    const win = { ...base, platform: "win32" as const, wimPath: " wim.cmd ", exists: (p: string) => files.has(p) };
+    // Windows spells the variable Path; an empty entry is skipped.
+    expect(nightWatchCommand({ ...win, env: { HOME: "/h", Path: `C:\\Windows;;${npm}` } }, ["status"])).toMatchObject({ cmd: "/electron", args: [wrapped, "night-watch", "status"] });
+    expect(nightWatchCommand({ ...win, env: { HOME: "/h", PATH: `${npm}\\` } }, ["status"]).args[0]).toBe(wrapped);
+    // The first wim.cmd on PATH is the one Windows runs: with no script beside it, it is kept.
+    files.add("C:\\old\\wim.cmd");
+    expect(nightWatchCommand({ ...win, env: { HOME: "/h", Path: `C:\\old;${npm}` } }, ["status"]).cmd).toBe("wim.cmd");
+    // Not on PATH, or no PATH at all: kept.
+    expect(nightWatchCommand({ ...win, env: { HOME: "/h", Path: "C:\\Windows" } }, ["status"]).cmd).toBe("wim.cmd");
+    expect(nightWatchCommand({ ...win, env: { HOME: "/h" } }, ["status"]).cmd).toBe("wim.cmd");
   });
 
   it("runs a person-only action in a terminal held open until Enter: /bin/sh, or PowerShell on Windows", () => {

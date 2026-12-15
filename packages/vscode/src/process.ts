@@ -7,7 +7,7 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { NAME_RE } from "./display.ts";
 import { windowsHoldOpen } from "./nightwatch/winhold.ts";
@@ -285,11 +285,35 @@ export class EventsProcess {
  * own switch (`vscode.env.isTelemetryEnabled`): while it is off, the client is told to send no
  * crash report (WIM_NO_CRASH_REPORTS) whatever `wim crash-reports` says.
  */
-/** `exists` (fs.existsSync unless a test gives its own) is how a `.cmd` wimPath finds the script it wraps. */
-type ClientOptions = { extensionPath: string; wimPath: string; execPath: string; env: NodeJS.ProcessEnv; telemetry: boolean; exists?: (path: string) => boolean };
+/**
+ * `platform` is this machine's (`process.platform`): only on Windows is a `wim.cmd` wimPath npm's
+ * shim. `exists` (fs.existsSync unless a test gives its own) is how that shim, and the script it
+ * wraps, are found.
+ */
+type ClientOptions = { extensionPath: string; wimPath: string; execPath: string; env: NodeJS.ProcessEnv; telemetry: boolean; platform: NodeJS.Platform; exists?: (path: string) => boolean };
 
 /** Where npm's global install puts the script its `wim.cmd` shim runs, beside the shim. */
 export const NPM_SHIM_SCRIPT = ["node_modules", "worldinmotion", "wim.mjs"] as const;
+
+/**
+ * On Windows, the script npm's `wim.cmd` shim at `path` wraps, when it is there; anything else
+ * (another platform, another batch file name, no script beside it) is `path` unchanged. A bare
+ * `wim.cmd` is the first one on PATH, as Windows finds it.
+ */
+function npmShimScript(o: ClientOptions, path: string): string {
+  if (o.platform !== "win32" || win32.basename(path).toLowerCase() !== "wim.cmd") return path;
+  const exists = o.exists ?? existsSync;
+  let shim: string | undefined = path;
+  if (win32.basename(path) === path) {
+    // Windows spells it Path, and its variable names are case-insensitive.
+    const value = Object.entries(o.env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
+    const dirs = value.split(";").filter((d) => d !== "");
+    shim = dirs.map((d) => win32.join(d, path)).find((p) => exists(p));
+  }
+  if (shim === undefined) return path;
+  const wrapped = win32.join(win32.dirname(shim), ...NPM_SHIM_SCRIPT);
+  return exists(wrapped) ? wrapped : path;
+}
 
 /** The variable that keeps the client's crash reports off, set while VS Code's telemetry is off. */
 const NO_CRASH_REPORTS = { WIM_NO_CRASH_REPORTS: "1" } as const;
@@ -297,19 +321,15 @@ const NO_CRASH_REPORTS = { WIM_NO_CRASH_REPORTS: "1" } as const;
 /**
  * A command line of the client: the bundled client on VS Code's own Node (Electron run as Node),
  * or `wimPath` instead. A `.mjs`, `.cjs` or `.js` path also runs on VS Code's Node; anything else
- * runs as an executable, without a shell. A `.cmd` or `.bat` path (npm's `wim.cmd` on Windows,
- * which Node cannot start without a shell) runs the script the shim wraps, found beside it, on
- * VS Code's Node like any other script; when that script is not there the path is kept, and
- * whatever starts it says why it cannot.
+ * runs as an executable, without a shell. On Windows, npm's `wim.cmd` shim (which Node cannot
+ * start without a shell) runs the script it wraps, found beside it, on VS Code's Node like any
+ * other script (npmShimScript); any other batch file, or a shim without that script, is kept,
+ * and whatever starts it says why it cannot.
  */
 function wimInvocation(o: ClientOptions, rest: string[]): { cmd: string; args: string[]; env: NodeJS.ProcessEnv; script: boolean } {
   const env: NodeJS.ProcessEnv = { ...o.env, ...(o.telemetry ? {} : NO_CRASH_REPORTS) };
   delete env.ELECTRON_RUN_AS_NODE;
-  let path = o.wimPath.trim();
-  if (/\.(cmd|bat)$/i.test(path)) {
-    const wrapped = join(dirname(path), ...NPM_SHIM_SCRIPT);
-    if ((o.exists ?? existsSync)(wrapped)) path = wrapped;
-  }
+  const path = npmShimScript(o, o.wimPath.trim());
   if (path !== "" && !/\.[cm]?js$/i.test(path)) return { cmd: path, args: rest, env, script: false };
   const script = path === "" ? join(o.extensionPath, "dist", "wim.mjs") : path;
   return { cmd: o.execPath, args: [script, ...rest], env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, script: true };
@@ -377,7 +397,7 @@ export function nightWatchCommand(o: ClientOptions & { cwd: string }, rest: stri
  * command only through an environment variable (nightwatch/winhold.ts; it throws
  * WindowsArgRefused for an argument Windows cannot carry exactly).
  */
-export function nightWatchTerminal(o: ClientOptions & { cwd: string; platform: NodeJS.Platform }, name: string, rest: string[]): TerminalSpec {
+export function nightWatchTerminal(o: ClientOptions & { cwd: string }, name: string, rest: string[]): TerminalSpec {
   const t = clientTerminal(o, name, ["night-watch", ...rest]);
   if (o.platform === "win32") {
     const w = windowsHoldOpen(t.shellPath, t.shellArgs, o.env["SystemRoot"]);

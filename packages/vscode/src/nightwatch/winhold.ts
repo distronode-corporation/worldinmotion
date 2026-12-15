@@ -86,7 +86,7 @@ export function windowsHoldOpen(file: string, args: readonly string[], systemRoo
     if (LONE_SURROGATE.test(s)) throw new WindowsArgRefused("an argument holds a lone UTF-16 surrogate, which would not arrive unchanged");
   }
   if (file.includes('"')) throw new WindowsArgRefused(`the client path ${JSON.stringify(file)} holds a quote`);
-  if (/\.(bat|cmd)$/i.test(file)) throw new WindowsArgRefused(`worldinmotion.wimPath ${JSON.stringify(file)} is a batch file, whose arguments cmd.exe would reinterpret, and the script it wraps was not found beside it: point worldinmotion.wimPath at the wim .js or .mjs file, or leave it unset`);
+  if (/\.(bat|cmd)$/i.test(file)) throw new WindowsArgRefused(`worldinmotion.wimPath ${JSON.stringify(file)} is a batch file, whose arguments cmd.exe would reinterpret, and not npm's wim.cmd shim with the script it wraps beside it: point worldinmotion.wimPath at the wim .js or .mjs file, or leave it unset`);
   const commandLine = args.map(quoteWindowsArg).join(" ");
   // .NET starts it as `"file" commandLine`.
   if (file.length + 3 + commandLine.length > WIN_MAX_COMMAND_LINE) throw new WindowsArgRefused("the command line is longer than Windows allows");
