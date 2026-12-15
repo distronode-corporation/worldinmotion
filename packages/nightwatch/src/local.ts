@@ -21,7 +21,7 @@
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lstat, stat, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, type PlatformPath } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
 import { names, privateDir, readRegular, remove, writeAtomic } from "./files.ts";
@@ -252,12 +252,13 @@ async function readSeen(dir: string, now: number): Promise<Record<string, number
  * a directory above it could put another in its place between this check and the take, so every
  * directory above it up to and including `top`, the wim home (`night-watch`, the mesh directory,
  * `meshes` and the home itself), must be this user's, and not writable by group or others. `top`
- * must be above `dir`, in the same form (both relative or both absolute). `uid` is undefined where
+ * must be above `dir`; relative paths are taken from the working directory. `path` is the platform's
+ * path functions (a test passes `path.win32`). `uid` is undefined where
  * file modes do not govern access (Windows): only the kind is checked. A directory that is not
  * there holds nothing to take.
  */
-export async function grantDirProblem(dir: string, top: string, uid: number | undefined, lstatOf: (path: string) => Promise<DirStats> = lstat, statOf: (path: string) => Promise<DirStats> = stat): Promise<string | undefined> {
-  const chain = ancestorsUpTo(dir, top);
+export async function grantDirProblem(dir: string, top: string, uid: number | undefined, lstatOf: (path: string) => Promise<DirStats> = lstat, statOf: (path: string) => Promise<DirStats> = stat, path: PathOps = { dirname, resolve }): Promise<string | undefined> {
+  const chain = ancestorsUpTo(dir, top, path);
   let st: DirStats;
   try {
     st = await lstatOf(dir);
@@ -274,13 +275,21 @@ export async function grantDirProblem(dir: string, top: string, uid: number | un
   return undefined;
 }
 
-/** The directories above `dir`, nearest first, ending with `top`. Throws when `top` is not above `dir`. */
-function ancestorsUpTo(dir: string, top: string): string[] {
+/** The path functions grantDirProblem walks with. */
+type PathOps = Pick<PlatformPath, "dirname" | "resolve">;
+
+/**
+ * The directories above `dir`, nearest first, ending with `top`. Both are compared resolved, so a
+ * `top` written another way (another separator, a trailing one, a `..`) still ends the walk.
+ * Throws when `top` is not above `dir`.
+ */
+function ancestorsUpTo(dir: string, top: string, path: PathOps): string[] {
   const chain: string[] = [];
-  for (let up = dirname(dir); ; up = dirname(up)) {
+  const stop = path.resolve(top);
+  for (let up = path.dirname(dir); ; up = path.dirname(up)) {
     chain.push(up);
-    if (up === top) return chain;
-    if (dirname(up) === up) throw new Error(`${top} is not above ${dir}`);
+    if (path.resolve(up) === stop) return chain;
+    if (path.dirname(up) === up) throw new Error(`${top} is not above ${dir}`);
   }
 }
 

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   canonical,
@@ -468,7 +468,7 @@ describe("grantDirProblem", () => {
   type Over = { dir?: boolean; uid?: number; mode?: number };
   const st = (over: Over) => () => Promise.resolve({ isDirectory: () => over.dir ?? true, uid: over.uid ?? 501, mode: over.mode ?? 0o40700 });
   const ok = st({ mode: 0o40755 });
-  const home = "/h";
+  const home = join(sep, "h");
   const g = join(home, "meshes", "m", "night-watch", "g");
 
   it("passes a missing or private directory, and refuses a link, another owner or open modes", async () => {
@@ -480,7 +480,7 @@ describe("grantDirProblem", () => {
     expect(await grantDirProblem(g, home, 501, st({ mode: 0o40770 }), ok)).toBe("its mode is 770: run chmod 700 on it");
     // Where modes are not access control (no uid), only the kind is checked.
     expect(await grantDirProblem(g, home, undefined, st({ uid: 0, mode: 0o40777 }), st({ uid: 0, mode: 0o40777 }))).toBeUndefined();
-    await expect(grantDirProblem("g", ".", 501, () => Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })))).rejects.toThrow("denied");
+    await expect(grantDirProblem(join("g"), join("."), 501, () => Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })))).rejects.toThrow("denied");
   });
 
   // Each directory above the grant, in turn, up to and including the wim home.
@@ -503,14 +503,34 @@ describe("grantDirProblem", () => {
     expect(await grantDirProblem(g, home, 501, st({}), record)).toBeUndefined();
     expect(seen).toEqual([join(home, "meshes", "m", "night-watch"), join(home, "meshes", "m"), join(home, "meshes"), home]);
     // The root, open to all, is above the home and so is not checked.
-    expect(await grantDirProblem(g, home, 501, st({}), above({ mode: 0o41777 }, "/"))).toBeUndefined();
+    expect(await grantDirProblem(g, home, 501, st({}), above({ mode: 0o41777 }, sep))).toBeUndefined();
     // Where modes are not access control, only the kind is checked above it too.
     expect(await grantDirProblem(g, home, undefined, st({}), above({ uid: 502, mode: 0o40777 }, home))).toBeUndefined();
   });
 
+  it("stops at the wim home however it is written", async () => {
+    // A trailing separator, a `..`, or (on Windows) the other separator: the same directory.
+    for (const top of [home + sep, join(home, "meshes") + sep + "..", "/h"]) {
+      const seen: string[] = [];
+      expect(await grantDirProblem(g, top, 501, st({}), (path) => (seen.push(path), ok()))).toBeUndefined();
+      expect(seen).toEqual([join(home, "meshes", "m", "night-watch"), join(home, "meshes", "m"), join(home, "meshes"), home]);
+    }
+  });
+
+  it("stops at a Windows wim home written with forward slashes", async () => {
+    // The mesh directory from a WIM_HOME with "/", the grant directory joined with "\\".
+    const mesh = "C:/wim/meshes/m";
+    const seen: string[] = [];
+    const problem = await grantDirProblem(win32.join(mesh, "night-watch", "g"), win32.dirname(win32.dirname(mesh)), 501, st({}), (path) => (seen.push(path), ok()), win32);
+    expect(problem).toBeUndefined();
+    expect(seen).toEqual(["C:\\wim\\meshes\\m\\night-watch", "C:\\wim\\meshes\\m", "C:\\wim\\meshes", "C:\\wim"]);
+  });
+
   it("throws when the stop directory is not above the grant directory", async () => {
-    await expect(grantDirProblem(g, "/elsewhere", 501, st({}), ok)).rejects.toThrow(`/elsewhere is not above ${g}`);
-    await expect(grantDirProblem(join("m", "night-watch", "g"), "/h", 501, st({}), ok)).rejects.toThrow("/h is not above m/night-watch/g");
+    const elsewhere = join(sep, "elsewhere");
+    await expect(grantDirProblem(g, elsewhere, 501, st({}), ok)).rejects.toThrow(`${elsewhere} is not above ${g}`);
+    const relative = join("m", "night-watch", "g");
+    await expect(grantDirProblem(relative, home, 501, st({}), ok)).rejects.toThrow(`${home} is not above ${relative}`);
   });
 });
 
