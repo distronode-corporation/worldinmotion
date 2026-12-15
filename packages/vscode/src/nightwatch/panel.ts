@@ -10,6 +10,9 @@
 //   by clicking, after a modal whose default is to do nothing, so the CLI's person-only check sees
 //   the person's own terminal (and refuses when VS Code carries an agent's variables);
 // - resume and unsnooze only ever page sooner, so they run in the background;
+// - the service install and uninstall show the CLI's dry run (every file and command) in a
+//   preview first, then run in a terminal after a modal, where the CLI checks the person and asks
+//   for a typed y once more;
 // - a wake is shown read-only: only the star press on the call stops one, so the panel offers no
 //   stop, ack, demote or snooze for it, and the CLI refuses the decisions too;
 // - the settings editor writes its edit to a private file beside the config, saves it over the
@@ -115,6 +118,8 @@ export type PanelDeps = {
   run(args: string[], timeoutMs?: number): Promise<RunResult>;
   /** Opens and shows a terminal running `wim night-watch <args>`. */
   terminal(name: string, args: string[]): vscode.Terminal;
+  /** The worldinmotion.wimPath setting (`""`: none): the standalone wim the service runs, when set. */
+  wimPath(): string;
   files: Files;
   channel: { appendLine(line: string): void; show(preserveFocus?: boolean): void };
   now(): number;
@@ -212,7 +217,11 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   /** The chosen config path, `""` when none is; a relative one is resolved from the home directory, where the CLI runs, so the view and the CLI read the same file. */
   private configPath(): string {
     const path = this.d.configPath();
-    if (path === "") return path;
+    return path === "" ? path : this.fromHome(path);
+  }
+
+  /** `path` as the CLI, run from the home directory, reads it. */
+  private fromHome(path: string): string {
     // On Windows only a path with a drive, or a UNC path, is kept as it is: one rooted at a
     // separator but naming no drive is on the drive of the CLI's working directory, the home
     // directory, not the extension host's.
@@ -620,6 +629,56 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     if (this.from !== path) return void vscode.window.showWarningMessage("worldinmotion: the night watch config changed since the view was read: refresh it and choose the incident again.");
     await this.background("night watch unsnooze", ["unsnooze", path, i.id], `worldinmotion: ${i.id} is no longer snoozed; if it is held, still fires and is not paused, it pages within one pass.`);
     await this.refresh();
+  }
+
+  /**
+   * Night Watch: Install as a Service... / Remove the Service...: the CLI's dry run first, shown in
+   * full in a preview, then a modal whose default does nothing; the change itself runs in a
+   * terminal, where wim checks that the person is the one asking and asks for a typed y. The
+   * service runs a standalone wim (worldinmotion.wimPath when set, else the wim on PATH), never
+   * this extension's own copy; the CLI refuses with how to install one when there is none.
+   */
+  async service(install: boolean): Promise<void> {
+    let args: string[];
+    if (install) {
+      const path = this.configOrAsk();
+      if (path === undefined) return;
+      // --wim takes an absolute path. The night watch commands run a relative wimPath from the home
+      // directory, so it is resolved from there. A bare name (found on PATH) gets no --wim: the
+      // command already runs as that wim, which the CLI takes when it is standalone (else the wim
+      // on PATH).
+      const wim = this.d.wimPath().trim();
+      const sep = this.d.platform === "win32" ? /[\\/]/ : /\//;
+      args = ["service", "install", path, ...(sep.test(wim) ? ["--wim", this.fromHome(wim)] : [])];
+    } else {
+      args = ["service", "uninstall"];
+    }
+    const what = install ? "install" : "removal";
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `worldinmotion: previewing the night watch service ${what}...`, cancellable: false }, () => this.d.run([...args, "--dry-run"]));
+    if (r.code !== 0) {
+      void vscode.window.showErrorMessage(notice(`worldinmotion: the night watch service ${what} cannot go ahead: ${lastLine(r)}`));
+      return;
+    }
+    // Nothing installed: the dry run says so and lists no steps.
+    if (!r.stdout.includes("\nSteps, in order")) {
+      void vscode.window.showInformationMessage(notice(`worldinmotion: ${r.stdout.trim().split("\n").at(-1)!}`));
+      return;
+    }
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ content: r.stdout, language: "plaintext" }), { preview: true });
+    const button = install ? "Install in a Terminal" : "Remove in a Terminal";
+    const choice = await vscode.window.showWarningMessage(
+      install ? "Install night watch as your own service?" : "Stop and remove the night watch service?",
+      {
+        modal: true,
+        detail: `The preview shows every file it ${install ? "writes" : "removes"} and every command it runs, exactly; nothing needs an administrator. ${install ? "The watcher then runs now and at each log in." : "Nothing watches your alerts after that."} It runs in a terminal, where wim checks that you are the one asking and asks once more.`,
+      },
+      ...harmlessFirst(NOT_NOW, { title: button }),
+    );
+    if (choice?.title !== button) return;
+    this.openTerminal(`worldinmotion night watch service ${install ? "install" : "uninstall"}`, args, {
+      what: `the night watch service ${what}`,
+      done: install ? "night watch is installed as your service. Its status shows here once its first pass is saved." : "the night watch service is stopped and removed.",
+    });
   }
 
   /** Night Watch: Show Watcher Log: the service's log in a terminal (launchd's file, or the systemd journal). */
