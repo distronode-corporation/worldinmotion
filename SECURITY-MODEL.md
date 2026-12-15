@@ -1953,8 +1953,10 @@ the phone ring, so:
   if it joined before the last attempt began; one that joined later, or whose page went
   unacknowledged, is paged again on its own. A
   peer that talks the agent into "ack everything" reaches only agent-confirm alerts and the
-  morning list, and the person's own `escalate` reopens anything an agent closed. A restart never silences an incident: one left mid-page or awaiting the session's
-  receipt is paged on the next run's first pass.
+  morning list, and the person's own `escalate` reopens anything an agent closed. A restart never silences an incident that still fires: one left mid-page or awaiting the
+  session's receipt is paged on the next run's first pass; one left mid-page that had already
+  cleared at its source is listed for the morning, and pages again if it fires again within its
+  re-arm time.
 - **Sources are hostile input.** A polled answer is at most 4 MiB of JSON (a declared length past that is refused, and
   the body is counted in bytes as it arrives and dropped past it), a webhook body at most
   4 MiB of strict UTF-8 JSON with no duplicate key behind a bearer token compared in constant time

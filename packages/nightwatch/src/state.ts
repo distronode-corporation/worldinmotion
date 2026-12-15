@@ -144,13 +144,16 @@ const Incident = z.strictObject({
   missingSince: z.number().optional(),
   /** When it stopped firing; a re-fire within the source's re-arm time is the same incident. */
   clearedAt: z.number().optional(),
-  /** It went to the morning list because it cleared before anyone decided; a re-fire asks the session again. */
+  /**
+   * It went to the morning list because it cleared before anyone decided (a re-fire asks the
+   * session again) or while it was being paged (`by` "resolved": a re-fire pages it again).
+   */
   autoListed: z.boolean().optional(),
   /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
   escalated: z.literal(true).optional(),
   /** The name of the decision file that last escalated it: that file read again changes nothing. */
   escalation: z.string().optional(),
-  /** Who closed it, and how: "phone", "person", "agent". */
+  /** Who closed it, and how: "phone", "person", "agent", or "resolved" (it cleared at its source while it was being paged). */
   by: z.string().optional(),
   since: z.number().optional(),
   value: z.number().optional(),

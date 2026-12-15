@@ -39,8 +39,9 @@ state directory's lock, 130 interrupted (a live call is hung up first).
 Each attempt posts inline TwiML, so no webhook server is needed, and asks for no answering
 machine detection: synchronous detection holds the TwiML until it decides, so the person hears
 silence, and it read people answering as machines (`machine_start`), whose calls were then hung up
-unheard. Speech starts the moment the call is answered. A voicemail that answers records the
-message, and the press window ends that call. A person hears the message and the summary
+unheard. Speech starts the moment the call is answered. A voicemail that answers may miss the
+message or keep only its end: speech starts during the greeting, before recording does. The press
+window ends that call. A person hears the message and the summary
 twice (by design: the first time often lands while the phone is still on its way to an ear), then
 "press star to acknowledge". Star leaves a one-person conference and the call goes on. A
 conference reading `completed` while its call is still up is the acknowledgement. Hanging up

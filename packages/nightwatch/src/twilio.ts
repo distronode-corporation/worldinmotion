@@ -8,7 +8,8 @@
 //   answering machine detection is asked for: synchronous detection holds the TwiML until it
 //   decides, so a person hears silence meanwhile, and on 2026-12-15 it read three of four calls a
 //   person answered as `machine_start`, which the wake loop hung up 4 to 6 s in, nothing said. A
-//   voicemail that answers records the message, and the press window ends the call. The config's
+//   voicemail that answers may miss the message or keep only its end (speech starts during the
+//   greeting, before recording does), and the press window ends the call. The config's
 //   `amdTimeoutSeconds` is still accepted, and unused here.
 // - Press-to-acknowledge is STAR, not a digit. A <Gather> posts its digits only to an absolute
 //   `action` URL, which needs a server. <Dial hangupOnStar="true"> into a one-person <Conference>

@@ -1865,6 +1865,59 @@ describe("Watcher: an alert that resolves while it is paged", () => {
     expect(h.incident("WakeDb").autoListed).toBeUndefined();
   });
 
+  it("pages an escalated incident again by the wake channel, not the session, when it fires again within the re-arm time", async () => {
+    const sessionFirst = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    const first = harness({ receipts: ["turn"], config: { classes: sessionFirst } });
+    first.fire([{ alertname: "Api" }]);
+    await first.pass();
+    const inc = first.incident("Api");
+    // The person escalated it, and it cleared while that page was under way.
+    const state = structuredClone(first.w.state);
+    state.incidents[inc.key] = { ...state.incidents[inc.key]!, status: "paging", escalated: true, firing: false, clearedAt: inc.lastSeen };
+    const h = harness({ dir: first.dir, state, scenarios: [[PRESSED]], config: { classes: sessionFirst } });
+    expect(h.incident("Api")).toMatchObject({ status: "listed", by: "resolved", escalated: true });
+    h.fire([{ alertname: "Api" }]);
+    const drops = h.drops.length;
+    await h.pass();
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["Api."]);
+    expect(h.drops.slice(drops).filter((d) => JSON.stringify(d).includes("Api"))).toHaveLength(0);
+    expect(h.incident("Api")).toMatchObject({ status: "acked", by: "phone", escalated: true });
+  });
+
+  it("pages an agent-confirm incident again on its own channel, with no second session turn, when it fires again within the re-arm time", async () => {
+    const first = harness({ receipts: ["turn"], config: { classes } });
+    first.fire([{ alertname: "Api" }]);
+    await first.pass();
+    const inc = first.incident("Api");
+    // The session had its turn and the deadline passed: it was being paged when it cleared.
+    const state = structuredClone(first.w.state);
+    state.incidents[inc.key] = { ...state.incidents[inc.key]!, status: "paging", firing: false, clearedAt: inc.lastSeen };
+    const h = harness({ dir: first.dir, state, scenarios: [[PRESSED]], config: { classes } });
+    h.fire([{ alertname: "Api" }]);
+    const drops = h.drops.length;
+    await h.pass();
+    expect(h.lines).toContain(`incident ${inc.id}: fires again within its re-arm time after it cleared while paging; paging again`);
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["Api."]);
+    expect(h.drops.slice(drops).filter((d) => JSON.stringify(d).includes("Api"))).toHaveLength(0);
+    expect(h.incident("Api")).toMatchObject({ status: "acked", by: "phone" });
+  });
+
+  it("pages an escalated morning alert again by the wake channel when it fires again within the re-arm time", async () => {
+    const first = harness({ config: { classes } });
+    first.fire([{ alertname: "DiskWarn", severity: "warning" }]);
+    await first.pass();
+    const inc = first.incident("DiskWarn");
+    expect(inc.status).toBe("listed");
+    // The person escalated it from the morning list, and it cleared while that page was under way.
+    const state = structuredClone(first.w.state);
+    state.incidents[inc.key] = { ...state.incidents[inc.key]!, status: "paging", escalated: true, firing: false, clearedAt: inc.lastSeen };
+    const h = harness({ dir: first.dir, state, scenarios: [[PRESSED]], config: { classes } });
+    h.fire([{ alertname: "DiskWarn", severity: "warning" }]);
+    await h.pass();
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["DiskWarn."]);
+    expect(h.incident("DiskWarn")).toMatchObject({ status: "acked", by: "phone", escalated: true });
+  });
+
   it("is listed, not paged, when a restart finds it paging but no longer firing", async () => {
     const first = harness({ noSession: true, config: { classes } });
     first.fire([{ alertname: "PostgresFatal" }]);

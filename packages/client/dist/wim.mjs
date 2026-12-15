@@ -93639,6 +93639,10 @@ async function escalate(req, deps) {
     return { acknowledged: false, attempts, outcomes };
   }
   halt(deps);
+  if (deps.stopped !== void 0 && await deps.stopped()) {
+    log3(`not acknowledged after ${attempts} attempts, but everything on the page was closed meanwhile; no final SMS`);
+    return { acknowledged: false, stopped: true, attempts, outcomes };
+  }
   try {
     const sms = await deps.provider.sendSms(req.to, req.smsFrom, finalSmsBody(req.message, req.summary, attempts));
     log3(`not acknowledged after ${attempts} attempts; final SMS ${sms.id} (${sms.status})`);
@@ -93832,13 +93836,16 @@ var Incident = external_exports.strictObject({
   missingSince: external_exports.number().optional(),
   /** When it stopped firing; a re-fire within the source's re-arm time is the same incident. */
   clearedAt: external_exports.number().optional(),
-  /** It went to the morning list because it cleared before anyone decided; a re-fire asks the session again. */
+  /**
+   * It went to the morning list because it cleared before anyone decided (a re-fire asks the
+   * session again) or while it was being paged (`by` "resolved": a re-fire pages it again).
+   */
   autoListed: external_exports.boolean().optional(),
   /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
   escalated: external_exports.literal(true).optional(),
   /** The name of the decision file that last escalated it: that file read again changes nothing. */
   escalation: external_exports.string().optional(),
-  /** Who closed it, and how: "phone", "person", "agent". */
+  /** Who closed it, and how: "phone", "person", "agent", or "resolved" (it cleared at its source while it was being paged). */
   by: external_exports.string().optional(),
   since: external_exports.number().optional(),
   value: external_exports.number().optional()
@@ -94818,7 +94825,7 @@ var Watcher = class {
   async tick() {
     const now = this.d.now();
     const acted = await this.applyDecisions(now);
-    const fresh = [];
+    let fresh = [];
     const polled2 = await Promise.all(
       this.d.config.sources.map(async (s3) => {
         const own2 = [];
@@ -94850,9 +94857,15 @@ var Watcher = class {
       }
     }
     this.overCapacity.clear();
+    const again = fresh.filter((f7) => f7.again === true && f7.cls !== "wake").map((f7) => f7.incident);
+    fresh = fresh.filter((f7) => f7.again !== true || f7.cls === "wake");
     const wakes = fresh.filter((f7) => f7.cls === "wake").map((f7) => f7.incident);
     const confirms = fresh.filter((f7) => f7.cls === "agent-confirm").map((f7) => f7.incident);
     for (const f7 of fresh.filter((f8) => f8.cls === "morning")) this.list(f7.incident, now);
+    for (const cls of ["wake", "agent-confirm"]) {
+      const these = again.filter((i6) => pageClass(i6) === cls);
+      if (these.length > 0) this.page(this.channel(cls, now), these, now);
+    }
     if (wakes.length > 0) {
       this.page(this.channel("wake", now), wakes, now);
       if (this.d.deliver !== void 0) this.background(this.d.deliver(this.draft("alert", wakes)).then(() => void 0));
@@ -94962,9 +94975,14 @@ var Watcher = class {
       delete old.missingSince;
       delete old.clearedAt;
       if (!refired || old.autoListed !== true) return void 0;
+      const wasPaging = old.by === "resolved";
       delete old.autoListed;
       delete old.by;
       this.state.morning = this.state.morning.filter((m4) => m4.id !== old.id);
+      if (wasPaging) {
+        this.d.log(`incident ${old.id}: fires again within its re-arm time after it cleared while paging; paging again`);
+        return { incident: old, cls: old.class, again: true };
+      }
       this.d.log(`incident ${old.id}: fires again before anyone decided; back to the session`);
       return { incident: old, cls: old.class };
     }

@@ -58,7 +58,8 @@ export type WatcherDeps = {
   removeDecisions?: (files: readonly string[]) => Promise<string[]>;
 };
 
-type Fresh = { incident: Incident; cls: Exclude<AlertClass, "ignore"> };
+/** A sighting that needs action; `again` marks one that cleared while paging and fires again: it is paged, never confirmed. */
+type Fresh = { incident: Incident; cls: Exclude<AlertClass, "ignore">; again?: true };
 
 const CLOSED: ReadonlySet<string> = new Set(["acked", "demoted", "listed", "ignored"]);
 /**
@@ -154,7 +155,7 @@ export class Watcher {
   async tick(): Promise<void> {
     const now = this.d.now();
     const acted = await this.applyDecisions(now);
-    const fresh: Fresh[] = [];
+    let fresh: Fresh[] = [];
     // Every source is polled at once, so a wake waits for the slowest poll, never for the sum of
     // them; what they found is then taken in the config's order, as one pass.
     const polled = await Promise.all(
@@ -191,9 +192,17 @@ export class Watcher {
       }
     }
     this.overCapacity.clear();
+    // One that cleared while it was being paged and fires again had its session turn already: it is
+    // paged again on the channel its page used, the wake channel for one someone escalated.
+    const again = fresh.filter((f) => f.again === true && f.cls !== "wake").map((f) => f.incident);
+    fresh = fresh.filter((f) => f.again !== true || f.cls === "wake");
     const wakes = fresh.filter((f) => f.cls === "wake").map((f) => f.incident);
     const confirms = fresh.filter((f) => f.cls === "agent-confirm").map((f) => f.incident);
     for (const f of fresh.filter((f) => f.cls === "morning")) this.list(f.incident, now);
+    for (const cls of ["wake", "agent-confirm"] as const) {
+      const these = again.filter((i) => pageClass(i) === cls);
+      if (these.length > 0) this.page(this.channel(cls, now), these, now);
+    }
     if (wakes.length > 0) {
       this.page(this.channel("wake", now), wakes, now);
       // The session hears of a wake too, to help when the person arrives; it cannot stop the call.
@@ -322,9 +331,14 @@ export class Watcher {
       delete old.missingSince;
       delete old.clearedAt;
       if (!refired || old.autoListed !== true) return undefined;
+      const wasPaging = old.by === "resolved";
       delete old.autoListed;
       delete old.by;
       this.state.morning = this.state.morning.filter((m) => m.id !== old.id);
+      if (wasPaging) {
+        this.d.log(`incident ${old.id}: fires again within its re-arm time after it cleared while paging; paging again`);
+        return { incident: old, cls: old.class, again: true };
+      }
       this.d.log(`incident ${old.id}: fires again before anyone decided; back to the session`);
       return { incident: old, cls: old.class };
     }
