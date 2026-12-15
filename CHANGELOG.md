@@ -120,6 +120,11 @@ body line with a bracket.
 
 ### Fixed
 
+- **A person-only step from VS Code's terminal on Windows** (`wim night-watch enable` and the
+  other typed confirmations) was refused as "input is not an interactive terminal": the extension
+  runs wim with Code.exe, a GUI program that Windows gives no standard input. With no standard input
+  at all, wim on Windows now reads the console it is attached to, when that is a console. A pipe,
+  a redirect or NUL is still refused.
 - **An intermittent VS Code extension test** (#276's read-count test) read the status bar as soon
   as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
   still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By

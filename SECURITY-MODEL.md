@@ -297,7 +297,11 @@ An invite code is a bearer credential: whoever reads it before it is used and be
   2026-10-29 one typed `y` into `wim invite` through a fifo, before this rule) turns the check into
   nothing. The client takes the typed string only from an interactive terminal, standard input and
   output both, with no agent's variables set (the rule for a passphrase, section 5.8, plus the
-  input); `wim invite` without `--auto` refuses to start anywhere else, before any code exists, and
+  input). One case reads the input elsewhere: a Windows process with no standard input at all (VS
+  Code's Code.exe running wim as Node, a GUI program that Windows gives no standard handles) reads
+  the console it is attached to (`CONIN$`), and only when that is a console (GetConsoleMode, through
+  libuv); a standard input that exists, a pipe, a redirected file or NUL, is never passed over for
+  it, and stays refused; `wim invite` without `--auto` refuses to start anywhere else, before any code exists, and
   `wim devices admit` refuses too. A local user interface may take it as well (section 7.5). This
   is a same-user boundary like every other here: a process of the OS user that fakes a terminal
   can type into one.
