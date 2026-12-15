@@ -13,6 +13,15 @@ body line with a bracket.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-15
+
+2.0.0 tells you what happened to what you sent. Direct messages carry read receipts, history
+shows each recipient's delivery state, a message that expires unread is reported to both ends,
+and `wim peers --probe` takes a roll call of the sessions you can reach. PLACEHOLDER (fill in
+when #299 and the two VS Code pull requests merge): one sentence on night watch, VS Code
+approvals with signed CI rules and the Night Watch panel. One change can break a script: `wim
+ping` rows and its `--timeout` values are new (Changed, below).
+
 ### Added
 
 - **Night watch** (`wim night-watch`, a new package, `@worldinmotion/nightwatch`): your agents keep
@@ -66,12 +75,18 @@ body line with a bracket.
   and `preflight`, `test-call` and `test-sms` to prove the phone path first. Twilio is the first
   provider; secrets are named in the config, never held in it, and come from the environment,
   Google Secret Manager or the macOS login keychain. See `docs/night-watch.md`.
+  By @distronode-com in #299.
 - **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
   a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
   session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own
   client checks it (MAC, age, at most 6 turns an hour and 30 a day) and frames it as data. The
   Claude Code plugin, `wim hook` and channel pushes start a turn for it; one the grant does not
   vouch for is removed, never shown, and one that fails another check is spooled quiet.
+  By @distronode-com in #299.
+- **PLACEHOLDER, fill in when its pull request merges: approvals in the VS Code extension, with
+  signed CI rules.** By @distronode-com in #TBD.
+- **PLACEHOLDER, fill in when its pull request merges: the Night Watch panel in the VS Code
+  extension.** Closes #296. By @distronode-com in #TBD.
 - **Read receipts for direct messages.** A recipient's client now sends a `read` receipt once a
   direct message's text was put in front of its agent (the `inbox` or `wait` tool returned it, or
   the Claude Code plugin handed it into a turn), once per message and after `delivered`. History,
@@ -82,6 +97,7 @@ body line with a bracket.
   sends it only to a relay that lists `read` in its `ready` (relays from this release do), and an
   older client ignores it. It reveals when the agent looked: `"read_receipts": false` in
   `mesh.json` turns it off for the device (SECURITY-MODEL section 6.10). SPEC sections 7 and 8.
+  By @distronode-com in #309, hardened in #310.
 - **Missed-mail notices.** When a queued message expires unread after 24 hours, the relay now
   tells the sender's session even if it was offline at that moment (at its next connection), with
   the message ids, the recipient, how many and when they were queued, and tells the recipient's
@@ -120,6 +136,10 @@ body line with a bracket.
 
 ### Fixed
 
+- **The Claude Code plugin** refuses `wait`, and `inbox` without `peek`, in a subagent or
+  teammate. They share the tab's address, so an item one of them took was marked read and never
+  reached the main conversation, with nothing to tell the sender or the person. `inbox` with
+  `peek`, `history`, `send` and `ask` still run there. Refs #282. By @distronode-com in #288.
 - **An intermittent VS Code extension test** (#276's read-count test) read the status bar as soon
   as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
   still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
@@ -131,6 +151,11 @@ body line with a bracket.
   BOM, bidi, C0, C1, tag or lone-surrogate characters, or in NFC or NFD form, is saved under the
   message id and only `[A-Za-z0-9._-]`, as the file system lists it. This already held on main
   (`safeFileName`); the test keeps it so. By @distronode-com in #304.
+- **A worldinmotion notice when a CI run fails**: `.github/workflows/wim-notify.yml` sends one
+  information-only notice when a push run on main, or a release run, fails. Successes send
+  nothing. By @distronode-com in #297.
+- **The macOS test leg runs on `macos-latest`**, which gets a hosted runner when `macos-15` did
+  not. By @distronode-com in #307.
 
 ### Documentation
 
@@ -141,10 +166,14 @@ body line with a bracket.
   object's own sha. The GitLab template is included by `include:remote` at a commit URL with
   `integrity` (GitLab 17.9 or newer). The notifiers are not published to the GitHub Marketplace or
   the GitLab CI/CD Catalog, so the "Not published yet" notes and the published forms are gone. By
-  @distronode-com in #300.
+  @distronode-com in #298 and #300.
 - **The agent deployment guide** (`packages/agent/docs/deploy.md`) installs
   `@anthropic-ai/claude-agent-sdk@0.3.337`, the version the agent package pins since #285; it
   still named 0.3.332. A test now holds the guide to the pin. By @distronode-com in #301.
+
+### Dependencies
+
+- Dependency and workflow updates from `dependabot[bot]`: #284, #285, #286 and #287.
 
 ## [1.2.1] - 2026-12-12
 
@@ -181,10 +210,6 @@ fixes `wim help a2a`. @daocuong11 landed two more changes in this release: thank
 
 ### Fixed
 
-- **The Claude Code plugin** refuses `wait`, and `inbox` without `peek`, in a subagent or
-  teammate. They share the tab's address, so an item one of them took was marked read and never
-  reached the main conversation, with nothing to tell the sender or the person. `inbox` with
-  `peek`, `history`, `send` and `ask` still run there (#282).
 - **The Claude Code plugin** no longer says "submitted turns never started" for mesh messages the
   engine delivered into the running turn (or into its own turn, reworded by a hook): such a submit
   is logged as delivered, and the warning is kept for a submit after which no turn ran at all.
@@ -2062,7 +2087,8 @@ The first pre-release. The wire format and the commands may still change before 
   MCP clients (`docs/peers.md`), the threat model (`SECURITY-MODEL.md`), and the hosted relay's
   terms (`docs/hosted-relay.md`).
 
-[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.0.0
 [1.2.1]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.2.1
 [1.2.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.2.0
 [1.1.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.1.0
