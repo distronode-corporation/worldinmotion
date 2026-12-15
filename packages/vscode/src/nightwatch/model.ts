@@ -159,9 +159,9 @@ const CLOSED = new Set(["acked", "demoted", "listed", "ignored"]);
 /**
  * The decisions the panel offers for an incident: none for a wake (only the star press stops
  * one), and for an open agent-confirm incident ack and escalate, with demote only before a call
- * has started. One the watcher already closed but that still fires is open, yet an ack or demote
- * would only be logged as already done: escalate alone, the person's, reopens it. The CLI checks
- * again.
+ * has started. An incident the watcher already closed that still fires counts as open, but an
+ * ack or demote of it would only be logged as already done, so it offers escalate alone (the
+ * person's escalate reopens it). The CLI checks again.
  */
 export function decisionsFor(i: NwIncident): readonly ("ack" | "demote" | "escalate")[] {
   if (i.class !== "agent-confirm" || !isOpen(i)) return [];

@@ -779,6 +779,17 @@ describe("review fixes (#316)", () => {
     expect(fake.state.messages.at(-1)!.message).toBe("Let night watch start agent turns in the session the config names?");
   });
 
+  it("runs a grant only on the config chosen when it asked, checked again after the modal", async () => {
+    const w = world();
+    await w.panel.refresh();
+    let calls = 0;
+    w.deps.configPath = () => (calls++ < 1 ? CONFIG : "/home/me/other.json");
+    fake.state.messageAnswers.push("Enable");
+    await w.panel.grant(true);
+    expect(w.terminals).toEqual([]);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the night watch config changed while the command asked: run it again.");
+  });
+
   it("offers Escalate alone on an agent-confirm row the watcher closed that still fires", async () => {
     const w = world({ status: stateText({ incidents: { c: rawIncident("bbbbbbbbbb", { status: "acked", firing: true }) } }) });
     await w.panel.refresh();
@@ -828,12 +839,12 @@ describe("review fixes (#316)", () => {
 
   it("removes the private file it created when the write into it fails, and says why", async () => {
     const log: string[] = [];
-    const ops = (fail: { write?: boolean; remove?: boolean }): NewFileOps => ({
+    const ops = (fail: { write?: boolean; close?: boolean; remove?: boolean }): NewFileOps => ({
       open: (path, flags, mode) => (
         log.push(`open ${path} ${flags} ${mode.toString(8)}`),
         Promise.resolve({
           writeFile: (text: string) => (log.push(`write ${text}`), fail.write === true ? Promise.reject(new Error("EFBIG")) : Promise.resolve()),
-          close: () => (log.push("close"), Promise.resolve()),
+          close: () => (log.push("close"), fail.close === true ? Promise.reject(new Error("EIO")) : Promise.resolve()),
         })
       ),
       remove: (path) => (log.push(`remove ${path}`), fail.remove === true ? Promise.reject(new Error("EBUSY")) : Promise.resolve()),
@@ -844,6 +855,12 @@ describe("review fixes (#316)", () => {
     expect(log.splice(0)).toEqual(["open /c/.t.tmp wx 600", "write x", "close", "remove /c/.t.tmp"]);
     // A removal that fails too still reports the write's own error.
     await expect(writeNewFile("/c/.t.tmp", "x", ops({ write: true, remove: true }))).rejects.toThrow("EFBIG");
+    log.length = 0;
+    // A close that fails, after a good write or a failed one, still removes the file.
+    await expect(writeNewFile("/c/.t.tmp", "x", ops({ close: true }))).rejects.toThrow("EIO");
+    expect(log.splice(0)).toEqual(["open /c/.t.tmp wx 600", "write x", "close", "remove /c/.t.tmp"]);
+    await expect(writeNewFile("/c/.t.tmp", "x", ops({ write: true, close: true }))).rejects.toThrow("EFBIG");
+    expect(log.splice(0)).toEqual(["open /c/.t.tmp wx 600", "write x", "close", "remove /c/.t.tmp"]);
   });
 });
 

@@ -314,6 +314,18 @@ describe("running a background command", () => {
     expect((await given).truncated).toBe(true);
   });
 
+  it("keeps a split character a command given up on left unfinished, as a replacement character", async () => {
+    const hung = new FakeChild();
+    hung.ends = "never";
+    const given = runCapture(cmd, (() => hung) as unknown as SpawnFn, LEADER, 5, 5);
+    const e = Buffer.from("é");
+    hung.stdout.emit("data", Buffer.concat([Buffer.from("out "), e.subarray(0, 1)]));
+    hung.stderr.emit("data", Buffer.concat([Buffer.from("err "), e.subarray(0, 1)]));
+    const r = await given;
+    expect(r.stdout).toBe("out \ufffd");
+    expect(r.stderr).toBe("err \ufffd\nthe command did not end after 0.01 s and was killed");
+  });
+
   it("reads a command stopped at its limit as not finished, even when it then exits 0", async () => {
     const wrapper = new FakeChild();
     const stop: Stopper = { detached: false, term: (c) => void setImmediate(() => (c as unknown as FakeChild).emit("close", 0, null)), kill: () => undefined };

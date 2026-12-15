@@ -143,7 +143,10 @@ export function runCapture(command: Command, spawn: SpawnFn, stop: Stopper, time
       stop.term(child);
       grace = setTimeout(() => {
         stop.kill(child);
-        resolve({ code: null, stdout: streams.out.text, stderr: said(streams.err.text, `the command did not end after ${(timeoutMs + graceMs) / 1000} s and was killed`), ...cut() });
+        // What the decoders still hold (a character the command left split) is kept, as at a close.
+        const stdout = streams.out.text + streams.out.dec.end();
+        const stderr = streams.err.text + streams.err.dec.end();
+        resolve({ code: null, stdout, stderr: said(stderr, `the command did not end after ${(timeoutMs + graceMs) / 1000} s and was killed`), ...cut() });
       }, graceMs);
     }, timeoutMs);
     child.on("error", (e: Error) => {

@@ -81,19 +81,25 @@ export type NewFileOps = {
 
 /**
  * Files.writeNew on a real file system: creates `path` for this user only, failing if it exists.
- * A write that fails part way (a full disk, a file size limit) removes the file it created, so a
- * refused edit leaves nothing beside the config.
+ * A write or close that fails part way (a full disk, a file size limit) removes the file it
+ * created, so a refused edit leaves nothing beside the config; the first error is the one thrown.
  */
 export async function writeNewFile(path: string, text: string, fs: NewFileOps): Promise<void> {
   const h = await fs.open(path, "wx", 0o600);
+  let failed: { error: unknown } | undefined;
   try {
     await h.writeFile(text);
   } catch (e) {
-    await h.close();
-    await fs.remove(path).catch(() => undefined);
-    throw e;
+    failed = { error: e };
   }
-  await h.close();
+  try {
+    await h.close();
+  } catch (e) {
+    failed ??= { error: e };
+  }
+  if (failed === undefined) return;
+  await fs.remove(path).catch(() => undefined);
+  throw failed.error;
 }
 
 export type PanelDeps = {
@@ -478,6 +484,8 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
       ...harmlessFirst(NOT_NOW, { title: button }),
     );
     if (choice?.title !== button) return;
+    // Another config chosen while the modal was open: the answer was about the one it named.
+    if (this.configPath() !== path) return void vscode.window.showWarningMessage("worldinmotion: the night watch config changed while the command asked: run it again.");
     const action = on ? "enable" : "disable";
     this.openTerminal(`worldinmotion night watch ${action}`, [action, path], { what: `night watch ${action}`, done: on ? `night watch may now start turns in ${session}.` : `night watch can no longer start turns in ${session}.` });
   }
@@ -495,7 +503,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     const what = { ack: ["Acknowledge", "It is closed as handled."], demote: ["Demote", "It moves to the morning list."], escalate: ["Escalate", "Your phone is called now, as for a wake."] }[action];
     const choice = await vscode.window.showWarningMessage(
       `${what[0]} night watch incident ${i.id} (${visible(oneLine(i.name, 80))})?`,
-      { modal: true, detail: `${what[1]} It runs in a terminal, so wim records it as yours. The running watcher acts on it at its next pass, if the incident still allows it then: its log says what it did.` },
+      { modal: true, detail: `${what[1]} It runs in a terminal, where wim records it as yours, or as an agent's when its check finds you are not the one asking. The running watcher acts on it at its next pass, if the incident still allows it then: its log says what it did.` },
       ...harmlessFirst(LEAVE_IT, { title: what[0]! }),
     );
     if (choice?.title !== what[0]) return;

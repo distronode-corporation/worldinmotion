@@ -89,9 +89,11 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
   `node_modules\worldinmotion\wim.mjs` it wraps beside it: that script runs instead.
 - On an open **agent-confirm** incident, **Acknowledge**, **Demote to the Morning List** and
   **Escalate (Call Me Now)** ask in a modal, then run `wim night-watch ack|demote|escalate` in a
-  terminal, so wim records the decision as yours. The watcher acts on it at its next pass if the
-  incident still allows it then; the watcher log says what it did. Demote is offered only until a
-  call starts (the watcher refuses it after that: acknowledge instead), and an incident the
+  terminal, where wim records the decision as yours, or as an agent's when its check finds agent
+  variables or no interactive terminal (the watcher then applies only what an agent may decide: an
+  agent's escalate does not reopen a closed incident). The watcher acts on it at its next pass if
+  the incident still allows it then; the watcher log says what it did. Demote is offered only until
+  a call starts (the watcher refuses it after that: acknowledge instead), and an incident the
   watcher already closed that still fires offers Escalate alone (an acknowledge or demote would do
   nothing).
 - **A wake is read-only.** Only the star press on the call stops a ringing wake, so the view offers
