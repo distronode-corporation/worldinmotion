@@ -163,7 +163,8 @@ body line with a bracket.
   `pauseMaxHours` and `snoozeMaxHours`, 12 by default); `resume` and `unsnooze` end them early.
   Neither silences a page already under way, so a ringing wake still stops only by the key press
   (also when the watcher restarts mid-call), and neither outlasts its maximum after the time it
-  was set, whatever start time in the future the file names or a clock set back says,
+  was set (after the watcher first reads it, when that time is in the future), whatever a clock
+  set back says,
   and a source's down, over-capacity and required alerts cannot be snoozed. A held incident that
   still fires pages when the hold ends; one that cleared goes to the morning list. Both are
   person-only, survive a watcher restart and end on their own. The VS Code Night Watch view offers
