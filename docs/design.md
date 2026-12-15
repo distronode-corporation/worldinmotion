@@ -754,5 +754,13 @@ carries each agent's ACP command (`gemini --acp`, `agy acp`, `agent acp`, `copil
   device as a local `watch` spool item (never a wire kind), MAC'd with a key from the person's
   `wim night-watch enable`. That session's client checks and rate-limits it, then may start a
   turn. See [docs/night-watch.md](night-watch.md) and SECURITY-MODEL.md section 7.10.
+  `wim night-watch service install <config>` makes it a service of the person's own user, never
+  of the system: a launch agent, `~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist`
+  (its output in `~/Library/Logs/wim-night-watch.log`); a systemd user unit,
+  `~/.config/systemd/user/wim-night-watch.service`; or a logon scheduled task, `worldinmotion
+  night watch (<user>@<domain>)` (just `(<user>)` without a `USERDOMAIN`), whose XML is written to `<stateDir>/service-task-<random>.xml`
+  only while `schtasks` reads it. Each records the absolute Node.js and `wim.mjs` it runs in a mark (`wim-night-watch-service
+  v1` and the command as base64 JSON) that `service status` reads back and `service uninstall`
+  requires before it stops the service and removes the file or task; nothing else is kept.
 - **A2A gateway:** `wim a2a` exposes mesh peers as Agent2Agent agents on a local port (agent cards
   and JSON-RPC `message/send`), and relays A2A tasks as `task` messages.
