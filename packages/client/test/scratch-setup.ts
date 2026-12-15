@@ -7,7 +7,7 @@
 // once every test file has finished, so repeated runs no longer fill the temp directory, and
 // two runs at once never share a parent. WIM_KEEP_SCRATCH=1 keeps it, to look at after a failure.
 
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -30,7 +30,10 @@ export default async function setup(project: Provider, deps: SetupDeps = REAL): 
   const { env, say, remove } = deps;
   // A short name: a socket under it (secretout.ts puts one in a wim home) must stay under the
   // 104-byte path limit of macOS, whose temp directory is already long.
-  const dir = await mkdtemp(join(env["WIM_TEST_TMP"] || tmpdir(), "wim-ct-"));
+  // WIM_TEST_TMP may name a directory that does not exist yet: it is made first.
+  const root = env["WIM_TEST_TMP"] || tmpdir();
+  await mkdir(root, { recursive: true });
+  const dir = await mkdtemp(join(root, "wim-ct-"));
   project.provide("wimClientScratch", dir);
   return async () => {
     if (env["WIM_KEEP_SCRATCH"] === "1") {

@@ -117,7 +117,7 @@ Windows owner and mode are not checked.
 | `stateDir` | state, decisions and the run lock; `~` is your home. Created private when missing; an existing one must be a directory (not a link or a file) owned by you with no group or other access (`chmod 700`), or every command that uses it refuses | `~/.local/state/wim-night-watch` |
 | `secrets` | where secret names are looked up, in the order listed: `env` (optional `prefix`), `gsm` (`project`; runs `gcloud secrets versions access` with your own login; optional `gcloud`, its absolute path), `keychain` (macOS only, `service`); see Secrets | required |
 | `sources[]` | up to 16; see Sources | none |
-| `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted (once while it keeps firing; again when it fires after `dedupeHours` unseen) | none |
+| `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted (once while it keeps firing; again when it fires after `dedupeHours` unseen, and once more after the watcher restarts, since it keeps the ignored keys in memory only) | none |
 | `classes` | each class's `channel` (`call`, `sms`, `both`, `session`; a wake takes only `call` or `both`) and optional `quietChannel` for quiet hours; agent-confirm's `ackWindowMinutes` (1 to 60); each class's `rearmMinutes` (0 to 1440: wake 2, the others 15), see What happens to an alert | required |
 | `session.to` | the agent session on this device that confirms alerts and gets the prompts; `receiptSeconds` (10 to 300) | none, so agent-confirm alerts page at once |
 | `phone` | the provider, the caller id, the secret names and the call schedule ([packages/nightwatch](../packages/nightwatch/README.md)) | required |

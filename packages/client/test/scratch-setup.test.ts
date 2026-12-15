@@ -38,6 +38,17 @@ describe("the client tests' scratch directory (#315)", () => {
     expect(r.lines).toEqual([]);
   });
 
+  it("makes WIM_TEST_TMP first when it does not exist yet", async () => {
+    const base = await mkdtemp(join(process.env["WIM_TEST_TMP"] || tmpdir(), "wim-ct-test-"));
+    made.push(base);
+    const missing = join(base, "not", "yet");
+    const provided: string[] = [];
+    const teardown = await setup({ provide: (_key, value) => void provided.push(value) }, { env: { WIM_TEST_TMP: missing }, say: () => undefined, remove: (dir) => rm(dir, { recursive: true, force: true }) });
+    expect(dirname(provided[0]!)).toBe(missing);
+    expect(existsSync(provided[0]!)).toBe(true);
+    await teardown();
+  });
+
   it("is kept, and said where, with WIM_KEEP_SCRATCH=1", async () => {
     const r = await run({ WIM_KEEP_SCRATCH: "1" });
     await r.teardown();

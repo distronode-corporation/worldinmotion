@@ -214,9 +214,9 @@ body line with a bracket.
 ### Maintenance
 
 - **The internal `@worldinmotion/*` workspace packages are `"private": true`**, so npm will not
-  publish one: their `bin` entries point at TypeScript sources, which Node does not run from
-  `node_modules`. Nothing published changes: the release publishes only the `worldinmotion`
-  package (`packaging/npm`). Closes #314.
+  publish one: the `wim-relay`, `wim-agent-runner` and `wim-agent-privileged-runner` `bin` entries
+  point at TypeScript sources, which Node does not run from `node_modules`. Nothing published
+  changes: the release publishes only the `worldinmotion` package (`packaging/npm`). Closes #314.
 - **The client tests remove their scratch directories.** `scratch()` used to leave every
   directory it made under `wim-client-tests`, thousands per run. Each run now gets one `wim-ct-*`
   directory from a vitest `globalSetup`, removed when the run ends (kept with
