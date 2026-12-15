@@ -384,7 +384,7 @@ now and at each log in, restarted when it exits. It never needs root or an admin
 |---|---|---|
 | macOS | a launch agent, `~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist`, logging to `~/Library/Logs/wim-night-watch.log` | `launchctl bootstrap gui/<your uid>` |
 | Linux | a systemd user unit, `~/.config/systemd/user/wim-night-watch.service` (`journalctl --user -u wim-night-watch.service`) | `systemctl --user daemon-reload`, `enable`, `restart` |
-| Windows | a scheduled task, `worldinmotion night watch`, at your log on, as you, with least privilege (not a Windows service, which needs an administrator) | `schtasks /Create /XML`, then `/Run`; its output is in the console window it opens |
+| Windows | a scheduled task, `worldinmotion night watch (<user>@<domain>)` (task names are machine-wide, so each person's is their own), at your log on, as you, with least privilege (not a Windows service, which needs an administrator) | `schtasks /Create /XML`, then `/Run`; its output is in the console window it opens |
 
 - **Preview first.** `--dry-run` prints every file in full and every command, in order, and
   changes nothing; any session, an agent's included, may run it. Without it, install and
@@ -399,10 +399,14 @@ now and at each log in, restarted when it exits. It never needs root or an admin
   file: only npm's `wim.cmd` shim (in any case) is followed, to the
   `node_modules\worldinmotion\wim.mjs` beside it, and the task runs `node.exe` with that file,
   never `cmd.exe`. VS Code's runtime is never used: under VS Code, Node.js comes from `PATH`.
-- **The state directory is checked first.** The config's `stateDir` must be absolute (or start
-  with `~/`), since the service does not start in your directory, and after the `y` it is made
-  and checked as `run` checks it, so a directory the watcher would refuse at every start fails
-  the install before anything is written.
+- **The config must work from anywhere.** The service does not start in your directory, so the
+  config's `stateDir` must be absolute (or `~`, or start with `~/`), and so must a webhook
+  source's TLS files. After the `y` the state directory is made and checked as `run` checks it,
+  so a directory the watcher would refuse at every start fails the install before anything is
+  written. The service also starts without your shell's `WIM_HOME`, `CLAUDE_CONFIG_DIR` and
+  `XDG_CONFIG_HOME`, so it uses the default wim state directory: a config that names a session
+  is refused when this wim uses another one (the session's grant is there); run `wim night-watch
+  run` under your own service manager with those set instead.
 - **No shell, anywhere.** Each program is run by its absolute path (`/bin/launchctl`,
   `/usr/bin/systemctl` or `/bin/systemctl`, `schtasks.exe` in System32) with a list of
   arguments. Each file is escaped for what reads it: XML in the plist, systemd's quoting (`\`,
@@ -417,8 +421,9 @@ now and at each log in, restarted when it exits. It never needs root or an admin
   twice. Install replaces only its own earlier copy. Only install writes the mark, so a file
   with the mark whose record of the command no longer reads (edited since) still counts as
   install's: status says the record does not read, and uninstall can remove it. When the service
-  manager has the service loaded but its file is not where install puts it (loaded from
-  elsewhere, or the file removed since), install and uninstall both refuse and leave it to you.
+  manager has the service loaded but not from the file install puts there (loaded from another
+  file, which launchd's `path` or systemd's `FragmentPath` names, or the file removed since),
+  install and uninstall both refuse and leave it to you.
   On macOS a loaded agent is booted out before its file is removed, and a failure stops there.
 - **Status** says whether it is installed, what the service manager says of it, the command it
   runs, and whether that Node.js and `wim.mjs` are still there: after a Node.js upgrade or a move

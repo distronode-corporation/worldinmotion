@@ -73,9 +73,10 @@ body line with a bracket.
   install or uninstall runs only for a person at a terminal, after a typed `y`. The service runs a
   standalone wim (npm, Homebrew or `--wim`), never VS Code's runtime or the extension's copy, nor
   a batch file other than npm's `wim.cmd` (followed to its package's `wim.mjs`), and no shell;
-  uninstall removes only what install marked, and neither acts on a service loaded without its
-  file. A relative `stateDir`, or one the watcher would refuse, fails the install before anything
-  is written. `units` still prints one to install yourself.
+  uninstall removes only what install marked, and neither acts on a service loaded from another
+  file. A relative `stateDir` or TLS file, a state directory the watcher would refuse, or a
+  session config whose grant is in another wim home than the service would use, fails the
+  install before anything is written. `units` still prints one to install yourself.
 - **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
   a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
   session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own
