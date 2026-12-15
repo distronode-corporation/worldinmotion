@@ -101,6 +101,18 @@ function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; re
     ...(o.noSession === true ? {} : { deliver }),
     ...(o.signal === undefined ? {} : { signal: o.signal }),
   });
+  // Ticks run one after another, as the run loop runs them (it awaits each before the next). A
+  // test that ticks from inside a provider or session hook, to make an alert fire while a call is
+  // under way, would otherwise start a tick while the one that started the call is still saving:
+  // two saves renaming onto state.json at once, which Windows can refuse (EPERM), failing that
+  // hook's call step. Its tick now waits for the running one instead.
+  const tick = w.tick.bind(w);
+  let ticking: Promise<void> = Promise.resolve();
+  w.tick = (): Promise<void> => {
+    const next = ticking.then(tick);
+    ticking = next.catch(() => undefined);
+    return next;
+  };
   const pass = async (): Promise<void> => {
     await w.tick();
     await w.idle();

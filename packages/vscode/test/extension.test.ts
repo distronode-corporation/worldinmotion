@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as actions from "../src/actions.ts";
 import { activate, days, deactivate, NOT_MINE_KEY, RECOVERY_LOST, settings, SETUP_HINT, type TestApi } from "../src/extension.ts";
 import { ExtensionMode, fake, FakeTerminal, Position, Selection, TextDocument, Uri } from "./fake-vscode.ts";
+import { quoteWindowsArg } from "../src/nightwatch/winhold.ts";
 import { threadUri } from "../src/thread.ts";
+import { flush } from "./helpers.ts";
 
 const PKG = fileURLToPath(new URL("..", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-wim.mjs", import.meta.url));
@@ -256,18 +258,23 @@ describe("activate", () => {
     fake.showEditors();
     await exchange();
     expect(store.unread).toBe(1);
+    // The status bar is drawn in batches (REDRAW_MS after a change), so each check of it waits for
+    // the draw that shows the store's count, never for a fixed time (#295). This one shows it
+    // unread, so the wait below for it read cannot pass on a bar that was never drawn with it.
+    const bar = (): string => fake.state.statusItems[0]!.text;
+    await waitFor(() => expect(bar()).toContain("$(mail) 1"));
     // The Activity view lists every message: shown, it reads them, and one that arrives while it
     // shows is read at once, without hiding and showing it again.
     const wv = fake.resolveWebview("worldinmotion.activity");
     expect(store.unread).toBe(0);
     await exchange();
     expect(store.unread).toBe(0);
-    // The status bar is drawn in batches (REDRAW_MS after a change), so it shows the read count
-    // once that draw has run: waited for, since a quick round trip can finish inside the batch (#295).
-    await waitFor(() => expect(fake.state.statusItems[0]!.text).not.toContain("$(mail)"));
+    // Read at once: the next draw shows no unread count, however quickly the round trip ended.
+    await waitFor(() => expect(bar()).not.toContain("$(mail)"));
     wv.setVisible(false);
     await exchange();
     expect(store.unread).toBe(1);
+    await waitFor(() => expect(bar()).toContain("$(mail) 1"));
     // A thread opened from the timeline as another local session sees it leaves it unread; as this
     // window's session sees it, it reads that peer's messages.
     wv.webview.receive({ type: "openThread", peer: "coder@buildbox", session: "reviewer@laptop" });
@@ -648,5 +655,156 @@ describe("activate", () => {
     await waitFor(() => expect(fake.state.output).toContain("ignored a line from wim events: unsupported version 2"));
     expect(api!.store.hello?.version).toBe("0.0.0-fake");
     expect(api!.store.connection.state).toBe("open");
+  });
+});
+
+describe("the Night Watch view", () => {
+  it("reads the status with this window's client, and wires its commands, terminals, settings editor and polling", async () => {
+    const config = join(dir, "nw.json");
+    writeFileSync(config, JSON.stringify({ v: 1, tickSeconds: 5, sources: [{ name: "prom" }], session: { to: "oncall@laptop" } }));
+    const intervals: [() => void, number][] = [];
+    const real = globalThis.setInterval;
+    const spy = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms: number) => (intervals.push([fn, ms]), real(() => undefined, 1_000_000))) as never);
+    start();
+    const view = fake.state.treeViews.get("worldinmotion.nightWatch")!;
+    // No config yet: the welcome content shows, and no status is read.
+    await waitFor(() => expect(fake.state.context.get("worldinmotion.nightWatch.configured")).toBe(false));
+    expect(view.provider.getChildren()).toEqual([]);
+    const statuses = (): number => requests().filter((r) => r.op === "night-watch" && (r.args["argv"] as string[])[1] === "status").length;
+
+    // Choose Config stores it (machine-wide) and reads the status.
+    fake.state.openDialogAnswers.push([Uri.file(config)]);
+    await fake.run("worldinmotion.nightWatch.chooseConfig");
+    expect(fake.state.configUpdates).toEqual([{ key: "worldinmotion.nightWatch.configPath", value: config, target: 1 }]);
+    await waitFor(() => expect(view.provider.getChildren().length).toBe(7));
+    expect(requests().find((r) => r.op === "night-watch")!.args["argv"]).toEqual(["night-watch", "status", config, "--json"]);
+    const wakeGroup = view.provider.getChildren()[2]!;
+    expect(view.provider.getChildren(wakeGroup).length).toBe(1);
+
+    // Polling: only while the view shows and a config was read.
+    const [poll, ms] = intervals.find(([, m]) => m === 30_000)!;
+    expect(ms).toBe(30_000);
+    const before = statuses();
+    view.setVisible(false);
+    poll();
+    view.setVisible(true);
+    await waitFor(() => expect(statuses()).toBe(before + 1));
+    poll();
+    await waitFor(() => expect(statuses()).toBe(before + 2));
+    await fake.run("worldinmotion.nightWatch.refresh");
+    await waitFor(() => expect(statuses()).toBe(before + 3));
+    // A config that goes unreadable shows its problem, and polling goes on, so a fixed config is read again.
+    const good = readFileSync(config, "utf8");
+    writeFileSync(config, "{ broken");
+    poll();
+    await waitFor(() => expect(view.provider.getChildren().map((n) => (n as { kind: string }).kind)).toEqual(["problem"]));
+    writeFileSync(config, good);
+    poll();
+    await waitFor(() => expect(view.provider.getChildren().length).toBe(7));
+    expect(statuses()).toBe(before + 4);
+
+    // Background commands.
+    await fake.run("worldinmotion.nightWatch.preflight");
+    await fake.run("worldinmotion.nightWatch.check");
+    expect(fake.state.messages.slice(-2).map((m) => m.level)).toEqual(["info", "info"]);
+
+    // A person-only command opens a held-open terminal with this window's client.
+    fake.state.messageAnswers.push("Dry Run", "Send the Test SMS", "Enable", "Disable", "Acknowledge", "Demote", "Escalate");
+    await fake.run("worldinmotion.nightWatch.testCall");
+    const t = fake.state.terminals[0]!;
+    // It runs under a wrapper that keeps the terminal open until Enter: /bin/sh, or on Windows
+    // PowerShell with the command in one variable (nightwatch/winhold.ts).
+    const win = process.platform === "win32";
+    const wim = [process.execPath, FIXTURE, "night-watch", "test-call", config, "--dry-run"];
+    const winRun = (o: { env: Record<string, string | null> }): { file: string; commandLine: string } => ({ file: o.env["WIM_NIGHT_WATCH_FILE"]!, commandLine: o.env["WIM_NIGHT_WATCH_ARGS"]! });
+    if (win) expect(winRun(t.options)).toEqual({ file: wim[0], commandLine: wim.slice(1).map(quoteWindowsArg).join(" ") });
+    expect(t.options).toMatchObject({ name: "worldinmotion night watch test-call", shellPath: win ? expect.stringMatching(/powershell\.exe$/) : "/bin/sh", shellArgs: win ? expect.arrayContaining(["-EncodedCommand"]) : ["-c", expect.stringContaining("read -r _"), "wim", ...wim], cwd: homedir() });
+    expect(t.shown).toBe(1);
+    await fake.run("worldinmotion.nightWatch.testSms");
+    await fake.run("worldinmotion.nightWatch.enable");
+    await fake.run("worldinmotion.nightWatch.disable");
+    const confirm = view.provider.getChildren(view.provider.getChildren()[3]!)[0]!;
+    await fake.run("worldinmotion.nightWatch.ack", confirm);
+    await fake.run("worldinmotion.nightWatch.demote", confirm);
+    await fake.run("worldinmotion.nightWatch.escalate", confirm);
+    // A wake's node is refused by every decision command.
+    await fake.run("worldinmotion.nightWatch.ack", view.provider.getChildren(wakeGroup)[0]!);
+    // The action's own arguments, after the client and its script (on Windows, in its command line).
+    const actions = [
+      ["test-call", config, "--dry-run"],
+      ["test-sms", config],
+      ["enable", config, "--session=oncall@laptop"],
+      ["disable", config, "--session=oncall@laptop"],
+      ["ack", config, "bbbbbbbbbb"],
+      ["demote", config, "bbbbbbbbbb"],
+      ["escalate", config, "bbbbbbbbbb"],
+    ];
+    expect(fake.state.terminals.map((x) => (win ? winRun(x.options).commandLine : x.options.shellArgs.slice(6)))).toEqual(
+      actions.map((a) => (win ? [FIXTURE, "night-watch", ...a].map(quoteWindowsArg).join(" ") : a)),
+    );
+    // Its close says the outcome and reads the status again.
+    const reads = statuses();
+    fake.closeTerminal(t, 0);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the test-call dry run finished; nothing was placed.");
+    await waitFor(() => expect(statuses()).toBe(reads + 1));
+
+    await fake.run("worldinmotion.nightWatch.showLog");
+    expect(fake.state.terminals.length).toBe(process.platform === "linux" || process.platform === "darwin" ? 8 : 7);
+
+    // The settings editor saves through a private file that check accepted, and removes one it refused.
+    fake.state.quickPickAnswers.push((items) => items.find((i) => (i as { label: string }).label === "Text after an unanswered call"));
+    await fake.run("worldinmotion.nightWatch.editSettings");
+    expect(JSON.parse(readFileSync(config, "utf8")).phone).toEqual({ call: { finalSms: false } });
+    expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+    writeFileSync(config, JSON.stringify({ v: 1, note: "refuse-me" }));
+    fake.state.quickPickAnswers.push((items) => items.find((i) => (i as { label: string }).label === "Text after an unanswered call"));
+    await fake.run("worldinmotion.nightWatch.editSettings");
+    expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({ v: 1, note: "refuse-me" });
+    expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+
+    // Changing the config setting reads the view again.
+    const now = statuses();
+    fake.setConfig("worldinmotion.nightWatch.configPath", "");
+    await waitFor(() => expect(fake.state.context.get("worldinmotion.nightWatch.configured")).toBe(false));
+    expect(statuses()).toBe(now);
+    // With no config chosen, polling reads nothing.
+    poll();
+    await flush();
+    expect(statuses()).toBe(now);
+    // A hand-edited value that is not a string counts as none chosen: the poll neither throws nor reads.
+    for (const bad of [42, null, ["/x.json"], { path: "/x.json" }]) {
+      fake.setConfig("worldinmotion.nightWatch.configPath", bad);
+      expect(() => poll()).not.toThrow();
+      await fake.run("worldinmotion.nightWatch.refresh");
+      await waitFor(() => expect(fake.state.context.get("worldinmotion.nightWatch.configured")).toBe(false));
+    }
+    await flush();
+    expect(statuses()).toBe(now);
+    spy.mockRestore();
+  });
+
+  it("starts no client for a hidden view: not at startup, nor on a config change, until it first shows", async () => {
+    const config = join(dir, "nw.json");
+    writeFileSync(config, JSON.stringify({ v: 1, sources: [{ name: "prom" }] }));
+    fake.setConfig("worldinmotion.nightWatch.configPath", config);
+    fake.state.hiddenViews.add("worldinmotion.nightWatch");
+    start();
+    const view = fake.state.treeViews.get("worldinmotion.nightWatch")!;
+    const statuses = (): number => requests().filter((r) => r.op === "night-watch").length;
+    expect(view.visible).toBe(false);
+    fake.setConfig("worldinmotion.nightWatch.configPath", `${config} `);
+    fake.setConfig("worldinmotion.wimPath", FIXTURE);
+    // The events client has started and asked the fixture by now; the view has asked nothing.
+    await waitFor(() => expect(requests().length).toBeGreaterThan(0));
+    await flush();
+    expect(statuses()).toBe(0);
+    expect(view.provider.getChildren()).toEqual([]);
+    view.setVisible(true);
+    await waitFor(() => expect(view.provider.getChildren().length).toBe(7));
+    expect(statuses()).toBe(1);
+    // Hiding it again starts nothing.
+    view.setVisible(false);
+    await flush();
+    expect(statuses()).toBe(1);
   });
 });

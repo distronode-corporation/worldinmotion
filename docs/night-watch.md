@@ -19,16 +19,20 @@ wim night-watch check <config.json> [--alerts <file.json>]   validate the config
 wim night-watch preflight <config.json>                      resolve the secrets, check the numbers; no call
 wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]   (person only)
 wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]                  (person only)
-wim night-watch enable <config.json>                         let night watch start turns in the session (person only)
+wim night-watch enable <config.json> [--session <name@device>]   let night watch start turns in the session (person only)
 wim night-watch run <config.json> [--once] [--dry-run]       the watcher
 wim night-watch status <config.json> [--json]                sources, open incidents, the last page
 wim night-watch escalate|demote|ack <config.json> <id>       decide an incident
-wim night-watch disable <config.json>                        withdraw the turn-start
+wim night-watch disable <config.json> [--session <name@device>]  withdraw the turn-start
 wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs
 wim night-watch service install <config.json> [--dry-run] [--wim <path>]   install it as your own service (person only)
 wim night-watch service uninstall [--dry-run]                remove exactly what install made (person only)
 wim night-watch service status [--json]                      is it installed, running, and are its paths still there
 ```
+
+`status --json` prints the state file as the watcher keeps it; when that file does not parse it
+prints an empty state with a `problem` field saying so (the text output says it on its first
+line).
 
 Exit codes: 0 done, 1 the provider refused, nobody acknowledged, or the incident is unknown, 2 a
 usage, config or secret problem found before any provider request, 3 another `run` holds the
@@ -311,6 +315,23 @@ Whether a decision is the person's is decided the way every person-only command 
 interactive terminal, no agent's variables), and the line it prints says which it was recorded as. That check guards the command: a process running as your own OS user could write a decision
 file directly, as it could write any of your files ([SECURITY-MODEL section
 7.10](../SECURITY-MODEL.md#710-night-watch-wim-night-watch)).
+
+## In VS Code
+
+The worldinmotion extension's **Night Watch** view shows the same status (the watcher, each
+source, the open incidents by class, the last page and the recent history) for the config you
+choose, and runs `check` and `preflight` for you. The person-only commands (`test-call`,
+`test-sms`, `enable`), `disable`, and the decisions on an agent-confirm incident run in a
+terminal the view opens after asking. There the person-only commands refuse an agent as they do
+anywhere, and a decision is recorded as the person's, or as an agent's when the check says it is
+not the person (the watcher then applies only what an agent may decide). `disable` withdraws the
+grant for anyone; the view asks first all the same. Enable and disable name, in the view's
+question, the session the config names at that moment, and pass it as `--session`: if the config
+the command loads names another session by then, it changes nothing and says so. A wake is
+shown read-only: answer the call and press star. Its settings editor saves a change to quiet
+hours, the wake and agent-confirm channels, or whether an unanswered call ends with a text only
+once `check` accepts it. See
+[packages/vscode](../packages/vscode/README.md).
 
 ## The session turn-start
 

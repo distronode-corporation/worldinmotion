@@ -59,3 +59,13 @@ export function mesh(extra: Partial<Extract<WimEvent, { type: "snapshot" }>> = {
 export async function flush(times = 5): Promise<void> {
   for (let i = 0; i < times; i += 1) await new Promise<void>((r) => setImmediate(r));
 }
+
+/** An incident in the state file's own shape (packages/nightwatch/src/state.ts). */
+export function rawIncident(id: string, over: Record<string, unknown> = {}): Record<string, unknown> {
+  return { id, key: `k${id}`, class: "agent-confirm", name: `Alert${id}`, severity: "critical", source: "prom", summary: `summary ${id}`, labels: {}, firstSeen: NOW - 60_000, lastSeen: NOW, firing: true, status: "confirming", ...over };
+}
+
+/** A state file's text as `status --json` prints it. */
+export function stateText(over: Record<string, unknown> = {}): string {
+  return JSON.stringify({ v: 1, incidents: {}, sources: {}, morning: [], schedules: {}, heartbeat: NOW, ignored: 0, ...over });
+}

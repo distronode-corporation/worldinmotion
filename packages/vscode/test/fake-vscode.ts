@@ -13,7 +13,7 @@ import { posix } from "node:path";
 type Listener<T> = (e: T) => unknown;
 export type Disposable = { dispose(): unknown };
 
-export type InputBoxOptions = { title?: string; prompt?: string; placeHolder?: string; password?: boolean; ignoreFocusOut?: boolean; validateInput?: (value: string) => string | undefined };
+export type InputBoxOptions = { title?: string; prompt?: string; value?: string; placeHolder?: string; password?: boolean; ignoreFocusOut?: boolean; validateInput?: (value: string) => string | undefined };
 
 export class EventEmitter<T> {
   private listeners = new Set<Listener<T>>();
@@ -186,6 +186,10 @@ export type FakeTreeView = {
   provider: { getParent?(n: unknown): unknown; getChildren(n?: unknown): unknown[] };
   badge: { value: number; tooltip: string } | undefined;
   message: string | undefined;
+  /** Whether the view shows; `setVisible` changes it and fires the event, as VS Code does. */
+  visible: boolean;
+  onDidChangeVisibility(fn: Listener<{ visible: boolean }>): Disposable;
+  setVisible(v: boolean): void;
   revealed: unknown[];
   reveal(element: unknown, options?: unknown): Promise<void>;
   dispose(): void;
@@ -226,6 +230,8 @@ function freshState() {
     providers: new Map<string, ContentProvider>(),
     webviewProviders: new Map<string, { resolveWebviewView(view: FakeWebviewView): void }>(),
     treeViews: new Map<string, FakeTreeView>(),
+    /** Tree views created hidden (VS Code creates one hidden when its container is not open). */
+    hiddenViews: new Set<string>(),
     output: [] as string[],
     /** The options of every progress notification, and whether the next one is cancelled at once. */
     progress: [] as unknown[],
@@ -237,6 +243,11 @@ function freshState() {
     messageAnswers: [] as (string | undefined)[],
     quickPickAnswers: [] as QuickPickAnswer[],
     quickPicks: [] as { items: readonly unknown[]; options: unknown }[],
+    /** What the person picks in the next open dialog (undefined: cancelled), and each dialog's options. */
+    openDialogAnswers: [] as (Uri[] | undefined)[],
+    openDialogs: [] as unknown[],
+    /** Settings written with `update`, in order. */
+    configUpdates: [] as { key: string; value: unknown; target: unknown }[],
     inputAnswers: [] as (string | undefined)[],
     /** The options of every input box shown, in order. */
     inputBoxes: [] as InputBoxOptions[],
@@ -354,6 +365,8 @@ function message(level: "info" | "warning" | "error") {
   };
 }
 
+export const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 } as const;
+
 export const ProgressLocation = { SourceControl: 1, Window: 10, Notification: 15 } as const;
 
 export const window = {
@@ -397,11 +410,18 @@ export const window = {
   },
   onDidCloseTerminal: (fn: Listener<FakeTerminal>) => fake.state.terminalCloses.event(fn),
   createTreeView(id: string, options: { treeDataProvider: FakeTreeView["provider"] }): FakeTreeView {
+    const visibility = new EventEmitter<{ visible: boolean }>();
     const view: FakeTreeView = {
       id,
       provider: options.treeDataProvider,
       badge: undefined,
       message: undefined,
+      visible: !fake.state.hiddenViews.has(id),
+      onDidChangeVisibility: visibility.event,
+      setVisible(v) {
+        this.visible = v;
+        visibility.fire({ visible: v });
+      },
       revealed: [],
       reveal(element) {
         // Like the real reveal: walk up with getParent (required) to a root the provider lists.
@@ -429,6 +449,10 @@ export const window = {
     fake.state.quickPicks.push({ items, options });
     const answer = fake.state.quickPickAnswers.shift();
     return Promise.resolve(answer === undefined ? undefined : answer(items, options));
+  },
+  showOpenDialog(options: unknown): Promise<Uri[] | undefined> {
+    fake.state.openDialogs.push(options);
+    return Promise.resolve(fake.state.openDialogAnswers.shift());
   },
   showInputBox(options: InputBoxOptions = {}): Promise<string | undefined> {
     fake.state.inputBoxes.push(options);
@@ -463,6 +487,12 @@ export const workspace = {
         const full = `${section}.${key}`;
         return fake.state.config.has(full) ? (fake.state.config.get(full) as T) : fallback;
       },
+      /** Like the Settings editor: stored, recorded, then the change event. */
+      update(key: string, value: unknown, target?: unknown): Promise<void> {
+        fake.state.configUpdates.push({ key: `${section}.${key}`, value, target });
+        fake.setConfig(`${section}.${key}`, value);
+        return Promise.resolve();
+      },
     };
   },
   onDidChangeConfiguration: (fn: Listener<{ affectsConfiguration(section: string): boolean }>) => fake.state.configEvents.event(fn),
@@ -474,6 +504,8 @@ export const workspace = {
   async openTextDocument(uri: Uri | { content: string; language?: string }): Promise<TextDocument> {
     // An untitled document from text, like the real API's `{ content, language }` overload.
     if (!(uri instanceof Uri)) return new TextDocument(Uri.from({ scheme: "untitled", path: `Untitled-${fake.state.shown.length + 1}` }), uri.content, uri.language);
+    // A file on disk: its text is not read here; a test checks which file was opened.
+    if (uri.scheme === "file") return new TextDocument(uri, "");
     const provider = fake.state.providers.get(uri.scheme);
     if (provider === undefined) throw new Error(`cannot open ${uri.toString()}`);
     return new TextDocument(uri, await provider.provideTextDocumentContent(uri));

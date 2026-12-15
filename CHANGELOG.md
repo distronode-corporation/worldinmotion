@@ -85,6 +85,16 @@ body line with a bracket.
   client checks it (MAC, age, at most 6 turns an hour and 30 a day) and frames it as data. The
   Claude Code plugin, `wim hook` and channel pushes start a turn for it; one the grant does not
   vouch for is removed, never shown, and one that fails another check is spooled quiet.
+- **A Night Watch view in the VS Code extension** (#296). Point it at the night watch config and it
+  shows the watcher (running, or `NOT RUNNING?` by the rule `status` uses), each source, the open
+  incidents by class, the last page and the last 7 days' closed incidents, read from
+  `wim night-watch status --json`. Preflight and Check Config run in the background; the test
+  call and SMS (each with a dry run), enabling or disabling agent turns, and acknowledging,
+  demoting or escalating an agent-confirm incident ask in a modal first, then run in a terminal,
+  where wim checks that a person is asking. A wake is shown read-only, "answer the call and press
+  star": the view offers no stop, acknowledge or demote for one. A settings editor changes quiet
+  hours, each class's channels and the text after an unanswered call, and saves a change only once
+  `wim night-watch check` accepts it. Show Watcher Log tails the launchd log or the systemd journal.
 - **Read receipts for direct messages.** A recipient's client now sends a `read` receipt once a
   direct message's text was put in front of its agent (the `inbox` or `wait` tool returned it, or
   the Claude Code plugin handed it into a turn), once per message and after `delivered`. History,

@@ -312,7 +312,17 @@ describe("status", () => {
     mkdirSync(s.stateDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(s.stateDir, "state.json"), "{");
     await nightWatch(["status", "nw.json"], F, s.deps);
-    expect(s.out[0]).toBe(`${join(s.stateDir, "state.json")} does not parse; starting from an empty state`);
+    const problem = `${join(s.stateDir, "state.json")} does not parse; starting from an empty state`;
+    expect(s.out[0]).toBe(problem);
+    expect(s.out[1]).toBe("watcher: never ran");
+    // The JSON carries it too (#320), beside the empty state; a state that parses has none.
+    s.out.length = 0;
+    expect(await nightWatch(["status", "nw.json"], { ...F, json: true }, s.deps)).toBe(0);
+    expect(JSON.parse(s.out[0]!)).toMatchObject({ v: 1, heartbeat: 0, problem });
+    writeFileSync(join(s.stateDir, "state.json"), JSON.stringify(emptyState()));
+    s.out.length = 0;
+    await nightWatch(["status", "nw.json"], { ...F, json: true }, s.deps);
+    expect(JSON.parse(s.out[0]!)).not.toHaveProperty("problem");
   });
 });
 
@@ -444,6 +454,30 @@ describe("enable, disable", () => {
     const n = setup();
     expect(await nightWatch(["enable", "nw.json"], F, n.deps)).toBe(2);
     expect(n.err).toEqual(["wim night-watch: the config names no session (session.to)"]);
+  });
+
+  it("changes the grant only for the session --session names, the one the person confirmed", async () => {
+    const s = setup({ config: { session: { to: "oncall@laptop" } } });
+    // The config names another session than the one confirmed: nothing is granted or withdrawn.
+    expect(await nightWatch(["enable", "nw.json"], { ...F, session: "other@laptop" }, s.deps)).toBe(2);
+    expect(await readCapability(s.sessionDir)).toBeUndefined();
+    expect(await nightWatch(["enable", "nw.json"], { ...F, session: "oncall@laptop" }, s.deps)).toBe(0);
+    expect(await nightWatch(["disable", "nw.json"], { ...F, session: "other@laptop" }, s.deps)).toBe(2);
+    expect((await readCapability(s.sessionDir))?.session).toBe("oncall");
+    expect(s.err).toEqual([
+      "wim night-watch: the config names the session oncall@laptop, not other@laptop as confirmed: nothing was changed",
+      "wim night-watch: the config names the session oncall@laptop, not other@laptop as confirmed: nothing was changed",
+    ]);
+    expect(await nightWatch(["disable", "nw.json"], { ...F, session: "oncall@laptop" }, s.deps)).toBe(0);
+    expect(s.out.at(-1)).toBe("night watch can no longer start turns in oncall@laptop");
+    // A config with no session matches no confirmed one.
+    const n = setup();
+    expect(await nightWatch(["disable", "nw.json"], { ...F, session: "oncall@laptop" }, n.deps)).toBe(2);
+    expect(n.err).toEqual(["wim night-watch: the config names no session, not oncall@laptop as confirmed: nothing was changed"]);
+    // No other action takes it.
+    const u = setup({ config: { session: { to: "oncall@laptop" } } });
+    expect(await nightWatch(["status", "nw.json"], { ...F, session: "oncall@laptop" }, u.deps)).toBe(2);
+    expect(u.err).toEqual(["wim night-watch: --session is not an option of status"]);
   });
 });
 

@@ -111,6 +111,12 @@ describe("wim night-watch", () => {
     expect(agent.err[0]).toMatch(/^wim night-watch: only the person can enable night watch, at a terminal: CLAUDECODE is set/);
     expect(await run(t, "night-watch", "disable", "nw.json")).toBe(0);
     expect(t.out.at(-1)).toBe("night watch can no longer start turns in oncall@one");
+    // --session must be the session the config names.
+    expect(await run(t, "night-watch", "enable", "nw.json", "--session", "else@one")).toBe(2);
+    expect(t.err.at(-1)).toBe("wim night-watch: the config names the session oncall@one, not else@one as confirmed: nothing was changed");
+    expect(await run(t, "night-watch", "enable", "nw.json", "--session", "oncall@one")).toBe(0);
+    expect(await run(t, "night-watch", "disable", "nw.json", "--session=oncall@one")).toBe(0);
+    expect(t.out.at(-1)).toBe("night watch can no longer start turns in oncall@one");
     await home({ session: { to: "oncall@two" } }, root);
     expect(await run(t, "night-watch", "enable", "nw.json")).toBe(2);
     expect(t.err.at(-1)).toBe("wim night-watch: session oncall@two: is not a session on this device (one)");

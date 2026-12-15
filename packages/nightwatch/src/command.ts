@@ -33,7 +33,7 @@ export const NIGHT_WATCH_USAGE = [
   "wim night-watch check <config.json> [--alerts <file.json>]",
   "wim night-watch status <config.json> [--json]",
   "wim night-watch escalate|demote|ack <config.json> <id>",
-  "wim night-watch enable|disable <config.json>",
+  "wim night-watch enable|disable <config.json> [--session <name@device>]",
   "wim night-watch units <config.json> --launchd|--systemd",
   "wim night-watch service install <config.json> [--dry-run] [--wim <path>]",
   "wim night-watch service uninstall [--dry-run]",
@@ -56,6 +56,8 @@ export type NightWatchFlags = {
   alerts?: string;
   launchd?: boolean;
   systemd?: boolean;
+  /** enable and disable: the session the person confirmed; the grant changes only if the config names it. */
+  session?: string;
   /** The standalone wim a service runs (`service install --wim`). */
   wim?: string;
 };
@@ -152,7 +154,7 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
         return await status(config, flags, deps);
       case "enable":
       case "disable":
-        return await grant(action, config, deps);
+        return await grant(action, config, flags, deps);
       case "units":
         return units(abs, flags, deps);
       default:
@@ -191,8 +193,8 @@ function checkUsage(positional: readonly string[], flags: NightWatchFlags): Acti
     escalate: [],
     demote: [],
     ack: [],
-    enable: [],
-    disable: [],
+    enable: ["session"],
+    disable: ["session"],
     units: ["launchd", "systemd"],
   };
   onlyFlags(flags, allowed[action], action);
@@ -497,7 +499,9 @@ async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDe
   const stateDir = await stateDirOf(config, deps);
   const { state, problem } = await readState(stateDir);
   if (flags.json === true) {
-    deps.out(JSON.stringify(state));
+    // The state as the watcher keeps it, and why it is empty when the file does not parse, so a
+    // broken state file does not read as a watcher that never ran.
+    deps.out(JSON.stringify(problem === undefined ? state : { ...state, problem }));
     return 0;
   }
   if (problem !== undefined) deps.out(problem);
@@ -531,7 +535,13 @@ async function decide(action: DecisionAction, id: string, config: Config, deps: 
   return 0;
 }
 
-async function grant(action: "enable" | "disable", config: Config, deps: NightWatchDeps): Promise<number> {
+async function grant(action: "enable" | "disable", config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  // The config read here may have changed since the person confirmed a session (the VS Code view
+  // asks before it runs this): then nothing changes, rather than another session's grant.
+  const to = config.session?.to;
+  if (flags.session !== undefined && flags.session !== to) {
+    throw new Refused(`the config names ${to === undefined ? "no session" : `the session ${to}`}, not ${flags.session} as confirmed: nothing was changed`);
+  }
   const { dir, name, address } = await localSession(config, deps);
   if (action === "disable") {
     deps.out((await disable(dir)) ? `night watch can no longer start turns in ${address}` : `night watch was not enabled for ${address}`);

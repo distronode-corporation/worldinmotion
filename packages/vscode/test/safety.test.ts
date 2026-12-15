@@ -55,18 +55,26 @@ describe("manifest", () => {
 
   it("has welcome content that is static text, whose only links run this extension's own setup commands", () => {
     const welcome = manifest.contributes.viewsWelcome;
-    expect(welcome.map((w) => [w.view, w.when])).toEqual([["worldinmotion.mesh", "worldinmotion.state == 'setup'"]]);
-    const contents = welcome[0]!.contents;
-    // Links are Markdown in this one place, which VS Code renders from the manifest; nothing in
-    // src can change it, and it holds no placeholder a value could fill.
-    const links = [...contents.matchAll(/\[([^\]]*)\]\(([^)]*)\)/g)].map((m) => [m[1], m[2]]);
-    expect(links).toEqual([
-      ["Create a Mesh", "command:worldinmotion.createMesh"],
-      ["Join with a Code", "command:worldinmotion.joinMesh"],
+    expect(welcome.map((w) => [w.view, w.when])).toEqual([
+      ["worldinmotion.mesh", "worldinmotion.state == 'setup'"],
+      ["worldinmotion.nightWatch", "!worldinmotion.nightWatch.configured"],
     ]);
+    const expected = [
+      [
+        ["Create a Mesh", "command:worldinmotion.createMesh"],
+        ["Join with a Code", "command:worldinmotion.joinMesh"],
+      ],
+      [["Choose Config", "command:worldinmotion.nightWatch.chooseConfig"]],
+    ];
     const registered = new Set(manifest.contributes.commands.map((c) => c.command));
-    for (const [, target] of links) expect(registered.has(target!.slice("command:".length))).toBe(true);
-    expect(contents.replace(/\[[^\]]*\]\([^)]*\)/g, "")).not.toMatch(/[[\]()<>`$%{}]|https?:|command:/);
+    for (const [i, { contents }] of welcome.entries()) {
+      // Links are Markdown in this one place, which VS Code renders from the manifest; nothing in
+      // src can change it, and it holds no placeholder a value could fill.
+      const links = [...contents.matchAll(/\[([^\]]*)\]\(([^)]*)\)/g)].map((m) => [m[1], m[2]]);
+      expect(links).toEqual(expected[i]);
+      for (const [, target] of links) expect(registered.has(target!.slice("command:".length))).toBe(true);
+      expect(contents.replace(/\[[^\]]*\]\([^)]*\)/g, "")).not.toMatch(/[[\]()<>`$%{}]|https?:|command:/);
+    }
   });
 
   it("offers trust, untrust and resume only on a node the person clicked", () => {
