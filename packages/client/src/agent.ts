@@ -495,6 +495,10 @@ export class Signer {
       }
       if (base.signed.length >= CI_RULES_MAX) throw new AgentError("refused", `this device already has ${CI_RULES_MAX} CI rules you approved: remove one first`);
       if (base.signed.some((r) => ruleKey(r) === ruleKey(rule))) throw new AgentError("refused", "this CI rule is already allowed: nothing to sign");
+      // A rule is removed and pinned by its id, so a new rule's id must be new to the file: a reused
+      // one would make a later remove or pin of one rule act on another. The asker mints it (its
+      // preview and the events process's answer name it), so a reused one is refused, not replaced.
+      if ([...base.signed, ...base.unsigned].some((r) => r.id === rule.id)) throw new AgentError("refused", "a CI rule in the file already has this rule's id: nothing to sign");
       const again = base.unsigned.some((r) => ruleKey(r) === ruleKey(rule));
       const others = base.unsigned.filter((r) => ruleKey(r) !== ruleKey(rule)).length;
       rules = [...base.signed, rule];

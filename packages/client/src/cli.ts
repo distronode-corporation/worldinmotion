@@ -13,7 +13,7 @@ import { loadConfig as loadBotConfig, runBot } from "@worldinmotion/bot";
 import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, requireTlsBeyondLoopback, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
 import { abortableSleep, nightWatch, NIGHT_WATCH_USAGE, watchDir, type LocalSession, type RunProgram } from "@worldinmotion/nightwatch";
 import { loadConfig as loadCiConfig, runCi } from "@worldinmotion/ci";
-import { b64u, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
+import { b64u, deviceIdFromSignPub, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { basename, join as pathJoin, resolve as pathResolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -57,7 +57,7 @@ import { RECOVERY_TITLE, runSetup, STORED_PROMPT, type ToolRun } from "./setup.t
 import { ACP_AGENTS, acpAgent, findLaunch, onPath, setupAgents, whichPath } from "./agentsetup.ts";
 import { delay, runHosted, startAcpAgent, type AgentProcess } from "./run.ts";
 import { npxSetup, type Relaunch } from "./npxsetup.ts";
-import { loadCiRules, pinRule, signedChange, updateCiRules, updateCiRulesFile, type CiPins, type CiRule } from "./cirules.ts";
+import { allRules, loadCiRules, pinRule, readCiRulesFile, signedBase, signedChange, updateCiRules, updateCiRulesFile, type CiPins, type CiRule } from "./cirules.ts";
 import { bakedDsn, CRASH_REPORTS_FILE, CrashReporter, forcedOff, readConsent } from "./crash.ts";
 import { droppedCount, droppedLine, droppedPath, LEGACY_BOXES_FILE, legacyBoxesLine, refusesLegacy, setLegacyBoxes } from "./legacyboxes.ts";
 import { EXPIRED_COUNT_FILE, expiredCounts, expiredStatusLine } from "./expired.ts";
@@ -2235,9 +2235,16 @@ async function decideOne(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
   // A CI notice held because its rule had no ids yet: approving it pins them (SPEC section 18).
   const pins = action === "approve" ? rows[0]!.ci?.pins : undefined;
   // Refused before the prompt when it cannot pin, and pinned after it on the rules as they are
-  // then (another terminal may have removed or pinned the rule meanwhile).
-  const rules = pins === undefined ? undefined : await loadCiRules(files.ciRulesPath);
-  const refusal = rules === undefined ? undefined : pinRefusal(rules, rows[0]!.ci!.rule, pins!);
+  // then (another terminal may have removed or pinned the rule meanwhile). With the keys in the
+  // signer, only the rules it signed can be pinned: the signer refuses any other.
+  const signer = pins === undefined ? undefined : await signerRef(ctx);
+  const file = pins === undefined ? undefined : await readCiRulesFile(files.ciRulesPath);
+  const rules = pins === undefined ? undefined : signer === undefined ? allRules(file) : signedBase(file, { signPub: signer.signPub, device: deviceIdFromSignPub(signer.signPub), mesh: (await files.loadConfig()).mesh }).signed;
+  const ruleId = rows[0]!.ci?.rule;
+  if (signer !== undefined && !rules!.some((r) => r.id === ruleId) && allRules(file).some((r) => r.id === ruleId)) {
+    throw new SetupError(`held CI notice ${arg}: its rule is not approved in the signer yet, so approving this notice cannot pin its ids. Refuse it (wim held refuse ${arg}) and approve the rule again (wim ci list, then wim ci approve <n>): the next notice comes under the approved rule.`);
+  }
+  const refusal = rules === undefined ? undefined : pinRefusal(rules, ruleId!, pins!);
   if (refusal !== undefined) throw refusal;
   const details = heldDetails(rows, await files.loadConfig(), all, rules);
   // A peer's breaker hold also offers to resume its device: approving one item leaves the pause on.
@@ -2246,7 +2253,6 @@ async function decideOne(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
   if (!(await confirmed(ctx, details, question))) return 1;
   // With the keys in the signer, the pin is a change to the signed rules: the signer shows it with
   // the decision and signs both, and the rules it signed are written before the notice goes.
-  const signer = pins === undefined ? undefined : await signerRef(ctx);
   if (signer !== undefined) {
     const code = decisionCode();
     ctx.io.out("Confirm it in the signer too: its dialog, or the terminal it runs in.");

@@ -69,7 +69,9 @@ const gitlabRule = z.strictObject({
 });
 
 const ruleSchema = z.discriminatedUnion("via", [githubRule, gitlabRule]);
-const rulesList = z.array(ruleSchema).max(CI_RULES_MAX);
+/** Whether no two of `rules` share an id: a rule is removed and pinned by its id. */
+const uniqueIds = (rules: readonly { id: string }[]): boolean => new Set(rules.map((r) => r.id)).size === rules.length;
+const rulesList = z.array(ruleSchema).max(CI_RULES_MAX).refine(uniqueIds);
 const plainSchema = z.strictObject({ v: z.literal(1), rules: rulesList });
 /** Who signed a version 2 file's `rules`, and when: the signature is over these with the rules. */
 const signatureSchema = z.strictObject({
@@ -79,7 +81,7 @@ const signatureSchema = z.strictObject({
   n: z.string().refine(isUlid, "expected a ULID"),
   sig: z.string().max(200),
 });
-const signedSchema = z.strictObject({ v: z.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() });
+const signedSchema = z.strictObject({ v: z.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() }).refine((f) => uniqueIds([...f.rules, ...(f.unsigned ?? [])]));
 const fileSchema = z.union([plainSchema, signedSchema]);
 
 export type GithubRule = z.infer<typeof githubRule>;

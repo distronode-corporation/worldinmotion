@@ -96544,7 +96544,8 @@ var gitlabRule = external_exports.strictObject({
   pins: external_exports.strictObject({ projectId: id, namespaceId: id }).optional()
 });
 var ruleSchema = external_exports.discriminatedUnion("via", [githubRule, gitlabRule]);
-var rulesList = external_exports.array(ruleSchema).max(CI_RULES_MAX);
+var uniqueIds = (rules) => new Set(rules.map((r6) => r6.id)).size === rules.length;
+var rulesList = external_exports.array(ruleSchema).max(CI_RULES_MAX).refine(uniqueIds);
 var plainSchema = external_exports.strictObject({ v: external_exports.literal(1), rules: rulesList });
 var signatureSchema = external_exports.strictObject({
   device: external_exports.string().refine(isId22, "expected a device id"),
@@ -96553,7 +96554,7 @@ var signatureSchema = external_exports.strictObject({
   n: external_exports.string().refine(isUlid, "expected a ULID"),
   sig: external_exports.string().max(200)
 });
-var signedSchema = external_exports.strictObject({ v: external_exports.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() });
+var signedSchema = external_exports.strictObject({ v: external_exports.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() }).refine((f7) => uniqueIds([...f7.rules, ...f7.unsigned ?? []]));
 var fileSchema2 = external_exports.union([plainSchema, signedSchema]);
 function checkRule(rule) {
   const parsed2 = ruleSchema.safeParse(rule);
@@ -137546,6 +137547,7 @@ var Signer = class {
       }
       if (base2.signed.length >= CI_RULES_MAX) throw new AgentError("refused", `this device already has ${CI_RULES_MAX} CI rules you approved: remove one first`);
       if (base2.signed.some((r6) => ruleKey(r6) === ruleKey(rule))) throw new AgentError("refused", "this CI rule is already allowed: nothing to sign");
+      if ([...base2.signed, ...base2.unsigned].some((r6) => r6.id === rule.id)) throw new AgentError("refused", "a CI rule in the file already has this rule's id: nothing to sign");
       const again = base2.unsigned.some((r6) => ruleKey(r6) === ruleKey(rule));
       const others = base2.unsigned.filter((r6) => ruleKey(r6) !== ruleKey(rule)).length;
       rules = [...base2.signed, rule];
@@ -152064,14 +152066,19 @@ async function decideOne(ctx, files, action, arg, all) {
   if (rows.length === 0) throw new SetupError(`no held message ${arg}`);
   const question = action === "approve" ? `Approve it, delivering it to ${heldFor(rows)}?` : "Refuse it? It is dropped, never delivered.";
   const pins = action === "approve" ? rows[0].ci?.pins : void 0;
-  const rules = pins === void 0 ? void 0 : await loadCiRules(files.ciRulesPath);
-  const refusal3 = rules === void 0 ? void 0 : pinRefusal(rules, rows[0].ci.rule, pins);
+  const signer = pins === void 0 ? void 0 : await signerRef(ctx);
+  const file2 = pins === void 0 ? void 0 : await readCiRulesFile(files.ciRulesPath);
+  const rules = pins === void 0 ? void 0 : signer === void 0 ? allRules(file2) : signedBase(file2, { signPub: signer.signPub, device: deviceIdFromSignPub(signer.signPub), mesh: (await files.loadConfig()).mesh }).signed;
+  const ruleId2 = rows[0].ci?.rule;
+  if (signer !== void 0 && !rules.some((r6) => r6.id === ruleId2) && allRules(file2).some((r6) => r6.id === ruleId2)) {
+    throw new SetupError(`held CI notice ${arg}: its rule is not approved in the signer yet, so approving this notice cannot pin its ids. Refuse it (wim held refuse ${arg}) and approve the rule again (wim ci list, then wim ci approve <n>): the next notice comes under the approved rule.`);
+  }
+  const refusal3 = rules === void 0 ? void 0 : pinRefusal(rules, ruleId2, pins);
   if (refusal3 !== void 0) throw refusal3;
   const details = heldDetails(rows, await files.loadConfig(), all, rules);
   const resumable = action === "approve" && rows[0].reason === "breaker" && rows[0].ci === void 0;
   if (resumable) return approveOrResume(ctx, files, rows, all, details, question);
   if (!await confirmed(ctx, details, question)) return 1;
-  const signer = pins === void 0 ? void 0 : await signerRef(ctx);
   if (signer !== void 0) {
     const code2 = decisionCode();
     ctx.io.out("Confirm it in the signer too: its dialog, or the terminal it runs in.");

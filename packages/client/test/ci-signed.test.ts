@@ -126,6 +126,11 @@ describe("a CI rules file", () => {
     for (const text of ["nope", JSON.stringify({ v: 3, rules: [] }), JSON.stringify({ ...signed, extra: 1 }), JSON.stringify({ v: 1, rules: [a], signed: signed.signed }), JSON.stringify({ ...signed, signed: { ...signed.signed, device: "x" } })]) {
       expect(() => parseCiRulesFile("f", text)).toThrow("f: not a valid CI rules file");
     }
+    // Two rules with one id: a remove or a pin of one would act on the other.
+    const b = gitlab({ id: a.id });
+    for (const text of [JSON.stringify({ v: 1, rules: [a, b] }), JSON.stringify({ ...signedFile(keys, mesh, [a, b]) }), JSON.stringify(signedFile(keys, mesh, [a], [b]))]) {
+      expect(() => parseCiRulesFile("f", text)).toThrow("f: not a valid CI rules file");
+    }
     expect(isCiRuleId(a.id)).toBe(true);
     expect(isCiRuleId("../x")).toBe(false);
   });
@@ -254,6 +259,11 @@ describe("the signer, asked to change the CI rules", () => {
     await expect(ask({ verdict: "ci-allow", rule: { ...rule, id: ulid() } })).rejects.toThrow(`${CI_NEEDS_SIGNER}: this CI rule is already allowed: nothing to sign`);
     await expect(ask({ verdict: "ci-allow", rule: { ...rule, repo: "Not A Repo" } })).rejects.toThrow(/decide: invalid CI rule: repo/);
     await expect(ask({ verdict: "ci-allow" })).rejects.toThrow("decide: a ci-allow names its rule");
+    // Another rule under an id the file already holds, signed or not.
+    const held = (await readCiRulesFile(w.files.ciRulesPath)) as Extract<CiRulesFile, { v: 2 }>;
+    for (const id of [rule.id, held.unsigned![0]!.id]) {
+      await expect(ask({ verdict: "ci-allow", rule: github({ id, repo: "octo/other" }) })).rejects.toThrow("a CI rule in the file already has this rule's id: nothing to sign");
+    }
     await expect(ask({ verdict: "ci-remove", ruleId: ulid() })).rejects.toThrow("no CI rule you approved here has that id: nothing to sign");
     // An unsigned rule's id is not one it signed either.
     const unsigned = (await readCiRulesFile(w.files.ciRulesPath)) as Extract<CiRulesFile, { v: 2 }>;
@@ -411,6 +421,28 @@ describe("wim ci, with the keys in the signer", () => {
     expect(fetched.some((u) => u.endsWith("/v1/info"))).toBe(true);
     expect(said(yes)).toContain("Warning: whether this device's relay checks ref patterns could not be checked");
     expect((await honoured(w)).honoured).toEqual([expect.objectContaining({ repo: "octo/deploys", ref: "refs/tags/v*", pins: { repositoryId: "74", ownerId: "65" } })]);
+  });
+
+  it("refuses before asking to pin a notice whose rule the signer has not approved, and says what to do", async () => {
+    const w = await signerWorld();
+    const unsigned = github();
+    await saveCiRules(w.files.ciRulesPath, [unsigned], FS);
+    const box = new HeldBox(new SessionFiles(w.files, ulid(), FS).heldDir, FS);
+    await fs.mkdir(box.dir, { recursive: true });
+    const pins = { repositoryId: "74", ownerId: "65" };
+    const notice = heldNotice({ rule: unsigned.id, pins });
+    const stray = heldNotice({ rule: ulid(), pins });
+    await box.add(notice);
+    await box.add(stray);
+    const t = term(w.d.root, w.relay);
+    expect(await run(t, "held", "approve", notice.id)).toBe(1);
+    expect(said(t)).toContain(`held CI notice ${notice.id}: its rule is not approved in the signer yet, so approving this notice cannot pin its ids. Refuse it (wim held refuse ${notice.id}) and approve the rule again (wim ci list, then wim ci approve <n>): the next notice comes under the approved rule.`);
+    // A rule that is gone altogether is refused as before.
+    const g = term(w.d.root, w.relay);
+    expect(await run(g, "held", "approve", stray.id)).toBe(1);
+    expect(said(g)).toContain("the rule this notice matched was removed");
+    expect(w.answers.said).toEqual([]);
+    expect((await listAllHeld(w.files, FS)).map((r) => r.id).sort()).toEqual([notice.id, stray.id].sort());
   });
 
   it("says so when a held notice was decided elsewhere while the signer was asked", async () => {
