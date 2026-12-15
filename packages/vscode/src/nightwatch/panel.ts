@@ -361,7 +361,14 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
 
   /** Opens a person-only action's terminal; its outcome is said again, and the view read, when it closes. */
   private openTerminal(name: string, args: string[], pending: Pending): void {
-    const t = this.d.terminal(name, args);
+    let t: vscode.Terminal;
+    try {
+      t = this.d.terminal(name, args);
+    } catch (e) {
+      // An action the Windows wrapper cannot carry exactly (winhold.ts) is refused, not mangled.
+      void vscode.window.showErrorMessage(notice(`worldinmotion: ${pending.what} was not started: ${(e as Error).message}`));
+      return;
+    }
     this.terminals.set(t, pending);
   }
 

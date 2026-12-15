@@ -10,6 +10,7 @@ import { basename, dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WAKE_NOTE } from "../src/nightwatch/model.ts";
 import { CONFIGURED, HISTORY_MAX, NightWatchPanel, type NwNode, type PanelDeps } from "../src/nightwatch/panel.ts";
+import { WindowsArgRefused } from "../src/nightwatch/winhold.ts";
 import { MAX_SECRET_SOURCES, preflightTimeoutMs, RUN_TIMEOUT_MS, type RunResult } from "../src/nightwatch/run.ts";
 import { fake, FakeTerminal, TreeItem, Uri } from "./fake-vscode.ts";
 import { flush, NOW as T, rawIncident, stateText } from "./helpers.ts";
@@ -518,6 +519,19 @@ describe("reading again", () => {
     w.deps.configPath = path;
     await w.panel.refresh();
     expect(w.runs.length).toBe(1);
+  });
+});
+
+describe("an action Windows cannot carry exactly (#324)", () => {
+  it("is refused with the reason, and no terminal is opened or awaited", async () => {
+    const w = world();
+    w.deps.terminal = () => {
+      throw new WindowsArgRefused("an argument holds a NUL character, which a Windows command line cannot carry");
+    };
+    fake.state.messageAnswers.push("Enable");
+    await w.panel.grant(true);
+    expect(fake.state.messages.at(-1)).toMatchObject({ level: "error", message: "worldinmotion: night watch enable was not started: an argument holds a NUL character, which a Windows command line cannot carry" });
+    expect(w.terminals).toEqual([]);
   });
 });
 

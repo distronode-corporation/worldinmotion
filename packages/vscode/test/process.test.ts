@@ -422,7 +422,7 @@ describe("night watch commands", () => {
     });
   });
 
-  it("runs a person-only action in a terminal held open under /bin/sh until Enter, except on Windows", () => {
+  it("runs a person-only action in a terminal held open until Enter: /bin/sh, or PowerShell on Windows", () => {
     expect(nightWatchTerminal({ ...base, platform: "linux" }, "nw", ["enable", "/h/nw.json"])).toEqual({
       name: "nw",
       shellPath: "/bin/sh",
@@ -430,7 +430,11 @@ describe("night watch commands", () => {
       env: { ELECTRON_RUN_AS_NODE: "1" },
       cwd: "/h",
     });
-    expect(nightWatchTerminal({ ...base, platform: "win32", wimPath: "C:\\wim.exe" }, "nw", ["enable", "c.json"])).toMatchObject({ shellPath: "C:\\wim.exe", shellArgs: ["night-watch", "enable", "c.json"] });
+    // Windows has its own wrapper (nightwatch-winhold.test.ts): the client goes in its variable, not the argv.
+    expect(nightWatchTerminal({ ...base, platform: "win32", wimPath: "C:\\wim.exe" }, "nw", ["enable", "c.json"])).toMatchObject({
+      shellPath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      env: { WIM_NIGHT_WATCH_RUN: JSON.stringify({ file: "C:\\wim.exe", commandLine: "night-watch enable c.json" }) },
+    });
   });
 
   it.skipIf(process.platform === "win32")("keeps the exit code, says it, and waits for Enter before the terminal closes", () => {

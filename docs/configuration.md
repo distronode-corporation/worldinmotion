@@ -36,6 +36,7 @@ set the same `WIM_HOME` (and `CLAUDE_CONFIG_DIR`, when you use one) in both.
 | `WIM_DEBUG` | `1`: more on stderr: full relay URLs, why `wim hook` did or did not wake an agent, a hosted agent's own stderr under `wim run` | off |
 | `WIM_NO_CRASH_REPORTS` | set and not empty: no crash report is sent, whatever `wim crash-reports` says ([Crash reports](crash-reports.md)) | unset |
 | `DO_NOT_TRACK` | set to anything but `0`: the same as `WIM_NO_CRASH_REPORTS` | unset |
+| `WIM_NIGHT_WATCH_RUN` | not for you to set: on Windows the VS Code extension passes a night watch action to the PowerShell wrapper that keeps its terminal open in this variable, as JSON, and the wrapper removes it before the client starts | unset |
 | `CLAUDE_CONFIG_DIR` | read to choose a per-profile state directory (above) | unset |
 
 Set the variables for `wim mcp` in the agent's MCP server `env` block, not only in your shell:

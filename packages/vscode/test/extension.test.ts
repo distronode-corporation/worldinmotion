@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activate, days, deactivate, NOT_MINE_KEY, RECOVERY_LOST, settings, SETUP_HINT, type TestApi } from "../src/extension.ts";
 import { ExtensionMode, fake, FakeTerminal, Position, Selection, TextDocument, Uri } from "./fake-vscode.ts";
+import { quoteWindowsArg } from "../src/nightwatch/winhold.ts";
 import { threadUri } from "../src/thread.ts";
 import { flush } from "./helpers.ts";
 
@@ -668,10 +669,13 @@ describe("the Night Watch view", () => {
     fake.state.messageAnswers.push("Dry Run", "Send the Test SMS", "Enable", "Disable", "Acknowledge", "Demote", "Escalate");
     await fake.run("worldinmotion.nightWatch.testCall");
     const t = fake.state.terminals[0]!;
-    // Off Windows it runs under /bin/sh, which keeps the terminal open until Enter.
+    // It runs under a wrapper that keeps the terminal open until Enter: /bin/sh, or on Windows
+    // PowerShell with the command in one variable (nightwatch/winhold.ts).
     const win = process.platform === "win32";
     const wim = [process.execPath, FIXTURE, "night-watch", "test-call", config, "--dry-run"];
-    expect(t.options).toMatchObject({ name: "worldinmotion night watch test-call", shellPath: win ? wim[0] : "/bin/sh", shellArgs: win ? wim.slice(1) : ["-c", expect.stringContaining("read -r _"), "wim", ...wim], cwd: homedir() });
+    const winRun = (o: { env: Record<string, string | null> }): { file: string; commandLine: string } => JSON.parse(o.env["WIM_NIGHT_WATCH_RUN"]!) as { file: string; commandLine: string };
+    if (win) expect(winRun(t.options)).toEqual({ file: wim[0], commandLine: wim.slice(1).map(quoteWindowsArg).join(" ") });
+    expect(t.options).toMatchObject({ name: "worldinmotion night watch test-call", shellPath: win ? expect.stringMatching(/powershell\.exe$/) : "/bin/sh", shellArgs: win ? expect.arrayContaining(["-EncodedCommand"]) : ["-c", expect.stringContaining("read -r _"), "wim", ...wim], cwd: homedir() });
     expect(t.shown).toBe(1);
     await fake.run("worldinmotion.nightWatch.testSms");
     await fake.run("worldinmotion.nightWatch.enable");
@@ -682,7 +686,8 @@ describe("the Night Watch view", () => {
     await fake.run("worldinmotion.nightWatch.escalate", confirm);
     // A wake's node is refused by every decision command.
     await fake.run("worldinmotion.nightWatch.ack", view.provider.getChildren(wakeGroup)[0]!);
-    expect(fake.state.terminals.map((x) => x.options.shellArgs.slice(win ? 2 : 6))).toEqual([
+    // The action's own arguments, after the client and its script (on Windows, in its command line).
+    const actions = [
       ["test-call", config, "--dry-run"],
       ["test-sms", config],
       ["enable", config],
@@ -690,7 +695,10 @@ describe("the Night Watch view", () => {
       ["ack", config, "bbbbbbbbbb"],
       ["demote", config, "bbbbbbbbbb"],
       ["escalate", config, "bbbbbbbbbb"],
-    ]);
+    ];
+    expect(fake.state.terminals.map((x) => (win ? winRun(x.options).commandLine : x.options.shellArgs.slice(6)))).toEqual(
+      actions.map((a) => (win ? [FIXTURE, "night-watch", ...a].map(quoteWindowsArg).join(" ") : a)),
+    );
     // Its close says the outcome and reads the status again.
     const reads = statuses();
     fake.closeTerminal(t, 0);

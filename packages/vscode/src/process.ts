@@ -9,6 +9,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { NAME_RE } from "./display.ts";
+import { windowsHoldOpen } from "./nightwatch/winhold.ts";
 import { parseLine, type WimEvent } from "./protocol.ts";
 
 /** The parts of a ChildProcess this module uses. */
@@ -359,12 +360,17 @@ export function nightWatchCommand(o: ClientOptions & { cwd: string }, rest: stri
  * The integrated terminal for a person-only `wim night-watch` action (enable, disable, a test
  * call or SMS, a decision), with the same client as `wim events`. The client decides there, at
  * the person's own terminal, whether the action is the person's. VS Code closes a terminal as
- * soon as its process exits, so off Windows it runs under `/bin/sh`, which prints the exit code
- * and waits for Enter: the person reads what the client said before it goes.
+ * soon as its process exits, so it runs under a wrapper that prints the exit code and waits for
+ * Enter: `/bin/sh` with HOLD_OPEN, or on Windows PowerShell with a fixed script that gets the
+ * command only through an environment variable (nightwatch/winhold.ts; it throws
+ * WindowsArgRefused for an argument Windows cannot carry exactly).
  */
 export function nightWatchTerminal(o: ClientOptions & { cwd: string; platform: NodeJS.Platform }, name: string, rest: string[]): TerminalSpec {
   const t = clientTerminal(o, name, ["night-watch", ...rest]);
-  if (o.platform === "win32") return t;
+  if (o.platform === "win32") {
+    const w = windowsHoldOpen(t.shellPath, t.shellArgs, o.env["SystemRoot"]);
+    return { ...t, shellPath: w.shellPath, shellArgs: w.shellArgs, env: { ...t.env, ...w.env } };
+  }
   return { ...t, shellPath: "/bin/sh", shellArgs: ["-c", HOLD_OPEN, "wim", t.shellPath, ...t.shellArgs] };
 }
 
