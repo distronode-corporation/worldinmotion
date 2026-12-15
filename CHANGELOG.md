@@ -208,6 +208,10 @@ body line with a bracket.
 
 ### Maintenance
 
+- **The internal `@worldinmotion/*` workspace packages are `"private": true`**, so npm will not
+  publish one: their `bin` entries point at TypeScript sources, which Node does not run from
+  `node_modules`. Nothing published changes: the release publishes only the `worldinmotion`
+  package (`packaging/npm`). Closes #314.
 - **A regression test for received file names**: a file whose sender named it with zero-width,
   BOM, bidi, C0, C1, tag or lone-surrogate characters, or in NFC or NFD form, is saved under the
   message id and only `[A-Za-z0-9._-]`, as the file system lists it. This already held on main
