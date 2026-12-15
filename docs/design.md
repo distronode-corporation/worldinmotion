@@ -67,6 +67,14 @@ $WIM_HOME/
     peer-prekeys.json          the newest verified prekey of each peer device (public, a cache)
     forgotten.json             sessions the person forgot on this device: a local hide-list, never a
                                revocation (Forgetting a session or a device)
+    ci-rules.json        0600  the person's CI sender rules (SPEC section 18): `{ v: 1, rules }`, or,
+                               written by the signer, `{ v: 2, rules, signed, unsigned? }`, whose
+                               `rules` the device key signed once the person confirmed the change in
+                               the signer; with the keys in the signer only those count. Locked writes
+    ci-rules.1x-backup.json 0600  the version 1 file as it was when the first signed write replaced it,
+                               kept for going back to 1.x; no client reads it. Never written over:
+                               a later one is ci-rules.1x-backup-1.json, and so on (SPEC section 18)
+    ci-jwks.json         0600  the CI providers' public keys this device fetched, with when (a cache)
     sessions/<sid>/
       session.json             name, kind, resume secret (0600), cursor, rooms
       spool/                   inbound items for the agent (see below)

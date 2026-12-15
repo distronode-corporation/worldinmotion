@@ -241,6 +241,11 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
     return { acknowledged: false, attempts, outcomes };
   }
   halt(deps);
+  // Closed after the last attempt ended (acknowledged elsewhere, or resolved at its source): not "not acknowledged".
+  if (deps.stopped !== undefined && (await deps.stopped())) {
+    log(`not acknowledged after ${attempts} attempts, but everything on the page was closed meanwhile; no final SMS`);
+    return { acknowledged: false, stopped: true, attempts, outcomes };
+  }
   try {
     const sms = await deps.provider.sendSms(req.to, req.smsFrom, finalSmsBody(req.message, req.summary, attempts));
     log(`not acknowledged after ${attempts} attempts; final SMS ${sms.id} (${sms.status})`);

@@ -307,7 +307,7 @@ async function perform(action: string, config: Config, flags: NightWatchFlags, d
   const call = { ...phone.call, attempts: flags.attempts === undefined ? TEST_CALL_ATTEMPTS : Number(flags.attempts) };
   const summary = sanitizeSummary(flags.summary ?? TEST_CALL_SUMMARY);
   if (flags.dryRun) {
-    log(`dry run: ${call.attempts} attempts, one every ${call.intervalSeconds}s (start to start), ring ${call.ringSeconds}s, answering machine detection up to ${call.amdTimeoutSeconds}s, star within ${call.pressWindowSeconds}s of the answer`);
+    log(`dry run: ${call.attempts} attempts, one every ${call.intervalSeconds}s (start to start), ring ${call.ringSeconds}s, no answering machine detection, star within ${call.pressWindowSeconds}s of the answer`);
     log(`dry run: final SMS ${call.finalSms ? `from ${smsFrom} if no attempt is acknowledged` : "off"}`);
     log("dry run: the TwiML of attempt 1:");
     deps.out(buildTwiml(message, summary, conferenceName(1, deps.now())));

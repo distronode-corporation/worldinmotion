@@ -17,7 +17,7 @@ import { noFollow, openNoFollow } from "../src/fsx.ts";
 import { parseEntry } from "../src/history.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles } from "../src/session.ts";
-import { FS, makeMesh, RelayHarness, scratch, sessionOpts, sleep, until, type TestDevice } from "./helpers.ts";
+import { FS, makeMesh, RelayHarness, scratch, sessionOpts, sleep, until, type TestDevice, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -32,7 +32,7 @@ async function start(d: TestDevice, mesh: string, relay: RelayHarness) {
   const stop = new AbortController();
   const files = new MeshFiles(d.home.meshDir(mesh), FS);
   const session = await MeshSession.open({ ...sessionOpts(d, mesh, relay, { name: "vscode", kind: "vscode" }), sessionKey: "events:vscode" });
-  const running = runEvents({ session, mesh: files, env: FS, device: d.device, version: "test", write: (l) => void lines.push(JSON.parse(l) as Line), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 1000 });
+  const running = runEvents({ fetch: OFFLINE, session, mesh: files, env: FS, device: d.device, version: "test", write: (l) => void lines.push(JSON.parse(l) as Line), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 1000 });
   cleanup.push(async () => {
     stop.abort();
     await running;

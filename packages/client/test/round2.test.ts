@@ -38,7 +38,7 @@ describe("help", () => {
       "wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]",
       "wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]",
       "wim ci allow ... --tag 'v*' | --ref 'release/*': a pattern, one * at the end, quoted",
-      "wim ci list | wim ci remove <n>",
+      "wim ci list | wim ci remove <n> | wim ci approve <n> (with the signer: approve again a rule it has not approved)",
       "wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]",
     ]);
     expect(commandUsage("recover")).toMatch(/^wim recover <code>/);

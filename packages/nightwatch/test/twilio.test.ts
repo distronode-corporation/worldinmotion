@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { ProviderError } from "../src/escalate.ts";
-import { buildTwiml, conferenceName, credentialProblem, escapeXml, TWILIO_API, TWILIO_MAX_BODY, TwilioProvider, TWIML_MAX } from "../src/twilio.ts";
+import { buildTwiml, conferenceName, credentialProblem, escapeXml, FALLBACK_LINE, TWILIO_API, TWILIO_MAX_BODY, TwilioProvider, TWIML_MAX } from "../src/twilio.ts";
 import { ACCOUNT, FAKE_FROM, FAKE_TO, fakeFetch, KEY_SECRET, KEY_SID } from "./helpers.ts";
 
 const CREDS = { accountSid: ACCOUNT, keySid: KEY_SID, keySecret: KEY_SECRET };
@@ -22,11 +22,26 @@ describe("TwiML", () => {
   it("says the message twice, asks for star and holds the line in the attempt's conference", () => {
     const xml = buildTwiml("Alert.", "disk full", "wake-1");
     expect(xml).toBe(
-      '<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="2"/><Say loop="2">Alert. disk full</Say>' +
+      '<?xml version="1.0" encoding="UTF-8"?><Response><Say loop="2">Alert. disk full</Say>' +
         "<Say>Press star to acknowledge. If you do not press star, this call will repeat.</Say>" +
         '<Dial hangupOnStar="true"><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">wake-1</Conference></Dial>' +
         '<Say loop="2">Acknowledged. Get to a computer now.</Say><Hangup/></Response>',
     );
+  });
+
+  it("is audible: the first verb speaks non-empty text, with nothing silent ahead of it (regression: 2026-12-15 silent wake calls)", () => {
+    for (const [message, summary, spoken] of [
+      ["Night watch alert. Get to a computer.", "PostgresFatal.", "Night watch alert. Get to a computer. PostgresFatal."],
+      ["", "", FALLBACK_LINE],
+      ["  ", " ", FALLBACK_LINE],
+    ] as const) {
+      const xml = buildTwiml(message, summary, "wake-1");
+      const verbs = [...xml.matchAll(/<(Say|Play|Pause|Dial|Gather|Hangup|Record)\b[^>]*?(?:\/>|>([^<]*)<\/\1>)/g)].map((m) => ({ verb: m[1], text: (m[2] ?? "").trim() }));
+      // The very first verb is speech, so whoever answers hears words at once.
+      expect(verbs[0]).toEqual({ verb: "Say", text: spoken });
+      for (const v of verbs.filter((x) => x.verb === "Say" || x.verb === "Play")) expect(v.text).not.toBe("");
+      expect(xml).not.toContain("<Pause");
+    }
   });
 
   it("escapes the message, the summary and the conference name", () => {
@@ -55,7 +70,7 @@ describe("TwiML", () => {
 });
 
 describe("TwilioProvider over REST", () => {
-  it("creates a call with inline TwiML, synchronous AMD and API-key Basic auth", async () => {
+  it("creates a call with inline TwiML, no answering machine detection, and API-key Basic auth", async () => {
     const { tw, sent } = provider([json({ sid: "CA1", status: "queued" })]);
     const r = await tw.createCall({ to: FAKE_TO, from: FAKE_FROM, message: "Alert.", summary: "s", attempt: 3, ringSeconds: 45, amdTimeoutSeconds: 15 });
     expect(r).toEqual({ ref: { id: "CA1", marker: "wake-20261214031205-3-abc123" }, status: "queued" });
@@ -73,9 +88,9 @@ describe("TwilioProvider over REST", () => {
       From: FAKE_FROM,
       Twiml: buildTwiml("Alert.", "s", "wake-20261214031205-3-abc123"),
       Timeout: "45",
-      MachineDetection: "Enable",
-      MachineDetectionTimeout: "15",
     });
+    // Synchronous detection holds the TwiML, so the person hears silence, and it read answering people as machines.
+    expect(form(s.body)).not.toHaveProperty("MachineDetection");
   });
 
   it("a created call without a sid is an error, and a missing status reads as queued", async () => {

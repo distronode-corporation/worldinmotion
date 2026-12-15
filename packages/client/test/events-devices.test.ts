@@ -14,7 +14,7 @@ import { MeshSession } from "../src/client.ts";
 import { runEvents, runSetupEvents } from "../src/events.ts";
 import { Home } from "../src/home.ts";
 import { MeshFiles } from "../src/mesh.ts";
-import { FS, makeMesh, newDevice, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
+import { FS, makeMesh, newDevice, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -41,7 +41,7 @@ function harness() {
 async function start(d: TestDevice, mesh: string, relay: RelayHarness, agent?: string) {
   const h = harness();
   const session = await MeshSession.open({ ...sessionOpts(d, mesh, relay, { name: "vscode", kind: "vscode" }), sessionKey: "events:vscode" });
-  const running = runEvents({
+  const running = runEvents({ fetch: OFFLINE,
     session,
     mesh: new MeshFiles(d.home.meshDir(mesh), FS),
     env: FS,
@@ -235,7 +235,7 @@ describe("device rows and the roster they come from", () => {
     const files = new Paused(d.home.meshDir(mesh), FS);
     const h = harness();
     const session = await MeshSession.open({ ...sessionOpts(d, mesh, relay, { name: "vscode", kind: "vscode" }), sessionKey: "events:vscode", mesh: files });
-    const running = runEvents({ session, mesh: files, env: FS, device: d.device, version: "test", write: h.write, input: h.input, signal: h.stop.signal, now: Date.now, pollMs: 20, leasePollMs: 1000 });
+    const running = runEvents({ fetch: OFFLINE, session, mesh: files, env: FS, device: d.device, version: "test", write: h.write, input: h.input, signal: h.stop.signal, now: Date.now, pollMs: 20, leasePollMs: 1000 });
     cleanup.push(async () => {
       h.stop.abort();
       await running;
