@@ -10,6 +10,8 @@ wim night-watch run <config.json> [--once] [--dry-run]       the watcher
 wim night-watch check <config.json> [--alerts <file.json>]   validate; classify sample alerts
 wim night-watch status <config.json> [--json]                sources, open incidents, last page
 wim night-watch escalate|demote|ack <config.json> <id>       decide an incident
+wim night-watch pause <config.json> --for <length>|--until <HH:MM>   hold new pages (person only); resume ends it
+wim night-watch snooze <config.json> <id> --for <length>     hold one alert's new pages (person only); unsnooze ends it
 wim night-watch enable <config.json> [--session <address>]   grant the session its turn-start (person only)
 wim night-watch disable <config.json> [--session <address>]  withdraw the grant (anyone)
 wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs

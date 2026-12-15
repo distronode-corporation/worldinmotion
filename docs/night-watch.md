@@ -23,6 +23,10 @@ wim night-watch enable <config.json> [--session <name@device>]   let night watch
 wim night-watch run <config.json> [--once] [--dry-run]       the watcher
 wim night-watch status <config.json> [--json]                sources, open incidents, the last page
 wim night-watch escalate|demote|ack <config.json> <id>       decide an incident
+wim night-watch pause <config.json> --for <length>|--until <HH:MM>   hold new pages for a while (person only)
+wim night-watch resume <config.json>                         end the pause
+wim night-watch snooze <config.json> <id> --for <length>     hold one alert's new pages for a while (person only)
+wim night-watch unsnooze <config.json> <id>                  end the snooze
 wim night-watch disable <config.json> [--session <name@device>]  withdraw the turn-start
 wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs
 wim night-watch service install <config.json> [--dry-run] [--wim <path>]   install it as your own service (person only)
@@ -32,7 +36,8 @@ wim night-watch service status [--json]                      is it installed, ru
 
 `status --json` prints the state file as the watcher keeps it; when that file does not parse it
 prints an empty state with a `problem` field saying so (the text output says it on its first
-line).
+line). It adds `paused` (when the pause ends, as the watcher holds it) and `snoozes` (each
+`key`, `id` and `until`) while one is in force.
 
 Exit codes: 0 done, 1 the provider refused, nobody acknowledged, or the incident is unknown, 2 a
 usage, config or secret problem found before any provider request, 3 another `run` holds the
@@ -120,6 +125,8 @@ Windows owner and mode are not checked.
 | `schedules[]` | up to 8 prompts, each sent once a day at `at` local time, within `windowHours` (1 to 12, default 4), with the morning list unless `include` is `none` | none |
 | `health` | a URL (from a secret) fetched every `everySeconds` (60 to 3600, default 300) while every source is up: a dead man's switch | none |
 | `heartbeat` | the watcher's own heartbeat, pushed to an OTLP/HTTP JSON metrics endpoint: `url`, `tokenSecret` (a bearer token), `instance` (this watcher's name there), `intervalSeconds` (15 to 600); see The heartbeat | none |
+| `pauseMaxHours` | the longest a pause holds pages (1 to 24); the watcher ends a longer one at this, whatever the pause file says | 12 |
+| `snoozeMaxHours` | the longest a snooze holds one alert's pages (1 to 72) | 12 |
 | `dedupeHours` | while an alert fires, a sighting within this many hours of the last one (across a gap in the reads) is the same incident | 24 |
 | `tickSeconds` | how often the watcher makes a pass | 5 |
 
@@ -316,13 +323,57 @@ interactive terminal, no agent's variables), and the line it prints says which i
 file directly, as it could write any of your files ([SECURITY-MODEL section
 7.10](../SECURITY-MODEL.md#710-night-watch-wim-night-watch)).
 
+### Pause and snooze
+
+A pause holds every page that would start; a snooze holds the pages of one alert (its source,
+name and labels, so a new incident of the same alert is held too). Neither silences anything
+already under way: a page in progress goes on, and a ringing wake still stops only by the key
+press on the call.
+
+- `pause <config> --for 2h` (or `90m`, `1h30m`), or `--until 07:00`: the next time the wall clock
+  reads that, in `quietHours.timezone` when the config has quiet hours, else this computer's
+  zone. At most `pauseMaxHours`. Person only, like `enable`. A new pause replaces the last.
+- `snooze <config> <id> --for <length>`: at most `snoozeMaxHours`. Person only. Refused for an
+  incident being paged now, a source's own down alert, the alert that says a source had more
+  alerts than night watch could read, and a source's `requireAlert`: those say whether night
+  watch can still see, so they are never snoozed (the watcher ignores such a snooze too).
+- `resume <config>` and `unsnooze <config> <id>`: anyone, since ending a hold only pages sooner.
+  Unsnooze takes the incident it was snoozed through, or a newer incident of the same alert.
+
+What a hold does: where the watcher would start a page (a new wake, an agent-confirm alert at its
+deadline or that the session did not take, one with no session configured), it marks the
+incident `held` instead and pages nothing. The session still hears of a new wake, and still gets
+an agent-confirm alert to decide before its deadline. When the hold ends (resumed, unsnoozed, or
+run out on its own), each held incident that still fires pages at once on its class's channel;
+one that cleared while held goes to the morning list instead, and if it fires again within its
+re-arm time it pages as one that cleared while paging does (on the channel it was due, held by
+any hold then in force), never back to the session.
+The person's `escalate` pages a held agent-confirm incident at once, and the person's `ack` or
+`demote` closes it. A held wake takes no decision (only the key press on the call stops a wake):
+it pages when the hold ends. An agent's ack or demote does not apply to a held incident, which is
+no longer one an agent may decide.
+
+Both are files in the state directory that the command writes and the watcher only reads,
+`pause.json` and `snoozes.json`, holding absolute times: a restarted watcher keeps them, and each
+ends on its own. The watcher holds each to its maximum after the time the file says it was set
+(after the watcher first reads it, when that time is in the future) and counts only the time it
+sees pass, so a clock set back does not stretch a hold; a restarted watcher fixes what is left
+again from the file's times, at most the maximum. A file rewritten with new times is a new hold.
+`status` shows each end from the files' times and this computer's clock; after a clock change the
+watcher may end a hold sooner than `status` says (its log says when a held incident pages). A page a
+stop cut short (the watcher stopped mid-call) is paged again on restart whatever pause was set
+since: it had started. One still waiting behind another page had not, and a hold holds it. A file that does not parse is logged once and ignored. As for decisions, the
+person check guards the command; a process running as your own OS user could write these files
+directly.
+
 ## In VS Code
 
 The worldinmotion extension's **Night Watch** view shows the same status (the watcher, each
 source, the open incidents by class, the last page and the recent history) for the config you
 choose, and runs `check` and `preflight` for you. The person-only commands (`test-call`,
-`test-sms`, `enable`), `disable`, and the decisions on an agent-confirm incident run in a
-terminal the view opens after asking. There the person-only commands refuse an agent as they do
+`test-sms`, `enable`, `pause`), `disable`, and the decisions and snooze on an agent-confirm
+incident run in a terminal the view opens after asking; resume and unsnooze only page sooner, so
+they run in the background. There the person-only commands refuse an agent as they do
 anywhere, and a decision is recorded as the person's, or as an agent's when the check says it is
 not the person (the watcher then applies only what an agent may decide). `disable` withdraws the
 grant for anyone; the view asks first all the same. Enable and disable name, in the view's

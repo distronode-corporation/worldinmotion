@@ -164,6 +164,10 @@ wim night-watch run <config.json> [--once] [--dry-run]
 wim night-watch check <config.json> [--alerts <file.json>]
 wim night-watch status <config.json> [--json]
 wim night-watch escalate|demote|ack <config.json> <id>
+wim night-watch pause <config.json> --for <duration>|--until <HH:MM>
+wim night-watch resume <config.json>
+wim night-watch snooze <config.json> <id> --for <duration>
+wim night-watch unsnooze <config.json> <id>
 wim night-watch enable|disable <config.json> [--session <name@device>]
 wim night-watch units <config.json> --launchd|--systemd
 wim night-watch service install <config.json> [--dry-run] [--wim <path>]
@@ -265,6 +269,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--environment` | ci | ci allow: take only notices from jobs in this deployment environment (on GitLab, a protected one) |
 | `--event` | ci | ci allow (GitHub): the events a rule takes, comma-separated; `pull_request_target` and `workflow_run` are refused unless named |
 | `--exp` | invite | invite: how long the code stays valid (default 1h) |
+| `--for` | night-watch | night-watch pause, snooze: how long to hold new pages, as `90m`, `2h` or `1h30m` (at most the config's `pauseMaxHours` or `snoozeMaxHours`) |
 | `--foreground` | agent, signer | signer: run in this terminal instead of the background |
 | `--from` | held | held approve or refuse: every held item from this session or device |
 | `--full` | invite, test | invite: print the long invite code instead of the short one; test: add the signer and a CI notice to the run |
@@ -316,6 +321,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--to` | alerts, ci | alerts serve: the session (`name@device`) or `#room` that gets the alerts; ci notify: the session that gets the notice |
 | `--token-env` | alerts | alerts: the variable holding the bearer token (default `WIM_ALERTS_TOKEN`) |
 | `--unprotected` | ci | ci allow (GitLab): also take notices from unprotected refs |
+| `--until` | night-watch | night-watch pause: hold new pages until the next time the wall clock reads `HH:MM`, in the config's quiet-hours time zone, else this computer's |
 | `--url` | alerts | alerts test: the receiver to test (default `http://127.0.0.1:9095`) |
 | `--via` | ci | ci notify: the provider, `github` or `gitlab` (found from the CI environment when left out) |
 | `--wait` | recovery, send | send: wait this long for the delivery receipt (up to 1h); recovery show: keep the code on screen until Enter |

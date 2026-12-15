@@ -66,7 +66,7 @@ JSON. Unknown keys are refused, so a typo fails at startup. Times are in seconds
   "profiles": { "allowed": ["a", "b"], "default": "a" },
   "runner": {
     "command": "/usr/local/bin/wim",
-    "args": ["worker", "runner", "--config", "/etc/wim-agent/runner.json"]
+    "args": ["agent", "runner", "--config", "/etc/wim-agent/runner.json"]
   },
   "limits": { "ledgerPath": "/var/lib/wim-agent/ledger.json", "dailyJobs": 50 },
   "replies": { "refused": "generic", "room": "#agents" }

@@ -121,7 +121,7 @@ export const MORNING_MAX = 200;
 /** Incidents resolved or closed this long ago are forgotten. */
 export const FORGET_MS = 7 * 86_400_000;
 
-export const STATUSES = ["open", "confirming", "waiting", "paging", "paged", "acked", "demoted", "listed", "ignored"] as const;
+export const STATUSES = ["open", "confirming", "waiting", "held", "paging", "paged", "acked", "demoted", "listed", "ignored"] as const;
 export type Status = (typeof STATUSES)[number];
 
 const Incident = z.strictObject({
@@ -139,6 +139,10 @@ const Incident = z.strictObject({
   status: z.enum(STATUSES),
   /** When it is phoned unless decided first: an agent-confirm incident handed to the session, or one a restart found unfinished. */
   deadline: z.number().optional(),
+  /** Held (status `held`) by a pause or a snooze until then: it pages when that ends, if it still fires. */
+  heldUntil: z.number().optional(),
+  /** Paging, but waiting for the page in progress to end: its own page has not started, so a restart holds it as any other. */
+  queued: z.literal(true).optional(),
   /** Successful reads of its source in a row that did not hold it, and since when; it resolves after RESOLVE_READS and RESOLVE_MS. */
   missing: z.number().optional(),
   missingSince: z.number().optional(),
@@ -146,14 +150,14 @@ const Incident = z.strictObject({
   clearedAt: z.number().optional(),
   /**
    * It went to the morning list because it cleared before anyone decided (a re-fire asks the
-   * session again) or while it was being paged (`by` "resolved": a re-fire pages it again).
+   * session again) or while it was being paged or held (`by` "resolved": a re-fire pages it again).
    */
   autoListed: z.boolean().optional(),
   /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
   escalated: z.literal(true).optional(),
   /** The name of the decision file that last escalated it: that file read again changes nothing. */
   escalation: z.string().optional(),
-  /** Who closed it, and how: "phone", "person", "agent", or "resolved" (it cleared at its source while it was being paged). */
+  /** Who closed it, and how: "phone", "person", "agent", or "resolved" (it cleared at its source while it was being paged or held). */
   by: z.string().optional(),
   since: z.number().optional(),
   value: z.number().optional(),

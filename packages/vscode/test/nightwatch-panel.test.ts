@@ -119,7 +119,7 @@ describe("the status view", () => {
     // An incident row: where it is in its handling, and its deadline.
     const confirm = p.getTreeItem(incidentNode(p, "agent-confirm"));
     expect(confirm.description).toMatch(/^confirming, firing, until \d{4}-/);
-    expect(confirm.contextValue).toBe("nwIncident.confirm");
+    expect(confirm.contextValue).toBe("nwIncident.confirm.snooze");
     expect(p.getTreeItem(hist[0]!).tooltip).toContain("acked by person");
     expect(p.getTreeItem(incidentNode(p, "morning")).contextValue).toBe("nwIncident");
   });
@@ -934,17 +934,198 @@ it("offers the decisions only on an agent-confirm row, and keeps them out of the
   expect(offered.map((m) => [m.where, m.command])).toEqual(decisions.map((d) => ["view/item/context", d]));
   const whens = Object.fromEntries(offered.map((m) => [m.command.split(".").at(-1), m.when]));
   expect(whens).toEqual({
-    ack: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",
-    demote: "view == worldinmotion.nightWatch && viewItem == nwIncident.confirm",
-    escalate: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called|closed)$/",
+    ack: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)(\\.(un)?snooze)?$/",
+    demote: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.confirm(\\.(un)?snooze)?$/",
+    escalate: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called|closed)(\\.(un)?snooze)?$/",
   });
-  // The pattern, as VS Code reads it: an agent-confirm row before or after its call starts, and nothing else.
-  const pattern = new RegExp(/=~ \/(.*)\/$/.exec(whens["ack"]!)![1]!);
-  expect(["nwIncident.confirm", "nwIncident.called", "nwIncident.wake", "nwIncident", "xnwIncident.confirm", "nwIncident.calledx", "nwIncident.closed"].map((v) => pattern.test(v))).toEqual([true, true, false, false, false, false, false]);
+  // The patterns, as VS Code reads them: an agent-confirm row before or after its call starts, snoozable or snoozed, and nothing else.
+  const pattern = (when: string): RegExp => new RegExp(/=~ \/(.*)\/$/.exec(when)![1]!);
+  const values = ["nwIncident.confirm", "nwIncident.called", "nwIncident.confirm.snooze", "nwIncident.called.unsnooze", "nwIncident.wake", "nwIncident", "xnwIncident.confirm", "nwIncident.calledx", "nwIncident.wake.snooze", "nwIncident.snooze"];
+  expect(values.map((v) => pattern(whens["ack"]!).test(v))).toEqual([true, true, true, true, false, false, false, false, false, false]);
+  expect(values.map((v) => pattern(whens["demote"]!).test(v))).toEqual([true, false, true, false, false, false, false, false, false, false]);
+  const holds = Object.fromEntries(
+    Object.values(menus)
+      .flat()
+      .filter((m) => /\.(un)?snooze$/.test(m.command) && m.when !== "false")
+      .map((m) => [m.command.split(".").at(-1), pattern(m.when)]),
+  );
+  expect(values.map((v) => holds["snooze"]!.test(v))).toEqual([false, false, true, false, false, false, false, false, false, false]);
+  expect(values.map((v) => holds["unsnooze"]!.test(v))).toEqual([false, false, false, true, false, false, false, false, false, false]);
+  expect(pattern(whens["ack"]!).test("nwIncident.closed")).toBe(false);
   // Escalate alone also matches a closed incident that still fires.
-  const escalate = new RegExp(/=~ \/(.*)\/$/.exec(whens["escalate"]!)![1]!);
-  expect(["nwIncident.confirm", "nwIncident.called", "nwIncident.closed", "nwIncident.wake", "nwIncident"].map((v) => escalate.test(v))).toEqual([true, true, true, false, false]);
+  const escalate = pattern(whens["escalate"]!);
+  expect(["nwIncident.confirm", "nwIncident.called", "nwIncident.closed", "nwIncident.called.unsnooze", "nwIncident.wake", "nwIncident"].map((v) => escalate.test(v))).toEqual([true, true, true, true, false, false]);
   // No menu entry names a wake's row.
   expect(JSON.stringify(menus)).not.toContain("nwIncident.wake");
-  expect(menus["commandPalette"]!.filter((m) => decisions.includes(m.command)).map((m) => m.when)).toEqual(["false", "false", "false"]);
+  expect(menus["commandPalette"]!.filter((m) => [...decisions, "worldinmotion.nightWatch.snooze", "worldinmotion.nightWatch.unsnooze"].includes(m.command)).map((m) => m.when)).toEqual(["false", "false", "false", "false", "false"]);
+  // Resume sits on the paused row; Pause in the view's menu.
+  expect(menus["view/item/context"]!.find((m) => m.command === "worldinmotion.nightWatch.resume")).toMatchObject({ when: "view == worldinmotion.nightWatch && viewItem == nwPaused", group: "inline" });
+  expect(menus["view/title"]!.find((m) => m.command === "worldinmotion.nightWatch.pause")!.when).toBe("view == worldinmotion.nightWatch && worldinmotion.nightWatch.configured");
+});
+
+describe("pause and snooze (#317, #318)", () => {
+  const pick =
+    (label: string) =>
+    (items: readonly unknown[]): unknown =>
+      items.find((i) => (i as { label: string }).label === label);
+  const HELD = stateText({
+    paused: T + 3_600_000,
+    snoozes: [{ key: "kcccccccccc", id: "cccccccccc", until: T + 7_200_000 }],
+    incidents: {
+      b: rawIncident("bbbbbbbbbb", { status: "held", heldUntil: T + 3_600_000, lastSeen: T }),
+      c: rawIncident("cccccccccc", { status: "waiting", deadline: T + 600_000, lastSeen: T - 1 }),
+      d: rawIncident("dddddddddd", { status: "paged", lastSeen: T - 2 }),
+      e: rawIncident("eeeeeeeeee", { status: "paging", lastSeen: T - 3 }),
+      w: rawIncident("aaaaaaaaaa", { class: "wake", status: "held", heldUntil: T + 3_600_000 }),
+    },
+  });
+
+  it("shows the pause, what is held and what is snoozed, and offers Snooze or Unsnooze on agent-confirm rows only", async () => {
+    const w = world({ status: HELD });
+    await w.panel.refresh();
+    const p = w.panel;
+    expect(p.getChildren().map((n) => n.kind).slice(0, 3)).toEqual(["watcher", "paused", "sources"]);
+    const paused = p.getTreeItem(find(p, "paused"));
+    expect(String(paused.label)).toMatch(/^Paused until \d{4}-/);
+    expect([paused.description, paused.contextValue, (paused.iconPath as { id: string }).id]).toEqual(["new pages wait", "nwPaused", "debug-pause"]);
+    expect(paused.tooltip).toContain("a ringing wake still stops only by the key press");
+    const rows = p.getChildren(p.getChildren().find((n) => n.kind === "class" && n.cls === "agent-confirm"));
+    const items = rows.map((n) => p.getTreeItem(n));
+    expect(items.map((i) => i.contextValue)).toEqual(["nwIncident.confirm.snooze", "nwIncident.confirm.unsnooze", "nwIncident.called.snooze", "nwIncident.called"]);
+    expect(items[0]!.description).toMatch(/^held, firing, until \d{4}-/);
+    expect(items[1]!.description).toMatch(/^waiting, firing, until \d{4}-.*, snoozed until \d{4}-/);
+    // A wake stays read-only, held or not.
+    expect(p.getTreeItem(incidentNode(p, "wake"))).toMatchObject({ contextValue: "nwIncident.wake" });
+    expect(p.getTreeItem(incidentNode(p, "wake")).description).toMatch(/^held, firing, until /);
+    // Not paused: no row.
+    const q = world();
+    await q.panel.refresh();
+    expect(q.panel.getChildren().some((n) => n.kind === "paused")).toBe(false);
+  });
+
+  it("pauses for a length or until a time, after the modal, in a terminal; backing out at any step runs nothing", async () => {
+    const w = world();
+    await w.panel.refresh();
+    fake.state.quickPickAnswers.push(() => undefined);
+    await w.panel.pause();
+    fake.state.quickPickAnswers.push(pick("Until a time..."));
+    fake.state.inputAnswers.push(undefined);
+    await w.panel.pause();
+    fake.state.quickPickAnswers.push(pick("For 2 hours"));
+    fake.state.messageAnswers.push("Not Now");
+    await w.panel.pause();
+    expect(w.terminals).toEqual([]);
+    fake.state.quickPickAnswers.push(pick("For 2 hours"), pick("Until a time..."));
+    fake.state.inputAnswers.push("07:00");
+    fake.state.messageAnswers.push("Pause", "Pause");
+    await w.panel.pause();
+    await w.panel.pause();
+    expect(w.terminals.map((t) => t.args)).toEqual([
+      ["pause", CONFIG, "--for", "2h"],
+      ["pause", CONFIG, "--until", "07:00"],
+    ]);
+    expect((fake.state.quickPicks[0]!.items as { label: string }[]).map((i) => i.label)).toEqual(["For 30 minutes", "For 1 hour", "For 2 hours", "For 4 hours", "For 8 hours", "Until a time..."]);
+    const validate = fake.state.inputBoxes[0]!.validateInput!;
+    expect([validate("07:00"), validate("7:00")]).toEqual([undefined, "HH:MM, such as 07:00"]);
+    expect(fake.state.messages.filter((m) => m.options !== undefined).map((m) => [m.message, m.items])).toEqual([
+      ["Pause night watch for 2 hours?", ["Not Now", "Pause", "Cancel"]],
+      ["Pause night watch for 2 hours?", ["Not Now", "Pause", "Cancel"]],
+      ["Pause night watch until 07:00?", ["Not Now", "Pause", "Cancel"]],
+    ]);
+    expect(fake.state.messages.at(-1)!.options).toMatchObject({ modal: true, detail: expect.stringContaining("a ringing wake still stops only by the key press") });
+    w.terminals[1]!.t.exitStatus = { code: 0 };
+    w.panel.terminalClosed(w.terminals[1]!.t as never, true);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: night watch is paused until 07:00; Resume ends it sooner.");
+  });
+
+  it("resumes in the background, then reads the status again", async () => {
+    const w = world({ status: HELD });
+    await w.panel.refresh();
+    await w.panel.resume();
+    expect(w.runs.slice(1)).toEqual([["resume", CONFIG], ["status", CONFIG, "--json"]]);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: night watch is not paused; held alerts that still fire, and that no snooze holds, page within one pass.");
+  });
+
+  it("snoozes an agent-confirm incident after the modal, in a terminal, and unsnoozes one in the background", async () => {
+    const w = world({ status: HELD });
+    await w.panel.refresh();
+    const rows = w.panel.getChildren(w.panel.getChildren().find((n) => n.kind === "class" && n.cls === "agent-confirm"));
+    fake.state.quickPickAnswers.push(() => undefined, pick("For 4 hours"), pick("For 1 hour"));
+    fake.state.messageAnswers.push("Leave It", "Snooze");
+    await w.panel.snooze(rows[0]);
+    await w.panel.snooze(rows[0]);
+    expect(w.terminals).toEqual([]);
+    await w.panel.snooze(rows[0]);
+    expect(w.terminals.map((t) => t.args)).toEqual([["snooze", CONFIG, "bbbbbbbbbb", "--for", "1h"]]);
+    expect(fake.state.messages.at(-1)).toMatchObject({ message: "Snooze night watch incident bbbbbbbbbb (Alertbbbbbbbbbb) for 1 hour?", items: ["Leave It", "Snooze", "Cancel"] });
+    w.terminals[0]!.t.exitStatus = { code: 0 };
+    w.panel.terminalClosed(w.terminals[0]!.t as never, true);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: bbbbbbbbbb is snoozed for 1 hour; Unsnooze ends it sooner.");
+    // Not offered: snoozed already, being paged, a wake, a node it did not issue. Nothing opens.
+    const before = fake.state.quickPicks.length;
+    for (const node of [rows[1], rows[3], incidentNode(w.panel, "wake"), { kind: "incident", id: "bbbbbbbbbb" }]) await w.panel.snooze(node);
+    expect(fake.state.quickPicks.length).toBe(before);
+    // Unsnooze: only a snoozed row, in the background, then the status again.
+    const runs = w.runs.length;
+    await w.panel.unsnooze(rows[0]);
+    await w.panel.unsnooze({ kind: "incident", id: "cccccccccc" });
+    expect(w.runs.length).toBe(runs);
+    await w.panel.unsnooze(rows[1]);
+    expect(w.runs.slice(runs)).toEqual([["unsnooze", CONFIG, "cccccccccc"], ["status", CONFIG, "--json"]]);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: cccccccccc is no longer snoozed; if it is held, still fires and is not paused, it pages within one pass.");
+  });
+
+  it("snoozes and unsnoozes only on the config the row was read from, checked again after the modal", async () => {
+    const w = world({ status: HELD });
+    await w.panel.refresh();
+    const rows = w.panel.getChildren(w.panel.getChildren().find((n) => n.kind === "class" && n.cls === "agent-confirm"));
+    const changed = "worldinmotion: the night watch config changed since the view was read: refresh it and choose the incident again.";
+    // Another config chosen, its read not done yet: the rows are the old config's.
+    w.deps.configPath = () => "/home/me/other.json";
+    await w.panel.snooze(rows[0]);
+    await w.panel.unsnooze(rows[1]);
+    expect([w.terminals, w.runs.length, fake.state.quickPicks.length, fake.state.messages.map((m) => m.message)]).toEqual([[], 1, 0, [changed, changed]]);
+    // Chosen while the modal was open.
+    let calls = 0;
+    w.deps.configPath = () => (calls++ < 2 ? CONFIG : "/home/me/other.json");
+    fake.state.quickPickAnswers.push(pick("For 1 hour"));
+    fake.state.messageAnswers.push("Snooze");
+    await w.panel.snooze(rows[0]);
+    expect(w.terminals).toEqual([]);
+    expect(fake.state.messages.at(-1)!.message).toBe(changed);
+  });
+
+  it("offers only the lengths within the config's maxima, and no Snooze on the source's required alert", async () => {
+    const w = world({ status: HELD });
+    w.files.set(CONFIG, JSON.stringify({ sources: [{ name: "prom", requireAlert: "Alertbbbbbbbbbb" }], pauseMaxHours: 2, snoozeMaxHours: 1 }));
+    await w.panel.refresh();
+    const rows = w.panel.getChildren(w.panel.getChildren().find((n) => n.kind === "class" && n.cls === "agent-confirm"));
+    const item = w.panel.getTreeItem(rows[0]!);
+    expect(item.contextValue).toBe("nwIncident.confirm");
+    await w.panel.snooze(rows[0]);
+    expect(fake.state.quickPicks).toEqual([]);
+    fake.state.quickPickAnswers.push(() => undefined);
+    await w.panel.pause();
+    expect((fake.state.quickPicks[0]!.items as { label: string }[]).map((i) => i.label)).toEqual(["For 30 minutes", "For 1 hour", "For 2 hours", "Until a time..."]);
+    w.files.set(CONFIG, JSON.stringify({ sources: [{ name: "prom" }], snoozeMaxHours: 1 }));
+    await w.panel.refresh();
+    const again = w.panel.getChildren(w.panel.getChildren().find((n) => n.kind === "class" && n.cls === "agent-confirm"));
+    fake.state.quickPickAnswers.push(() => undefined);
+    await w.panel.snooze(again[0]);
+    expect((fake.state.quickPicks[1]!.items as { label: string }[]).map((i) => i.label)).toEqual(["For 30 minutes", "For 1 hour"]);
+  });
+
+  it("does nothing without a config", async () => {
+    const w = world({ status: HELD });
+    await w.panel.refresh();
+    const rows = w.panel.getChildren(w.panel.getChildren().find((n) => n.kind === "class" && n.cls === "agent-confirm"));
+    await w.deps.setConfigPath("");
+    await w.panel.snooze(rows[0]);
+    await w.panel.unsnooze(rows[1]);
+    await w.panel.pause();
+    await w.panel.resume();
+    expect(w.terminals).toEqual([]);
+    expect(w.runs.length).toBe(1);
+    expect(fake.state.quickPicks).toEqual([]);
+  });
 });

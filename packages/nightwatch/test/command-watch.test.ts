@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { selfSignedCert } from "@worldinmotion/relay-node";
 import { describe, expect, it } from "vitest";
 import { HEARTBEAT_TOKEN_MISSING, nightWatch, type NightWatchDeps, type NightWatchFlags } from "../src/command.ts";
+import { readControls, SNOOZES_MAX, writeSnoozes } from "../src/controls.ts";
 import { readCapability } from "../src/local.ts";
 import type { RunProgram } from "../src/secrets.ts";
 import { emptyState, writeDecision, writeState, type Incident } from "../src/state.ts";
@@ -528,5 +529,158 @@ describe("units", () => {
         expect(s.err).toEqual([`wim night-watch: ${line}`]);
       }
     }
+  });
+});
+
+describe("pause, resume", () => {
+  const H = 3_600_000;
+
+  it("pauses for a length, person only; shows it in status; anyone resumes", async () => {
+    const s = setup();
+    const t = s.clock.t;
+    expect(await nightWatch(["pause", "nw.json"], { ...F, for: "2h" }, s.deps)).toBe(0);
+    expect(s.out).toEqual([
+      `night watch paused until ${new Date(t + 2 * H).toISOString()}: new pages wait until then, and go out if their alert still fires`,
+      "a page under way goes on, and only the key press on the call stops a ringing wake; wim night-watch resume ends the pause sooner. The running watcher applies it within 5s",
+    ]);
+    expect(JSON.parse(readFileSync(join(s.stateDir, "pause.json"), "utf8"))).toEqual({ v: 1, at: t, until: t + 2 * H });
+    s.out.length = 0;
+    await nightWatch(["status", "nw.json"], F, s.deps);
+    expect(s.out[1]).toBe(`paused until ${new Date(t + 2 * H).toISOString()}: new pages wait (wim night-watch resume ends it)`);
+    s.out.length = 0;
+    await nightWatch(["status", "nw.json"], { ...F, json: true }, s.deps);
+    expect(JSON.parse(s.out[0]!)).toMatchObject({ paused: t + 2 * H });
+    expect(JSON.parse(s.out[0]!)).not.toHaveProperty("snoozes");
+    const agent = setup({ person: false });
+    writeFileSync(join(agent.dir, "nw.json"), readFileSync(join(s.dir, "nw.json")), { mode: 0o600 });
+    expect(await nightWatch(["resume", "nw.json"], F, { ...agent.deps, absolute: (p) => join(s.dir, p) })).toBe(0);
+    expect(agent.out).toEqual(["night watch resumed: held alerts that still fire, and that no snooze holds, page within 5s"]);
+    expect(existsSync(join(s.stateDir, "pause.json"))).toBe(false);
+    agent.out.length = 0;
+    expect(await nightWatch(["resume", "nw.json"], F, { ...agent.deps, absolute: (p) => join(s.dir, p) })).toBe(0);
+    expect(agent.out).toEqual(["night watch was not paused"]);
+  });
+
+  it("pauses until a wall-clock time, in the quiet hours' zone, or the given one, or this system's", async () => {
+    // The clock reads 2027-01-15T08:00:00Z: 03:00 in Toronto.
+    const s = setup({ config: { quietHours: { timezone: "America/Toronto", start: "23:00", end: "07:00" } } });
+    expect(await nightWatch(["pause", "nw.json"], { ...F, until: "07:00" }, s.deps)).toBe(0);
+    expect(s.out[0]).toBe("night watch paused until 2027-01-15T12:00:00.000Z (07:00 in America/Toronto): new pages wait until then, and go out if their alert still fires");
+    const u = setup();
+    expect(await nightWatch(["pause", "nw.json"], { ...F, until: "09:30" }, { ...u.deps, timeZone: "UTC" })).toBe(0);
+    expect(u.out[0]).toBe("night watch paused until 2027-01-15T09:30:00.000Z (09:30 in UTC): new pages wait until then, and go out if their alert still fires");
+    const local = setup({ config: { pauseMaxHours: 24 } });
+    expect(await nightWatch(["pause", "nw.json"], { ...F, until: "12:00" }, local.deps)).toBe(0);
+    expect(local.out[0]).toContain(`(12:00 in ${Intl.DateTimeFormat().resolvedOptions().timeZone})`);
+  });
+
+  it("refuses an agent, a wim that cannot tell, and a pause past pauseMaxHours", async () => {
+    const cases: Array<[Parameters<typeof setup>[0], NightWatchFlags, Partial<NightWatchDeps>, string]> = [
+      [{ person: false }, { ...F, for: "1h" }, {}, "only the person can pause night watch, at a terminal: an agent's variables are set"],
+      [{}, { ...F, for: "1h" }, { notPerson: undefined }, "only the person can pause night watch, at a terminal: this wim cannot tell"],
+      [{}, { ...F, for: "12h1m" }, {}, "a pause lasts at most 12 hour(s) (pauseMaxHours in the config)"],
+      [{ config: { pauseMaxHours: 1 } }, { ...F, until: "07:00" }, { timeZone: "UTC" }, "a pause lasts at most 1 hour(s) (pauseMaxHours in the config), and 07:00 in UTC is further away"],
+    ];
+    for (const [o, flags, deps, line] of cases) {
+      const s = setup(o);
+      const d = { ...s.deps, ...deps };
+      if (!("notPerson" in deps)) expect(d.notPerson).toBeDefined();
+      else delete d.notPerson;
+      expect(await nightWatch(["pause", "nw.json"], flags, d)).toBe(2);
+      expect(s.err).toEqual([`wim night-watch: ${line}`]);
+      expect(existsSync(join(s.stateDir, "pause.json"))).toBe(false);
+    }
+  });
+});
+
+describe("snooze, unsnooze", () => {
+  const H = 3_600_000;
+
+  it("snoozes an incident's alert, person only; shows it in status; anyone unsnoozes, by the incident it was snoozed through or a newer one", async () => {
+    const s = setup();
+    const t = s.clock.t;
+    await writeState(s.stateDir, { ...emptyState(), incidents: { k: incident({ status: "held", heldUntil: t + H }) } });
+    expect(await nightWatch(["snooze", "nw.json", "0123456789"], { ...F, for: "1h30m" }, s.deps)).toBe(0);
+    expect(s.out).toEqual([
+      `incident 0123456789 (prom/Api) snoozed until ${new Date(t + 1.5 * H).toISOString()}: its new pages wait until then, and go out if it still fires`,
+      "a page under way goes on; wim night-watch unsnooze 0123456789 ends the snooze sooner. The running watcher applies it within 5s",
+    ]);
+    expect(JSON.parse(readFileSync(join(s.stateDir, "snoozes.json"), "utf8"))).toEqual({ v: 1, snoozes: { k: { id: "0123456789", at: t, until: t + 1.5 * H } } });
+    s.out.length = 0;
+    await nightWatch(["status", "nw.json"], F, s.deps);
+    expect(s.out).toContain(`snoozed until ${new Date(t + 1.5 * H).toISOString()}: incident 0123456789's alert (wim night-watch unsnooze ends it)`);
+    expect(s.out).toContain(`  0123456789 agent-confirm held until ${new Date(t + H).toISOString()} prom/Api: 5xx`);
+    s.out.length = 0;
+    await nightWatch(["status", "nw.json"], { ...F, json: true }, s.deps);
+    expect(JSON.parse(s.out[0]!)).toMatchObject({ snoozes: [{ key: "k", id: "0123456789", until: t + 1.5 * H }] });
+    expect(JSON.parse(s.out[0]!)).not.toHaveProperty("paused");
+    // A newer incident of the same alert: unsnoozed by its own id, by an agent.
+    await writeState(s.stateDir, { ...emptyState(), incidents: { k: incident({ id: "1111111111" }) } });
+    const agent = { ...s.deps, notPerson: () => "an agent's variables are set" };
+    s.out.length = 0;
+    expect(await nightWatch(["unsnooze", "nw.json", "1111111111"], F, agent)).toBe(0);
+    expect(s.out).toEqual(["incident 1111111111 unsnoozed: if it is held, still fires and is not paused, it pages within 5s"]);
+    expect(existsSync(join(s.stateDir, "snoozes.json"))).toBe(false);
+    expect(await nightWatch(["unsnooze", "nw.json", "1111111111"], F, agent)).toBe(1);
+    expect(s.err).toEqual(["wim night-watch: incident 1111111111 is not snoozed (see wim night-watch status)"]);
+    // By the id it was snoozed through, after that incident is forgotten; other snoozes stay.
+    await writeState(s.stateDir, emptyState());
+    writeFileSync(join(s.stateDir, "snoozes.json"), JSON.stringify({ v: 1, snoozes: { k: { id: "0123456789", at: t, until: t + H }, j: { id: "2222222222", at: t, until: t + H } } }));
+    expect(await nightWatch(["unsnooze", "nw.json", "0123456789"], F, agent)).toBe(0);
+    expect(Object.keys(JSON.parse(readFileSync(join(s.stateDir, "snoozes.json"), "utf8")).snoozes)).toEqual(["j"]);
+  });
+
+  it("refuses an agent, an unknown incident, one never snoozable, one being paged, and a snooze past snoozeMaxHours", async () => {
+    const cases: Array<[Partial<Incident>, NightWatchFlags, boolean, number, string]> = [
+      [{}, { ...F, for: "1h" }, false, 2, "only the person can snooze an alert, at a terminal: an agent's variables are set"],
+      [{ id: "1111111111" }, { ...F, for: "1h" }, true, 1, "no incident 0123456789 (see wim night-watch status)"],
+      [{ key: "source-down:prom", name: "NightWatchSourceDown" }, { ...F, for: "1h" }, true, 1, "incident 0123456789 cannot be snoozed: it is a source-down alert, which cannot be snoozed"],
+      [{ status: "paging" }, { ...F, for: "1h" }, true, 1, "incident 0123456789 is being paged now, and a snooze never stops a page under way: ack it to stop the calls (wim night-watch ack 0123456789)"],
+      [{ status: "paging", class: "wake" }, { ...F, for: "1h" }, true, 1, "incident 0123456789 is being paged now, and a snooze never stops a page under way: only the key press on the call stops a ringing wake"],
+      [{}, { ...F, for: "13h" }, true, 2, "a snooze lasts at most 12 hour(s) (snoozeMaxHours in the config)"],
+    ];
+    for (const [over, flags, person, code, line] of cases) {
+      const s = setup({ person });
+      await writeState(s.stateDir, { ...emptyState(), incidents: { k: incident(over) } });
+      expect(await nightWatch(["snooze", "nw.json", "0123456789"], flags, s.deps)).toBe(code);
+      expect(s.err).toEqual([`wim night-watch: ${line}`]);
+      expect(existsSync(join(s.stateDir, "snoozes.json"))).toBe(false);
+    }
+  });
+
+  it("leaves out of status a snooze the watcher ignores: one on a source's required alert, or a source's down alert", async () => {
+    const prom = { type: "prometheus", name: "prom", url: "https://prom.example/api/v1/alerts" };
+    const s = setup({ config: { sources: [{ ...prom, requireAlert: "Api" }] } });
+    const t = s.clock.t;
+    await writeState(s.stateDir, { ...emptyState(), incidents: { k: incident({}) } });
+    await writeSnoozes(s.stateDir, { k: { id: "0123456789", at: t, until: t + H }, "source-down:prom": { id: "2222222222", at: t, until: t + H }, gone: { id: "3333333333", at: t, until: t + H } }, t);
+    await nightWatch(["status", "nw.json"], { ...F, json: true }, s.deps);
+    expect(JSON.parse(s.out[0]!)).toMatchObject({ snoozes: [{ key: "gone", id: "3333333333", until: t + H }] });
+    expect(JSON.parse(s.out[0]!).snoozes).toHaveLength(1);
+  });
+
+  it("refuses a snooze the file could not keep, at SNOOZES_MAX others in force; a renewed one is not counted", async () => {
+    const s = setup();
+    const now = s.deps.now();
+    const full = Object.fromEntries(Array.from({ length: SNOOZES_MAX }, (_, n) => [`other-${n}`, { id: "1111111111", at: now, until: now + 13 * 3_600_000 }]));
+    await writeState(s.stateDir, { ...emptyState(), incidents: { k: incident({}) } });
+    await writeSnoozes(s.stateDir, full, now);
+    expect(await nightWatch(["snooze", "nw.json", "0123456789"], { ...F, for: "1h" }, s.deps)).toBe(1);
+    expect(s.err).toEqual([`wim night-watch: ${SNOOZES_MAX} alerts are snoozed already, the most night watch keeps (${SNOOZES_MAX}): unsnooze one first`]);
+    expect(Object.keys((await readControls(s.stateDir)).snoozes)).toHaveLength(SNOOZES_MAX);
+    // One already snoozed is renewed, not added: with one fewer other, it is taken.
+    const { ["other-0"]: _dropped, ...rest } = full;
+    await writeSnoozes(s.stateDir, { ...rest, k: { id: "0123456789", at: now, until: now + 60_000 } }, now);
+    s.err.length = 0;
+    expect(await nightWatch(["snooze", "nw.json", "0123456789"], { ...F, for: "1h" }, s.deps)).toBe(0);
+    expect((await readControls(s.stateDir)).snoozes["k"]).toMatchObject({ until: now + 3_600_000 });
+  });
+
+  it("says in status that a control file is ignored", async () => {
+    const s = setup();
+    mkdirSync(s.stateDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(s.stateDir, "pause.json"), "{");
+    await nightWatch(["status", "nw.json"], F, s.deps);
+    expect(s.out[0]).toBe(`${join(s.stateDir, "pause.json")} does not parse; ignored`);
   });
 });

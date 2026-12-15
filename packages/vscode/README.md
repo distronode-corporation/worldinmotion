@@ -109,8 +109,20 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
   a call starts (the watcher refuses it after that: acknowledge instead), and an incident the
   watcher already closed that still fires offers Escalate alone (an acknowledge or demote would do
   nothing).
+- **Pause...** (in the view's menu) holds new pages for a length or until a time: it asks in a
+  modal, then runs `wim night-watch pause` in a terminal. Pausing is person-only: wim checks in
+  that terminal that you are the one asking, and refuses an agent. The lengths offered are those
+  within the config's `pauseMaxHours`. While a pause is in force the view shows
+  **Paused until** with a **Resume** button, which runs `wim night-watch resume` in the
+  background. A page under way goes on.
+- On an open agent-confirm incident, **Snooze...** holds that alert's new pages for a length within
+  the config's `snoozeMaxHours` (asked in a modal, run in a terminal, person-only as for Pause),
+  and **Unsnooze** ends it (in the background). A held incident shows `held` and when it pages.
+  Not offered while the incident is being paged, nor for a source's own down or over-capacity
+  alert or the alert the config requires of its source. Like the decisions, neither acts once the
+  view's config has changed since it was read.
 - **A wake is read-only.** Only the star press on the call stops a ringing wake, so the view offers
-  no stop, acknowledge or demote for one (the CLI refuses them too) and says "answer the call and
+  no stop, acknowledge, demote or snooze for one (the CLI refuses the decisions too) and says "answer the call and
   press star" instead.
 - **Edit Settings...** changes quiet hours, the Wake and Agent confirm channels and their
   quiet-hours channels (a wake must place a call), and whether an unanswered call ends with a
@@ -165,6 +177,8 @@ Commands, in the editor and explorer context menus and the command palette:
 | Night Watch: Choose Config... / Refresh / Check Config / Run Preflight | Points the Night Watch view at a config, reads it again, or runs `wim night-watch check` or `preflight` in the background. |
 | Night Watch: Place a Test Call... / Send a Test SMS... / Enable Agent Turns... / Disable Agent Turns... | Asks first, then runs the `wim night-watch` command in a terminal (all but disable are person-only). |
 | Night Watch: Edit Settings... / Show Watcher Log | The settings editor (each change saved only once `wim night-watch check` passes), and the service's log. |
+| Night Watch: Pause... / Resume | Asks first, then holds new pages in a terminal; Resume ends the pause in the background. |
+| Snooze... / Unsnooze | On an open agent-confirm incident: holds that alert's new pages (asks first, in a terminal), or ends the snooze (in the background). Never offered for a wake. |
 | Acknowledge / Demote to the Morning List / Escalate (Call Me Now) | On an open agent-confirm incident in the Night Watch view; asks first, then decides in a terminal. Never offered for a wake. |
 | Turn Crash Reports On... / Turn Crash Reports Off | Opens a terminal running `wim crash-reports on` or `off` (see Safety model). |
 

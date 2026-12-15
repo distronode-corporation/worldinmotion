@@ -202,6 +202,10 @@ const ConfigSchema = z.strictObject({
   health: z.strictObject({ pingUrlSecret: SecretName, everySeconds: z.number().int().min(60).max(3600).default(300) }).optional(),
   /** A firing alert seen again within this many hours of its last sighting is the same incident. */
   dedupeHours: z.number().int().min(1).max(168).default(24),
+  /** The longest a pause (`wim night-watch pause`) holds new pages; the watcher ends a longer one at this. */
+  pauseMaxHours: z.number().int().min(1).max(24).default(12),
+  /** The longest a snooze (`wim night-watch snooze`) holds one alert's new pages. */
+  snoozeMaxHours: z.number().int().min(1).max(72).default(12),
   tickSeconds: z.number().int().min(1).max(60).default(5),
 });
 

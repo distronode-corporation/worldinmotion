@@ -729,6 +729,15 @@ describe("the Night Watch view", () => {
     await fake.run("worldinmotion.nightWatch.escalate", confirm);
     // A wake's node is refused by every decision command.
     await fake.run("worldinmotion.nightWatch.ack", view.provider.getChildren(wakeGroup)[0]!);
+    // Pause and Snooze back out at their first pick, so they open nothing; Unsnooze passes over a row
+    // not snoozed; Resume runs in the background.
+    await fake.run("worldinmotion.nightWatch.pause");
+    await fake.run("worldinmotion.nightWatch.snooze", confirm);
+    await fake.run("worldinmotion.nightWatch.unsnooze", confirm);
+    const resumed = statuses();
+    await fake.run("worldinmotion.nightWatch.resume");
+    await waitFor(() => expect(statuses()).toBe(resumed + 1));
+    expect(fake.state.quickPicks.slice(-2).map((q) => (q.options as { title: string }).title)).toEqual(["Pause night watch: new pages wait", expect.stringMatching(/^Snooze /)]);
     // The action's own arguments, after the client and its script (on Windows, in its command line).
     const actions = [
       ["test-call", config, "--dry-run"],

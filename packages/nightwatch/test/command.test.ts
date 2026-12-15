@@ -73,6 +73,17 @@ describe("usage and config", () => {
     const s = setup();
     expect(await nightWatch(["ack", "nw.json", "XYZ"], NO_FLAGS, s.deps)).toBe(2);
     expect(s.err).toEqual(['wim night-watch: "XYZ" is not an incident id (10 hex digits, from wim night-watch status)']);
+    for (const [argv, flags, line] of [
+      [["snooze", "nw.json", "XYZ"], { ...NO_FLAGS, for: "1h" }, '"XYZ" is not an incident id (10 hex digits, from wim night-watch status)'],
+      [["unsnooze", "nw.json", "XYZ"], NO_FLAGS, '"XYZ" is not an incident id (10 hex digits, from wim night-watch status)'],
+      [["snooze", "nw.json", "0123456789"], NO_FLAGS, "snooze takes --for"],
+      [["snooze", "nw.json", "0123456789"], { ...NO_FLAGS, for: "1h", until: "07:00" }, "--until is not an option of snooze"],
+      [["snooze", "nw.json"], { ...NO_FLAGS, for: "1h" }, `usage: ${NIGHT_WATCH_USAGE}`],
+    ] as const) {
+      const t = setup();
+      expect(await nightWatch(argv, flags, t.deps)).toBe(2);
+      expect(t.err).toEqual(`wim night-watch: ${line}`.split("\n"));
+    }
   });
 
   it("refuses flags on the actions that do not take them, and bad values", async () => {
@@ -88,6 +99,13 @@ describe("usage and config", () => {
       ["test-call", { dryRun: false, attempts: "61" }, "--attempts takes a whole number from 1 to 60"],
       ["test-call", { dryRun: false, attempts: "2.5" }, "--attempts takes a whole number from 1 to 60"],
       ["test-call", { dryRun: false, summary: "\n\t" }, "--summary is empty"],
+      ["pause", { dryRun: false }, "pause takes one of --for and --until"],
+      ["pause", { dryRun: false, until: "07:00", for: "1h" }, "pause takes one of --for and --until"],
+      ["pause", { dryRun: false, until: "7:00" }, "--until takes a time of day as HH:MM, 00:00 to 23:59"],
+      ["pause", { dryRun: false, until: "24:00" }, "--until takes a time of day as HH:MM, 00:00 to 23:59"],
+      ["pause", { dryRun: false, for: "1d" }, "--for takes a length as 90m, 2h or 1h30m"],
+      ["resume", { dryRun: false, for: "1h" }, "--for is not an option of resume"],
+      ["status", { dryRun: false, until: "07:00" }, "--until is not an option of status"],
     ];
     for (const [action, flags, line] of cases) {
       const s = setup();
