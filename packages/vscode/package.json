@@ -90,6 +90,10 @@
         {
           "id": "worldinmotion.ciRules",
           "name": "CI Rules"
+        },
+        {
+          "id": "worldinmotion.nightWatch",
+          "name": "Night Watch"
         }
       ],
       "worldinmotion-activity": [
@@ -105,6 +109,11 @@
         "view": "worldinmotion.mesh",
         "contents": "This device is in no mesh yet. A mesh is the set of devices whose AI sessions can message each other, end to end encrypted.\n[Create a Mesh](command:worldinmotion.createMesh)\n[Join with a Code](command:worldinmotion.joinMesh)\nSetting up another machine of yours? Choose Join with a Code on that machine.",
         "when": "worldinmotion.state == 'setup'"
+      },
+      {
+        "view": "worldinmotion.nightWatch",
+        "contents": "Night watch phones you about the alerts that must wake you, and hands the others to an agent session or the morning list. Choose its config file to see the watcher, its sources and its open incidents here, and to run its checks.\n[Choose Config](command:worldinmotion.nightWatch.chooseConfig)\nWriting the config: docs/night-watch.md in the worldinmotion repository.",
+        "when": "!worldinmotion.nightWatch.configured"
       }
     ],
     "commands": [
@@ -285,6 +294,106 @@
         "command": "worldinmotion.runSelfTest",
         "title": "Run Self-Test",
         "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.chooseConfig",
+        "title": "Night Watch: Choose Config...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.refresh",
+        "title": "Night Watch: Refresh",
+        "category": "worldinmotion",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "worldinmotion.nightWatch.check",
+        "title": "Night Watch: Check Config",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.preflight",
+        "title": "Night Watch: Run Preflight",
+        "category": "worldinmotion",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "worldinmotion.nightWatch.testCall",
+        "title": "Night Watch: Place a Test Call...",
+        "category": "worldinmotion",
+        "icon": "$(call-outgoing)"
+      },
+      {
+        "command": "worldinmotion.nightWatch.testSms",
+        "title": "Night Watch: Send a Test SMS...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.enable",
+        "title": "Night Watch: Enable Agent Turns...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.disable",
+        "title": "Night Watch: Disable Agent Turns...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.ack",
+        "title": "Acknowledge",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.demote",
+        "title": "Demote to the Morning List",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.escalate",
+        "title": "Escalate (Call Me Now)",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.pause",
+        "title": "Night Watch: Pause...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.resume",
+        "title": "Night Watch: Resume",
+        "category": "worldinmotion",
+        "icon": "$(debug-continue)"
+      },
+      {
+        "command": "worldinmotion.nightWatch.snooze",
+        "title": "Snooze...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.unsnooze",
+        "title": "Unsnooze",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.showLog",
+        "title": "Night Watch: Show Watcher Log",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.installService",
+        "title": "Night Watch: Install as a Service...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.uninstallService",
+        "title": "Night Watch: Remove the Service...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.editSettings",
+        "title": "Night Watch: Edit Settings...",
+        "category": "worldinmotion",
+        "icon": "$(gear)"
       }
     ],
     "menus": {
@@ -347,6 +456,71 @@
           "command": "worldinmotion.ciRefresh",
           "when": "view == worldinmotion.ciRules",
           "group": "navigation@2"
+        },
+        {
+          "command": "worldinmotion.nightWatch.refresh",
+          "when": "view == worldinmotion.nightWatch && worldinmotion.nightWatch.configured",
+          "group": "navigation@1"
+        },
+        {
+          "command": "worldinmotion.nightWatch.preflight",
+          "when": "view == worldinmotion.nightWatch && worldinmotion.nightWatch.configured",
+          "group": "navigation@2"
+        },
+        {
+          "command": "worldinmotion.nightWatch.testCall",
+          "when": "view == worldinmotion.nightWatch && worldinmotion.nightWatch.configured",
+          "group": "navigation@3"
+        },
+        {
+          "command": "worldinmotion.nightWatch.editSettings",
+          "when": "view == worldinmotion.nightWatch && worldinmotion.nightWatch.configured",
+          "group": "navigation@4"
+        },
+        {
+          "command": "worldinmotion.nightWatch.pause",
+          "when": "view == worldinmotion.nightWatch && worldinmotion.nightWatch.configured",
+          "group": "nightWatch@0"
+        },
+        {
+          "command": "worldinmotion.nightWatch.check",
+          "when": "view == worldinmotion.nightWatch",
+          "group": "nightWatch@1"
+        },
+        {
+          "command": "worldinmotion.nightWatch.testSms",
+          "when": "view == worldinmotion.nightWatch",
+          "group": "nightWatch@2"
+        },
+        {
+          "command": "worldinmotion.nightWatch.enable",
+          "when": "view == worldinmotion.nightWatch",
+          "group": "nightWatch@3"
+        },
+        {
+          "command": "worldinmotion.nightWatch.disable",
+          "when": "view == worldinmotion.nightWatch",
+          "group": "nightWatch@4"
+        },
+        {
+          "command": "worldinmotion.nightWatch.showLog",
+          "when": "view == worldinmotion.nightWatch",
+          "group": "nightWatch@5"
+        },
+        {
+          "command": "worldinmotion.nightWatch.installService",
+          "when": "view == worldinmotion.nightWatch",
+          "group": "nightWatch@5"
+        },
+        {
+          "command": "worldinmotion.nightWatch.uninstallService",
+          "when": "view == worldinmotion.nightWatch",
+          "group": "nightWatch@5"
+        },
+        {
+          "command": "worldinmotion.nightWatch.chooseConfig",
+          "when": "view == worldinmotion.nightWatch",
+          "group": "nightWatch@6"
         }
       ],
       "view/item/context": [
@@ -424,6 +598,36 @@
           "command": "worldinmotion.ciRemove",
           "when": "view == worldinmotion.ciRules && viewItem =~ /^ciRule(\\.unapproved)?$/",
           "group": "inline@2"
+        },
+        {
+          "command": "worldinmotion.nightWatch.ack",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)(\\.(un)?snooze)?$/",
+          "group": "decide@1"
+        },
+        {
+          "command": "worldinmotion.nightWatch.demote",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.confirm(\\.(un)?snooze)?$/",
+          "group": "decide@2"
+        },
+        {
+          "command": "worldinmotion.nightWatch.escalate",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called|closed)(\\.(un)?snooze)?$/",
+          "group": "decide@3"
+        },
+        {
+          "command": "worldinmotion.nightWatch.snooze",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)\\.snooze$/",
+          "group": "hold@1"
+        },
+        {
+          "command": "worldinmotion.nightWatch.unsnooze",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)\\.unsnooze$/",
+          "group": "hold@2"
+        },
+        {
+          "command": "worldinmotion.nightWatch.resume",
+          "when": "view == worldinmotion.nightWatch && viewItem == nwPaused",
+          "group": "inline"
         }
       ],
       "commandPalette": [
@@ -474,6 +678,26 @@
         {
           "command": "worldinmotion.ciRefresh",
           "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.ack",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.demote",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.escalate",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.snooze",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.unsnooze",
+          "when": "false"
         }
       ]
     },
@@ -516,7 +740,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Windows only: the node.exe that runs wim in the terminals where you type an answer (Start Signer, crash reports, a new mesh's recovery code). Windows gives VS Code's own runtime no keyboard input, so these use Node.js 22.18 or later: this path when set, else the first node.exe in an absolute folder on Path. An executable wimPath runs as itself and needs neither. User or remote settings only, never workspace settings."
+          "description": "Windows only: the node.exe that runs wim in the terminals where you type an answer (Start Signer, crash reports, a new mesh's recovery code, a person-only Night Watch action). Windows gives VS Code's own runtime no keyboard input, so these use Node.js 22.18 or later: this path when set, else the first node.exe in an absolute folder on Path. An executable wimPath runs as itself and needs neither. User or remote settings only, never workspace settings."
         },
         "worldinmotion.notifyOnMessage": {
           "type": "boolean",
@@ -536,6 +760,12 @@
           "minimum": 0,
           "scope": "machine",
           "description": "The Mesh view lists each device's offline sessions under a collapsed Offline row, and leaves out an offline session not seen for more than this many days. 0 lists every one. Nothing is deleted: Open Thread still shows a hidden session's history."
+        },
+        "worldinmotion.nightWatch.configPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "The night watch config file (wim night-watch) the Night Watch view reads and its controls use. User or remote settings only, never workspace settings: the config decides who is phoned."
         }
       }
     }

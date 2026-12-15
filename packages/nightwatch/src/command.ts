@@ -3,25 +3,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // `wim night-watch <action> <config.json>`: the watcher (`run`), its checks and status, the decisions
-// a person or a session leaves for it, the turn-start grant, service units, and the phone path on
+// a person or a session leaves for it, a pause and snoozes, the turn-start grant, service units and the
+// service itself (`service install|uninstall|status`, service.ts), and the phone path on
 // its own (preflight, test-call, test-sms) so a person can prove it before anything depends on it.
 // Exit codes: 0 done, 1 the provider refused, nobody acknowledged or the decision names nothing,
 // 2 a usage, config or secret problem found before any provider request, 3 another run holds the
 // lock, 130 interrupted.
 
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
+import { isAbsolute, posix, win32 } from "node:path";
 import { MIN_SECRET_LENGTH } from "@worldinmotion/alerts";
 import { isMeshId, sanitizeForDisplay } from "@worldinmotion/protocol";
 import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
+import { cannotSnooze, endOf, nextWallTime, parseDuration, pausedUntil, readControls, removePause, SNOOZES_MAX, writePause, writeSnoozes, type Controls } from "./controls.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
 import { deliverDrop, disable, enable, type Receipt, type WatchDraft } from "./local.ts";
 import { classify } from "./matchers.ts";
 import { Redactor } from "./redact.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
 import { listenWebhook, normalize, WebhookSet, type WebhookListener } from "./sources.ts";
-import { expandHome, logSalt, pidAlive, readConfigFile, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type ConfigRead, type DecisionAction } from "./state.ts";
+import { expandHome, logSalt, pidAlive, readConfigFile, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type ConfigRead, type DecisionAction, type Incident } from "./state.ts";
 import { buildTwiml, conferenceName, credentialProblem, TwilioProvider, type TwilioCredentials } from "./twilio.ts";
 import { launchdPlist, systemdUnit } from "./units.ts";
+import { argvProblem, inspect, installPlan, perform as performSteps, preview, recorded, SERVICE_PLATFORMS, serviceLocation, StepFailed, SYSTEMCTL, uninstallPlan, windowsUser, type Found, type Launch, type ServicePlatform, type ServiceSystem, type ServiceWhere } from "./service.ts";
 import { Watcher } from "./watch.ts";
 
 export const NIGHT_WATCH_USAGE = [
@@ -29,8 +34,15 @@ export const NIGHT_WATCH_USAGE = [
   "wim night-watch check <config.json> [--alerts <file.json>]",
   "wim night-watch status <config.json> [--json]",
   "wim night-watch escalate|demote|ack <config.json> <id>",
-  "wim night-watch enable|disable <config.json>",
+  "wim night-watch pause <config.json> --for <duration>|--until <HH:MM>",
+  "wim night-watch resume <config.json>",
+  "wim night-watch snooze <config.json> <id> --for <duration>",
+  "wim night-watch unsnooze <config.json> <id>",
+  "wim night-watch enable|disable <config.json> [--session <name@device>]",
   "wim night-watch units <config.json> --launchd|--systemd",
+  "wim night-watch service install <config.json> [--dry-run] [--wim <path>]",
+  "wim night-watch service uninstall [--dry-run]",
+  "wim night-watch service status [--json]",
   "wim night-watch preflight <config.json>",
   "wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]",
   "wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]",
@@ -49,6 +61,14 @@ export type NightWatchFlags = {
   alerts?: string;
   launchd?: boolean;
   systemd?: boolean;
+  /** enable and disable: the session the person confirmed; the grant changes only if the config names it. */
+  session?: string;
+  /** The standalone wim a service runs (`service install --wim`). */
+  wim?: string;
+  /** pause: until this wall-clock time, `HH:MM`. */
+  until?: string;
+  /** pause, snooze: for this long, as `90m`, `2h` or `1h30m`. */
+  for?: string;
 };
 
 /** Where a session's grant lives on this device, or why that session cannot have one here. */
@@ -83,12 +103,30 @@ export type NightWatchDeps = {
   wimArgv?: readonly string[];
   /** The mesh this command was pointed at (`--mesh` or WIM_MESH), carried into service units. */
   mesh?: string;
+  /**
+   * The standalone wim a service runs: the Node.js binary and wim.mjs, found from `--wim` or else
+   * from this wim or the one on PATH; a string says why there is none.
+   */
+  launch?: (wim: string | undefined) => Promise<Launch | string>;
+  /** The files and programs `service` uses (realServiceSystem). */
+  service?: ServiceSystem;
+  /** Asks the person at the terminal; the answer typed. */
+  prompt?: (question: string) => Promise<string>;
+  /**
+   * The wim state directory this command uses, and the one a service would: a service starts
+   * without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME. A session's grant is in it.
+   */
+  wimHomes?: { now: string; service: string };
+  /** The time zone `pause --until` reads when the config has no quiet hours; this system's when left out. */
+  timeZone?: string;
 };
 
-const ACTIONS = ["preflight", "test-call", "test-sms", "run", "check", "status", "escalate", "demote", "ack", "enable", "disable", "units"] as const;
+const ACTIONS = ["preflight", "test-call", "test-sms", "run", "check", "status", "escalate", "demote", "ack", "pause", "resume", "snooze", "unsnooze", "enable", "disable", "units"] as const;
 type Action = (typeof ACTIONS)[number];
 const PHONE_ACTIONS: ReadonlySet<string> = new Set(["preflight", "test-call", "test-sms"]);
 const DECIDE: ReadonlySet<string> = new Set(["escalate", "demote", "ack"]);
+/** The actions that name an incident. */
+const WITH_ID: ReadonlySet<string> = new Set([...DECIDE, "snooze", "unsnooze"]);
 
 /** A problem found before any provider request: printed as is, exit 2. */
 class Refused extends Error {}
@@ -114,6 +152,7 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
     hide: (value: string) => redactor.add(value),
   });
   try {
+    if (positional[0] === "service") return await service(positional, flags, deps);
     const action = checkUsage(positional, flags);
     const configPath = positional[1]!;
     const config = await loadConfig(configPath, deps);
@@ -128,13 +167,21 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
         return await status(config, flags, deps);
       case "enable":
       case "disable":
-        return await grant(action, config, deps);
+        return await grant(action, config, flags, deps);
       case "units":
         return units(abs, flags, deps);
+      case "pause":
+      case "resume":
+        return await pauseOrResume(action, config, flags, deps);
+      case "snooze":
+      case "unsnooze":
+        return await snoozeOrNot(action, positional[2]!, config, flags, deps);
       default:
         return await decide(action as DecisionAction, positional[2]!, config, deps);
     }
-  } catch (error) {
+  } catch (caught) {
+    // A service manager that cannot be read (service.ts) is a refusal by the provider's rule: exit 1.
+    const error = caught instanceof StepFailed ? new Failed(caught.message) : caught;
     if (error instanceof Refused || error instanceof Failed) {
       for (const [i, line] of error.message.split("\n").entries()) deps.err(redactor.apply(error instanceof Usage && i > 0 ? line : `wim night-watch: ${line}`));
       return error instanceof Refused ? 2 : 1;
@@ -154,7 +201,7 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
 
 function checkUsage(positional: readonly string[], flags: NightWatchFlags): Action {
   const action = ACTIONS.find((a) => a === positional[0]);
-  if (action === undefined || positional.length !== (DECIDE.has(action) ? 3 : 2)) throw new Usage();
+  if (action === undefined || positional.length !== (WITH_ID.has(action) ? 3 : 2)) throw new Usage();
   const allowed: Record<Action, readonly (keyof NightWatchFlags)[]> = {
     preflight: [],
     "test-call": ["dryRun", "attempts", "summary"],
@@ -165,23 +212,37 @@ function checkUsage(positional: readonly string[], flags: NightWatchFlags): Acti
     escalate: [],
     demote: [],
     ack: [],
-    enable: [],
-    disable: [],
+    pause: ["until", "for"],
+    resume: [],
+    snooze: ["for"],
+    unsnooze: [],
+    enable: ["session"],
+    disable: ["session"],
     units: ["launchd", "systemd"],
   };
-  const flagName = (k: string): string => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
-  for (const [k, v] of Object.entries(flags)) {
-    if (v === undefined || v === false) continue;
-    if (!allowed[action].includes(k as keyof NightWatchFlags)) throw new Refused(`${flagName(k)} is not an option of ${action}`);
-  }
+  onlyFlags(flags, allowed[action], action);
   if (action === "units" && flags.launchd === flags.systemd) throw new Refused("units takes one of --launchd and --systemd");
   if (flags.attempts !== undefined) {
     const { min, max } = CALL_BOUNDS.attempts;
     if (!/^\d{1,2}$/.test(flags.attempts) || Number(flags.attempts) < min || Number(flags.attempts) > max) throw new Refused(`--attempts takes a whole number from ${min} to ${max}`);
   }
   if (flags.summary !== undefined && sanitizeSummary(flags.summary) === "") throw new Refused("--summary is empty");
-  if (DECIDE.has(action) && !/^[0-9a-f]{10}$/.test(positional[2]!)) throw new Refused(`${JSON.stringify(positional[2])} is not an incident id (10 hex digits, from wim night-watch status)`);
+  if (action === "pause" && (flags.until === undefined) === (flags.for === undefined)) throw new Refused("pause takes one of --for and --until");
+  if (action === "snooze" && flags.for === undefined) throw new Refused("snooze takes --for");
+  if (flags.until !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(flags.until)) throw new Refused("--until takes a time of day as HH:MM, 00:00 to 23:59");
+  if (flags.for !== undefined && parseDuration(flags.for) === undefined) throw new Refused("--for takes a length as 90m, 2h or 1h30m");
+  if (WITH_ID.has(action) && !/^[0-9a-f]{10}$/.test(positional[2]!)) throw new Refused(`${JSON.stringify(positional[2])} is not an incident id (10 hex digits, from wim night-watch status)`);
   return action;
+}
+
+const flagName = (k: string): string => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+
+/** Refuses any flag set that `action` does not take. */
+function onlyFlags(flags: NightWatchFlags, allowed: readonly (keyof NightWatchFlags)[], action: string): void {
+  for (const [k, v] of Object.entries(flags)) {
+    if (v === undefined || v === false) continue;
+    if (!allowed.includes(k as keyof NightWatchFlags)) throw new Refused(`${flagName(k)} is not an option of ${action}`);
+  }
 }
 
 async function loadConfig(path: string, deps: NightWatchDeps): Promise<Config> {
@@ -461,17 +522,39 @@ async function check(config: Config, flags: NightWatchFlags, deps: NightWatchDep
   return 0;
 }
 
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/**
+ * The pause and the snoozes in force at `now`, each with the end the watcher holds it to. A snooze
+ * the watcher ignores (its alert became a source's required alert since, say) is not in force.
+ */
+function inForce(controls: Controls, config: Config, incidents: Record<string, Incident>, now: number): { paused?: number; snoozes: Array<{ key: string; id: string; until: number }> } {
+  const paused = pausedUntil(controls, config, now);
+  const snoozes = Object.entries(controls.snoozes)
+    .filter(([key]) => cannotSnooze(Object.hasOwn(incidents, key) ? incidents[key]! : { key, name: "", source: "" }, config) === undefined)
+    .map(([key, s]) => ({ key, id: s.id, until: endOf(s, config.snoozeMaxHours, now) }))
+    .filter((s) => s.until > now);
+  return { ...(paused === undefined ? {} : { paused }), snoozes };
+}
+
 async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
   const stateDir = await stateDirOf(config, deps);
   const { state, problem } = await readState(stateDir);
+  const now = deps.now();
+  const controls = await readControls(stateDir);
+  const { paused, snoozes } = inForce(controls, config, state.incidents, now);
   if (flags.json === true) {
-    deps.out(JSON.stringify(state));
+    // The state as the watcher keeps it, and why it is empty when the file does not parse, so a
+    // broken state file does not read as a watcher that never ran; then the pause and snoozes in force.
+    deps.out(JSON.stringify({ ...state, ...(problem === undefined ? {} : { problem }), ...(paused === undefined ? {} : { paused }), ...(snoozes.length === 0 ? {} : { snoozes }) }));
     return 0;
   }
   if (problem !== undefined) deps.out(problem);
-  const now = deps.now();
+  for (const p of controls.problems) deps.out(p);
   const age = state.heartbeat === 0 ? undefined : Math.round((now - state.heartbeat) / 1000);
   deps.out(age === undefined ? "watcher: never ran" : `watcher: last pass ${age}s ago${age > config.tickSeconds * 3 + 60 ? " (NOT RUNNING?)" : ""}`);
+  if (paused !== undefined) deps.out(`paused until ${iso(paused)}: new pages wait (wim night-watch resume ends it)`);
+  for (const s of snoozes) deps.out(`snoozed until ${iso(s.until)}: incident ${s.id}'s alert (wim night-watch unsnooze ends it)`);
   for (const s of config.sources) {
     // Own entries only: a source may be named `constructor`.
     const st = Object.hasOwn(state.sources, s.name) ? state.sources[s.name] : undefined;
@@ -479,7 +562,10 @@ async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDe
   }
   const open = Object.values(state.incidents).filter((i) => i.firing || ["confirming", "waiting", "paging"].includes(i.status));
   deps.out(`incidents: ${open.length} open; ${state.morning.length} on the morning list; ${state.ignored} ignored`);
-  for (const i of open) deps.out(`  ${i.id} ${i.class} ${i.status}${i.deadline === undefined ? "" : ` until ${new Date(i.deadline).toISOString()}`} ${i.source}/${i.name}: ${i.summary}`);
+  for (const i of open) {
+    const until = i.deadline ?? i.heldUntil;
+    deps.out(`  ${i.id} ${i.class} ${i.status}${until === undefined ? "" : ` until ${iso(until)}`} ${i.source}/${i.name}: ${i.summary}`);
+  }
   if (state.lastPage !== undefined) deps.out(`last page: ${new Date(state.lastPage.at).toISOString()} ${state.lastPage.outcome}`);
   return 0;
 }
@@ -499,7 +585,84 @@ async function decide(action: DecisionAction, id: string, config: Config, deps: 
   return 0;
 }
 
-async function grant(action: "enable" | "disable", config: Config, deps: NightWatchDeps): Promise<number> {
+/** Why this process cannot speak for the person, or undefined when it can. */
+const notPersonWhy = (deps: NightWatchDeps): string | undefined => (deps.notPerson === undefined ? "this wim cannot tell" : deps.notPerson());
+
+/**
+ * `pause` holds every page that would start until a time; `resume` ends it. A pause keeps the
+ * person from being phoned, so it is the person's to set; resuming only pages sooner, so anyone may.
+ */
+async function pauseOrResume(action: "pause" | "resume", config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const stateDir = await stateDirOf(config, deps);
+  const now = deps.now();
+  if (action === "resume") {
+    const paused = pausedUntil(await readControls(stateDir), config, now);
+    await removePause(stateDir);
+    deps.out(paused === undefined ? "night watch was not paused" : `night watch resumed: held alerts that still fire, and that no snooze holds, page within ${config.tickSeconds}s`);
+    return 0;
+  }
+  const why = notPersonWhy(deps);
+  if (why !== undefined) throw new Refused(`only the person can pause night watch, at a terminal: ${why}`);
+  const max = config.pauseMaxHours * 3_600_000;
+  const tz = config.quietHours?.timezone ?? deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const until = flags.for === undefined ? nextWallTime(flags.until!, now, tz, max) : now + parseDuration(flags.for)!;
+  if (until === undefined || until - now > max) {
+    throw new Refused(`a pause lasts at most ${config.pauseMaxHours} hour(s) (pauseMaxHours in the config)${flags.until === undefined ? "" : `, and ${flags.until} in ${tz} is further away`}`);
+  }
+  await writePause(stateDir, { v: 1, at: now, until });
+  deps.out(`night watch paused until ${iso(until)}${flags.until === undefined ? "" : ` (${flags.until} in ${tz})`}: new pages wait until then, and go out if their alert still fires`);
+  deps.out(`a page under way goes on, and only the key press on the call stops a ringing wake; wim night-watch resume ends the pause sooner. The running watcher applies it within ${config.tickSeconds}s`);
+  return 0;
+}
+
+/**
+ * `snooze` holds the pages of one incident's alert (its source, name and labels) for a while,
+ * including a new incident of the same alert; `unsnooze` ends it. Like a pause, a snooze is the
+ * person's; ending one only pages sooner, so anyone may.
+ */
+async function snoozeOrNot(action: "snooze" | "unsnooze", id: string, config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const stateDir = await stateDirOf(config, deps);
+  const now = deps.now();
+  const controls = await readControls(stateDir);
+  const { state } = await readState(stateDir);
+  const inc = Object.values(state.incidents).find((i) => i.id === id);
+  if (action === "unsnooze") {
+    const keys = Object.entries(controls.snoozes)
+      .filter(([key, s]) => s.id === id || key === inc?.key)
+      .map(([key]) => key);
+    if (keys.length === 0) throw new Failed(`incident ${id} is not snoozed (see wim night-watch status)`);
+    const left = { ...controls.snoozes };
+    for (const k of keys) delete left[k];
+    await writeSnoozes(stateDir, left, now);
+    deps.out(`incident ${id} unsnoozed: if it is held, still fires and is not paused, it pages within ${config.tickSeconds}s`);
+    return 0;
+  }
+  const why = notPersonWhy(deps);
+  if (why !== undefined) throw new Refused(`only the person can snooze an alert, at a terminal: ${why}`);
+  if (inc === undefined) throw new Failed(`no incident ${id} (see wim night-watch status)`);
+  const refusal = cannotSnooze(inc, config);
+  if (refusal !== undefined) throw new Failed(`incident ${id} cannot be snoozed: ${refusal}`);
+  if (inc.status === "paging") {
+    throw new Failed(`incident ${id} is being paged now, and a snooze never stops a page under way: ${inc.class === "wake" ? "only the key press on the call stops a ringing wake" : `ack it to stop the calls (wim night-watch ack ${id})`}`);
+  }
+  const ms = parseDuration(flags.for!)!;
+  if (ms > config.snoozeMaxHours * 3_600_000) throw new Refused(`a snooze lasts at most ${config.snoozeMaxHours} hour(s) (snoozeMaxHours in the config)`);
+  // The file keeps at most SNOOZES_MAX: a new one that would not be kept is refused, not dropped unsaid.
+  const others = Object.entries(controls.snoozes).filter(([key, s]) => key !== inc.key && s.until > now);
+  if (others.length >= SNOOZES_MAX) throw new Failed(`${others.length} alerts are snoozed already, the most night watch keeps (${SNOOZES_MAX}): unsnooze one first`);
+  await writeSnoozes(stateDir, { ...controls.snoozes, [inc.key]: { id, at: now, until: now + ms } }, now);
+  deps.out(`incident ${id} (${inc.source}/${inc.name}) snoozed until ${iso(now + ms)}: its new pages wait until then, and go out if it still fires`);
+  deps.out(`a page under way goes on; wim night-watch unsnooze ${id} ends the snooze sooner. The running watcher applies it within ${config.tickSeconds}s`);
+  return 0;
+}
+
+async function grant(action: "enable" | "disable", config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  // The config read here may have changed since the person confirmed a session (the VS Code view
+  // asks before it runs this): then nothing changes, rather than another session's grant.
+  const to = config.session?.to;
+  if (flags.session !== undefined && flags.session !== to) {
+    throw new Refused(`the config names ${to === undefined ? "no session" : `the session ${to}`}, not ${flags.session} as confirmed: nothing was changed`);
+  }
   const { dir, name, address } = await localSession(config, deps);
   if (action === "disable") {
     deps.out((await disable(dir)) ? `night watch can no longer start turns in ${address}` : `night watch was not enabled for ${address}`);
@@ -531,5 +694,164 @@ function units(configPath: string, flags: NightWatchFlags, deps: NightWatchDeps)
     deps.out(systemdUnit(argv));
     deps.err("wim night-watch: printed, not installed. Review it, save it as ~/.config/systemd/user/wim-night-watch.service, then systemctl --user enable --now wim-night-watch.");
   }
+  return 0;
+}
+
+const SERVICE_FLAGS: Record<string, readonly (keyof NightWatchFlags)[]> = { install: ["dryRun", "wim"], uninstall: ["dryRun"], status: ["json"] };
+
+/** `service install|uninstall|status` (service.ts): the watcher as this user's own service. */
+async function service(positional: readonly string[], flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const action = positional[1] ?? "";
+  if (!Object.hasOwn(SERVICE_FLAGS, action) || positional.length !== (action === "install" ? 3 : 2)) throw new Usage();
+  onlyFlags(flags, SERVICE_FLAGS[action]!, `service ${action}`);
+  // A service runs without anyone watching: installing or removing one is the person's to decide.
+  // An agent may preview either (--dry-run), and read the status.
+  if (action !== "status" && !flags.dryRun) {
+    const why = deps.notPerson === undefined ? "this wim cannot tell" : deps.notPerson();
+    if (why !== undefined) throw new Refused(`only the person can ${action} the night watch service, at a terminal: ${why}. --dry-run shows what it would do.`);
+  }
+  const sys = deps.service;
+  if (sys === undefined) throw new Refused("this wim cannot install a service");
+  if (!SERVICE_PLATFORMS.includes(sys.platform)) throw new Refused(`a night watch service is made on macOS, Linux and Windows only; on ${sys.platform}, run wim night-watch run under your own service manager`);
+  const platform = sys.platform as ServicePlatform;
+  if (platform === "win32" && windowsUser(deps.env) === undefined) throw new Refused("USERNAME is not set, so the scheduled task cannot name its user");
+  if (platform === "darwin" && sys.uid === undefined) throw new Refused("this wim cannot tell your user id, which launchd needs");
+  let systemctl = "";
+  if (platform === "linux") {
+    for (const p of SYSTEMCTL) if (systemctl === "" && (await sys.exists(p))) systemctl = p;
+    if (systemctl === "") throw new Refused(`systemctl is not in ${SYSTEMCTL.join(" or ")}, so this Linux has no systemd user manager to run the service; run wim night-watch run under your own service manager`);
+  }
+  const where: ServiceWhere = { platform, home: deps.home ?? homedir(), uid: sys.uid, env: deps.env, systemctl };
+  if (action === "status") return await serviceStatus(where, sys, flags, deps);
+  return action === "install" ? await serviceInstall(where, sys, positional[2]!, flags, deps) : await serviceUninstall(where, sys, flags, deps);
+}
+
+/** What to tell a person whose service file was not written by `service install`: it is theirs to remove. */
+function notOurs(where: string): Refused {
+  return new Refused(`${where} is there but was not written by wim night-watch service install (a unit saved from wim night-watch units, perhaps): stop and remove it yourself, then run this again`);
+}
+
+/**
+ * Why the service its manager has loaded is not one install made, or undefined when it may be:
+ * loaded with no file where install puts it (loaded from elsewhere, or its file removed since), or
+ * loaded from another file than that one. Install and uninstall then leave it to the person.
+ */
+function loadedElsewhere(where: string, found: Found): Refused | undefined {
+  const from = found.text === undefined ? `but ${where} is not there` : found.origin !== undefined && found.origin !== where ? `from ${found.origin}, not from ${where}` : undefined;
+  if (!found.loaded || from === undefined) return undefined;
+  return new Refused(`a night watch service is loaded (${found.state}) ${from}, so it is not one wim night-watch service install can vouch for: stop and remove it yourself, then run this again`);
+}
+
+/** Asks the person; only a typed yes is a yes. */
+async function confirmed(deps: NightWatchDeps, question: string): Promise<boolean> {
+  const answer = deps.prompt === undefined ? "" : await deps.prompt(`${question} [y/N] `);
+  if (/^y(es)?$/i.test(answer.trim())) return true;
+  deps.err("wim night-watch: nothing changed.");
+  return false;
+}
+
+async function performOrFail(plan: Parameters<typeof performSteps>[0], sys: ServiceSystem, action: string): Promise<void> {
+  try {
+    await performSteps(plan, sys);
+  } catch (error) {
+    if (!(error instanceof StepFailed)) throw error;
+    throw new Failed(`${error.message}\nthe steps after it were not done${action === "install" ? "; wim night-watch service uninstall removes what was" : ""}`);
+  }
+}
+
+async function serviceInstall(where: ServiceWhere, sys: ServiceSystem, configPath: string, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  // The config the service will read is checked now, as every other action checks it.
+  const config = await loadConfig(configPath, deps);
+  const abs = deps.absolute?.(configPath) ?? configPath;
+  if (deps.mesh !== undefined && !isMeshId(deps.mesh)) throw new Refused("--mesh or WIM_MESH is not a mesh id");
+  const launch = deps.launch === undefined ? "this wim cannot look for one" : await deps.launch(flags.wim);
+  if (typeof launch === "string") throw new Refused(`the service needs a standalone wim: ${launch}`);
+  // A service has neither this shell's WIM_MESH nor its flags, so the mesh goes in its argv.
+  const argv = [launch.node, launch.script, "night-watch", "run", abs, ...(deps.mesh === undefined ? [] : ["--mesh", deps.mesh])];
+  const at = serviceLocation(where);
+  const p = where.platform === "win32" ? win32 : posix;
+  // The service does not start in this directory, so a relative state directory would be another
+  // one. It is a path on this machine, which the watcher makes and checks (stateDirOf).
+  const stateDir = expandHome(config.stateDir, where.home);
+  // On Windows a path rooted without a drive (\\certs) is on the drive the task starts on, not this one.
+  const fixed = (f: string): boolean => (where.platform === "win32" ? /^([A-Za-z]:[\\/]|[\\/]{2})/.test(f) : isAbsolute(f));
+  if (!fixed(stateDir)) throw new Refused(`the config's stateDir ${JSON.stringify(config.stateDir)} is relative, and the service does not start in this directory: make it absolute, or start it with ~/`);
+  // So would a relative TLS file of a webhook source, which `run` reads as given.
+  for (const s of config.sources) {
+    const tls = s.type === "alertmanager-webhook" ? s.tls : undefined;
+    const relative = [tls?.certPath, tls?.keyPath].find((f) => f !== undefined && !fixed(f));
+    if (relative !== undefined) throw new Refused(`source ${s.name}: its TLS file ${JSON.stringify(relative)} is relative, and the service does not start in this directory: make it absolute`);
+  }
+  // The service reads the session's grant from its own wim state directory, which must be this one
+  // (in any spelling: a trailing slash, `..`; Windows paths are case-blind).
+  const sameDir = (a: string, b: string): boolean => (where.platform === "win32" ? p.resolve(a).toLowerCase() === p.resolve(b).toLowerCase() : p.resolve(a) === p.resolve(b));
+  if (config.session !== undefined && deps.wimHomes !== undefined && !sameDir(deps.wimHomes.now, deps.wimHomes.service)) {
+    throw new Refused(`the config names a session, whose grant is in ${deps.wimHomes.now}, and the service would use ${deps.wimHomes.service}: it starts without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME. Run wim night-watch run under your own service manager with them set`);
+  }
+  // Its own name, so two installs at once never register each other's task.
+  const taskFile = p.join(stateDir, `service-task-${randomBytes(6).toString("hex")}.xml`);
+  const files = where.platform === "darwin" ? [at.where, at.log] : where.platform === "win32" ? [taskFile] : [at.where];
+  const problem = argvProblem([...argv, ...files], [launch.node, launch.script, abs, ...files], where.platform);
+  if (problem !== undefined) throw new Refused(problem);
+  const found = await inspect(where, sys);
+  if (found.text !== undefined && recorded(found.text) === undefined) throw notOurs(at.where);
+  const elsewhere = loadedElsewhere(at.where, found);
+  if (elsewhere !== undefined) throw elsewhere;
+  const plan = installPlan(where, argv, taskFile);
+  deps.out(`wim night-watch service install${flags.dryRun ? " (dry run: nothing is written or changed)" : ""}`);
+  if (found.text !== undefined) deps.out(`It replaces the one installed now (${found.state}).`);
+  for (const line of preview(plan, "install")) deps.out(line);
+  if (flags.dryRun) return 0;
+  if (!(await confirmed(deps, "Install this service?"))) return 1;
+  // The watcher refuses a state directory that is not this user's alone at every start, so it is
+  // made and checked now (the task's XML is put there, too, for the moment schtasks reads it).
+  await stateDirOf(config, deps);
+  await performOrFail(plan, sys, "install");
+  deps.out(`installed: ${at.where}. It runs now and at each log in. Check it with wim night-watch service status, then wim night-watch status <config> until a recent pass shows.`);
+  return 0;
+}
+
+async function serviceUninstall(where: ServiceWhere, sys: ServiceSystem, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const found = await inspect(where, sys);
+  const plan = uninstallPlan(where, found.loaded);
+  const elsewhere = loadedElsewhere(plan.where, found);
+  if (elsewhere !== undefined) throw elsewhere;
+  if (found.text === undefined) {
+    deps.out(`no night watch service is installed at ${plan.where} (${found.state}); nothing to remove`);
+    return 0;
+  }
+  if (recorded(found.text) === undefined) throw notOurs(plan.where);
+  deps.out(`wim night-watch service uninstall${flags.dryRun ? " (dry run: nothing is removed or changed)" : ""}: the service is ${found.state}`);
+  for (const line of preview(plan, "uninstall")) deps.out(line);
+  if (flags.dryRun) return 0;
+  if (!(await confirmed(deps, "Stop and remove this service? Nothing watches your alerts after that."))) return 1;
+  await performOrFail(plan, sys, "uninstall");
+  deps.out(`removed: ${plan.where}${plan.kind === "launchd" ? ` (its log ${plan.log} is kept)` : ""}`);
+  return 0;
+}
+
+async function serviceStatus(where: ServiceWhere, sys: ServiceSystem, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const at = serviceLocation(where);
+  const found = await inspect(where, sys);
+  const argv = found.text === undefined ? undefined : recorded(found.text);
+  // The binaries the service names must still be there: an upgrade of Node.js or a move of wim
+  // leaves a service that fails at every start.
+  const missing: string[] = [];
+  for (const path of (argv ?? []).slice(0, 2)) if (!(await sys.exists(path))) missing.push(path);
+  const installed = found.text !== undefined;
+  if (flags.json === true) {
+    deps.out(JSON.stringify({ installed, ours: installed && argv !== undefined, kind: at.kind, where: at.where, log: at.log, state: found.state, argv: argv ?? null, missing }));
+    return 0;
+  }
+  if (!installed) {
+    deps.out(`service: not installed (${at.where}: ${found.state})`);
+    return 0;
+  }
+  deps.out(`service: ${at.where}, ${found.state}`);
+  if (argv === undefined) deps.out("it was not written by wim night-watch service install");
+  else if (argv === null) deps.out("its record of the command it runs does not read");
+  else deps.out(`runs: ${argv.join(" ")}`);
+  for (const path of missing) deps.out(`MISSING: ${path}; run wim night-watch service install again from the wim you use now`);
+  deps.out(`output: ${at.log}`);
   return 0;
 }

@@ -10,7 +10,10 @@ import * as actions from "./actions.ts";
 import { VIEW_ID, ActivityView } from "./activity/view.ts";
 import { notice, oneLine } from "./display.ts";
 import { homedir } from "node:os";
-import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn, type TerminalSpec } from "./process.ts";
+import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, nightWatchCommand, nightWatchTerminal, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn, type TerminalSpec } from "./process.ts";
+import { NightWatchPanel, POLL_MS, VIEW as NIGHT_WATCH_VIEW, writeNewFile } from "./nightwatch/panel.ts";
+import { runCapture, systemStopperDeps, treeStopper } from "./nightwatch/run.ts";
+import { open as openFile, readFile, rename, rm } from "node:fs/promises";
 import { runSelfTest } from "./selftest.ts";
 import { spawn as nodeSpawn } from "node:child_process";
 import { historyRows, type AdmittedOther, type DeviceRef, type JoinedDevice, type MessageRow } from "./protocol.ts";
@@ -196,7 +199,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       // client, so the card keeps the folder it started with; opening another folder reloads
       // the window, which starts a new client there.
       const cwd = clientCwd(vscode.workspace.workspaceFolders?.map((f) => f.uri), homedir());
-      return clientCommand({ extensionPath: context.extensionPath, wimPath: s.wimPath, sessionName: s.sessionName, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd });
+      return clientCommand({ extensionPath: context.extensionPath, wimPath: s.wimPath, sessionName: s.sessionName, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd });
     },
     onEvent: (ev) => {
       store.apply(ev);
@@ -331,6 +334,48 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     restartClient();
   };
 
+  /** The Night Watch view: `wim night-watch` status and controls (src/nightwatch/panel.ts). */
+  const clientOptions = () => ({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd: homedir() });
+  const nightOut = vscode.window.createOutputChannel("worldinmotion night watch");
+  // A command stopped at its time limit is stopped with everything it started (run.ts).
+  const nightStop = treeStopper(process.platform, systemStopperDeps());
+  // A hand-edited value that is not a string counts as no config chosen.
+  const nightConfigPath = (): string => {
+    const v: unknown = vscode.workspace.getConfiguration("worldinmotion").get("nightWatch.configPath", "");
+    return typeof v === "string" ? v.trim() : "";
+  };
+  const nightRemove = (path: string): Promise<void> => rm(path, { force: true });
+  const night = new NightWatchPanel({
+    configPath: nightConfigPath,
+    setConfigPath: (path) => vscode.workspace.getConfiguration("worldinmotion").update("nightWatch.configPath", path, vscode.ConfigurationTarget.Global),
+    run: (args, timeoutMs) => runCapture(nightWatchCommand(clientOptions(), args), nodeSpawn as unknown as SpawnFn, nightStop, timeoutMs),
+    wimPath: () => settings().wimPath,
+    terminal: (name, args) => {
+      const t = vscode.window.createTerminal(nightWatchTerminal(terminalOptions(), name, args));
+      t.show();
+      return t;
+    },
+    files: {
+      readFile: (path) => readFile(path, "utf8"),
+      writeNew: (path, text) => writeNewFile(path, text, { open: openFile, remove: nightRemove }),
+      rename,
+      remove: nightRemove,
+    },
+    channel: nightOut,
+    now,
+    platform: process.platform,
+    home: homedir(),
+    log,
+  });
+  const nightTree = vscode.window.createTreeView(NIGHT_WATCH_VIEW, { treeDataProvider: night });
+  const readNight = (): void => {
+    night.refresh().catch(failed("read the night watch status"));
+  };
+  // Read only while the view shows: when it comes into view (or already shows at startup), when
+  // its config or client changes, then every POLL_MS while a config is chosen (readable or not,
+  // so a fixed one is read again). A hidden view starts no client.
+  const nightPoll = setInterval(() => nightTree.visible && nightConfigPath() !== "" && readNight(), POLL_MS);
+
   /** The self-test's own output channel, made at its first run. */
   let selfTestOut: vscode.OutputChannel | undefined;
   const selfTest = (): Promise<void> => {
@@ -339,7 +384,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       window: vscode.window,
       notification: vscode.ProgressLocation.Notification,
       channel: selfTestOut,
-      command: () => selfTestCommand({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd: homedir() }),
+      command: () => selfTestCommand({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd: homedir() }),
       spawn: nodeSpawn as unknown as SpawnFn,
     });
   };
@@ -400,6 +445,30 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     command("worldinmotion.crashReportsOn", () => crashReports(true)),
     command("worldinmotion.crashReportsOff", () => crashReports(false)),
     command("worldinmotion.runSelfTest", selfTest),
+    nightOut,
+    nightTree,
+    night,
+    nightTree.onDidChangeVisibility((e) => (e.visible ? readNight() : night.hidden())),
+    vscode.window.onDidCloseTerminal((t) => night.terminalClosed(t, nightTree.visible)),
+    command("worldinmotion.nightWatch.chooseConfig", () => night.chooseConfig()),
+    command("worldinmotion.nightWatch.refresh", readNight),
+    command("worldinmotion.nightWatch.check", () => night.check()),
+    command("worldinmotion.nightWatch.preflight", () => night.preflight()),
+    command("worldinmotion.nightWatch.testCall", () => night.test("call")),
+    command("worldinmotion.nightWatch.testSms", () => night.test("sms")),
+    command("worldinmotion.nightWatch.enable", () => night.grant(true)),
+    command("worldinmotion.nightWatch.disable", () => night.grant(false)),
+    command("worldinmotion.nightWatch.ack", (arg) => night.decide("ack", arg)),
+    command("worldinmotion.nightWatch.demote", (arg) => night.decide("demote", arg)),
+    command("worldinmotion.nightWatch.escalate", (arg) => night.decide("escalate", arg)),
+    command("worldinmotion.nightWatch.pause", () => night.pause()),
+    command("worldinmotion.nightWatch.resume", () => night.resume()),
+    command("worldinmotion.nightWatch.snooze", (arg) => night.snooze(arg)),
+    command("worldinmotion.nightWatch.unsnooze", (arg) => night.unsnooze(arg)),
+    command("worldinmotion.nightWatch.showLog", () => night.showLog()),
+    command("worldinmotion.nightWatch.installService", () => night.service(true)),
+    command("worldinmotion.nightWatch.uninstallService", () => night.service(false)),
+    command("worldinmotion.nightWatch.editSettings", () => night.editSettings()),
     // The client is told at start whether VS Code's telemetry is off (no crash reports then).
     vscode.env.onDidChangeTelemetryEnabled(restartClient),
     vscode.window.onDidCloseTerminal(signerClosed),
@@ -408,6 +477,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("worldinmotion.sessionName") || e.affectsConfiguration("worldinmotion.wimPath")) restartClient();
       if (e.affectsConfiguration("worldinmotion.hideOfflineAfterDays")) schedule();
+      if (nightTree.visible && (e.affectsConfiguration("worldinmotion.nightWatch.configPath") || e.affectsConfiguration("worldinmotion.wimPath"))) readNight();
     }),
     {
       dispose: () => {
@@ -415,6 +485,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         proc!.stop();
         stopStore();
         clearInterval(tick);
+        clearInterval(nightPoll);
         if (redraw !== undefined) clearTimeout(redraw);
       },
     },
@@ -422,6 +493,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
 
   proc.start();
   draw();
+  if (nightTree.visible) readNight();
   return context.extensionMode === vscode.ExtensionMode.Test ? { store, nodes, mesh, held, ci } : undefined;
 }
 

@@ -153,6 +153,8 @@ const RuleConfig = z.strictObject({
   sources: z.array(Name).min(1).optional(),
 });
 
+const TICK_RANGE = "must be a whole number of seconds from 1 to 60: the pause between the watcher's passes";
+
 const ConfigSchema = z.strictObject({
   v: z.literal(1),
   /** Where the watcher keeps its state, decisions and lock; `~` is the home directory. */
@@ -202,7 +204,16 @@ const ConfigSchema = z.strictObject({
   health: z.strictObject({ pingUrlSecret: SecretName, everySeconds: z.number().int().min(60).max(3600).default(300) }).optional(),
   /** A firing alert seen again within this many hours of its last sighting is the same incident. */
   dedupeHours: z.number().int().min(1).max(168).default(24),
-  tickSeconds: z.number().int().min(1).max(60).default(5),
+  /** The longest a pause (`wim night-watch pause`) holds new pages; the watcher ends a longer one at this. */
+  pauseMaxHours: z.number().int().min(1).max(24).default(12),
+  /** The longest a snooze (`wim night-watch snooze`) holds one alert's new pages. */
+  snoozeMaxHours: z.number().int().min(1).max(72).default(12),
+  /**
+   * The pause between passes. Each pass reads the decision files and writes the state file, and
+   * sources poll on their own interval (15 s at least), so a second is the shortest pause that is
+   * still a pause: 0 or less would run passes back to back, a busy loop rewriting the state file.
+   */
+  tickSeconds: z.number().int(TICK_RANGE).min(1, TICK_RANGE).max(60, TICK_RANGE).default(5),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

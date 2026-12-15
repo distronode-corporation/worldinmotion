@@ -89,6 +89,10 @@ describe("receiving checks", () => {
     adminSession.once("join", (body) => void decideJoin(adminSession, body, async () => true, Date.now));
     // The joiner needs its roster frames; only b's are withheld.
     relay.toClient = (text, conn) => (text.startsWith('{"t":"roster"') && !pagesAllowed && conn === bConn() ? undefined : text);
+    // And b's request for the chain is refused at once (asked from past the head), rather than left
+    // unanswered: unanswered, b parks only when its answerMs (2 s) runs out, and that wall-clock wait
+    // sat inside the 5 s the park is waited for, so a slow runner could miss it (#231).
+    relay.toRelay = (text, conn) => (text.startsWith('{"t":"roster.get"') && !pagesAllowed && conn === bConn() ? JSON.stringify({ t: "roster.get", from: 1_000_000 }) : text);
     await joinMesh({ home: c.home, device: c.device, code: inv.code, dialer: relay.dialer, now: Date.now, showSas: () => undefined });
     await new MeshFiles(devices[1]!.home.meshDir(mesh), FS).updateConfig((x) => ({ ...x, policy: { ...x.policy, [c.device.id]: "deliver" } }));
     const cs = await session(c, mesh, relay, { name: "c" });
@@ -522,6 +526,54 @@ describe("peer cards", () => {
     expect(await b.route("teammate")).toEqual({ mesh: false, policy: null });
     void a;
     void c;
+  });
+
+  it("sends no second card while its first is still sealing, so the card a minute later is not refused (#231)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const work = await scratch("work");
+    // Each session's first seal is slow (a signer, a loaded machine): it is held until a
+    // housekeeping pass of the same session has asked for a card while ready's card is not out yet.
+    const proto = MeshSession.prototype as unknown as { cardFrame: (...x: unknown[]) => Promise<unknown>; card: (link: unknown, force: boolean) => Promise<void> };
+    const seal = proto.cardFrame;
+    // The sessions whose first seal has begun: it read the recipients' prekeys as it began.
+    const slowed = new WeakSet<object>();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const slow = vi.spyOn(proto, "cardFrame").mockImplementation(function (this: object, ...x: unknown[]) {
+      const sealed = seal.apply(this, x);
+      if (slowed.has(this)) return sealed;
+      slowed.add(this);
+      return sealed.then((frame) => released.then(() => frame));
+    });
+    // The sessions whose housekeeping asked for a card (force false) while their first seal was held.
+    const queue = proto.card;
+    const asked = new WeakSet<object>();
+    const card = vi.spyOn(proto, "card").mockImplementation(function (this: object, link: unknown, force: boolean) {
+      if (!force) asked.add(this);
+      return queue.call(this, link, force);
+    });
+    try {
+      let ahead = 0;
+      const a = await session(devices[0]!, mesh, relay, { name: "a", cwd: work, now: () => Date.now() + ahead });
+      // b starts only once a's first seal has begun, so a's first card has no box for b and b
+      // reads a's card only from the second, the one a minute later.
+      await until(() => asked.has(a) && slowed.has(a), 5000, "a's first seal and its housekeeping asking for a card");
+      release();
+      const b = await session(devices[1]!, mesh, relay, { name: "b" });
+      await cardsSent(a, b);
+      await until(() => knowsPrekey(a, devices[1]!.device.id), 3000, "b's prekey at a");
+      const cardsOf = (name: string): number => relay.sentByClients.filter((x) => x.startsWith('{"t":"card.set"') && (JSON.parse(x) as { msg: SendFrame }).msg.from.session === name).length;
+      // One card, not two: two spend the relay's burst, and it refuses the next within the minute.
+      expect(cardsOf("a")).toBe(1);
+      ahead = 61_000;
+      await until(async () => (await b.listPeers()).some((p) => p.address === "a@one" && p.card !== undefined), 3000, "a's card at b");
+      expect(cardsOf("a")).toBe(2);
+    } finally {
+      release();
+      card.mockRestore();
+      slow.mockRestore();
+    }
   });
 
   it("sends a card with no labels when the mesh turns cards off: only its prekey", async () => {

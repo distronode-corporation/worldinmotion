@@ -45,20 +45,19 @@ export const alertName = (raw: string): string => fold(raw, LABEL_MAX);
  * LABEL_MAX stay two alerts as well.
  */
 export function normalize(source: string, name: string, severity: string, rawLabels: Readonly<Record<string, unknown>>, summary: string, value?: number, since?: number): Alert {
-  const whole: Record<string, string> = {};
+  // A Map, not a plain object: a label named `__proto__` would set an object's prototype rather
+  // than become a key, and so drop out of the alert's key.
+  const whole = new Map<string, string>();
   for (const [k, v] of Object.entries(rawLabels)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) || typeof v !== "string") continue;
-    whole[k] = v;
+    whole.set(k, v);
   }
-  whole["alertname"] = name;
-  whole["severity"] = severity;
-  whole["source"] = source;
-  const keys = Object.keys(whole).sort();
-  const key = createHash("sha256")
-    .update(JSON.stringify(keys.map((k) => [k, whole[k]!])))
-    .digest("hex")
-    .slice(0, 32);
-  const sorted = keys.map((k): [string, string] => [k, fold(whole[k]!, LABEL_MAX)]);
+  whole.set("alertname", name);
+  whole.set("severity", severity);
+  whole.set("source", source);
+  const entries = [...whole].sort(([a], [b]) => (a < b ? -1 : 1));
+  const key = createHash("sha256").update(JSON.stringify(entries)).digest("hex").slice(0, 32);
+  const sorted = entries.map(([k, v]): [string, string] => [k, fold(v, LABEL_MAX)]);
   const all = Object.fromEntries(sorted);
   // The three fixed labels are always kept; the rest fill the display limit in name order.
   const fixed = new Set(["alertname", "severity", "source"]);

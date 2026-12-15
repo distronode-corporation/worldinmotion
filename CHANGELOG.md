@@ -57,7 +57,13 @@ body line with a bracket.
   one read twice changes the state once (a person's escalate is known by its file, not by a clock
   time); one that cannot be read is reported and the rest still apply; a polled source's answer cut at the cap raises
   `NightWatchSourceOverCapacity` as a wake, as a webhook source at its cap does; a required alert
-  is matched by its name as read; an incident still being paged is never forgotten as stale; and a
+  is matched by its name as read; an incident still being paged is never forgotten as stale; a
+  label named `__proto__` is part of an alert's key like any other; a state directory path that is
+  a regular file is refused plainly instead of failing as an unexpected error; ignored alerts are
+  remembered for `dedupeHours` after their last sighting rather than for the watcher's life, and
+  the bookkeeping of an incident a new one replaced is dropped once its attempt ends, so neither
+  grows without bound; a page by text alone records `accepted` (the provider took it), not
+  `delivered`; and a
   session takes no drop from a grant directory another user could write, or when another user
   could write any directory above it up to and including the wim home. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
@@ -67,12 +73,36 @@ body line with a bracket.
   and `preflight`, `test-call` and `test-sms` to prove the phone path first. Twilio is the first
   provider; secrets are named in the config, never held in it, and come from the environment,
   Google Secret Manager or the macOS login keychain. See `docs/night-watch.md`.
+- **Night watch as your own service** (#319): `wim night-watch service install <config>
+  [--dry-run] [--wim <path>]`, `service uninstall [--dry-run]` and `service status [--json]`
+  install the watcher as a launch agent (macOS), a systemd user unit (Linux) or a logon scheduled
+  task (Windows), with no root or administrator. A dry run prints every file and command; a real
+  install or uninstall runs only for a person at a terminal, after a typed `y`. The service runs a
+  standalone wim (npm, Homebrew or `--wim`), never VS Code's runtime or the extension's copy, nor
+  a batch file other than npm's `wim.cmd` (followed to its package's `wim.mjs`), and no shell;
+  uninstall removes only what install marked, and neither acts on a service loaded from another
+  file, nor removes a launch agent's file while launchctl cannot say whether it is loaded. A
+  relative `stateDir` or TLS file (on Windows, one with neither a drive nor a UNC root), a state directory the watcher would refuse, or a
+  session config whose grant is in another wim home than the service would use, fails the
+  install before anything is written. `units` still prints one to install yourself. In VS Code,
+  the Night Watch view's **Install as a Service...** and **Remove the Service...** preview the dry
+  run, ask, then run it in a terminal.
 - **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
   a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
   session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own
   client checks it (MAC, age, at most 6 turns an hour and 30 a day) and frames it as data. The
   Claude Code plugin, `wim hook` and channel pushes start a turn for it; one the grant does not
   vouch for is removed, never shown, and one that fails another check is spooled quiet.
+- **A Night Watch view in the VS Code extension** (#296). Point it at the night watch config and it
+  shows the watcher (running, or `NOT RUNNING?` by the rule `status` uses), each source, the open
+  incidents by class, the last page and the last 7 days' closed incidents, read from
+  `wim night-watch status --json`. Preflight and Check Config run in the background; the test
+  call and SMS (each with a dry run), enabling or disabling agent turns, and acknowledging,
+  demoting or escalating an agent-confirm incident ask in a modal first, then run in a terminal,
+  where wim checks that a person is asking. A wake is shown read-only, "answer the call and press
+  star": the view offers no stop, acknowledge or demote for one. A settings editor changes quiet
+  hours, each class's channels and the text after an unanswered call, and saves a change only once
+  `wim night-watch check` accepts it. Show Watcher Log tails the launchd log or the systemd journal.
 - **Read receipts for direct messages.** A recipient's client now sends a `read` receipt once a
   direct message's text was put in front of its agent (the `inbox` or `wait` tool returned it, or
   the Claude Code plugin handed it into a turn), once per message and after `delivered`. History,
@@ -136,6 +166,17 @@ body line with a bracket.
   not connected to the relay, so not asked). It reuses ping and pong, so clients from 1.2.1 on answer; one
   send asks every session, one probe per session every 10 s, and nothing reaches the probed
   sessions' agents. By @distronode-com in #308.
+- **Night watch pause and snooze**: `wim night-watch pause <config> --for <length>|--until <HH:MM>` holds
+  every new page, and `snooze <config> <id> --for <length>` holds one alert's, until then (at most
+  `pauseMaxHours` and `snoozeMaxHours`, 12 by default); `resume` and `unsnooze` end them early.
+  Neither silences a page already under way, so a ringing wake still stops only by the key press
+  (also when the watcher restarts mid-call), and neither outlasts its maximum after the time it
+  was set (after the watcher first reads it, when that time is in the future), whatever a clock
+  set back says,
+  and a source's down, over-capacity and required alerts cannot be snoozed. A held incident that
+  still fires pages when the hold ends; one that cleared goes to the morning list. Both are
+  person-only, survive a watcher restart and end on their own. The VS Code Night Watch view offers
+  Pause..., Resume, Snooze... and Unsnooze (never on a wake). By @distronode-com in #317 and #318.
 
 ### Changed
 
@@ -163,7 +204,7 @@ body line with a bracket.
 ### Fixed
 
 - **A person-only step from VS Code's terminal on Windows** (Start Signer, Turn Crash Reports On,
-  a new mesh's recovery code) was refused as "input is not an interactive terminal": the extension
+  a new mesh's recovery code, a person-only Night Watch action) was refused as "input is not an interactive terminal": the extension
   ran wim with Code.exe as Node, a GUI program that Windows gives no usable standard input. On
   Windows these terminals now run the bundled client (or a script `wimPath`) on Node.js: the
   `node.exe` named by the new `worldinmotion.nodePath` setting, else the first one in an absolute
@@ -174,9 +215,22 @@ body line with a bracket.
   as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
   still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
   @distronode-com in #302.
+- **A session no longer sends two cards as it connects.** When its first card was slow to seal (a
+  signer, a loaded machine), a housekeeping pass sent a second beside it. That spent the relay's
+  allowance of two cards a minute, so the next card, the one that carries a box for a device whose
+  prekey had just arrived, was refused, and that device saw no card for a minute more. Card sends
+  now wait for the one in flight. Refs #231.
 
 ### Maintenance
 
+- **The internal `@worldinmotion/*` workspace packages are `"private": true`**, so npm will not
+  publish one: the `wim-relay`, `wim-agent-runner` and `wim-agent-privileged-runner` `bin` entries
+  point at TypeScript sources, which Node does not run from `node_modules`. Nothing published
+  changes: the release publishes only the `worldinmotion` package (`packaging/npm`). Closes #314.
+- **The client tests remove their scratch directories.** `scratch()` used to leave every
+  directory it made under `wim-client-tests`, thousands per run. Each run now gets one `wim-ct-*`
+  directory from a vitest `globalSetup`, removed when the run ends (kept with
+  `WIM_KEEP_SCRATCH=1`). Closes #315.
 - **A regression test for received file names**: a file whose sender named it with zero-width,
   BOM, bidi, C0, C1, tag or lone-surrogate characters, or in NFC or NFD form, is saved under the
   message id and only `[A-Za-z0-9._-]`, as the file system lists it. This already held on main

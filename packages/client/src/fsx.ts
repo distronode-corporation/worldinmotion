@@ -35,6 +35,12 @@ export async function openNoFollow(path: string, flags: number): Promise<FileHan
   }
 }
 
+/**
+ * Whether writes flush to disk before they name a file: always in production. The client tests
+ * turn it off (test/fast-flush.ts), as a flush only matters when the machine loses power.
+ */
+export const durability = { flush: true };
+
 /** The calls that can fail in ways tests need to provoke; swapped in tests, never in production. */
 export const fsOps = {
   rename: (from: string, to: string): Promise<void> => fs.rename(from, to),
@@ -103,7 +109,7 @@ export async function writeAtomic(path: string, data: string | Uint8Array, env: 
   const handle = await inDir(path, () => fs.open(tmp, "wx", mode));
   try {
     await handle.writeFile(data);
-    await handle.sync();
+    if (durability.flush) await handle.sync();
   } finally {
     await handle.close();
   }
@@ -122,12 +128,12 @@ export async function writeAtomic(path: string, data: string | Uint8Array, env: 
  */
 export async function writeNew(path: string, data: string, env: FsEnv = realFsEnv, mode = 0o600): Promise<void> {
   const tmp = `${path}.${env.pid}.${b64u.encode(randomBytes(6))}.tmp`;
-  await inDir(path, () => fs.writeFile(tmp, data, { mode, flag: "wx", flush: true }));
+  await inDir(path, () => fs.writeFile(tmp, data, { mode, flag: "wx", flush: durability.flush }));
   try {
     await fsOps.link(tmp, path);
   } catch (error) {
     if (code(error) === "EEXIST") throw error;
-    await fs.writeFile(path, data, { mode, flag: "wx", flush: true });
+    await fs.writeFile(path, data, { mode, flag: "wx", flush: durability.flush });
   } finally {
     await fs.rm(tmp, { force: true });
   }
@@ -143,7 +149,7 @@ export async function writeEmpty(path: string, env: FsEnv = realFsEnv, mode = 0o
   const handle = await inDir(path, () => fs.open(path, "wx", mode)).catch(() => undefined);
   if (handle === undefined) return writeAtomic(path, "", env, mode);
   try {
-    await handle.sync();
+    if (durability.flush) await handle.sync();
   } finally {
     await handle.close();
   }

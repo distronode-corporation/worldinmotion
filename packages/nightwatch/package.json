@@ -1,6 +1,7 @@
 {
   "name": "@worldinmotion/nightwatch",
   "version": "1.2.1",
+  "private": true,
   "description": "wim night-watch: alert-driven wake calls, texts and agent-confirmed escalation for worldinmotion",
   "license": "Apache-2.0",
   "type": "module",

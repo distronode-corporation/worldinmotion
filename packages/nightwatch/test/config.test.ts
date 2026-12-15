@@ -85,6 +85,14 @@ describe("parseConfig", () => {
     ]);
   });
 
+  it("holds pauseMaxHours to 1 to 24 and snoozeMaxHours to 1 to 72, whole hours", () => {
+    for (const [key, bad] of [["pauseMaxHours", 0], ["pauseMaxHours", 25], ["pauseMaxHours", 1.5], ["snoozeMaxHours", 0], ["snoozeMaxHours", 73]] as const) {
+      expect(refused({ ...baseConfig(), [key]: bad }).split(":")[0]).toBe(key);
+    }
+    expect(parse({ ...baseConfig(), pauseMaxHours: 24, snoozeMaxHours: 72 })).toMatchObject({ pauseMaxHours: 24, snoozeMaxHours: 72 });
+    expect(parse({ ...baseConfig(), pauseMaxHours: 1, snoozeMaxHours: 1 })).toMatchObject({ pauseMaxHours: 1, snoozeMaxHours: 1 });
+  });
+
   it("refuses a wake channel that places no call, by day or in quiet hours", () => {
     for (const [key, channel] of [["channel", "sms"], ["channel", "session"], ["quietChannel", "sms"], ["quietChannel", "session"]] as const) {
       const v = baseConfig();
@@ -135,8 +143,15 @@ describe("the watcher's settings", () => {
     expect(c.rules).toEqual([]);
     expect(c.schedules).toEqual([]);
     expect([c.dedupeHours, c.tickSeconds]).toEqual([24, 5]);
+    expect([c.pauseMaxHours, c.snoozeMaxHours]).toEqual([12, 12]);
     expect([c.classes.wake.rearmMinutes, c.classes["agent-confirm"].rearmMinutes, c.classes.morning.rearmMinutes]).toEqual([2, 15, 15]);
     expect(c.session).toBeUndefined();
+  });
+
+  it("refuses a tickSeconds below 1 or above 60, or not whole, with what it must be (#321)", () => {
+    const why = "tickSeconds: must be a whole number of seconds from 1 to 60: the pause between the watcher's passes";
+    for (const bad of [-5, -1, 0, 0.5, 61]) expect(refused({ ...baseConfig(), tickSeconds: bad }), String(bad)).toBe(why);
+    for (const ok of [1, 60]) expect(parse({ ...baseConfig(), tickSeconds: ok }).tickSeconds).toBe(ok);
   });
 
   it("accepts a required alert on a polled source", () => {

@@ -19,13 +19,25 @@ wim night-watch check <config.json> [--alerts <file.json>]   validate the config
 wim night-watch preflight <config.json>                      resolve the secrets, check the numbers; no call
 wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]   (person only)
 wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]                  (person only)
-wim night-watch enable <config.json>                         let night watch start turns in the session (person only)
+wim night-watch enable <config.json> [--session <name@device>]   let night watch start turns in the session (person only)
 wim night-watch run <config.json> [--once] [--dry-run]       the watcher
 wim night-watch status <config.json> [--json]                sources, open incidents, the last page
 wim night-watch escalate|demote|ack <config.json> <id>       decide an incident
-wim night-watch disable <config.json>                        withdraw the turn-start
+wim night-watch pause <config.json> --for <length>|--until <HH:MM>   hold new pages for a while (person only)
+wim night-watch resume <config.json>                         end the pause
+wim night-watch snooze <config.json> <id> --for <length>     hold one alert's new pages for a while (person only)
+wim night-watch unsnooze <config.json> <id>                  end the snooze
+wim night-watch disable <config.json> [--session <name@device>]  withdraw the turn-start
 wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs
+wim night-watch service install <config.json> [--dry-run] [--wim <path>]   install it as your own service (person only)
+wim night-watch service uninstall [--dry-run]                remove exactly what install made (person only)
+wim night-watch service status [--json]                      is it installed, running, and are its paths still there
 ```
+
+`status --json` prints the state file as the watcher keeps it; when that file does not parse it
+prints an empty state with a `problem` field saying so (the text output says it on its first
+line). It adds `paused` (when the pause ends, as the watcher holds it) and `snoozes` (each
+`key`, `id` and `until`) while one is in force.
 
 Exit codes: 0 done, 1 the provider refused, nobody acknowledged, or the incident is unknown, 2 a
 usage, config or secret problem found before any provider request, 3 another `run` holds the
@@ -45,8 +57,10 @@ state directory's lock, 130 interrupted.
    own terminal run `wim night-watch enable <config>`. Only a person can: it refuses under an
    agent's variables or without a terminal.
 4. Run `wim night-watch run <config> --once --dry-run` to see one pass with every page logged
-   instead of placed, then `wim night-watch units <config> --launchd` (macOS) or `--systemd`
-   (Linux) and install the printed service yourself. Night watch never installs or starts one.
+   instead of placed, then `wim night-watch service install <config> --dry-run` to see the service
+   it would install, and `wim night-watch service install <config>` in your own terminal to
+   install it ([Run it as a service](#run-it-as-a-service)). If you would rather install it
+   yourself, `wim night-watch units <config> --launchd` (macOS) or `--systemd` (Linux) prints one.
    The service does not inherit what you exported in your shell: with an `env` source, set the
    variables in the service itself (`EnvironmentVariables` in the plist, `Environment=` or
    `EnvironmentFile=` in the unit), or use a source the service can read (on macOS `keychain`;
@@ -100,19 +114,21 @@ Windows owner and mode are not checked.
 
 | key | what | default |
 |---|---|---|
-| `stateDir` | state, decisions and the run lock; `~` is your home. Created private when missing; an existing one must be a directory (not a link) owned by you with no group or other access (`chmod 700`), or every command that uses it refuses | `~/.local/state/wim-night-watch` |
+| `stateDir` | state, decisions and the run lock; `~` is your home. Created private when missing; an existing one must be a directory (not a link or a file) owned by you with no group or other access (`chmod 700`), or every command that uses it refuses | `~/.local/state/wim-night-watch` |
 | `secrets` | where secret names are looked up, in the order listed: `env` (optional `prefix`), `gsm` (`project`; runs `gcloud secrets versions access` with your own login; optional `gcloud`, its absolute path), `keychain` (macOS only, `service`); see Secrets | required |
 | `sources[]` | up to 16; see Sources | none |
-| `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted | none |
+| `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted (once while it keeps firing; again when it fires after `dedupeHours` unseen, and once more after the watcher restarts, since it keeps the ignored keys in memory only) | none |
 | `classes` | each class's `channel` (`call`, `sms`, `both`, `session`; a wake takes only `call` or `both`) and optional `quietChannel` for quiet hours; agent-confirm's `ackWindowMinutes` (1 to 60); each class's `rearmMinutes` (0 to 1440: wake 2, the others 15), see What happens to an alert | required |
 | `session.to` | the agent session on this device that confirms alerts and gets the prompts; `receiptSeconds` (10 to 300) | none, so agent-confirm alerts page at once |
 | `phone` | the provider, the caller id, the secret names and the call schedule ([packages/nightwatch](../packages/nightwatch/README.md)) | required |
 | `quietHours` | a local window (it may cross midnight) in which `quietChannel` replaces `channel` | none |
-| `schedules[]` | up to 8 prompts, each sent once a day at `at` local time, within `windowHours` (1 to 12, default 4), with the morning list unless `include` is `none` | none |
+| `schedules[]` | up to 8 prompts, each sent once a day at `at` local time, within `windowHours` (1 to 12, default 4), with the morning list unless `include` is `none`. The window ends at local midnight at the latest: with `at` 23:55 and `windowHours` 1 the prompt can go out only until 23:59, and a watcher that is back after midnight skips that day's prompt | none |
 | `health` | a URL (from a secret) fetched every `everySeconds` (60 to 3600, default 300) while every source is up: a dead man's switch | none |
 | `heartbeat` | the watcher's own heartbeat, pushed to an OTLP/HTTP JSON metrics endpoint: `url`, `tokenSecret` (a bearer token), `instance` (this watcher's name there), `intervalSeconds` (15 to 600); see The heartbeat | none |
+| `pauseMaxHours` | the longest a pause holds pages (1 to 24); the watcher ends a longer one at this, whatever the pause file says | 12 |
+| `snoozeMaxHours` | the longest a snooze holds one alert's pages (1 to 72) | 12 |
 | `dedupeHours` | while an alert fires, a sighting within this many hours of the last one (across a gap in the reads) is the same incident | 24 |
-| `tickSeconds` | how often the watcher makes a pass | 5 |
+| `tickSeconds` | the pause between the watcher's passes, 1 to 60 seconds | 5 |
 
 ### Sources
 
@@ -307,6 +323,67 @@ interactive terminal, no agent's variables), and the line it prints says which i
 file directly, as it could write any of your files ([SECURITY-MODEL section
 7.10](../SECURITY-MODEL.md#710-night-watch-wim-night-watch)).
 
+### Pause and snooze
+
+A pause holds every page that would start; a snooze holds the pages of one alert (its source,
+name and labels, so a new incident of the same alert is held too). Neither silences anything
+already under way: a page in progress goes on, and a ringing wake still stops only by the key
+press on the call.
+
+- `pause <config> --for 2h` (or `90m`, `1h30m`), or `--until 07:00`: the next time the wall clock
+  reads that, in `quietHours.timezone` when the config has quiet hours, else this computer's
+  zone. At most `pauseMaxHours`. Person only, like `enable`. A new pause replaces the last.
+- `snooze <config> <id> --for <length>`: at most `snoozeMaxHours`. Person only. Refused for an
+  incident being paged now, a source's own down alert, the alert that says a source had more
+  alerts than night watch could read, and a source's `requireAlert`: those say whether night
+  watch can still see, so they are never snoozed (the watcher ignores such a snooze too).
+- `resume <config>` and `unsnooze <config> <id>`: anyone, since ending a hold only pages sooner.
+  Unsnooze takes the incident it was snoozed through, or a newer incident of the same alert.
+
+What a hold does: where the watcher would start a page (a new wake, an agent-confirm alert at its
+deadline or that the session did not take, one with no session configured), it marks the
+incident `held` instead and pages nothing. The session still hears of a new wake, and still gets
+an agent-confirm alert to decide before its deadline. When the hold ends (resumed, unsnoozed, or
+run out on its own), each held incident that still fires pages at once on its class's channel;
+one that cleared while held goes to the morning list instead, and if it fires again within its
+re-arm time it pages as one that cleared while paging does (on the channel it was due, held by
+any hold then in force), never back to the session.
+The person's `escalate` pages a held agent-confirm incident at once, and the person's `ack` or
+`demote` closes it. A held wake takes no decision (only the key press on the call stops a wake):
+it pages when the hold ends. An agent's ack or demote does not apply to a held incident, which is
+no longer one an agent may decide.
+
+Both are files in the state directory that the command writes and the watcher only reads,
+`pause.json` and `snoozes.json`, holding absolute times: a restarted watcher keeps them, and each
+ends on its own. The watcher holds each to its maximum after the time the file says it was set
+(after the watcher first reads it, when that time is in the future) and counts only the time it
+sees pass, so a clock set back does not stretch a hold; a restarted watcher fixes what is left
+again from the file's times, at most the maximum. A file rewritten with new times is a new hold.
+`status` shows each end from the files' times and this computer's clock; after a clock change the
+watcher may end a hold sooner than `status` says (its log says when a held incident pages). A page a
+stop cut short (the watcher stopped mid-call) is paged again on restart whatever pause was set
+since: it had started. One still waiting behind another page had not, and a hold holds it. A file that does not parse is logged once and ignored. As for decisions, the
+person check guards the command; a process running as your own OS user could write these files
+directly.
+
+## In VS Code
+
+The worldinmotion extension's **Night Watch** view shows the same status (the watcher, each
+source, the open incidents by class, the last page and the recent history) for the config you
+choose, and runs `check` and `preflight` for you. The person-only commands (`test-call`,
+`test-sms`, `enable`, `pause`), `disable`, and the decisions and snooze on an agent-confirm
+incident run in a terminal the view opens after asking; resume and unsnooze only page sooner, so
+they run in the background. There the person-only commands refuse an agent as they do
+anywhere, and a decision is recorded as the person's, or as an agent's when the check says it is
+not the person (the watcher then applies only what an agent may decide). `disable` withdraws the
+grant for anyone; the view asks first all the same. Enable and disable name, in the view's
+question, the session the config names at that moment, and pass it as `--session`: if the config
+the command loads names another session by then, it changes nothing and says so. A wake is
+shown read-only: answer the call and press star. Its settings editor saves a change to quiet
+hours, the wake and agent-confirm channels, or whether an unanswered call ends with a text only
+once `check` accepts it. See
+[packages/vscode](../packages/vscode/README.md).
+
 ## The session turn-start
 
 A relayed item never starts an agent turn (SPEC section 6a), and alert text is always relayed, so
@@ -380,11 +457,79 @@ one), so it does not need the token.
 - The run lock decides that its holder is gone by its process id only; after a reboot a reused pid
   can make a new `run` refuse with exit 3 until the stale `run.lock` is removed.
 
+## Run it as a service
+
+`wim night-watch service install <config>` makes the watcher a service of your own user, started
+now and at each log in, restarted when it exits. It never needs root or an administrator:
+
+| | what it writes | how it is started |
+|---|---|---|
+| macOS | a launch agent, `~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist`, logging to `~/Library/Logs/wim-night-watch.log` | `launchctl bootstrap gui/<your uid>` |
+| Linux | a systemd user unit, `~/.config/systemd/user/wim-night-watch.service` (`journalctl --user -u wim-night-watch.service`) | `systemctl --user daemon-reload`, `enable`, `restart` |
+| Windows | a scheduled task, `worldinmotion night watch (<user>@<domain>)`, or `(<user>)` without a `USERDOMAIN` (task names are machine-wide, so each person's is their own), at your log on, as you, with least privilege (not a Windows service, which needs an administrator) | `schtasks /Create /XML`, then `/Run`; its output is in the console window it opens |
+
+- **Preview first.** `--dry-run` prints every file in full and every command, in order, and
+  changes nothing; any session, an agent's included, may run it. Without it, install and
+  uninstall run only for a person at a terminal (the check `enable` makes), show the same preview
+  and go on only after a typed `y`.
+- **The service runs a standalone wim**, by absolute paths it records: a Node.js binary and the
+  `wim.mjs` of an npm install (`npm install --global worldinmotion`), a Homebrew install (by its
+  `opt` path, which survives `brew upgrade`) or the release file. With `--wim <path>` you name it
+  (a `wim.mjs`, or the `wim` command npm installed); otherwise it is this wim, or the `wim` on
+  `PATH`. It is refused when it is not a file, the VS Code extension's own copy (its directory
+  changes at each extension update), npx's cache (which npm prunes), or, on Windows, a batch
+  file: only npm's `wim.cmd` shim (in any case) is followed, to the
+  `node_modules\worldinmotion\wim.mjs` beside it, and the task runs `node.exe` with that file,
+  never `cmd.exe`. VS Code's runtime is never used: under VS Code, Node.js comes from `PATH`.
+- **The config must work from anywhere.** The service does not start in your directory, so the
+  config's `stateDir` must be absolute (or `~`, or start with `~/`), and so must a webhook
+  source's TLS files (on Windows with their drive, `C:\...`, or a `\\server\share` path: a
+  path such as `\certs\c.pem` is on whichever drive the task starts on). After the `y` the state directory is made and checked as `run` checks it,
+  so a directory the watcher would refuse at every start fails the install before anything is
+  written. The service also starts without your shell's `WIM_HOME`, `CLAUDE_CONFIG_DIR` and
+  `XDG_CONFIG_HOME` (the installed systemd unit unsets them, should the user manager have them), so it
+  uses the default wim state directory: a config that names a session
+  is refused when this wim uses another one (the session's grant is there); run `wim night-watch
+  run` under your own service manager with those set instead.
+- **No shell, anywhere.** Each program is run by its absolute path (`/bin/launchctl`,
+  `/usr/bin/systemctl` or `/bin/systemctl`, `schtasks.exe` in System32) with a list of
+  arguments. Each file is escaped for what reads it: XML in the plist, systemd's quoting (`\`,
+  `"`, `%` and `$` escaped) in the unit, and on Windows each argument quoted as Node reads its
+  command line, inside the task's XML. A path with a line break, a control or invisible
+  character is refused, as `units` refuses it, and on Windows so is a `%`, which Task Scheduler
+  expands with no escape.
+- **Uninstall removes exactly what install made**: the service stopped and unregistered, then its
+  file (the launch agent's log stays). Each file and task install writes carries a mark with the
+  command it runs; uninstall refuses one without it (a unit you saved from `units`, say) rather
+  than remove it, and says there is nothing to remove when nothing is installed, so it can run
+  twice. Install replaces only its own earlier copy. Only install writes the mark, so a file
+  with the mark whose record of the command no longer reads (edited since) still counts as
+  install's: status says the record does not read, and uninstall can remove it. When the service
+  manager has the service loaded but not from the file install puts there (loaded from another
+  file, which launchd's `path` or systemd's `FragmentPath` names, or the file removed since),
+  install and uninstall both refuse and leave it to you.
+  On macOS a loaded agent is booted out before its file is removed, and a failure stops there.
+- **Status** says whether it is installed, what the service manager says of it, the command it
+  runs, and whether that Node.js and `wim.mjs` are still there: after a Node.js upgrade or a move
+  of wim, run `service install` again. It does not say whether the watcher passes; `wim
+  night-watch status <config>` does.
+- **In VS Code**, the Night Watch view's **Install as a Service...** and **Remove the
+  Service...** show this dry run in a preview, ask, and then run the command in a terminal, where
+  the same person check and typed `y` apply. Install always previews its steps and asks, whether
+  or not a service is installed now (one there is replaced). With nothing installed, **Remove the
+  Service...** shows the dry run's one line instead and opens no terminal. A
+  `worldinmotion.wimPath` that is a path becomes `--wim` (a relative one resolved from the home
+  directory); a bare command name gets none, as the command already runs as that wim.
+- A systemd user service runs while you are logged in. To keep it running after you log out,
+  `loginctl enable-linger` is yours to decide; install does not run it.
+
 ## Status, logs and the service
 
 `wim night-watch status <config>` shows the last pass's age (and `NOT RUNNING?` when it is old), each
 source, the open incidents with their deadlines, the morning list's length, the ignored count and
-the last page. `--json` prints the state file as it is.
+the last page with its outcome: `acknowledged` (a key press), `accepted` (a text the provider took,
+which does not say the phone has it), `delivered` (a session turn), `unacknowledged`, `stopped`
+(everything on it closed first), `failed` or `dry-run`. `--json` prints the state file as it is.
 
 The watcher logs one line per event to standard output, with secrets shown only as their length
 and a salted HMAC prefix (`len=13 hmac=1a2b3c4d`). Every line, errors included, also passes through a mask of each secret value
