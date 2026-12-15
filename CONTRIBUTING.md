@@ -136,6 +136,11 @@ same pull request, and a bug fix adds a test that fails without the fix. For the
 `packages/*/src` the coverage floor below makes the first half mechanical: new code without tests
 fails CI.
 
+Test scratch directories go under `WIM_TEST_TMP` when it is set, else the system temp directory.
+The client tests' ones (`scratch()` in `packages/client/test/helpers.ts`) share one `wim-ct-*`
+directory per run, removed when the run ends; set `WIM_KEEP_SCRATCH=1` to keep it for a look after
+a failure (the run prints where it is).
+
 ## Coverage is 100 percent
 
 Every package is held at 100 percent line, branch, function and statement coverage, per file:
