@@ -142,6 +142,25 @@ describe("wim night-watch", () => {
     expect(await run(t, "night-watch", "units", "nw.json", "--systemd", "--mesh", "m-other")).toBe(2);
   });
 
+  it("previews the service with the standalone wim from --wim, on any platform, and lets only the person install it", async () => {
+    const root = await home();
+    const script = join(root, "lib", "node_modules", "worldinmotion", "wim.mjs");
+    await fs.mkdir(join(root, "lib", "node_modules", "worldinmotion"), { recursive: true });
+    await fs.writeFile(script, "");
+    // A service manager that has nothing installed: every query fails, and the task list is empty.
+    const programs = { platform: process.platform, run: (_cmd: string, args: readonly string[]) => Promise.resolve({ code: args.includes("/FO") ? 0 : 1, stdout: "", stderr: "" }), wim: [process.execPath, script] } as unknown as Programs;
+    const t = term(root, new RelayHarness(), { programs }, { ...SECRETS, USERNAME: "me" });
+    expect(await run(t, "night-watch", "service", "install", "nw.json", "--dry-run", "--wim", script)).toBe(0);
+    expect(t.out[0]).toBe("wim night-watch service install (dry run: nothing is written or changed)");
+    // The resolved wim.mjs and the config's absolute path (shown JSON-quoted where a word is not plain).
+    expect(t.out[1]).toMatch(/^The service runs: .+node_modules.+worldinmotion.+wim\.mjs"? night-watch run .+nw\.json"?$/);
+    expect(await run(t, "night-watch", "service", "status", "--json")).toBe(0);
+    expect(JSON.parse(t.out.at(-1)!).installed).toBe(false);
+    const agent = term(root, new RelayHarness(), { programs }, { ...SECRETS, CLAUDECODE: "1" });
+    expect(await run(agent, "night-watch", "service", "install", "nw.json")).toBe(2);
+    expect(agent.err[0]).toMatch(/^wim night-watch: only the person can install the night watch service, at a terminal: CLAUDECODE is set/);
+  });
+
   it("refuses its flags on other commands", async () => {
     const t = term(await home(), new RelayHarness(), {}, SECRETS);
     expect(await run(t, "status", "--dry-run")).toBe(2);
