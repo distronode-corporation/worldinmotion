@@ -515,8 +515,10 @@ now and at each log in, restarted when it exits. It never needs root or an admin
   night-watch status <config>` does.
 - **In VS Code**, the Night Watch view's **Install as a Service...** and **Remove the
   Service...** show this dry run in a preview, ask, and then run the command in a terminal, where
-  the same person check and typed `y` apply. They use `worldinmotion.wimPath` as `--wim` when it
-  is set.
+  the same person check and typed `y` apply. With nothing installed, they show the dry run's one
+  line instead and open no terminal. A `worldinmotion.wimPath` that is a path becomes `--wim` (a
+  relative one resolved from the home directory); a bare command name gets none, as the command
+  already runs as that wim.
 - A systemd user service runs while you are logged in. To keep it running after you log out,
   `loginctl enable-linger` is yours to decide; install does not run it.
 

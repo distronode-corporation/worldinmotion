@@ -410,6 +410,25 @@ describe("person-only actions", () => {
     expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: choose the night watch config first (worldinmotion: Night Watch: Choose Config...).");
   });
 
+  it("gives --wim an absolute path: a relative wimPath from the home directory, and a bare name none", async () => {
+    // The night watch commands run from the home directory, so a relative wimPath means the same
+    // file there. A bare name (found on PATH) is the wim the command runs as, which the CLI takes
+    // without --wim; --wim would refuse it, as it is not absolute.
+    for (const [platform, home, wimPath, want] of [
+      ["linux", "/home/me", "tools/wim.mjs", "/home/me/tools/wim.mjs"],
+      ["linux", "/home/me", "/opt/wim/wim.mjs", "/opt/wim/wim.mjs"],
+      ["linux", "/home/me", "wim", undefined],
+      ["win32", "C:\\Users\\me", "tools\\wim.mjs", "C:\\Users\\me\\tools\\wim.mjs"],
+      ["win32", "C:\\Users\\me", "tools/wim.cmd", "C:\\Users\\me\\tools\\wim.cmd"],
+      ["win32", "C:\\Users\\me", "D:\\wim\\wim.mjs", "D:\\wim\\wim.mjs"],
+      ["win32", "C:\\Users\\me", "wim.cmd", undefined],
+    ] as const) {
+      const w = world({ platform, home, wimPath });
+      await w.panel.service(true);
+      expect(w.runs[0]!.slice(3)).toEqual(want === undefined ? ["--dry-run"] : ["--wim", want, "--dry-run"]);
+    }
+  });
+
   it("enable and disable the session's turn-start in a terminal after the modal", async () => {
     const w = world();
     await w.panel.refresh();

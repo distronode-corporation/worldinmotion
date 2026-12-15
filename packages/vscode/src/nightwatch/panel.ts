@@ -217,7 +217,11 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   /** The chosen config path, `""` when none is; a relative one is resolved from the home directory, where the CLI runs, so the view and the CLI read the same file. */
   private configPath(): string {
     const path = this.d.configPath();
-    if (path === "") return path;
+    return path === "" ? path : this.fromHome(path);
+  }
+
+  /** `path` as the CLI, run from the home directory, reads it. */
+  private fromHome(path: string): string {
     // On Windows only a path with a drive, or a UNC path, is kept as it is: one rooted at a
     // separator but naming no drive is on the drive of the CLI's working directory, the home
     // directory, not the extension host's.
@@ -639,8 +643,13 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     if (install) {
       const path = this.configOrAsk();
       if (path === undefined) return;
+      // --wim takes an absolute path. The night watch commands run a relative wimPath from the home
+      // directory, so it is resolved from there. A bare name (found on PATH) gets no --wim: the
+      // command already runs as that wim, which the CLI takes when it is standalone (else the wim
+      // on PATH).
       const wim = this.d.wimPath().trim();
-      args = ["service", "install", path, ...(wim === "" ? [] : ["--wim", wim])];
+      const sep = this.d.platform === "win32" ? /[\\/]/ : /\//;
+      args = ["service", "install", path, ...(sep.test(wim) ? ["--wim", this.fromHome(wim)] : [])];
     } else {
       args = ["service", "uninstall"];
     }
