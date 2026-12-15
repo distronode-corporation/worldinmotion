@@ -72,7 +72,8 @@ body line with a bracket.
   task (Windows), with no root or administrator. A dry run prints every file and command; a real
   install or uninstall runs only for a person at a terminal, after a typed `y`. The service runs a
   standalone wim (npm, Homebrew or `--wim`), never VS Code's runtime or the extension's copy, and
-  no shell; uninstall removes only what install marked. `units` still prints one to install yourself.
+  no shell; uninstall removes only what install marked. `units` still prints one to install yourself. In VS Code, the Night Watch view's **Install as a
+  Service...** and **Remove the Service...** preview the dry run, ask, then run it in a terminal.
 - **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
   a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
   session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own

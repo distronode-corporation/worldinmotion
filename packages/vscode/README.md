@@ -86,6 +86,15 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
   **Escalate (Call Me Now)** ask in a modal, then run `wim night-watch ack|demote|escalate` in a
   terminal, so wim records the decision as yours. Demote is offered only until a call starts (the
   watcher refuses it after that: acknowledge instead).
+- **Install as a Service...** and **Remove the Service...** run `wim night-watch service install`
+  (or `uninstall`) with `--dry-run` in the background and open its output in a preview: every
+  file it writes or removes, in full, and every command it runs. Then a modal asks (Not Now is the
+  default); the change itself runs in a terminal, where wim checks that you are the one asking
+  and asks for a typed `y`. The service is your own user's (a launch agent on macOS, a systemd
+  user unit on Linux, a logon scheduled task on Windows) and needs no administrator. It runs a
+  standalone wim, never this extension's copy or VS Code's runtime: `worldinmotion.wimPath` when
+  set, else the `wim` installed with `npm install --global worldinmotion`; with neither, the
+  preview says how to install one. After a Node.js upgrade or a move of wim, install it again.
 - **A wake is read-only.** Only the star press on the call stops a ringing wake, so the view offers
   no stop, acknowledge or demote for one (the CLI refuses them too) and says "answer the call and
   press star" instead.
@@ -136,6 +145,7 @@ Commands, in the editor and explorer context menus and the command palette:
 | Show Activity / Refresh | Opens the Activity view; reads the mesh again. |
 | Night Watch: Choose Config... / Refresh / Check Config / Run Preflight | Points the Night Watch view at a config, reads it again, or runs `wim night-watch check` or `preflight` in the background. |
 | Night Watch: Place a Test Call... / Send a Test SMS... / Enable Agent Turns... / Disable Agent Turns... | Asks first, then runs the person-only `wim night-watch` command in a terminal. |
+| Night Watch: Install as a Service... / Remove the Service... | Previews `wim night-watch service install` or `uninstall` (every file and command), asks, then runs it in a terminal. |
 | Night Watch: Edit Settings... / Show Watcher Log | The settings editor (each change saved only once `wim night-watch check` passes), and the service's log. |
 | Acknowledge / Demote to the Morning List / Escalate (Call Me Now) | On an open agent-confirm incident in the Night Watch view; asks first, then decides in a terminal. Never offered for a wake. |
 | Turn Crash Reports On... / Turn Crash Reports Off | Opens a terminal running `wim crash-reports on` or `off` (see Safety model). |

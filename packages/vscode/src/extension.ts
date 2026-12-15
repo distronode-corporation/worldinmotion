@@ -322,6 +322,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     configPath: nightConfigPath,
     setConfigPath: (path) => vscode.workspace.getConfiguration("worldinmotion").update("nightWatch.configPath", path, vscode.ConfigurationTarget.Global),
     run: (args, timeoutMs) => runCapture(nightWatchCommand(clientOptions(), args), nodeSpawn as unknown as SpawnFn, timeoutMs),
+    wimPath: () => settings().wimPath,
     terminal: (name, args) => {
       const t = vscode.window.createTerminal(nightWatchTerminal({ ...clientOptions(), platform: process.platform }, name, args));
       t.show();
@@ -433,6 +434,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     command("worldinmotion.nightWatch.demote", (arg) => night.decide("demote", arg)),
     command("worldinmotion.nightWatch.escalate", (arg) => night.decide("escalate", arg)),
     command("worldinmotion.nightWatch.showLog", () => night.showLog()),
+    command("worldinmotion.nightWatch.installService", () => night.service(true)),
+    command("worldinmotion.nightWatch.uninstallService", () => night.service(false)),
     command("worldinmotion.nightWatch.editSettings", () => night.editSettings()),
     // The client is told at start whether VS Code's telemetry is off (no crash reports then).
     vscode.env.onDidChangeTelemetryEnabled(restartClient),
