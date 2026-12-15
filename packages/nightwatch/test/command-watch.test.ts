@@ -554,7 +554,7 @@ describe("pause, resume", () => {
     const agent = setup({ person: false });
     writeFileSync(join(agent.dir, "nw.json"), readFileSync(join(s.dir, "nw.json")), { mode: 0o600 });
     expect(await nightWatch(["resume", "nw.json"], F, { ...agent.deps, absolute: (p) => join(s.dir, p) })).toBe(0);
-    expect(agent.out).toEqual(["night watch resumed: held alerts that still fire page within 5s"]);
+    expect(agent.out).toEqual(["night watch resumed: held alerts that still fire, and that no snooze holds, page within 5s"]);
     expect(existsSync(join(s.stateDir, "pause.json"))).toBe(false);
     agent.out.length = 0;
     expect(await nightWatch(["resume", "nw.json"], F, { ...agent.deps, absolute: (p) => join(s.dir, p) })).toBe(0);
@@ -619,7 +619,7 @@ describe("snooze, unsnooze", () => {
     const agent = { ...s.deps, notPerson: () => "an agent's variables are set" };
     s.out.length = 0;
     expect(await nightWatch(["unsnooze", "nw.json", "1111111111"], F, agent)).toBe(0);
-    expect(s.out).toEqual(["incident 1111111111 unsnoozed: if it is held and still fires, it pages within 5s"]);
+    expect(s.out).toEqual(["incident 1111111111 unsnoozed: if it is held, still fires and is not paused, it pages within 5s"]);
     expect(existsSync(join(s.stateDir, "snoozes.json"))).toBe(false);
     expect(await nightWatch(["unsnooze", "nw.json", "1111111111"], F, agent)).toBe(1);
     expect(s.err).toEqual(["wim night-watch: incident 1111111111 is not snoozed (see wim night-watch status)"]);
@@ -646,6 +646,17 @@ describe("snooze, unsnooze", () => {
       expect(s.err).toEqual([`wim night-watch: ${line}`]);
       expect(existsSync(join(s.stateDir, "snoozes.json"))).toBe(false);
     }
+  });
+
+  it("leaves out of status a snooze the watcher ignores: one on a source's required alert, or a source's down alert", async () => {
+    const prom = { type: "prometheus", name: "prom", url: "https://prom.example/api/v1/alerts" };
+    const s = setup({ config: { sources: [{ ...prom, requireAlert: "Api" }] } });
+    const t = s.clock.t;
+    await writeState(s.stateDir, { ...emptyState(), incidents: { k: incident({}) } });
+    await writeSnoozes(s.stateDir, { k: { id: "0123456789", at: t, until: t + H }, "source-down:prom": { id: "2222222222", at: t, until: t + H }, gone: { id: "3333333333", at: t, until: t + H } }, t);
+    await nightWatch(["status", "nw.json"], { ...F, json: true }, s.deps);
+    expect(JSON.parse(s.out[0]!)).toMatchObject({ snoozes: [{ key: "gone", id: "3333333333", until: t + H }] });
+    expect(JSON.parse(s.out[0]!).snoozes).toHaveLength(1);
   });
 
   it("refuses a snooze the file could not keep, at SNOOZES_MAX others in force; a renewed one is not counted", async () => {

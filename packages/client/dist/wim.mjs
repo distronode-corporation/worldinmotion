@@ -94233,6 +94233,8 @@ var Incident = external_exports.strictObject({
   deadline: external_exports.number().optional(),
   /** Held (status `held`) by a pause or a snooze until then: it pages when that ends, if it still fires. */
   heldUntil: external_exports.number().optional(),
+  /** Paging, but waiting for the page in progress to end: its own page has not started, so a restart holds it as any other. */
+  queued: external_exports.literal(true).optional(),
   /** Successful reads of its source in a row that did not hold it, and since when; it resolves after RESOLVE_READS and RESOLVE_MS. */
   missing: external_exports.number().optional(),
   missingSince: external_exports.number().optional(),
@@ -94240,14 +94242,14 @@ var Incident = external_exports.strictObject({
   clearedAt: external_exports.number().optional(),
   /**
    * It went to the morning list because it cleared before anyone decided (a re-fire asks the
-   * session again) or while it was being paged (`by` "resolved": a re-fire pages it again).
+   * session again) or while it was being paged or held (`by` "resolved": a re-fire pages it again).
    */
   autoListed: external_exports.boolean().optional(),
   /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
   escalated: external_exports.literal(true).optional(),
   /** The name of the decision file that last escalated it: that file read again changes nothing. */
   escalation: external_exports.string().optional(),
-  /** Who closed it, and how: "phone", "person", "agent", or "resolved" (it cleared at its source while it was being paged). */
+  /** Who closed it, and how: "phone", "person", "agent", or "resolved" (it cleared at its source while it was being paged or held). */
   by: external_exports.string().optional(),
   since: external_exports.number().optional(),
   value: external_exports.number().optional()
@@ -95167,7 +95169,10 @@ var Watcher = class {
   lastNow;
   /** Each pause and snooze in the files, by its content: the `elapsed` at which it ends, fixed when this watcher first read it. */
   holds = /* @__PURE__ */ new Map();
-  /** The incidents a stop caught mid-page: their page had started, so no pause or snooze holds it when it is paged again. */
+  /**
+   * The incidents a stop caught mid-page: their page had started, so no pause or snooze holds it
+   * when it is paged again. One still `queued` behind another page had not started, and is held as any other.
+   */
   underWay = /* @__PURE__ */ new Set();
   constructor(d5) {
     this.d = d5;
@@ -95182,7 +95187,8 @@ var Watcher = class {
         continue;
       }
       d5.log(`incident ${inc.id}: still ${inc.status} when the watcher last stopped; paging on the first pass`);
-      if (inc.status === "paging") this.underWay.add(inc.id);
+      if (inc.status === "paging" && inc.queued !== true) this.underWay.add(inc.id);
+      delete inc.queued;
       inc.status = "waiting";
       inc.deadline = now;
     }
@@ -95390,8 +95396,7 @@ var Watcher = class {
     delete inc.missingSince;
     this.d.log(`incident ${inc.id}: resolved at the source`);
     if (inc.status === "held") {
-      this.list(inc, now);
-      inc.autoListed = true;
+      this.closeResolved(inc, now);
       this.d.log(`incident ${inc.id}: cleared while held; on the morning list`);
       return;
     }
@@ -95579,6 +95584,7 @@ var Watcher = class {
       this.underWay.delete(i6.id);
       delete i6.deadline;
       delete i6.heldUntil;
+      delete i6.queued;
     }
     const calling = [...this.pages].find((p3) => p3.calls);
     if (calling !== void 0) {
@@ -95590,6 +95596,7 @@ var Watcher = class {
     if (this.pages.size > 0) {
       if (!calls && !incidents.some((i6) => i6.class === "wake")) {
         this.queued.push({ channel, ids: incidents.map((i6) => i6.id), owner });
+        for (const i6 of incidents) i6.queued = true;
         this.d.log(`${incidents.length} more alert(s) wait for the page in progress, which places no call`);
         return;
       }
@@ -96225,9 +96232,9 @@ async function check3(config2, flags, deps) {
   return 0;
 }
 var iso3 = (ms) => new Date(ms).toISOString();
-function inForce(controls, config2, now) {
+function inForce(controls, config2, incidents, now) {
   const paused = pausedUntil(controls, config2, now);
-  const snoozes = Object.entries(controls.snoozes).map(([key3, s3]) => ({ key: key3, id: s3.id, until: endOf(s3, config2.snoozeMaxHours, now) })).filter((s3) => s3.until > now);
+  const snoozes = Object.entries(controls.snoozes).filter(([key3]) => cannotSnooze(Object.hasOwn(incidents, key3) ? incidents[key3] : { key: key3, name: "", source: "" }, config2) === void 0).map(([key3, s3]) => ({ key: key3, id: s3.id, until: endOf(s3, config2.snoozeMaxHours, now) })).filter((s3) => s3.until > now);
   return { ...paused === void 0 ? {} : { paused }, snoozes };
 }
 async function status(config2, flags, deps) {
@@ -96235,7 +96242,7 @@ async function status(config2, flags, deps) {
   const { state: state2, problem: problem2 } = await readState(stateDir);
   const now = deps.now();
   const controls = await readControls(stateDir);
-  const { paused, snoozes } = inForce(controls, config2, now);
+  const { paused, snoozes } = inForce(controls, config2, state2.incidents, now);
   if (flags.json === true) {
     deps.out(JSON.stringify({ ...state2, ...problem2 === void 0 ? {} : { problem: problem2 }, ...paused === void 0 ? {} : { paused }, ...snoozes.length === 0 ? {} : { snoozes } }));
     return 0;
@@ -96279,7 +96286,7 @@ async function pauseOrResume(action, config2, flags, deps) {
   if (action === "resume") {
     const paused = pausedUntil(await readControls(stateDir), config2, now);
     await removePause(stateDir);
-    deps.out(paused === void 0 ? "night watch was not paused" : `night watch resumed: held alerts that still fire page within ${config2.tickSeconds}s`);
+    deps.out(paused === void 0 ? "night watch was not paused" : `night watch resumed: held alerts that still fire, and that no snooze holds, page within ${config2.tickSeconds}s`);
     return 0;
   }
   const why = notPersonWhy(deps);
@@ -96307,7 +96314,7 @@ async function snoozeOrNot(action, id3, config2, flags, deps) {
     const left = { ...controls.snoozes };
     for (const k5 of keys) delete left[k5];
     await writeSnoozes(stateDir, left, now);
-    deps.out(`incident ${id3} unsnoozed: if it is held and still fires, it pages within ${config2.tickSeconds}s`);
+    deps.out(`incident ${id3} unsnoozed: if it is held, still fires and is not paused, it pages within ${config2.tickSeconds}s`);
     return 0;
   }
   const why = notPersonWhy(deps);

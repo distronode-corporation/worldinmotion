@@ -58,7 +58,8 @@ describe("wim night-watch", () => {
 
   it("passes --for and --until to pause", async () => {
     const root = await scratch("night-watch");
-    await home({ stateDir: join(root, "state"), pauseMaxHours: 24 }, root);
+    // A zone with no daylight saving: every 07:00 is within the 24 hours, whatever the host's zone.
+    await home({ stateDir: join(root, "state"), pauseMaxHours: 24, quietHours: { timezone: "UTC", start: "23:00", end: "07:00" } }, root);
     const t = term(root, new RelayHarness(), { isTTY: true, inputIsTTY: true }, SECRETS);
     expect(await run(t, "night-watch", "pause", "nw.json", "--for", "90m")).toBe(0);
     const paused = JSON.parse(await fs.readFile(join(root, "state", "pause.json"), "utf8")) as { at: number; until: number };

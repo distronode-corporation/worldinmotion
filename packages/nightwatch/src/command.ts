@@ -23,7 +23,7 @@ import { classify } from "./matchers.ts";
 import { Redactor } from "./redact.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
 import { listenWebhook, normalize, WebhookSet, type WebhookListener } from "./sources.ts";
-import { expandHome, logSalt, pidAlive, readConfigFile, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type ConfigRead, type DecisionAction } from "./state.ts";
+import { expandHome, logSalt, pidAlive, readConfigFile, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type ConfigRead, type DecisionAction, type Incident } from "./state.ts";
 import { buildTwiml, conferenceName, credentialProblem, TwilioProvider, type TwilioCredentials } from "./twilio.ts";
 import { launchdPlist, systemdUnit } from "./units.ts";
 import { argvProblem, inspect, installPlan, perform as performSteps, preview, recorded, SERVICE_PLATFORMS, serviceLocation, StepFailed, SYSTEMCTL, uninstallPlan, windowsUser, type Found, type Launch, type ServicePlatform, type ServiceSystem, type ServiceWhere } from "./service.ts";
@@ -524,10 +524,14 @@ async function check(config: Config, flags: NightWatchFlags, deps: NightWatchDep
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** The pause and the snoozes in force at `now`, each with the end the watcher holds it to. */
-function inForce(controls: Controls, config: Config, now: number): { paused?: number; snoozes: Array<{ key: string; id: string; until: number }> } {
+/**
+ * The pause and the snoozes in force at `now`, each with the end the watcher holds it to. A snooze
+ * the watcher ignores (its alert became a source's required alert since, say) is not in force.
+ */
+function inForce(controls: Controls, config: Config, incidents: Record<string, Incident>, now: number): { paused?: number; snoozes: Array<{ key: string; id: string; until: number }> } {
   const paused = pausedUntil(controls, config, now);
   const snoozes = Object.entries(controls.snoozes)
+    .filter(([key]) => cannotSnooze(Object.hasOwn(incidents, key) ? incidents[key]! : { key, name: "", source: "" }, config) === undefined)
     .map(([key, s]) => ({ key, id: s.id, until: endOf(s, config.snoozeMaxHours, now) }))
     .filter((s) => s.until > now);
   return { ...(paused === undefined ? {} : { paused }), snoozes };
@@ -538,7 +542,7 @@ async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDe
   const { state, problem } = await readState(stateDir);
   const now = deps.now();
   const controls = await readControls(stateDir);
-  const { paused, snoozes } = inForce(controls, config, now);
+  const { paused, snoozes } = inForce(controls, config, state.incidents, now);
   if (flags.json === true) {
     // The state as the watcher keeps it, and why it is empty when the file does not parse, so a
     // broken state file does not read as a watcher that never ran; then the pause and snoozes in force.
@@ -594,7 +598,7 @@ async function pauseOrResume(action: "pause" | "resume", config: Config, flags: 
   if (action === "resume") {
     const paused = pausedUntil(await readControls(stateDir), config, now);
     await removePause(stateDir);
-    deps.out(paused === undefined ? "night watch was not paused" : `night watch resumed: held alerts that still fire page within ${config.tickSeconds}s`);
+    deps.out(paused === undefined ? "night watch was not paused" : `night watch resumed: held alerts that still fire, and that no snooze holds, page within ${config.tickSeconds}s`);
     return 0;
   }
   const why = notPersonWhy(deps);
@@ -630,7 +634,7 @@ async function snoozeOrNot(action: "snooze" | "unsnooze", id: string, config: Co
     const left = { ...controls.snoozes };
     for (const k of keys) delete left[k];
     await writeSnoozes(stateDir, left, now);
-    deps.out(`incident ${id} unsnoozed: if it is held and still fires, it pages within ${config.tickSeconds}s`);
+    deps.out(`incident ${id} unsnoozed: if it is held, still fires and is not paused, it pages within ${config.tickSeconds}s`);
     return 0;
   }
   const why = notPersonWhy(deps);

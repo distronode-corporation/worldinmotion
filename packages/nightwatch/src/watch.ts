@@ -147,7 +147,10 @@ export class Watcher {
   private lastNow: number | undefined;
   /** Each pause and snooze in the files, by its content: the `elapsed` at which it ends, fixed when this watcher first read it. */
   private holds = new Map<string, number>();
-  /** The incidents a stop caught mid-page: their page had started, so no pause or snooze holds it when it is paged again. */
+  /**
+   * The incidents a stop caught mid-page: their page had started, so no pause or snooze holds it
+   * when it is paged again. One still `queued` behind another page had not started, and is held as any other.
+   */
   private readonly underWay = new Set<string>();
 
   constructor(d: WatcherDeps) {
@@ -165,7 +168,8 @@ export class Watcher {
         continue;
       }
       d.log(`incident ${inc.id}: still ${inc.status} when the watcher last stopped; paging on the first pass`);
-      if (inc.status === "paging") this.underWay.add(inc.id);
+      if (inc.status === "paging" && inc.queued !== true) this.underWay.add(inc.id);
+      delete inc.queued;
       inc.status = "waiting";
       inc.deadline = now;
     }
@@ -403,10 +407,11 @@ export class Watcher {
     delete inc.missing;
     delete inc.missingSince;
     this.d.log(`incident ${inc.id}: resolved at the source`);
-    // One held that clears pages nobody when the hold ends: it waits for the morning, and a re-fire is new again.
+    // One held that clears pages nobody when the hold ends: it waits for the morning. It was due a
+    // page, so a re-fire within the re-arm time is paged as one that cleared while paging, on the
+    // channel it was due (the wake channel for one someone escalated), never back to the session.
     if (inc.status === "held") {
-      this.list(inc, now);
-      inc.autoListed = true;
+      this.closeResolved(inc, now);
       this.d.log(`incident ${inc.id}: cleared while held; on the morning list`);
       return;
     }
@@ -620,6 +625,7 @@ export class Watcher {
       this.underWay.delete(i.id);
       delete i.deadline;
       delete i.heldUntil;
+      delete i.queued;
     }
     const calling = [...this.pages].find((p) => p.calls);
     if (calling !== undefined) {
@@ -631,6 +637,7 @@ export class Watcher {
     if (this.pages.size > 0) {
       if (!calls && !incidents.some((i) => i.class === "wake")) {
         this.queued.push({ channel, ids: incidents.map((i) => i.id), owner });
+        for (const i of incidents) i.queued = true;
         this.d.log(`${incidents.length} more alert(s) wait for the page in progress, which places no call`);
         return;
       }

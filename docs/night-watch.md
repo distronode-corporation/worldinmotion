@@ -345,7 +345,9 @@ deadline or that the session did not take, one with no session configured), it m
 incident `held` instead and pages nothing. The session still hears of a new wake, and still gets
 an agent-confirm alert to decide before its deadline. When the hold ends (resumed, unsnoozed, or
 run out on its own), each held incident that still fires pages at once on its class's channel;
-one that cleared while held goes to the morning list instead, and pages as new if it fires again.
+one that cleared while held goes to the morning list instead, and if it fires again within its
+re-arm time it pages as one that cleared while paging does (on the channel it was due, held by
+any hold then in force), never back to the session.
 The person's `escalate` pages a held agent-confirm incident at once, and the person's `ack` or
 `demote` closes it. A held wake takes no decision (only the key press on the call stops a wake):
 it pages when the hold ends. An agent's ack or demote does not apply to a held incident, which is
@@ -360,7 +362,7 @@ again from the file's times, at most the maximum. A file rewritten with new time
 `status` shows each end from the files' times and this computer's clock; after a clock change the
 watcher may end a hold sooner than `status` says (its log says when a held incident pages). A page a
 stop cut short (the watcher stopped mid-call) is paged again on restart whatever pause was set
-since: it had started. A file that does not parse is logged once and ignored. As for decisions, the
+since: it had started. One still waiting behind another page had not, and a hold holds it. A file that does not parse is logged once and ignored. As for decisions, the
 person check guards the command; a process running as your own OS user could write these files
 directly.
 

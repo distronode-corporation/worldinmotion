@@ -1043,7 +1043,7 @@ describe("pause and snooze (#317, #318)", () => {
     await w.panel.refresh();
     await w.panel.resume();
     expect(w.runs.slice(1)).toEqual([["resume", CONFIG], ["status", CONFIG, "--json"]]);
-    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: night watch is not paused; held alerts that still fire page within one pass.");
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: night watch is not paused; held alerts that still fire, and that no snooze holds, page within one pass.");
   });
 
   it("snoozes an agent-confirm incident after the modal, in a terminal, and unsnoozes one in the background", async () => {
@@ -1072,7 +1072,7 @@ describe("pause and snooze (#317, #318)", () => {
     expect(w.runs.length).toBe(runs);
     await w.panel.unsnooze(rows[1]);
     expect(w.runs.slice(runs)).toEqual([["unsnooze", CONFIG, "cccccccccc"], ["status", CONFIG, "--json"]]);
-    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: cccccccccc is no longer snoozed; if it is held and still fires, it pages within one pass.");
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: cccccccccc is no longer snoozed; if it is held, still fires and is not paused, it pages within one pass.");
   });
 
   it("snoozes and unsnoozes only on the config the row was read from, checked again after the modal", async () => {

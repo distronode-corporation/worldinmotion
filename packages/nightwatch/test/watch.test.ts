@@ -694,9 +694,12 @@ describe("Watcher: pages", () => {
     h.advance(15_000);
     await h.w.tick();
     await until(() => h.lines.includes("1 more alert(s) wait for the page in progress, which places no call"));
+    expect(h.incident("DbFull")).toMatchObject({ status: "paging", queued: true });
+    expect(h.incident("DbSlow").queued).toBeUndefined();
     hang("turn");
     await h.w.idle();
     expect(h.incident("DbSlow").status).toBe("paged");
+    expect(h.incident("DbFull").queued).toBeUndefined();
     // DbFull's own page started once the hung one ended: the session did not take it, so it called.
     expect(h.provider.calls.map((c) => c.summary)).toEqual(["WakeDb.", "DbFull."]);
   });
@@ -1891,6 +1894,22 @@ describe("Watcher: a pause and snoozes", () => {
     expect(h.provider.calls).toHaveLength(2);
   });
 
+  it("holds, after a restart, a page that was still waiting behind another: it had not started", async () => {
+    const a = harness({});
+    a.fire([{ alertname: "Api" }]);
+    await a.pass();
+    const state = structuredClone(a.w.state);
+    const key = a.incident("Api").key;
+    state.incidents[key] = { ...state.incidents[key]!, status: "paging", queued: true };
+    const b = harness({ dir: a.dir, state, scenarios: [[PRESSED]] });
+    expect(b.incident("Api").queued).toBeUndefined();
+    await writePause(b.dir, { v: 1, at: b.clock.t, until: b.clock.t + H });
+    b.fire([{ alertname: "Api" }]);
+    await b.pass();
+    expect(b.incident("Api")).toMatchObject({ status: "held", heldUntil: b.clock.t + H });
+    expect(b.provider.calls).toHaveLength(0);
+  });
+
   it("pages a call a stop cut short, whatever pause was set since: a pause holds only pages not yet started", async () => {
     const a = harness({ scenarios: [[{ status: "ringing" }]] });
     a.clock.interruptAt(2);
@@ -1976,7 +1995,7 @@ describe("Watcher: a pause and snoozes", () => {
     await h.pass();
     const id = h.incident("WakeDisk").id;
     await h.clearAll();
-    expect(h.incident("WakeDisk")).toMatchObject({ status: "listed", autoListed: true, firing: false });
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "listed", autoListed: true, by: "resolved", firing: false });
     expect(h.incident("WakeDisk").heldUntil).toBeUndefined();
     expect(h.lines).toContain(`incident ${id}: cleared while held; on the morning list`);
     expect(h.w.state.morning.map((m) => m.id)).toEqual([id]);
@@ -2203,6 +2222,31 @@ describe("Watcher: an alert that resolves while it is paged", () => {
     h.advance(15_000);
     await h.pass();
     expect(h.provider.calls.map((c) => c.summary)).toEqual(["Api."]);
+    expect(h.incident("Api")).toMatchObject({ status: "acked", by: "phone", escalated: true });
+  });
+
+  it("keeps an escalated incident on the wake channel when it clears while held and fires again, never back to the session", async () => {
+    const sessionFirst = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    const first = harness({ receipts: ["turn"], config: { classes: sessionFirst } });
+    first.fire([{ alertname: "Api" }]);
+    await first.pass();
+    const inc = first.incident("Api");
+    const state = structuredClone(first.w.state);
+    state.incidents[inc.key] = { ...state.incidents[inc.key]!, status: "paging", escalated: true, firing: false, clearedAt: inc.lastSeen };
+    const h = harness({ dir: first.dir, state, scenarios: [[PRESSED]], config: { classes: sessionFirst } });
+    await writePause(h.dir, { v: 1, at: h.clock.t, until: h.clock.t + 3_600_000 });
+    h.fire([{ alertname: "Api" }]);
+    await h.pass();
+    expect(h.incident("Api").status).toBe("held");
+    await h.clearAll();
+    expect(h.incident("Api")).toMatchObject({ status: "listed", by: "resolved", autoListed: true, escalated: true });
+    await removePause(h.dir);
+    h.fire([{ alertname: "Api" }]);
+    const drops = h.drops.length;
+    h.advance(15_000);
+    await h.pass();
+    expect(h.provider.calls.map((c) => c.summary)).toEqual(["Api."]);
+    expect(h.drops.slice(drops).filter((d) => JSON.stringify(d).includes("Api"))).toHaveLength(0);
     expect(h.incident("Api")).toMatchObject({ status: "acked", by: "phone", escalated: true });
   });
 

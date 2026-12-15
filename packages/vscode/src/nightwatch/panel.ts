@@ -579,7 +579,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   async resume(): Promise<void> {
     const path = this.configOrAsk();
     if (path === undefined) return;
-    await this.background("night watch resume", ["resume", path], "worldinmotion: night watch is not paused; held alerts that still fire page within one pass.");
+    await this.background("night watch resume", ["resume", path], "worldinmotion: night watch is not paused; held alerts that still fire, and that no snooze holds, page within one pass.");
     await this.refresh();
   }
 
@@ -618,7 +618,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     const path = this.configPath();
     if (i === undefined || path === "" || snoozedUntil(this.state!, i) === undefined) return;
     if (this.from !== path) return void vscode.window.showWarningMessage("worldinmotion: the night watch config changed since the view was read: refresh it and choose the incident again.");
-    await this.background("night watch unsnooze", ["unsnooze", path, i.id], `worldinmotion: ${i.id} is no longer snoozed; if it is held and still fires, it pages within one pass.`);
+    await this.background("night watch unsnooze", ["unsnooze", path, i.id], `worldinmotion: ${i.id} is no longer snoozed; if it is held, still fires and is not paused, it pages within one pass.`);
     await this.refresh();
   }
 
