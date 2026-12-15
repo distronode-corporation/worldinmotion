@@ -536,6 +536,7 @@ describe("peer cards", () => {
     // housekeeping pass of the same session has asked for a card while ready's card is not out yet.
     const proto = MeshSession.prototype as unknown as { cardFrame: (...x: unknown[]) => Promise<unknown>; card: (link: unknown, force: boolean) => Promise<void> };
     const seal = proto.cardFrame;
+    // The sessions whose first seal has begun: it read the recipients' prekeys as it began.
     const slowed = new WeakSet<object>();
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));
@@ -555,7 +556,9 @@ describe("peer cards", () => {
     try {
       let ahead = 0;
       const a = await session(devices[0]!, mesh, relay, { name: "a", cwd: work, now: () => Date.now() + ahead });
-      await until(() => asked.has(a), 5000, "a's housekeeping to ask for a card");
+      // b starts only once a's first seal has begun, so a's first card has no box for b and b
+      // reads a's card only from the second, the one a minute later.
+      await until(() => asked.has(a) && slowed.has(a), 5000, "a's first seal and its housekeeping asking for a card");
       release();
       const b = await session(devices[1]!, mesh, relay, { name: "b" });
       await cardsSent(a, b);
