@@ -249,12 +249,15 @@ async function readSeen(dir: string, now: number): Promise<Record<string, number
  * Why a session must not take the drops in a grant directory, or undefined. Whoever can write it
  * can put their own key in place of the person's grant, so, like night watch's state directory,
  * it must be a real directory owned by this user with no group or other access. Whoever can write
- * a directory above it could put another in its place between this check and the take, so the
- * two above it (`night-watch` and the mesh directory) must be this user's, and not writable by
- * group or others. `uid` is undefined where file modes do not govern access (Windows): only the
- * kind is checked. A directory that is not there holds nothing to take.
+ * a directory above it could put another in its place between this check and the take, so every
+ * directory above it up to and including `top`, the wim home (`night-watch`, the mesh directory,
+ * `meshes` and the home itself), must be this user's, and not writable by group or others. `top`
+ * must be above `dir`, in the same form (both relative or both absolute). `uid` is undefined where
+ * file modes do not govern access (Windows): only the kind is checked. A directory that is not
+ * there holds nothing to take.
  */
-export async function grantDirProblem(dir: string, uid: number | undefined, lstatOf: (path: string) => Promise<DirStats> = lstat, statOf: (path: string) => Promise<DirStats> = stat): Promise<string | undefined> {
+export async function grantDirProblem(dir: string, top: string, uid: number | undefined, lstatOf: (path: string) => Promise<DirStats> = lstat, statOf: (path: string) => Promise<DirStats> = stat): Promise<string | undefined> {
+  const chain = ancestorsUpTo(dir, top);
   let st: DirStats;
   try {
     st = await lstatOf(dir);
@@ -264,11 +267,21 @@ export async function grantDirProblem(dir: string, uid: number | undefined, lsta
   }
   const own = dirProblem(st, uid);
   if (own !== undefined) return own;
-  for (const up of [dirname(dir), dirname(dirname(dir))]) {
+  for (const up of chain) {
     const problem = ancestorProblem(await statOf(up), uid);
     if (problem !== undefined) return `${up} above it: ${problem}`;
   }
   return undefined;
+}
+
+/** The directories above `dir`, nearest first, ending with `top`. Throws when `top` is not above `dir`. */
+function ancestorsUpTo(dir: string, top: string): string[] {
+  const chain: string[] = [];
+  for (let up = dirname(dir); ; up = dirname(up)) {
+    chain.push(up);
+    if (up === top) return chain;
+    if (dirname(up) === up) throw new Error(`${top} is not above ${dir}`);
+  }
 }
 
 /** What is wrong with a directory above a grant directory, if anything: only this user may write it. */

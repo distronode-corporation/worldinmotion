@@ -30725,7 +30725,7 @@ var require_dist_cjs14 = __commonJS({
     var { createHash: createHash14, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
     var { promises } = __require("node:fs");
     var { homedir: homedir5 } = __require("node:os");
-    var { dirname: dirname15, join: join31 } = __require("node:path");
+    var { dirname: dirname16, join: join31 } = __require("node:path");
     var LoginCredentialsFetcher = class _LoginCredentialsFetcher {
       profileData;
       init;
@@ -30883,7 +30883,7 @@ var require_dist_cjs14 = __commonJS({
       }
       async saveToken(token) {
         const tokenFilePath = this.getTokenFilePath();
-        const directory = dirname15(tokenFilePath);
+        const directory = dirname16(tokenFilePath);
         try {
           await promises.mkdir(directory, { recursive: true });
         } catch (error64) {
@@ -94113,7 +94113,8 @@ async function readSeen(dir, now) {
   for (const [id3, at] of Object.entries(json4.value)) if (DropId.safeParse(id3).success && typeof at === "number" && now - at <= SEEN_KEEP_MS) seen[id3] = at;
   return seen;
 }
-async function grantDirProblem(dir, uid, lstatOf = lstat2, statOf2 = stat) {
+async function grantDirProblem(dir, top, uid, lstatOf = lstat2, statOf2 = stat) {
+  const chain2 = ancestorsUpTo(dir, top);
   let st;
   try {
     st = await lstatOf(dir);
@@ -94123,11 +94124,19 @@ async function grantDirProblem(dir, uid, lstatOf = lstat2, statOf2 = stat) {
   }
   const own2 = dirProblem(st, uid);
   if (own2 !== void 0) return own2;
-  for (const up of [dirname3(dir), dirname3(dirname3(dir))]) {
+  for (const up of chain2) {
     const problem2 = ancestorProblem(await statOf2(up), uid);
     if (problem2 !== void 0) return `${up} above it: ${problem2}`;
   }
   return void 0;
+}
+function ancestorsUpTo(dir, top) {
+  const chain2 = [];
+  for (let up = dirname3(dir); ; up = dirname3(up)) {
+    chain2.push(up);
+    if (up === top) return chain2;
+    if (dirname3(up) === up) throw new Error(`${top} is not above ${dir}`);
+  }
 }
 function ancestorProblem(st, uid) {
   if (!st.isDirectory()) return "it is not a directory";
@@ -95773,7 +95782,7 @@ function units(configPath2, flags, deps) {
 import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs6 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { basename as basename6, join as join14, resolve as resolve2 } from "node:path";
+import { basename as basename6, dirname as dirname8, join as join14, resolve as resolve2 } from "node:path";
 
 // src/breaker.ts
 var HOUR2 = 36e5;
@@ -101695,7 +101704,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid3(this.now()), at: this.now(), rendered: t2.rendered, informs: true, ...t2.quiet ? { quiet: true } : {} }, void 0);
     };
     const dir = watchDir(this.o.mesh.dir, name);
-    const problem2 = await grantDirProblem(dir, process.getuid?.());
+    const problem2 = await grantDirProblem(dir, dirname8(dirname8(this.o.mesh.dir)), process.getuid?.());
     if (problem2 !== void 0) {
       if (this.watchRefused !== problem2) this.log(`wim: night watch: the grant directory ${dir} is refused: ${problem2}; its drops are not taken`);
       this.watchRefused = problem2;
@@ -130821,7 +130830,7 @@ function connectionRefused(err) {
 // ../bot/src/budget.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { mkdir as mkdir2, readFile as readFile6, rename as rename2, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname as dirname8 } from "node:path";
+import { dirname as dirname9 } from "node:path";
 var Ledger = external_exports.object({
   v: external_exports.literal(1),
   days: external_exports.record(
@@ -130955,7 +130964,7 @@ var Budget = class _Budget {
       if (key3 < oldest) delete this.ledger.days[key3];
     }
     const path2 = this.options.path;
-    await mkdir2(dirname8(path2), { recursive: true, mode: 448 });
+    await mkdir2(dirname9(path2), { recursive: true, mode: 448 });
     const tmp = `${path2}.${randomUUID3()}.tmp`;
     await writeFile2(tmp, `${JSON.stringify(this.ledger, null, 2)}
 `, { mode: 384 });
@@ -131649,7 +131658,7 @@ var HttpClient = class {
 // ../ci/src/state.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { mkdir as mkdir3, readFile as readFile7, rename as rename3, writeFile as writeFile3 } from "node:fs/promises";
-import { dirname as dirname9 } from "node:path";
+import { dirname as dirname10 } from "node:path";
 var KEEP_MS2 = 7 * 24 * 36e5;
 var Child = external_exports.strictObject({ name: external_exports.string(), phase: external_exports.string() });
 var Pipeline = external_exports.strictObject({
@@ -131736,7 +131745,7 @@ var StateStore = class _StateStore {
   }
   async write() {
     this.prune();
-    await mkdir3(dirname9(this.path), { recursive: true, mode: 448 });
+    await mkdir3(dirname10(this.path), { recursive: true, mode: 448 });
     const tmp = `${this.path}.${randomUUID4()}.tmp`;
     await writeFile3(tmp, `${JSON.stringify(this.data, null, 2)}
 `, { mode: 384 });
@@ -137179,11 +137188,11 @@ var AgentServer = class {
 // src/autostart.ts
 import { spawn as nodeSpawn } from "node:child_process";
 import { promises as fs14 } from "node:fs";
-import { dirname as dirname10 } from "node:path";
+import { dirname as dirname11 } from "node:path";
 function realToolTrust(platform2, stat4 = fs14.stat) {
   return async (path2) => {
     if (platform2 === "win32") return "ok";
-    for (const p3 of [path2, dirname10(path2)]) {
+    for (const p3 of [path2, dirname11(path2)]) {
       let st;
       try {
         st = await stat4(p3);
@@ -138452,7 +138461,7 @@ function parseProfile(text2, allowed, fallback2) {
 
 // ../agent/src/limits.ts
 import { mkdir as mkdir4, readFile as readFile8, rename as rename4, writeFile as writeFile4 } from "node:fs/promises";
-import { dirname as dirname11 } from "node:path";
+import { dirname as dirname12 } from "node:path";
 var HOUR_MS2 = 36e5;
 var RateLimit = class {
   seen = /* @__PURE__ */ new Map();
@@ -138541,7 +138550,7 @@ var DailyLedger = class _DailyLedger {
     await this.save();
   }
   async save() {
-    await mkdir4(dirname11(this.path), { recursive: true });
+    await mkdir4(dirname12(this.path), { recursive: true });
     const tmp = `${this.path}.${process.pid}.tmp`;
     await writeFile4(tmp, `${JSON.stringify({ day: this.day, jobs: this.jobs })}
 `, { mode: 384 });
@@ -140155,7 +140164,7 @@ async function privilegedMain(argv, env4, self2, deps) {
 import { execFile as execFile4, spawn } from "node:child_process";
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { constants as constants4, promises as fs15 } from "node:fs";
-import { dirname as dirname12 } from "node:path";
+import { dirname as dirname13 } from "node:path";
 
 // ../agent/src/privileged/jobscope.ts
 import { execFile as execFile3, execFileSync, spawn as nodeSpawn5 } from "node:child_process";
@@ -140376,7 +140385,7 @@ async function codeProblem(paths) {
     for (; ; ) {
       const st = await fs15.lstat(at);
       if (st.uid !== 0 || (st.mode & 18) !== 0) return `${at} is not root's alone`;
-      const up = dirname12(at);
+      const up = dirname13(at);
       if (up === at) break;
       at = up;
     }
@@ -140613,7 +140622,7 @@ async function runnerMain(argv, io) {
 
 // ../agent/src/kit.ts
 import { constants as constants5, promises as fs16 } from "node:fs";
-import { dirname as dirname13, join as join26 } from "node:path";
+import { dirname as dirname14, join as join26 } from "node:path";
 var KIT_ENTRIES = ["deploy", "docs/deploy.md", "docs/privileged-runner.md"];
 async function findKit(candidates) {
   for (const root5 of candidates) {
@@ -140634,7 +140643,7 @@ async function copyKit(from, to) {
       return;
     }
     const dst = join26(to, rel);
-    await fs16.mkdir(dirname13(dst), { recursive: true });
+    await fs16.mkdir(dirname14(dst), { recursive: true });
     await fs16.copyFile(src, dst, constants5.COPYFILE_EXCL);
     await fs16.chmod(dst, st.mode & 511);
     written2.push(rel);
@@ -140648,7 +140657,7 @@ import { fileURLToPath } from "node:url";
 import { constants as constants6, promises as fs17, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
-import { delimiter, dirname as dirname14, isAbsolute as isAbsolute5, join as join27, resolve as resolve3 } from "node:path";
+import { delimiter, dirname as dirname15, isAbsolute as isAbsolute5, join as join27, resolve as resolve3 } from "node:path";
 var WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
   wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
   wim agent run --once <config> (one runner request, as JSON, on stdin)
@@ -140742,7 +140751,7 @@ async function init(c5, path2) {
   if (await exists(path2)) throw new SetupError(`${path2} exists: edit it, or remove it first`);
   const { device, files } = await c5.mesh();
   const roster = (await RosterBook.open(files)).current.devices.map((d5) => ({ id: d5.id, name: d5.name, sign: d5.sign, box: d5.box }));
-  const dir = dirname14(resolve3(c5.cwd, path2));
+  const dir = dirname15(resolve3(c5.cwd, path2));
   const room = value2(c5, "room");
   const wakeFile = value2(c5, "wake-file");
   const o3 = {
@@ -140829,7 +140838,7 @@ async function which(command5, path2) {
 function sdkFrom(from) {
   try {
     const entry = createRequire(from).resolve("@anthropic-ai/claude-agent-sdk");
-    const pkg = JSON.parse(readFileSync2(join27(dirname14(entry), "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync2(join27(dirname15(entry), "package.json"), "utf8"));
     return { version: typeof pkg.version === "string" ? pkg.version : "(unknown version)" };
   } catch {
     return void 0;

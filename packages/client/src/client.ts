@@ -62,7 +62,7 @@ import { grantDirProblem, takeDrops, watchDir, type Taken } from "@worldinmotion
 import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Breaker, pauseNotice, pauseNoticeForAgent, pauseRule, releasedNotice, clock, type Pause } from "./breaker.ts";
 import { cardFor, sameCard } from "./cards.ts";
 import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciLabel, CiParked, ciPauseNotices, fetchJwks, jtiKey, noticeId } from "./cireceive.ts";
@@ -2399,7 +2399,9 @@ export class MeshSession extends EventEmitter {
     const dir = watchDir(this.o.mesh.dir, name);
     // A grant directory another user could write vouches for nothing: its drops are left, and the
     // refusal is logged once, not on every pass.
-    const problem = await grantDirProblem(dir, process.getuid?.());
+    // Checked up to the wim home (the mesh directory is `<home>/meshes/<mesh>`), so no directory
+    // above the grant is left that another user could write.
+    const problem = await grantDirProblem(dir, dirname(dirname(this.o.mesh.dir)), process.getuid?.());
     if (problem !== undefined) {
       if (this.watchRefused !== problem) this.log(`wim: night watch: the grant directory ${dir} is refused: ${problem}; its drops are not taken`);
       this.watchRefused = problem;

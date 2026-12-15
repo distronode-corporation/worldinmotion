@@ -57,8 +57,8 @@ body line with a bracket.
   time); one that cannot be read is reported and the rest still apply; a polled source's answer cut at the cap raises
   `NightWatchSourceOverCapacity` as a wake, as a webhook source at its cap does; a required alert
   is matched by its name as read; an incident still being paged is never forgotten as stale; and a
-  session takes no drop from a grant directory another user could write, or whose two directories
-  above it another user could write. Also: quiet hours, a
+  session takes no drop from a grant directory another user could write, or when another user
+  could write any directory above it up to and including the wim home. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
   its always-firing required alert) as its own alert,
   a health ping, a heartbeat pushed to an OTLP/HTTP JSON metrics endpoint so a dead or wedged

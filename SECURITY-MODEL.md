@@ -1999,10 +1999,11 @@ once, though a call it already started before the stop is not undone and its pag
 on restart. Another OS
 user cannot do the same: the state directory, and the session's grant directory, must be the
 person's own with no group or other access, or night watch refuses to use them, and the session's
-client takes no drop from a grant directory that fails that check, or whose two directories above
-it (`night-watch` and the mesh directory) are another user's or writable by group or others,
-since a writer there could swap the grant directory between the check and the take (on Windows
-only that each is a real directory is checked). A broken or blocked
+client takes no drop from a grant directory that fails that check, or when any directory above it
+up to and including the wim home (`night-watch`, the mesh directory, `meshes` and the home itself)
+is another user's or writable by group or others, since a writer there could swap the grant
+directory between the check and the take (on Windows only that each is a real directory is
+checked). A broken or blocked
 phone path fails silently to the person (a call that never rings); the health ping and
 `wim night-watch status` are how that is noticed.
 
