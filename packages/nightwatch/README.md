@@ -10,8 +10,8 @@ wim night-watch run <config.json> [--once] [--dry-run]       the watcher
 wim night-watch check <config.json> [--alerts <file.json>]   validate; classify sample alerts
 wim night-watch status <config.json> [--json]                sources, open incidents, last page
 wim night-watch escalate|demote|ack <config.json> <id>       decide an incident
-wim night-watch enable <config.json>                         grant the session its turn-start (person only)
-wim night-watch disable <config.json>                        withdraw the grant (anyone)
+wim night-watch enable <config.json> [--session <address>]   grant the session its turn-start (person only)
+wim night-watch disable <config.json> [--session <address>]  withdraw the grant (anyone)
 wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs
 wim night-watch preflight <config.json>                      resolve the secrets, check the numbers; no call, no SMS
 wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]

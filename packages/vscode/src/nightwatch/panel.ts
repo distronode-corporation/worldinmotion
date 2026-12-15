@@ -480,8 +480,11 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   async grant(on: boolean): Promise<void> {
     const path = this.configOrAsk();
     if (path === undefined) return;
-    // The session the view read, only while that config is still the chosen one.
-    const session = (this.from === path ? this.config?.session : undefined) ?? "the session the config names";
+    // The session the config names now is the one the person confirms, and the CLI is told it: if
+    // the config it loads names another by then, it changes nothing. None named, nothing asked.
+    const text = await this.d.files.readFile(path).catch(() => undefined);
+    const session = text === undefined ? undefined : parseConfig(text)?.session;
+    if (session === undefined) return void vscode.window.showWarningMessage("worldinmotion: the night watch config names no session (session.to), or could not be read: nothing was asked or changed.");
     const button = on ? "Enable" : "Disable";
     const choice = await vscode.window.showWarningMessage(
       on ? `Let night watch start agent turns in ${visible(session)}?` : `Stop night watch starting agent turns in ${visible(session)}?`,
@@ -497,7 +500,10 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     // Another config chosen while the modal was open: the answer was about the one it named.
     if (this.configPath() !== path) return void vscode.window.showWarningMessage("worldinmotion: the night watch config changed while the command asked: run it again.");
     const action = on ? "enable" : "disable";
-    this.openTerminal(`worldinmotion night watch ${action}`, [action, path], { what: `night watch ${action}`, done: `night watch ${action} finished; its terminal names the session it applied to.` });
+    this.openTerminal(`worldinmotion night watch ${action}`, [action, path, `--session=${session}`], {
+      what: `night watch ${action}`,
+      done: on ? `night watch may now start turns in ${session}.` : `night watch can no longer start turns in ${session}.`,
+    });
   }
 
   /** Acknowledge, Demote or Escalate on an agent-confirm incident's row; nothing for a wake. */

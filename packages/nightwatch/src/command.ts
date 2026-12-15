@@ -29,7 +29,7 @@ export const NIGHT_WATCH_USAGE = [
   "wim night-watch check <config.json> [--alerts <file.json>]",
   "wim night-watch status <config.json> [--json]",
   "wim night-watch escalate|demote|ack <config.json> <id>",
-  "wim night-watch enable|disable <config.json>",
+  "wim night-watch enable|disable <config.json> [--session <name@device>]",
   "wim night-watch units <config.json> --launchd|--systemd",
   "wim night-watch preflight <config.json>",
   "wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]",
@@ -49,6 +49,8 @@ export type NightWatchFlags = {
   alerts?: string;
   launchd?: boolean;
   systemd?: boolean;
+  /** enable and disable: the session the person confirmed; the grant changes only if the config names it. */
+  session?: string;
 };
 
 /** Where a session's grant lives on this device, or why that session cannot have one here. */
@@ -128,7 +130,7 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
         return await status(config, flags, deps);
       case "enable":
       case "disable":
-        return await grant(action, config, deps);
+        return await grant(action, config, flags, deps);
       case "units":
         return units(abs, flags, deps);
       default:
@@ -165,8 +167,8 @@ function checkUsage(positional: readonly string[], flags: NightWatchFlags): Acti
     escalate: [],
     demote: [],
     ack: [],
-    enable: [],
-    disable: [],
+    enable: ["session"],
+    disable: ["session"],
     units: ["launchd", "systemd"],
   };
   const flagName = (k: string): string => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
@@ -501,7 +503,13 @@ async function decide(action: DecisionAction, id: string, config: Config, deps: 
   return 0;
 }
 
-async function grant(action: "enable" | "disable", config: Config, deps: NightWatchDeps): Promise<number> {
+async function grant(action: "enable" | "disable", config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  // The config read here may have changed since the person confirmed a session (the VS Code view
+  // asks before it runs this): then nothing changes, rather than another session's grant.
+  const to = config.session?.to;
+  if (flags.session !== undefined && flags.session !== to) {
+    throw new Refused(`the config names ${to === undefined ? "no session" : `the session ${to}`}, not ${flags.session} as confirmed: nothing was changed`);
+  }
   const { dir, name, address } = await localSession(config, deps);
   if (action === "disable") {
     deps.out((await disable(dir)) ? `night watch can no longer start turns in ${address}` : `night watch was not enabled for ${address}`);

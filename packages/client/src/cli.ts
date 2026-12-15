@@ -174,7 +174,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
   alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"],
-  "night-watch": ["dry-run", "attempts", "summary", "once", "json", "alerts", "launchd", "systemd"],
+  "night-watch": ["dry-run", "attempts", "summary", "once", "json", "alerts", "launchd", "systemd", "session"],
   recover: ["relay", "tls", "revoke", "name"],
   recovery: ["wait"],
   signer: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase"],
@@ -2793,6 +2793,7 @@ async function nightWatchCommand(ctx: Ctx): Promise<number> {
   const attempts = flag(ctx.args, "attempts");
   const summary = flag(ctx.args, "summary");
   const alerts = flag(ctx.args, "alerts");
+  const session = flag(ctx.args, "session");
   const mesh = flag(ctx.args, "mesh") ?? ctx.env["WIM_MESH"];
   const on = (name: string): boolean => ctx.args.flags.get(name) === true;
   // The grant directory of a session on this device: per session name, in the mesh's directory.
@@ -2814,6 +2815,7 @@ async function nightWatchCommand(ctx: Ctx): Promise<number> {
       ...(attempts === undefined ? {} : { attempts }),
       ...(summary === undefined ? {} : { summary }),
       ...(alerts === undefined ? {} : { alerts }),
+      ...(session === undefined ? {} : { session }),
     },
     {
       env: ctx.env,

@@ -90,7 +90,10 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
   offer a dry run), then open a terminal running the command. The test call, test SMS and enable
   are person-only commands: wim checks in that terminal that a person is asking (an interactive
   terminal and no agent's variables), and refuses otherwise. Disable only withdraws the grant, so
-  wim runs it for anyone; the view still asks first. The terminal stays open with the exit code until you press
+  wim runs it for anyone; the view still asks first. Enable and Disable read the session from the
+  config when they ask, name it in the question, and pass it to wim as `--session`, so a config
+  that names another session by the time wim loads it changes nothing (a config that names none
+  is not asked about). The terminal stays open with the exit code until you press
   Enter (under `/bin/sh`, or Windows PowerShell on Windows), and a message says the outcome when
   it closes, with the exit code when the command failed. On Windows an action whose arguments
   Windows cannot pass on exactly (a NUL character, say), or a `worldinmotion.wimPath` that is a

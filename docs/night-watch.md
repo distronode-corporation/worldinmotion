@@ -19,11 +19,11 @@ wim night-watch check <config.json> [--alerts <file.json>]   validate the config
 wim night-watch preflight <config.json>                      resolve the secrets, check the numbers; no call
 wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]   (person only)
 wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]                  (person only)
-wim night-watch enable <config.json>                         let night watch start turns in the session (person only)
+wim night-watch enable <config.json> [--session <name@device>]   let night watch start turns in the session (person only)
 wim night-watch run <config.json> [--once] [--dry-run]       the watcher
 wim night-watch status <config.json> [--json]                sources, open incidents, the last page
 wim night-watch escalate|demote|ack <config.json> <id>       decide an incident
-wim night-watch disable <config.json>                        withdraw the turn-start
+wim night-watch disable <config.json> [--session <name@device>]  withdraw the turn-start
 wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs
 ```
 
@@ -320,7 +320,9 @@ choose, and runs `check` and `preflight` for you. The person-only commands (`tes
 terminal the view opens after asking. There the person-only commands refuse an agent as they do
 anywhere, and a decision is recorded as the person's, or as an agent's when the check says it is
 not the person (the watcher then applies only what an agent may decide). `disable` withdraws the
-grant for anyone; the view asks first all the same. A wake is
+grant for anyone; the view asks first all the same. Enable and disable name, in the view's
+question, the session the config names at that moment, and pass it as `--session`: if the config
+the command loads names another session by then, it changes nothing and says so. A wake is
 shown read-only: answer the call and press star. Its settings editor saves a change to quiet
 hours, the wake and agent-confirm channels, or whether an unanswered call ends with a text only
 once `check` accepts it. See

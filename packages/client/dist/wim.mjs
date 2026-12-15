@@ -95414,7 +95414,7 @@ var NIGHT_WATCH_USAGE = [
   "wim night-watch check <config.json> [--alerts <file.json>]",
   "wim night-watch status <config.json> [--json]",
   "wim night-watch escalate|demote|ack <config.json> <id>",
-  "wim night-watch enable|disable <config.json>",
+  "wim night-watch enable|disable <config.json> [--session <name@device>]",
   "wim night-watch units <config.json> --launchd|--systemd",
   "wim night-watch preflight <config.json>",
   "wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]",
@@ -95456,7 +95456,7 @@ async function nightWatch(positional2, flags, deps) {
         return await status(config2, flags, deps);
       case "enable":
       case "disable":
-        return await grant(action, config2, deps);
+        return await grant(action, config2, flags, deps);
       case "units":
         return units(abs, flags, deps);
       default:
@@ -95491,8 +95491,8 @@ function checkUsage(positional2, flags) {
     escalate: [],
     demote: [],
     ack: [],
-    enable: [],
-    disable: [],
+    enable: ["session"],
+    disable: ["session"],
     units: ["launchd", "systemd"]
   };
   const flagName = (k5) => `--${k5.replace(/[A-Z]/g, (c5) => `-${c5.toLowerCase()}`)}`;
@@ -95785,7 +95785,11 @@ async function decide(action, id3, config2, deps) {
   if (by === "agent" && action !== "escalate") deps.out("an agent's ack or demote applies only to an agent-confirm alert no call has started for");
   return 0;
 }
-async function grant(action, config2, deps) {
+async function grant(action, config2, flags, deps) {
+  const to = config2.session?.to;
+  if (flags.session !== void 0 && flags.session !== to) {
+    throw new Refused2(`the config names ${to === void 0 ? "no session" : `the session ${to}`}, not ${flags.session} as confirmed: nothing was changed`);
+  }
   const { dir, name, address } = await localSession(config2, deps);
   if (action === "disable") {
     deps.out(await disable(dir) ? `night watch can no longer start turns in ${address}` : `night watch was not enabled for ${address}`);
@@ -150552,7 +150556,7 @@ var COMMAND_FLAGS = {
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
   alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"],
-  "night-watch": ["dry-run", "attempts", "summary", "once", "json", "alerts", "launchd", "systemd"],
+  "night-watch": ["dry-run", "attempts", "summary", "once", "json", "alerts", "launchd", "systemd", "session"],
   recover: ["relay", "tls", "revoke", "name"],
   recovery: ["wait"],
   signer: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase"],
@@ -152572,6 +152576,7 @@ async function nightWatchCommand(ctx) {
   const attempts = flag2(ctx.args, "attempts");
   const summary = flag2(ctx.args, "summary");
   const alerts2 = flag2(ctx.args, "alerts");
+  const session = flag2(ctx.args, "session");
   const mesh = flag2(ctx.args, "mesh") ?? ctx.env["WIM_MESH"];
   const on2 = (name) => ctx.args.flags.get(name) === true;
   const local = async (address) => {
@@ -152590,7 +152595,8 @@ async function nightWatchCommand(ctx) {
       systemd: on2("systemd"),
       ...attempts === void 0 ? {} : { attempts },
       ...summary === void 0 ? {} : { summary },
-      ...alerts2 === void 0 ? {} : { alerts: alerts2 }
+      ...alerts2 === void 0 ? {} : { alerts: alerts2 },
+      ...session === void 0 ? {} : { session }
     },
     {
       env: ctx.env,

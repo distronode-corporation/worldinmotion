@@ -374,22 +374,23 @@ describe("person-only actions", () => {
     await w.panel.grant(true);
     await w.panel.grant(false);
     expect(fake.state.messages[2]!.message).toBe("Stop night watch starting agent turns in oncall@laptop?");
-    expect(w.terminals.map((t) => t.args)).toEqual([["enable", CONFIG], ["disable", CONFIG]]);
+    // The CLI changes the grant only if the config it loads still names the session confirmed.
+    expect(w.terminals.map((t) => t.args)).toEqual([["enable", CONFIG, "--session=oncall@laptop"], ["disable", CONFIG, "--session=oncall@laptop"]]);
     expect(fake.state.messages.slice(0, 3).map((m) => m.items)).toEqual([
       ["Not Now", "Enable", "Cancel"],
       ["Not Now", "Enable", "Cancel"],
       ["Not Now", "Disable", "Cancel"],
     ]);
-    // The notice names no session: the terminal says which one the CLI read and changed.
-    for (const [i, done] of [[0, "night watch enable finished; its terminal names the session it applied to."], [1, "night watch disable finished; its terminal names the session it applied to."]] as const) {
+    // The CLI exits 0 only for the session confirmed, so the notice names it.
+    for (const [i, done] of [[0, "night watch may now start turns in oncall@laptop."], [1, "night watch can no longer start turns in oncall@laptop."]] as const) {
       w.terminals[i]!.t.exitStatus = { code: 0 };
       w.panel.terminalClosed(w.terminals[i]!.t as never, true);
       expect(fake.state.messages.at(-1)!.message).toBe(`worldinmotion: ${done}`);
     }
-    // Before the config was read, the session is named generically.
+    // Before the view read the config, the session is read from it to ask.
     const fresh = world();
     await fresh.panel.grant(false);
-    expect(fake.state.messages.at(-1)!.message).toBe("Stop night watch starting agent turns in the session the config names?");
+    expect(fake.state.messages.at(-1)!.message).toBe("Stop night watch starting agent turns in oncall@laptop?");
   });
 
   it("decide an agent-confirm incident in a terminal, after the modal, so wim records it as the person's", async () => {
@@ -458,6 +459,9 @@ describe("the modals' default", () => {
     fake.state.messageAnswers.push("Enable");
     await w.panel.grant(true);
     expect(fake.state.messages.at(-1)!.message).toBe("Let night watch start agent turns in on$(alert)call<U+202E>@x?");
+    w.terminals[0]!.t.exitStatus = { code: 0 };
+    w.panel.terminalClosed(w.terminals[0]!.t as never, true);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: night watch may now start turns in on$ (alert)call<U+202E>@x.");
   });
 });
 
@@ -805,10 +809,19 @@ describe("review fixes (#316)", () => {
     expect(fake.state.messages.at(-1)!.message).toBe(changed);
     // The modal says the watcher decides at its pass, and where its outcome is.
     expect(fake.state.messages.at(-2)!.options).toMatchObject({ detail: expect.stringContaining("its log says what it did") });
-    // The grant names the session only of the config the view read.
-    w.deps.configPath = () => "/home/me/other.json";
-    await w.panel.grant(true);
-    expect(fake.state.messages.at(-1)!.message).toBe("Let night watch start agent turns in the session the config names?");
+  });
+
+  it("asks about no grant, and runs none, for a config that names no session or cannot be read", async () => {
+    const w = world();
+    const none = "worldinmotion: the night watch config names no session (session.to), or could not be read: nothing was asked or changed.";
+    for (const text of [JSON.stringify({ v: 1 }), "not json", undefined]) {
+      if (text === undefined) w.files.delete(CONFIG);
+      else w.files.set(CONFIG, text);
+      await w.panel.grant(true);
+      expect(fake.state.messages.at(-1)!.message, String(text)).toBe(none);
+    }
+    expect(fake.state.messages.map((m) => m.message)).toEqual([none, none, none]);
+    expect(w.terminals).toEqual([]);
   });
 
   it("runs a grant only on the config chosen when it asked, checked again after the modal", async () => {

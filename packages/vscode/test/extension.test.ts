@@ -733,8 +733,8 @@ describe("the Night Watch view", () => {
     const actions = [
       ["test-call", config, "--dry-run"],
       ["test-sms", config],
-      ["enable", config],
-      ["disable", config],
+      ["enable", config, "--session=oncall@laptop"],
+      ["disable", config, "--session=oncall@laptop"],
       ["ack", config, "bbbbbbbbbb"],
       ["demote", config, "bbbbbbbbbb"],
       ["escalate", config, "bbbbbbbbbb"],

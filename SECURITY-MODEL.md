@@ -1951,6 +1951,9 @@ the phone ring, so:
   variables or away from an interactive terminal (requirePerson). It writes a grant for one
   session name on this device: a random 32-byte key (mode 0600, in the mesh's directory, never in
   `mesh.json`, never sent) and the limits. `enable` again makes a new key; `disable` removes it.
+  With `--session <address>`, which the VS Code view always passes for the session it named when
+  it asked, `enable` and `disable` change nothing unless the config they load names that session,
+  so a config changed between the question and the command cannot redirect the grant.
   `test-call` and `test-sms`, which place a real call or send a real text, are refused the same
   way, dry run or not; `preflight`, which places nothing, stays open.
 - **The session's own client is the gatekeeper.** Night watch drops each item, MAC'd
