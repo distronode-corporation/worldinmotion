@@ -5,8 +5,9 @@
 // Runs one `wim night-watch` command that needs no person (status, check, preflight) to its end and
 // keeps what it printed. No `vscode` import.
 
+import { execFile } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import type { Command, SpawnFn } from "../process.ts";
+import type { Child, Command, SpawnFn } from "../process.ts";
 
 /** The longest output kept of each stream; a status is a few kilobytes. */
 export const MAX_OUTPUT = 4 * 1024 * 1024;
@@ -53,16 +54,67 @@ export const KILL_GRACE_MS = 5000;
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 
 /**
- * Runs `command` with no input and returns its exit code and output. One that has not ended after
- * `timeoutMs` is killed (SIGTERM) and reads as exit code null; one still not ended `graceMs` later
- * is killed with SIGKILL and given up on, so a hung command never holds the view's next read. One
- * that cannot start says why on stderr.
+ * How a command that outlived its time limit is stopped, with everything it started (a gcloud
+ * secret read, say): `detached` says whether to start it in a process group of its own, `term`
+ * runs at the limit and `kill` after the grace.
  */
-export function runCapture(command: Command, spawn: SpawnFn, timeoutMs = RUN_TIMEOUT_MS, graceMs = KILL_GRACE_MS): Promise<RunResult> {
-  return new Promise((resolve) => {
-    let child;
+export type Stopper = { detached: boolean; term(child: Child): void; kill(child: Child): void };
+
+/** What treeStopper uses: signal a process group (process.kill(-pgid)), and run a program with argv, no shell. */
+export type StopperDeps = {
+  killGroup(pgid: number, signal: NodeJS.Signals): void;
+  execFile(file: string, args: string[], done: (error: Error | null) => void): void;
+  systemRoot: string | undefined;
+};
+
+/** This process's own: process.kill on the negative group id, and child_process.execFile (no shell). */
+export function systemStopperDeps(): StopperDeps {
+  return {
+    killGroup: (pgid, signal) => process.kill(-pgid, signal),
+    execFile: (file, args, done) => void execFile(file, args, { windowsHide: true }, (error) => done(error)),
+    systemRoot: process.env["SystemRoot"],
+  };
+}
+
+/**
+ * The stopper for this platform. POSIX: the command leads a process group of its own, and the
+ * group gets SIGTERM, then SIGKILL. Windows: `taskkill /T /F` ends the tree at the limit (a
+ * terminated parent would leave its children unfindable by /T, so there is no gentler first
+ * step), run by its absolute path with argv and no shell. Whenever the group or taskkill cannot
+ * be reached, the command itself is signalled, as before.
+ */
+export function treeStopper(platform: NodeJS.Platform, d: StopperDeps): Stopper {
+  if (platform === "win32") {
+    const taskkill = `${d.systemRoot ?? "C:\\Windows"}\\System32\\taskkill.exe`;
+    const tree = (child: Child): void => {
+      if (child.pid === undefined) return void child.kill("SIGKILL");
+      d.execFile(taskkill, ["/T", "/F", "/PID", String(child.pid)], (error) => error !== null && child.kill("SIGKILL"));
+    };
+    return { detached: false, term: tree, kill: tree };
+  }
+  const group = (signal: NodeJS.Signals) => (child: Child): void => {
+    if (child.pid === undefined) return void child.kill(signal);
     try {
-      child = spawn(command.cmd, command.args, { cwd: command.cwd, env: command.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      d.killGroup(child.pid, signal);
+    } catch {
+      // The group is gone (ESRCH) or not ours: the command itself, as before.
+      child.kill(signal);
+    }
+  };
+  return { detached: true, term: group("SIGTERM"), kill: group("SIGKILL") };
+}
+
+/**
+ * Runs `command` with no input and returns its exit code and output. One that has not ended after
+ * `timeoutMs` is stopped with everything it started (`stop.term`) and reads as exit code null; one
+ * still not ended `graceMs` later is killed outright (`stop.kill`) and given up on, so a hung
+ * command never holds the view's next read. One that cannot start says why on stderr.
+ */
+export function runCapture(command: Command, spawn: SpawnFn, stop: Stopper, timeoutMs = RUN_TIMEOUT_MS, graceMs = KILL_GRACE_MS): Promise<RunResult> {
+  return new Promise((resolve) => {
+    let child: Child;
+    try {
+      child = spawn(command.cmd, command.args, { cwd: command.cwd, env: command.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(stop.detached ? { detached: true } : {}) });
     } catch (error) {
       resolve({ code: null, stdout: "", stderr: `the client could not start: ${(error as Error).message}` });
       return;
@@ -79,9 +131,9 @@ export function runCapture(command: Command, spawn: SpawnFn, timeoutMs = RUN_TIM
     child.stdin!.end();
     let grace: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
-      child.kill();
+      stop.term(child);
       grace = setTimeout(() => {
-        child.kill("SIGKILL");
+        stop.kill(child);
         // On its own line, so lastLine() reads it, whatever the command left unfinished on stderr.
         const err = streams.err.text === "" || streams.err.text.endsWith("\n") ? streams.err.text : `${streams.err.text}\n`;
         resolve({ code: null, stdout: streams.out.text, stderr: `${err}the command did not end after ${(timeoutMs + graceMs) / 1000} s and was killed` });

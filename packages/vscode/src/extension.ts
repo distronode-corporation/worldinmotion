@@ -12,7 +12,7 @@ import { notice, oneLine } from "./display.ts";
 import { homedir } from "node:os";
 import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, nightWatchCommand, nightWatchTerminal, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn } from "./process.ts";
 import { NightWatchPanel, POLL_MS, VIEW as NIGHT_WATCH_VIEW } from "./nightwatch/panel.ts";
-import { runCapture } from "./nightwatch/run.ts";
+import { runCapture, systemStopperDeps, treeStopper } from "./nightwatch/run.ts";
 import { open as openFile, readFile, rename, rm } from "node:fs/promises";
 import { runSelfTest } from "./selftest.ts";
 import { spawn as nodeSpawn } from "node:child_process";
@@ -313,6 +313,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   /** The Night Watch view: `wim night-watch` status and controls (src/nightwatch/panel.ts). */
   const clientOptions = () => ({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd: homedir() });
   const nightOut = vscode.window.createOutputChannel("worldinmotion night watch");
+  // A command stopped at its time limit is stopped with everything it started (run.ts).
+  const nightStop = treeStopper(process.platform, systemStopperDeps());
   // A hand-edited value that is not a string counts as no config chosen.
   const nightConfigPath = (): string => {
     const v: unknown = vscode.workspace.getConfiguration("worldinmotion").get("nightWatch.configPath", "");
@@ -321,7 +323,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const night = new NightWatchPanel({
     configPath: nightConfigPath,
     setConfigPath: (path) => vscode.workspace.getConfiguration("worldinmotion").update("nightWatch.configPath", path, vscode.ConfigurationTarget.Global),
-    run: (args, timeoutMs) => runCapture(nightWatchCommand(clientOptions(), args), nodeSpawn as unknown as SpawnFn, timeoutMs),
+    run: (args, timeoutMs) => runCapture(nightWatchCommand(clientOptions(), args), nodeSpawn as unknown as SpawnFn, nightStop, timeoutMs),
     terminal: (name, args) => {
       const t = vscode.window.createTerminal(nightWatchTerminal({ ...clientOptions(), platform: process.platform }, name, args));
       t.show();

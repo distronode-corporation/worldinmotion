@@ -20,9 +20,12 @@ export interface Child {
   on(ev: "close", fn: (code: number | null, signal: string | null) => void): unknown;
   on(ev: "error", fn: (err: Error) => void): unknown;
   kill(signal?: NodeJS.Signals): boolean;
+  /** Undefined until it started (and when it could not). */
+  pid?: number | undefined;
 }
 
-export type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; stdio: ["pipe", "pipe", "pipe"]; windowsHide: true }) => Child;
+/** `detached` starts it in a process group of its own (POSIX), so its whole tree can be signalled. */
+export type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; stdio: ["pipe", "pipe", "pipe"]; windowsHide: true; detached?: boolean }) => Child;
 
 /** `cwd` matters: the client publishes its working directory (and that folder's git branch) on its card. */
 export type Command = { cmd: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string };

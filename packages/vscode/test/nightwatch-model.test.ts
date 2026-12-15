@@ -25,7 +25,7 @@ import {
   type NwIncident,
   type NwState,
 } from "../src/nightwatch/model.ts";
-import { lastLine, MAX_OUTPUT, MAX_SECRET_SOURCES, PREFLIGHT_MARGIN_MS, PREFLIGHT_REQUESTS, PREFLIGHT_SECRETS, preflightTimeoutMs, PROVIDER_REQUEST_MS, RUN_TIMEOUT_MS, runCapture, SECRET_READ_MS } from "../src/nightwatch/run.ts";
+import { lastLine, MAX_OUTPUT, systemStopperDeps, treeStopper, type Stopper, type StopperDeps, MAX_SECRET_SOURCES, PREFLIGHT_MARGIN_MS, PREFLIGHT_REQUESTS, PREFLIGHT_SECRETS, preflightTimeoutMs, PROVIDER_REQUEST_MS, RUN_TIMEOUT_MS, runCapture, SECRET_READ_MS } from "../src/nightwatch/run.ts";
 import type { SpawnFn } from "../src/process.ts";
 import { NOW as T, rawIncident, stateText } from "./helpers.ts";
 
@@ -201,6 +201,8 @@ class FakeChild extends EventEmitter {
   }
 }
 const cmd = { cmd: "wim", args: ["night-watch", "status", "c.json", "--json"], env: {}, cwd: "/" };
+/** Stops only the command itself: SIGTERM, then SIGKILL. */
+const LEADER: Stopper = { detached: false, term: (c) => void c.kill(), kill: (c) => void c.kill("SIGKILL") };
 
 describe("preflight's time limit", () => {
   const rest = PREFLIGHT_REQUESTS * PROVIDER_REQUEST_MS + PREFLIGHT_MARGIN_MS;
@@ -227,7 +229,7 @@ describe("running a background command", () => {
   it("keeps stdout and stderr, split characters and all, and the exit code; its input is closed", async () => {
     const child = new FakeChild();
     const spawn = vi.fn(() => child) as unknown as SpawnFn;
-    const done = runCapture(cmd, spawn);
+    const done = runCapture(cmd, spawn, LEADER);
     expect(spawn).toHaveBeenCalledWith("wim", cmd.args, { cwd: "/", env: {}, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const e = Buffer.from("é");
     child.stdout.emit("data", Buffer.concat([Buffer.from("ok "), e.subarray(0, 1)]));
@@ -242,7 +244,7 @@ describe("running a background command", () => {
 
   it("keeps at most MAX_OUTPUT bytes of a stream", async () => {
     const child = new FakeChild();
-    const done = runCapture(cmd, (() => child) as unknown as SpawnFn);
+    const done = runCapture(cmd, (() => child) as unknown as SpawnFn, LEADER);
     child.stdout.emit("data", Buffer.alloc(MAX_OUTPUT - 1, "a"));
     child.stdout.emit("data", Buffer.from("bc"));
     child.emit("close", 0);
@@ -253,18 +255,18 @@ describe("running a background command", () => {
 
   it("kills a command that runs past its time", async () => {
     const child = new FakeChild();
-    const r = await runCapture(cmd, (() => child) as unknown as SpawnFn, 5);
+    const r = await runCapture(cmd, (() => child) as unknown as SpawnFn, LEADER, 5);
     expect([r.code, child.killed]).toEqual([null, [undefined]]);
   });
 
   it("kills a command that ignores SIGTERM with SIGKILL, and gives up on one that does not end even then", async () => {
     const stubborn = new FakeChild();
     stubborn.ends = "kill";
-    expect((await runCapture(cmd, (() => stubborn) as unknown as SpawnFn, 5, 5)).code).toBeNull();
+    expect((await runCapture(cmd, (() => stubborn) as unknown as SpawnFn, LEADER, 5, 5)).code).toBeNull();
     expect(stubborn.killed).toEqual([undefined, "SIGKILL"]);
     const hung = new FakeChild();
     hung.ends = "never";
-    const done = runCapture(cmd, (() => hung) as unknown as SpawnFn, 5, 5);
+    const done = runCapture(cmd, (() => hung) as unknown as SpawnFn, LEADER, 5, 5);
     hung.stdout.emit("data", Buffer.from("partial"));
     hung.stderr.emit("data", Buffer.from("warn\n"));
     expect(await done).toEqual({ code: null, stdout: "partial", stderr: "warn\nthe command did not end after 0.01 s and was killed" });
@@ -274,23 +276,48 @@ describe("running a background command", () => {
   it("puts the time-limit message on its own line, after a stderr line left unfinished or none at all", async () => {
     const midLine = new FakeChild();
     midLine.ends = "never";
-    const done = runCapture(cmd, (() => midLine) as unknown as SpawnFn, 5, 5);
+    const done = runCapture(cmd, (() => midLine) as unknown as SpawnFn, LEADER, 5, 5);
     midLine.stderr.emit("data", Buffer.from("reading secret TO"));
     const r = await done;
     expect(r.stderr).toBe("reading secret TO\nthe command did not end after 0.01 s and was killed");
     expect(lastLine(r)).toBe("the command did not end after 0.01 s and was killed");
     const silent = new FakeChild();
     silent.ends = "never";
-    expect((await runCapture(cmd, (() => silent) as unknown as SpawnFn, 5, 5)).stderr).toBe("the command did not end after 0.01 s and was killed");
+    expect((await runCapture(cmd, (() => silent) as unknown as SpawnFn, LEADER, 5, 5)).stderr).toBe("the command did not end after 0.01 s and was killed");
+  });
+
+  it("starts the command in a process group of its own when the stopper signals groups (#323)", async () => {
+    const child = new FakeChild();
+    const spawn = vi.fn((..._args: unknown[]) => child);
+    const done = runCapture(cmd, spawn as unknown as SpawnFn, { ...LEADER, detached: true });
+    child.emit("close", 0, null);
+    await done;
+    expect(spawn.mock.calls[0]![2]).toMatchObject({ detached: true });
+    const plain = vi.fn((..._args: unknown[]) => child);
+    const again = runCapture(cmd, plain as unknown as SpawnFn, LEADER);
+    child.emit("close", 0, null);
+    await again;
+    expect(plain.mock.calls[0]![2]).not.toHaveProperty("detached");
+  });
+
+  it("stops the command's tree with the stopper at the limit, and again after the grace (#323)", async () => {
+    const hung = new FakeChild();
+    hung.ends = "never";
+    const calls: string[] = [];
+    const stop: Stopper = { detached: true, term: (c) => void calls.push(`term ${String(c === hung)}`), kill: (c) => void calls.push(`kill ${String(c === hung)}`) };
+    expect((await runCapture(cmd, (() => hung) as unknown as SpawnFn, stop, 5, 5)).code).toBeNull();
+    expect(calls).toEqual(["term true", "kill true"]);
+    // The stopper alone signals: the command is not killed behind its back.
+    expect(hung.killed).toEqual([]);
   });
 
   it("says why a command could not start, thrown or as an error event", async () => {
     const thrown = await runCapture(cmd, (() => {
       throw new Error("ENOENT");
-    }) as unknown as SpawnFn);
+    }) as unknown as SpawnFn, LEADER);
     expect(thrown).toEqual({ code: null, stdout: "", stderr: "the client could not start: ENOENT" });
     const child = new FakeChild();
-    const done = runCapture(cmd, (() => child) as unknown as SpawnFn);
+    const done = runCapture(cmd, (() => child) as unknown as SpawnFn, LEADER);
     child.emit("error", new Error("EACCES"));
     expect((await done).stderr).toBe("the client could not start: EACCES");
   });
@@ -298,5 +325,109 @@ describe("running a background command", () => {
   it("names the last line on stderr, or the exit code when there is none", () => {
     expect(lastLine({ code: 2, stdout: "", stderr: "one\nwim night-watch: refused\n" })).toBe("wim night-watch: refused");
     expect(lastLine({ code: 1, stdout: "x", stderr: "" })).toBe("the client exited 1 with nothing on stderr");
+  });
+});
+
+describe("stopping a command's whole tree (#323)", () => {
+  const child = (pid: number | undefined): FakeChild => Object.assign(new FakeChild(), { pid });
+  const deps = (over: Partial<StopperDeps> = {}) => {
+    const log: unknown[][] = [];
+    const d: StopperDeps = {
+      killGroup: (pgid, signal) => void log.push(["group", pgid, signal]),
+      execFile: (file, args, done) => (log.push(["exec", file, args]), done(null)),
+      systemRoot: "D:\\Win",
+      ...over,
+    };
+    return { d, log };
+  };
+
+  it("on POSIX starts it in its own group, and signals the group: SIGTERM, then SIGKILL", () => {
+    const { d, log } = deps();
+    const stop = treeStopper("linux", d);
+    expect(stop.detached).toBe(true);
+    const c = child(4242);
+    stop.term(c);
+    stop.kill(c);
+    expect(log).toEqual([
+      ["group", 4242, "SIGTERM"],
+      ["group", 4242, "SIGKILL"],
+    ]);
+    expect(c.killed).toEqual([]);
+    expect(treeStopper("darwin", d).detached).toBe(true);
+  });
+
+  it("on POSIX signals the command itself when the group cannot be signalled or it has no pid", () => {
+    const { d } = deps({
+      killGroup: () => {
+        throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+      },
+    });
+    const stop = treeStopper("linux", d);
+    const c = child(4242);
+    stop.term(c);
+    stop.kill(c);
+    const none = child(undefined);
+    stop.term(none);
+    expect([c.killed, none.killed]).toEqual([["SIGTERM", "SIGKILL"], ["SIGTERM"]]);
+  });
+
+  it("on Windows ends the tree with taskkill /T /F by its absolute path and argv, no shell", () => {
+    const { d, log } = deps();
+    const stop = treeStopper("win32", d);
+    expect(stop.detached).toBe(false);
+    const c = child(77);
+    stop.term(c);
+    stop.kill(c);
+    expect(log).toEqual([
+      ["exec", "D:\\Win\\System32\\taskkill.exe", ["/T", "/F", "/PID", "77"]],
+      ["exec", "D:\\Win\\System32\\taskkill.exe", ["/T", "/F", "/PID", "77"]],
+    ]);
+    expect(c.killed).toEqual([]);
+    const { d: noRoot, log: log2 } = deps({ systemRoot: undefined });
+    treeStopper("win32", noRoot).term(c);
+    expect(log2[0]![1]).toBe("C:\\Windows\\System32\\taskkill.exe");
+  });
+
+  it("on Windows kills the command itself when taskkill fails or it has no pid", () => {
+    const { d } = deps({ execFile: (_f, _a, done) => done(new Error("exit 128")) });
+    const stop = treeStopper("win32", d);
+    const c = child(77);
+    stop.term(c);
+    const none = child(undefined);
+    stop.kill(none);
+    expect([c.killed, none.killed]).toEqual([["SIGKILL"], ["SIGKILL"]]);
+  });
+
+  it("runs a program with argv and reports how it ended, and reads SystemRoot", async () => {
+    const d = systemStopperDeps();
+    const ended = (code: number): Promise<Error | null> => new Promise((f) => d.execFile(process.execPath, ["-e", `process.exit(${code})`], f));
+    expect(await ended(0)).toBeNull();
+    expect(await ended(3)).toBeInstanceOf(Error);
+    expect(d.systemRoot).toBe(process.env["SystemRoot"]);
+    // A group that does not exist: the call throws, and treeStopper falls back on the command.
+    expect(() => d.killGroup(2 ** 22 + 12345, "SIGTERM")).toThrow();
+  });
+
+  it.skipIf(process.platform === "win32")("on POSIX, for real, leaves nothing the command started running", async () => {
+    const { spawn } = await import("node:child_process");
+    const stop = treeStopper(process.platform, systemStopperDeps());
+    // A shell that starts a long helper, says its pid, and waits on it: the shape of a client
+    // waiting on gcloud.
+    const shell = { cmd: "/bin/sh", args: ["-c", "sleep 60 & echo $!; wait"], env: process.env, cwd: "/" };
+    const r = await runCapture(shell, spawn as unknown as SpawnFn, stop, 300, 2000);
+    expect(r.code).toBeNull();
+    const helper = Number(r.stdout.trim());
+    expect(helper).toBeGreaterThan(0);
+    const alive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    // A dead child may linger as a zombie until reaped by init; give it a moment.
+    for (let i = 0; i < 50 && alive(helper); i++) await new Promise((f) => setTimeout(f, 20));
+    expect(alive(helper)).toBe(false);
   });
 });
