@@ -30,6 +30,10 @@ describe("units", () => {
     const u = systemdUnit(["/usr/bin/node", "/w/wim.mjs", "night-watch", "run", "/c/nw.json"]);
     expect(u).toContain('ExecStart="/usr/bin/node" "/w/wim.mjs" "night-watch" "run" "/c/nw.json"');
     expect(u).toContain("Restart=always");
+    // The installed (marked) service's wim home is the one install predicts, whatever the user
+    // manager's environment; a printed one leaves the environment to the person.
+    expect(u).not.toContain("UnsetEnvironment");
+    expect(systemdUnit(["/usr/bin/node"], "mark")).toContain("RestartSec=30\nUnsetEnvironment=WIM_HOME CLAUDE_CONFIG_DIR XDG_CONFIG_HOME\n");
     expect(u).toContain("WantedBy=default.target");
   });
 });

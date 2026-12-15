@@ -5,7 +5,7 @@
 import { constants, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { names, readIfThere, readRegular, remove, safeReadFlags, writeAtomic } from "../src/files.ts";
+import { names, pause, readIfThere, readRegular, remove, RENAME_TRIES, renameOver, safeReadFlags, writeAtomic } from "../src/files.ts";
 import { scratch } from "./helpers.ts";
 
 describe("files", () => {
@@ -23,11 +23,66 @@ describe("files", () => {
     expect(await names(join(dir, "none"))).toEqual([]);
   });
 
+  it("leaves no temp file behind when the rename fails", async () => {
+    const dir = scratch();
+    // A directory with something in it cannot be renamed over, on any system.
+    mkdirSync(join(dir, "taken", "inside"), { recursive: true });
+    await expect(writeAtomic(join(dir, "taken"), "x")).rejects.toThrow();
+    expect(await names(dir)).toEqual(["taken"]);
+  });
+
   it("throws any failure other than a missing file", async () => {
     const dir = scratch();
     writeFileSync(join(dir, "f"), "x");
     await expect(readIfThere(dir)).rejects.toThrow();
     await expect(names(join(dir, "f"))).rejects.toThrow();
+  });
+});
+
+describe("renameOver", () => {
+  const fault = (code: string) => Object.assign(new Error(code), { code });
+  /** A rename that fails with `code` `fails` times, then succeeds; and the sleeps between. */
+  const ops = (code: string, fails: number) => {
+    const o = { tries: 0, slept: [] as number[] };
+    return {
+      o,
+      rename: () => (++o.tries <= fails ? Promise.reject(fault(code)) : Promise.resolve()),
+      sleep: (ms: number) => (o.slept.push(ms), Promise.resolve()),
+    };
+  };
+
+  it("tries again while Windows reports the file busy (EPERM, EBUSY), then renames", async () => {
+    for (const code of ["EPERM", "EBUSY"]) {
+      const r = ops(code, 3);
+      await renameOver("a", "b", "win32", r);
+      expect(r.o).toEqual({ tries: 4, slept: [20, 20, 20] });
+    }
+  });
+
+  it("gives up after RENAME_TRIES on Windows, and throws EPERM at once elsewhere or any other code anywhere", async () => {
+    const busy = ops("EPERM", Infinity);
+    await expect(renameOver("a", "b", "win32", busy)).rejects.toThrow("EPERM");
+    expect(busy.o.tries).toBe(RENAME_TRIES);
+    for (const [platform, code] of [["linux", "EPERM"], ["darwin", "EBUSY"], ["win32", "ENOENT"]]) {
+      const r = ops(code!, 1);
+      await expect(renameOver("a", "b", platform, r)).rejects.toThrow(code);
+      expect(r.o).toEqual({ tries: 1, slept: [] });
+    }
+  });
+
+  it("waits between tries with a real timer", async () => {
+    const t = Date.now();
+    await pause(5);
+    expect(Date.now() - t).toBeGreaterThanOrEqual(4);
+  });
+
+  it("renames a real file over another", async () => {
+    const dir = scratch();
+    writeFileSync(join(dir, "a"), "new");
+    writeFileSync(join(dir, "b"), "old");
+    await renameOver(join(dir, "a"), join(dir, "b"));
+    expect(await readIfThere(join(dir, "b"))).toBe("new");
+    expect(await readIfThere(join(dir, "a"))).toBeUndefined();
   });
 });
 
