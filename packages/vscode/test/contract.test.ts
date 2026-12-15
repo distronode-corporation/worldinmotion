@@ -14,7 +14,7 @@
 // - setup mode's `create` and `created` are what docs/events.md says and the extension reads.
 
 import { HOSTED_RELAY, LIMITS } from "@worldinmotion/protocol";
-import { copyFileSync, mkdtempSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -29,10 +29,11 @@ import { MeshFiles, parseMeshConfig, trustLevel } from "../../client/src/mesh.ts
 import { main } from "../../client/src/cli.ts";
 import { selfTest } from "../../client/src/selftest.ts";
 import type { SpoolItem } from "../../client/src/spool.ts";
-import { cardsSent, FS, makeMesh, openSession, RELAY, RelayHarness, scratch, sessionOpts, term, until } from "../../client/test/helpers.ts";
+import { cardsSent, FS, makeMesh, openSession, RELAY, RelayHarness, run, scratch, sessionOpts, term, until } from "../../client/test/helpers.ts";
 import * as actions from "../src/actions.ts";
 import { TRUST } from "../src/actions.ts";
 import { historyRows, parseLine, POLICIES } from "../src/protocol.ts";
+import { decisionsFor, openOf, parseConfig, parseState } from "../src/nightwatch/model.ts";
 import { parseReport } from "../src/selftest.ts";
 import { Store } from "../src/state.ts";
 
@@ -300,5 +301,50 @@ describe("the real wim test --json report, read by the extension", () => {
       ["three", "skip", "an earlier step failed"],
       ["remove the sandbox", "pass", undefined],
     ]);
+  });
+});
+
+describe("the real wim night-watch status --json, read by the Night Watch view", () => {
+  it("prints the state file as the view reads it: incidents by class, sources, the last page", async () => {
+    const dir = await scratch("night-watch");
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir, { mode: 0o700 });
+    const config = {
+      v: 1,
+      stateDir,
+      secrets: [{ source: "env" }],
+      phone: { provider: "twilio", toSecret: "TO", from: "+15555550199", credentials: { accountSid: "A", keySid: "K", keySecret: "S" } },
+      classes: { wake: { channel: "both" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } },
+      sources: [{ type: "prometheus", name: "prom", url: "https://prom.example.com/api/v1/alerts" }],
+      tickSeconds: 7,
+    };
+    const configPath = join(dir, "nw.json");
+    writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
+    const at = Date.now();
+    const incident = (id: string, cls: string, status: string) => ({ id, key: id, class: cls, name: `A${id}`, severity: "critical", source: "prom", summary: "s", labels: { alertname: `A${id}` }, firstSeen: at, lastSeen: at, firing: true, status });
+    // A state as the watcher writes it (packages/nightwatch/src/state.ts); one the CLI did not
+    // accept would print as an empty state, and the counts below would fail.
+    const state = {
+      v: 1,
+      incidents: { w: incident("aaaaaaaaaa", "wake", "paging"), c: { ...incident("bbbbbbbbbb", "agent-confirm", "confirming"), deadline: at + 600_000 } },
+      sources: { prom: { failures: 0, firing: 2, lastOk: at } },
+      morning: [],
+      schedules: {},
+      heartbeat: at,
+      ignored: 1,
+      lastPage: { at, outcome: "acknowledged" },
+    };
+    writeFileSync(join(stateDir, "state.json"), JSON.stringify(state), { mode: 0o600 });
+    const t = term(dir, new RelayHarness());
+    expect(await run(t, "night-watch", "status", configPath, "--json")).toBe(0);
+    const read = parseState(t.out.join("\n"))!;
+    expect(read.incidents.map((i) => [i.id, i.class, i.status])).toEqual([
+      ["aaaaaaaaaa", "wake", "paging"],
+      ["bbbbbbbbbb", "agent-confirm", "confirming"],
+    ]);
+    expect([read.sources, read.ignored, read.lastPage]).toEqual([[{ name: "prom", failures: 0, firing: 2 }], 1, { at, outcome: "acknowledged" }]);
+    expect(openOf(read, "wake").flatMap(decisionsFor)).toEqual([]);
+    expect(openOf(read, "agent-confirm").flatMap(decisionsFor)).toEqual(["ack", "demote", "escalate"]);
+    expect(parseConfig(readFileSync(configPath, "utf8"))).toEqual({ tickSeconds: 7, sources: ["prom"] });
   });
 });

@@ -297,6 +297,17 @@ interactive terminal, no agent's variables), and the line it prints says which i
 file directly, as it could write any of your files ([SECURITY-MODEL section
 7.10](../SECURITY-MODEL.md#710-night-watch-wim-night-watch)).
 
+## In VS Code
+
+The worldinmotion extension's **Night Watch** view shows the same status (the watcher, each
+source, the open incidents by class, the last page and the recent history) for the config you
+choose, and runs `check` and `preflight` for you. The person-only commands (`test-call`,
+`test-sms`, `enable`, `disable`) and the decisions on an agent-confirm incident run in a
+terminal the view opens after asking, so the person check above applies unchanged. A wake is
+shown read-only: answer the call and press star. Its settings editor saves a change to quiet
+hours, channels or the final text only once `check` accepts it. See
+[packages/vscode](../packages/vscode/README.md).
+
 ## The session turn-start
 
 A relayed item never starts an agent turn (SPEC section 6a), and alert text is always relayed, so

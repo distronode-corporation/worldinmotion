@@ -1,0 +1,550 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// The Night Watch view and its controls, against the fake `vscode`: what it shows from a status,
+// that a wake is read-only, that person-only actions open a terminal only after a modal the person
+// answered, and that the settings editor saves only what `night-watch check` accepted.
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WAKE_NOTE } from "../src/nightwatch/model.ts";
+import { CONFIGURED, HISTORY_MAX, NightWatchPanel, type NwNode, type PanelDeps } from "../src/nightwatch/panel.ts";
+import type { RunResult } from "../src/nightwatch/run.ts";
+import { fake, FakeTerminal, TreeItem, Uri } from "./fake-vscode.ts";
+import { flush, NOW as T, rawIncident, stateText } from "./helpers.ts";
+
+const CONFIG = "/home/me/nw.json";
+const CONFIG_TEXT = JSON.stringify({ v: 1, tickSeconds: 5, sources: [{ name: "prom" }, { name: "am" }], session: { to: "oncall@laptop" }, classes: { wake: { channel: "both" } } }, null, 2);
+
+type World = {
+  panel: NightWatchPanel;
+  deps: PanelDeps;
+  runs: string[][];
+  results: RunResult[];
+  files: Map<string, string>;
+  channel: string[];
+  terminals: { name: string; args: string[]; t: FakeTerminal }[];
+  logs: string[];
+  failWrite?: boolean;
+  failRename?: boolean;
+  failRemove?: boolean;
+};
+
+function world(over: { configPath?: string; platform?: NodeJS.Platform; status?: string } = {}): World {
+  const w = { runs: [] as string[][], results: [] as RunResult[], files: new Map([[CONFIG, CONFIG_TEXT]]), channel: [] as string[], terminals: [] as World["terminals"], logs: [] as string[] } as World;
+  let path = over.configPath ?? CONFIG;
+  w.deps = {
+    configPath: () => path,
+    setConfigPath: (p) => ((path = p), Promise.resolve()),
+    run: (args) => {
+      w.runs.push(args);
+      // A status answers with the state unless a test queued another result.
+      return Promise.resolve(w.results.shift() ?? (args[0] === "status" ? { code: 0, stdout: over.status ?? stateText(), stderr: "" } : { code: 0, stdout: "ok\n", stderr: "" }));
+    },
+    terminal: (name, args) => {
+      const t = new FakeTerminal({ name, shellPath: "wim", shellArgs: args, env: {}, cwd: "/" });
+      w.terminals.push({ name, args, t });
+      return t as never;
+    },
+    files: {
+      readFile: (p) => (w.files.has(p) ? Promise.resolve(w.files.get(p)!) : Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" }))),
+      writeNew: (p, text) => (w.failWrite === true ? Promise.reject(new Error("EACCES")) : (w.files.set(p, text), Promise.resolve())),
+      rename: (from, to) => (w.failRename === true ? Promise.reject(new Error("EXDEV")) : (w.files.set(to, w.files.get(from)!), w.files.delete(from), Promise.resolve())),
+      remove: (p) => (w.failRemove === true ? Promise.reject(new Error("EBUSY")) : (w.files.delete(p), Promise.resolve())),
+    },
+    channel: { appendLine: (l) => w.channel.push(l), show: () => (fake.state.outputShown += 1) },
+    now: () => T,
+    platform: over.platform ?? "linux",
+    home: "/home/me",
+    log: (l) => w.logs.push(l),
+  };
+  w.panel = new NightWatchPanel(w.deps);
+  return w;
+}
+
+const labels = (p: NightWatchPanel, nodes: NwNode[]): string[] => nodes.map((n) => String(p.getTreeItem(n).label));
+const find = (p: NightWatchPanel, kind: NwNode["kind"]): NwNode => p.getChildren().find((n) => n.kind === kind)!;
+const incidentNode = (p: NightWatchPanel, cls: "wake" | "agent-confirm" | "morning", index = 0): NwNode => p.getChildren(p.getChildren().find((n) => n.kind === "class" && n.cls === cls))[index]!;
+
+const BUSY = stateText({
+  incidents: {
+    w: rawIncident("aaaaaaaaaa", { class: "wake", status: "paging", summary: "disk full $(alert) [x](command:evil)" }),
+    c: rawIncident("bbbbbbbbbb", { deadline: T + 600_000 }),
+    m: rawIncident("cccccccccc", { class: "morning", status: "listed", severity: "" }),
+    h: rawIncident("dddddddddd", { status: "acked", firing: false, by: "person" }),
+  },
+  sources: { prom: { failures: 0, firing: 3 }, am: { failures: 2, firing: 0, lastError: "connection refused" } },
+  morning: [{}],
+  ignored: 4,
+  lastPage: { at: T - 60_000, outcome: "unacknowledged" },
+});
+
+beforeEach(() => fake.reset());
+
+describe("the status view", () => {
+  it("shows nothing and sets the welcome context when no config is chosen", async () => {
+    const w = world({ configPath: "" });
+    await w.panel.refresh();
+    expect(fake.state.context.get(CONFIGURED)).toBe(false);
+    expect(w.panel.getChildren()).toEqual([]);
+    expect(w.runs).toEqual([]);
+  });
+
+  it("reads the status with the config, and shows the watcher, sources, incidents by class, the last page and the history", async () => {
+    const w = world({ status: BUSY });
+    await w.panel.refresh();
+    expect(fake.state.context.get(CONFIGURED)).toBe(true);
+    expect(w.runs).toEqual([["status", CONFIG, "--json"]]);
+    const p = w.panel;
+    expect(labels(p, p.getChildren())).toEqual(["Watcher: running", "Sources", "Wake: 1 open", "Agent confirm: 1 open", "Morning: 1 open", "Last page: unacknowledged", "History"]);
+    expect(p.getTreeItem(find(p, "watcher")).description).toBe("last pass 0 s ago");
+    const sources = p.getChildren(find(p, "sources"));
+    expect(p.getTreeItem(find(p, "sources")).description).toBe("2, 1 failing");
+    expect(sources.map((n) => [p.getTreeItem(n).label, p.getTreeItem(n).description, p.getTreeItem(n).tooltip])).toEqual([
+      ["prom", "reachable, 3 firing", undefined],
+      ["am", "2 failure(s) in a row", "connection refused"],
+    ]);
+    // The morning row says the list's length and the ignored count.
+    expect(p.getTreeItem(p.getChildren()[4]!).description).toBe("1 on the morning list, 4 ignored");
+    const last = p.getTreeItem(find(p, "lastPage"));
+    expect((last.iconPath as { id: string }).id).toBe("warning");
+    const hist = p.getChildren(find(p, "history"));
+    expect(labels(p, hist)).toEqual(["prom/Alertdddddddddd"]);
+    expect(p.getTreeItem(find(p, "history")).description).toBe("1 closed in the last 7 days");
+    // An incident row: where it is in its handling, and its deadline.
+    const confirm = p.getTreeItem(incidentNode(p, "agent-confirm"));
+    expect(confirm.description).toMatch(/^confirming, firing, until \d{4}-/);
+    expect(confirm.contextValue).toBe("nwIncident.confirm");
+    expect(p.getTreeItem(hist[0]!).tooltip).toContain("acked by person");
+    expect(p.getTreeItem(incidentNode(p, "morning")).contextValue).toBe("nwIncident");
+  });
+
+  it("shows a wake read-only: no decision in its menu, and the star press said wherever it shows", async () => {
+    const w = world({ status: BUSY });
+    await w.panel.refresh();
+    const p = w.panel;
+    const group = p.getTreeItem(p.getChildren()[2]!);
+    expect([group.description, group.tooltip]).toEqual(["answer the call and press star", WAKE_NOTE]);
+    const wake = p.getTreeItem(incidentNode(p, "wake"));
+    // No menu entry matches this context value (package.json offers decisions on nwIncident.confirm only).
+    expect(wake.contextValue).toBe("nwIncident.wake");
+    expect(wake.tooltip).toContain(WAKE_NOTE);
+    // Alert text cannot draw an icon in the tooltip.
+    expect(wake.tooltip).toContain("$ (alert)");
+    // Asked anyway (another extension, a stale node): nothing is opened.
+    for (const action of ["ack", "demote", "escalate"] as const) await w.panel.decide(action, incidentNode(p, "wake"));
+    expect([fake.state.messages, w.terminals]).toEqual([[], []]);
+  });
+
+  it("marks a stopped watcher, one that never ran, an empty history and no page yet", async () => {
+    const w = world({ status: stateText({ heartbeat: T - 3_600_000 }) });
+    await w.panel.refresh();
+    const p = w.panel;
+    expect([p.getTreeItem(find(p, "watcher")).label, (p.getTreeItem(find(p, "watcher")).iconPath as { id: string }).id]).toEqual(["Watcher: NOT RUNNING?", "warning"]);
+    expect(p.getTreeItem(find(p, "lastPage")).label).toBe("Last page: none");
+    expect(p.getTreeItem(find(p, "history")).collapsibleState).toBe(0);
+    expect(p.getTreeItem(find(p, "sources")).description).toBe("2");
+    // A class with nothing open does not expand, and a wake row says nothing of the star press.
+    const classes = p.getChildren().filter((n) => n.kind === "class").map((n) => p.getTreeItem(n));
+    expect(classes.map((c) => [c.label, c.collapsibleState, c.tooltip])).toEqual([
+      ["Wake: 0 open", 0, undefined],
+      ["Agent confirm: 0 open", 0, undefined],
+      ["Morning: 0 open", 0, undefined],
+    ]);
+    expect(p.getChildren(find(p, "sources")).map((n) => p.getTreeItem(n).description)).toEqual(["not read yet", "not read yet"]);
+    // A source only an earlier state named, read again without it: not read yet.
+    const old = world({ status: stateText({ sources: { old: { failures: 0, firing: 0 } } }) });
+    await old.panel.refresh();
+    const oldNode = old.panel.getChildren(find(old.panel, "sources"))[2]!;
+    old.results.push({ code: 0, stdout: stateText(), stderr: "" });
+    await old.panel.refresh();
+    expect(old.panel.getTreeItem(oldNode).description).toBe("not read yet");
+    // A row with no children of its own.
+    expect(p.getChildren(find(p, "watcher"))).toEqual([]);
+    const never = world({ status: stateText({ heartbeat: 0, lastPage: { at: T, outcome: "acknowledged" } }) });
+    await never.panel.refresh();
+    const watcherItem = never.panel.getTreeItem(find(never.panel, "watcher"));
+    expect([watcherItem.label, watcherItem.description]).toEqual(["Watcher: never ran", undefined]);
+    expect((never.panel.getTreeItem(find(never.panel, "lastPage")).iconPath as { id: string }).id).toBe("check");
+  });
+
+  it("lists at most HISTORY_MAX closed incidents", async () => {
+    const incidents = Object.fromEntries(Array.from({ length: HISTORY_MAX + 5 }, (_, i) => [String(i), rawIncident(String(i).padStart(10, "0"), { status: "acked", firing: false, lastSeen: T - i })]));
+    const w = world({ status: stateText({ incidents }) });
+    await w.panel.refresh();
+    expect(w.panel.getChildren(find(w.panel, "history")).length).toBe(HISTORY_MAX);
+  });
+
+  it("says why there is nothing to show: an unreadable or broken config, a refused status, an unreadable state", async () => {
+    const missing = world({ configPath: "/nope.json" });
+    await missing.panel.refresh();
+    expect(labels(missing.panel, missing.panel.getChildren())).toEqual(["Cannot read the config /nope.json: ENOENT"]);
+    expect(missing.runs).toEqual([]);
+
+    const broken = world();
+    broken.files.set(CONFIG, "[]");
+    await broken.panel.refresh();
+    expect(broken.panel.getChildren().map((n) => broken.panel.getTreeItem(n).tooltip)).toEqual([`The config ${CONFIG} is not a JSON object: run worldinmotion: Night Watch: Check Config.`]);
+
+    const refused = world();
+    refused.results.push({ code: 2, stdout: "", stderr: "wim night-watch: the state directory /x is refused: its mode is 755: run chmod 700 on it\n" });
+    await refused.panel.refresh();
+    expect(labels(refused.panel, refused.panel.getChildren())[0]).toContain("its mode is 755");
+
+    const newer = world({ status: '{"v":2}' });
+    await newer.panel.refresh();
+    expect(labels(newer.panel, newer.panel.getChildren())[0]).toContain("no state this extension reads");
+
+    // A read error without a code says its message.
+    const odd = world();
+    odd.deps.files.readFile = () => Promise.reject(new Error("weird"));
+    await odd.panel.refresh();
+    expect(labels(odd.panel, odd.panel.getChildren())).toEqual([`Cannot read the config ${CONFIG}: weird`]);
+  });
+
+  it("shows an incident that went between reads as gone, and accepts only nodes it issued", async () => {
+    const w = world({ status: BUSY });
+    await w.panel.refresh();
+    const node = incidentNode(w.panel, "agent-confirm");
+    w.results.push({ code: 0, stdout: stateText(), stderr: "" });
+    await w.panel.refresh();
+    expect(w.panel.getTreeItem(node).label).toBe("(gone)");
+    expect(w.panel.ours(node)).toBe(node);
+    expect(w.panel.ours({ kind: "incident", id: "bbbbbbbbbb" })).toBeUndefined();
+    expect(w.panel.ours(null)).toBeUndefined();
+    expect(w.panel.ours("bbbbbbbbbb")).toBeUndefined();
+    expect(w.panel.ours(find(w.panel, "watcher"))).toBeUndefined();
+    // Deciding on a gone incident opens nothing.
+    await w.panel.decide("ack", node);
+    expect(w.terminals).toEqual([]);
+    // Nor on one still there once the config setting was cleared.
+    w.results.push({ code: 0, stdout: BUSY, stderr: "" });
+    await w.panel.refresh();
+    w.deps.configPath = () => "";
+    await w.panel.decide("ack", node);
+    expect([w.terminals, fake.state.messages]).toEqual([[], []]);
+  });
+});
+
+describe("choosing the config", () => {
+  it("stores the picked file and reads its status; a cancelled pick changes nothing", async () => {
+    const w = world({ configPath: "" });
+    fake.state.openDialogAnswers.push(undefined, [Uri.file(CONFIG)]);
+    await w.panel.chooseConfig();
+    expect(w.deps.configPath()).toBe("");
+    await w.panel.chooseConfig();
+    expect(w.deps.configPath()).toBe(CONFIG);
+    expect(w.runs).toEqual([["status", CONFIG, "--json"]]);
+  });
+
+  it("asks for a config before any control runs", async () => {
+    const w = world({ configPath: "" });
+    await w.panel.preflight();
+    await w.panel.check();
+    await w.panel.test("call");
+    await w.panel.grant(true);
+    await w.panel.editSettings();
+    expect(fake.state.messages.map((m) => m.message)).toEqual(Array(5).fill("worldinmotion: choose the night watch config first (worldinmotion: Night Watch: Choose Config...)."));
+    expect([w.runs, w.terminals]).toEqual([[], []]);
+    // A decision without a config does nothing at all.
+    await w.panel.decide("ack", {});
+    expect(fake.state.messages.length).toBe(5);
+  });
+});
+
+describe("preflight and check", () => {
+  it("run in the background, log what they printed and say the outcome", async () => {
+    const w = world();
+    await w.panel.preflight();
+    expect(w.runs).toEqual([["preflight", CONFIG]]);
+    expect(fake.state.progress.length).toBe(1);
+    expect(w.channel.slice(1)).toEqual(["ok"]);
+    expect(fake.state.messages.at(-1)!.message).toContain("preflight OK");
+    w.results.push({ code: 2, stdout: "a line\n", stderr: "wim night-watch: the config is refused:\n  rules[0].match: bad\n" });
+    fake.state.messageAnswers.push("Show Output");
+    await w.panel.check();
+    await flush();
+    expect(w.runs.at(-1)).toEqual(["check", CONFIG]);
+    expect(fake.state.messages.at(-1)).toMatchObject({ level: "error", message: "worldinmotion: night watch config check failed: rules[0].match: bad", items: ["Show Output"] });
+    expect(fake.state.outputShown).toBe(1);
+    expect(w.channel).toContain("  rules[0].match: bad");
+    // Dismissed: the output is not shown.
+    w.results.push({ code: 1, stdout: "", stderr: "PREFLIGHT FAIL\n" });
+    await w.panel.preflight();
+    await flush();
+    expect(fake.state.outputShown).toBe(1);
+    w.results.push({ code: 0, stdout: "config OK\n", stderr: "" });
+    await w.panel.check();
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the night watch config is OK.");
+  });
+});
+
+describe("person-only actions", () => {
+  it("place a test call only after the modal, in a terminal; dismissed, nothing runs", async () => {
+    const w = world();
+    await w.panel.refresh();
+    await w.panel.test("call");
+    expect(fake.state.messages[0]).toMatchObject({ level: "warning", options: { modal: true }, items: ["Dry Run", "Place the Test Call"] });
+    expect(w.terminals).toEqual([]);
+    fake.state.messageAnswers.push("Place the Test Call");
+    await w.panel.test("call");
+    expect(w.terminals.map((t) => [t.name, t.args])).toEqual([["worldinmotion night watch test-call", ["test-call", CONFIG]]]);
+    fake.state.messageAnswers.push("Dry Run");
+    await w.panel.test("sms");
+    expect(w.terminals[1]!.args).toEqual(["test-sms", CONFIG, "--dry-run"]);
+    expect(fake.state.messages.at(-1)!.items).toEqual(["Dry Run", "Send the Test SMS"]);
+    fake.state.messageAnswers.push("Send the Test SMS", "Dry Run");
+    await w.panel.test("sms");
+    await w.panel.test("call");
+    expect(w.terminals.slice(2).map((t) => t.args)).toEqual([["test-sms", CONFIG], ["test-call", CONFIG, "--dry-run"]]);
+  });
+
+  it("say the outcome when the terminal closes, and read the status again", async () => {
+    const w = world();
+    fake.state.messageAnswers.push("Place the Test Call", "Send the Test SMS", "Dry Run", "Dry Run");
+    await w.panel.test("call");
+    await w.panel.test("sms");
+    await w.panel.test("sms");
+    await w.panel.test("call");
+    const said = async (i: number, code: number | undefined): Promise<string | undefined> => {
+      const before = fake.state.messages.length;
+      w.terminals[i]!.t.exitStatus = { code };
+      w.panel.terminalClosed(w.terminals[i]!.t as never);
+      await flush();
+      return fake.state.messages.length === before ? undefined : fake.state.messages.at(-1)!.message;
+    };
+    expect(await said(0, 0)).toBe("worldinmotion: the test call was acknowledged.");
+    expect(await said(1, 0)).toContain("accepted is not delivered");
+    expect(await said(2, 0)).toBe("worldinmotion: the test-sms dry run finished; nothing was placed.");
+    expect(await said(3, 1)).toBe("worldinmotion: the test call did not complete (exit code 1); its terminal said why.");
+    expect(w.runs.filter((r) => r[0] === "status").length).toBe(4);
+    // A terminal the panel did not open, or one already said, is not its business.
+    const runs = w.runs.length;
+    w.panel.terminalClosed(w.terminals[0]!.t as never);
+    w.panel.terminalClosed(new FakeTerminal({ name: "x", shellPath: "x", shellArgs: [], env: {}, cwd: "/" }) as never);
+    expect(w.runs.length).toBe(runs);
+  });
+
+  it("say nothing for a terminal closed before its command ended; a failed read is logged", async () => {
+    const w = world();
+    fake.state.messageAnswers.push("Enable");
+    await w.panel.grant(true);
+    w.deps.configPath = () => {
+      throw new Error("settings gone");
+    };
+    const before = fake.state.messages.length;
+    w.terminals[0]!.t.exitStatus = { code: undefined };
+    w.panel.terminalClosed(w.terminals[0]!.t as never);
+    await flush();
+    expect(fake.state.messages.length).toBe(before);
+    expect(w.logs).toEqual(["could not read the night watch status: settings gone"]);
+  });
+
+  it("enable and disable the session's turn-start in a terminal after the modal", async () => {
+    const w = world();
+    await w.panel.refresh();
+    fake.state.messageAnswers.push(undefined, "Enable", "Disable");
+    await w.panel.grant(true);
+    expect(w.terminals).toEqual([]);
+    expect(fake.state.messages[0]!.message).toBe("Let night watch start agent turns in oncall@laptop?");
+    await w.panel.grant(true);
+    await w.panel.grant(false);
+    expect(fake.state.messages[2]!.message).toBe("Stop night watch starting agent turns in oncall@laptop?");
+    expect(w.terminals.map((t) => t.args)).toEqual([["enable", CONFIG], ["disable", CONFIG]]);
+    for (const [i, done] of [[0, "night watch may now start turns in oncall@laptop."], [1, "night watch can no longer start turns in oncall@laptop."]] as const) {
+      w.terminals[i]!.t.exitStatus = { code: 0 };
+      w.panel.terminalClosed(w.terminals[i]!.t as never);
+      expect(fake.state.messages.at(-1)!.message).toBe(`worldinmotion: ${done}`);
+    }
+    // Before the config was read, the session is named generically.
+    const fresh = world();
+    await fresh.panel.grant(false);
+    expect(fake.state.messages.at(-1)!.message).toBe("Stop night watch starting agent turns in the session the config names?");
+  });
+
+  it("decide an agent-confirm incident in a terminal, after the modal, so wim records it as the person's", async () => {
+    const w = world({ status: BUSY });
+    await w.panel.refresh();
+    const node = incidentNode(w.panel, "agent-confirm");
+    fake.state.messageAnswers.push(undefined, "Acknowledge", "Demote", "Escalate");
+    await w.panel.decide("ack", node);
+    expect(w.terminals).toEqual([]);
+    await w.panel.decide("ack", node);
+    await w.panel.decide("demote", node);
+    await w.panel.decide("escalate", node);
+    expect(w.terminals.map((t) => t.args)).toEqual([
+      ["ack", CONFIG, "bbbbbbbbbb"],
+      ["demote", CONFIG, "bbbbbbbbbb"],
+      ["escalate", CONFIG, "bbbbbbbbbb"],
+    ]);
+    expect(fake.state.messages.map((m) => m.items[0])).toEqual(["Acknowledge", "Acknowledge", "Demote", "Escalate"]);
+    expect(fake.state.messages[3]!.options).toMatchObject({ modal: true, detail: expect.stringContaining("Your phone is called now") });
+    w.terminals[0]!.t.exitStatus = { code: 0 };
+    w.panel.terminalClosed(w.terminals[0]!.t as never);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the ack of bbbbbbbbbb was recorded; the watcher applies it within one pass.");
+    // A morning incident has no decision either.
+    await w.panel.decide("ack", incidentNode(w.panel, "morning"));
+    expect(w.terminals.length).toBe(3);
+  });
+});
+
+describe("the watcher log", () => {
+  it("tails launchd's log file on macOS and the user journal on Linux; elsewhere it says where to look", () => {
+    world({ platform: "darwin" }).panel.showLog();
+    world({ platform: "linux" }).panel.showLog();
+    world({ platform: "win32" }).panel.showLog();
+    expect(fake.state.terminals.map((t) => [t.options.shellPath, t.options.shellArgs, t.shown])).toEqual([
+      ["/usr/bin/tail", ["-n", "200", "-F", "/home/me/Library/Logs/wim-night-watch.log"], 1],
+      ["journalctl", ["--user", "-u", "wim-night-watch", "-n", "200", "-f"], 1],
+    ]);
+    expect(fake.state.messages.at(-1)!.message).toContain("launchd and systemd services only");
+  });
+});
+
+describe("the settings editor", () => {
+  const pick =
+    (label: string) =>
+    (items: readonly unknown[]): unknown =>
+      items.find((i) => (typeof i === "string" ? i : (i as { label: string }).label) === label);
+
+  it("shows each setting's current value, and opens the config for the rest", async () => {
+    const w = world();
+    fake.state.quickPickAnswers.push(pick("Rules, sources and everything else"));
+    await w.panel.editSettings();
+    expect((fake.state.quickPicks[0]!.items as { label: string; description: string }[]).map((i) => `${i.label}: ${i.description}`)).toEqual([
+      "Quiet hours: none",
+      "Wake channel: both",
+      "Agent confirm channel: not set",
+      "Morning channel: not set",
+      "Text after an unanswered call: on",
+      "Rules, sources and everything else: open the config as JSON",
+    ]);
+    expect(fake.state.shown.map((d) => d.uri.fsPath)).toEqual([CONFIG]);
+    expect(fake.state.messages.at(-1)!.message).toContain("run worldinmotion: Night Watch: Check Config");
+  });
+
+  it("saves an edit only after night-watch check accepted it, from a private file beside the config", async () => {
+    const w = world();
+    fake.state.quickPickAnswers.push(pick("Wake channel"), pick("call"), pick("the same in quiet hours"));
+    await w.panel.editSettings();
+    const check = w.runs.find((r) => r[0] === "check")!;
+    expect(check[1]).toMatch(/^\/home\/me\/\.nw\.json\.[0-9a-f]{12}\.tmp$/);
+    const saved = JSON.parse(w.files.get(CONFIG)!) as { classes: { wake: unknown }; session: unknown };
+    expect(saved.classes.wake).toEqual({ channel: "call" });
+    // Everything else is kept.
+    expect(saved.session).toEqual({ to: "oncall@laptop" });
+    expect([...w.files.keys()]).toEqual([CONFIG]);
+    expect(fake.state.messages.at(-1)!.message).toContain("passed night-watch check and was saved");
+    // The view is read again.
+    expect(w.runs.at(-1)![0]).toBe("status");
+  });
+
+  it("leaves the config as it was when check refuses the edit", async () => {
+    const w = world();
+    w.results.push({ code: 2, stdout: "", stderr: "wim night-watch: the config is refused:\n  classes.agent-confirm.ackWindowMinutes: required\n" });
+    fake.state.quickPickAnswers.push(pick("Agent confirm channel"), pick("sms"), pick("call"));
+    fake.state.messageAnswers.push("Show Output");
+    await w.panel.editSettings();
+    await flush();
+    expect(w.files.get(CONFIG)).toBe(CONFIG_TEXT);
+    expect([...w.files.keys()]).toEqual([CONFIG]);
+    expect(fake.state.messages.at(-1)).toMatchObject({ level: "error", message: expect.stringContaining("was not changed: night-watch check refused the edit") });
+    expect(w.channel).toContain("  classes.agent-confirm.ackWindowMinutes: required");
+    expect(fake.state.outputShown).toBe(1);
+    // Dismissed: the output is not shown.
+    w.results.push({ code: 2, stdout: "", stderr: "refused\n" });
+    fake.state.quickPickAnswers.push(pick("Text after an unanswered call"));
+    await w.panel.editSettings();
+    await flush();
+    expect(fake.state.outputShown).toBe(1);
+  });
+
+  it("toggles the final SMS, and sets or removes quiet hours", async () => {
+    const w = world();
+    fake.state.quickPickAnswers.push(pick("Text after an unanswered call"));
+    await w.panel.editSettings();
+    expect(JSON.parse(w.files.get(CONFIG)!).phone).toEqual({ call: { finalSms: false } });
+    fake.state.quickPickAnswers.push(pick("Quiet hours"), pick("Set quiet hours"));
+    fake.state.inputAnswers.push("22:00", "07:00", " America/Toronto ");
+    await w.panel.editSettings();
+    expect(JSON.parse(w.files.get(CONFIG)!).quietHours).toEqual({ timezone: "America/Toronto", start: "22:00", end: "07:00" });
+    const validate = fake.state.inputBoxes[0]!.validateInput!;
+    expect([validate("22:00"), validate("24:00"), validate("7:00")]).toEqual([undefined, "HH:MM, such as 22:00", "HH:MM, such as 22:00"]);
+    expect(fake.state.inputBoxes[2]!.value).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    fake.state.quickPickAnswers.push(pick("Quiet hours"), pick("No quiet hours"));
+    await w.panel.editSettings();
+    expect(JSON.parse(w.files.get(CONFIG)!).quietHours).toBeUndefined();
+  });
+
+  it("changes nothing when the person backs out at any step", async () => {
+    const w = world();
+    const steps: [((items: readonly unknown[]) => unknown)[], (string | undefined)[]][] = [
+      [[], []],
+      [[pick("Quiet hours")], []],
+      [[pick("Quiet hours"), pick("Set quiet hours")], [undefined]],
+      [[pick("Quiet hours"), pick("Set quiet hours")], ["22:00", undefined]],
+      [[pick("Quiet hours"), pick("Set quiet hours")], ["22:00", "07:00", undefined]],
+      [[pick("Quiet hours"), pick("Set quiet hours")], ["22:00", "07:00", "  "]],
+      [[pick("Morning channel")], []],
+      [[pick("Morning channel"), pick("sms")], []],
+    ];
+    for (const [picks, inputs] of steps) {
+      fake.state.quickPickAnswers.push(...picks);
+      fake.state.inputAnswers.push(...inputs);
+      await w.panel.editSettings();
+      fake.state.quickPickAnswers.length = 0;
+      fake.state.inputAnswers.length = 0;
+    }
+    expect(w.runs).toEqual([]);
+    expect(w.files.get(CONFIG)).toBe(CONFIG_TEXT);
+  });
+
+  it("says why it cannot edit or save, and leaves the config as it was", async () => {
+    const w = world();
+    w.files.set(CONFIG, "{ not json");
+    await w.panel.editSettings();
+    expect(fake.state.messages.at(-1)!.message).toContain("cannot edit the night watch config");
+    w.files.set(CONFIG, CONFIG_TEXT);
+    w.failWrite = true;
+    expect(await w.panel.save(CONFIG, "{}")).toBe(false);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the night watch config was not changed: EACCES");
+    w.failWrite = false;
+    w.failRename = true;
+    expect(await w.panel.save(CONFIG, "{}")).toBe(false);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the night watch config was not changed: EXDEV");
+    expect([...w.files.entries()]).toEqual([[CONFIG, CONFIG_TEXT]]);
+    // A private file that cannot be removed afterwards does not change the outcome.
+    w.failRemove = true;
+    expect(await w.panel.save(CONFIG, "{}")).toBe(false);
+    w.failRename = false;
+    w.results.push({ code: 2, stdout: "", stderr: "refused\n" });
+    expect(await w.panel.save(CONFIG, "{}")).toBe(false);
+    expect(w.files.get(CONFIG)).toBe(CONFIG_TEXT);
+  });
+});
+
+it("disposes its event emitter", () => {
+  const w = world();
+  const fired = vi.fn();
+  w.panel.onDidChangeTreeData(fired);
+  w.panel.dispose();
+  void w.panel.refresh();
+  expect(fired).not.toHaveBeenCalled();
+  expect(new TreeItem("x").label).toBe("x");
+});
+
+it("offers the decisions only on an agent-confirm row, and keeps them out of the command palette", async () => {
+  const { readFileSync } = await import("node:fs");
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+    contributes: { menus: Record<string, { command: string; when: string }[]> };
+  };
+  const menus = manifest.contributes.menus;
+  const decisions = ["worldinmotion.nightWatch.ack", "worldinmotion.nightWatch.demote", "worldinmotion.nightWatch.escalate"];
+  const offered = Object.values(menus)
+    .flat()
+    .filter((m) => decisions.includes(m.command) && m.when !== "false");
+  expect(offered.map((m) => m.when)).toEqual(Array(3).fill("view == worldinmotion.nightWatch && viewItem == nwIncident.confirm"));
+  // No menu entry names a wake's row.
+  expect(JSON.stringify(menus)).not.toContain("nwIncident.wake");
+  expect(menus["commandPalette"]!.filter((m) => decisions.includes(m.command)).map((m) => m.when)).toEqual(["false", "false", "false"]);
+});

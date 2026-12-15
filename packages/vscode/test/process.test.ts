@@ -2,12 +2,13 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { BACKOFF_MS, clientCommand, clientCwd, crashReportsTerminal, recoveryTerminal, signerTerminal, EventsProcess, LineSplitter, MAX_LINE, REQUEST_TIMEOUT_MS, RequestError, STABLE_MS, type Child, type SpawnFn, type Timers } from "../src/process.ts";
+import { BACKOFF_MS, clientCommand, clientCwd, crashReportsTerminal, HOLD_OPEN, nightWatchCommand, nightWatchTerminal, recoveryTerminal, signerTerminal, EventsProcess, LineSplitter, MAX_LINE, REQUEST_TIMEOUT_MS, RequestError, STABLE_MS, type Child, type SpawnFn, type Timers } from "../src/process.ts";
 import type { WimEvent } from "../src/protocol.ts";
 import { flush } from "./helpers.ts";
 
@@ -405,5 +406,36 @@ describe("crashReportsTerminal", () => {
       shellArgs: ["crash-reports", "on"],
       env: { ELECTRON_RUN_AS_NODE: null, WIM_NO_CRASH_REPORTS: "1" },
     });
+  });
+});
+
+describe("night watch commands", () => {
+  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, cwd: "/h" };
+  const script = join("/ext", "dist", "wim.mjs");
+
+  it("runs wim night-watch in the background with the bundled client", () => {
+    expect(nightWatchCommand(base, ["status", "/h/nw.json", "--json"])).toEqual({
+      cmd: "/electron",
+      args: [script, "night-watch", "status", "/h/nw.json", "--json"],
+      env: { HOME: "/h", ELECTRON_RUN_AS_NODE: "1" },
+      cwd: "/h",
+    });
+  });
+
+  it("runs a person-only action in a terminal held open under /bin/sh until Enter, except on Windows", () => {
+    expect(nightWatchTerminal({ ...base, platform: "linux" }, "nw", ["enable", "/h/nw.json"])).toEqual({
+      name: "nw",
+      shellPath: "/bin/sh",
+      shellArgs: ["-c", HOLD_OPEN, "wim", "/electron", script, "night-watch", "enable", "/h/nw.json"],
+      env: { ELECTRON_RUN_AS_NODE: "1" },
+      cwd: "/h",
+    });
+    expect(nightWatchTerminal({ ...base, platform: "win32", wimPath: "C:\\wim.exe" }, "nw", ["enable", "c.json"])).toMatchObject({ shellPath: "C:\\wim.exe", shellArgs: ["night-watch", "enable", "c.json"] });
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the exit code, says it, and waits for Enter before the terminal closes", () => {
+    const r = spawnSync("/bin/sh", ["-c", HOLD_OPEN, "wim", "/bin/sh", "-c", "echo said; exit 3"], { input: "\n", encoding: "utf8" });
+    expect(r.status).toBe(3);
+    expect(r.stdout).toBe("said\n\n[exit code 3] Press Enter to close this terminal.");
   });
 });

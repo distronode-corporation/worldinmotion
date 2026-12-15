@@ -22,7 +22,7 @@ Release Version** on the extension's page in VS Code to follow releases.
 
 ## What it shows
 
-An activity bar container, **worldinmotion**, with four views:
+An activity bar container, **worldinmotion**, with five views:
 
 - **Mesh:** each device (this one first, with its inbound policy), then its sessions. A
   session's icon shows its presence (idle, busy, offline, or paused by the breaker). Its
@@ -44,6 +44,9 @@ An activity bar container, **worldinmotion**, with four views:
   **Approve** and **Refuse** on each group and each row. Either opens the held-set dialog (below).
   A message held by two of this device's sessions shows once for each; deciding it decides every
   copy.
+- **Night Watch:** the night watch (`wim night-watch`, [docs/night-watch.md](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/night-watch.md))
+  on this machine, read from `wim night-watch status --json` with the config you choose (see Night
+  Watch below).
 
 **The held-set dialog.** Approve or Refuse opens a modal that lists everything held from that
 sender, in order, with the count and the time span. **Approve all** (or **Refuse all**) decides
@@ -55,6 +58,46 @@ of Approve all and is approved only in a terminal (refusing the set covers it). 
 keys are in the signer, a notification shows a six-digit code and the signer asks you to confirm in
 its own terminal or dialog: confirm only if it shows the same code. The extension waits up to 7
 minutes for that answer.
+
+**Night Watch.** Choose the config file once (**Choose Config...** in the empty view; it is kept
+in the machine-scoped `worldinmotion.nightWatch.configPath` setting). The view then shows:
+
+- the watcher: running, with the age of its last pass, or **NOT RUNNING?** when the last pass is
+  older than three passes and a minute (the rule `wim night-watch status` uses), or never ran;
+- each source, reachable with its firing count, failing with its failures in a row (the last error
+  in the tooltip), or not read yet;
+- the open incidents by class (Wake, Agent confirm, Morning), with the morning list's length and
+  the ignored count;
+- the last page and how it ended, and the incidents closed in the last 7 days under **History**.
+
+The view reads the status when it comes into view and every 30 seconds while it shows. Its
+controls run the `wim night-watch` command of this window's client:
+
+- **Run Preflight** and **Check Config** run in the background (they place nothing), write what
+  they printed to the **worldinmotion night watch** output, and say the outcome.
+- **Place a Test Call...**, **Send a Test SMS...**, **Enable Agent Turns...** and **Disable Agent
+  Turns...** first ask in a modal (Escape or closing it does nothing; the test call and SMS also
+  offer a dry run), then open a terminal running the command. These are person-only commands: wim
+  checks in that terminal that a person is asking (an interactive terminal and no agent's
+  variables), and refuses otherwise. The terminal stays open with the exit code until you press
+  Enter, and a message says the outcome when it closes.
+- On an open **agent-confirm** incident, **Acknowledge**, **Demote to the Morning List** and
+  **Escalate (Call Me Now)** ask in a modal, then run `wim night-watch ack|demote|escalate` in a
+  terminal, so wim records the decision as yours.
+- **A wake is read-only.** Only the star press on the call stops a ringing wake, so the view offers
+  no stop, acknowledge or demote for one (the CLI refuses them too) and says "answer the call and
+  press star" instead.
+- **Edit Settings...** changes quiet hours, each class's channel and quiet-hours channel (a wake
+  must place a call), and whether an unanswered call ends with a text. Each change is written to a
+  private file beside the config, checked with `wim night-watch check`, and saved over the config
+  only when the check passes; a refused change leaves the config as it was and the check's output
+  in the **worldinmotion night watch** output. The saved file is the same JSON, reformatted with
+  two-space indents. Rules, sources and everything else open the config as JSON. A running
+  watcher reads the config only when it starts: restart its service to apply a change.
+- **Show Watcher Log** tails the service's log in a terminal: `~/Library/Logs/wim-night-watch.log`
+  on macOS, the user journal (`journalctl --user -u wim-night-watch`) on Linux.
+
+Installing the service stays a terminal step for now (`wim night-watch units`, docs/night-watch.md).
 
 A status bar item shows the connection state and the number of unread and held messages. A
 message counts as read once the Activity view or its thread has been in view, including one that
@@ -88,6 +131,10 @@ Commands, in the editor and explorer context menus and the command palette:
 | Bring Back Forgotten Sessions... | Lists again the forgotten sessions you pick. |
 | Show Client Log / Restart Client | The client's log lines, and a fresh start. |
 | Show Activity / Refresh | Opens the Activity view; reads the mesh again. |
+| Night Watch: Choose Config... / Refresh / Check Config / Run Preflight | Points the Night Watch view at a config, reads it again, or runs `wim night-watch check` or `preflight` in the background. |
+| Night Watch: Place a Test Call... / Send a Test SMS... / Enable Agent Turns... / Disable Agent Turns... | Asks first, then runs the person-only `wim night-watch` command in a terminal. |
+| Night Watch: Edit Settings... / Show Watcher Log | The settings editor (each change saved only once `wim night-watch check` passes), and the service's log. |
+| Acknowledge / Demote to the Morning List / Escalate (Call Me Now) | On an open agent-confirm incident in the Night Watch view; asks first, then decides in a terminal. Never offered for a wake. |
 | Turn Crash Reports On... / Turn Crash Reports Off | Opens a terminal running `wim crash-reports on` or `off` (see Safety model). |
 
 ## Set up this device
@@ -194,6 +241,7 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
 | `worldinmotion.notifyOnMessage` | `true` | A notification when a message arrives for this window's session. |
 | `worldinmotion.notifyForClaudeTabs` | `false` | Also a notification when a message arrives for any Claude Code session on this device, naming the tab it went to (`<folder>@<device>`). Needs `notifyOnMessage`. |
 | `worldinmotion.hideOfflineAfterDays` | `7` | The Mesh view leaves out an offline session not seen for more than this many days (0 lists every one). Nothing is deleted. |
+| `worldinmotion.nightWatch.configPath` | (empty) | The night watch config the Night Watch view reads and its controls use. User or remote settings only: the config decides who is phoned. |
 
 Changing `sessionName` or `wimPath` restarts the client, and so does turning VS Code's telemetry
 setting on or off.

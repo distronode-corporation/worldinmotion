@@ -1,0 +1,216 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// The Night Watch panel's reading of `wim night-watch status --json` (the watcher's state file as
+// it is) and of the config, and the edits the settings editor makes to the config. No `vscode`
+// import. Nothing here decides anything: decisions go through the CLI, which applies its own rules.
+
+/** The incident classes, in the order the panel lists them. */
+export const CLASSES = ["wake", "agent-confirm", "morning"] as const;
+export type IncidentClass = (typeof CLASSES)[number];
+
+export type NwIncident = {
+  id: string;
+  class: IncidentClass;
+  status: string;
+  name: string;
+  source: string;
+  severity: string;
+  summary: string;
+  firing: boolean;
+  firstSeen: number;
+  lastSeen: number;
+  deadline?: number;
+  by?: string;
+};
+
+export type NwSource = { name: string; failures: number; firing: number; lastError?: string };
+
+export type NwState = {
+  /** When the watcher last made a pass; 0 when it never ran. */
+  heartbeat: number;
+  sources: NwSource[];
+  incidents: NwIncident[];
+  morning: number;
+  ignored: number;
+  lastPage?: { at: number; outcome: string };
+};
+
+/** What the panel reads of the config: the pass interval and the sources it names. */
+export type NwConfig = { tickSeconds: number; sources: string[]; session?: string };
+
+/** The watcher's default pass interval (config `tickSeconds`). */
+export const DEFAULT_TICK_SECONDS = 5;
+
+/**
+ * Said for a wake wherever one is shown. A ringing wake stops only by the star press on the call:
+ * the panel offers no stop, ack or demote for one, and the CLI refuses them too.
+ */
+export const WAKE_NOTE = "Only the key press on the call stops a ringing wake: answer the call and press star.";
+
+const OPEN = new Set(["confirming", "waiting", "paging"]);
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+function incident(v: unknown): NwIncident | undefined {
+  if (!isObject(v) || typeof v["id"] !== "string" || !CLASSES.includes(v["class"] as IncidentClass) || typeof v["status"] !== "string") return undefined;
+  const i: NwIncident = {
+    id: v["id"],
+    class: v["class"] as IncidentClass,
+    status: v["status"],
+    name: str(v["name"]),
+    source: str(v["source"]),
+    severity: str(v["severity"]),
+    summary: str(v["summary"]),
+    firing: v["firing"] === true,
+    firstSeen: num(v["firstSeen"]) ? v["firstSeen"] : 0,
+    lastSeen: num(v["lastSeen"]) ? v["lastSeen"] : 0,
+  };
+  if (num(v["deadline"])) i.deadline = v["deadline"];
+  if (typeof v["by"] === "string") i.by = v["by"];
+  return i;
+}
+
+/** The state `status --json` printed, or undefined when it is not one (an older or newer wim, say). */
+export function parseState(text: string): NwState | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(v) || v["v"] !== 1 || !num(v["heartbeat"]) || !isObject(v["incidents"]) || !isObject(v["sources"])) return undefined;
+  const sources = Object.entries(v["sources"]).flatMap(([name, s]): NwSource[] =>
+    isObject(s) && num(s["failures"]) && num(s["firing"]) ? [{ name, failures: s["failures"], firing: s["firing"], ...(typeof s["lastError"] === "string" ? { lastError: s["lastError"] } : {}) }] : [],
+  );
+  const page = v["lastPage"];
+  return {
+    heartbeat: v["heartbeat"],
+    sources,
+    incidents: Object.values(v["incidents"]).flatMap((x) => incident(x) ?? []),
+    morning: Array.isArray(v["morning"]) ? v["morning"].length : 0,
+    ignored: num(v["ignored"]) ? v["ignored"] : 0,
+    ...(isObject(page) && num(page["at"]) && typeof page["outcome"] === "string" ? { lastPage: { at: page["at"], outcome: page["outcome"] } } : {}),
+  };
+}
+
+/** What the panel reads of a config's text, or undefined when it is not a JSON object. */
+export function parseConfig(text: string): NwConfig | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(v)) return undefined;
+  const sources = Array.isArray(v["sources"]) ? v["sources"].flatMap((s: unknown) => (isObject(s) && typeof s["name"] === "string" ? [s["name"]] : [])) : [];
+  const session = isObject(v["session"]) && typeof v["session"]["to"] === "string" ? v["session"]["to"] : undefined;
+  return { tickSeconds: num(v["tickSeconds"]) ? v["tickSeconds"] : DEFAULT_TICK_SECONDS, sources, ...(session === undefined ? {} : { session }) };
+}
+
+/** Open as `status` counts it: still firing, or waiting on a decision, a receipt or a page. */
+export function isOpen(i: NwIncident): boolean {
+  return i.firing || OPEN.has(i.status);
+}
+
+/**
+ * The watcher's pass age in seconds and whether it looks stopped, by the same rule as `status`
+ * (older than three passes and a minute); undefined when it never ran.
+ */
+export function watcher(state: NwState, config: NwConfig, now: number): { age: number; stale: boolean } | undefined {
+  if (state.heartbeat === 0) return undefined;
+  const age = Math.max(0, Math.round((now - state.heartbeat) / 1000));
+  return { age, stale: age > config.tickSeconds * 3 + 60 };
+}
+
+/** Each source the config names, then any the state still holds: its state, or undefined when not read yet. */
+export function sourceRows(state: NwState, config: NwConfig): { name: string; state: NwSource | undefined }[] {
+  const names = [...new Set([...config.sources, ...state.sources.map((s) => s.name)])];
+  return names.map((name) => ({ name, state: state.sources.find((s) => s.name === name) }));
+}
+
+/** The open incidents of one class, newest first. */
+export function openOf(state: NwState, cls: IncidentClass): NwIncident[] {
+  return state.incidents.filter((i) => i.class === cls && isOpen(i)).sort((a, b) => b.lastSeen - a.lastSeen);
+}
+
+/** The closed incidents the watcher still remembers (it forgets them after 7 days), newest first. */
+export function history(state: NwState): NwIncident[] {
+  return state.incidents.filter((i) => !isOpen(i)).sort((a, b) => b.lastSeen - a.lastSeen);
+}
+
+/**
+ * The decisions the panel offers for an incident: none for a wake (only the star press stops
+ * one), and ack, demote or escalate for an open agent-confirm incident. The CLI checks again.
+ */
+export function decisionsFor(i: NwIncident): readonly ("ack" | "demote" | "escalate")[] {
+  return i.class === "agent-confirm" && isOpen(i) ? ["ack", "demote", "escalate"] : [];
+}
+
+// ---- the settings editor's edits ----
+
+/** The channels a class may page on; a wake must place a call. */
+export const CHANNELS: Record<IncidentClass, readonly string[]> = {
+  wake: ["call", "both"],
+  "agent-confirm": ["call", "sms", "both", "session"],
+  morning: ["call", "sms", "both", "session"],
+};
+
+export const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** The config's top-level object, for an edit; throws when the text is not one. */
+export function configObject(text: string): Record<string, unknown> {
+  const v: unknown = JSON.parse(text);
+  if (!isObject(v)) throw new Error("the config is not a JSON object");
+  return v;
+}
+
+/** A nested object of `obj` at `key`, made when missing (an edit adds what the config lacked). */
+function child(obj: Record<string, unknown>, key: string): Record<string, unknown> {
+  const have = obj[key];
+  if (isObject(have)) return have;
+  const made: Record<string, unknown> = {};
+  obj[key] = made;
+  return made;
+}
+
+/** Quiet hours set, or removed with undefined. */
+export function setQuietHours(obj: Record<string, unknown>, q: { timezone: string; start: string; end: string } | undefined): void {
+  if (q === undefined) delete obj["quietHours"];
+  else obj["quietHours"] = { timezone: q.timezone, start: q.start, end: q.end };
+}
+
+/** A class's channel and quiet-hours channel (undefined: none, so `channel` applies all day). */
+export function setChannel(obj: Record<string, unknown>, cls: IncidentClass, channel: string, quietChannel: string | undefined): void {
+  const c = child(child(obj, "classes"), cls);
+  c["channel"] = channel;
+  if (quietChannel === undefined) delete c["quietChannel"];
+  else c["quietChannel"] = quietChannel;
+}
+
+/** Whether an unanswered call ends with a text. */
+export function setFinalSms(obj: Record<string, unknown>, on: boolean): void {
+  child(child(obj, "phone"), "call")["finalSms"] = on;
+}
+
+/** What the editor shows as each setting's current value. */
+export function current(obj: Record<string, unknown>): { quiet: string; channels: Record<IncidentClass, string>; finalSms: boolean } {
+  const q = obj["quietHours"];
+  const classes = isObject(obj["classes"]) ? obj["classes"] : {};
+  const channel = (cls: IncidentClass): string => {
+    const c = classes[cls];
+    if (!isObject(c)) return "not set";
+    return `${str(c["channel"]) || "not set"}${typeof c["quietChannel"] === "string" ? `, ${c["quietChannel"]} in quiet hours` : ""}`;
+  };
+  const phone = isObject(obj["phone"]) ? obj["phone"] : {};
+  const call = isObject(phone["call"]) ? phone["call"] : {};
+  return {
+    quiet: isObject(q) ? `${str(q["start"])} to ${str(q["end"])} ${str(q["timezone"])}` : "none",
+    channels: { wake: channel("wake"), "agent-confirm": channel("agent-confirm"), morning: channel("morning") },
+    // The CLI's default is on.
+    finalSms: call["finalSms"] !== false,
+  };
+}

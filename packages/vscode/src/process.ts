@@ -346,6 +346,28 @@ export function recoveryTerminal(o: ClientOptions & { cwd: string }): TerminalSp
   return clientTerminal(o, "worldinmotion recovery code", ["recovery", "show", "--wait"]);
 }
 
+/** The command for `wim night-watch <rest>` (status, check, preflight), with the same client as `wim events`. */
+export function nightWatchCommand(o: ClientOptions & { cwd: string }, rest: string[]): Command {
+  const { cmd, args, env } = wimInvocation(o, ["night-watch", ...rest]);
+  return { cmd, args, env, cwd: o.cwd };
+}
+
+/**
+ * The integrated terminal for a person-only `wim night-watch` action (enable, disable, a test
+ * call or SMS, a decision), with the same client as `wim events`. The client decides there, at
+ * the person's own terminal, whether the action is the person's. VS Code closes a terminal as
+ * soon as its process exits, so off Windows it runs under `/bin/sh`, which prints the exit code
+ * and waits for Enter: the person reads what the client said before it goes.
+ */
+export function nightWatchTerminal(o: ClientOptions & { cwd: string; platform: NodeJS.Platform }, name: string, rest: string[]): TerminalSpec {
+  const t = clientTerminal(o, name, ["night-watch", ...rest]);
+  if (o.platform === "win32") return t;
+  return { ...t, shellPath: "/bin/sh", shellArgs: ["-c", HOLD_OPEN, "wim", t.shellPath, ...t.shellArgs] };
+}
+
+/** Runs its arguments, then keeps the terminal open until Enter, exiting with their code. */
+export const HOLD_OPEN = '"$@"; s=$?; printf "\\n[exit code %s] Press Enter to close this terminal." "$s"; read -r _; exit "$s"';
+
 /** A terminal running the client with `rest`; its `env` is added to VS Code's own. */
 function clientTerminal(o: ClientOptions & { cwd: string }, name: string, rest: string[]): TerminalSpec {
   const run = wimInvocation(o, rest);

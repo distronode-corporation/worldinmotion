@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// The Night Watch panel's reading of `wim night-watch status --json` and of the config, the
+// decisions it offers (none for a wake), the settings editor's edits, and the background runner.
+
+import { EventEmitter } from "node:events";
+import { describe, expect, it, vi } from "vitest";
+import {
+  configObject,
+  current,
+  decisionsFor,
+  DEFAULT_TICK_SECONDS,
+  history,
+  isOpen,
+  openOf,
+  parseConfig,
+  parseState,
+  setChannel,
+  setFinalSms,
+  setQuietHours,
+  sourceRows,
+  watcher,
+  type NwIncident,
+  type NwState,
+} from "../src/nightwatch/model.ts";
+import { lastLine, MAX_OUTPUT, runCapture } from "../src/nightwatch/run.ts";
+import type { SpawnFn } from "../src/process.ts";
+import { NOW as T, rawIncident, stateText } from "./helpers.ts";
+
+const inc = (over: Partial<NwIncident> = {}): NwIncident => ({ id: "0123456789", class: "agent-confirm", status: "confirming", name: "A", source: "prom", severity: "", summary: "", firing: false, firstSeen: 0, lastSeen: 0, ...over });
+
+describe("reading the state", () => {
+  it("reads incidents, sources, the morning list, the ignored count and the last page", () => {
+    const s = parseState(
+      stateText({
+        incidents: { a: rawIncident("aaaaaaaaaa", { deadline: T + 600_000, by: "phone" }), b: rawIncident("bbbbbbbbbb", { class: "wake", status: "paging" }) },
+        sources: { prom: { failures: 0, firing: 2, lastOk: T }, status: { failures: 3, firing: 0, lastError: "HTTP 500" } },
+        morning: [{}, {}],
+        ignored: 7,
+        lastPage: { at: T - 1000, outcome: "acknowledged" },
+      }),
+    )!;
+    expect(s.heartbeat).toBe(T);
+    expect(s.incidents.map((i) => [i.id, i.class, i.status, i.deadline, i.by])).toEqual([
+      ["aaaaaaaaaa", "agent-confirm", "confirming", T + 600_000, "phone"],
+      ["bbbbbbbbbb", "wake", "paging", undefined, undefined],
+    ]);
+    expect(s.sources).toEqual([
+      { name: "prom", failures: 0, firing: 2 },
+      { name: "status", failures: 3, firing: 0, lastError: "HTTP 500" },
+    ]);
+    expect([s.morning, s.ignored, s.lastPage]).toEqual([2, 7, { at: T - 1000, outcome: "acknowledged" }]);
+  });
+
+  it("is lenient inside a state it recognizes, dropping only what it cannot read", () => {
+    const s = parseState(
+      JSON.stringify({
+        v: 1,
+        heartbeat: 0,
+        incidents: { a: rawIncident("aaaaaaaaaa", { name: 5, source: null, firstSeen: "x", lastSeen: undefined }), b: { id: "b", class: "other", status: "open" }, c: null, d: rawIncident("dddddddddd", { status: 3 }) },
+        sources: { ok: { failures: 0, firing: 0 }, bad: { failures: "x", firing: 0 }, worse: null },
+        morning: "not a list",
+        ignored: "x",
+        lastPage: { at: "x", outcome: "acknowledged" },
+      }),
+    )!;
+    expect(s.incidents).toEqual([{ id: "aaaaaaaaaa", class: "agent-confirm", status: "confirming", name: "", source: "", severity: "critical", summary: "summary aaaaaaaaaa", firing: true, firstSeen: 0, lastSeen: 0 }]);
+    expect(s.sources).toEqual([{ name: "ok", failures: 0, firing: 0 }]);
+    expect([s.morning, s.ignored, s.lastPage]).toEqual([0, 0, undefined]);
+  });
+
+  it("refuses what is not a state", () => {
+    expect(parseState(stateText({ lastPage: { at: T, outcome: 3 } }))!.lastPage).toBeUndefined();
+    expect(parseState(stateText({ lastPage: null }))!.lastPage).toBeUndefined();
+    for (const text of ["", "not json", "null", "[]", "{}", stateText({ v: 2 }), stateText({ heartbeat: "x" }), stateText({ incidents: [] }), stateText({ sources: null })]) expect(parseState(text), text).toBeUndefined();
+  });
+});
+
+describe("reading the config", () => {
+  it("reads the pass interval, the source names and the session", () => {
+    expect(parseConfig(JSON.stringify({ tickSeconds: 10, sources: [{ name: "prom" }, { type: "x" }, null], session: { to: "oncall@laptop" } }))).toEqual({ tickSeconds: 10, sources: ["prom"], session: "oncall@laptop" });
+    expect(parseConfig(JSON.stringify({ sources: "x", session: { to: 1 } }))).toEqual({ tickSeconds: DEFAULT_TICK_SECONDS, sources: [] });
+    expect(parseConfig(JSON.stringify({ session: null }))).toEqual({ tickSeconds: DEFAULT_TICK_SECONDS, sources: [] });
+  });
+
+  it("refuses what is not a JSON object", () => {
+    for (const text of ["", "{", "[]", "3"]) expect(parseConfig(text)).toBeUndefined();
+  });
+});
+
+describe("the status view's reading", () => {
+  const state = (over: Partial<NwState> = {}): NwState => ({ heartbeat: T, sources: [], incidents: [], morning: 0, ignored: 0, ...over });
+  const config = { tickSeconds: 5, sources: ["prom", "am"] };
+
+  it("calls the watcher stopped by the same rule as status: three passes and a minute", () => {
+    expect(watcher(state({ heartbeat: 0 }), config, T)).toBeUndefined();
+    expect(watcher(state(), config, T + 75_000)).toEqual({ age: 75, stale: false });
+    expect(watcher(state(), config, T + 76_000)).toEqual({ age: 76, stale: true });
+    // A clock behind the heartbeat reads as a pass just now.
+    expect(watcher(state(), config, T - 5000)).toEqual({ age: 0, stale: false });
+  });
+
+  it("lists each configured source, then any only the state still holds", () => {
+    const rows = sourceRows(state({ sources: [{ name: "am", failures: 1, firing: 0 }, { name: "old", failures: 0, firing: 0 }] }), config);
+    expect(rows.map((r) => [r.name, r.state?.failures])).toEqual([
+      ["prom", undefined],
+      ["am", 1],
+      ["old", 0],
+    ]);
+  });
+
+  it("counts an incident open while it fires or waits on a decision, a receipt or a page", () => {
+    expect(["confirming", "waiting", "paging"].map((status) => isOpen(inc({ status })))).toEqual([true, true, true]);
+    expect(isOpen(inc({ status: "acked" }))).toBe(false);
+    expect(isOpen(inc({ status: "acked", firing: true }))).toBe(true);
+    const s = state({ incidents: [inc({ id: "1", lastSeen: 1 }), inc({ id: "2", lastSeen: 2 }), inc({ id: "3", class: "wake", status: "paging" }), inc({ id: "4", status: "acked", lastSeen: 1 }), inc({ id: "5", status: "demoted", lastSeen: 2 })] });
+    expect(openOf(s, "agent-confirm").map((i) => i.id)).toEqual(["2", "1"]);
+    expect(openOf(s, "wake").map((i) => i.id)).toEqual(["3"]);
+    expect(openOf(s, "morning")).toEqual([]);
+    expect(history(s).map((i) => i.id)).toEqual(["5", "4"]);
+  });
+
+  it("offers no decision for a wake, whatever its state, and ack, demote or escalate only for an open agent-confirm one", () => {
+    for (const status of ["open", "paging", "paged", "acked"]) for (const firing of [true, false]) expect(decisionsFor(inc({ class: "wake", status, firing }))).toEqual([]);
+    expect(decisionsFor(inc({ class: "morning", firing: true }))).toEqual([]);
+    expect(decisionsFor(inc({ status: "acked" }))).toEqual([]);
+    expect(decisionsFor(inc())).toEqual(["ack", "demote", "escalate"]);
+  });
+});
+
+describe("the settings editor's edits", () => {
+  it("sets and removes quiet hours", () => {
+    const obj = configObject('{"v":1}');
+    setQuietHours(obj, { timezone: "America/Toronto", start: "22:00", end: "07:00" });
+    expect(current(obj).quiet).toBe("22:00 to 07:00 America/Toronto");
+    setQuietHours(obj, undefined);
+    expect(obj).toEqual({ v: 1 });
+    expect(current(obj).quiet).toBe("none");
+  });
+
+  it("sets a class's channels, adding what the config lacked and keeping the rest", () => {
+    const obj = configObject(JSON.stringify({ classes: { wake: { channel: "both", rearmMinutes: 2 } } }));
+    setChannel(obj, "agent-confirm", "sms", "call");
+    setChannel(obj, "wake", "call", undefined);
+    expect(obj["classes"]).toEqual({ wake: { channel: "call", rearmMinutes: 2 }, "agent-confirm": { channel: "sms", quietChannel: "call" } });
+    expect(current(obj).channels).toEqual({ wake: "call", "agent-confirm": "sms, call in quiet hours", morning: "not set" });
+    expect(current(configObject('{"classes":{"morning":{}}}')).channels.morning).toBe("not set");
+    expect(current(configObject('{"classes":[]}')).channels.wake).toBe("not set");
+  });
+
+  it("turns the final SMS on and off; on unless the config says false, as the CLI's default", () => {
+    const obj = configObject('{"phone":{"provider":"twilio"}}');
+    expect(current(obj).finalSms).toBe(true);
+    setFinalSms(obj, false);
+    expect(obj).toEqual({ phone: { provider: "twilio", call: { finalSms: false } } });
+    expect(current(obj).finalSms).toBe(false);
+    expect(current(configObject('{"phone":{"call":null}}')).finalSms).toBe(true);
+  });
+
+  it("refuses a config that is not an object", () => {
+    expect(() => configObject("[]")).toThrow("not a JSON object");
+    expect(() => configObject("{")).toThrow(SyntaxError);
+  });
+});
+
+/** A child process stand-in for the runner. */
+class FakeChild extends EventEmitter {
+  readonly stdout = new EventEmitter();
+  readonly stderr = new EventEmitter();
+  ended = false;
+  readonly stdin = Object.assign(new EventEmitter(), { write: () => true, end: () => void (this.ended = true) });
+  killed = 0;
+  kill(): boolean {
+    this.killed++;
+    setImmediate(() => this.emit("close", null, "SIGTERM"));
+    return true;
+  }
+}
+const cmd = { cmd: "wim", args: ["night-watch", "status", "c.json", "--json"], env: {}, cwd: "/" };
+
+describe("running a background command", () => {
+  it("keeps stdout and stderr, split characters and all, and the exit code; its input is closed", async () => {
+    const child = new FakeChild();
+    const spawn = vi.fn(() => child) as unknown as SpawnFn;
+    const done = runCapture(cmd, spawn);
+    expect(spawn).toHaveBeenCalledWith("wim", cmd.args, { cwd: "/", env: {}, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const e = Buffer.from("é");
+    child.stdout.emit("data", Buffer.concat([Buffer.from("ok "), e.subarray(0, 1)]));
+    child.stdout.emit("data", e.subarray(1));
+    child.stderr.emit("data", Buffer.from("warn\n"));
+    child.emit("close", 2);
+    expect(await done).toEqual({ code: 2, stdout: "ok é", stderr: "warn\n" });
+    expect(child.ended).toBe(true);
+    // An error on its input is not a crash.
+    child.stdin.emit("error", new Error("EPIPE"));
+  });
+
+  it("keeps at most MAX_OUTPUT bytes of a stream", async () => {
+    const child = new FakeChild();
+    const done = runCapture(cmd, (() => child) as unknown as SpawnFn);
+    child.stdout.emit("data", Buffer.alloc(MAX_OUTPUT - 1, "a"));
+    child.stdout.emit("data", Buffer.from("bc"));
+    child.emit("close", 0);
+    const r = await done;
+    expect(r.stdout.length).toBe(MAX_OUTPUT);
+    expect(r.stdout.endsWith("ab")).toBe(true);
+  });
+
+  it("kills a command that runs past its time", async () => {
+    const child = new FakeChild();
+    const r = await runCapture(cmd, (() => child) as unknown as SpawnFn, 5);
+    expect([r.code, child.killed]).toEqual([null, 1]);
+  });
+
+  it("says why a command could not start, thrown or as an error event", async () => {
+    const thrown = await runCapture(cmd, (() => {
+      throw new Error("ENOENT");
+    }) as unknown as SpawnFn);
+    expect(thrown).toEqual({ code: null, stdout: "", stderr: "the client could not start: ENOENT" });
+    const child = new FakeChild();
+    const done = runCapture(cmd, (() => child) as unknown as SpawnFn);
+    child.emit("error", new Error("EACCES"));
+    expect((await done).stderr).toBe("the client could not start: EACCES");
+  });
+
+  it("names the last line on stderr, or the exit code when there is none", () => {
+    expect(lastLine({ code: 2, stdout: "", stderr: "one\nwim night-watch: refused\n" })).toBe("wim night-watch: refused");
+    expect(lastLine({ code: 1, stdout: "x", stderr: "" })).toBe("the client exited 1 with nothing on stderr");
+  });
+});

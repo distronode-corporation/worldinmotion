@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -605,5 +605,102 @@ describe("activate", () => {
     await waitFor(() => expect(fake.state.output).toContain("ignored a line from wim events: unsupported version 2"));
     expect(api!.store.hello?.version).toBe("0.0.0-fake");
     expect(api!.store.connection.state).toBe("open");
+  });
+});
+
+describe("the Night Watch view", () => {
+  it("reads the status with this window's client, and wires its commands, terminals, settings editor and polling", async () => {
+    const config = join(dir, "nw.json");
+    writeFileSync(config, JSON.stringify({ v: 1, tickSeconds: 5, sources: [{ name: "prom" }], session: { to: "oncall@laptop" } }));
+    const intervals: [() => void, number][] = [];
+    const real = globalThis.setInterval;
+    const spy = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms: number) => (intervals.push([fn, ms]), real(() => undefined, 1_000_000))) as never);
+    start();
+    const view = fake.state.treeViews.get("worldinmotion.nightWatch")!;
+    // No config yet: the welcome content shows, and no status is read.
+    await waitFor(() => expect(fake.state.context.get("worldinmotion.nightWatch.configured")).toBe(false));
+    expect(view.provider.getChildren()).toEqual([]);
+    const statuses = (): number => requests().filter((r) => r.op === "night-watch" && (r.args["argv"] as string[])[1] === "status").length;
+
+    // Choose Config stores it (machine-wide) and reads the status.
+    fake.state.openDialogAnswers.push([Uri.file(config)]);
+    await fake.run("worldinmotion.nightWatch.chooseConfig");
+    expect(fake.state.configUpdates).toEqual([{ key: "worldinmotion.nightWatch.configPath", value: config, target: 1 }]);
+    await waitFor(() => expect(view.provider.getChildren().length).toBe(7));
+    expect(requests().find((r) => r.op === "night-watch")!.args["argv"]).toEqual(["night-watch", "status", config, "--json"]);
+    const wakeGroup = view.provider.getChildren()[2]!;
+    expect(view.provider.getChildren(wakeGroup).length).toBe(1);
+
+    // Polling: only while the view shows and a config was read.
+    const [poll, ms] = intervals.find(([, m]) => m === 30_000)!;
+    expect(ms).toBe(30_000);
+    const before = statuses();
+    view.setVisible(false);
+    poll();
+    view.setVisible(true);
+    await waitFor(() => expect(statuses()).toBe(before + 1));
+    poll();
+    await waitFor(() => expect(statuses()).toBe(before + 2));
+    await fake.run("worldinmotion.nightWatch.refresh");
+    await waitFor(() => expect(statuses()).toBe(before + 3));
+
+    // Background commands.
+    await fake.run("worldinmotion.nightWatch.preflight");
+    await fake.run("worldinmotion.nightWatch.check");
+    expect(fake.state.messages.slice(-2).map((m) => m.level)).toEqual(["info", "info"]);
+
+    // A person-only command opens a held-open terminal with this window's client.
+    fake.state.messageAnswers.push("Dry Run", "Send the Test SMS", "Enable", "Disable", "Acknowledge", "Demote", "Escalate");
+    await fake.run("worldinmotion.nightWatch.testCall");
+    const t = fake.state.terminals[0]!;
+    // Off Windows it runs under /bin/sh, which keeps the terminal open until Enter.
+    const win = process.platform === "win32";
+    const wim = [process.execPath, FIXTURE, "night-watch", "test-call", config, "--dry-run"];
+    expect(t.options).toMatchObject({ name: "worldinmotion night watch test-call", shellPath: win ? wim[0] : "/bin/sh", shellArgs: win ? wim.slice(1) : ["-c", expect.stringContaining("read -r _"), "wim", ...wim], cwd: homedir() });
+    expect(t.shown).toBe(1);
+    await fake.run("worldinmotion.nightWatch.testSms");
+    await fake.run("worldinmotion.nightWatch.enable");
+    await fake.run("worldinmotion.nightWatch.disable");
+    const confirm = view.provider.getChildren(view.provider.getChildren()[3]!)[0]!;
+    await fake.run("worldinmotion.nightWatch.ack", confirm);
+    await fake.run("worldinmotion.nightWatch.demote", confirm);
+    await fake.run("worldinmotion.nightWatch.escalate", confirm);
+    // A wake's node is refused by every decision command.
+    await fake.run("worldinmotion.nightWatch.ack", view.provider.getChildren(wakeGroup)[0]!);
+    expect(fake.state.terminals.map((x) => x.options.shellArgs.slice(win ? 2 : 6))).toEqual([
+      ["test-call", config, "--dry-run"],
+      ["test-sms", config],
+      ["enable", config],
+      ["disable", config],
+      ["ack", config, "bbbbbbbbbb"],
+      ["demote", config, "bbbbbbbbbb"],
+      ["escalate", config, "bbbbbbbbbb"],
+    ]);
+    // Its close says the outcome and reads the status again.
+    const reads = statuses();
+    fake.closeTerminal(t, 0);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the test-call dry run finished; nothing was placed.");
+    await waitFor(() => expect(statuses()).toBe(reads + 1));
+
+    await fake.run("worldinmotion.nightWatch.showLog");
+    expect(fake.state.terminals.length).toBe(process.platform === "linux" || process.platform === "darwin" ? 8 : 7);
+
+    // The settings editor saves through a private file that check accepted, and removes one it refused.
+    fake.state.quickPickAnswers.push((items) => items.find((i) => (i as { label: string }).label === "Text after an unanswered call"));
+    await fake.run("worldinmotion.nightWatch.editSettings");
+    expect(JSON.parse(readFileSync(config, "utf8")).phone).toEqual({ call: { finalSms: false } });
+    expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+    writeFileSync(config, JSON.stringify({ v: 1, note: "refuse-me" }));
+    fake.state.quickPickAnswers.push((items) => items.find((i) => (i as { label: string }).label === "Text after an unanswered call"));
+    await fake.run("worldinmotion.nightWatch.editSettings");
+    expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({ v: 1, note: "refuse-me" });
+    expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+
+    // Changing the config setting reads the view again.
+    const now = statuses();
+    fake.setConfig("worldinmotion.nightWatch.configPath", "");
+    await waitFor(() => expect(fake.state.context.get("worldinmotion.nightWatch.configured")).toBe(false));
+    expect(statuses()).toBe(now);
+    spy.mockRestore();
   });
 });

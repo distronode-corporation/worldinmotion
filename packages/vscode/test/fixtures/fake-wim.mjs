@@ -21,7 +21,7 @@
 //                      "untrust-later" (as third-snapshot, then the trusted one is untrusted)
 //   WIM_FAKE_TEST      for `test --json` (the self-test): see below
 
-import { appendFileSync, existsSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -63,6 +63,22 @@ if (argv[0] === "test") {
   const ok = kind !== "fail";
   process.stdout.write(`${JSON.stringify({ mode: "sandbox", full: false, ok, passed: 0, failed: 0, skipped: 0, ms: 6012, steps })}\n`);
   process.exit(ok ? 0 : 1);
+}
+// `wim night-watch <action> <config> ...` (the Night Watch view): logs its arguments; `status`
+// prints a state with one source, an open wake and an open agent-confirm incident (as `--json`
+// prints the state file), `check` refuses a file holding `refuse-me`, and every other action
+// prints a line and succeeds.
+if (argv[0] === "night-watch") {
+  if (log !== undefined) appendFileSync(log, `${JSON.stringify({ op: "night-watch", args: { argv } })}\n`);
+  if (argv[1] === "status") {
+    const inc = (id, cls, status) => ({ id, key: id, class: cls, name: `Alert${id}`, severity: "critical", source: "prom", summary: "s", labels: {}, firstSeen: Date.now(), lastSeen: Date.now(), firing: true, status });
+    const incidents = { a: inc("aaaaaaaaaa", "wake", "paging"), b: inc("bbbbbbbbbb", "agent-confirm", "confirming") };
+    process.stdout.write(`${JSON.stringify({ v: 1, incidents, sources: { prom: { failures: 0, firing: 2 } }, morning: [], schedules: {}, heartbeat: Date.now(), ignored: 0 })}\n`);
+  } else if (argv[1] === "check" && readFileSync(argv[2], "utf8").includes("refuse-me")) {
+    process.stderr.write("wim night-watch: the config is refused\n");
+    process.exit(2);
+  } else process.stdout.write(`fake wim: night-watch ${argv[1]} done\n`);
+  process.exit(0);
 }
 const self = `${as}@laptop`;
 const start = Date.now();
