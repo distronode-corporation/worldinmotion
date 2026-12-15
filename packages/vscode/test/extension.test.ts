@@ -256,18 +256,23 @@ describe("activate", () => {
     fake.showEditors();
     await exchange();
     expect(store.unread).toBe(1);
+    // The status bar is drawn in batches (REDRAW_MS after a change), so each check of it waits for
+    // the draw that shows the store's count, never for a fixed time (#295). This one shows it
+    // unread, so the wait below for it read cannot pass on a bar that was never drawn with it.
+    const bar = (): string => fake.state.statusItems[0]!.text;
+    await waitFor(() => expect(bar()).toContain("$(mail) 1"));
     // The Activity view lists every message: shown, it reads them, and one that arrives while it
     // shows is read at once, without hiding and showing it again.
     const wv = fake.resolveWebview("worldinmotion.activity");
     expect(store.unread).toBe(0);
     await exchange();
     expect(store.unread).toBe(0);
-    // The status bar is drawn in batches (REDRAW_MS after a change), so it shows the read count
-    // once that draw has run: waited for, since a quick round trip can finish inside the batch (#295).
-    await waitFor(() => expect(fake.state.statusItems[0]!.text).not.toContain("$(mail)"));
+    // Read at once: the next draw shows no unread count, however quickly the round trip ended.
+    await waitFor(() => expect(bar()).not.toContain("$(mail)"));
     wv.setVisible(false);
     await exchange();
     expect(store.unread).toBe(1);
+    await waitFor(() => expect(bar()).toContain("$(mail) 1"));
     // A thread opened from the timeline as another local session sees it leaves it unread; as this
     // window's session sees it, it reads that peer's messages.
     wv.webview.receive({ type: "openThread", peer: "coder@buildbox", session: "reviewer@laptop" });
