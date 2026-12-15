@@ -2258,6 +2258,8 @@ async function decideOne(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
     ctx.io.out("Confirm it in the signer too: its dialog, or the terminal it runs in.");
     ctx.io.out(`The signer shows the code ${code}: confirm only if it does.`);
     const { decision, rules } = await requestPinning(signer, { mesh: (await files.loadConfig()).mesh, verdict: "approve", ids: [arg], code });
+    // No 1.x copy is kept here: the signer pins only a rule of its signed set, so the text it read,
+    // the only text this writes over, is a version 2 file already.
     await writeSignedChange(files.ciRulesPath, files.env, rules);
     const n = await decideHeld(files, arg, action, ctx.fsEnv, ctx.io.now, undefined, decision);
     if (n === 0) throw new SetupError(`no held message ${arg}`);
