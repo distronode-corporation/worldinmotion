@@ -30725,7 +30725,7 @@ var require_dist_cjs14 = __commonJS({
     var { createHash: createHash14, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
     var { promises } = __require("node:fs");
     var { homedir: homedir5 } = __require("node:os");
-    var { dirname: dirname14, join: join31 } = __require("node:path");
+    var { dirname: dirname15, join: join31 } = __require("node:path");
     var LoginCredentialsFetcher = class _LoginCredentialsFetcher {
       profileData;
       init;
@@ -30883,7 +30883,7 @@ var require_dist_cjs14 = __commonJS({
       }
       async saveToken(token) {
         const tokenFilePath = this.getTokenFilePath();
-        const directory = dirname14(tokenFilePath);
+        const directory = dirname15(tokenFilePath);
         try {
           await promises.mkdir(directory, { recursive: true });
         } catch (error64) {
@@ -42213,30 +42213,30 @@ var require_node_domexception = __commonJS({
 
 // ../../node_modules/fetch-blob/from.js
 import { statSync, createReadStream as createReadStream2, promises as fs7 } from "node:fs";
-import { basename as basename6 } from "node:path";
-var import_node_domexception, stat, blobFromSync, blobFrom, fileFrom, fileFromSync, fromBlob, fromFile, BlobDataItem;
+import { basename as basename7 } from "node:path";
+var import_node_domexception, stat2, blobFromSync, blobFrom, fileFrom, fileFromSync, fromBlob, fromFile, BlobDataItem;
 var init_from = __esm({
   "../../node_modules/fetch-blob/from.js"() {
     import_node_domexception = __toESM(require_node_domexception(), 1);
     init_file();
     init_fetch_blob();
-    ({ stat } = fs7);
+    ({ stat: stat2 } = fs7);
     blobFromSync = (path2, type) => fromBlob(statSync(path2), path2, type);
-    blobFrom = (path2, type) => stat(path2).then((stat3) => fromBlob(stat3, path2, type));
-    fileFrom = (path2, type) => stat(path2).then((stat3) => fromFile(stat3, path2, type));
+    blobFrom = (path2, type) => stat2(path2).then((stat4) => fromBlob(stat4, path2, type));
+    fileFrom = (path2, type) => stat2(path2).then((stat4) => fromFile(stat4, path2, type));
     fileFromSync = (path2, type) => fromFile(statSync(path2), path2, type);
-    fromBlob = (stat3, path2, type = "") => new fetch_blob_default([new BlobDataItem({
+    fromBlob = (stat4, path2, type = "") => new fetch_blob_default([new BlobDataItem({
       path: path2,
-      size: stat3.size,
-      lastModified: stat3.mtimeMs,
+      size: stat4.size,
+      lastModified: stat4.mtimeMs,
       start: 0
     })], { type });
-    fromFile = (stat3, path2, type = "") => new file_default([new BlobDataItem({
+    fromFile = (stat4, path2, type = "") => new file_default([new BlobDataItem({
       path: path2,
-      size: stat3.size,
-      lastModified: stat3.mtimeMs,
+      size: stat4.size,
+      lastModified: stat4.mtimeMs,
       start: 0
-    })], basename6(path2), { type, lastModified: stat3.mtimeMs });
+    })], basename7(path2), { type, lastModified: stat4.mtimeMs });
     BlobDataItem = class _BlobDataItem {
       #path;
       #start;
@@ -42259,7 +42259,7 @@ var init_from = __esm({
         });
       }
       async *stream() {
-        const { mtimeMs } = await stat(this.#path);
+        const { mtimeMs } = await stat2(this.#path);
         if (mtimeMs > this.lastModified) {
           throw new import_node_domexception.default("The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.", "NotReadableError");
         }
@@ -93669,8 +93669,8 @@ function abortableSleep(signal, setTimer = setTimeout, clearTimer = clearTimeout
 
 // ../nightwatch/src/local.ts
 import { createHmac as createHmac3, randomBytes as randomBytes7, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
-import { lstat as lstat2, unlink } from "node:fs/promises";
-import { join as join2 } from "node:path";
+import { lstat as lstat2, stat, unlink } from "node:fs/promises";
+import { dirname as dirname3, join as join2 } from "node:path";
 
 // ../nightwatch/src/files.ts
 import { randomBytes as randomBytes5 } from "node:crypto";
@@ -93741,9 +93741,9 @@ async function remove(path2) {
 import { randomBytes as randomBytes6 } from "node:crypto";
 import { link as link2, lstat, open as open3 } from "node:fs/promises";
 import { basename, dirname as dirname2, join } from "node:path";
-async function stateDirProblem(dir, uid, stat3 = lstat) {
+async function stateDirProblem(dir, uid, stat4 = lstat) {
   await privateDir(dir);
-  return dirProblem(await stat3(dir), uid);
+  return dirProblem(await stat4(dir), uid);
 }
 function dirProblem(st, uid) {
   if (!st.isDirectory()) return "it is not a directory (a link is refused too)";
@@ -93836,8 +93836,8 @@ var Incident = external_exports.strictObject({
   autoListed: external_exports.boolean().optional(),
   /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
   escalated: external_exports.literal(true).optional(),
-  /** When the decision that last escalated it was made: the same decision read again changes nothing. */
-  escalatedAt: external_exports.number().optional(),
+  /** The name of the decision file that last escalated it: that file read again changes nothing. */
+  escalation: external_exports.string().optional(),
   /** Who closed it, and how: "phone", "person", "agent". */
   by: external_exports.string().optional(),
   since: external_exports.number().optional(),
@@ -93923,12 +93923,18 @@ async function writeDecision(dir, d5) {
 `);
 }
 var DECISION_MAX_BYTES = 4096;
-async function readDecisions(dir) {
+async function readDecisions(dir, read = readRegular) {
   const got = { decisions: [], problems: [], stuck: [], spent: [] };
   for (const n3 of await names(join(dir, "decisions"))) {
     if (!n3.endsWith(".json")) continue;
     const path2 = join(dir, "decisions", n3);
-    const text2 = await readRegular(path2, DECISION_MAX_BYTES);
+    let text2;
+    try {
+      text2 = await read(path2, DECISION_MAX_BYTES);
+    } catch (error64) {
+      got.stuck.push(`decision ${n3} could not be read (${error64.message}); left as it is`);
+      continue;
+    }
     if (text2 === false) {
       got.stuck.push(`decision ${n3} is not a small plain file; left as it is`);
       continue;
@@ -93937,7 +93943,7 @@ async function readDecisions(dir) {
     const parsed2 = json4.ok ? Decision.safeParse(json4.value) : void 0;
     if (parsed2?.success === true) got.decisions.push({ file: path2, decision: parsed2.data });
     else {
-      got.problems.push(`decision ${n3} does not parse; removed`);
+      got.problems.push(`decision ${n3} does not parse; removing it`);
       got.spent.push(path2);
     }
   }
@@ -94107,15 +94113,28 @@ async function readSeen(dir, now) {
   for (const [id3, at] of Object.entries(json4.value)) if (DropId.safeParse(id3).success && typeof at === "number" && now - at <= SEEN_KEEP_MS) seen[id3] = at;
   return seen;
 }
-async function grantDirProblem(dir, uid, stat3 = lstat2) {
+async function grantDirProblem(dir, uid, lstatOf = lstat2, statOf2 = stat) {
   let st;
   try {
-    st = await stat3(dir);
+    st = await lstatOf(dir);
   } catch (error64) {
     if (error64.code === "ENOENT") return void 0;
     throw error64;
   }
-  return dirProblem(st, uid);
+  const own2 = dirProblem(st, uid);
+  if (own2 !== void 0) return own2;
+  for (const up of [dirname3(dir), dirname3(dirname3(dir))]) {
+    const problem2 = ancestorProblem(await statOf2(up), uid);
+    if (problem2 !== void 0) return `${up} above it: ${problem2}`;
+  }
+  return void 0;
+}
+function ancestorProblem(st, uid) {
+  if (!st.isDirectory()) return "it is not a directory";
+  if (uid === void 0) return void 0;
+  if (st.uid !== uid) return `it is owned by uid ${st.uid}, not by you (${uid})`;
+  if ((st.mode & 18) !== 0) return `group or others can write it (mode ${(st.mode & 511).toString(8)}): run chmod go-w on it`;
+  return void 0;
 }
 async function takeDrops(dir, name, now, spool, random = randomBytes7, pid = process.pid, alive = pidAlive) {
   const all = await names(join2(dir, "in"));
@@ -94660,6 +94679,7 @@ function systemdUnit(argv) {
 
 // ../nightwatch/src/watch.ts
 import { createHash as createHash6 } from "node:crypto";
+import { basename as basename2 } from "node:path";
 
 // ../nightwatch/src/clock.ts
 function localTime(ms, timeZone) {
@@ -95214,14 +95234,13 @@ var Watcher = class {
   async applyDecisions(now) {
     if (this.d.phone === void 0) return [];
     const { decisions, problems, stuck, spent } = await readDecisions(this.d.stateDir);
-    for (const p3 of problems) this.d.log(p3);
-    this.logStuck(stuck);
+    this.logStuck([...problems, ...stuck]);
     const acted = [...spent];
     for (const { file: file2, decision } of decisions) {
       acted.push(file2);
       if (this.actedOn.has(file2)) continue;
       this.actedOn.add(file2);
-      this.decide(decision, now);
+      this.decide(decision, now, basename2(file2));
     }
     return acted;
   }
@@ -95233,16 +95252,17 @@ var Watcher = class {
       this.d.log(p3);
     }
   }
-  decide(d5, now) {
+  /** Acts on decision `d`, read from the decision file named `file`. */
+  decide(d5, now, file2) {
     const inc = Object.values(this.state.incidents).find((i6) => i6.id === d5.id);
     const say = (msg) => this.d.log(`decision ${d5.action} ${d5.id} by ${d5.by}: ${msg}`);
     if (inc === void 0) return say("no such incident");
     if (inc.class === "wake") return say("ignored: a wake stops only by the key press on the call");
+    if (d5.action === "escalate" && inc.escalation === file2) return say("already acted on");
     if (d5.action === "escalate" && d5.by === "person" && (CLOSED.has(inc.status) || inc.status === "paged")) {
-      if (inc.escalatedAt !== void 0 && d5.at <= inc.escalatedAt) return say("already acted on");
       say(`was ${inc.status}; paging now`);
       inc.escalated = true;
-      inc.escalatedAt = d5.at;
+      inc.escalation = file2;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (CLOSED.has(inc.status)) return say(`already ${inc.status}`);
@@ -95250,7 +95270,7 @@ var Watcher = class {
       if (inc.status === "paging" || inc.status === "paged") return say("already paged");
       say("paging now");
       inc.escalated = true;
-      inc.escalatedAt = d5.at;
+      inc.escalation = file2;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (d5.by === "agent") {
@@ -95753,7 +95773,7 @@ function units(configPath2, flags, deps) {
 import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs6 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { basename as basename5, join as join14, resolve as resolve2 } from "node:path";
+import { basename as basename6, join as join14, resolve as resolve2 } from "node:path";
 
 // src/breaker.ts
 var HOUR2 = 36e5;
@@ -96014,11 +96034,11 @@ function releasedNotice(peer, p3, released, kept, why) {
 }
 
 // src/cards.ts
-import { basename as basename2, dirname as dirname4, isAbsolute as isAbsolute2, join as join3, resolve } from "node:path";
+import { basename as basename3, dirname as dirname5, isAbsolute as isAbsolute2, join as join3, resolve } from "node:path";
 
 // src/fsx.ts
 import { constants as constants2, promises as fs } from "node:fs";
-import { dirname as dirname3 } from "node:path";
+import { dirname as dirname4 } from "node:path";
 
 // src/platform.ts
 import { posix, win32 } from "node:path";
@@ -96137,7 +96157,7 @@ async function inDir(path2, create2) {
   } catch (error64) {
     if (code(error64) !== "ENOENT") throw error64;
   }
-  await ensureDir(dirname3(path2));
+  await ensureDir(dirname4(path2));
   return create2();
 }
 async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384) {
@@ -96334,7 +96354,7 @@ async function create(path2, env4) {
   }
 }
 async function withLock(lockPath, fn, env4 = realFsEnv, timeoutMs = 1e4) {
-  await ensureDir(dirname3(lockPath));
+  await ensureDir(dirname4(lockPath));
   const started2 = Date.now();
   while (!await create(lockPath, env4)) {
     if (await contend(lockPath, env4, false) === "retry") continue;
@@ -96348,7 +96368,7 @@ async function withLock(lockPath, fn, env4 = realFsEnv, timeoutMs = 1e4) {
   }
 }
 async function claimLock(lockPath, env4 = realFsEnv) {
-  await ensureDir(dirname3(lockPath));
+  await ensureDir(dirname4(lockPath));
   while (!await create(lockPath, env4)) {
     const state2 = await contend(lockPath, env4, true);
     if (state2 === "mine") return true;
@@ -96392,14 +96412,14 @@ async function readBranch(cwd) {
       if (ref2 !== null) return ref2[1].slice(0, CARD_LIMITS.branch);
       return /^[0-9a-f]{7,64}$/.test(text2) ? `detached ${text2.slice(0, 12)}` : void 0;
     }
-    const up = dirname4(dir);
+    const up = dirname5(dir);
     if (up === dir) return void 0;
     dir = up;
   }
 }
 async function cardFor(cwd, full, home2) {
   const branch = await readBranch(cwd);
-  const shown3 = full ? cwd : basename2(resolve(cwd));
+  const shown3 = full ? cwd : basename3(resolve(cwd));
   return { ...resolve(cwd) === resolve(home2) ? {} : { cwd: shown3.slice(0, CARD_LIMITS.cwd) }, ...branch === void 0 ? {} : { branch } };
 }
 function sameCard(a5, b5) {
@@ -96722,7 +96742,7 @@ function noticeId(raw) {
 
 // src/files.ts
 import { promises as fs2 } from "node:fs";
-import { basename as basename3, extname, isAbsolute as isAbsolute3, join as join4, relative } from "node:path";
+import { basename as basename4, extname, isAbsolute as isAbsolute3, join as join4, relative } from "node:path";
 function safeFileName(id3, name) {
   const reduced = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+/, "").slice(0, 80);
   return `${id3}-${reduced === "" ? "file" : reduced}`;
@@ -96784,7 +96804,7 @@ function unsendable(path2, wimHome, userHome, envDirs = []) {
   if (inside(wimHome, path2)) return "it is in the worldinmotion state directory";
   for (const d5 of CREDENTIAL_DIRS) if (inside(join4(userHome, d5), path2)) return `it is under ~/${d5}, which holds credentials`;
   for (const d5 of envDirs) if (inside(d5.dir, path2)) return `it is under ${d5.label}, which holds credentials`;
-  const name = basename3(path2).toLowerCase();
+  const name = basename4(path2).toLowerCase();
   if (name === ".env" || name.startsWith(".env.")) return "it is an environment file";
   if (name.endsWith(".pem") || name.endsWith(".key") || name.endsWith(".p12") || name.endsWith(".pfx")) return "it looks like a key or certificate file";
   if (/^id_[a-z0-9_-]+$/.test(name) || /^id_[a-z0-9_-]+\.pub$/.test(name)) return "it looks like an SSH key";
@@ -96822,9 +96842,9 @@ function settingsPath(root5) {
 async function agentEndpoint(root5, env4, create2) {
   const dir = agentDir(root5);
   if (create2) await ensureDir(dir);
-  let stat3;
+  let stat4;
   try {
-    stat3 = await fs3.lstat(dir);
+    stat4 = await fs3.lstat(dir);
   } catch {
     return void 0;
   }
@@ -96833,7 +96853,7 @@ async function agentEndpoint(root5, env4, create2) {
   const endpoint2 = agentEndpointFor(dir, env4.platform, token);
   const tooLong = endpointProblem(endpoint2, env4.platform);
   if (tooLong !== void 0) throw new SetupError(tooLong);
-  const problem2 = agentDirProblem({ mode: stat3.mode, uid: stat3.uid, isDirectory: stat3.isDirectory(), isSymlink: stat3.isSymbolicLink() }, env4.platform, env4.uid);
+  const problem2 = agentDirProblem({ mode: stat4.mode, uid: stat4.uid, isDirectory: stat4.isDirectory(), isSymlink: stat4.isSymbolicLink() }, env4.platform, env4.uid);
   if (problem2 !== void 0) throw new SetupError(`refusing to use ${dir}: ${problem2}`);
   return endpoint2;
 }
@@ -97519,7 +97539,7 @@ function policyNow(item, config2, inRoster) {
 
 // src/history.ts
 import { promises as fs4 } from "node:fs";
-import { basename as basename4, dirname as dirname5, join as join7 } from "node:path";
+import { basename as basename5, dirname as dirname6, join as join7 } from "node:path";
 function directOf(e6) {
   return e6.direct === true ? { direct: true } : {};
 }
@@ -97588,18 +97608,18 @@ var History = class {
 `, { mode: 384 }));
   }
   rotated() {
-    const stem = basename4(this.path, ".jsonl");
-    return listDir(dirname5(this.path)).then(
+    const stem = basename5(this.path, ".jsonl");
+    return listDir(dirname6(this.path)).then(
       (names2) => names2.filter((n3) => n3.startsWith(`${stem}-`) && n3.endsWith(".jsonl")).sort()
     );
   }
   async rotate() {
     const now = this.now();
-    const stem = basename4(this.path, ".jsonl");
-    await fs4.rename(this.path, join7(dirname5(this.path), `${stem}-${ulid3(now)}.jsonl`));
+    const stem = basename5(this.path, ".jsonl");
+    await fs4.rename(this.path, join7(dirname6(this.path), `${stem}-${ulid3(now)}.jsonl`));
     for (const name of await this.rotated()) {
       const id3 = name.slice(stem.length + 1, -6);
-      if (!isUlid(id3) || ulidTime(id3) < now - KEEP_MS) await removeFile(join7(dirname5(this.path), name));
+      if (!isUlid(id3) || ulidTime(id3) < now - KEEP_MS) await removeFile(join7(dirname6(this.path), name));
     }
   }
   /**
@@ -97668,7 +97688,7 @@ var History = class {
   }
   /** Visits entries (and receipts, to `receipt`) newest first, damaged lines skipped, until `visit` returns true. */
   async scan(visit3, receipt = () => void 0) {
-    const files = [...(await this.rotated()).map((n3) => join7(dirname5(this.path), n3)), this.path];
+    const files = [...(await this.rotated()).map((n3) => join7(dirname6(this.path), n3)), this.path];
     for (const file2 of files.reverse()) {
       const lines = (await readText(file2) ?? "").split("\n").filter((l3) => l3 !== "").reverse();
       if (visitLines(lines, visit3, receipt)) return;
@@ -98771,7 +98791,7 @@ async function unsignedMarks(mesh, env4) {
 
 // src/legacyboxes.ts
 import { promises as fs5 } from "node:fs";
-import { dirname as dirname6, join as join12 } from "node:path";
+import { dirname as dirname7, join as join12 } from "node:path";
 var LEGACY_BOXES_FILE = "legacy-boxes";
 var LEGACY_DROPPED_FILE = "legacy-boxes-dropped";
 var MAX_BYTES = 16;
@@ -98795,7 +98815,7 @@ function setLegacyBoxes(path2, refuse2, env4) {
   return writeAtomic2(path2, refuse2 ? "refuse\n" : "accept\n", env4);
 }
 function droppedPath(settingPath) {
-  return join12(dirname6(settingPath), LEGACY_DROPPED_FILE);
+  return join12(dirname7(settingPath), LEGACY_DROPPED_FILE);
 }
 async function droppedCount(path2) {
   const n3 = Number(await readText(path2) ?? "0");
@@ -102819,9 +102839,9 @@ ${frameEntry(entry)}`);
     if (handle === void 0) throw new ClientError(`not a regular file: ${path2}`, "not_found");
     let bytes3;
     try {
-      const stat3 = await handle.stat();
-      if (!stat3.isFile()) throw new ClientError(`not a regular file: ${path2}`, "not_found");
-      if (stat3.size > LIMITS.blobFileBytes) throw new ClientError(`the file is over ${LIMITS.blobFileBytes / 1024 / 1024} MiB`, "too_large");
+      const stat4 = await handle.stat();
+      if (!stat4.isFile()) throw new ClientError(`not a regular file: ${path2}`, "not_found");
+      if (stat4.size > LIMITS.blobFileBytes) throw new ClientError(`the file is over ${LIMITS.blobFileBytes / 1024 / 1024} MiB`, "too_large");
       bytes3 = new Uint8Array(await handle.readFile());
     } finally {
       await handle.close();
@@ -102840,7 +102860,7 @@ ${frameEntry(entry)}`);
     }
     const file2 = {
       blob: sealed.blob,
-      name: wireFileName(basename5(full)),
+      name: wireFileName(basename6(full)),
       size: sealed.size,
       mime: mimeFor(full),
       key: sealed.key,
@@ -130801,7 +130821,7 @@ function connectionRefused(err) {
 // ../bot/src/budget.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { mkdir as mkdir2, readFile as readFile6, rename as rename2, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname as dirname7 } from "node:path";
+import { dirname as dirname8 } from "node:path";
 var Ledger = external_exports.object({
   v: external_exports.literal(1),
   days: external_exports.record(
@@ -130935,7 +130955,7 @@ var Budget = class _Budget {
       if (key3 < oldest) delete this.ledger.days[key3];
     }
     const path2 = this.options.path;
-    await mkdir2(dirname7(path2), { recursive: true, mode: 448 });
+    await mkdir2(dirname8(path2), { recursive: true, mode: 448 });
     const tmp = `${path2}.${randomUUID3()}.tmp`;
     await writeFile2(tmp, `${JSON.stringify(this.ledger, null, 2)}
 `, { mode: 384 });
@@ -131629,7 +131649,7 @@ var HttpClient = class {
 // ../ci/src/state.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { mkdir as mkdir3, readFile as readFile7, rename as rename3, writeFile as writeFile3 } from "node:fs/promises";
-import { dirname as dirname8 } from "node:path";
+import { dirname as dirname9 } from "node:path";
 var KEEP_MS2 = 7 * 24 * 36e5;
 var Child = external_exports.strictObject({ name: external_exports.string(), phase: external_exports.string() });
 var Pipeline = external_exports.strictObject({
@@ -131716,7 +131736,7 @@ var StateStore = class _StateStore {
   }
   async write() {
     this.prune();
-    await mkdir3(dirname8(this.path), { recursive: true, mode: 448 });
+    await mkdir3(dirname9(this.path), { recursive: true, mode: 448 });
     const tmp = `${this.path}.${randomUUID4()}.tmp`;
     await writeFile3(tmp, `${JSON.stringify(this.data, null, 2)}
 `, { mode: 384 });
@@ -132196,7 +132216,7 @@ async function runCi(config2, io, deps = {}) {
 
 // src/cli.ts
 import { promises as fs22 } from "node:fs";
-import { basename as basename8, join as pathJoin, resolve as pathResolve } from "node:path";
+import { basename as basename9, join as pathJoin, resolve as pathResolve } from "node:path";
 
 // src/admin.ts
 import { rm as rm2 } from "node:fs/promises";
@@ -135699,9 +135719,9 @@ async function agentAncestor(d5, levels = 32) {
   }
   return void 0;
 }
-function controllingTerminal(stat3, rdev) {
-  const close = stat3.lastIndexOf(")");
-  const tty = Number(stat3.slice(close + 2).split(" ")[4]);
+function controllingTerminal(stat4, rdev) {
+  const close = stat4.lastIndexOf(")");
+  const tty = Number(stat4.slice(close + 2).split(" ")[4]);
   if (close < 0 || !Number.isSafeInteger(tty) || tty === 0) return "this signer has no controlling terminal";
   return tty === rdev ? void 0 : "this signer's input is not its controlling terminal";
 }
@@ -137159,14 +137179,14 @@ var AgentServer = class {
 // src/autostart.ts
 import { spawn as nodeSpawn } from "node:child_process";
 import { promises as fs14 } from "node:fs";
-import { dirname as dirname9 } from "node:path";
-function realToolTrust(platform2, stat3 = fs14.stat) {
+import { dirname as dirname10 } from "node:path";
+function realToolTrust(platform2, stat4 = fs14.stat) {
   return async (path2) => {
     if (platform2 === "win32") return "ok";
-    for (const p3 of [path2, dirname9(path2)]) {
+    for (const p3 of [path2, dirname10(path2)]) {
       let st;
       try {
-        st = await stat3(p3);
+        st = await stat4(p3);
       } catch (error64) {
         const code2 = error64.code;
         if (p3 === path2 && code2 === "ENOENT") return "missing";
@@ -138432,7 +138452,7 @@ function parseProfile(text2, allowed, fallback2) {
 
 // ../agent/src/limits.ts
 import { mkdir as mkdir4, readFile as readFile8, rename as rename4, writeFile as writeFile4 } from "node:fs/promises";
-import { dirname as dirname10 } from "node:path";
+import { dirname as dirname11 } from "node:path";
 var HOUR_MS2 = 36e5;
 var RateLimit = class {
   seen = /* @__PURE__ */ new Map();
@@ -138521,7 +138541,7 @@ var DailyLedger = class _DailyLedger {
     await this.save();
   }
   async save() {
-    await mkdir4(dirname10(this.path), { recursive: true });
+    await mkdir4(dirname11(this.path), { recursive: true });
     const tmp = `${this.path}.${process.pid}.tmp`;
     await writeFile4(tmp, `${JSON.stringify({ day: this.day, jobs: this.jobs })}
 `, { mode: 384 });
@@ -140135,7 +140155,7 @@ async function privilegedMain(argv, env4, self2, deps) {
 import { execFile as execFile4, spawn } from "node:child_process";
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { constants as constants4, promises as fs15 } from "node:fs";
-import { dirname as dirname11 } from "node:path";
+import { dirname as dirname12 } from "node:path";
 
 // ../agent/src/privileged/jobscope.ts
 import { execFile as execFile3, execFileSync, spawn as nodeSpawn5 } from "node:child_process";
@@ -140356,7 +140376,7 @@ async function codeProblem(paths) {
     for (; ; ) {
       const st = await fs15.lstat(at);
       if (st.uid !== 0 || (st.mode & 18) !== 0) return `${at} is not root's alone`;
-      const up = dirname11(at);
+      const up = dirname12(at);
       if (up === at) break;
       at = up;
     }
@@ -140593,7 +140613,7 @@ async function runnerMain(argv, io) {
 
 // ../agent/src/kit.ts
 import { constants as constants5, promises as fs16 } from "node:fs";
-import { dirname as dirname12, join as join26 } from "node:path";
+import { dirname as dirname13, join as join26 } from "node:path";
 var KIT_ENTRIES = ["deploy", "docs/deploy.md", "docs/privileged-runner.md"];
 async function findKit(candidates) {
   for (const root5 of candidates) {
@@ -140614,7 +140634,7 @@ async function copyKit(from, to) {
       return;
     }
     const dst = join26(to, rel);
-    await fs16.mkdir(dirname12(dst), { recursive: true });
+    await fs16.mkdir(dirname13(dst), { recursive: true });
     await fs16.copyFile(src, dst, constants5.COPYFILE_EXCL);
     await fs16.chmod(dst, st.mode & 511);
     written2.push(rel);
@@ -140628,7 +140648,7 @@ import { fileURLToPath } from "node:url";
 import { constants as constants6, promises as fs17, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
-import { delimiter, dirname as dirname13, isAbsolute as isAbsolute5, join as join27, resolve as resolve3 } from "node:path";
+import { delimiter, dirname as dirname14, isAbsolute as isAbsolute5, join as join27, resolve as resolve3 } from "node:path";
 var WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
   wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
   wim agent run --once <config> (one runner request, as JSON, on stdin)
@@ -140722,7 +140742,7 @@ async function init(c5, path2) {
   if (await exists(path2)) throw new SetupError(`${path2} exists: edit it, or remove it first`);
   const { device, files } = await c5.mesh();
   const roster = (await RosterBook.open(files)).current.devices.map((d5) => ({ id: d5.id, name: d5.name, sign: d5.sign, box: d5.box }));
-  const dir = dirname13(resolve3(c5.cwd, path2));
+  const dir = dirname14(resolve3(c5.cwd, path2));
   const room = value2(c5, "room");
   const wakeFile = value2(c5, "wake-file");
   const o3 = {
@@ -140809,7 +140829,7 @@ async function which(command5, path2) {
 function sdkFrom(from) {
   try {
     const entry = createRequire(from).resolve("@anthropic-ai/claude-agent-sdk");
-    const pkg = JSON.parse(readFileSync2(join27(dirname13(entry), "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync2(join27(dirname14(entry), "package.json"), "utf8"));
     return { version: typeof pkg.version === "string" ? pkg.version : "(unknown version)" };
   } catch {
     return void 0;
@@ -151870,7 +151890,7 @@ async function mcp(ctx) {
   const envKind = ctx.env["WIM_KIND"];
   const envName2 = ctx.env["WIM_NAME"];
   const kind = flagKind ?? (isName(envKind) ? envKind : "mcp");
-  const name = isName(envName2) ? envName2 : toName(basename8(ctx.io.cwd), "agent");
+  const name = isName(envName2) ? envName2 : toName(basename9(ctx.io.cwd), "agent");
   const attempt = async () => {
     try {
       return { session: await ctx.sessionOptions(name, kind, true) };

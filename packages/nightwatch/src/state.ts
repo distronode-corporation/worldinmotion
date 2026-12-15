@@ -148,8 +148,8 @@ const Incident = z.strictObject({
   autoListed: z.boolean().optional(),
   /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
   escalated: z.literal(true).optional(),
-  /** When the decision that last escalated it was made: the same decision read again changes nothing. */
-  escalatedAt: z.number().optional(),
+  /** The name of the decision file that last escalated it: that file read again changes nothing. */
+  escalation: z.string().optional(),
   /** Who closed it, and how: "phone", "person", "agent". */
   by: z.string().optional(),
   since: z.number().optional(),
@@ -279,14 +279,21 @@ export type DecisionsRead = { decisions: Array<{ file: string; decision: Decisio
  * (`removeDecisions`) once the state that records its effect is saved, so a run that stops in
  * between reads it again. Each is read as a small plain file, never through a link and never
  * waiting on a FIFO. One that does not parse is reported, and listed in `spent` for removal; one
- * that is not a small plain file is reported in `stuck` and left.
+ * that is not a small plain file, or cannot be read, is reported in `stuck` and left.
  */
-export async function readDecisions(dir: string): Promise<DecisionsRead> {
+export async function readDecisions(dir: string, read: (path: string, max: number) => Promise<string | undefined | false> = readRegular): Promise<DecisionsRead> {
   const got: DecisionsRead = { decisions: [], problems: [], stuck: [], spent: [] };
   for (const n of await names(join(dir, "decisions"))) {
     if (!n.endsWith(".json")) continue;
     const path = join(dir, "decisions", n);
-    const text = await readRegular(path, DECISION_MAX_BYTES);
+    let text: string | undefined | false;
+    try {
+      text = await read(path, DECISION_MAX_BYTES);
+    } catch (error) {
+      // A read that fails part way (an I/O error) costs only this file, never the decisions after it.
+      got.stuck.push(`decision ${n} could not be read (${(error as Error).message}); left as it is`);
+      continue;
+    }
     if (text === false) {
       got.stuck.push(`decision ${n} is not a small plain file; left as it is`);
       continue;
@@ -296,7 +303,7 @@ export async function readDecisions(dir: string): Promise<DecisionsRead> {
     const parsed = json.ok ? Decision.safeParse(json.value) : undefined;
     if (parsed?.success === true) got.decisions.push({ file: path, decision: parsed.data });
     else {
-      got.problems.push(`decision ${n} does not parse; removed`);
+      got.problems.push(`decision ${n} does not parse; removing it`);
       got.spent.push(path);
     }
   }

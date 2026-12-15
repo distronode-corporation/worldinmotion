@@ -80,7 +80,7 @@ describe("a session takes night watch drops", () => {
     open.push(s);
     const dir = watchDir(d.home.meshDir(mesh), "oncall");
     // A plain file where the directory goes: refused on every platform (owner and mode are checked where they govern access).
-    mkdirSync(dirname(dir), { recursive: true });
+    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
     writeFileSync(dir, "x");
     await pass(s);
     await pass(s);

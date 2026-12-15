@@ -119,11 +119,6 @@ Windows owner and mode are not checked.
 - **`prometheus`**: Prometheus's `/api/v1/alerts` (or a Grafana data source proxy in front of it).
   Alerts in state `firing` count; `pending` ones do not. `summary` comes from the annotations, the
   value and start time from the answer.
-
-A polled source (`prometheus` or `http-json`) reads at most 500 firing alerts per answer (the
-source's `requireAlert` first). An answer with more raises `NightWatchSourceOverCapacity` for that
-source, always a wake, since a wake could be among the alerts not read; and an alert missing from
-such an answer is not counted as cleared.
 - **`http-json`**: any JSON API. `items` is a JSON pointer to the list of firing alerts, and each
   of `fields` a pointer inside one item; `id` and `name` are required.
 - **`alertmanager-webhook`**: a listener for Alertmanager's webhook (version 4) or Grafana's
@@ -148,6 +143,11 @@ A polled source can also name a `requireAlert`: an alert that always fires, such
 `Watchdog`. An answer without it counts as a failed poll, so a Prometheus that stopped evaluating
 its rules goes down instead of reading as all clear. A rule can still `ignore` that alert itself.
 Without `requireAlert`, an empty answer is trusted.
+
+A polled source (`prometheus` or `http-json`) reads at most 500 firing alerts per answer (the
+source's `requireAlert` first). An answer with more raises `NightWatchSourceOverCapacity` for that
+source, always a wake, since a wake could be among the alerts not read; and an alert missing from
+such an answer is not counted as cleared.
 
 Every value from a source is folded to one line and cut (labels to 128 characters, at most 32 of
 them, a summary to 300). Labels a matcher reads are `alertname`, `severity`, `source` (the source's

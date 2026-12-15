@@ -983,7 +983,7 @@ describe("Watcher: decisions", () => {
     writeFileSync(`${h.dir}/decisions/bad.json`, "{");
     await h.pass();
     expect(h.lines).toContain(`decision escalate ${id} by agent: paging now`);
-    expect(h.lines).toContain("decision bad.json does not parse; removed");
+    expect(h.lines).toContain("decision bad.json does not parse; removing it");
     expect(h.provider.sms).toHaveLength(1);
     // Escalated as a wake: a text, then a call answered with the key.
     expect(h.incident("Api")).toMatchObject({ status: "acked", by: "phone" });
@@ -1492,17 +1492,21 @@ describe("Watcher: what an attempt still owns, and answers cut short", () => {
     h.fire([{ alertname: "Disk" }]);
     await h.pass();
     const id = h.incident("Disk").id;
-    const decision: Decision = { v: 1, action: "escalate", id, by: "person", at: h.clock.t };
-    await writeDecision(h.dir, decision);
+    // The run saves its effect but stops before the file is removed (a removal that does nothing here).
+    (h.w as unknown as { d: { removeDecisions: (f: readonly string[]) => Promise<string[]> } }).d.removeDecisions = () => Promise.resolve([]);
+    await h.decide({ action: "escalate", id, by: "person" });
     h.advance(5_000);
     await h.pass();
     expect(h.provider.calls).toHaveLength(2);
-    // The same decision again, as after a stop between the save and the removal: nothing pages.
-    await writeDecision(h.dir, decision);
-    h.advance(5_000);
-    await h.pass();
-    expect(h.lines).toContain(`decision escalate ${id} by person: already acted on`);
-    expect(h.provider.calls).toHaveLength(2);
+    expect(readdirSync(join(h.dir, "decisions"))).toHaveLength(1);
+    // The next run reads the same file again: nothing pages, whatever the incident's status.
+    const { state } = await readState(h.dir);
+    const next = harness({ dir: h.dir, state, noSession: true, config });
+    next.fire([{ alertname: "Disk" }]);
+    await next.pass();
+    expect(next.lines).toContain(`decision escalate ${id} by person: already acted on`);
+    expect(next.provider.calls).toHaveLength(0);
+    expect(readdirSync(join(h.dir, "decisions"))).toEqual([]);
     // A file this run acted on that could not be removed is not acted on again, and is logged once.
     const stuck = harness({ noSession: true, scenarios: [[NO_ANSWER]], config });
     (stuck.w as unknown as { d: { removeDecisions: (f: readonly string[]) => Promise<string[]> } }).d.removeDecisions = (f) => Promise.resolve(f.map(() => "decision x.json could not be removed (EPERM); left as it is"));
@@ -1517,6 +1521,46 @@ describe("Watcher: what an attempt still owns, and answers cut short", () => {
     expect(stuck.lines.filter((l) => l === "decision x.json could not be removed (EPERM); left as it is")).toHaveLength(1);
   });
 
+  it("pages for a person's new escalate even after the clock was set back past the last one", async () => {
+    const config = { phone: { call: { attempts: 1, finalSms: false } }, classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } };
+    const h = harness({ noSession: true, scenarios: [[NO_ANSWER], [NO_ANSWER], [PRESSED]], config });
+    h.fire([{ alertname: "Disk" }]);
+    await h.pass();
+    const id = h.incident("Disk").id;
+    await h.decide({ action: "escalate", id, by: "person" });
+    h.advance(5_000);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(2);
+    // The clock goes back a minute: the person's next escalate is earlier by the clock, and still new.
+    h.advance(-60_000);
+    await h.decide({ action: "escalate", id, by: "person" });
+    h.advance(5_000);
+    await h.pass();
+    expect(h.lines.filter((l) => l === `decision escalate ${id} by person: was paged; paging now`)).toHaveLength(2);
+    expect(h.provider.calls).toHaveLength(3);
+  });
+
+  it("pages once for an escalate read again after a restart in the middle of its page", async () => {
+    const config = { phone: { call: { attempts: 1, finalSms: false } }, classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } };
+    const first = harness({ noSession: true, scenarios: [[NO_ANSWER], [NO_ANSWER]], config });
+    first.fire([{ alertname: "Disk" }]);
+    await first.pass();
+    const inc = first.incident("Disk");
+    (first.w as unknown as { d: { removeDecisions: (f: readonly string[]) => Promise<string[]> } }).d.removeDecisions = () => Promise.resolve([]);
+    await first.decide({ action: "escalate", id: inc.id, by: "person" });
+    first.advance(5_000);
+    await first.pass();
+    // As if saved mid-page, with the file still there: the restart pages the unfinished incident
+    // once, and the escalate read again adds nothing.
+    const state = structuredClone(first.w.state);
+    state.incidents[inc.key] = { ...state.incidents[inc.key]!, status: "paging" };
+    const next = harness({ dir: first.dir, state, noSession: true, scenarios: [[PRESSED]], config });
+    next.fire([{ alertname: "Disk" }]);
+    await next.pass();
+    expect(next.lines).toContain(`decision escalate ${inc.id} by person: already acted on`);
+    expect(next.provider.calls).toHaveLength(1);
+  });
+
   it("logs a decision file that cannot be taken once, however many passes meet it", async () => {
     const h = harness();
     const { mkdirSync } = await import("node:fs");
@@ -1525,6 +1569,16 @@ describe("Watcher: what an attempt still owns, and answers cut short", () => {
     h.advance(15_000);
     await h.pass();
     expect(h.lines.filter((l) => l === "decision stuck.json is not a small plain file; left as it is")).toHaveLength(1);
+    // One that does not parse and cannot be removed is said once too, and never said to be removed.
+    const g = harness();
+    (g.w as unknown as { d: { removeDecisions: (f: readonly string[]) => Promise<string[]> } }).d.removeDecisions = () => Promise.resolve([]);
+    mkdirSync(`${g.dir}/decisions`, { recursive: true });
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(`${g.dir}/decisions/bad.json`, "{");
+    await g.pass();
+    g.advance(15_000);
+    await g.pass();
+    expect(g.lines.filter((l) => l.startsWith("decision bad.json"))).toEqual(["decision bad.json does not parse; removing it"]);
   });
 
   it("keeps a source's own down alert apart from a real alert with the same name and labels", async () => {

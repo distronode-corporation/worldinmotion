@@ -8,6 +8,7 @@ import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { emptyState, expandHome, logSalt, pidAlive, readConfigFile, stateDirProblem, readDecisions, readState, releaseLock, removeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
+import { readRegular } from "../src/files.ts";
 import { scratch } from "./helpers.ts";
 
 describe("state file", () => {
@@ -190,7 +191,7 @@ describe("decisions", () => {
     writeFileSync(join(dir, "decisions", "partial.tmp"), "x");
     const got = await readDecisions(dir);
     expect(got.decisions.map((d) => d.decision.action)).toEqual(["escalate", "ack"]);
-    expect(got.problems).toEqual(["decision zzz.json does not parse; removed"]);
+    expect(got.problems).toEqual(["decision zzz.json does not parse; removing it"]);
     expect(got.spent).toEqual([join(dir, "decisions", "zzz.json")]);
     // Nothing is removed until the caller says so.
     expect(readdirSync(join(dir, "decisions"))).toHaveLength(4);
@@ -213,6 +214,17 @@ describe("decisions", () => {
     const left = await removeDecisions([join(dir, "decisions", stuck)]);
     expect(left).toHaveLength(1);
     expect(left[0]).toMatch(new RegExp(`^decision ${stuck.replace(".", "\\.")} could not be removed \\(.+\\); left as it is$`));
+  });
+
+  it("reads past a decision whose read fails part way, and leaves it", async () => {
+    const dir = scratch();
+    await writeDecision(dir, { v: 1, action: "ack", id: "0123456789", by: "agent", at: 10 });
+    await writeDecision(dir, { v: 1, action: "demote", id: "0123456789", by: "agent", at: 20 });
+    const [first] = readdirSync(join(dir, "decisions")).sort();
+    const read = (path: string, max: number) => (path.endsWith(first!) ? Promise.reject(new Error("EIO: i/o error")) : readRegular(path, max));
+    const got = await readDecisions(dir, read);
+    expect(got.decisions.map((d) => d.decision.action)).toEqual(["demote"]);
+    expect(got.stuck).toEqual([`decision ${first} could not be read (EIO: i/o error); left as it is`]);
   });
 
   // A FIFO and a link are POSIX things here (mkfifo; links need privileges on Windows).

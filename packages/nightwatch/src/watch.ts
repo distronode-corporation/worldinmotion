@@ -9,6 +9,7 @@
 // the background, one call at a time, so the ticks (and the decisions that stop a call) go on.
 
 import { createHash } from "node:crypto";
+import { basename } from "node:path";
 import { dueDate, inWindow } from "./clock.ts";
 import type { Channel, Config } from "./config.ts";
 import { compileRules } from "./config.ts";
@@ -652,15 +653,15 @@ export class Watcher {
     // A dry run leaves decision files for the real watcher: taking one would remove it.
     if (this.d.phone === undefined) return [];
     const { decisions, problems, stuck, spent } = await readDecisions(this.d.stateDir);
-    for (const p of problems) this.d.log(p);
-    this.logStuck(stuck);
+    // Both are logged once: a file whose removal fails is met again on every pass.
+    this.logStuck([...problems, ...stuck]);
     const acted = [...spent];
     for (const { file, decision } of decisions) {
       acted.push(file);
       // One this run acted on whose file could not be removed is not acted on again.
       if (this.actedOn.has(file)) continue;
       this.actedOn.add(file);
-      this.decide(decision, now);
+      this.decide(decision, now, basename(file));
     }
     return acted;
   }
@@ -674,20 +675,23 @@ export class Watcher {
     }
   }
 
-  private decide(d: Decision, now: number): void {
+  /** Acts on decision `d`, read from the decision file named `file`. */
+  private decide(d: Decision, now: number, file: string): void {
     const inc = Object.values(this.state.incidents).find((i) => i.id === d.id);
     const say = (msg: string): void => this.d.log(`decision ${d.action} ${d.id} by ${d.by}: ${msg}`);
     if (inc === undefined) return say("no such incident");
     // A decision file proves nothing about who wrote it, so it never touches a wake: only the key
     // press on the call stops one.
     if (inc.class === "wake") return say("ignored: a wake stops only by the key press on the call");
+    // The same escalate read again (the run stopped before its file was removed) pages nothing,
+    // whatever the incident's status became meanwhile; it is known by its file's unique name, not
+    // by a time a clock set back could repeat.
+    if (d.action === "escalate" && inc.escalation === file) return say("already acted on");
     // The person's escalate reopens even a closed incident, and phones again for one already paged: a demote or ack (an agent's, or an earlier one) never stands in the person's way.
     if (d.action === "escalate" && d.by === "person" && (CLOSED.has(inc.status) || inc.status === "paged")) {
-      // The same decision read again (the run stopped before its file was removed) pages nothing.
-      if (inc.escalatedAt !== undefined && d.at <= inc.escalatedAt) return say("already acted on");
       say(`was ${inc.status}; paging now`);
       inc.escalated = true;
-      inc.escalatedAt = d.at;
+      inc.escalation = file;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (CLOSED.has(inc.status)) return say(`already ${inc.status}`);
@@ -695,7 +699,7 @@ export class Watcher {
       if (inc.status === "paging" || inc.status === "paged") return say("already paged");
       say("paging now");
       inc.escalated = true;
-      inc.escalatedAt = d.at;
+      inc.escalation = file;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (d.by === "agent") {

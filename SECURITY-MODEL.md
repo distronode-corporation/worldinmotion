@@ -1994,11 +1994,15 @@ directory, one marked as the person's included, and so close an agent-confirm in
 call that carries only those; the person check guards the `ack` command, not the file. No
 decision file stops a wake. Night watch reads each decision file the same way, as a small regular
 file never through a link or a FIFO, and removes it only once the state recording its effect is
-saved, so a run that stops in between acts on it again (acting twice changes nothing). Another OS
+saved, so a run that stops in between acts on it again: a decision read twice changes the state
+once, though a call it already started before the stop is not undone and its page may ring again
+on restart. Another OS
 user cannot do the same: the state directory, and the session's grant directory, must be the
 person's own with no group or other access, or night watch refuses to use them, and the session's
-client takes no drop from a grant directory that fails that check (on Windows only that each is a
-real directory, not a link, is checked). A broken or blocked
+client takes no drop from a grant directory that fails that check, or whose two directories above
+it (`night-watch` and the mesh directory) are another user's or writable by group or others,
+since a writer there could swap the grant directory between the check and the take (on Windows
+only that each is a real directory is checked). A broken or blocked
 phone path fails silently to the person (a call that never rings); the health ping and
 `wim night-watch status` are how that is noticed.
 

@@ -465,15 +465,33 @@ describe("takeDrops", () => {
 });
 
 describe("grantDirProblem", () => {
+  type Over = { dir?: boolean; uid?: number; mode?: number };
+  const st = (over: Over) => () => Promise.resolve({ isDirectory: () => over.dir ?? true, uid: over.uid ?? 501, mode: over.mode ?? 0o40700 });
+  const ok = st({ mode: 0o40755 });
+
   it("passes a missing or private directory, and refuses a link, another owner or open modes", async () => {
-    const st = (over: { dir?: boolean; uid?: number; mode?: number }) => () => Promise.resolve({ isDirectory: () => over.dir ?? true, uid: over.uid ?? 501, mode: over.mode ?? 0o40700 });
     expect(await grantDirProblem(join(scratch(), "none"), 501)).toBeUndefined();
-    expect(await grantDirProblem("g", 501, st({}))).toBeUndefined();
-    expect(await grantDirProblem("g", 501, st({ dir: false }))).toBe("it is not a directory (a link is refused too)");
-    expect(await grantDirProblem("g", 502, st({}))).toBe("it is owned by uid 501, not by you (502)");
-    expect(await grantDirProblem("g", 501, st({ mode: 0o40770 }))).toBe("its mode is 770: run chmod 700 on it");
+    expect(await grantDirProblem("/m/night-watch/g", 501, st({}), ok)).toBeUndefined();
+    expect(await grantDirProblem("/m/night-watch/g", 501, st({ dir: false }), ok)).toBe("it is not a directory (a link is refused too)");
+    expect(await grantDirProblem("/m/night-watch/g", 502, st({}), ok)).toBe("it is owned by uid 501, not by you (502)");
+    expect(await grantDirProblem("/m/night-watch/g", 501, st({ mode: 0o40770 }), ok)).toBe("its mode is 770: run chmod 700 on it");
     // Where modes are not access control (no uid), only the kind is checked.
-    expect(await grantDirProblem("g", undefined, st({ uid: 0, mode: 0o40777 }))).toBeUndefined();
+    expect(await grantDirProblem("/m/night-watch/g", undefined, st({ uid: 0, mode: 0o40777 }), st({ uid: 0, mode: 0o40777 }))).toBeUndefined();
     await expect(grantDirProblem("g", 501, () => Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })))).rejects.toThrow("denied");
+  });
+
+  it("refuses a grant directory whose two directories above it another user could write", async () => {
+    const g = join("m", "night-watch", "g");
+    // Each of the two above, in turn: night-watch, then the mesh directory.
+    const above = (bad: Over, which: string) => (path: string) => (path === which ? st(bad)() : ok());
+    for (const which of [join("m", "night-watch"), "m"]) {
+      expect(await grantDirProblem(g, 501, st({}), above({ uid: 502 }, which))).toBe(`${which} above it: it is owned by uid 502, not by you (501)`);
+      expect(await grantDirProblem(g, 501, st({}), above({ mode: 0o40775 }, which))).toBe(`${which} above it: group or others can write it (mode 775): run chmod go-w on it`);
+      expect(await grantDirProblem(g, 501, st({}), above({ dir: false }, which))).toBe(`${which} above it: it is not a directory`);
+    }
+    // Readable by others is fine above it; only writing could swap the grant directory.
+    expect(await grantDirProblem(g, 501, st({}), ok)).toBeUndefined();
+    // Where modes are not access control, only the kind is checked above it too.
+    expect(await grantDirProblem(g, undefined, st({}), above({ uid: 502, mode: 0o40777 }, "m"))).toBeUndefined();
   });
 });

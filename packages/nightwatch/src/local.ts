@@ -20,8 +20,8 @@
 // read without following a link or waiting on a FIFO, and only when it is a small regular file.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { lstat, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, stat, unlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
 import { names, privateDir, readRegular, remove, writeAtomic } from "./files.ts";
@@ -248,19 +248,36 @@ async function readSeen(dir: string, now: number): Promise<Record<string, number
 /**
  * Why a session must not take the drops in a grant directory, or undefined. Whoever can write it
  * can put their own key in place of the person's grant, so, like night watch's state directory,
- * it must be a real directory owned by this user with no group or other access. `uid` is
- * undefined where file modes do not govern access (Windows): only the kind is checked. A
- * directory that is not there holds nothing to take.
+ * it must be a real directory owned by this user with no group or other access. Whoever can write
+ * a directory above it could put another in its place between this check and the take, so the
+ * two above it (`night-watch` and the mesh directory) must be this user's, and not writable by
+ * group or others. `uid` is undefined where file modes do not govern access (Windows): only the
+ * kind is checked. A directory that is not there holds nothing to take.
  */
-export async function grantDirProblem(dir: string, uid: number | undefined, stat: (path: string) => Promise<DirStats> = lstat): Promise<string | undefined> {
+export async function grantDirProblem(dir: string, uid: number | undefined, lstatOf: (path: string) => Promise<DirStats> = lstat, statOf: (path: string) => Promise<DirStats> = stat): Promise<string | undefined> {
   let st: DirStats;
   try {
-    st = await stat(dir);
+    st = await lstatOf(dir);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
-  return dirProblem(st, uid);
+  const own = dirProblem(st, uid);
+  if (own !== undefined) return own;
+  for (const up of [dirname(dir), dirname(dirname(dir))]) {
+    const problem = ancestorProblem(await statOf(up), uid);
+    if (problem !== undefined) return `${up} above it: ${problem}`;
+  }
+  return undefined;
+}
+
+/** What is wrong with a directory above a grant directory, if anything: only this user may write it. */
+function ancestorProblem(st: DirStats, uid: number | undefined): string | undefined {
+  if (!st.isDirectory()) return "it is not a directory";
+  if (uid === undefined) return undefined;
+  if (st.uid !== uid) return `it is owned by uid ${st.uid}, not by you (${uid})`;
+  if ((st.mode & 0o022) !== 0) return `group or others can write it (mode ${(st.mode & 0o777).toString(8)}): run chmod go-w on it`;
+  return undefined;
 }
 
 /**
