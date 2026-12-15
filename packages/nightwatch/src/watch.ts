@@ -368,7 +368,10 @@ export class Watcher {
    */
   private see(alert: Alert, cls: AlertClass, now: number): Fresh | undefined {
     if (cls === "ignore") {
-      if (!this.ignoredKeys.has(alert.key)) this.state.ignored += 1;
+      // Counted once while it keeps firing, and again when it fires after dedupeHours unseen,
+      // whether or not a pass since then dropped its key (the next pass may be the first after it).
+      const last = this.ignoredKeys.get(alert.key);
+      if (last === undefined || now - last > this.d.config.dedupeHours * 3_600_000) this.state.ignored += 1;
       this.ignoredKeys.set(alert.key, now);
       return undefined;
     }

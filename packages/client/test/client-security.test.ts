@@ -532,20 +532,31 @@ describe("peer cards", () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
     const work = await scratch("work");
-    // Each session's first seal is slow (a signer, a loaded machine): the housekeeping passes of
-    // the next 200 ms run while ready's card is not out yet.
-    const proto = MeshSession.prototype as unknown as { cardFrame: (...x: unknown[]) => Promise<unknown> };
+    // Each session's first seal is slow (a signer, a loaded machine): it is held until a
+    // housekeeping pass of the same session has asked for a card while ready's card is not out yet.
+    const proto = MeshSession.prototype as unknown as { cardFrame: (...x: unknown[]) => Promise<unknown>; card: (link: unknown, force: boolean) => Promise<void> };
     const seal = proto.cardFrame;
     const slowed = new WeakSet<object>();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
     const slow = vi.spyOn(proto, "cardFrame").mockImplementation(function (this: object, ...x: unknown[]) {
       const sealed = seal.apply(this, x);
       if (slowed.has(this)) return sealed;
       slowed.add(this);
-      return sealed.then((frame) => sleep(200).then(() => frame));
+      return sealed.then((frame) => released.then(() => frame));
+    });
+    // The sessions whose housekeeping asked for a card (force false) while their first seal was held.
+    const queue = proto.card;
+    const asked = new WeakSet<object>();
+    const card = vi.spyOn(proto, "card").mockImplementation(function (this: object, link: unknown, force: boolean) {
+      if (!force) asked.add(this);
+      return queue.call(this, link, force);
     });
     try {
       let ahead = 0;
       const a = await session(devices[0]!, mesh, relay, { name: "a", cwd: work, now: () => Date.now() + ahead });
+      await until(() => asked.has(a), 5000, "a's housekeeping to ask for a card");
+      release();
       const b = await session(devices[1]!, mesh, relay, { name: "b" });
       await cardsSent(a, b);
       await until(() => knowsPrekey(a, devices[1]!.device.id), 3000, "b's prekey at a");
@@ -556,6 +567,8 @@ describe("peer cards", () => {
       await until(async () => (await b.listPeers()).some((p) => p.address === "a@one" && p.card !== undefined), 3000, "a's card at b");
       expect(cardsOf("a")).toBe(2);
     } finally {
+      release();
+      card.mockRestore();
       slow.mockRestore();
     }
   });

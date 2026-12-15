@@ -399,6 +399,22 @@ describe("Watcher: incidents over time", () => {
     expect(h.w.state.ignored).toBe(3);
   });
 
+  it("counts an ignored alert again when it fires after dedupeHours unseen, with no pass between to drop its key", async () => {
+    const h = harness();
+    h.fire([{ alertname: "Watchdog" }]);
+    await h.pass();
+    expect(h.w.state.ignored).toBe(1);
+    // The next pass is the first after the window (the watcher was stopped, or the machine slept):
+    // the key is still held when the alert is seen, and it is counted all the same.
+    h.advance(24 * 3_600_000 + 1);
+    await h.pass();
+    expect(h.w.state.ignored).toBe(2);
+    // Seen again inside the window: still once.
+    h.advance(15_000);
+    await h.pass();
+    expect(h.w.state.ignored).toBe(2);
+  });
+
   it("drops the attempt owner of an incident a new one replaced", async () => {
     const h = harness({ scenarios: [[PRESSED], [PRESSED]] });
     const owner = () => (h.w as unknown as { owner: Map<string, number> }).owner;

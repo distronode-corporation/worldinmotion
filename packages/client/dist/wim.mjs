@@ -95374,7 +95374,8 @@ var Watcher = class {
    */
   see(alert, cls, now) {
     if (cls === "ignore") {
-      if (!this.ignoredKeys.has(alert.key)) this.state.ignored += 1;
+      const last = this.ignoredKeys.get(alert.key);
+      if (last === void 0 || now - last > this.d.config.dedupeHours * 36e5) this.state.ignored += 1;
       this.ignoredKeys.set(alert.key, now);
       return void 0;
     }
@@ -134714,8 +134715,8 @@ async function runEvents(d5) {
   }
   async function decideSet2(ask3, held3, ids, verdict, code2) {
     if (!ids.includes(held3) || !ids.every(isUlid)) throw new RequestError("input", "set must be the held ids shown, held among them");
-    const rules = await loadCiRules(d5.mesh.ciRulesPath).catch(() => []);
     const rows = await listAllHeld(d5.mesh, d5.env);
+    const rules = await loadCiRules(d5.mesh.ciRulesPath).catch(() => []);
     const unique = [...new Set(ids)];
     const now = unique.flatMap((id3) => rows.filter((r6) => r6.id === id3).slice(0, 1));
     const first = now.find((r6) => r6.id === held3) ?? now[0];
@@ -134744,8 +134745,9 @@ async function runEvents(d5) {
   }
   async function heldNow() {
     const out = /* @__PURE__ */ new Map();
+    const listed3 = await listAllHeld(d5.mesh, d5.env);
     const rules = await loadCiRules(d5.mesh.ciRulesPath).catch(() => []);
-    for (const h6 of await listAllHeld(d5.mesh, d5.env)) {
+    for (const h6 of listed3) {
       const address = await addressOf(h6.sid);
       out.set(`${h6.sid}/${h6.id}`, { sid: h6.sid, row: heldRow(h6, address, rules) });
     }

@@ -137,8 +137,10 @@ same pull request, and a bug fix adds a test that fails without the fix. For the
 fails CI.
 
 The packages' test helpers put scratch directories under `WIM_TEST_TMP` when it is set, else the
-system temp directory. The VS Code extension's tests and smoke test and the crash-report test
-always use the system temp directory.
+system temp directory. So do the VS Code extension's contract tests
+(`packages/vscode/test/contract.test.ts`), through the client's `scratch()`; its other tests, its
+smoke test and the crash-report test use the system temp directory (`TMPDIR`) whatever
+`WIM_TEST_TMP` says.
 The client tests' ones (`scratch()` in `packages/client/test/helpers.ts`) share one `wim-ct-*`
 directory per run, removed when the run ends; set `WIM_KEEP_SCRATCH=1` to keep it for a look after
 a failure (the run prints where it is).
