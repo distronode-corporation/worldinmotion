@@ -147,8 +147,9 @@ describe("wim night-watch", () => {
     const script = join(root, "lib", "node_modules", "worldinmotion", "wim.mjs");
     await fs.mkdir(join(root, "lib", "node_modules", "worldinmotion"), { recursive: true });
     await fs.writeFile(script, "");
-    // A service manager that has nothing installed: every query fails, and the task list is empty.
-    const manager = (_cmd: string, args: readonly string[]) => Promise.resolve({ code: args.includes("/FO") ? 0 : 1, stdout: "", stderr: "" });
+    // A service manager that has nothing installed: every query fails (launchctl print with its
+    // "could not find service", 113), and the task list is empty.
+    const manager = (_cmd: string, args: readonly string[]) => Promise.resolve({ code: args.includes("/FO") ? 0 : args[0] === "print" ? 113 : 1, stdout: "", stderr: "" });
     const programs = { platform: process.platform, run: manager, wim: [process.execPath, script] } as unknown as Programs;
     // This machine's files, but a systemctl wherever the host has none: the preview needs no systemd.
     const real = realServiceSystem(process.platform, process.getuid?.(), manager);

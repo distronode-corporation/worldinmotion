@@ -76,7 +76,7 @@ body line with a bracket.
   a batch file other than npm's `wim.cmd` (followed to its package's `wim.mjs`), and no shell;
   uninstall removes only what install marked, and neither acts on a service loaded from another
   file, nor removes a launch agent's file while launchctl cannot say whether it is loaded. A
-  relative `stateDir` or TLS file (on Windows, one without a drive), a state directory the watcher would refuse, or a
+  relative `stateDir` or TLS file (on Windows, one with neither a drive nor a UNC root), a state directory the watcher would refuse, or a
   session config whose grant is in another wim home than the service would use, fails the
   install before anything is written. `units` still prints one to install yourself.
 - **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
