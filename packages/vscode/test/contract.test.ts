@@ -349,6 +349,26 @@ describe("the real wim night-watch status --json, read by the Night Watch view",
     expect(parseConfig(readFileSync(configPath, "utf8"))).toEqual({ tickSeconds: 7, sources: ["prom"], secretSources: ["env"] });
   });
 
+  it("says why the state is empty when the state file does not parse, and the view reads it (#320)", async () => {
+    const dir = await scratch("night-watch-broken");
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir, { mode: 0o700 });
+    const config = {
+      v: 1,
+      stateDir,
+      secrets: [{ source: "env" }],
+      phone: { provider: "twilio", toSecret: "TO", from: "+15555550199", credentials: { accountSid: "A", keySid: "K", keySecret: "S" } },
+      classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } },
+    };
+    const configPath = join(dir, "nw.json");
+    writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
+    writeFileSync(join(stateDir, "state.json"), "{ torn", { mode: 0o600 });
+    const t = term(dir, new RelayHarness());
+    expect(await run(t, "night-watch", "status", configPath, "--json")).toBe(0);
+    const read = parseState(t.out.join("\n"))!;
+    expect([read.heartbeat, read.incidents, read.problem]).toEqual([0, [], `${join(stateDir, "state.json")} does not parse; starting from an empty state`]);
+  });
+
   it("accepts every channel the settings editor offers, and refuses the morning ones it no longer offers", async () => {
     const dir = await scratch("night-watch-channels");
     const base = {

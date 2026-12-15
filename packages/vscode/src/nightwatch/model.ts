@@ -35,6 +35,8 @@ export type NwState = {
   morning: number;
   ignored: number;
   lastPage?: { at: number; outcome: string };
+  /** Why the state is empty: the state file does not parse (`status --json` says so since #320). */
+  problem?: string;
 };
 
 /**
@@ -97,6 +99,7 @@ export function parseState(text: string): NwState | undefined {
     morning: Array.isArray(v["morning"]) ? v["morning"].length : 0,
     ignored: num(v["ignored"]) ? v["ignored"] : 0,
     ...(isObject(page) && num(page["at"]) && typeof page["outcome"] === "string" ? { lastPage: { at: page["at"], outcome: page["outcome"] } } : {}),
+    ...(typeof v["problem"] === "string" ? { problem: v["problem"] } : {}),
   };
 }
 

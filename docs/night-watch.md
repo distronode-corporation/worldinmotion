@@ -27,6 +27,10 @@ wim night-watch disable <config.json>                        withdraw the turn-s
 wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs
 ```
 
+`status --json` prints the state file as the watcher keeps it; when that file does not parse it
+prints an empty state with a `problem` field saying so (the text output says it on its first
+line).
+
 Exit codes: 0 done, 1 the provider refused, nobody acknowledged, or the incident is unknown, 2 a
 usage, config or secret problem found before any provider request, 3 another `run` holds the
 state directory's lock, 130 interrupted.

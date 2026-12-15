@@ -465,7 +465,9 @@ async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDe
   const stateDir = await stateDirOf(config, deps);
   const { state, problem } = await readState(stateDir);
   if (flags.json === true) {
-    deps.out(JSON.stringify(state));
+    // The state as the watcher keeps it, and why it is empty when the file does not parse, so a
+    // broken state file does not read as a watcher that never ran.
+    deps.out(JSON.stringify(problem === undefined ? state : { ...state, problem }));
     return 0;
   }
   if (problem !== undefined) deps.out(problem);

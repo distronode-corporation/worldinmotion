@@ -521,6 +521,21 @@ describe("reading again", () => {
   });
 });
 
+describe("a state the CLI could not read (#320)", () => {
+  it("shows what the CLI said above the empty state, so it does not read as a watcher that never ran", async () => {
+    const w = world({ status: stateText({ heartbeat: 0, problem: "/s/state.json does not parse; starting from an empty state" }) });
+    await w.panel.refresh();
+    const root = w.panel.getChildren();
+    expect(root.map((n) => n.kind)).toEqual(["problem", "watcher", "sources", "class", "class", "class", "lastPage", "history"]);
+    const item = w.panel.getTreeItem(root[0]!);
+    expect([item.label, (item.iconPath as { id: string }).id]).toEqual(["/s/state.json does not parse; starting from an empty state", "warning"]);
+    // A later read of a good state drops it.
+    w.results.push({ code: 0, stdout: stateText(), stderr: "" });
+    await w.panel.refresh();
+    expect(w.panel.getChildren()[0]!.kind).toBe("watcher");
+  });
+});
+
 describe("the nodes it keeps (#322)", () => {
   it("forgets the sources and incidents a read no longer holds, and keeps the rest", async () => {
     const w = world();

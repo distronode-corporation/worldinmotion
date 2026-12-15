@@ -95719,7 +95719,7 @@ async function status(config2, flags, deps) {
   const stateDir = await stateDirOf(config2, deps);
   const { state: state2, problem: problem2 } = await readState(stateDir);
   if (flags.json === true) {
-    deps.out(JSON.stringify(state2));
+    deps.out(JSON.stringify(problem2 === void 0 ? state2 : { ...state2, problem: problem2 }));
     return 0;
   }
   if (problem2 !== void 0) deps.out(problem2);

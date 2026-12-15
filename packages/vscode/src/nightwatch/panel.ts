@@ -187,7 +187,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     else {
       const r = await this.d.run(["status", path, "--json"]);
       this.state = r.code === 0 ? parseState(r.stdout) : undefined;
-      this.problem = r.code !== 0 ? lastLine(r) : this.state === undefined ? "wim night-watch status printed no state this extension reads; is worldinmotion.wimPath an older wim?" : undefined;
+      this.problem = r.code !== 0 ? lastLine(r) : this.state === undefined ? "wim night-watch status printed no state this extension reads; is worldinmotion.wimPath an older wim?" : this.state.problem;
     }
     this.redraw();
   }
@@ -209,8 +209,11 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
 
   getChildren(node?: NwNode): NwNode[] {
     if (node === undefined) {
-      if (this.state === undefined) return this.problem === undefined ? [] : [this.node("p", () => ({ kind: "problem" }))];
+      const problem = this.problem === undefined ? [] : [this.node("p", () => ({ kind: "problem" as const }))];
+      if (this.state === undefined) return problem;
+      // A state the CLI could not read (#320) is shown empty, under what it said about it.
       return [
+        ...problem,
         this.node("w", () => ({ kind: "watcher" })),
         this.node("s", () => ({ kind: "sources" })),
         ...CLASSES.map((cls) => this.node(`c\n${cls}`, () => ({ kind: "class", cls }))),

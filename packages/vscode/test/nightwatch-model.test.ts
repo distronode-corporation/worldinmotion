@@ -79,6 +79,12 @@ describe("reading the state", () => {
     expect([s.morning, s.ignored, s.lastPage]).toEqual([0, 0, undefined]);
   });
 
+  it("reads why the CLI found the state empty, when it says (#320)", () => {
+    expect(parseState(stateText({ problem: "/s/state.json does not parse" }))!.problem).toBe("/s/state.json does not parse");
+    expect(parseState(stateText({ problem: 3 }))).not.toHaveProperty("problem");
+    expect(parseState(stateText())).not.toHaveProperty("problem");
+  });
+
   it("refuses what is not a state", () => {
     expect(parseState(stateText({ lastPage: { at: T, outcome: 3 } }))!.lastPage).toBeUndefined();
     expect(parseState(stateText({ lastPage: null }))!.lastPage).toBeUndefined();

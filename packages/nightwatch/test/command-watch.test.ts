@@ -312,7 +312,17 @@ describe("status", () => {
     mkdirSync(s.stateDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(s.stateDir, "state.json"), "{");
     await nightWatch(["status", "nw.json"], F, s.deps);
-    expect(s.out[0]).toBe(`${join(s.stateDir, "state.json")} does not parse; starting from an empty state`);
+    const problem = `${join(s.stateDir, "state.json")} does not parse; starting from an empty state`;
+    expect(s.out[0]).toBe(problem);
+    expect(s.out[1]).toBe("watcher: never ran");
+    // The JSON carries it too (#320), beside the empty state; a state that parses has none.
+    s.out.length = 0;
+    expect(await nightWatch(["status", "nw.json"], { ...F, json: true }, s.deps)).toBe(0);
+    expect(JSON.parse(s.out[0]!)).toMatchObject({ v: 1, heartbeat: 0, problem });
+    writeFileSync(join(s.stateDir, "state.json"), JSON.stringify(emptyState()));
+    s.out.length = 0;
+    await nightWatch(["status", "nw.json"], { ...F, json: true }, s.deps);
+    expect(JSON.parse(s.out[0]!)).not.toHaveProperty("problem");
   });
 });
 
