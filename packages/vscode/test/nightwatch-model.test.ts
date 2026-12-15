@@ -8,7 +8,9 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_HOLD_MAX_HOURS,
   HOLD_LENGTHS,
+  holdLengths,
   snoozable,
   snoozedUntil,
   configObject,
@@ -120,6 +122,12 @@ describe("reading the config", () => {
     expect(parseConfig(JSON.stringify({ tickSeconds: 10, sources: [{ name: "prom" }, { type: "x" }, null], session: { to: "oncall@laptop" } }))).toEqual({ tickSeconds: 10, sources: ["prom"], secretSources: [], session: "oncall@laptop" });
     expect(parseConfig(JSON.stringify({ sources: "x", secrets: "x", session: { to: 1 } }))).toEqual({ tickSeconds: DEFAULT_TICK_SECONDS, sources: [], secretSources: [] });
     expect(parseConfig(JSON.stringify({ session: null }))).toEqual({ tickSeconds: DEFAULT_TICK_SECONDS, sources: [], secretSources: [] });
+  });
+
+  it("reads each source's required alert and the pause and snooze maxima, each only when set", () => {
+    const text = JSON.stringify({ sources: [{ name: "prom", requireAlert: "Watchdog" }, { name: "am" }, { name: "x", requireAlert: 3 }, { requireAlert: "Lost" }], pauseMaxHours: 2, snoozeMaxHours: 4 });
+    expect(parseConfig(text)).toEqual({ tickSeconds: DEFAULT_TICK_SECONDS, sources: ["prom", "am", "x"], secretSources: [], required: { prom: "Watchdog" }, pauseMaxHours: 2, snoozeMaxHours: 4 });
+    expect(parseConfig(JSON.stringify({ pauseMaxHours: "2", snoozeMaxHours: null }))).toEqual({ tickSeconds: DEFAULT_TICK_SECONDS, sources: [], secretSources: [] });
   });
 
   it("reads each secret source's kind in order, an unknown one as \"\"", () => {
@@ -606,7 +614,23 @@ describe("snoozes", () => {
     expect(snoozable(state({ snoozes: [{ key: "k", id: "1111111111", until: T + 1 }] }), inc())).toBe(false);
   });
 
-  it("offers lengths --for takes", () => {
+  it("does not offer Snooze for the alert the config requires of the incident's source, as the CLI refuses it", () => {
+    const s = state();
+    const config = { tickSeconds: 5, sources: ["prom"], secretSources: [], required: { prom: "Watchdog" } };
+    const own = inc();
+    expect(snoozable(s, { ...own, source: "prom", name: "Watchdog" }, config)).toBe(false);
+    expect(snoozable(s, { ...own, source: "prom", name: "DbDown" }, config)).toBe(true);
+    expect(snoozable(s, { ...own, source: "am", name: "Watchdog" }, config)).toBe(true);
+    expect(snoozable(s, { ...own, source: "constructor", name: "Watchdog" }, config)).toBe(true);
+    expect(snoozable(s, { ...own, source: "prom", name: "Watchdog" }, { tickSeconds: 5, sources: [], secretSources: [] })).toBe(true);
+  });
+
+  it("offers lengths --for takes, within the config's maximum (12 hours when it sets none)", () => {
     for (const l of HOLD_LENGTHS) expect(l.value).toMatch(/^\d{1,3}[hm]$/);
+    for (const l of HOLD_LENGTHS) expect(Number(l.value.slice(0, -1)) * (l.value.endsWith("h") ? 60 : 1)).toBe(l.minutes);
+    expect(holdLengths(undefined).map((l) => l.value)).toEqual(["30m", "1h", "2h", "4h", "8h"]);
+    expect(holdLengths(DEFAULT_HOLD_MAX_HOURS).map((l) => l.value)).toEqual(["30m", "1h", "2h", "4h", "8h"]);
+    expect(holdLengths(4).map((l) => l.value)).toEqual(["30m", "1h", "2h", "4h"]);
+    expect(holdLengths(1).map((l) => l.value)).toEqual(["30m", "1h"]);
   });
 });

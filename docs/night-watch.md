@@ -346,14 +346,19 @@ incident `held` instead and pages nothing. The session still hears of a new wake
 an agent-confirm alert to decide before its deadline. When the hold ends (resumed, unsnoozed, or
 run out on its own), each held incident that still fires pages at once on its class's channel;
 one that cleared while held goes to the morning list instead, and pages as new if it fires again.
-The person's `escalate` pages a held incident at once, and the person's `ack` or `demote` closes
-it; an agent's ack or demote does not apply to a held incident (its deadline had passed).
+The person's `escalate` pages a held agent-confirm incident at once, and the person's `ack` or
+`demote` closes it. A held wake takes no decision (only the key press on the call stops a wake):
+it pages when the hold ends. An agent's ack or demote does not apply to a held incident, which is
+no longer one an agent may decide.
 
 Both are files in the state directory that the command writes and the watcher only reads,
 `pause.json` and `snoozes.json`, holding absolute times: a restarted watcher keeps them, and each
-ends on its own. The watcher holds each to its maximum from when it first reads it (a start time in
-the future counts as that moment) and counts only the time it sees pass, so a clock set back does
-not stretch a hold; a restarted watcher counts what is left again, at most the maximum. A page a
+ends on its own. The watcher holds each to its maximum after the time the file says it was set
+(after the watcher first reads it, when that time is in the future) and counts only the time it
+sees pass, so a clock set back does not stretch a hold; a restarted watcher fixes what is left
+again from the file's times, at most the maximum. A file rewritten with new times is a new hold.
+`status` shows each end from the files' times and this computer's clock; after a clock change the
+watcher may end a hold sooner than `status` says (its log says when a held incident pages). A page a
 stop cut short (the watcher stopped mid-call) is paged again on restart whatever pause was set
 since: it had started. A file that does not parse is logged once and ignored. As for decisions, the
 person check guards the command; a process running as your own OS user could write these files

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { selfSignedCert } from "@worldinmotion/relay-node";
 import { describe, expect, it } from "vitest";
 import { HEARTBEAT_TOKEN_MISSING, nightWatch, type NightWatchDeps, type NightWatchFlags } from "../src/command.ts";
+import { readControls, SNOOZES_MAX, writeSnoozes } from "../src/controls.ts";
 import { readCapability } from "../src/local.ts";
 import type { RunProgram } from "../src/secrets.ts";
 import { emptyState, writeDecision, writeState, type Incident } from "../src/state.ts";
@@ -645,6 +646,23 @@ describe("snooze, unsnooze", () => {
       expect(s.err).toEqual([`wim night-watch: ${line}`]);
       expect(existsSync(join(s.stateDir, "snoozes.json"))).toBe(false);
     }
+  });
+
+  it("refuses a snooze the file could not keep, at SNOOZES_MAX others in force; a renewed one is not counted", async () => {
+    const s = setup();
+    const now = s.deps.now();
+    const full = Object.fromEntries(Array.from({ length: SNOOZES_MAX }, (_, n) => [`other-${n}`, { id: "1111111111", at: now, until: now + 13 * 3_600_000 }]));
+    await writeState(s.stateDir, { ...emptyState(), incidents: { k: incident({}) } });
+    await writeSnoozes(s.stateDir, full, now);
+    expect(await nightWatch(["snooze", "nw.json", "0123456789"], { ...F, for: "1h" }, s.deps)).toBe(1);
+    expect(s.err).toEqual([`wim night-watch: ${SNOOZES_MAX} alerts are snoozed already, the most night watch keeps (${SNOOZES_MAX}): unsnooze one first`]);
+    expect(Object.keys((await readControls(s.stateDir)).snoozes)).toHaveLength(SNOOZES_MAX);
+    // One already snoozed is renewed, not added: with one fewer other, it is taken.
+    const { ["other-0"]: _dropped, ...rest } = full;
+    await writeSnoozes(s.stateDir, { ...rest, k: { id: "0123456789", at: now, until: now + 60_000 } }, now);
+    s.err.length = 0;
+    expect(await nightWatch(["snooze", "nw.json", "0123456789"], { ...F, for: "1h" }, s.deps)).toBe(0);
+    expect((await readControls(s.stateDir)).snoozes["k"]).toMatchObject({ until: now + 3_600_000 });
   });
 
   it("says in status that a control file is ignored", async () => {

@@ -16,7 +16,7 @@ import { isAbsolute, posix, win32 } from "node:path";
 import { MIN_SECRET_LENGTH } from "@worldinmotion/alerts";
 import { isMeshId, sanitizeForDisplay } from "@worldinmotion/protocol";
 import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
-import { cannotSnooze, endOf, nextWallTime, parseDuration, pausedUntil, readControls, removePause, writePause, writeSnoozes, type Controls } from "./controls.ts";
+import { cannotSnooze, endOf, nextWallTime, parseDuration, pausedUntil, readControls, removePause, SNOOZES_MAX, writePause, writeSnoozes, type Controls } from "./controls.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
 import { deliverDrop, disable, enable, type Receipt, type WatchDraft } from "./local.ts";
 import { classify } from "./matchers.ts";
@@ -643,6 +643,9 @@ async function snoozeOrNot(action: "snooze" | "unsnooze", id: string, config: Co
   }
   const ms = parseDuration(flags.for!)!;
   if (ms > config.snoozeMaxHours * 3_600_000) throw new Refused(`a snooze lasts at most ${config.snoozeMaxHours} hour(s) (snoozeMaxHours in the config)`);
+  // The file keeps at most SNOOZES_MAX: a new one that would not be kept is refused, not dropped unsaid.
+  const others = Object.entries(controls.snoozes).filter(([key, s]) => key !== inc.key && s.until > now);
+  if (others.length >= SNOOZES_MAX) throw new Failed(`${others.length} alerts are snoozed already, the most night watch keeps (${SNOOZES_MAX}): unsnooze one first`);
   await writeSnoozes(stateDir, { ...controls.snoozes, [inc.key]: { id, at: now, until: now + ms } }, now);
   deps.out(`incident ${id} (${inc.source}/${inc.name}) snoozed until ${iso(now + ms)}: its new pages wait until then, and go out if it still fires`);
   deps.out(`a page under way goes on; wim night-watch unsnooze ${id} ends the snooze sooner. The running watcher applies it within ${config.tickSeconds}s`);

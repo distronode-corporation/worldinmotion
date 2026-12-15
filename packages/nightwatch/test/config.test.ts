@@ -85,6 +85,14 @@ describe("parseConfig", () => {
     ]);
   });
 
+  it("holds pauseMaxHours to 1 to 24 and snoozeMaxHours to 1 to 72, whole hours", () => {
+    for (const [key, bad] of [["pauseMaxHours", 0], ["pauseMaxHours", 25], ["pauseMaxHours", 1.5], ["snoozeMaxHours", 0], ["snoozeMaxHours", 73]] as const) {
+      expect(refused({ ...baseConfig(), [key]: bad }).split(":")[0]).toBe(key);
+    }
+    expect(parse({ ...baseConfig(), pauseMaxHours: 24, snoozeMaxHours: 72 })).toMatchObject({ pauseMaxHours: 24, snoozeMaxHours: 72 });
+    expect(parse({ ...baseConfig(), pauseMaxHours: 1, snoozeMaxHours: 1 })).toMatchObject({ pauseMaxHours: 1, snoozeMaxHours: 1 });
+  });
+
   it("refuses a wake channel that places no call, by day or in quiet hours", () => {
     for (const [key, channel] of [["channel", "sms"], ["channel", "session"], ["quietChannel", "sms"], ["quietChannel", "session"]] as const) {
       const v = baseConfig();
@@ -135,6 +143,7 @@ describe("the watcher's settings", () => {
     expect(c.rules).toEqual([]);
     expect(c.schedules).toEqual([]);
     expect([c.dedupeHours, c.tickSeconds]).toEqual([24, 5]);
+    expect([c.pauseMaxHours, c.snoozeMaxHours]).toEqual([12, 12]);
     expect([c.classes.wake.rearmMinutes, c.classes["agent-confirm"].rearmMinutes, c.classes.morning.rearmMinutes]).toEqual([2, 15, 15]);
     expect(c.session).toBeUndefined();
   });

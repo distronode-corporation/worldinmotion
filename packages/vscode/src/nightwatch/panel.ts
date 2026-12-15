@@ -28,7 +28,7 @@ import {
   decisionsFor,
   history,
   HHMM,
-  HOLD_LENGTHS,
+  holdLengths,
   openOf,
   parseConfig,
   parseState,
@@ -380,7 +380,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     // incident's suffix offers Snooze or Unsnooze.
     const offered = decisionsFor(i);
     const kind = offered.includes("demote") ? "nwIncident.confirm" : offered.includes("ack") ? "nwIncident.called" : offered.length > 0 ? "nwIncident.closed" : i.class === "wake" ? "nwIncident.wake" : "nwIncident";
-    const hold = !offered.includes("ack") ? "" : snoozed !== undefined ? ".unsnooze" : snoozable(this.state!, i) ? ".snooze" : "";
+    const hold = !offered.includes("ack") ? "" : snoozed !== undefined ? ".unsnooze" : snoozable(this.state!, i, this.config) ? ".snooze" : "";
     item.contextValue = `${kind}${hold}`;
     item.tooltip = noIcons(
       [
@@ -550,7 +550,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   async pause(): Promise<void> {
     const path = this.configOrAsk();
     if (path === undefined) return;
-    const picked = await vscode.window.showQuickPick([...HOLD_LENGTHS.map((l) => ({ label: `For ${l.label}`, value: l.value })), { label: "Until a time...", value: "" }], {
+    const picked = await vscode.window.showQuickPick([...holdLengths(this.config?.pauseMaxHours).map((l) => ({ label: `For ${l.label}`, value: l.value })), { label: "Until a time...", value: "" }], {
       title: "Pause night watch: new pages wait",
     });
     if (picked === undefined) return;
@@ -587,10 +587,14 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   async snooze(arg: unknown): Promise<void> {
     const node = this.ours(arg);
     const i: NwIncident | undefined = node === undefined ? undefined : this.state?.incidents.find((x) => x.id === node.id);
-    const path = this.d.configPath();
-    if (i === undefined || path === "" || !snoozable(this.state!, i)) return;
+    const path = this.configPath();
+    if (i === undefined || path === "" || !snoozable(this.state!, i, this.config)) return;
+    // The row came from the config the view last read: a snooze goes to that config only.
+    const moved = (): boolean => this.from !== path || this.configPath() !== path;
+    const say = (): void => void vscode.window.showWarningMessage("worldinmotion: the night watch config changed since the view was read: refresh it and choose the incident again.");
+    if (moved()) return say();
     const picked = await vscode.window.showQuickPick(
-      HOLD_LENGTHS.map((l) => ({ label: `For ${l.label}`, value: l.value })),
+      holdLengths(this.config?.snoozeMaxHours).map((l) => ({ label: `For ${l.label}`, value: l.value })),
       { title: `Snooze ${visible(oneLine(i.name, 80))}: its new pages wait` },
     );
     if (picked === undefined) return;
@@ -603,6 +607,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
       ...harmlessFirst(LEAVE_IT, { title: "Snooze" }),
     );
     if (choice?.title !== "Snooze") return;
+    if (moved()) return say();
     this.openTerminal("worldinmotion night watch snooze", ["snooze", path, i.id, "--for", picked.value], { what: `the snooze of ${i.id}`, done: `${i.id} is snoozed ${picked.label.toLowerCase()}; Unsnooze ends it sooner.` });
   }
 
@@ -610,8 +615,9 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   async unsnooze(arg: unknown): Promise<void> {
     const node = this.ours(arg);
     const i: NwIncident | undefined = node === undefined ? undefined : this.state?.incidents.find((x) => x.id === node.id);
-    const path = this.d.configPath();
+    const path = this.configPath();
     if (i === undefined || path === "" || snoozedUntil(this.state!, i) === undefined) return;
+    if (this.from !== path) return void vscode.window.showWarningMessage("worldinmotion: the night watch config changed since the view was read: refresh it and choose the incident again.");
     await this.background("night watch unsnooze", ["unsnooze", path, i.id], `worldinmotion: ${i.id} is no longer snoozed; if it is held and still fires, it pages within one pass.`);
     await this.refresh();
   }

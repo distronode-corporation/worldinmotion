@@ -96320,6 +96320,8 @@ async function snoozeOrNot(action, id3, config2, flags, deps) {
   }
   const ms = parseDuration(flags.for);
   if (ms > config2.snoozeMaxHours * 36e5) throw new Refused2(`a snooze lasts at most ${config2.snoozeMaxHours} hour(s) (snoozeMaxHours in the config)`);
+  const others = Object.entries(controls.snoozes).filter(([key3, s3]) => key3 !== inc.key && s3.until > now);
+  if (others.length >= SNOOZES_MAX) throw new Failed(`${others.length} alerts are snoozed already, the most night watch keeps (${SNOOZES_MAX}): unsnooze one first`);
   await writeSnoozes(stateDir, { ...controls.snoozes, [inc.key]: { id: id3, at: now, until: now + ms } }, now);
   deps.out(`incident ${id3} (${inc.source}/${inc.name}) snoozed until ${iso3(now + ms)}: its new pages wait until then, and go out if it still fires`);
   deps.out(`a page under way goes on; wim night-watch unsnooze ${id3} ends the snooze sooner. The running watcher applies it within ${config2.tickSeconds}s`);

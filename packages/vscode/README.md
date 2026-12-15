@@ -110,13 +110,17 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
   watcher already closed that still fires offers Escalate alone (an acknowledge or demote would do
   nothing).
 - **Pause...** (in the view's menu) holds new pages for a length or until a time: it asks in a
-  modal, then runs `wim night-watch pause` in a terminal. While a pause is in force the view shows
+  modal, then runs `wim night-watch pause` in a terminal. Pausing is person-only: wim checks in
+  that terminal that you are the one asking, and refuses an agent. The lengths offered are those
+  within the config's `pauseMaxHours`. While a pause is in force the view shows
   **Paused until** with a **Resume** button, which runs `wim night-watch resume` in the
   background. A page under way goes on.
-- On an open agent-confirm incident, **Snooze...** holds that alert's new pages for a length (asked
-  in a modal, run in a terminal), and **Unsnooze** ends it (in the background). A held incident
-  shows `held` and when it pages. Not offered while the incident is being paged, nor for a
-  source's own down or over-capacity alert.
+- On an open agent-confirm incident, **Snooze...** holds that alert's new pages for a length within
+  the config's `snoozeMaxHours` (asked in a modal, run in a terminal, person-only as for Pause),
+  and **Unsnooze** ends it (in the background). A held incident shows `held` and when it pages.
+  Not offered while the incident is being paged, nor for a source's own down or over-capacity
+  alert or the alert the config requires of its source. Like the decisions, neither acts once the
+  view's config has changed since it was read.
 - **A wake is read-only.** Only the star press on the call stops a ringing wake, so the view offers
   no stop, acknowledge, demote or snooze for one (the CLI refuses the decisions too) and says "answer the call and
   press star" instead.

@@ -51,7 +51,11 @@ export type NwState = {
  * What the panel reads of the config: the pass interval, the alert sources it names, the kind of
  * each secret source in order (preflight's time limit counts them), and the session.
  */
-export type NwConfig = { tickSeconds: number; sources: string[]; secretSources: string[]; session?: string };
+/**
+ * What the view reads from the config. `required` is each source's required alert by source name,
+ * and the two maxima are the config's `pauseMaxHours` and `snoozeMaxHours`; each only when set.
+ */
+export type NwConfig = { tickSeconds: number; sources: string[]; secretSources: string[]; session?: string; required?: Record<string, string>; pauseMaxHours?: number; snoozeMaxHours?: number };
 
 /** The watcher's default pass interval (config `tickSeconds`). */
 export const DEFAULT_TICK_SECONDS = 5;
@@ -131,7 +135,16 @@ export function parseConfig(text: string): NwConfig | undefined {
   // A source of a kind this extension does not know reads as "", which preflight's limit counts as the slowest.
   const secretSources = Array.isArray(v["secrets"]) ? v["secrets"].map((s: unknown) => (isObject(s) ? str(s["source"]) : "")) : [];
   const session = isObject(v["session"]) && typeof v["session"]["to"] === "string" ? v["session"]["to"] : undefined;
-  return { tickSeconds: num(v["tickSeconds"]) ? v["tickSeconds"] : DEFAULT_TICK_SECONDS, sources, secretSources, ...(session === undefined ? {} : { session }) };
+  const required = Array.isArray(v["sources"]) ? v["sources"].flatMap((s: unknown) => (isObject(s) && typeof s["name"] === "string" && typeof s["requireAlert"] === "string" ? [[s["name"], s["requireAlert"]] as const] : [])) : [];
+  return {
+    tickSeconds: num(v["tickSeconds"]) ? v["tickSeconds"] : DEFAULT_TICK_SECONDS,
+    sources,
+    secretSources,
+    ...(session === undefined ? {} : { session }),
+    ...(required.length === 0 ? {} : { required: Object.fromEntries(required) }),
+    ...(num(v["pauseMaxHours"]) ? { pauseMaxHours: v["pauseMaxHours"] } : {}),
+    ...(num(v["snoozeMaxHours"]) ? { snoozeMaxHours: v["snoozeMaxHours"] } : {}),
+  };
 }
 
 /** Open as `status` counts it: still firing, or waiting on a decision, a receipt or a page. */
@@ -191,24 +204,39 @@ export function snoozedUntil(state: NwState, i: NwIncident): number | undefined 
 
 /**
  * Whether the panel offers Snooze for an incident: an open agent-confirm one not being paged
- * now, not already snoozed, and not a source's own down or over-capacity alert (which say whether
- * night watch can see at all). A wake is never offered one: the panel shows wakes read-only. The
- * CLI checks again, the source's required alert included.
+ * now, not already snoozed, and not a source's own down or over-capacity alert or the alert the
+ * config requires of its source (which say whether night watch can see at all). A wake is never
+ * offered one: the panel shows wakes read-only. The CLI checks again.
  */
-export function snoozable(state: NwState, i: NwIncident): boolean {
+export function snoozable(state: NwState, i: NwIncident, config?: NwConfig): boolean {
+  const required = config?.required !== undefined && Object.hasOwn(config.required, i.source) && config.required[i.source] === i.name;
   return (
-    i.class === "agent-confirm" && isOpen(i) && i.status !== "paging" && !i.key.startsWith("source-down:") && !i.key.startsWith("over-capacity:") && snoozedUntil(state, i) === undefined
+    i.class === "agent-confirm" &&
+    isOpen(i) &&
+    i.status !== "paging" &&
+    !i.key.startsWith("source-down:") &&
+    !i.key.startsWith("over-capacity:") &&
+    !required &&
+    snoozedUntil(state, i) === undefined
   );
 }
 
 /** The lengths the panel offers for a pause or a snooze, as `--for` takes them. */
 export const HOLD_LENGTHS = [
-  { label: "30 minutes", value: "30m" },
-  { label: "1 hour", value: "1h" },
-  { label: "2 hours", value: "2h" },
-  { label: "4 hours", value: "4h" },
-  { label: "8 hours", value: "8h" },
+  { label: "30 minutes", value: "30m", minutes: 30 },
+  { label: "1 hour", value: "1h", minutes: 60 },
+  { label: "2 hours", value: "2h", minutes: 120 },
+  { label: "4 hours", value: "4h", minutes: 240 },
+  { label: "8 hours", value: "8h", minutes: 480 },
 ] as const;
+
+/** The config's default `pauseMaxHours` and `snoozeMaxHours`. */
+export const DEFAULT_HOLD_MAX_HOURS = 12;
+
+/** The lengths no longer than `maxHours` (the default when the config sets none): the CLI refuses a longer one. */
+export function holdLengths(maxHours: number | undefined): (typeof HOLD_LENGTHS)[number][] {
+  return HOLD_LENGTHS.filter((l) => l.minutes <= (maxHours ?? DEFAULT_HOLD_MAX_HOURS) * 60);
+}
 
 // ---- the settings editor's edits ----
 

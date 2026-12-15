@@ -1075,6 +1075,46 @@ describe("pause and snooze (#317, #318)", () => {
     expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: cccccccccc is no longer snoozed; if it is held and still fires, it pages within one pass.");
   });
 
+  it("snoozes and unsnoozes only on the config the row was read from, checked again after the modal", async () => {
+    const w = world({ status: HELD });
+    await w.panel.refresh();
+    const rows = w.panel.getChildren(w.panel.getChildren().find((n) => n.kind === "class" && n.cls === "agent-confirm"));
+    const changed = "worldinmotion: the night watch config changed since the view was read: refresh it and choose the incident again.";
+    // Another config chosen, its read not done yet: the rows are the old config's.
+    w.deps.configPath = () => "/home/me/other.json";
+    await w.panel.snooze(rows[0]);
+    await w.panel.unsnooze(rows[1]);
+    expect([w.terminals, w.runs.length, fake.state.quickPicks.length, fake.state.messages.map((m) => m.message)]).toEqual([[], 1, 0, [changed, changed]]);
+    // Chosen while the modal was open.
+    let calls = 0;
+    w.deps.configPath = () => (calls++ < 2 ? CONFIG : "/home/me/other.json");
+    fake.state.quickPickAnswers.push(pick("For 1 hour"));
+    fake.state.messageAnswers.push("Snooze");
+    await w.panel.snooze(rows[0]);
+    expect(w.terminals).toEqual([]);
+    expect(fake.state.messages.at(-1)!.message).toBe(changed);
+  });
+
+  it("offers only the lengths within the config's maxima, and no Snooze on the source's required alert", async () => {
+    const w = world({ status: HELD });
+    w.files.set(CONFIG, JSON.stringify({ sources: [{ name: "prom", requireAlert: "Alertbbbbbbbbbb" }], pauseMaxHours: 2, snoozeMaxHours: 1 }));
+    await w.panel.refresh();
+    const rows = w.panel.getChildren(w.panel.getChildren().find((n) => n.kind === "class" && n.cls === "agent-confirm"));
+    const item = w.panel.getTreeItem(rows[0]!);
+    expect(item.contextValue).toBe("nwIncident.confirm");
+    await w.panel.snooze(rows[0]);
+    expect(fake.state.quickPicks).toEqual([]);
+    fake.state.quickPickAnswers.push(() => undefined);
+    await w.panel.pause();
+    expect((fake.state.quickPicks[0]!.items as { label: string }[]).map((i) => i.label)).toEqual(["For 30 minutes", "For 1 hour", "For 2 hours", "Until a time..."]);
+    w.files.set(CONFIG, JSON.stringify({ sources: [{ name: "prom" }], snoozeMaxHours: 1 }));
+    await w.panel.refresh();
+    const again = w.panel.getChildren(w.panel.getChildren().find((n) => n.kind === "class" && n.cls === "agent-confirm"));
+    fake.state.quickPickAnswers.push(() => undefined);
+    await w.panel.snooze(again[0]);
+    expect((fake.state.quickPicks[1]!.items as { label: string }[]).map((i) => i.label)).toEqual(["For 30 minutes", "For 1 hour"]);
+  });
+
   it("does nothing without a config", async () => {
     const w = world({ status: HELD });
     await w.panel.refresh();
