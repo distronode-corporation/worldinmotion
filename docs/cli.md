@@ -299,7 +299,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--room` | agent | agent init: a room that also gets a copy of each answer (`replies.room`) |
 | `--sentry-secret-env` | alerts | alerts serve: the variable holding the Sentry integration's client secret; turns on `/sentry` |
 | `--service` | agent | agent doctor: the systemd unit to check (default `wim-agent.service`) |
-| `--session` | history, night-watch | history: only this session's items; night-watch enable, disable: the session confirmed, so nothing changes unless the config names it |
+| `--session` | history, night-watch | history: only this session's items; night-watch enable (the person's alone) and disable (anyone's, as it only withdraws the grant): the session confirmed, so nothing changes unless the config names it |
 | `--sudoers` | agent | agent doctor: the sudoers file to check |
 | `--summary` | night-watch | night-watch test-call, test-sms: the line said or texted after the opening message |
 | `--systemd` | night-watch | night-watch units: print a systemd user service for `run`; never installs it |
