@@ -6,7 +6,7 @@
 // that a wake is read-only, that person-only actions open a terminal only after a modal the person
 // answered, and that the settings editor saves only what `night-watch check` accepted.
 
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, posix } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WAKE_NOTE } from "../src/nightwatch/model.ts";
 import { CONFIGURED, HISTORY_MAX, NightWatchPanel, writeNewFile, type NewFileOps, type NwNode, type PanelDeps } from "../src/nightwatch/panel.ts";
@@ -732,7 +732,8 @@ describe("review fixes (#316)", () => {
 
   it("reads a relative config path from the home directory, where the CLI runs, for the view and every control", async () => {
     const w = world({ configPath: "nw.json", status: BUSY });
-    const abs = resolve("/home/me", "nw.json");
+    // The panel follows the platform it is given (linux here), whatever the host.
+    const abs = posix.resolve("/home/me", "nw.json");
     w.files.set(abs, CONFIG_TEXT);
     await w.panel.refresh();
     expect(w.runs).toEqual([["status", abs, "--json"]]);
