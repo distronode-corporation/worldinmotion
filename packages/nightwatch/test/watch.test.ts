@@ -206,7 +206,7 @@ describe("Watcher: classes", () => {
     // Daytime: the agent-confirm channel is a text.
     expect(h.provider.sms).toHaveLength(1);
     expect(h.incident("Api").status).toBe("paged");
-    expect(h.w.state.lastPage?.outcome).toBe("delivered");
+    expect(h.w.state.lastPage?.outcome).toBe("accepted");
   });
 
   it("phones at once when the session does not take the alert, or no session is configured", async () => {
@@ -372,6 +372,91 @@ describe("Watcher: incidents over time", () => {
     h.advance(FORGET_MS + 1);
     await h.pass();
     expect(h.w.state.incidents).toEqual({});
+  });
+
+  it("keeps an ignored alert's key for dedupeHours after its last sighting, counting a repeat inside that once", async () => {
+    const h = harness();
+    const keys = () => (h.w as unknown as { ignoredKeys: Map<string, number> }).ignoredKeys;
+    h.fire([{ alertname: "Watchdog", run: "1" }]);
+    await h.pass();
+    h.advance(23 * 3_600_000);
+    await h.pass();
+    expect(h.w.state.ignored).toBe(1);
+    // Labels that change on each firing make a new key each time: each is counted once...
+    h.fire([{ alertname: "Watchdog", run: "2" }]);
+    h.advance(23 * 3_600_000);
+    await h.pass();
+    expect(h.w.state.ignored).toBe(2);
+    expect(keys().size).toBe(2);
+    // ...and a key not seen for longer than dedupeHours is dropped, so they do not pile up.
+    h.advance(3_600_000 + 1);
+    await h.pass();
+    expect(keys().size).toBe(1);
+    // Back after the window, it is counted again.
+    h.fire([{ alertname: "Watchdog", run: "1" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.w.state.ignored).toBe(3);
+  });
+
+  it("counts an ignored alert again when it fires after dedupeHours unseen, with no pass between to drop its key", async () => {
+    const h = harness();
+    h.fire([{ alertname: "Watchdog" }]);
+    await h.pass();
+    expect(h.w.state.ignored).toBe(1);
+    // The next pass is the first after the window (the watcher was stopped, or the machine slept):
+    // the key is still held when the alert is seen, and it is counted all the same.
+    h.advance(24 * 3_600_000 + 1);
+    await h.pass();
+    expect(h.w.state.ignored).toBe(2);
+    // Seen again inside the window: still once.
+    h.advance(15_000);
+    await h.pass();
+    expect(h.w.state.ignored).toBe(2);
+  });
+
+  it("drops the attempt owner of an incident a new one replaced", async () => {
+    const h = harness({ scenarios: [[PRESSED], [PRESSED]] });
+    const owner = () => (h.w as unknown as { owner: Map<string, number> }).owner;
+    h.fire([{ alertname: "WakeRoot" }]);
+    await h.pass();
+    const first = h.incident("WakeRoot").id;
+    expect(owner().has(first)).toBe(true);
+    await h.clearAll();
+    h.advance(3 * 3_600_000);
+    h.fire([{ alertname: "WakeRoot" }]);
+    await h.pass();
+    const second = h.incident("WakeRoot").id;
+    expect(second).not.toBe(first);
+    expect([...owner().keys()]).toEqual([second]);
+  });
+
+  it("keeps a replaced incident's owner while its confirmation drop still waits, then drops it", async () => {
+    let answer!: (r: Receipt) => void;
+    const waiting = new Promise<Receipt>((resolve) => (answer = resolve));
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "sms", rearmMinutes: 0 }, morning: { channel: "session" } };
+    const h = harness({ receipts: [waiting, "turn"], config: { classes } });
+    const owner = () => (h.w as unknown as { owner: Map<string, number> }).owner;
+    h.fire([{ alertname: "Api" }]);
+    await h.w.tick();
+    const first = h.incident("Api").id;
+    expect(h.incident("Api").status).toBe("confirming");
+    // It clears (three reads over RESOLVE_MS) and fires again past its re-arm time of 0: a new incident.
+    h.fire([]);
+    for (const ms of [15_000, 15_000, RESOLVE_MS]) {
+      h.advance(ms);
+      await h.w.tick();
+    }
+    h.fire([{ alertname: "Api" }]);
+    h.advance(15_000);
+    await h.w.tick();
+    const second = h.incident("Api").id;
+    expect(second).not.toBe(first);
+    expect(owner().has(first)).toBe(true);
+    answer("turn");
+    await h.pass();
+    expect([...owner().keys()]).toEqual([second]);
+    expect(h.provider.sms).toHaveLength(0);
   });
 
   it("polls a source only when it is due", async () => {
@@ -2305,5 +2390,32 @@ describe("Watcher: an alert that resolves while it is paged", () => {
     expect(h.provider.calls).toHaveLength(0);
     expect(h.incident("PostgresFatal")).toMatchObject({ status: "listed", by: "resolved" });
     expect(h.w.state.morning.filter((m) => m.id === inc.id)).toHaveLength(1);
+  });
+});
+
+describe("Watcher: saves", () => {
+  it("writes one save at a time, of the state as it is when its turn comes, and goes on after one that failed", async () => {
+    // A page's call reads run beside the pass that started them (tests run passes from them), so
+    // saves can overlap: on Windows the second rename over state.json failed while the first ran.
+    const h = harness({ noSession: true });
+    const deps = (h.w as unknown as { d: { stateDir: string } }).d;
+    const good = deps.stateDir;
+    const saves: Array<Promise<void>> = [];
+    for (let n = 1; n <= 5; n++) {
+      h.w.state.heartbeat = n;
+      saves.push(h.w.save());
+    }
+    await Promise.all(saves);
+    expect((await readState(good)).state.heartbeat).toBe(5);
+    // A save that fails (its directory is a file) rejects, and the one queued behind it still runs.
+    let reads = 0;
+    Object.defineProperty(deps, "stateDir", { get: () => (++reads === 1 ? join(good, "state.json") : good) });
+    const failed = h.w.save();
+    h.w.state.heartbeat = 6;
+    const next = h.w.save();
+    await expect(failed).rejects.toThrow();
+    await next;
+    expect(reads).toBe(2);
+    expect((await readState(good)).state.heartbeat).toBe(6);
   });
 });

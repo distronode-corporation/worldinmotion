@@ -1060,7 +1060,7 @@ export class MeshSession extends EventEmitter {
     this.sentPresence = undefined;
     this.cardsIn = new Promise((resolve) => (this.gotCards = resolve));
     this.emit("ready", this.address);
-    this.carding = this.sendCard(link, true);
+    void this.card(link, true);
     this.ciSent = undefined;
     void this.sendCiRules(link);
     // Never rejects: a damaged file reads as no watches, and sending an arm never throws.
@@ -2386,7 +2386,7 @@ export class MeshSession extends EventEmitter {
       await this.book.reload();
       // Rotation and deletion on schedule; a new prekey goes out with the card below.
       if (this.now() >= this.prekeys.due) await this.prekeys.maintain();
-      if (this.link !== undefined) await this.sendCard(this.link, false);
+      if (this.link !== undefined) await this.card(this.link, false);
       if (this.link !== undefined) await this.sendCiRules(this.link);
       await this.retryCiParked();
       this.flushCiDrops();
@@ -2434,6 +2434,18 @@ export class MeshSession extends EventEmitter {
     const seen = status === "busy" ? status : read!;
     if (this.sentPresence === seen) return;
     if (this.sendIfOpen({ t: "presence", status })) this.sentPresence = seen;
+  }
+
+  /**
+   * Sends the card once the one still being sealed is out (sendCard), never beside it: until a
+   * card is sent nothing records it, so a housekeeping pass that ran while ready's card waited on
+   * its seal sent a second. That spent the relay's burst of two cards a minute, so the next card
+   * (one the clock or a newly learned prekey owed) was refused, and peers went a minute more
+   * without it; the relay also kept whichever card went last, maybe the one with fewer boxes (#231).
+   */
+  private card(link: Link, force: boolean): Promise<void> {
+    this.carding = this.carding.then(() => this.sendCard(link, force));
+    return this.carding;
   }
 
   /**

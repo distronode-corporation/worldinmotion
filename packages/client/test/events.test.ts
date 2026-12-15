@@ -9,6 +9,7 @@ import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession } from "../src/client.ts";
 import { relayHost, runEvents, stableJson } from "../src/events.ts";
+import { fsOps } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { saveCiRules, type CiRule } from "../src/cirules.ts";
 import type { HeldItem } from "../src/held.ts";
@@ -518,6 +519,52 @@ describe("wim events: deciding a held set", () => {
     await fs.writeFile(e.files.ciRulesPath, "damaged");
     await sleep(100);
     expect(await e.request("approve", { held: gone.id, set: [gone.id] })).toMatchObject({ ok: true, result: { decided: [gone.id] } });
+  });
+});
+
+describe("wim events: a rule saved while a pass is reading", () => {
+  it("shows a notice held after its rule was saved in the rule's set, though the pass read the rules file before the save", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const e = await start(devices[0]!, mesh, relay);
+    const rule = { id: ulid(), via: "github", repo: "octo-org/deploys", ref: "refs/heads/main", workflow: "deploy.yml", hold: true } as CiRule;
+    // The events loop's next read of the rules file (heldNow's, by its stack) happens now, with no
+    // file yet, and answers only once the rule is saved and its notice held: a pass in the middle.
+    const realRead = fsOps.readFile;
+    let gate: (() => void) | undefined;
+    const opened = new Promise<void>((resolve) => (gate = resolve));
+    let reading!: () => void;
+    const caught = new Promise<void>((resolve) => (reading = resolve));
+    fsOps.readFile = (path) => {
+      const read = realRead(path);
+      if (path !== e.files.ciRulesPath || gate === undefined || !String(new Error().stack).includes("heldNow")) return read;
+      reading();
+      read.catch(() => undefined);
+      return opened.then(() => read);
+    };
+    cleanup.push(async () => (fsOps.readFile = realRead));
+    await caught;
+    await saveCiRules(e.files.ciRulesPath, [rule], FS);
+    const id = ulid();
+    const at = Date.now();
+    await e.session.held.add({
+      id,
+      from: "ci:github:octo-org/deploys",
+      device: "",
+      kind: "msg",
+      at,
+      preview: "n",
+      rendered: "framed",
+      reason: "policy",
+      entry: { dir: "in", peer: "ci:github:octo-org/deploys", id, kind: "msg", at, text: "n", relayed: true, ci: { via: "github", repo: "octo-org/deploys", ref: "refs/heads/main", event: "push" } },
+      ci: { rule: rule.id },
+    });
+    const release = gate!;
+    gate = undefined;
+    release();
+    const rows = () => e.lines.flatMap((l) => (l.type === "snapshot" ? (l["held"] as Array<Record<string, unknown>>) : l.type === "held" && l["op"] === "add" ? [l["item"] as Record<string, unknown>] : [])).filter((r) => r["id"] === id);
+    await until(() => rows().length > 0);
+    expect(rows().map((r) => r["set"])).toEqual([`ci:${rule.id}`]);
   });
 });
 

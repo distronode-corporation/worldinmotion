@@ -1,6 +1,7 @@
 {
   "name": "@worldinmotion/a2a",
   "version": "1.2.1",
+  "private": true,
   "description": "wim a2a: a gateway between the worldinmotion mesh and Agent2Agent (A2A) agents, in both directions",
   "license": "Apache-2.0",
   "type": "module",

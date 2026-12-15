@@ -1,6 +1,7 @@
 {
   "name": "@worldinmotion/agent",
   "version": "1.2.1",
+  "private": true,
   "description": "wim agent: a worldinmotion peer that sleeps until an allowed device messages it, then runs one agent job through a runner command and replies",
   "license": "Apache-2.0",
   "type": "module",

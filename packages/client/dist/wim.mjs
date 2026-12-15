@@ -93381,6 +93381,7 @@ var RuleConfig = external_exports.strictObject({
   /** Only alerts from these sources; every source when left out. */
   sources: external_exports.array(Name).min(1).optional()
 });
+var TICK_RANGE = "must be a whole number of seconds from 1 to 60: the pause between the watcher's passes";
 var ConfigSchema2 = external_exports.strictObject({
   v: external_exports.literal(1),
   /** Where the watcher keeps its state, decisions and lock; `~` is the home directory. */
@@ -93429,7 +93430,12 @@ var ConfigSchema2 = external_exports.strictObject({
   pauseMaxHours: external_exports.number().int().min(1).max(24).default(12),
   /** The longest a snooze (`wim night-watch snooze`) holds one alert's new pages. */
   snoozeMaxHours: external_exports.number().int().min(1).max(72).default(12),
-  tickSeconds: external_exports.number().int().min(1).max(60).default(5)
+  /**
+   * The pause between passes. Each pass reads the decision files and writes the state file, and
+   * sources poll on their own interval (15 s at least), so a second is the shortest pause that is
+   * still a pause: 0 or less would run passes back to back, a busy loop rewriting the state file.
+   */
+  tickSeconds: external_exports.number().int(TICK_RANGE).min(1, TICK_RANGE).max(60, TICK_RANGE).default(5)
 });
 var ConfigError = class extends Error {
 };
@@ -93634,17 +93640,17 @@ function fold(text2, max) {
 }
 var alertName = (raw) => fold(raw, LABEL_MAX);
 function normalize(source2, name, severity, rawLabels, summary, value3, since) {
-  const whole = {};
+  const whole = /* @__PURE__ */ new Map();
   for (const [k5, v] of Object.entries(rawLabels)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k5) || typeof v !== "string") continue;
-    whole[k5] = v;
+    whole.set(k5, v);
   }
-  whole["alertname"] = name;
-  whole["severity"] = severity;
-  whole["source"] = source2;
-  const keys = Object.keys(whole).sort();
-  const key3 = createHash5("sha256").update(JSON.stringify(keys.map((k5) => [k5, whole[k5]]))).digest("hex").slice(0, 32);
-  const sorted = keys.map((k5) => [k5, fold(whole[k5], LABEL_MAX)]);
+  whole.set("alertname", name);
+  whole.set("severity", severity);
+  whole.set("source", source2);
+  const entries = [...whole].sort(([a5], [b5]) => a5 < b5 ? -1 : 1);
+  const key3 = createHash5("sha256").update(JSON.stringify(entries)).digest("hex").slice(0, 32);
+  const sorted = entries.map(([k5, v]) => [k5, fold(v, LABEL_MAX)]);
   const all = Object.fromEntries(sorted);
   const fixed = /* @__PURE__ */ new Set(["alertname", "severity", "source"]);
   const labels = Object.fromEntries([...sorted.filter(([k5]) => !fixed.has(k5)).slice(0, LABELS_MAX), ...sorted.filter(([k5]) => fixed.has(k5))]);
@@ -94146,8 +94152,15 @@ import { randomBytes as randomBytes6 } from "node:crypto";
 import { link as link2, lstat, open as open3 } from "node:fs/promises";
 import { basename, dirname as dirname2, join as join2 } from "node:path";
 async function stateDirProblem(dir, uid, stat5 = lstat) {
-  await privateDir(dir);
-  return dirProblem(await stat5(dir), uid);
+  let st;
+  try {
+    st = await stat5(dir);
+  } catch (error64) {
+    if (error64.code !== "ENOENT") throw error64;
+    await privateDir(dir);
+    st = await stat5(dir);
+  }
+  return dirProblem(st, uid);
 }
 function dirProblem(st, uid) {
   if (!st.isDirectory()) return "it is not a directory (a link is refused too)";
@@ -95130,7 +95143,14 @@ var Watcher = class {
   rules;
   due = /* @__PURE__ */ new Map();
   pending = /* @__PURE__ */ new Set();
-  ignoredKeys = /* @__PURE__ */ new Set();
+  /** The save in flight, settled either way: the next one starts after it (see save). */
+  saving = Promise.resolve();
+  /**
+   * The ignored alerts seen within the last `dedupeHours`, by key, with when each was last seen: a
+   * repeat inside that window is counted once, as a firing incident is, and a key not seen for
+   * longer is dropped, so labels that change on each firing do not grow it without bound.
+   */
+  ignoredKeys = /* @__PURE__ */ new Map();
   scheduling = /* @__PURE__ */ new Set();
   /** The over-capacity alerts the webhook sets raised this pass: wakes whatever the rules say. */
   overCapacity = /* @__PURE__ */ new Set();
@@ -95150,6 +95170,8 @@ var Watcher = class {
    * handed to the session again) changes nothing.
    */
   owner = /* @__PURE__ */ new Map();
+  /** The confirmation drops still waiting for their receipt, by attempt number. */
+  confirming = /* @__PURE__ */ new Set();
   /** The decision files that could not be taken or removed, already logged. */
   saidStuck = /* @__PURE__ */ new Set();
   /** The decision files this run acted on, so one that could not be removed is not acted on twice. */
@@ -95263,21 +95285,39 @@ var Watcher = class {
     for (const [k5, inc] of Object.entries(this.state.incidents)) {
       if (inc.firing || UNFINISHED.has(inc.status) || now - inc.lastSeen <= FORGET_MS) continue;
       delete this.state.incidents[k5];
-      this.owner.delete(inc.id);
     }
+    for (const [key3, seen] of this.ignoredKeys) if (now - seen > this.d.config.dedupeHours * 36e5) this.ignoredKeys.delete(key3);
+    this.forgetOwners();
     this.state.heartbeat = now;
     await this.save();
     this.logStuck(await (this.d.removeDecisions ?? removeDecisions)(acted));
+  }
+  /**
+   * Drops the owner entries no attempt will read again: those of incidents no longer in the state
+   * (forgotten, or replaced by a new incident for the same alert, which has a new id) whose attempt
+   * has ended. An attempt still under way (a page, one waiting for it, a confirmation drop) keeps
+   * its entries, so it settles its incidents exactly as before.
+   */
+  forgetOwners() {
+    const kept = new Set(Object.values(this.state.incidents).map((i6) => i6.id));
+    const live = /* @__PURE__ */ new Set([...this.confirming, ...[...this.pages].map((p3) => p3.owner), ...this.queued.map((q3) => q3.owner)]);
+    for (const [id3, owner] of this.owner) if (!kept.has(id3) && !live.has(owner)) this.owner.delete(id3);
   }
   /** Waits for every page and delivery under way, then saves. */
   async idle() {
     while (this.pending.size > 0) await Promise.all([...this.pending]);
     await this.save();
   }
-  /** Saves the state; a dry run saves nothing, so a rehearsal leaves no record a real run would read. */
+  /**
+   * Saves the state; a dry run saves nothing, so a rehearsal leaves no record a real run would read.
+   * One write at a time, each of the state as it is when its turn comes: two at once could land in
+   * either order, and on Windows the second rename over the file fails while the first is under way.
+   */
   async save() {
     if (this.d.phone === void 0) return;
-    await writeState(this.d.stateDir, this.state);
+    const write2 = this.saving.then(() => writeState(this.d.stateDir, this.state));
+    this.saving = Promise.allSettled([write2]);
+    await write2;
   }
   sourceState(name) {
     if (!Object.hasOwn(this.state.sources, name)) this.state.sources[name] = { failures: 0, firing: 0 };
@@ -95334,10 +95374,9 @@ var Watcher = class {
    */
   see(alert, cls, now) {
     if (cls === "ignore") {
-      if (!this.ignoredKeys.has(alert.key)) {
-        this.ignoredKeys.add(alert.key);
-        this.state.ignored += 1;
-      }
+      const last = this.ignoredKeys.get(alert.key);
+      if (last === void 0 || now - last > this.d.config.dedupeHours * 36e5) this.state.ignored += 1;
+      this.ignoredKeys.set(alert.key, now);
       return void 0;
     }
     const old = this.state.incidents[alert.key];
@@ -95466,6 +95505,7 @@ var Watcher = class {
     }
     const fresh = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 6e4;
     const owner = ++this.attempts;
+    this.confirming.add(owner);
     for (const inc of incidents) {
       this.owner.set(inc.id, owner);
       inc.status = "confirming";
@@ -95473,6 +95513,7 @@ var Watcher = class {
     }
     this.background(
       this.drop(incidents, true).then((receipt) => {
+        this.confirming.delete(owner);
         const open5 = incidents.filter((i6) => i6.status === "confirming" && this.owner.get(i6.id) === owner);
         if (open5.length === 0) return;
         if (receipt === "turn") {
@@ -95679,7 +95720,12 @@ var Watcher = class {
       return;
     }
   }
-  /** How the page ended: acknowledged, stopped (everything on it closed), delivered (a text or a session turn), unacknowledged, failed, dry-run, or joined (its incidents rode on the call in progress). */
+  /**
+   * How the page ended: acknowledged, stopped (everything on it closed), delivered (a session
+   * turn), accepted (a text the provider took, which says nothing of the phone having it, as
+   * `test-sms` says too), unacknowledged, failed, dry-run, or joined (its incidents rode on the
+   * call in progress).
+   */
   async sendPage(channel, summary, incidents, page) {
     const phone = this.d.phone;
     if (phone === void 0) {
@@ -95708,7 +95754,7 @@ var Watcher = class {
       try {
         const sms = await phone.provider.sendSms(phone.to, smsFrom, `${message4} ${summary}`.slice(0, 320));
         this.d.log(`page SMS ${sms.id} (${sms.status})`);
-        if (channel === "sms") return "delivered";
+        if (channel === "sms") return "accepted";
       } catch (error64) {
         if (!(error64 instanceof ProviderError)) throw error64;
         this.d.log(`page SMS FAILED: ${error64.message}; calling instead`);
@@ -96856,6 +96902,7 @@ async function openNoFollow(path2, flags) {
     if (!keep) await handle.close();
   }
 }
+var durability = { flush: true };
 var fsOps = {
   rename: (from, to) => fs.rename(from, to),
   link: (existing, path2) => fs.link(existing, path2),
@@ -96899,7 +96946,7 @@ async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384) {
   const handle = await inDir(path2, () => fs.open(tmp, "wx", mode));
   try {
     await handle.writeFile(data);
-    await handle.sync();
+    if (durability.flush) await handle.sync();
   } finally {
     await handle.close();
   }
@@ -96912,12 +96959,12 @@ async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384) {
 }
 async function writeNew(path2, data, env4 = realFsEnv, mode = 384) {
   const tmp = `${path2}.${env4.pid}.${b64u.encode(randomBytes2(6))}.tmp`;
-  await inDir(path2, () => fs.writeFile(tmp, data, { mode, flag: "wx", flush: true }));
+  await inDir(path2, () => fs.writeFile(tmp, data, { mode, flag: "wx", flush: durability.flush }));
   try {
     await fsOps.link(tmp, path2);
   } catch (error64) {
     if (code(error64) === "EEXIST") throw error64;
-    await fs.writeFile(path2, data, { mode, flag: "wx", flush: true });
+    await fs.writeFile(path2, data, { mode, flag: "wx", flush: durability.flush });
   } finally {
     await fs.rm(tmp, { force: true });
   }
@@ -96926,7 +96973,7 @@ async function writeEmpty(path2, env4 = realFsEnv, mode = 384) {
   const handle = await inDir(path2, () => fs.open(path2, "wx", mode)).catch(() => void 0);
   if (handle === void 0) return writeAtomic2(path2, "", env4, mode);
   try {
-    await handle.sync();
+    if (durability.flush) await handle.sync();
   } finally {
     await handle.close();
   }
@@ -101442,7 +101489,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.sentPresence = void 0;
     this.cardsIn = new Promise((resolve6) => this.gotCards = resolve6);
     this.emit("ready", this.address);
-    this.carding = this.sendCard(link3, true);
+    void this.card(link3, true);
     this.ciSent = void 0;
     void this.sendCiRules(link3);
     void this.resendArms(link3);
@@ -102553,7 +102600,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       }
       await this.book.reload();
       if (this.now() >= this.prekeys.due) await this.prekeys.maintain();
-      if (this.link !== void 0) await this.sendCard(this.link, false);
+      if (this.link !== void 0) await this.card(this.link, false);
       if (this.link !== void 0) await this.sendCiRules(this.link);
       await this.retryCiParked();
       this.flushCiDrops();
@@ -102591,6 +102638,17 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const seen = status4 === "busy" ? status4 : read;
     if (this.sentPresence === seen) return;
     if (this.sendIfOpen({ t: "presence", status: status4 })) this.sentPresence = seen;
+  }
+  /**
+   * Sends the card once the one still being sealed is out (sendCard), never beside it: until a
+   * card is sent nothing records it, so a housekeeping pass that ran while ready's card waited on
+   * its seal sent a second. That spent the relay's burst of two cards a minute, so the next card
+   * (one the clock or a newly learned prekey owed) was refused, and peers went a minute more
+   * without it; the relay also kept whichever card went last, maybe the one with fewer boxes (#231).
+   */
+  card(link3, force) {
+    this.carding = this.carding.then(() => this.sendCard(link3, force));
+    return this.carding;
   }
   /**
    * Sends this session's card after ready, when it changes (at most once a minute) and when the
@@ -134657,8 +134715,8 @@ async function runEvents(d5) {
   }
   async function decideSet2(ask3, held3, ids, verdict, code2) {
     if (!ids.includes(held3) || !ids.every(isUlid)) throw new RequestError("input", "set must be the held ids shown, held among them");
-    const rules = await loadCiRules(d5.mesh.ciRulesPath).catch(() => []);
     const rows = await listAllHeld(d5.mesh, d5.env);
+    const rules = await loadCiRules(d5.mesh.ciRulesPath).catch(() => []);
     const unique = [...new Set(ids)];
     const now = unique.flatMap((id3) => rows.filter((r6) => r6.id === id3).slice(0, 1));
     const first = now.find((r6) => r6.id === held3) ?? now[0];
@@ -134687,8 +134745,9 @@ async function runEvents(d5) {
   }
   async function heldNow() {
     const out = /* @__PURE__ */ new Map();
+    const listed3 = await listAllHeld(d5.mesh, d5.env);
     const rules = await loadCiRules(d5.mesh.ciRulesPath).catch(() => []);
-    for (const h6 of await listAllHeld(d5.mesh, d5.env)) {
+    for (const h6 of listed3) {
       const address = await addressOf(h6.sid);
       out.set(`${h6.sid}/${h6.id}`, { sid: h6.sid, row: heldRow(h6, address, rules) });
     }

@@ -1,6 +1,7 @@
 {
   "name": "@worldinmotion/relay-cloudflare",
   "version": "1.2.1",
+  "private": true,
   "description": "The worldinmotion relay as a Cloudflare Worker: one Durable Object per mesh, with WebSocket Hibernation and Durable Object SQLite",
   "license": "Apache-2.0",
   "type": "module",

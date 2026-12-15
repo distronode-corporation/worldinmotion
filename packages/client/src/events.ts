@@ -364,8 +364,9 @@ export async function runEvents(d: EventsDeps): Promise<void> {
    */
   async function decideSet(ask: Ask, held: string, ids: readonly string[], verdict: Verdict, code: string | undefined): Promise<Row> {
     if (!ids.includes(held) || !ids.every(isUlid)) throw new RequestError("input", "set must be the held ids shown, held among them");
-    const rules = await loadCiRules(d.mesh.ciRulesPath).catch(() => []);
+    // The rules are read after the rows, as heldNow reads them (see there).
     const rows = await listAllHeld(d.mesh, d.env);
+    const rules = await loadCiRules(d.mesh.ciRulesPath).catch(() => []);
     const unique = [...new Set(ids)];
     const now = unique.flatMap((id) => rows.filter((r) => r.id === id).slice(0, 1));
     // The set is the one its ids still held are in: `held` itself may have been decided elsewhere.
@@ -399,8 +400,12 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   /** Every held item on this device, keyed by holding session and id. */
   async function heldNow(): Promise<Map<string, { sid: string; row: Row }>> {
     const out = new Map<string, { sid: string; row: Row }>();
+    // The held items first, then the rules: a rule saved before a notice for it was held is then
+    // always read with it. Read the other way round, a pass that read the rules just before the
+    // rule was saved and listed the items just after showed its notice as one whose rule was removed.
+    const listed = await listAllHeld(d.mesh, d.env);
     const rules = await loadCiRules(d.mesh.ciRulesPath).catch(() => []);
-    for (const h of await listAllHeld(d.mesh, d.env)) {
+    for (const h of listed) {
       const address = await addressOf(h.sid);
       out.set(`${h.sid}/${h.id}`, { sid: h.sid, row: heldRow(h, address, rules) });
     }

@@ -114,21 +114,21 @@ Windows owner and mode are not checked.
 
 | key | what | default |
 |---|---|---|
-| `stateDir` | state, decisions and the run lock; `~` is your home. Created private when missing; an existing one must be a directory (not a link) owned by you with no group or other access (`chmod 700`), or every command that uses it refuses | `~/.local/state/wim-night-watch` |
+| `stateDir` | state, decisions and the run lock; `~` is your home. Created private when missing; an existing one must be a directory (not a link or a file) owned by you with no group or other access (`chmod 700`), or every command that uses it refuses | `~/.local/state/wim-night-watch` |
 | `secrets` | where secret names are looked up, in the order listed: `env` (optional `prefix`), `gsm` (`project`; runs `gcloud secrets versions access` with your own login; optional `gcloud`, its absolute path), `keychain` (macOS only, `service`); see Secrets | required |
 | `sources[]` | up to 16; see Sources | none |
-| `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted | none |
+| `rules[]` | up to 200; the first that matches decides the class; an alert no rule matches is ignored, and counted (once while it keeps firing; again when it fires after `dedupeHours` unseen, and once more after the watcher restarts, since it keeps the ignored keys in memory only) | none |
 | `classes` | each class's `channel` (`call`, `sms`, `both`, `session`; a wake takes only `call` or `both`) and optional `quietChannel` for quiet hours; agent-confirm's `ackWindowMinutes` (1 to 60); each class's `rearmMinutes` (0 to 1440: wake 2, the others 15), see What happens to an alert | required |
 | `session.to` | the agent session on this device that confirms alerts and gets the prompts; `receiptSeconds` (10 to 300) | none, so agent-confirm alerts page at once |
 | `phone` | the provider, the caller id, the secret names and the call schedule ([packages/nightwatch](../packages/nightwatch/README.md)) | required |
 | `quietHours` | a local window (it may cross midnight) in which `quietChannel` replaces `channel` | none |
-| `schedules[]` | up to 8 prompts, each sent once a day at `at` local time, within `windowHours` (1 to 12, default 4), with the morning list unless `include` is `none` | none |
+| `schedules[]` | up to 8 prompts, each sent once a day at `at` local time, within `windowHours` (1 to 12, default 4), with the morning list unless `include` is `none`. The window ends at local midnight at the latest: with `at` 23:55 and `windowHours` 1 the prompt can go out only until 23:59, and a watcher that is back after midnight skips that day's prompt | none |
 | `health` | a URL (from a secret) fetched every `everySeconds` (60 to 3600, default 300) while every source is up: a dead man's switch | none |
 | `heartbeat` | the watcher's own heartbeat, pushed to an OTLP/HTTP JSON metrics endpoint: `url`, `tokenSecret` (a bearer token), `instance` (this watcher's name there), `intervalSeconds` (15 to 600); see The heartbeat | none |
 | `pauseMaxHours` | the longest a pause holds pages (1 to 24); the watcher ends a longer one at this, whatever the pause file says | 12 |
 | `snoozeMaxHours` | the longest a snooze holds one alert's pages (1 to 72) | 12 |
 | `dedupeHours` | while an alert fires, a sighting within this many hours of the last one (across a gap in the reads) is the same incident | 24 |
-| `tickSeconds` | how often the watcher makes a pass | 5 |
+| `tickSeconds` | the pause between the watcher's passes, 1 to 60 seconds | 5 |
 
 ### Sources
 
@@ -527,7 +527,9 @@ now and at each log in, restarted when it exits. It never needs root or an admin
 
 `wim night-watch status <config>` shows the last pass's age (and `NOT RUNNING?` when it is old), each
 source, the open incidents with their deadlines, the morning list's length, the ignored count and
-the last page. `--json` prints the state file as it is.
+the last page with its outcome: `acknowledged` (a key press), `accepted` (a text the provider took,
+which does not say the phone has it), `delivered` (a session turn), `unacknowledged`, `stopped`
+(everything on it closed first), `failed` or `dry-run`. `--json` prints the state file as it is.
 
 The watcher logs one line per event to standard output, with secrets shown only as their length
 and a salted HMAC prefix (`len=13 hmac=1a2b3c4d`). Every line, errors included, also passes through a mask of each secret value

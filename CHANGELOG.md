@@ -57,7 +57,13 @@ body line with a bracket.
   one read twice changes the state once (a person's escalate is known by its file, not by a clock
   time); one that cannot be read is reported and the rest still apply; a polled source's answer cut at the cap raises
   `NightWatchSourceOverCapacity` as a wake, as a webhook source at its cap does; a required alert
-  is matched by its name as read; an incident still being paged is never forgotten as stale; and a
+  is matched by its name as read; an incident still being paged is never forgotten as stale; a
+  label named `__proto__` is part of an alert's key like any other; a state directory path that is
+  a regular file is refused plainly instead of failing as an unexpected error; ignored alerts are
+  remembered for `dedupeHours` after their last sighting rather than for the watcher's life, and
+  the bookkeeping of an incident a new one replaced is dropped once its attempt ends, so neither
+  grows without bound; a page by text alone records `accepted` (the provider took it), not
+  `delivered`; and a
   session takes no drop from a grant directory another user could write, or when another user
   could write any directory above it up to and including the wim home. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
@@ -201,9 +207,22 @@ body line with a bracket.
   as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
   still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
   @distronode-com in #302.
+- **A session no longer sends two cards as it connects.** When its first card was slow to seal (a
+  signer, a loaded machine), a housekeeping pass sent a second beside it. That spent the relay's
+  allowance of two cards a minute, so the next card, the one that carries a box for a device whose
+  prekey had just arrived, was refused, and that device saw no card for a minute more. Card sends
+  now wait for the one in flight. Refs #231.
 
 ### Maintenance
 
+- **The internal `@worldinmotion/*` workspace packages are `"private": true`**, so npm will not
+  publish one: the `wim-relay`, `wim-agent-runner` and `wim-agent-privileged-runner` `bin` entries
+  point at TypeScript sources, which Node does not run from `node_modules`. Nothing published
+  changes: the release publishes only the `worldinmotion` package (`packaging/npm`). Closes #314.
+- **The client tests remove their scratch directories.** `scratch()` used to leave every
+  directory it made under `wim-client-tests`, thousands per run. Each run now gets one `wim-ct-*`
+  directory from a vitest `globalSetup`, removed when the run ends (kept with
+  `WIM_KEEP_SCRATCH=1`). Closes #315.
 - **A regression test for received file names**: a file whose sender named it with zero-width,
   BOM, bidi, C0, C1, tag or lone-surrogate characters, or in NFC or NFD form, is saved under the
   message id and only `[A-Za-z0-9._-]`, as the file system lists it. This already held on main

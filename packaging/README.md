@@ -34,8 +34,11 @@ It is not a workspace package, for two reasons:
   `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), so they would not run from npm as they are.
   The bundle has no such problem, and needs none of their runtime dependencies.
 
-The `@worldinmotion` scope is reserved on npm for library packages, which would first need a
-build that emits JavaScript.
+So every workspace package is `"private": true` (test/npm-package.test.ts holds them to it), and
+npm will not publish one (`npm publish --workspaces` skips it as private): their `bin` entries (`wim-relay`,
+`wim-agent-runner`, `wim-agent-privileged-runner`) point at TypeScript sources and would not start
+from a registry install. The `@worldinmotion` scope is reserved on npm for library packages,
+which would first need a build that emits JavaScript.
 
 To see what the npm job would publish, from the repository root:
 

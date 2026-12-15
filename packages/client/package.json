@@ -1,6 +1,7 @@
 {
   "name": "@worldinmotion/client",
   "version": "1.2.1",
+  "private": true,
   "description": "wim: the worldinmotion CLI, client library and MCP server",
   "license": "Apache-2.0",
   "type": "module",
