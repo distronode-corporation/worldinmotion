@@ -6,6 +6,7 @@
 // that a wake is read-only, that person-only actions open a terminal only after a modal the person
 // answered, and that the settings editor saves only what `night-watch check` accepted.
 
+import { basename, dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WAKE_NOTE } from "../src/nightwatch/model.ts";
 import { CONFIGURED, HISTORY_MAX, NightWatchPanel, type NwNode, type PanelDeps } from "../src/nightwatch/panel.ts";
@@ -526,6 +527,7 @@ describe("the watcher log", () => {
     world({ platform: "linux" }).panel.showLog();
     world({ platform: "win32" }).panel.showLog();
     expect(fake.state.terminals.map((t) => [t.options.shellPath, t.options.shellArgs, t.shown])).toEqual([
+      // A macOS path on every platform the tests run on: the product joins it with posix separators.
       ["/usr/bin/tail", ["-n", "200", "-F", "/home/me/Library/Logs/wim-night-watch.log"], 1],
       ["journalctl", ["--user", "-u", "wim-night-watch", "-n", "200", "-f"], 1],
     ]);
@@ -559,7 +561,9 @@ describe("the settings editor", () => {
     fake.state.quickPickAnswers.push(pick("Wake channel"), pick("call"), pick("the same in quiet hours"));
     await w.panel.editSettings();
     const check = w.runs.find((r) => r[0] === "check")!;
-    expect(check[1]).toMatch(/^\/home\/me\/\.nw\.json\.[0-9a-f]{12}\.tmp$/);
+    // Beside the config, joined with this platform's separator as the product joins it.
+    expect(basename(check[1]!)).toMatch(/^\.nw\.json\.[0-9a-f]{12}\.tmp$/);
+    expect(check[1]).toBe(join(dirname(CONFIG), basename(check[1]!)));
     const saved = JSON.parse(w.files.get(CONFIG)!) as { classes: { wake: unknown }; session: unknown };
     expect(saved.classes.wake).toEqual({ channel: "call" });
     // Everything else is kept.

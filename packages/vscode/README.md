@@ -81,7 +81,7 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
   checks in that terminal that a person is asking (an interactive terminal and no agent's
   variables), and refuses otherwise. On macOS and Linux the terminal stays open with the exit code
   until you press Enter; on Windows it closes when the command ends. Either way a message says the
-  outcome, with the exit code, when it closes.
+  outcome when it closes, with the exit code when the command failed.
 - On an open **agent-confirm** incident, **Acknowledge**, **Demote to the Morning List** and
   **Escalate (Call Me Now)** ask in a modal, then run `wim night-watch ack|demote|escalate` in a
   terminal, so wim records the decision as yours. Demote is offered only until a call starts (the

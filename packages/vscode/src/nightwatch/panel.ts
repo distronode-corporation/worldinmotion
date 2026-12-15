@@ -15,7 +15,7 @@
 //   config only once `night-watch check` accepts it, and otherwise leaves the config as it was.
 
 import { randomBytes } from "node:crypto";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, posix } from "node:path";
 import * as vscode from "vscode";
 import { noIcons, notice, oneLine, stamp, visible } from "../display.ts";
 import {
@@ -425,7 +425,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   showLog(): void {
     const t =
       this.d.platform === "darwin"
-        ? vscode.window.createTerminal({ name: "worldinmotion night watch log", shellPath: "/usr/bin/tail", shellArgs: ["-n", "200", "-F", join(this.d.home, "Library", "Logs", "wim-night-watch.log")] })
+        ? vscode.window.createTerminal({ name: "worldinmotion night watch log", shellPath: "/usr/bin/tail", shellArgs: ["-n", "200", "-F", posix.join(this.d.home, "Library", "Logs", "wim-night-watch.log")] })
         : this.d.platform === "linux"
           ? vscode.window.createTerminal({ name: "worldinmotion night watch log", shellPath: "journalctl", shellArgs: ["--user", "-u", "wim-night-watch", "-n", "200", "-f"] })
           : undefined;
