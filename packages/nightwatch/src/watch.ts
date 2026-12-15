@@ -7,12 +7,15 @@
 // agent-confirm alert goes to the session first and phones when the session does not take it or
 // does not decide by the deadline; a morning alert waits for the scheduled prompt. Pages run in
 // the background, one call at a time, so the ticks (and the decisions that stop a call) go on.
+// A pause or a snooze (controls.ts) holds a page that would start, never one under way: the held
+// incident pages when the hold ends, if it still fires, and goes to the morning list if it clears.
 
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { dueDate, inWindow } from "./clock.ts";
 import type { Channel, Config } from "./config.ts";
 import { compileRules } from "./config.ts";
+import { pausedUntil, readControls, snoozedUntil, type Controls } from "./controls.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, type PhoneProvider } from "./escalate.ts";
 import { sendHeartbeat } from "./heartbeat.ts";
 import { ENTRIES_MAX, type Receipt, type WatchDraft, type WatchEntry, type WatchEvent } from "./local.ts";
@@ -129,6 +132,8 @@ export class Watcher {
   private dryPing: number | undefined;
   /** When the last heartbeat went out (or was due in a dry run); one per interval, never retried. */
   private lastBeat: number | undefined;
+  /** The pause and the snoozes, as read at the start of this pass. */
+  private controls: Controls = { snoozes: {}, problems: [] };
 
   constructor(d: WatcherDeps) {
     this.d = d;
@@ -148,6 +153,8 @@ export class Watcher {
   async tick(): Promise<void> {
     const now = this.d.now();
     const acted = await this.applyDecisions(now);
+    this.controls = await readControls(this.d.stateDir);
+    this.logStuck(this.controls.problems);
     const fresh: Fresh[] = [];
     // Every source is polled at once, so a wake waits for the slowest poll, never for the sum of
     // them; what they found is then taken in the config's order, as one pass.
@@ -189,7 +196,7 @@ export class Watcher {
     const confirms = fresh.filter((f) => f.cls === "agent-confirm").map((f) => f.incident);
     for (const f of fresh.filter((f) => f.cls === "morning")) this.list(f.incident, now);
     if (wakes.length > 0) {
-      this.page(this.channel("wake", now), wakes, now);
+      this.pageOrHold("wake", wakes, now);
       // The session hears of a wake too, to help when the person arrives; it cannot stop the call.
       if (this.d.deliver !== undefined) this.background(this.d.deliver(this.draft("alert", wakes)).then(() => undefined));
     }
@@ -200,12 +207,13 @@ export class Watcher {
     for (const inc of Object.values(this.state.incidents)) {
       if (inc.status === "waiting" && now >= inc.deadline!) {
         this.d.log(`incident ${inc.id}: no decision by the deadline; paging`);
-        this.page(this.channel(pageClass(inc), now), [inc], now);
+        this.pageOrHold(pageClass(inc), [inc], now);
       } else if (inc.status === "confirming" && now >= inc.deadline! + grace) {
         this.d.log(`incident ${inc.id}: the session's receipt never came; paging`);
-        this.page(this.channel("agent-confirm", now), [inc], now);
+        this.pageOrHold("agent-confirm", [inc], now);
       }
     }
+    this.release(now);
     this.schedules(now);
     this.beat(now);
     await this.ping(now);
@@ -357,6 +365,13 @@ export class Watcher {
     delete inc.missing;
     delete inc.missingSince;
     this.d.log(`incident ${inc.id}: resolved at the source`);
+    // One held that clears pages nobody when the hold ends: it waits for the morning, and a re-fire is new again.
+    if (inc.status === "held") {
+      this.list(inc, now);
+      inc.autoListed = true;
+      this.d.log(`incident ${inc.id}: cleared while held; on the morning list`);
+      return;
+    }
     // An agent-confirm alert that clears before anyone decides is not worth a call: it waits for the morning.
     if (inc.class === "agent-confirm" && (inc.status === "confirming" || inc.status === "waiting")) {
       // Its deadline stays: a re-fire goes back to the session with the time it had, so a flap never pushes the call back.
@@ -370,6 +385,7 @@ export class Watcher {
   private list(inc: Incident, now: number): void {
     inc.status = "listed";
     delete inc.deadline;
+    delete inc.heldUntil;
     this.state.morning = [...this.state.morning, { at: now, id: inc.id, name: inc.name, severity: inc.severity, source: inc.source, summary: inc.summary }].slice(-MORNING_MAX);
   }
 
@@ -417,7 +433,7 @@ export class Watcher {
     const deliver = this.d.deliver;
     if (deliver === undefined) {
       this.d.log(`no session is configured to confirm ${incidents.length} alert(s); paging`);
-      this.page(this.channel("agent-confirm", now), incidents, now);
+      this.pageOrHold("agent-confirm", incidents, now);
       return;
     }
     const fresh = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 60_000;
@@ -443,12 +459,12 @@ export class Watcher {
           if (seen.length > 0) this.d.log(`the session took ${seen.length} alert(s); deciding by ${new Date(Math.min(...seen.map((i) => i.deadline!))).toISOString()}`);
           if (unseen.length > 0) {
             this.d.log(`${unseen.length} alert(s) past the ${ENTRIES_MAX} the session was shown; paging`);
-            this.page(this.channel("agent-confirm", this.d.now()), unseen, this.d.now());
+            this.pageOrHold("agent-confirm", unseen, this.d.now());
           }
           return;
         }
         this.d.log(`the session did not take ${open.length} alert(s) (receipt ${receipt}); paging`);
-        this.page(this.channel("agent-confirm", this.d.now()), open, this.d.now());
+        this.pageOrHold("agent-confirm", open, this.d.now());
       }),
     );
   }
@@ -466,6 +482,51 @@ export class Watcher {
     });
   }
 
+  /** When a pause or a snooze holds this incident's page until, and which; undefined when neither does. */
+  private holdOf(inc: Incident, now: number): { until: number; by: string } | undefined {
+    const paused = pausedUntil(this.controls, this.d.config, now);
+    const snoozed = snoozedUntil(this.controls, inc, this.d.config, now);
+    if (paused === undefined && snoozed === undefined) return undefined;
+    return (snoozed ?? 0) > (paused ?? 0) ? { until: snoozed!, by: "a snooze" } : { until: paused!, by: "the pause" };
+  }
+
+  /**
+   * Pages for `incidents` on `cls`'s channel, but for those a pause or a snooze holds: they wait,
+   * `held`, for `release`. Only a page that would start now is held; one under way goes on.
+   */
+  private pageOrHold(cls: "wake" | "agent-confirm", incidents: Incident[], now: number): void {
+    const go: Incident[] = [];
+    for (const inc of incidents) {
+      const hold = this.holdOf(inc, now);
+      if (hold === undefined) {
+        go.push(inc);
+        continue;
+      }
+      inc.status = "held";
+      inc.heldUntil = hold.until;
+      delete inc.deadline;
+      this.d.log(`incident ${inc.id}: held by ${hold.by} until ${new Date(hold.until).toISOString()}; it pages then if it still fires`);
+    }
+    if (go.length > 0) this.page(this.channel(cls, now), go, now);
+  }
+
+  /** Pages the held incidents whose pause or snooze ended (resumed, unsnoozed or run out); the rest keep their new end. */
+  private release(now: number): void {
+    const due: Incident[] = [];
+    for (const inc of Object.values(this.state.incidents)) {
+      if (inc.status !== "held") continue;
+      const hold = this.holdOf(inc, now);
+      if (hold !== undefined) inc.heldUntil = hold.until;
+      else due.push(inc);
+    }
+    if (due.length === 0) return;
+    this.d.log(`${due.length} held alert(s) no longer held and still firing; paging`);
+    const wakes = due.filter((i) => pageClass(i) === "wake");
+    const others = due.filter((i) => pageClass(i) !== "wake");
+    if (wakes.length > 0) this.page(this.channel("wake", now), wakes, now);
+    if (others.length > 0) this.page(this.channel("agent-confirm", now), others, now);
+  }
+
   /**
    * Pages for `incidents`. While a page that places a call runs, new incidents ride on it: the
    * person's key press acknowledges them all. A page that places no call (a text, a session turn)
@@ -478,6 +539,7 @@ export class Watcher {
       this.owner.set(i.id, owner);
       i.status = "paging";
       delete i.deadline;
+      delete i.heldUntil;
     }
     const calling = [...this.pages].find((p) => p.calls);
     if (calling !== undefined) {
@@ -716,6 +778,7 @@ export class Watcher {
     inc.status = "acked";
     inc.by = d.by;
     delete inc.deadline;
+    delete inc.heldUntil;
     // The calls stop only when nothing else on the page still needs them (a wake riding on it, say).
     // The calls read allClosed live, so a wake that joins the page later keeps them up.
     const page = [...this.pages].find((p) => p.calls && p.ids.has(inc.id));

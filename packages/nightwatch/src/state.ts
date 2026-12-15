@@ -121,7 +121,7 @@ export const MORNING_MAX = 200;
 /** Incidents resolved or closed this long ago are forgotten. */
 export const FORGET_MS = 7 * 86_400_000;
 
-export const STATUSES = ["open", "confirming", "waiting", "paging", "paged", "acked", "demoted", "listed", "ignored"] as const;
+export const STATUSES = ["open", "confirming", "waiting", "held", "paging", "paged", "acked", "demoted", "listed", "ignored"] as const;
 export type Status = (typeof STATUSES)[number];
 
 const Incident = z.strictObject({
@@ -139,6 +139,8 @@ const Incident = z.strictObject({
   status: z.enum(STATUSES),
   /** When it is phoned unless decided first: an agent-confirm incident handed to the session, or one a restart found unfinished. */
   deadline: z.number().optional(),
+  /** Held (status `held`) by a pause or a snooze until then: it pages when that ends, if it still fires. */
+  heldUntil: z.number().optional(),
   /** Successful reads of its source in a row that did not hold it, and since when; it resolves after RESOLVE_READS and RESOLVE_MS. */
   missing: z.number().optional(),
   missingSince: z.number().optional(),

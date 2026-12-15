@@ -8,6 +8,9 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import {
+  HOLD_LENGTHS,
+  snoozable,
+  snoozedUntil,
   configObject,
   current,
   decisionsFor,
@@ -29,7 +32,7 @@ import { lastLine, MAX_OUTPUT, systemStopperDeps, treeStopper, type Stopper, typ
 import type { SpawnFn } from "../src/process.ts";
 import { NOW as T, rawIncident, stateText } from "./helpers.ts";
 
-const inc = (over: Partial<NwIncident> = {}): NwIncident => ({ id: "0123456789", class: "agent-confirm", status: "confirming", name: "A", source: "prom", severity: "", summary: "", firing: false, firstSeen: 0, lastSeen: 0, ...over });
+const inc = (over: Partial<NwIncident> = {}): NwIncident => ({ id: "0123456789", key: "k", class: "agent-confirm", status: "confirming", name: "A", source: "prom", severity: "", summary: "", firing: false, firstSeen: 0, lastSeen: 0, ...over });
 
 describe("reading the state", () => {
   it("reads incidents, sources, the morning list, the ignored count and the last page", () => {
@@ -74,9 +77,27 @@ describe("reading the state", () => {
         lastPage: { at: "x", outcome: "acknowledged" },
       }),
     )!;
-    expect(s.incidents).toEqual([{ id: "aaaaaaaaaa", class: "agent-confirm", status: "confirming", name: "", source: "", severity: "critical", summary: "summary aaaaaaaaaa", firing: true, firstSeen: 0, lastSeen: 0 }]);
+    expect(s.incidents).toEqual([{ id: "aaaaaaaaaa", key: "kaaaaaaaaaa", class: "agent-confirm", status: "confirming", name: "", source: "", severity: "critical", summary: "summary aaaaaaaaaa", firing: true, firstSeen: 0, lastSeen: 0 }]);
     expect(s.sources).toEqual([{ name: "ok", failures: 0, firing: 0 }]);
     expect([s.morning, s.ignored, s.lastPage]).toEqual([0, 0, undefined]);
+  });
+
+  it("reads the pause, the snoozes and when a held incident pages (#317, #318), dropping what it cannot read", () => {
+    const s = parseState(
+      stateText({
+        incidents: { a: rawIncident("aaaaaaaaaa", { status: "held", heldUntil: T + 60_000 }), b: rawIncident("bbbbbbbbbb", { heldUntil: "x", key: 3 }) },
+        paused: T + 3_600_000,
+        snoozes: [{ key: "kaaaaaaaaaa", id: "aaaaaaaaaa", until: T + 7_200_000 }, { key: 1, id: "x", until: 1 }, { key: "k", id: 2, until: 1 }, { key: "k", id: "x", until: "x" }, null],
+      }),
+    )!;
+    expect(s.incidents.map((i) => [i.key, i.status, i.heldUntil])).toEqual([
+      ["kaaaaaaaaaa", "held", T + 60_000],
+      ["", "confirming", undefined],
+    ]);
+    expect(s.paused).toBe(T + 3_600_000);
+    expect(s.snoozes).toEqual([{ key: "kaaaaaaaaaa", id: "aaaaaaaaaa", until: T + 7_200_000 }]);
+    expect(parseState(stateText({ paused: "x", snoozes: {} }))).toMatchObject({ snoozes: [] });
+    expect(parseState(stateText())).not.toHaveProperty("paused");
   });
 
   it("reads why the CLI found the state empty, when it says (#320)", () => {
@@ -109,7 +130,7 @@ describe("reading the config", () => {
 });
 
 describe("the status view's reading", () => {
-  const state = (over: Partial<NwState> = {}): NwState => ({ heartbeat: T, sources: [], incidents: [], morning: 0, ignored: 0, ...over });
+  const state = (over: Partial<NwState> = {}): NwState => ({ heartbeat: T, sources: [], incidents: [], morning: 0, ignored: 0, snoozes: [], ...over });
   const config = { tickSeconds: 5, sources: ["prom", "am"], secretSources: [] };
 
   it("calls the watcher stopped by the same rule as status: three passes and a minute", () => {
@@ -130,7 +151,7 @@ describe("the status view's reading", () => {
   });
 
   it("counts an incident open while it fires or waits on a decision, a receipt or a page", () => {
-    expect(["confirming", "waiting", "paging"].map((status) => isOpen(inc({ status })))).toEqual([true, true, true]);
+    expect(["confirming", "waiting", "held", "paging"].map((status) => isOpen(inc({ status })))).toEqual([true, true, true, true]);
     expect(isOpen(inc({ status: "acked" }))).toBe(false);
     expect(isOpen(inc({ status: "acked", firing: true }))).toBe(true);
     const s = state({ incidents: [inc({ id: "1", lastSeen: 1 }), inc({ id: "2", lastSeen: 2 }), inc({ id: "3", class: "wake", status: "paging" }), inc({ id: "4", status: "acked", lastSeen: 1 }), inc({ id: "5", status: "demoted", lastSeen: 2 })] });
@@ -435,5 +456,31 @@ describe("stopping a command's whole tree (#323)", () => {
     // A dead child may linger as a zombie until reaped by init; give it a moment.
     for (let i = 0; i < 50 && alive(helper); i++) await new Promise((f) => setTimeout(f, 20));
     expect(alive(helper)).toBe(false);
+  });
+});
+
+describe("snoozes", () => {
+  const state = (over: Partial<NwState> = {}): NwState => ({ heartbeat: T, sources: [], incidents: [], morning: 0, ignored: 0, snoozes: [], ...over });
+
+  it("finds an incident's snooze by its alert's key", () => {
+    const s = state({ snoozes: [{ key: "k", id: "1111111111", until: T + 1 }] });
+    expect(snoozedUntil(s, inc())).toBe(T + 1);
+    expect(snoozedUntil(s, inc({ key: "other" }))).toBeUndefined();
+  });
+
+  it("offers Snooze only for an open agent-confirm incident not being paged, not snoozed, and not a source's own alert; never for a wake", () => {
+    const s = state();
+    expect(["confirming", "waiting", "held", "paged"].map((status) => snoozable(s, inc({ status, firing: true })))).toEqual([true, true, true, true]);
+    expect(snoozable(s, inc({ status: "paging" }))).toBe(false);
+    expect(snoozable(s, inc({ status: "acked" }))).toBe(false);
+    expect(snoozable(s, inc({ class: "wake", status: "held" }))).toBe(false);
+    expect(snoozable(s, inc({ class: "morning", firing: true }))).toBe(false);
+    expect(snoozable(s, inc({ key: "source-down:prom" }))).toBe(false);
+    expect(snoozable(s, inc({ key: "over-capacity:am" }))).toBe(false);
+    expect(snoozable(state({ snoozes: [{ key: "k", id: "1111111111", until: T + 1 }] }), inc())).toBe(false);
+  });
+
+  it("offers lengths --for takes", () => {
+    for (const l of HOLD_LENGTHS) expect(l.value).toMatch(/^\d{1,3}[hm]$/);
   });
 });

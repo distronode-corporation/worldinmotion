@@ -12,6 +12,8 @@ export type IncidentClass = (typeof CLASSES)[number];
 
 export type NwIncident = {
   id: string;
+  /** The alert it is for (source, name and labels): what a snooze holds. */
+  key: string;
   class: IncidentClass;
   status: string;
   name: string;
@@ -22,6 +24,8 @@ export type NwIncident = {
   firstSeen: number;
   lastSeen: number;
   deadline?: number;
+  /** Held by a pause or a snooze until then (status `held`). */
+  heldUntil?: number;
   by?: string;
 };
 
@@ -37,6 +41,10 @@ export type NwState = {
   lastPage?: { at: number; outcome: string };
   /** Why the state is empty: the state file does not parse (`status --json` says so since #320). */
   problem?: string;
+  /** Until when night watch is paused, when it is (#317). */
+  paused?: number;
+  /** The snoozes in force, by the alert's key (#318). */
+  snoozes: { key: string; id: string; until: number }[];
 };
 
 /**
@@ -54,7 +62,7 @@ export const DEFAULT_TICK_SECONDS = 5;
  */
 export const WAKE_NOTE = "Only the key press on the call stops a ringing wake: answer the call and press star.";
 
-const OPEN = new Set(["confirming", "waiting", "paging"]);
+const OPEN = new Set(["confirming", "waiting", "held", "paging"]);
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -64,6 +72,7 @@ function incident(v: unknown): NwIncident | undefined {
   if (!isObject(v) || typeof v["id"] !== "string" || !CLASSES.includes(v["class"] as IncidentClass) || typeof v["status"] !== "string") return undefined;
   const i: NwIncident = {
     id: v["id"],
+    key: str(v["key"]),
     class: v["class"] as IncidentClass,
     status: v["status"],
     name: str(v["name"]),
@@ -75,6 +84,7 @@ function incident(v: unknown): NwIncident | undefined {
     lastSeen: num(v["lastSeen"]) ? v["lastSeen"] : 0,
   };
   if (num(v["deadline"])) i.deadline = v["deadline"];
+  if (num(v["heldUntil"])) i.heldUntil = v["heldUntil"];
   if (typeof v["by"] === "string") i.by = v["by"];
   return i;
 }
@@ -92,6 +102,9 @@ export function parseState(text: string): NwState | undefined {
     isObject(s) && num(s["failures"]) && num(s["firing"]) ? [{ name, failures: s["failures"], firing: s["firing"], ...(typeof s["lastError"] === "string" ? { lastError: s["lastError"] } : {}) }] : [],
   );
   const page = v["lastPage"];
+  const snoozes = Array.isArray(v["snoozes"])
+    ? v["snoozes"].flatMap((x: unknown) => (isObject(x) && typeof x["key"] === "string" && typeof x["id"] === "string" && num(x["until"]) ? [{ key: x["key"], id: x["id"], until: x["until"] }] : []))
+    : [];
   return {
     heartbeat: v["heartbeat"],
     sources,
@@ -100,6 +113,8 @@ export function parseState(text: string): NwState | undefined {
     ignored: num(v["ignored"]) ? v["ignored"] : 0,
     ...(isObject(page) && num(page["at"]) && typeof page["outcome"] === "string" ? { lastPage: { at: page["at"], outcome: page["outcome"] } } : {}),
     ...(typeof v["problem"] === "string" ? { problem: v["problem"] } : {}),
+    ...(num(v["paused"]) ? { paused: v["paused"] } : {}),
+    snoozes,
   };
 }
 
@@ -162,6 +177,32 @@ export function decisionsFor(i: NwIncident): readonly ("ack" | "demote" | "escal
   if (i.class !== "agent-confirm" || !isOpen(i)) return [];
   return CALLED.has(i.status) ? ["ack", "escalate"] : ["ack", "demote", "escalate"];
 }
+
+/** Until when a snooze holds this incident's alert, or undefined when none does. */
+export function snoozedUntil(state: NwState, i: NwIncident): number | undefined {
+  return state.snoozes.find((s) => s.key === i.key)?.until;
+}
+
+/**
+ * Whether the panel offers Snooze for an incident: an open agent-confirm one not being paged
+ * now, not already snoozed, and not a source's own down or over-capacity alert (which say whether
+ * night watch can see at all). A wake is never offered one: the panel shows wakes read-only. The
+ * CLI checks again, the source's required alert included.
+ */
+export function snoozable(state: NwState, i: NwIncident): boolean {
+  return (
+    i.class === "agent-confirm" && isOpen(i) && i.status !== "paging" && !i.key.startsWith("source-down:") && !i.key.startsWith("over-capacity:") && snoozedUntil(state, i) === undefined
+  );
+}
+
+/** The lengths the panel offers for a pause or a snooze, as `--for` takes them. */
+export const HOLD_LENGTHS = [
+  { label: "30 minutes", value: "30m" },
+  { label: "1 hour", value: "1h" },
+  { label: "2 hours", value: "2h" },
+  { label: "4 hours", value: "4h" },
+  { label: "8 hours", value: "8h" },
+] as const;
 
 // ---- the settings editor's edits ----
 

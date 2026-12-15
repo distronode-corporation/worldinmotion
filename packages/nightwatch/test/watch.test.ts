@@ -2,10 +2,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.ts";
+import { pausePath, removePause, writePause, writeSnoozes } from "../src/controls.ts";
 import { Interrupted, ProviderError } from "../src/escalate.ts";
 import type { Receipt, WatchDraft } from "../src/local.ts";
 import { MAX_SOURCE_ALERTS, SOURCE_OVER_CAPACITY, WebhookSet } from "../src/sources.ts";
@@ -1774,5 +1775,182 @@ describe("Watcher: the heartbeat push", () => {
     for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
     expect(h.fetched).toEqual([PROM]);
     expect(h.beats).toHaveLength(0);
+  });
+});
+
+describe("Watcher: a pause and snoozes", () => {
+  const H = 3_600_000;
+  const iso = (ms: number): string => new Date(ms).toISOString();
+
+  it("holds a new wake's page under a pause (the session still hears of it), and pages it once the pause is lifted", async () => {
+    const h = harness({ scenarios: [[PRESSED]] });
+    const t0 = h.clock.t;
+    await writePause(h.dir, { v: 1, at: t0, until: t0 + H });
+    h.fire([{ alertname: "WakeDisk", summary: "Disk full" }]);
+    await h.pass();
+    const inc = h.incident("WakeDisk");
+    expect(inc).toMatchObject({ status: "held", heldUntil: t0 + H });
+    expect(h.lines).toContain(`incident ${inc.id}: held by the pause until ${iso(t0 + H)}; it pages then if it still fires`);
+    expect(h.provider.calls).toHaveLength(0);
+    expect(h.provider.sms).toHaveLength(0);
+    expect(h.drops).toHaveLength(1);
+    // Saved held: a restarted watcher holds it too.
+    expect((await readState(h.dir)).state.incidents[inc.key]).toMatchObject({ status: "held", heldUntil: t0 + H });
+    await removePause(h.dir);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.lines).toContain("1 held alert(s) no longer held and still firing; paging");
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "acked", by: "phone" });
+    expect(h.incident("WakeDisk").heldUntil).toBeUndefined();
+    expect(h.provider.calls).toHaveLength(1);
+  });
+
+  it("holds an agent-confirm alert at its deadline, or at once with no session, and pages it when the pause runs out on its own, at pauseMaxHours", async () => {
+    const h = harness({ config: { pauseMaxHours: 1 } });
+    const t0 = h.clock.t;
+    h.fire([{ alertname: "Api", summary: "5xx" }]);
+    await h.pass();
+    expect(h.incident("Api").status).toBe("waiting");
+    // A pause set far past the maximum ends at it.
+    await writePause(h.dir, { v: 1, at: t0, until: t0 + 10 * H });
+    h.advance(10 * 60_000);
+    await h.pass();
+    expect(h.incident("Api")).toMatchObject({ status: "held", heldUntil: t0 + H });
+    expect(h.incident("Api").deadline).toBeUndefined();
+    expect(h.provider.sms).toHaveLength(0);
+    h.advance(50 * 60_000 - 15_000);
+    await h.pass();
+    expect(h.incident("Api").status).toBe("held");
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("Api").status).toBe("paged");
+    expect(h.provider.sms).toHaveLength(1);
+
+    const n = harness({ noSession: true });
+    await writePause(n.dir, { v: 1, at: n.clock.t, until: n.clock.t + H });
+    n.fire([{ alertname: "Api" }]);
+    await n.pass();
+    expect(n.incident("Api").status).toBe("held");
+    expect(n.provider.sms).toHaveLength(0);
+  });
+
+  it("never stops a page under way: a pause that starts while a wake rings lets every attempt ring", async () => {
+    const h = harness({ scenarios: [[NO_ANSWER], [NO_ANSWER]] });
+    h.clock.onSleep = (c) => writeFileSync(pausePath(h.dir), JSON.stringify({ v: 1, at: c.t, until: c.t + H }));
+    h.fire([{ alertname: "WakeDisk" }]);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(2);
+    expect(h.incident("WakeDisk").status).toBe("paged");
+    expect(h.lines.some((l) => l.includes("held"))).toBe(false);
+  });
+
+  it("lists one held that clears for the morning, and pages it if it fires again once the pause is over", async () => {
+    const h = harness({ scenarios: [[PRESSED]] });
+    await writePause(h.dir, { v: 1, at: h.clock.t, until: h.clock.t + H });
+    h.fire([{ alertname: "WakeDisk" }]);
+    await h.pass();
+    const id = h.incident("WakeDisk").id;
+    await h.clearAll();
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "listed", autoListed: true, firing: false });
+    expect(h.incident("WakeDisk").heldUntil).toBeUndefined();
+    expect(h.lines).toContain(`incident ${id}: cleared while held; on the morning list`);
+    expect(h.w.state.morning.map((m) => m.id)).toEqual([id]);
+    expect(h.provider.calls).toHaveLength(0);
+    await removePause(h.dir);
+    h.fire([{ alertname: "WakeDisk" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("WakeDisk")).toMatchObject({ id, status: "acked" });
+    expect(h.w.state.morning).toEqual([]);
+  });
+
+  it("holds a snoozed alert's page, refuses an agent's ack of it, and pages at once on the person's escalate", async () => {
+    const h = harness({ scenarios: [[PRESSED]] });
+    const t0 = h.clock.t;
+    h.fire([{ alertname: "Api" }]);
+    await h.pass();
+    const inc = h.incident("Api");
+    await writeSnoozes(h.dir, { [inc.key]: { id: inc.id, at: t0, until: t0 + 2 * H } }, t0);
+    h.advance(10 * 60_000);
+    await h.pass();
+    expect(h.incident("Api")).toMatchObject({ status: "held", heldUntil: t0 + 2 * H });
+    expect(h.lines).toContain(`incident ${inc.id}: held by a snooze until ${iso(t0 + 2 * H)}; it pages then if it still fires`);
+    await h.decide({ action: "ack", id: inc.id, by: "agent" });
+    h.advance(15_000);
+    await h.pass();
+    expect(h.lines).toContain(`decision ack ${inc.id} by agent: refused: an agent may only ack or demote an agent-confirm alert before a call starts`);
+    await h.decide({ action: "escalate", id: inc.id, by: "person" });
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("Api")).toMatchObject({ status: "acked", by: "phone", escalated: true });
+    expect(h.incident("Api").heldUntil).toBeUndefined();
+  });
+
+  it("lets the person ack or demote a held alert", async () => {
+    const h = harness();
+    await writePause(h.dir, { v: 1, at: h.clock.t, until: h.clock.t + H });
+    h.fire([{ alertname: "Api" }, { alertname: "Db" }]);
+    await h.pass();
+    h.advance(10 * 60_000);
+    await h.pass();
+    await h.decide({ action: "ack", id: h.incident("Api").id, by: "person" });
+    await h.decide({ action: "demote", id: h.incident("Db").id, by: "person" });
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("Api")).toMatchObject({ status: "acked", by: "person" });
+    expect(h.incident("Db")).toMatchObject({ status: "demoted", by: "person" });
+    expect(h.incident("Api").heldUntil).toBeUndefined();
+    expect(h.incident("Db").heldUntil).toBeUndefined();
+    await removePause(h.dir);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.provider.sms).toHaveLength(0);
+  });
+
+  it("holds each until the later of the pause and its snooze, and releases each at its own end", async () => {
+    const h = harness({ scenarios: [[PRESSED], [PRESSED], [PRESSED]] });
+    const t0 = h.clock.t;
+    h.fire([{ alertname: "WakeA" }]);
+    await h.pass();
+    const a = h.incident("WakeA");
+    await h.clearAll();
+    h.advance(3 * 60_000);
+    await writeSnoozes(h.dir, { [a.key]: { id: a.id, at: h.clock.t, until: h.clock.t + 2 * H } }, h.clock.t);
+    await writePause(h.dir, { v: 1, at: h.clock.t, until: h.clock.t + H });
+    const t1 = h.clock.t;
+    h.fire([{ alertname: "WakeA" }, { alertname: "WakeB" }]);
+    await h.pass();
+    expect(h.incident("WakeA")).toMatchObject({ status: "held", heldUntil: t1 + 2 * H });
+    expect(h.incident("WakeA").id).not.toBe(a.id);
+    expect(h.incident("WakeB")).toMatchObject({ status: "held", heldUntil: t1 + H });
+    h.advance(H);
+    await h.pass();
+    expect(h.incident("WakeB").status).toBe("acked");
+    expect(h.incident("WakeA")).toMatchObject({ status: "held", heldUntil: t1 + 2 * H });
+    // The snooze cut short, and a pause that outlasts it set: the pause holds it now.
+    await writeSnoozes(h.dir, { [a.key]: { id: a.id, at: t1, until: h.clock.t + 10_000 } }, h.clock.t);
+    const t2 = h.clock.t;
+    await writePause(h.dir, { v: 1, at: t2, until: t2 + 2 * H });
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("WakeA").heldUntil).toBe(t2 + 2 * H);
+    await removePause(h.dir);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("WakeA").status).toBe("acked");
+    expect(h.provider.calls).toHaveLength(3);
+    expect(t1).toBeGreaterThan(t0);
+  });
+
+  it("never snoozes a source's down alert, and says once that a control file is unreadable", async () => {
+    const h = harness({ scenarios: [[PRESSED]], config: { sources: [{ type: "prometheus", name: "prom", url: PROM, intervalSeconds: 15, downAfter: 2, downClass: "wake" }] } });
+    await writeSnoozes(h.dir, { "source-down:prom": { id: "0123456789", at: h.clock.t, until: h.clock.t + H } }, h.clock.t);
+    writeFileSync(pausePath(h.dir), "not json");
+    h.failProm(500);
+    await h.pass();
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident(SOURCE_DOWN)).toMatchObject({ status: "acked" });
+    expect(h.lines.filter((l) => l === `${pausePath(h.dir)} does not parse; ignored`)).toHaveLength(1);
   });
 });

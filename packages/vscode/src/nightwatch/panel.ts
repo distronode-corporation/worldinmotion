@@ -6,11 +6,12 @@
 // control runs the night-watch CLI, which applies its own rules:
 //
 // - status, check and preflight place nothing and need no person, so they run in the background;
-// - enable, disable, the test call and SMS, and the decisions run in a terminal the person opened
+// - enable, disable, the test call and SMS, the decisions, a pause and a snooze run in a terminal the person opened
 //   by clicking, after a modal whose default is to do nothing, so the CLI's person-only check sees
 //   the person's own terminal (and refuses when VS Code carries an agent's variables);
+// - resume and unsnooze only ever page sooner, so they run in the background;
 // - a wake is shown read-only: only the star press on the call stops one, so the panel offers no
-//   stop, ack or demote for it, and the CLI refuses them too;
+//   stop, ack, demote or snooze for it, and the CLI refuses the decisions too;
 // - the settings editor writes its edit to a private file beside the config, saves it over the
 //   config only once `night-watch check` accepts it, and otherwise leaves the config as it was.
 
@@ -27,12 +28,15 @@ import {
   decisionsFor,
   history,
   HHMM,
+  HOLD_LENGTHS,
   openOf,
   parseConfig,
   parseState,
   setChannel,
   setFinalSms,
   setQuietHours,
+  snoozable,
+  snoozedUntil,
   sourceRows,
   WAKE_NOTE,
   watcher,
@@ -56,6 +60,7 @@ const CLASS_TITLE: Record<IncidentClass, string> = { wake: "Wake", "agent-confir
 
 export type NwNode =
   | { kind: "watcher" }
+  | { kind: "paused" }
   | { kind: "sources" }
   | { kind: "source"; name: string }
   | { kind: "class"; cls: IncidentClass }
@@ -198,7 +203,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
    * the commands (its incident is gone); one that comes back gets a new node.
    */
   private redraw(): void {
-    const keep = new Set(["p", "w", "s", "l", "h", ...CLASSES.map((cls) => `c\n${cls}`)]);
+    const keep = new Set(["p", "w", "z", "s", "l", "h", ...CLASSES.map((cls) => `c\n${cls}`)]);
     if (this.state !== undefined) {
       for (const row of sourceRows(this.state, this.config!)) keep.add(`s\n${row.name}`);
       for (const i of this.state.incidents) keep.add(`i\n${i.id}`);
@@ -215,6 +220,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
       return [
         ...problem,
         this.node("w", () => ({ kind: "watcher" })),
+        ...(this.state.paused === undefined ? [] : [this.node("z", () => ({ kind: "paused" as const }))]),
         this.node("s", () => ({ kind: "sources" })),
         ...CLASSES.map((cls) => this.node(`c\n${cls}`, () => ({ kind: "class", cls }))),
         this.node("l", () => ({ kind: "lastPage" })),
@@ -244,6 +250,14 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
         if (w !== undefined) item.description = `last pass ${w.age} s ago`;
         item.iconPath = new vscode.ThemeIcon(w !== undefined && !w.stale ? "pulse" : "warning");
         item.tooltip = "Read from wim night-watch status. A watcher that stops cannot phone about itself: a heartbeat to your monitoring notices its silence.";
+        return item;
+      }
+      case "paused": {
+        const item = new vscode.TreeItem(`Paused until ${stamp(state.paused!)}`, none);
+        item.description = "new pages wait";
+        item.iconPath = new vscode.ThemeIcon("debug-pause");
+        item.tooltip = "New pages wait until then, and go out if their alert still fires. A page under way goes on, and a ringing wake still stops only by the key press on the call. Resume ends the pause sooner.";
+        item.contextValue = "nwPaused";
         return item;
       }
       case "sources": {
@@ -293,12 +307,16 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     if (i === undefined) return Object.assign(new vscode.TreeItem("(gone)", vscode.TreeItemCollapsibleState.None), { id: `nw:${id}` });
     const item = new vscode.TreeItem(noIcons(`${oneLine(i.source, 40)}/${oneLine(i.name, 80)}`), vscode.TreeItemCollapsibleState.None);
     item.id = `nw:${i.id}`;
-    item.description = noIcons(`${i.status}${i.firing ? ", firing" : ""}${i.deadline === undefined ? "" : `, until ${stamp(i.deadline)}`}`);
+    const until = i.deadline ?? i.heldUntil;
+    const snoozed = snoozedUntil(this.state!, i);
+    item.description = noIcons(`${i.status}${i.firing ? ", firing" : ""}${until === undefined ? "" : `, until ${stamp(until)}`}${snoozed === undefined ? "" : `, snoozed until ${stamp(snoozed)}`}`);
     item.iconPath = new vscode.ThemeIcon(i.class === "wake" ? "bell-dot" : i.class === "agent-confirm" ? "question" : "clock");
     // A wake has no decision to offer: its context value matches no menu entry. Once a call has
-    // started, an agent-confirm incident's value drops Demote from its menu (package.json).
+    // started, an agent-confirm incident's value drops Demote from its menu (package.json); its
+    // suffix offers Snooze or Unsnooze.
     const offered = decisionsFor(i);
-    item.contextValue = offered.includes("demote") ? "nwIncident.confirm" : offered.length > 0 ? "nwIncident.called" : i.class === "wake" ? "nwIncident.wake" : "nwIncident";
+    const hold = offered.length === 0 ? "" : snoozed !== undefined ? ".unsnooze" : snoozable(this.state!, i) ? ".snooze" : "";
+    item.contextValue = `${offered.includes("demote") ? "nwIncident.confirm" : offered.length > 0 ? "nwIncident.called" : i.class === "wake" ? "nwIncident.wake" : "nwIncident"}${hold}`;
     item.tooltip = noIcons(
       [
         `${i.id}, ${i.class}, ${i.status}${i.by === undefined ? "" : ` by ${visible(i.by)}`}`,
@@ -444,6 +462,76 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     );
     if (choice?.title !== what[0]) return;
     this.openTerminal(`worldinmotion night watch ${action}`, [action, path, i.id], { what: `the ${action} of ${i.id}`, done: `the ${action} of ${i.id} was recorded; the watcher applies it within one pass.` });
+  }
+
+  /** Night Watch: Pause...: new pages wait for a length or until a time; person only, in a terminal. */
+  async pause(): Promise<void> {
+    const path = this.configOrAsk();
+    if (path === undefined) return;
+    const picked = await vscode.window.showQuickPick([...HOLD_LENGTHS.map((l) => ({ label: `For ${l.label}`, value: l.value })), { label: "Until a time...", value: "" }], {
+      title: "Pause night watch: new pages wait",
+    });
+    if (picked === undefined) return;
+    let flag = ["--for", picked.value];
+    let when = picked.label.toLowerCase();
+    if (picked.value === "") {
+      const time = await vscode.window.showInputBox({ title: "Pause night watch until", prompt: "24-hour time, HH:MM, in the quiet hours' time zone (else this computer's)", validateInput: (v) => (HHMM.test(v) ? undefined : "HH:MM, such as 07:00") });
+      if (time === undefined) return;
+      flag = ["--until", time];
+      when = `until ${time}`;
+    }
+    const choice = await vscode.window.showWarningMessage(
+      `Pause night watch ${when}?`,
+      {
+        modal: true,
+        detail:
+          "New pages wait until then, and go out if their alert still fires. A page under way goes on, and a ringing wake still stops only by the key press on the call. It runs in a terminal, where wim checks that you are the one asking; Resume ends it sooner.",
+      },
+      ...harmlessFirst(NOT_NOW, { title: "Pause" }),
+    );
+    if (choice?.title !== "Pause") return;
+    this.openTerminal("worldinmotion night watch pause", ["pause", path, ...flag], { what: "the pause", done: `night watch is paused ${when}; Resume ends it sooner.` });
+  }
+
+  /** Night Watch: Resume: ends a pause. It only pages sooner, so it runs in the background, for anyone. */
+  async resume(): Promise<void> {
+    const path = this.configOrAsk();
+    if (path === undefined) return;
+    await this.background("night watch resume", ["resume", path], "worldinmotion: night watch is not paused; held alerts that still fire page within one pass.");
+    await this.refresh();
+  }
+
+  /** Snooze... on an agent-confirm incident's row: its alert's new pages wait; person only, in a terminal. Never for a wake. */
+  async snooze(arg: unknown): Promise<void> {
+    const node = this.ours(arg);
+    const i: NwIncident | undefined = node === undefined ? undefined : this.state?.incidents.find((x) => x.id === node.id);
+    const path = this.d.configPath();
+    if (i === undefined || path === "" || !snoozable(this.state!, i)) return;
+    const picked = await vscode.window.showQuickPick(
+      HOLD_LENGTHS.map((l) => ({ label: `For ${l.label}`, value: l.value })),
+      { title: `Snooze ${visible(oneLine(i.name, 80))}: its new pages wait` },
+    );
+    if (picked === undefined) return;
+    const choice = await vscode.window.showWarningMessage(
+      `Snooze night watch incident ${i.id} (${visible(oneLine(i.name, 80))}) ${picked.label.toLowerCase()}?`,
+      {
+        modal: true,
+        detail: "Pages for this alert wait until then, a new incident of it included, and go out if it still fires. A page under way goes on. It runs in a terminal, where wim checks that you are the one asking; Unsnooze ends it sooner.",
+      },
+      ...harmlessFirst(LEAVE_IT, { title: "Snooze" }),
+    );
+    if (choice?.title !== "Snooze") return;
+    this.openTerminal("worldinmotion night watch snooze", ["snooze", path, i.id, "--for", picked.value], { what: `the snooze of ${i.id}`, done: `${i.id} is snoozed ${picked.label.toLowerCase()}; Unsnooze ends it sooner.` });
+  }
+
+  /** Unsnooze on a snoozed incident's row: it only pages sooner, so it runs in the background. */
+  async unsnooze(arg: unknown): Promise<void> {
+    const node = this.ours(arg);
+    const i: NwIncident | undefined = node === undefined ? undefined : this.state?.incidents.find((x) => x.id === node.id);
+    const path = this.d.configPath();
+    if (i === undefined || path === "" || snoozedUntil(this.state!, i) === undefined) return;
+    await this.background("night watch unsnooze", ["unsnooze", path, i.id], `worldinmotion: ${i.id} is no longer snoozed; if it is held and still fires, it pages within one pass.`);
+    await this.refresh();
   }
 
   /** Night Watch: Show Watcher Log: the service's log in a terminal (launchd's file, or the systemd journal). */

@@ -314,6 +314,27 @@
         "category": "worldinmotion"
       },
       {
+        "command": "worldinmotion.nightWatch.pause",
+        "title": "Night Watch: Pause...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.resume",
+        "title": "Night Watch: Resume",
+        "category": "worldinmotion",
+        "icon": "$(debug-continue)"
+      },
+      {
+        "command": "worldinmotion.nightWatch.snooze",
+        "title": "Snooze...",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.nightWatch.unsnooze",
+        "title": "Unsnooze",
+        "category": "worldinmotion"
+      },
+      {
         "command": "worldinmotion.nightWatch.showLog",
         "title": "Night Watch: Show Watcher Log",
         "category": "worldinmotion"
@@ -385,6 +406,11 @@
           "command": "worldinmotion.nightWatch.editSettings",
           "when": "view == worldinmotion.nightWatch && worldinmotion.nightWatch.configured",
           "group": "navigation@4"
+        },
+        {
+          "command": "worldinmotion.nightWatch.pause",
+          "when": "view == worldinmotion.nightWatch && worldinmotion.nightWatch.configured",
+          "group": "nightWatch@0"
         },
         {
           "command": "worldinmotion.nightWatch.check",
@@ -485,18 +511,33 @@
         },
         {
           "command": "worldinmotion.nightWatch.ack",
-          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)(\\.(un)?snooze)?$/",
           "group": "decide@1"
         },
         {
           "command": "worldinmotion.nightWatch.demote",
-          "when": "view == worldinmotion.nightWatch && viewItem == nwIncident.confirm",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.confirm(\\.(un)?snooze)?$/",
           "group": "decide@2"
         },
         {
           "command": "worldinmotion.nightWatch.escalate",
-          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)(\\.(un)?snooze)?$/",
           "group": "decide@3"
+        },
+        {
+          "command": "worldinmotion.nightWatch.snooze",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)\\.snooze$/",
+          "group": "hold@1"
+        },
+        {
+          "command": "worldinmotion.nightWatch.unsnooze",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)\\.unsnooze$/",
+          "group": "hold@2"
+        },
+        {
+          "command": "worldinmotion.nightWatch.resume",
+          "when": "view == worldinmotion.nightWatch && viewItem == nwPaused",
+          "group": "inline"
         }
       ],
       "commandPalette": [
@@ -534,6 +575,14 @@
         },
         {
           "command": "worldinmotion.nightWatch.escalate",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.snooze",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.unsnooze",
           "when": "false"
         }
       ]

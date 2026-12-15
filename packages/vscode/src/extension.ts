@@ -434,6 +434,10 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     command("worldinmotion.nightWatch.ack", (arg) => night.decide("ack", arg)),
     command("worldinmotion.nightWatch.demote", (arg) => night.decide("demote", arg)),
     command("worldinmotion.nightWatch.escalate", (arg) => night.decide("escalate", arg)),
+    command("worldinmotion.nightWatch.pause", () => night.pause()),
+    command("worldinmotion.nightWatch.resume", () => night.resume()),
+    command("worldinmotion.nightWatch.snooze", (arg) => night.snooze(arg)),
+    command("worldinmotion.nightWatch.unsnooze", (arg) => night.unsnooze(arg)),
     command("worldinmotion.nightWatch.showLog", () => night.showLog()),
     command("worldinmotion.nightWatch.editSettings", () => night.editSettings()),
     // The client is told at start whether VS Code's telemetry is off (no crash reports then).

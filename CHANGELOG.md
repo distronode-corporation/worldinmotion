@@ -109,6 +109,14 @@ body line with a bracket.
   not connected to the relay, so not asked). It reuses ping and pong, so clients from 1.2.1 on answer; one
   send asks every session, one probe per session every 10 s, and nothing reaches the probed
   sessions' agents. By @distronode-com in #308.
+- **Night watch pause and snooze**: `wim night-watch pause --for <length>|--until <HH:MM>` holds
+  every new page, and `snooze <id> --for <length>` holds one alert's, until then (at most
+  `pauseMaxHours` and `snoozeMaxHours`, 12 by default); `resume` and `unsnooze` end them early.
+  Neither silences a page already under way, so a ringing wake still stops only by the key press,
+  and a source's down, over-capacity and required alerts cannot be snoozed. A held incident that
+  still fires pages when the hold ends; one that cleared goes to the morning list. Both are
+  person-only, survive a watcher restart and end on their own. The VS Code Night Watch view offers
+  Pause..., Resume, Snooze... and Unsnooze (never on a wake). By @distronode-com in #317 and #318.
 
 ### Changed
 

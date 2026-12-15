@@ -1996,7 +1996,11 @@ decision file stops a wake. Night watch reads each decision file the same way, a
 file never through a link or a FIFO, and removes it only once the state recording its effect is
 saved, so a run that stops in between acts on it again: a decision read twice changes the state
 once, though a call it already started before the stop is not undone and its page may ring again
-on restart. Another OS
+on restart. The same holds for the pause and snooze files (`pause.json`, `snoozes.json`): the
+person check guards `pause` and `snooze`, not the files, so such a process could hold new pages,
+for no longer than the config's `pauseMaxHours` or `snoozeMaxHours` from when the file says it
+was set, and never a page already under way; a source's down, over-capacity and required alerts
+are never snoozed. Another OS
 user cannot do the same: the state directory, and the session's grant directory, must be the
 person's own with no group or other access, or night watch refuses to use them, and the session's
 client takes no drop from a grant directory that fails that check, or when any directory above it

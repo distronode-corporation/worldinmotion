@@ -56,6 +56,17 @@ describe("wim night-watch", () => {
     expect([...t.out, ...t.err].join("\n")).not.toContain(SECRETS.TWILIO_API_KEY_SECRET);
   });
 
+  it("passes --for and --until to pause", async () => {
+    const root = await scratch("night-watch");
+    await home({ stateDir: join(root, "state"), pauseMaxHours: 24 }, root);
+    const t = term(root, new RelayHarness(), { isTTY: true, inputIsTTY: true }, SECRETS);
+    expect(await run(t, "night-watch", "pause", "nw.json", "--for", "90m")).toBe(0);
+    const paused = JSON.parse(await fs.readFile(join(root, "state", "pause.json"), "utf8")) as { at: number; until: number };
+    expect(paused.until - paused.at).toBe(90 * 60_000);
+    expect(await run(t, "night-watch", "pause", "nw.json", "--until", "07:00")).toBe(0);
+    expect(t.out.at(-2)).toMatch(/^night watch paused until \S+ \(07:00 in /);
+  });
+
   it("dry-runs a test SMS with no flags but --dry-run", async () => {
     const t = term(await home(), new RelayHarness(), { isTTY: true, inputIsTTY: true }, SECRETS);
     expect(await run(t, "night-watch", "test-sms", "nw.json", "--dry-run")).toBe(0);

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // `wim night-watch <action> <config.json>`: the watcher (`run`), its checks and status, the decisions
-// a person or a session leaves for it, the turn-start grant, service units, and the phone path on
+// a person or a session leaves for it, a pause and snoozes, the turn-start grant, service units, and the phone path on
 // its own (preflight, test-call, test-sms) so a person can prove it before anything depends on it.
 // Exit codes: 0 done, 1 the provider refused, nobody acknowledged or the decision names nothing,
 // 2 a usage, config or secret problem found before any provider request, 3 another run holds the
@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { MIN_SECRET_LENGTH } from "@worldinmotion/alerts";
 import { isMeshId, sanitizeForDisplay } from "@worldinmotion/protocol";
 import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
+import { cannotSnooze, endOf, nextWallTime, parseDuration, pausedUntil, readControls, removePause, writePause, writeSnoozes, type Controls } from "./controls.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
 import { deliverDrop, disable, enable, type Receipt, type WatchDraft } from "./local.ts";
 import { classify } from "./matchers.ts";
@@ -29,6 +30,10 @@ export const NIGHT_WATCH_USAGE = [
   "wim night-watch check <config.json> [--alerts <file.json>]",
   "wim night-watch status <config.json> [--json]",
   "wim night-watch escalate|demote|ack <config.json> <id>",
+  "wim night-watch pause <config.json> --for <duration>|--until <HH:MM>",
+  "wim night-watch resume <config.json>",
+  "wim night-watch snooze <config.json> <id> --for <duration>",
+  "wim night-watch unsnooze <config.json> <id>",
   "wim night-watch enable|disable <config.json>",
   "wim night-watch units <config.json> --launchd|--systemd",
   "wim night-watch preflight <config.json>",
@@ -49,6 +54,10 @@ export type NightWatchFlags = {
   alerts?: string;
   launchd?: boolean;
   systemd?: boolean;
+  /** pause: until this wall-clock time, `HH:MM`. */
+  until?: string;
+  /** pause, snooze: for this long, as `90m`, `2h` or `1h30m`. */
+  for?: string;
 };
 
 /** Where a session's grant lives on this device, or why that session cannot have one here. */
@@ -83,12 +92,16 @@ export type NightWatchDeps = {
   wimArgv?: readonly string[];
   /** The mesh this command was pointed at (`--mesh` or WIM_MESH), carried into service units. */
   mesh?: string;
+  /** The time zone `pause --until` reads when the config has no quiet hours; this system's when left out. */
+  timeZone?: string;
 };
 
-const ACTIONS = ["preflight", "test-call", "test-sms", "run", "check", "status", "escalate", "demote", "ack", "enable", "disable", "units"] as const;
+const ACTIONS = ["preflight", "test-call", "test-sms", "run", "check", "status", "escalate", "demote", "ack", "pause", "resume", "snooze", "unsnooze", "enable", "disable", "units"] as const;
 type Action = (typeof ACTIONS)[number];
 const PHONE_ACTIONS: ReadonlySet<string> = new Set(["preflight", "test-call", "test-sms"]);
 const DECIDE: ReadonlySet<string> = new Set(["escalate", "demote", "ack"]);
+/** The actions that name an incident. */
+const WITH_ID: ReadonlySet<string> = new Set([...DECIDE, "snooze", "unsnooze"]);
 
 /** A problem found before any provider request: printed as is, exit 2. */
 class Refused extends Error {}
@@ -131,6 +144,12 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
         return await grant(action, config, deps);
       case "units":
         return units(abs, flags, deps);
+      case "pause":
+      case "resume":
+        return await pauseOrResume(action, config, flags, deps);
+      case "snooze":
+      case "unsnooze":
+        return await snoozeOrNot(action, positional[2]!, config, flags, deps);
       default:
         return await decide(action as DecisionAction, positional[2]!, config, deps);
     }
@@ -154,7 +173,7 @@ export async function nightWatch(positional: readonly string[], flags: NightWatc
 
 function checkUsage(positional: readonly string[], flags: NightWatchFlags): Action {
   const action = ACTIONS.find((a) => a === positional[0]);
-  if (action === undefined || positional.length !== (DECIDE.has(action) ? 3 : 2)) throw new Usage();
+  if (action === undefined || positional.length !== (WITH_ID.has(action) ? 3 : 2)) throw new Usage();
   const allowed: Record<Action, readonly (keyof NightWatchFlags)[]> = {
     preflight: [],
     "test-call": ["dryRun", "attempts", "summary"],
@@ -165,6 +184,10 @@ function checkUsage(positional: readonly string[], flags: NightWatchFlags): Acti
     escalate: [],
     demote: [],
     ack: [],
+    pause: ["until", "for"],
+    resume: [],
+    snooze: ["for"],
+    unsnooze: [],
     enable: [],
     disable: [],
     units: ["launchd", "systemd"],
@@ -180,7 +203,11 @@ function checkUsage(positional: readonly string[], flags: NightWatchFlags): Acti
     if (!/^\d{1,2}$/.test(flags.attempts) || Number(flags.attempts) < min || Number(flags.attempts) > max) throw new Refused(`--attempts takes a whole number from ${min} to ${max}`);
   }
   if (flags.summary !== undefined && sanitizeSummary(flags.summary) === "") throw new Refused("--summary is empty");
-  if (DECIDE.has(action) && !/^[0-9a-f]{10}$/.test(positional[2]!)) throw new Refused(`${JSON.stringify(positional[2])} is not an incident id (10 hex digits, from wim night-watch status)`);
+  if (action === "pause" && (flags.until === undefined) === (flags.for === undefined)) throw new Refused("pause takes one of --for and --until");
+  if (action === "snooze" && flags.for === undefined) throw new Refused("snooze takes --for");
+  if (flags.until !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(flags.until)) throw new Refused("--until takes a time of day as HH:MM, 00:00 to 23:59");
+  if (flags.for !== undefined && parseDuration(flags.for) === undefined) throw new Refused("--for takes a length as 90m, 2h or 1h30m");
+  if (WITH_ID.has(action) && !/^[0-9a-f]{10}$/.test(positional[2]!)) throw new Refused(`${JSON.stringify(positional[2])} is not an incident id (10 hex digits, from wim night-watch status)`);
   return action;
 }
 
@@ -461,19 +488,35 @@ async function check(config: Config, flags: NightWatchFlags, deps: NightWatchDep
   return 0;
 }
 
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/** The pause and the snoozes in force at `now`, each with the end the watcher holds it to. */
+function inForce(controls: Controls, config: Config, now: number): { paused?: number; snoozes: Array<{ key: string; id: string; until: number }> } {
+  const paused = pausedUntil(controls, config, now);
+  const snoozes = Object.entries(controls.snoozes)
+    .map(([key, s]) => ({ key, id: s.id, until: endOf(s, config.snoozeMaxHours, now) }))
+    .filter((s) => s.until > now);
+  return { ...(paused === undefined ? {} : { paused }), snoozes };
+}
+
 async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
   const stateDir = await stateDirOf(config, deps);
   const { state, problem } = await readState(stateDir);
+  const now = deps.now();
+  const controls = await readControls(stateDir);
+  const { paused, snoozes } = inForce(controls, config, now);
   if (flags.json === true) {
     // The state as the watcher keeps it, and why it is empty when the file does not parse, so a
-    // broken state file does not read as a watcher that never ran.
-    deps.out(JSON.stringify(problem === undefined ? state : { ...state, problem }));
+    // broken state file does not read as a watcher that never ran; then the pause and snoozes in force.
+    deps.out(JSON.stringify({ ...state, ...(problem === undefined ? {} : { problem }), ...(paused === undefined ? {} : { paused }), ...(snoozes.length === 0 ? {} : { snoozes }) }));
     return 0;
   }
   if (problem !== undefined) deps.out(problem);
-  const now = deps.now();
+  for (const p of controls.problems) deps.out(p);
   const age = state.heartbeat === 0 ? undefined : Math.round((now - state.heartbeat) / 1000);
   deps.out(age === undefined ? "watcher: never ran" : `watcher: last pass ${age}s ago${age > config.tickSeconds * 3 + 60 ? " (NOT RUNNING?)" : ""}`);
+  if (paused !== undefined) deps.out(`paused until ${iso(paused)}: new pages wait (wim night-watch resume ends it)`);
+  for (const s of snoozes) deps.out(`snoozed until ${iso(s.until)}: incident ${s.id}'s alert (wim night-watch unsnooze ends it)`);
   for (const s of config.sources) {
     // Own entries only: a source may be named `constructor`.
     const st = Object.hasOwn(state.sources, s.name) ? state.sources[s.name] : undefined;
@@ -481,7 +524,10 @@ async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDe
   }
   const open = Object.values(state.incidents).filter((i) => i.firing || ["confirming", "waiting", "paging"].includes(i.status));
   deps.out(`incidents: ${open.length} open; ${state.morning.length} on the morning list; ${state.ignored} ignored`);
-  for (const i of open) deps.out(`  ${i.id} ${i.class} ${i.status}${i.deadline === undefined ? "" : ` until ${new Date(i.deadline).toISOString()}`} ${i.source}/${i.name}: ${i.summary}`);
+  for (const i of open) {
+    const until = i.deadline ?? i.heldUntil;
+    deps.out(`  ${i.id} ${i.class} ${i.status}${until === undefined ? "" : ` until ${iso(until)}`} ${i.source}/${i.name}: ${i.summary}`);
+  }
   if (state.lastPage !== undefined) deps.out(`last page: ${new Date(state.lastPage.at).toISOString()} ${state.lastPage.outcome}`);
   return 0;
 }
@@ -498,6 +544,74 @@ async function decide(action: DecisionAction, id: string, config: Config, deps: 
   await writeDecision(stateDir, { v: 1, action, id, by, at: deps.now() });
   deps.out(`${action} ${id} recorded as ${by === "person" ? "the person's" : `an agent's (${why})`}; the running watcher applies it within ${config.tickSeconds}s`);
   if (by === "agent" && action !== "escalate") deps.out("an agent's ack or demote applies only to an agent-confirm alert no call has started for");
+  return 0;
+}
+
+/** Why this process cannot speak for the person, or undefined when it can. */
+const notPersonWhy = (deps: NightWatchDeps): string | undefined => (deps.notPerson === undefined ? "this wim cannot tell" : deps.notPerson());
+
+/**
+ * `pause` holds every page that would start until a time; `resume` ends it. A pause keeps the
+ * person from being phoned, so it is the person's to set; resuming only pages sooner, so anyone may.
+ */
+async function pauseOrResume(action: "pause" | "resume", config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const stateDir = await stateDirOf(config, deps);
+  const now = deps.now();
+  if (action === "resume") {
+    const paused = pausedUntil(await readControls(stateDir), config, now);
+    await removePause(stateDir);
+    deps.out(paused === undefined ? "night watch was not paused" : `night watch resumed: held alerts that still fire page within ${config.tickSeconds}s`);
+    return 0;
+  }
+  const why = notPersonWhy(deps);
+  if (why !== undefined) throw new Refused(`only the person can pause night watch, at a terminal: ${why}`);
+  const max = config.pauseMaxHours * 3_600_000;
+  const tz = config.quietHours?.timezone ?? deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const until = flags.for === undefined ? nextWallTime(flags.until!, now, tz, max) : now + parseDuration(flags.for)!;
+  if (until === undefined || until - now > max) {
+    throw new Refused(`a pause lasts at most ${config.pauseMaxHours} hour(s) (pauseMaxHours in the config)${flags.until === undefined ? "" : `, and ${flags.until} in ${tz} is further away`}`);
+  }
+  await writePause(stateDir, { v: 1, at: now, until });
+  deps.out(`night watch paused until ${iso(until)}${flags.until === undefined ? "" : ` (${flags.until} in ${tz})`}: new pages wait until then, and go out if their alert still fires`);
+  deps.out(`a page under way goes on, and only the key press on the call stops a ringing wake; wim night-watch resume ends the pause sooner. The running watcher applies it within ${config.tickSeconds}s`);
+  return 0;
+}
+
+/**
+ * `snooze` holds the pages of one incident's alert (its source, name and labels) for a while,
+ * including a new incident of the same alert; `unsnooze` ends it. Like a pause, a snooze is the
+ * person's; ending one only pages sooner, so anyone may.
+ */
+async function snoozeOrNot(action: "snooze" | "unsnooze", id: string, config: Config, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
+  const stateDir = await stateDirOf(config, deps);
+  const now = deps.now();
+  const controls = await readControls(stateDir);
+  const { state } = await readState(stateDir);
+  const inc = Object.values(state.incidents).find((i) => i.id === id);
+  if (action === "unsnooze") {
+    const keys = Object.entries(controls.snoozes)
+      .filter(([key, s]) => s.id === id || key === inc?.key)
+      .map(([key]) => key);
+    if (keys.length === 0) throw new Failed(`incident ${id} is not snoozed (see wim night-watch status)`);
+    const left = { ...controls.snoozes };
+    for (const k of keys) delete left[k];
+    await writeSnoozes(stateDir, left, now);
+    deps.out(`incident ${id} unsnoozed: if it is held and still fires, it pages within ${config.tickSeconds}s`);
+    return 0;
+  }
+  const why = notPersonWhy(deps);
+  if (why !== undefined) throw new Refused(`only the person can snooze an alert, at a terminal: ${why}`);
+  if (inc === undefined) throw new Failed(`no incident ${id} (see wim night-watch status)`);
+  const refusal = cannotSnooze(inc, config);
+  if (refusal !== undefined) throw new Failed(`incident ${id} cannot be snoozed: ${refusal}`);
+  if (inc.status === "paging") {
+    throw new Failed(`incident ${id} is being paged now, and a snooze never stops a page under way: ${inc.class === "wake" ? "only the key press on the call stops a ringing wake" : `ack it to stop the calls (wim night-watch ack ${id})`}`);
+  }
+  const ms = parseDuration(flags.for!)!;
+  if (ms > config.snoozeMaxHours * 3_600_000) throw new Refused(`a snooze lasts at most ${config.snoozeMaxHours} hour(s) (snoozeMaxHours in the config)`);
+  await writeSnoozes(stateDir, { ...controls.snoozes, [inc.key]: { id, at: now, until: now + ms } }, now);
+  deps.out(`incident ${id} (${inc.source}/${inc.name}) snoozed until ${iso(now + ms)}: its new pages wait until then, and go out if it still fires`);
+  deps.out(`a page under way goes on; wim night-watch unsnooze ${id} ends the snooze sooner. The running watcher applies it within ${config.tickSeconds}s`);
   return 0;
 }
 
