@@ -292,7 +292,7 @@ describe("test-call", () => {
     const s = setup();
     expect(await nightWatch(["test-call", "nw.json"], { dryRun: true }, s.deps)).toBe(0);
     const said = s.said();
-    expect(said).toContain("dry run: 2 attempts, one every 120s (start to start), ring 45s, answering machine detection up to 15s, star within 120s of the answer");
+    expect(said).toContain("dry run: 2 attempts, one every 120s (start to start), ring 45s, no answering machine detection, star within 120s of the answer");
     expect(said).toContain(`dry run: final SMS from ${FAKE_FROM} if no attempt is acknowledged`);
     expect(said.find((l) => l.startsWith("<?xml"))).toContain("Night watch alert. Get to a computer. Test call. No emergency.");
     expect(said.at(-1)).toBe("dry run: no call placed, no provider request made");
@@ -304,7 +304,7 @@ describe("test-call", () => {
     (config.phone as Record<string, unknown>).call = { finalSms: false };
     const s = setup({ config });
     expect(await nightWatch(["test-call", "nw.json"], { dryRun: true, attempts: "5", summary: "Hi" }, s.deps)).toBe(0);
-    expect(s.said()).toContain("dry run: 5 attempts, one every 120s (start to start), ring 45s, answering machine detection up to 15s, star within 120s of the answer");
+    expect(s.said()).toContain("dry run: 5 attempts, one every 120s (start to start), ring 45s, no answering machine detection, star within 120s of the answer");
     expect(s.said()).toContain("dry run: final SMS off");
   });
 

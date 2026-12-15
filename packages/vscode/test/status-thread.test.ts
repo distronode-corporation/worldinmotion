@@ -4,7 +4,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/state.ts";
-import { signerState, StatusItem, statusText } from "../src/status.ts";
+import { agentLine, NO_BOUNDARY, signerState, StatusItem, statusText } from "../src/status.ts";
 import { LANGUAGE, parseThreadUri, renderThread, showThread, ThreadProvider, threadUri, type Requester } from "../src/thread.ts";
 import { fake, ThemeColor, Uri } from "./fake-vscode.ts";
 import { heldRow, hello, mesh, message, NOW } from "./helpers.ts";
@@ -18,10 +18,27 @@ describe("status", () => {
     s.apply({ type: "message", at: NOW, message: message("a") });
     expect(statusText(s)).toEqual({
       text: "$(broadcast) wim  $(mail) 1  $(inbox) 1",
-      tooltip: "worldinmotion: connected\nvscode@laptop via relay.example, mesh abcd\n1 unread, 1 held for you\nClick to open the activity view.",
+      tooltip: `worldinmotion: connected\nvscode@laptop via relay.example, mesh abcd\n${NO_BOUNDARY}\n1 unread, 1 held for you\nClick to open the activity view.`,
       warn: true,
       command: "worldinmotion.showActivity",
     });
+  });
+
+  it("says plainly that approvals are no security boundary without the signer, and not with it", () => {
+    const s = mesh();
+    expect(statusText(s).tooltip).toContain("Without the signer, approvals here are not a security boundary");
+    s.apply({ type: "hello", at: NOW, version: "2.0.0", device: { name: "laptop", id: "dev-laptop" }, keys: "signer", session: "vscode@laptop", relay: "relay.example", mesh: "abcd" });
+    expect(statusText(s).tooltip).not.toContain(NO_BOUNDARY);
+  });
+
+  it("says when the client runs with an agent's variable, and warns", () => {
+    const s = mesh();
+    s.apply({ type: "hello", at: NOW, version: "2.0.0", device: { name: "laptop", id: "dev-laptop" }, agent: "CLAUDECODE", session: "vscode@laptop", relay: "relay.example", mesh: "abcd" });
+    const t = statusText(s);
+    expect(t.text).toContain("$(warning) agent environment");
+    expect(t.tooltip).toContain(agentLine("CLAUDECODE"));
+    expect(t.tooltip).toContain("refuses every approval, trust change and CI rule change");
+    expect(t.warn).toBe(true);
   });
 
   it("shows a closed connection with its reason, before hello", () => {

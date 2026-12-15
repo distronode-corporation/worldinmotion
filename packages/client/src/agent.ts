@@ -35,6 +35,7 @@ import { createConnection, createServer, type Server, type Socket } from "node:n
 import { z } from "zod";
 import type { EndpointFiles } from "./agentpath.ts";
 import { certBytes, channelFor, ephemeral, helloTranscript, runKey, type CertBody, type Channel, type HelloInfo } from "./channel.ts";
+import { checkRule, CI_RULES_MAX, nextSignedFile, parseCiRulesFile, patternLines, pinRule, ruleKey, ruleLine, rulesAfterAllow, rulesTextDigest, signCiRules, signedBase, type CiPins, type CiRule } from "./cirules.ts";
 import { CODE_RE, decisionView, heldDigest, heldItemSchema, MAX_DECISION_IDS, MAX_DECISION_ITEMS, shownOf, signDecision, type DecisionItem, type HeldCopy } from "./decisions.ts";
 import { MAX_LINE, unseal } from "./signer.ts";
 import { openPrekeySecret, sealPrekeySecret, type SealedKeyFile, type Unlocked } from "./vault.ts";
@@ -131,9 +132,14 @@ const ARGS = {
   adopt: z.strictObject({ prekey: prekeySchema, secret: bytes(32) }),
   decide: z.strictObject({
     mesh: boxArgs.mesh,
-    verdict: z.enum(["approve", "refuse", "resume"]),
+    // `ci-allow` and `ci-remove` change this device's CI rules: no held ids, a rule or a rule id.
+    verdict: z.enum(["approve", "refuse", "resume", "ci-allow", "ci-remove"]),
     ids: z.array(z.string().refine(isUlid, "expected a held id")).max(MAX_DECISION_IDS),
     peer: z.string().min(1).max(200).optional(),
+    rule: z.record(z.string(), z.unknown()).optional(),
+    ruleId: z.string().refine(isUlid, "expected a rule id").optional(),
+    // An approve that also pins the ids its CI notices carry into their rules (`wim held approve`).
+    pin: z.literal(true).optional(),
     code: z.string().regex(CODE_RE, "expected the six-digit code the asking process shows"),
   }),
   lock: z.strictObject({}),
@@ -191,6 +197,8 @@ export const CHANNEL: unique symbol = Symbol("channel");
  */
 export type Desk = {
   read: (mesh: string, ids: readonly string[]) => Promise<HeldCopy[]>;
+  /** The text of the mesh's CI rules file (`ci-rules.json`), undefined when there is none. */
+  rules: (mesh: string) => Promise<string | undefined>;
   /** The id of the roster's device named `name` in `mesh`, or undefined when there is none. */
   device: (mesh: string, name: string) => Promise<string | undefined>;
   confirm: ((lines: string[], gone?: AbortSignal) => Promise<boolean>) | { cannot: string };
@@ -370,6 +378,7 @@ export class Signer {
     if (wait > 0) throw new AgentError("refused", `you declined a decision in the signer just now: it takes the next one in ${Math.ceil(wait / 1000)} s`);
     this.deciding = true;
     try {
+      if (req.verdict === "ci-allow" || req.verdict === "ci-remove") return await this.ciChange(req, desk, gone);
       const peer = req.verdict === "resume" ? await this.resumed(desk, req.mesh, req.peer!) : undefined;
       const items = (await desk.read(req.mesh, req.ids)).filter((c) => req.ids.includes(c.item.id) && heldItemSchema.safeParse(c.item).success);
       const shown = new Map<string, string>();
@@ -390,19 +399,128 @@ export class Signer {
       if (signed.length > MAX_DECISION_ITEMS) throw new AgentError("refused", `these ids are held in ${signed.length} copies, more than one decision takes (${MAX_DECISION_ITEMS}): ask for fewer at once`);
       // A resume may lift a pause that holds nothing yet; anything else decides something held.
       if (items.length === 0 && req.verdict !== "resume") throw new AgentError("refused", "none of these ids is held on this device");
-      const yes = await desk.confirm(decisionView(req, items, peer), gone);
-      // An asker that went away is no decline of the person's: it starts no wait.
-      if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
-      this.declined = yes ? { until: 0, ms: 0 } : this.nextBackoff();
-      if (!yes) throw new AgentError("refused", "you declined it in the signer: nothing changed");
-      const signKey = this.signKey;
-      if (signKey === undefined) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
+      // Approving a CI notice held because its rule had no ids yet pins them: with the keys here,
+      // that is a change to the signed rules, shown and signed along with the decision.
+      const pins = req.verdict === "approve" && req.pin === true ? await this.pinsOf(desk, req.mesh, items) : undefined;
+      const verdict = req.verdict as "approve" | "refuse" | "resume";
+      const signKey = await this.ask(desk, [...decisionView({ ...req, verdict }, items, peer), ...(pins?.lines ?? [])], gone);
       const at = this.o.now();
-      const body = { v: 1 as const, device: this.file.id, mesh: req.mesh, verdict: req.verdict, ...(req.peer === undefined ? {} : { peer: req.peer }), items: signed, at, n: ulid(at) };
-      return { decision: signDecision(body, signKey) };
+      const body = { v: 1 as const, device: this.file.id, mesh: req.mesh, verdict, ...(req.peer === undefined ? {} : { peer: req.peer }), items: signed, at, n: ulid(at) };
+      return { decision: signDecision(body, signKey), ...(pins === undefined ? {} : { rules: this.signRules(pins.base, pins.rules, req.mesh, at) }) };
     } finally {
       this.deciding = false;
     }
+  }
+
+  /**
+   * Asks the person, then hands back the key to sign with: throws when they declined (the next ask
+   * then waits a while), when the asker went away, or when the signer was locked meanwhile.
+   */
+  private async ask(desk: Desk, lines: string[], gone: AbortSignal | undefined): Promise<KeyObject> {
+    const yes = await (desk.confirm as (lines: string[], gone?: AbortSignal) => Promise<boolean>)(lines, gone);
+    // An asker that went away is no decline of the person's: it starts no wait.
+    if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
+    this.declined = yes ? { until: 0, ms: 0 } : this.nextBackoff();
+    if (!yes) throw new AgentError("refused", "you declined it in the signer: nothing changed");
+    const signKey = this.signKey;
+    if (signKey === undefined) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
+    return signKey;
+  }
+
+  /** The mesh's CI rules as the signer reads them itself: its signed set, the rest, and the text's digest. */
+  private async rulesBase(desk: Desk, mesh: string): Promise<{ signed: CiRule[]; unsigned: CiRule[]; digest: string; damaged: boolean }> {
+    const text = await desk.rules(mesh);
+    const digest = rulesTextDigest(text);
+    try {
+      return { ...signedBase(parseCiRulesFile("ci-rules.json", text), { signPub: b64u.decode(this.file.signPub), device: this.file.id, mesh }), digest, damaged: false };
+    } catch {
+      // A file that is not a rules file honours nothing: a change replaces it.
+      return { signed: [], unsigned: [], digest, damaged: true };
+    }
+  }
+
+  /** A signed rule set and the file it goes in, to be written only over the text read (`base`). */
+  private signRules(base: { unsigned: CiRule[]; digest: string }, rules: CiRule[], mesh: string, at: number): Record<string, unknown> {
+    const signed = signCiRules({ device: this.file.id, mesh, at, n: ulid(at), rules }, this.signKey!);
+    return { file: nextSignedFile(signed, base.unsigned), base: base.digest };
+  }
+
+  /**
+   * For an approve that pins (`pin`): the signed rules with the ids pinned that the held CI notices
+   * among `items` carry, and what the person is shown of it. Refused when none pins anything, when a
+   * notice's rule is not in the signed set (a session here would not have taken it under that
+   * rule), or is pinned to other ids.
+   */
+  private async pinsOf(desk: Desk, mesh: string, items: readonly HeldCopy[]): Promise<{ base: { unsigned: CiRule[]; digest: string }; rules: CiRule[]; lines: string[] }> {
+    const pinning = items.filter((c) => (c.item.ci as { pins?: CiPins } | undefined)?.pins !== undefined);
+    if (pinning.length === 0) throw new AgentError("refused", "none of these held messages pins a CI rule's ids: nothing was signed");
+    const base = await this.rulesBase(desk, mesh);
+    let rules = base.signed;
+    const lines: string[] = [];
+    for (const { item } of pinning) {
+      const ci = item.ci as { rule: string; pins: CiPins };
+      try {
+        rules = pinRule(rules, ci.rule, ci.pins);
+      } catch (e) {
+        throw new AgentError("refused", `held CI notice ${item.id}: ${(e as Error).message}: nothing was signed`);
+      }
+      const rule = rules.find((r) => r.id === ci.rule)!;
+      lines.push(`Approving ${item.id} also pins the repository ids of this CI rule, so only that repository can send under it from then on:`, `  ${sanitizeForDisplay(ruleLine(rule))}`);
+    }
+    return { base, rules, lines };
+  }
+
+  /**
+   * A change to the device's CI rules (`ci-allow`, `ci-remove`), signed only once the person
+   * confirmed it here: the signer reads the rules file itself, starts from the rules it signed
+   * before (none when the file is unsigned or its signature fails), and shows the rule in its own
+   * words, never text the asking process sent. Rules the file holds unsigned stay unsigned unless
+   * the one allowed has their terms (the person approves it again).
+   */
+  private async ciChange(req: z.infer<typeof ARGS.decide>, desk: Desk, gone: AbortSignal | undefined): Promise<Record<string, unknown>> {
+    const base = await this.rulesBase(desk, req.mesh);
+    const head = [
+      "worldinmotion signer: a process on this computer asks you to change this device's CI rules.",
+      `Code ${req.code}: confirm only if you just asked for this yourself (wim ci, VS Code) and it showed you this code. If not, choose Cancel.`,
+    ];
+    let rules: CiRule[];
+    let lines: string[];
+    if (req.verdict === "ci-allow") {
+      if (req.rule === undefined) throw new AgentError("bad_request", "decide: a ci-allow names its rule");
+      let rule: CiRule;
+      try {
+        rule = checkRule(req.rule as CiRule);
+      } catch (e) {
+        throw new AgentError("bad_request", `decide: ${(e as Error).message}`);
+      }
+      if (rulesAfterAllow(base.signed, base.unsigned, rule) > CI_RULES_MAX) throw new AgentError("refused", `this device already has ${CI_RULES_MAX} CI rules, approved here or not: remove one first`);
+      if (base.signed.some((r) => ruleKey(r) === ruleKey(rule))) throw new AgentError("refused", "this CI rule is already allowed: nothing to sign");
+      // A rule is removed and pinned by its id, so a new rule's id must be new to the file: a reused
+      // one would make a later remove or pin of one rule act on another. The asker mints it (its
+      // preview and the events process's answer name it), so a reused one is refused, not replaced.
+      if ([...base.signed, ...base.unsigned].some((r) => r.id === rule.id)) throw new AgentError("refused", "a CI rule in the file already has this rule's id: nothing to sign");
+      const again = base.unsigned.some((r) => ruleKey(r) === ruleKey(rule));
+      const others = base.unsigned.filter((r) => ruleKey(r) !== ruleKey(rule)).length;
+      rules = [...base.signed, rule];
+      lines = [
+        ...head,
+        again ? "Approve again a CI rule that is in the file without your approval here, so sessions honour it:" : "Allow CI notices to this device under this rule:",
+        `  ${sanitizeForDisplay(ruleLine(rule))}`,
+        "Then any job that matches it (and anything that job runs) can send your sessions information-only notices. They never assign work and never wake a session.",
+        ...patternLines(rule),
+        ...(rule.via === "github" && rule.events?.some((e) => e === "pull_request_target" || e === "workflow_run") === true ? ["This rule names pull_request_target or workflow_run: a pull request from a fork can steer those runs."] : []),
+        ...(base.damaged ? ["The CI rules file is damaged: confirming replaces it with the rules you approved here."] : []),
+        ...(others === 0 ? [] : [`${others} other CI ${others === 1 ? "rule is" : "rules are"} in the file without your approval here: ${others === 1 ? "it stays" : "they stay"} unused, and this does not approve ${others === 1 ? "it" : "them"}.`]),
+        `mesh ${req.mesh}`,
+      ];
+    } else {
+      const rule = base.signed.find((r) => r.id === req.ruleId);
+      if (rule === undefined) throw new AgentError("refused", "no CI rule you approved here has that id: nothing to sign");
+      rules = base.signed.filter((r) => r.id !== req.ruleId);
+      lines = [...head, "Remove this CI rule:", `  ${sanitizeForDisplay(ruleLine(rule))}`, "Its notices are dropped from now on; held ones stay held.", `mesh ${req.mesh}`];
+    }
+    await this.ask(desk, lines, gone);
+    return { rules: this.signRules(base, rules, req.mesh, this.o.now()) };
   }
 
   /** The wait after one more decline: firstMs, then doubling, at most maxMs. */

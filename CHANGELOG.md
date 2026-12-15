@@ -19,9 +19,10 @@ body line with a bracket.
   the night watch. It polls Prometheus (`/api/v1/alerts`) or any JSON API, or receives
   Alertmanager and Grafana webhooks, sorts each alert by Prometheus-style label rules into wake,
   agent-confirm, morning or ignore, and phones you (a call you acknowledge by pressing star, with
-  answering machine detection, redials and a final text) only when it matters. An agent-confirm
+  speech the moment it is answered, redials and a final text) only when it matters; an alert
+  that resolves at its source stops its calls. An agent-confirm
   alert goes to an agent session on the same machine first, which may escalate, demote or
-  acknowledge it before its deadline. Only the key press on the call stops a wake: no decision,
+  acknowledge it before its deadline. Only the key press on the call, or the alert resolving, stops a wake: no decision,
   from an agent or from the command line, applies to one. The state directory must be yours alone
   (`chmod 700`, not a link), or night watch refuses to use it, and secrets are logged by length
   and an HMAC prefix under a random per-install salt (`log-salt` in it), never a plain hash.
@@ -103,6 +104,42 @@ body line with a bracket.
   "relay notice (metadata only)" label as a quiet notice that never starts an agent turn, marks
   the ids it sent `expired`, emits an `expired` event in `wim events --json`, and `wim status`
   counts them. A client that predates the notice ignores it. By @distronode-com in #305.
+- **Signed CI rules with the signer.** On a device whose keys are in the signer, a CI rule now
+  counts only once the person approved it in the signer's own dialog, which signs the rule set:
+  `wim ci allow`, `wim ci remove` of a rule it approved, and approving a held notice that pins a
+  rule's ids each go through it, with the code shown first (removing a rule it has not approved
+  does not). `ci-rules.json` gains a version 2 format that carries the signature (SPEC section 18).
+  Without the signer every rule counts, signed or not, and any change writes version 1. **Upgrading with the signer on:** rules written before (or without the signer)
+  are kept but not honoured until approved again. `wim ci list` marks each "not honoured: not
+  approved in the signer: wim ci approve N", each session logs once that rules are not honoured,
+  and the VS Code extension's CI Rules view marks them; their notices are not delivered meanwhile.
+  `wim ci approve <n>` (new) asks the signer to approve one again, reading its repository ids
+  again; `wim ci remove <n>` drops it. A client from before 2.0 reads a version 2 file as invalid:
+  its sessions take no CI notice and its `wim ci` commands stop with that error until it is
+  upgraded. A file holds at most 64 rules, approved and not approved together. A rule whose
+  text the signer could not sign is refused before it is shown for approval, and stays removable.
+  Two GitHub rules whose events differ only in order or in repeated names count as one. SECURITY-MODEL sections 6.17,
+  7.5 and 9.
+  **This is a one-way change.** The file is rewritten in place, in version 2, the first time a CI
+  rule change is confirmed in the signer (upgrading alone does not rewrite it). After that, 1.x's
+  `wim ci list`, `allow` and `remove` stop with "not a valid CI rules file" and no CI notice is
+  accepted. When the version 1 file that first write replaces holds rules, it is kept beside it as
+  `ci-rules.1x-backup.json` (or the first free numbered name, `ci-rules.1x-backup-1.json` and on;
+  0600, never written over; no client reads it), and `wim ci` and VS Code say where. Removing a
+  rule never turns a version 2 file back into version 1. To go back: note the rules with `wim ci
+  list` under 2.0, then under 1.x move that mesh's `ci-rules.json` (beside its `mesh.json`) out of
+  the way and move the copy to `ci-rules.json`. It holds the rules as they were before that write:
+  allow again with `wim ci allow` any added since, and remove again with `wim ci remove` any removed
+  since. Without a copy, add each rule again with `wim ci allow`. By
+  @distronode-com in #313.
+- **CI rules and everything held in VS Code.** A new **CI Rules** view lists the rules, with
+  **Allow a Repository...** (input boxes, then the client's own description of the rule in a modal
+  whose default allows nothing), **Remove** and **Approve Again**. **Approve/Refuse Everything
+  Held...** goes through every sender's set in turn, one modal each, never one click for all. These
+  commands are not in the command palette. The events process gains `ci-list`, `ci-preview`,
+  `ci-allow` (which allows only the rule shown, bound to it by a digest) and `ci-remove`, all refused
+  under an agent's variables, and `hello` names the agent variable when there is one
+  (docs/events.md). The MCP server has no CI or approval tool. By @distronode-com in #313.
 - **Roll call**: `wim peers --probe [--timeout 5s] [--json]` and the MCP `peers` tool's `probe`
   and `timeout_s` ask each listed session's client to answer, and report each one `answered`
   (with the round trip), `silent` (did not answer within the wait) or `unknown` (with why, such as
@@ -124,6 +161,11 @@ body line with a bracket.
 
 - **The Cloudflare relay uploads its source maps** (`upload_source_maps` in `wrangler.jsonc`), so
   a Worker exception's stack points at the TypeScript source.
+- **The VS Code extension says when approvals are not a security boundary.** Without the signer,
+  its status tooltip and README say that any program running as the person can approve held
+  messages and change CI rules; with VS Code started from an agent's shell, the status bar warns
+  that the client refuses every decision from that window. A decision the client refuses there is
+  now reported in the client's words, not as a secret-filter refusal. By @distronode-com in #313.
 - **`wim ping` output**: rows now read `answered`, `silent` or `unknown` with a reason, as
   `wim peers --probe` does, instead of `pong in`, `no pong in` and `offline, not pinged`; the
   word "offline" no longer appears. `--timeout` takes 1s to 30s; a bare number is milliseconds,

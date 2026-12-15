@@ -50,7 +50,7 @@ describe("wim night-watch", () => {
     // The person's own terminal: a test call is theirs to start.
     const t = term(await home(), new RelayHarness(), { isTTY: true, inputIsTTY: true }, SECRETS);
     expect(await run(t, "night-watch", "test-call", "nw.json", "--dry-run", "--attempts", "3", "--summary", "Hello")).toBe(0);
-    expect(t.out.some((l) => l.endsWith("night-watch: dry run: 3 attempts, one every 120s (start to start), ring 45s, answering machine detection up to 15s, star within 120s of the answer"))).toBe(true);
+    expect(t.out.some((l) => l.endsWith("night-watch: dry run: 3 attempts, one every 120s (start to start), ring 45s, no answering machine detection, star within 120s of the answer"))).toBe(true);
     expect(t.out.some((l) => l.includes("Night watch alert. Get to a computer. Hello"))).toBe(true);
     expect(t.out.at(-1)).toMatch(/night-watch: dry run: no call placed, no provider request made$/);
     expect([...t.out, ...t.err].join("\n")).not.toContain(SECRETS.TWILIO_API_KEY_SECRET);

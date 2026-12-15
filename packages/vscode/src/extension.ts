@@ -20,7 +20,7 @@ import { historyRows, type AdmittedOther, type DeviceRef, type JoinedDevice, typ
 import { Store, toNotify } from "./state.ts";
 import { signerState, StatusItem } from "./status.ts";
 import { parseThreadUri, SCHEME, showThread, ThreadProvider, type Requester } from "./thread.ts";
-import { HeldView, HIDE_OFFLINE_AFTER_DAYS, LeasesView, MeshView, Nodes, RoomsView } from "./tree.ts";
+import { CiRulesView, HeldView, HIDE_OFFLINE_AFTER_DAYS, LeasesView, MeshView, Nodes, RoomsView } from "./tree.ts";
 
 export const HISTORY_ON_START = 200;
 /** Redraws are batched: a burst of events draws once. */
@@ -66,7 +66,7 @@ export function days(value: unknown): number {
 }
 
 /** What the integration smoke test may look at; returned only in test mode. */
-export type TestApi = { store: Store; nodes: Nodes; mesh: MeshView; held: HeldView };
+export type TestApi = { store: Store; nodes: Nodes; mesh: MeshView; held: HeldView; ci: CiRulesView };
 
 export function activate(context: vscode.ExtensionContext): TestApi | undefined {
   const out = vscode.window.createOutputChannel("worldinmotion");
@@ -103,10 +103,12 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const rooms = new RoomsView(store, nodes, now);
   const leases = new LeasesView(store, nodes, now);
   const held = new HeldView(store, nodes, now);
+  const ci = new CiRulesView(store, nodes, now);
   const meshTree = vscode.window.createTreeView("worldinmotion.mesh", { treeDataProvider: mesh, showCollapseAll: true });
   const roomsTree = vscode.window.createTreeView("worldinmotion.rooms", { treeDataProvider: rooms });
   const leasesTree = vscode.window.createTreeView("worldinmotion.leases", { treeDataProvider: leases });
   const heldTree = vscode.window.createTreeView("worldinmotion.held", { treeDataProvider: held });
+  const ciTree = vscode.window.createTreeView("worldinmotion.ciRules", { treeDataProvider: ci });
   const status = new StatusItem(store);
   const threads = new ThreadProvider(client);
 
@@ -137,7 +139,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   let viewState: ViewState | undefined;
   const draw = (): void => {
     redraw = undefined;
-    for (const v of [mesh, rooms, leases, held]) v.refresh();
+    for (const v of [mesh, rooms, leases, held, ci]) v.refresh();
     status.refresh();
     activity.refresh();
     const n = store.held.size;
@@ -156,6 +158,17 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       now !== "closed" ? undefined : `Not connected (${state}${detail === undefined ? "" : `: ${oneLine(detail, 200)}`}).${setup}`;
     roomsTree.message = store.rooms.size === 0 ? "No rooms." : undefined;
     leasesTree.message = store.leases.size === 0 ? "No leases." : undefined;
+    const rules = store.ci;
+    ciTree.message =
+      rules === undefined
+        ? undefined
+        : "refused" in rules
+          ? `Not shown: ${oneLine(rules.refused, 200)}`
+          : rules.rules.length === 0
+            ? "No CI rules: this device takes no CI notices. Allow a repository... adds one."
+            : rules.why === undefined
+              ? undefined
+              : `Some rules are not honoured: ${oneLine(rules.why, 200)}.`;
   };
   const schedule = (): void => {
     redraw ??= setTimeout(draw, REDRAW_MS);
@@ -200,7 +213,10 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         asked.add(row.id);
         void actions.thirdDevice(deps, row);
       }
-      if (ev.type === "hello") loadHistory();
+      if (ev.type === "hello") {
+        loadHistory();
+        void actions.loadCi(deps);
+      }
       if (ev.type === "join" && ev.op === "add") void actions.joinRequested(deps, ev.request);
       if (ev.type === "join_failed") void vscode.window.showErrorMessage(notice(`worldinmotion: joining the mesh failed: ${ev.message}`));
       if (ev.type === "joined") {
@@ -377,6 +393,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     roomsTree,
     leasesTree,
     heldTree,
+    ciTree,
+    ci,
     mesh,
     rooms,
     leases,
@@ -393,6 +411,12 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     command("worldinmotion.openThread", (arg) => actions.openThread(deps, arg)),
     command("worldinmotion.approve", (arg) => actions.approve(deps, arg)),
     command("worldinmotion.refuse", (arg) => actions.refuse(deps, arg)),
+    command("worldinmotion.approveEverything", () => actions.approveEverything(deps)),
+    command("worldinmotion.refuseEverything", () => actions.refuseEverything(deps)),
+    command("worldinmotion.ciAllow", () => actions.ciAllow(deps)),
+    command("worldinmotion.ciApproveAgain", (arg) => actions.ciApproveAgain(deps, arg)),
+    command("worldinmotion.ciRemove", (arg) => actions.ciRemove(deps, arg)),
+    command("worldinmotion.ciRefresh", () => actions.loadCi(deps)),
     command("worldinmotion.trust", (arg) => actions.setTrust(deps, arg, "trust")),
     command("worldinmotion.trustRelayed", (arg) => actions.setTrust(deps, arg, "trustRelayed")),
     command("worldinmotion.untrust", (arg) => actions.setTrust(deps, arg, "untrust")),
@@ -465,7 +489,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   proc.start();
   draw();
   if (nightTree.visible) readNight();
-  return context.extensionMode === vscode.ExtensionMode.Test ? { store, nodes, mesh, held } : undefined;
+  return context.extensionMode === vscode.ExtensionMode.Test ? { store, nodes, mesh, held, ci } : undefined;
 }
 
 export function deactivate(): void {

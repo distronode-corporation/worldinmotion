@@ -5499,7 +5499,7 @@ var init_getProfileName = __esm({
 
 // ../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFilepath.js
 import { createHash as createHash8 } from "node:crypto";
-import { join as join16 } from "node:path";
+import { join as join17 } from "node:path";
 var getSSOTokenFilepath;
 var init_getSSOTokenFilepath = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFilepath.js"() {
@@ -5507,7 +5507,7 @@ var init_getSSOTokenFilepath = __esm({
     getSSOTokenFilepath = (id3) => {
       const hasher = createHash8("sha1");
       const cacheName = hasher.update(id3).digest("hex");
-      return join16(getHomeDir(), ".aws", "sso", "cache", `${cacheName}.json`);
+      return join17(getHomeDir(), ".aws", "sso", "cache", `${cacheName}.json`);
     };
   }
 });
@@ -5562,24 +5562,24 @@ var init_getConfigData = __esm({
 });
 
 // ../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigFilepath.js
-import { join as join17 } from "node:path";
+import { join as join18 } from "node:path";
 var ENV_CONFIG_PATH, getConfigFilepath;
 var init_getConfigFilepath = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigFilepath.js"() {
     init_getHomeDir();
     ENV_CONFIG_PATH = "AWS_CONFIG_FILE";
-    getConfigFilepath = () => process.env[ENV_CONFIG_PATH] || join17(getHomeDir(), ".aws", "config");
+    getConfigFilepath = () => process.env[ENV_CONFIG_PATH] || join18(getHomeDir(), ".aws", "config");
   }
 });
 
 // ../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getCredentialsFilepath.js
-import { join as join18 } from "node:path";
+import { join as join19 } from "node:path";
 var ENV_CREDENTIALS_PATH, getCredentialsFilepath;
 var init_getCredentialsFilepath = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getCredentialsFilepath.js"() {
     init_getHomeDir();
     ENV_CREDENTIALS_PATH = "AWS_SHARED_CREDENTIALS_FILE";
-    getCredentialsFilepath = () => process.env[ENV_CREDENTIALS_PATH] || join18(getHomeDir(), ".aws", "credentials");
+    getCredentialsFilepath = () => process.env[ENV_CREDENTIALS_PATH] || join19(getHomeDir(), ".aws", "credentials");
   }
 });
 
@@ -5659,7 +5659,7 @@ var init_readFile = __esm({
 });
 
 // ../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSharedConfigFiles.js
-import { join as join19 } from "node:path";
+import { join as join20 } from "node:path";
 var swallowError, loadSharedConfigFiles;
 var init_loadSharedConfigFiles = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSharedConfigFiles.js"() {
@@ -5677,11 +5677,11 @@ var init_loadSharedConfigFiles = __esm({
       const relativeHomeDirPrefix = "~/";
       let resolvedFilepath = filepath;
       if (filepath.startsWith(relativeHomeDirPrefix)) {
-        resolvedFilepath = join19(homeDir, filepath.slice(2));
+        resolvedFilepath = join20(homeDir, filepath.slice(2));
       }
       let resolvedConfigFilepath = configFilepath;
       if (configFilepath.startsWith(relativeHomeDirPrefix)) {
-        resolvedConfigFilepath = join19(homeDir, configFilepath.slice(2));
+        resolvedConfigFilepath = join20(homeDir, configFilepath.slice(2));
       }
       const parsedFiles = await Promise.all([
         readFile5(resolvedConfigFilepath, {
@@ -30725,7 +30725,7 @@ var require_dist_cjs14 = __commonJS({
     var { createHash: createHash14, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
     var { promises } = __require("node:fs");
     var { homedir: homedir5 } = __require("node:os");
-    var { dirname: dirname16, join: join32 } = __require("node:path");
+    var { dirname: dirname17, join: join33 } = __require("node:path");
     var LoginCredentialsFetcher = class _LoginCredentialsFetcher {
       profileData;
       init;
@@ -30883,7 +30883,7 @@ var require_dist_cjs14 = __commonJS({
       }
       async saveToken(token) {
         const tokenFilePath = this.getTokenFilePath();
-        const directory = dirname16(tokenFilePath);
+        const directory = dirname17(tokenFilePath);
         try {
           await promises.mkdir(directory, { recursive: true });
         } catch (error64) {
@@ -30891,10 +30891,10 @@ var require_dist_cjs14 = __commonJS({
         await promises.writeFile(tokenFilePath, JSON.stringify(token, null, 2), "utf8");
       }
       getTokenFilePath() {
-        const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join32(homedir5(), ".aws", "login", "cache");
+        const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join33(homedir5(), ".aws", "login", "cache");
         const loginSessionBytes = Buffer.from(this.loginSession, "utf8");
         const loginSessionSha256 = createHash14("sha256").update(loginSessionBytes).digest("hex");
-        return join32(directory, `${loginSessionSha256}.json`);
+        return join33(directory, `${loginSessionSha256}.json`);
       }
       derToRawSignature(derSignature) {
         let offset = 2;
@@ -49014,7 +49014,7 @@ var require_jwa = __commonJS({
       return bufferEqual(a5, b5);
     };
     function createHmacVerifier(bits) {
-      return function verify3(thing, signature, secret) {
+      return function verify4(thing, signature, secret) {
         var computedSig = createHmacSigner(bits)(thing, secret);
         return timingSafeEqual8(Buffer4.from(signature), Buffer4.from(computedSig));
       };
@@ -49029,7 +49029,7 @@ var require_jwa = __commonJS({
       };
     }
     function createKeyVerifier(bits) {
-      return function verify3(thing, signature, publicKey) {
+      return function verify4(thing, signature, publicKey) {
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase643(signature);
@@ -49052,7 +49052,7 @@ var require_jwa = __commonJS({
       };
     }
     function createPSSKeyVerifier(bits) {
-      return function verify3(thing, signature, publicKey) {
+      return function verify4(thing, signature, publicKey) {
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase643(signature);
@@ -49075,7 +49075,7 @@ var require_jwa = __commonJS({
     }
     function createECDSAVerifer(bits) {
       var inner = createKeyVerifier(bits);
-      return function verify3(thing, signature, publicKey) {
+      return function verify4(thing, signature, publicKey) {
         signature = formatEcdsa.joseToDer(signature, "ES" + bits).toString("base64");
         var result = inner(thing, signature, publicKey);
         return result;
@@ -49087,7 +49087,7 @@ var require_jwa = __commonJS({
       };
     }
     function createNoneVerifier() {
-      return function verify3(thing, signature) {
+      return function verify4(thing, signature) {
         return signature === "";
       };
     }
@@ -49301,7 +49301,7 @@ var require_verify_stream = __commonJS({
       }.bind(this));
     }
     util.inherits(VerifyStream, Stream4);
-    VerifyStream.prototype.verify = function verify3() {
+    VerifyStream.prototype.verify = function verify4() {
       try {
         var valid = jwsVerify(this.signature.buffer, this.algorithm, this.key.buffer);
         var obj = jwsDecode(this.signature.buffer, this.encoding);
@@ -58707,7 +58707,7 @@ var require_core = __commonJS({
         }
         checkKeyword.call(this, keyword, def);
         if (!def) {
-          (0, util_1.eachItem)(keyword, (kwd) => addRule.call(this, kwd));
+          (0, util_1.eachItem)(keyword, (kwd) => addRule2.call(this, kwd));
           return this;
         }
         keywordMetaschema.call(this, def);
@@ -58716,7 +58716,7 @@ var require_core = __commonJS({
           type: (0, dataType_1.getJSONTypes)(def.type),
           schemaType: (0, dataType_1.getJSONTypes)(def.schemaType)
         };
-        (0, util_1.eachItem)(keyword, definition.type.length === 0 ? (k5) => addRule.call(this, k5, definition) : (k5) => definition.type.forEach((t2) => addRule.call(this, k5, definition, t2)));
+        (0, util_1.eachItem)(keyword, definition.type.length === 0 ? (k5) => addRule2.call(this, k5, definition) : (k5) => definition.type.forEach((t2) => addRule2.call(this, k5, definition, t2)));
         return this;
       }
       getKeyword(keyword) {
@@ -58909,7 +58909,7 @@ var require_core = __commonJS({
         throw new Error('$data keyword must have "code" or "validate" function');
       }
     }
-    function addRule(keyword, definition, dataType) {
+    function addRule2(keyword, definition, dataType) {
       var _a5;
       const post2 = definition === null || definition === void 0 ? void 0 : definition.post;
       if (dataType && post2)
@@ -87954,7 +87954,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
   const verifyOpts = {
     zip215: opts.zip215
   };
-  function verify3(sig, msg, publicKey, options = verifyOpts) {
+  function verify4(sig, msg, publicKey, options = verifyOpts) {
     validateObject(options);
     const { context } = options;
     const zip215 = options.zip215 === void 0 ? !!verifyOpts.zip215 : options.zip215;
@@ -88027,7 +88027,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
     keygen: createKeygen(randomSecretKey, getPublicKey),
     getPublicKey,
     sign: sign3,
-    verify: verify3,
+    verify: verify4,
     utils,
     Point,
     lengths
@@ -89645,8 +89645,8 @@ function joinBody(invite2, name, keys, nonce) {
   if (!secret32Schema.safeParse(nonce).success) throw new TypeError("createJoin: nonce must be the 32-byte hello nonce");
   return { body: { t: "join", mesh: invite2.mesh, invite: invite2.inviteId, device, nonce }, device };
 }
-function verifyJoin(join32, secret, nonce) {
-  const parsed2 = safeParse3(joinOrBodySchema, join32);
+function verifyJoin(join33, secret, nonce) {
+  const parsed2 = safeParse3(joinOrBodySchema, join33);
   if (!parsed2.success) return fail("join_malformed");
   const { t: _t, ...j5 } = parsed2.data;
   if (j5.device.name.startsWith("recovery")) return fail("join_reserved_name");
@@ -94082,6 +94082,10 @@ async function escalate(req, deps) {
     return { acknowledged: false, attempts, outcomes };
   }
   halt(deps);
+  if (deps.stopped !== void 0 && await deps.stopped()) {
+    log3(`not acknowledged after ${attempts} attempts, but everything on the page was closed meanwhile; no final SMS`);
+    return { acknowledged: false, stopped: true, attempts, outcomes };
+  }
   try {
     const sms = await deps.provider.sendSms(req.to, req.smsFrom, finalSmsBody(req.message, req.summary, attempts));
     log3(`not acknowledged after ${attempts} attempts; final SMS ${sms.id} (${sms.status})`);
@@ -94212,13 +94216,16 @@ var Incident = external_exports.strictObject({
   missingSince: external_exports.number().optional(),
   /** When it stopped firing; a re-fire within the source's re-arm time is the same incident. */
   clearedAt: external_exports.number().optional(),
-  /** It went to the morning list because it cleared before anyone decided; a re-fire asks the session again. */
+  /**
+   * It went to the morning list because it cleared before anyone decided (a re-fire asks the
+   * session again) or while it was being paged (`by` "resolved": a re-fire pages it again).
+   */
   autoListed: external_exports.boolean().optional(),
   /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
   escalated: external_exports.literal(true).optional(),
   /** The name of the decision file that last escalated it: that file read again changes nothing. */
   escalation: external_exports.string().optional(),
-  /** Who closed it, and how: "phone", "person", "agent". */
+  /** Who closed it, and how: "phone", "person", "agent", or "resolved" (it cleared at its source while it was being paged). */
   by: external_exports.string().optional(),
   since: external_exports.number().optional(),
   value: external_exports.number().optional()
@@ -94644,9 +94651,11 @@ function conferenceName(attempt, at, random = () => randomBytes8(3).toString("he
   const stamp = new Date(at).toISOString().replace(/[-:T]/g, "").slice(0, 14);
   return `wake-${stamp}-${attempt}-${random()}`;
 }
+var FALLBACK_LINE = "Night watch alert.";
 function buildTwiml(message4, summary, conference) {
-  const line = escapeXml(`${message4} ${summary}`.trim());
-  const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="2"/><Say loop="2">${line}</Say><Say>Press star to acknowledge. If you do not press star, this call will repeat.</Say><Dial hangupOnStar="true"><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${escapeXml(conference)}</Conference></Dial><Say loop="2">Acknowledged. Get to a computer now.</Say><Hangup/></Response>`;
+  const said2 = `${message4} ${summary}`.trim();
+  const line = escapeXml(said2 === "" ? FALLBACK_LINE : said2);
+  const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Say loop="2">${line}</Say><Say>Press star to acknowledge. If you do not press star, this call will repeat.</Say><Dial hangupOnStar="true"><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${escapeXml(conference)}</Conference></Dial><Say loop="2">Acknowledged. Get to a computer now.</Say><Hangup/></Response>`;
   if (twiml.length > TWIML_MAX) throw new ProviderError(void 0, void 0, `the TwiML is ${twiml.length} characters, over Twilio's ${TWIML_MAX}`);
   return twiml;
 }
@@ -94707,9 +94716,7 @@ var TwilioProvider = class {
       To: r6.to,
       From: r6.from,
       Twiml: buildTwiml(r6.message, r6.summary, marker),
-      Timeout: String(r6.ringSeconds),
-      MachineDetection: "Enable",
-      MachineDetectionTimeout: String(r6.amdTimeoutSeconds)
+      Timeout: String(r6.ringSeconds)
     });
     const id3 = str2(call.sid);
     if (id3 === void 0) throw new ProviderError(void 0, void 0, "Twilio created a call but named no sid");
@@ -94909,6 +94916,11 @@ var Watcher = class {
     const now = d5.now();
     for (const inc of Object.values(this.state.incidents)) {
       if (!UNFINISHED.has(inc.status)) continue;
+      if (inc.status === "paging" && !inc.firing) {
+        d5.log(`incident ${inc.id}: was paging when the watcher last stopped, and has cleared since; listed, not paged`);
+        this.closeResolved(inc, now);
+        continue;
+      }
       d5.log(`incident ${inc.id}: still ${inc.status} when the watcher last stopped; paging on the first pass`);
       if (inc.status === "paging") this.underWay.add(inc.id);
       inc.status = "waiting";
@@ -94922,7 +94934,7 @@ var Watcher = class {
     this.controls = await readControls(this.d.stateDir);
     this.logStuck(this.controls.problems);
     this.refreshHolds(now);
-    const fresh = [];
+    let fresh = [];
     const polled2 = await Promise.all(
       this.d.config.sources.map(async (s3) => {
         const own2 = [];
@@ -94954,9 +94966,15 @@ var Watcher = class {
       }
     }
     this.overCapacity.clear();
+    const again = fresh.filter((f7) => f7.again === true && f7.cls !== "wake").map((f7) => f7.incident);
+    fresh = fresh.filter((f7) => f7.again !== true || f7.cls === "wake");
     const wakes = fresh.filter((f7) => f7.cls === "wake").map((f7) => f7.incident);
     const confirms = fresh.filter((f7) => f7.cls === "agent-confirm").map((f7) => f7.incident);
     for (const f7 of fresh.filter((f8) => f8.cls === "morning")) this.list(f7.incident, now);
+    for (const cls of ["wake", "agent-confirm"]) {
+      const these = again.filter((i6) => pageClass(i6) === cls);
+      if (these.length > 0) this.pageOrHold(cls, these, now);
+    }
     if (wakes.length > 0) {
       this.pageOrHold("wake", wakes, now);
       if (this.d.deliver !== void 0) this.background(this.d.deliver(this.draft("alert", wakes)).then(() => void 0));
@@ -95067,8 +95085,14 @@ var Watcher = class {
       delete old.missingSince;
       delete old.clearedAt;
       if (!refired || old.autoListed !== true) return void 0;
+      const wasPaging = old.by === "resolved";
       delete old.autoListed;
+      delete old.by;
       this.state.morning = this.state.morning.filter((m4) => m4.id !== old.id);
+      if (wasPaging) {
+        this.d.log(`incident ${old.id}: fires again within its re-arm time after it cleared while paging; paging again`);
+        return { incident: old, cls: old.class, again: true };
+      }
       this.d.log(`incident ${old.id}: fires again before anyone decided; back to the session`);
       return { incident: old, cls: old.class };
     }
@@ -95116,7 +95140,19 @@ var Watcher = class {
       this.list(inc, now);
       inc.autoListed = true;
       inc.deadline = deadline;
+    } else if (inc.status === "paging") {
+      this.d.log(`incident ${inc.id}: resolved while paging; its calls stop`);
+      this.closeResolved(inc, now);
     }
+  }
+  /**
+   * Takes an incident that cleared while paging off the page: listed for the morning, once (the
+   * only notice it gets), and a re-fire within the re-arm time pages it again as `see` does.
+   */
+  closeResolved(inc, now) {
+    this.list(inc, now);
+    inc.autoListed = true;
+    inc.by = "resolved";
   }
   list(inc, now) {
     inc.status = "listed";
@@ -95642,7 +95678,7 @@ async function nightWatch(positional2, flags, deps) {
 function checkUsage(positional2, flags) {
   const action = ACTIONS.find((a5) => a5 === positional2[0]);
   if (action === void 0 || positional2.length !== (WITH_ID.has(action) ? 3 : 2)) throw new Usage();
-  const allowed = {
+  const allowed2 = {
     preflight: [],
     "test-call": ["dryRun", "attempts", "summary"],
     "test-sms": ["dryRun", "summary"],
@@ -95663,7 +95699,7 @@ function checkUsage(positional2, flags) {
   const flagName = (k5) => `--${k5.replace(/[A-Z]/g, (c5) => `-${c5.toLowerCase()}`)}`;
   for (const [k5, v] of Object.entries(flags)) {
     if (v === void 0 || v === false) continue;
-    if (!allowed[action].includes(k5)) throw new Refused2(`${flagName(k5)} is not an option of ${action}`);
+    if (!allowed2[action].includes(k5)) throw new Refused2(`${flagName(k5)} is not an option of ${action}`);
   }
   if (action === "units" && flags.launchd === flags.systemd) throw new Refused2("units takes one of --launchd and --systemd");
   if (flags.attempts !== void 0) {
@@ -95752,7 +95788,7 @@ async function perform(action, config2, flags, deps, log3) {
   const call = { ...phone.call, attempts: flags.attempts === void 0 ? TEST_CALL_ATTEMPTS : Number(flags.attempts) };
   const summary = sanitizeSummary(flags.summary ?? TEST_CALL_SUMMARY);
   if (flags.dryRun) {
-    log3(`dry run: ${call.attempts} attempts, one every ${call.intervalSeconds}s (start to start), ring ${call.ringSeconds}s, answering machine detection up to ${call.amdTimeoutSeconds}s, star within ${call.pressWindowSeconds}s of the answer`);
+    log3(`dry run: ${call.attempts} attempts, one every ${call.intervalSeconds}s (start to start), ring ${call.ringSeconds}s, no answering machine detection, star within ${call.pressWindowSeconds}s of the answer`);
     log3(`dry run: final SMS ${call.finalSms ? `from ${smsFrom} if no attempt is acknowledged` : "off"}`);
     log3("dry run: the TwiML of attempt 1:");
     deps.out(buildTwiml(message4, summary, conferenceName(1, deps.now())));
@@ -96055,7 +96091,7 @@ function units(configPath2, flags, deps) {
 import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs6 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { basename as basename6, dirname as dirname8, join as join15, resolve as resolve3 } from "node:path";
+import { basename as basename6, dirname as dirname9, join as join16, resolve as resolve3 } from "node:path";
 
 // src/breaker.ts
 var HOUR2 = 36e5;
@@ -96717,12 +96753,80 @@ function cardLabel(card) {
 }
 
 // src/cirules.ts
+import { sign as edSign, verify } from "node:crypto";
+import { dirname as dirname6, join as join5 } from "node:path";
+
+// src/channel.ts
+import { createHash as createHash7, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync } from "node:crypto";
+var HELLO_LABEL = "wim-agent/2 hello\n";
+var CERT_LABEL = "wim-agent/2 signer\n";
+var ED25519_SPKI = Buffer.from("302a300506032b6570032100", "hex");
+function certBytes(body2) {
+  return Buffer.concat([Buffer.from(CERT_LABEL, "utf8"), canonBytes(body2)]);
+}
+function runKey() {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(ED25519_SPKI.length)) };
+}
+function ed25519Public(pub) {
+  return createPublicKey({ key: Buffer.concat([ED25519_SPKI, pub]), format: "der", type: "spki" });
+}
+var X25519_SPKI = Buffer.from("302a300506032b656e032100", "hex");
+function ephemeral() {
+  const { privateKey, publicKey } = generateKeyPairSync("x25519");
+  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(X25519_SPKI.length)) };
+}
+function helloTranscript(nonce, clientPub, serverPub, info2) {
+  return Buffer.concat([Buffer.from(HELLO_LABEL, "utf8"), nonce, clientPub, serverPub, canonBytes(info2)]);
+}
+var Channel = class _Channel {
+  sendKey;
+  recvKey;
+  sent = 0;
+  received = 0;
+  constructor(sendKey, recvKey) {
+    this.sendKey = sendKey;
+    this.recvKey = recvKey;
+  }
+  static nonce(n3) {
+    const nonce = Buffer.alloc(12);
+    nonce.writeUIntBE(n3, 6, 6);
+    return nonce;
+  }
+  /** Seals one line's text: b64u of ciphertext and tag. */
+  seal(text2) {
+    return b64u.encode(chacha20poly1305(this.sendKey, _Channel.nonce(this.sent++)).encrypt(Buffer.from(text2, "utf8")));
+  }
+  /** Opens what the other end sealed next; undefined for anything else. */
+  open(sealed) {
+    try {
+      const plain = chacha20poly1305(this.recvKey, _Channel.nonce(this.received)).decrypt(b64u.decode(sealed));
+      this.received++;
+      return Buffer.from(plain).toString("utf8");
+    } catch {
+      return void 0;
+    }
+  }
+};
+function channelFor(side, mine, theirPub, transcript) {
+  const shared = diffieHellman({ privateKey: mine, publicKey: createPublicKey({ key: Buffer.concat([X25519_SPKI, theirPub]), format: "der", type: "spki" }) });
+  const salt = createHash7("sha256").update(transcript).digest();
+  const keys = new Uint8Array(hkdfSync("sha256", shared, salt, "wim-agent/2 channel", 64));
+  shared.fill(0);
+  const toSigner = keys.slice(0, 32);
+  const toClient = keys.slice(32);
+  keys.fill(0);
+  return side === "client" ? new Channel(toSigner, toClient) : new Channel(toClient, toSigner);
+}
+
+// src/cirules.ts
 var CI_RULES_MAX = 64;
 var PRIVILEGED_EVENTS = ["pull_request_target", "workflow_run"];
 var id = external_exports.string().regex(/^[0-9]{1,20}$/);
 var ref = ciRuleRefSchema;
 var environment = external_exports.string().min(1).max(255).regex(/^[^\u0000-\u001f\u007f]+$/);
 var ruleId = external_exports.string().regex(/^[0-9A-Z]{26}$/);
+var isCiRuleId = (x2) => ruleId.safeParse(x2).success;
 var GITHUB_REPO = /^[a-z0-9_.-]{1,100}\/[a-z0-9_.-]{1,100}$/;
 var GITLAB_REPO = /^[a-z0-9_.-]{1,255}(\/[a-z0-9_.-]{1,255}){1,20}$/;
 var WORKFLOW_FILE = /^[A-Za-z0-9_.-]{1,200}\.ya?ml$/;
@@ -96749,29 +96853,146 @@ var gitlabRule = external_exports.strictObject({
   pins: external_exports.strictObject({ projectId: id, namespaceId: id }).optional()
 });
 var ruleSchema = external_exports.discriminatedUnion("via", [githubRule, gitlabRule]);
-var fileSchema2 = external_exports.strictObject({ v: external_exports.literal(1), rules: external_exports.array(ruleSchema).max(CI_RULES_MAX) });
+var uniqueIds = (rules) => new Set(rules.map((r6) => r6.id)).size === rules.length;
+var rulesList = external_exports.array(ruleSchema).max(CI_RULES_MAX).refine(uniqueIds);
+var plainSchema = external_exports.strictObject({ v: external_exports.literal(1), rules: rulesList });
+var signatureSchema = external_exports.strictObject({
+  device: external_exports.string().refine(isId22, "expected a device id"),
+  mesh: external_exports.string().max(64),
+  at: external_exports.int().min(0),
+  n: external_exports.string().refine(isUlid, "expected a ULID"),
+  sig: external_exports.string().max(200)
+});
+var signedSchema = external_exports.strictObject({ v: external_exports.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() }).refine((f7) => uniqueIds([...f7.rules, ...f7.unsigned ?? []])).refine((f7) => f7.rules.length + (f7.unsigned?.length ?? 0) <= CI_RULES_MAX);
+var fileSchema2 = external_exports.union([plainSchema, signedSchema]);
 function checkRule(rule) {
   const parsed2 = ruleSchema.safeParse(rule);
   if (!parsed2.success) throw new TypeError(`invalid CI rule: ${parsed2.error.issues[0].path.join(".")}: ${parsed2.error.issues[0].message}`);
+  try {
+    canonBytes(parsed2.data);
+  } catch {
+    throw new TypeError("invalid CI rule: it holds text that is not valid Unicode");
+  }
   return parsed2.data;
 }
-async function readCiRules(path2) {
-  const text2 = await readText(path2);
+var CiRulesFileError = class extends Error {
+};
+function parseCiRulesFile(path2, text2) {
   if (text2 === void 0) return void 0;
   const json4 = parseJson(text2);
   const parsed2 = json4.ok ? fileSchema2.safeParse(json4.value) : void 0;
-  if (parsed2?.success !== true) throw new Error(`${path2}: not a valid CI rules file`);
-  return parsed2.data.rules;
+  if (parsed2?.success !== true) throw new CiRulesFileError(`${path2}: not a valid CI rules file`);
+  return parsed2.data;
+}
+async function readCiRulesFile(path2) {
+  return parseCiRulesFile(path2, await readText(path2));
+}
+function allRules(file2) {
+  if (file2 === void 0) return [];
+  return file2.v === 1 ? file2.rules : [...file2.rules, ...file2.unsigned ?? []];
+}
+async function readCiRules(path2) {
+  const file2 = await readCiRulesFile(path2);
+  return file2 === void 0 ? void 0 : allRules(file2);
 }
 async function loadCiRules(path2) {
   return await readCiRules(path2) ?? [];
 }
-async function saveCiRules(path2, rules, env4) {
-  await writeJson(path2, fileSchema2.parse({ v: 1, rules }), env4);
+async function saveCiRulesFile(path2, file2, env4) {
+  await writeJson(path2, fileSchema2.parse(file2), env4);
+}
+async function updateCiRulesFile(path2, env4, change) {
+  await withLock(`${path2}.lock`, async () => await saveCiRulesFile(path2, change(parseCiRulesFile(path2, await readText(path2))), env4), env4);
+}
+async function writeSignedChange(path2, env4, change) {
+  return await withLock(
+    `${path2}.lock`,
+    async () => {
+      const text2 = await readText(path2);
+      const file2 = signedChange(text2, change);
+      const kept = plainWithRules(path2, text2) ? await keepPlainCopy(path2, text2, env4) : void 0;
+      await saveCiRulesFile(path2, file2, env4);
+      return kept;
+    },
+    env4
+  );
+}
+function plainWithRules(path2, text2) {
+  try {
+    const file2 = parseCiRulesFile(path2, text2);
+    return file2?.v === 1 && file2.rules.length > 0;
+  } catch {
+    return false;
+  }
+}
+function ciRulesBackupPath(path2, n3) {
+  return join5(dirname6(path2), n3 === 0 ? "ci-rules.1x-backup.json" : `ci-rules.1x-backup-${n3}.json`);
+}
+async function keepPlainCopy(path2, text2, env4) {
+  let n3 = 0;
+  while (await readText(ciRulesBackupPath(path2, n3)) !== void 0) n3++;
+  const backup = ciRulesBackupPath(path2, n3);
+  await writeNew(backup, text2, env4);
+  return backup;
 }
 async function updateCiRules(path2, env4, change) {
-  await withLock(`${path2}.lock`, async () => saveCiRules(path2, change(await loadCiRules(path2)), env4), env4);
+  await updateCiRulesFile(path2, env4, (file2) => ({ v: 1, rules: change(allRules(file2)) }));
 }
+var RULES_LABEL = "wim-agent/2 ci-rules\n";
+function rulesBytes(body2) {
+  return new Uint8Array(Buffer.concat([utf8(RULES_LABEL), canonBytes({ device: body2.device, mesh: body2.mesh, at: body2.at, n: body2.n, rules: body2.rules })]));
+}
+function signCiRules(body2, signKey) {
+  const { rules, ...rest } = body2;
+  return { rules, signed: { ...rest, sig: b64u.encode(edSign(null, rulesBytes(body2), signKey)) } };
+}
+function rulesSignedBy(file2, o3) {
+  const { device, mesh, at, n: n3, sig } = file2.signed;
+  if (device !== o3.device || mesh !== o3.mesh) return false;
+  try {
+    return verify(null, rulesBytes({ device, mesh, at, n: n3, rules: file2.rules }), ed25519Public(o3.signPub), b64u.decode(sig));
+  } catch {
+    return false;
+  }
+}
+function honouredRules(file2, o3) {
+  if (file2 === void 0) return { honoured: [], unhonoured: [] };
+  if (!o3.signer) return { honoured: allRules(file2), unhonoured: [] };
+  if (file2.v === 1) return { honoured: [], unhonoured: file2.rules, ...file2.rules.length === 0 ? {} : { why: UNSIGNED_WHY } };
+  if (!rulesSignedBy(file2, o3)) {
+    const all = allRules(file2);
+    return { honoured: [], unhonoured: all, ...all.length === 0 ? {} : { why: "the CI rules file's signature is not this device's signer's" } };
+  }
+  const unsigned = file2.unsigned ?? [];
+  return { honoured: file2.rules, unhonoured: unsigned, ...unsigned.length === 0 ? {} : { why: UNSIGNED_WHY } };
+}
+var UNSIGNED_WHY = "this device's keys are in the signer, and a CI rule counts only once you approved it there; rules written without it wait for that";
+function rulesTextDigest(text2) {
+  return b64u.encode(sha2562(utf8(text2 ?? "")));
+}
+function signedBase(file2, o3) {
+  const h6 = honouredRules(file2, { ...o3, signer: true });
+  return { signed: h6.honoured, unsigned: h6.unhonoured };
+}
+function nextSignedFile(signed, unsigned) {
+  const keys = new Set(signed.rules.map(ruleKey));
+  const rest = unsigned.filter((r6) => !keys.has(ruleKey(r6)));
+  return { v: 2, rules: signed.rules, signed: signed.signed, ...rest.length === 0 ? {} : { unsigned: rest } };
+}
+function signedChange(text2, change) {
+  if (rulesTextDigest(text2) !== change.base) throw new Error("the CI rules changed while you were confirming in the signer; nothing changed");
+  return change.file;
+}
+function withoutUnsigned(file2, o3, id3) {
+  const base2 = signedBase(file2, o3);
+  if (!base2.unsigned.some((r6) => r6.id === id3)) throw new Error("that CI rule is not an unapproved one any more; nothing changed");
+  const f7 = file2;
+  if (f7.v === 1) return { v: 1, rules: f7.rules.filter((r6) => r6.id !== id3) };
+  const unsigned = (f7.unsigned ?? []).filter((r6) => r6.id !== id3);
+  return { v: 2, rules: f7.rules.filter((r6) => r6.id !== id3), signed: f7.signed, ...unsigned.length === 0 ? {} : { unsigned } };
+}
+var rulesAfterAllow = (counted, others, rule) => counted.length + 1 + others.filter((r6) => ruleKey(r6) !== ruleKey(rule)).length;
+var ruleKey = (r6) => JSON.stringify({ ...r6, id: "", pins: void 0, ...r6.via === "github" && r6.events !== void 0 ? { events: [...new Set(r6.events)].sort() } : {} });
 function ruleRef(flag3, name) {
   if (flag3 === "tag") return `refs/tags/${name}`;
   return name.startsWith("refs/") ? name : `refs/heads/${name}`;
@@ -97024,14 +97245,14 @@ function noticeId(raw) {
 
 // src/files.ts
 import { promises as fs2 } from "node:fs";
-import { basename as basename4, extname, isAbsolute as isAbsolute3, join as join5, relative } from "node:path";
+import { basename as basename4, extname, isAbsolute as isAbsolute3, join as join6, relative } from "node:path";
 function safeFileName(id3, name) {
   const reduced = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+/, "").slice(0, 80);
   return `${id3}-${reduced === "" ? "file" : reduced}`;
 }
 async function saveReceived(dir, id3, name, bytes3) {
   await ensureDir(dir);
-  const path2 = join5(dir, safeFileName(id3, name));
+  const path2 = join6(dir, safeFileName(id3, name));
   await fs2.writeFile(path2, bytes3, { mode: 384, flag: "wx" });
   return path2;
 }
@@ -97064,17 +97285,17 @@ function wireFileName(base2) {
   const cleaned = [...replaceHidden(base2.replace(/[/\\\u0000-\u001F\u007F-\u009F]/g, "_"), "_")].slice(0, 255).join("");
   return cleaned === "" || cleaned === "." || cleaned === ".." ? "file" : cleaned;
 }
-var CREDENTIAL_DIRS = [".ssh", ".aws", join5(".config", "gcloud"), ".gnupg", ".kube", ".docker", join5(".config", "gh")];
+var CREDENTIAL_DIRS = [".ssh", ".aws", join6(".config", "gcloud"), ".gnupg", ".kube", ".docker", join6(".config", "gh")];
 var ENV_CREDENTIAL_DIRS = [["APPDATA", "gcloud"], ["APPDATA", "GitHub CLI"], ["CLOUDSDK_CONFIG"], ["GH_CONFIG_DIR"]];
 function homeCredentialDirs(userHome) {
-  return CREDENTIAL_DIRS.map((d5) => ({ dir: join5(userHome, d5), label: `~/${d5}` }));
+  return CREDENTIAL_DIRS.map((d5) => ({ dir: join6(userHome, d5), label: `~/${d5}` }));
 }
 function credentialDirsFrom(vars) {
   const dirs = [];
   for (const [variable, sub] of ENV_CREDENTIAL_DIRS) {
     const base2 = vars[variable];
     if (base2 === void 0 || !isAbsolute3(base2)) continue;
-    dirs.push(sub === void 0 ? { dir: base2, label: `$${variable}` } : { dir: join5(base2, sub), label: `%${variable}%\\${sub}` });
+    dirs.push(sub === void 0 ? { dir: base2, label: `$${variable}` } : { dir: join6(base2, sub), label: `%${variable}%\\${sub}` });
   }
   return dirs;
 }
@@ -97084,7 +97305,7 @@ function inside(dir, path2) {
 }
 function unsendable(path2, wimHome, userHome, envDirs = []) {
   if (inside(wimHome, path2)) return "it is in the worldinmotion state directory";
-  for (const d5 of CREDENTIAL_DIRS) if (inside(join5(userHome, d5), path2)) return `it is under ~/${d5}, which holds credentials`;
+  for (const d5 of CREDENTIAL_DIRS) if (inside(join6(userHome, d5), path2)) return `it is under ~/${d5}, which holds credentials`;
   for (const d5 of envDirs) if (inside(d5.dir, path2)) return `it is under ${d5.label}, which holds credentials`;
   const name = basename4(path2).toLowerCase();
   if (name === ".env" || name.startsWith(".env.")) return "it is an environment file";
@@ -97098,11 +97319,11 @@ function secretsInFile(bytes3) {
 }
 
 // src/decisions.ts
-import { randomInt, sign as edSign, verify as verify2 } from "node:crypto";
+import { randomInt, sign as edSign2, verify as verify3 } from "node:crypto";
 
 // src/agentpath.ts
 import { promises as fs3 } from "node:fs";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 
 // src/errors.ts
 var SetupError = class extends Error {
@@ -97113,13 +97334,13 @@ var NotReadyYet = class extends SetupError {
 
 // src/agentpath.ts
 function agentDir(root5) {
-  return join6(root5, "agent");
+  return join7(root5, "agent");
 }
 function agentLogPath(root5) {
-  return join6(agentDir(root5), "log.jsonl");
+  return join7(agentDir(root5), "log.jsonl");
 }
 function settingsPath(root5) {
-  return join6(agentDir(root5), "config.json");
+  return join7(agentDir(root5), "config.json");
 }
 async function agentEndpoint(root5, env4, create2) {
   const dir = agentDir(root5);
@@ -97130,7 +97351,7 @@ async function agentEndpoint(root5, env4, create2) {
   } catch {
     return void 0;
   }
-  const token = env4.platform === "win32" ? await pipeToken(join6(dir, "pipe"), env4, create2) : "";
+  const token = env4.platform === "win32" ? await pipeToken(join7(dir, "pipe"), env4, create2) : "";
   if (token === void 0) return void 0;
   const endpoint2 = agentEndpointFor(dir, env4.platform, token);
   const tooLong = endpointProblem(endpoint2, env4.platform);
@@ -97146,11 +97367,11 @@ async function pipeToken(path2, env4, create2) {
   return token;
 }
 function startLockPath(root5) {
-  return join6(agentDir(root5), "start.lock");
+  return join7(agentDir(root5), "start.lock");
 }
 async function retireEndpoint(root5, env4, endpoint2) {
   if (env4.platform !== "win32") return;
-  if (await agentEndpoint(root5, env4, false) === endpoint2) await fs3.rm(join6(agentDir(root5), "pipe"), { force: true });
+  if (await agentEndpoint(root5, env4, false) === endpoint2) await fs3.rm(join7(agentDir(root5), "pipe"), { force: true });
 }
 async function readAgentSettings(root5) {
   const raw = await readJson(settingsPath(root5));
@@ -97168,71 +97389,8 @@ function endpointFiles(platform2) {
   };
 }
 
-// src/channel.ts
-import { createHash as createHash7, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync } from "node:crypto";
-var HELLO_LABEL = "wim-agent/2 hello\n";
-var CERT_LABEL = "wim-agent/2 signer\n";
-var ED25519_SPKI = Buffer.from("302a300506032b6570032100", "hex");
-function certBytes(body2) {
-  return Buffer.concat([Buffer.from(CERT_LABEL, "utf8"), canonBytes(body2)]);
-}
-function runKey() {
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(ED25519_SPKI.length)) };
-}
-function ed25519Public(pub) {
-  return createPublicKey({ key: Buffer.concat([ED25519_SPKI, pub]), format: "der", type: "spki" });
-}
-var X25519_SPKI = Buffer.from("302a300506032b656e032100", "hex");
-function ephemeral() {
-  const { privateKey, publicKey } = generateKeyPairSync("x25519");
-  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(X25519_SPKI.length)) };
-}
-function helloTranscript(nonce, clientPub, serverPub, info2) {
-  return Buffer.concat([Buffer.from(HELLO_LABEL, "utf8"), nonce, clientPub, serverPub, canonBytes(info2)]);
-}
-var Channel = class _Channel {
-  sendKey;
-  recvKey;
-  sent = 0;
-  received = 0;
-  constructor(sendKey, recvKey) {
-    this.sendKey = sendKey;
-    this.recvKey = recvKey;
-  }
-  static nonce(n3) {
-    const nonce = Buffer.alloc(12);
-    nonce.writeUIntBE(n3, 6, 6);
-    return nonce;
-  }
-  /** Seals one line's text: b64u of ciphertext and tag. */
-  seal(text2) {
-    return b64u.encode(chacha20poly1305(this.sendKey, _Channel.nonce(this.sent++)).encrypt(Buffer.from(text2, "utf8")));
-  }
-  /** Opens what the other end sealed next; undefined for anything else. */
-  open(sealed) {
-    try {
-      const plain = chacha20poly1305(this.recvKey, _Channel.nonce(this.received)).decrypt(b64u.decode(sealed));
-      this.received++;
-      return Buffer.from(plain).toString("utf8");
-    } catch {
-      return void 0;
-    }
-  }
-};
-function channelFor(side, mine, theirPub, transcript) {
-  const shared = diffieHellman({ privateKey: mine, publicKey: createPublicKey({ key: Buffer.concat([X25519_SPKI, theirPub]), format: "der", type: "spki" }) });
-  const salt = createHash7("sha256").update(transcript).digest();
-  const keys = new Uint8Array(hkdfSync("sha256", shared, salt, "wim-agent/2 channel", 64));
-  shared.fill(0);
-  const toSigner = keys.slice(0, 32);
-  const toClient = keys.slice(32);
-  keys.fill(0);
-  return side === "client" ? new Channel(toSigner, toClient) : new Channel(toClient, toSigner);
-}
-
 // src/held.ts
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 function preview(text2, max = 120) {
   const line = sanitizeForDisplay(text2).replace(/\s+/g, " ").trim();
   return line.length > max ? `${line.slice(0, max - 1)}\u2026` : line;
@@ -97245,7 +97403,7 @@ var HeldBox = class {
     this.env = env4;
   }
   path(id3) {
-    return join7(this.dir, `${id3}.json`);
+    return join8(this.dir, `${id3}.json`);
   }
   async add(item) {
     await writeJson(this.path(item.id), item, this.env);
@@ -97281,16 +97439,16 @@ var HeldBox = class {
    * (`settle`); one that stops before the mark leaves the item in the spool, which the next reads.
    */
   async markDelivered(id3) {
-    await writeEmpty(join7(this.dir, `${id3}.delivered`), this.env);
+    await writeEmpty(join8(this.dir, `${id3}.delivered`), this.env);
   }
   /** Whether `id` was written to the spool already (markDelivered). */
   async wasDelivered(id3) {
-    return await readText(join7(this.dir, `${id3}.delivered`)) !== void 0;
+    return await readText(join8(this.dir, `${id3}.delivered`)) !== void 0;
   }
   /** Takes a delivered item out of held/: its entry first, then its mark. */
   async settle(id3) {
     await this.remove(id3);
-    await removeFile(join7(this.dir, `${id3}.delivered`));
+    await removeFile(join8(this.dir, `${id3}.delivered`));
   }
   /** The ids with a delivered mark, entry or not. */
   async deliveredMarks() {
@@ -97301,11 +97459,11 @@ var HeldBox = class {
   }
   /** Leaves a decision for the process that runs this session. */
   async mark(id3, verdict) {
-    await writeAtomic2(join7(this.dir, `${id3}.${verdict}`), "", this.env);
+    await writeAtomic2(join8(this.dir, `${id3}.${verdict}`), "", this.env);
   }
   /** Leaves a signed decision for the process that runs this session (a device whose keys are in the signer). */
   async leaveDecision(d5) {
-    await writeJson(join7(this.dir, `${d5.n}.decision`), d5, this.env);
+    await writeJson(join8(this.dir, `${d5.n}.decision`), d5, this.env);
   }
   /**
    * Signed decisions left by other processes, consumed as they are read: what each file holds,
@@ -97315,7 +97473,7 @@ var HeldBox = class {
     const out = [];
     for (const name of (await listFiles(this.dir)).sort()) {
       if (!/^[0-9A-Z]{26}\.decision$/.test(name)) continue;
-      const path2 = join7(this.dir, name);
+      const path2 = join8(this.dir, name);
       const raw = await readJson(path2).catch(() => void 0);
       if (await tryRemove(path2, this.env)) out.push(raw);
     }
@@ -97331,7 +97489,7 @@ async function takeMarks(dir, marks, env4) {
   for (const name of (await listFiles(dir)).sort()) {
     const m4 = /^([0-9A-Z]{26})\.([a-z]+)$/.exec(name);
     if (m4 === null || !marks.includes(m4[2])) continue;
-    if (!await tryRemove(join7(dir, name), env4)) continue;
+    if (!await tryRemove(join8(dir, name), env4)) continue;
     out.push({ id: m4[1], mark: m4[2] });
   }
   return out;
@@ -97352,7 +97510,7 @@ async function useDecision(path2, key3, until, now, env4) {
 }
 
 // src/signer.ts
-import { verify } from "node:crypto";
+import { verify as verify2 } from "node:crypto";
 import { createConnection } from "node:net";
 
 // src/keyring.ts
@@ -97562,9 +97720,9 @@ var SignerClient = class {
       const theirs = b64u.decode(hello.epub);
       const transcript = helloTranscript(nonce, mine.pub, theirs, info2);
       const now = this.now();
-      const certified = verify(null, certBytes(body2), ed25519Public(b64u.decode(hello.signPub)), b64u.decode(sig));
+      const certified = verify2(null, certBytes(body2), ed25519Public(b64u.decode(hello.signPub)), b64u.decode(sig));
       const current = body2.locked === hello.locked && body2.pid === hello.pid && body2.issued <= now + CERT_SKEW_MS && now < body2.expires;
-      if (!certified || !current || !verify(null, transcript, ed25519Public(b64u.decode(body2.pub)), b64u.decode(hello.proof))) throw new Error("bad proof");
+      if (!certified || !current || !verify2(null, transcript, ed25519Public(b64u.decode(body2.pub)), b64u.decode(hello.proof))) throw new Error("bad proof");
       conn.channel = channelFor("client", mine.privateKey, theirs, transcript);
     } catch {
       throw new SignerError("mismatch", `the signer at ${this.endpoint} could not prove it is this device's signer`);
@@ -97670,7 +97828,7 @@ function signedBytes2(body2) {
   return new Uint8Array(Buffer.concat([utf8(LABEL), canonBytes(body2)]));
 }
 function signDecision(body2, signKey) {
-  return { ...body2, sig: b64u.encode(edSign(null, signedBytes2(body2), signKey)) };
+  return { ...body2, sig: b64u.encode(edSign2(null, signedBytes2(body2), signKey)) };
 }
 function checkDecision(raw, o3) {
   const parsed2 = decisionSchema.safeParse(raw);
@@ -97681,7 +97839,7 @@ function checkDecision(raw, o3) {
   const { sig, ...body2 } = d5;
   let good = false;
   try {
-    good = verify2(null, signedBytes2(body2), ed25519Public(o3.signPub), b64u.decode(sig));
+    good = verify3(null, signedBytes2(body2), ed25519Public(o3.signPub), b64u.decode(sig));
   } catch {
     good = false;
   }
@@ -97699,6 +97857,16 @@ function decisionCode() {
 }
 var CODE_RE = /^\d{6}$/;
 async function requestDecision(o3, req, stop) {
+  return (await requestSigned(o3, req, stop))["decision"];
+}
+async function requestPinning(o3, req, stop) {
+  const r6 = await requestSigned(o3, { ...req, pin: true }, stop);
+  return { decision: r6["decision"], rules: r6["rules"] };
+}
+async function requestCiChange(o3, req, stop) {
+  return (await requestSigned(o3, { ...req, ids: [] }, stop, CI_NEEDS_SIGNER))["rules"];
+}
+async function requestSigned(o3, req, stop, needs = NEEDS_SIGNER) {
   const client = new SignerClient({ endpoint: () => agentEndpoint(o3.root, o3.env, false), expect: o3.signPub });
   const onStop = () => client.close();
   stop?.addEventListener("abort", onStop, { once: true });
@@ -97706,10 +97874,11 @@ async function requestDecision(o3, req, stop) {
     stop?.throwIfAborted();
     await client.hello();
     stop?.throwIfAborted();
-    const r6 = await client.call("decide", { mesh: req.mesh, verdict: req.verdict, ids: [...req.ids], code: req.code, ...req.peer === void 0 ? {} : { peer: req.peer } }, DECIDE_WAIT_MS);
-    return r6["decision"];
+    const extra = "rule" in req ? { rule: req.rule } : "ruleId" in req ? { ruleId: req.ruleId } : "peer" in req && req.peer !== void 0 ? { peer: req.peer } : {};
+    if (req.pin === true) Object.assign(extra, { pin: true });
+    return await client.call("decide", { mesh: req.mesh, verdict: req.verdict, ids: [...req.ids], code: req.code, ...extra }, DECIDE_WAIT_MS);
   } catch (error64) {
-    throw new SetupError(`${NEEDS_SIGNER}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : error64.message}`);
+    throw new SetupError(`${needs}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : error64.message}`);
   } finally {
     stop?.removeEventListener("abort", onStop);
     client.close();
@@ -97731,6 +97900,7 @@ function decisionFor(ds, id3) {
 function decider(o3) {
   return (req, stop) => requestDecision(o3, req, stop);
 }
+var CI_NEEDS_SIGNER = "this device's keys are in the signer, so a change to its CI rules needs the signer to confirm it with you";
 var NEEDS_SIGNER = "this device's keys are in the signer, so a decision on held messages needs the signer to confirm it with you";
 function unsignedRefusal(what) {
   return `refused an unsigned ${what}: this device's keys are in the signer, so a decision on held messages is taken only with the signer's confirmation (\`wim held\` in your own terminal, or VS Code). A file anything can write is not one`;
@@ -97821,7 +97991,7 @@ function policyNow(item, config2, inRoster) {
 
 // src/history.ts
 import { promises as fs4 } from "node:fs";
-import { basename as basename5, dirname as dirname6, join as join8 } from "node:path";
+import { basename as basename5, dirname as dirname7, join as join9 } from "node:path";
 function directOf(e6) {
   return e6.direct === true ? { direct: true } : {};
 }
@@ -97891,17 +98061,17 @@ var History = class {
   }
   rotated() {
     const stem = basename5(this.path, ".jsonl");
-    return listDir(dirname6(this.path)).then(
+    return listDir(dirname7(this.path)).then(
       (names2) => names2.filter((n3) => n3.startsWith(`${stem}-`) && n3.endsWith(".jsonl")).sort()
     );
   }
   async rotate() {
     const now = this.now();
     const stem = basename5(this.path, ".jsonl");
-    await fs4.rename(this.path, join8(dirname6(this.path), `${stem}-${ulid3(now)}.jsonl`));
+    await fs4.rename(this.path, join9(dirname7(this.path), `${stem}-${ulid3(now)}.jsonl`));
     for (const name of await this.rotated()) {
       const id3 = name.slice(stem.length + 1, -6);
-      if (!isUlid(id3) || ulidTime(id3) < now - KEEP_MS) await removeFile(join8(dirname6(this.path), name));
+      if (!isUlid(id3) || ulidTime(id3) < now - KEEP_MS) await removeFile(join9(dirname7(this.path), name));
     }
   }
   /**
@@ -97970,7 +98140,7 @@ var History = class {
   }
   /** Visits entries (and receipts, to `receipt`) newest first, damaged lines skipped, until `visit` returns true. */
   async scan(visit3, receipt = () => void 0) {
-    const files = [...(await this.rotated()).map((n3) => join8(dirname6(this.path), n3)), this.path];
+    const files = [...(await this.rotated()).map((n3) => join9(dirname7(this.path), n3)), this.path];
     for (const file2 of files.reverse()) {
       const lines = (await readText(file2) ?? "").split("\n").filter((l3) => l3 !== "").reverse();
       if (visitLines(lines, visit3, receipt)) return;
@@ -98085,7 +98255,7 @@ function renderForPerson(e6) {
 }
 
 // src/mesh.ts
-import { join as join9 } from "node:path";
+import { join as join10 } from "node:path";
 var COOLDOWN_MAX_MINUTES = 60;
 var DEFAULT_BREAKER = { perPeerPerHour: 120, totalPerHour: 300, pingPong: true, pingPongExchanges: 32, cooldownMinutes: 10 };
 var WRITTEN_BREAKER = { perPeerPerHour: 20, totalPerHour: 60, pingPong: true, pingPongExchanges: 8 };
@@ -98152,70 +98322,70 @@ var MeshFiles = class {
     this.env = env4;
   }
   get configPath() {
-    return join9(this.dir, "mesh.json");
+    return join10(this.dir, "mesh.json");
   }
   get rostersDir() {
-    return join9(this.dir, "rosters");
+    return join10(this.dir, "rosters");
   }
   get invitesDir() {
-    return join9(this.dir, "invites");
+    return join10(this.dir, "invites");
   }
   /** Join requests this admin device keeps for its person (`wim devices pending`). */
   get joinsDir() {
-    return join9(this.dir, "joins");
+    return join10(this.dir, "joins");
   }
   get sessionsDir() {
-    return join9(this.dir, "sessions");
+    return join10(this.dir, "sessions");
   }
   get keysDir() {
-    return join9(this.dir, "claude");
+    return join10(this.dir, "claude");
   }
   get seenPath() {
-    return join9(this.dir, "seen.json");
+    return join10(this.dir, "seen.json");
   }
   get seqPath() {
-    return join9(this.dir, "seq.json");
+    return join10(this.dir, "seq.json");
   }
   get leaseNamesPath() {
-    return join9(this.dir, "leases.json");
+    return join10(this.dir, "leases.json");
   }
   /** This device's prekeys and their secrets (SPEC section 6b), shared by its sessions. */
   get prekeysPath() {
-    return join9(this.dir, "prekeys.json");
+    return join10(this.dir, "prekeys.json");
   }
   /** The newest verified prekey of each peer device. */
   get peerPrekeysPath() {
-    return join9(this.dir, "peer-prekeys.json");
+    return join10(this.dir, "peer-prekeys.json");
   }
   /** The person's CI sender rules (SPEC section 18): which repositories may send this device notices. */
   get ciRulesPath() {
-    return join9(this.dir, "ci-rules.json");
+    return join10(this.dir, "ci-rules.json");
   }
   /** The CI providers' token keys this device fetched itself, kept at most 24 hours. */
   get ciJwksPath() {
-    return join9(this.dir, "ci-jwks.json");
+    return join10(this.dir, "ci-jwks.json");
   }
   /**
    * The peer sessions whose loop breaker said it holds this device's messages (a `pause`, SPEC
    * section 12), so every session of this device reports a send to them as `held`.
    */
   get pausedByPath() {
-    return join9(this.dir, "paused-by.json");
+    return join10(this.dir, "paused-by.json");
   }
   /** The peer sessions this device's sessions sent to in the last hour: a `pause` counts only from one (pauses.ts). */
   get sentToPath() {
-    return join9(this.dir, "sent-to.json");
+    return join10(this.dir, "sent-to.json");
   }
   /** Sessions the person forgot on this device (forgotten.ts): a local hide-list, never a revocation. */
   get forgottenPath() {
-    return join9(this.dir, "forgotten.json");
+    return join10(this.dir, "forgotten.json");
   }
   /** The admin signing lock (SPEC section 4): one writer signs a roster at a time. */
   get rosterLock() {
-    return join9(this.dir, "roster.lock");
+    return join10(this.dir, "roster.lock");
   }
   sessionDir(sid) {
-    return join9(this.sessionsDir, sid);
+    return join10(this.sessionsDir, sid);
   }
   async loadConfig() {
     const raw = await readJson(this.configPath);
@@ -98235,17 +98405,17 @@ var MeshFiles = class {
     }, this.env);
   }
   async saveRoster(r6) {
-    await writeJson(join9(this.rostersDir, `${r6.seq}.json`), r6, this.env);
+    await writeJson(join10(this.rostersDir, `${r6.seq}.json`), r6, this.env);
   }
   async loadRoster(seq2) {
-    const raw = await readJson(join9(this.rostersDir, `${seq2}.json`));
+    const raw = await readJson(join10(this.rostersDir, `${seq2}.json`));
     if (raw === void 0) return void 0;
     const parsed2 = rosterSchema.safeParse(raw);
     if (!parsed2.success) throw new Error(`${this.rostersDir}/${seq2}.json is not a roster`);
     return parsed2.data;
   }
   async saveForkEvidence(a5, b5) {
-    await writeJson(join9(this.rostersDir, `fork-${a5.seq}.json`), { a: a5, b: b5 }, this.env);
+    await writeJson(join10(this.rostersDir, `fork-${a5.seq}.json`), { a: a5, b: b5 }, this.env);
   }
 };
 var RosterBook = class _RosterBook {
@@ -98375,10 +98545,10 @@ function joinApproval(adders, me, issuer) {
 }
 
 // src/offline.ts
-import { join as join12, relative as relative2 } from "node:path";
+import { join as join13, relative as relative2 } from "node:path";
 
 // src/session.ts
-import { join as join10 } from "node:path";
+import { join as join11 } from "node:path";
 var CLAIM_SHOWN_MS = 24 * 3600 * 1e3;
 function parseClaims(raw) {
   return raw.flatMap(
@@ -98452,64 +98622,64 @@ var SessionFiles = class {
     this.dir = mesh.sessionDir(sid);
   }
   get statePath() {
-    return join10(this.dir, "session.json");
+    return join11(this.dir, "session.json");
   }
   get spoolDir() {
-    return join10(this.dir, "spool");
+    return join11(this.dir, "spool");
   }
   get cursorPath() {
-    return join10(this.dir, "spool", "cursor");
+    return join11(this.dir, "spool", "cursor");
   }
   get presencePath() {
-    return join10(this.dir, "presence");
+    return join11(this.dir, "presence");
   }
   get heldDir() {
-    return join10(this.dir, "held");
+    return join11(this.dir, "held");
   }
   /** The loop breaker's running pauses in this session, for `wim held list` (pauses.ts). */
   get breakerPath() {
-    return join10(this.dir, "breaker.json");
+    return join11(this.dir, "breaker.json");
   }
   /** Read marks (`<id>.read`), left by the plugin for each item it handed into a turn (SPEC section 7). */
   get readDir() {
-    return join10(this.dir, "read");
+    return join11(this.dir, "read");
   }
   /** Dismiss marks for relayed items (`<id>.dismiss`), left by the plugin's pane. */
   get dismissDir() {
-    return join10(this.dir, "dismiss");
+    return join11(this.dir, "dismiss");
   }
   get filesDir() {
-    return join10(this.dir, "files");
+    return join11(this.dir, "files");
   }
   get historyPath() {
-    return join10(this.dir, "history.jsonl");
+    return join11(this.dir, "history.jsonl");
   }
   /** CI notices acknowledged while their provider's keys could not be fetched, to be checked again. */
   get ciParkedPath() {
-    return join10(this.dir, "ci-parked.json");
+    return join11(this.dir, "ci-parked.json");
   }
   /** The idle notices this session armed, so a notice nobody asked for is dropped (watches.ts). */
   get watchesPath() {
-    return join10(this.dir, "watches.json");
+    return join11(this.dir, "watches.json");
   }
   get tasksPath() {
-    return join10(this.dir, "tasks.json");
+    return join11(this.dir, "tasks.json");
   }
   get sentTasksPath() {
-    return join10(this.dir, "sent-tasks.json");
+    return join11(this.dir, "sent-tasks.json");
   }
   get behindDir() {
-    return join10(this.dir, "behind");
+    return join11(this.dir, "behind");
   }
   get controlDir() {
-    return join10(this.dir, "control");
+    return join11(this.dir, "control");
   }
   get liveLock() {
-    return join10(this.dir, "live.lock");
+    return join11(this.dir, "live.lock");
   }
   /** Written by a session that takes handed-over sends (`wim watch`): the pid of its process. */
   get handoverPath() {
-    return join10(this.dir, "handover");
+    return join11(this.dir, "handover");
   }
   async load() {
     return parseSessionState(await readJson(this.statePath));
@@ -98573,7 +98743,7 @@ var SessionKeys = class {
     this.now = now;
   }
   path(key3) {
-    return join10(this.mesh.keysDir, `${b64u.encode(sha2562(utf8(key3))).slice(0, 22)}.json`);
+    return join11(this.mesh.keysDir, `${b64u.encode(sha2562(utf8(key3))).slice(0, 22)}.json`);
   }
   /** The session a key names, if its mapping is still fresh. Expired mappings are deleted. */
   async lookup(key3) {
@@ -98588,7 +98758,7 @@ var SessionKeys = class {
   async prune() {
     const cutoff = this.now() - SESSION_KEY_TTL_MS;
     for (const name of await listDir(this.mesh.keysDir)) {
-      const path2 = join10(this.mesh.keysDir, name);
+      const path2 = join11(this.mesh.keysDir, name);
       const raw = await readJson(path2).catch(() => void 0);
       if (raw === void 0 || typeof raw.used !== "number" || raw.used < cutoff) await removeFile(path2);
     }
@@ -98704,7 +98874,7 @@ var SentTo = class {
 };
 
 // src/spool.ts
-import { join as join11 } from "node:path";
+import { join as join12 } from "node:path";
 var NAME2 = /^(\d{12})\.json$/;
 var itemName2 = (cursor2) => `${String(cursor2).padStart(12, "0")}.json`;
 var BUSY = /* @__PURE__ */ Symbol("busy");
@@ -98748,12 +98918,12 @@ var Spool = class _Spool {
   env;
   constructor(dir, env4, last) {
     this.dir = dir;
-    this.relayedDir = join11(dir, "..", "relayed");
+    this.relayedDir = join12(dir, "..", "relayed");
     this.env = env4;
     this.last = last;
   }
   get cursorPath() {
-    return join11(this.dir, "cursor");
+    return join12(this.dir, "cursor");
   }
   /** Opens a spool, numbering after the highest of `last`, any item on disk and the cursor. */
   static async open(dir, env4, last) {
@@ -98796,7 +98966,7 @@ var Spool = class _Spool {
       this.last = cursor2;
       const full = { cursor: cursor2, ...item };
       try {
-        await writeNew(join11(this.dir, itemName2(cursor2)), `${JSON.stringify(full, null, 1)}
+        await writeNew(join12(this.dir, itemName2(cursor2)), `${JSON.stringify(full, null, 1)}
 `, this.env);
         return full;
       } catch (error64) {
@@ -98808,7 +98978,7 @@ var Spool = class _Spool {
   async onDisk() {
     const out = [];
     for (const name of await this.names()) {
-      const item = await this.read(join11(this.dir, name));
+      const item = await this.read(join12(this.dir, name));
       if (item !== BUSY && item !== void 0) out.push(item);
     }
     return out;
@@ -98823,7 +98993,7 @@ var Spool = class _Spool {
     const out = [];
     for (const name of await this.names()) {
       if (Number(NAME2.exec(name)[1]) <= after) continue;
-      const item = await this.read(join11(this.dir, name));
+      const item = await this.read(join12(this.dir, name));
       if (item === BUSY) break;
       if (item !== void 0) out.push(item);
     }
@@ -98871,13 +99041,13 @@ var Spool = class _Spool {
     const gone = [];
     for (const name of await this.names()) {
       if (Number(NAME2.exec(name)[1]) > upto) break;
-      const item = await this.read(join11(this.dir, name));
+      const item = await this.read(join12(this.dir, name));
       if (item === BUSY) continue;
       if (item !== void 0 && keptInBox(item) && !alreadyRead.has(item.id) && !this.boxed.has(name)) {
-        await writeJson(join11(this.relayedDir, name), item, this.env);
+        await writeJson(join12(this.relayedDir, name), item, this.env);
         this.boxed.add(name);
       }
-      if (!await tryRemove(join11(this.dir, name), this.env)) continue;
+      if (!await tryRemove(join12(this.dir, name), this.env)) continue;
       if (item !== void 0) gone.push(item);
     }
     return gone;
@@ -98891,7 +99061,7 @@ var Spool = class _Spool {
     const items = [];
     let busy = false;
     for (const name of (await listDir(this.relayedDir)).filter((n3) => NAME2.test(n3)).sort()) {
-      const item = await this.read(join11(this.relayedDir, name));
+      const item = await this.read(join12(this.relayedDir, name));
       if (item === BUSY) busy = true;
       else if (item !== void 0) items.push(item);
     }
@@ -98908,7 +99078,7 @@ var Spool = class _Spool {
     const left = [];
     for (const item of items) {
       if (ids !== void 0 && !ids.includes(item.id)) continue;
-      if (await tryRemove(join11(this.relayedDir, itemName2(item.cursor)), this.env)) removed++;
+      if (await tryRemove(join12(this.relayedDir, itemName2(item.cursor)), this.env)) removed++;
       else left.push(item.id);
     }
     if (busy) {
@@ -99024,7 +99194,7 @@ async function resumeEverywhere(mesh, peer, env4, now, skipSid, decision) {
     const ours = await files.holds();
     if (!ours && !await files.claim()) {
       if (decision !== void 0) await new HeldBox(files.heldDir, env4).leaveDecision(decision);
-      else await writeAtomic2(join12(files.controlDir, `resume-${peer}`), "", env4);
+      else await writeAtomic2(join13(files.controlDir, `resume-${peer}`), "", env4);
       continue;
     }
     try {
@@ -99065,15 +99235,15 @@ async function unsignedMarks(mesh, env4) {
   const out = [];
   for (const sid of await listSessions(mesh)) {
     const files = new SessionFiles(mesh, sid, env4);
-    for (const name of await listFiles(files.heldDir)) if (/^[0-9A-Z]{26}\.(approve|refuse|resume)$/.test(name)) out.push(relative2(mesh.dir, join12(files.heldDir, name)));
-    for (const name of await listFiles(files.controlDir)) if (name.startsWith("resume-") && !name.endsWith(".tmp")) out.push(relative2(mesh.dir, join12(files.controlDir, name)));
+    for (const name of await listFiles(files.heldDir)) if (/^[0-9A-Z]{26}\.(approve|refuse|resume)$/.test(name)) out.push(relative2(mesh.dir, join13(files.heldDir, name)));
+    for (const name of await listFiles(files.controlDir)) if (name.startsWith("resume-") && !name.endsWith(".tmp")) out.push(relative2(mesh.dir, join13(files.controlDir, name)));
   }
   return out.sort();
 }
 
 // src/legacyboxes.ts
 import { promises as fs5 } from "node:fs";
-import { dirname as dirname7, join as join13 } from "node:path";
+import { dirname as dirname8, join as join14 } from "node:path";
 var LEGACY_BOXES_FILE = "legacy-boxes";
 var LEGACY_DROPPED_FILE = "legacy-boxes-dropped";
 var MAX_BYTES = 16;
@@ -99097,7 +99267,7 @@ function setLegacyBoxes(path2, refuse2, env4) {
   return writeAtomic2(path2, refuse2 ? "refuse\n" : "accept\n", env4);
 }
 function droppedPath(settingPath) {
-  return join13(dirname7(settingPath), LEGACY_DROPPED_FILE);
+  return join14(dirname8(settingPath), LEGACY_DROPPED_FILE);
 }
 async function droppedCount(path2) {
   const n3 = Number(await readText(path2) ?? "0");
@@ -99596,7 +99766,7 @@ function pingReport(rows, from, waitMs) {
 }
 
 // src/joins.ts
-import { join as join14 } from "node:path";
+import { join as join15 } from "node:path";
 function ownInvite(r6) {
   return r6.own === true && !r6.auto;
 }
@@ -99610,7 +99780,7 @@ var Invites = class {
     this.now = now;
   }
   path(id3) {
-    return join14(this.files.invitesDir, `${id3}.json`);
+    return join15(this.files.invitesDir, `${id3}.json`);
   }
   async get(id3) {
     if (!/^[A-Za-z0-9_-]{22}$/.test(id3)) return void 0;
@@ -99663,7 +99833,7 @@ var PendingJoins = class {
     this.env = env4;
   }
   path(invite2, device) {
-    return join14(this.files.joinsDir, `${invite2}.${device}.json`);
+    return join15(this.files.joinsDir, `${invite2}.${device}.json`);
   }
   /** Keeps a screened request. True when it was not kept before. */
   async save(body2, exp, now) {
@@ -99671,15 +99841,15 @@ var PendingJoins = class {
     const fresh = await readJson(path2).catch(() => void 0) === void 0;
     await writeJson(path2, { v: 1, at: now, exp, body: body2 }, this.env);
     const names2 = (await this.entries()).sort((x2, y) => x2.file.at - y.file.at).map((e6) => e6.name);
-    for (const name of names2.slice(0, Math.max(0, names2.length - PENDING_MAX))) await tryRemove(join14(this.files.joinsDir, name), this.env);
+    for (const name of names2.slice(0, Math.max(0, names2.length - PENDING_MAX))) await tryRemove(join15(this.files.joinsDir, name), this.env);
     return fresh;
   }
   async entries() {
     const out = [];
     for (const name of await listFiles(this.files.joinsDir)) {
       if (!name.endsWith(".json")) continue;
-      const file2 = await readJson(join14(this.files.joinsDir, name)).catch(() => void 0);
-      if (typeof file2?.at !== "number" || typeof file2.exp !== "number" || verifyJoin(file2.body).ok !== true) await tryRemove(join14(this.files.joinsDir, name), this.env);
+      const file2 = await readJson(join15(this.files.joinsDir, name)).catch(() => void 0);
+      if (typeof file2?.at !== "number" || typeof file2.exp !== "number" || verifyJoin(file2.body).ok !== true) await tryRemove(join15(this.files.joinsDir, name), this.env);
       else out.push({ name, file: file2 });
     }
     return out;
@@ -99695,7 +99865,7 @@ var PendingJoins = class {
       const known = roster.devices.some((x2) => x2.id === d5.id) || roster.revoked.includes(d5.id);
       const record2 = await invites.get(file2.body.invite);
       const live = file2.exp > now && record2?.used === false;
-      if (known || !live) await tryRemove(join14(this.files.joinsDir, name), this.env);
+      if (known || !live) await tryRemove(join15(this.files.joinsDir, name), this.env);
       else rows.push({ name: d5.name, id: d5.id, invite: file2.body.invite, at: file2.at, exp: file2.exp, own: ownInvite(record2), body: file2.body });
     }
     return rows.sort((x2, y) => x2.at - y.at);
@@ -99703,7 +99873,7 @@ var PendingJoins = class {
   /** Drops every request on an invite (it was used), or one device's request on it. */
   async remove(invite2, device) {
     for (const name of await listFiles(this.files.joinsDir)) {
-      if (name.startsWith(`${invite2}.${device ?? ""}`)) await tryRemove(join14(this.files.joinsDir, name), this.env);
+      if (name.startsWith(`${invite2}.${device ?? ""}`)) await tryRemove(join15(this.files.joinsDir, name), this.env);
     }
   }
 };
@@ -101266,23 +101436,23 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async park(msg) {
     const mesh = this.o.mesh;
-    await withLock(join15(mesh.dir, "behind.lock"), async () => {
+    await withLock(join16(mesh.dir, "behind.lock"), async () => {
       const waiting3 = [];
       for (const sid of await listSessions(mesh)) {
         const files = new SessionFiles(mesh, sid, this.o.env);
         const dir = files.behindDir;
         const ended3 = sid !== this.state.sid && (await files.load())?.ended === true;
         for (const name of await listDir(dir)) {
-          if (ended3) await tryRemove(join15(dir, name), this.o.env);
+          if (ended3) await tryRemove(join16(dir, name), this.o.env);
           else waiting3.push(`${name}\0${dir}`);
         }
       }
       waiting3.sort();
       for (const w of waiting3.slice(0, Math.max(0, waiting3.length - (PARKED_MAX - 1)))) {
         const cut = w.indexOf("\0");
-        await tryRemove(join15(w.slice(cut + 1), w.slice(0, cut)), this.o.env);
+        await tryRemove(join16(w.slice(cut + 1), w.slice(0, cut)), this.o.env);
       }
-      await writeJson(join15(this.files.behindDir, `${msg.id}.json`), msg, this.o.env);
+      await writeJson(join16(this.files.behindDir, `${msg.id}.json`), msg, this.o.env);
     }, this.o.env);
   }
   /**
@@ -101326,7 +101496,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async retryParked() {
     for (const name of await listDir(this.files.behindDir)) {
-      const path2 = join15(this.files.behindDir, name);
+      const path2 = join16(this.files.behindDir, name);
       const msg = await readJson(path2).catch(() => void 0);
       const outcome = msg === void 0 ? "dropped" : await this.check(msg, true).catch((e6) => this.parkedFailed(name, e6));
       if (outcome !== "behind") await tryRemove(path2, this.o.env);
@@ -101338,16 +101508,26 @@ var MeshSession = class _MeshSession extends EventEmitter {
     return "behind";
   }
   // ---- CI notices (SPEC section 18) ----
-  /** The CI rules as they are, for grouping held notices into sets (none when the file is missing or damaged). */
+  /** Every CI rule on disk, honoured or not, for grouping held notices into sets (none when the file is missing or damaged). */
   async ciRules() {
-    return await this.ciRulesNow() ?? [];
+    return allRules(await readCiRulesFile(this.o.mesh.ciRulesPath).catch(() => void 0));
   }
-  /** The person's CI rules: undefined with no rules file; none when the file is damaged (logged once until it reads again). */
+  /**
+   * The person's CI rules this session honours: undefined with no rules file; none when the file
+   * is damaged (logged once until it reads again). With the keys in the signer, only the rules the
+   * person approved there, under a good signature (cirules.ts honouredRules); why the others are
+   * not honoured is logged once until it changes.
+   */
   ciRulesNow() {
-    return readCiRules(this.o.mesh.ciRulesPath).then(
-      (rules) => {
+    return readCiRulesFile(this.o.mesh.ciRulesPath).then(
+      (file2) => {
         this.ciDamaged = false;
-        return rules;
+        if (file2 === void 0) return void 0;
+        const h6 = honouredRules(file2, { signer: this.signed, signPub: this.device.keyring.signPub, device: this.device.id, mesh: this.config.mesh });
+        const why = h6.why === void 0 ? void 0 : `wim: ${h6.unhonoured.length} CI ${h6.unhonoured.length === 1 ? "rule is" : "rules are"} not honoured: ${h6.why} (wim ci list)`;
+        if (why !== void 0 && why !== this.ciUnhonoured) this.log(why);
+        this.ciUnhonoured = why;
+        return h6.honoured;
       },
       (e6) => {
         if (!this.ciDamaged) this.log(`wim: ${e6.message}; no CI notice is accepted until it is fixed`);
@@ -101356,6 +101536,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
       }
     );
   }
+  /** The last line logged about CI rules that are not honoured, so it is logged once until it changes. */
+  ciUnhonoured;
   /**
    * Tells the relay this device's rule tags (`ci.rules`), which also marks this session as taking
    * CI notices: after `ready`, and whenever the rules file changes. A device with no rules file
@@ -101934,19 +102116,19 @@ var MeshSession = class _MeshSession extends EventEmitter {
       const dismissed = (await takeMarks(this.files.dismissDir, ["dismiss"], this.o.env)).map((m4) => m4.id);
       if (dismissed.length > 0) {
         const { left } = await this.spool.dismissRelayed(dismissed);
-        for (const id3 of left) await writeAtomic2(join15(this.files.dismissDir, `${id3}.dismiss`), "", this.o.env);
+        for (const id3 of left) await writeAtomic2(join16(this.files.dismissDir, `${id3}.dismiss`), "", this.o.env);
       }
       for (const name of await listDir(this.files.controlDir)) {
         if (name.endsWith(".tmp")) continue;
         const done = /^send-([0-9A-Z]{26})\.done\.json$/.exec(name);
         if (done !== null) {
-          if (ulidTime(done[1]) < this.now() - ANSWER_KEEP_MS) await removeFile(join15(this.files.controlDir, name));
+          if (ulidTime(done[1]) < this.now() - ANSWER_KEEP_MS) await removeFile(join16(this.files.controlDir, name));
           continue;
         }
         const m4 = /^resume-(.+)$/.exec(name);
         const req = /^send-([0-9A-Z]{26})\.json$/.exec(name);
         if (req !== null && this.o.handover !== true) continue;
-        const path2 = join15(this.files.controlDir, name);
+        const path2 = join16(this.files.controlDir, name);
         const body2 = req === null ? void 0 : await readJson(path2).catch(() => void 0);
         if (!await tryRemove(path2, this.o.env)) continue;
         if (m4 !== null && this.signed) this.log(`wim: ${unsignedRefusal(`resume of ${sanitizeForDisplay(m4[1])}`)}`);
@@ -101977,7 +102159,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid3(this.now()), at: this.now(), rendered: t2.rendered, informs: true, ...t2.quiet ? { quiet: true } : {} }, void 0);
     };
     const dir = watchDir(this.o.mesh.dir, name);
-    const problem2 = await grantDirProblem(dir, dirname8(dirname8(this.o.mesh.dir)), process.getuid?.());
+    const problem2 = await grantDirProblem(dir, dirname9(dirname9(this.o.mesh.dir)), process.getuid?.());
     if (problem2 !== void 0) {
       if (this.watchRefused !== problem2) this.log(`wim: night watch: the grant directory ${dir} is refused: ${problem2}; its drops are not taken`);
       this.watchRefused = problem2;
@@ -102082,7 +102264,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async firstUse(d5) {
     try {
-      return await useDecision(join15(this.o.mesh.dir, "decisions.used"), `${this.sid} ${d5.n}`, d5.at + DECISION_TTL_MS + DECISION_SKEW_MS, this.now(), this.o.env);
+      return await useDecision(join16(this.o.mesh.dir, "decisions.used"), `${this.sid} ${d5.n}`, d5.at + DECISION_TTL_MS + DECISION_SKEW_MS, this.now(), this.o.env);
     } catch (error64) {
       throw new ClientError(`${NEEDS_SIGNER}: the record of decisions acted on cannot be read (${error64.message}), so decision ${d5.n} is not taken`, "needs_signer");
     }
@@ -102168,7 +102350,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async handOverSend(id3, body2) {
     const r6 = body2;
-    const answer = join15(this.files.controlDir, `send-${id3}.done.json`);
+    const answer = join16(this.files.controlDir, `send-${id3}.done.json`);
     try {
       if (typeof r6?.to !== "string" || typeof r6.text !== "string") throw new ClientError("malformed send request", "malformed");
       const out = await this.send(r6.to, r6.text);
@@ -131103,7 +131285,7 @@ function connectionRefused(err) {
 // ../bot/src/budget.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { mkdir as mkdir2, readFile as readFile6, rename as rename2, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname as dirname9 } from "node:path";
+import { dirname as dirname10 } from "node:path";
 var Ledger = external_exports.object({
   v: external_exports.literal(1),
   days: external_exports.record(
@@ -131237,7 +131419,7 @@ var Budget = class _Budget {
       if (key3 < oldest) delete this.ledger.days[key3];
     }
     const path2 = this.options.path;
-    await mkdir2(dirname9(path2), { recursive: true, mode: 448 });
+    await mkdir2(dirname10(path2), { recursive: true, mode: 448 });
     const tmp = `${path2}.${randomUUID3()}.tmp`;
     await writeFile2(tmp, `${JSON.stringify(this.ledger, null, 2)}
 `, { mode: 384 });
@@ -131931,7 +132113,7 @@ var HttpClient = class {
 // ../ci/src/state.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { mkdir as mkdir3, readFile as readFile7, rename as rename3, writeFile as writeFile3 } from "node:fs/promises";
-import { dirname as dirname10 } from "node:path";
+import { dirname as dirname11 } from "node:path";
 var KEEP_MS2 = 7 * 24 * 36e5;
 var Child = external_exports.strictObject({ name: external_exports.string(), phase: external_exports.string() });
 var Pipeline = external_exports.strictObject({
@@ -132018,7 +132200,7 @@ var StateStore = class _StateStore {
   }
   async write() {
     this.prune();
-    await mkdir3(dirname10(this.path), { recursive: true, mode: 448 });
+    await mkdir3(dirname11(this.path), { recursive: true, mode: 448 });
     const tmp = `${this.path}.${randomUUID4()}.tmp`;
     await writeFile3(tmp, `${JSON.stringify(this.data, null, 2)}
 `, { mode: 384 });
@@ -132505,7 +132687,7 @@ import { rm as rm2 } from "node:fs/promises";
 
 // src/home.ts
 import { promises as fs9 } from "node:fs";
-import { join as join20 } from "node:path";
+import { join as join21 } from "node:path";
 
 // src/vault.ts
 import { scrypt } from "node:crypto";
@@ -132603,10 +132785,10 @@ function openPrekeySecret(data, prekey, sealed) {
 
 // src/home.ts
 async function deviceDirs(base2) {
-  const candidates = [base2, ...(await listDir(join20(base2, "profiles"))).sort().map((p3) => join20(base2, "profiles", p3))];
+  const candidates = [base2, ...(await listDir(join21(base2, "profiles"))).sort().map((p3) => join21(base2, "profiles", p3))];
   const found2 = [];
   for (const dir of candidates) {
-    if (await fs9.lstat(join20(dir, "device.json")).then(() => true, () => false)) found2.push(dir);
+    if (await fs9.lstat(join21(dir, "device.json")).then(() => true, () => false)) found2.push(dir);
   }
   return found2;
 }
@@ -132621,10 +132803,10 @@ var Home = class {
     this.env = env4;
   }
   get devicePath() {
-    return join20(this.root, "device.json");
+    return join21(this.root, "device.json");
   }
   meshDir(mesh) {
-    return join20(this.root, "meshes", mesh);
+    return join21(this.root, "meshes", mesh);
   }
   /**
    * The key file as it is on disk, refusing one that other users could read: a plaintext one
@@ -132718,10 +132900,10 @@ var Home = class {
     return dirProblem2(mode, this.env.platform);
   }
   async meshIds() {
-    const names2 = await listDir(join20(this.root, "meshes"));
+    const names2 = await listDir(join21(this.root, "meshes"));
     const ids = [];
     for (const name of names2.sort()) {
-      if (await readJson(join20(this.root, "meshes", name, "mesh.json")) !== void 0) ids.push(name);
+      if (await readJson(join21(this.root, "meshes", name, "mesh.json")) !== void 0) ids.push(name);
     }
     return ids;
   }
@@ -133086,7 +133268,587 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
 // src/events.ts
 import { constants as constants3, promises as fs11 } from "node:fs";
 import { createInterface } from "node:readline";
-import { isAbsolute as isAbsolute4, join as join21 } from "node:path";
+import { isAbsolute as isAbsolute4, join as join22 } from "node:path";
+
+// src/cisend.ts
+var GITLAB_TOKEN_VAR = "WIM_CI_ID_TOKEN";
+var RECIPIENT_VAR = "WIM_CI_RECIPIENT";
+var NotSent = class extends Error {
+};
+var notSent = (why) => {
+  throw new NotSent(why);
+};
+var SENT_LINES = {
+  routed: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}, delivered now.` }),
+  queued: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}, queued (it is offline now; kept up to 24 hours).` }),
+  unknown: (to) => ({
+    sent: false,
+    line: `wim ci notify: not delivered: no session named ${to} on that device takes CI notices (it is not running, or its client is too old for CI notices).`
+  }),
+  full: (to) => ({ sent: false, line: `wim ci notify: not delivered: ${to}'s queue of CI notices is full.` }),
+  limited: () => ({ sent: false, line: "wim ci notify: not delivered: too many notices from this repository for now; try again later." })
+};
+function viaOf(req, env4) {
+  const via = req.via ?? (env4["GITHUB_ACTIONS"] === "true" ? "github" : env4["GITLAB_CI"] === "true" ? "gitlab" : void 0);
+  if (via !== "github" && via !== "gitlab") return notSent("not a GitHub Actions or GitLab CI/CD job (pass --via github or --via gitlab)");
+  return via;
+}
+async function githubToken(io, aud) {
+  const url2 = io.env["ACTIONS_ID_TOKEN_REQUEST_URL"];
+  const bearer2 = io.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"];
+  if (url2 === void 0 || url2 === "" || bearer2 === void 0 || bearer2 === "") {
+    return notSent("no ID token: give the job `permissions: id-token: write`");
+  }
+  let target;
+  try {
+    target = new URL(url2);
+  } catch {
+    return notSent("ACTIONS_ID_TOKEN_REQUEST_URL is not a URL");
+  }
+  target.searchParams.set("audience", aud);
+  const res = await io.fetch(target, { headers: { authorization: `bearer ${bearer2}`, accept: "application/json" }, redirect: "error" }).catch(() => notSent("GitHub's ID token service could not be reached"));
+  if (res.status !== 200) return notSent(`GitHub's ID token service answered HTTP ${res.status}`);
+  const body2 = parseJson(await res.text());
+  const value3 = body2.ok ? body2.value?.value : void 0;
+  return typeof value3 === "string" ? value3 : notSent("GitHub's ID token service gave no token");
+}
+async function tokenFor(via, r6, io) {
+  const otk = via === "github" ? ciOneTimeKey() : void 0;
+  const expected = otk === void 0 ? gitlabAudience(r6.mesh, r6.device) : githubAudience(r6.mesh, r6.device, otk.pub);
+  const token = otk === void 0 ? io.env[GITLAB_TOKEN_VAR] ?? "" : await githubToken(io, expected);
+  if (token === "") return notSent(`no ID token in ${GITLAB_TOKEN_VAR}: declare it under the job's id_tokens: with aud ${expected}`);
+  const payload2 = unverifiedPayload(token);
+  if (!payload2.ok) return notSent("the ID token does not parse");
+  const aud = checkSendAudience(payload2.value, expected);
+  if (!aud.ok) {
+    const why = {
+      aud_array: "the ID token has several audiences",
+      not_wim_audience: "the ID token's audience is not one string starting with wimci1.",
+      wrong_audience: "the ID token's audience is for another device or mesh"
+    };
+    return notSent(`${why[aud.reason]}; refusing to send it anywhere`);
+  }
+  return otk === void 0 ? { token } : { token, otk };
+}
+async function post(io, url2, body2) {
+  const res = await io.fetch(url2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body2), redirect: "error" }).catch(() => notSent("the relay could not be reached"));
+  const text2 = await res.text().catch(() => "");
+  if (res.status === 200) {
+    const json4 = parseJson(text2);
+    return json4.ok ? json4.value : notSent("the relay's answer does not parse");
+  }
+  const why = {
+    403: "the relay refused: the device takes no CI notices from this provider (on it, run `wim ci allow`), or the token failed the relay's checks",
+    404: "this relay takes no CI senders (it is older, or its operator has not turned them on)",
+    413: "the relay refused: the request is too large",
+    429: `the relay limited this address; retry after ${res.headers.get("retry-after") ?? "a minute"} s`
+  };
+  return notSent(why[res.status] ?? `the relay answered HTTP ${res.status}`);
+}
+function ciEndpoint(r6) {
+  return `${relayDialUrl(r6.relay, r6.mesh).replace(/^ws/, "http")}/ci`;
+}
+async function send(req, io) {
+  const code2 = parseCiRecipientCode(req.recipient ?? io.env[RECIPIENT_VAR]);
+  if (!code2.ok) return notSent(`the recipient code is missing or not a wimci1_ code (pass --recipient or set ${RECIPIENT_VAR})`);
+  const r6 = code2.value;
+  const to = req.to;
+  if (!isName(to)) return notSent("--to must name the session, 1 to 32 of a-z, 0-9 and -");
+  const text2 = req.text ?? "";
+  if (text2 === "") return notSent("no text");
+  if (!fitsUtf8(text2, LIMITS.ciTextBytes)) return notSent(`the text is over ${LIMITS.ciTextBytes} bytes`);
+  const secrets = findSecrets(text2);
+  if (secrets.length > 0) return notSent(`the text appears to contain a secret (${secrets.join(", ")})`);
+  const via = viaOf(req, io.env);
+  const { token, otk } = await tokenFor(via, r6, io);
+  const url2 = ciEndpoint(r6);
+  const pkAnswer = ciPrekeyAnswerSchema.safeParse(await post(io, url2, { t: "ci.prekey", device: r6.device, via }));
+  if (!pkAnswer.success) return notSent("the relay's prekey answer is malformed");
+  const prekey = verifyCiPrekey(pkAnswer.data.prekey, r6, io.now());
+  if (!prekey.ok) {
+    if (prekey.reason === "expired") return notSent("the device has no usable prekey (it has been offline for more than 48 hours)");
+    return notSent(`the relay's prekey for that device does not verify (${prekey.reason})`);
+  }
+  const { request: request2 } = sealCiNotice({ mesh: r6.mesh, device: r6.device, prekey: prekey.value, to, text: text2, token, via, ...otk === void 0 ? {} : { otk }, at: io.now() });
+  const sent2 = ciSentSchema.safeParse(await post(io, url2, request2));
+  if (!sent2.success || sent2.data.id !== request2.id) return notSent("the relay's answer is malformed");
+  return SENT_LINES[sent2.data.status](to);
+}
+async function ciNotify(req, io) {
+  try {
+    return await send(req, io);
+  } catch (error64) {
+    const why = error64 instanceof NotSent ? error64.message : `an unexpected ${error64.name}`;
+    return { sent: false, line: `wim ci notify: not sent: ${why}.` };
+  }
+}
+
+// src/relayinfo.ts
+import { request } from "node:https";
+import { isIP as isIP5 } from "node:net";
+import * as tls2 from "node:tls";
+import { urlToHttpOptions } from "node:url";
+var InfoSchema = relayInfoSchema;
+var INFO_MAX_BYTES = 16 * 1024;
+function infoUrl(relay) {
+  return `${relay.replace(/^ws/, "http")}/v1/info`;
+}
+function pinnedFetcher(pin, connect3 = tls2.connect) {
+  return (url2, init3) => new Promise((resolve6, reject) => {
+    const target = urlToHttpOptions(new URL(url2));
+    const servername = isIP5(target.hostname) === 0 ? target.hostname : "";
+    const options = { ...target, servername, headers: init3.headers, signal: init3.signal, createConnection: pinnedConnect(pin, connect3) };
+    const req = request(
+      options,
+      (res) => {
+        const chunks = [];
+        let size = 0;
+        res.on("data", (chunk) => {
+          chunks.push(chunk);
+          size += chunk.length;
+          if (size > INFO_MAX_BYTES) {
+            reject(new Error("the info answer is too large"));
+            res.destroy();
+          }
+        });
+        res.on("close", () => resolve6({ status: res.statusCode, text: async () => Buffer.concat(chunks).toString("utf8") }));
+      }
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+async function fetchRelayInfo(relay, fetcher, opts = {}) {
+  if (!isRelayUrl(relay)) return void 0;
+  const get2 = opts.tlsPin === void 0 ? fetcher : pinnedFetcher(opts.tlsPin);
+  try {
+    const res = await get2(infoUrl(relay), { signal: AbortSignal.timeout(opts.timeoutMs ?? 5e3), redirect: "error", headers: { accept: "application/json" } });
+    if (res.status !== 200) return void 0;
+    const body2 = await res.text();
+    if (body2.length > INFO_MAX_BYTES) return void 0;
+    const parsed2 = InfoSchema.safeParse(JSON.parse(body2));
+    return parsed2.success ? parsed2.data : void 0;
+  } catch {
+    return void 0;
+  }
+}
+var MiB2 = 1024 * 1024;
+function bytes(n3) {
+  return n3 % MiB2 === 0 ? `${n3 / MiB2} MiB` : `${n3} bytes`;
+}
+function describeInfo(info2) {
+  const mode = { open: "creates meshes for anyone", key: "creates meshes only with an operator key", closed: "is not accepting new meshes" }[info2.create];
+  const l3 = info2.limits;
+  const limits = [
+    l3.max_meshes === null ? "no cap on the number of meshes" : `at most ${l3.max_meshes} meshes`,
+    l3.idle_mesh_days === null ? "idle meshes are kept" : `a mesh idle for ${l3.idle_mesh_days} days may be removed`,
+    `${bytes(l3.blob_bytes_per_mesh_per_day)} of files per mesh per day`
+  ];
+  return [
+    `the relay ${mode}`,
+    `relay limits: ${limits.join("; ")}`,
+    ...info2.offer === null ? [] : [`relay offer (the relay's own words, not checked): "${relayText(info2.offer)}"`]
+  ];
+}
+
+// src/secretout.ts
+import { timingSafeEqual as timingSafeEqual5 } from "node:crypto";
+import { promises as fs10 } from "node:fs";
+import { createConnection as createConnection2, createServer as createServer3 } from "node:net";
+var AGENT_ENV_VARS = [
+  "CLAUDECODE",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "AI_AGENT",
+  "GEMINI_CLI",
+  "CURSOR_AGENT",
+  "CURSOR_TRACE_ID",
+  "OPENCODE",
+  "AIDER_MODEL",
+  "ANTIGRAVITY_AGENT",
+  "WIM_AGENT"
+];
+var AGENT_ENV_PREFIXES = ["CODEX_"];
+function agentEnv(env4) {
+  for (const k5 of AGENT_ENV_VARS) if (env4[k5] !== void 0 && env4[k5] !== "") return k5;
+  return Object.keys(env4).find((k5) => AGENT_ENV_PREFIXES.some((p3) => k5.startsWith(p3)) && env4[k5] !== "");
+}
+var AGENT_NAMES = {
+  CLAUDECODE: "Claude Code",
+  CLAUDE_CODE_ENTRYPOINT: "Claude Code",
+  CLAUDE_CODE_SESSION_ID: "Claude Code",
+  CLAUDE_CODE_MESSAGING_SOCKET: "Claude Code",
+  GEMINI_CLI: "Gemini CLI",
+  CURSOR_AGENT: "Cursor",
+  CURSOR_TRACE_ID: "Cursor",
+  OPENCODE: "opencode",
+  AIDER_MODEL: "Aider",
+  ANTIGRAVITY_AGENT: "Antigravity"
+};
+function notAPerson(env4, isTTY) {
+  const agent = agentEnv(env4);
+  if (agent !== void 0) {
+    const who = AGENT_NAMES[agent] ?? (agent.startsWith("CODEX_") ? "Codex" : "an AI agent");
+    return `${agent} is set: this shell belongs to ${who}`;
+  }
+  return isTTY ? void 0 : "this command's output is not an interactive terminal (it is piped or redirected)";
+}
+function personOnly(why, command5) {
+  return `${why}. Open a terminal yourself (VS Code: Terminal > New Terminal) and run \`${command5}\` there`;
+}
+function canShowSecret(env4, isTTY) {
+  return notAPerson(env4, isTTY) === void 0;
+}
+function canConfirm(env4, io) {
+  return cannotConfirm(env4, io) === void 0;
+}
+function cannotConfirm(env4, io) {
+  return notAPerson(env4, io.isTTY) ?? (io.inputIsTTY ? void 0 : "this command's input is not an interactive terminal (it is piped or redirected)");
+}
+function requirePerson(env4, io, command5) {
+  const why = cannotConfirm(env4, io);
+  if (why !== void 0) throw new SetupError(personOnly(why, command5));
+}
+async function confirmTyped(io, lines, question) {
+  for (const line of lines) io.out(line);
+  if (/^y(es)?$/i.test((await io.prompt(`${question} [y/N] `)).trim())) return true;
+  io.err("wim: nothing changed.");
+  return false;
+}
+var SHOW_WINDOW_MINUTES = LIMITS.recoveryShowWindowMs / 6e4;
+function showPaths(home2, platform2, kind = "recovery") {
+  const p3 = pathFor(platform2);
+  const socket = platform2 === "win32" ? `\\\\.\\pipe\\wim-${kind}-${b64u.encode(sha2562(utf8(home2))).slice(0, 16)}` : p3.join(home2, `${kind}.sock`);
+  return { socket, proof: p3.join(home2, `${kind}.proof`), what: `${kind} code` };
+}
+var PROOF_WAIT_MS = 5e3;
+var PROOF_LEN = 43;
+var PROOF_MAX = 128;
+function ignore2() {
+}
+var absent = () => void 0;
+async function removeOwnProof(path2, proof) {
+  if (await fs10.readFile(path2, "utf8").catch(absent) === proof) await fs10.rm(path2, { force: true });
+}
+async function holdForShow(paths, code2, o3) {
+  if (o3.platform !== "win32") await fs10.rm(paths.socket, { force: true });
+  const proof = b64u.encode(randomBytes2(32));
+  const expected = sha2562(utf8(proof));
+  const sockets = /* @__PURE__ */ new Set();
+  const server = createServer3((socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+    socket.on("error", ignore2);
+    socket.setTimeout(o3.proofWaitMs ?? PROOF_WAIT_MS, () => socket.destroy());
+    socket.setEncoding("utf8");
+    let line = "";
+    socket.on("data", (d5) => {
+      line += d5;
+      const end2 = line.indexOf("\n");
+      if (end2 === -1) {
+        if (line.length > PROOF_MAX) socket.destroy();
+        return;
+      }
+      if (timingSafeEqual5(sha2562(utf8(line.slice(0, end2))), expected)) server.emit("proved", socket);
+      else socket.destroy();
+    });
+  });
+  await new Promise((resolve6, reject) => {
+    server.on("error", reject);
+    server.listen(paths.socket, resolve6);
+  });
+  const partial2 = `${paths.proof}.${b64u.encode(randomBytes2(6))}.tmp`;
+  try {
+    await fs10.rm(paths.proof, { force: true });
+    await fs10.writeFile(partial2, proof, { mode: 384, flag: "wx" });
+    await fs10.rename(partial2, paths.proof);
+  } catch (error64) {
+    await new Promise((r6) => server.close(r6));
+    await fs10.rm(partial2, { force: true }).catch(() => void 0);
+    throw error64;
+  }
+  return new Promise((resolve6) => {
+    const timer = setTimeout(() => finish(false), o3.ms);
+    const onAbort = () => finish(false);
+    function finish(handed) {
+      clearTimeout(timer);
+      o3.signal.removeEventListener("abort", onAbort);
+      server.removeAllListeners("proved");
+      const closed = new Promise((r6) => server.close(r6));
+      for (const s3 of sockets) s3.destroy();
+      void Promise.all([closed, removeOwnProof(paths.proof, proof)]).then(() => resolve6(handed));
+    }
+    server.once("proved", (socket) => {
+      sockets.delete(socket);
+      socket.end(`${code2}
+`);
+      finish(true);
+    });
+    if (o3.signal.aborted) finish(false);
+    else o3.signal.addEventListener("abort", onAbort, { once: true });
+    (o3.onListening ?? ignore2)();
+  });
+}
+async function fetchHeldCode(paths) {
+  const none = `no ${paths.what} is waiting (it is offered for at most ${SHOW_WINDOW_MINUTES} minutes after it is made)`;
+  const proof = await fs10.readFile(paths.proof, "utf8").catch(absent);
+  if (proof === void 0 || proof.length < PROOF_LEN) throw new Error(none);
+  return new Promise((resolve6, reject) => {
+    let text2 = "";
+    const socket = createConnection2(paths.socket);
+    socket.setEncoding("utf8");
+    socket.on("data", (d5) => text2 += d5);
+    socket.once("error", () => reject(new Error(none)));
+    socket.once("end", () => text2.trim() === "" ? reject(new Error(`no ${paths.what} is waiting`)) : resolve6(text2.trim()));
+    socket.write(`${proof}
+`);
+  });
+}
+
+// src/cicli.ts
+var CI_ACTIONS = ["allow", "list", "remove", "approve", "notify"];
+var value = (c5, name) => {
+  const v = c5.flags.get(name);
+  return typeof v === "string" ? v : void 0;
+};
+var on = (c5, name) => c5.flags.get(name) === true;
+async function ciCommand(c5) {
+  const action = c5.positional[0];
+  if (action === "notify") return notify(c5);
+  if (action === "allow") return allow(c5);
+  if (action === "list") return list2(c5);
+  if (action === "approve") return approveAgain(c5);
+  return remove2(c5);
+}
+async function notify(c5) {
+  const text2 = value(c5, "text") ?? (c5.positional.length > 1 ? c5.positional.slice(1).join(" ") : void 0);
+  const req = {
+    ...value(c5, "recipient") === void 0 ? {} : { recipient: value(c5, "recipient") },
+    ...value(c5, "to") === void 0 ? {} : { to: value(c5, "to") },
+    ...text2 === void 0 ? {} : { text: text2 },
+    ...value(c5, "via") === void 0 ? {} : { via: value(c5, "via") }
+  };
+  const out = await ciNotify(req, { env: c5.env, fetch: c5.io.fetch, now: c5.io.now });
+  (out.sent ? c5.io.out : c5.io.err)(out.line);
+  return 0;
+}
+async function recipient(files, device) {
+  const config2 = await files.loadConfig();
+  return { code: ciRecipientCode({ relay: config2.relay, mesh: config2.mesh, sign: b64u.encode(device.keyring.signPub) }), mesh: config2.mesh };
+}
+async function publicIds(fetcher, via, repo) {
+  const url2 = via === "github" ? `https://api.github.com/repos/${repo}` : `https://gitlab.com/api/v4/projects/${encodeURIComponent(repo)}`;
+  try {
+    const res = await fetcher(url2, { headers: { accept: "application/json", "user-agent": "worldinmotion-wim" }, redirect: "error", signal: AbortSignal.timeout(1e4) });
+    if (res.status !== 200) return void 0;
+    const body2 = await res.json();
+    const owner = via === "github" ? body2["owner"] : body2["namespace"];
+    const name = via === "github" ? body2["full_name"] : body2["path_with_namespace"];
+    const ids = [body2["id"], owner?.id];
+    if (typeof name !== "string" || name.toLowerCase() !== repo || !ids.every((n3) => Number.isSafeInteger(n3) && n3 > 0)) return void 0;
+    const [a5, b5] = ids.map(String);
+    return via === "github" ? { repositoryId: a5, ownerId: b5 } : { projectId: a5, namespaceId: b5 };
+  } catch {
+    return void 0;
+  }
+}
+var ALLOW_USAGE = [
+  "usage: wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]",
+  "       wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]",
+  "       a branch, tag or full ref may be a pattern ending in one *, quoted so the shell leaves it alone: --tag 'v*', --ref 'release/*'"
+].join("\n");
+var REF_FLAGS = ["ref", "tag"];
+function refFrom(c5) {
+  const given = REF_FLAGS.filter((f7) => c5.flags.has(f7));
+  if (given.length === 0) throw new SetupError(`--ref or --tag is required
+${ALLOW_USAGE}`);
+  if (given.length > 1) throw new SetupError(`give one of --ref and --tag (for a tag, --tag <name> alone)
+${ALLOW_USAGE}`);
+  const flag3 = given[0];
+  const name = c5.flags.get(flag3);
+  if (name === "" || name.startsWith("-")) throw new SetupError(flag3 === "tag" ? "--tag needs a tag name or a pattern ending in * (quoted: --tag 'v*')" : "--ref needs a branch name, a full ref or a pattern ending in * (quoted: --ref 'release/*')");
+  const ref2 = ruleRef(flag3, name);
+  const why = refRefusal(ref2);
+  if (why !== void 0) throw new SetupError(why);
+  return ref2;
+}
+function ruleOf(via, repo, flags, now) {
+  return ruleFrom({ positional: ["allow", via, repo], flags, io: { now: () => now } });
+}
+function ruleFrom(c5) {
+  const [, via, rawRepo] = c5.positional;
+  if (via !== "github" && via !== "gitlab" || rawRepo === void 0 || c5.positional.length > 3) throw new SetupError(ALLOW_USAGE);
+  const repo = rawRepo.toLowerCase();
+  if (!(via === "github" ? GITHUB_REPO : GITLAB_REPO).test(repo)) throw new SetupError(`not a ${via === "github" ? "GitHub owner/repo" : "GitLab group/project"}: ${sanitizeForDisplay(rawRepo)}`);
+  const base2 = {
+    id: ulid3(c5.io.now()),
+    repo,
+    ref: refFrom(c5),
+    ...value(c5, "environment") === void 0 ? {} : { environment: value(c5, "environment") },
+    ...on(c5, "hold") ? { hold: true } : {}
+  };
+  if (via === "gitlab") {
+    if (c5.flags.has("workflow") || c5.flags.has("event")) throw new SetupError("--workflow and --event are for GitHub rules");
+    return checkRule({ ...base2, via, ...on(c5, "unprotected") ? { unprotected: true } : {} });
+  }
+  if (c5.flags.has("unprotected")) throw new SetupError("--unprotected is for GitLab rules");
+  const workflow = value(c5, "workflow");
+  if (workflow === void 0 || !WORKFLOW_FILE.test(workflow)) throw new SetupError(`--workflow must name the workflow file under .github/workflows/ (deploy.yml)
+${ALLOW_USAGE}`);
+  const events2 = value(c5, "event")?.split(",");
+  if (events2 !== void 0 && !events2.every((e6) => EVENT_NAME.test(e6))) throw new SetupError("--event takes GitHub event names, comma-separated (push,workflow_dispatch)");
+  return checkRule({ ...base2, via, workflow, ...events2 === void 0 ? {} : { events: events2 } });
+}
+async function relayTakesPatterns(files, fetcher) {
+  const config2 = await files.loadConfig();
+  const info2 = await fetchRelayInfo(config2.relay, fetcher, { tlsPin: config2.tls });
+  if (info2 === void 0) return "unknown";
+  return info2.ciPatterns === true ? "yes" : "no";
+}
+function capabilityLines(patterns) {
+  const effect = "a relay without them refuses every GitHub notice that only a pattern rule matches, so notices under this rule are refused until the relay is updated. Allowing it saves the rule all the same.";
+  if (patterns === "no") return [`Warning: this device's relay does not say it checks ref patterns (its /v1/info lacks "ciPatterns": true): ${effect}`];
+  if (patterns === "unknown") return [`Warning: whether this device's relay checks ref patterns could not be checked (its /v1/info could not be read): ${effect}`];
+  return [];
+}
+function allowLines(rule, pins, patterns) {
+  const where = isCiRefPattern(rule.ref) ? "on a matching ref" : "on that ref";
+  const who = rule.via === "github" ? `any job of that workflow file ${where}` : `any job of that project ${where}`;
+  return [
+    "Allowing CI notices to this device:",
+    `  ${ruleLine({ ...rule, ...pins === void 0 ? {} : { pins } })}`,
+    `Then ${who} (and anything that job runs) can send your sessions information-only notices. They never assign work and never wake a session.`,
+    pins === void 0 ? "The repository's ids could not be read from the provider's public API (a private repository, or no network): the first matching notice is held for you, showing the ids its token carries, and approving it with `wim held approve <id>` pins them." : "The repository's ids were read from the provider's public API and are pinned: a recycled name cannot send.",
+    ...patternLines(rule),
+    ...capabilityLines(patterns),
+    ...rule.via === "github" && rule.events?.some((e6) => PRIVILEGED_EVENTS.includes(e6)) === true ? ["This rule names pull_request_target or workflow_run: a pull request from a fork can steer those runs."] : [],
+    ...rule.via === "gitlab" ? ["A GitLab token cannot be bound to one notice: anything that can read the job's variables can send one notice as that project until the job times out (set a short timeout:)."] : []
+  ];
+}
+function roomFor(rules, rule, others = []) {
+  if (rulesAfterAllow(rules, others, rule) > CI_RULES_MAX) throw new SetupError(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
+  if (rules.some((r6) => ruleKey(r6) === ruleKey(rule))) throw new SetupError("this rule is already allowed (wim ci list)");
+}
+function countedRules(rules, signed) {
+  return signed ? rules.signed : rules.all;
+}
+var viaSigner = (signer) => signer === void 0 ? void 0 : (req) => requestCiChange(signer, req);
+async function allowBase(files, device, signer) {
+  try {
+    return await rulesNow(files, device);
+  } catch (e6) {
+    if (!signer || !(e6 instanceof CiRulesFileError)) throw e6;
+    return { all: [], signed: [], unsigned: [] };
+  }
+}
+async function rulesNow(files, device) {
+  const file2 = await readCiRulesFile(files.ciRulesPath);
+  const { mesh } = await files.loadConfig();
+  const base2 = signedBase(file2, { signPub: device.keyring.signPub, device: device.id, mesh });
+  return { all: allRules(file2), ...base2 };
+}
+async function addRule(files, signer, added, say, code2 = decisionCode()) {
+  if (signer === void 0) {
+    await updateCiRules(files.ciRulesPath, files.env, (rules) => (roomFor(rules, added), [...rules, added]));
+    return void 0;
+  }
+  return await signedRuleChange(files, signer, { mesh: (await files.loadConfig()).mesh, verdict: "ci-allow", rule: added, code: code2 }, say);
+}
+function keptLine(kept, path2) {
+  return `The CI rules file is now in the 2.0 format, which 1.x cannot read. A copy of the 1.x file is kept at ${kept}; no client reads it. To go back to 1.x, move it to ${path2}: rules allowed since are not in it, and rules removed since are back in it.`;
+}
+async function removeRule(files, device, signer, rule, say, code2 = decisionCode()) {
+  const { mesh } = await files.loadConfig();
+  const o3 = { signPub: device.keyring.signPub, device: device.id, mesh };
+  if (signer !== void 0 && (await rulesNow(files, device)).signed.some((r6) => r6.id === rule.id)) {
+    await signedRuleChange(files, signer, { mesh, verdict: "ci-remove", ruleId: rule.id, code: code2 }, say);
+    return;
+  }
+  await updateCiRulesFile(files.ciRulesPath, files.env, (file2) => {
+    if (!allRules(file2).some((r6) => r6.id === rule.id)) throw new SetupError("that CI rule was removed meanwhile; nothing changed (wim ci list)");
+    return signer === void 0 ? { v: 1, rules: allRules(file2).filter((r6) => r6.id !== rule.id) } : withoutUnsigned(file2, o3, rule.id);
+  });
+}
+async function signedRuleChange(files, signer, req, say) {
+  say("Confirm it in the signer too: its dialog, or the terminal it runs in.");
+  say(`The signer shows the code ${req.code}: confirm only if it does.`);
+  const change = await signer(req);
+  const kept = await writeSignedChange(files.ciRulesPath, files.env, change);
+  if (kept !== void 0) say(keptLine(kept, files.ciRulesPath));
+  return kept;
+}
+async function allow(c5) {
+  requirePerson(c5.env, c5.io, `wim ci allow ${c5.positional.slice(1).join(" ")}`);
+  const rule = ruleFrom(c5);
+  const { device, files } = await c5.mesh();
+  const signer = await c5.signer();
+  const now = await allowBase(files, device, signer !== void 0);
+  roomFor(countedRules(now, signer !== void 0), rule, signer === void 0 ? [] : now.unsigned);
+  const pins = await publicIds(c5.io.fetch, rule.via, rule.repo);
+  const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c5.io.fetch) : "yes";
+  if (!await confirmTyped(c5.io, allowLines(rule, pins, patterns), "Allow it?")) return 1;
+  const added = checkRule({ ...rule, ...pins === void 0 ? {} : { pins } });
+  await addRule(files, viaSigner(signer), added, c5.io.out);
+  return allowed(c5, files, device, rule);
+}
+async function allowed(c5, files, device, rule) {
+  const { code: code2, mesh } = await recipient(files, device);
+  c5.io.out("Allowed. Sessions of this device that are running tell the relay now; others when they next start.");
+  c5.io.out(`Recipient code for the job (not a secret): ${code2}`);
+  if (rule.via === "github") {
+    c5.io.out("In the job: `permissions: id-token: write`, then `wim ci notify --recipient <code> --to <session> --text <text>`.");
+  } else {
+    c5.io.out(`In the job: \`id_tokens: { ${GITLAB_TOKEN_VAR}: { aud: ${gitlabAudience(mesh, device.id)} } }\` and a short \`timeout:\`, then \`wim ci notify --recipient <code> --to <session> --text <text>\`.`);
+  }
+  return 0;
+}
+var NOT_APPROVED = "not honoured: not approved in the signer";
+async function list2(c5) {
+  requirePerson(c5.env, c5.io, "wim ci list");
+  const { device, files } = await c5.mesh();
+  const signer = await c5.signer();
+  const file2 = await readCiRulesFile(files.ciRulesPath);
+  const h6 = honouredRules(file2, { signer: signer !== void 0, signPub: device.keyring.signPub, device: device.id, mesh: (await files.loadConfig()).mesh });
+  const rules = allRules(file2);
+  if (rules.length === 0) c5.io.out("No CI rules: this device takes no CI notices.");
+  rules.forEach((r6, i6) => c5.io.out(`${i6 + 1}  ${ruleLine(r6)}${h6.unhonoured.includes(r6) ? `  (${NOT_APPROVED}: wim ci approve ${i6 + 1})` : ""}`));
+  if (h6.why !== void 0) c5.io.out(`${h6.unhonoured.length} ${h6.unhonoured.length === 1 ? "rule is" : "rules are"} not honoured: ${h6.why}. \`wim ci approve <n>\` asks the signer to approve one again; \`wim ci remove <n>\` drops it.`);
+  c5.io.out(`Recipient code (not a secret): ${(await recipient(files, device)).code}`);
+  return 0;
+}
+async function ruleAt(c5, verb) {
+  const n3 = Number(c5.positional[1]);
+  if (!Number.isSafeInteger(n3) || n3 < 1 || c5.positional.length !== 2) throw new SetupError(`usage: wim ci ${verb} <n> (the number \`wim ci list\` shows)`);
+  const { device, files } = await c5.mesh();
+  const rules = await rulesNow(files, device);
+  const rule = rules.all[n3 - 1];
+  if (rule === void 0) throw new SetupError(`no CI rule ${n3} (wim ci list)`);
+  return { rule, device, files, rules };
+}
+async function remove2(c5) {
+  requirePerson(c5.env, c5.io, `wim ci remove ${c5.positional.slice(1).join(" ")}`);
+  const { rule, device, files } = await ruleAt(c5, "remove");
+  if (!await confirmTyped(c5.io, ["Removing this CI rule:", `  ${ruleLine(rule)}`, "Its notices are dropped from now on; held ones stay held."], "Remove it?")) return 1;
+  await removeRule(files, device, viaSigner(await c5.signer()), rule, c5.io.out);
+  c5.io.out("Removed. Sessions of this device that are running tell the relay now; others when they next start.");
+  return 0;
+}
+async function approveAgain(c5) {
+  requirePerson(c5.env, c5.io, `wim ci approve ${c5.positional.slice(1).join(" ")}`);
+  const signer = await c5.signer();
+  if (signer === void 0) throw new SetupError("this device's keys are not in the signer, so every CI rule counts already: nothing to approve (wim ci list)");
+  const { rule: was, device, files, rules } = await ruleAt(c5, "approve");
+  if (!rules.unsigned.includes(was)) throw new SetupError("that CI rule is approved in the signer already (wim ci list)");
+  const { pins: _old, ...terms } = was;
+  const rule = checkRule({ ...terms, id: ulid3(c5.io.now()) });
+  roomFor(rules.signed, rule, rules.unsigned);
+  const pins = await publicIds(c5.io.fetch, rule.via, rule.repo);
+  const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c5.io.fetch) : "yes";
+  if (!await confirmTyped(c5.io, allowLines(rule, pins, patterns), "Approve it again?")) return 1;
+  await addRule(files, viaSigner(signer), checkRule({ ...rule, ...pins === void 0 ? {} : { pins } }), c5.io.out);
+  return allowed(c5, files, device, rule);
+}
 
 // src/heldsets.ts
 function setKey(item, rules) {
@@ -133276,167 +134038,17 @@ var ForgottenList = class {
   }
 };
 
-// src/secretout.ts
-import { timingSafeEqual as timingSafeEqual5 } from "node:crypto";
-import { promises as fs10 } from "node:fs";
-import { createConnection as createConnection2, createServer as createServer3 } from "node:net";
-var AGENT_ENV_VARS = [
-  "CLAUDECODE",
-  "CLAUDE_CODE_ENTRYPOINT",
-  "CLAUDE_CODE_SESSION_ID",
-  "CLAUDE_CODE_MESSAGING_SOCKET",
-  "AI_AGENT",
-  "GEMINI_CLI",
-  "CURSOR_AGENT",
-  "CURSOR_TRACE_ID",
-  "OPENCODE",
-  "AIDER_MODEL",
-  "ANTIGRAVITY_AGENT",
-  "WIM_AGENT"
-];
-var AGENT_ENV_PREFIXES = ["CODEX_"];
-function agentEnv(env4) {
-  for (const k5 of AGENT_ENV_VARS) if (env4[k5] !== void 0 && env4[k5] !== "") return k5;
-  return Object.keys(env4).find((k5) => AGENT_ENV_PREFIXES.some((p3) => k5.startsWith(p3)) && env4[k5] !== "");
-}
-var AGENT_NAMES = {
-  CLAUDECODE: "Claude Code",
-  CLAUDE_CODE_ENTRYPOINT: "Claude Code",
-  CLAUDE_CODE_SESSION_ID: "Claude Code",
-  CLAUDE_CODE_MESSAGING_SOCKET: "Claude Code",
-  GEMINI_CLI: "Gemini CLI",
-  CURSOR_AGENT: "Cursor",
-  CURSOR_TRACE_ID: "Cursor",
-  OPENCODE: "opencode",
-  AIDER_MODEL: "Aider",
-  ANTIGRAVITY_AGENT: "Antigravity"
-};
-function notAPerson(env4, isTTY) {
-  const agent = agentEnv(env4);
-  if (agent !== void 0) {
-    const who = AGENT_NAMES[agent] ?? (agent.startsWith("CODEX_") ? "Codex" : "an AI agent");
-    return `${agent} is set: this shell belongs to ${who}`;
-  }
-  return isTTY ? void 0 : "this command's output is not an interactive terminal (it is piped or redirected)";
-}
-function personOnly(why, command5) {
-  return `${why}. Open a terminal yourself (VS Code: Terminal > New Terminal) and run \`${command5}\` there`;
-}
-function canShowSecret(env4, isTTY) {
-  return notAPerson(env4, isTTY) === void 0;
-}
-function canConfirm(env4, io) {
-  return cannotConfirm(env4, io) === void 0;
-}
-function cannotConfirm(env4, io) {
-  return notAPerson(env4, io.isTTY) ?? (io.inputIsTTY ? void 0 : "this command's input is not an interactive terminal (it is piped or redirected)");
-}
-function requirePerson(env4, io, command5) {
-  const why = cannotConfirm(env4, io);
-  if (why !== void 0) throw new SetupError(personOnly(why, command5));
-}
-async function confirmTyped(io, lines, question) {
-  for (const line of lines) io.out(line);
-  if (/^y(es)?$/i.test((await io.prompt(`${question} [y/N] `)).trim())) return true;
-  io.err("wim: nothing changed.");
-  return false;
-}
-var SHOW_WINDOW_MINUTES = LIMITS.recoveryShowWindowMs / 6e4;
-function showPaths(home2, platform2, kind = "recovery") {
-  const p3 = pathFor(platform2);
-  const socket = platform2 === "win32" ? `\\\\.\\pipe\\wim-${kind}-${b64u.encode(sha2562(utf8(home2))).slice(0, 16)}` : p3.join(home2, `${kind}.sock`);
-  return { socket, proof: p3.join(home2, `${kind}.proof`), what: `${kind} code` };
-}
-var PROOF_WAIT_MS = 5e3;
-var PROOF_LEN = 43;
-var PROOF_MAX = 128;
-function ignore2() {
-}
-var absent = () => void 0;
-async function removeOwnProof(path2, proof) {
-  if (await fs10.readFile(path2, "utf8").catch(absent) === proof) await fs10.rm(path2, { force: true });
-}
-async function holdForShow(paths, code2, o3) {
-  if (o3.platform !== "win32") await fs10.rm(paths.socket, { force: true });
-  const proof = b64u.encode(randomBytes2(32));
-  const expected = sha2562(utf8(proof));
-  const sockets = /* @__PURE__ */ new Set();
-  const server = createServer3((socket) => {
-    sockets.add(socket);
-    socket.once("close", () => sockets.delete(socket));
-    socket.on("error", ignore2);
-    socket.setTimeout(o3.proofWaitMs ?? PROOF_WAIT_MS, () => socket.destroy());
-    socket.setEncoding("utf8");
-    let line = "";
-    socket.on("data", (d5) => {
-      line += d5;
-      const end2 = line.indexOf("\n");
-      if (end2 === -1) {
-        if (line.length > PROOF_MAX) socket.destroy();
-        return;
-      }
-      if (timingSafeEqual5(sha2562(utf8(line.slice(0, end2))), expected)) server.emit("proved", socket);
-      else socket.destroy();
-    });
-  });
-  await new Promise((resolve6, reject) => {
-    server.on("error", reject);
-    server.listen(paths.socket, resolve6);
-  });
-  const partial2 = `${paths.proof}.${b64u.encode(randomBytes2(6))}.tmp`;
-  try {
-    await fs10.rm(paths.proof, { force: true });
-    await fs10.writeFile(partial2, proof, { mode: 384, flag: "wx" });
-    await fs10.rename(partial2, paths.proof);
-  } catch (error64) {
-    await new Promise((r6) => server.close(r6));
-    await fs10.rm(partial2, { force: true }).catch(() => void 0);
-    throw error64;
-  }
-  return new Promise((resolve6) => {
-    const timer = setTimeout(() => finish(false), o3.ms);
-    const onAbort = () => finish(false);
-    function finish(handed) {
-      clearTimeout(timer);
-      o3.signal.removeEventListener("abort", onAbort);
-      server.removeAllListeners("proved");
-      const closed = new Promise((r6) => server.close(r6));
-      for (const s3 of sockets) s3.destroy();
-      void Promise.all([closed, removeOwnProof(paths.proof, proof)]).then(() => resolve6(handed));
-    }
-    server.once("proved", (socket) => {
-      sockets.delete(socket);
-      socket.end(`${code2}
-`);
-      finish(true);
-    });
-    if (o3.signal.aborted) finish(false);
-    else o3.signal.addEventListener("abort", onAbort, { once: true });
-    (o3.onListening ?? ignore2)();
-  });
-}
-async function fetchHeldCode(paths) {
-  const none = `no ${paths.what} is waiting (it is offered for at most ${SHOW_WINDOW_MINUTES} minutes after it is made)`;
-  const proof = await fs10.readFile(paths.proof, "utf8").catch(absent);
-  if (proof === void 0 || proof.length < PROOF_LEN) throw new Error(none);
-  return new Promise((resolve6, reject) => {
-    let text2 = "";
-    const socket = createConnection2(paths.socket);
-    socket.setEncoding("utf8");
-    socket.on("data", (d5) => text2 += d5);
-    socket.once("error", () => reject(new Error(none)));
-    socket.once("end", () => text2.trim() === "" ? reject(new Error(`no ${paths.what} is waiting`)) : resolve6(text2.trim()));
-    socket.write(`${proof}
-`);
-  });
-}
-
 // src/events.ts
 var EVENTS_VERSION = 1;
 var FOLLOW_READ_MAX = 1024 * 1024;
 var TIE_SLACK = 16;
 var READ_FLAGS = constants3.O_RDONLY | noFollow(constants3);
 var openHistory = (path2) => openNoFollow(path2, READ_FLAGS);
+var CI_PREVIEWS_MAX = 16;
+var CI_PREVIEW_TTL_MS = 10 * 6e4;
+function ciDigest(rule, lines) {
+  return b64u.encode(sha2562(canonBytes({ rule, lines })));
+}
 var Request3 = external_exports.object({ v: external_exports.literal(EVENTS_VERSION), id: external_exports.string().min(1).max(200), op: external_exports.string(), args: external_exports.record(external_exports.string(), external_exports.unknown()).optional() });
 var To = external_exports.union([external_exports.string().min(1), external_exports.array(external_exports.string().min(1)).min(1)]);
 var Args = {
@@ -133454,6 +134066,24 @@ var Args = {
   resume: external_exports.object({ peer: external_exports.string(), code: external_exports.string().regex(CODE_RE).optional() }),
   invite: external_exports.object({ exp: external_exports.number().int().min(6e4).max(LIMITS.inviteMaxTtlMs).optional(), own: external_exports.boolean().optional() }),
   admit: external_exports.object({ device: external_exports.string(), code: external_exports.string().min(1).max(64) }),
+  // CI rules (SPEC section 18): the person's, as `wim ci` is. `ci-preview` builds a rule from the
+  // fields `wim ci allow` takes (or from an unapproved rule, `from`), and says what allowing it
+  // means; `ci-allow` allows exactly that rule, bound to that text by `digest`.
+  "ci-list": external_exports.object({}),
+  "ci-preview": external_exports.object({
+    via: external_exports.enum(["github", "gitlab"]).optional(),
+    repo: external_exports.string().min(1).max(600).optional(),
+    ref: external_exports.string().min(1).max(400).optional(),
+    tag: external_exports.string().min(1).max(400).optional(),
+    workflow: external_exports.string().min(1).max(220).optional(),
+    events: external_exports.array(external_exports.string().min(1).max(64)).min(1).max(16).optional(),
+    environment: external_exports.string().min(1).max(255).optional(),
+    hold: external_exports.boolean().optional(),
+    unprotected: external_exports.boolean().optional(),
+    from: external_exports.string().optional()
+  }),
+  "ci-allow": external_exports.object({ rule: external_exports.record(external_exports.string(), external_exports.unknown()), digest: external_exports.string().regex(/^[A-Za-z0-9_-]{43}$/), code: external_exports.string().regex(CODE_RE).optional() }),
+  "ci-remove": external_exports.object({ id: external_exports.string(), code: external_exports.string().regex(CODE_RE).optional() }),
   "forget-session": external_exports.object({ address: external_exports.string().min(1).max(200) }),
   "forget-device": external_exports.object({ device: external_exports.string().min(1).max(200) }),
   unforget: external_exports.object({ address: external_exports.string().min(1).max(200).optional(), device: external_exports.string().min(1).max(200).optional() })
@@ -133572,6 +134202,36 @@ async function runEvents(d5) {
     if (verdict !== "resume" && !ids.some((id3) => held3.has(id3))) throw new RequestError("not_found", `no held message ${ids[0]}`);
     const shown3 = code2 ?? decisionCode();
     return ask3(() => decisionsFor((chunk) => decide2({ mesh: s3.config.mesh, verdict, ids: chunk, code: shown3, ...peer === void 0 ? {} : { peer } }, stopping.signal), ids));
+  }
+  const previews = /* @__PURE__ */ new Map();
+  function ciSigner(ask3) {
+    if (d5.device.keyring.kind !== "signer") return void 0;
+    const change = d5.ciChange;
+    if (change === void 0) throw new RequestError("needs_signer", `${CI_NEEDS_SIGNER}, and this process cannot ask it`);
+    return (req) => ask3(() => change(req, stopping.signal));
+  }
+  async function previewRule(i6, signer) {
+    if (i6.from !== void 0) {
+      const was = signer && isCiRuleId(i6.from) ? (await rulesNow(d5.mesh, d5.device)).unsigned.find((r6) => r6.id === i6.from) : void 0;
+      if (was === void 0) throw new RequestError("not_found", "no CI rule waiting for the signer's approval has that id");
+      const { pins: _pins, ...terms } = was;
+      try {
+        return checkRule({ ...terms, id: ulid3(d5.now()) });
+      } catch (e6) {
+        throw new RequestError("input", e6.message);
+      }
+    }
+    if (i6.via === void 0 || i6.repo === void 0) throw new RequestError("input", "ci-preview takes via and repo, or from");
+    const flags = /* @__PURE__ */ new Map();
+    for (const k5 of ["ref", "tag", "workflow", "environment"]) if (i6[k5] !== void 0) flags.set(k5, i6[k5]);
+    if (i6.events !== void 0) flags.set("event", i6.events.join(","));
+    if (i6.hold === true) flags.set("hold", true);
+    if (i6.unprotected === true) flags.set("unprotected", true);
+    try {
+      return ruleOf(i6.via, i6.repo, flags, d5.now());
+    } catch (e6) {
+      throw new RequestError("input", e6.message);
+    }
   }
   async function decideOne2(id3, verdict, decision) {
     const mine = await s3.held.get(id3) !== void 0;
@@ -133701,7 +134361,7 @@ async function runEvents(d5) {
   async function drainRotated(files, was, sid) {
     for (const name of await fs11.readdir(files.dir)) {
       if (!/^history-[0-9A-Z]{26}\.jsonl$/.test(name)) continue;
-      const handle2 = await openHistory(join21(files.dir, name));
+      const handle2 = await openHistory(join22(files.dir, name));
       if (handle2 === void 0) continue;
       try {
         const st = await handle2.stat({ bigint: true });
@@ -133837,6 +134497,52 @@ async function runEvents(d5) {
         }
         return { released };
       }
+      case "ci-list": {
+        personOnly2(d5.agent, "listing the CI rules");
+        const file2 = await readCiRulesFile(d5.mesh.ciRulesPath);
+        const signer = d5.device.keyring.kind === "signer";
+        const h6 = honouredRules(file2, { signer, signPub: d5.device.keyring.signPub, device: d5.device.id, mesh: s3.config.mesh });
+        const rules = allRules(file2).map((r6) => ({ id: r6.id, via: r6.via, repo: r6.repo, ref: r6.ref, line: ruleLine(r6), honoured: h6.honoured.includes(r6) }));
+        return { signer, rules, ...h6.why === void 0 ? {} : { why: h6.why }, recipient: (await recipient(d5.mesh, d5.device)).code };
+      }
+      case "ci-preview": {
+        personOnly2(d5.agent, "allowing a CI sender");
+        const signer = d5.device.keyring.kind === "signer";
+        const base2 = await previewRule(a5, signer);
+        const now = await allowBase(d5.mesh, d5.device, signer);
+        try {
+          roomFor(countedRules(now, signer), base2, signer ? now.unsigned : []);
+        } catch (e6) {
+          throw new RequestError("refused", e6.message);
+        }
+        const pins = await publicIds(d5.fetch, base2.via, base2.repo);
+        const patterns = base2.via === "github" && isCiRefPattern(base2.ref) ? await relayTakesPatterns(d5.mesh, d5.fetch) : "yes";
+        const lines2 = allowLines(base2, pins, patterns);
+        const rule = checkRule({ ...base2, ...pins === void 0 ? {} : { pins } });
+        const digest2 = ciDigest(rule, lines2);
+        previews.set(digest2, { rule, at: d5.now() });
+        if (previews.size > CI_PREVIEWS_MAX) previews.delete(previews.keys().next().value);
+        return { rule, lines: lines2, digest: digest2, signer };
+      }
+      case "ci-allow": {
+        personOnly2(d5.agent, "allowing a CI sender");
+        const i6 = a5;
+        const shown3 = previews.get(i6.digest);
+        if (shown3 === void 0 || d5.now() - shown3.at > CI_PREVIEW_TTL_MS || stableJson(shown3.rule) !== stableJson(i6.rule)) {
+          throw new RequestError("stale", "this is not the rule last shown with that text, or it was shown too long ago: nothing changed; preview it again");
+        }
+        previews.delete(i6.digest);
+        const kept = await addRule(d5.mesh, ciSigner(ask3), shown3.rule, () => void 0, i6.code ?? decisionCode());
+        return { id: shown3.rule.id, ...kept === void 0 ? {} : { kept, line: keptLine(kept, d5.mesh.ciRulesPath) } };
+      }
+      case "ci-remove": {
+        personOnly2(d5.agent, "removing a CI rule");
+        const i6 = a5;
+        const rule = isCiRuleId(i6.id) ? (await rulesNow(d5.mesh, d5.device)).all.find((r6) => r6.id === i6.id) : void 0;
+        if (rule === void 0) throw new RequestError("not_found", "no CI rule with that id");
+        await removeRule(d5.mesh, d5.device, ciSigner(ask3), rule, () => void 0, i6.code ?? decisionCode());
+        return { removed: rule.id };
+      }
       case "invite": {
         personOnly2(d5.agent, "inviting a device");
         const i6 = a5;
@@ -133912,6 +134618,9 @@ async function runEvents(d5) {
     device: { name: d5.device.name, id: d5.device.id },
     // Where the device keys are: in this process (`local`), or in the signer (`signer`).
     keys: d5.device.keyring.kind,
+    // The agent variable this process inherited, if any: then every decision of the person's is
+    // refused here, and a UI says so.
+    ...d5.agent === void 0 ? {} : { agent: d5.agent },
     session: s3.address,
     relay: relayHost(s3.config.relay),
     mesh: `${s3.config.mesh.slice(0, 4)}\u2026`
@@ -134052,7 +134761,7 @@ async function runSetupEvents(d5) {
       throw error64;
     }
   }
-  async function join32(a5) {
+  async function join33(a5) {
     personOnly2(d5.agent, "joining a mesh");
     if (joining || creating) throw new RequestError("busy", joining ? "a join is already waiting for an admin" : "a mesh is being created on this device");
     joining = true;
@@ -134123,7 +134832,7 @@ async function runSetupEvents(d5) {
       if (op2 !== "join" && op2 !== "create") throw new RequestError("setup", "this device is in no mesh yet: create or join one first");
       const args = (op2 === "join" ? SetupArgs : CreateArgs).safeParse(req.data.args ?? {});
       if (!args.success) throw new RequestError("input", args.error.issues.map((i6) => `${i6.path.join(".")}: ${i6.message}`).join("; "));
-      const answer = op2 === "join" ? join32(args.data) : making = create2(args.data);
+      const answer = op2 === "join" ? join33(args.data) : making = create2(args.data);
       emit("response", { id: id3, ok: true, result: await answer });
     } catch (error64) {
       const code2 = error64 instanceof RequestError ? error64.code : "error";
@@ -135902,7 +136611,7 @@ var Server = class extends Protocol {
 };
 
 // src/mcp.ts
-import { join as join24 } from "node:path";
+import { join as join25 } from "node:path";
 
 // src/ancestry.ts
 import { execFile } from "node:child_process";
@@ -136016,10 +136725,10 @@ function realSignerChecks(d5, rdev0) {
 }
 
 // src/hook.ts
-import { join as join23 } from "node:path";
+import { join as join24 } from "node:path";
 
 // src/wake.ts
-import { join as join22 } from "node:path";
+import { join as join23 } from "node:path";
 var ANNOUNCED_FILE = "hook-announced.json";
 var ANNOUNCED_TTL_MS = 7 * 24 * 3600 * 1e3;
 var ANNOUNCED_MAX = 64;
@@ -136049,7 +136758,7 @@ async function waitingIn(mesh, files, env4, now) {
 }
 var NOTHING_NEW = "nothing new since the last announcement";
 async function announce(files, sessionKey, newest, now, env4) {
-  const path2 = join22(files.dir, ANNOUNCED_FILE);
+  const path2 = join23(files.dir, ANNOUNCED_FILE);
   const id3 = b64u.encode(sha2562(utf8(sessionKey))).slice(0, 22);
   return withLock(`${path2}.lock`, async () => {
     const raw = await readJson(path2).catch(() => void 0);
@@ -136209,13 +136918,13 @@ async function settle2(at, why, now) {
   );
 }
 async function writePointer(dir, pid, chain2, env4) {
-  await writeJson(join23(dir, POINTER_FILE), { v: 1, pid, chain: chain2 }, env4);
+  await writeJson(join24(dir, POINTER_FILE), { v: 1, pid, chain: chain2 }, env4);
 }
 async function removePointer(dir, env4) {
-  await tryRemove(join23(dir, POINTER_FILE), env4).catch(() => void 0);
+  await tryRemove(join24(dir, POINTER_FILE), env4).catch(() => void 0);
 }
 async function readPointer(dir) {
-  const raw = await readJson(join23(dir, POINTER_FILE)).catch(() => void 0);
+  const raw = await readJson(join24(dir, POINTER_FILE)).catch(() => void 0);
   const chain2 = parseChain(raw?.chain);
   return raw?.v === 1 && Number.isSafeInteger(raw.pid) && chain2 !== void 0 && chain2.length > 0 ? { pid: raw.pid, chain: chain2 } : void 0;
 }
@@ -136478,7 +137187,7 @@ var WimMcp = class {
   }
   /** Writes the link file a pending handshake waits on: the link, or the problem that stands. */
   async writeLinkFile(body2) {
-    await ensureDir(join24(this.pending.file, ".."));
+    await ensureDir(join25(this.pending.file, ".."));
     await writeJson(this.pending.file, body2, this.sessionOpts?.env ?? LOCAL_FS);
   }
   async openWith(key3) {
@@ -136606,7 +137315,7 @@ var WimMcp = class {
     } catch (error64) {
       if (this.retry === void 0 || this.o.stateDir === void 0) throw error64;
       this.token ??= b64u.encode(randomBytes2(32));
-      this.pending ??= { claudeSessionId: input2.claudeSessionId, file: join24(this.o.stateDir.path, "links", `${b64u.encode(randomBytes2(12))}.json`) };
+      this.pending ??= { claudeSessionId: input2.claudeSessionId, file: join25(this.o.stateDir.path, "links", `${b64u.encode(randomBytes2(12))}.json`) };
       return json3({ pending: true, problem: error64.message, link: this.pending.file, token: this.token });
     }
     this.token ??= b64u.encode(randomBytes2(32));
@@ -136797,7 +137506,7 @@ var WimMcp = class {
 
 // src/notify.ts
 import { execFile as execFile2 } from "node:child_process";
-import { join as join25 } from "node:path";
+import { join as join26 } from "node:path";
 var CommandNotifier = class {
   last = Number.NEGATIVE_INFINITY;
   command;
@@ -136830,86 +137539,18 @@ function quiet(n3, log3) {
   return { notify: (text2) => n3.notify(text2).catch((e6) => log3(`wim: notification failed: ${e6.message}`)) };
 }
 async function loadNotifier(home2, now = Date.now) {
-  const raw = await readJson(join25(home2, "notify.json"));
+  const raw = await readJson(join26(home2, "notify.json"));
   if (raw === void 0) return void 0;
   if (raw.provider !== "command" || !Array.isArray(raw.command)) throw new Error('notify.json: provider must be "command" with a command list');
   return new CommandNotifier(raw.command, raw.minIntervalMs ?? 6e4, now);
 }
 
-// src/relayinfo.ts
-import { request } from "node:https";
-import { isIP as isIP5 } from "node:net";
-import * as tls2 from "node:tls";
-import { urlToHttpOptions } from "node:url";
-var InfoSchema = relayInfoSchema;
-var INFO_MAX_BYTES = 16 * 1024;
-function infoUrl(relay) {
-  return `${relay.replace(/^ws/, "http")}/v1/info`;
-}
-function pinnedFetcher(pin, connect3 = tls2.connect) {
-  return (url2, init3) => new Promise((resolve6, reject) => {
-    const target = urlToHttpOptions(new URL(url2));
-    const servername = isIP5(target.hostname) === 0 ? target.hostname : "";
-    const options = { ...target, servername, headers: init3.headers, signal: init3.signal, createConnection: pinnedConnect(pin, connect3) };
-    const req = request(
-      options,
-      (res) => {
-        const chunks = [];
-        let size = 0;
-        res.on("data", (chunk) => {
-          chunks.push(chunk);
-          size += chunk.length;
-          if (size > INFO_MAX_BYTES) {
-            reject(new Error("the info answer is too large"));
-            res.destroy();
-          }
-        });
-        res.on("close", () => resolve6({ status: res.statusCode, text: async () => Buffer.concat(chunks).toString("utf8") }));
-      }
-    );
-    req.on("error", reject);
-    req.end();
-  });
-}
-async function fetchRelayInfo(relay, fetcher, opts = {}) {
-  if (!isRelayUrl(relay)) return void 0;
-  const get2 = opts.tlsPin === void 0 ? fetcher : pinnedFetcher(opts.tlsPin);
-  try {
-    const res = await get2(infoUrl(relay), { signal: AbortSignal.timeout(opts.timeoutMs ?? 5e3), redirect: "error", headers: { accept: "application/json" } });
-    if (res.status !== 200) return void 0;
-    const body2 = await res.text();
-    if (body2.length > INFO_MAX_BYTES) return void 0;
-    const parsed2 = InfoSchema.safeParse(JSON.parse(body2));
-    return parsed2.success ? parsed2.data : void 0;
-  } catch {
-    return void 0;
-  }
-}
-var MiB2 = 1024 * 1024;
-function bytes(n3) {
-  return n3 % MiB2 === 0 ? `${n3 / MiB2} MiB` : `${n3} bytes`;
-}
-function describeInfo(info2) {
-  const mode = { open: "creates meshes for anyone", key: "creates meshes only with an operator key", closed: "is not accepting new meshes" }[info2.create];
-  const l3 = info2.limits;
-  const limits = [
-    l3.max_meshes === null ? "no cap on the number of meshes" : `at most ${l3.max_meshes} meshes`,
-    l3.idle_mesh_days === null ? "idle meshes are kept" : `a mesh idle for ${l3.idle_mesh_days} days may be removed`,
-    `${bytes(l3.blob_bytes_per_mesh_per_day)} of files per mesh per day`
-  ];
-  return [
-    `the relay ${mode}`,
-    `relay limits: ${limits.join("; ")}`,
-    ...info2.offer === null ? [] : [`relay offer (the relay's own words, not checked): "${relayText(info2.offer)}"`]
-  ];
-}
-
 // src/agentcli.ts
 import { spawn as nodeSpawn2 } from "node:child_process";
-import { join as join26 } from "node:path";
+import { join as join27 } from "node:path";
 
 // src/agent.ts
-import { createPrivateKey, sign as edSign2 } from "node:crypto";
+import { createPrivateKey, sign as edSign3 } from "node:crypto";
 import { promises as fs13 } from "node:fs";
 import { createConnection as createConnection3, createServer as createServer4 } from "node:net";
 var AgentError = class extends Error {
@@ -136987,9 +137628,14 @@ var ARGS = {
   adopt: external_exports.strictObject({ prekey: prekeySchema, secret: bytes2(32) }),
   decide: external_exports.strictObject({
     mesh: boxArgs.mesh,
-    verdict: external_exports.enum(["approve", "refuse", "resume"]),
+    // `ci-allow` and `ci-remove` change this device's CI rules: no held ids, a rule or a rule id.
+    verdict: external_exports.enum(["approve", "refuse", "resume", "ci-allow", "ci-remove"]),
     ids: external_exports.array(external_exports.string().refine(isUlid, "expected a held id")).max(MAX_DECISION_IDS),
     peer: external_exports.string().min(1).max(200).optional(),
+    rule: external_exports.record(external_exports.string(), external_exports.unknown()).optional(),
+    ruleId: external_exports.string().refine(isUlid, "expected a rule id").optional(),
+    // An approve that also pins the ids its CI notices carry into their rules (`wim held approve`).
+    pin: external_exports.literal(true).optional(),
     code: external_exports.string().regex(CODE_RE, "expected the six-digit code the asking process shows")
   }),
   lock: external_exports.strictObject({}),
@@ -137069,7 +137715,7 @@ var Signer = class {
     const key3 = runKey();
     const now = this.o.now();
     const body2 = { pub: b64u.encode(key3.pub), locked, issued: now, expires: now + RUN_LIFETIME_MS, pid: this.o.pid };
-    this.run = { privateKey: key3.privateKey, body: body2, sig: b64u.encode(edSign2(null, certBytes(body2), signKey)) };
+    this.run = { privateKey: key3.privateKey, body: body2, sig: b64u.encode(edSign3(null, certBytes(body2), signKey)) };
   }
   /**
    * An unlocked signer issues a new run key when its certificate is half spent, or was issued
@@ -137157,6 +137803,7 @@ var Signer = class {
     if (wait > 0) throw new AgentError("refused", `you declined a decision in the signer just now: it takes the next one in ${Math.ceil(wait / 1e3)} s`);
     this.deciding = true;
     try {
+      if (req.verdict === "ci-allow" || req.verdict === "ci-remove") return await this.ciChange(req, desk2, gone);
       const peer = req.verdict === "resume" ? await this.resumed(desk2, req.mesh, req.peer) : void 0;
       const items = (await desk2.read(req.mesh, req.ids)).filter((c5) => req.ids.includes(c5.item.id) && heldItemSchema.safeParse(c5.item).success);
       const shown3 = /* @__PURE__ */ new Map();
@@ -137176,18 +137823,116 @@ var Signer = class {
       }
       if (signed.length > MAX_DECISION_ITEMS) throw new AgentError("refused", `these ids are held in ${signed.length} copies, more than one decision takes (${MAX_DECISION_ITEMS}): ask for fewer at once`);
       if (items.length === 0 && req.verdict !== "resume") throw new AgentError("refused", "none of these ids is held on this device");
-      const yes4 = await desk2.confirm(decisionView(req, items, peer), gone);
-      if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
-      this.declined = yes4 ? { until: 0, ms: 0 } : this.nextBackoff();
-      if (!yes4) throw new AgentError("refused", "you declined it in the signer: nothing changed");
-      const signKey = this.signKey;
-      if (signKey === void 0) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
+      const pins = req.verdict === "approve" && req.pin === true ? await this.pinsOf(desk2, req.mesh, items) : void 0;
+      const verdict = req.verdict;
+      const signKey = await this.ask(desk2, [...decisionView({ ...req, verdict }, items, peer), ...pins?.lines ?? []], gone);
       const at = this.o.now();
-      const body2 = { v: 1, device: this.file.id, mesh: req.mesh, verdict: req.verdict, ...req.peer === void 0 ? {} : { peer: req.peer }, items: signed, at, n: ulid3(at) };
-      return { decision: signDecision(body2, signKey) };
+      const body2 = { v: 1, device: this.file.id, mesh: req.mesh, verdict, ...req.peer === void 0 ? {} : { peer: req.peer }, items: signed, at, n: ulid3(at) };
+      return { decision: signDecision(body2, signKey), ...pins === void 0 ? {} : { rules: this.signRules(pins.base, pins.rules, req.mesh, at) } };
     } finally {
       this.deciding = false;
     }
+  }
+  /**
+   * Asks the person, then hands back the key to sign with: throws when they declined (the next ask
+   * then waits a while), when the asker went away, or when the signer was locked meanwhile.
+   */
+  async ask(desk2, lines, gone) {
+    const yes4 = await desk2.confirm(lines, gone);
+    if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
+    this.declined = yes4 ? { until: 0, ms: 0 } : this.nextBackoff();
+    if (!yes4) throw new AgentError("refused", "you declined it in the signer: nothing changed");
+    const signKey = this.signKey;
+    if (signKey === void 0) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
+    return signKey;
+  }
+  /** The mesh's CI rules as the signer reads them itself: its signed set, the rest, and the text's digest. */
+  async rulesBase(desk2, mesh) {
+    const text2 = await desk2.rules(mesh);
+    const digest2 = rulesTextDigest(text2);
+    try {
+      return { ...signedBase(parseCiRulesFile("ci-rules.json", text2), { signPub: b64u.decode(this.file.signPub), device: this.file.id, mesh }), digest: digest2, damaged: false };
+    } catch {
+      return { signed: [], unsigned: [], digest: digest2, damaged: true };
+    }
+  }
+  /** A signed rule set and the file it goes in, to be written only over the text read (`base`). */
+  signRules(base2, rules, mesh, at) {
+    const signed = signCiRules({ device: this.file.id, mesh, at, n: ulid3(at), rules }, this.signKey);
+    return { file: nextSignedFile(signed, base2.unsigned), base: base2.digest };
+  }
+  /**
+   * For an approve that pins (`pin`): the signed rules with the ids pinned that the held CI notices
+   * among `items` carry, and what the person is shown of it. Refused when none pins anything, when a
+   * notice's rule is not in the signed set (a session here would not have taken it under that
+   * rule), or is pinned to other ids.
+   */
+  async pinsOf(desk2, mesh, items) {
+    const pinning = items.filter((c5) => c5.item.ci?.pins !== void 0);
+    if (pinning.length === 0) throw new AgentError("refused", "none of these held messages pins a CI rule's ids: nothing was signed");
+    const base2 = await this.rulesBase(desk2, mesh);
+    let rules = base2.signed;
+    const lines = [];
+    for (const { item } of pinning) {
+      const ci = item.ci;
+      try {
+        rules = pinRule(rules, ci.rule, ci.pins);
+      } catch (e6) {
+        throw new AgentError("refused", `held CI notice ${item.id}: ${e6.message}: nothing was signed`);
+      }
+      const rule = rules.find((r6) => r6.id === ci.rule);
+      lines.push(`Approving ${item.id} also pins the repository ids of this CI rule, so only that repository can send under it from then on:`, `  ${sanitizeForDisplay(ruleLine(rule))}`);
+    }
+    return { base: base2, rules, lines };
+  }
+  /**
+   * A change to the device's CI rules (`ci-allow`, `ci-remove`), signed only once the person
+   * confirmed it here: the signer reads the rules file itself, starts from the rules it signed
+   * before (none when the file is unsigned or its signature fails), and shows the rule in its own
+   * words, never text the asking process sent. Rules the file holds unsigned stay unsigned unless
+   * the one allowed has their terms (the person approves it again).
+   */
+  async ciChange(req, desk2, gone) {
+    const base2 = await this.rulesBase(desk2, req.mesh);
+    const head = [
+      "worldinmotion signer: a process on this computer asks you to change this device's CI rules.",
+      `Code ${req.code}: confirm only if you just asked for this yourself (wim ci, VS Code) and it showed you this code. If not, choose Cancel.`
+    ];
+    let rules;
+    let lines;
+    if (req.verdict === "ci-allow") {
+      if (req.rule === void 0) throw new AgentError("bad_request", "decide: a ci-allow names its rule");
+      let rule;
+      try {
+        rule = checkRule(req.rule);
+      } catch (e6) {
+        throw new AgentError("bad_request", `decide: ${e6.message}`);
+      }
+      if (rulesAfterAllow(base2.signed, base2.unsigned, rule) > CI_RULES_MAX) throw new AgentError("refused", `this device already has ${CI_RULES_MAX} CI rules, approved here or not: remove one first`);
+      if (base2.signed.some((r6) => ruleKey(r6) === ruleKey(rule))) throw new AgentError("refused", "this CI rule is already allowed: nothing to sign");
+      if ([...base2.signed, ...base2.unsigned].some((r6) => r6.id === rule.id)) throw new AgentError("refused", "a CI rule in the file already has this rule's id: nothing to sign");
+      const again = base2.unsigned.some((r6) => ruleKey(r6) === ruleKey(rule));
+      const others = base2.unsigned.filter((r6) => ruleKey(r6) !== ruleKey(rule)).length;
+      rules = [...base2.signed, rule];
+      lines = [
+        ...head,
+        again ? "Approve again a CI rule that is in the file without your approval here, so sessions honour it:" : "Allow CI notices to this device under this rule:",
+        `  ${sanitizeForDisplay(ruleLine(rule))}`,
+        "Then any job that matches it (and anything that job runs) can send your sessions information-only notices. They never assign work and never wake a session.",
+        ...patternLines(rule),
+        ...rule.via === "github" && rule.events?.some((e6) => e6 === "pull_request_target" || e6 === "workflow_run") === true ? ["This rule names pull_request_target or workflow_run: a pull request from a fork can steer those runs."] : [],
+        ...base2.damaged ? ["The CI rules file is damaged: confirming replaces it with the rules you approved here."] : [],
+        ...others === 0 ? [] : [`${others} other CI ${others === 1 ? "rule is" : "rules are"} in the file without your approval here: ${others === 1 ? "it stays" : "they stay"} unused, and this does not approve ${others === 1 ? "it" : "them"}.`],
+        `mesh ${req.mesh}`
+      ];
+    } else {
+      const rule = base2.signed.find((r6) => r6.id === req.ruleId);
+      if (rule === void 0) throw new AgentError("refused", "no CI rule you approved here has that id: nothing to sign");
+      rules = base2.signed.filter((r6) => r6.id !== req.ruleId);
+      lines = [...head, "Remove this CI rule:", `  ${sanitizeForDisplay(ruleLine(rule))}`, "Its notices are dropped from now on; held ones stay held.", `mesh ${req.mesh}`];
+    }
+    await this.ask(desk2, lines, gone);
+    return { rules: this.signRules(base2, rules, req.mesh, this.o.now()) };
   }
   /** The wait after one more decline: firstMs, then doubling, at most maxMs. */
   nextBackoff() {
@@ -137217,7 +137962,7 @@ var Signer = class {
     const mine = ephemeral();
     const transcript = helloTranscript(nonce, clientPub, mine.pub, info2);
     const channel = channelFor("signer", mine.privateKey, clientPub, transcript);
-    return { ...info2, epub: b64u.encode(mine.pub), cert: { ...this.run.body, sig: this.run.sig }, proof: b64u.encode(edSign2(null, transcript, this.run.privateKey)), [CHANNEL]: channel };
+    return { ...info2, epub: b64u.encode(mine.pub), cert: { ...this.run.body, sig: this.run.sig }, proof: b64u.encode(edSign3(null, transcript, this.run.privateKey)), [CHANNEL]: channel };
   }
   keyOp(op2, a5, k5, signKey, entry) {
     const me = this.file.id;
@@ -137240,7 +137985,7 @@ var Signer = class {
         const { sig: _sig, ...rest } = obj;
         const message4 = Buffer.concat([Buffer.from(`wim/1 ${type}
 `, "utf8"), canonBytes(rest)]);
-        return { sig: b64u.encode(edSign2(null, message4, signKey)) };
+        return { sig: b64u.encode(edSign3(null, message4, signKey)) };
       }
       case "seal": {
         const req = a5;
@@ -137461,11 +138206,11 @@ var AgentServer = class {
 // src/autostart.ts
 import { spawn as nodeSpawn } from "node:child_process";
 import { promises as fs14 } from "node:fs";
-import { dirname as dirname11 } from "node:path";
+import { dirname as dirname12 } from "node:path";
 function realToolTrust(platform2, stat4 = fs14.stat) {
   return async (path2) => {
     if (platform2 === "win32") return "ok";
-    for (const p3 of [path2, dirname11(path2)]) {
+    for (const p3 of [path2, dirname12(path2)]) {
       let st;
       try {
         st = await stat4(p3);
@@ -138027,6 +138772,7 @@ function desk(ctx) {
     const rows = await listAllHeld(new MeshFiles(ctx.home.meshDir(mesh), fsEnv), fsEnv);
     return rows.filter((r6) => ids.includes(r6.id)).map(({ sid: _sid, session, ...item }) => ({ item, session }));
   };
+  const rules = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).ciRulesPath);
   const device = async (mesh, name) => {
     const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => void 0);
     return book?.current.devices.find((d5) => d5.name === name)?.id;
@@ -138035,6 +138781,7 @@ function desk(ctx) {
   if (agent !== void 0) {
     return {
       read,
+      rules,
       device,
       confirm: {
         cannot: `${agent} was set where this signer started, so it runs in an agent's environment and cannot tell you from the agent: a decision on held messages needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`
@@ -138052,6 +138799,7 @@ function desk(ctx) {
     let stale;
     return {
       read,
+      rules,
       device,
       confirm: async (lines, gone) => {
         await guard(true);
@@ -138070,9 +138818,10 @@ function desk(ctx) {
     };
   }
   const p3 = ctx.io.programs;
-  if (p3 === void 0) return { read, device, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
+  if (p3 === void 0) return { read, rules, device, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
   return {
     read,
+    rules,
     device,
     confirm: async (lines, gone) => {
       await guard(false);
@@ -138207,7 +138956,7 @@ async function unlock(ctx) {
 }
 async function eachPrekeyFile(home2, rewrite) {
   for (const mesh of await home2.meshIds()) {
-    const path2 = join26(home2.meshDir(mesh), "prekeys.json");
+    const path2 = join27(home2.meshDir(mesh), "prekeys.json");
     await withLock(`${path2}.lock`, async () => {
       const raw = await readJson(path2).catch(() => void 0);
       if (raw?.v !== 1 || !Array.isArray(raw.keys)) return;
@@ -138339,286 +139088,6 @@ async function storeInKeyring(ctx, o3, file2) {
   ctx.io.out("Stored the passphrase in the keyring.");
 }
 
-// src/cisend.ts
-var GITLAB_TOKEN_VAR = "WIM_CI_ID_TOKEN";
-var RECIPIENT_VAR = "WIM_CI_RECIPIENT";
-var NotSent = class extends Error {
-};
-var notSent = (why) => {
-  throw new NotSent(why);
-};
-var SENT_LINES = {
-  routed: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}, delivered now.` }),
-  queued: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}, queued (it is offline now; kept up to 24 hours).` }),
-  unknown: (to) => ({
-    sent: false,
-    line: `wim ci notify: not delivered: no session named ${to} on that device takes CI notices (it is not running, or its client is too old for CI notices).`
-  }),
-  full: (to) => ({ sent: false, line: `wim ci notify: not delivered: ${to}'s queue of CI notices is full.` }),
-  limited: () => ({ sent: false, line: "wim ci notify: not delivered: too many notices from this repository for now; try again later." })
-};
-function viaOf(req, env4) {
-  const via = req.via ?? (env4["GITHUB_ACTIONS"] === "true" ? "github" : env4["GITLAB_CI"] === "true" ? "gitlab" : void 0);
-  if (via !== "github" && via !== "gitlab") return notSent("not a GitHub Actions or GitLab CI/CD job (pass --via github or --via gitlab)");
-  return via;
-}
-async function githubToken(io, aud) {
-  const url2 = io.env["ACTIONS_ID_TOKEN_REQUEST_URL"];
-  const bearer2 = io.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"];
-  if (url2 === void 0 || url2 === "" || bearer2 === void 0 || bearer2 === "") {
-    return notSent("no ID token: give the job `permissions: id-token: write`");
-  }
-  let target;
-  try {
-    target = new URL(url2);
-  } catch {
-    return notSent("ACTIONS_ID_TOKEN_REQUEST_URL is not a URL");
-  }
-  target.searchParams.set("audience", aud);
-  const res = await io.fetch(target, { headers: { authorization: `bearer ${bearer2}`, accept: "application/json" }, redirect: "error" }).catch(() => notSent("GitHub's ID token service could not be reached"));
-  if (res.status !== 200) return notSent(`GitHub's ID token service answered HTTP ${res.status}`);
-  const body2 = parseJson(await res.text());
-  const value3 = body2.ok ? body2.value?.value : void 0;
-  return typeof value3 === "string" ? value3 : notSent("GitHub's ID token service gave no token");
-}
-async function tokenFor(via, r6, io) {
-  const otk = via === "github" ? ciOneTimeKey() : void 0;
-  const expected = otk === void 0 ? gitlabAudience(r6.mesh, r6.device) : githubAudience(r6.mesh, r6.device, otk.pub);
-  const token = otk === void 0 ? io.env[GITLAB_TOKEN_VAR] ?? "" : await githubToken(io, expected);
-  if (token === "") return notSent(`no ID token in ${GITLAB_TOKEN_VAR}: declare it under the job's id_tokens: with aud ${expected}`);
-  const payload2 = unverifiedPayload(token);
-  if (!payload2.ok) return notSent("the ID token does not parse");
-  const aud = checkSendAudience(payload2.value, expected);
-  if (!aud.ok) {
-    const why = {
-      aud_array: "the ID token has several audiences",
-      not_wim_audience: "the ID token's audience is not one string starting with wimci1.",
-      wrong_audience: "the ID token's audience is for another device or mesh"
-    };
-    return notSent(`${why[aud.reason]}; refusing to send it anywhere`);
-  }
-  return otk === void 0 ? { token } : { token, otk };
-}
-async function post(io, url2, body2) {
-  const res = await io.fetch(url2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body2), redirect: "error" }).catch(() => notSent("the relay could not be reached"));
-  const text2 = await res.text().catch(() => "");
-  if (res.status === 200) {
-    const json4 = parseJson(text2);
-    return json4.ok ? json4.value : notSent("the relay's answer does not parse");
-  }
-  const why = {
-    403: "the relay refused: the device takes no CI notices from this provider (on it, run `wim ci allow`), or the token failed the relay's checks",
-    404: "this relay takes no CI senders (it is older, or its operator has not turned them on)",
-    413: "the relay refused: the request is too large",
-    429: `the relay limited this address; retry after ${res.headers.get("retry-after") ?? "a minute"} s`
-  };
-  return notSent(why[res.status] ?? `the relay answered HTTP ${res.status}`);
-}
-function ciEndpoint(r6) {
-  return `${relayDialUrl(r6.relay, r6.mesh).replace(/^ws/, "http")}/ci`;
-}
-async function send(req, io) {
-  const code2 = parseCiRecipientCode(req.recipient ?? io.env[RECIPIENT_VAR]);
-  if (!code2.ok) return notSent(`the recipient code is missing or not a wimci1_ code (pass --recipient or set ${RECIPIENT_VAR})`);
-  const r6 = code2.value;
-  const to = req.to;
-  if (!isName(to)) return notSent("--to must name the session, 1 to 32 of a-z, 0-9 and -");
-  const text2 = req.text ?? "";
-  if (text2 === "") return notSent("no text");
-  if (!fitsUtf8(text2, LIMITS.ciTextBytes)) return notSent(`the text is over ${LIMITS.ciTextBytes} bytes`);
-  const secrets = findSecrets(text2);
-  if (secrets.length > 0) return notSent(`the text appears to contain a secret (${secrets.join(", ")})`);
-  const via = viaOf(req, io.env);
-  const { token, otk } = await tokenFor(via, r6, io);
-  const url2 = ciEndpoint(r6);
-  const pkAnswer = ciPrekeyAnswerSchema.safeParse(await post(io, url2, { t: "ci.prekey", device: r6.device, via }));
-  if (!pkAnswer.success) return notSent("the relay's prekey answer is malformed");
-  const prekey = verifyCiPrekey(pkAnswer.data.prekey, r6, io.now());
-  if (!prekey.ok) {
-    if (prekey.reason === "expired") return notSent("the device has no usable prekey (it has been offline for more than 48 hours)");
-    return notSent(`the relay's prekey for that device does not verify (${prekey.reason})`);
-  }
-  const { request: request2 } = sealCiNotice({ mesh: r6.mesh, device: r6.device, prekey: prekey.value, to, text: text2, token, via, ...otk === void 0 ? {} : { otk }, at: io.now() });
-  const sent2 = ciSentSchema.safeParse(await post(io, url2, request2));
-  if (!sent2.success || sent2.data.id !== request2.id) return notSent("the relay's answer is malformed");
-  return SENT_LINES[sent2.data.status](to);
-}
-async function ciNotify(req, io) {
-  try {
-    return await send(req, io);
-  } catch (error64) {
-    const why = error64 instanceof NotSent ? error64.message : `an unexpected ${error64.name}`;
-    return { sent: false, line: `wim ci notify: not sent: ${why}.` };
-  }
-}
-
-// src/cicli.ts
-var CI_ACTIONS = ["allow", "list", "remove", "notify"];
-var value = (c5, name) => {
-  const v = c5.flags.get(name);
-  return typeof v === "string" ? v : void 0;
-};
-var on = (c5, name) => c5.flags.get(name) === true;
-async function ciCommand(c5) {
-  const action = c5.positional[0];
-  if (action === "notify") return notify(c5);
-  if (action === "allow") return allow(c5);
-  if (action === "list") return list2(c5);
-  return remove2(c5);
-}
-async function notify(c5) {
-  const text2 = value(c5, "text") ?? (c5.positional.length > 1 ? c5.positional.slice(1).join(" ") : void 0);
-  const req = {
-    ...value(c5, "recipient") === void 0 ? {} : { recipient: value(c5, "recipient") },
-    ...value(c5, "to") === void 0 ? {} : { to: value(c5, "to") },
-    ...text2 === void 0 ? {} : { text: text2 },
-    ...value(c5, "via") === void 0 ? {} : { via: value(c5, "via") }
-  };
-  const out = await ciNotify(req, { env: c5.env, fetch: c5.io.fetch, now: c5.io.now });
-  (out.sent ? c5.io.out : c5.io.err)(out.line);
-  return 0;
-}
-async function recipient(files, device) {
-  const config2 = await files.loadConfig();
-  return { code: ciRecipientCode({ relay: config2.relay, mesh: config2.mesh, sign: b64u.encode(device.keyring.signPub) }), mesh: config2.mesh };
-}
-async function publicIds(fetcher, via, repo) {
-  const url2 = via === "github" ? `https://api.github.com/repos/${repo}` : `https://gitlab.com/api/v4/projects/${encodeURIComponent(repo)}`;
-  try {
-    const res = await fetcher(url2, { headers: { accept: "application/json", "user-agent": "worldinmotion-wim" }, redirect: "error", signal: AbortSignal.timeout(1e4) });
-    if (res.status !== 200) return void 0;
-    const body2 = await res.json();
-    const owner = via === "github" ? body2["owner"] : body2["namespace"];
-    const name = via === "github" ? body2["full_name"] : body2["path_with_namespace"];
-    const ids = [body2["id"], owner?.id];
-    if (typeof name !== "string" || name.toLowerCase() !== repo || !ids.every((n3) => Number.isSafeInteger(n3) && n3 > 0)) return void 0;
-    const [a5, b5] = ids.map(String);
-    return via === "github" ? { repositoryId: a5, ownerId: b5 } : { projectId: a5, namespaceId: b5 };
-  } catch {
-    return void 0;
-  }
-}
-var ALLOW_USAGE = [
-  "usage: wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]",
-  "       wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]",
-  "       a branch, tag or full ref may be a pattern ending in one *, quoted so the shell leaves it alone: --tag 'v*', --ref 'release/*'"
-].join("\n");
-var REF_FLAGS = ["ref", "tag"];
-function refFrom(c5) {
-  const given = REF_FLAGS.filter((f7) => c5.flags.has(f7));
-  if (given.length === 0) throw new SetupError(`--ref or --tag is required
-${ALLOW_USAGE}`);
-  if (given.length > 1) throw new SetupError(`give one of --ref and --tag (for a tag, --tag <name> alone)
-${ALLOW_USAGE}`);
-  const flag3 = given[0];
-  const name = c5.flags.get(flag3);
-  if (name === "" || name.startsWith("-")) throw new SetupError(flag3 === "tag" ? "--tag needs a tag name or a pattern ending in * (quoted: --tag 'v*')" : "--ref needs a branch name, a full ref or a pattern ending in * (quoted: --ref 'release/*')");
-  const ref2 = ruleRef(flag3, name);
-  const why = refRefusal(ref2);
-  if (why !== void 0) throw new SetupError(why);
-  return ref2;
-}
-function ruleFrom(c5) {
-  const [, via, rawRepo] = c5.positional;
-  if (via !== "github" && via !== "gitlab" || rawRepo === void 0 || c5.positional.length > 3) throw new SetupError(ALLOW_USAGE);
-  const repo = rawRepo.toLowerCase();
-  if (!(via === "github" ? GITHUB_REPO : GITLAB_REPO).test(repo)) throw new SetupError(`not a ${via === "github" ? "GitHub owner/repo" : "GitLab group/project"}: ${sanitizeForDisplay(rawRepo)}`);
-  const base2 = {
-    id: ulid3(c5.io.now()),
-    repo,
-    ref: refFrom(c5),
-    ...value(c5, "environment") === void 0 ? {} : { environment: value(c5, "environment") },
-    ...on(c5, "hold") ? { hold: true } : {}
-  };
-  if (via === "gitlab") {
-    if (c5.flags.has("workflow") || c5.flags.has("event")) throw new SetupError("--workflow and --event are for GitHub rules");
-    return checkRule({ ...base2, via, ...on(c5, "unprotected") ? { unprotected: true } : {} });
-  }
-  if (c5.flags.has("unprotected")) throw new SetupError("--unprotected is for GitLab rules");
-  const workflow = value(c5, "workflow");
-  if (workflow === void 0 || !WORKFLOW_FILE.test(workflow)) throw new SetupError(`--workflow must name the workflow file under .github/workflows/ (deploy.yml)
-${ALLOW_USAGE}`);
-  const events2 = value(c5, "event")?.split(",");
-  if (events2 !== void 0 && !events2.every((e6) => EVENT_NAME.test(e6))) throw new SetupError("--event takes GitHub event names, comma-separated (push,workflow_dispatch)");
-  return checkRule({ ...base2, via, workflow, ...events2 === void 0 ? {} : { events: events2 } });
-}
-async function relayTakesPatterns(files, fetcher) {
-  const config2 = await files.loadConfig();
-  const info2 = await fetchRelayInfo(config2.relay, fetcher, { tlsPin: config2.tls });
-  if (info2 === void 0) return "unknown";
-  return info2.ciPatterns === true ? "yes" : "no";
-}
-function capabilityLines(patterns) {
-  const effect = "a relay without them refuses every GitHub notice that only a pattern rule matches, so notices under this rule are refused until the relay is updated. Allowing it saves the rule all the same.";
-  if (patterns === "no") return [`Warning: this device's relay does not say it checks ref patterns (its /v1/info lacks "ciPatterns": true): ${effect}`];
-  if (patterns === "unknown") return [`Warning: whether this device's relay checks ref patterns could not be checked (its /v1/info could not be read): ${effect}`];
-  return [];
-}
-function allowLines(rule, pins, patterns) {
-  const where = isCiRefPattern(rule.ref) ? "on a matching ref" : "on that ref";
-  const who = rule.via === "github" ? `any job of that workflow file ${where}` : `any job of that project ${where}`;
-  return [
-    "Allowing CI notices to this device:",
-    `  ${ruleLine({ ...rule, ...pins === void 0 ? {} : { pins } })}`,
-    `Then ${who} (and anything that job runs) can send your sessions information-only notices. They never assign work and never wake a session.`,
-    pins === void 0 ? "The repository's ids could not be read from the provider's public API (a private repository, or no network): the first matching notice is held for you, showing the ids its token carries, and approving it with `wim held approve <id>` pins them." : "The repository's ids were read from the provider's public API and are pinned: a recycled name cannot send.",
-    ...patternLines(rule),
-    ...capabilityLines(patterns),
-    ...rule.via === "github" && rule.events?.some((e6) => PRIVILEGED_EVENTS.includes(e6)) === true ? ["This rule names pull_request_target or workflow_run: a pull request from a fork can steer those runs."] : [],
-    ...rule.via === "gitlab" ? ["A GitLab token cannot be bound to one notice: anything that can read the job's variables can send one notice as that project until the job times out (set a short timeout:)."] : []
-  ];
-}
-var ruleKey = (r6) => JSON.stringify({ ...r6, id: "", pins: void 0 });
-async function allow(c5) {
-  requirePerson(c5.env, c5.io, `wim ci allow ${c5.positional.slice(1).join(" ")}`);
-  const rule = ruleFrom(c5);
-  const { device, files } = await c5.mesh();
-  const room = (rules) => {
-    if (rules.length >= CI_RULES_MAX) throw new SetupError(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
-    if (rules.some((r6) => ruleKey(r6) === ruleKey(rule))) throw new SetupError("this rule is already allowed (wim ci list)");
-  };
-  room(await loadCiRules(files.ciRulesPath));
-  const pins = await publicIds(c5.io.fetch, rule.via, rule.repo);
-  const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c5.io.fetch) : "yes";
-  if (!await confirmTyped(c5.io, allowLines(rule, pins, patterns), "Allow it?")) return 1;
-  const added = checkRule({ ...rule, ...pins === void 0 ? {} : { pins } });
-  await updateCiRules(files.ciRulesPath, files.env, (rules) => (room(rules), [...rules, added]));
-  const { code: code2, mesh } = await recipient(files, device);
-  c5.io.out("Allowed. Sessions of this device that are running tell the relay now; others when they next start.");
-  c5.io.out(`Recipient code for the job (not a secret): ${code2}`);
-  if (rule.via === "github") {
-    c5.io.out("In the job: `permissions: id-token: write`, then `wim ci notify --recipient <code> --to <session> --text <text>`.");
-  } else {
-    c5.io.out(`In the job: \`id_tokens: { ${GITLAB_TOKEN_VAR}: { aud: ${gitlabAudience(mesh, device.id)} } }\` and a short \`timeout:\`, then \`wim ci notify --recipient <code> --to <session> --text <text>\`.`);
-  }
-  return 0;
-}
-async function list2(c5) {
-  requirePerson(c5.env, c5.io, "wim ci list");
-  const { device, files } = await c5.mesh();
-  const rules = await loadCiRules(files.ciRulesPath);
-  if (rules.length === 0) c5.io.out("No CI rules: this device takes no CI notices.");
-  rules.forEach((r6, i6) => c5.io.out(`${i6 + 1}  ${ruleLine(r6)}`));
-  c5.io.out(`Recipient code (not a secret): ${(await recipient(files, device)).code}`);
-  return 0;
-}
-async function remove2(c5) {
-  requirePerson(c5.env, c5.io, `wim ci remove ${c5.positional.slice(1).join(" ")}`);
-  const n3 = Number(c5.positional[1]);
-  if (!Number.isSafeInteger(n3) || n3 < 1 || c5.positional.length !== 2) throw new SetupError("usage: wim ci remove <n> (the number `wim ci list` shows)");
-  const { files } = await c5.mesh();
-  const rules = await loadCiRules(files.ciRulesPath);
-  const rule = rules[n3 - 1];
-  if (rule === void 0) throw new SetupError(`no CI rule ${n3} (wim ci list)`);
-  if (!await confirmTyped(c5.io, ["Removing this CI rule:", `  ${ruleLine(rule)}`, "Its notices are dropped from now on; held ones stay held."], "Remove it?")) return 1;
-  await updateCiRules(files.ciRulesPath, files.env, (now) => {
-    if (!now.some((r6) => r6.id === rule.id)) throw new SetupError("that CI rule was removed meanwhile; nothing changed (wim ci list)");
-    return now.filter((r6) => r6.id !== rule.id);
-  });
-  c5.io.out("Removed. Sessions of this device that are running tell the relay now; others when they next start.");
-  return 0;
-}
-
 // ../agent/src/config.ts
 var positiveInt4 = external_exports.number().int().positive();
 var DeviceId = external_exports.string().regex(/^[A-Za-z0-9_-]{22}$/, "a 22-character device id from `wim devices`, not a name");
@@ -138725,16 +139194,16 @@ function stripCode(text2, code2) {
   if (!codeMatches(word, code2)) return { ok: false };
   return { ok: true, rest: end2 === -1 ? "" : trimmed.slice(end2).trim() };
 }
-function parseProfile(text2, allowed, fallback2) {
+function parseProfile(text2, allowed2, fallback2) {
   const m4 = /^([^\s:]+):(?:\s+|$)/.exec(text2);
   if (m4 === null || !PROFILE_NAME.test(m4[1])) return { ok: true, profile: fallback2, task: text2 };
-  if (!allowed.includes(m4[1])) return { ok: false };
+  if (!allowed2.includes(m4[1])) return { ok: false };
   return { ok: true, profile: m4[1], task: text2.slice(m4[0].length) };
 }
 
 // ../agent/src/limits.ts
 import { mkdir as mkdir4, readFile as readFile8, rename as rename4, writeFile as writeFile4 } from "node:fs/promises";
-import { dirname as dirname12 } from "node:path";
+import { dirname as dirname13 } from "node:path";
 var HOUR_MS2 = 36e5;
 var RateLimit = class {
   seen = /* @__PURE__ */ new Map();
@@ -138823,7 +139292,7 @@ var DailyLedger = class _DailyLedger {
     await this.save();
   }
   async save() {
-    await mkdir4(dirname12(this.path), { recursive: true });
+    await mkdir4(dirname13(this.path), { recursive: true });
     const tmp = `${this.path}.${process.pid}.tmp`;
     await writeFile4(tmp, `${JSON.stringify({ day: this.day, jobs: this.jobs })}
 `, { mode: 384 });
@@ -140437,7 +140906,7 @@ async function privilegedMain(argv, env4, self2, deps) {
 import { execFile as execFile4, spawn } from "node:child_process";
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { constants as constants4, promises as fs15 } from "node:fs";
-import { dirname as dirname13 } from "node:path";
+import { dirname as dirname14 } from "node:path";
 
 // ../agent/src/privileged/jobscope.ts
 import { execFile as execFile3, execFileSync, spawn as nodeSpawn5 } from "node:child_process";
@@ -140658,7 +141127,7 @@ async function codeProblem(paths) {
     for (; ; ) {
       const st = await fs15.lstat(at);
       if (st.uid !== 0 || (st.mode & 18) !== 0) return `${at} is not root's alone`;
-      const up = dirname13(at);
+      const up = dirname14(at);
       if (up === at) break;
       at = up;
     }
@@ -140895,11 +141364,11 @@ async function runnerMain(argv, io) {
 
 // ../agent/src/kit.ts
 import { constants as constants5, promises as fs16 } from "node:fs";
-import { dirname as dirname14, join as join27 } from "node:path";
+import { dirname as dirname15, join as join28 } from "node:path";
 var KIT_ENTRIES = ["deploy", "docs/deploy.md", "docs/privileged-runner.md"];
 async function findKit(candidates) {
   for (const root5 of candidates) {
-    const all = await Promise.all(KIT_ENTRIES.map((e6) => fs16.access(join27(root5, e6)).then(() => true, () => false)));
+    const all = await Promise.all(KIT_ENTRIES.map((e6) => fs16.access(join28(root5, e6)).then(() => true, () => false)));
     if (all.every(Boolean)) return root5;
   }
   return void 0;
@@ -140909,14 +141378,14 @@ async function copyKit(from, to) {
   if (there !== void 0 && there.length > 0) throw new Error(`${to} is not empty: the kit is written only into a new or empty directory`);
   const written2 = [];
   const copy = async (rel) => {
-    const src = join27(from, rel);
+    const src = join28(from, rel);
     const st = await fs16.stat(src);
     if (st.isDirectory()) {
       for (const name of (await fs16.readdir(src)).sort()) await copy(`${rel}/${name}`);
       return;
     }
-    const dst = join27(to, rel);
-    await fs16.mkdir(dirname14(dst), { recursive: true });
+    const dst = join28(to, rel);
+    await fs16.mkdir(dirname15(dst), { recursive: true });
     await fs16.copyFile(src, dst, constants5.COPYFILE_EXCL);
     await fs16.chmod(dst, st.mode & 511);
     written2.push(rel);
@@ -140930,7 +141399,7 @@ import { fileURLToPath } from "node:url";
 import { constants as constants6, promises as fs17, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
-import { delimiter, dirname as dirname15, isAbsolute as isAbsolute5, join as join28, resolve as resolve4 } from "node:path";
+import { delimiter, dirname as dirname16, isAbsolute as isAbsolute5, join as join29, resolve as resolve4 } from "node:path";
 var WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
   wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
   wim agent run --once <config> (one runner request, as JSON, on stdin)
@@ -141014,7 +141483,7 @@ async function kit(c5, dir) {
   const files = await copyKit(from, to).catch((err) => {
     throw new SetupError(err.message);
   });
-  c5.out(`Wrote the deployment kit to ${to} (${files.length} files). Its guide is ${join28(to, "docs", "deploy.md")}.`);
+  c5.out(`Wrote the deployment kit to ${to} (${files.length} files). Its guide is ${join29(to, "docs", "deploy.md")}.`);
 }
 async function init(c5, path2) {
   const mode = value2(c5, "mode") ?? "direct";
@@ -141024,7 +141493,7 @@ async function init(c5, path2) {
   if (await exists(path2)) throw new SetupError(`${path2} exists: edit it, or remove it first`);
   const { device, files } = await c5.mesh();
   const roster = (await RosterBook.open(files)).current.devices.map((d5) => ({ id: d5.id, name: d5.name, sign: d5.sign, box: d5.box }));
-  const dir = dirname15(resolve4(c5.cwd, path2));
+  const dir = dirname16(resolve4(c5.cwd, path2));
   const room = value2(c5, "room");
   const wakeFile = value2(c5, "wake-file");
   const o3 = {
@@ -141035,7 +141504,7 @@ async function init(c5, path2) {
     profiles: list3(c5, "profiles"),
     auth,
     wim: c5.wim,
-    ledgerPath: join28(dir, "worker-ledger.json"),
+    ledgerPath: join29(dir, "worker-ledger.json"),
     launcher: PRIVILEGED_RUNNER_PATH,
     // The worker's own session, as `wim agent serve` will run it, under the peer user.
     recipient: { home: c5.home, mesh: (await files.loadConfig()).mesh, address: `${c5.name}@${device.name}`, user: value2(c5, "peer-user") ?? "wim-agent" },
@@ -141047,7 +141516,7 @@ async function init(c5, path2) {
   const worker = workerTemplate(o3);
   const written2 = [];
   if (mode === "direct" && o3.profiles.length > 0) {
-    const runnerPath = join28(dir, "runner.json");
+    const runnerPath = join29(dir, "runner.json");
     if (await exists(runnerPath)) throw new SetupError(`${runnerPath} exists: edit it, or remove it first`);
     await writeAtomic2(runnerPath, `${JSON.stringify({ profiles: Object.fromEntries(o3.profiles.map((p3) => [p3, {}])) }, null, 2)}
 `, c5.fsEnv);
@@ -141055,7 +141524,7 @@ async function init(c5, path2) {
     written2.push(runnerPath);
   }
   if (mode === "privileged") {
-    const privPath = join28(dir, "privileged.json");
+    const privPath = join29(dir, "privileged.json");
     if (await exists(privPath)) throw new SetupError(`${privPath} exists: edit it, or remove it first`);
     await writeAtomic2(privPath, `${JSON.stringify(privilegedTemplate(o3), null, 2)}
 `, c5.fsEnv);
@@ -141103,7 +141572,7 @@ async function which(command5, path2) {
   if (isAbsolute5(command5)) return exec(command5);
   if (command5.includes("/")) return void 0;
   for (const dir of (path2 ?? "").split(delimiter).filter((d5) => d5 !== "")) {
-    const found2 = await exec(join28(dir, command5));
+    const found2 = await exec(join29(dir, command5));
     if (found2 !== void 0) return found2;
   }
   return void 0;
@@ -141111,7 +141580,7 @@ async function which(command5, path2) {
 function sdkFrom(from) {
   try {
     const entry = createRequire(from).resolve("@anthropic-ai/claude-agent-sdk");
-    const pkg = JSON.parse(readFileSync2(join28(dirname15(entry), "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync2(join29(dirname16(entry), "package.json"), "utf8"));
     return { version: typeof pkg.version === "string" ? pkg.version : "(unknown version)" };
   } catch {
     return void 0;
@@ -141371,7 +141840,7 @@ async function isAdminAnywhere(d5) {
 
 // src/agentsetup.ts
 import { constants as constants8, promises as fs19 } from "node:fs";
-import { join as join29 } from "node:path";
+import { join as join30 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // ../../node_modules/smol-toml/dist/error.js
@@ -142699,7 +143168,7 @@ async function whichPath(command5, env4, platform2) {
   for (const dir of (env4["PATH"] ?? "").split(pathFor(platform2).delimiter)) {
     if (dir === "") continue;
     for (const ext of exts) {
-      const path2 = join29(dir, command5 + ext);
+      const path2 = join30(dir, command5 + ext);
       const facts = await fs19.stat(path2).catch(() => void 0);
       if (facts?.isFile() === true && runnable(facts.mode, platform2)) return path2;
     }
@@ -149537,7 +150006,7 @@ TLS pin (SPKI SHA-256, for the invite): ${tls3.pin}`);
 // src/selftest.ts
 import { promises as fs21 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute as isAbsolute6, join as join30, relative as relative3, resolve as resolve5, sep as sep2 } from "node:path";
+import { isAbsolute as isAbsolute6, join as join31, relative as relative3, resolve as resolve5, sep as sep2 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 import { PassThrough as PassThrough4 } from "node:stream";
 var SandboxError = class extends Error {
@@ -149593,7 +150062,7 @@ async function noLinks(root5, path2) {
   if (!inside2(root5, path2)) throw new SandboxError(`${path2} is outside the sandbox ${root5}`);
   let at = root5;
   for (const part of relative3(root5, path2).split(sep2).filter((p3) => p3 !== "")) {
-    at = join30(at, part);
+    at = join31(at, part);
     const st = await fs21.lstat(at).catch(() => void 0);
     if (st === void 0) return;
     if (st.isSymbolicLink()) throw new SandboxError(`${at} is a symbolic link`);
@@ -149618,10 +150087,10 @@ async function sweepStale(base2, now, ops = SWEEP_OPS) {
   const removed = [];
   for (const name of await fs21.readdir(base2).catch(() => [])) {
     if (!name.startsWith("wim-test-")) continue;
-    const dir = join30(base2, name);
+    const dir = join31(base2, name);
     const st = await ops.lstat(dir).catch(() => void 0);
     if (st === void 0 || !st.isDirectory() || ops.uid !== void 0 && st.uid !== ops.uid) continue;
-    const mark = await ops.lstat(join30(dir, SANDBOX_MARK)).catch(() => void 0);
+    const mark = await ops.lstat(join31(dir, SANDBOX_MARK)).catch(() => void 0);
     if (mark === void 0 || !mark.isFile() || now - mark.mtimeMs < STALE_MS) continue;
     if (await ops.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).then(() => true, () => false)) removed.push(dir);
   }
@@ -149631,7 +150100,7 @@ var SIGNER_DEVICE = "sig";
 var SHORT_TMP = "/tmp";
 async function runBase(base2, platform2, fallback2 = SHORT_TMP) {
   const fits = async (dir) => {
-    const sock = agentEndpointFor(agentDir(join30(await fs21.realpath(dir), "wim-test-XXXXXX", SIGNER_DEVICE)), platform2, "");
+    const sock = agentEndpointFor(agentDir(join31(await fs21.realpath(dir), "wim-test-XXXXXX", SIGNER_DEVICE)), platform2, "");
     return endpointProblem(sock, platform2) === void 0;
   };
   if (await fits(base2)) return base2;
@@ -149658,8 +150127,8 @@ var Sandbox = class _Sandbox {
       if (inside2(resolved, at)) throw new SandboxError(`the temporary directory ${at} is inside this device's state ${resolved}: set TMPDIR to another directory`);
     }
     await sweepStale(at, Date.now());
-    const root5 = await fs21.mkdtemp(join30(at, "wim-test-"));
-    await fs21.writeFile(join30(root5, SANDBOX_MARK), "", { flag: "wx", mode: 384 }).catch(async (error64) => {
+    const root5 = await fs21.mkdtemp(join31(at, "wim-test-"));
+    await fs21.writeFile(join31(root5, SANDBOX_MARK), "", { flag: "wx", mode: 384 }).catch(async (error64) => {
       await fs21.rm(root5, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       throw error64;
     });
@@ -149680,7 +150149,7 @@ var Sandbox = class _Sandbox {
   }
   /** A new device's state directory, made now. Refused when anything is at its path already. */
   async device(name) {
-    const dir = join30(this.root, name);
+    const dir = join31(this.root, name);
     await noLinks(this.root, dir);
     await fs21.mkdir(dir, { mode: 448 }).catch((error64) => {
       throw new SandboxError(`refusing the state directory ${dir}: ${error64.message}`);
@@ -149690,7 +150159,7 @@ var Sandbox = class _Sandbox {
   }
   /** A device's state directory that the run never makes (a device not set up). Refused when anything is there. */
   async absent(name) {
-    const dir = join30(this.root, name);
+    const dir = join31(this.root, name);
     if (await fs21.lstat(dir).then(() => true, () => false)) throw new SandboxError(`refusing the state directory ${dir}: it already exists`);
     this.dirs.set(name, dir);
     return dir;
@@ -150075,9 +150544,9 @@ function ciStep(run2) {
         throw new NotOffered(run2.info.ci === true ? "a live relay checks real CI tokens; the test issuer exists only in the sandbox" : "this relay takes no CI notices (its /v1/info has no ci: true)");
       }
       const B = run2.dev("test-b");
-      const allowed = await run2.ok(B, ["ci", "allow", "github", CI_REPO, "--ref", "main", "--workflow", "notify.yml"], ["y"]);
-      need(allowed.includes("could not be read from the provider's public API"), "the rule was pinned before any notice");
-      const code2 = grab(allowed, /Recipient code for the job \(not a secret\): (wimci1_\S+)/, "recipient code");
+      const allowed2 = await run2.ok(B, ["ci", "allow", "github", CI_REPO, "--ref", "main", "--workflow", "notify.yml"], ["y"]);
+      need(allowed2.includes("could not be read from the provider's public API"), "the rule was pinned before any notice");
+      const code2 = grab(allowed2, /Recipient code for the job \(not a secret\): (wimci1_\S+)/, "recipient code");
       const deploys = await run2.session(B, "deploys");
       const job = await run2.device("ci-job", false);
       const tokens = (async (input2, init3) => {
@@ -150202,10 +150671,10 @@ function sandboxSteps(run2) {
         need((await b5.joinRoom("#qa")).includes("qa-a@test-a"), "the room does not list qa-a");
         await a5.send("#qa", "to the room");
         await arrived(b5, "to the room");
-        const dir = join30(run2.box.root, "files");
+        const dir = join31(run2.box.root, "files");
         await fs21.mkdir(dir);
-        await fs21.writeFile(join30(dir, "hello.txt"), "a small file");
-        await a5.sendFile("qa-b@test-b", join30(dir, "hello.txt"));
+        await fs21.writeFile(join31(dir, "hello.txt"), "a small file");
+        await a5.sendFile("qa-b@test-b", join31(dir, "hello.txt"));
         const saved = grab((await arrived(b5, "hello.txt")).rendered, /saved to (\S+)\./, "saved file");
         need(inside2(run2.box.root, saved) && await fs21.readFile(saved, "utf8") === "a small file", "the file did not arrive intact in the sandbox");
         need((await a5.acquireLease("qa", 6e4, false)).status === "granted", "the lease was not granted");
@@ -150402,10 +150871,10 @@ function boundary(a5, optional2) {
   return optional2 || BOOLEAN_FLAGS.has(name) || VALUE_FLAGS.has(name);
 }
 function unknownFlag(command5, flags) {
-  const allowed = [...COMMON_FLAGS, ...command5 === void 0 ? [] : COMMAND_FLAGS[command5] ?? []];
-  const bad = [...flags.keys()].find((f7) => !allowed.includes(f7));
+  const allowed2 = [...COMMON_FLAGS, ...command5 === void 0 ? [] : COMMAND_FLAGS[command5] ?? []];
+  const bad = [...flags.keys()].find((f7) => !allowed2.includes(f7));
   if (bad === void 0) return void 0;
-  const near = allowed.filter((f7) => distance(f7, bad) <= 2).sort((x2, y) => distance(x2, bad) - distance(y, bad))[0];
+  const near = allowed2.filter((f7) => distance(f7, bad) <= 2).sort((x2, y) => distance(x2, bad) - distance(y, bad))[0];
   const where = command5 === void 0 ? "" : ` for wim ${command5}`;
   return `unknown flag --${sanitizeForDisplay(bad)}${where}${near === void 0 ? "" : ` (did you mean --${near}?)`}`;
 }
@@ -150450,7 +150919,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]
   wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]
   wim ci allow ... --tag 'v*' | --ref 'release/*': a pattern, one * at the end, quoted
-  wim ci list | wim ci remove <n>
+  wim ci list | wim ci remove <n> | wim ci approve <n> (with the signer: approve again a rule it has not approved)
   wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
   wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
   wim alerts test [--url http://${DEFAULT_LISTEN}] [--token-env WIM_ALERTS_TOKEN]
@@ -150729,7 +151198,7 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
       case "invite":
         return await invite(ctx);
       case "join":
-        return await join31(ctx);
+        return await join32(ctx);
       case "devices":
         return await devices(ctx);
       case "peers":
@@ -150755,7 +151224,7 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
       case "run":
         return await hosted(ctx);
       case "ci":
-        if (CI_ACTIONS.includes(rest[0] ?? "")) return await ciCommand({ env: env4, io, positional: rest, flags: args.flags, mesh: () => ctx.mesh() });
+        if (CI_ACTIONS.includes(rest[0] ?? "")) return await ciCommand({ env: env4, io, positional: rest, flags: args.flags, mesh: () => ctx.mesh(), signer: () => signerRef(ctx) });
         return await service(ctx, command5);
       case "bot":
       case "a2a":
@@ -150852,8 +151321,8 @@ async function crashReports(ctx, crash) {
   } else {
     ctx.io.out(`Crash reports are ${await readConsent(file2) === "on" ? "on" : "off"}.`);
   }
-  const allowed = await crash.allowed();
-  if (!allowed.ok && allowed.why === "no-address") ctx.io.out("This build of wim sends none: it runs from source, and only the bundled builds (npm, the GitHub release, the VS Code extension, the Claude Code plugin) carry the address reports go to.");
+  const allowed2 = await crash.allowed();
+  if (!allowed2.ok && allowed2.why === "no-address") ctx.io.out("This build of wim sends none: it runs from source, and only the bundled builds (npm, the GitHub release, the VS Code extension, the Claude Code plugin) carry the address reports go to.");
   const off = forcedOff(ctx.env);
   if (off !== void 0) ctx.io.out(`${off} is set, so none are sent from here.`);
   return 0;
@@ -151219,7 +151688,7 @@ async function askJoinTrust(ctx, files, roster, me, issuer) {
   }
   for (const name of held2) ctx.io.out(`Messages from ${name} are held for your approval. If it is your own: wim devices trust ${name}`);
 }
-async function join31(ctx) {
+async function join32(ctx) {
   const typed = ctx.args.positional[0];
   if (typed === void 0) throw new SetupError("usage: wim join <code>");
   await joinWith(ctx, typed, true);
@@ -151810,8 +152279,10 @@ async function events(ctx) {
   const o3 = await ctx.sessionOptions(name, isName(envKind) ? envKind : "vscode", true);
   const s3 = await MeshSession.open({ ...o3, sessionKey: `events:${name}` });
   try {
-    const decide2 = decider({ root: ctx.home.root, env: ctx.home.env, signPub: o3.device.keyring.signPub });
-    await runEvents({ session: s3, mesh: o3.mesh, env: ctx.fsEnv, device: o3.device, version: VERSION2, write: ctx.io.out, input: ctx.io.stdin, signal: ctx.io.signal, now: ctx.io.now, decide: decide2, ...agent === void 0 ? {} : { agent } });
+    const signer = { root: ctx.home.root, env: ctx.home.env, signPub: o3.device.keyring.signPub };
+    const decide2 = decider(signer);
+    const ciChange = (req, stop) => requestCiChange(signer, req, stop);
+    await runEvents({ session: s3, mesh: o3.mesh, env: ctx.fsEnv, device: o3.device, version: VERSION2, write: ctx.io.out, input: ctx.io.stdin, signal: ctx.io.signal, now: ctx.io.now, decide: decide2, ciChange, fetch: ctx.io.fetch, ...agent === void 0 ? {} : { agent } });
     return 0;
   } finally {
     await s3.stop();
@@ -151926,6 +152397,11 @@ async function held(ctx) {
   }
   throw new SetupError(`unknown held action ${action}`);
 }
+async function signerRef(ctx) {
+  const file2 = await ctx.home.readKeyFile();
+  if (file2 === void 0 || "plain" in file2) return void 0;
+  return { root: ctx.home.root, env: ctx.home.env, signPub: b64u.decode(file2.sealed.signPub) };
+}
 async function signerDecision(ctx, files, req) {
   const file2 = await ctx.home.readKeyFile();
   if (file2 === void 0 || "plain" in file2) return void 0;
@@ -151953,13 +152429,30 @@ async function decideOne(ctx, files, action, arg, all) {
   if (rows.length === 0) throw new SetupError(`no held message ${arg}`);
   const question = action === "approve" ? `Approve it, delivering it to ${heldFor(rows)}?` : "Refuse it? It is dropped, never delivered.";
   const pins = action === "approve" ? rows[0].ci?.pins : void 0;
-  const rules = pins === void 0 ? void 0 : await loadCiRules(files.ciRulesPath);
-  const refusal3 = rules === void 0 ? void 0 : pinRefusal(rules, rows[0].ci.rule, pins);
+  const signer = pins === void 0 ? void 0 : await signerRef(ctx);
+  const file2 = pins === void 0 ? void 0 : await readCiRulesFile(files.ciRulesPath);
+  const rules = pins === void 0 ? void 0 : signer === void 0 ? allRules(file2) : signedBase(file2, { signPub: signer.signPub, device: deviceIdFromSignPub(signer.signPub), mesh: (await files.loadConfig()).mesh }).signed;
+  const ruleId2 = rows[0].ci?.rule;
+  if (signer !== void 0 && !rules.some((r6) => r6.id === ruleId2) && allRules(file2).some((r6) => r6.id === ruleId2)) {
+    throw new SetupError(`held CI notice ${arg}: its rule is not approved in the signer yet, so approving this notice cannot pin its ids. Refuse it (wim held refuse ${arg}) and approve the rule again (wim ci list, then wim ci approve <n>): the next notice comes under the approved rule.`);
+  }
+  const refusal3 = rules === void 0 ? void 0 : pinRefusal(rules, ruleId2, pins);
   if (refusal3 !== void 0) throw refusal3;
   const details = heldDetails(rows, await files.loadConfig(), all, rules);
   const resumable = action === "approve" && rows[0].reason === "breaker" && rows[0].ci === void 0;
   if (resumable) return approveOrResume(ctx, files, rows, all, details, question);
   if (!await confirmed(ctx, details, question)) return 1;
+  if (signer !== void 0) {
+    const code2 = decisionCode();
+    ctx.io.out("Confirm it in the signer too: its dialog, or the terminal it runs in.");
+    ctx.io.out(`The signer shows the code ${code2}: confirm only if it does.`);
+    const { decision: decision2, rules: rules2 } = await requestPinning(signer, { mesh: (await files.loadConfig()).mesh, verdict: "approve", ids: [arg], code: code2 });
+    await writeSignedChange(files.ciRulesPath, files.env, rules2);
+    const n4 = await decideHeld(files, arg, action, ctx.fsEnv, ctx.io.now, void 0, decision2);
+    if (n4 === 0) throw new SetupError(`no held message ${arg}`);
+    ctx.io.out(`Approved ${arg}.`);
+    return 0;
+  }
   const decision = decisionFor(await signerDecision(ctx, files, { verdict: action, ids: [arg] }), arg);
   if (pins !== void 0) await updateCiRules(files.ciRulesPath, files.env, (now) => pinRule(now, rows[0].ci.rule, pins));
   const n3 = await decideHeld(files, arg, action, ctx.fsEnv, ctx.io.now, void 0, decision);

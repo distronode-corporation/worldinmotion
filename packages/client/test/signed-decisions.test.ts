@@ -21,7 +21,7 @@ import { confirmGui, confirmPrompts, kdialogText, type Run, type ToolTrust } fro
 import { MeshSession } from "../src/client.ts";
 import { checkDecision, covers, decider, requestDecision as ask2, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, MAX_DECISION_ITEMS, decisionView, heldDigest, NEEDS_SIGNER, requestDecision, signDecision, unsignedRefusal, type Decision, type DecideRequest, type HeldCopy } from "../src/decisions.ts";
 import { runEvents } from "../src/events.ts";
-import { fsOps } from "../src/fsx.ts";
+import { fsOps, readText } from "../src/fsx.ts";
 import { HeldBox, useDecision, type HeldItem } from "../src/held.ts";
 import { readBreakerFile, savePauses, type PauseRow } from "../src/pauses.ts";
 import type { Device } from "../src/home.ts";
@@ -29,7 +29,7 @@ import { MeshFiles, RosterBook } from "../src/mesh.ts";
 import { decideHeld, listAllHeld, resumeEverywhere, unsignedMarks } from "../src/offline.ts";
 import { SessionFiles } from "../src/session.ts";
 import { openKeyFile } from "../src/vault.ts";
-import { FS, keysOf, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, term, until as untilEvent, type TestDevice } from "./helpers.ts";
+import { FS, keysOf, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, term, until as untilEvent, type TestDevice, OFFLINE } from "./helpers.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 const until = (check: () => boolean | Promise<boolean>, what?: string): Promise<void> => untilEvent(check, 30_000, what);
@@ -67,6 +67,7 @@ function scriptedDesk(d: TestDevice, answers: Answers): Desk {
       const rows = await listAllHeld(new MeshFiles(d.home.meshDir(mesh), FS), FS);
       return rows.filter((r) => ids.includes(r.id)).map(({ sid: _s, session, ...i }) => ({ item: i, session }));
     },
+    rules: (mesh) => readText(new MeshFiles(d.home.meshDir(mesh), FS).ciRulesPath),
     confirm: async (lines) => {
       answers.said.push(lines);
       return answers.next.shift() ?? false;
@@ -184,8 +185,8 @@ describe("a signed decision", () => {
 describe("the signer's decide", () => {
   /** The roster's device id for a resume's peer in these tests. */
   const DEV = "D".repeat(22);
-  async function bare(given?: Omit<Desk, "device"> & Partial<Pick<Desk, "device">>, backoff?: { firstMs: number; maxMs: number } | "default") {
-    const desk: Desk | undefined = given === undefined ? undefined : { device: async (_m, name) => (name === "one" ? DEV : undefined), ...given };
+  async function bare(given?: Omit<Desk, "device" | "rules"> & Partial<Pick<Desk, "device" | "rules">>, backoff?: { firstMs: number; maxMs: number } | "default") {
+    const desk: Desk | undefined = given === undefined ? undefined : { device: async (_m, name) => (name === "one" ? DEV : undefined), rules: async () => undefined, ...given };
     const { generateDeviceKeys } = await import("@worldinmotion/protocol");
     const { sealKeyFile } = await import("../src/vault.ts");
     const keys = generateDeviceKeys();
@@ -354,6 +355,16 @@ describe("the signer's own desk (wim signer)", () => {
     return { ctx: ctx as never as Parameters<typeof signerDesk>[0], out, runs, options, root };
   }
   const ask = (d: Desk, lines: string[] = ["x"], gone?: AbortSignal) => (d.confirm as (l: string[], g?: AbortSignal) => Promise<boolean>)(lines, gone);
+
+  it("reads a mesh's CI rules file as text, for the signer to start a change from", async () => {
+    const fg = await ctxFor({ foreground: true });
+    const d = signerDesk(fg.ctx);
+    const mesh = b64u.encode(randomBytes(16));
+    expect(await d.rules(mesh)).toBeUndefined();
+    await fs.mkdir(join(fg.root, "meshes", mesh), { recursive: true });
+    await fs.writeFile(join(fg.root, "meshes", mesh, "ci-rules.json"), '{"v":1,"rules":[]}');
+    expect(await d.rules(mesh)).toBe('{"v":1,"rules":[]}');
+  });
 
   it("takes only a typed y or yes in the foreground", async () => {
     for (const answer of ["yess", "no y", "y y", "ye", ""]) expect(await ask(signerDesk((await ctxFor({ foreground: true, answer })).ctx))).toBe(false);
@@ -791,7 +802,7 @@ describe("wim events with the keys in the signer", () => {
       handover: true,
       sessionKey: "events:vscode",
     });
-    const running = runEvents({
+    const running = runEvents({ fetch: OFFLINE,
       session,
       mesh: w.files,
       env: FS,
@@ -1011,7 +1022,7 @@ describe("decisions of any size, and a request queue that keeps answering", () =
     const keys = generateDeviceKeys();
     const data = randomBytes(32);
     const file = await sealKeyFile({ name: "laptop", keys, passphrase: PASS, data, kdf: KDF });
-    const signer = new Signer({ file, unlocked: { keys: { ...keys, signSec: keys.signSec.slice(), boxSec: keys.boxSec.slice() }, data }, now: () => T, pid: 1, log: () => undefined, desk: { device: async () => undefined, read: async () => [], confirm: async () => true } });
+    const signer = new Signer({ file, unlocked: { keys: { ...keys, signSec: keys.signSec.slice(), boxSec: keys.boxSec.slice() }, data }, now: () => T, pid: 1, log: () => undefined, desk: { device: async () => undefined, read: async () => [], rules: async () => undefined, confirm: async () => true } });
     const mesh = b64u.encode(randomBytes(16));
     const code = (p: Promise<unknown>) => p.then(() => "ok", (e: AgentError) => e.code);
     // At the limit the request is taken (and finds nothing held); one more is refused as malformed.
@@ -1058,7 +1069,7 @@ describe("decisions of any size, and a request queue that keeps answering", () =
     const person = new Promise<void>((r) => (open = r));
     let asked = 0;
     const real = decider({ root: w.two.root, env: w.two.home.env, signPub: w.keys.signPub });
-    const running = runEvents({
+    const running = runEvents({ fetch: OFFLINE,
       session, mesh: w.files, env: FS, device: w.device, version: "t", input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40,
       write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>),
       decide: async (req) => {
@@ -1106,7 +1117,7 @@ describe("stopping while the person reads the signer, and ids no longer held", (
     const input = new PassThrough();
     const stop = new AbortController();
     const session = await MeshSession.open({ device: w.device, mesh: w.files, name: "vscode", kind: "vscode", dialer: w.relay.dialer, env: FS, tickMs: 20, answerMs: 2000, reconnectMs: 20, random: () => 0.5, handover: true, sessionKey: "events:vscode" });
-    const running = runEvents({
+    const running = runEvents({ fetch: OFFLINE,
       session, mesh: w.files, env: FS, device: w.device, version: "t", input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40,
       write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>),
       decide: decider({ root: w.two.root, env: w.two.home.env, signPub: w.keys.signPub }),
@@ -1143,7 +1154,7 @@ describe("stopping while the person reads the signer, and ids no longer held", (
     const input = new PassThrough();
     const stop = new AbortController();
     const session = await MeshSession.open({ device: w.device, mesh: w.files, name: "vscode", kind: "vscode", dialer: w.relay.dialer, env: FS, tickMs: 20, answerMs: 2000, reconnectMs: 20, random: () => 0.5, handover: true, sessionKey: "events:vscode" });
-    const running = runEvents({
+    const running = runEvents({ fetch: OFFLINE,
       session, mesh: w.files, env: FS, device: w.device, version: "t", input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40,
       write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>),
       decide: decider({ root: w.two.root, env: w.two.home.env, signPub: w.keys.signPub }),

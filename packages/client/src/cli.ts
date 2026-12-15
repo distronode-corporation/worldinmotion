@@ -13,7 +13,7 @@ import { loadConfig as loadBotConfig, runBot } from "@worldinmotion/bot";
 import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, requireTlsBeyondLoopback, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
 import { abortableSleep, nightWatch, NIGHT_WATCH_USAGE, watchDir, type LocalSession, type RunProgram } from "@worldinmotion/nightwatch";
 import { loadConfig as loadCiConfig, runCi } from "@worldinmotion/ci";
-import { b64u, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
+import { b64u, deviceIdFromSignPub, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { basename, join as pathJoin, resolve as pathResolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -25,7 +25,7 @@ import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseF
 import { readJson, readText, tryRemove, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
 import { History, renderForPerson } from "./history.ts";
-import { decider, decisionCode, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, requestDecision, type DecideRequest, type Decision } from "./decisions.ts";
+import { decider, decisionCode, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, requestCiChange, requestDecision, requestPinning, type CiChangeRequest, type DecideRequest, type SignedRules, type Decision } from "./decisions.ts";
 import { runEvents, runSetupEvents } from "./events.ts";
 import { WimMcp, type Retried } from "./mcp.ts";
 import { HOOK_AGENTS, hookAnswer, readInput } from "./hook.ts";
@@ -50,14 +50,14 @@ import { describeInfo, fetchRelayInfo } from "./relayinfo.ts";
 import { resolveInvite } from "./shortcode.ts";
 import { agentCommand, SIGNER_USAGE, wimCommand } from "./agentcli.ts";
 import type { Programs } from "./autostart.ts";
-import { CI_ACTIONS, ciCommand } from "./cicli.ts";
+import { CI_ACTIONS, ciCommand, type SignerRef } from "./cicli.ts";
 import { agentRoute, signerRenamed, WORKER_USAGE, workerCommand } from "./workercli.ts";
 import type { DoctorDeps } from "@worldinmotion/agent";
 import { RECOVERY_TITLE, runSetup, STORED_PROMPT, type ToolRun } from "./setup.ts";
 import { ACP_AGENTS, acpAgent, findLaunch, onPath, setupAgents, whichPath } from "./agentsetup.ts";
 import { delay, runHosted, startAcpAgent, type AgentProcess } from "./run.ts";
 import { npxSetup, type Relaunch } from "./npxsetup.ts";
-import { loadCiRules, pinRule, updateCiRules, type CiPins, type CiRule } from "./cirules.ts";
+import { allRules, loadCiRules, pinRule, readCiRulesFile, signedBase, updateCiRules, writeSignedChange, type CiPins, type CiRule } from "./cirules.ts";
 import { bakedDsn, CRASH_REPORTS_FILE, CrashReporter, forcedOff, readConsent } from "./crash.ts";
 import { droppedCount, droppedLine, droppedPath, LEGACY_BOXES_FILE, legacyBoxesLine, refusesLegacy, setLegacyBoxes } from "./legacyboxes.ts";
 import { EXPIRED_COUNT_FILE, expiredCounts, expiredStatusLine } from "./expired.ts";
@@ -296,7 +296,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]
   wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]
   wim ci allow ... --tag 'v*' | --ref 'release/*': a pattern, one * at the end, quoted
-  wim ci list | wim ci remove <n>
+  wim ci list | wim ci remove <n> | wim ci approve <n> (with the signer: approve again a rule it has not approved)
   wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
   wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
   wim alerts test [--url http://${DEFAULT_LISTEN}] [--token-env WIM_ALERTS_TOKEN]
@@ -657,7 +657,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
       case "run":
         return await hosted(ctx);
       case "ci":
-        if (CI_ACTIONS.includes(rest[0] ?? "")) return await ciCommand({ env, io, positional: rest, flags: args.flags, mesh: () => ctx.mesh() });
+        if (CI_ACTIONS.includes(rest[0] ?? "")) return await ciCommand({ env, io, positional: rest, flags: args.flags, mesh: () => ctx.mesh(), signer: () => signerRef(ctx) });
         return await service(ctx, command);
       case "bot":
       case "a2a":
@@ -2029,8 +2029,10 @@ async function events(ctx: Ctx): Promise<number> {
   const o = await ctx.sessionOptions(name, isName(envKind) ? envKind : "vscode", true);
   const s = await MeshSession.open({ ...o, sessionKey: `events:${name}` });
   try {
-    const decide = decider({ root: ctx.home.root, env: ctx.home.env, signPub: o.device.keyring.signPub });
-    await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, write: ctx.io.out, input: ctx.io.stdin, signal: ctx.io.signal, now: ctx.io.now, decide, ...(agent === undefined ? {} : { agent }) });
+    const signer = { root: ctx.home.root, env: ctx.home.env, signPub: o.device.keyring.signPub };
+    const decide = decider(signer);
+    const ciChange = (req: CiChangeRequest, stop?: AbortSignal): Promise<SignedRules> => requestCiChange(signer, req, stop);
+    await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, write: ctx.io.out, input: ctx.io.stdin, signal: ctx.io.signal, now: ctx.io.now, decide, ciChange, fetch: ctx.io.fetch, ...(agent === undefined ? {} : { agent }) });
     return 0;
   } finally {
     await s.stop();
@@ -2181,6 +2183,13 @@ async function held(ctx: Ctx): Promise<number> {
   throw new SetupError(`unknown held action ${action}`);
 }
 
+/** This device's signer, when its keys are in it; undefined for a plaintext key file or none. */
+async function signerRef(ctx: Ctx): Promise<SignerRef | undefined> {
+  const file = await ctx.home.readKeyFile();
+  if (file === undefined || "plain" in file) return undefined;
+  return { root: ctx.home.root, env: ctx.home.env, signPub: b64u.decode(file.sealed.signPub) };
+}
+
 /**
  * The signer's decisions when this device's keys are in it: the person confirms them once more, in
  * the signer's own terminal or dialog, and only what the signer signs is decided. More ids than one
@@ -2226,15 +2235,37 @@ async function decideOne(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
   // A CI notice held because its rule had no ids yet: approving it pins them (SPEC section 18).
   const pins = action === "approve" ? rows[0]!.ci?.pins : undefined;
   // Refused before the prompt when it cannot pin, and pinned after it on the rules as they are
-  // then (another terminal may have removed or pinned the rule meanwhile).
-  const rules = pins === undefined ? undefined : await loadCiRules(files.ciRulesPath);
-  const refusal = rules === undefined ? undefined : pinRefusal(rules, rows[0]!.ci!.rule, pins!);
+  // then (another terminal may have removed or pinned the rule meanwhile). With the keys in the
+  // signer, only the rules it signed can be pinned: the signer refuses any other.
+  const signer = pins === undefined ? undefined : await signerRef(ctx);
+  const file = pins === undefined ? undefined : await readCiRulesFile(files.ciRulesPath);
+  const rules = pins === undefined ? undefined : signer === undefined ? allRules(file) : signedBase(file, { signPub: signer.signPub, device: deviceIdFromSignPub(signer.signPub), mesh: (await files.loadConfig()).mesh }).signed;
+  const ruleId = rows[0]!.ci?.rule;
+  if (signer !== undefined && !rules!.some((r) => r.id === ruleId) && allRules(file).some((r) => r.id === ruleId)) {
+    throw new SetupError(`held CI notice ${arg}: its rule is not approved in the signer yet, so approving this notice cannot pin its ids. Refuse it (wim held refuse ${arg}) and approve the rule again (wim ci list, then wim ci approve <n>): the next notice comes under the approved rule.`);
+  }
+  const refusal = rules === undefined ? undefined : pinRefusal(rules, ruleId!, pins!);
   if (refusal !== undefined) throw refusal;
   const details = heldDetails(rows, await files.loadConfig(), all, rules);
   // A peer's breaker hold also offers to resume its device: approving one item leaves the pause on.
   const resumable = action === "approve" && rows[0]!.reason === "breaker" && rows[0]!.ci === undefined;
   if (resumable) return approveOrResume(ctx, files, rows, all, details, question);
   if (!(await confirmed(ctx, details, question))) return 1;
+  // With the keys in the signer, the pin is a change to the signed rules: the signer shows it with
+  // the decision and signs both, and the rules it signed are written before the notice goes.
+  if (signer !== undefined) {
+    const code = decisionCode();
+    ctx.io.out("Confirm it in the signer too: its dialog, or the terminal it runs in.");
+    ctx.io.out(`The signer shows the code ${code}: confirm only if it does.`);
+    const { decision, rules } = await requestPinning(signer, { mesh: (await files.loadConfig()).mesh, verdict: "approve", ids: [arg], code });
+    // No 1.x copy is kept here: the signer pins only a rule of its signed set, so the text it read,
+    // the only text this writes over, is a version 2 file already.
+    await writeSignedChange(files.ciRulesPath, files.env, rules);
+    const n = await decideHeld(files, arg, action, ctx.fsEnv, ctx.io.now, undefined, decision);
+    if (n === 0) throw new SetupError(`no held message ${arg}`);
+    ctx.io.out(`Approved ${arg}.`);
+    return 0;
+  }
   // Before the pin: a decision the signer is refused leaves the rule as it was.
   const decision = decisionFor(await signerDecision(ctx, files, { verdict: action, ids: [arg] }), arg);
   if (pins !== undefined) await updateCiRules(files.ciRulesPath, files.env, (now) => pinRule(now, rows[0]!.ci!.rule, pins));

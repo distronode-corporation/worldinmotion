@@ -15,7 +15,7 @@ import { AgentError, AgentLog, AgentServer, answers, Signer, type Desk } from ".
 import { agentDir, agentEndpoint, agentLogPath, endpointFiles, readAgentSettings, retireEndpoint, startLockPath, writeAgentSettings } from "./agentpath.ts";
 import type { CliIO } from "./cli.ts";
 import { SetupError } from "./errors.ts";
-import { ensureDir, readJson, withLock, writeAtomic, writeJson } from "./fsx.ts";
+import { ensureDir, readJson, readText, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import type { Home } from "./home.ts";
 import { agentEnv, cannotConfirm, notAPerson, personOnly, requirePerson } from "./secretout.ts";
 import { askGui, CONFIRM_SECONDS, confirmGui, autostartStatus, disableAutostart, enableAutostart, GUI_AGAIN, GUI_ASK, KEYRING_WARNING, keyringAccount, keyringClear, keyringKind, keyringRead, keyringStore, NO_KEYRING, type AutostartOptions, type Programs } from "./autostart.ts";
@@ -279,6 +279,7 @@ export function desk(ctx: AgentCtx): Desk {
     const rows = await listAllHeld(new MeshFiles(ctx.home.meshDir(mesh), fsEnv), fsEnv);
     return rows.filter((r) => ids.includes(r.id)).map(({ sid: _sid, session, ...item }) => ({ item, session }));
   };
+  const rules: Desk["rules"] = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).ciRulesPath);
   const device: Desk["device"] = async (mesh, name) => {
     const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => undefined);
     return book?.current.devices.find((d) => d.name === name)?.id;
@@ -287,6 +288,7 @@ export function desk(ctx: AgentCtx): Desk {
   if (agent !== undefined) {
     return {
       read,
+      rules,
       device,
       confirm: {
         cannot: `${agent} was set where this signer started, so it runs in an agent's environment and cannot tell you from the agent: a decision on held messages needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`,
@@ -308,6 +310,7 @@ export function desk(ctx: AgentCtx): Desk {
     let stale: Promise<string> | undefined;
     return {
       read,
+      rules,
       device,
       confirm: async (lines, gone) => {
         await guard(true);
@@ -326,9 +329,10 @@ export function desk(ctx: AgentCtx): Desk {
     };
   }
   const p = ctx.io.programs;
-  if (p === undefined) return { read, device, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
+  if (p === undefined) return { read, rules, device, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
   return {
     read,
+    rules,
     device,
     confirm: async (lines, gone) => {
       await guard(false);
