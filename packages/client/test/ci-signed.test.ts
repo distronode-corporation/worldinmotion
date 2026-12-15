@@ -210,6 +210,11 @@ describe("a CI rules file", () => {
     const failed = { ...signed, signed: { ...signed.signed, sig: "x" } };
     expect(withoutUnsigned(failed, o, b.id)).toEqual({ v: 2, rules: [a], signed: failed.signed });
     expect(withoutUnsigned(failed, o, a.id)).toEqual({ v: 2, rules: [], signed: failed.signed, unsigned: [b] });
+    // A failed signature over a file with no unsigned list: the last rule goes, and it stays version 2.
+    const alone = signedFile(keys, mesh, [a]);
+    const failedAlone = { ...alone, signed: { ...alone.signed, sig: "x" } };
+    expect(failedAlone.unsigned).toBeUndefined();
+    expect(withoutUnsigned(failedAlone, o, a.id)).toEqual({ v: 2, rules: [], signed: failedAlone.signed });
     expect(() => withoutUnsigned(signed, o, a.id)).toThrow("that CI rule is not an unapproved one any more; nothing changed");
     expect(() => withoutUnsigned(undefined, o, a.id)).toThrow("not an unapproved one");
   });
