@@ -11,6 +11,7 @@
 import { b64u, deviceIdFromSignPub, generateDeviceKeys, randomBytes, ulid, type DeviceKeys } from "@worldinmotion/protocol";
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { promises as fs } from "node:fs";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentServer, Signer, type Desk } from "../src/agent.ts";
@@ -48,7 +49,7 @@ import { listAllHeld } from "../src/offline.ts";
 import { AGENT_ENV_VARS } from "../src/secretout.ts";
 import { SessionFiles } from "../src/session.ts";
 import { openKeyFile } from "../src/vault.ts";
-import { FS, keysOf, makeMesh, openSession, RelayHarness, run, said, sessionOpts, term, until as untilEvent, type TestDevice, OFFLINE } from "./helpers.ts";
+import { FS, keysOf, makeMesh, openSession, scratch, RelayHarness, run, said, sessionOpts, term, until as untilEvent, type TestDevice, OFFLINE } from "./helpers.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 const until = (check: () => boolean | Promise<boolean>, what?: string): Promise<void> => untilEvent(check, 30_000, what);
@@ -164,9 +165,9 @@ describe("a CI rules file", () => {
   });
 
   it("is written as a plain file by a change without the signer, every rule kept", async () => {
-    const dir = await fs.mkdtemp(`${process.env["TMPDIR"] ?? "/tmp"}/ci-rules-`);
+    const dir = await scratch("ci-rules");
     cleanup.push(() => fs.rm(dir, { recursive: true, force: true }));
-    const path = `${dir}/ci-rules.json`;
+    const path = join(dir, "ci-rules.json");
     const [a, b, c] = [github(), gitlab(), github({ repo: "octo/more" })];
     await saveCiRulesFile(path, signedFile(keys, mesh, [a], [b]), FS);
     await updateCiRules(path, FS, (rules) => [...rules, c]);

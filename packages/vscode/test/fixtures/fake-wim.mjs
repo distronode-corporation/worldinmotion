@@ -221,7 +221,7 @@ function handle(line) {
       return respond(id, { signer: false, recipient: "dev-laptop", rules: ciRules, ...why });
     }
     case "ci-preview": {
-      const from = args.from === undefined ? undefined : ciRules.find((r) => r.id === args.from);
+      const from = args.from === undefined ? undefined : ciRules.find((r) => r.id === args.from && !r.honoured);
       if (args.from !== undefined && from === undefined) return fail(id, "not_found", "no CI rule waiting for the signer's approval has that id");
       const via = from?.via ?? args.via;
       const repo = from?.repo ?? args.repo;

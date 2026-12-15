@@ -197,20 +197,34 @@ describe("loadCi", () => {
     expect(store.ci).toBeUndefined();
   });
 
-  it("is answered by the test client's preview with not_found for a rule it does not hold", async () => {
+  it("is answered by the test client's preview from an unapproved rule only, as the real client answers", async () => {
     const { spawn } = await import("node:child_process");
     const fixture = fileURLToPath(new URL("./fixtures/fake-wim.mjs", import.meta.url));
     const child = spawn(process.execPath, [fixture, "events", "--json", "--as", "vscode"], { stdio: ["pipe", "pipe", "ignore"] });
     let out = "";
     child.stdout.on("data", (b: Buffer) => (out += b.toString()));
-    child.stdin.write(`${JSON.stringify({ v: 1, id: "p", op: "ci-preview", args: { from: "01NOSUCHRULE00000000000000" } })}\n`);
-    await new Promise<void>((resolve) => {
-      const check = setInterval(() => out.includes('"id":"p"') && (clearInterval(check), resolve()), 20);
-    });
-    child.stdin.end();
-    child.kill();
-    const answerLine = out.split("\n").find((l) => l.includes('"id":"p"'))!;
-    expect(JSON.parse(answerLine)).toMatchObject({ ok: false, error: { code: "not_found" } });
+    let n = 0;
+    const request = async (op: string, args: Record<string, unknown>): Promise<{ ok: boolean; result: Record<string, unknown>; error: { code: string } }> => {
+      const id = `r${++n}`;
+      child.stdin.write(`${JSON.stringify({ v: 1, id, op, args })}\n`);
+      const mark = `"id":"${id}"`;
+      await new Promise<void>((resolve) => {
+        const check = setInterval(() => out.includes(mark) && (clearInterval(check), resolve()), 20);
+      });
+      return JSON.parse(out.split("\n").find((l) => l.includes(mark))!);
+    };
+    try {
+      expect(await request("ci-preview", { from: "01NOSUCHRULE00000000000000" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+      // The fake's one rule the signer has not approved: previewed again under a new id.
+      const again = await request("ci-preview", { from: "01FAKECIRULE0000000000000U" });
+      expect(again).toMatchObject({ ok: true, result: { rule: { via: "gitlab", repo: "group/project", ref: "refs/heads/main" } } });
+      expect(await request("ci-allow", { rule: again.result["rule"], digest: again.result["digest"] })).toMatchObject({ ok: true });
+      // An allowed rule is not one to approve again.
+      expect(await request("ci-preview", { from: (again.result["rule"] as { id: string }).id })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    } finally {
+      child.stdin.end();
+      child.kill();
+    }
   });
 });
 
