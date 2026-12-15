@@ -1389,6 +1389,39 @@ describe("Watcher: what an attempt still owns, and answers cut short", () => {
     expect(h.incident("Old").firing).toBe(false);
   });
 
+  it("clears a source's own down alert on an answer the cap cut short, so its next outage phones again", async () => {
+    const h = harness({ noSession: true, scenarios: [[PRESSED], [PRESSED]], config: { sources: [{ type: "prometheus", name: "prom", url: PROM, intervalSeconds: 15, downAfter: 2, downClass: "wake" }] } });
+    const outage = async (): Promise<void> => {
+      h.failProm(new TypeError("fetch failed"));
+      for (const ms of [15_000, 15_000]) {
+        h.advance(ms);
+        await h.pass();
+      }
+    };
+    await outage();
+    expect(h.provider.calls).toHaveLength(1);
+    // Back, with more alerts than the cap: the answer is cut short, and the outage is over all the same.
+    h.failProm(undefined);
+    h.fire(Array.from({ length: MAX_SOURCE_ALERTS + 1 }, (_, i) => ({ alertname: `N${i}`, severity: "warning" })));
+    h.advance(15_000);
+    await h.pass();
+    expect(h.w.state.incidents["source-down:prom"]!.firing).toBe(false);
+    // Down again past the re-arm time, well inside the dedupe window: a new call.
+    h.advance(5 * 60_000);
+    await outage();
+    expect(h.provider.calls).toHaveLength(2);
+  });
+
+  it("logs a decision file that cannot be taken once, however many passes meet it", async () => {
+    const h = harness();
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(`${h.dir}/decisions/stuck.json`, { recursive: true });
+    await h.pass();
+    h.advance(15_000);
+    await h.pass();
+    expect(h.lines.filter((l) => l.startsWith("decision stuck.json could not be taken"))).toHaveLength(1);
+  });
+
   it("keeps a source's own down alert apart from a real alert with the same name and labels", async () => {
     const h = harness({ receipts: ["turn", "turn"] });
     h.fire([{ alertname: SOURCE_DOWN }]);
@@ -1482,6 +1515,30 @@ describe("Watcher: what an attempt still owns, and answers cut short", () => {
     await h.w.idle();
     expect(h.provider.calls).toHaveLength(2);
     expect(h.w.state.lastPage?.outcome).toBe("unacknowledged");
+  });
+
+  it("does not call again after the key press when an old session page falls back to the call that took its incident over", async () => {
+    const classes = { wake: { channel: "call" }, "agent-confirm": { channel: "session" }, morning: { channel: "session" } };
+    const old = deferred();
+    const h = harness({ receipts: ["none", old.promise], scenarios: [[PRESSED], [PRESSED]], config: { classes } });
+    h.fire([{ alertname: "Api" }]);
+    await h.w.tick();
+    await settle();
+    const id = h.incident("Api").id;
+    await h.decide({ action: "ack", id, by: "person" });
+    h.advance(1_000);
+    await h.w.tick();
+    await h.decide({ action: "escalate", id, by: "person" });
+    h.advance(1_000);
+    // The old page's receipt says none while the escalation's call rings.
+    h.clock.onSleep = () => {
+      old.resolve("none");
+      delete h.clock.onSleep;
+    };
+    await h.w.tick();
+    await h.w.idle();
+    expect(h.provider.calls).toHaveLength(1);
+    expect(h.incident("Api")).toMatchObject({ status: "acked", by: "phone" });
   });
 
   it("pages again, past the ones a session page could only count, only those still paging on it", async () => {

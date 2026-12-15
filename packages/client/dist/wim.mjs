@@ -93921,6 +93921,7 @@ async function writeDecision(dir, d5) {
 async function takeDecisions(dir) {
   const decisions = [];
   const problems = [];
+  const stuck = [];
   for (const n3 of await names(join(dir, "decisions"))) {
     if (!n3.endsWith(".json")) continue;
     const path2 = join(dir, "decisions", n3);
@@ -93929,7 +93930,7 @@ async function takeDecisions(dir) {
       text2 = await readIfThere(path2);
       await remove(path2);
     } catch (error64) {
-      problems.push(`decision ${n3} could not be taken (${error64.message}); left as it is`);
+      stuck.push(`decision ${n3} could not be taken (${error64.message}); left as it is`);
       continue;
     }
     const json4 = parseJson(String(text2));
@@ -93937,7 +93938,7 @@ async function takeDecisions(dir) {
     if (parsed2?.success === true) decisions.push(parsed2.data);
     else problems.push(`decision ${n3} does not parse; removed`);
   }
-  return { decisions, problems };
+  return { decisions, problems, stuck };
 }
 
 // ../nightwatch/src/local.ts
@@ -94732,6 +94733,8 @@ var Watcher = class {
    * handed to the session again) changes nothing.
    */
   owner = /* @__PURE__ */ new Map();
+  /** The decision files that could not be taken, already logged. */
+  saidStuck = /* @__PURE__ */ new Set();
   attempts = 0;
   /** When the health ping was last due in a dry run, which sends none and saves no state. */
   dryPing;
@@ -94771,7 +94774,7 @@ var Watcher = class {
       st.firing = answer.length;
       const keys = new Set(answer.map((a5) => a5.key));
       for (const inc of Object.values(this.state.incidents)) {
-        if (inc.source === s3.name && inc.firing && !keys.has(inc.key) && !cut.truncated) this.miss(inc, now);
+        if (inc.source === s3.name && inc.firing && !keys.has(inc.key) && (!cut.truncated || inc.key === sourceDownKey(s3.name))) this.miss(inc, now);
       }
       for (const alert of answer) {
         const cls = this.overCapacity.has(alert) ? "wake" : classify(this.rules, alert)?.class ?? "ignore";
@@ -95142,6 +95145,7 @@ var Watcher = class {
         this.d.log(`page SMS FAILED: ${error64.message}; calling instead`);
       }
     }
+    for (const id3 of [...page.ids]) if (this.owner.get(id3) !== page.owner) page.ids.delete(id3);
     if (this.allClosed(page.ids)) {
       this.d.log("every alert on the page was closed meanwhile; no call");
       return "stopped";
@@ -95164,8 +95168,13 @@ var Watcher = class {
   }
   async applyDecisions(now) {
     if (this.d.phone === void 0) return;
-    const { decisions, problems } = await takeDecisions(this.d.stateDir);
+    const { decisions, problems, stuck } = await takeDecisions(this.d.stateDir);
     for (const p3 of problems) this.d.log(p3);
+    for (const p3 of stuck) {
+      if (this.saidStuck.has(p3)) continue;
+      this.saidStuck.add(p3);
+      this.d.log(p3);
+    }
     for (const d5 of decisions) this.decide(d5, now);
   }
   decide(d5, now) {

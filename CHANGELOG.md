@@ -44,9 +44,12 @@ body line with a bracket.
   are polled at once; the turn count survives a clock set back; a value flag never takes the
   flag after it as its value (`--summary --dry-run` and `--summary -h` are refused); a stopping run starts no new text
   or call; a session page settles only the alerts it listed; a late answer from a page or a
-  confirmation that a later one took over changes nothing; only the alerts a confirmation listed
+  confirmation that a later one took over changes nothing, and such a page never calls for, or
+  joins to a call, an incident it no longer holds; only the alerts a confirmation listed
   wait for a decision, and the rest page; an answer cut short by the 500-alert cap clears nothing;
-  a source's own down alert is never confused with a polled alert of the same name; a webhook
+  a source's own down alert is never confused with a polled alert of the same name (a state file
+  from a pre-release build keeps such an alert under its old key, so a source still down across
+  the upgrade may page once more); a webhook
   source forgets stale alerts before it counts its cap; and one unreadable decision file no longer
   costs the decisions taken before it. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending

@@ -182,7 +182,7 @@ describe("run.lock", () => {
 describe("decisions", () => {
   it("are written for the watcher and taken oldest first; a bad one is removed and reported", async () => {
     const dir = scratch();
-    expect(await takeDecisions(dir)).toEqual({ decisions: [], problems: [] });
+    expect(await takeDecisions(dir)).toEqual({ decisions: [], problems: [], stuck: [] });
     await writeDecision(dir, { v: 1, action: "ack", id: "0123456789", by: "agent", at: 20 });
     await writeDecision(dir, { v: 1, action: "escalate", id: "0123456789", by: "person", at: 10 });
     writeFileSync(join(dir, "decisions", "zzz.json"), "{");
@@ -196,12 +196,15 @@ describe("decisions", () => {
   it("keeps the decisions taken when a later one cannot be taken, and leaves that one", async () => {
     const dir = scratch();
     await writeDecision(dir, { v: 1, action: "ack", id: "0123456789", by: "agent", at: 10 });
-    mkdirSync(join(dir, "decisions", "zzz.json"));
+    // Sorted between the two decisions, so the one after it proves the pass goes on.
+    const stuck = `${"0".repeat(13)}15-stuck.json`;
+    mkdirSync(join(dir, "decisions", stuck));
     await writeDecision(dir, { v: 1, action: "demote", id: "0123456789", by: "agent", at: 20 });
     const got = await takeDecisions(dir);
     expect(got.decisions.map((d) => d.action)).toEqual(["ack", "demote"]);
-    expect(got.problems).toHaveLength(1);
-    expect(got.problems[0]).toMatch(/^decision zzz\.json could not be taken \(.+\); left as it is$/);
-    expect(readdirSync(join(dir, "decisions"))).toEqual(["zzz.json"]);
+    expect(got.problems).toEqual([]);
+    expect(got.stuck).toHaveLength(1);
+    expect(got.stuck[0]).toMatch(new RegExp(`^decision ${stuck.replace(".", "\\.")} could not be taken \\(.+\\); left as it is$`));
+    expect(readdirSync(join(dir, "decisions"))).toEqual([stuck]);
   });
 });

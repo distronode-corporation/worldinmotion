@@ -261,12 +261,13 @@ export async function writeDecision(dir: string, d: Decision): Promise<void> {
 
 /**
  * Takes every waiting decision, oldest first; one that does not parse is removed and reported. One
- * that cannot be read or removed (a directory under its name, say) is reported and left: it never
- * costs the decisions already taken, nor the rest of the pass.
+ * that cannot be read or removed (a directory under its name, say) is left, and reported in
+ * `stuck`: it never costs the other decisions, nor the rest of the pass.
  */
-export async function takeDecisions(dir: string): Promise<{ decisions: Decision[]; problems: string[] }> {
+export async function takeDecisions(dir: string): Promise<{ decisions: Decision[]; problems: string[]; stuck: string[] }> {
   const decisions: Decision[] = [];
   const problems: string[] = [];
+  const stuck: string[] = [];
   for (const n of await names(join(dir, "decisions"))) {
     if (!n.endsWith(".json")) continue;
     const path = join(dir, "decisions", n);
@@ -275,7 +276,7 @@ export async function takeDecisions(dir: string): Promise<{ decisions: Decision[
       text = await readIfThere(path);
       await remove(path);
     } catch (error) {
-      problems.push(`decision ${n} could not be taken (${(error as Error).message}); left as it is`);
+      stuck.push(`decision ${n} could not be taken (${(error as Error).message}); left as it is`);
       continue;
     }
     // One removed since the listing reads as "undefined", which does not parse.
@@ -284,5 +285,5 @@ export async function takeDecisions(dir: string): Promise<{ decisions: Decision[
     if (parsed?.success === true) decisions.push(parsed.data);
     else problems.push(`decision ${n} does not parse; removed`);
   }
-  return { decisions, problems };
+  return { decisions, problems, stuck };
 }

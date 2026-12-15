@@ -116,6 +116,8 @@ export class Watcher {
    * handed to the session again) changes nothing.
    */
   private readonly owner = new Map<string, number>();
+  /** The decision files that could not be taken, already logged. */
+  private readonly saidStuck = new Set<string>();
   private attempts = 0;
   /** When the health ping was last due in a dry run, which sends none and saves no state. */
   private dryPing: number | undefined;
@@ -160,8 +162,9 @@ export class Watcher {
       st.firing = answer.length;
       const keys = new Set(answer.map((a) => a.key));
       // An answer the cap cut short does not show what cleared: an alert left out may still fire.
+      // The source's own down alert is the exception: any answer at all clears it.
       for (const inc of Object.values(this.state.incidents)) {
-        if (inc.source === s.name && inc.firing && !keys.has(inc.key) && !cut.truncated) this.miss(inc, now);
+        if (inc.source === s.name && inc.firing && !keys.has(inc.key) && (!cut.truncated || inc.key === sourceDownKey(s.name))) this.miss(inc, now);
       }
       for (const alert of answer) {
         const cls = this.overCapacity.has(alert) ? "wake" : (classify(this.rules, alert)?.class ?? "ignore");
@@ -590,6 +593,9 @@ export class Watcher {
         this.d.log(`page SMS FAILED: ${error.message}; calling instead`);
       }
     }
+    // An incident a later page took over while the text or the receipt was pending (reopened and
+    // escalated, say) is that page's: this one neither calls for it nor joins it to a call again.
+    for (const id of [...page.ids]) if (this.owner.get(id) !== page.owner) page.ids.delete(id);
     // Acknowledged or cleared while the text or the session's receipt was pending: no call.
     if (this.allClosed(page.ids)) {
       this.d.log("every alert on the page was closed meanwhile; no call");
@@ -617,8 +623,14 @@ export class Watcher {
   private async applyDecisions(now: number): Promise<void> {
     // A dry run leaves decision files for the real watcher: taking one would remove it.
     if (this.d.phone === undefined) return;
-    const { decisions, problems } = await takeDecisions(this.d.stateDir);
+    const { decisions, problems, stuck } = await takeDecisions(this.d.stateDir);
     for (const p of problems) this.d.log(p);
+    // A file left in place is met again every pass: it is logged once.
+    for (const p of stuck) {
+      if (this.saidStuck.has(p)) continue;
+      this.saidStuck.add(p);
+      this.d.log(p);
+    }
     for (const d of decisions) this.decide(d, now);
   }
 
