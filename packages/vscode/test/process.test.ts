@@ -484,7 +484,7 @@ describe("night watch commands", () => {
     // Windows has its own wrapper (nightwatch-winhold.test.ts): the client goes in its variable, not the argv.
     expect(nightWatchTerminal({ ...base, platform: "win32", wimPath: "C:\\wim.exe" }, "nw", ["enable", "c.json"])).toMatchObject({
       shellPath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-      env: { WIM_NIGHT_WATCH_RUN: JSON.stringify({ file: "C:\\wim.exe", commandLine: "night-watch enable c.json" }) },
+      env: { WIM_NIGHT_WATCH_FILE: "C:\\wim.exe", WIM_NIGHT_WATCH_ARGS: "night-watch enable c.json" },
     });
   });
 

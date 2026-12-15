@@ -6,37 +6,41 @@
 // in a terminal that, once the client ends, says its exit code and waits for Enter, keeping that
 // code. No user string is ever part of script text or of a shell command line: the terminal runs
 // Windows PowerShell with one fixed, encoded script, and the client and its arguments reach that
-// script only through one environment variable holding JSON. The script starts the client with
+// script only through two environment variables. The script uses no cmdlet, only the language
+// and .NET: under -NoProfile the first cmdlet makes Windows PowerShell 5.1 auto-load its module,
+// searching every module on PSModulePath, which can take many seconds. It starts the client with
 // .NET's Process (no shell, the console inherited, so the client still sees the person's
 // terminal), with a command line built here by the quoting rules Windows programs parse their
 // arguments by, so each argument arrives byte for byte. An argument that cannot is refused here,
 // before any terminal opens. No `vscode` import.
 
-/** The environment variable that carries `{ file, commandLine }` to the script. */
-export const RUN_VAR = "WIM_NIGHT_WATCH_RUN";
+/** The environment variables that carry the client's program and its command line to the script. */
+export const RUN_FILE_VAR = "WIM_NIGHT_WATCH_FILE";
+export const RUN_ARGS_VAR = "WIM_NIGHT_WATCH_ARGS";
 
 /**
- * The script, fixed: it reads RUN_VAR, starts the client, prints the exit code and waits for
- * Enter, then exits with that code. A client that cannot start reads as exit code 1, with why.
+ * The script, fixed: it reads the two variables, starts the client, prints the exit code and
+ * waits for Enter, then exits with that code. A client that cannot start reads as exit code 1,
+ * with why.
  */
 export const WIN_HOLD_OPEN_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   "try {",
-  `  $run = ConvertFrom-Json $env:${RUN_VAR}`,
-  "  $info = New-Object System.Diagnostics.ProcessStartInfo",
-  "  $info.FileName = [string]$run.file",
-  "  $info.Arguments = [string]$run.commandLine",
+  "  $info = [System.Diagnostics.ProcessStartInfo]::new()",
+  `  $info.FileName = [string]$env:${RUN_FILE_VAR}`,
+  `  $info.Arguments = [string]$env:${RUN_ARGS_VAR}`,
   "  $info.UseShellExecute = $false",
-  `  [void]$info.EnvironmentVariables.Remove('${RUN_VAR}')`,
+  `  [void]$info.EnvironmentVariables.Remove('${RUN_FILE_VAR}')`,
+  `  [void]$info.EnvironmentVariables.Remove('${RUN_ARGS_VAR}')`,
   "  $p = [System.Diagnostics.Process]::Start($info)",
   "  $p.WaitForExit()",
   "  $s = $p.ExitCode",
   "} catch {",
-  "  Write-Host $_.Exception.Message",
+  "  [Console]::WriteLine($_.Exception.Message)",
   "  $s = 1",
   "}",
-  "Write-Host ''",
-  "Write-Host -NoNewline \"[exit code $s] Press Enter to close this terminal.\"",
+  "[Console]::WriteLine()",
+  "[Console]::Write(\"[exit code $s] Press Enter to close this terminal.\")",
   "[void][Console]::ReadLine()",
   "exit $s",
 ].join("\n");
@@ -44,9 +48,11 @@ export const WIN_HOLD_OPEN_SCRIPT = [
 /** `-EncodedCommand` takes the script as base64 of its UTF-16LE text. */
 export const WIN_HOLD_OPEN_ENCODED = Buffer.from(WIN_HOLD_OPEN_SCRIPT, "utf16le").toString("base64");
 
-/** The longest command line CreateProcess takes, and the longest environment variable value. */
+/**
+ * The longest command line CreateProcess takes. An environment variable holds as much, and neither
+ * variable is longer than the command line, so that one check covers both.
+ */
 export const WIN_MAX_COMMAND_LINE = 32_766;
-export const WIN_MAX_ENV_VALUE = 32_766;
 
 /** An action the wrapper cannot carry exactly; its message says why. */
 export class WindowsArgRefused extends Error {}
@@ -75,7 +81,7 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 
 /**
  * The terminal for `file args` on Windows: Windows PowerShell by its absolute path under
- * `systemRoot`, the fixed encoded script, and RUN_VAR. Throws WindowsArgRefused for what Windows
+ * `systemRoot`, the fixed encoded script, and the two variables. Throws WindowsArgRefused for what Windows
  * cannot carry exactly: a NUL or a lone surrogate (not text a command line can hold), a quote in
  * the program's path (no Windows path has one), a batch file (cmd.exe would read the arguments
  * with its own rules), or a command line or variable past Windows' limits.
@@ -90,11 +96,9 @@ export function windowsHoldOpen(file: string, args: readonly string[], systemRoo
   const commandLine = args.map(quoteWindowsArg).join(" ");
   // .NET starts it as `"file" commandLine`.
   if (file.length + 3 + commandLine.length > WIN_MAX_COMMAND_LINE) throw new WindowsArgRefused("the command line is longer than Windows allows");
-  const run = JSON.stringify({ file, commandLine });
-  if (run.length > WIN_MAX_ENV_VALUE) throw new WindowsArgRefused("the command is longer than a Windows environment variable holds");
   return {
     shellPath: `${systemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
     shellArgs: ["-NoLogo", "-NoProfile", "-EncodedCommand", WIN_HOLD_OPEN_ENCODED],
-    env: { [RUN_VAR]: run },
+    env: { [RUN_FILE_VAR]: file, [RUN_ARGS_VAR]: commandLine },
   };
 }

@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { RUN_VAR, quoteWindowsArg, WIN_HOLD_OPEN_ENCODED, WIN_HOLD_OPEN_SCRIPT, WIN_MAX_COMMAND_LINE, windowsHoldOpen, WindowsArgRefused } from "../src/nightwatch/winhold.ts";
+import { RUN_ARGS_VAR, RUN_FILE_VAR, quoteWindowsArg, WIN_HOLD_OPEN_ENCODED, WIN_HOLD_OPEN_SCRIPT, WIN_MAX_COMMAND_LINE, windowsHoldOpen, WindowsArgRefused } from "../src/nightwatch/winhold.ts";
 import { nightWatchTerminal } from "../src/process.ts";
 
 /**
@@ -77,12 +77,12 @@ const HOSTILE = [
 ];
 
 describe("the Windows hold-open wrapper (#324)", () => {
-  it("runs Windows PowerShell by its absolute path with a fixed argv; the command goes only in one JSON variable", () => {
+  it("runs Windows PowerShell by its absolute path with a fixed argv; the command goes only in two variables", () => {
     const w = windowsHoldOpen("C:\\Program Files\\Code\\Code.exe", ["C:\\ext\\dist\\wim.mjs", "night-watch", "enable", "C:\\Users\\Me Too\\nw.json"], "D:\\Win");
     expect(w).toEqual({
       shellPath: "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       shellArgs: ["-NoLogo", "-NoProfile", "-EncodedCommand", WIN_HOLD_OPEN_ENCODED],
-      env: { [RUN_VAR]: JSON.stringify({ file: "C:\\Program Files\\Code\\Code.exe", commandLine: 'C:\\ext\\dist\\wim.mjs night-watch enable "C:\\Users\\Me Too\\nw.json"' }) },
+      env: { [RUN_FILE_VAR]: "C:\\Program Files\\Code\\Code.exe", [RUN_ARGS_VAR]: 'C:\\ext\\dist\\wim.mjs night-watch enable "C:\\Users\\Me Too\\nw.json"' },
     });
     expect(windowsHoldOpen("C:\\wim.exe", [], undefined).shellPath).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
   });
@@ -93,9 +93,14 @@ describe("the Windows hold-open wrapper (#324)", () => {
     expect(a.shellArgs).toEqual(b.shellArgs);
     expect(Buffer.from(WIN_HOLD_OPEN_ENCODED, "base64").toString("utf16le")).toBe(WIN_HOLD_OPEN_SCRIPT);
     // The script reads the command from the variable and nowhere else, and starts it without a shell.
-    expect(WIN_HOLD_OPEN_SCRIPT).toContain(`ConvertFrom-Json $env:${RUN_VAR}`);
+    expect(WIN_HOLD_OPEN_SCRIPT).toContain(`$info.FileName = [string]$env:${RUN_FILE_VAR}`);
+    expect(WIN_HOLD_OPEN_SCRIPT).toContain(`$info.Arguments = [string]$env:${RUN_ARGS_VAR}`);
     expect(WIN_HOLD_OPEN_SCRIPT).toContain("$info.UseShellExecute = $false");
     expect(WIN_HOLD_OPEN_SCRIPT).not.toMatch(/Invoke-Expression|iex |cmd(\.exe)?\b|Start-Process/i);
+    // No cmdlet at all, only the language and .NET: under -NoProfile the first cmdlet a script uses
+    // makes Windows PowerShell 5.1 auto-load its module, searching every module on PSModulePath,
+    // which took 10 to 20 s on a CI runner before the client even started.
+    expect(WIN_HOLD_OPEN_SCRIPT).not.toMatch(/\b[A-Z][a-z]+-[A-Z][A-Za-z]+\b/);
   });
 
   it("quotes each argument so the Windows C runtime reads it back exactly", () => {
@@ -125,8 +130,8 @@ describe("the Windows hold-open wrapper (#324)", () => {
     expect(refused("C:\\npm\\wim.cmd", [])).toContain("batch file");
     expect(refused("C:\\npm\\wim.BAT", [])).toContain("batch file");
     expect(refused("C:\\wim.exe", ["x".repeat(WIN_MAX_COMMAND_LINE)])).toBe("the command line is longer than Windows allows");
-    // Short enough as a command line, but every backslash doubles in the JSON that carries it.
-    expect(refused("C:\\wim.exe", ["\\".repeat(20_000)])).toBe("the command is longer than a Windows environment variable holds");
+    // A command line within the limit fits its variable too: nothing is escaped again on the way.
+    expect(refused("C:\\wim.exe", ["\\".repeat(20_000)])).toBe("accepted");
     // A surrogate pair is whole text, and accepted.
     expect(refused("C:\\wim.exe", ["\u{1F514}"])).toBe("accepted");
   });
@@ -141,7 +146,8 @@ describe("the Windows hold-open wrapper (#324)", () => {
       env: {
         ELECTRON_RUN_AS_NODE: "1",
         WIM_NO_CRASH_REPORTS: "1",
-        [RUN_VAR]: JSON.stringify({ file: "C:\\Code\\Code.exe", commandLine: `${join("C:\\ext", "dist", "wim.mjs")} night-watch enable C:\\nw.json` }),
+        [RUN_FILE_VAR]: "C:\\Code\\Code.exe",
+        [RUN_ARGS_VAR]: `${join("C:\\ext", "dist", "wim.mjs")} night-watch enable C:\\nw.json`,
       },
       cwd: "C:\\Users\\me",
     });
@@ -152,7 +158,8 @@ describe("the Windows hold-open wrapper (#324)", () => {
 
   it("never goes through a batch file by default: no wimPath runs the bundled script on VS Code's own program", () => {
     const base = { extensionPath: "C:\\ext", wimPath: "", execPath: "C:\\Code\\Code.exe", env: {}, telemetry: true, cwd: "C:\\" };
-    const run = JSON.parse(nightWatchTerminal({ ...base, platform: "win32" }, "nw", ["enable", "C:\\nw.json"]).env[RUN_VAR]!) as { file: string; commandLine: string };
+    const env = nightWatchTerminal({ ...base, platform: "win32" }, "nw", ["enable", "C:\\nw.json"]).env;
+    const run = { file: env[RUN_FILE_VAR]!, commandLine: env[RUN_ARGS_VAR]! };
     expect(run.file).toBe("C:\\Code\\Code.exe");
     expect(run.file).not.toMatch(/\.(cmd|bat)$/i);
     expect(parseWindowsArgs(run.commandLine)).toEqual([join("C:\\ext", "dist", "wim.mjs"), "night-watch", "enable", "C:\\nw.json"]);
@@ -167,7 +174,7 @@ describe("the Windows hold-open wrapper (#324)", () => {
       const shim = `${npm}\\${name}`;
       const seen: string[] = [];
       const t = nightWatchTerminal({ ...o, wimPath: ` ${shim} `, exists: (p) => (seen.push(p), p === script) }, "nw", ["enable", "C:\\nw.json"]);
-      const run = JSON.parse(t.env[RUN_VAR]!) as { file: string; commandLine: string };
+      const run = { file: t.env[RUN_FILE_VAR]!, commandLine: t.env[RUN_ARGS_VAR]! };
       expect(run.file).toBe("C:\\Code\\Code.exe");
       expect(parseWindowsArgs(run.commandLine)).toEqual([script, "night-watch", "enable", "C:\\nw.json"]);
       expect([t.env["ELECTRON_RUN_AS_NODE"], seen]).toEqual(["1", [script]]);
