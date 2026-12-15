@@ -44,7 +44,7 @@ state directory's lock, 130 interrupted.
    pressing star, then press star on the redial), then `test-sms`. Like `enable`, `test-call` and
    `test-sms` run only for a person at a terminal, dry run or not. See
    [packages/nightwatch](../packages/nightwatch/README.md#proving-the-phone-path), which also has
-   the one later run to make with nobody answering, to prove voicemail detection.
+   the check that a call speaks the moment it is answered.
 3. Start the agent session that will confirm alerts (its address is `session.to`), and in your
    own terminal run `wim night-watch enable <config>`. Only a person can: it refuses under an
    agent's variables or without a terminal.
@@ -247,6 +247,14 @@ a second real event phones even minutes after the first cleared, while an alert 
 the resolve threshold (off just long enough to resolve, back a minute later) phones once, not on
 every flap; the others re-arm after 15.
 
+An alert that resolves while it is being paged leaves the page: it goes to the morning list once.
+When nothing else on the call is still paging (a wake that joined it, say), the calls stop: the
+live call is ended at the next poll, and no further attempt and no final text follow. While
+another alert on the call still pages, the call goes on for that one. A re-fire within the re-arm
+time pages it again at once, on the channel its page used (the wake channel for one someone
+escalated), with no new session turn. A restart that finds an incident still paging after it
+cleared lists it the same way instead of phoning.
+
 - **wake**: pages on `channel` (or `quietChannel` in quiet hours), which must place a call: `call`,
   or `both`, which texts, then calls. A config giving a wake `sms` or `session` is refused. The session, if one is configured, gets the alert too,
   marked as already paging: it can help, but nothing it does stops the call.
@@ -274,16 +282,18 @@ ride on, so two calls never run at once.
 A page on `session` (agent-confirm only) is delivered to the session as a turn; when the session
 does not take it, night watch calls. A wake always places a call, so it never depends on an agent.
 
-A stop never silences an incident. When the watcher starts, an incident the last run left waiting
-for the session's receipt, or in the middle of a page (a restart, SIGTERM or a crash during a
-call), is paged on the first pass.
+A stop never silences an incident that still fires. When the watcher starts, an incident the last
+run left waiting for the session's receipt, or in the middle of a page (a restart, SIGTERM or a
+crash during a call), is paged on the first pass; one left mid-page that had already cleared at its
+source is listed for the morning instead, as above.
 
 ### Decisions
 
 `wim night-watch escalate|demote|ack <config> <id>` leaves a decision the running watcher applies
 within one tick:
 
-- None of them applies to a wake: only the key press on the call stops a wake. The commands
+- None of them applies to a wake: only the key press on the call, or the alert resolving at its
+  source, stops a wake. The commands
   refuse a wake's id, the watcher ignores a decision file about one, and the session's item does
   not list one.
 - `escalate` (anyone): phones now, as a wake. The person's escalate also reopens an incident that

@@ -43,7 +43,17 @@ An activity bar container, **worldinmotion**, with five views:
 - **Held:** messages held for you, grouped under the device (or CI rule) that sent them, with
   **Approve** and **Refuse** on each group and each row. Either opens the held-set dialog (below).
   A message held by two of this device's sessions shows once for each; deciding it decides every
-  copy.
+  copy. **Approve Everything Held...** and **Refuse Everything Held...** (buttons on the view) go
+  through every sender's set in turn, each in its own held-set dialog: **Keep them held** moves on
+  to the next sender, Cancel stops. There is no one click that decides every sender at once.
+- **CI Rules:** the repositories whose CI jobs may send this device's sessions notices (`wim ci
+  list`). **Allow a Repository...** asks for the provider, the repository, the branch or tag (a
+  pattern ends in one `*`) and, on GitHub, the workflow file, then shows what allowing it means in
+  the client's own words, in a dialog whose default button is **Do not allow**. Only the rule shown
+  is allowed. **Remove** (default **Keep it**) is on each rule. On a device whose keys are in the
+  signer, a rule counts only once the signer approved it: one written without the signer is marked
+  "not approved in the signer", its notices are not delivered, and **Approve Again** asks the
+  signer.
 - **Night Watch:** the night watch (`wim night-watch`, [docs/night-watch.md](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/night-watch.md))
   on this machine, read from `wim night-watch status --json` with the config you choose (see Night
   Watch below).
@@ -112,7 +122,10 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
 
 Installing the service stays a terminal step for now (`wim night-watch units`, docs/night-watch.md).
 
-A status bar item shows the connection state and the number of unread and held messages. A
+A status bar item shows the connection state and the number of unread and held messages. Its
+tooltip says plainly when approvals here are not a security boundary (the device's keys are not in
+the signer), and it warns when VS Code was started with an agent's variables in its environment,
+in which case the client refuses every approval, trust change and CI rule change from this window. A
 message counts as read once the Activity view or its thread has been in view, including one that
 arrives while either shows. Click it to open **Activity**, a view in the panel with:
 
@@ -138,6 +151,8 @@ Commands, in the editor and explorer context menus and the command palette:
 | Send File to... | Sends a file from this machine with `send_file`. |
 | Open Thread | Shows the conversation with a peer as plain text in a read-only editor. |
 | Approve / Refuse | Opens the held-set dialog: everything held from that sender, then all of it or only the row you started from. |
+| Approve Everything Held... / Refuse Everything Held... | On the Held view: each sender's held-set dialog in turn. Not in the command palette. |
+| Allow a Repository... / Remove / Approve Again / Refresh CI Rules | On the CI Rules view; see above. Not in the command palette. |
 | Trust / Trust (including relayed text) / Untrust | On a device in the Mesh view; asks you to confirm the new policy first. |
 | Resume | On a session the breaker paused. |
 | Forget Session / Forget Device | On an offline session, or a device, in the Mesh view; asks you to confirm first. Forget Session hides that session; Forget Device hides the device's offline sessions, and its online ones stay listed. Each hidden session is left out of this device's lists only (the Mesh view, `wim peers`, the agents' `peers` tool) until it comes back online. Nothing is revoked. |
@@ -225,10 +240,17 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
   you run, ask for your typed answers and a click in a modal, and the client refuses them when it
   was started with an agent's variables. The recovery code is shown only by `wim recovery show`
   in a terminal you open, never in a view, notification or the client log.
-- **Approve, refuse, trust, untrust and resume are yours.** They run only from a click in a view
-  or a command you run. They accept only items from the extension's own views, so nothing in a
-  message, and no look-alike argument from elsewhere, can trigger one. Trust changes ask you to
-  confirm in a dialog that names the device and the new policy.
+- **Approve, refuse, trust, untrust, resume and CI rule changes are yours.** They run only from a
+  click in a view or a command you run. They accept only items from the extension's own views, so
+  nothing in a message, and no look-alike argument from elsewhere, can trigger one. Each ends in a
+  modal whose default button decides nothing. Trust changes ask you to confirm in a dialog that
+  names the device and the new policy. The extension contributes no language model tool, MCP
+  server or URI handler, and the CI rule commands are not in the command palette.
+- **Without the signer, this is not a security boundary.** Any program running as you, an agent
+  included, can start its own `wim events` or call these commands and approve held messages or
+  change CI rules. With the device's keys in the signer (`wim signer encrypt`), each approval,
+  resume and CI rule change also needs your confirmation in the signer's own dialog, with the code
+  the extension showed. The status bar tooltip says which applies.
 - **The client still applies the rules.** Your device's inbound policy, the loop and cost
   breaker and the secrets check run in `wim events` exactly as in `wim watch`. The extension can
   show what is held and let you decide it; it cannot bypass any of them. A send the secrets
@@ -297,7 +319,10 @@ The unit tests run against a typed fake of the VS Code API (`test/fake-vscode.ts
 they and the smoke test run against a fake events process (`test/fixtures/fake-wim.mjs`) that
 holds a small fixed mesh. Neither touches a relay or a key. One more test,
 `test/contract.test.ts`, runs the real client's `wim events` against an in-process relay and
-reads every line it writes with the extension's parser, so the two cannot drift apart.
+reads every line it writes with the extension's parser, so the two cannot drift apart. The smoke
+test also loads a second extension (`test-electron/caller`) that calls every command this one
+contributes, with forged arguments and with none, and checks that no decision reaches the client
+without a click in a modal.
 
 The `--coverage.include` matters: the root configuration measures every package's source, and
 without it a run filtered to this package fails the per-file thresholds on the others.

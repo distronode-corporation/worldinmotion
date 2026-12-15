@@ -1,0 +1,16 @@
+{
+  "name": "wim-test-caller",
+  "displayName": "worldinmotion test caller",
+  "description": "Test-only: another extension that calls every worldinmotion command, for test-electron/callers.cjs.",
+  "version": "0.0.0",
+  "publisher": "test",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ]
+}

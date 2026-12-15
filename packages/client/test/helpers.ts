@@ -57,6 +57,11 @@ export async function scratch(prefix = "t"): Promise<string> {
   return fs.mkdtemp(join(ROOT, `${prefix}-`));
 }
 
+/** A fetch for tests that must reach no network: every call fails as an unreachable host would. */
+export const OFFLINE = (async () => {
+  throw new Error("no network in tests");
+}) as unknown as typeof fetch;
+
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** Polls until `check` is true, or fails after `ms`. */
