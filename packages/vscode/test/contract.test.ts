@@ -241,9 +241,11 @@ describe("spool items, read by the plugin", () => {
       forPerson: true,
       watched: "wwwwwwwwwwwwwwwwwwwwww",
       quiet: true,
+      direct: true,
     } satisfies Required<SpoolItem>;
     // `informs` is the client's own: it frames the item, and the plugin hands the rendered text over as is.
-    const { informs: _informs, ...read } = written;
+    // So is `direct`: the client decides which read marks become read receipts, so the plugin marks every item it hands over.
+    const { informs: _informs, direct: _direct, ...read } = written;
     expect(plugin.parseItem(JSON.stringify(written))).toEqual(read);
     // `quiet` fails closed: any value but false (or none) keeps the item from waking.
     for (const quiet of ["yes", 1, null, {}]) expect(plugin.parseItem(JSON.stringify({ ...written, quiet }))).toHaveProperty("quiet", true);

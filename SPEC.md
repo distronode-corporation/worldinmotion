@@ -4,6 +4,14 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 7 adds the receipt status `read` (the message's text was put in
+front of the addressed session's model) and section 8 adds `ready.features`, in which a relay
+lists `read` when it forwards such receipts. A relay that predates them refuses a `read` receipt
+as malformed, so a client sends one only on a connection whose `ready` listed `read`; a client
+that predates them drops a forwarded `read` as a frame that does not parse, and ignores the
+unknown `features` key. Every existing client and relay stays compatible, so this is a `wim/1`
+change.
+
 Version note, unreleased: section 12 adds the roll call (`wim peers --probe`, `wim ping --all`
 and the MCP `peers` tool's `probe`), a client feature built only on `ping` and `pong` as 1.x
 already defines them. No frame, kind or field changes, so every existing client and relay is
@@ -844,9 +852,25 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   The relay sets `to` from the authenticated connection (the receipt sender's own address), forwards
   a receipt only from an addressee of that message, and remembers which session sent each `id` for
   24 hours so it can route the receipt back. `status` is `delivered` (accepted into the inbox or
-  shown to the agent), `held` (waiting for the person's approval), `refused` (inbound policy) or
+  shown to the agent), `held` (waiting for the person's approval), `refused` (inbound policy),
   `expired` (sent by the relay when a queued message reaches its 24 hours, to a sender session
-  that is connected then).
+  that is connected then) or `read`.
+- **Read receipts.** `read` says that the message's text was put in front of the addressed
+  session's model: a tool result returned it to the model, or the agent's host took it into a turn
+  (in the reference client: the `inbox` tool, with or without `peek`, the `wait` tool, or the
+  Claude Code plugin's submitted or appended turn). Being stored, spooled, counted by a hook,
+  shown in a UI or printed to a person (`wim inbox`) is not a read. A client sends `read` at most
+  once per message id, only after it sent `delivered` for it, and only for a message whose `to`
+  names the receiving session's address: a message that reached it only through a room or `*`
+  stays at `delivered`. It sends `read` only on a connection whose `ready` listed `read` in
+  `features` (section 8), because a relay without it refuses the frame as malformed. A device MAY
+  turn read receipts off (the reference client: `"read_receipts": false` in `mesh.json`); its
+  sessions then send none, which looks like an older client. The relay forwards a `read` as any
+  receipt: only from an addressee, and only while it remembers the message's sender (24 hours);
+  a later one is dropped. A client that predates `read` drops the forwarded frame as one that
+  does not parse. On the sending side a `read` is recorded and shown, and never starts a turn or
+  wakes the session. It is advisory, as every receipt is, and reveals when the recipient's agent
+  was shown the message.
 - **Expiry notices.** When queued items expire, the relay also merges each into two notices it
   keeps: one for the sender session, naming the recipient address, and one for the recipient
   session, naming the sender address. A CI notice (section 18) owes only the recipient's, whose
@@ -983,7 +1007,10 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   the roster still lists it, may take it as a new session. A sender's retry of a message keeps only the recipients that still exist.
 - The relay answers `{ "t": "ready", "sid": "...", "name": "...", "cursor": <last acked>,
   "roster": <newest roster>, "more": <true when rosters exist between the pin and the newest>,
-  "peers": [...] }` and then sends every queued message after `resume.cursor`. A client whose pin
+  "peers": [...], "features": ["read"] }` and then sends every queued message after `resume.cursor`.
+  `features` lists what the relay supports beyond this base: `read`, it forwards `read` receipts
+  (section 7). A relay that predates it sends no `features`; a client ignores a feature it does not
+  know, and decides per connection, from that connection's `ready`. A client whose pin
   is more than one behind walks forward with `roster.get`.
 - **Roster pages.** `roster.get { from }` asks for the chain starting at seq `from` (inclusive). The
   relay answers `roster { chain, more }` with at most 64 rosters or 512 KiB, oldest first; `more`

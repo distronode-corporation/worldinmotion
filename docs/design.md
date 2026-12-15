@@ -357,6 +357,14 @@ its header carries the device's current prekey (SPEC section 6b); a card with no
 nothing in listings. Logs keep less: connection lines on stderr name the relay
 host and only the first four characters of the mesh id (the full URL with `WIM_DEBUG=1`).
 
+A session also tells the sender of a direct message (`name@device`, never a room or `*`) when the
+message's text was put in front of its agent: a `read` receipt (SPEC section 7), after its
+`delivered`, once per message. That reveals when the agent looked. `"read_receipts": false` in
+`mesh.json` stops this device's sessions sending any; to senders it then looks like an older
+client. The Claude Code plugin tells the client which items it handed into a turn with an empty
+`<id>.read` file in the session's `read` directory (named in the link the client hands it, and
+absent when read receipts are off); the `inbox` and `wait` tools count as reads themselves.
+
 ## Forgetting a session or a device
 
 The relay lists an offline session until it forgets it (after 24 hours with nothing queued, or

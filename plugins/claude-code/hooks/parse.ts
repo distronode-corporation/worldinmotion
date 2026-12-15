@@ -154,7 +154,7 @@ const isAbsolute = (value: unknown): value is string =>
 
 export function parseLink(value: unknown): WimLink | undefined {
   if (!isRecord(value)) return undefined
-  const { spool, sid, address, held, dismiss } = value
+  const { spool, sid, address, held, dismiss, read } = value
   if (typeof spool !== 'string' || spool === '') return undefined
   const token = value.token
   return {
@@ -164,6 +164,7 @@ export function parseLink(value: unknown): WimLink | undefined {
     ...(typeof token === 'string' && token !== '' ? { token } : {}),
     ...(isAbsolute(held) ? { held } : {}),
     ...(isAbsolute(dismiss) ? { dismiss } : {}),
+    ...(isAbsolute(read) ? { read } : {}),
     ...(value.decide === 'signer' ? { isSigned: true } : {}),
   }
 }
@@ -198,7 +199,7 @@ export const ULID = /^[0-9A-Z]{26}$/
  * `<dismiss>/<id>.dismiss`. Undefined when the directory was not
  * named by the client's `hello` or the id is not a ULID.
  */
-export function markPath(dir: string | undefined, id: string, verdict: 'approve' | 'refuse' | 'resume' | 'dismiss'): string | undefined {
+export function markPath(dir: string | undefined, id: string, verdict: 'approve' | 'refuse' | 'resume' | 'dismiss' | 'read'): string | undefined {
   if (dir === undefined || !ULID.test(id)) return undefined
   return `${dir.replace(/[\\/]+$/, '')}/${id}.${verdict}`
 }

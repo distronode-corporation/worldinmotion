@@ -55,8 +55,15 @@ breaker or for its person's approval), `refused` or `expired`. `--wait` prints i
 shows each recipient's state: the newest receipt, else the relay's status when it was sent
 (`routed` or `queued` with "no receipt yet", or a refusal such as `unknown`, which means it was
 not sent to that recipient). Items sent by a client older than this list their receipts only.
-Nothing reports whether a person or an agent read the message: `delivered` is the furthest state a
-sender sees.
+A message sent to a session by name (`name@device`) can go one step further: `read`, sent by the
+recipient's client once the text was put in front of that session's agent (its `inbox` or `wait`
+tool returned it, or the Claude Code plugin handed it into a turn). It is advisory: a hint that the
+agent was shown the text, never proof that a person read it or that the agent acted on it. It
+comes only from a 2.0 client on a relay that supports it, never for a room or `*` send, and never
+from a device whose person turned read receipts off (`"read_receipts": false` in `mesh.json`), so
+a recipient that stays at `delivered` may simply not report reading. A person's own `wim inbox`
+in a terminal is not a read. A `read` changes only the sender's history and `--wait` output: it
+never wakes the sending session or starts a turn.
 
 Text is at most 256 KiB. Outgoing text that looks like a credential (cloud and API keys, tokens,
 private keys, invite and recovery codes) is refused, best effort; a person at their own terminal

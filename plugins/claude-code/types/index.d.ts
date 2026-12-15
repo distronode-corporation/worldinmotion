@@ -17,6 +17,11 @@ export type WimLink = {
   /** Where the person's dismiss marks for relayed items go. */
   dismiss?: string
   /**
+   * Where a mark goes for each item handed into a turn (`<id>.read`), so the client can send its
+   * read receipt. Absent from an older client, and when this device sends no read receipts.
+   */
+  read?: string
+  /**
    * The device's keys are in the signer: a mark is no decision then (the client refuses it), so
    * the pane's buttons say where to decide instead.
    */

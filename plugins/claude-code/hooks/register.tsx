@@ -102,7 +102,7 @@ const EMPTY_PANEL: WimPanel = {
 
 // Change a shape tag when that value's fields change: a reload keeps what the
 // previous code stored, and the tag makes new code read an old value as initial.
-const link = atom({ plugin: 'worldinmotion', key: 'link' } as const, null, { shape: 'link-3' })
+const link = atom({ plugin: 'worldinmotion', key: 'link' } as const, null, { shape: 'link-4' })
 const cursor = atom({ plugin: 'worldinmotion', key: 'cursor' } as const, '', { shape: 'cursor-1' })
 const busy = atom({ plugin: 'worldinmotion', key: 'busy' } as const, false)
 // True while the running main-loop turn is one the plugin started with a mesh item.
@@ -498,6 +498,7 @@ async function handOverKept($: EngineInterface): Promise<void> {
     }
     await update($, kept, list => list.filter(one => !names.includes(one.name)))
     await update($, recent, list => [...list, ...taking.map(one => one.item)].slice(-RECENT_MAX))
+    await markRead($, taking.map(one => one.id))
   }
   const entered = await tellLate($, taking.map(one => one.text).join('\n\n')).catch(async error => {
     await settle(false)
@@ -647,7 +648,10 @@ async function deliverSpool($: EngineInterface): Promise<void> {
     // relayed one behind it is claimed and given back each tick, so a timer that
     // told late items on every pass would be dropped each tick while a Stop stands.
     const isHanding = pass.batch.length > 0 || claimed.some(name => done.has(name))
-    if (isHanding && !(await sendBatch($, pass.batch))) await keep($, pass.batch)
+    if (isHanding) {
+      if (await sendBatch($, pass.batch)) await markRead($, pass.batch.map(one => one.id))
+      else await keep($, pass.batch)
+    }
     for (const one of pass.batch) done.add(one.name)
   } finally {
     await unclaim($, claimed.filter(name => !done.has(name)))
@@ -745,8 +749,12 @@ async function handOne($: EngineInterface, name: string, text: string, pass: Pas
     // Refused as a row: a turn of its own instead. Appended: if the turn's last
     // request had already begun, the turn's end names it (tellLate), once.
     if (appended.deny !== undefined) {
-      if (!(await submitTurn($, item.rendered))) await keep($, [{ name, id: item.id, text: item.rendered, item: seen }])
-    } else await update($, late, list => [...list, { name, from: item.from, id: item.id }])
+      if (await submitTurn($, item.rendered)) await markRead($, [item.id])
+      else await keep($, [{ name, id: item.id, text: item.rendered, item: seen }])
+    } else {
+      await markRead($, [item.id])
+      await update($, late, list => [...list, { name, from: item.from, id: item.id }])
+    }
   }
   return true
 }
@@ -788,6 +796,7 @@ async function keepRelayed($: EngineInterface, one: WimRelayed): Promise<boolean
     })
     isShown = appended.deny === undefined
   }
+  if (isShown) await markRead($, [one.id])
   await update($, relayed, list => [...list, { ...one, isShown }].slice(-RECENT_MAX))
   return isShown
 }
@@ -798,15 +807,32 @@ async function handOver($: EngineInterface, name: string): Promise<void> {
   if (one === undefined) return
   await update($, relayed, list => list.map(item => (item.name === name ? { ...item, isShown: true } : item)))
   if (await read($, busy)) {
-    await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: one.text }] } })
+    const appended = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: one.text }] } })
+    if (appended.deny === undefined) await markRead($, [one.id])
   } else {
     // Dropped (a Stop stands): the button comes back for the person to press again.
     void submitTurn($, one.text).then(
-      entered => (entered ? undefined : update($, relayed, list => list.map(item => (item.name === name ? { ...item, isShown: false } : item)))),
+      entered => (entered ? markRead($, [one.id]) : update($, relayed, list => list.map(item => (item.name === name ? { ...item, isShown: false } : item)))),
       () => undefined,
     )
   }
   await dismissInClient($, one)
+}
+
+/**
+ * Tells the client that these items' text is now in front of the model (the engine took the
+ * submit, or accepted the appended row): a `<id>.read` mark each, in the directory the client
+ * named, which it turns into read receipts (SPEC section 7). Nothing when it named none (an older
+ * client, or read receipts off on this device). A mark that cannot be written is logged only:
+ * a read receipt is advisory.
+ */
+async function markRead($: EngineInterface, ids: readonly string[]): Promise<void> {
+  const dir = (await read($, link))?.read
+  for (const id of ids) {
+    const path = markPath(dir, id, 'read')
+    if (path === undefined) continue
+    await $.fs.write(path, '').catch(() => $.ui.log(`worldinmotion: could not mark ${id} read`))
+  }
 }
 
 /**
