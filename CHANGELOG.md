@@ -165,9 +165,10 @@ body line with a bracket.
 - **A person-only step from VS Code's terminal on Windows** (Start Signer, Turn Crash Reports On,
   a new mesh's recovery code) was refused as "input is not an interactive terminal": the extension
   ran wim with Code.exe as Node, a GUI program that Windows gives no usable standard input. On
-  Windows these terminals now run wim on Node.js: the `node.exe` named by the new
-  `worldinmotion.nodePath` setting, else the first one on `Path`. With neither, the command says so
-  and opens no terminal. The client's person check is unchanged: it still refuses an input that is
+  Windows these terminals now run the bundled client (or a script `wimPath`) on Node.js: the
+  `node.exe` named by the new `worldinmotion.nodePath` setting, else the first one in an absolute
+  folder on `Path`. With neither, the command says so and opens no terminal. An executable
+  `wimPath` runs as itself, as before. The client's person check is unchanged: it still refuses an input that is
   not a terminal.
 - **An intermittent VS Code extension test** (#276's read-count test) read the status bar as soon
   as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch

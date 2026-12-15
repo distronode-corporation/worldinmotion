@@ -6,7 +6,7 @@
 // responses to requests by id, and restarts it with backoff when it exits. No `vscode` import.
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { NAME_RE } from "./display.ts";
@@ -349,10 +349,13 @@ export function recoveryTerminal(o: TerminalOptions): TerminalSpec {
 
 /**
  * What a terminal also needs: `platform` is this machine's (`process.platform`), `nodePath` the
- * worldinmotion.nodePath setting, and `exists` (fs.existsSync unless a test gives its own) how a
- * node.exe is found.
+ * worldinmotion.nodePath setting, and `exists` (isFile unless a test gives its own) how a node.exe
+ * is found.
  */
 type TerminalOptions = ClientOptions & { cwd: string; platform: NodeJS.Platform; nodePath: string; exists?: (path: string) => boolean };
+
+/** Whether `path` is a file: a folder named node.exe is not one to run. */
+const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
 
 /** No node.exe to run a person's terminal on, on Windows; its message says what to do. */
 export class NodeNotFound extends Error {}
@@ -365,12 +368,12 @@ export class NodeNotFound extends Error {}
  * (#328). With no node.exe this throws NodeNotFound rather than open a terminal that cannot work.
  */
 function windowsNode(o: TerminalOptions): string {
-  const exists = o.exists ?? existsSync;
+  const exists = o.exists ?? isFile;
   const why = "Windows gives VS Code's own runtime (Code.exe) no keyboard input, so this step runs wim on Node.js instead.";
   const set = o.nodePath.trim();
   if (set !== "") {
     if (exists(set)) return set;
-    throw new NodeNotFound(`${why} worldinmotion.nodePath is "${set}", which does not exist: point it at node.exe, or clear it to use the node.exe on Path.`);
+    throw new NodeNotFound(`${why} worldinmotion.nodePath is "${set}", which is not a file: point it at node.exe, or clear it to use the node.exe on Path.`);
   }
   const value = Object.entries(o.env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
   const found = value

@@ -46,6 +46,9 @@ const requests = (): { op: string; args: Record<string, unknown> }[] =>
     .filter((l) => l !== "")
     .map((l) => JSON.parse(l) as { op: string; args: Record<string, unknown> });
 
+/** Electron's run-as-Node switch in a person's terminal: cleared on Windows, where it runs on node.exe. */
+const RUN_AS_NODE = process.platform === "win32" ? null : "1";
+
 beforeEach(() => {
   fake.reset();
   // The real path: the client reports its working directory as the OS resolves it, and on macOS
@@ -53,6 +56,8 @@ beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "wim-vscode-")));
   vi.stubEnv("WIM_FAKE_LOG", join(dir, "requests.log"));
   fake.state.config.set("worldinmotion.wimPath", FIXTURE);
+  // On Windows a person's terminal runs the client on node.exe: this test's own.
+  fake.state.config.set("worldinmotion.nodePath", process.execPath);
 });
 
 afterEach(() => {
@@ -319,7 +324,7 @@ describe("activate", () => {
     expect(starts()).toBe(1);
     await fake.run("worldinmotion.startSigner");
     const first = fake.state.terminals[0]!;
-    expect(first.options).toEqual({ name: "worldinmotion signer", shellPath: process.execPath, shellArgs: [FIXTURE, "signer", "start"], env: { ELECTRON_RUN_AS_NODE: "1" }, cwd: homedir() });
+    expect(first.options).toEqual({ name: "worldinmotion signer", shellPath: process.execPath, shellArgs: [FIXTURE, "signer", "start"], env: { ELECTRON_RUN_AS_NODE: RUN_AS_NODE }, cwd: homedir() });
     expect(first.shown).toBe(1);
     fake.closeTerminal(first, 0);
     expect(fake.state.messages.at(-1)).toMatchObject({ level: "info", message: "worldinmotion: the signer is running. It keeps running after VS Code closes, and stops at log out or `wim signer stop`." });
@@ -354,19 +359,26 @@ describe("activate", () => {
     const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
     Object.defineProperty(process, "platform", { ...platform, value: "win32" });
     try {
-      fake.setConfig("worldinmotion.nodePath", "Z:\\no-such\\node.exe");
-      for (const id of ["worldinmotion.startSigner", "worldinmotion.crashReportsOn"]) {
-        await fake.run(id);
-        expect(fake.state.messages.at(-1)).toMatchObject({ level: "error", message: expect.stringMatching(/^worldinmotion: Windows gives VS Code's own runtime \(Code\.exe\) no keyboard input, .*worldinmotion\.nodePath is "Z:\\no-such\\node\.exe", which does not exist/) });
+      // A path that is not there, and a folder: neither is a node.exe to run.
+      for (const [nodePath, shown] of [["Z:\\no-such\\node.exe", "Z:\\no-such\\node.exe"], [dir, dir]]) {
+        fake.setConfig("worldinmotion.nodePath", nodePath);
+        for (const id of ["worldinmotion.startSigner", "worldinmotion.crashReportsOn"]) {
+          await fake.run(id);
+          expect(fake.state.messages.at(-1)).toMatchObject({
+            level: "error",
+            message: `worldinmotion: Windows gives VS Code's own runtime (Code.exe) no keyboard input, so this step runs wim on Node.js instead. worldinmotion.nodePath is "${shown}", which is not a file: point it at node.exe, or clear it to use the node.exe on Path.`,
+          });
+        }
       }
+      expect(fake.state.terminals).toEqual([]);
+      // A node.exe that is there: the signer's terminal runs on it, with Electron's switch cleared.
+      fake.setConfig("worldinmotion.nodePath", process.execPath);
+      await fake.run("worldinmotion.startSigner");
+      expect(fake.state.terminals[0]!.options).toMatchObject({ shellPath: process.execPath, shellArgs: [FIXTURE, "signer", "start"], env: { ELECTRON_RUN_AS_NODE: null } });
     } finally {
       Object.defineProperty(process, "platform", platform);
     }
-    expect(fake.state.terminals).toEqual([]);
     expect(starts()).toBe(1);
-    // Back on a system where it can run, the signer's terminal opens as before.
-    await fake.run("worldinmotion.startSigner");
-    expect(fake.state.terminals).toHaveLength(1);
   });
 
   it("opens a terminal for wim crash-reports on and off, and restarts the client when VS Code's telemetry changes", async () => {
@@ -374,7 +386,7 @@ describe("activate", () => {
     await waitFor(() => expect(api!.store.hello).toBeDefined());
     const starts = () => fake.state.output.filter((l) => l.startsWith("starting ")).length;
     await fake.run("worldinmotion.crashReportsOn");
-    expect(fake.state.terminals[0]!.options).toEqual({ name: "worldinmotion crash reports", shellPath: process.execPath, shellArgs: [FIXTURE, "crash-reports", "on"], env: { ELECTRON_RUN_AS_NODE: "1" }, cwd: homedir() });
+    expect(fake.state.terminals[0]!.options).toEqual({ name: "worldinmotion crash reports", shellPath: process.execPath, shellArgs: [FIXTURE, "crash-reports", "on"], env: { ELECTRON_RUN_AS_NODE: RUN_AS_NODE }, cwd: homedir() });
     expect(fake.state.terminals[0]!.shown).toBe(1);
     await fake.run("worldinmotion.crashReportsOff");
     expect(fake.state.terminals[1]!.options.shellArgs).toEqual([FIXTURE, "crash-reports", "off"]);
@@ -398,7 +410,7 @@ describe("activate", () => {
     fake.setTelemetry(false);
     expect(starts()).toBe(2);
     await fake.run("worldinmotion.crashReportsOn");
-    expect(fake.state.terminals[4]!.options.env).toEqual({ ELECTRON_RUN_AS_NODE: "1", WIM_NO_CRASH_REPORTS: "1" });
+    expect(fake.state.terminals[4]!.options.env).toEqual({ ELECTRON_RUN_AS_NODE: RUN_AS_NODE, WIM_NO_CRASH_REPORTS: "1" });
   });
 
   it("lists the CI rules, removes and allows through the client's own preview, and asks each sender in turn for everything held", async () => {
@@ -597,7 +609,7 @@ describe("activate", () => {
     expect(requests().find((r) => r.op === "create")!.args).toEqual({ name: "laptop", relay: "wss://worldinmotion.distronode.com" });
     // The code is shown only in this terminal, by the client's own `wim recovery show --wait`.
     const t = fake.state.terminals.at(-1)!;
-    expect(t.options).toMatchObject({ name: "worldinmotion recovery code", shellArgs: [FIXTURE, "recovery", "show", "--wait"], env: { ELECTRON_RUN_AS_NODE: "1" }, cwd: homedir() });
+    expect(t.options).toMatchObject({ name: "worldinmotion recovery code", shellArgs: [FIXTURE, "recovery", "show", "--wait"], env: { ELECTRON_RUN_AS_NODE: RUN_AS_NODE }, cwd: homedir() });
     expect(t.shown).toBe(1);
     await waitFor(() => expect(api!.store.hello).toBeDefined());
     await waitFor(() => expect(fake.state.context.get("worldinmotion.state")).toBe("mesh"));

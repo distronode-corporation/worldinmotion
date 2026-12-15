@@ -439,7 +439,7 @@ describe("on Windows, a terminal runs wim on a real node.exe (Code.exe as Node g
     expect(() => recoveryTerminal({ ...base, exists: only() })).toThrow(missing);
     expect(() => crashReportsTerminal({ ...base, env: {}, exists: only(), on: true })).toThrow("No node.exe was found on Path");
     // A set nodePath that is not there is named, and Path is not searched instead.
-    expect(() => signerTerminal({ ...base, nodePath: "D:\\gone\\node.exe", exists: only(node), locked: false })).toThrow('worldinmotion.nodePath is "D:\\gone\\node.exe", which does not exist');
+    expect(() => signerTerminal({ ...base, nodePath: "D:\\gone\\node.exe", exists: only(node), locked: false })).toThrow('worldinmotion.nodePath is "D:\\gone\\node.exe", which is not a file');
   });
 
   it("leaves an executable wimPath, the background client and other systems as they were", () => {
