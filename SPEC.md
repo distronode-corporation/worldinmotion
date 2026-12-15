@@ -4,6 +4,16 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 18 adds signed CI rules, a version 2 `ci-rules.json` whose rules
+a device with its keys in the signer honours only once the person approved them there. The file
+is local to the device and never sent: the relay still receives only tags in `ci.rules`, so no
+frame, kind or field changes, and every existing client and relay stays compatible on the wire.
+A client from before 2.0 cannot open a version 2 file on its own disk: it reads it as not a valid
+rules file and takes no CI notice until it is upgraded (fail closed). When the first signed write
+replaces a version 1 file that holds rules, it keeps that file as `ci-rules.1x-backup.json` (or the
+first free numbered name), which no client reads; moving it back to `ci-rules.json` under 1.x
+restores those rules. This is a `wim/1` change.
+
 Version note, unreleased: section 7 adds the receipt status `read` (the message's text was put in
 front of the addressed session's model) and section 8 adds `ready.features`, in which a relay
 lists `read` when it forwards such receipts. A relay that predates them refuses a `read` receipt
@@ -1891,13 +1901,57 @@ until the hour rolls over. A rule keeps at most 5 held notices while it is unpin
 holds every notice; past that a notice is dropped and logged, so no repository can fill the held
 list.
 
-**Who changes rules.** Only the person, at the client's own command line, under the rule of
-section 5 for confirmations (an interactive terminal with no agent's variables, and a typed yes).
-No tool, MCP call, message or local UI request can add a rule. The rules are a file under the OS
-user (`ci-rules.json`), as the policy is, so a process of that user, or an agent allowed to write
-files, can change them (SECURITY-MODEL section 9). A change re-reads the file under a lock after
-the confirmation, so two commands never write back each other's stale copy. Approving a held
-notice that pins a rule shows every other notice held under that rule with the ids it carries.
+**Who changes rules.** Only the person: at the client's own command line, under the rule of
+section 5 for confirmations (an interactive terminal with no agent's variables, and a typed yes),
+or in a local UI through the events process's `ci-preview` and `ci-allow`, which allow only the
+rule whose text the person was shown (docs/events.md), and `ci-remove`. No tool, MCP call or
+message can add a rule, and an events process with an agent's variables refuses all four `ci-*`
+requests (`ci-list`, `ci-preview`, `ci-allow` and `ci-remove`). The rules are a file under the OS
+user (`ci-rules.json`), as the policy is. Without the signer, a process of that user, or an agent
+allowed to write files, can therefore change them (SECURITY-MODEL section 9); with the signer, a
+rule it writes there does not count until the person approves it in the signer (below). A change
+re-reads the file under a lock after the confirmation, so two commands never write back each
+other's stale copy. Approving a held notice that pins a rule shows every other notice held under
+that rule with the ids it carries.
+
+**The rules file.** `ci-rules.json`, beside the mesh's `mesh.json`, is one of two versions:
+
+```
+{ "v": 1, "rules": [ <rule>, ... ] }
+{ "v": 2, "rules": [ <rule>, ... ], "signed": { "device": "<device id>", "mesh": "<mesh id>", "at": <ms>, "n": "<ULID>", "sig": "<b64u Ed25519>" }, "unsigned"?: [ <rule>, ... ] }
+```
+
+`sig` is the device key's signature over the bytes of `wim-agent/2 ci-rules\n` followed by
+`canon({ "device", "mesh", "at", "n", "rules" })` (section 2), a label no other signature uses.
+A device without the signer (its key file in the clear) writes version 1 and honours every rule
+of either version: a version 2 file's signature is not checked there, and its next change writes
+version 1 with all its rules. A file holds at most 64 rules, its `rules` and `unsigned` together
+(a device without the signer honours both, and the relay takes at most 64 tags per device): a
+file over that is not a valid rules file, and an allow that would pass it is refused before the
+person is asked. A device whose keys are in the signer honours only the `rules` of a
+version 2 file whose signature verifies under its own key for this device and mesh. Its signer
+signs a new set only after the person confirmed the change in the signer's own terminal or
+dialog: allowing a rule, removing one it signed, or approving a held notice that pins a rule's
+ids. Rules it does not honour (a version 1 file's, a version 2 file's `unsigned`, or every rule of
+a file whose signature fails) are listed, marked as not honoured, and kept in `unsigned` when the
+signer writes; `wim ci approve <n>` (or Approve Again in a UI) asks the signer to approve one
+again, with its ids read again, and `wim ci remove <n>` drops one without asking it. A session
+logs once that rules are not honoured, and tells the relay no tag for them. A client from before
+2.0 reads a version 2 file as not a valid rules file: its sessions log that and take no CI notice
+until it is upgraded, and its `wim ci` commands stop with the same error (fail closed).
+
+**Going back to 1.x.** When a signed write replaces a version 1 file that holds rules (the first
+one on a device), the client first keeps that file's text, as it was, beside it as
+`ci-rules.1x-backup.json` (0600), created exclusively: an existing copy is never written over, and
+a later one is `ci-rules.1x-backup-1.json`, then `-2`, and so on. No client reads these files, so
+their rules count nowhere, under any version, until the person moves one back. A version 1 file
+with no rule, a damaged file or no file is not copied. `wim ci allow` and `wim ci approve` say
+which path was used, and so does the events process's `ci-allow` answer (`kept`, `line`). To go
+back to 1.x: move `ci-rules.json` out of the way, then move the copy `wim ci` named (the newest
+numbered one when there are several) to `ci-rules.json`. The copy is the file as it was before
+that write: rules allowed since are not in it, and rules removed since are in it again. Check
+`wim ci list` under 2.0 first, then under 1.x remove again any rule that must stay gone and allow
+again any that is missing.
 
 **What GitLab cannot have.** Anything that can read a GitLab job's variables (every line of its
 script and every dependency it runs) can send one notice as that project until the job times out,

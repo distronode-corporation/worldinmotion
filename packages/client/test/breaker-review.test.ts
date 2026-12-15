@@ -19,7 +19,7 @@ import { MeshFiles, parseMeshConfig, type BreakerLimits, type MeshConfig, type P
 import { readBreakerFile, readPauses, savePauses, type PauseRow } from "../src/pauses.ts";
 import { isTrusted, policyFor } from "../src/render.ts";
 import type { SpoolItem } from "../src/spool.ts";
-import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
+import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice, OFFLINE } from "./helpers.ts";
 
 const open: MeshSession[] = [];
 afterEach(async () => {
@@ -472,7 +472,7 @@ describe("F13: `wim held list` and `wim events` disagree once a pause has nothin
     const stop = new AbortController();
     const vs = await MeshSession.open({ ...sessionOpts(devices[1]!, mesh, relay, { name: "vscode", kind: "vscode", cwd: devices[1]!.root }), handover: true, sessionKey: "events:vscode" });
     open.push(vs);
-    const running = runEvents({ session: vs, mesh: new MeshFiles(devices[1]!.home.meshDir(mesh), FS), env: FS, device: devices[1]!.device, version: "test", write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40 });
+    const running = runEvents({ fetch: OFFLINE, session: vs, mesh: new MeshFiles(devices[1]!.home.meshDir(mesh), FS), env: FS, device: devices[1]!.device, version: "test", write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40 });
     try {
       await until(() => lines.some((l) => l["type"] === "snapshot"), 5000);
       const snap = lines.find((l) => l["type"] === "snapshot")!;

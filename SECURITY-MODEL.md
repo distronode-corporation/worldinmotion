@@ -1112,6 +1112,26 @@ job, sealed to the recipient device's prekey like any box.
   the token's own life are over, and refuses a token that claims to live more than 24 hours.
 - **Not a member.** A CI sender cannot read, authenticate or send anything but a notice; its
   notices never assign work and never wake a session (section 7.2).
+- **Signed rules with the signer.** On a device whose keys are in the signer, a session honours
+  only the rules the signer signed after the person confirmed each change in the signer's own
+  terminal or dialog: allowing a rule, removing one, or approving a held notice that pins a rule's
+  ids (SPEC section 18). A process of the user that writes `ci-rules.json` can then remove rules
+  or put back an older signed set, but cannot add one that counts. Rules written without the
+  signer (a file from before 2.0, or from before `wim signer encrypt`) are not honoured there until
+  the person approves each again: `wim ci list` marks each "not honoured: not approved in the
+  signer: wim ci approve N", each session logs once that rules are not honoured, and the VS Code
+  extension's CI Rules view marks them and offers Approve Again. Their notices are not delivered
+  meanwhile. Without the signer, every rule counts, as before.
+- **The 1.x copy.** When the first signed write replaces a version 1 file that holds rules, it
+  keeps that file as `ci-rules.1x-backup.json`, or the first free name of `ci-rules.1x-backup-1.json`,
+  `-2` and so on when one is there (0600, created exclusively, never written over), and `wim ci`
+  (or the events process's `ci-allow` answer) names the path used; an empty, damaged or missing
+  file is not copied. It is an unsigned allow-list, so no client reads it under that name: its
+  rules count only once the person moves it back to `ci-rules.json`, which under 2.0 with the
+  signer still honours none of them until approved again. It holds the rules as they were before
+  that write, so restoring it under 1.x also brings back rules removed since: remove those again
+  there. A process of the user could already write such a file itself, so the copy gives it
+  nothing new. Delete it once going back to 1.x is not wanted.
 - **The recipient code is not a secret.** It names the relay, mesh and device's public key; a
   public workflow shows it. The device's rules, not the code, decide what is delivered. A recipient
   code cannot be rotated, since `wim/1` has no key change: a new one means revoking the device and
@@ -1621,8 +1641,9 @@ lines over stdio ([docs/events.md](docs/events.md)). The VS Code extension is on
   code (section 5.7) only through `wim recovery show --wait` in a terminal the person opens with a
   click: the events process holds the code in memory for that command, for ten minutes, and never
   writes it in a line, so it never reaches a view, a notification or the client log. An events process started with an
-  agent's variables (section 7.2) refuses every one of these actions with code `refused`, and
-  also `forget-session` and `forget-device`, which hide a peer from the person's own lists on
+  agent's variables (section 7.2) refuses every one of these actions with code `refused`, the CI
+  rule requests (`ci-list`, `ci-preview`, `ci-allow`, `ci-remove`) included, says which variable
+  in its `hello`, and also refuses `forget-session` and `forget-device`, which hide a peer from the person's own lists on
   this device (they revoke nothing and send nothing; `wim peers forget` refuses the same way). No
   events request deletes a mesh: that is `wim mesh delete`, at the person's own terminal only.
 - **Peer text stays text.** Message text, previews, addresses, card fields and file names are
@@ -1632,9 +1653,27 @@ lines over stdio ([docs/events.md](docs/events.md)). The VS Code extension is on
   policy.
 - **Settings come from the person.** The extension's settings, including which `wim` program it
   runs, have `machine` scope, so a repository's workspace settings cannot change them.
+- **CI rules and everything held in VS Code.** The CI Rules view lists the device's rules and
+  marks the ones the signer has not approved. Allow a Repository... takes the rule's terms in
+  input boxes, then shows the client's own description of the rule (`ci-preview`) in a modal
+  whose default allows nothing, and sends back that rule with the digest that binds it to the text
+  shown, so a rule that differs from what the person read is refused (`stale`). Remove and Approve
+  Again act only on a node of that view. Approve or Refuse Everything Held shows each sending
+  device's or CI rule's set in its own modal in turn, whose default keeps it held; there is no
+  one click for all of them. Every one of these commands is hidden from the command palette, the
+  extension contributes no language model tool, MCP server definition or URI handler, and the MCP
+  server has no tool that approves, refuses or changes a CI rule. While the client runs with an
+  agent's variables (VS Code itself was started from an agent's shell), the status item and the CI
+  Rules view say that every decision is refused.
 - **The limit.** The stdio channel is a same-user boundary. Anything that can run as the OS user can
   start its own `wim events` and send these requests, as it could run `wim devices trust`
-  (section 5.8).
+  (section 5.8), or call the extension's commands from another extension. So without the signer,
+  approvals in a UI are not a security boundary, and the extension says so in its status tooltip
+  and README. With the signer, an approval, a resume, and a CI rule change that alters what is
+  honoured (allowing or approving a rule again, removing a rule the signer approved, or approving
+  a held notice that pins a rule) each need the person's confirmation in the signer's own dialog,
+  with the code the UI showed. Removing a rule the signer has not approved does not ask it: that
+  rule counts for nothing, so dropping it changes no honoured rule.
 
 ### 7.6 Test mode (`wim test`)
 
@@ -1941,9 +1980,12 @@ the phone ring, so:
   severity, the summary and every label value are alert text, shown JSON-quoted so none can pose
   as another field or a line of the frame. A
   schedule's prompt is the person's own config text, shown as such.
-- **Only the key press stops a wake.** A wake always places a call: the config refuses `sms`
-  and `session` as a wake's channel or quiet channel, so no text and no session turn stands in for
-  the phone. A wake stops only when the person presses star on the call. The watcher ignores every decision file about a wake, whatever its action and whoever it
+- **Only the key press, or the alert resolving, stops a wake.** A wake always places a call: the
+  config refuses `sms` and `session` as a wake's channel or quiet channel, so no text and no
+  session turn stands in for the phone. A wake stops when the person presses star on the call, or
+  when its source stops reporting it for the resolve threshold (three reads over 5 minutes, a
+  webhook's resolved notice included): whoever can make a source report an alert resolved could
+  equally have kept it from firing, so this hands an attacker nothing the source did not. The watcher ignores every decision file about a wake, whatever its action and whoever it
   says wrote it; `escalate`, `demote` and `ack` refuse a wake at the command line; and the item an
   agent reads carries no id for a wake. For the other classes, `escalate` is open to anyone, and
   `demote` and `ack` from an agent apply only to an agent-confirm incident no call has started for.
@@ -1954,8 +1996,10 @@ the phone ring, so:
   if it joined before the last attempt began; one that joined later, or whose page went
   unacknowledged, is paged again on its own. A
   peer that talks the agent into "ack everything" reaches only agent-confirm alerts and the
-  morning list, and the person's own `escalate` reopens anything an agent closed. A restart never silences an incident: one left mid-page or awaiting the session's
-  receipt is paged on the next run's first pass.
+  morning list, and the person's own `escalate` reopens anything an agent closed. A restart never silences an incident that still fires: one left mid-page or awaiting the
+  session's receipt is paged on the next run's first pass; one left mid-page that had already
+  cleared at its source is listed for the morning, and pages again if it fires again within its
+  re-arm time.
 - **Sources are hostile input.** A polled answer is at most 4 MiB of JSON (a declared length past that is refused, and
   the body is counted in bytes as it arrives and dropped past it), a webhook body at most
   4 MiB of strict UTF-8 JSON with no duplicate key behind a bearer token compared in constant time
@@ -2062,10 +2106,14 @@ phone path fails silently to the person (a call that never rings); the health pi
 - Without the signer, approval marks and policy are files under the OS user: a local process, or
   an agent allowed to write files unprompted, can change them. With the signer, approvals are not:
   each needs the signer's confirmation and signature (section 7.2), but the policy still is, and a
-  process that can write the state directory can still write into a spool directly (section 5.8). So are the CI rules (`ci-rules.json`) and the
-  providers' keys a device keeps (`ci-jwks.json`): whoever writes the rules allows a repository,
-  and whoever plants keys can forge notices that match any rule until the copy is a day old (a
-  copy dated in the future is ignored).
+  process that can write the state directory can still write into a spool directly (section 5.8).
+  Without the signer, so are the CI rules (`ci-rules.json`): whoever writes them allows a
+  repository. With the signer, a rule counts only once the signer signed it (section 6.17), but
+  whoever writes the file can still remove rules or put back an older signed set, which may hold a
+  rule the person removed since, and a rule's ids are read again from the provider when it is
+  approved again. The providers' keys a device keeps (`ci-jwks.json`) are not signed either:
+  whoever plants keys can forge notices that match any honoured rule until the copy is a day old
+  (a copy dated in the future is ignored).
 - A hosted session (`wim run`, section 7.8) allows worldinmotion's own `inbox`, `send`, `reply`
   and `peers` and refuses every other permission request, so a trusted device's message can make
   it read and send to the mesh without the person, and anything else it does unasked is what its

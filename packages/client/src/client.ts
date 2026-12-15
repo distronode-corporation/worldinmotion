@@ -66,7 +66,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Breaker, pauseNotice, pauseNoticeForAgent, pauseRule, releasedNotice, clock, type Pause } from "./breaker.ts";
 import { cardFor, sameCard } from "./cards.ts";
 import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciLabel, CiParked, ciPauseNotices, fetchJwks, jtiKey, noticeId } from "./cireceive.ts";
-import { isPinned, readCiRules, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
+import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
 import { ensureDir, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
@@ -1647,17 +1647,27 @@ export class MeshSession extends EventEmitter {
 
   // ---- CI notices (SPEC section 18) ----
 
-  /** The CI rules as they are, for grouping held notices into sets (none when the file is missing or damaged). */
+  /** Every CI rule on disk, honoured or not, for grouping held notices into sets (none when the file is missing or damaged). */
   async ciRules(): Promise<CiRule[]> {
-    return (await this.ciRulesNow()) ?? [];
+    return allRules(await readCiRulesFile(this.o.mesh.ciRulesPath).catch(() => undefined));
   }
 
-  /** The person's CI rules: undefined with no rules file; none when the file is damaged (logged once until it reads again). */
+  /**
+   * The person's CI rules this session honours: undefined with no rules file; none when the file
+   * is damaged (logged once until it reads again). With the keys in the signer, only the rules the
+   * person approved there, under a good signature (cirules.ts honouredRules); why the others are
+   * not honoured is logged once until it changes.
+   */
   private ciRulesNow(): Promise<CiRule[] | undefined> {
-    return readCiRules(this.o.mesh.ciRulesPath).then(
-      (rules) => {
+    return readCiRulesFile(this.o.mesh.ciRulesPath).then(
+      (file) => {
         this.ciDamaged = false;
-        return rules;
+        if (file === undefined) return undefined;
+        const h = honouredRules(file, { signer: this.signed, signPub: this.device.keyring.signPub, device: this.device.id, mesh: this.config.mesh });
+        const why = h.why === undefined ? undefined : `wim: ${h.unhonoured.length} CI ${h.unhonoured.length === 1 ? "rule is" : "rules are"} not honoured: ${h.why} (wim ci list)`;
+        if (why !== undefined && why !== this.ciUnhonoured) this.log(why);
+        this.ciUnhonoured = why;
+        return h.honoured;
       },
       (e: unknown) => {
         if (!this.ciDamaged) this.log(`wim: ${(e as Error).message}; no CI notice is accepted until it is fixed`);
@@ -1666,6 +1676,9 @@ export class MeshSession extends EventEmitter {
       },
     );
   }
+
+  /** The last line logged about CI rules that are not honoured, so it is logged once until it changes. */
+  private ciUnhonoured: string | undefined;
 
   /**
    * Tells the relay this device's rule tags (`ci.rules`), which also marks this session as taking

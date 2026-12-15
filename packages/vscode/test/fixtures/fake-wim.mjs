@@ -20,6 +20,12 @@
 //                      comes first without its adder, then with it, then once more unchanged);
 //                      "untrust-later" (as third-snapshot, then the trusted one is untrusted)
 //   WIM_FAKE_TEST      for `test --json` (the self-test): see below
+//   WIM_FAKE_AGENT     an agent variable's name: hello names it, and every decision of the
+//                      person's (approve, refuse, trust, untrust, resume, ci-*) is refused, as the
+//                      real client refuses them under an agent's variables
+//   WIM_FAKE_KEYS      "signer": the device's keys are in the signer (hello says so), and its one
+//                      CI rule is one the signer has not approved. Unset: no signer, so every
+//                      CI rule is honoured, as the real client answers
 
 import { appendFileSync, existsSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -154,6 +160,15 @@ function send(id, to, kind, text, extra = {}) {
   }, 50);
 }
 
+/** Whether the device's keys are in the signer (WIM_FAKE_KEYS). */
+const signer = process.env.WIM_FAKE_KEYS === "signer";
+/** The device's CI rules: one rule, which with the signer it has not approved until it is removed or approved again. */
+const ciRules = [{ id: "01FAKECIRULE0000000000000U", via: "gitlab", repo: "group/project", ref: "refs/heads/main", line: "gitlab  group/project  refs/heads/main  protected refs only", honoured: !signer }];
+/** Digests of previews shown, each taken once by ci-allow. */
+const ciPreviews = new Map();
+const agent = process.env.WIM_FAKE_AGENT;
+const PERSON_OPS = new Set(["approve", "refuse", "trust", "untrust", "resume", "ci-list", "ci-preview", "ci-allow", "ci-remove"]);
+
 function handle(line) {
   if (log !== undefined) appendFileSync(log, `${line}\n`);
   let req;
@@ -164,6 +179,7 @@ function handle(line) {
   }
   const { id, op, args = {} } = req;
   if (req.v !== 1 || typeof id !== "string") return fail(typeof id === "string" ? id : undefined, "input", "a request is { v: 1, id, op, args? }");
+  if (agent !== undefined && PERSON_OPS.has(op)) return fail(id, "refused", `${op} is the person's: this events process runs with an agent's variables (${agent})`);
   switch (op) {
     case "snapshot":
       snapshot();
@@ -204,6 +220,38 @@ function handle(line) {
       d.policy = op === "untrust" ? "hold" : args.relayed === true ? "deliver-relayed" : "deliver";
       emit("device", d);
       return respond(id, { policy: d.policy });
+    }
+    case "ci-list": {
+      const why = ciRules.some((r) => !r.honoured) ? { why: "it was added without the signer's approval" } : {};
+      return respond(id, { signer, recipient: "dev-laptop", rules: ciRules, ...why });
+    }
+    case "ci-preview": {
+      const from = args.from === undefined ? undefined : ciRules.find((r) => r.id === args.from && !r.honoured);
+      if (args.from !== undefined && from === undefined) return fail(id, "not_found", "no CI rule waiting for the signer's approval has that id");
+      const via = from?.via ?? args.via;
+      const repo = from?.repo ?? args.repo;
+      if (typeof via !== "string" || typeof repo !== "string") return fail(id, "input", "ci-preview takes via and repo, or from");
+      const ref = from?.ref ?? (args.tag !== undefined ? `refs/tags/${args.tag}` : `refs/heads/${args.ref ?? "main"}`);
+      const rule = { id: `01FAKECIRULE${String(nextMessage++).padStart(14, "0")}`, via, repo: repo.toLowerCase(), ref, ...(args.workflow === undefined ? {} : { workflow: args.workflow }) };
+      const lines = ["Allowing CI notices to this device:", `  ${via}  ${rule.repo}  ${ref}`];
+      const digest = `fake${String(nextMessage++).padStart(39, "0")}`;
+      ciPreviews.set(digest, rule);
+      return respond(id, { rule, lines, digest, signer });
+    }
+    case "ci-allow": {
+      const rule = ciPreviews.get(args.digest);
+      if (rule === undefined || JSON.stringify(rule) !== JSON.stringify(args.rule)) return fail(id, "stale", "that rule changed since it was shown, or was shown too long ago: preview it again");
+      ciPreviews.delete(args.digest);
+      const at = ciRules.findIndex((r) => r.via === rule.via && r.repo === rule.repo && r.ref === rule.ref);
+      if (at >= 0) ciRules.splice(at, 1);
+      ciRules.push({ id: rule.id, via: rule.via, repo: rule.repo, ref: rule.ref, line: `${rule.via}  ${rule.repo}  ${rule.ref}`, honoured: true });
+      return respond(id, { id: rule.id });
+    }
+    case "ci-remove": {
+      const at = ciRules.findIndex((r) => r.id === args.id);
+      if (at < 0) return fail(id, "not_found", "no CI rule has that id (wim ci list)");
+      ciRules.splice(at, 1);
+      return respond(id, { removed: args.id });
     }
     case "resume":
       emit("breaker", { peer: args.peer, state: "resumed" });
@@ -287,7 +335,7 @@ function setupMode() {
 }
 
 function inMesh() {
-  emit("hello", { version: "0.0.0-fake", device: { name: "laptop", id: "dev-laptop" }, session: self, relay: "relay.invalid", mesh: "f4ke…" });
+  emit("hello", { version: "0.0.0-fake", device: { name: "laptop", id: "dev-laptop" }, session: self, relay: "relay.invalid", mesh: "f4ke…", ...(signer ? { keys: "signer" } : {}), ...(agent === undefined ? {} : { agent }) });
   if (scenario === "exit-after-hello") process.exit(3);
   emit("connection", { state: "connecting" });
   emit("connection", { state: "open" });

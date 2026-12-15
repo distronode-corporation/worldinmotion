@@ -13,7 +13,7 @@ import { MeshFiles } from "../src/mesh.ts";
 import { saveCiRules, type CiRule } from "../src/cirules.ts";
 import type { HeldItem } from "../src/held.ts";
 import { readPauses } from "../src/pauses.ts";
-import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice, breakerOf } from "./helpers.ts";
+import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice, breakerOf, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -46,7 +46,7 @@ async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { 
   const stop = new AbortController();
   const files = new MeshFiles(d.home.meshDir(mesh), FS);
   const session = await MeshSession.open({ ...sessionOpts(d, mesh, relay, { name: extra.name ?? "vscode", kind: "vscode", cwd: d.root, ...(extra.answerMs === undefined ? {} : { answerMs: extra.answerMs }) }), handover: true, sessionKey: "events:vscode" });
-  const running = runEvents({
+  const running = runEvents({ fetch: OFFLINE,
     session,
     mesh: files,
     env: FS,
@@ -376,7 +376,7 @@ describe("wim events --json", () => {
     const session = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "x" }));
     const stop = new AbortController();
     stop.abort();
-    await runEvents({ session, mesh: new MeshFiles(devices[0]!.home.meshDir(mesh), FS), env: FS, device: devices[0]!.device, version: "t", write: () => undefined, input: new PassThrough(), signal: stop.signal, now: Date.now });
+    await runEvents({ fetch: OFFLINE, session, mesh: new MeshFiles(devices[0]!.home.meshDir(mesh), FS), env: FS, device: devices[0]!.device, version: "t", write: () => undefined, input: new PassThrough(), signal: stop.signal, now: Date.now });
     await session.stop();
   });
 

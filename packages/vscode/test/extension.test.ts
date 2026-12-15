@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as actions from "../src/actions.ts";
 import { activate, days, deactivate, NOT_MINE_KEY, RECOVERY_LOST, settings, SETUP_HINT, type TestApi } from "../src/extension.ts";
 import { ExtensionMode, fake, FakeTerminal, Position, Selection, TextDocument, Uri } from "./fake-vscode.ts";
 import { threadUri } from "../src/thread.ts";
@@ -376,6 +377,48 @@ describe("activate", () => {
     expect(starts()).toBe(2);
     await fake.run("worldinmotion.crashReportsOn");
     expect(fake.state.terminals[4]!.options.env).toEqual({ ELECTRON_RUN_AS_NODE: "1", WIM_NO_CRASH_REPORTS: "1" });
+  });
+
+  it("lists the CI rules, removes and allows through the client's own preview, and asks each sender in turn for everything held", async () => {
+    // With the keys in the signer: the fake's one rule is one it has not approved.
+    vi.stubEnv("WIM_FAKE_KEYS", "signer");
+    const { api } = start();
+    const t = fake.state.treeViews;
+    await waitFor(() => expect(t.get("worldinmotion.ciRules")!.message).toBe("Some rules are not honoured: it was added without the signer's approval."));
+    const [rule] = api!.ci.getChildren();
+    expect(api!.ci.getTreeItem(rule!).contextValue).toBe("ciRule.unapproved");
+    fake.state.messageAnswers.push("Remove");
+    await fake.run("worldinmotion.ciRemove", rule);
+    await waitFor(() => expect(t.get("worldinmotion.ciRules")!.message).toBe("No CI rules: this device takes no CI notices. Allow a repository... adds one."));
+    fake.state.quickPickAnswers.push((items) => items.find((i) => (i as { label: string }).label === "GitLab"));
+    fake.state.inputAnswers.push("group/other");
+    fake.state.quickPickAnswers.push((items) => items.find((i) => (i as { label: string }).label === "A branch"));
+    fake.state.inputAnswers.push("main");
+    fake.state.messageAnswers.push("Allow");
+    await fake.run("worldinmotion.ciAllow");
+    await waitFor(() => expect(api!.ci.getChildren()).toHaveLength(1));
+    await waitFor(() => expect(t.get("worldinmotion.ciRules")!.message).toBeUndefined());
+    await fake.run("worldinmotion.ciApproveAgain", api!.ci.getChildren()[0]);
+    await fake.run("worldinmotion.ciRefresh");
+    fake.state.messageAnswers.push("Keep them held");
+    await fake.run("worldinmotion.approveEverything");
+    fake.state.messageAnswers.push("Cancel");
+    await fake.run("worldinmotion.refuseEverything");
+    expect(requests().map((r) => r.op).filter((op) => op.startsWith("ci-") || op === "approve" || op === "refuse")).toEqual(["ci-list", "ci-remove", "ci-list", "ci-preview", "ci-allow", "ci-list", "ci-list"]);
+    expect(fake.state.messages.filter((m) => m.message.startsWith("Sender 1 of 1: ")).map((m) => m.raw[0])).toEqual([actions.KEEP, actions.KEEP]);
+  });
+
+  it("under an agent's variables: says so in the status, shows no CI rules, and every decision fails closed", async () => {
+    vi.stubEnv("WIM_FAKE_AGENT", "CLAUDECODE");
+    const { api } = start();
+    const t = fake.state.treeViews;
+    await waitFor(() => expect(t.get("worldinmotion.ciRules")!.message).toBe("Not shown: ci-list is the person's: this events process runs with an agent's variables (CLAUDECODE)"));
+    await waitFor(() => expect(fake.state.statusItems[0]!.text).toContain("$(warning) agent environment"));
+    expect(api!.ci.getChildren()).toEqual([]);
+    fake.state.messageAnswers.push("Approve all 1");
+    await fake.run("worldinmotion.approve", api!.nodes.held("vscode@laptop", HELD));
+    await waitFor(() => expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: could not approve it: refused: approve is the person's: this events process runs with an agent's variables (CLAUDECODE)"));
+    expect(api!.store.held.size).toBe(1);
   });
 
   it("returns nothing outside test mode, and survives a client that exits", async () => {

@@ -32,7 +32,7 @@ import type { SpoolItem } from "../../client/src/spool.ts";
 import { cardsSent, FS, makeMesh, openSession, RELAY, RelayHarness, scratch, sessionOpts, term, until } from "../../client/test/helpers.ts";
 import * as actions from "../src/actions.ts";
 import { TRUST } from "../src/actions.ts";
-import { historyRows, parseLine, POLICIES } from "../src/protocol.ts";
+import { ciList, ciPreview, historyRows, parseLine, POLICIES } from "../src/protocol.ts";
 import { parseReport } from "../src/selftest.ts";
 import { Store } from "../src/state.ts";
 
@@ -88,6 +88,8 @@ describe("the real wim events output, read by the extension", () => {
       now: Date.now,
       pollMs: 20,
       leasePollMs: 40,
+      // A CI preview may ask a provider for a repository's ids: none is reached here.
+      fetch: (async () => new Response("{}", { status: 404 })) as typeof fetch,
     });
     cleanup.push(async () => {
       stop.abort();
@@ -145,6 +147,15 @@ describe("the real wim events output, read by the extension", () => {
     expect(await request("trust", { device: "two" })).toEqual({ policy: "deliver" });
     await until(() => (pump(), store.devices.get("two")?.policy === "deliver"), 5000, "the device row");
     await request("snapshot");
+
+    // CI rules: the preview's rule and digest go back unchanged, and the list reads as the extension's rows.
+    expect(ciList(await request("ci-list"))).toEqual({ signer: false, rules: [], recipient: expect.any(String) });
+    const shown = ciPreview(await request("ci-preview", { via: "gitlab", repo: "group/project", ref: "main" }));
+    expect(shown.signer).toBe(false);
+    expect(await request("ci-allow", { rule: shown.rule, digest: shown.digest })).toEqual({ id: shown.rule.id });
+    const listed = ciList(await request("ci-list"));
+    expect(listed.rules).toEqual([{ id: shown.rule.id, via: "gitlab", repo: "group/project", ref: "refs/heads/main", line: expect.any(String), honoured: true }]);
+    expect(await request("ci-remove", { id: shown.rule.id })).toEqual({ removed: shown.rule.id });
 
     expect([...types()].sort()).toEqual(expect.arrayContaining(["connection", "device", "held", "hello", "lease", "message", "response", "snapshot"]));
   });

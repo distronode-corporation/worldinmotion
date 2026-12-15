@@ -3,15 +3,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Commands the person runs: send a selection or a file, ask a peer, open a thread, the
-// person-only decisions (approve, refuse, trust, untrust, resume), and adding a device (invite,
-// admit by the comparison code the person types, join). The decisions run only from a click in a
-// view, a command the person invokes, or a dialog this extension shows, and accept only nodes this
-// extension issued; nothing in a message can reach them.
+// person-only decisions (approve, refuse, trust, untrust, resume, CI rules), and adding a device
+// (invite, admit by the comparison code the person types, join). The decisions run only from a
+// click in a view, a command the person invokes, or a dialog this extension shows, and accept
+// only nodes this extension issued; nothing in a message can reach them. Approve, refuse, trust,
+// untrust and the CI rule changes end in a modal dialog whose default button decides nothing.
+// Without the signer none of this is a security boundary (any program running as the person can do
+// the same); with it, an approve, a refuse, a resume and a CI rule change also need the person's
+// confirmation in the signer's own terminal or dialog (trust and untrust do not reach the signer).
 
 import { randomInt } from "node:crypto";
 import * as vscode from "vscode";
 import { NAME_RE, noIcons, notice, oneLine, stamp, visible } from "./display.ts";
-import type { AdmittedOther, DeviceRef, DeviceRow, HeldRow, JoinedDevice, JoinRow } from "./protocol.ts";
+import { ciKeptLine, ciList, ciPreview, type AdmittedOther, type CiList, type DeviceRef, type DeviceRow, type HeldRow, type JoinedDevice, type JoinRow } from "./protocol.ts";
 import { RequestError } from "./process.ts";
 import { heldKey, heldSetKey, type HeldSet, type Store } from "./state.ts";
 import { showThread, type Requester } from "./thread.ts";
@@ -61,8 +65,12 @@ export type Deps = {
   setupName?: string;
 }
 
-function failure(what: string, e: unknown): void {
-  if (e instanceof RequestError && e.code === "refused") {
+/**
+ * Says why a request failed. `sending`: a send's "refused" is the client's secret check; any other
+ * op's is said as the client said it (a person-only op under an agent's variables, for one).
+ */
+function failure(what: string, e: unknown, sending = false): void {
+  if (sending && e instanceof RequestError && e.code === "refused") {
     void vscode.window.showErrorMessage(
       `worldinmotion: the client refused to ${what}: the text looks like it holds a secret. To send it anyway, run wim send --allow-secret in a terminal.`,
     );
@@ -120,7 +128,7 @@ async function sendText(d: Deps, title: string, kind: "msg" | "task", build: (se
   try {
     reportSent(await d.client.request("send", { to, text, kind }));
   } catch (e) {
-    failure("send it", e);
+    failure("send it", e, true);
   }
 }
 
@@ -133,7 +141,7 @@ export async function sendMessage(d: Deps): Promise<void> {
   try {
     reportSent(await d.client.request("send", { to, text, kind: "msg" }));
   } catch (e) {
-    failure("send it", e);
+    failure("send it", e, true);
   }
 }
 
@@ -161,7 +169,7 @@ export async function sendFile(d: Deps, arg: unknown): Promise<void> {
   try {
     reportSent(await d.client.request("send_file", { to, path: uri.fsPath }, FILE_TIMEOUT_MS));
   } catch (e) {
-    failure("send the file", e);
+    failure("send the file", e, true);
   }
 }
 
@@ -310,27 +318,36 @@ export function decisionButtons(...decisions: (vscode.MessageItem | undefined)[]
 async function decide(d: Deps, arg: unknown, op: "approve" | "refuse"): Promise<void> {
   const chosen = await heldFrom(d, arg, op === "approve" ? "Approve" : "Refuse");
   if (chosen === undefined) return;
-  const { set, item } = chosen;
+  await decideSet(d, chosen.set, chosen.item, op);
+}
+
+/**
+ * The modal for one set, and the request behind the person's choice. `step`: "2 of 5" in a run
+ * over everything held. Says what happened: `decided` (a request went, or failed), `kept` (the
+ * default, Keep them held, or nothing to decide), `stop` (Cancel, Escape, or Show all).
+ */
+async function decideSet(d: Deps, set: HeldSet, item: HeldRow | undefined, op: "approve" | "refuse", step?: string): Promise<"decided" | "kept" | "stop"> {
   const covered = op === "approve" ? approvable(set) : set.ids;
   const verb = op === "approve" ? "Approve" : "Refuse";
   const all = covered.length === 0 ? undefined : { title: `${verb} all ${covered.length}` };
   const only = item === undefined || (op === "approve" && item.pins !== undefined) ? undefined : { title: `${verb} only this one` };
   const full = set.ids.length > DETAIL_ITEMS ? { title: `Show all ${set.ids.length}` } : undefined;
   const choice = await vscode.window.showWarningMessage(
-    `${verb} ${covered.length === set.ids.length ? setCount(set) : `${covered.length} of ${setCount(set)}`} held from ${oneLine(set.title, 100)}?`,
+    `${step === undefined ? "" : `Sender ${step}: `}${verb} ${covered.length === set.ids.length ? setCount(set) : `${covered.length} of ${setCount(set)}`} held from ${oneLine(set.title, 100)}?`,
     { modal: true, detail: setDetail(set, op) },
     ...decisionButtons(all, only, full),
   );
   if (choice !== undefined && choice === full) {
     await showFullSet(set, op);
-    return;
+    return "stop";
   }
-  if (choice === undefined || (choice !== all && choice !== only)) return;
+  if (choice === KEEP) return "kept";
+  if (choice === undefined || (choice !== all && choice !== only)) return "stop";
   try {
     if (choice === only) {
       await d.client.request(op, { held: item!.id, ...signerCode(d) }, DECIDE_TIMEOUT_MS);
       void vscode.window.showInformationMessage(op === "approve" ? "worldinmotion: approved and delivered." : "worldinmotion: refused.");
-      return;
+      return "decided";
     }
     const result = (await d.client.request(op, { held: covered[0]!, set: covered, ...signerCode(d) }, DECIDE_TIMEOUT_MS)) as { decided?: unknown };
     const n = Array.isArray(result.decided) ? result.decided.length : covered.length;
@@ -338,7 +355,30 @@ async function decide(d: Deps, arg: unknown, op: "approve" | "refuse"): Promise<
   } catch (e) {
     failure(op === "approve" ? "approve it" : "refuse it", e);
   }
+  return "decided";
 }
+
+/**
+ * "Approve/Refuse everything held": every sender's set in turn, each in its own modal, so the
+ * person reads and decides each sender on its own (never one click for all of them). Keep them
+ * held moves on to the next set; Cancel or Escape stops. A set that is gone or changed since the
+ * run started is drawn as it is now.
+ */
+async function decideEverything(d: Deps, op: "approve" | "refuse"): Promise<void> {
+  const keys = d.store.heldSets().map((set) => set.key);
+  if (keys.length === 0) {
+    void vscode.window.showInformationMessage("worldinmotion: nothing is held for you.");
+    return;
+  }
+  for (const [i, key] of keys.entries()) {
+    const set = d.store.heldSets().find((x) => x.key === key);
+    if (set === undefined) continue;
+    if ((await decideSet(d, set, undefined, op, `${i + 1} of ${keys.length}`)) === "stop") return;
+  }
+}
+
+export const approveEverything = (d: Deps): Promise<void> => decideEverything(d, "approve");
+export const refuseEverything = (d: Deps): Promise<void> => decideEverything(d, "refuse");
 
 /**
  * With the keys in the signer: a fresh code for this decision, shown here (not modal: the signer's
@@ -353,6 +393,125 @@ function signerCode(d: Deps): { code?: string } {
 }
 
 export const approve = (d: Deps, arg: unknown): Promise<void> => decide(d, arg, "approve");
+
+// ---- CI rules (SPEC section 18) ----
+
+/** Reads the device's CI rules into the store; a refusal (an agent's environment) is kept as such. */
+export async function loadCi(d: Deps): Promise<void> {
+  const epoch = d.store.epoch;
+  let ci: CiList | { refused: string };
+  try {
+    ci = ciList(await d.client.request("ci-list"));
+  } catch (e) {
+    ci = { refused: e instanceof Error ? e.message : String(e) };
+  }
+  // The events process was restarted meanwhile: its successor's hello loads the rules again.
+  if (d.store.epoch === epoch) d.store.setCi(ci);
+}
+
+/** "Do not allow": the CI dialog's first button, so Enter allows nothing. */
+export const DONT_ALLOW: vscode.MessageItem = { title: "Do not allow" };
+/** "Keep it": the remove dialog's first button, so Enter removes nothing. */
+export const KEEP_RULE: vscode.MessageItem = { title: "Keep it" };
+
+/** One input box; undefined when the person dismissed it. */
+function ask(title: string, prompt: string, placeHolder: string, validate?: (v: string) => string | undefined): Thenable<string | undefined> {
+  return vscode.window.showInputBox({ title, prompt, placeHolder, ignoreFocusOut: true, ...(validate === undefined ? {} : { validateInput: validate }) });
+}
+
+/**
+ * Allow a repository...: the rule's terms in input boxes, then what allowing it means, in the
+ * client's words, in a modal whose default allows nothing. Only the rule shown is allowed: the
+ * client takes it back only with the digest of that text.
+ */
+export async function ciAllow(d: Deps): Promise<void> {
+  const title = "worldinmotion: allow CI notices from a repository";
+  const via = await vscode.window.showQuickPick(
+    [
+      { label: "GitHub", description: "a workflow file of an owner/repo", via: "github" as const },
+      { label: "GitLab", description: "a group/project", via: "gitlab" as const },
+    ],
+    { title },
+  );
+  if (via === undefined) return;
+  const repo = await ask(title, via.via === "github" ? "The repository, owner/repo" : "The project, group/project", via.via === "github" ? "owner/repo" : "group/project", (v) => (v.includes("/") ? undefined : "owner/repo"));
+  if (repo === undefined) return;
+  const kind = await vscode.window.showQuickPick(
+    [
+      { label: "A branch", description: "or a full ref, refs/heads/...; a pattern ends in one *", flag: "ref" as const },
+      { label: "A tag", description: "a pattern ends in one *, v*", flag: "tag" as const },
+    ],
+    { title },
+  );
+  if (kind === undefined) return;
+  const name = await ask(title, kind.flag === "tag" ? "The tag, or a pattern ending in *" : "The branch, a full ref, or a pattern ending in *", kind.flag === "tag" ? "v*" : "main");
+  if (name === undefined) return;
+  const workflow = via.via === "github" ? await ask(title, "The workflow file under .github/workflows/", "deploy.yml") : "";
+  if (workflow === undefined) return;
+  await previewAndAllow(d, { via: via.via, repo, [kind.flag]: name, ...(workflow === "" ? {} : { workflow }) });
+}
+
+/** Approve Again: a rule the signer has not approved, its terms shown again, then the signer asked. */
+export async function ciApproveAgain(d: Deps, arg: unknown): Promise<void> {
+  const node = d.nodes.ours(arg, "ciRule");
+  const ci = d.store.ci;
+  const row = node === undefined || ci === undefined || "refused" in ci ? undefined : ci.rules.find((r) => r.id === node.id);
+  if (row === undefined || row.honoured) return;
+  await previewAndAllow(d, { from: row.id });
+}
+
+/** The client's preview of a rule, the modal with its lines, and `ci-allow` with exactly that rule. */
+async function previewAndAllow(d: Deps, args: Record<string, unknown>): Promise<void> {
+  let shown;
+  try {
+    shown = ciPreview(await d.client.request("ci-preview", args, FILE_TIMEOUT_MS));
+  } catch (e) {
+    failure("check that rule", e);
+    return;
+  }
+  const allow: vscode.MessageItem = { title: "Allow" };
+  const choice = await vscode.window.showWarningMessage(
+    "Allow CI notices to this device under this rule?",
+    { modal: true, detail: [...shown.lines.map((l) => visible(l)), "", shown.signer ? "The signer asks you to confirm it next, with a code shown here." : "Without the signer, allowing here is not a security boundary: any program running as you could do the same."].join("\n") },
+    DONT_ALLOW,
+    allow,
+    CANCEL,
+  );
+  if (choice !== allow) return;
+  try {
+    const kept = ciKeptLine(await d.client.request("ci-allow", { rule: shown.rule, digest: shown.digest, ...signerCode(d) }, DECIDE_TIMEOUT_MS));
+    void vscode.window.showInformationMessage("worldinmotion: allowed. Sessions of this device that are running tell the relay now.");
+    // The first signed write kept the 1.x rules file: where it is, in the client's words.
+    if (kept !== undefined) void vscode.window.showInformationMessage(`worldinmotion: ${visible(kept)}`);
+  } catch (e) {
+    failure("allow it", e);
+  }
+  await loadCi(d);
+}
+
+/** Remove: a rule node this extension issued, after a modal whose default keeps it. */
+export async function ciRemove(d: Deps, arg: unknown): Promise<void> {
+  const node = d.nodes.ours(arg, "ciRule");
+  const ci = d.store.ci;
+  const row = node === undefined || ci === undefined || "refused" in ci ? undefined : ci.rules.find((r) => r.id === node.id);
+  if (row === undefined) return;
+  const remove: vscode.MessageItem = { title: "Remove" };
+  const choice = await vscode.window.showWarningMessage(
+    "Remove this CI rule?",
+    { modal: true, detail: `${visible(row.line)}\n\nIts notices are dropped from now on; held ones stay held.` },
+    KEEP_RULE,
+    remove,
+    CANCEL,
+  );
+  if (choice !== remove) return;
+  try {
+    await d.client.request("ci-remove", { id: row.id, ...(row.honoured ? signerCode(d) : {}) }, DECIDE_TIMEOUT_MS);
+    void vscode.window.showInformationMessage("worldinmotion: removed.");
+  } catch (e) {
+    failure("remove it", e);
+  }
+  await loadCi(d);
+}
 export const refuse = (d: Deps, arg: unknown): Promise<void> => decide(d, arg, "refuse");
 
 /** What each trust command sets; test/contract.test.ts holds it to the client's `trustLevel`. */
