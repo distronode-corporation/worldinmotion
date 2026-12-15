@@ -485,7 +485,7 @@
         },
         {
           "command": "worldinmotion.nightWatch.ack",
-          "when": "view == worldinmotion.nightWatch && viewItem == nwIncident.confirm",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",
           "group": "decide@1"
         },
         {
@@ -495,7 +495,7 @@
         },
         {
           "command": "worldinmotion.nightWatch.escalate",
-          "when": "view == worldinmotion.nightWatch && viewItem == nwIncident.confirm",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",
           "group": "decide@3"
         }
       ],

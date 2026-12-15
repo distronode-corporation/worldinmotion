@@ -20,6 +20,7 @@ import * as vscode from "vscode";
 import { noIcons, notice, oneLine, stamp, visible } from "../display.ts";
 import {
   CHANNELS,
+  EDITABLE_CLASSES,
   CLASSES,
   configObject,
   current,
@@ -35,12 +36,13 @@ import {
   sourceRows,
   WAKE_NOTE,
   watcher,
+  type EditableClass,
   type IncidentClass,
   type NwConfig,
   type NwIncident,
   type NwState,
 } from "./model.ts";
-import { lastLine, type RunResult } from "./run.ts";
+import { lastLine, preflightTimeoutMs, type RunResult } from "./run.ts";
 
 export const VIEW = "worldinmotion.nightWatch";
 /** The context key the view's welcome content reads: whether a config is chosen. */
@@ -75,8 +77,8 @@ export type PanelDeps = {
   /** The config path setting (`""`: none chosen). */
   configPath(): string;
   setConfigPath(path: string): Thenable<void>;
-  /** Runs `wim night-watch <args>` in the background. */
-  run(args: string[]): Promise<RunResult>;
+  /** Runs `wim night-watch <args>` in the background, within `timeoutMs` (RUN_TIMEOUT_MS when left out). */
+  run(args: string[], timeoutMs?: number): Promise<RunResult>;
   /** Opens and shows a terminal running `wim night-watch <args>`. */
   terminal(name: string, args: string[]): vscode.Terminal;
   files: Files;
@@ -275,8 +277,10 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     item.id = `nw:${i.id}`;
     item.description = noIcons(`${i.status}${i.firing ? ", firing" : ""}${i.deadline === undefined ? "" : `, until ${stamp(i.deadline)}`}`);
     item.iconPath = new vscode.ThemeIcon(i.class === "wake" ? "bell-dot" : i.class === "agent-confirm" ? "question" : "clock");
-    // A wake has no decision to offer: its context value matches no menu entry.
-    item.contextValue = decisionsFor(i).length > 0 ? "nwIncident.confirm" : i.class === "wake" ? "nwIncident.wake" : "nwIncident";
+    // A wake has no decision to offer: its context value matches no menu entry. Once a call has
+    // started, an agent-confirm incident's value drops Demote from its menu (package.json).
+    const offered = decisionsFor(i);
+    item.contextValue = offered.includes("demote") ? "nwIncident.confirm" : offered.length > 0 ? "nwIncident.called" : i.class === "wake" ? "nwIncident.wake" : "nwIncident";
     item.tooltip = noIcons(
       [
         `${i.id}, ${i.class}, ${i.status}${i.by === undefined ? "" : ` by ${visible(i.by)}`}`,
@@ -312,8 +316,8 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   }
 
   /** Runs a background command, logs what it printed to the channel, and says how it ended. */
-  private async background(title: string, args: string[], ok: string): Promise<RunResult> {
-    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `worldinmotion: ${title}...`, cancellable: false }, () => this.d.run(args));
+  private async background(title: string, args: string[], ok: string, timeoutMs?: number): Promise<RunResult> {
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `worldinmotion: ${title}...`, cancellable: false }, () => this.d.run(args, timeoutMs));
     this.d.channel.appendLine(`${stamp(this.d.now())} wim night-watch ${args[0]!}`);
     for (const line of `${r.stdout}${r.stderr}`.trimEnd().split("\n")) this.d.channel.appendLine(line);
     if (r.code === 0) void vscode.window.showInformationMessage(ok);
@@ -325,7 +329,9 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   async preflight(): Promise<void> {
     const path = this.configOrAsk();
     if (path === undefined) return;
-    await this.background("night watch preflight", ["preflight", path], "worldinmotion: night watch preflight OK: secrets resolved and numbers checked. No call placed, no SMS sent.");
+    // Its time limit counts the config's secret sources as it is now (the view may not have read it).
+    const config = parseConfig(await this.d.files.readFile(path).catch(() => ""));
+    await this.background("night watch preflight", ["preflight", path], "worldinmotion: night watch preflight OK: secrets resolved and numbers checked. No call placed, no SMS sent.", preflightTimeoutMs(config?.secretSources));
   }
 
   /** Night Watch: Check Config. */
@@ -447,7 +453,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     const picked = await vscode.window.showQuickPick(
       [
         { label: "Quiet hours", description: now.quiet, key: "quiet" },
-        ...CLASSES.map((cls) => ({ label: `${CLASS_TITLE[cls]} channel`, description: now.channels[cls], key: cls })),
+        ...EDITABLE_CLASSES.map((cls) => ({ label: `${CLASS_TITLE[cls]} channel`, description: now.channels[cls], key: cls })),
         { label: "Text after an unanswered call", description: now.finalSms ? "on" : "off", key: "finalSms" },
         { label: "Rules, sources and everything else", description: "open the config as JSON", key: "open" },
       ],
@@ -459,7 +465,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
       void vscode.window.showInformationMessage("worldinmotion: after editing the config, run worldinmotion: Night Watch: Check Config. The running watcher reads it only when it starts.");
       return;
     }
-    const edit = picked.key === "quiet" ? this.editQuiet(obj) : picked.key === "finalSms" ? Promise.resolve((setFinalSms(obj, !now.finalSms), true)) : this.editChannel(obj, picked.key as IncidentClass);
+    const edit = picked.key === "quiet" ? this.editQuiet(obj) : picked.key === "finalSms" ? Promise.resolve((setFinalSms(obj, !now.finalSms), true)) : this.editChannel(obj, picked.key as EditableClass);
     if (await edit) await this.save(path, `${JSON.stringify(obj, null, 2)}\n`);
   }
 
@@ -481,7 +487,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     return true;
   }
 
-  private async editChannel(obj: Record<string, unknown>, cls: IncidentClass): Promise<boolean> {
+  private async editChannel(obj: Record<string, unknown>, cls: EditableClass): Promise<boolean> {
     const channel = await vscode.window.showQuickPick([...CHANNELS[cls]], { title: `${CLASS_TITLE[cls]}: how it pages${cls === "wake" ? " (a wake always places a call)" : ""}` });
     if (channel === undefined) return false;
     const quiet = await vscode.window.showQuickPick(["the same in quiet hours", ...CHANNELS[cls]], { title: `${CLASS_TITLE[cls]}: how it pages in quiet hours` });

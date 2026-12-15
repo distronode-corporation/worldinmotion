@@ -717,4 +717,25 @@ describe("the Night Watch view", () => {
     expect(statuses()).toBe(now);
     spy.mockRestore();
   });
+
+  it("starts no client for a hidden view: not at startup, nor on a config change, until it first shows", async () => {
+    const config = join(dir, "nw.json");
+    writeFileSync(config, JSON.stringify({ v: 1, sources: [{ name: "prom" }] }));
+    fake.setConfig("worldinmotion.nightWatch.configPath", config);
+    fake.state.hiddenViews.add("worldinmotion.nightWatch");
+    start();
+    const view = fake.state.treeViews.get("worldinmotion.nightWatch")!;
+    const statuses = (): number => requests().filter((r) => r.op === "night-watch").length;
+    expect(view.visible).toBe(false);
+    fake.setConfig("worldinmotion.nightWatch.configPath", `${config} `);
+    fake.setConfig("worldinmotion.wimPath", FIXTURE);
+    // The events client has started and asked the fixture by now; the view has asked nothing.
+    await waitFor(() => expect(requests().length).toBeGreaterThan(0));
+    await flush();
+    expect(statuses()).toBe(0);
+    expect(view.provider.getChildren()).toEqual([]);
+    view.setVisible(true);
+    await waitFor(() => expect(view.provider.getChildren().length).toBe(7));
+    expect(statuses()).toBe(1);
+  });
 });

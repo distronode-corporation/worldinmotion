@@ -25,7 +25,7 @@ import {
   type NwIncident,
   type NwState,
 } from "../src/nightwatch/model.ts";
-import { lastLine, MAX_OUTPUT, runCapture } from "../src/nightwatch/run.ts";
+import { lastLine, MAX_OUTPUT, MAX_SECRET_SOURCES, PREFLIGHT_MARGIN_MS, PREFLIGHT_REQUESTS, PREFLIGHT_SECRETS, preflightTimeoutMs, PROVIDER_REQUEST_MS, RUN_TIMEOUT_MS, runCapture, SECRET_READ_MS } from "../src/nightwatch/run.ts";
 import type { SpawnFn } from "../src/process.ts";
 import { NOW as T, rawIncident, stateText } from "./helpers.ts";
 
@@ -59,8 +59,16 @@ describe("reading the state", () => {
       JSON.stringify({
         v: 1,
         heartbeat: 0,
-        incidents: { a: rawIncident("aaaaaaaaaa", { name: 5, source: null, firstSeen: "x", lastSeen: undefined }), b: { id: "b", class: "other", status: "open" }, c: null, d: rawIncident("dddddddddd", { status: 3 }) },
-        sources: { ok: { failures: 0, firing: 0 }, bad: { failures: "x", firing: 0 }, worse: null },
+        incidents: {
+          a: rawIncident("aaaaaaaaaa", { name: 5, source: null, firstSeen: "x", lastSeen: undefined }),
+          b: { id: "b", class: "other", status: "open" },
+          c: null,
+          d: rawIncident("dddddddddd", { status: 3 }),
+          // No id, or one that is not a string: nothing to name the incident by, so it is dropped.
+          e: rawIncident("eeeeeeeeee", { id: undefined }),
+          f: rawIncident("ffffffffff", { id: 7 }),
+        },
+        sources: { ok: { failures: 0, firing: 0 }, bad: { failures: "x", firing: 0 }, half: { failures: 0, firing: "x" }, worse: null },
         morning: "not a list",
         ignored: "x",
         lastPage: { at: "x", outcome: "acknowledged" },
@@ -80,9 +88,13 @@ describe("reading the state", () => {
 
 describe("reading the config", () => {
   it("reads the pass interval, the source names and the session", () => {
-    expect(parseConfig(JSON.stringify({ tickSeconds: 10, sources: [{ name: "prom" }, { type: "x" }, null], session: { to: "oncall@laptop" } }))).toEqual({ tickSeconds: 10, sources: ["prom"], session: "oncall@laptop" });
-    expect(parseConfig(JSON.stringify({ sources: "x", session: { to: 1 } }))).toEqual({ tickSeconds: DEFAULT_TICK_SECONDS, sources: [] });
-    expect(parseConfig(JSON.stringify({ session: null }))).toEqual({ tickSeconds: DEFAULT_TICK_SECONDS, sources: [] });
+    expect(parseConfig(JSON.stringify({ tickSeconds: 10, sources: [{ name: "prom" }, { type: "x" }, null], session: { to: "oncall@laptop" } }))).toEqual({ tickSeconds: 10, sources: ["prom"], secretSources: [], session: "oncall@laptop" });
+    expect(parseConfig(JSON.stringify({ sources: "x", secrets: "x", session: { to: 1 } }))).toEqual({ tickSeconds: DEFAULT_TICK_SECONDS, sources: [], secretSources: [] });
+    expect(parseConfig(JSON.stringify({ session: null }))).toEqual({ tickSeconds: DEFAULT_TICK_SECONDS, sources: [], secretSources: [] });
+  });
+
+  it("reads each secret source's kind in order, an unknown one as \"\"", () => {
+    expect(parseConfig(JSON.stringify({ secrets: [{ source: "env" }, { source: "gsm", project: "p" }, null, { source: 3 }, { source: "keychain" }] }))!.secretSources).toEqual(["env", "gsm", "", "", "keychain"]);
   });
 
   it("refuses what is not a JSON object", () => {
@@ -92,7 +104,7 @@ describe("reading the config", () => {
 
 describe("the status view's reading", () => {
   const state = (over: Partial<NwState> = {}): NwState => ({ heartbeat: T, sources: [], incidents: [], morning: 0, ignored: 0, ...over });
-  const config = { tickSeconds: 5, sources: ["prom", "am"] };
+  const config = { tickSeconds: 5, sources: ["prom", "am"], secretSources: [] };
 
   it("calls the watcher stopped by the same rule as status: three passes and a minute", () => {
     expect(watcher(state({ heartbeat: 0 }), config, T)).toBeUndefined();
@@ -127,6 +139,14 @@ describe("the status view's reading", () => {
     expect(decisionsFor(inc({ class: "morning", firing: true }))).toEqual([]);
     expect(decisionsFor(inc({ status: "acked" }))).toEqual([]);
     expect(decisionsFor(inc())).toEqual(["ack", "demote", "escalate"]);
+    expect(decisionsFor(inc({ status: "waiting" }))).toEqual(["ack", "demote", "escalate"]);
+  });
+
+  it("drops Demote once a call has started, as the watcher refuses it then", () => {
+    for (const firing of [true, false]) expect(decisionsFor(inc({ status: "paging", firing }))).toEqual(["ack", "escalate"]);
+    // Paged and still firing is open; paged and no longer firing is closed, with nothing to offer.
+    expect(decisionsFor(inc({ status: "paged", firing: true }))).toEqual(["ack", "escalate"]);
+    expect(decisionsFor(inc({ status: "paged", firing: false }))).toEqual([]);
   });
 });
 
@@ -145,8 +165,8 @@ describe("the settings editor's edits", () => {
     setChannel(obj, "agent-confirm", "sms", "call");
     setChannel(obj, "wake", "call", undefined);
     expect(obj["classes"]).toEqual({ wake: { channel: "call", rearmMinutes: 2 }, "agent-confirm": { channel: "sms", quietChannel: "call" } });
-    expect(current(obj).channels).toEqual({ wake: "call", "agent-confirm": "sms, call in quiet hours", morning: "not set" });
-    expect(current(configObject('{"classes":{"morning":{}}}')).channels.morning).toBe("not set");
+    expect(current(obj).channels).toEqual({ wake: "call", "agent-confirm": "sms, call in quiet hours" });
+    expect(current(configObject('{"classes":{"wake":{}}}')).channels.wake).toBe("not set");
     expect(current(configObject('{"classes":[]}')).channels.wake).toBe("not set");
   });
 
@@ -181,6 +201,27 @@ class FakeChild extends EventEmitter {
   }
 }
 const cmd = { cmd: "wim", args: ["night-watch", "status", "c.json", "--json"], env: {}, cwd: "/" };
+
+describe("preflight's time limit", () => {
+  const rest = PREFLIGHT_REQUESTS * PROVIDER_REQUEST_MS + PREFLIGHT_MARGIN_MS;
+
+  it("lets each secret wait on every source in order, then the provider requests, then a margin", () => {
+    expect(preflightTimeoutMs(["gsm"])).toBe(PREFLIGHT_SECRETS * 45_000 + rest);
+    expect(preflightTimeoutMs(["env", "keychain", "gsm"])).toBe(PREFLIGHT_SECRETS * (0 + 10_000 + 45_000) + rest);
+    // Four gcloud reads of 45 s each alone (180 s) already reach the old fixed limit.
+    expect(preflightTimeoutMs(["gsm"])).toBeGreaterThan(PREFLIGHT_SECRETS * SECRET_READ_MS["gsm"]! + PREFLIGHT_REQUESTS * PROVIDER_REQUEST_MS);
+  });
+
+  it("is never under the default limit", () => {
+    expect(preflightTimeoutMs([])).toBe(RUN_TIMEOUT_MS);
+    expect(preflightTimeoutMs(["env"])).toBe(RUN_TIMEOUT_MS);
+  });
+
+  it("counts a source of a kind it does not know as the slowest, and an unreadable config as the most gcloud sources", () => {
+    for (const kind of ["", "vault", "toString", "__proto__", "constructor"]) expect(preflightTimeoutMs([kind]), kind).toBe(preflightTimeoutMs(["gsm"]));
+    expect(preflightTimeoutMs(undefined)).toBe(PREFLIGHT_SECRETS * MAX_SECRET_SOURCES * 45_000 + rest);
+  });
+});
 
 describe("running a background command", () => {
   it("keeps stdout and stderr, split characters and all, and the exit code; its input is closed", async () => {

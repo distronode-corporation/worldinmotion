@@ -37,8 +37,11 @@ export type NwState = {
   lastPage?: { at: number; outcome: string };
 };
 
-/** What the panel reads of the config: the pass interval and the sources it names. */
-export type NwConfig = { tickSeconds: number; sources: string[]; session?: string };
+/**
+ * What the panel reads of the config: the pass interval, the alert sources it names, the kind of
+ * each secret source in order (preflight's time limit counts them), and the session.
+ */
+export type NwConfig = { tickSeconds: number; sources: string[]; secretSources: string[]; session?: string };
 
 /** The watcher's default pass interval (config `tickSeconds`). */
 export const DEFAULT_TICK_SECONDS = 5;
@@ -107,8 +110,10 @@ export function parseConfig(text: string): NwConfig | undefined {
   }
   if (!isObject(v)) return undefined;
   const sources = Array.isArray(v["sources"]) ? v["sources"].flatMap((s: unknown) => (isObject(s) && typeof s["name"] === "string" ? [s["name"]] : [])) : [];
+  // A source of a kind this extension does not know reads as "", which preflight's limit counts as the slowest.
+  const secretSources = Array.isArray(v["secrets"]) ? v["secrets"].map((s: unknown) => (isObject(s) ? str(s["source"]) : "")) : [];
   const session = isObject(v["session"]) && typeof v["session"]["to"] === "string" ? v["session"]["to"] : undefined;
-  return { tickSeconds: num(v["tickSeconds"]) ? v["tickSeconds"] : DEFAULT_TICK_SECONDS, sources, ...(session === undefined ? {} : { session }) };
+  return { tickSeconds: num(v["tickSeconds"]) ? v["tickSeconds"] : DEFAULT_TICK_SECONDS, sources, secretSources, ...(session === undefined ? {} : { session }) };
 }
 
 /** Open as `status` counts it: still firing, or waiting on a decision, a receipt or a page. */
@@ -142,22 +147,29 @@ export function history(state: NwState): NwIncident[] {
   return state.incidents.filter((i) => !isOpen(i)).sort((a, b) => b.lastSeen - a.lastSeen);
 }
 
+/** The statuses of an incident whose call has started: the watcher refuses a demote then (ack it instead). */
+const CALLED = new Set(["paging", "paged"]);
+
 /**
  * The decisions the panel offers for an incident: none for a wake (only the star press stops
- * one), and ack, demote or escalate for an open agent-confirm incident. The CLI checks again.
+ * one), and for an open agent-confirm incident ack and escalate, with demote only before a call
+ * has started. The CLI checks again.
  */
 export function decisionsFor(i: NwIncident): readonly ("ack" | "demote" | "escalate")[] {
-  return i.class === "agent-confirm" && isOpen(i) ? ["ack", "demote", "escalate"] : [];
+  if (i.class !== "agent-confirm" || !isOpen(i)) return [];
+  return CALLED.has(i.status) ? ["ack", "escalate"] : ["ack", "demote", "escalate"];
 }
 
 // ---- the settings editor's edits ----
 
-/** The channels a class may page on; a wake must place a call. */
-export const CHANNELS: Record<IncidentClass, readonly string[]> = {
-  wake: ["call", "both"],
-  "agent-confirm": ["call", "sms", "both", "session"],
-  morning: ["call", "sms", "both", "session"],
-};
+/**
+ * The channels the settings editor offers, each as `check` accepts it: a wake must place a call.
+ * The morning list always goes to the session and has no quiet-hours channel, so the editor
+ * offers nothing for it.
+ */
+export const CHANNELS = { wake: ["call", "both"], "agent-confirm": ["call", "sms", "both", "session"] } as const satisfies Record<string, readonly string[]>;
+export type EditableClass = keyof typeof CHANNELS;
+export const EDITABLE_CLASSES = Object.keys(CHANNELS) as EditableClass[];
 
 export const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -184,7 +196,7 @@ export function setQuietHours(obj: Record<string, unknown>, q: { timezone: strin
 }
 
 /** A class's channel and quiet-hours channel (undefined: none, so `channel` applies all day). */
-export function setChannel(obj: Record<string, unknown>, cls: IncidentClass, channel: string, quietChannel: string | undefined): void {
+export function setChannel(obj: Record<string, unknown>, cls: EditableClass, channel: string, quietChannel: string | undefined): void {
   const c = child(child(obj, "classes"), cls);
   c["channel"] = channel;
   if (quietChannel === undefined) delete c["quietChannel"];
@@ -197,10 +209,10 @@ export function setFinalSms(obj: Record<string, unknown>, on: boolean): void {
 }
 
 /** What the editor shows as each setting's current value. */
-export function current(obj: Record<string, unknown>): { quiet: string; channels: Record<IncidentClass, string>; finalSms: boolean } {
+export function current(obj: Record<string, unknown>): { quiet: string; channels: Record<EditableClass, string>; finalSms: boolean } {
   const q = obj["quietHours"];
   const classes = isObject(obj["classes"]) ? obj["classes"] : {};
-  const channel = (cls: IncidentClass): string => {
+  const channel = (cls: EditableClass): string => {
     const c = classes[cls];
     if (!isObject(c)) return "not set";
     return `${str(c["channel"]) || "not set"}${typeof c["quietChannel"] === "string" ? `, ${c["quietChannel"]} in quiet hours` : ""}`;
@@ -209,7 +221,7 @@ export function current(obj: Record<string, unknown>): { quiet: string; channels
   const call = isObject(phone["call"]) ? phone["call"] : {};
   return {
     quiet: isObject(q) ? `${str(q["start"])} to ${str(q["end"])} ${str(q["timezone"])}` : "none",
-    channels: { wake: channel("wake"), "agent-confirm": channel("agent-confirm"), morning: channel("morning") },
+    channels: { wake: channel("wake"), "agent-confirm": channel("agent-confirm") },
     // The CLI's default is on.
     finalSms: call["finalSms"] !== false,
   };

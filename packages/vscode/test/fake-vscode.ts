@@ -230,6 +230,8 @@ function freshState() {
     providers: new Map<string, ContentProvider>(),
     webviewProviders: new Map<string, { resolveWebviewView(view: FakeWebviewView): void }>(),
     treeViews: new Map<string, FakeTreeView>(),
+    /** Tree views created hidden (VS Code creates one hidden when its container is not open). */
+    hiddenViews: new Set<string>(),
     output: [] as string[],
     /** The options of every progress notification, and whether the next one is cancelled at once. */
     progress: [] as unknown[],
@@ -414,7 +416,7 @@ export const window = {
       provider: options.treeDataProvider,
       badge: undefined,
       message: undefined,
-      visible: true,
+      visible: !fake.state.hiddenViews.has(id),
       onDidChangeVisibility: visibility.event,
       setVisible(v) {
         this.visible = v;

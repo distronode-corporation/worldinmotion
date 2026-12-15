@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WAKE_NOTE } from "../src/nightwatch/model.ts";
 import { CONFIGURED, HISTORY_MAX, NightWatchPanel, type NwNode, type PanelDeps } from "../src/nightwatch/panel.ts";
-import type { RunResult } from "../src/nightwatch/run.ts";
+import { MAX_SECRET_SOURCES, preflightTimeoutMs, RUN_TIMEOUT_MS, type RunResult } from "../src/nightwatch/run.ts";
 import { fake, FakeTerminal, TreeItem, Uri } from "./fake-vscode.ts";
 import { flush, NOW as T, rawIncident, stateText } from "./helpers.ts";
 
@@ -20,6 +20,8 @@ type World = {
   panel: NightWatchPanel;
   deps: PanelDeps;
   runs: string[][];
+  /** Each run's time limit, as the panel asked (undefined: the default). */
+  timeouts: (number | undefined)[];
   results: RunResult[];
   files: Map<string, string>;
   channel: string[];
@@ -31,13 +33,14 @@ type World = {
 };
 
 function world(over: { configPath?: string; platform?: NodeJS.Platform; status?: string } = {}): World {
-  const w = { runs: [] as string[][], results: [] as RunResult[], files: new Map([[CONFIG, CONFIG_TEXT]]), channel: [] as string[], terminals: [] as World["terminals"], logs: [] as string[] } as World;
+  const w = { runs: [] as string[][], timeouts: [] as (number | undefined)[], results: [] as RunResult[], files: new Map([[CONFIG, CONFIG_TEXT]]), channel: [] as string[], terminals: [] as World["terminals"], logs: [] as string[] } as World;
   let path = over.configPath ?? CONFIG;
   w.deps = {
     configPath: () => path,
     setConfigPath: (p) => ((path = p), Promise.resolve()),
-    run: (args) => {
+    run: (args, timeoutMs) => {
       w.runs.push(args);
+      w.timeouts.push(timeoutMs);
       // A status answers with the state unless a test queued another result.
       return Promise.resolve(w.results.shift() ?? (args[0] === "status" ? { code: 0, stdout: over.status ?? stateText(), stderr: "" } : { code: 0, stdout: "ok\n", stderr: "" }));
     },
@@ -277,6 +280,25 @@ describe("preflight and check", () => {
     await w.panel.check();
     expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the night watch config is OK.");
   });
+
+  it("give preflight a time limit from the config's secret sources as it is now; check keeps the default", async () => {
+    const w = world();
+    // No secret source to wait on: the default limit.
+    await w.panel.preflight();
+    await w.panel.check();
+    expect(w.timeouts).toEqual([RUN_TIMEOUT_MS, undefined]);
+    // Two gcloud sources: each of the four secrets may wait on both.
+    w.files.set(CONFIG, JSON.stringify({ secrets: [{ source: "gsm", project: "a" }, { source: "gsm", project: "b" }] }));
+    await w.panel.preflight();
+    expect(w.timeouts.at(-1)).toBe(preflightTimeoutMs(["gsm", "gsm"]));
+    // A config that cannot be read now: the most the schema allows.
+    w.files.delete(CONFIG);
+    await w.panel.preflight();
+    expect(w.timeouts.at(-1)).toBe(preflightTimeoutMs(Array<string>(MAX_SECRET_SOURCES).fill("gsm")));
+    w.files.set(CONFIG, "not json");
+    await w.panel.preflight();
+    expect(w.timeouts.at(-1)).toBe(preflightTimeoutMs(undefined));
+  });
 });
 
 describe("person-only actions", () => {
@@ -398,6 +420,20 @@ describe("person-only actions", () => {
     await w.panel.decide("ack", incidentNode(w.panel, "morning"));
     expect(w.terminals.length).toBe(3);
   });
+
+  it("drops Demote once a call has started for an agent-confirm incident, as the watcher refuses it then", async () => {
+    const w = world({ status: stateText({ incidents: { c: rawIncident("bbbbbbbbbb", { status: "paging" }) } }) });
+    await w.panel.refresh();
+    const row = incidentNode(w.panel, "agent-confirm");
+    // Its context value matches the ack and escalate menu entries only (package.json).
+    expect(w.panel.getTreeItem(row).contextValue).toBe("nwIncident.called");
+    // Asked anyway (a stale menu, another extension): no modal, no terminal.
+    await w.panel.decide("demote", row);
+    expect([fake.state.messages, w.terminals]).toEqual([[], []]);
+    fake.state.messageAnswers.push("Acknowledge");
+    await w.panel.decide("ack", row);
+    expect(w.terminals.map((t) => t.args)).toEqual([["ack", CONFIG, "bbbbbbbbbb"]]);
+  });
 });
 
 describe("the modals' default", () => {
@@ -511,7 +547,6 @@ describe("the settings editor", () => {
       "Quiet hours: none",
       "Wake channel: both",
       "Agent confirm channel: not set",
-      "Morning channel: not set",
       "Text after an unanswered call: on",
       "Rules, sources and everything else: open the config as JSON",
     ]);
@@ -581,8 +616,8 @@ describe("the settings editor", () => {
       [[pick("Quiet hours"), pick("Set quiet hours")], ["22:00", undefined]],
       [[pick("Quiet hours"), pick("Set quiet hours")], ["22:00", "07:00", undefined]],
       [[pick("Quiet hours"), pick("Set quiet hours")], ["22:00", "07:00", "  "]],
-      [[pick("Morning channel")], []],
-      [[pick("Morning channel"), pick("sms")], []],
+      [[pick("Agent confirm channel")], []],
+      [[pick("Agent confirm channel"), pick("sms")], []],
     ];
     for (const [picks, inputs] of steps) {
       fake.state.quickPickAnswers.push(...picks);
@@ -639,7 +674,15 @@ it("offers the decisions only on an agent-confirm row, and keeps them out of the
   const offered = Object.values(menus)
     .flat()
     .filter((m) => decisions.includes(m.command) && m.when !== "false");
-  expect(offered.map((m) => m.when)).toEqual(Array(3).fill("view == worldinmotion.nightWatch && viewItem == nwIncident.confirm"));
+  const whens = Object.fromEntries(offered.map((m) => [m.command.split(".").at(-1), m.when]));
+  expect(whens).toEqual({
+    ack: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",
+    demote: "view == worldinmotion.nightWatch && viewItem == nwIncident.confirm",
+    escalate: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",
+  });
+  // The pattern, as VS Code reads it: an agent-confirm row before or after its call starts, and nothing else.
+  const pattern = new RegExp(/=~ \/(.*)\/$/.exec(whens["ack"]!)![1]!);
+  expect(["nwIncident.confirm", "nwIncident.called", "nwIncident.wake", "nwIncident", "xnwIncident.confirm", "nwIncident.calledx"].map((v) => pattern.test(v))).toEqual([true, true, false, false, false, false]);
   // No menu entry names a wake's row.
   expect(JSON.stringify(menus)).not.toContain("nwIncident.wake");
   expect(menus["commandPalette"]!.filter((m) => decisions.includes(m.command)).map((m) => m.when)).toEqual(["false", "false", "false"]);

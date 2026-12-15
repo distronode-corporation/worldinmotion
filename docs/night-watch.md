@@ -305,7 +305,8 @@ choose, and runs `check` and `preflight` for you. The person-only commands (`tes
 `test-sms`, `enable`, `disable`) and the decisions on an agent-confirm incident run in a
 terminal the view opens after asking, so the person check above applies unchanged. A wake is
 shown read-only: answer the call and press star. Its settings editor saves a change to quiet
-hours, channels or the final text only once `check` accepts it. See
+hours, the wake and agent-confirm channels, or whether an unanswered call ends with a text only
+once `check` accepts it. See
 [packages/vscode](../packages/vscode/README.md).
 
 ## The session turn-start

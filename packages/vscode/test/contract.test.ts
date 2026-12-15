@@ -33,7 +33,8 @@ import { cardsSent, FS, makeMesh, openSession, RELAY, RelayHarness, run, scratch
 import * as actions from "../src/actions.ts";
 import { TRUST } from "../src/actions.ts";
 import { historyRows, parseLine, POLICIES } from "../src/protocol.ts";
-import { decisionsFor, openOf, parseConfig, parseState } from "../src/nightwatch/model.ts";
+import { CHANNELS, configObject, decisionsFor, EDITABLE_CLASSES, openOf, parseConfig, parseState, setChannel } from "../src/nightwatch/model.ts";
+import { PREFLIGHT_SECRETS, PROVIDER_REQUEST_MS, SECRET_READ_MS } from "../src/nightwatch/run.ts";
 import { parseReport } from "../src/selftest.ts";
 import { Store } from "../src/state.ts";
 
@@ -345,6 +346,43 @@ describe("the real wim night-watch status --json, read by the Night Watch view",
     expect([read.sources, read.ignored, read.lastPage]).toEqual([[{ name: "prom", failures: 0, firing: 2 }], 1, { at, outcome: "acknowledged" }]);
     expect(openOf(read, "wake").flatMap(decisionsFor)).toEqual([]);
     expect(openOf(read, "agent-confirm").flatMap(decisionsFor)).toEqual(["ack", "demote", "escalate"]);
-    expect(parseConfig(readFileSync(configPath, "utf8"))).toEqual({ tickSeconds: 7, sources: ["prom"] });
+    expect(parseConfig(readFileSync(configPath, "utf8"))).toEqual({ tickSeconds: 7, sources: ["prom"], secretSources: ["env"] });
+  });
+
+  it("accepts every channel the settings editor offers, and refuses the morning ones it no longer offers", async () => {
+    const dir = await scratch("night-watch-channels");
+    const base = {
+      v: 1,
+      stateDir: join(dir, "state"),
+      secrets: [{ source: "env" }],
+      phone: { provider: "twilio", toSecret: "TO", from: "+15555550199", credentials: { accountSid: "A", keySid: "K", keySecret: "S" } },
+      classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } },
+    };
+    const checked = async (classes: Record<string, unknown>): Promise<number> => {
+      const path = join(dir, `c${Math.random().toString(36).slice(2)}.json`);
+      writeFileSync(path, JSON.stringify({ ...base, classes: { ...base.classes, ...classes } }), { mode: 0o600 });
+      return await run(term(dir, new RelayHarness()), "night-watch", "check", path);
+    };
+    for (const cls of EDITABLE_CLASSES)
+      for (const channel of CHANNELS[cls])
+        for (const quiet of [undefined, ...CHANNELS[cls]]) {
+          const obj = configObject(JSON.stringify(base));
+          setChannel(obj, cls, channel, quiet);
+          expect(await checked(obj["classes"] as Record<string, unknown>), `${cls} ${channel} ${String(quiet)}`).toBe(0);
+        }
+    expect(EDITABLE_CLASSES).not.toContain("morning");
+    for (const morning of [{ channel: "sms" }, { channel: "session", quietChannel: "session" }]) expect(await checked({ morning }), JSON.stringify(morning)).not.toBe(0);
+  });
+
+  it("times preflight from the client's own limits on a secret read and a provider request", () => {
+    // Read from night watch's source (the limits are not in its package's exports).
+    const source = (file: string): string => readFileSync(new URL(`../../nightwatch/src/${file}`, import.meta.url), "utf8");
+    const ms = (text: string, pattern: RegExp): number => Number(pattern.exec(text)![1]!.replaceAll("_", ""));
+    expect(SECRET_READ_MS["gsm"]).toBe(ms(source("secrets.ts"), /^export const GSM_TIMEOUT_MS = ([\d_]+);$/m));
+    expect(SECRET_READ_MS["keychain"]).toBe(ms(source("secrets.ts"), /find-generic-password[^\n]*timeoutMs: ([\d_]+)/));
+    expect(PROVIDER_REQUEST_MS).toBe(ms(source("twilio.ts"), /^export const REQUEST_TIMEOUT_MS = ([\d_]+);$/m));
+    // Preflight's secrets: the number to call and the three credentials (command.ts, phoneSecrets).
+    expect(source("command.ts")).toContain("const creds = { accountSid: await get(credentials.accountSid), keySid: await get(credentials.keySid), keySecret: await get(credentials.keySecret) };");
+    expect(PREFLIGHT_SECRETS).toBe(4);
   });
 });

@@ -317,7 +317,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const night = new NightWatchPanel({
     configPath: nightConfigPath,
     setConfigPath: (path) => vscode.workspace.getConfiguration("worldinmotion").update("nightWatch.configPath", path, vscode.ConfigurationTarget.Global),
-    run: (args) => runCapture(nightWatchCommand(clientOptions(), args), nodeSpawn as unknown as SpawnFn),
+    run: (args, timeoutMs) => runCapture(nightWatchCommand(clientOptions(), args), nodeSpawn as unknown as SpawnFn, timeoutMs),
     terminal: (name, args) => {
       const t = vscode.window.createTerminal(nightWatchTerminal({ ...clientOptions(), platform: process.platform }, name, args));
       t.show();
@@ -346,8 +346,9 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const readNight = (): void => {
     night.refresh().catch(failed("read the night watch status"));
   };
-  // Read while the view shows and a config is chosen (readable or not, so a fixed one is read
-  // again): when it comes into view, then every POLL_MS.
+  // Read only while the view shows: when it comes into view (or already shows at startup), when
+  // its config or client changes, then every POLL_MS while a config is chosen (readable or not,
+  // so a fixed one is read again). A hidden view starts no client.
   const nightPoll = setInterval(() => nightTree.visible && nightConfigPath() !== "" && readNight(), POLL_MS);
 
   /** The self-test's own output channel, made at its first run. */
@@ -437,7 +438,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("worldinmotion.sessionName") || e.affectsConfiguration("worldinmotion.wimPath")) restartClient();
       if (e.affectsConfiguration("worldinmotion.hideOfflineAfterDays")) schedule();
-      if (e.affectsConfiguration("worldinmotion.nightWatch.configPath") || e.affectsConfiguration("worldinmotion.wimPath")) readNight();
+      if (nightTree.visible && (e.affectsConfiguration("worldinmotion.nightWatch.configPath") || e.affectsConfiguration("worldinmotion.wimPath"))) readNight();
     }),
     {
       dispose: () => {
@@ -453,7 +454,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
 
   proc.start();
   draw();
-  readNight();
+  if (nightTree.visible) readNight();
   return context.extensionMode === vscode.ExtensionMode.Test ? { store, nodes, mesh, held } : undefined;
 }
 

@@ -70,8 +70,8 @@ in the machine-scoped `worldinmotion.nightWatch.configPath` setting). The view t
   the ignored count;
 - the last page and how it ended, and the incidents closed in the last 7 days under **History**.
 
-The view reads the status when it comes into view and every 30 seconds while it shows. Its
-controls run the `wim night-watch` command of this window's client:
+The view reads the status when it comes into view and every 30 seconds while it shows; a hidden
+view reads nothing. Its controls run the `wim night-watch` command of this window's client:
 
 - **Run Preflight** and **Check Config** run in the background (they place nothing), write what
   they printed to the **worldinmotion night watch** output, and say the outcome.
@@ -79,16 +79,19 @@ controls run the `wim night-watch` command of this window's client:
   Turns...** first ask in a modal (Escape or closing it does nothing; the test call and SMS also
   offer a dry run), then open a terminal running the command. These are person-only commands: wim
   checks in that terminal that a person is asking (an interactive terminal and no agent's
-  variables), and refuses otherwise. The terminal stays open with the exit code until you press
-  Enter, and a message says the outcome when it closes.
+  variables), and refuses otherwise. On macOS and Linux the terminal stays open with the exit code
+  until you press Enter; on Windows it closes when the command ends. Either way a message says the
+  outcome, with the exit code, when it closes.
 - On an open **agent-confirm** incident, **Acknowledge**, **Demote to the Morning List** and
   **Escalate (Call Me Now)** ask in a modal, then run `wim night-watch ack|demote|escalate` in a
-  terminal, so wim records the decision as yours.
+  terminal, so wim records the decision as yours. Demote is offered only until a call starts (the
+  watcher refuses it after that: acknowledge instead).
 - **A wake is read-only.** Only the star press on the call stops a ringing wake, so the view offers
   no stop, acknowledge or demote for one (the CLI refuses them too) and says "answer the call and
   press star" instead.
-- **Edit Settings...** changes quiet hours, each class's channel and quiet-hours channel (a wake
-  must place a call), and whether an unanswered call ends with a text. Each change is written to a
+- **Edit Settings...** changes quiet hours, the Wake and Agent confirm channels and their
+  quiet-hours channels (a wake must place a call), and whether an unanswered call ends with a
+  text. The morning list always goes to the session, so it has no channel to change. Each change is written to a
   private file beside the config, checked with `wim night-watch check`, and saved over the config
   only when the check passes; a refused change leaves the config as it was and the check's output
   in the **worldinmotion night watch** output. The saved file is the same JSON, reformatted with
