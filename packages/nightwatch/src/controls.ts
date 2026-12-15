@@ -7,7 +7,7 @@
 // reads them every pass and never writes them, so the two never race on one file, and both hold
 // absolute times, so a restarted watcher keeps them and each ends on its own. Neither ever stops a
 // page already under way: a wake that is ringing rings on. The watcher holds each one to the
-// config's maximum, whatever a file says.
+// config's maximum from when it first reads it, whatever a file says (watch.ts).
 
 import { join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";

@@ -112,7 +112,9 @@ body line with a bracket.
 - **Night watch pause and snooze**: `wim night-watch pause --for <length>|--until <HH:MM>` holds
   every new page, and `snooze <id> --for <length>` holds one alert's, until then (at most
   `pauseMaxHours` and `snoozeMaxHours`, 12 by default); `resume` and `unsnooze` end them early.
-  Neither silences a page already under way, so a ringing wake still stops only by the key press,
+  Neither silences a page already under way, so a ringing wake still stops only by the key press
+  (also when the watcher restarts mid-call), and neither outlasts its maximum, counted from when
+  the watcher first reads it, whatever start time the file names or a clock set back says,
   and a source's down, over-capacity and required alerts cannot be snoozed. A held incident that
   still fires pages when the hold ends; one that cleared goes to the morning list. Both are
   person-only, survive a watcher restart and end on their own. The VS Code Night Watch view offers

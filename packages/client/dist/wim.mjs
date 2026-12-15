@@ -94847,6 +94847,13 @@ function withRequired(alerts2, required2) {
   throw new SourceError(`the required alert ${required2} is not firing`);
 }
 var summaryOf = (incidents) => sanitizeSummary(incidents.length === 1 ? `${incidents[0].name}. ${incidents[0].summary}` : `${incidents.length} alerts: ${incidents.map((i6) => i6.name).join(", ")}`);
+var pauseId = (p3) => `pause
+${p3.at}
+${p3.until}`;
+var snoozeId = (key3, s3) => `snooze
+${key3}
+${s3.at}
+${s3.until}`;
 var pageClass = (inc) => inc.class === "wake" || inc.escalated === true ? "wake" : "agent-confirm";
 var Watcher = class {
   state;
@@ -94885,6 +94892,16 @@ var Watcher = class {
   lastBeat;
   /** The pause and the snoozes, as read at the start of this pass. */
   controls = { snoozes: {}, problems: [] };
+  /**
+   * The time this watcher has seen pass, by its clock read each pass, a step back counting as none,
+   * and the last reading. A hold runs out against this too, so a clock set back cannot stretch one.
+   */
+  elapsed = 0;
+  lastNow;
+  /** Each pause and snooze in the files, by its content: the `elapsed` at which it ends, fixed when this watcher first read it. */
+  holds = /* @__PURE__ */ new Map();
+  /** The incidents a stop caught mid-page: their page had started, so no pause or snooze holds it when it is paged again. */
+  underWay = /* @__PURE__ */ new Set();
   constructor(d5) {
     this.d = d5;
     this.state = d5.state;
@@ -94893,6 +94910,7 @@ var Watcher = class {
     for (const inc of Object.values(this.state.incidents)) {
       if (!UNFINISHED.has(inc.status)) continue;
       d5.log(`incident ${inc.id}: still ${inc.status} when the watcher last stopped; paging on the first pass`);
+      if (inc.status === "paging") this.underWay.add(inc.id);
       inc.status = "waiting";
       inc.deadline = now;
     }
@@ -94903,6 +94921,7 @@ var Watcher = class {
     const acted = await this.applyDecisions(now);
     this.controls = await readControls(this.d.stateDir);
     this.logStuck(this.controls.problems);
+    this.refreshHolds(now);
     const fresh = [];
     const polled2 = await Promise.all(
       this.d.config.sources.map(async (s3) => {
@@ -95184,21 +95203,45 @@ var Watcher = class {
       return "none";
     });
   }
+  /**
+   * Fixes, for each pause and snooze first read now, the `elapsed` at which it ends: what is left of
+   * it now, never more than the config's maximum (a start in the future counts from now). After
+   * that only time seen to pass uses it up, so neither a future start nor a clock set back stretches it.
+   */
+  refreshHolds(now) {
+    if (this.lastNow !== void 0) this.elapsed += Math.max(0, now - this.lastNow);
+    this.lastNow = now;
+    const seen = /* @__PURE__ */ new Map();
+    const keep = (id3, c5, maxHours) => void seen.set(id3, this.holds.get(id3) ?? this.elapsed + endOf(c5, maxHours, now) - now);
+    const p3 = this.controls.pause;
+    if (p3 !== void 0) keep(pauseId(p3), p3, this.d.config.pauseMaxHours);
+    for (const [key3, s3] of Object.entries(this.controls.snoozes)) keep(snoozeId(key3, s3), s3, this.d.config.snoozeMaxHours);
+    this.holds = seen;
+  }
+  /** `end`, the wall-clock end of the control `id`, cut to what is left of it by `elapsed`; undefined once either has passed. */
+  bounded(id3, end2, now) {
+    if (end2 === void 0) return void 0;
+    const until = Math.min(end2, now + this.holds.get(id3) - this.elapsed);
+    return now < until ? until : void 0;
+  }
   /** When a pause or a snooze holds this incident's page until, and which; undefined when neither does. */
   holdOf(inc, now) {
-    const paused = pausedUntil(this.controls, this.d.config, now);
-    const snoozed = snoozedUntil(this.controls, inc, this.d.config, now);
+    const p3 = this.controls.pause;
+    const paused = p3 === void 0 ? void 0 : this.bounded(pauseId(p3), pausedUntil(this.controls, this.d.config, now), now);
+    const s3 = Object.hasOwn(this.controls.snoozes, inc.key) ? this.controls.snoozes[inc.key] : void 0;
+    const snoozed = s3 === void 0 ? void 0 : this.bounded(snoozeId(inc.key, s3), snoozedUntil(this.controls, inc, this.d.config, now), now);
     if (paused === void 0 && snoozed === void 0) return void 0;
     return (snoozed ?? 0) > (paused ?? 0) ? { until: snoozed, by: "a snooze" } : { until: paused, by: "the pause" };
   }
   /**
    * Pages for `incidents` on `cls`'s channel, but for those a pause or a snooze holds: they wait,
-   * `held`, for `release`. Only a page that would start now is held; one under way goes on.
+   * `held`, for `release`. Only a page that would start now is held; one under way goes on, and so
+   * does one a stop cut short (its page had started), whatever pause or snooze was set since.
    */
   pageOrHold(cls, incidents, now) {
     const go = [];
     for (const inc of incidents) {
-      const hold = this.holdOf(inc, now);
+      const hold = this.underWay.has(inc.id) ? void 0 : this.holdOf(inc, now);
       if (hold === void 0) {
         go.push(inc);
         continue;
@@ -95237,6 +95280,7 @@ var Watcher = class {
     for (const i6 of incidents) {
       this.owner.set(i6.id, owner);
       i6.status = "paging";
+      this.underWay.delete(i6.id);
       delete i6.deadline;
       delete i6.heldUntil;
     }

@@ -1998,8 +1998,11 @@ saved, so a run that stops in between acts on it again: a decision read twice ch
 once, though a call it already started before the stop is not undone and its page may ring again
 on restart. The same holds for the pause and snooze files (`pause.json`, `snoozes.json`): the
 person check guards `pause` and `snooze`, not the files, so such a process could hold new pages,
-for no longer than the config's `pauseMaxHours` or `snoozeMaxHours` from when the file says it
-was set, and never a page already under way; a source's down, over-capacity and required alerts
+for no longer than the config's `pauseMaxHours` or `snoozeMaxHours` from when the watcher first
+read the file (a start the file puts in the future counts as that moment), measured as time the
+watcher sees pass, so neither a future start nor a clock set back stretches it (a restarted watcher
+counts what is left again from its own first read, at most the maximum), and never a page already
+under way, including one a stop cut short; a source's down, over-capacity and required alerts
 are never snoozed. Another OS
 user cannot do the same: the state directory, and the session's grant directory, must be the
 person's own with no group or other access, or night watch refuses to use them, and the session's

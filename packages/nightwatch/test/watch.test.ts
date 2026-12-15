@@ -1834,14 +1834,108 @@ describe("Watcher: a pause and snoozes", () => {
     expect(n.provider.sms).toHaveLength(0);
   });
 
-  it("never stops a page under way: a pause that starts while a wake rings lets every attempt ring", async () => {
+  it("never stops a page under way: a pause that starts while a wake rings lets every attempt ring to its end, and holds the next wake", async () => {
     const h = harness({ scenarios: [[NO_ANSWER], [NO_ANSWER]] });
+    // The page's text goes once; a second would be a page cut short and sent again: it stops the run instead, rather than loop.
+    const sendSms = h.provider.sendSms.bind(h.provider);
+    h.provider.sendSms = (...a) => (h.provider.sms.length > 0 ? Promise.reject(new Interrupted()) : sendSms(...a));
     h.clock.onSleep = (c) => writeFileSync(pausePath(h.dir), JSON.stringify({ v: 1, at: c.t, until: c.t + H }));
     h.fire([{ alertname: "WakeDisk" }]);
     await h.pass();
+    // Each attempt rang until the provider said how it ended: none was cut short by the pause.
     expect(h.provider.calls).toHaveLength(2);
+    expect(h.provider.sms).toHaveLength(1);
+    expect(h.provider.ended).toEqual([]);
+    expect(h.lines).toContain("attempt 1: outcome no-answer");
+    expect(h.lines).toContain("attempt 2: outcome no-answer");
+    expect(h.lines.some((l) => l.includes("acknowledged elsewhere"))).toBe(false);
     expect(h.incident("WakeDisk").status).toBe("paged");
     expect(h.lines.some((l) => l.includes("held"))).toBe(false);
+    // The pause was in force while it rang: a wake that would start now waits.
+    h.clock.onSleep = undefined;
+    h.fire([{ alertname: "WakeDisk" }, { alertname: "WakeCpu" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("WakeCpu").status).toBe("held");
+    expect(h.provider.calls).toHaveLength(2);
+  });
+
+  it("pages a call a stop cut short, whatever pause was set since: a pause holds only pages not yet started", async () => {
+    const a = harness({ scenarios: [[{ status: "ringing" }]] });
+    a.clock.interruptAt(2);
+    a.fire([{ alertname: "WakeDisk" }, { alertname: "Api" }]);
+    await a.pass();
+    const saved = (await readState(a.dir)).state;
+    expect(Object.values(saved.incidents).find((i) => i.name === "WakeDisk")!.status).toBe("paging");
+    const b = harness({ dir: a.dir, state: structuredClone(saved), scenarios: [[PRESSED]] });
+    const b0 = b.clock.t;
+    await writePause(b.dir, { v: 1, at: b0, until: b0 + 12 * H });
+    b.fire([{ alertname: "WakeDisk" }, { alertname: "Api" }]);
+    await b.pass();
+    expect(b.incident("WakeDisk")).toMatchObject({ status: "acked", by: "phone" });
+    expect(b.incident("WakeDisk").heldUntil).toBeUndefined();
+    expect(b.provider.calls).toHaveLength(1);
+    // The agent-confirm alert's page had not started (the session had it to decide): at its deadline the pause holds it.
+    expect(b.incident("Api").status).toBe("waiting");
+    b.advance(11 * 60_000);
+    await b.pass();
+    expect(b.incident("Api")).toMatchObject({ status: "held", heldUntil: b0 + 12 * H });
+    // A later restart pages nothing held: the call that was cut short has ended.
+    const c = harness({ dir: b.dir, state: structuredClone(b.w.state) });
+    await c.pass();
+    expect(c.incident("Api").status).toBe("held");
+    expect(c.provider.calls).toHaveLength(0);
+  });
+
+  it("holds no longer than the maximum after the watcher first reads a control that says it starts in the future", async () => {
+    const h = harness({ scenarios: [[PRESSED], [PRESSED]], config: { pauseMaxHours: 1, snoozeMaxHours: 2 } });
+    const t0 = h.clock.t;
+    h.fire([{ alertname: "Api" }]);
+    await h.pass();
+    const api = h.incident("Api");
+    await writePause(h.dir, { v: 1, at: t0 + 10_000 * H, until: t0 + 10_000 * H });
+    await writeSnoozes(h.dir, { [api.key]: { id: api.id, at: t0 + 10_000 * H, until: t0 + 10_000 * H } }, t0);
+    h.fire([{ alertname: "Api" }, { alertname: "WakeDisk" }]);
+    h.advance(15_000);
+    // First read now, at t1: the pause counts from here, not from the time it names.
+    const t1 = h.clock.t;
+    await h.pass();
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "held", heldUntil: t1 + H });
+    h.advance(H - 15_000);
+    await h.pass();
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "held", heldUntil: t1 + H });
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("WakeDisk").status).toBe("acked");
+    // The agent-confirm alert reaches its deadline under the snooze, also counted from t1.
+    expect(h.incident("Api")).toMatchObject({ status: "held", heldUntil: t1 + 2 * H });
+    h.advance(H - 15_000);
+    await h.pass();
+    expect(h.incident("Api").status).toBe("held");
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("Api").status).toBe("paged");
+  });
+
+  it("does not stretch a hold when the clock is set back: what was left of it still runs out", async () => {
+    const h = harness({ scenarios: [[PRESSED]], config: { pauseMaxHours: 12 } });
+    const t0 = h.clock.t;
+    await writePause(h.dir, { v: 1, at: t0, until: t0 + 2 * H });
+    h.fire([{ alertname: "WakeDisk" }]);
+    await h.pass();
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "held", heldUntil: t0 + 2 * H });
+    h.advance(30 * 60_000);
+    await h.pass();
+    // The clock goes back a day: an hour and a half of the pause was left, and that is what it keeps.
+    h.clock.t = t0 - 24 * H;
+    await h.pass();
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "held", heldUntil: h.clock.t + 90 * 60_000 });
+    h.advance(90 * 60_000 - 15_000);
+    await h.pass();
+    expect(h.incident("WakeDisk").status).toBe("held");
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("WakeDisk")).toMatchObject({ status: "acked", by: "phone" });
   });
 
   it("lists one held that clears for the morning, and pages it if it fires again once the pause is over", async () => {

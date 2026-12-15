@@ -15,7 +15,7 @@ import { basename } from "node:path";
 import { dueDate, inWindow } from "./clock.ts";
 import type { Channel, Config } from "./config.ts";
 import { compileRules } from "./config.ts";
-import { pausedUntil, readControls, snoozedUntil, type Controls } from "./controls.ts";
+import { endOf, pausedUntil, readControls, snoozedUntil, type Controls } from "./controls.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, type PhoneProvider } from "./escalate.ts";
 import { sendHeartbeat } from "./heartbeat.ts";
 import { ENTRIES_MAX, type Receipt, type WatchDraft, type WatchEntry, type WatchEvent } from "./local.ts";
@@ -87,6 +87,10 @@ function withRequired(alerts: Alert[], required: string | undefined): Alert[] {
 /** A page's spoken summary: one incident's name and summary, or how many and their names. */
 const summaryOf = (incidents: readonly Incident[]): string => sanitizeSummary(incidents.length === 1 ? `${incidents[0]!.name}. ${incidents[0]!.summary}` : `${incidents.length} alerts: ${incidents.map((i) => i.name).join(", ")}`);
 
+/** A pause or a snooze, known by what its file says: one rewritten with other times is a new one. */
+const pauseId = (p: { at: number; until: number }): string => `pause\n${p.at}\n${p.until}`;
+const snoozeId = (key: string, s: { at: number; until: number }): string => `snooze\n${key}\n${s.at}\n${s.until}`;
+
 /** The class whose channel an incident pages on: a wake's, or one someone escalated, keeps the wake channel. */
 const pageClass = (inc: Incident): "wake" | "agent-confirm" => (inc.class === "wake" || inc.escalated === true ? "wake" : "agent-confirm");
 
@@ -134,6 +138,16 @@ export class Watcher {
   private lastBeat: number | undefined;
   /** The pause and the snoozes, as read at the start of this pass. */
   private controls: Controls = { snoozes: {}, problems: [] };
+  /**
+   * The time this watcher has seen pass, by its clock read each pass, a step back counting as none,
+   * and the last reading. A hold runs out against this too, so a clock set back cannot stretch one.
+   */
+  private elapsed = 0;
+  private lastNow: number | undefined;
+  /** Each pause and snooze in the files, by its content: the `elapsed` at which it ends, fixed when this watcher first read it. */
+  private holds = new Map<string, number>();
+  /** The incidents a stop caught mid-page: their page had started, so no pause or snooze holds it when it is paged again. */
+  private readonly underWay = new Set<string>();
 
   constructor(d: WatcherDeps) {
     this.d = d;
@@ -144,6 +158,7 @@ export class Watcher {
     for (const inc of Object.values(this.state.incidents)) {
       if (!UNFINISHED.has(inc.status)) continue;
       d.log(`incident ${inc.id}: still ${inc.status} when the watcher last stopped; paging on the first pass`);
+      if (inc.status === "paging") this.underWay.add(inc.id);
       inc.status = "waiting";
       inc.deadline = now;
     }
@@ -155,6 +170,7 @@ export class Watcher {
     const acted = await this.applyDecisions(now);
     this.controls = await readControls(this.d.stateDir);
     this.logStuck(this.controls.problems);
+    this.refreshHolds(now);
     const fresh: Fresh[] = [];
     // Every source is polled at once, so a wake waits for the slowest poll, never for the sum of
     // them; what they found is then taken in the config's order, as one pass.
@@ -482,22 +498,48 @@ export class Watcher {
     });
   }
 
+  /**
+   * Fixes, for each pause and snooze first read now, the `elapsed` at which it ends: what is left of
+   * it now, never more than the config's maximum (a start in the future counts from now). After
+   * that only time seen to pass uses it up, so neither a future start nor a clock set back stretches it.
+   */
+  private refreshHolds(now: number): void {
+    if (this.lastNow !== undefined) this.elapsed += Math.max(0, now - this.lastNow);
+    this.lastNow = now;
+    const seen = new Map<string, number>();
+    const keep = (id: string, c: { at: number; until: number }, maxHours: number): void => void seen.set(id, this.holds.get(id) ?? this.elapsed + endOf(c, maxHours, now) - now);
+    const p = this.controls.pause;
+    if (p !== undefined) keep(pauseId(p), p, this.d.config.pauseMaxHours);
+    for (const [key, s] of Object.entries(this.controls.snoozes)) keep(snoozeId(key, s), s, this.d.config.snoozeMaxHours);
+    this.holds = seen;
+  }
+
+  /** `end`, the wall-clock end of the control `id`, cut to what is left of it by `elapsed`; undefined once either has passed. */
+  private bounded(id: string, end: number | undefined, now: number): number | undefined {
+    if (end === undefined) return undefined;
+    const until = Math.min(end, now + this.holds.get(id)! - this.elapsed);
+    return now < until ? until : undefined;
+  }
+
   /** When a pause or a snooze holds this incident's page until, and which; undefined when neither does. */
   private holdOf(inc: Incident, now: number): { until: number; by: string } | undefined {
-    const paused = pausedUntil(this.controls, this.d.config, now);
-    const snoozed = snoozedUntil(this.controls, inc, this.d.config, now);
+    const p = this.controls.pause;
+    const paused = p === undefined ? undefined : this.bounded(pauseId(p), pausedUntil(this.controls, this.d.config, now), now);
+    const s = Object.hasOwn(this.controls.snoozes, inc.key) ? this.controls.snoozes[inc.key]! : undefined;
+    const snoozed = s === undefined ? undefined : this.bounded(snoozeId(inc.key, s), snoozedUntil(this.controls, inc, this.d.config, now), now);
     if (paused === undefined && snoozed === undefined) return undefined;
     return (snoozed ?? 0) > (paused ?? 0) ? { until: snoozed!, by: "a snooze" } : { until: paused!, by: "the pause" };
   }
 
   /**
    * Pages for `incidents` on `cls`'s channel, but for those a pause or a snooze holds: they wait,
-   * `held`, for `release`. Only a page that would start now is held; one under way goes on.
+   * `held`, for `release`. Only a page that would start now is held; one under way goes on, and so
+   * does one a stop cut short (its page had started), whatever pause or snooze was set since.
    */
   private pageOrHold(cls: "wake" | "agent-confirm", incidents: Incident[], now: number): void {
     const go: Incident[] = [];
     for (const inc of incidents) {
-      const hold = this.holdOf(inc, now);
+      const hold = this.underWay.has(inc.id) ? undefined : this.holdOf(inc, now);
       if (hold === undefined) {
         go.push(inc);
         continue;
@@ -538,6 +580,7 @@ export class Watcher {
     for (const i of incidents) {
       this.owner.set(i.id, owner);
       i.status = "paging";
+      this.underWay.delete(i.id);
       delete i.deadline;
       delete i.heldUntil;
     }

@@ -336,7 +336,11 @@ it; an agent's ack or demote does not apply to a held incident (its deadline had
 
 Both are files in the state directory that the command writes and the watcher only reads,
 `pause.json` and `snoozes.json`, holding absolute times: a restarted watcher keeps them, and each
-ends on its own. A file that does not parse is logged once and ignored. As for decisions, the
+ends on its own. The watcher holds each to its maximum from when it first reads it (a start time in
+the future counts as that moment) and counts only the time it sees pass, so a clock set back does
+not stretch a hold; a restarted watcher counts what is left again, at most the maximum. A page a
+stop cut short (the watcher stopped mid-call) is paged again on restart whatever pause was set
+since: it had started. A file that does not parse is logged once and ignored. As for decisions, the
 person check guards the command; a process running as your own OS user could write these files
 directly.
 
