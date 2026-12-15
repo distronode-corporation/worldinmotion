@@ -105,7 +105,7 @@ body line with a bracket.
   `wim ci approve <n>` (new) asks the signer to approve one again, reading its repository ids
   again; `wim ci remove <n>` drops it. A client from before 2.0 reads a version 2 file as invalid:
   its sessions take no CI notice and its `wim ci` commands stop with that error until it is
-  upgraded. SECURITY-MODEL sections 6.17, 7.5 and 9.
+  upgraded. SECURITY-MODEL sections 6.17, 7.5 and 9. By @distronode-com in #313.
   **This is a one-way change.** The file is rewritten in place, in version 2, the first time a CI
   rule change is confirmed in the signer (upgrading alone does not rewrite it), and no copy of the
   version 1 file is kept. After that, going back to 1.x means `wim ci list`, `allow` and `remove`
@@ -119,7 +119,7 @@ body line with a bracket.
   commands are not in the command palette. The events process gains `ci-list`, `ci-preview`,
   `ci-allow` (which takes back only the rule shown, bound by a digest) and `ci-remove`, all refused
   under an agent's variables, and `hello` names the agent variable when there is one
-  (docs/events.md). The MCP server has no CI or approval tool.
+  (docs/events.md). The MCP server has no CI or approval tool. By @distronode-com in #313.
 - **Roll call**: `wim peers --probe [--timeout 5s] [--json]` and the MCP `peers` tool's `probe`
   and `timeout_s` ask each listed session's client to answer, and report each one `answered`
   (with the round trip), `silent` (did not answer within the wait) or `unknown` (with why, such as
@@ -135,7 +135,7 @@ body line with a bracket.
   its status tooltip and README say that any program running as the person can approve held
   messages and change CI rules; with VS Code started from an agent's shell, the status bar warns
   that the client refuses every decision from that window. A decision the client refuses there is
-  now reported in the client's words, not as a secret-filter refusal.
+  now reported in the client's words, not as a secret-filter refusal. By @distronode-com in #313.
 - **`wim ping` output**: rows now read `answered`, `silent` or `unknown` with a reason, as
   `wim peers --probe` does, instead of `pong in`, `no pong in` and `offline, not pinged`; the
   word "offline" no longer appears. `--timeout` takes 1s to 30s; a bare number is milliseconds,
