@@ -17,6 +17,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runPasses } from "./passes.mjs";
 
 // Run from a terminal inside VS Code, the environment carries that window's variables:
 // ELECTRON_RUN_AS_NODE would start the test build as plain Node, and VSCODE_IPC_HOOK and the
@@ -53,11 +54,7 @@ async function pass(suite, scenario, also = []) {
 
 let code = 1;
 try {
-  code = await pass("suite.cjs", "default");
-  if (code === 0) code = await pass("callers.cjs", "default", [join(here, "caller")]);
-  if (code === 0) code = await pass("setup.cjs", "setup");
-} catch (e) {
-  console.error(`smoke test failed: ${e instanceof Error ? e.message : String(e)}`);
+  code = await runPasses([() => pass("suite.cjs", "default"), () => pass("callers.cjs", "default", [join(here, "caller")]), () => pass("setup.cjs", "setup")]);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

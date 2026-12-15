@@ -20,12 +20,15 @@ import { encryptDevice } from "../src/agentcli.ts";
 import { MeshSession } from "../src/client.ts";
 import {
   allRules,
+  checkRule,
   CI_RULES_MAX,
   honouredRules,
   isCiRuleId,
   nextSignedFile,
   parseCiRulesFile,
+  readCiRules,
   readCiRulesFile,
+  ruleKey,
   rulesSignedBy,
   rulesTextDigest,
   saveCiRules,
@@ -35,9 +38,11 @@ import {
   UNSIGNED_WHY,
   updateCiRules,
   withoutUnsigned,
+  writeSignedChange,
   type CiRule,
   type CiRulesFile,
 } from "../src/cirules.ts";
+import { allowBase, roomFor } from "../src/cicli.ts";
 import { CI_NEEDS_SIGNER, requestCiChange, requestPinning } from "../src/decisions.ts";
 import { CI_PREVIEW_TTL_MS, CI_PREVIEWS_MAX, ciDigest, runEvents } from "../src/events.ts";
 import { readText } from "../src/fsx.ts";
@@ -60,7 +65,16 @@ const CODE = "123456";
 
 const cleanup: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
-  for (const c of cleanup.splice(0).reverse()) await c();
+  // Every callback runs, newest first, even after one rejects; their errors are reported after.
+  const errors: unknown[] = [];
+  for (const c of cleanup.splice(0).reverse()) {
+    try {
+      await c();
+    } catch (e) {
+      errors.push(e);
+    }
+  }
+  if (errors.length > 0) throw new AggregateError(errors, "cleanup failed");
 });
 
 function signKeyOf(keys: DeviceKeys): KeyObject {
@@ -137,6 +151,38 @@ describe("a CI rules file", () => {
     }
     expect(isCiRuleId(a.id)).toBe(true);
     expect(isCiRuleId("../x")).toBe(false);
+  });
+
+  it("holds at most CI_RULES_MAX rules, signed and unsigned together", () => {
+    const many = (n: number, at: number) => Array.from({ length: n }, (_, i) => github({ repo: `octo/r${at + i}` }));
+    const full = signedFile(keys, mesh, many(CI_RULES_MAX / 2, 0), many(CI_RULES_MAX / 2, 100));
+    expect(allRules(parseCiRulesFile("f", JSON.stringify(full)))).toHaveLength(CI_RULES_MAX);
+    // One more on either side: a session without the signer would honour them all.
+    for (const over of [signedFile(keys, mesh, many(CI_RULES_MAX / 2 + 1, 0), many(CI_RULES_MAX / 2, 100)), signedFile(keys, mesh, many(CI_RULES_MAX / 2, 0), many(CI_RULES_MAX / 2 + 1, 100))]) {
+      expect(() => parseCiRulesFile("f", JSON.stringify(over))).toThrow("f: not a valid CI rules file");
+    }
+  });
+
+  it("has room for one more rule only while signed and unapproved ones together leave it, and for one approved again in place", () => {
+    const others = Array.from({ length: CI_RULES_MAX - 2 }, (_, i) => gitlab({ repo: `group/p${i}` }));
+    const signed = [github(), github({ repo: "octo/two" })];
+    expect(() => roomFor(signed, github({ repo: "octo/new" }), others)).toThrow(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
+    expect(() => roomFor(signed, github({ repo: "octo/new" }), others.slice(1))).not.toThrow();
+    // Approving an unapproved rule again replaces it: the count stays where it was.
+    expect(() => roomFor(signed, { ...others[0]!, id: ulid() }, others)).not.toThrow();
+  });
+
+  it("compares a GitHub rule's events as a set, and refuses a rule the signer could not sign", () => {
+    const a = github({ events: ["push", "workflow_dispatch"] });
+    expect(ruleKey(github({ events: ["workflow_dispatch", "push", "push"] }))).toBe(ruleKey(a));
+    expect(ruleKey(github({ events: ["push"] }))).not.toBe(ruleKey(a));
+    expect(ruleKey(github())).not.toBe(ruleKey(a));
+    // The rule itself, and so what is shown and signed, keeps the order it was given in.
+    expect(checkRule(github({ events: ["workflow_dispatch", "push"] }))).toMatchObject({ events: ["workflow_dispatch", "push"] });
+    expect(() => checkRule(gitlab({ environment: "\ud800" }))).toThrow("invalid CI rule: it holds text that is not valid Unicode");
+    expect(checkRule(gitlab({ environment: "prod" })).environment).toBe("prod");
+    // A file that holds one is still read, so the rule can be listed and removed.
+    expect(allRules(parseCiRulesFile("f", JSON.stringify({ v: 1, rules: [gitlab({ environment: "\ud800" })] })))).toHaveLength(1);
   });
 
   it("writes a signed change only over the text the signer read", () => {
@@ -274,12 +320,24 @@ describe("the signer, asked to change the CI rules", () => {
     await expect(ask({ verdict: "ci-remove", ruleId: unsigned.unsigned![0]!.id })).rejects.toThrow("no CI rule you approved here has that id");
     const full = Array.from({ length: CI_RULES_MAX }, (_, i) => github({ repo: `octo/r${i}` }));
     await saveCiRulesFile(w.files.ciRulesPath, signedFile(w.keys, w.mesh, full), FS);
-    await expect(ask({ verdict: "ci-allow", rule: github({ repo: "octo/one-more" }) })).rejects.toThrow(`this device already has ${CI_RULES_MAX} CI rules you approved: remove one first`);
+    await expect(ask({ verdict: "ci-allow", rule: github({ repo: "octo/one-more" }) })).rejects.toThrow(`this device already has ${CI_RULES_MAX} CI rules, approved here or not: remove one first`);
     expect(w.answers.said).toEqual([]);
     const before = await readText(w.files.ciRulesPath);
     w.answers.next.push(false);
     await expect(ask({ verdict: "ci-remove", ruleId: full[0]!.id })).rejects.toThrow("you declined it in the signer: nothing changed");
     expect(await readText(w.files.ciRulesPath)).toBe(before);
+  });
+
+  it("refuses an allow that would take signed and unapproved rules together past the limit, and asks for one approved again in place", async () => {
+    const w = await signerWorld();
+    const ask = (req: Record<string, unknown>) => requestCiChange(w.signer, { mesh: w.mesh, code: CODE, ...req } as never);
+    const others = Array.from({ length: CI_RULES_MAX - 2 }, (_, i) => gitlab({ repo: `group/p${i}` }));
+    await saveCiRulesFile(w.files.ciRulesPath, signedFile(w.keys, w.mesh, [github(), github({ repo: "octo/two" })], others), FS);
+    await expect(ask({ verdict: "ci-allow", rule: github({ repo: "octo/one-more" }) })).rejects.toThrow(`this device already has ${CI_RULES_MAX} CI rules, approved here or not: remove one first`);
+    expect(w.answers.said).toEqual([]);
+    w.answers.next.push(false);
+    await expect(ask({ verdict: "ci-allow", rule: { ...others[0]!, id: ulid() } })).rejects.toThrow("you declined it in the signer: nothing changed");
+    expect(w.answers.said[0]).toContain("Approve again a CI rule that is in the file without your approval here, so sessions honour it:");
   });
 
   it("names the events a fork can steer, and counts every other rule it has not approved", async () => {
@@ -300,8 +358,16 @@ describe("the signer, asked to change the CI rules", () => {
     w.answers.next.push(true);
     const change = await requestCiChange(w.signer, { mesh: w.mesh, verdict: "ci-allow", rule, code: CODE });
     expect(w.answers.said[0]).toContain("The CI rules file is damaged: confirming replaces it with the rules you approved here.");
-    await saveCiRulesFile(w.files.ciRulesPath, signedChange(await readText(w.files.ciRulesPath), change), FS);
+    // Written over the damaged text the signer read; a file changed since is never written over.
+    await fs.writeFile(w.files.ciRulesPath, "{ damaged, then changed");
+    await expect(writeSignedChange(w.files.ciRulesPath, FS, change)).rejects.toThrow("the CI rules changed while you were confirming in the signer; nothing changed");
+    expect(await readText(w.files.ciRulesPath)).toBe("{ damaged, then changed");
+    await fs.writeFile(w.files.ciRulesPath, "{ damaged");
+    await writeSignedChange(w.files.ciRulesPath, FS, change);
     expect(await honoured(w)).toEqual({ honoured: [rule], unhonoured: [] });
+    // Without the signer, a change still needs a valid file.
+    await fs.writeFile(w.files.ciRulesPath, "{ damaged");
+    await expect(updateCiRules(w.files.ciRulesPath, FS, (rules) => rules)).rejects.toThrow("not a valid CI rules file");
   });
 
   it("pins a held CI notice's ids into its signed rule with the approval, and refuses a pin it cannot sign", async () => {
@@ -468,6 +534,16 @@ describe("wim ci, with the keys in the signer", () => {
     expect(said(t)).toContain(`no held message ${notice.id}`);
   });
 
+  it("starts an allow from no rule on a damaged file only with the signer, and stops on anything else it cannot read", async () => {
+    const w = await signerWorld();
+    await fs.writeFile(w.files.ciRulesPath, "{ damaged");
+    expect(await allowBase(w.files, w.device, true)).toEqual({ all: [], signed: [], unsigned: [] });
+    await expect(allowBase(w.files, w.device, false)).rejects.toThrow("not a valid CI rules file");
+    await fs.rm(w.files.ciRulesPath);
+    await fs.mkdir(w.files.ciRulesPath);
+    await expect(allowBase(w.files, w.device, true)).rejects.toThrow();
+  });
+
   it("removes an unapproved rule without asking the signer, keeping the signed ones", async () => {
     const w = await signerWorld();
     const good = github();
@@ -521,8 +597,11 @@ async function events(d: TestDevice, device: Device, mesh: string, relay: RelayH
   const running = runEvents({ fetch: OFFLINE, session, mesh: new MeshFiles(d.home.meshDir(mesh), FS), env: FS, device, version: "t", write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40, ...extra });
   cleanup.push(async () => {
     stop.abort();
-    await running;
-    await session.stop();
+    try {
+      await running;
+    } finally {
+      await session.stop();
+    }
   });
   let n = 0;
   const request = async (op: string, args: Record<string, unknown> = {}) => {
@@ -551,6 +630,8 @@ describe("the events process's ci-* actions", () => {
       const stdin = new PassThrough();
       const t = term(d.root, relay, { stdin, fetch: (async () => (fetched++, new Response("{}", { status: 404 }))) as typeof fetch }, { [name]: "1" });
       const running = run(t, "events", "--json");
+      // Stopped even when an assertion below fails: the runner waits for the end of its input.
+      cleanup.push(async () => (stdin.end(), await running));
       await until(() => t.out.some((l) => l.includes('"type":"snapshot"')), "snapshot");
       expect(JSON.parse(t.out[0]!)).toMatchObject({ type: "hello", agent: name });
       const ops: Array<[string, Record<string, unknown>]> = [
@@ -626,6 +707,46 @@ describe("the events process's ci-* actions", () => {
     expect((await e.request("ci-allow", { rule: first["rule"], digest: first["digest"] })).error!.code).toBe("stale");
   });
 
+  it("with the keys in the signer: replaces a damaged file through a preview and an allow the person confirmed there", async () => {
+    const w = await signerWorld();
+    await fs.writeFile(w.files.ciRulesPath, "{ damaged");
+    const e = await events(w.d, w.device, w.mesh, w.relay, { fetch: notFound, ciChange: (req, stop) => requestCiChange(w.signer, req, stop) });
+    const shown = (await e.request("ci-preview", { via: "gitlab", repo: "group/project", ref: "main" })).result!;
+    w.answers.next.push(true);
+    expect((await e.request("ci-allow", { rule: shown["rule"], digest: shown["digest"] })).ok).toBe(true);
+    expect(w.answers.said[0]).toContain("The CI rules file is damaged: confirming replaces it with the rules you approved here.");
+    expect(await honoured(w)).toEqual({ honoured: [shown["rule"]], unhonoured: [] });
+  });
+
+  it("refuses to preview approving again a rule on disk the signer could not sign, which stays removable", async () => {
+    const w = await signerWorld();
+    const odd = gitlab({ environment: "\ud800" });
+    await fs.writeFile(w.files.ciRulesPath, JSON.stringify({ v: 1, rules: [odd] }));
+    const e = await events(w.d, w.device, w.mesh, w.relay, { fetch: notFound, ciChange: (req, stop) => requestCiChange(w.signer, req, stop) });
+    expect((await e.request("ci-preview", { from: odd.id })).error).toEqual({ code: "input", message: "invalid CI rule: it holds text that is not valid Unicode" });
+    expect((await e.request("ci-remove", { id: odd.id })).result).toEqual({ removed: odd.id });
+    expect(await readCiRules(w.files.ciRulesPath)).toEqual([]);
+    expect(w.answers.said).toEqual([]);
+  });
+
+  it("without the signer: a damaged file stops a preview, as any other read", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["desk"]);
+    const d = devices[0]!;
+    await fs.writeFile(new MeshFiles(d.home.meshDir(mesh), FS).ciRulesPath, "{ damaged");
+    const e = await events(d, d.device, mesh, relay, { fetch: notFound });
+    expect((await e.request("ci-preview", { via: "gitlab", repo: "group/project", ref: "main" })).error!.message).toContain("not a valid CI rules file");
+  });
+
+  it("with the keys in the signer: refuses a preview while signed and unapproved rules together are full", async () => {
+    const w = await signerWorld();
+    await saveCiRules(w.files.ciRulesPath, Array.from({ length: CI_RULES_MAX }, (_, i) => gitlab({ repo: `group/p${i}` })), FS);
+    const e = await events(w.d, w.device, w.mesh, w.relay, { fetch: notFound });
+    expect((await e.request("ci-preview", { via: "github", repo: "octo/deploys", ref: "main", workflow: "deploy.yml" })).error).toEqual({ code: "refused", message: `this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)` });
+    // One of them approved again keeps the count: it is previewed.
+    expect((await e.request("ci-preview", { from: (await readCiRulesFile(w.files.ciRulesPath))!.rules[0]!.id })).ok).toBe(true);
+  });
+
   it("with the keys in the signer: lists what it has not approved, and allows, approves again and removes only through it", async () => {
     const w = await signerWorld();
     const old = gitlab();
@@ -667,6 +788,7 @@ describe("wim events --json, with the keys in the signer", () => {
     const fetcher = (async (url: string) => (String(url).endsWith("/projects/group%2Fproject") ? Response.json({ id: 20, path_with_namespace: "group/project", namespace: { id: 11 } }) : new Response("{}", { status: 404 }))) as unknown as typeof fetch;
     const t = term(w.d.root, w.relay, { stdin, fetch: fetcher });
     const running = run(t, "events", "--json");
+    cleanup.push(async () => (stdin.end(), await running));
     const answers = () => t.out.filter((l) => l.includes('"type":"response"')).map((l) => JSON.parse(l) as { id: string; ok: boolean; result: Record<string, unknown> });
     await until(() => t.out.some((l) => l.includes('"type":"snapshot"')), "snapshot");
     stdin.write(`${JSON.stringify({ v: 1, id: "p", op: "ci-preview", args: { via: "gitlab", repo: "group/project", ref: "main" } })}\n`);

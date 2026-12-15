@@ -35,7 +35,7 @@ import { createConnection, createServer, type Server, type Socket } from "node:n
 import { z } from "zod";
 import type { EndpointFiles } from "./agentpath.ts";
 import { certBytes, channelFor, ephemeral, helloTranscript, runKey, type CertBody, type Channel, type HelloInfo } from "./channel.ts";
-import { checkRule, CI_RULES_MAX, nextSignedFile, parseCiRulesFile, patternLines, pinRule, ruleKey, ruleLine, rulesTextDigest, signCiRules, signedBase, type CiPins, type CiRule } from "./cirules.ts";
+import { checkRule, CI_RULES_MAX, nextSignedFile, parseCiRulesFile, patternLines, pinRule, ruleKey, ruleLine, rulesAfterAllow, rulesTextDigest, signCiRules, signedBase, type CiPins, type CiRule } from "./cirules.ts";
 import { CODE_RE, decisionView, heldDigest, heldItemSchema, MAX_DECISION_IDS, MAX_DECISION_ITEMS, shownOf, signDecision, type DecisionItem, type HeldCopy } from "./decisions.ts";
 import { MAX_LINE, unseal } from "./signer.ts";
 import { openPrekeySecret, sealPrekeySecret, type SealedKeyFile, type Unlocked } from "./vault.ts";
@@ -493,7 +493,7 @@ export class Signer {
       } catch (e) {
         throw new AgentError("bad_request", `decide: ${(e as Error).message}`);
       }
-      if (base.signed.length >= CI_RULES_MAX) throw new AgentError("refused", `this device already has ${CI_RULES_MAX} CI rules you approved: remove one first`);
+      if (rulesAfterAllow(base.signed, base.unsigned, rule) > CI_RULES_MAX) throw new AgentError("refused", `this device already has ${CI_RULES_MAX} CI rules, approved here or not: remove one first`);
       if (base.signed.some((r) => ruleKey(r) === ruleKey(rule))) throw new AgentError("refused", "this CI rule is already allowed: nothing to sign");
       // A rule is removed and pinned by its id, so a new rule's id must be new to the file: a reused
       // one would make a later remove or pin of one rule act on another. The asker mints it (its

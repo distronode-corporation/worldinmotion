@@ -1655,8 +1655,11 @@ lines over stdio ([docs/events.md](docs/events.md)). The VS Code extension is on
   start its own `wim events` and send these requests, as it could run `wim devices trust`
   (section 5.8), or call the extension's commands from another extension. So without the signer,
   approvals in a UI are not a security boundary, and the extension says so in its status tooltip
-  and README. With the signer, an approval, a resume and a CI rule change each need the person's
-  confirmation in the signer's own dialog, with the code the UI showed.
+  and README. With the signer, an approval, a resume, and a CI rule change that alters what is
+  honoured (allowing or approving a rule again, removing a rule the signer approved, or approving
+  a held notice that pins a rule) each need the person's confirmation in the signer's own dialog,
+  with the code the UI showed. Removing a rule the signer has not approved does not ask it: that
+  rule counts for nothing, so dropping it changes no honoured rule.
 
 ### 7.6 Test mode (`wim test`)
 

@@ -7,7 +7,7 @@
 // default decides nothing, and sends exactly what was shown.
 
 import { fileURLToPath } from "node:url";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as actions from "../src/actions.ts";
 import { RequestError } from "../src/process.ts";
 import { ciList, ciPreview, parseLine, type CiList } from "../src/protocol.ts";
@@ -23,12 +23,16 @@ const RULE = { id: "01J0000000000000000000000A", via: "github", repo: "octo/depl
 const LINES = ["Allowing CI notices to this device:", "  github  octo/deploys  refs/heads/main  workflow deploy.yml"];
 const DIGEST = "D".repeat(43);
 
+/**
+ * A CI list as the client answers one: without the signer every rule is honoured; with it (`signer`
+ * true), R2 is one it has not approved.
+ */
 const list = (over: Partial<CiList> = {}): CiList => ({
   signer: false,
   recipient: "R".repeat(22),
   rules: [
     { id: "R1", via: "github", repo: "octo/deploys", ref: "refs/heads/main", line: "github  octo/deploys  refs/heads/main  workflow deploy.yml", honoured: true },
-    { id: "R2", via: "gitlab", repo: "group/project", ref: "refs/tags/v*", line: "gitlab  group/project  refs/tags/v*", honoured: false },
+    { id: "R2", via: "gitlab", repo: "group/project", ref: "refs/tags/v*", line: "gitlab  group/project  refs/tags/v*", honoured: over.signer !== true },
   ],
   ...over,
 });
@@ -41,7 +45,7 @@ function deps(opts: { keys?: "signer"; ci?: CiList; answer?: (c: Call) => Promis
   const answer =
     opts.answer ??
     (async (c: Call) => {
-      if (c.op === "ci-list") return list();
+      if (c.op === "ci-list") return list({ signer: opts.keys === "signer" });
       if (c.op === "ci-preview") return { rule: RULE, lines: LINES, digest: DIGEST, signer: opts.keys === "signer" };
       return {};
     });
@@ -200,20 +204,40 @@ describe("loadCi", () => {
   it("is answered by the test client's preview from an unapproved rule only, as the real client answers", async () => {
     const { spawn } = await import("node:child_process");
     const fixture = fileURLToPath(new URL("./fixtures/fake-wim.mjs", import.meta.url));
-    const child = spawn(process.execPath, [fixture, "events", "--json", "--as", "vscode"], { stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(process.execPath, [fixture, "events", "--json", "--as", "vscode"], { stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, WIM_FAKE_KEYS: "signer" } });
     let out = "";
     child.stdout.on("data", (b: Buffer) => (out += b.toString()));
     let n = 0;
-    const request = async (op: string, args: Record<string, unknown>): Promise<{ ok: boolean; result: Record<string, unknown>; error: { code: string } }> => {
-      const id = `r${++n}`;
-      child.stdin.write(`${JSON.stringify({ v: 1, id, op, args })}\n`);
+    type Answer = { ok: boolean; result: Record<string, unknown>; error: { code: string } };
+    // Settles on the answer to `id`, or fails when the fixture exits or errs first, or after 10 seconds.
+    const answer = async (id: string, op: string): Promise<Answer> => {
       const mark = `"id":"${id}"`;
-      await new Promise<void>((resolve) => {
-        const check = setInterval(() => out.includes(mark) && (clearInterval(check), resolve()), 20);
-      });
+      let check: ReturnType<typeof setInterval> | undefined;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      let stopped: (() => void) | undefined;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          stopped = () => reject(new Error(`the fixture stopped before answering ${op}`));
+          child.once("exit", stopped);
+          child.once("error", stopped);
+          deadline = setTimeout(() => reject(new Error(`no answer to ${op}`)), 10_000);
+          check = setInterval(() => out.includes(mark) && resolve(), 20);
+        });
+      } finally {
+        clearInterval(check);
+        clearTimeout(deadline);
+        child.off("exit", stopped!);
+        child.off("error", stopped!);
+      }
       return JSON.parse(out.split("\n").find((l) => l.includes(mark))!);
     };
+    const request = async (op: string, args: Record<string, unknown>): Promise<Answer> => {
+      const id = `r${++n}`;
+      child.stdin.write(`${JSON.stringify({ v: 1, id, op, args })}\n`);
+      return answer(id, op);
+    };
     try {
+      expect(await request("ci-list", {})).toMatchObject({ ok: true, result: { signer: true, rules: [{ id: "01FAKECIRULE0000000000000U", honoured: false }] } });
       expect(await request("ci-preview", { from: "01NOSUCHRULE00000000000000" })).toMatchObject({ ok: false, error: { code: "not_found" } });
       // The fake's one rule the signer has not approved: previewed again under a new id.
       const again = await request("ci-preview", { from: "01FAKECIRULE0000000000000U" });
@@ -221,10 +245,33 @@ describe("loadCi", () => {
       expect(await request("ci-allow", { rule: again.result["rule"], digest: again.result["digest"] })).toMatchObject({ ok: true });
       // An allowed rule is not one to approve again.
       expect(await request("ci-preview", { from: (again.result["rule"] as { id: string }).id })).toMatchObject({ ok: false, error: { code: "not_found" } });
+      // An answer the fixture never gives fails once it exits (it does at the end of its input), rather than waiting on.
+      child.stdin.end();
+      await expect(answer("never", "ci-list")).rejects.toThrow("the fixture stopped before answering ci-list");
+    } finally {
+      child.kill();
+    }
+  });
+
+  it("is answered by the test client without the signer with every rule honoured, as the real client answers", async () => {
+    const { spawn } = await import("node:child_process");
+    const fixture = fileURLToPath(new URL("./fixtures/fake-wim.mjs", import.meta.url));
+    const { WIM_FAKE_KEYS: _keys, ...env } = process.env;
+    const child = spawn(process.execPath, [fixture, "events", "--json", "--as", "vscode"], { stdio: ["pipe", "pipe", "ignore"], env });
+    let out = "";
+    child.stdout.on("data", (b: Buffer) => (out += b.toString()));
+    child.stdin.write(`${JSON.stringify({ v: 1, id: "l", op: "ci-list", args: {} })}\n${JSON.stringify({ v: 1, id: "p", op: "ci-preview", args: { from: "01FAKECIRULE0000000000000U" } })}\n`);
+    try {
+      await vi.waitFor(() => expect(out).toContain('"id":"p"'), { timeout: 10_000, interval: 20 });
     } finally {
       child.stdin.end();
       child.kill();
     }
+    const lines = out.split("\n").filter((l) => l.includes('"type"')).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines.find((l) => l["type"] === "hello")).not.toHaveProperty("keys");
+    expect(lines.find((l) => l["id"] === "l")).toMatchObject({ ok: true, result: { signer: false, rules: [{ honoured: true }] } });
+    expect(lines.find((l) => l["id"] === "l")!["result"]).not.toHaveProperty("why");
+    expect(lines.find((l) => l["id"] === "p")).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 });
 

@@ -81,7 +81,11 @@ const signatureSchema = z.strictObject({
   n: z.string().refine(isUlid, "expected a ULID"),
   sig: z.string().max(200),
 });
-const signedSchema = z.strictObject({ v: z.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() }).refine((f) => uniqueIds([...f.rules, ...(f.unsigned ?? [])]));
+// Signed and unsigned rules together stay within the limit: a session without the signer honours both.
+const signedSchema = z
+  .strictObject({ v: z.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() })
+  .refine((f) => uniqueIds([...f.rules, ...(f.unsigned ?? [])]))
+  .refine((f) => f.rules.length + (f.unsigned?.length ?? 0) <= CI_RULES_MAX);
 const fileSchema = z.union([plainSchema, signedSchema]);
 
 export type GithubRule = z.infer<typeof githubRule>;
@@ -94,19 +98,32 @@ export type CiRulesFile = { v: 1; rules: CiRule[] } | { v: 2; rules: CiRule[]; s
 /** The ids a rule pins: a GitHub repository's and owner's, or a GitLab project's and namespace's. */
 export type CiPins = Record<string, string>;
 
-/** Checks a rule before it is written; throws a readable error for anything the file would refuse. */
+/**
+ * Checks a rule before it is shown for approval or written; throws a readable error for anything
+ * the file would refuse, and for a rule the signer could not sign (text that is not valid Unicode,
+ * such as a lone surrogate in its environment). A file that already holds such a rule is read as
+ * before, so the rule can still be listed and removed.
+ */
 export function checkRule(rule: CiRule): CiRule {
   const parsed = ruleSchema.safeParse(rule);
   if (!parsed.success) throw new TypeError(`invalid CI rule: ${parsed.error.issues[0]!.path.join(".")}: ${parsed.error.issues[0]!.message}`);
+  try {
+    canonBytes(parsed.data);
+  } catch {
+    throw new TypeError("invalid CI rule: it holds text that is not valid Unicode");
+  }
   return parsed.data;
 }
+
+/** A `ci-rules.json` whose text is not exactly a rules file. */
+export class CiRulesFileError extends Error {}
 
 /** A rules file's text as a file, or undefined for none; throws on a file that is not exactly one. */
 export function parseCiRulesFile(path: string, text: string | undefined): CiRulesFile | undefined {
   if (text === undefined) return undefined;
   const json = parseJson(text);
   const parsed = json.ok ? fileSchema.safeParse(json.value) : undefined;
-  if (parsed?.success !== true) throw new Error(`${path}: not a valid CI rules file`);
+  if (parsed?.success !== true) throw new CiRulesFileError(`${path}: not a valid CI rules file`);
   return parsed.data as CiRulesFile;
 }
 
@@ -149,21 +166,22 @@ export async function saveCiRules(path: string, rules: readonly CiRule[], env: F
 }
 
 /**
- * Changes the file on disk under its own lock: reads it again (its text too, for a change the
- * signer confirmed against what it read), hands it to `change` (which may throw to refuse), and
- * writes what it returns. Every change to `ci-rules.json` goes through here, after the person's
- * confirmation, so two commands in two terminals never write back a list the other changed in the
- * meantime.
+ * Changes the file on disk under its own lock: reads it again, hands it to `change` (which may
+ * throw to refuse), and writes what it returns. Every change to `ci-rules.json` the signer did not
+ * sign goes through here, after the person's confirmation, so two commands in two terminals never
+ * write back a list the other changed in the meantime. A damaged file is refused.
  */
-export async function updateCiRulesFile(path: string, env: FsEnv, change: (file: CiRulesFile | undefined, text: string | undefined) => CiRulesFile): Promise<void> {
-  await withLock(
-    `${path}.lock`,
-    async () => {
-      const text = await readText(path);
-      await saveCiRulesFile(path, change(parseCiRulesFile(path, text), text), env);
-    },
-    env,
-  );
+export async function updateCiRulesFile(path: string, env: FsEnv, change: (file: CiRulesFile | undefined) => CiRulesFile): Promise<void> {
+  await withLock(`${path}.lock`, async () => await saveCiRulesFile(path, change(parseCiRulesFile(path, await readText(path))), env), env);
+}
+
+/**
+ * Writes a change the signer signed (`signedChange`) under the file's lock, only over the text the
+ * signer read. That text is compared, not parsed: a damaged file the signer read and said it
+ * replaces is replaced, and any text that changed after it read is refused.
+ */
+export async function writeSignedChange(path: string, env: FsEnv, change: { file: CiRulesFile; base: string }): Promise<void> {
+  await withLock(`${path}.lock`, async () => await saveCiRulesFile(path, signedChange(await readText(path), change), env), env);
 }
 
 /**
@@ -270,8 +288,19 @@ export function withoutUnsigned(file: CiRulesFile | undefined, o: { signPub: Uin
   return { v: 1, rules: unsigned };
 }
 
-/** A rule's terms, without its id and pins: two rules with the same terms are one. */
-export const ruleKey = (r: CiRule): string => JSON.stringify({ ...r, id: "", pins: undefined });
+/**
+ * How many rules the file holds once `rule` is allowed beside `counted` (the rules a new one is
+ * checked against) and `others` (the rest the file holds): one of `others` with its terms is
+ * approved again, so it is replaced, not added to. Never more than CI_RULES_MAX.
+ */
+export const rulesAfterAllow = (counted: readonly CiRule[], others: readonly CiRule[], rule: CiRule): number => counted.length + 1 + others.filter((r) => ruleKey(r) !== ruleKey(rule)).length;
+
+/**
+ * A rule's terms, without its id and pins: two rules with the same terms are one. A GitHub rule's
+ * events are compared as a set, as matching reads them: `push,workflow_dispatch` is
+ * `workflow_dispatch,push`.
+ */
+export const ruleKey = (r: CiRule): string => JSON.stringify({ ...r, id: "", pins: undefined, ...(r.via === "github" && r.events !== undefined ? { events: [...new Set(r.events)].sort() } : {}) });
 
 /** Which flag of `wim ci allow` names the ref: `--ref` or `--tag`. */
 export type RefFlag = "ref" | "tag";

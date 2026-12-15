@@ -4,6 +4,13 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 18 adds signed CI rules, a version 2 `ci-rules.json` whose rules
+a device with its keys in the signer honours only once the person approved them there. The file
+is local to the device and never sent: the relay still receives only tags in `ci.rules`, so no
+frame, kind or field changes, and every existing client and relay stays compatible on the wire.
+A client from before 2.0 cannot open a version 2 file on its own disk: it reads it as not a valid
+rules file and takes no CI notice until it is upgraded (fail closed). This is a `wim/1` change.
+
 Version note, unreleased: section 7 adds the receipt status `read` (the message's text was put in
 front of the addressed session's model) and section 8 adds `ready.features`, in which a relay
 lists `read` when it forwards such receipts. A relay that predates them refuses a `read` receipt
@@ -1915,7 +1922,10 @@ that rule with the ids it carries.
 `canon({ "device", "mesh", "at", "n", "rules" })` (section 2), a label no other signature uses.
 A device without the signer (its key file in the clear) writes version 1 and honours every rule
 of either version: a version 2 file's signature is not checked there, and its next change writes
-version 1 with all its rules. A device whose keys are in the signer honours only the `rules` of a
+version 1 with all its rules. A file holds at most 64 rules, its `rules` and `unsigned` together
+(a device without the signer honours both, and the relay takes at most 64 tags per device): a
+file over that is not a valid rules file, and an allow that would pass it is refused before the
+person is asked. A device whose keys are in the signer honours only the `rules` of a
 version 2 file whose signature verifies under its own key for this device and mesh. Its signer
 signs a new set only after the person confirmed the change in the signer's own terminal or
 dialog: allowing a rule, removing one it signed, or approving a held notice that pins a rule's

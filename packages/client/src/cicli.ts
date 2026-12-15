@@ -13,6 +13,7 @@ import type { AgentEnv } from "./agentpath.ts";
 import {
   allRules,
   checkRule,
+  CiRulesFileError,
   CI_RULES_MAX,
   EVENT_NAME,
   GITHUB_REPO,
@@ -25,11 +26,12 @@ import {
   ruleKey,
   ruleLine,
   ruleRef,
+  rulesAfterAllow,
   signedBase,
-  signedChange,
   updateCiRules,
   updateCiRulesFile,
   withoutUnsigned,
+  writeSignedChange,
   WORKFLOW_FILE,
   type CiPins,
   type CiRule,
@@ -231,9 +233,13 @@ export function allowLines(rule: CiRule, pins: CiPins | undefined, patterns: "ye
   ];
 }
 
-/** Whether one more rule can be allowed beside `rules`: throws when they are full or it is there already. */
-export function roomFor(rules: readonly CiRule[], rule: CiRule): void {
-  if (rules.length >= CI_RULES_MAX) throw new SetupError(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
+/**
+ * Whether one more rule can be allowed beside `rules`, the file also holding `others` (unapproved
+ * ones on a device whose keys are in the signer): throws when together they are full or it is
+ * there already.
+ */
+export function roomFor(rules: readonly CiRule[], rule: CiRule, others: readonly CiRule[] = []): void {
+  if (rulesAfterAllow(rules, others, rule) > CI_RULES_MAX) throw new SetupError(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
   if (rules.some((r) => ruleKey(r) === ruleKey(rule))) throw new SetupError("this rule is already allowed (wim ci list)");
 }
 
@@ -247,6 +253,20 @@ export type SignedChange = (req: CiChangeRequest) => Promise<SignedRules>;
 
 /** How `wim ci` asks this device's signer. */
 const viaSigner = (signer: SignerRef | undefined): SignedChange | undefined => (signer === undefined ? undefined : (req) => requestCiChange(signer, req));
+
+/**
+ * The rules an allow is checked against before the person is asked. A damaged file stops it
+ * without the signer; with it, the signer starts from no rule and its dialog says that confirming
+ * replaces the file, so the allow goes on from none.
+ */
+export async function allowBase(files: MeshFiles, device: Device, signer: boolean): Promise<{ all: CiRule[]; signed: CiRule[]; unsigned: CiRule[] }> {
+  try {
+    return await rulesNow(files, device);
+  } catch (e) {
+    if (!signer || !(e instanceof CiRulesFileError)) throw e;
+    return { all: [], signed: [], unsigned: [] };
+  }
+}
 
 /** The rules on disk, every one and the ones this device's signer approved. */
 export async function rulesNow(files: MeshFiles, device: Device): Promise<{ all: CiRule[]; signed: CiRule[]; unsigned: CiRule[] }> {
@@ -293,7 +313,7 @@ async function signedRuleChange(files: MeshFiles, signer: SignedChange, req: CiC
   say("Confirm it in the signer too: its dialog, or the terminal it runs in.");
   say(`The signer shows the code ${req.code}: confirm only if it does.`);
   const change = await signer(req);
-  await updateCiRulesFile(files.ciRulesPath, files.env, (_file, text) => signedChange(text, change));
+  await writeSignedChange(files.ciRulesPath, files.env, change);
 }
 
 /** `wim ci allow`: the person adds a rule. */
@@ -303,7 +323,8 @@ async function allow(c: CiCli): Promise<number> {
   const { device, files } = await c.mesh();
   const signer = await c.signer();
   // Checked before the prompt, and again on the list as it is when the person has answered.
-  roomFor(countedRules(await rulesNow(files, device), signer !== undefined), rule);
+  const now = await allowBase(files, device, signer !== undefined);
+  roomFor(countedRules(now, signer !== undefined), rule, signer === undefined ? [] : now.unsigned);
   const pins = await publicIds(c.io.fetch, rule.via, rule.repo);
   const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c.io.fetch) : "yes";
   if (!(await confirmTyped(c.io, allowLines(rule, pins, patterns), "Allow it?"))) return 1;
@@ -381,7 +402,7 @@ async function approveAgain(c: CiCli): Promise<number> {
   if (!rules.unsigned.includes(was)) throw new SetupError("that CI rule is approved in the signer already (wim ci list)");
   const { pins: _old, ...terms } = was;
   const rule = checkRule({ ...terms, id: ulid(c.io.now()) } as CiRule);
-  roomFor(rules.signed, rule);
+  roomFor(rules.signed, rule, rules.unsigned);
   const pins = await publicIds(c.io.fetch, rule.via, rule.repo);
   const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c.io.fetch) : "yes";
   if (!(await confirmTyped(c.io, allowLines(rule, pins, patterns), "Approve it again?"))) return 1;

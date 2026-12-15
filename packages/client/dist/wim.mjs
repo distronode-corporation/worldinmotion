@@ -96554,18 +96554,25 @@ var signatureSchema = external_exports.strictObject({
   n: external_exports.string().refine(isUlid, "expected a ULID"),
   sig: external_exports.string().max(200)
 });
-var signedSchema = external_exports.strictObject({ v: external_exports.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() }).refine((f7) => uniqueIds([...f7.rules, ...f7.unsigned ?? []]));
+var signedSchema = external_exports.strictObject({ v: external_exports.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() }).refine((f7) => uniqueIds([...f7.rules, ...f7.unsigned ?? []])).refine((f7) => f7.rules.length + (f7.unsigned?.length ?? 0) <= CI_RULES_MAX);
 var fileSchema2 = external_exports.union([plainSchema, signedSchema]);
 function checkRule(rule) {
   const parsed2 = ruleSchema.safeParse(rule);
   if (!parsed2.success) throw new TypeError(`invalid CI rule: ${parsed2.error.issues[0].path.join(".")}: ${parsed2.error.issues[0].message}`);
+  try {
+    canonBytes(parsed2.data);
+  } catch {
+    throw new TypeError("invalid CI rule: it holds text that is not valid Unicode");
+  }
   return parsed2.data;
 }
+var CiRulesFileError = class extends Error {
+};
 function parseCiRulesFile(path2, text2) {
   if (text2 === void 0) return void 0;
   const json4 = parseJson(text2);
   const parsed2 = json4.ok ? fileSchema2.safeParse(json4.value) : void 0;
-  if (parsed2?.success !== true) throw new Error(`${path2}: not a valid CI rules file`);
+  if (parsed2?.success !== true) throw new CiRulesFileError(`${path2}: not a valid CI rules file`);
   return parsed2.data;
 }
 async function readCiRulesFile(path2) {
@@ -96586,14 +96593,10 @@ async function saveCiRulesFile(path2, file2, env4) {
   await writeJson(path2, fileSchema2.parse(file2), env4);
 }
 async function updateCiRulesFile(path2, env4, change) {
-  await withLock(
-    `${path2}.lock`,
-    async () => {
-      const text2 = await readText(path2);
-      await saveCiRulesFile(path2, change(parseCiRulesFile(path2, text2), text2), env4);
-    },
-    env4
-  );
+  await withLock(`${path2}.lock`, async () => await saveCiRulesFile(path2, change(parseCiRulesFile(path2, await readText(path2))), env4), env4);
+}
+async function writeSignedChange(path2, env4, change) {
+  await withLock(`${path2}.lock`, async () => await saveCiRulesFile(path2, signedChange(await readText(path2), change), env4), env4);
 }
 async function updateCiRules(path2, env4, change) {
   await updateCiRulesFile(path2, env4, (file2) => ({ v: 1, rules: change(allRules(file2)) }));
@@ -96650,7 +96653,8 @@ function withoutUnsigned(file2, o3, id3) {
   if (file2?.v === 2 && base2.signed.length > 0) return { v: 2, rules: file2.rules, signed: file2.signed, ...unsigned.length === 0 ? {} : { unsigned } };
   return { v: 1, rules: unsigned };
 }
-var ruleKey = (r6) => JSON.stringify({ ...r6, id: "", pins: void 0 });
+var rulesAfterAllow = (counted, others, rule) => counted.length + 1 + others.filter((r6) => ruleKey(r6) !== ruleKey(rule)).length;
+var ruleKey = (r6) => JSON.stringify({ ...r6, id: "", pins: void 0, ...r6.via === "github" && r6.events !== void 0 ? { events: [...new Set(r6.events)].sort() } : {} });
 function ruleRef(flag3, name) {
   if (flag3 === "tag") return `refs/tags/${name}`;
   return name.startsWith("refs/") ? name : `refs/heads/${name}`;
@@ -133384,14 +133388,22 @@ function allowLines(rule, pins, patterns) {
     ...rule.via === "gitlab" ? ["A GitLab token cannot be bound to one notice: anything that can read the job's variables can send one notice as that project until the job times out (set a short timeout:)."] : []
   ];
 }
-function roomFor(rules, rule) {
-  if (rules.length >= CI_RULES_MAX) throw new SetupError(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
+function roomFor(rules, rule, others = []) {
+  if (rulesAfterAllow(rules, others, rule) > CI_RULES_MAX) throw new SetupError(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
   if (rules.some((r6) => ruleKey(r6) === ruleKey(rule))) throw new SetupError("this rule is already allowed (wim ci list)");
 }
 function countedRules(rules, signed) {
   return signed ? rules.signed : rules.all;
 }
 var viaSigner = (signer) => signer === void 0 ? void 0 : (req) => requestCiChange(signer, req);
+async function allowBase(files, device, signer) {
+  try {
+    return await rulesNow(files, device);
+  } catch (e6) {
+    if (!signer || !(e6 instanceof CiRulesFileError)) throw e6;
+    return { all: [], signed: [], unsigned: [] };
+  }
+}
 async function rulesNow(files, device) {
   const file2 = await readCiRulesFile(files.ciRulesPath);
   const { mesh } = await files.loadConfig();
@@ -133421,14 +133433,15 @@ async function signedRuleChange(files, signer, req, say) {
   say("Confirm it in the signer too: its dialog, or the terminal it runs in.");
   say(`The signer shows the code ${req.code}: confirm only if it does.`);
   const change = await signer(req);
-  await updateCiRulesFile(files.ciRulesPath, files.env, (_file2, text2) => signedChange(text2, change));
+  await writeSignedChange(files.ciRulesPath, files.env, change);
 }
 async function allow(c5) {
   requirePerson(c5.env, c5.io, `wim ci allow ${c5.positional.slice(1).join(" ")}`);
   const rule = ruleFrom(c5);
   const { device, files } = await c5.mesh();
   const signer = await c5.signer();
-  roomFor(countedRules(await rulesNow(files, device), signer !== void 0), rule);
+  const now = await allowBase(files, device, signer !== void 0);
+  roomFor(countedRules(now, signer !== void 0), rule, signer === void 0 ? [] : now.unsigned);
   const pins = await publicIds(c5.io.fetch, rule.via, rule.repo);
   const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c5.io.fetch) : "yes";
   if (!await confirmTyped(c5.io, allowLines(rule, pins, patterns), "Allow it?")) return 1;
@@ -133486,7 +133499,7 @@ async function approveAgain(c5) {
   if (!rules.unsigned.includes(was)) throw new SetupError("that CI rule is approved in the signer already (wim ci list)");
   const { pins: _old, ...terms } = was;
   const rule = checkRule({ ...terms, id: ulid3(c5.io.now()) });
-  roomFor(rules.signed, rule);
+  roomFor(rules.signed, rule, rules.unsigned);
   const pins = await publicIds(c5.io.fetch, rule.via, rule.repo);
   const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c5.io.fetch) : "yes";
   if (!await confirmTyped(c5.io, allowLines(rule, pins, patterns), "Approve it again?")) return 1;
@@ -133859,7 +133872,11 @@ async function runEvents(d5) {
       const was = signer && isCiRuleId(i6.from) ? (await rulesNow(d5.mesh, d5.device)).unsigned.find((r6) => r6.id === i6.from) : void 0;
       if (was === void 0) throw new RequestError("not_found", "no CI rule waiting for the signer's approval has that id");
       const { pins: _pins, ...terms } = was;
-      return checkRule({ ...terms, id: ulid3(d5.now()) });
+      try {
+        return checkRule({ ...terms, id: ulid3(d5.now()) });
+      } catch (e6) {
+        throw new RequestError("input", e6.message);
+      }
     }
     if (i6.via === void 0 || i6.repo === void 0) throw new RequestError("input", "ci-preview takes via and repo, or from");
     const flags = /* @__PURE__ */ new Map();
@@ -134149,9 +134166,9 @@ async function runEvents(d5) {
         personOnly2(d5.agent, "allowing a CI sender");
         const signer = d5.device.keyring.kind === "signer";
         const base2 = await previewRule(a5, signer);
-        const now = await rulesNow(d5.mesh, d5.device);
+        const now = await allowBase(d5.mesh, d5.device, signer);
         try {
-          roomFor(countedRules(now, signer), base2);
+          roomFor(countedRules(now, signer), base2, signer ? now.unsigned : []);
         } catch (e6) {
           throw new RequestError("refused", e6.message);
         }
@@ -137548,7 +137565,7 @@ var Signer = class {
       } catch (e6) {
         throw new AgentError("bad_request", `decide: ${e6.message}`);
       }
-      if (base2.signed.length >= CI_RULES_MAX) throw new AgentError("refused", `this device already has ${CI_RULES_MAX} CI rules you approved: remove one first`);
+      if (rulesAfterAllow(base2.signed, base2.unsigned, rule) > CI_RULES_MAX) throw new AgentError("refused", `this device already has ${CI_RULES_MAX} CI rules, approved here or not: remove one first`);
       if (base2.signed.some((r6) => ruleKey(r6) === ruleKey(rule))) throw new AgentError("refused", "this CI rule is already allowed: nothing to sign");
       if ([...base2.signed, ...base2.unsigned].some((r6) => r6.id === rule.id)) throw new AgentError("refused", "a CI rule in the file already has this rule's id: nothing to sign");
       const again = base2.unsigned.some((r6) => ruleKey(r6) === ruleKey(rule));
@@ -152087,7 +152104,7 @@ async function decideOne(ctx, files, action, arg, all) {
     ctx.io.out("Confirm it in the signer too: its dialog, or the terminal it runs in.");
     ctx.io.out(`The signer shows the code ${code2}: confirm only if it does.`);
     const { decision: decision2, rules: rules2 } = await requestPinning(signer, { mesh: (await files.loadConfig()).mesh, verdict: "approve", ids: [arg], code: code2 });
-    await updateCiRulesFile(files.ciRulesPath, files.env, (_file2, text2) => signedChange(text2, rules2));
+    await writeSignedChange(files.ciRulesPath, files.env, rules2);
     const n4 = await decideHeld(files, arg, action, ctx.fsEnv, ctx.io.now, void 0, decision2);
     if (n4 === 0) throw new SetupError(`no held message ${arg}`);
     ctx.io.out(`Approved ${arg}.`);

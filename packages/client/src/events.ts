@@ -25,7 +25,7 @@ import { SetupError } from "./errors.ts";
 import { resolveInvite, type BoxFetcher } from "./shortcode.ts";
 import { decideHeld, listAllHeld, resumeEverywhere, type HeldRow } from "./offline.ts";
 import { allRules, checkRule, honouredRules, isCiRuleId, loadCiRules, readCiRulesFile, ruleLine, type CiRule } from "./cirules.ts";
-import { addRule, allowLines, countedRules, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
+import { addRule, allowBase, allowLines, countedRules, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
 import type { Verdict } from "./held.ts";
 import { CI_NEEDS_SIGNER, CODE_RE, decisionCode, decisionFor, decisionsFor, NEEDS_SIGNER, type CiChangeRequest, type DecideRequest, type Decision, type DecisionVerdict, type SignedRules } from "./decisions.ts";
 import { pinsIds, setFields, setKey } from "./heldsets.ts";
@@ -326,7 +326,12 @@ export async function runEvents(d: EventsDeps): Promise<void> {
       if (was === undefined) throw new RequestError("not_found", "no CI rule waiting for the signer's approval has that id");
       // Ids it pinned are not kept: the file is not signed, so they are read again.
       const { pins: _pins, ...terms } = was;
-      return checkRule({ ...terms, id: ulid(d.now()) } as CiRule);
+      try {
+        return checkRule({ ...terms, id: ulid(d.now()) } as CiRule);
+      } catch (e) {
+        // A rule on disk the signer could not sign (checkRule): refused before any preview.
+        throw new RequestError("input", (e as Error).message);
+      }
     }
     if (i.via === undefined || i.repo === undefined) throw new RequestError("input", "ci-preview takes via and repo, or from");
     const flags = new Map<string, string | true>();
@@ -687,9 +692,9 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         personOnly(d.agent, "allowing a CI sender");
         const signer = d.device.keyring.kind === "signer";
         const base = await previewRule(a as z.infer<(typeof Args)["ci-preview"]>, signer);
-        const now = await rulesNow(d.mesh, d.device);
+        const now = await allowBase(d.mesh, d.device, signer);
         try {
-          roomFor(countedRules(now, signer), base);
+          roomFor(countedRules(now, signer), base, signer ? now.unsigned : []);
         } catch (e) {
           throw new RequestError("refused", (e as Error).message);
         }

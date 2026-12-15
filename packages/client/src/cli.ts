@@ -57,7 +57,7 @@ import { RECOVERY_TITLE, runSetup, STORED_PROMPT, type ToolRun } from "./setup.t
 import { ACP_AGENTS, acpAgent, findLaunch, onPath, setupAgents, whichPath } from "./agentsetup.ts";
 import { delay, runHosted, startAcpAgent, type AgentProcess } from "./run.ts";
 import { npxSetup, type Relaunch } from "./npxsetup.ts";
-import { allRules, loadCiRules, pinRule, readCiRulesFile, signedBase, signedChange, updateCiRules, updateCiRulesFile, type CiPins, type CiRule } from "./cirules.ts";
+import { allRules, loadCiRules, pinRule, readCiRulesFile, signedBase, updateCiRules, writeSignedChange, type CiPins, type CiRule } from "./cirules.ts";
 import { bakedDsn, CRASH_REPORTS_FILE, CrashReporter, forcedOff, readConsent } from "./crash.ts";
 import { droppedCount, droppedLine, droppedPath, LEGACY_BOXES_FILE, legacyBoxesLine, refusesLegacy, setLegacyBoxes } from "./legacyboxes.ts";
 import { EXPIRED_COUNT_FILE, expiredCounts, expiredStatusLine } from "./expired.ts";
@@ -2258,7 +2258,7 @@ async function decideOne(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
     ctx.io.out("Confirm it in the signer too: its dialog, or the terminal it runs in.");
     ctx.io.out(`The signer shows the code ${code}: confirm only if it does.`);
     const { decision, rules } = await requestPinning(signer, { mesh: (await files.loadConfig()).mesh, verdict: "approve", ids: [arg], code });
-    await updateCiRulesFile(files.ciRulesPath, files.env, (_file, text) => signedChange(text, rules));
+    await writeSignedChange(files.ciRulesPath, files.env, rules);
     const n = await decideHeld(files, arg, action, ctx.fsEnv, ctx.io.now, undefined, decision);
     if (n === 0) throw new SetupError(`no held message ${arg}`);
     ctx.io.out(`Approved ${arg}.`);

@@ -105,7 +105,10 @@ body line with a bracket.
   `wim ci approve <n>` (new) asks the signer to approve one again, reading its repository ids
   again; `wim ci remove <n>` drops it. A client from before 2.0 reads a version 2 file as invalid:
   its sessions take no CI notice and its `wim ci` commands stop with that error until it is
-  upgraded. SECURITY-MODEL sections 6.17, 7.5 and 9.
+  upgraded. A file holds at most 64 rules, approved and not approved together. A rule whose
+  text the signer could not sign is refused before it is shown for approval, and stays removable.
+  Two GitHub rules whose events differ only in order count as one. SECURITY-MODEL sections 6.17,
+  7.5 and 9.
   **This is a one-way change.** The file is rewritten in place, in version 2, the first time a CI
   rule change is confirmed in the signer (upgrading alone does not rewrite it), and no copy of the
   version 1 file is kept. After that, going back to 1.x means `wim ci list`, `allow` and `remove`

@@ -380,6 +380,8 @@ describe("activate", () => {
   });
 
   it("lists the CI rules, removes and allows through the client's own preview, and asks each sender in turn for everything held", async () => {
+    // With the keys in the signer: the fake's one rule is one it has not approved.
+    vi.stubEnv("WIM_FAKE_KEYS", "signer");
     const { api } = start();
     const t = fake.state.treeViews;
     await waitFor(() => expect(t.get("worldinmotion.ciRules")!.message).toBe("Some rules are not honoured: it was added without the signer's approval."));
