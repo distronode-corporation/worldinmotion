@@ -4,8 +4,8 @@
 
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { claimLock, ensureDir, fsOps, listDir, lockHeld, readJson, readText, releaseLock, removeFile, tryRemove, whileBusy, withLock, writeAtomic, writeEmpty, writeJson } from "../src/fsx.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { claimLock, durability, ensureDir, fsOps, listDir, lockHeld, readJson, readText, releaseLock, removeFile, tryRemove, whileBusy, withLock, writeAtomic, writeEmpty, writeJson, writeNew } from "../src/fsx.ts";
 import { FS, POSIX, scratch } from "./helpers.ts";
 
 const realRename = fsOps.rename;
@@ -14,11 +14,53 @@ const realSleep = fsOps.sleep;
 const realReadFile = fsOps.readFile;
 const realRm = fsOps.rm;
 afterEach(() => {
+  durability.flush = false;
+  vi.restoreAllMocks();
   fsOps.readFile = realReadFile;
   fsOps.rm = realRm;
   fsOps.rename = realRename;
   fsOps.kill = realKill;
   fsOps.sleep = realSleep;
+});
+
+describe("flushes", () => {
+  it("every write flushes what it wrote before it names the file, unless the tests turned flushes off", async () => {
+    const dir = await scratch();
+    // Every FileHandle shares one prototype: take it from a handle, and count its syncs.
+    const probe = await fs.open(join(dir, "probe"), "w");
+    const proto = Object.getPrototypeOf(probe) as { sync(): Promise<void> };
+    await probe.close();
+    const syncs = vi.spyOn(proto, "sync");
+    const writes = vi.spyOn(fs, "writeFile");
+    const writeAll = async (tag: string) => {
+      await writeAtomic(join(dir, `a${tag}`), "atomic");
+      await writeEmpty(join(dir, `e${tag}`));
+      await writeNew(join(dir, `n${tag}`), "new");
+      // Where the file system has no hard links, writeNew writes the file in place, flushed too.
+      const realLink = fsOps.link;
+      fsOps.link = async () => {
+        throw Object.assign(new Error("no links"), { code: "EPERM" });
+      };
+      try {
+        await writeNew(join(dir, `m${tag}`), "in place");
+      } finally {
+        fsOps.link = realLink;
+      }
+    };
+    const flushed = () => writes.mock.calls.map((c) => (c[2] as { flush?: boolean }).flush);
+    durability.flush = true;
+    await writeAll("1");
+    // writeAtomic and writeEmpty sync their handle; writeFile flushes through one too, three times.
+    expect(syncs).toHaveBeenCalledTimes(5);
+    expect(flushed()).toEqual([true, true, true]);
+    syncs.mockClear();
+    writes.mockClear();
+    durability.flush = false;
+    await writeAll("2");
+    expect(syncs).not.toHaveBeenCalled();
+    expect(flushed()).toEqual([false, false, false]);
+    expect(await readText(join(dir, "m2"))).toBe("in place");
+  });
 });
 
 describe("writeAtomic", () => {

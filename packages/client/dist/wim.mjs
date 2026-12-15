@@ -96893,6 +96893,7 @@ async function openNoFollow(path2, flags) {
     if (!keep) await handle.close();
   }
 }
+var durability = { flush: true };
 var fsOps = {
   rename: (from, to) => fs.rename(from, to),
   link: (existing, path2) => fs.link(existing, path2),
@@ -96936,7 +96937,7 @@ async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384) {
   const handle = await inDir(path2, () => fs.open(tmp, "wx", mode));
   try {
     await handle.writeFile(data);
-    await handle.sync();
+    if (durability.flush) await handle.sync();
   } finally {
     await handle.close();
   }
@@ -96949,12 +96950,12 @@ async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384) {
 }
 async function writeNew(path2, data, env4 = realFsEnv, mode = 384) {
   const tmp = `${path2}.${env4.pid}.${b64u.encode(randomBytes2(6))}.tmp`;
-  await inDir(path2, () => fs.writeFile(tmp, data, { mode, flag: "wx", flush: true }));
+  await inDir(path2, () => fs.writeFile(tmp, data, { mode, flag: "wx", flush: durability.flush }));
   try {
     await fsOps.link(tmp, path2);
   } catch (error64) {
     if (code(error64) === "EEXIST") throw error64;
-    await fs.writeFile(path2, data, { mode, flag: "wx", flush: true });
+    await fs.writeFile(path2, data, { mode, flag: "wx", flush: durability.flush });
   } finally {
     await fs.rm(tmp, { force: true });
   }
@@ -96963,7 +96964,7 @@ async function writeEmpty(path2, env4 = realFsEnv, mode = 384) {
   const handle = await inDir(path2, () => fs.open(path2, "wx", mode)).catch(() => void 0);
   if (handle === void 0) return writeAtomic2(path2, "", env4, mode);
   try {
-    await handle.sync();
+    if (durability.flush) await handle.sync();
   } finally {
     await handle.close();
   }
