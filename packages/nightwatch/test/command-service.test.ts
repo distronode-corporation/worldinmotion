@@ -110,14 +110,17 @@ class Machine {
 
 function setup(platform: string, o: { person?: boolean | null; answer?: string | null; launch?: NightWatchDeps["launch"] | null; env?: Record<string, string>; uid?: number; config?: Record<string, unknown> } = {}) {
   const dir = scratch();
-  const text = JSON.stringify({ ...baseConfig(), stateDir: join(dir, "state"), ...o.config });
+  const win = platform === "win32";
+  // A Windows path needs its drive (or is UNC); a POSIX host's /tmp/... is //tmp/... to win32 then,
+  // the same directory to POSIX.
+  const state = win && join(dir, "state").startsWith("/") ? `/${join(dir, "state")}` : join(dir, "state");
+  const text = JSON.stringify({ ...baseConfig(), stateDir: state, ...o.config });
   writeFileSync(join(dir, "nw.json"), text, { mode: 0o600 });
   const m = new Machine(platform, o.uid);
   const out: string[] = [];
   const err: string[] = [];
   const asked: string[] = [];
   const clock = new Clock();
-  const win = platform === "win32";
   const home = win ? "C:\\Users\\me" : platform === "darwin" ? "/Users/me" : "/home/me";
   // The config path the service names must be absolute on the platform it is made for. A host path
   // is not on every host (the Windows runner's D:\\... is no POSIX path), so for macOS and Linux the
@@ -416,6 +419,24 @@ describe("service install", () => {
     expect(await nightWatch(["service", "install", ok.arg], DRY, ok.deps)).toBe(0);
   });
 
+  it("refuses a Windows path with no drive, which the task, started on another drive, would read elsewhere", async () => {
+    const hook = { type: "alertmanager-webhook", name: "am", listen: "127.0.0.1:9096", tokenSecret: "AM_TOKEN" };
+    for (const bad of ["\\certs\\c.pem", "/certs/c.pem"]) {
+      const s = setup("win32", { config: { sources: [{ ...hook, tls: { certPath: bad, keyPath: "C:\\certs\\k.pem" } }] } });
+      expect(await nightWatch(["service", "install", s.arg], DRY, s.deps)).toBe(2);
+      expect(s.err).toEqual([`wim night-watch: source am: its TLS file ${JSON.stringify(bad)} is relative, and the service does not start in this directory: make it absolute`]);
+      const d = setup("win32", { config: { stateDir: bad.replace("certs", "wim").replace(/[\\/]c\.pem$/, "") } });
+      expect(await nightWatch(["service", "install", d.arg], DRY, d.deps)).toBe(2);
+      expect(d.err).toHaveLength(1);
+      expect(d.err[0]).toMatch(/^wim night-watch: the config's stateDir ".+" is relative/);
+    }
+    // A drive or a UNC share is fine; on macOS and Linux a rooted path is.
+    const ok = setup("win32", { config: { sources: [{ ...hook, tls: { certPath: "D:/certs/c.pem", keyPath: "\\\\files\\certs\\k.pem" } }] } });
+    expect(await nightWatch(["service", "install", ok.arg], DRY, ok.deps)).toBe(0);
+    const l = setup("linux", { config: { sources: [{ ...hook, tls: { certPath: "/certs/c.pem", keyPath: "/certs/k.pem" } }] } });
+    expect(await nightWatch(["service", "install", l.arg], DRY, l.deps)).toBe(0);
+  });
+
   it("refuses a config with a session when the service would use another wim home than this one", async () => {
     const homes = { now: "/srv/wim-b", service: "/home/me/.config/worldinmotion" };
     const s = setup("linux", { config: { session: { to: "oncall@laptop" } } });
@@ -458,6 +479,24 @@ describe("service install", () => {
     expect(await nightWatch(["service", "uninstall"], F, s.deps)).toBe(0);
     expect(mutating(s.m.ran)).toEqual([]);
     expect(s.m.removed).toEqual([plist]);
+  });
+
+  it("refuses to install, uninstall or report on macOS when launchctl cannot say whether the agent is loaded", async () => {
+    const s = setup("darwin");
+    const plist = "/Users/me/Library/LaunchAgents/dev.worldinmotion.night-watch.plist";
+    expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(0);
+    s.m.removed.length = 0;
+    for (const [how, said] of [["throwOn", "spawn EACCES"], ["fail", "it went wrong<U+001B>[31m"]] as const) {
+      s.m[how] = "print";
+      s.m.ran.length = 0;
+      s.err.length = 0;
+      for (const argv of [["service", "uninstall"], ["service", "status"], ["service", "install", s.arg]]) expect(await nightWatch(argv, F, s.deps)).toBe(1);
+      expect(s.err).toEqual(Array(3).fill(`wim night-watch: launchctl could not say whether dev.worldinmotion.night-watch is loaded: ${said}`));
+      expect(mutating(s.m.ran)).toEqual([]);
+      expect(s.m.files.has(plist)).toBe(true);
+      expect(s.m.removed).toEqual([]);
+      s.m[how] = undefined;
+    }
   });
 
   it("says when the Node.js or wim the service names is gone", async () => {

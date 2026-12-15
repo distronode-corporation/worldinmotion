@@ -51,6 +51,9 @@ export function systemdUnit(argv: readonly string[], mark?: string): string {
     `ExecStart=${argv.map(systemdWord).join(" ")}`,
     "Restart=always",
     "RestartSec=30",
+    // The installed one (marked) runs in the default wim home install checked, whatever the user
+    // manager's environment; a printed one is for a person to give their own (Environment=).
+    ...(mark === undefined ? [] : ["UnsetEnvironment=WIM_HOME CLAUDE_CONFIG_DIR XDG_CONFIG_HOME"]),
     "",
     "[Install]",
     "WantedBy=default.target",

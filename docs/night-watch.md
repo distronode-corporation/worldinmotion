@@ -411,10 +411,12 @@ now and at each log in, restarted when it exits. It never needs root or an admin
   never `cmd.exe`. VS Code's runtime is never used: under VS Code, Node.js comes from `PATH`.
 - **The config must work from anywhere.** The service does not start in your directory, so the
   config's `stateDir` must be absolute (or `~`, or start with `~/`), and so must a webhook
-  source's TLS files. After the `y` the state directory is made and checked as `run` checks it,
+  source's TLS files (on Windows with their drive, `C:\...`, or a `\\server\share` path: a
+  path such as `\certs\c.pem` is on whichever drive the task starts on). After the `y` the state directory is made and checked as `run` checks it,
   so a directory the watcher would refuse at every start fails the install before anything is
   written. The service also starts without your shell's `WIM_HOME`, `CLAUDE_CONFIG_DIR` and
-  `XDG_CONFIG_HOME`, so it uses the default wim state directory: a config that names a session
+  `XDG_CONFIG_HOME` (the installed systemd unit unsets them, should the user manager have them), so it
+  uses the default wim state directory: a config that names a session
   is refused when this wim uses another one (the session's grant is there); run `wim night-watch
   run` under your own service manager with those set instead.
 - **No shell, anywhere.** Each program is run by its absolute path (`/bin/launchctl`,

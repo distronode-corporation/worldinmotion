@@ -94712,6 +94712,9 @@ function systemdUnit(argv, mark) {
     `ExecStart=${argv.map(systemdWord).join(" ")}`,
     "Restart=always",
     "RestartSec=30",
+    // The installed one (marked) runs in the default wim home install checked, whatever the user
+    // manager's environment; a printed one is for a person to give their own (Environment=).
+    ...mark === void 0 ? [] : ["UnsetEnvironment=WIM_HOME CLAUDE_CONFIG_DIR XDG_CONFIG_HOME"],
     "",
     "[Install]",
     "WantedBy=default.target"
@@ -94921,11 +94924,12 @@ async function perform(plan, sys) {
 }
 async function inspect(w, sys) {
   const at = serviceLocation(w);
-  const ran = (cmd, args) => sys.run(cmd, args).catch(() => ({ code: null, stdout: "", stderr: "" }));
+  const ran = (cmd, args) => sys.run(cmd, args).catch((error64) => ({ code: null, stdout: "", stderr: error64.message }));
   if (at.kind === "launchd") {
     const text2 = await sys.read(at.where);
     const r7 = await ran(LAUNCHCTL, ["print", `${domain2(w)}/${LAUNCHD_LABEL}`]);
-    if (r7.code !== 0) return { text: text2, loaded: false, state: "not loaded" };
+    if (r7.code === 113) return { text: text2, loaded: false, state: "not loaded" };
+    if (r7.code !== 0) throw new StepFailed(`launchctl could not say whether ${LAUNCHD_LABEL} is loaded: ${sanitizeForDisplay(said(r7))}`);
     const state2 = /^\s*state = (.+)$/m.exec(r7.stdout)?.[1]?.trim() ?? "loaded";
     const pid = /^\s*pid = (\d+)$/m.exec(r7.stdout)?.[1];
     const origin = /^\s*path = (.+)$/m.exec(r7.stdout)?.[1]?.trim();
@@ -96135,10 +96139,11 @@ async function serviceInstall(where, sys, configPath2, flags, deps) {
   const at = serviceLocation(where);
   const p3 = where.platform === "win32" ? win322 : posix2;
   const stateDir = expandHome(config2.stateDir, where.home);
-  if (!isAbsolute2(stateDir)) throw new Refused2(`the config's stateDir ${JSON.stringify(config2.stateDir)} is relative, and the service does not start in this directory: make it absolute, or start it with ~/`);
+  const fixed = (f7) => where.platform === "win32" ? /^([A-Za-z]:[\\/]|[\\/]{2})/.test(f7) : isAbsolute2(f7);
+  if (!fixed(stateDir)) throw new Refused2(`the config's stateDir ${JSON.stringify(config2.stateDir)} is relative, and the service does not start in this directory: make it absolute, or start it with ~/`);
   for (const s3 of config2.sources) {
     const tls3 = s3.type === "alertmanager-webhook" ? s3.tls : void 0;
-    const relative4 = [tls3?.certPath, tls3?.keyPath].find((f7) => f7 !== void 0 && !isAbsolute2(f7));
+    const relative4 = [tls3?.certPath, tls3?.keyPath].find((f7) => f7 !== void 0 && !fixed(f7));
     if (relative4 !== void 0) throw new Refused2(`source ${s3.name}: its TLS file ${JSON.stringify(relative4)} is relative, and the service does not start in this directory: make it absolute`);
   }
   const sameDir = (a5, b5) => where.platform === "win32" ? p3.resolve(a5).toLowerCase() === p3.resolve(b5).toLowerCase() : p3.resolve(a5) === p3.resolve(b5);

@@ -642,11 +642,13 @@ async function serviceInstall(where: ServiceWhere, sys: ServiceSystem, configPat
   // The service does not start in this directory, so a relative state directory would be another
   // one. It is a path on this machine, which the watcher makes and checks (stateDirOf).
   const stateDir = expandHome(config.stateDir, where.home);
-  if (!isAbsolute(stateDir)) throw new Refused(`the config's stateDir ${JSON.stringify(config.stateDir)} is relative, and the service does not start in this directory: make it absolute, or start it with ~/`);
+  // On Windows a path rooted without a drive (\\certs) is on the drive the task starts on, not this one.
+  const fixed = (f: string): boolean => (where.platform === "win32" ? /^([A-Za-z]:[\\/]|[\\/]{2})/.test(f) : isAbsolute(f));
+  if (!fixed(stateDir)) throw new Refused(`the config's stateDir ${JSON.stringify(config.stateDir)} is relative, and the service does not start in this directory: make it absolute, or start it with ~/`);
   // So would a relative TLS file of a webhook source, which `run` reads as given.
   for (const s of config.sources) {
     const tls = s.type === "alertmanager-webhook" ? s.tls : undefined;
-    const relative = [tls?.certPath, tls?.keyPath].find((f) => f !== undefined && !isAbsolute(f));
+    const relative = [tls?.certPath, tls?.keyPath].find((f) => f !== undefined && !fixed(f));
     if (relative !== undefined) throw new Refused(`source ${s.name}: its TLS file ${JSON.stringify(relative)} is relative, and the service does not start in this directory: make it absolute`);
   }
   // The service reads the session's grant from its own wim state directory, which must be this one

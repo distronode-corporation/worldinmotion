@@ -321,11 +321,14 @@ export type Found = { text: string | undefined; loaded: boolean; state: string; 
 /** Reads what is installed, without changing anything. */
 export async function inspect(w: ServiceWhere, sys: ServiceSystem): Promise<Found> {
   const at = serviceLocation(w);
-  const ran = (cmd: string, args: string[]) => sys.run(cmd, args).catch(() => ({ code: null, stdout: "", stderr: "" }));
+  const ran = (cmd: string, args: string[]) => sys.run(cmd, args).catch((error: unknown) => ({ code: null, stdout: "", stderr: (error as Error).message }));
   if (at.kind === "launchd") {
     const text = await sys.read(at.where);
     const r = await ran(LAUNCHCTL, ["print", `${domain(w)}/${LAUNCHD_LABEL}`]);
-    if (r.code !== 0) return { text, loaded: false, state: "not loaded" };
+    // 113 is launchctl's "could not find service"; any other failure leaves it unknown, and an
+    // uninstall that took it for "not loaded" would remove the file of a running agent.
+    if (r.code === 113) return { text, loaded: false, state: "not loaded" };
+    if (r.code !== 0) throw new StepFailed(`launchctl could not say whether ${LAUNCHD_LABEL} is loaded: ${sanitizeForDisplay(said(r))}`);
     const state = /^\s*state = (.+)$/m.exec(r.stdout)?.[1]?.trim() ?? "loaded";
     const pid = /^\s*pid = (\d+)$/m.exec(r.stdout)?.[1];
     const origin = /^\s*path = (.+)$/m.exec(r.stdout)?.[1]?.trim();
