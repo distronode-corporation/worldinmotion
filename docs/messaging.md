@@ -59,7 +59,9 @@ A message sent to a session by name (`name@device`) can go one step further: `re
 recipient's client once the text was put in front of that session's agent (its `inbox` or `wait`
 tool returned it, or the Claude Code plugin handed it into a turn). It is advisory: a hint that the
 agent was shown the text, never proof that a person read it or that the agent acted on it. It
-comes only from a 2.0 client on a relay that supports it, never for a room or `*` send, and never
+comes only from a 2.0 client on a relay that supports it, never for a room or `*` send (the
+sender's client drops one that claims to be), never for an item pushed through an MCP channel
+notification (the host does not say whether the model saw it), and never
 from a device whose person turned read receipts off (`"read_receipts": false` in `mesh.json`), so
 a recipient that stays at `delivered` may simply not report reading. A person's own `wim inbox`
 in a terminal is not a read. A `read` changes only the sender's history and `--wait` output: it

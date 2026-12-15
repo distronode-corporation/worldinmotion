@@ -1053,7 +1053,8 @@ export class MeshSession extends EventEmitter {
     this.emit("peers");
     // A relay that does not list `read` refuses the status as malformed: none goes to it.
     this.readLink = ready.features?.includes("read") === true ? link : undefined;
-    this.flushReads();
+    // The connection makes `link` current only once this returns: reads kept waiting go now.
+    this.flushReads(link);
     this.sentPresence = undefined;
     this.cardsIn = new Promise((resolve) => (this.gotCards = resolve));
     this.emit("ready", this.address);
@@ -1464,18 +1465,18 @@ export class MeshSession extends EventEmitter {
 
   /**
    * Sends `read` for each item that is both wanted and readable, on a link whose relay lists the
-   * feature. Each such id is dropped from both sets whatever happens to the frame, so a read goes
-   * at most once. While no link is open they wait (bounded); a relay that does not list `read`
-   * gets none, and the ids are dropped.
+   * feature. Each id sent is dropped from both sets, so a read goes at most once. Until such a link
+   * is open (none open, its `ready` not yet handled, or a relay that does not list `read`) they
+   * wait, bounded by READ_IDS_MAX, and go on the first link that takes them.
    */
-  private flushReads(): void {
-    const link = this.link;
-    if (link === undefined || !link.isOpen) return;
+  private flushReads(link = this.link): void {
+    // Opted out since they were wanted (mesh.json is read again): they wait, unsent.
+    if (link === undefined || !link.isOpen || link !== this.readLink || !this.sendsReads) return;
     for (const id of [...this.readWanted]) {
       if (!this.readable.has(id)) continue;
       this.readWanted.delete(id);
       this.readable.delete(id);
-      if (this.sendsReads && link === this.readLink) link.send({ t: "receipt", id, to: this.address, status: "read" });
+      link.send({ t: "receipt", id, to: this.address, status: "read" });
     }
   }
 
@@ -2195,8 +2196,12 @@ export class MeshSession extends EventEmitter {
    * person and is not delivered. Branches before any await (see AgentServer.answerLine).
    */
   private onReceipt(f: { id: string; to: string; status: string }): void {
-    if (this.sentIds.has(f.id)) return this.takeReceipt(f);
     const dropped = (why: string): void => this.log(`wim: dropped a receipt for ${sanitizeForDisplay(f.id)}: ${why}`);
+    // A `read` counts only from a session this one named itself: the relay lists room and `*`
+    // members as recipients too, and a read from one of them is not one this session asked for.
+    const named = (to: readonly string[]): void => (f.status !== "read" || to.includes(f.to) ? this.takeReceipt(f) : dropped("a read from a session not addressed by name"));
+    const direct = this.sentIds.get(f.id);
+    if (direct !== undefined) return named(direct);
     // Not sent by this run: sent before a restart (its history has it), or the relay's invention.
     // Only an id history could hold is looked up, and only a few at a time.
     const now = this.now();
@@ -2205,7 +2210,8 @@ export class MeshSession extends EventEmitter {
     this.receiptLookups++;
     void this.history
       .find(f.id)
-      .then((entry) => (entry?.dir === "out" ? this.takeReceipt(f) : dropped("not a message this session sent")))
+      // `peer` lists the addresses the send named (a refused one too), comma-separated.
+      .then((entry) => (entry?.dir === "out" ? named(entry.peer.split(",")) : dropped("not a message this session sent")))
       .catch((e: unknown) => this.log(`wim: receipt: ${(e as Error).message}`))
       .finally(() => this.receiptLookups--);
   }
@@ -2245,13 +2251,17 @@ export class MeshSession extends EventEmitter {
   /** Recipients whose `held` receipt the agent was told about, since the last `delivered` from each. */
   private readonly heldTold = new Set<string>();
 
-  /** Ids this run put on the wire, newest last, at most SENT_IDS_MAX: a receipt may come before the send is in history. */
-  private readonly sentIds = new Set<string>();
+  /**
+   * Ids this run put on the wire, newest last, at most SENT_IDS_MAX: a receipt may come before the
+   * send is in history. Each with the `name@device` addresses the send named, the only ones whose
+   * `read` it takes.
+   */
+  private readonly sentIds = new Map<string, readonly string[]>();
 
-  private noteSentId(id: string): void {
+  private noteSentId(id: string, to: readonly string[]): void {
     this.sentIds.delete(id);
-    this.sentIds.add(id);
-    if (this.sentIds.size > SENT_IDS_MAX) this.sentIds.delete(this.sentIds.values().next().value!);
+    this.sentIds.set(id, to.filter((a) => a !== "*" && !isRoom(a)));
+    if (this.sentIds.size > SENT_IDS_MAX) this.sentIds.delete(this.sentIds.keys().next().value!);
   }
 
   /**
@@ -3180,7 +3190,7 @@ export class MeshSession extends EventEmitter {
       // Recorded before sending, so a quick answer already finds its task.
       if (opts.kind === "task") await this.recordSentTask(id, routed);
       // Before the frame goes out, so its receipts are known as this session's.
-      this.noteSentId(id);
+      this.noteSentId(id, routed);
       return { frame: sealed.frame!, missing: sealed.missing, answer: this.sendFrame(link, sealed.frame!, id) };
     });
     const answer = await answering;
