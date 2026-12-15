@@ -71,8 +71,11 @@ body line with a bracket.
   install the watcher as a launch agent (macOS), a systemd user unit (Linux) or a logon scheduled
   task (Windows), with no root or administrator. A dry run prints every file and command; a real
   install or uninstall runs only for a person at a terminal, after a typed `y`. The service runs a
-  standalone wim (npm, Homebrew or `--wim`), never VS Code's runtime or the extension's copy, and
-  no shell; uninstall removes only what install marked. `units` still prints one to install yourself.
+  standalone wim (npm, Homebrew or `--wim`), never VS Code's runtime or the extension's copy, nor
+  a batch file other than npm's `wim.cmd` (followed to its package's `wim.mjs`), and no shell;
+  uninstall removes only what install marked, and neither acts on a service loaded without its
+  file. A relative `stateDir`, or one the watcher would refuse, fails the install before anything
+  is written. `units` still prints one to install yourself.
 - **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
   a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
   session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own

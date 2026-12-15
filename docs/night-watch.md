@@ -394,10 +394,15 @@ now and at each log in, restarted when it exits. It never needs root or an admin
   `wim.mjs` of an npm install (`npm install --global worldinmotion`), a Homebrew install (by its
   `opt` path, which survives `brew upgrade`) or the release file. With `--wim <path>` you name it
   (a `wim.mjs`, or the `wim` command npm installed); otherwise it is this wim, or the `wim` on
-  `PATH`. It is refused when it is the VS Code extension's own copy (its directory changes at
-  each extension update), npx's cache (which npm prunes), or, on Windows, a batch file it cannot
-  trace to the package's `wim.mjs`: the task runs `node.exe` itself, never `cmd.exe`. VS Code's
-  runtime is never used: under VS Code, Node.js comes from `PATH`.
+  `PATH`. It is refused when it is not a file, the VS Code extension's own copy (its directory
+  changes at each extension update), npx's cache (which npm prunes), or, on Windows, a batch
+  file: only npm's `wim.cmd` shim (in any case) is followed, to the
+  `node_modules\worldinmotion\wim.mjs` beside it, and the task runs `node.exe` with that file,
+  never `cmd.exe`. VS Code's runtime is never used: under VS Code, Node.js comes from `PATH`.
+- **The state directory is checked first.** The config's `stateDir` must be absolute (or start
+  with `~/`), since the service does not start in your directory, and after the `y` it is made
+  and checked as `run` checks it, so a directory the watcher would refuse at every start fails
+  the install before anything is written.
 - **No shell, anywhere.** Each program is run by its absolute path (`/bin/launchctl`,
   `/usr/bin/systemctl` or `/bin/systemctl`, `schtasks.exe` in System32) with a list of
   arguments. Each file is escaped for what reads it: XML in the plist, systemd's quoting (`\`,
@@ -409,7 +414,12 @@ now and at each log in, restarted when it exits. It never needs root or an admin
   file (the launch agent's log stays). Each file and task install writes carries a mark with the
   command it runs; uninstall refuses one without it (a unit you saved from `units`, say) rather
   than remove it, and says there is nothing to remove when nothing is installed, so it can run
-  twice. Install replaces only its own earlier copy.
+  twice. Install replaces only its own earlier copy. Only install writes the mark, so a file
+  with the mark whose record of the command no longer reads (edited since) still counts as
+  install's: status says the record does not read, and uninstall can remove it. When the service
+  manager has the service loaded but its file is not where install puts it (loaded from
+  elsewhere, or the file removed since), install and uninstall both refuse and leave it to you.
+  On macOS a loaded agent is booted out before its file is removed, and a failure stops there.
 - **Status** says whether it is installed, what the service manager says of it, the command it
   runs, and whether that Node.js and `wim.mjs` are still there: after a Node.js upgrade or a move
   of wim, run `service install` again. It does not say whether the watcher passes; `wim
