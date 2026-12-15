@@ -15,7 +15,7 @@ import { runSetupEvents } from "../src/events.ts";
 import { Home } from "../src/home.ts";
 import { rdvUrl, resolveInvite, storeShortCode, type BoxFetcher } from "../src/shortcode.ts";
 import type { Link } from "../src/wire.ts";
-import { FS, makeMesh, RELAY, RelayHarness, run, said, sasOf, scratch, term, until } from "./helpers.ts";
+import { FS, makeMesh, RELAY, RelayHarness, run, said, sasOf, scratch, term, until, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -210,7 +210,7 @@ describe("wim events with a short code", () => {
     const lines: Record<string, any>[] = [];
     const input = new PassThrough();
     const stop = new AbortController();
-    const running = runEvents({ session: admin, mesh: new MeshFiles(devices[0]!.home.meshDir(mesh), FS), env: FS, device: devices[0]!.device, version: "t", write: (l) => void lines.push(JSON.parse(l)), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 1000 });
+    const running = runEvents({ fetch: OFFLINE, session: admin, mesh: new MeshFiles(devices[0]!.home.meshDir(mesh), FS), env: FS, device: devices[0]!.device, version: "t", write: (l) => void lines.push(JSON.parse(l)), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 1000 });
     cleanup.push(async () => {
       stop.abort();
       await running;

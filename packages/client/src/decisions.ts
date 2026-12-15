@@ -15,6 +15,7 @@ import { agentEndpoint, type AgentEnv } from "./agentpath.ts";
 import { ed25519Public } from "./channel.ts";
 import { SetupError } from "./errors.ts";
 import { preview, type HeldItem } from "./held.ts";
+import type { CiRule, CiRulesFile } from "./cirules.ts";
 import { SignerClient } from "./signer.ts";
 
 /** What a decision does: release (`approve`), drop (`refuse`), or release and lift the breaker's pause on `peer` (`resume`). */
@@ -162,6 +163,15 @@ export function covers(d: Decision, item: HeldItem): boolean {
 export type DecideRequest = { mesh: string; verdict: DecisionVerdict; ids: readonly string[]; peer?: string; code: string };
 
 /**
+ * A change to the device's CI rules the signer is asked to confirm and sign (cirules.ts): a rule to
+ * allow, or the id of a rule it signed before to remove. The signer reads the rules file itself.
+ */
+export type CiChangeRequest = { mesh: string; verdict: "ci-allow"; rule: CiRule; code: string } | { mesh: string; verdict: "ci-remove"; ruleId: string; code: string };
+
+/** The rules file a signed change produced, to be written only over the text the signer read (`base`). */
+export type SignedRules = { file: CiRulesFile; base: string };
+
+/**
  * A fresh code for one request: the asking process shows it, the signer shows it too, and the
  * person confirms only when the two match. Another process's request, timed to come when the
  * person expects one, shows a code they were never given.
@@ -180,6 +190,29 @@ export const CODE_RE = /^\d{6}$/;
  * the signer's words.
  */
 export async function requestDecision(o: { root: string; env: AgentEnv; signPub: Uint8Array }, req: DecideRequest, stop?: AbortSignal): Promise<Decision> {
+  return (await requestSigned(o, req, stop))["decision"] as Decision;
+}
+
+/**
+ * An approve of held CI notices that pin their rules' ids, with the change to the signed rules the
+ * signer made of it (`rules`); it refuses one that pins nothing. Refusals as requestDecision.
+ */
+export async function requestPinning(o: { root: string; env: AgentEnv; signPub: Uint8Array }, req: DecideRequest, stop?: AbortSignal): Promise<{ decision: Decision; rules: SignedRules }> {
+  const r = await requestSigned(o, { ...req, pin: true }, stop);
+  return { decision: r["decision"] as Decision, rules: r["rules"] as SignedRules };
+}
+
+/** A change to the CI rules, signed once the person confirmed it in the signer. Refusals as requestDecision. */
+export async function requestCiChange(o: { root: string; env: AgentEnv; signPub: Uint8Array }, req: CiChangeRequest, stop?: AbortSignal): Promise<SignedRules> {
+  return (await requestSigned(o, { ...req, ids: [] }, stop, CI_NEEDS_SIGNER))["rules"] as SignedRules;
+}
+
+async function requestSigned(
+  o: { root: string; env: AgentEnv; signPub: Uint8Array },
+  req: (DecideRequest | CiChangeRequest) & { ids: readonly string[]; pin?: true },
+  stop: AbortSignal | undefined,
+  needs = NEEDS_SIGNER,
+): Promise<Record<string, unknown>> {
   const client = new SignerClient({ endpoint: () => agentEndpoint(o.root, o.env, false), expect: o.signPub });
   // Stopped (the asking process ends): the connection closes at once, and the signer, seeing its
   // asker gone, signs nothing even if the person then confirms.
@@ -190,10 +223,11 @@ export async function requestDecision(o: { root: string; env: AgentEnv; signPub:
     // Connected and checked first, then the stop looked at again: one given while connecting sends no `decide`.
     await client.hello();
     stop?.throwIfAborted();
-    const r = await client.call("decide", { mesh: req.mesh, verdict: req.verdict, ids: [...req.ids], code: req.code, ...(req.peer === undefined ? {} : { peer: req.peer }) }, DECIDE_WAIT_MS);
-    return r["decision"] as Decision;
+    const extra = "rule" in req ? { rule: req.rule } : "ruleId" in req ? { ruleId: req.ruleId } : "peer" in req && req.peer !== undefined ? { peer: req.peer } : {};
+    if (req.pin === true) Object.assign(extra, { pin: true });
+    return await client.call("decide", { mesh: req.mesh, verdict: req.verdict, ids: [...req.ids], code: req.code, ...extra }, DECIDE_WAIT_MS);
   } catch (error) {
-    throw new SetupError(`${NEEDS_SIGNER}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : (error as Error).message}`);
+    throw new SetupError(`${needs}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : (error as Error).message}`);
   } finally {
     stop?.removeEventListener("abort", onStop);
     client.close();
@@ -232,6 +266,9 @@ export function decisionFor(ds: readonly Decision[] | undefined, id: string): De
 export function decider(o: { root: string; env: AgentEnv; signPub: Uint8Array }): (req: DecideRequest, stop?: AbortSignal) => Promise<Decision> {
   return (req, stop) => requestDecision(o, req, stop);
 }
+
+/** The start of every refusal a change to the CI rules gets from the signer side. */
+export const CI_NEEDS_SIGNER = "this device's keys are in the signer, so a change to its CI rules needs the signer to confirm it with you";
 
 /** The start of every refusal a decision gets from the signer side. */
 export const NEEDS_SIGNER = "this device's keys are in the signer, so a decision on held messages needs the signer to confirm it with you";

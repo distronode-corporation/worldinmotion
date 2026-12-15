@@ -90,7 +90,7 @@ export type ForgottenRow = { address: string; sid?: string; since: number; at: n
 export type KeysAt = "local" | "signer";
 
 export type WimEvent =
-  | { type: "hello"; at: number; version: string; device: { name: string; id: string }; keys?: KeysAt; session: string; relay: string; mesh: string }
+  | { type: "hello"; at: number; version: string; device: { name: string; id: string }; keys?: KeysAt; agent?: string; session: string; relay: string; mesh: string }
   | { type: "connection"; at: number; state: "connecting" | "open" | "closed"; detail?: string }
   | {
       type: "snapshot";
@@ -316,6 +316,8 @@ function event(o: Obj, type: string, at: number): WimEvent | undefined {
         device: { name: str(device, "name"), id: str(device, "id") },
         // Added later, so optional; a value this extension does not know is ignored.
         keys: o.keys === "local" || o.keys === "signer" ? (o.keys as KeysAt) : undefined,
+        // Added in 2.0: the agent variable the client inherited, when it did.
+        agent: typeof o.agent === "string" && o.agent !== "" ? o.agent : undefined,
         session: str(o, "session"),
         relay: str(o, "relay"),
         mesh: str(o, "mesh"),
@@ -381,6 +383,30 @@ function response(o: Obj): WimResponse {
   if (bool(o, "ok")) return { id, ok: true, result: o.result ?? {} };
   const error = obj(o.error, "error");
   return { id, ok: false, error: { code: str(error, "code"), message: str(error, "message") } };
+}
+
+/** A CI rule as `ci-list` shows it: `honoured` is false for one the signer has not approved. */
+export type CiRuleRow = { id: string; via: string; repo: string; ref: string; line: string; honoured: boolean };
+/** A `ci-list` result. */
+export type CiList = { signer: boolean; rules: CiRuleRow[]; why?: string; recipient: string };
+/** A `ci-preview` result: the rule exactly as `ci-allow` takes it back, what allowing it means, and the digest binding the two. */
+export type CiPreview = { rule: Record<string, unknown>; lines: string[]; digest: string; signer: boolean };
+
+function ciRuleRow(x: unknown): CiRuleRow {
+  const o = obj(x, "rule");
+  return { id: str(o, "id"), via: str(o, "via"), repo: str(o, "repo"), ref: str(o, "ref"), line: str(o, "line"), honoured: bool(o, "honoured") };
+}
+
+/** A `ci-list` result; one of the wrong shape throws. */
+export function ciList(result: unknown): CiList {
+  const o = obj(result, "result");
+  return compact({ signer: bool(o, "signer"), rules: list(o, "rules", ciRuleRow), why: opt(o, "why", str), recipient: str(o, "recipient") });
+}
+
+/** A `ci-preview` result; one of the wrong shape throws. */
+export function ciPreview(result: unknown): CiPreview {
+  const o = obj(result, "result");
+  return { rule: obj(o.rule, "rule"), lines: strings(o, "lines"), digest: str(o, "digest"), signer: bool(o, "signer") };
 }
 
 /** The messages in a `history` result; a row of the wrong shape makes the whole answer invalid. */

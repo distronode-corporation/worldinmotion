@@ -86,6 +86,10 @@
         {
           "id": "worldinmotion.held",
           "name": "Held"
+        },
+        {
+          "id": "worldinmotion.ciRules",
+          "name": "CI Rules"
         }
       ],
       "worldinmotion-activity": [
@@ -142,6 +146,42 @@
         "title": "Refuse",
         "category": "worldinmotion",
         "icon": "$(close)"
+      },
+      {
+        "command": "worldinmotion.approveEverything",
+        "title": "Approve Everything Held...",
+        "category": "worldinmotion",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "worldinmotion.refuseEverything",
+        "title": "Refuse Everything Held...",
+        "category": "worldinmotion",
+        "icon": "$(close-all)"
+      },
+      {
+        "command": "worldinmotion.ciAllow",
+        "title": "Allow a Repository...",
+        "category": "worldinmotion",
+        "icon": "$(add)"
+      },
+      {
+        "command": "worldinmotion.ciApproveAgain",
+        "title": "Approve Again",
+        "category": "worldinmotion",
+        "icon": "$(check)"
+      },
+      {
+        "command": "worldinmotion.ciRemove",
+        "title": "Remove",
+        "category": "worldinmotion",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "worldinmotion.ciRefresh",
+        "title": "Refresh CI Rules",
+        "category": "worldinmotion",
+        "icon": "$(refresh)"
       },
       {
         "command": "worldinmotion.trust",
@@ -287,6 +327,26 @@
           "command": "worldinmotion.refresh",
           "when": "view == worldinmotion.mesh",
           "group": "navigation@3"
+        },
+        {
+          "command": "worldinmotion.approveEverything",
+          "when": "view == worldinmotion.held",
+          "group": "navigation@1"
+        },
+        {
+          "command": "worldinmotion.refuseEverything",
+          "when": "view == worldinmotion.held",
+          "group": "navigation@2"
+        },
+        {
+          "command": "worldinmotion.ciAllow",
+          "when": "view == worldinmotion.ciRules",
+          "group": "navigation@1"
+        },
+        {
+          "command": "worldinmotion.ciRefresh",
+          "when": "view == worldinmotion.ciRules",
+          "group": "navigation@2"
         }
       ],
       "view/item/context": [
@@ -354,6 +414,16 @@
           "command": "worldinmotion.bringBack",
           "when": "view == worldinmotion.mesh && viewItem =~ /^(offline|device(\\.unknown)?)$/",
           "group": "forget@2"
+        },
+        {
+          "command": "worldinmotion.ciApproveAgain",
+          "when": "view == worldinmotion.ciRules && viewItem == ciRule.unapproved",
+          "group": "inline@1"
+        },
+        {
+          "command": "worldinmotion.ciRemove",
+          "when": "view == worldinmotion.ciRules && viewItem =~ /^ciRule(\\.unapproved)?$/",
+          "group": "inline@2"
         }
       ],
       "commandPalette": [
@@ -379,6 +449,30 @@
         },
         {
           "command": "worldinmotion.forgetDevice",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.approveEverything",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.refuseEverything",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.ciAllow",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.ciApproveAgain",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.ciRemove",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.ciRefresh",
           "when": "false"
         }
       ]

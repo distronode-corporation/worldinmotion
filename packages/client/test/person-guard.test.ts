@@ -26,7 +26,7 @@ import { agentEnv, AGENT_ENV_VARS, cannotConfirm } from "../src/secretout.ts";
 import { decideJoin, issueInvite, joinMesh } from "../src/admin.ts";
 import { OWN_QUESTION } from "../src/cli.ts";
 import { Invites } from "../src/joins.ts";
-import { FS, makeMesh, newDevice, openSession, RelayHarness, run, said, sessionOpts, term, until, type Term } from "./helpers.ts";
+import { FS, makeMesh, newDevice, openSession, RelayHarness, run, said, sessionOpts, term, until, type Term, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -170,7 +170,7 @@ describe("only a person approves held messages and trusts devices", () => {
     const input = new PassThrough();
     const stop = new AbortController();
     const session = await MeshSession.open({ ...sessionOpts(s.devices[1]!, s.mesh, s.relay, { name: "vscode", kind: "vscode" }), handover: true, sessionKey: "events:vscode" });
-    const running = runEvents({ session, mesh: s.files, env: FS, device: s.devices[1]!.device, version: "test", write: (l) => void lines.push(JSON.parse(l)), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40, agent: "CLAUDECODE" });
+    const running = runEvents({ fetch: OFFLINE, session, mesh: s.files, env: FS, device: s.devices[1]!.device, version: "test", write: (l) => void lines.push(JSON.parse(l)), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40, agent: "CLAUDECODE" });
     cleanup.push(async () => {
       stop.abort();
       await running;

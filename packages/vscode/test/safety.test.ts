@@ -17,6 +17,7 @@ const files = readdirSync(src, { recursive: true, encoding: "utf8" })
   .map((f) => ({ f, code: readFileSync(join(src, f), "utf8") }));
 const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")) as {
   extensionKind: string[];
+  activationEvents?: string[];
   contributes: {
     configuration: { properties: Record<string, { scope: string }> };
     menus: Record<string, { command: string; when?: string; group?: string }[]>;
@@ -31,6 +32,10 @@ describe("source", () => {
   });
 
   for (const { f, code } of files) {
+    it(`${f} registers no URI handler, language model tool or MCP server, so no other extension or link drives a decision`, () => {
+      for (const banned of [/registerUriHandler/, /\blm\.registerTool/, /registerMcpServerDefinitionProvider/, /lm\.invokeTool/]) expect(code).not.toMatch(banned);
+    });
+
     it(`${f} never builds HTML, Markdown, links or command URIs from text`, () => {
       for (const banned of [/innerHTML/, /outerHTML/, /insertAdjacentHTML/, /document\.write/, /MarkdownString/, /isTrusted/, /supportHtml/, /\beval\(/, /new Function\(/, /["'`]command:/, /enableCommandUris: true/]) {
         expect(code).not.toMatch(banned);
@@ -67,5 +72,21 @@ describe("manifest", () => {
   it("offers trust, untrust and resume only on a node the person clicked", () => {
     const palette = manifest.contributes.menus.commandPalette!.map((m) => [m.command, m.when]);
     for (const c of ["trust", "trustRelayed", "untrust", "resume"]) expect(palette).toContainEqual([`worldinmotion.${c}`, "false"]);
+  });
+
+  it("contributes no language model tool, MCP server, URI handler or activation by URI", () => {
+    const contributes = manifest.contributes as Record<string, unknown>;
+    for (const key of ["languageModelTools", "mcpServerDefinitionProviders", "chatParticipants", "uriHandler"]) expect(contributes).not.toHaveProperty(key);
+    for (const e of manifest.activationEvents ?? []) expect(e).not.toMatch(/^onUri|^onLanguageModelTool|^onMcp/);
+  });
+
+  it("offers every decision over everything held, and every CI rule command, only in their views, never in the palette", () => {
+    const palette = manifest.contributes.menus.commandPalette!.map((m) => [m.command, m.when]);
+    for (const c of ["approveEverything", "refuseEverything", "ciAllow", "ciApproveAgain", "ciRemove", "ciRefresh"]) expect(palette).toContainEqual([`worldinmotion.${c}`, "false"]);
+    const item = manifest.contributes.menus["view/item/context"]!;
+    expect(item.filter((m) => m.command.startsWith("worldinmotion.ci")).map((m) => [m.command, m.when])).toEqual([
+      ["worldinmotion.ciApproveAgain", "view == worldinmotion.ciRules && viewItem == ciRule.unapproved"],
+      ["worldinmotion.ciRemove", "view == worldinmotion.ciRules && viewItem =~ /^ciRule(\\.unapproved)?$/"],
+    ]);
   });
 });

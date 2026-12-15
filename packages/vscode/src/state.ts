@@ -9,6 +9,7 @@ import { deviceOf, duration, nameOf, oneLine, visible } from "./display.ts";
 import type {
   BreakerReason,
   BreakerRow,
+  CiList,
   DeviceRow,
   ForgottenRow,
   HeldRow,
@@ -57,7 +58,7 @@ export function joinKey(j: { invite: string; id: string }): string {
 }
 
 export type ConnectionState = "starting" | "connecting" | "open" | "closed";
-export type Hello = { version: string; device: { name: string; id: string }; keys?: KeysAt; session: string; relay: string; mesh: string };
+export type Hello = { version: string; device: { name: string; id: string }; keys?: KeysAt; agent?: string; session: string; relay: string; mesh: string };
 export type Receipt = { to: string; status: ReceiptStatus; at: number };
 
 export class Store {
@@ -76,6 +77,8 @@ export class Store {
   /** Set while the events process runs in setup mode: this device is in no mesh yet. */
   setup: { device?: { name: string; id: string } } | undefined;
   messages: MessageRow[] = [];
+  /** The device's CI rules as the last `ci-list` gave them; undefined before one answered (or when it was refused, with why). */
+  ci: CiList | { refused: string } | undefined;
   /**
    * Sessions the person forgot on this device (the client leaves them out of the session rows):
    * what Bring Back Forgotten Sessions... offers.
@@ -121,8 +124,15 @@ export class Store {
     for (const m of [this.devices, this.sessions, this.rooms, this.leases, this.held, this.breakers, this.receipts, this.joins]) m.clear();
     this.messages = [];
     this.forgotten = [];
+    this.ci = undefined;
     this.seen.clear();
     this.unseen.clear();
+    this.changed();
+  }
+
+  /** A `ci-list` answer, or why there is none. */
+  setCi(ci: CiList | { refused: string }): void {
+    this.ci = ci;
     this.changed();
   }
 
@@ -135,7 +145,7 @@ export class Store {
   apply(ev: WimEvent): void {
     switch (ev.type) {
       case "hello":
-        this.hello = { version: ev.version, device: ev.device, ...(ev.keys === undefined ? {} : { keys: ev.keys }), session: ev.session, relay: ev.relay, mesh: ev.mesh };
+        this.hello = { version: ev.version, device: ev.device, ...(ev.keys === undefined ? {} : { keys: ev.keys }), ...(ev.agent === undefined ? {} : { agent: ev.agent }), session: ev.session, relay: ev.relay, mesh: ev.mesh };
         break;
       case "connection":
         this.connection = ev.detail === undefined ? { state: ev.state } : { state: ev.state, detail: ev.detail };

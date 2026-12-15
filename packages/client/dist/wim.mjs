@@ -49014,7 +49014,7 @@ var require_jwa = __commonJS({
       return bufferEqual(a5, b5);
     };
     function createHmacVerifier(bits) {
-      return function verify3(thing, signature, secret) {
+      return function verify4(thing, signature, secret) {
         var computedSig = createHmacSigner(bits)(thing, secret);
         return timingSafeEqual8(Buffer4.from(signature), Buffer4.from(computedSig));
       };
@@ -49029,7 +49029,7 @@ var require_jwa = __commonJS({
       };
     }
     function createKeyVerifier(bits) {
-      return function verify3(thing, signature, publicKey) {
+      return function verify4(thing, signature, publicKey) {
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase643(signature);
@@ -49052,7 +49052,7 @@ var require_jwa = __commonJS({
       };
     }
     function createPSSKeyVerifier(bits) {
-      return function verify3(thing, signature, publicKey) {
+      return function verify4(thing, signature, publicKey) {
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase643(signature);
@@ -49075,7 +49075,7 @@ var require_jwa = __commonJS({
     }
     function createECDSAVerifer(bits) {
       var inner = createKeyVerifier(bits);
-      return function verify3(thing, signature, publicKey) {
+      return function verify4(thing, signature, publicKey) {
         signature = formatEcdsa.joseToDer(signature, "ES" + bits).toString("base64");
         var result = inner(thing, signature, publicKey);
         return result;
@@ -49087,7 +49087,7 @@ var require_jwa = __commonJS({
       };
     }
     function createNoneVerifier() {
-      return function verify3(thing, signature) {
+      return function verify4(thing, signature) {
         return signature === "";
       };
     }
@@ -49301,7 +49301,7 @@ var require_verify_stream = __commonJS({
       }.bind(this));
     }
     util.inherits(VerifyStream, Stream4);
-    VerifyStream.prototype.verify = function verify3() {
+    VerifyStream.prototype.verify = function verify4() {
       try {
         var valid = jwsVerify(this.signature.buffer, this.algorithm, this.key.buffer);
         var obj = jwsDecode(this.signature.buffer, this.encoding);
@@ -58707,7 +58707,7 @@ var require_core = __commonJS({
         }
         checkKeyword.call(this, keyword, def);
         if (!def) {
-          (0, util_1.eachItem)(keyword, (kwd) => addRule.call(this, kwd));
+          (0, util_1.eachItem)(keyword, (kwd) => addRule2.call(this, kwd));
           return this;
         }
         keywordMetaschema.call(this, def);
@@ -58716,7 +58716,7 @@ var require_core = __commonJS({
           type: (0, dataType_1.getJSONTypes)(def.type),
           schemaType: (0, dataType_1.getJSONTypes)(def.schemaType)
         };
-        (0, util_1.eachItem)(keyword, definition.type.length === 0 ? (k5) => addRule.call(this, k5, definition) : (k5) => definition.type.forEach((t2) => addRule.call(this, k5, definition, t2)));
+        (0, util_1.eachItem)(keyword, definition.type.length === 0 ? (k5) => addRule2.call(this, k5, definition) : (k5) => definition.type.forEach((t2) => addRule2.call(this, k5, definition, t2)));
         return this;
       }
       getKeyword(keyword) {
@@ -58909,7 +58909,7 @@ var require_core = __commonJS({
         throw new Error('$data keyword must have "code" or "validate" function');
       }
     }
-    function addRule(keyword, definition, dataType) {
+    function addRule2(keyword, definition, dataType) {
       var _a5;
       const post2 = definition === null || definition === void 0 ? void 0 : definition.post;
       if (dataType && post2)
@@ -87954,7 +87954,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
   const verifyOpts = {
     zip215: opts.zip215
   };
-  function verify3(sig, msg, publicKey, options = verifyOpts) {
+  function verify4(sig, msg, publicKey, options = verifyOpts) {
     validateObject(options);
     const { context } = options;
     const zip215 = options.zip215 === void 0 ? !!verifyOpts.zip215 : options.zip215;
@@ -88027,7 +88027,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
     keygen: createKeygen(randomSecretKey, getPublicKey),
     getPublicKey,
     sign: sign3,
-    verify: verify3,
+    verify: verify4,
     utils,
     Point,
     lengths
@@ -95445,7 +95445,7 @@ async function nightWatch(positional2, flags, deps) {
 function checkUsage(positional2, flags) {
   const action = ACTIONS.find((a5) => a5 === positional2[0]);
   if (action === void 0 || positional2.length !== (DECIDE.has(action) ? 3 : 2)) throw new Usage();
-  const allowed = {
+  const allowed2 = {
     preflight: [],
     "test-call": ["dryRun", "attempts", "summary"],
     "test-sms": ["dryRun", "summary"],
@@ -95462,7 +95462,7 @@ function checkUsage(positional2, flags) {
   const flagName = (k5) => `--${k5.replace(/[A-Z]/g, (c5) => `-${c5.toLowerCase()}`)}`;
   for (const [k5, v] of Object.entries(flags)) {
     if (v === void 0 || v === false) continue;
-    if (!allowed[action].includes(k5)) throw new Refused2(`${flagName(k5)} is not an option of ${action}`);
+    if (!allowed2[action].includes(k5)) throw new Refused2(`${flagName(k5)} is not an option of ${action}`);
   }
   if (action === "units" && flags.launchd === flags.systemd) throw new Refused2("units takes one of --launchd and --systemd");
   if (flags.attempts !== void 0) {
@@ -96445,12 +96445,79 @@ function cardLabel(card) {
 }
 
 // src/cirules.ts
+import { sign as edSign, verify } from "node:crypto";
+
+// src/channel.ts
+import { createHash as createHash7, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync } from "node:crypto";
+var HELLO_LABEL = "wim-agent/2 hello\n";
+var CERT_LABEL = "wim-agent/2 signer\n";
+var ED25519_SPKI = Buffer.from("302a300506032b6570032100", "hex");
+function certBytes(body2) {
+  return Buffer.concat([Buffer.from(CERT_LABEL, "utf8"), canonBytes(body2)]);
+}
+function runKey() {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(ED25519_SPKI.length)) };
+}
+function ed25519Public(pub) {
+  return createPublicKey({ key: Buffer.concat([ED25519_SPKI, pub]), format: "der", type: "spki" });
+}
+var X25519_SPKI = Buffer.from("302a300506032b656e032100", "hex");
+function ephemeral() {
+  const { privateKey, publicKey } = generateKeyPairSync("x25519");
+  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(X25519_SPKI.length)) };
+}
+function helloTranscript(nonce, clientPub, serverPub, info2) {
+  return Buffer.concat([Buffer.from(HELLO_LABEL, "utf8"), nonce, clientPub, serverPub, canonBytes(info2)]);
+}
+var Channel = class _Channel {
+  sendKey;
+  recvKey;
+  sent = 0;
+  received = 0;
+  constructor(sendKey, recvKey) {
+    this.sendKey = sendKey;
+    this.recvKey = recvKey;
+  }
+  static nonce(n3) {
+    const nonce = Buffer.alloc(12);
+    nonce.writeUIntBE(n3, 6, 6);
+    return nonce;
+  }
+  /** Seals one line's text: b64u of ciphertext and tag. */
+  seal(text2) {
+    return b64u.encode(chacha20poly1305(this.sendKey, _Channel.nonce(this.sent++)).encrypt(Buffer.from(text2, "utf8")));
+  }
+  /** Opens what the other end sealed next; undefined for anything else. */
+  open(sealed) {
+    try {
+      const plain = chacha20poly1305(this.recvKey, _Channel.nonce(this.received)).decrypt(b64u.decode(sealed));
+      this.received++;
+      return Buffer.from(plain).toString("utf8");
+    } catch {
+      return void 0;
+    }
+  }
+};
+function channelFor(side, mine, theirPub, transcript) {
+  const shared = diffieHellman({ privateKey: mine, publicKey: createPublicKey({ key: Buffer.concat([X25519_SPKI, theirPub]), format: "der", type: "spki" }) });
+  const salt = createHash7("sha256").update(transcript).digest();
+  const keys = new Uint8Array(hkdfSync("sha256", shared, salt, "wim-agent/2 channel", 64));
+  shared.fill(0);
+  const toSigner = keys.slice(0, 32);
+  const toClient = keys.slice(32);
+  keys.fill(0);
+  return side === "client" ? new Channel(toSigner, toClient) : new Channel(toClient, toSigner);
+}
+
+// src/cirules.ts
 var CI_RULES_MAX = 64;
 var PRIVILEGED_EVENTS = ["pull_request_target", "workflow_run"];
 var id = external_exports.string().regex(/^[0-9]{1,20}$/);
 var ref = ciRuleRefSchema;
 var environment = external_exports.string().min(1).max(255).regex(/^[^\u0000-\u001f\u007f]+$/);
 var ruleId = external_exports.string().regex(/^[0-9A-Z]{26}$/);
+var isCiRuleId = (x2) => ruleId.safeParse(x2).success;
 var GITHUB_REPO = /^[a-z0-9_.-]{1,100}\/[a-z0-9_.-]{1,100}$/;
 var GITLAB_REPO = /^[a-z0-9_.-]{1,255}(\/[a-z0-9_.-]{1,255}){1,20}$/;
 var WORKFLOW_FILE = /^[A-Za-z0-9_.-]{1,200}\.ya?ml$/;
@@ -96477,29 +96544,109 @@ var gitlabRule = external_exports.strictObject({
   pins: external_exports.strictObject({ projectId: id, namespaceId: id }).optional()
 });
 var ruleSchema = external_exports.discriminatedUnion("via", [githubRule, gitlabRule]);
-var fileSchema2 = external_exports.strictObject({ v: external_exports.literal(1), rules: external_exports.array(ruleSchema).max(CI_RULES_MAX) });
+var rulesList = external_exports.array(ruleSchema).max(CI_RULES_MAX);
+var plainSchema = external_exports.strictObject({ v: external_exports.literal(1), rules: rulesList });
+var signatureSchema = external_exports.strictObject({
+  device: external_exports.string().refine(isId22, "expected a device id"),
+  mesh: external_exports.string().max(64),
+  at: external_exports.int().min(0),
+  n: external_exports.string().refine(isUlid, "expected a ULID"),
+  sig: external_exports.string().max(200)
+});
+var signedSchema = external_exports.strictObject({ v: external_exports.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() });
+var fileSchema2 = external_exports.union([plainSchema, signedSchema]);
 function checkRule(rule) {
   const parsed2 = ruleSchema.safeParse(rule);
   if (!parsed2.success) throw new TypeError(`invalid CI rule: ${parsed2.error.issues[0].path.join(".")}: ${parsed2.error.issues[0].message}`);
   return parsed2.data;
 }
-async function readCiRules(path2) {
-  const text2 = await readText(path2);
+function parseCiRulesFile(path2, text2) {
   if (text2 === void 0) return void 0;
   const json4 = parseJson(text2);
   const parsed2 = json4.ok ? fileSchema2.safeParse(json4.value) : void 0;
   if (parsed2?.success !== true) throw new Error(`${path2}: not a valid CI rules file`);
-  return parsed2.data.rules;
+  return parsed2.data;
+}
+async function readCiRulesFile(path2) {
+  return parseCiRulesFile(path2, await readText(path2));
+}
+function allRules(file2) {
+  if (file2 === void 0) return [];
+  return file2.v === 1 ? file2.rules : [...file2.rules, ...file2.unsigned ?? []];
+}
+async function readCiRules(path2) {
+  const file2 = await readCiRulesFile(path2);
+  return file2 === void 0 ? void 0 : allRules(file2);
 }
 async function loadCiRules(path2) {
   return await readCiRules(path2) ?? [];
 }
-async function saveCiRules(path2, rules, env4) {
-  await writeJson(path2, fileSchema2.parse({ v: 1, rules }), env4);
+async function saveCiRulesFile(path2, file2, env4) {
+  await writeJson(path2, fileSchema2.parse(file2), env4);
+}
+async function updateCiRulesFile(path2, env4, change) {
+  await withLock(
+    `${path2}.lock`,
+    async () => {
+      const text2 = await readText(path2);
+      await saveCiRulesFile(path2, change(parseCiRulesFile(path2, text2), text2), env4);
+    },
+    env4
+  );
 }
 async function updateCiRules(path2, env4, change) {
-  await withLock(`${path2}.lock`, async () => saveCiRules(path2, change(await loadCiRules(path2)), env4), env4);
+  await updateCiRulesFile(path2, env4, (file2) => ({ v: 1, rules: change(allRules(file2)) }));
 }
+var RULES_LABEL = "wim-agent/2 ci-rules\n";
+function rulesBytes(body2) {
+  return new Uint8Array(Buffer.concat([utf8(RULES_LABEL), canonBytes({ device: body2.device, mesh: body2.mesh, at: body2.at, n: body2.n, rules: body2.rules })]));
+}
+function signCiRules(body2, signKey) {
+  const { rules, ...rest } = body2;
+  return { rules, signed: { ...rest, sig: b64u.encode(edSign(null, rulesBytes(body2), signKey)) } };
+}
+function rulesSignedBy(file2, o3) {
+  const { device, mesh, at, n: n3, sig } = file2.signed;
+  if (device !== o3.device || mesh !== o3.mesh) return false;
+  try {
+    return verify(null, rulesBytes({ device, mesh, at, n: n3, rules: file2.rules }), ed25519Public(o3.signPub), b64u.decode(sig));
+  } catch {
+    return false;
+  }
+}
+function honouredRules(file2, o3) {
+  if (file2 === void 0) return { honoured: [], unhonoured: [] };
+  if (!o3.signer) return { honoured: allRules(file2), unhonoured: [] };
+  if (file2.v === 1) return { honoured: [], unhonoured: file2.rules, ...file2.rules.length === 0 ? {} : { why: UNSIGNED_WHY } };
+  if (!rulesSignedBy(file2, o3)) return { honoured: [], unhonoured: allRules(file2), why: "the CI rules file's signature is not this device's signer's" };
+  const unsigned = file2.unsigned ?? [];
+  return { honoured: file2.rules, unhonoured: unsigned, ...unsigned.length === 0 ? {} : { why: UNSIGNED_WHY } };
+}
+var UNSIGNED_WHY = "this device's keys are in the signer, and a CI rule counts only once you approved it there; rules written without it wait for that";
+function rulesTextDigest(text2) {
+  return b64u.encode(sha2562(utf8(text2 ?? "")));
+}
+function signedBase(file2, o3) {
+  const h6 = honouredRules(file2, { ...o3, signer: true });
+  return { signed: h6.honoured, unsigned: h6.unhonoured };
+}
+function nextSignedFile(signed, unsigned) {
+  const keys = new Set(signed.rules.map(ruleKey));
+  const rest = unsigned.filter((r6) => !keys.has(ruleKey(r6)));
+  return { v: 2, rules: signed.rules, signed: signed.signed, ...rest.length === 0 ? {} : { unsigned: rest } };
+}
+function signedChange(text2, change) {
+  if (rulesTextDigest(text2) !== change.base) throw new Error("the CI rules changed while you were confirming in the signer; nothing changed");
+  return change.file;
+}
+function withoutUnsigned(file2, o3, id3) {
+  const base2 = signedBase(file2, o3);
+  if (!base2.unsigned.some((r6) => r6.id === id3)) throw new Error("that CI rule is not an unapproved one any more; nothing changed");
+  const unsigned = base2.unsigned.filter((r6) => r6.id !== id3);
+  if (file2?.v === 2 && base2.signed.length > 0) return { v: 2, rules: file2.rules, signed: file2.signed, ...unsigned.length === 0 ? {} : { unsigned } };
+  return { v: 1, rules: unsigned };
+}
+var ruleKey = (r6) => JSON.stringify({ ...r6, id: "", pins: void 0 });
 function ruleRef(flag3, name) {
   if (flag3 === "tag") return `refs/tags/${name}`;
   return name.startsWith("refs/") ? name : `refs/heads/${name}`;
@@ -96826,7 +96973,7 @@ function secretsInFile(bytes3) {
 }
 
 // src/decisions.ts
-import { randomInt, sign as edSign, verify as verify2 } from "node:crypto";
+import { randomInt, sign as edSign2, verify as verify3 } from "node:crypto";
 
 // src/agentpath.ts
 import { promises as fs3 } from "node:fs";
@@ -96894,69 +97041,6 @@ function endpointFiles(platform2) {
     secure: (endpoint2) => fs3.chmod(endpoint2, 384),
     id: (endpoint2) => fs3.lstat(endpoint2, { bigint: true }).then((s3) => `${s3.dev}:${s3.ino}`, () => void 0)
   };
-}
-
-// src/channel.ts
-import { createHash as createHash7, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync } from "node:crypto";
-var HELLO_LABEL = "wim-agent/2 hello\n";
-var CERT_LABEL = "wim-agent/2 signer\n";
-var ED25519_SPKI = Buffer.from("302a300506032b6570032100", "hex");
-function certBytes(body2) {
-  return Buffer.concat([Buffer.from(CERT_LABEL, "utf8"), canonBytes(body2)]);
-}
-function runKey() {
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(ED25519_SPKI.length)) };
-}
-function ed25519Public(pub) {
-  return createPublicKey({ key: Buffer.concat([ED25519_SPKI, pub]), format: "der", type: "spki" });
-}
-var X25519_SPKI = Buffer.from("302a300506032b656e032100", "hex");
-function ephemeral() {
-  const { privateKey, publicKey } = generateKeyPairSync("x25519");
-  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(X25519_SPKI.length)) };
-}
-function helloTranscript(nonce, clientPub, serverPub, info2) {
-  return Buffer.concat([Buffer.from(HELLO_LABEL, "utf8"), nonce, clientPub, serverPub, canonBytes(info2)]);
-}
-var Channel = class _Channel {
-  sendKey;
-  recvKey;
-  sent = 0;
-  received = 0;
-  constructor(sendKey, recvKey) {
-    this.sendKey = sendKey;
-    this.recvKey = recvKey;
-  }
-  static nonce(n3) {
-    const nonce = Buffer.alloc(12);
-    nonce.writeUIntBE(n3, 6, 6);
-    return nonce;
-  }
-  /** Seals one line's text: b64u of ciphertext and tag. */
-  seal(text2) {
-    return b64u.encode(chacha20poly1305(this.sendKey, _Channel.nonce(this.sent++)).encrypt(Buffer.from(text2, "utf8")));
-  }
-  /** Opens what the other end sealed next; undefined for anything else. */
-  open(sealed) {
-    try {
-      const plain = chacha20poly1305(this.recvKey, _Channel.nonce(this.received)).decrypt(b64u.decode(sealed));
-      this.received++;
-      return Buffer.from(plain).toString("utf8");
-    } catch {
-      return void 0;
-    }
-  }
-};
-function channelFor(side, mine, theirPub, transcript) {
-  const shared = diffieHellman({ privateKey: mine, publicKey: createPublicKey({ key: Buffer.concat([X25519_SPKI, theirPub]), format: "der", type: "spki" }) });
-  const salt = createHash7("sha256").update(transcript).digest();
-  const keys = new Uint8Array(hkdfSync("sha256", shared, salt, "wim-agent/2 channel", 64));
-  shared.fill(0);
-  const toSigner = keys.slice(0, 32);
-  const toClient = keys.slice(32);
-  keys.fill(0);
-  return side === "client" ? new Channel(toSigner, toClient) : new Channel(toClient, toSigner);
 }
 
 // src/held.ts
@@ -97080,7 +97164,7 @@ async function useDecision(path2, key3, until, now, env4) {
 }
 
 // src/signer.ts
-import { verify } from "node:crypto";
+import { verify as verify2 } from "node:crypto";
 import { createConnection } from "node:net";
 
 // src/keyring.ts
@@ -97290,9 +97374,9 @@ var SignerClient = class {
       const theirs = b64u.decode(hello.epub);
       const transcript = helloTranscript(nonce, mine.pub, theirs, info2);
       const now = this.now();
-      const certified = verify(null, certBytes(body2), ed25519Public(b64u.decode(hello.signPub)), b64u.decode(sig));
+      const certified = verify2(null, certBytes(body2), ed25519Public(b64u.decode(hello.signPub)), b64u.decode(sig));
       const current = body2.locked === hello.locked && body2.pid === hello.pid && body2.issued <= now + CERT_SKEW_MS && now < body2.expires;
-      if (!certified || !current || !verify(null, transcript, ed25519Public(b64u.decode(body2.pub)), b64u.decode(hello.proof))) throw new Error("bad proof");
+      if (!certified || !current || !verify2(null, transcript, ed25519Public(b64u.decode(body2.pub)), b64u.decode(hello.proof))) throw new Error("bad proof");
       conn.channel = channelFor("client", mine.privateKey, theirs, transcript);
     } catch {
       throw new SignerError("mismatch", `the signer at ${this.endpoint} could not prove it is this device's signer`);
@@ -97398,7 +97482,7 @@ function signedBytes2(body2) {
   return new Uint8Array(Buffer.concat([utf8(LABEL), canonBytes(body2)]));
 }
 function signDecision(body2, signKey) {
-  return { ...body2, sig: b64u.encode(edSign(null, signedBytes2(body2), signKey)) };
+  return { ...body2, sig: b64u.encode(edSign2(null, signedBytes2(body2), signKey)) };
 }
 function checkDecision(raw, o3) {
   const parsed2 = decisionSchema.safeParse(raw);
@@ -97409,7 +97493,7 @@ function checkDecision(raw, o3) {
   const { sig, ...body2 } = d5;
   let good = false;
   try {
-    good = verify2(null, signedBytes2(body2), ed25519Public(o3.signPub), b64u.decode(sig));
+    good = verify3(null, signedBytes2(body2), ed25519Public(o3.signPub), b64u.decode(sig));
   } catch {
     good = false;
   }
@@ -97427,6 +97511,16 @@ function decisionCode() {
 }
 var CODE_RE = /^\d{6}$/;
 async function requestDecision(o3, req, stop) {
+  return (await requestSigned(o3, req, stop))["decision"];
+}
+async function requestPinning(o3, req, stop) {
+  const r6 = await requestSigned(o3, { ...req, pin: true }, stop);
+  return { decision: r6["decision"], rules: r6["rules"] };
+}
+async function requestCiChange(o3, req, stop) {
+  return (await requestSigned(o3, { ...req, ids: [] }, stop, CI_NEEDS_SIGNER))["rules"];
+}
+async function requestSigned(o3, req, stop, needs = NEEDS_SIGNER) {
   const client = new SignerClient({ endpoint: () => agentEndpoint(o3.root, o3.env, false), expect: o3.signPub });
   const onStop = () => client.close();
   stop?.addEventListener("abort", onStop, { once: true });
@@ -97434,10 +97528,11 @@ async function requestDecision(o3, req, stop) {
     stop?.throwIfAborted();
     await client.hello();
     stop?.throwIfAborted();
-    const r6 = await client.call("decide", { mesh: req.mesh, verdict: req.verdict, ids: [...req.ids], code: req.code, ...req.peer === void 0 ? {} : { peer: req.peer } }, DECIDE_WAIT_MS);
-    return r6["decision"];
+    const extra = "rule" in req ? { rule: req.rule } : "ruleId" in req ? { ruleId: req.ruleId } : "peer" in req && req.peer !== void 0 ? { peer: req.peer } : {};
+    if (req.pin === true) Object.assign(extra, { pin: true });
+    return await client.call("decide", { mesh: req.mesh, verdict: req.verdict, ids: [...req.ids], code: req.code, ...extra }, DECIDE_WAIT_MS);
   } catch (error64) {
-    throw new SetupError(`${NEEDS_SIGNER}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : error64.message}`);
+    throw new SetupError(`${needs}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : error64.message}`);
   } finally {
     stop?.removeEventListener("abort", onStop);
     client.close();
@@ -97459,6 +97554,7 @@ function decisionFor(ds, id3) {
 function decider(o3) {
   return (req, stop) => requestDecision(o3, req, stop);
 }
+var CI_NEEDS_SIGNER = "this device's keys are in the signer, so a change to its CI rules needs the signer to confirm it with you";
 var NEEDS_SIGNER = "this device's keys are in the signer, so a decision on held messages needs the signer to confirm it with you";
 function unsignedRefusal(what) {
   return `refused an unsigned ${what}: this device's keys are in the signer, so a decision on held messages is taken only with the signer's confirmation (\`wim held\` in your own terminal, or VS Code). A file anything can write is not one`;
@@ -101066,16 +101162,26 @@ var MeshSession = class _MeshSession extends EventEmitter {
     return "behind";
   }
   // ---- CI notices (SPEC section 18) ----
-  /** The CI rules as they are, for grouping held notices into sets (none when the file is missing or damaged). */
+  /** Every CI rule on disk, honoured or not, for grouping held notices into sets (none when the file is missing or damaged). */
   async ciRules() {
-    return await this.ciRulesNow() ?? [];
+    return allRules(await readCiRulesFile(this.o.mesh.ciRulesPath).catch(() => void 0));
   }
-  /** The person's CI rules: undefined with no rules file; none when the file is damaged (logged once until it reads again). */
+  /**
+   * The person's CI rules this session honours: undefined with no rules file; none when the file
+   * is damaged (logged once until it reads again). With the keys in the signer, only the rules the
+   * person approved there, under a good signature (cirules.ts honouredRules); why the others are
+   * not honoured is logged once until it changes.
+   */
   ciRulesNow() {
-    return readCiRules(this.o.mesh.ciRulesPath).then(
-      (rules) => {
+    return readCiRulesFile(this.o.mesh.ciRulesPath).then(
+      (file2) => {
         this.ciDamaged = false;
-        return rules;
+        if (file2 === void 0) return void 0;
+        const h6 = honouredRules(file2, { signer: this.signed, signPub: this.device.keyring.signPub, device: this.device.id, mesh: this.config.mesh });
+        const why = h6.why === void 0 ? void 0 : `wim: ${h6.unhonoured.length} CI ${h6.unhonoured.length === 1 ? "rule is" : "rules are"} not honoured: ${h6.why} (wim ci list)`;
+        if (why !== void 0 && why !== this.ciUnhonoured) this.log(why);
+        this.ciUnhonoured = why;
+        return h6.honoured;
       },
       (e6) => {
         if (!this.ciDamaged) this.log(`wim: ${e6.message}; no CI notice is accepted until it is fixed`);
@@ -101084,6 +101190,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
       }
     );
   }
+  /** The last line logged about CI rules that are not honoured, so it is logged once until it changes. */
+  ciUnhonoured;
   /**
    * Tells the relay this device's rule tags (`ci.rules`), which also marks this session as taking
    * CI notices: after `ready`, and whenever the rules file changes. A device with no rules file
@@ -132816,6 +132924,572 @@ import { constants as constants3, promises as fs11 } from "node:fs";
 import { createInterface } from "node:readline";
 import { isAbsolute as isAbsolute4, join as join20 } from "node:path";
 
+// src/cisend.ts
+var GITLAB_TOKEN_VAR = "WIM_CI_ID_TOKEN";
+var RECIPIENT_VAR = "WIM_CI_RECIPIENT";
+var NotSent = class extends Error {
+};
+var notSent = (why) => {
+  throw new NotSent(why);
+};
+var SENT_LINES = {
+  routed: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}, delivered now.` }),
+  queued: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}, queued (it is offline now; kept up to 24 hours).` }),
+  unknown: (to) => ({
+    sent: false,
+    line: `wim ci notify: not delivered: no session named ${to} on that device takes CI notices (it is not running, or its client is too old for CI notices).`
+  }),
+  full: (to) => ({ sent: false, line: `wim ci notify: not delivered: ${to}'s queue of CI notices is full.` }),
+  limited: () => ({ sent: false, line: "wim ci notify: not delivered: too many notices from this repository for now; try again later." })
+};
+function viaOf(req, env4) {
+  const via = req.via ?? (env4["GITHUB_ACTIONS"] === "true" ? "github" : env4["GITLAB_CI"] === "true" ? "gitlab" : void 0);
+  if (via !== "github" && via !== "gitlab") return notSent("not a GitHub Actions or GitLab CI/CD job (pass --via github or --via gitlab)");
+  return via;
+}
+async function githubToken(io, aud) {
+  const url2 = io.env["ACTIONS_ID_TOKEN_REQUEST_URL"];
+  const bearer2 = io.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"];
+  if (url2 === void 0 || url2 === "" || bearer2 === void 0 || bearer2 === "") {
+    return notSent("no ID token: give the job `permissions: id-token: write`");
+  }
+  let target;
+  try {
+    target = new URL(url2);
+  } catch {
+    return notSent("ACTIONS_ID_TOKEN_REQUEST_URL is not a URL");
+  }
+  target.searchParams.set("audience", aud);
+  const res = await io.fetch(target, { headers: { authorization: `bearer ${bearer2}`, accept: "application/json" }, redirect: "error" }).catch(() => notSent("GitHub's ID token service could not be reached"));
+  if (res.status !== 200) return notSent(`GitHub's ID token service answered HTTP ${res.status}`);
+  const body2 = parseJson(await res.text());
+  const value3 = body2.ok ? body2.value?.value : void 0;
+  return typeof value3 === "string" ? value3 : notSent("GitHub's ID token service gave no token");
+}
+async function tokenFor(via, r6, io) {
+  const otk = via === "github" ? ciOneTimeKey() : void 0;
+  const expected = otk === void 0 ? gitlabAudience(r6.mesh, r6.device) : githubAudience(r6.mesh, r6.device, otk.pub);
+  const token = otk === void 0 ? io.env[GITLAB_TOKEN_VAR] ?? "" : await githubToken(io, expected);
+  if (token === "") return notSent(`no ID token in ${GITLAB_TOKEN_VAR}: declare it under the job's id_tokens: with aud ${expected}`);
+  const payload2 = unverifiedPayload(token);
+  if (!payload2.ok) return notSent("the ID token does not parse");
+  const aud = checkSendAudience(payload2.value, expected);
+  if (!aud.ok) {
+    const why = {
+      aud_array: "the ID token has several audiences",
+      not_wim_audience: "the ID token's audience is not one string starting with wimci1.",
+      wrong_audience: "the ID token's audience is for another device or mesh"
+    };
+    return notSent(`${why[aud.reason]}; refusing to send it anywhere`);
+  }
+  return otk === void 0 ? { token } : { token, otk };
+}
+async function post(io, url2, body2) {
+  const res = await io.fetch(url2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body2), redirect: "error" }).catch(() => notSent("the relay could not be reached"));
+  const text2 = await res.text().catch(() => "");
+  if (res.status === 200) {
+    const json4 = parseJson(text2);
+    return json4.ok ? json4.value : notSent("the relay's answer does not parse");
+  }
+  const why = {
+    403: "the relay refused: the device takes no CI notices from this provider (on it, run `wim ci allow`), or the token failed the relay's checks",
+    404: "this relay takes no CI senders (it is older, or its operator has not turned them on)",
+    413: "the relay refused: the request is too large",
+    429: `the relay limited this address; retry after ${res.headers.get("retry-after") ?? "a minute"} s`
+  };
+  return notSent(why[res.status] ?? `the relay answered HTTP ${res.status}`);
+}
+function ciEndpoint(r6) {
+  return `${relayDialUrl(r6.relay, r6.mesh).replace(/^ws/, "http")}/ci`;
+}
+async function send(req, io) {
+  const code2 = parseCiRecipientCode(req.recipient ?? io.env[RECIPIENT_VAR]);
+  if (!code2.ok) return notSent(`the recipient code is missing or not a wimci1_ code (pass --recipient or set ${RECIPIENT_VAR})`);
+  const r6 = code2.value;
+  const to = req.to;
+  if (!isName(to)) return notSent("--to must name the session, 1 to 32 of a-z, 0-9 and -");
+  const text2 = req.text ?? "";
+  if (text2 === "") return notSent("no text");
+  if (!fitsUtf8(text2, LIMITS.ciTextBytes)) return notSent(`the text is over ${LIMITS.ciTextBytes} bytes`);
+  const secrets = findSecrets(text2);
+  if (secrets.length > 0) return notSent(`the text appears to contain a secret (${secrets.join(", ")})`);
+  const via = viaOf(req, io.env);
+  const { token, otk } = await tokenFor(via, r6, io);
+  const url2 = ciEndpoint(r6);
+  const pkAnswer = ciPrekeyAnswerSchema.safeParse(await post(io, url2, { t: "ci.prekey", device: r6.device, via }));
+  if (!pkAnswer.success) return notSent("the relay's prekey answer is malformed");
+  const prekey = verifyCiPrekey(pkAnswer.data.prekey, r6, io.now());
+  if (!prekey.ok) {
+    if (prekey.reason === "expired") return notSent("the device has no usable prekey (it has been offline for more than 48 hours)");
+    return notSent(`the relay's prekey for that device does not verify (${prekey.reason})`);
+  }
+  const { request: request2 } = sealCiNotice({ mesh: r6.mesh, device: r6.device, prekey: prekey.value, to, text: text2, token, via, ...otk === void 0 ? {} : { otk }, at: io.now() });
+  const sent2 = ciSentSchema.safeParse(await post(io, url2, request2));
+  if (!sent2.success || sent2.data.id !== request2.id) return notSent("the relay's answer is malformed");
+  return SENT_LINES[sent2.data.status](to);
+}
+async function ciNotify(req, io) {
+  try {
+    return await send(req, io);
+  } catch (error64) {
+    const why = error64 instanceof NotSent ? error64.message : `an unexpected ${error64.name}`;
+    return { sent: false, line: `wim ci notify: not sent: ${why}.` };
+  }
+}
+
+// src/relayinfo.ts
+import { request } from "node:https";
+import { isIP as isIP5 } from "node:net";
+import * as tls2 from "node:tls";
+import { urlToHttpOptions } from "node:url";
+var InfoSchema = relayInfoSchema;
+var INFO_MAX_BYTES = 16 * 1024;
+function infoUrl(relay) {
+  return `${relay.replace(/^ws/, "http")}/v1/info`;
+}
+function pinnedFetcher(pin, connect3 = tls2.connect) {
+  return (url2, init3) => new Promise((resolve6, reject) => {
+    const target = urlToHttpOptions(new URL(url2));
+    const servername = isIP5(target.hostname) === 0 ? target.hostname : "";
+    const options = { ...target, servername, headers: init3.headers, signal: init3.signal, createConnection: pinnedConnect(pin, connect3) };
+    const req = request(
+      options,
+      (res) => {
+        const chunks = [];
+        let size = 0;
+        res.on("data", (chunk) => {
+          chunks.push(chunk);
+          size += chunk.length;
+          if (size > INFO_MAX_BYTES) {
+            reject(new Error("the info answer is too large"));
+            res.destroy();
+          }
+        });
+        res.on("close", () => resolve6({ status: res.statusCode, text: async () => Buffer.concat(chunks).toString("utf8") }));
+      }
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+async function fetchRelayInfo(relay, fetcher, opts = {}) {
+  if (!isRelayUrl(relay)) return void 0;
+  const get2 = opts.tlsPin === void 0 ? fetcher : pinnedFetcher(opts.tlsPin);
+  try {
+    const res = await get2(infoUrl(relay), { signal: AbortSignal.timeout(opts.timeoutMs ?? 5e3), redirect: "error", headers: { accept: "application/json" } });
+    if (res.status !== 200) return void 0;
+    const body2 = await res.text();
+    if (body2.length > INFO_MAX_BYTES) return void 0;
+    const parsed2 = InfoSchema.safeParse(JSON.parse(body2));
+    return parsed2.success ? parsed2.data : void 0;
+  } catch {
+    return void 0;
+  }
+}
+var MiB2 = 1024 * 1024;
+function bytes(n3) {
+  return n3 % MiB2 === 0 ? `${n3 / MiB2} MiB` : `${n3} bytes`;
+}
+function describeInfo(info2) {
+  const mode = { open: "creates meshes for anyone", key: "creates meshes only with an operator key", closed: "is not accepting new meshes" }[info2.create];
+  const l3 = info2.limits;
+  const limits = [
+    l3.max_meshes === null ? "no cap on the number of meshes" : `at most ${l3.max_meshes} meshes`,
+    l3.idle_mesh_days === null ? "idle meshes are kept" : `a mesh idle for ${l3.idle_mesh_days} days may be removed`,
+    `${bytes(l3.blob_bytes_per_mesh_per_day)} of files per mesh per day`
+  ];
+  return [
+    `the relay ${mode}`,
+    `relay limits: ${limits.join("; ")}`,
+    ...info2.offer === null ? [] : [`relay offer (the relay's own words, not checked): "${relayText(info2.offer)}"`]
+  ];
+}
+
+// src/secretout.ts
+import { timingSafeEqual as timingSafeEqual5 } from "node:crypto";
+import { promises as fs10 } from "node:fs";
+import { createConnection as createConnection2, createServer as createServer3 } from "node:net";
+var AGENT_ENV_VARS = [
+  "CLAUDECODE",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "AI_AGENT",
+  "GEMINI_CLI",
+  "CURSOR_AGENT",
+  "CURSOR_TRACE_ID",
+  "OPENCODE",
+  "AIDER_MODEL",
+  "ANTIGRAVITY_AGENT",
+  "WIM_AGENT"
+];
+var AGENT_ENV_PREFIXES = ["CODEX_"];
+function agentEnv(env4) {
+  for (const k5 of AGENT_ENV_VARS) if (env4[k5] !== void 0 && env4[k5] !== "") return k5;
+  return Object.keys(env4).find((k5) => AGENT_ENV_PREFIXES.some((p3) => k5.startsWith(p3)) && env4[k5] !== "");
+}
+var AGENT_NAMES = {
+  CLAUDECODE: "Claude Code",
+  CLAUDE_CODE_ENTRYPOINT: "Claude Code",
+  CLAUDE_CODE_SESSION_ID: "Claude Code",
+  CLAUDE_CODE_MESSAGING_SOCKET: "Claude Code",
+  GEMINI_CLI: "Gemini CLI",
+  CURSOR_AGENT: "Cursor",
+  CURSOR_TRACE_ID: "Cursor",
+  OPENCODE: "opencode",
+  AIDER_MODEL: "Aider",
+  ANTIGRAVITY_AGENT: "Antigravity"
+};
+function notAPerson(env4, isTTY) {
+  const agent = agentEnv(env4);
+  if (agent !== void 0) {
+    const who = AGENT_NAMES[agent] ?? (agent.startsWith("CODEX_") ? "Codex" : "an AI agent");
+    return `${agent} is set: this shell belongs to ${who}`;
+  }
+  return isTTY ? void 0 : "this command's output is not an interactive terminal (it is piped or redirected)";
+}
+function personOnly(why, command5) {
+  return `${why}. Open a terminal yourself (VS Code: Terminal > New Terminal) and run \`${command5}\` there`;
+}
+function canShowSecret(env4, isTTY) {
+  return notAPerson(env4, isTTY) === void 0;
+}
+function canConfirm(env4, io) {
+  return cannotConfirm(env4, io) === void 0;
+}
+function cannotConfirm(env4, io) {
+  return notAPerson(env4, io.isTTY) ?? (io.inputIsTTY ? void 0 : "this command's input is not an interactive terminal (it is piped or redirected)");
+}
+function requirePerson(env4, io, command5) {
+  const why = cannotConfirm(env4, io);
+  if (why !== void 0) throw new SetupError(personOnly(why, command5));
+}
+async function confirmTyped(io, lines, question) {
+  for (const line of lines) io.out(line);
+  if (/^y(es)?$/i.test((await io.prompt(`${question} [y/N] `)).trim())) return true;
+  io.err("wim: nothing changed.");
+  return false;
+}
+var SHOW_WINDOW_MINUTES = LIMITS.recoveryShowWindowMs / 6e4;
+function showPaths(home2, platform2, kind = "recovery") {
+  const p3 = pathFor(platform2);
+  const socket = platform2 === "win32" ? `\\\\.\\pipe\\wim-${kind}-${b64u.encode(sha2562(utf8(home2))).slice(0, 16)}` : p3.join(home2, `${kind}.sock`);
+  return { socket, proof: p3.join(home2, `${kind}.proof`), what: `${kind} code` };
+}
+var PROOF_WAIT_MS = 5e3;
+var PROOF_LEN = 43;
+var PROOF_MAX = 128;
+function ignore2() {
+}
+var absent = () => void 0;
+async function removeOwnProof(path2, proof) {
+  if (await fs10.readFile(path2, "utf8").catch(absent) === proof) await fs10.rm(path2, { force: true });
+}
+async function holdForShow(paths, code2, o3) {
+  if (o3.platform !== "win32") await fs10.rm(paths.socket, { force: true });
+  const proof = b64u.encode(randomBytes2(32));
+  const expected = sha2562(utf8(proof));
+  const sockets = /* @__PURE__ */ new Set();
+  const server = createServer3((socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+    socket.on("error", ignore2);
+    socket.setTimeout(o3.proofWaitMs ?? PROOF_WAIT_MS, () => socket.destroy());
+    socket.setEncoding("utf8");
+    let line = "";
+    socket.on("data", (d5) => {
+      line += d5;
+      const end2 = line.indexOf("\n");
+      if (end2 === -1) {
+        if (line.length > PROOF_MAX) socket.destroy();
+        return;
+      }
+      if (timingSafeEqual5(sha2562(utf8(line.slice(0, end2))), expected)) server.emit("proved", socket);
+      else socket.destroy();
+    });
+  });
+  await new Promise((resolve6, reject) => {
+    server.on("error", reject);
+    server.listen(paths.socket, resolve6);
+  });
+  const partial2 = `${paths.proof}.${b64u.encode(randomBytes2(6))}.tmp`;
+  try {
+    await fs10.rm(paths.proof, { force: true });
+    await fs10.writeFile(partial2, proof, { mode: 384, flag: "wx" });
+    await fs10.rename(partial2, paths.proof);
+  } catch (error64) {
+    await new Promise((r6) => server.close(r6));
+    await fs10.rm(partial2, { force: true }).catch(() => void 0);
+    throw error64;
+  }
+  return new Promise((resolve6) => {
+    const timer = setTimeout(() => finish(false), o3.ms);
+    const onAbort = () => finish(false);
+    function finish(handed) {
+      clearTimeout(timer);
+      o3.signal.removeEventListener("abort", onAbort);
+      server.removeAllListeners("proved");
+      const closed = new Promise((r6) => server.close(r6));
+      for (const s3 of sockets) s3.destroy();
+      void Promise.all([closed, removeOwnProof(paths.proof, proof)]).then(() => resolve6(handed));
+    }
+    server.once("proved", (socket) => {
+      sockets.delete(socket);
+      socket.end(`${code2}
+`);
+      finish(true);
+    });
+    if (o3.signal.aborted) finish(false);
+    else o3.signal.addEventListener("abort", onAbort, { once: true });
+    (o3.onListening ?? ignore2)();
+  });
+}
+async function fetchHeldCode(paths) {
+  const none = `no ${paths.what} is waiting (it is offered for at most ${SHOW_WINDOW_MINUTES} minutes after it is made)`;
+  const proof = await fs10.readFile(paths.proof, "utf8").catch(absent);
+  if (proof === void 0 || proof.length < PROOF_LEN) throw new Error(none);
+  return new Promise((resolve6, reject) => {
+    let text2 = "";
+    const socket = createConnection2(paths.socket);
+    socket.setEncoding("utf8");
+    socket.on("data", (d5) => text2 += d5);
+    socket.once("error", () => reject(new Error(none)));
+    socket.once("end", () => text2.trim() === "" ? reject(new Error(`no ${paths.what} is waiting`)) : resolve6(text2.trim()));
+    socket.write(`${proof}
+`);
+  });
+}
+
+// src/cicli.ts
+var CI_ACTIONS = ["allow", "list", "remove", "approve", "notify"];
+var value = (c5, name) => {
+  const v = c5.flags.get(name);
+  return typeof v === "string" ? v : void 0;
+};
+var on = (c5, name) => c5.flags.get(name) === true;
+async function ciCommand(c5) {
+  const action = c5.positional[0];
+  if (action === "notify") return notify(c5);
+  if (action === "allow") return allow(c5);
+  if (action === "list") return list2(c5);
+  if (action === "approve") return approveAgain(c5);
+  return remove2(c5);
+}
+async function notify(c5) {
+  const text2 = value(c5, "text") ?? (c5.positional.length > 1 ? c5.positional.slice(1).join(" ") : void 0);
+  const req = {
+    ...value(c5, "recipient") === void 0 ? {} : { recipient: value(c5, "recipient") },
+    ...value(c5, "to") === void 0 ? {} : { to: value(c5, "to") },
+    ...text2 === void 0 ? {} : { text: text2 },
+    ...value(c5, "via") === void 0 ? {} : { via: value(c5, "via") }
+  };
+  const out = await ciNotify(req, { env: c5.env, fetch: c5.io.fetch, now: c5.io.now });
+  (out.sent ? c5.io.out : c5.io.err)(out.line);
+  return 0;
+}
+async function recipient(files, device) {
+  const config2 = await files.loadConfig();
+  return { code: ciRecipientCode({ relay: config2.relay, mesh: config2.mesh, sign: b64u.encode(device.keyring.signPub) }), mesh: config2.mesh };
+}
+async function publicIds(fetcher, via, repo) {
+  const url2 = via === "github" ? `https://api.github.com/repos/${repo}` : `https://gitlab.com/api/v4/projects/${encodeURIComponent(repo)}`;
+  try {
+    const res = await fetcher(url2, { headers: { accept: "application/json", "user-agent": "worldinmotion-wim" }, redirect: "error", signal: AbortSignal.timeout(1e4) });
+    if (res.status !== 200) return void 0;
+    const body2 = await res.json();
+    const owner = via === "github" ? body2["owner"] : body2["namespace"];
+    const name = via === "github" ? body2["full_name"] : body2["path_with_namespace"];
+    const ids = [body2["id"], owner?.id];
+    if (typeof name !== "string" || name.toLowerCase() !== repo || !ids.every((n3) => Number.isSafeInteger(n3) && n3 > 0)) return void 0;
+    const [a5, b5] = ids.map(String);
+    return via === "github" ? { repositoryId: a5, ownerId: b5 } : { projectId: a5, namespaceId: b5 };
+  } catch {
+    return void 0;
+  }
+}
+var ALLOW_USAGE = [
+  "usage: wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]",
+  "       wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]",
+  "       a branch, tag or full ref may be a pattern ending in one *, quoted so the shell leaves it alone: --tag 'v*', --ref 'release/*'"
+].join("\n");
+var REF_FLAGS = ["ref", "tag"];
+function refFrom(c5) {
+  const given = REF_FLAGS.filter((f7) => c5.flags.has(f7));
+  if (given.length === 0) throw new SetupError(`--ref or --tag is required
+${ALLOW_USAGE}`);
+  if (given.length > 1) throw new SetupError(`give one of --ref and --tag (for a tag, --tag <name> alone)
+${ALLOW_USAGE}`);
+  const flag3 = given[0];
+  const name = c5.flags.get(flag3);
+  if (name === "" || name.startsWith("-")) throw new SetupError(flag3 === "tag" ? "--tag needs a tag name or a pattern ending in * (quoted: --tag 'v*')" : "--ref needs a branch name, a full ref or a pattern ending in * (quoted: --ref 'release/*')");
+  const ref2 = ruleRef(flag3, name);
+  const why = refRefusal(ref2);
+  if (why !== void 0) throw new SetupError(why);
+  return ref2;
+}
+function ruleOf(via, repo, flags, now) {
+  return ruleFrom({ positional: ["allow", via, repo], flags, io: { now: () => now } });
+}
+function ruleFrom(c5) {
+  const [, via, rawRepo] = c5.positional;
+  if (via !== "github" && via !== "gitlab" || rawRepo === void 0 || c5.positional.length > 3) throw new SetupError(ALLOW_USAGE);
+  const repo = rawRepo.toLowerCase();
+  if (!(via === "github" ? GITHUB_REPO : GITLAB_REPO).test(repo)) throw new SetupError(`not a ${via === "github" ? "GitHub owner/repo" : "GitLab group/project"}: ${sanitizeForDisplay(rawRepo)}`);
+  const base2 = {
+    id: ulid3(c5.io.now()),
+    repo,
+    ref: refFrom(c5),
+    ...value(c5, "environment") === void 0 ? {} : { environment: value(c5, "environment") },
+    ...on(c5, "hold") ? { hold: true } : {}
+  };
+  if (via === "gitlab") {
+    if (c5.flags.has("workflow") || c5.flags.has("event")) throw new SetupError("--workflow and --event are for GitHub rules");
+    return checkRule({ ...base2, via, ...on(c5, "unprotected") ? { unprotected: true } : {} });
+  }
+  if (c5.flags.has("unprotected")) throw new SetupError("--unprotected is for GitLab rules");
+  const workflow = value(c5, "workflow");
+  if (workflow === void 0 || !WORKFLOW_FILE.test(workflow)) throw new SetupError(`--workflow must name the workflow file under .github/workflows/ (deploy.yml)
+${ALLOW_USAGE}`);
+  const events2 = value(c5, "event")?.split(",");
+  if (events2 !== void 0 && !events2.every((e6) => EVENT_NAME.test(e6))) throw new SetupError("--event takes GitHub event names, comma-separated (push,workflow_dispatch)");
+  return checkRule({ ...base2, via, workflow, ...events2 === void 0 ? {} : { events: events2 } });
+}
+async function relayTakesPatterns(files, fetcher) {
+  const config2 = await files.loadConfig();
+  const info2 = await fetchRelayInfo(config2.relay, fetcher, { tlsPin: config2.tls });
+  if (info2 === void 0) return "unknown";
+  return info2.ciPatterns === true ? "yes" : "no";
+}
+function capabilityLines(patterns) {
+  const effect = "a relay without them refuses every GitHub notice that only a pattern rule matches, so notices under this rule are refused until the relay is updated. Allowing it saves the rule all the same.";
+  if (patterns === "no") return [`Warning: this device's relay does not say it checks ref patterns (its /v1/info lacks "ciPatterns": true): ${effect}`];
+  if (patterns === "unknown") return [`Warning: whether this device's relay checks ref patterns could not be checked (its /v1/info could not be read): ${effect}`];
+  return [];
+}
+function allowLines(rule, pins, patterns) {
+  const where = isCiRefPattern(rule.ref) ? "on a matching ref" : "on that ref";
+  const who = rule.via === "github" ? `any job of that workflow file ${where}` : `any job of that project ${where}`;
+  return [
+    "Allowing CI notices to this device:",
+    `  ${ruleLine({ ...rule, ...pins === void 0 ? {} : { pins } })}`,
+    `Then ${who} (and anything that job runs) can send your sessions information-only notices. They never assign work and never wake a session.`,
+    pins === void 0 ? "The repository's ids could not be read from the provider's public API (a private repository, or no network): the first matching notice is held for you, showing the ids its token carries, and approving it with `wim held approve <id>` pins them." : "The repository's ids were read from the provider's public API and are pinned: a recycled name cannot send.",
+    ...patternLines(rule),
+    ...capabilityLines(patterns),
+    ...rule.via === "github" && rule.events?.some((e6) => PRIVILEGED_EVENTS.includes(e6)) === true ? ["This rule names pull_request_target or workflow_run: a pull request from a fork can steer those runs."] : [],
+    ...rule.via === "gitlab" ? ["A GitLab token cannot be bound to one notice: anything that can read the job's variables can send one notice as that project until the job times out (set a short timeout:)."] : []
+  ];
+}
+function roomFor(rules, rule) {
+  if (rules.length >= CI_RULES_MAX) throw new SetupError(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
+  if (rules.some((r6) => ruleKey(r6) === ruleKey(rule))) throw new SetupError("this rule is already allowed (wim ci list)");
+}
+function countedRules(rules, signed) {
+  return signed ? rules.signed : rules.all;
+}
+var viaSigner = (signer) => signer === void 0 ? void 0 : (req) => requestCiChange(signer, req);
+async function rulesNow(files, device) {
+  const file2 = await readCiRulesFile(files.ciRulesPath);
+  const { mesh } = await files.loadConfig();
+  const base2 = signedBase(file2, { signPub: device.keyring.signPub, device: device.id, mesh });
+  return { all: allRules(file2), ...base2 };
+}
+async function addRule(files, signer, added, say, code2 = decisionCode()) {
+  if (signer === void 0) {
+    await updateCiRules(files.ciRulesPath, files.env, (rules) => (roomFor(rules, added), [...rules, added]));
+    return;
+  }
+  await signedRuleChange(files, signer, { mesh: (await files.loadConfig()).mesh, verdict: "ci-allow", rule: added, code: code2 }, say);
+}
+async function removeRule(files, device, signer, rule, say, code2 = decisionCode()) {
+  const { mesh } = await files.loadConfig();
+  const o3 = { signPub: device.keyring.signPub, device: device.id, mesh };
+  if (signer !== void 0 && (await rulesNow(files, device)).signed.some((r6) => r6.id === rule.id)) {
+    await signedRuleChange(files, signer, { mesh, verdict: "ci-remove", ruleId: rule.id, code: code2 }, say);
+    return;
+  }
+  await updateCiRulesFile(files.ciRulesPath, files.env, (file2) => {
+    if (!allRules(file2).some((r6) => r6.id === rule.id)) throw new SetupError("that CI rule was removed meanwhile; nothing changed (wim ci list)");
+    return signer === void 0 ? { v: 1, rules: allRules(file2).filter((r6) => r6.id !== rule.id) } : withoutUnsigned(file2, o3, rule.id);
+  });
+}
+async function signedRuleChange(files, signer, req, say) {
+  say("Confirm it in the signer too: its dialog, or the terminal it runs in.");
+  say(`The signer shows the code ${req.code}: confirm only if it does.`);
+  const change = await signer(req);
+  await updateCiRulesFile(files.ciRulesPath, files.env, (_file2, text2) => signedChange(text2, change));
+}
+async function allow(c5) {
+  requirePerson(c5.env, c5.io, `wim ci allow ${c5.positional.slice(1).join(" ")}`);
+  const rule = ruleFrom(c5);
+  const { device, files } = await c5.mesh();
+  const signer = await c5.signer();
+  roomFor(countedRules(await rulesNow(files, device), signer !== void 0), rule);
+  const pins = await publicIds(c5.io.fetch, rule.via, rule.repo);
+  const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c5.io.fetch) : "yes";
+  if (!await confirmTyped(c5.io, allowLines(rule, pins, patterns), "Allow it?")) return 1;
+  const added = checkRule({ ...rule, ...pins === void 0 ? {} : { pins } });
+  await addRule(files, viaSigner(signer), added, c5.io.out);
+  return allowed(c5, files, device, rule);
+}
+async function allowed(c5, files, device, rule) {
+  const { code: code2, mesh } = await recipient(files, device);
+  c5.io.out("Allowed. Sessions of this device that are running tell the relay now; others when they next start.");
+  c5.io.out(`Recipient code for the job (not a secret): ${code2}`);
+  if (rule.via === "github") {
+    c5.io.out("In the job: `permissions: id-token: write`, then `wim ci notify --recipient <code> --to <session> --text <text>`.");
+  } else {
+    c5.io.out(`In the job: \`id_tokens: { ${GITLAB_TOKEN_VAR}: { aud: ${gitlabAudience(mesh, device.id)} } }\` and a short \`timeout:\`, then \`wim ci notify --recipient <code> --to <session> --text <text>\`.`);
+  }
+  return 0;
+}
+var NOT_APPROVED = "not honoured: not approved in the signer";
+async function list2(c5) {
+  requirePerson(c5.env, c5.io, "wim ci list");
+  const { device, files } = await c5.mesh();
+  const signer = await c5.signer();
+  const file2 = await readCiRulesFile(files.ciRulesPath);
+  const h6 = honouredRules(file2, { signer: signer !== void 0, signPub: device.keyring.signPub, device: device.id, mesh: (await files.loadConfig()).mesh });
+  const rules = allRules(file2);
+  if (rules.length === 0) c5.io.out("No CI rules: this device takes no CI notices.");
+  rules.forEach((r6, i6) => c5.io.out(`${i6 + 1}  ${ruleLine(r6)}${h6.unhonoured.includes(r6) ? `  (${NOT_APPROVED}: wim ci approve ${i6 + 1})` : ""}`));
+  if (h6.why !== void 0) c5.io.out(`${h6.unhonoured.length} ${h6.unhonoured.length === 1 ? "rule is" : "rules are"} not honoured: ${h6.why}. \`wim ci approve <n>\` asks the signer to approve one again; \`wim ci remove <n>\` drops it.`);
+  c5.io.out(`Recipient code (not a secret): ${(await recipient(files, device)).code}`);
+  return 0;
+}
+async function ruleAt(c5, verb) {
+  const n3 = Number(c5.positional[1]);
+  if (!Number.isSafeInteger(n3) || n3 < 1 || c5.positional.length !== 2) throw new SetupError(`usage: wim ci ${verb} <n> (the number \`wim ci list\` shows)`);
+  const { device, files } = await c5.mesh();
+  const rules = await rulesNow(files, device);
+  const rule = rules.all[n3 - 1];
+  if (rule === void 0) throw new SetupError(`no CI rule ${n3} (wim ci list)`);
+  return { rule, device, files, rules };
+}
+async function remove2(c5) {
+  requirePerson(c5.env, c5.io, `wim ci remove ${c5.positional.slice(1).join(" ")}`);
+  const { rule, device, files } = await ruleAt(c5, "remove");
+  if (!await confirmTyped(c5.io, ["Removing this CI rule:", `  ${ruleLine(rule)}`, "Its notices are dropped from now on; held ones stay held."], "Remove it?")) return 1;
+  await removeRule(files, device, viaSigner(await c5.signer()), rule, c5.io.out);
+  c5.io.out("Removed. Sessions of this device that are running tell the relay now; others when they next start.");
+  return 0;
+}
+async function approveAgain(c5) {
+  requirePerson(c5.env, c5.io, `wim ci approve ${c5.positional.slice(1).join(" ")}`);
+  const signer = await c5.signer();
+  if (signer === void 0) throw new SetupError("this device's keys are not in the signer, so every CI rule counts already: nothing to approve (wim ci list)");
+  const { rule: was, device, files, rules } = await ruleAt(c5, "approve");
+  if (!rules.unsigned.includes(was)) throw new SetupError("that CI rule is approved in the signer already (wim ci list)");
+  const { pins: _old, ...terms } = was;
+  const rule = checkRule({ ...terms, id: ulid3(c5.io.now()) });
+  roomFor(rules.signed, rule);
+  const pins = await publicIds(c5.io.fetch, rule.via, rule.repo);
+  const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c5.io.fetch) : "yes";
+  if (!await confirmTyped(c5.io, allowLines(rule, pins, patterns), "Approve it again?")) return 1;
+  await addRule(files, viaSigner(signer), checkRule({ ...rule, ...pins === void 0 ? {} : { pins } }), c5.io.out);
+  return allowed(c5, files, device, rule);
+}
+
 // src/heldsets.ts
 function setKey(item, rules) {
   if (item.ci === void 0) return `device:${item.device}`;
@@ -133004,167 +133678,17 @@ var ForgottenList = class {
   }
 };
 
-// src/secretout.ts
-import { timingSafeEqual as timingSafeEqual5 } from "node:crypto";
-import { promises as fs10 } from "node:fs";
-import { createConnection as createConnection2, createServer as createServer3 } from "node:net";
-var AGENT_ENV_VARS = [
-  "CLAUDECODE",
-  "CLAUDE_CODE_ENTRYPOINT",
-  "CLAUDE_CODE_SESSION_ID",
-  "CLAUDE_CODE_MESSAGING_SOCKET",
-  "AI_AGENT",
-  "GEMINI_CLI",
-  "CURSOR_AGENT",
-  "CURSOR_TRACE_ID",
-  "OPENCODE",
-  "AIDER_MODEL",
-  "ANTIGRAVITY_AGENT",
-  "WIM_AGENT"
-];
-var AGENT_ENV_PREFIXES = ["CODEX_"];
-function agentEnv(env4) {
-  for (const k5 of AGENT_ENV_VARS) if (env4[k5] !== void 0 && env4[k5] !== "") return k5;
-  return Object.keys(env4).find((k5) => AGENT_ENV_PREFIXES.some((p3) => k5.startsWith(p3)) && env4[k5] !== "");
-}
-var AGENT_NAMES = {
-  CLAUDECODE: "Claude Code",
-  CLAUDE_CODE_ENTRYPOINT: "Claude Code",
-  CLAUDE_CODE_SESSION_ID: "Claude Code",
-  CLAUDE_CODE_MESSAGING_SOCKET: "Claude Code",
-  GEMINI_CLI: "Gemini CLI",
-  CURSOR_AGENT: "Cursor",
-  CURSOR_TRACE_ID: "Cursor",
-  OPENCODE: "opencode",
-  AIDER_MODEL: "Aider",
-  ANTIGRAVITY_AGENT: "Antigravity"
-};
-function notAPerson(env4, isTTY) {
-  const agent = agentEnv(env4);
-  if (agent !== void 0) {
-    const who = AGENT_NAMES[agent] ?? (agent.startsWith("CODEX_") ? "Codex" : "an AI agent");
-    return `${agent} is set: this shell belongs to ${who}`;
-  }
-  return isTTY ? void 0 : "this command's output is not an interactive terminal (it is piped or redirected)";
-}
-function personOnly(why, command5) {
-  return `${why}. Open a terminal yourself (VS Code: Terminal > New Terminal) and run \`${command5}\` there`;
-}
-function canShowSecret(env4, isTTY) {
-  return notAPerson(env4, isTTY) === void 0;
-}
-function canConfirm(env4, io) {
-  return cannotConfirm(env4, io) === void 0;
-}
-function cannotConfirm(env4, io) {
-  return notAPerson(env4, io.isTTY) ?? (io.inputIsTTY ? void 0 : "this command's input is not an interactive terminal (it is piped or redirected)");
-}
-function requirePerson(env4, io, command5) {
-  const why = cannotConfirm(env4, io);
-  if (why !== void 0) throw new SetupError(personOnly(why, command5));
-}
-async function confirmTyped(io, lines, question) {
-  for (const line of lines) io.out(line);
-  if (/^y(es)?$/i.test((await io.prompt(`${question} [y/N] `)).trim())) return true;
-  io.err("wim: nothing changed.");
-  return false;
-}
-var SHOW_WINDOW_MINUTES = LIMITS.recoveryShowWindowMs / 6e4;
-function showPaths(home2, platform2, kind = "recovery") {
-  const p3 = pathFor(platform2);
-  const socket = platform2 === "win32" ? `\\\\.\\pipe\\wim-${kind}-${b64u.encode(sha2562(utf8(home2))).slice(0, 16)}` : p3.join(home2, `${kind}.sock`);
-  return { socket, proof: p3.join(home2, `${kind}.proof`), what: `${kind} code` };
-}
-var PROOF_WAIT_MS = 5e3;
-var PROOF_LEN = 43;
-var PROOF_MAX = 128;
-function ignore2() {
-}
-var absent = () => void 0;
-async function removeOwnProof(path2, proof) {
-  if (await fs10.readFile(path2, "utf8").catch(absent) === proof) await fs10.rm(path2, { force: true });
-}
-async function holdForShow(paths, code2, o3) {
-  if (o3.platform !== "win32") await fs10.rm(paths.socket, { force: true });
-  const proof = b64u.encode(randomBytes2(32));
-  const expected = sha2562(utf8(proof));
-  const sockets = /* @__PURE__ */ new Set();
-  const server = createServer3((socket) => {
-    sockets.add(socket);
-    socket.once("close", () => sockets.delete(socket));
-    socket.on("error", ignore2);
-    socket.setTimeout(o3.proofWaitMs ?? PROOF_WAIT_MS, () => socket.destroy());
-    socket.setEncoding("utf8");
-    let line = "";
-    socket.on("data", (d5) => {
-      line += d5;
-      const end2 = line.indexOf("\n");
-      if (end2 === -1) {
-        if (line.length > PROOF_MAX) socket.destroy();
-        return;
-      }
-      if (timingSafeEqual5(sha2562(utf8(line.slice(0, end2))), expected)) server.emit("proved", socket);
-      else socket.destroy();
-    });
-  });
-  await new Promise((resolve6, reject) => {
-    server.on("error", reject);
-    server.listen(paths.socket, resolve6);
-  });
-  const partial2 = `${paths.proof}.${b64u.encode(randomBytes2(6))}.tmp`;
-  try {
-    await fs10.rm(paths.proof, { force: true });
-    await fs10.writeFile(partial2, proof, { mode: 384, flag: "wx" });
-    await fs10.rename(partial2, paths.proof);
-  } catch (error64) {
-    await new Promise((r6) => server.close(r6));
-    await fs10.rm(partial2, { force: true }).catch(() => void 0);
-    throw error64;
-  }
-  return new Promise((resolve6) => {
-    const timer = setTimeout(() => finish(false), o3.ms);
-    const onAbort = () => finish(false);
-    function finish(handed) {
-      clearTimeout(timer);
-      o3.signal.removeEventListener("abort", onAbort);
-      server.removeAllListeners("proved");
-      const closed = new Promise((r6) => server.close(r6));
-      for (const s3 of sockets) s3.destroy();
-      void Promise.all([closed, removeOwnProof(paths.proof, proof)]).then(() => resolve6(handed));
-    }
-    server.once("proved", (socket) => {
-      sockets.delete(socket);
-      socket.end(`${code2}
-`);
-      finish(true);
-    });
-    if (o3.signal.aborted) finish(false);
-    else o3.signal.addEventListener("abort", onAbort, { once: true });
-    (o3.onListening ?? ignore2)();
-  });
-}
-async function fetchHeldCode(paths) {
-  const none = `no ${paths.what} is waiting (it is offered for at most ${SHOW_WINDOW_MINUTES} minutes after it is made)`;
-  const proof = await fs10.readFile(paths.proof, "utf8").catch(absent);
-  if (proof === void 0 || proof.length < PROOF_LEN) throw new Error(none);
-  return new Promise((resolve6, reject) => {
-    let text2 = "";
-    const socket = createConnection2(paths.socket);
-    socket.setEncoding("utf8");
-    socket.on("data", (d5) => text2 += d5);
-    socket.once("error", () => reject(new Error(none)));
-    socket.once("end", () => text2.trim() === "" ? reject(new Error(`no ${paths.what} is waiting`)) : resolve6(text2.trim()));
-    socket.write(`${proof}
-`);
-  });
-}
-
 // src/events.ts
 var EVENTS_VERSION = 1;
 var FOLLOW_READ_MAX = 1024 * 1024;
 var TIE_SLACK = 16;
 var READ_FLAGS = constants3.O_RDONLY | noFollow(constants3);
 var openHistory = (path2) => openNoFollow(path2, READ_FLAGS);
+var CI_PREVIEWS_MAX = 16;
+var CI_PREVIEW_TTL_MS = 10 * 6e4;
+function ciDigest(rule, lines) {
+  return b64u.encode(sha2562(canonBytes({ rule, lines })));
+}
 var Request3 = external_exports.object({ v: external_exports.literal(EVENTS_VERSION), id: external_exports.string().min(1).max(200), op: external_exports.string(), args: external_exports.record(external_exports.string(), external_exports.unknown()).optional() });
 var To = external_exports.union([external_exports.string().min(1), external_exports.array(external_exports.string().min(1)).min(1)]);
 var Args = {
@@ -133182,6 +133706,24 @@ var Args = {
   resume: external_exports.object({ peer: external_exports.string(), code: external_exports.string().regex(CODE_RE).optional() }),
   invite: external_exports.object({ exp: external_exports.number().int().min(6e4).max(LIMITS.inviteMaxTtlMs).optional(), own: external_exports.boolean().optional() }),
   admit: external_exports.object({ device: external_exports.string(), code: external_exports.string().min(1).max(64) }),
+  // CI rules (SPEC section 18): the person's, as `wim ci` is. `ci-preview` builds a rule from the
+  // fields `wim ci allow` takes (or from an unapproved rule, `from`), and says what allowing it
+  // means; `ci-allow` allows exactly that rule, bound to that text by `digest`.
+  "ci-list": external_exports.object({}),
+  "ci-preview": external_exports.object({
+    via: external_exports.enum(["github", "gitlab"]).optional(),
+    repo: external_exports.string().min(1).max(600).optional(),
+    ref: external_exports.string().min(1).max(400).optional(),
+    tag: external_exports.string().min(1).max(400).optional(),
+    workflow: external_exports.string().min(1).max(220).optional(),
+    events: external_exports.array(external_exports.string().min(1).max(64)).min(1).max(16).optional(),
+    environment: external_exports.string().min(1).max(255).optional(),
+    hold: external_exports.boolean().optional(),
+    unprotected: external_exports.boolean().optional(),
+    from: external_exports.string().optional()
+  }),
+  "ci-allow": external_exports.object({ rule: external_exports.record(external_exports.string(), external_exports.unknown()), digest: external_exports.string().regex(/^[A-Za-z0-9_-]{43}$/), code: external_exports.string().regex(CODE_RE).optional() }),
+  "ci-remove": external_exports.object({ id: external_exports.string(), code: external_exports.string().regex(CODE_RE).optional() }),
   "forget-session": external_exports.object({ address: external_exports.string().min(1).max(200) }),
   "forget-device": external_exports.object({ device: external_exports.string().min(1).max(200) }),
   unforget: external_exports.object({ address: external_exports.string().min(1).max(200).optional(), device: external_exports.string().min(1).max(200).optional() })
@@ -133300,6 +133842,32 @@ async function runEvents(d5) {
     if (verdict !== "resume" && !ids.some((id3) => held3.has(id3))) throw new RequestError("not_found", `no held message ${ids[0]}`);
     const shown3 = code2 ?? decisionCode();
     return ask3(() => decisionsFor((chunk) => decide2({ mesh: s3.config.mesh, verdict, ids: chunk, code: shown3, ...peer === void 0 ? {} : { peer } }, stopping.signal), ids));
+  }
+  const previews = /* @__PURE__ */ new Map();
+  function ciSigner(ask3) {
+    if (d5.device.keyring.kind !== "signer") return void 0;
+    const change = d5.ciChange;
+    if (change === void 0) throw new RequestError("needs_signer", `${CI_NEEDS_SIGNER}, and this process cannot ask it`);
+    return (req) => ask3(() => change(req, stopping.signal));
+  }
+  async function previewRule(i6, signer) {
+    if (i6.from !== void 0) {
+      const was = signer && isCiRuleId(i6.from) ? (await rulesNow(d5.mesh, d5.device)).unsigned.find((r6) => r6.id === i6.from) : void 0;
+      if (was === void 0) throw new RequestError("not_found", "no CI rule waiting for the signer's approval has that id");
+      const { pins: _pins, ...terms } = was;
+      return checkRule({ ...terms, id: ulid3(d5.now()) });
+    }
+    if (i6.via === void 0 || i6.repo === void 0) throw new RequestError("input", "ci-preview takes via and repo, or from");
+    const flags = /* @__PURE__ */ new Map();
+    for (const k5 of ["ref", "tag", "workflow", "environment"]) if (i6[k5] !== void 0) flags.set(k5, i6[k5]);
+    if (i6.events !== void 0) flags.set("event", i6.events.join(","));
+    if (i6.hold === true) flags.set("hold", true);
+    if (i6.unprotected === true) flags.set("unprotected", true);
+    try {
+      return ruleOf(i6.via, i6.repo, flags, d5.now());
+    } catch (e6) {
+      throw new RequestError("input", e6.message);
+    }
   }
   async function decideOne2(id3, verdict, decision) {
     const mine = await s3.held.get(id3) !== void 0;
@@ -133565,6 +134133,52 @@ async function runEvents(d5) {
         }
         return { released };
       }
+      case "ci-list": {
+        personOnly2(d5.agent, "listing the CI rules");
+        const file2 = await readCiRulesFile(d5.mesh.ciRulesPath);
+        const signer = d5.device.keyring.kind === "signer";
+        const h6 = honouredRules(file2, { signer, signPub: d5.device.keyring.signPub, device: d5.device.id, mesh: s3.config.mesh });
+        const rules = allRules(file2).map((r6) => ({ id: r6.id, via: r6.via, repo: r6.repo, ref: r6.ref, line: ruleLine(r6), honoured: h6.honoured.includes(r6) }));
+        return { signer, rules, ...h6.why === void 0 ? {} : { why: h6.why }, recipient: (await recipient(d5.mesh, d5.device)).code };
+      }
+      case "ci-preview": {
+        personOnly2(d5.agent, "allowing a CI sender");
+        const signer = d5.device.keyring.kind === "signer";
+        const base2 = await previewRule(a5, signer);
+        const now = await rulesNow(d5.mesh, d5.device);
+        try {
+          roomFor(countedRules(now, signer), base2);
+        } catch (e6) {
+          throw new RequestError("refused", e6.message);
+        }
+        const pins = await publicIds(d5.fetch, base2.via, base2.repo);
+        const patterns = base2.via === "github" && isCiRefPattern(base2.ref) ? await relayTakesPatterns(d5.mesh, d5.fetch) : "yes";
+        const lines2 = allowLines(base2, pins, patterns);
+        const rule = checkRule({ ...base2, ...pins === void 0 ? {} : { pins } });
+        const digest2 = ciDigest(rule, lines2);
+        previews.set(digest2, { rule, at: d5.now() });
+        if (previews.size > CI_PREVIEWS_MAX) previews.delete(previews.keys().next().value);
+        return { rule, lines: lines2, digest: digest2, signer };
+      }
+      case "ci-allow": {
+        personOnly2(d5.agent, "allowing a CI sender");
+        const i6 = a5;
+        const shown3 = previews.get(i6.digest);
+        if (shown3 === void 0 || d5.now() - shown3.at > CI_PREVIEW_TTL_MS || stableJson(shown3.rule) !== stableJson(i6.rule)) {
+          throw new RequestError("stale", "this is not the rule last shown with that text, or it was shown too long ago: nothing changed; preview it again");
+        }
+        previews.delete(i6.digest);
+        await addRule(d5.mesh, ciSigner(ask3), shown3.rule, () => void 0, i6.code ?? decisionCode());
+        return { id: shown3.rule.id };
+      }
+      case "ci-remove": {
+        personOnly2(d5.agent, "removing a CI rule");
+        const i6 = a5;
+        const rule = isCiRuleId(i6.id) ? (await rulesNow(d5.mesh, d5.device)).all.find((r6) => r6.id === i6.id) : void 0;
+        if (rule === void 0) throw new RequestError("not_found", "no CI rule with that id");
+        await removeRule(d5.mesh, d5.device, ciSigner(ask3), rule, () => void 0, i6.code ?? decisionCode());
+        return { removed: rule.id };
+      }
       case "invite": {
         personOnly2(d5.agent, "inviting a device");
         const i6 = a5;
@@ -133640,6 +134254,9 @@ async function runEvents(d5) {
     device: { name: d5.device.name, id: d5.device.id },
     // Where the device keys are: in this process (`local`), or in the signer (`signer`).
     keys: d5.device.keyring.kind,
+    // The agent variable this process inherited, if any: then every decision of the person's is
+    // refused here, and a UI says so.
+    ...d5.agent === void 0 ? {} : { agent: d5.agent },
     session: s3.address,
     relay: relayHost(s3.config.relay),
     mesh: `${s3.config.mesh.slice(0, 4)}\u2026`
@@ -136564,80 +137181,12 @@ async function loadNotifier(home2, now = Date.now) {
   return new CommandNotifier(raw.command, raw.minIntervalMs ?? 6e4, now);
 }
 
-// src/relayinfo.ts
-import { request } from "node:https";
-import { isIP as isIP5 } from "node:net";
-import * as tls2 from "node:tls";
-import { urlToHttpOptions } from "node:url";
-var InfoSchema = relayInfoSchema;
-var INFO_MAX_BYTES = 16 * 1024;
-function infoUrl(relay) {
-  return `${relay.replace(/^ws/, "http")}/v1/info`;
-}
-function pinnedFetcher(pin, connect3 = tls2.connect) {
-  return (url2, init3) => new Promise((resolve6, reject) => {
-    const target = urlToHttpOptions(new URL(url2));
-    const servername = isIP5(target.hostname) === 0 ? target.hostname : "";
-    const options = { ...target, servername, headers: init3.headers, signal: init3.signal, createConnection: pinnedConnect(pin, connect3) };
-    const req = request(
-      options,
-      (res) => {
-        const chunks = [];
-        let size = 0;
-        res.on("data", (chunk) => {
-          chunks.push(chunk);
-          size += chunk.length;
-          if (size > INFO_MAX_BYTES) {
-            reject(new Error("the info answer is too large"));
-            res.destroy();
-          }
-        });
-        res.on("close", () => resolve6({ status: res.statusCode, text: async () => Buffer.concat(chunks).toString("utf8") }));
-      }
-    );
-    req.on("error", reject);
-    req.end();
-  });
-}
-async function fetchRelayInfo(relay, fetcher, opts = {}) {
-  if (!isRelayUrl(relay)) return void 0;
-  const get2 = opts.tlsPin === void 0 ? fetcher : pinnedFetcher(opts.tlsPin);
-  try {
-    const res = await get2(infoUrl(relay), { signal: AbortSignal.timeout(opts.timeoutMs ?? 5e3), redirect: "error", headers: { accept: "application/json" } });
-    if (res.status !== 200) return void 0;
-    const body2 = await res.text();
-    if (body2.length > INFO_MAX_BYTES) return void 0;
-    const parsed2 = InfoSchema.safeParse(JSON.parse(body2));
-    return parsed2.success ? parsed2.data : void 0;
-  } catch {
-    return void 0;
-  }
-}
-var MiB2 = 1024 * 1024;
-function bytes(n3) {
-  return n3 % MiB2 === 0 ? `${n3 / MiB2} MiB` : `${n3} bytes`;
-}
-function describeInfo(info2) {
-  const mode = { open: "creates meshes for anyone", key: "creates meshes only with an operator key", closed: "is not accepting new meshes" }[info2.create];
-  const l3 = info2.limits;
-  const limits = [
-    l3.max_meshes === null ? "no cap on the number of meshes" : `at most ${l3.max_meshes} meshes`,
-    l3.idle_mesh_days === null ? "idle meshes are kept" : `a mesh idle for ${l3.idle_mesh_days} days may be removed`,
-    `${bytes(l3.blob_bytes_per_mesh_per_day)} of files per mesh per day`
-  ];
-  return [
-    `the relay ${mode}`,
-    `relay limits: ${limits.join("; ")}`,
-    ...info2.offer === null ? [] : [`relay offer (the relay's own words, not checked): "${relayText(info2.offer)}"`]
-  ];
-}
-
 // src/agentcli.ts
 import { spawn as nodeSpawn2 } from "node:child_process";
 import { join as join25 } from "node:path";
 
 // src/agent.ts
-import { createPrivateKey, sign as edSign2 } from "node:crypto";
+import { createPrivateKey, sign as edSign3 } from "node:crypto";
 import { promises as fs13 } from "node:fs";
 import { createConnection as createConnection3, createServer as createServer4 } from "node:net";
 var AgentError = class extends Error {
@@ -136715,9 +137264,14 @@ var ARGS = {
   adopt: external_exports.strictObject({ prekey: prekeySchema, secret: bytes2(32) }),
   decide: external_exports.strictObject({
     mesh: boxArgs.mesh,
-    verdict: external_exports.enum(["approve", "refuse", "resume"]),
+    // `ci-allow` and `ci-remove` change this device's CI rules: no held ids, a rule or a rule id.
+    verdict: external_exports.enum(["approve", "refuse", "resume", "ci-allow", "ci-remove"]),
     ids: external_exports.array(external_exports.string().refine(isUlid, "expected a held id")).max(MAX_DECISION_IDS),
     peer: external_exports.string().min(1).max(200).optional(),
+    rule: external_exports.record(external_exports.string(), external_exports.unknown()).optional(),
+    ruleId: external_exports.string().refine(isUlid, "expected a rule id").optional(),
+    // An approve that also pins the ids its CI notices carry into their rules (`wim held approve`).
+    pin: external_exports.literal(true).optional(),
     code: external_exports.string().regex(CODE_RE, "expected the six-digit code the asking process shows")
   }),
   lock: external_exports.strictObject({}),
@@ -136797,7 +137351,7 @@ var Signer = class {
     const key3 = runKey();
     const now = this.o.now();
     const body2 = { pub: b64u.encode(key3.pub), locked, issued: now, expires: now + RUN_LIFETIME_MS, pid: this.o.pid };
-    this.run = { privateKey: key3.privateKey, body: body2, sig: b64u.encode(edSign2(null, certBytes(body2), signKey)) };
+    this.run = { privateKey: key3.privateKey, body: body2, sig: b64u.encode(edSign3(null, certBytes(body2), signKey)) };
   }
   /**
    * An unlocked signer issues a new run key when its certificate is half spent, or was issued
@@ -136885,6 +137439,7 @@ var Signer = class {
     if (wait > 0) throw new AgentError("refused", `you declined a decision in the signer just now: it takes the next one in ${Math.ceil(wait / 1e3)} s`);
     this.deciding = true;
     try {
+      if (req.verdict === "ci-allow" || req.verdict === "ci-remove") return await this.ciChange(req, desk2, gone);
       const peer = req.verdict === "resume" ? await this.resumed(desk2, req.mesh, req.peer) : void 0;
       const items = (await desk2.read(req.mesh, req.ids)).filter((c5) => req.ids.includes(c5.item.id) && heldItemSchema.safeParse(c5.item).success);
       const shown3 = /* @__PURE__ */ new Map();
@@ -136904,18 +137459,115 @@ var Signer = class {
       }
       if (signed.length > MAX_DECISION_ITEMS) throw new AgentError("refused", `these ids are held in ${signed.length} copies, more than one decision takes (${MAX_DECISION_ITEMS}): ask for fewer at once`);
       if (items.length === 0 && req.verdict !== "resume") throw new AgentError("refused", "none of these ids is held on this device");
-      const yes4 = await desk2.confirm(decisionView(req, items, peer), gone);
-      if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
-      this.declined = yes4 ? { until: 0, ms: 0 } : this.nextBackoff();
-      if (!yes4) throw new AgentError("refused", "you declined it in the signer: nothing changed");
-      const signKey = this.signKey;
-      if (signKey === void 0) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
+      const pins = req.verdict === "approve" && req.pin === true ? await this.pinsOf(desk2, req.mesh, items) : void 0;
+      const verdict = req.verdict;
+      const signKey = await this.ask(desk2, [...decisionView({ ...req, verdict }, items, peer), ...pins?.lines ?? []], gone);
       const at = this.o.now();
-      const body2 = { v: 1, device: this.file.id, mesh: req.mesh, verdict: req.verdict, ...req.peer === void 0 ? {} : { peer: req.peer }, items: signed, at, n: ulid3(at) };
-      return { decision: signDecision(body2, signKey) };
+      const body2 = { v: 1, device: this.file.id, mesh: req.mesh, verdict, ...req.peer === void 0 ? {} : { peer: req.peer }, items: signed, at, n: ulid3(at) };
+      return { decision: signDecision(body2, signKey), ...pins === void 0 ? {} : { rules: this.signRules(pins.base, pins.rules, req.mesh, at) } };
     } finally {
       this.deciding = false;
     }
+  }
+  /**
+   * Asks the person, then hands back the key to sign with: throws when they declined (the next ask
+   * then waits a while), when the asker went away, or when the signer was locked meanwhile.
+   */
+  async ask(desk2, lines, gone) {
+    const yes4 = await desk2.confirm(lines, gone);
+    if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
+    this.declined = yes4 ? { until: 0, ms: 0 } : this.nextBackoff();
+    if (!yes4) throw new AgentError("refused", "you declined it in the signer: nothing changed");
+    const signKey = this.signKey;
+    if (signKey === void 0) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
+    return signKey;
+  }
+  /** The mesh's CI rules as the signer reads them itself: its signed set, the rest, and the text's digest. */
+  async rulesBase(desk2, mesh) {
+    const text2 = await desk2.rules(mesh);
+    const digest2 = rulesTextDigest(text2);
+    try {
+      return { ...signedBase(parseCiRulesFile("ci-rules.json", text2), { signPub: b64u.decode(this.file.signPub), device: this.file.id, mesh }), digest: digest2, damaged: false };
+    } catch {
+      return { signed: [], unsigned: [], digest: digest2, damaged: true };
+    }
+  }
+  /** A signed rule set and the file it goes in, to be written only over the text read (`base`). */
+  signRules(base2, rules, mesh, at) {
+    const signed = signCiRules({ device: this.file.id, mesh, at, n: ulid3(at), rules }, this.signKey);
+    return { file: nextSignedFile(signed, base2.unsigned), base: base2.digest };
+  }
+  /**
+   * For an approve that pins (`pin`): the signed rules with the ids pinned that the held CI notices
+   * among `items` carry, and what the person is shown of it. Refused when none pins anything, when a
+   * notice's rule is not in the signed set (a session here would not have taken it under that
+   * rule), or is pinned to other ids.
+   */
+  async pinsOf(desk2, mesh, items) {
+    const pinning = items.filter((c5) => c5.item.ci?.pins !== void 0);
+    if (pinning.length === 0) throw new AgentError("refused", "none of these held messages pins a CI rule's ids: nothing was signed");
+    const base2 = await this.rulesBase(desk2, mesh);
+    let rules = base2.signed;
+    const lines = [];
+    for (const { item } of pinning) {
+      const ci = item.ci;
+      try {
+        rules = pinRule(rules, ci.rule, ci.pins);
+      } catch (e6) {
+        throw new AgentError("refused", `held CI notice ${item.id}: ${e6.message}: nothing was signed`);
+      }
+      const rule = rules.find((r6) => r6.id === ci.rule);
+      lines.push(`Approving ${item.id} also pins the repository ids of this CI rule, so only that repository can send under it from then on:`, `  ${sanitizeForDisplay(ruleLine(rule))}`);
+    }
+    return { base: base2, rules, lines };
+  }
+  /**
+   * A change to the device's CI rules (`ci-allow`, `ci-remove`), signed only once the person
+   * confirmed it here: the signer reads the rules file itself, starts from the rules it signed
+   * before (none when the file is unsigned or its signature fails), and shows the rule in its own
+   * words, never text the asking process sent. Rules the file holds unsigned stay unsigned unless
+   * the one allowed has their terms (the person approves it again).
+   */
+  async ciChange(req, desk2, gone) {
+    const base2 = await this.rulesBase(desk2, req.mesh);
+    const head = [
+      "worldinmotion signer: a process on this computer asks you to change this device's CI rules.",
+      `Code ${req.code}: confirm only if you just asked for this yourself (wim ci, VS Code) and it showed you this code. If not, choose Cancel.`
+    ];
+    let rules;
+    let lines;
+    if (req.verdict === "ci-allow") {
+      if (req.rule === void 0) throw new AgentError("bad_request", "decide: a ci-allow names its rule");
+      let rule;
+      try {
+        rule = checkRule(req.rule);
+      } catch (e6) {
+        throw new AgentError("bad_request", `decide: ${e6.message}`);
+      }
+      if (base2.signed.length >= CI_RULES_MAX) throw new AgentError("refused", `this device already has ${CI_RULES_MAX} CI rules you approved: remove one first`);
+      if (base2.signed.some((r6) => ruleKey(r6) === ruleKey(rule))) throw new AgentError("refused", "this CI rule is already allowed: nothing to sign");
+      const again = base2.unsigned.some((r6) => ruleKey(r6) === ruleKey(rule));
+      const others = base2.unsigned.filter((r6) => ruleKey(r6) !== ruleKey(rule)).length;
+      rules = [...base2.signed, rule];
+      lines = [
+        ...head,
+        again ? "Approve again a CI rule that is in the file without your approval here, so sessions honour it:" : "Allow CI notices to this device under this rule:",
+        `  ${sanitizeForDisplay(ruleLine(rule))}`,
+        "Then any job that matches it (and anything that job runs) can send your sessions information-only notices. They never assign work and never wake a session.",
+        ...patternLines(rule),
+        ...rule.via === "github" && rule.events?.some((e6) => e6 === "pull_request_target" || e6 === "workflow_run") === true ? ["This rule names pull_request_target or workflow_run: a pull request from a fork can steer those runs."] : [],
+        ...base2.damaged ? ["The CI rules file is damaged: confirming replaces it with the rules you approved here."] : [],
+        ...others === 0 ? [] : [`${others} other CI ${others === 1 ? "rule is" : "rules are"} in the file without your approval here: ${others === 1 ? "it stays" : "they stay"} unused, and this does not approve ${others === 1 ? "it" : "them"}.`],
+        `mesh ${req.mesh}`
+      ];
+    } else {
+      const rule = base2.signed.find((r6) => r6.id === req.ruleId);
+      if (rule === void 0) throw new AgentError("refused", "no CI rule you approved here has that id: nothing to sign");
+      rules = base2.signed.filter((r6) => r6.id !== req.ruleId);
+      lines = [...head, "Remove this CI rule:", `  ${sanitizeForDisplay(ruleLine(rule))}`, "Its notices are dropped from now on; held ones stay held.", `mesh ${req.mesh}`];
+    }
+    await this.ask(desk2, lines, gone);
+    return { rules: this.signRules(base2, rules, req.mesh, this.o.now()) };
   }
   /** The wait after one more decline: firstMs, then doubling, at most maxMs. */
   nextBackoff() {
@@ -136945,7 +137597,7 @@ var Signer = class {
     const mine = ephemeral();
     const transcript = helloTranscript(nonce, clientPub, mine.pub, info2);
     const channel = channelFor("signer", mine.privateKey, clientPub, transcript);
-    return { ...info2, epub: b64u.encode(mine.pub), cert: { ...this.run.body, sig: this.run.sig }, proof: b64u.encode(edSign2(null, transcript, this.run.privateKey)), [CHANNEL]: channel };
+    return { ...info2, epub: b64u.encode(mine.pub), cert: { ...this.run.body, sig: this.run.sig }, proof: b64u.encode(edSign3(null, transcript, this.run.privateKey)), [CHANNEL]: channel };
   }
   keyOp(op2, a5, k5, signKey, entry) {
     const me = this.file.id;
@@ -136968,7 +137620,7 @@ var Signer = class {
         const { sig: _sig, ...rest } = obj;
         const message4 = Buffer.concat([Buffer.from(`wim/1 ${type}
 `, "utf8"), canonBytes(rest)]);
-        return { sig: b64u.encode(edSign2(null, message4, signKey)) };
+        return { sig: b64u.encode(edSign3(null, message4, signKey)) };
       }
       case "seal": {
         const req = a5;
@@ -137755,6 +138407,7 @@ function desk(ctx) {
     const rows = await listAllHeld(new MeshFiles(ctx.home.meshDir(mesh), fsEnv), fsEnv);
     return rows.filter((r6) => ids.includes(r6.id)).map(({ sid: _sid, session, ...item }) => ({ item, session }));
   };
+  const rules = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).ciRulesPath);
   const device = async (mesh, name) => {
     const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => void 0);
     return book?.current.devices.find((d5) => d5.name === name)?.id;
@@ -137763,6 +138416,7 @@ function desk(ctx) {
   if (agent !== void 0) {
     return {
       read,
+      rules,
       device,
       confirm: {
         cannot: `${agent} was set where this signer started, so it runs in an agent's environment and cannot tell you from the agent: a decision on held messages needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`
@@ -137780,6 +138434,7 @@ function desk(ctx) {
     let stale;
     return {
       read,
+      rules,
       device,
       confirm: async (lines, gone) => {
         await guard(true);
@@ -137798,9 +138453,10 @@ function desk(ctx) {
     };
   }
   const p3 = ctx.io.programs;
-  if (p3 === void 0) return { read, device, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
+  if (p3 === void 0) return { read, rules, device, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
   return {
     read,
+    rules,
     device,
     confirm: async (lines, gone) => {
       await guard(false);
@@ -138067,286 +138723,6 @@ async function storeInKeyring(ctx, o3, file2) {
   ctx.io.out("Stored the passphrase in the keyring.");
 }
 
-// src/cisend.ts
-var GITLAB_TOKEN_VAR = "WIM_CI_ID_TOKEN";
-var RECIPIENT_VAR = "WIM_CI_RECIPIENT";
-var NotSent = class extends Error {
-};
-var notSent = (why) => {
-  throw new NotSent(why);
-};
-var SENT_LINES = {
-  routed: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}, delivered now.` }),
-  queued: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}, queued (it is offline now; kept up to 24 hours).` }),
-  unknown: (to) => ({
-    sent: false,
-    line: `wim ci notify: not delivered: no session named ${to} on that device takes CI notices (it is not running, or its client is too old for CI notices).`
-  }),
-  full: (to) => ({ sent: false, line: `wim ci notify: not delivered: ${to}'s queue of CI notices is full.` }),
-  limited: () => ({ sent: false, line: "wim ci notify: not delivered: too many notices from this repository for now; try again later." })
-};
-function viaOf(req, env4) {
-  const via = req.via ?? (env4["GITHUB_ACTIONS"] === "true" ? "github" : env4["GITLAB_CI"] === "true" ? "gitlab" : void 0);
-  if (via !== "github" && via !== "gitlab") return notSent("not a GitHub Actions or GitLab CI/CD job (pass --via github or --via gitlab)");
-  return via;
-}
-async function githubToken(io, aud) {
-  const url2 = io.env["ACTIONS_ID_TOKEN_REQUEST_URL"];
-  const bearer2 = io.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"];
-  if (url2 === void 0 || url2 === "" || bearer2 === void 0 || bearer2 === "") {
-    return notSent("no ID token: give the job `permissions: id-token: write`");
-  }
-  let target;
-  try {
-    target = new URL(url2);
-  } catch {
-    return notSent("ACTIONS_ID_TOKEN_REQUEST_URL is not a URL");
-  }
-  target.searchParams.set("audience", aud);
-  const res = await io.fetch(target, { headers: { authorization: `bearer ${bearer2}`, accept: "application/json" }, redirect: "error" }).catch(() => notSent("GitHub's ID token service could not be reached"));
-  if (res.status !== 200) return notSent(`GitHub's ID token service answered HTTP ${res.status}`);
-  const body2 = parseJson(await res.text());
-  const value3 = body2.ok ? body2.value?.value : void 0;
-  return typeof value3 === "string" ? value3 : notSent("GitHub's ID token service gave no token");
-}
-async function tokenFor(via, r6, io) {
-  const otk = via === "github" ? ciOneTimeKey() : void 0;
-  const expected = otk === void 0 ? gitlabAudience(r6.mesh, r6.device) : githubAudience(r6.mesh, r6.device, otk.pub);
-  const token = otk === void 0 ? io.env[GITLAB_TOKEN_VAR] ?? "" : await githubToken(io, expected);
-  if (token === "") return notSent(`no ID token in ${GITLAB_TOKEN_VAR}: declare it under the job's id_tokens: with aud ${expected}`);
-  const payload2 = unverifiedPayload(token);
-  if (!payload2.ok) return notSent("the ID token does not parse");
-  const aud = checkSendAudience(payload2.value, expected);
-  if (!aud.ok) {
-    const why = {
-      aud_array: "the ID token has several audiences",
-      not_wim_audience: "the ID token's audience is not one string starting with wimci1.",
-      wrong_audience: "the ID token's audience is for another device or mesh"
-    };
-    return notSent(`${why[aud.reason]}; refusing to send it anywhere`);
-  }
-  return otk === void 0 ? { token } : { token, otk };
-}
-async function post(io, url2, body2) {
-  const res = await io.fetch(url2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body2), redirect: "error" }).catch(() => notSent("the relay could not be reached"));
-  const text2 = await res.text().catch(() => "");
-  if (res.status === 200) {
-    const json4 = parseJson(text2);
-    return json4.ok ? json4.value : notSent("the relay's answer does not parse");
-  }
-  const why = {
-    403: "the relay refused: the device takes no CI notices from this provider (on it, run `wim ci allow`), or the token failed the relay's checks",
-    404: "this relay takes no CI senders (it is older, or its operator has not turned them on)",
-    413: "the relay refused: the request is too large",
-    429: `the relay limited this address; retry after ${res.headers.get("retry-after") ?? "a minute"} s`
-  };
-  return notSent(why[res.status] ?? `the relay answered HTTP ${res.status}`);
-}
-function ciEndpoint(r6) {
-  return `${relayDialUrl(r6.relay, r6.mesh).replace(/^ws/, "http")}/ci`;
-}
-async function send(req, io) {
-  const code2 = parseCiRecipientCode(req.recipient ?? io.env[RECIPIENT_VAR]);
-  if (!code2.ok) return notSent(`the recipient code is missing or not a wimci1_ code (pass --recipient or set ${RECIPIENT_VAR})`);
-  const r6 = code2.value;
-  const to = req.to;
-  if (!isName(to)) return notSent("--to must name the session, 1 to 32 of a-z, 0-9 and -");
-  const text2 = req.text ?? "";
-  if (text2 === "") return notSent("no text");
-  if (!fitsUtf8(text2, LIMITS.ciTextBytes)) return notSent(`the text is over ${LIMITS.ciTextBytes} bytes`);
-  const secrets = findSecrets(text2);
-  if (secrets.length > 0) return notSent(`the text appears to contain a secret (${secrets.join(", ")})`);
-  const via = viaOf(req, io.env);
-  const { token, otk } = await tokenFor(via, r6, io);
-  const url2 = ciEndpoint(r6);
-  const pkAnswer = ciPrekeyAnswerSchema.safeParse(await post(io, url2, { t: "ci.prekey", device: r6.device, via }));
-  if (!pkAnswer.success) return notSent("the relay's prekey answer is malformed");
-  const prekey = verifyCiPrekey(pkAnswer.data.prekey, r6, io.now());
-  if (!prekey.ok) {
-    if (prekey.reason === "expired") return notSent("the device has no usable prekey (it has been offline for more than 48 hours)");
-    return notSent(`the relay's prekey for that device does not verify (${prekey.reason})`);
-  }
-  const { request: request2 } = sealCiNotice({ mesh: r6.mesh, device: r6.device, prekey: prekey.value, to, text: text2, token, via, ...otk === void 0 ? {} : { otk }, at: io.now() });
-  const sent2 = ciSentSchema.safeParse(await post(io, url2, request2));
-  if (!sent2.success || sent2.data.id !== request2.id) return notSent("the relay's answer is malformed");
-  return SENT_LINES[sent2.data.status](to);
-}
-async function ciNotify(req, io) {
-  try {
-    return await send(req, io);
-  } catch (error64) {
-    const why = error64 instanceof NotSent ? error64.message : `an unexpected ${error64.name}`;
-    return { sent: false, line: `wim ci notify: not sent: ${why}.` };
-  }
-}
-
-// src/cicli.ts
-var CI_ACTIONS = ["allow", "list", "remove", "notify"];
-var value = (c5, name) => {
-  const v = c5.flags.get(name);
-  return typeof v === "string" ? v : void 0;
-};
-var on = (c5, name) => c5.flags.get(name) === true;
-async function ciCommand(c5) {
-  const action = c5.positional[0];
-  if (action === "notify") return notify(c5);
-  if (action === "allow") return allow(c5);
-  if (action === "list") return list2(c5);
-  return remove2(c5);
-}
-async function notify(c5) {
-  const text2 = value(c5, "text") ?? (c5.positional.length > 1 ? c5.positional.slice(1).join(" ") : void 0);
-  const req = {
-    ...value(c5, "recipient") === void 0 ? {} : { recipient: value(c5, "recipient") },
-    ...value(c5, "to") === void 0 ? {} : { to: value(c5, "to") },
-    ...text2 === void 0 ? {} : { text: text2 },
-    ...value(c5, "via") === void 0 ? {} : { via: value(c5, "via") }
-  };
-  const out = await ciNotify(req, { env: c5.env, fetch: c5.io.fetch, now: c5.io.now });
-  (out.sent ? c5.io.out : c5.io.err)(out.line);
-  return 0;
-}
-async function recipient(files, device) {
-  const config2 = await files.loadConfig();
-  return { code: ciRecipientCode({ relay: config2.relay, mesh: config2.mesh, sign: b64u.encode(device.keyring.signPub) }), mesh: config2.mesh };
-}
-async function publicIds(fetcher, via, repo) {
-  const url2 = via === "github" ? `https://api.github.com/repos/${repo}` : `https://gitlab.com/api/v4/projects/${encodeURIComponent(repo)}`;
-  try {
-    const res = await fetcher(url2, { headers: { accept: "application/json", "user-agent": "worldinmotion-wim" }, redirect: "error", signal: AbortSignal.timeout(1e4) });
-    if (res.status !== 200) return void 0;
-    const body2 = await res.json();
-    const owner = via === "github" ? body2["owner"] : body2["namespace"];
-    const name = via === "github" ? body2["full_name"] : body2["path_with_namespace"];
-    const ids = [body2["id"], owner?.id];
-    if (typeof name !== "string" || name.toLowerCase() !== repo || !ids.every((n3) => Number.isSafeInteger(n3) && n3 > 0)) return void 0;
-    const [a5, b5] = ids.map(String);
-    return via === "github" ? { repositoryId: a5, ownerId: b5 } : { projectId: a5, namespaceId: b5 };
-  } catch {
-    return void 0;
-  }
-}
-var ALLOW_USAGE = [
-  "usage: wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]",
-  "       wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]",
-  "       a branch, tag or full ref may be a pattern ending in one *, quoted so the shell leaves it alone: --tag 'v*', --ref 'release/*'"
-].join("\n");
-var REF_FLAGS = ["ref", "tag"];
-function refFrom(c5) {
-  const given = REF_FLAGS.filter((f7) => c5.flags.has(f7));
-  if (given.length === 0) throw new SetupError(`--ref or --tag is required
-${ALLOW_USAGE}`);
-  if (given.length > 1) throw new SetupError(`give one of --ref and --tag (for a tag, --tag <name> alone)
-${ALLOW_USAGE}`);
-  const flag3 = given[0];
-  const name = c5.flags.get(flag3);
-  if (name === "" || name.startsWith("-")) throw new SetupError(flag3 === "tag" ? "--tag needs a tag name or a pattern ending in * (quoted: --tag 'v*')" : "--ref needs a branch name, a full ref or a pattern ending in * (quoted: --ref 'release/*')");
-  const ref2 = ruleRef(flag3, name);
-  const why = refRefusal(ref2);
-  if (why !== void 0) throw new SetupError(why);
-  return ref2;
-}
-function ruleFrom(c5) {
-  const [, via, rawRepo] = c5.positional;
-  if (via !== "github" && via !== "gitlab" || rawRepo === void 0 || c5.positional.length > 3) throw new SetupError(ALLOW_USAGE);
-  const repo = rawRepo.toLowerCase();
-  if (!(via === "github" ? GITHUB_REPO : GITLAB_REPO).test(repo)) throw new SetupError(`not a ${via === "github" ? "GitHub owner/repo" : "GitLab group/project"}: ${sanitizeForDisplay(rawRepo)}`);
-  const base2 = {
-    id: ulid3(c5.io.now()),
-    repo,
-    ref: refFrom(c5),
-    ...value(c5, "environment") === void 0 ? {} : { environment: value(c5, "environment") },
-    ...on(c5, "hold") ? { hold: true } : {}
-  };
-  if (via === "gitlab") {
-    if (c5.flags.has("workflow") || c5.flags.has("event")) throw new SetupError("--workflow and --event are for GitHub rules");
-    return checkRule({ ...base2, via, ...on(c5, "unprotected") ? { unprotected: true } : {} });
-  }
-  if (c5.flags.has("unprotected")) throw new SetupError("--unprotected is for GitLab rules");
-  const workflow = value(c5, "workflow");
-  if (workflow === void 0 || !WORKFLOW_FILE.test(workflow)) throw new SetupError(`--workflow must name the workflow file under .github/workflows/ (deploy.yml)
-${ALLOW_USAGE}`);
-  const events2 = value(c5, "event")?.split(",");
-  if (events2 !== void 0 && !events2.every((e6) => EVENT_NAME.test(e6))) throw new SetupError("--event takes GitHub event names, comma-separated (push,workflow_dispatch)");
-  return checkRule({ ...base2, via, workflow, ...events2 === void 0 ? {} : { events: events2 } });
-}
-async function relayTakesPatterns(files, fetcher) {
-  const config2 = await files.loadConfig();
-  const info2 = await fetchRelayInfo(config2.relay, fetcher, { tlsPin: config2.tls });
-  if (info2 === void 0) return "unknown";
-  return info2.ciPatterns === true ? "yes" : "no";
-}
-function capabilityLines(patterns) {
-  const effect = "a relay without them refuses every GitHub notice that only a pattern rule matches, so notices under this rule are refused until the relay is updated. Allowing it saves the rule all the same.";
-  if (patterns === "no") return [`Warning: this device's relay does not say it checks ref patterns (its /v1/info lacks "ciPatterns": true): ${effect}`];
-  if (patterns === "unknown") return [`Warning: whether this device's relay checks ref patterns could not be checked (its /v1/info could not be read): ${effect}`];
-  return [];
-}
-function allowLines(rule, pins, patterns) {
-  const where = isCiRefPattern(rule.ref) ? "on a matching ref" : "on that ref";
-  const who = rule.via === "github" ? `any job of that workflow file ${where}` : `any job of that project ${where}`;
-  return [
-    "Allowing CI notices to this device:",
-    `  ${ruleLine({ ...rule, ...pins === void 0 ? {} : { pins } })}`,
-    `Then ${who} (and anything that job runs) can send your sessions information-only notices. They never assign work and never wake a session.`,
-    pins === void 0 ? "The repository's ids could not be read from the provider's public API (a private repository, or no network): the first matching notice is held for you, showing the ids its token carries, and approving it with `wim held approve <id>` pins them." : "The repository's ids were read from the provider's public API and are pinned: a recycled name cannot send.",
-    ...patternLines(rule),
-    ...capabilityLines(patterns),
-    ...rule.via === "github" && rule.events?.some((e6) => PRIVILEGED_EVENTS.includes(e6)) === true ? ["This rule names pull_request_target or workflow_run: a pull request from a fork can steer those runs."] : [],
-    ...rule.via === "gitlab" ? ["A GitLab token cannot be bound to one notice: anything that can read the job's variables can send one notice as that project until the job times out (set a short timeout:)."] : []
-  ];
-}
-var ruleKey = (r6) => JSON.stringify({ ...r6, id: "", pins: void 0 });
-async function allow(c5) {
-  requirePerson(c5.env, c5.io, `wim ci allow ${c5.positional.slice(1).join(" ")}`);
-  const rule = ruleFrom(c5);
-  const { device, files } = await c5.mesh();
-  const room = (rules) => {
-    if (rules.length >= CI_RULES_MAX) throw new SetupError(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
-    if (rules.some((r6) => ruleKey(r6) === ruleKey(rule))) throw new SetupError("this rule is already allowed (wim ci list)");
-  };
-  room(await loadCiRules(files.ciRulesPath));
-  const pins = await publicIds(c5.io.fetch, rule.via, rule.repo);
-  const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c5.io.fetch) : "yes";
-  if (!await confirmTyped(c5.io, allowLines(rule, pins, patterns), "Allow it?")) return 1;
-  const added = checkRule({ ...rule, ...pins === void 0 ? {} : { pins } });
-  await updateCiRules(files.ciRulesPath, files.env, (rules) => (room(rules), [...rules, added]));
-  const { code: code2, mesh } = await recipient(files, device);
-  c5.io.out("Allowed. Sessions of this device that are running tell the relay now; others when they next start.");
-  c5.io.out(`Recipient code for the job (not a secret): ${code2}`);
-  if (rule.via === "github") {
-    c5.io.out("In the job: `permissions: id-token: write`, then `wim ci notify --recipient <code> --to <session> --text <text>`.");
-  } else {
-    c5.io.out(`In the job: \`id_tokens: { ${GITLAB_TOKEN_VAR}: { aud: ${gitlabAudience(mesh, device.id)} } }\` and a short \`timeout:\`, then \`wim ci notify --recipient <code> --to <session> --text <text>\`.`);
-  }
-  return 0;
-}
-async function list2(c5) {
-  requirePerson(c5.env, c5.io, "wim ci list");
-  const { device, files } = await c5.mesh();
-  const rules = await loadCiRules(files.ciRulesPath);
-  if (rules.length === 0) c5.io.out("No CI rules: this device takes no CI notices.");
-  rules.forEach((r6, i6) => c5.io.out(`${i6 + 1}  ${ruleLine(r6)}`));
-  c5.io.out(`Recipient code (not a secret): ${(await recipient(files, device)).code}`);
-  return 0;
-}
-async function remove2(c5) {
-  requirePerson(c5.env, c5.io, `wim ci remove ${c5.positional.slice(1).join(" ")}`);
-  const n3 = Number(c5.positional[1]);
-  if (!Number.isSafeInteger(n3) || n3 < 1 || c5.positional.length !== 2) throw new SetupError("usage: wim ci remove <n> (the number `wim ci list` shows)");
-  const { files } = await c5.mesh();
-  const rules = await loadCiRules(files.ciRulesPath);
-  const rule = rules[n3 - 1];
-  if (rule === void 0) throw new SetupError(`no CI rule ${n3} (wim ci list)`);
-  if (!await confirmTyped(c5.io, ["Removing this CI rule:", `  ${ruleLine(rule)}`, "Its notices are dropped from now on; held ones stay held."], "Remove it?")) return 1;
-  await updateCiRules(files.ciRulesPath, files.env, (now) => {
-    if (!now.some((r6) => r6.id === rule.id)) throw new SetupError("that CI rule was removed meanwhile; nothing changed (wim ci list)");
-    return now.filter((r6) => r6.id !== rule.id);
-  });
-  c5.io.out("Removed. Sessions of this device that are running tell the relay now; others when they next start.");
-  return 0;
-}
-
 // ../agent/src/config.ts
 var positiveInt4 = external_exports.number().int().positive();
 var DeviceId = external_exports.string().regex(/^[A-Za-z0-9_-]{22}$/, "a 22-character device id from `wim devices`, not a name");
@@ -138453,10 +138829,10 @@ function stripCode(text2, code2) {
   if (!codeMatches(word, code2)) return { ok: false };
   return { ok: true, rest: end2 === -1 ? "" : trimmed.slice(end2).trim() };
 }
-function parseProfile(text2, allowed, fallback2) {
+function parseProfile(text2, allowed2, fallback2) {
   const m4 = /^([^\s:]+):(?:\s+|$)/.exec(text2);
   if (m4 === null || !PROFILE_NAME.test(m4[1])) return { ok: true, profile: fallback2, task: text2 };
-  if (!allowed.includes(m4[1])) return { ok: false };
+  if (!allowed2.includes(m4[1])) return { ok: false };
   return { ok: true, profile: m4[1], task: text2.slice(m4[0].length) };
 }
 
@@ -149803,9 +150179,9 @@ function ciStep(run2) {
         throw new NotOffered(run2.info.ci === true ? "a live relay checks real CI tokens; the test issuer exists only in the sandbox" : "this relay takes no CI notices (its /v1/info has no ci: true)");
       }
       const B = run2.dev("test-b");
-      const allowed = await run2.ok(B, ["ci", "allow", "github", CI_REPO, "--ref", "main", "--workflow", "notify.yml"], ["y"]);
-      need(allowed.includes("could not be read from the provider's public API"), "the rule was pinned before any notice");
-      const code2 = grab(allowed, /Recipient code for the job \(not a secret\): (wimci1_\S+)/, "recipient code");
+      const allowed2 = await run2.ok(B, ["ci", "allow", "github", CI_REPO, "--ref", "main", "--workflow", "notify.yml"], ["y"]);
+      need(allowed2.includes("could not be read from the provider's public API"), "the rule was pinned before any notice");
+      const code2 = grab(allowed2, /Recipient code for the job \(not a secret\): (wimci1_\S+)/, "recipient code");
       const deploys = await run2.session(B, "deploys");
       const job = await run2.device("ci-job", false);
       const tokens = (async (input2, init3) => {
@@ -150130,10 +150506,10 @@ function boundary(a5, optional2) {
   return optional2 || BOOLEAN_FLAGS.has(name) || VALUE_FLAGS.has(name);
 }
 function unknownFlag(command5, flags) {
-  const allowed = [...COMMON_FLAGS, ...command5 === void 0 ? [] : COMMAND_FLAGS[command5] ?? []];
-  const bad = [...flags.keys()].find((f7) => !allowed.includes(f7));
+  const allowed2 = [...COMMON_FLAGS, ...command5 === void 0 ? [] : COMMAND_FLAGS[command5] ?? []];
+  const bad = [...flags.keys()].find((f7) => !allowed2.includes(f7));
   if (bad === void 0) return void 0;
-  const near = allowed.filter((f7) => distance(f7, bad) <= 2).sort((x2, y) => distance(x2, bad) - distance(y, bad))[0];
+  const near = allowed2.filter((f7) => distance(f7, bad) <= 2).sort((x2, y) => distance(x2, bad) - distance(y, bad))[0];
   const where = command5 === void 0 ? "" : ` for wim ${command5}`;
   return `unknown flag --${sanitizeForDisplay(bad)}${where}${near === void 0 ? "" : ` (did you mean --${near}?)`}`;
 }
@@ -150178,7 +150554,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]
   wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]
   wim ci allow ... --tag 'v*' | --ref 'release/*': a pattern, one * at the end, quoted
-  wim ci list | wim ci remove <n>
+  wim ci list | wim ci remove <n> | wim ci approve <n> (with the signer: approve again a rule it has not approved)
   wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
   wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
   wim alerts test [--url http://${DEFAULT_LISTEN}] [--token-env WIM_ALERTS_TOKEN]
@@ -150483,7 +150859,7 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
       case "run":
         return await hosted(ctx);
       case "ci":
-        if (CI_ACTIONS.includes(rest[0] ?? "")) return await ciCommand({ env: env4, io, positional: rest, flags: args.flags, mesh: () => ctx.mesh() });
+        if (CI_ACTIONS.includes(rest[0] ?? "")) return await ciCommand({ env: env4, io, positional: rest, flags: args.flags, mesh: () => ctx.mesh(), signer: () => signerRef(ctx) });
         return await service(ctx, command5);
       case "bot":
       case "a2a":
@@ -150580,8 +150956,8 @@ async function crashReports(ctx, crash) {
   } else {
     ctx.io.out(`Crash reports are ${await readConsent(file2) === "on" ? "on" : "off"}.`);
   }
-  const allowed = await crash.allowed();
-  if (!allowed.ok && allowed.why === "no-address") ctx.io.out("This build of wim sends none: it runs from source, and only the bundled builds (npm, the GitHub release, the VS Code extension, the Claude Code plugin) carry the address reports go to.");
+  const allowed2 = await crash.allowed();
+  if (!allowed2.ok && allowed2.why === "no-address") ctx.io.out("This build of wim sends none: it runs from source, and only the bundled builds (npm, the GitHub release, the VS Code extension, the Claude Code plugin) carry the address reports go to.");
   const off = forcedOff(ctx.env);
   if (off !== void 0) ctx.io.out(`${off} is set, so none are sent from here.`);
   return 0;
@@ -151538,8 +151914,10 @@ async function events(ctx) {
   const o3 = await ctx.sessionOptions(name, isName(envKind) ? envKind : "vscode", true);
   const s3 = await MeshSession.open({ ...o3, sessionKey: `events:${name}` });
   try {
-    const decide2 = decider({ root: ctx.home.root, env: ctx.home.env, signPub: o3.device.keyring.signPub });
-    await runEvents({ session: s3, mesh: o3.mesh, env: ctx.fsEnv, device: o3.device, version: VERSION2, write: ctx.io.out, input: ctx.io.stdin, signal: ctx.io.signal, now: ctx.io.now, decide: decide2, ...agent === void 0 ? {} : { agent } });
+    const signer = { root: ctx.home.root, env: ctx.home.env, signPub: o3.device.keyring.signPub };
+    const decide2 = decider(signer);
+    const ciChange = (req, stop) => requestCiChange(signer, req, stop);
+    await runEvents({ session: s3, mesh: o3.mesh, env: ctx.fsEnv, device: o3.device, version: VERSION2, write: ctx.io.out, input: ctx.io.stdin, signal: ctx.io.signal, now: ctx.io.now, decide: decide2, ciChange, fetch: ctx.io.fetch, ...agent === void 0 ? {} : { agent } });
     return 0;
   } finally {
     await s3.stop();
@@ -151654,6 +152032,11 @@ async function held(ctx) {
   }
   throw new SetupError(`unknown held action ${action}`);
 }
+async function signerRef(ctx) {
+  const file2 = await ctx.home.readKeyFile();
+  if (file2 === void 0 || "plain" in file2) return void 0;
+  return { root: ctx.home.root, env: ctx.home.env, signPub: b64u.decode(file2.sealed.signPub) };
+}
 async function signerDecision(ctx, files, req) {
   const file2 = await ctx.home.readKeyFile();
   if (file2 === void 0 || "plain" in file2) return void 0;
@@ -151688,6 +152071,18 @@ async function decideOne(ctx, files, action, arg, all) {
   const resumable = action === "approve" && rows[0].reason === "breaker" && rows[0].ci === void 0;
   if (resumable) return approveOrResume(ctx, files, rows, all, details, question);
   if (!await confirmed(ctx, details, question)) return 1;
+  const signer = pins === void 0 ? void 0 : await signerRef(ctx);
+  if (signer !== void 0) {
+    const code2 = decisionCode();
+    ctx.io.out("Confirm it in the signer too: its dialog, or the terminal it runs in.");
+    ctx.io.out(`The signer shows the code ${code2}: confirm only if it does.`);
+    const { decision: decision2, rules: rules2 } = await requestPinning(signer, { mesh: (await files.loadConfig()).mesh, verdict: "approve", ids: [arg], code: code2 });
+    await updateCiRulesFile(files.ciRulesPath, files.env, (_file2, text2) => signedChange(text2, rules2));
+    const n4 = await decideHeld(files, arg, action, ctx.fsEnv, ctx.io.now, void 0, decision2);
+    if (n4 === 0) throw new SetupError(`no held message ${arg}`);
+    ctx.io.out(`Approved ${arg}.`);
+    return 0;
+  }
   const decision = decisionFor(await signerDecision(ctx, files, { verdict: action, ids: [arg] }), arg);
   if (pins !== void 0) await updateCiRules(files.ciRulesPath, files.env, (now) => pinRule(now, rows[0].ci.rule, pins));
   const n3 = await decideHeld(files, arg, action, ctx.fsEnv, ctx.io.now, void 0, decision);

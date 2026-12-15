@@ -1891,13 +1891,38 @@ until the hour rolls over. A rule keeps at most 5 held notices while it is unpin
 holds every notice; past that a notice is dropped and logged, so no repository can fill the held
 list.
 
-**Who changes rules.** Only the person, at the client's own command line, under the rule of
-section 5 for confirmations (an interactive terminal with no agent's variables, and a typed yes).
-No tool, MCP call, message or local UI request can add a rule. The rules are a file under the OS
-user (`ci-rules.json`), as the policy is, so a process of that user, or an agent allowed to write
-files, can change them (SECURITY-MODEL section 9). A change re-reads the file under a lock after
-the confirmation, so two commands never write back each other's stale copy. Approving a held
-notice that pins a rule shows every other notice held under that rule with the ids it carries.
+**Who changes rules.** Only the person: at the client's own command line, under the rule of
+section 5 for confirmations (an interactive terminal with no agent's variables, and a typed yes),
+or in a local UI through the events process's `ci-preview` and `ci-allow`, which take back only
+the rule whose text the person was shown (docs/events.md), and `ci-remove`. No tool, MCP call or
+message can add a rule, and an events process with an agent's variables refuses all four `ci-*`
+requests. The rules are a file under the OS user (`ci-rules.json`), as the policy is. A change
+re-reads the file under a lock after the confirmation, so two commands never write back each
+other's stale copy. Approving a held notice that pins a rule shows every other notice held under
+that rule with the ids it carries.
+
+**The rules file.** `ci-rules.json`, beside the mesh's `mesh.json`, is one of two versions:
+
+```
+{ "v": 1, "rules": [ <rule>, ... ] }
+{ "v": 2, "rules": [ <rule>, ... ], "signed": { "device": "<device id>", "mesh": "<mesh id>", "at": <ms>, "n": "<ULID>", "sig": "<b64u Ed25519>" }, "unsigned"?: [ <rule>, ... ] }
+```
+
+`sig` is the device key's signature over the bytes of `wim-agent/2 ci-rules\n` followed by
+`canon({ "device", "mesh", "at", "n", "rules" })` (section 2), a label no other signature uses.
+A device without the signer (its key file in the clear) writes version 1 and honours every rule
+of either version: a version 2 file's signature is not checked there, and its next change writes
+version 1 with all its rules. A device whose keys are in the signer honours only the `rules` of a
+version 2 file whose signature verifies under its own key for this device and mesh. Its signer
+signs a new set only after the person confirmed the change in the signer's own terminal or
+dialog: allowing a rule, removing one it signed, or approving a held notice that pins a rule's
+ids. Rules it does not honour (a version 1 file's, a version 2 file's `unsigned`, or every rule of
+a file whose signature fails) are listed, marked as not honoured, and kept in `unsigned` when the
+signer writes; `wim ci approve <n>` (or Approve Again in a UI) asks the signer to approve one
+again, with its ids read again, and `wim ci remove <n>` drops one without asking it. A session
+logs once that rules are not honoured, and tells the relay no tag for them. A client from before
+2.0 reads a version 2 file as not a valid rules file: its sessions log that and take no CI notice
+until it is upgraded, and its `wim ci` commands stop with the same error (fail closed).
 
 **What GitLab cannot have.** Anything that can read a GitLab job's variables (every line of its
 script and every dependency it runs) can send one notice as that project until the job times out,

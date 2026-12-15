@@ -2,29 +2,40 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// `wim ci allow|list|remove|notify` (SPEC section 18). The first three are the person's alone:
+// `wim ci allow|list|remove|approve|notify` (SPEC section 18). All but `notify` are the person's:
 // the same guard as `wim devices trust` (an interactive terminal, no agent's variables, a typed
-// yes), and no MCP tool, message or local UI request reaches them. `notify` is the CI job's side.
+// yes), and no MCP tool or message reaches them. With the device keys in the signer, a change is
+// also confirmed in the signer's own terminal or dialog, which signs the rules (cirules.ts).
+// `notify` is the CI job's side.
 
 import { b64u, ciRecipientCode, gitlabAudience, isCiRefPattern, sanitizeForDisplay, ulid } from "@worldinmotion/protocol";
+import type { AgentEnv } from "./agentpath.ts";
 import {
+  allRules,
   checkRule,
   CI_RULES_MAX,
   EVENT_NAME,
   GITHUB_REPO,
   GITLAB_REPO,
-  loadCiRules,
+  honouredRules,
   patternLines,
   PRIVILEGED_EVENTS,
+  readCiRulesFile,
   refRefusal,
+  ruleKey,
   ruleLine,
   ruleRef,
+  signedBase,
+  signedChange,
   updateCiRules,
+  updateCiRulesFile,
+  withoutUnsigned,
   WORKFLOW_FILE,
   type CiPins,
   type CiRule,
   type RefFlag,
 } from "./cirules.ts";
+import { decisionCode, requestCiChange, type CiChangeRequest, type SignedRules } from "./decisions.ts";
 import { ciNotify, GITLAB_TOKEN_VAR } from "./cisend.ts";
 import { SetupError } from "./errors.ts";
 import type { Device } from "./home.ts";
@@ -33,7 +44,7 @@ import { fetchRelayInfo } from "./relayinfo.ts";
 import { confirmTyped, requirePerson } from "./secretout.ts";
 
 /** The subcommands; any other first word is still the polling watcher's config path (`wim ci <config.json>`). */
-export const CI_ACTIONS: readonly string[] = ["allow", "list", "remove", "notify"];
+export const CI_ACTIONS: readonly string[] = ["allow", "list", "remove", "approve", "notify"];
 
 export type CiCliIO = {
   out: (line: string) => void;
@@ -51,7 +62,12 @@ export type CiCli = {
   positional: readonly string[];
   flags: ReadonlyMap<string, string | true>;
   mesh: () => Promise<{ device: Device; files: MeshFiles }>;
+  /** This device's signer, when its keys are in it (an encrypted key file); undefined when they are not. */
+  signer: () => Promise<SignerRef | undefined>;
 };
+
+/** Where to reach this device's signer, and the key it must prove. */
+export type SignerRef = { root: string; env: AgentEnv; signPub: Uint8Array };
 
 const value = (c: CiCli, name: string): string | undefined => {
   const v = c.flags.get(name);
@@ -65,6 +81,7 @@ export async function ciCommand(c: CiCli): Promise<number> {
   if (action === "notify") return notify(c);
   if (action === "allow") return allow(c);
   if (action === "list") return list(c);
+  if (action === "approve") return approveAgain(c);
   return remove(c);
 }
 
@@ -86,7 +103,7 @@ async function notify(c: CiCli): Promise<number> {
 }
 
 /** The recipient code for this device in this mesh: what goes in the CI variable. Not a secret. */
-async function recipient(files: MeshFiles, device: Device): Promise<{ code: string; mesh: string }> {
+export async function recipient(files: MeshFiles, device: Device): Promise<{ code: string; mesh: string }> {
   const config = await files.loadConfig();
   return { code: ciRecipientCode({ relay: config.relay, mesh: config.mesh, sign: b64u.encode(device.keyring.signPub) }), mesh: config.mesh };
 }
@@ -134,6 +151,14 @@ function refFrom(c: CiCli): string {
   const why = refRefusal(ref);
   if (why !== undefined) throw new SetupError(why);
   return ref;
+}
+
+/**
+ * The rule a local UI describes (`wim events` `ci-preview`), by the same flags `wim ci allow`
+ * takes: `ref` or `tag`, `workflow`, `event` (comma-separated), `environment`, `hold`, `unprotected`.
+ */
+export function ruleOf(via: string, repo: string, flags: ReadonlyMap<string, string | true>, now: number): CiRule {
+  return ruleFrom({ positional: ["allow", via, repo], flags, io: { now: () => now } } as unknown as CiCli);
 }
 
 /** The rule `wim ci allow` describes, checked; refuses flags that do not apply to the provider. */
@@ -185,7 +210,7 @@ function capabilityLines(patterns: "yes" | "no" | "unknown"): string[] {
 }
 
 /** What the person reads before allowing a rule. */
-function allowLines(rule: CiRule, pins: CiPins | undefined, patterns: "yes" | "no" | "unknown"): string[] {
+export function allowLines(rule: CiRule, pins: CiPins | undefined, patterns: "yes" | "no" | "unknown"): string[] {
   const where = isCiRefPattern(rule.ref) ? "on a matching ref" : "on that ref";
   const who = rule.via === "github" ? `any job of that workflow file ${where}` : `any job of that project ${where}`;
   return [
@@ -206,25 +231,89 @@ function allowLines(rule: CiRule, pins: CiPins | undefined, patterns: "yes" | "n
   ];
 }
 
-/** A rule's terms, without its id and pins: two rules with the same terms are one. */
-const ruleKey = (r: CiRule): string => JSON.stringify({ ...r, id: "", pins: undefined });
+/** Whether one more rule can be allowed beside `rules`: throws when they are full or it is there already. */
+export function roomFor(rules: readonly CiRule[], rule: CiRule): void {
+  if (rules.length >= CI_RULES_MAX) throw new SetupError(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
+  if (rules.some((r) => ruleKey(r) === ruleKey(rule))) throw new SetupError("this rule is already allowed (wim ci list)");
+}
+
+/** The rules a new one is checked against: every rule without the signer, only the approved ones with it. */
+export function countedRules(rules: { all: CiRule[]; signed: CiRule[] }, signed: boolean): CiRule[] {
+  return signed ? rules.signed : rules.all;
+}
+
+/** Asks the signer to confirm and sign a change to the CI rules (decisions.ts requestCiChange). */
+export type SignedChange = (req: CiChangeRequest) => Promise<SignedRules>;
+
+/** How `wim ci` asks this device's signer. */
+const viaSigner = (signer: SignerRef | undefined): SignedChange | undefined => (signer === undefined ? undefined : (req) => requestCiChange(signer, req));
+
+/** The rules on disk, every one and the ones this device's signer approved. */
+export async function rulesNow(files: MeshFiles, device: Device): Promise<{ all: CiRule[]; signed: CiRule[]; unsigned: CiRule[] }> {
+  const file = await readCiRulesFile(files.ciRulesPath);
+  const { mesh } = await files.loadConfig();
+  const base = signedBase(file, { signPub: device.keyring.signPub, device: device.id, mesh });
+  return { all: allRules(file), ...base };
+}
+
+/**
+ * Adds a rule the person confirmed: without the signer, written at once; with it, only once the
+ * person confirmed it in the signer too (the code shown here must match the signer's), which signs
+ * the new rule set. `say` shows the code.
+ */
+export async function addRule(files: MeshFiles, signer: SignedChange | undefined, added: CiRule, say: (line: string) => void, code = decisionCode()): Promise<void> {
+  if (signer === undefined) {
+    await updateCiRules(files.ciRulesPath, files.env, (rules) => (roomFor(rules, added), [...rules, added]));
+    return;
+  }
+  await signedRuleChange(files, signer, { mesh: (await files.loadConfig()).mesh, verdict: "ci-allow", rule: added, code }, say);
+}
+
+/**
+ * Removes a rule: one the signer approved only once the person confirmed it there; an unapproved
+ * one (it counts for nothing) and any rule without the signer, at once. Throws when it was removed
+ * meanwhile.
+ */
+export async function removeRule(files: MeshFiles, device: Device, signer: SignedChange | undefined, rule: CiRule, say: (line: string) => void, code = decisionCode()): Promise<void> {
+  const { mesh } = await files.loadConfig();
+  const o = { signPub: device.keyring.signPub, device: device.id, mesh };
+  if (signer !== undefined && (await rulesNow(files, device)).signed.some((r) => r.id === rule.id)) {
+    await signedRuleChange(files, signer, { mesh, verdict: "ci-remove", ruleId: rule.id, code }, say);
+    return;
+  }
+  // By id, on the file as it is now: a rule another command removed meanwhile is not there to remove.
+  await updateCiRulesFile(files.ciRulesPath, files.env, (file) => {
+    if (!allRules(file).some((r) => r.id === rule.id)) throw new SetupError("that CI rule was removed meanwhile; nothing changed (wim ci list)");
+    return signer === undefined ? { v: 1, rules: allRules(file).filter((r) => r.id !== rule.id) } : withoutUnsigned(file, o, rule.id);
+  });
+}
+
+/** Asks the signer to confirm and sign a change, then writes the file it built over the text it read. */
+async function signedRuleChange(files: MeshFiles, signer: SignedChange, req: CiChangeRequest, say: (line: string) => void): Promise<void> {
+  say("Confirm it in the signer too: its dialog, or the terminal it runs in.");
+  say(`The signer shows the code ${req.code}: confirm only if it does.`);
+  const change = await signer(req);
+  await updateCiRulesFile(files.ciRulesPath, files.env, (_file, text) => signedChange(text, change));
+}
 
 /** `wim ci allow`: the person adds a rule. */
 async function allow(c: CiCli): Promise<number> {
   requirePerson(c.env, c.io, `wim ci allow ${c.positional.slice(1).join(" ")}`);
   const rule = ruleFrom(c);
   const { device, files } = await c.mesh();
+  const signer = await c.signer();
   // Checked before the prompt, and again on the list as it is when the person has answered.
-  const room = (rules: readonly CiRule[]): void => {
-    if (rules.length >= CI_RULES_MAX) throw new SetupError(`this device already has ${CI_RULES_MAX} CI rules; remove one first (wim ci list)`);
-    if (rules.some((r) => ruleKey(r) === ruleKey(rule))) throw new SetupError("this rule is already allowed (wim ci list)");
-  };
-  room(await loadCiRules(files.ciRulesPath));
+  roomFor(countedRules(await rulesNow(files, device), signer !== undefined), rule);
   const pins = await publicIds(c.io.fetch, rule.via, rule.repo);
   const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c.io.fetch) : "yes";
   if (!(await confirmTyped(c.io, allowLines(rule, pins, patterns), "Allow it?"))) return 1;
   const added = checkRule({ ...rule, ...(pins === undefined ? {} : { pins }) } as CiRule);
-  await updateCiRules(files.ciRulesPath, files.env, (rules) => (room(rules), [...rules, added]));
+  await addRule(files, viaSigner(signer), added, c.io.out);
+  return allowed(c, files, device, rule);
+}
+
+/** What `wim ci allow` and `wim ci approve` say once a rule is in: how the job sends under it. */
+async function allowed(c: CiCli, files: MeshFiles, device: Device, rule: CiRule): Promise<number> {
   const { code, mesh } = await recipient(files, device);
   c.io.out("Allowed. Sessions of this device that are running tell the relay now; others when they next start.");
   c.io.out(`Recipient code for the job (not a secret): ${code}`);
@@ -236,32 +325,66 @@ async function allow(c: CiCli): Promise<number> {
   return 0;
 }
 
-/** `wim ci list`: the person's rules, numbered, and this device's recipient code. */
+/** Said beside a rule that a device whose keys are in the signer does not honour. */
+export const NOT_APPROVED = "not honoured: not approved in the signer";
+
+/**
+ * `wim ci list`: the person's rules, numbered, and this device's recipient code. With the keys in
+ * the signer, a rule not approved there is marked, and how to approve it again is said.
+ */
 async function list(c: CiCli): Promise<number> {
   requirePerson(c.env, c.io, "wim ci list");
   const { device, files } = await c.mesh();
-  const rules = await loadCiRules(files.ciRulesPath);
+  const signer = await c.signer();
+  const file = await readCiRulesFile(files.ciRulesPath);
+  const h = honouredRules(file, { signer: signer !== undefined, signPub: device.keyring.signPub, device: device.id, mesh: (await files.loadConfig()).mesh });
+  const rules = allRules(file);
   if (rules.length === 0) c.io.out("No CI rules: this device takes no CI notices.");
-  rules.forEach((r, i) => c.io.out(`${i + 1}  ${ruleLine(r)}`));
+  rules.forEach((r, i) => c.io.out(`${i + 1}  ${ruleLine(r)}${h.unhonoured.includes(r) ? `  (${NOT_APPROVED}: wim ci approve ${i + 1})` : ""}`));
+  if (h.why !== undefined) c.io.out(`${h.unhonoured.length} ${h.unhonoured.length === 1 ? "rule is" : "rules are"} not honoured: ${h.why}. \`wim ci approve <n>\` asks the signer to approve one again; \`wim ci remove <n>\` drops it.`);
   c.io.out(`Recipient code (not a secret): ${(await recipient(files, device)).code}`);
   return 0;
+}
+
+/** The rule `wim ci remove|approve <n>` names: numbered as `wim ci list` numbers them. */
+async function ruleAt(c: CiCli, verb: string): Promise<{ rule: CiRule; device: Device; files: MeshFiles; rules: Awaited<ReturnType<typeof rulesNow>> }> {
+  const n = Number(c.positional[1]);
+  if (!Number.isSafeInteger(n) || n < 1 || c.positional.length !== 2) throw new SetupError(`usage: wim ci ${verb} <n> (the number \`wim ci list\` shows)`);
+  const { device, files } = await c.mesh();
+  const rules = await rulesNow(files, device);
+  const rule = rules.all[n - 1];
+  if (rule === undefined) throw new SetupError(`no CI rule ${n} (wim ci list)`);
+  return { rule, device, files, rules };
 }
 
 /** `wim ci remove <n>`: the person removes a rule (`wim ci list` numbers them). */
 async function remove(c: CiCli): Promise<number> {
   requirePerson(c.env, c.io, `wim ci remove ${c.positional.slice(1).join(" ")}`);
-  const n = Number(c.positional[1]);
-  if (!Number.isSafeInteger(n) || n < 1 || c.positional.length !== 2) throw new SetupError("usage: wim ci remove <n> (the number `wim ci list` shows)");
-  const { files } = await c.mesh();
-  const rules = await loadCiRules(files.ciRulesPath);
-  const rule = rules[n - 1];
-  if (rule === undefined) throw new SetupError(`no CI rule ${n} (wim ci list)`);
+  const { rule, device, files } = await ruleAt(c, "remove");
   if (!(await confirmTyped(c.io, ["Removing this CI rule:", `  ${ruleLine(rule)}`, "Its notices are dropped from now on; held ones stay held."], "Remove it?"))) return 1;
-  // By id, on the list as it is now: a rule another command removed meanwhile is not there to remove.
-  await updateCiRules(files.ciRulesPath, files.env, (now) => {
-    if (!now.some((r) => r.id === rule.id)) throw new SetupError("that CI rule was removed meanwhile; nothing changed (wim ci list)");
-    return now.filter((r) => r.id !== rule.id);
-  });
+  await removeRule(files, device, viaSigner(await c.signer()), rule, c.io.out);
   c.io.out("Removed. Sessions of this device that are running tell the relay now; others when they next start.");
   return 0;
+}
+
+/**
+ * `wim ci approve <n>`: with the keys in the signer, approves again a rule the file holds without
+ * the signer's approval (written before the signer was set up, or by anything else), so sessions
+ * honour it. Its terms are kept; ids it pinned are not (the file is not signed), so they are read
+ * from the provider again, or pinned by the person's approval of its first notice.
+ */
+async function approveAgain(c: CiCli): Promise<number> {
+  requirePerson(c.env, c.io, `wim ci approve ${c.positional.slice(1).join(" ")}`);
+  const signer = await c.signer();
+  if (signer === undefined) throw new SetupError("this device's keys are not in the signer, so every CI rule counts already: nothing to approve (wim ci list)");
+  const { rule: was, device, files, rules } = await ruleAt(c, "approve");
+  if (!rules.unsigned.includes(was)) throw new SetupError("that CI rule is approved in the signer already (wim ci list)");
+  const { pins: _old, ...terms } = was;
+  const rule = checkRule({ ...terms, id: ulid(c.io.now()) } as CiRule);
+  roomFor(rules.signed, rule);
+  const pins = await publicIds(c.io.fetch, rule.via, rule.repo);
+  const patterns = rule.via === "github" && isCiRefPattern(rule.ref) ? await relayTakesPatterns(files, c.io.fetch) : "yes";
+  if (!(await confirmTyped(c.io, allowLines(rule, pins, patterns), "Approve it again?"))) return 1;
+  await addRule(files, viaSigner(signer), checkRule({ ...rule, ...(pins === undefined ? {} : { pins }) } as CiRule), c.io.out);
+  return allowed(c, files, device, rule);
 }

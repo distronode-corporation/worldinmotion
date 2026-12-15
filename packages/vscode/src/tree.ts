@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// The four tree views: Mesh (devices, then their sessions), Rooms, Leases and Held. Every label,
+// The tree views: Mesh (devices, then their sessions), Rooms, Leases, Held and CI rules. Every label,
 // description and tooltip is a plain string; peer text goes through `oneLine` or `visible` and
 // `noIcons`, so it is never read as Markdown, a link or an icon.
 
@@ -21,7 +21,9 @@ export type LeaseNode = { kind: "lease"; name: string };
 export type HeldNode = { kind: "held"; session: string; id: string };
 /** The items held from one sending device, or under one CI rule: decided together. */
 export type HeldSetNode = { kind: "heldSet"; key: string };
-export type Node = DeviceNode | SessionNode | OfflineNode | RoomNode | MemberNode | LeaseNode | HeldNode | HeldSetNode;
+/** One CI rule (`ci-list`), by its id. */
+export type CiRuleNode = { kind: "ciRule"; id: string };
+export type Node = DeviceNode | SessionNode | OfflineNode | RoomNode | MemberNode | LeaseNode | HeldNode | HeldSetNode | CiRuleNode;
 
 /**
  * Every node handed to VS Code comes from here, and the same key always gives the same object.
@@ -66,6 +68,9 @@ export class Nodes {
   }
   heldSet(key: string): HeldSetNode {
     return this.get(`hs\n${key}`, () => ({ kind: "heldSet", key }));
+  }
+  ciRule(id: string): CiRuleNode {
+    return this.get(`ci\n${id}`, () => ({ kind: "ciRule", id }));
   }
 
   /** `x` if it is a node this extension issued with the given kind. */
@@ -395,4 +400,38 @@ function setItem(node: HeldSetNode, set: HeldSet | undefined): vscode.TreeItem {
   item.contextValue = "heldSet";
   item.tooltip = lines(`${setCount(set)} held from ${visible(set.title)}, ${setSpan(set)}.`, "Approve or Refuse shows them all together, then decides them as one.");
   return item;
+}
+
+/**
+ * The device's CI rules (SPEC section 18): which repositories' jobs may send this device's sessions
+ * information-only notices. A rule the signer has not approved is listed and marked: sessions do
+ * not honour it until it is approved again.
+ */
+export class CiRulesView extends View {
+  getChildren(node?: Node): Node[] {
+    const ci = this.store.ci;
+    if (node !== undefined || ci === undefined || "refused" in ci) return [];
+    return ci.rules.map((r) => this.nodes.ciRule(r.id));
+  }
+
+  getTreeItem(node: Node): vscode.TreeItem {
+    const id = (node as CiRuleNode).id;
+    const ci = this.store.ci;
+    const row = ci === undefined || "refused" in ci ? undefined : ci.rules.find((r) => r.id === id);
+    if (row === undefined) {
+      const gone = new vscode.TreeItem("(removed)", vscode.TreeItemCollapsibleState.None);
+      gone.id = `ciRule:${id}`;
+      return gone;
+    }
+    const item = new vscode.TreeItem(noIcons(`${oneLine(row.via, 16)} ${oneLine(row.repo, 120)}`), vscode.TreeItemCollapsibleState.None);
+    item.id = `ciRule:${id}`;
+    item.description = noIcons(`${oneLine(row.ref, 120)}${row.honoured ? "" : " · not approved in the signer"}`);
+    item.iconPath = new vscode.ThemeIcon(row.honoured ? "github-action" : "warning", row.honoured ? undefined : new vscode.ThemeColor("list.warningForeground"));
+    item.contextValue = row.honoured ? "ciRule" : "ciRule.unapproved";
+    item.tooltip = lines(
+      visible(row.line),
+      row.honoured ? "Jobs that match it can send your sessions information-only notices." : `Not honoured: ${visible(ci !== undefined && !("refused" in ci) && ci.why !== undefined ? ci.why : "the signer has not approved it")}. Approve Again asks the signer.`,
+    );
+    return item;
+  }
 }

@@ -4,12 +4,21 @@
 
 // The person's CI sender rules (SPEC section 18): which repositories, refs and workflows may send
 // this device notices. They live in `ci-rules.json` beside the mesh config, change only through
-// `wim ci allow|remove` and a held notice's approval at the person's own terminal, and are matched
-// exactly, a ref pattern by its prefix. The relay only ever learns a hash of each GitHub rule's
-// repository and ref (its tag).
+// `wim ci allow|remove`, the VS Code extension's CI rules view and a held notice's approval, and
+// are matched exactly, a ref pattern by its prefix. The relay only ever learns a hash of each
+// GitHub rule's repository and ref (its tag).
+//
+// Two file formats. Version 1 is a plain list, which a device without the signer reads and writes.
+// Version 2 is written by a device whose keys are in the signer: its `rules` are signed by the
+// device key, after the person confirmed the change in the signer's own terminal or dialog, and a
+// session on such a device honours only those. Rules it holds unsigned (`unsigned`: a version 1
+// file's rules when the signer was set up, or anything else that wrote one) are listed and never
+// honoured there until the person approves each again (SECURITY-MODEL section 7.6).
 
-import { CI_REF_MAX, ciRefMatches, ciRuleRefSchema, ciRuleTag, GITHUB_ISSUER, isCiRefPattern, isCiRuleRef, parseJson, sanitizeForDisplay, type CiClaims } from "@worldinmotion/protocol";
+import { b64u, canonBytes, CI_REF_MAX, ciRefMatches, ciRuleRefSchema, ciRuleTag, GITHUB_ISSUER, isCiRefPattern, isCiRuleRef, isId22, isUlid, parseJson, sanitizeForDisplay, sha256, utf8, type CiClaims } from "@worldinmotion/protocol";
+import { sign as edSign, verify, type KeyObject } from "node:crypto";
 import { z } from "zod";
+import { ed25519Public } from "./channel.ts";
 import { readText, withLock, writeJson, type FsEnv } from "./fsx.ts";
 
 /** At most this many rules (the relay holds at most 64 tags per device). */
@@ -24,6 +33,8 @@ const id = z.string().regex(/^[0-9]{1,20}$/);
 const ref = ciRuleRefSchema;
 const environment = z.string().min(1).max(255).regex(/^[^\u0000-\u001f\u007f]+$/);
 const ruleId = z.string().regex(/^[0-9A-Z]{26}$/);
+/** Whether `x` has the shape of a rule's id. */
+export const isCiRuleId = (x: unknown): x is string => ruleId.safeParse(x).success;
 
 /** `owner/repo`, lower-cased. */
 export const GITHUB_REPO = /^[a-z0-9_.-]{1,100}\/[a-z0-9_.-]{1,100}$/;
@@ -58,11 +69,26 @@ const gitlabRule = z.strictObject({
 });
 
 const ruleSchema = z.discriminatedUnion("via", [githubRule, gitlabRule]);
-const fileSchema = z.strictObject({ v: z.literal(1), rules: z.array(ruleSchema).max(CI_RULES_MAX) });
+const rulesList = z.array(ruleSchema).max(CI_RULES_MAX);
+const plainSchema = z.strictObject({ v: z.literal(1), rules: rulesList });
+/** Who signed a version 2 file's `rules`, and when: the signature is over these with the rules. */
+const signatureSchema = z.strictObject({
+  device: z.string().refine(isId22, "expected a device id"),
+  mesh: z.string().max(64),
+  at: z.int().min(0),
+  n: z.string().refine(isUlid, "expected a ULID"),
+  sig: z.string().max(200),
+});
+const signedSchema = z.strictObject({ v: z.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() });
+const fileSchema = z.union([plainSchema, signedSchema]);
 
 export type GithubRule = z.infer<typeof githubRule>;
 export type GitlabRule = z.infer<typeof gitlabRule>;
 export type CiRule = z.infer<typeof ruleSchema>;
+/** A version 2 file's signature block. */
+export type CiRulesSignature = z.infer<typeof signatureSchema>;
+/** `ci-rules.json` as it is on disk. */
+export type CiRulesFile = { v: 1; rules: CiRule[] } | { v: 2; rules: CiRule[]; signed: CiRulesSignature; unsigned?: CiRule[] };
 /** The ids a rule pins: a GitHub repository's and owner's, or a GitLab project's and namespace's. */
 export type CiPins = Record<string, string>;
 
@@ -73,38 +99,173 @@ export function checkRule(rule: CiRule): CiRule {
   return parsed.data;
 }
 
-/**
- * The rules on disk, or undefined when there is no file. Throws on a file that is not exactly a
- * rules file: the command line shows that, and a session then allows nothing.
- */
-export async function readCiRules(path: string): Promise<CiRule[] | undefined> {
-  const text = await readText(path);
+/** A rules file's text as a file, or undefined for none; throws on a file that is not exactly one. */
+export function parseCiRulesFile(path: string, text: string | undefined): CiRulesFile | undefined {
   if (text === undefined) return undefined;
   const json = parseJson(text);
   const parsed = json.ok ? fileSchema.safeParse(json.value) : undefined;
   if (parsed?.success !== true) throw new Error(`${path}: not a valid CI rules file`);
-  return parsed.data.rules;
+  return parsed.data as CiRulesFile;
 }
 
-/** The rules on disk; none when there is no file. Throws like `readCiRules`. */
+/**
+ * The file on disk, or undefined when there is none. Throws on a file that is not exactly a rules
+ * file: the command line shows that, and a session then allows nothing.
+ */
+export async function readCiRulesFile(path: string): Promise<CiRulesFile | undefined> {
+  return parseCiRulesFile(path, await readText(path));
+}
+
+/** Every rule a file holds, signed or not: what a person is shown and what held notices are grouped by. */
+export function allRules(file: CiRulesFile | undefined): CiRule[] {
+  if (file === undefined) return [];
+  return file.v === 1 ? file.rules : [...file.rules, ...(file.unsigned ?? [])];
+}
+
+/**
+ * Every rule on disk, signed or not, or undefined when there is no file; throws like
+ * `readCiRulesFile`. For listing and grouping: what a session honours is `honouredRules`.
+ */
+export async function readCiRules(path: string): Promise<CiRule[] | undefined> {
+  const file = await readCiRulesFile(path);
+  return file === undefined ? undefined : allRules(file);
+}
+
+/** Every rule on disk; none when there is no file. Throws like `readCiRules`. */
 export async function loadCiRules(path: string): Promise<CiRule[]> {
   return (await readCiRules(path)) ?? [];
 }
 
-/** Writes the rules (0600, atomically). */
+/** Writes a file (0600, atomically). */
+export async function saveCiRulesFile(path: string, file: CiRulesFile, env: FsEnv): Promise<void> {
+  await writeJson(path, fileSchema.parse(file), env);
+}
+
+/** Writes the rules as a plain (version 1) file. */
 export async function saveCiRules(path: string, rules: readonly CiRule[], env: FsEnv): Promise<void> {
-  await writeJson(path, fileSchema.parse({ v: 1, rules }), env);
+  await saveCiRulesFile(path, { v: 1, rules: [...rules] }, env);
 }
 
 /**
- * Changes the rules on disk under their own lock: reads them again, hands them to `change` (which
- * may throw to refuse), and writes what it returns. Every change to `ci-rules.json` goes through
- * here, after the person's confirmation, so two commands in two terminals never write back a list
- * the other changed in the meantime.
+ * Changes the file on disk under its own lock: reads it again (its text too, for a change the
+ * signer confirmed against what it read), hands it to `change` (which may throw to refuse), and
+ * writes what it returns. Every change to `ci-rules.json` goes through here, after the person's
+ * confirmation, so two commands in two terminals never write back a list the other changed in the
+ * meantime.
+ */
+export async function updateCiRulesFile(path: string, env: FsEnv, change: (file: CiRulesFile | undefined, text: string | undefined) => CiRulesFile): Promise<void> {
+  await withLock(
+    `${path}.lock`,
+    async () => {
+      const text = await readText(path);
+      await saveCiRulesFile(path, change(parseCiRulesFile(path, text), text), env);
+    },
+    env,
+  );
+}
+
+/**
+ * Changes the rules as a device without the signer does: every rule the file holds, signed or not,
+ * handed to `change`, and the result written as a plain file. A signature does not survive it,
+ * which is right there: without the signer no rule needs one.
  */
 export async function updateCiRules(path: string, env: FsEnv, change: (rules: CiRule[]) => CiRule[]): Promise<void> {
-  await withLock(`${path}.lock`, async () => saveCiRules(path, change(await loadCiRules(path)), env), env);
+  await updateCiRulesFile(path, env, (file) => ({ v: 1, rules: change(allRules(file)) }));
 }
+
+/** The signed bytes' label: no other signature of the device's key (SPEC section 3, design.md) uses it. */
+const RULES_LABEL = "wim-agent/2 ci-rules\n";
+
+/** What a version 2 file's signature covers. */
+export type SignedRulesBody = { device: string; mesh: string; at: number; n: string; rules: CiRule[] };
+
+function rulesBytes(body: SignedRulesBody): Uint8Array {
+  return new Uint8Array(Buffer.concat([utf8(RULES_LABEL), canonBytes({ device: body.device, mesh: body.mesh, at: body.at, n: body.n, rules: body.rules })]));
+}
+
+/** Signs a rule set with the device key (the signer, once the person confirmed the change). */
+export function signCiRules(body: SignedRulesBody, signKey: KeyObject): { rules: CiRule[]; signed: CiRulesSignature } {
+  const { rules, ...rest } = body;
+  return { rules, signed: { ...rest, sig: b64u.encode(edSign(null, rulesBytes(body), signKey)) } };
+}
+
+/** Whether a version 2 file's rules carry a good signature of this device's key, for this device and mesh. */
+export function rulesSignedBy(file: Extract<CiRulesFile, { v: 2 }>, o: { signPub: Uint8Array; device: string; mesh: string }): boolean {
+  const { device, mesh, at, n, sig } = file.signed;
+  if (device !== o.device || mesh !== o.mesh) return false;
+  try {
+    return verify(null, rulesBytes({ device, mesh, at, n, rules: file.rules }), ed25519Public(o.signPub), b64u.decode(sig));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Which rules a session honours, and which it shows but does not. Without the signer (`signer`
+ * false) every rule in the file counts, as before signed rules existed. With it, only a version 2
+ * file's `rules` under a good signature count; a version 1 file's rules, `unsigned`, and every rule
+ * of a file whose signature fails do not, and `why` says so.
+ */
+export function honouredRules(file: CiRulesFile | undefined, o: { signer: boolean; signPub: Uint8Array; device: string; mesh: string }): { honoured: CiRule[]; unhonoured: CiRule[]; why?: string } {
+  if (file === undefined) return { honoured: [], unhonoured: [] };
+  if (!o.signer) return { honoured: allRules(file), unhonoured: [] };
+  if (file.v === 1) return { honoured: [], unhonoured: file.rules, ...(file.rules.length === 0 ? {} : { why: UNSIGNED_WHY }) };
+  if (!rulesSignedBy(file, o)) return { honoured: [], unhonoured: allRules(file), why: "the CI rules file's signature is not this device's signer's" };
+  const unsigned = file.unsigned ?? [];
+  return { honoured: file.rules, unhonoured: unsigned, ...(unsigned.length === 0 ? {} : { why: UNSIGNED_WHY }) };
+}
+
+/** Why a rule is listed but not honoured on a device whose keys are in the signer. */
+export const UNSIGNED_WHY = "this device's keys are in the signer, and a CI rule counts only once you approved it there; rules written without it wait for that";
+
+/** A digest of a rules file's text, as the signer read it ("" for none): a change it confirmed is written only over that text. */
+export function rulesTextDigest(text: string | undefined): string {
+  return b64u.encode(sha256(utf8(text ?? "")));
+}
+
+/**
+ * The rules a change starts from on a device whose keys are in the signer: the signed set when its
+ * signature holds (`signed`), and every other rule the file holds (`unsigned`, honoured nowhere).
+ */
+export function signedBase(file: CiRulesFile | undefined, o: { signPub: Uint8Array; device: string; mesh: string }): { signed: CiRule[]; unsigned: CiRule[] } {
+  const h = honouredRules(file, { ...o, signer: true });
+  return { signed: h.honoured, unsigned: h.unhonoured };
+}
+
+/**
+ * The next file after a change the signer signed: the signed rules, and the rules that stay
+ * unsigned, less any the signed set now covers by its terms (one approved again).
+ */
+export function nextSignedFile(signed: { rules: CiRule[]; signed: CiRulesSignature }, unsigned: readonly CiRule[]): Extract<CiRulesFile, { v: 2 }> {
+  const keys = new Set(signed.rules.map(ruleKey));
+  const rest = unsigned.filter((r) => !keys.has(ruleKey(r)));
+  return { v: 2, rules: signed.rules, signed: signed.signed, ...(rest.length === 0 ? {} : { unsigned: rest }) };
+}
+
+/**
+ * A change the signer signed, as the asking process writes it: the file the signer built, only
+ * over the text it read (`base`), so a change made meanwhile is never written over.
+ */
+export function signedChange(text: string | undefined, change: { file: CiRulesFile; base: string }): CiRulesFile {
+  if (rulesTextDigest(text) !== change.base) throw new Error("the CI rules changed while you were confirming in the signer; nothing changed");
+  return change.file;
+}
+
+/**
+ * The file without the unhonoured rule `id`, as a device whose keys are in the signer removes one
+ * (it counts for nothing, so no signature changes): a good signed set is kept as it is, and
+ * anything else is written as a plain file of the rules left.
+ */
+export function withoutUnsigned(file: CiRulesFile | undefined, o: { signPub: Uint8Array; device: string; mesh: string }, id: string): CiRulesFile {
+  const base = signedBase(file, o);
+  if (!base.unsigned.some((r) => r.id === id)) throw new Error("that CI rule is not an unapproved one any more; nothing changed");
+  const unsigned = base.unsigned.filter((r) => r.id !== id);
+  if (file?.v === 2 && base.signed.length > 0) return { v: 2, rules: file.rules, signed: file.signed, ...(unsigned.length === 0 ? {} : { unsigned }) };
+  return { v: 1, rules: unsigned };
+}
+
+/** A rule's terms, without its id and pins: two rules with the same terms are one. */
+export const ruleKey = (r: CiRule): string => JSON.stringify({ ...r, id: "", pins: undefined });
 
 /** Which flag of `wim ci allow` names the ref: `--ref` or `--tag`. */
 export type RefFlag = "ref" | "tag";

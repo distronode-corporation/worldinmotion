@@ -60,11 +60,17 @@ describe("the person guard", () => {
     expect(await loadCiRules(w.files.ciRulesPath)).toEqual([]);
   });
 
-  it("is offered by no MCP tool and no events action", () => {
-    for (const file of ["mcp.ts", "events.ts"]) {
-      const src = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
-      expect(src).not.toMatch(/cicli|saveCiRules|updateCiRules|pinRule|ci-rules/);
-    }
+  it("is offered by no MCP tool", () => {
+    const src = readFileSync(new URL("../src/mcp.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/cicli|saveCiRules|updateCiRules|pinRule|ci-rules|addRule|removeRule|ci-allow|ci-remove/);
+  });
+
+  it("is reached from the events process only through its ci-* actions, each refused first under an agent's variables", () => {
+    const src = readFileSync(new URL("../src/events.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/saveCiRules|updateCiRules|pinRule/);
+    const cases = [...src.matchAll(/case "(ci-[a-z]+)": \{\n\s*(.*)\n/g)].map((m) => [m[1], m[2]]);
+    expect(cases.map(([op]) => op)).toEqual(["ci-list", "ci-preview", "ci-allow", "ci-remove"]);
+    for (const [op, first] of cases) expect([op, first]).toEqual([op, expect.stringMatching(/^personOnly\(d\.agent, "/)]);
   });
 });
 

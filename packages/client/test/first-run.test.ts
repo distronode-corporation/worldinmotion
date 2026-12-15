@@ -23,7 +23,7 @@ import { runEvents } from "../src/events.ts";
 import { INTERNAL_OPS, PUBLIC_TOOLS, WimMcp } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { FATAL_CLOSE, UNKNOWN_MESH } from "../src/wire.ts";
-import { FS, makeMesh, openSession, RELAY, RelayHarness, run, said, scratch, sessionOpts, term, until, type Term } from "./helpers.ts";
+import { FS, makeMesh, openSession, RELAY, RelayHarness, run, said, scratch, sessionOpts, term, until, type Term, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -312,7 +312,7 @@ describe("wim mesh delete", () => {
     const stop = new AbortController();
     const files = new MeshFiles(devices[0]!.home.meshDir(mesh), FS);
     const session = await MeshSession.open({ ...sessionOpts(devices[0]!, mesh, relay, { name: "vscode", kind: "vscode" }), handover: true, sessionKey: "events:vscode" });
-    const running = runEvents({ session, mesh: files, env: FS, device: devices[0]!.device, version: "test", write: (l) => void lines.push(JSON.parse(l)), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40 });
+    const running = runEvents({ fetch: OFFLINE, session, mesh: files, env: FS, device: devices[0]!.device, version: "test", write: (l) => void lines.push(JSON.parse(l)), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40 });
     cleanup.push(async () => {
       stop.abort();
       await running;

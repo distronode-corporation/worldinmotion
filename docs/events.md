@@ -37,7 +37,7 @@ emit time, so a UI can sort and measure by it.
 
 | `type` | Fields | When |
 |---|---|---|
-| `hello` | `version` (client version), `device` `{ name, id }`, `keys`: `local` (the key file is plaintext and this process holds the keys) or `signer` (they are in the signer, `wim signer`), `session` (this process's address), `relay` (host only), `mesh` (first 4 characters of the mesh id, then `…`) | First line, once. A client whose keys are encrypted and whose signer is not running, or locked, exits before `hello`, saying so on stderr. |
+| `hello` | `version` (client version), `device` `{ name, id }`, `keys`: `local` (the key file is plaintext and this process holds the keys) or `signer` (they are in the signer, `wim signer`), `session` (this process's address), `relay` (host only), `mesh` (first 4 characters of the mesh id, then `…`), `agent?` (from 2.0.0: the agent variable this process inherited, when it did; every request of the person's then answers `refused`, and a UI says so) | First line, once. A client whose keys are encrypted and whose signer is not running, or locked, exits before `hello`, saying so on stderr. |
 | `connection` | `state`: `connecting`, `open` or `closed`; `detail?` (the last reason, as in CLI errors) | On every change. |
 | `snapshot` | `devices`, `sessions`, `rooms`, `leases`, `held`, `breakers`, `joins`, and from 1.2.1 `forgotten` (shapes below) | After each `open`, and in answer to a `snapshot` request. Replaces everything the UI holds. `sessions` (and `rooms`) leave out the sessions the person forgot on this device. |
 | `device` | one device row, or `{ name, id, removed: true }` | A roster or policy change, or a device revoked from the roster. |
@@ -91,6 +91,10 @@ successor.
 | `forget-device` | `device` (its name) | From 1.2.1: `{ device, forgotten, online, in_roster }`: the addresses of its sessions now hidden (every one the relay lists as offline), those still listed because they are online, and whether the roster still holds the device. Forgetting never removes it from the roster: an admin runs `wim devices revoke <name>` for that, and a UI says so. Code `not_found` when neither the roster nor the relay's list knows the name, `self` for this device, `refused` with an agent's variables. |
 | `unforget` | `address` or `device` (exactly one) | From 1.2.1: `{ restored }`, the addresses brought back (none when nothing was forgotten under that name). |
 | `admit` | `device` (the waiting device's name), `code` (the comparison code the new device shows, as the person typed it) | `{ device, trusted }` (`trusted`, from 0.2.0: the invite was an `own` one, so the device is `deliver` here now; a UI says how to undo it); code `mismatch` when no waiting request from that name has that code, `not_found` when none waits |
+| `ci-list` | none | From 2.0.0: `{ signer, rules, why?, recipient }`: whether the keys are in the signer, every rule in `wim ci list`'s order as `{ id, via, repo, ref, line, honoured }` (`line` as `wim ci list` prints it; `honoured` false for a rule the signer has not approved), why some are not honoured, and the device's recipient code. |
+| `ci-preview` | `via` (`github` or `gitlab`) and `repo`, with `ref?` or `tag?`, `workflow?`, `events?` (a list), `environment?`, `hold?`, `unprotected?`, as `wim ci allow` takes them; or `from` (the id of a rule the signer has not approved: the same terms, a new id, its ids read again) | From 2.0.0: `{ rule, lines, digest, signer }`: the rule exactly as `ci-allow` takes it back, what allowing it means in the client's words (a UI shows every line), and `digest`, which binds the two. Nothing changes. The client keeps the 16 newest previews for 10 minutes. Code `input` for terms it refuses, `refused` for a rule already allowed or a full set, `not_found` for an unknown `from`. |
+| `ci-allow` | `rule` and `digest` from one `ci-preview`, unchanged; `code?` as for `approve` | From 2.0.0: `{ id }`, once the rule is in. Code `stale` when that digest was not given for this rule, was given more than 10 minutes ago or was already used: nothing changes, and the UI previews again. With the signer, it waits for the person there as `approve` does, and the rule counts only once the signer signed it. |
+| `ci-remove` | `id`, `code?` as for `approve` | From 2.0.0: `{ removed }`. Code `not_found` for an id no rule has. With the signer, removing a rule it approved waits for the person there; one it has not approved is dropped without asking it. |
 
 On a device whose keys are in the signer (from 0.2.0), `approve`, `refuse` and `resume` wait for
 the person to confirm in the signer's own terminal or dialog before they decide anything (up to 6
@@ -100,12 +104,13 @@ resume releases the breaker holds it showed (SECURITY-MODEL section 7.2). While 
 person, the events process keeps answering other requests; the decision is applied in the next
 free turn. When the events process stops, an ask still open is dropped and nothing is decided (the
 signer signs nothing for an asker that went away). An approve or refuse of an id no session holds
-answers `not_found` without asking the signer. A resume of more than 1000 holds is asked in parts of at most 1000, each confirmed.
+answers `not_found` without asking the signer. A resume of more than 1000 holds is asked in parts of at most 1000, each confirmed. `ci-allow` and `ci-remove` of a rule the signer approved wait the same way; an events
+process that cannot ask the signer answers them with code `needs_signer`.
 
 Unknown `op`, bad `args` and unknown `v` answer `ok: false` with code `input`. A send the secrets
 check refuses answers code `refused`. There is no `allow_secret` here: skipping that check stays a
 person typing `wim send --allow-secret` at a terminal. `invite`, `admit`, `approve`, `refuse`,
-`resume`, `trust`, `untrust`, `forget-session` and `forget-device` answer `refused` when the events process runs with an agent's
+`resume`, `trust`, `untrust`, `forget-session`, `forget-device` and the four `ci-*` requests answer `refused` when the events process runs with an agent's
 variables (`CLAUDECODE` and the others listed in SECURITY-MODEL.md section 7.2).
 
 ## Setup mode
@@ -133,8 +138,15 @@ answers code `setup`. Both are the person's: with an agent's variables they answ
   still applies `sanitizeForDisplay` to `preview` and to any text it prints; it does not alter
   `text` in events, so a UI must escape it.
 - **`approve`, `refuse`, `trust`, `untrust`, `resume`, `invite`, `admit`, `create`, `join`,
-  `forget-session` and `forget-device` are the person's actions.** The stdio channel belongs to the process that started `wim events`, so only
+  `forget-session`, `forget-device`, `ci-allow` and `ci-remove` are the person's actions.** The stdio channel belongs to the process that started `wim events`, so only
   that UI can send them. A UI never sends one because of something in a message.
+- **A CI rule is allowed as shown.** A UI shows every line of a `ci-preview` before it sends
+  `ci-allow`, in a dialog whose default allows nothing, and sends back the `rule` and `digest`
+  unchanged.
+- **Without the signer, this is not a security boundary.** Any program running as the person can
+  start its own `wim events` and send these requests. A UI says so while `hello` has `keys:
+  local`; with the keys in the signer, each decision also needs the person's confirmation in the
+  signer's own dialog.
 - **The comparison code comes from the person.** A UI sends `admit` only with a code the person
   typed from the new device's screen, never one it read from anywhere else, and shows the invite
   code from `invite` only as something to copy, never in a message an agent might read.
