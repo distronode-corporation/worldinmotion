@@ -89,6 +89,10 @@ describe("receiving checks", () => {
     adminSession.once("join", (body) => void decideJoin(adminSession, body, async () => true, Date.now));
     // The joiner needs its roster frames; only b's are withheld.
     relay.toClient = (text, conn) => (text.startsWith('{"t":"roster"') && !pagesAllowed && conn === bConn() ? undefined : text);
+    // And b's request for the chain is refused at once (asked from past the head), rather than left
+    // unanswered: unanswered, b parks only when its answerMs (2 s) runs out, and that wall-clock wait
+    // sat inside the 5 s the park is waited for, so a slow runner could miss it (#231).
+    relay.toRelay = (text, conn) => (text.startsWith('{"t":"roster.get"') && !pagesAllowed && conn === bConn() ? JSON.stringify({ t: "roster.get", from: 1_000_000 }) : text);
     await joinMesh({ home: c.home, device: c.device, code: inv.code, dialer: relay.dialer, now: Date.now, showSas: () => undefined });
     await new MeshFiles(devices[1]!.home.meshDir(mesh), FS).updateConfig((x) => ({ ...x, policy: { ...x.policy, [c.device.id]: "deliver" } }));
     const cs = await session(c, mesh, relay, { name: "c" });
