@@ -50,7 +50,7 @@ describe("the standalone wim a service runs", () => {
     const m = { ...machine({ links: { "/opt/bin/wim": NPM_WIM } }), running: ["/usr/bin/node", EXT_WIM], electron: false };
     expect(await serviceWim("/opt/bin/wim", m)).toEqual({ node: "/usr/bin/node", script: NPM_WIM });
     expect(await serviceWim("wim.mjs", m)).toBe('--wim takes an absolute path, not "wim.mjs"');
-    expect(await serviceWim("/nope/wim.mjs", m)).toBe("--wim /nope/wim.mjs cannot be found");
+    expect(await serviceWim("/nope/wim.mjs", m)).toBe("--wim /nope/wim.mjs cannot be found, or is not a file");
     expect(await serviceWim(EXT_WIM, m)).toBe(`${EXT_WIM} is the VS Code extension's own copy, which moves at each extension update: ${INSTALL_HINT}`);
     expect(await serviceWim(NPX_WIM, m)).toBe(`${NPX_WIM} is in npx's cache, which npm prunes: ${INSTALL_HINT}`);
     expect(await serviceWim("/usr/bin/node", m)).toBe(`/usr/bin/node is not a wim.mjs: ${INSTALL_HINT}`);
@@ -67,8 +67,15 @@ describe("the standalone wim a service runs", () => {
     // Under VS Code: the shim on PATH, and node.exe on PATH; neither runs through cmd.exe.
     expect(await serviceWim(undefined, { ...win, running: ["C:\\Code\\Code.exe", "C:\\Users\\me\\.vscode\\extensions\\distronode.worldinmotion-2.0.0-win32-x64\\dist\\wim.mjs"], electron: true })).toEqual({ node, script: pkg });
     expect(await serviceWim("C:\\tools\\wim.cmd", { ...win, running: [node, pkg], electron: false })).toBe(
-      `C:\\tools\\wim.cmd is a batch file (npm's shim), which would run through cmd.exe and re-read its arguments, and no worldinmotion package with its wim.mjs is in node_modules beside it: ${INSTALL_HINT}`,
+      `C:\\tools\\wim.cmd is a batch file, which would run through cmd.exe and re-read its arguments; only npm's wim.cmd shim is followed, to the worldinmotion package's wim.mjs in node_modules beside it: ${INSTALL_HINT}`,
     );
+    // Only a wim.cmd (in any case) is taken for npm's shim: another batch file, or any other file,
+    // is never traded for a package that happens to lie beside it.
+    const beside = "C:\\tools\\node_modules\\worldinmotion\\wim.mjs";
+    const near = machine({ platform: "win32", files: ["C:\\tools\\WIM.CMD", "C:\\tools\\run.bat", "C:\\tools\\wim.ps1", beside, node] });
+    expect(await serviceWim("C:\\tools\\WIM.CMD", { ...near, running: [node, pkg], electron: false })).toEqual({ node, script: beside });
+    expect(await serviceWim("C:\\tools\\run.bat", { ...near, running: [node, pkg], electron: false })).toMatch(/^C:\\tools\\run\.bat is a batch file, /);
+    expect(await serviceWim("C:\\tools\\wim.ps1", { ...near, running: [node, pkg], electron: false })).toBe(`C:\\tools\\wim.ps1 is not a wim.mjs: ${INSTALL_HINT}`);
     expect(await serviceWim(pkg, { ...win, running: ["C:\\nvm\\node.cmd", pkg], electron: false })).toBe("C:\\nvm\\node.cmd is a batch file, which would run through cmd.exe and re-read the arguments: put node.exe itself on PATH");
     expect(unstable("C:\\x\\WIM.BAT")).toMatch(/is a batch file/);
   });
@@ -83,6 +90,11 @@ describe("the standalone wim a service runs", () => {
     expect(await serviceWim(script, { platform: process.platform, env: { PATH: "" }, running: [process.execPath], electron: true })).toMatch(/^no Node\.js is on PATH/);
     expect(await fileThere(script)).toBe(true);
     expect(await fileThere(join(dir, "nope"))).toBe(false);
-    expect(await serviceWim(join(dir, "nope", "wim.mjs"), { platform: process.platform, env: {}, running: undefined, electron: false })).toMatch(/cannot be found$/);
+    expect(await serviceWim(join(dir, "nope", "wim.mjs"), { platform: process.platform, env: {}, running: undefined, electron: false })).toMatch(/cannot be found, or is not a file$/);
+    // A directory named wim.mjs resolves to a real path, and is still no file node can run.
+    const folder = join(dir, "folder", "wim.mjs");
+    await fs.mkdir(folder, { recursive: true });
+    expect(await fileThere(folder)).toBe(false);
+    expect(await serviceWim(folder, { platform: process.platform, env: {}, running: undefined, electron: false })).toBe(`--wim ${folder} cannot be found, or is not a file`);
   });
 });

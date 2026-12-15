@@ -92309,7 +92309,7 @@ async function startGateway(config2, mesh, deps = {}) {
 
 // ../nightwatch/src/command.ts
 import { homedir } from "node:os";
-import { posix as posix2, win32 as win322 } from "node:path";
+import { isAbsolute as isAbsolute2, posix as posix2, win32 as win322 } from "node:path";
 
 // ../alerts/src/severity.ts
 var SEVERITIES = ["info", "warning", "error", "critical"];
@@ -93691,7 +93691,12 @@ async function writeAtomic(path2, data) {
   } finally {
     await handle.close();
   }
-  await renameOver(tmp, path2);
+  try {
+    await renameOver(tmp, path2);
+  } catch (error64) {
+    await remove(tmp);
+    throw error64;
+  }
 }
 function pause(ms) {
   return new Promise((resolve6) => setTimeout(resolve6, ms));
@@ -94843,11 +94848,11 @@ function installPlan(w, argv, taskFile) {
     ]
   };
 }
-function uninstallPlan(w) {
+function uninstallPlan(w, loaded) {
   const at = serviceLocation(w);
   const base2 = { ...at, argv: [] };
   if (at.kind === "launchd") {
-    return { ...base2, steps: [{ run: { cmd: LAUNCHCTL, args: ["bootout", `${domain2(w)}/${LAUNCHD_LABEL}`], tolerate: "it fails when the agent is not loaded" } }, { remove: at.where }] };
+    return { ...base2, steps: [...loaded ? [{ run: { cmd: LAUNCHCTL, args: ["bootout", `${domain2(w)}/${LAUNCHD_LABEL}`] } }] : [], { remove: at.where }] };
   }
   if (at.kind === "systemd") {
     return {
@@ -96056,6 +96061,9 @@ async function service(positional2, flags, deps) {
 function notOurs(where) {
   return new Refused2(`${where} is there but was not written by wim night-watch service install (a unit saved from wim night-watch units, perhaps): stop and remove it yourself, then run this again`);
 }
+function loadedElsewhere(where, state2) {
+  return new Refused2(`a night watch service is loaded (${state2}) but ${where} is not there, so it is not one wim night-watch service install can vouch for: stop and remove it yourself, then run this again`);
+}
 async function confirmed(deps, question) {
   const answer = deps.prompt === void 0 ? "" : await deps.prompt(`${question} [y/N] `);
   if (/^y(es)?$/i.test(answer.trim())) return true;
@@ -96081,27 +96089,31 @@ async function serviceInstall(where, sys, configPath2, flags, deps) {
   const argv = [launch2.node, launch2.script, "night-watch", "run", abs, ...deps.mesh === void 0 ? [] : ["--mesh", deps.mesh]];
   const at = serviceLocation(where);
   const p3 = where.platform === "win32" ? win322 : posix2;
-  const taskFile = p3.join(expandHome(config2.stateDir, where.home), "service-task.xml");
+  const stateDir = expandHome(config2.stateDir, where.home);
+  if (!isAbsolute2(stateDir)) throw new Refused2(`the config's stateDir ${JSON.stringify(config2.stateDir)} is relative, and the service does not start in this directory: make it absolute, or start it with ~/`);
+  const taskFile = p3.join(stateDir, "service-task.xml");
   const files = where.platform === "darwin" ? [at.where, at.log] : where.platform === "win32" ? [taskFile] : [at.where];
   const problem2 = argvProblem([...argv, ...files], [launch2.node, launch2.script, abs, ...files], where.platform);
   if (problem2 !== void 0) throw new Refused2(problem2);
   const found2 = await inspect(where, sys);
   if (found2.text !== void 0 && recorded(found2.text) === void 0) throw notOurs(at.where);
+  if (found2.text === void 0 && found2.loaded) throw loadedElsewhere(at.where, found2.state);
   const plan = installPlan(where, argv, taskFile);
   deps.out(`wim night-watch service install${flags.dryRun ? " (dry run: nothing is written or changed)" : ""}`);
   if (found2.text !== void 0) deps.out(`It replaces the one installed now (${found2.state}).`);
   for (const line of preview(plan, "install")) deps.out(line);
   if (flags.dryRun) return 0;
   if (!await confirmed(deps, "Install this service?")) return 1;
-  if (where.platform === "win32") await stateDirOf(config2, deps);
+  await stateDirOf(config2, deps);
   await performOrFail(plan, sys, "install");
   deps.out(`installed: ${at.where}. It runs now and at each log in. Check it with wim night-watch service status, then wim night-watch status <config> until a recent pass shows.`);
   return 0;
 }
 async function serviceUninstall(where, sys, flags, deps) {
-  const plan = uninstallPlan(where);
   const found2 = await inspect(where, sys);
+  const plan = uninstallPlan(where, found2.loaded);
   if (found2.text === void 0) {
+    if (found2.loaded) throw loadedElsewhere(plan.where, found2.state);
     deps.out(`no night watch service is installed at ${plan.where} (${found2.state}); nothing to remove`);
     return 0;
   }
@@ -96403,7 +96415,7 @@ function releasedNotice(peer, p3, released, kept, why) {
 }
 
 // src/cards.ts
-import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute2, join as join3, resolve as resolve2 } from "node:path";
+import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute3, join as join3, resolve as resolve2 } from "node:path";
 
 // src/fsx.ts
 import { constants as constants2, promises as fs } from "node:fs";
@@ -96771,7 +96783,7 @@ async function readBranch(cwd) {
       const pointer2 = await readText(dotGit).catch(() => void 0);
       const m4 = pointer2 === void 0 ? null : /^gitdir: (.+)$/m.exec(pointer2);
       if (m4 !== null) {
-        const gitdir = isAbsolute2(m4[1].trim()) ? m4[1].trim() : join3(dir, m4[1].trim());
+        const gitdir = isAbsolute3(m4[1].trim()) ? m4[1].trim() : join3(dir, m4[1].trim());
         head = await readText(join3(gitdir, "HEAD")).catch(() => void 0);
       }
     }
@@ -97111,7 +97123,7 @@ function noticeId(raw) {
 
 // src/files.ts
 import { promises as fs2 } from "node:fs";
-import { basename as basename4, extname, isAbsolute as isAbsolute3, join as join4, relative } from "node:path";
+import { basename as basename4, extname, isAbsolute as isAbsolute4, join as join4, relative } from "node:path";
 function safeFileName(id3, name) {
   const reduced = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+/, "").slice(0, 80);
   return `${id3}-${reduced === "" ? "file" : reduced}`;
@@ -97160,14 +97172,14 @@ function credentialDirsFrom(vars) {
   const dirs = [];
   for (const [variable, sub] of ENV_CREDENTIAL_DIRS) {
     const base2 = vars[variable];
-    if (base2 === void 0 || !isAbsolute3(base2)) continue;
+    if (base2 === void 0 || !isAbsolute4(base2)) continue;
     dirs.push(sub === void 0 ? { dir: base2, label: `$${variable}` } : { dir: join4(base2, sub), label: `%${variable}%\\${sub}` });
   }
   return dirs;
 }
 function inside(dir, path2) {
   const r6 = relative(dir, path2);
-  return r6 === "" || !r6.startsWith("..") && !isAbsolute3(r6);
+  return r6 === "" || !r6.startsWith("..") && !isAbsolute4(r6);
 }
 function unsendable(path2, wimHome, userHome, envDirs = []) {
   if (inside(wimHome, path2)) return "it is in the worldinmotion state directory";
@@ -133173,7 +133185,7 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
 // src/events.ts
 import { constants as constants3, promises as fs11 } from "node:fs";
 import { createInterface } from "node:readline";
-import { isAbsolute as isAbsolute4, join as join20 } from "node:path";
+import { isAbsolute as isAbsolute5, join as join20 } from "node:path";
 
 // src/heldsets.ts
 function setKey(item, rules) {
@@ -133889,7 +133901,7 @@ async function runEvents(d5) {
       }
       case "send_file": {
         const i6 = a5;
-        if (!isAbsolute4(i6.path)) throw new RequestError("input", "path must be absolute");
+        if (!isAbsolute5(i6.path)) throw new RequestError("input", "path must be absolute");
         return s3.sendFile(i6.to, i6.path);
       }
       case "approve":
@@ -141017,7 +141029,7 @@ import { fileURLToPath } from "node:url";
 import { constants as constants6, promises as fs17, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
-import { delimiter, dirname as dirname16, isAbsolute as isAbsolute5, join as join27, resolve as resolve4 } from "node:path";
+import { delimiter, dirname as dirname16, isAbsolute as isAbsolute6, join as join27, resolve as resolve4 } from "node:path";
 var WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
   wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
   wim agent run --once <config> (one runner request, as JSON, on stdin)
@@ -141187,7 +141199,7 @@ async function which(command5, path2) {
     () => p3,
     () => void 0
   );
-  if (isAbsolute5(command5)) return exec(command5);
+  if (isAbsolute6(command5)) return exec(command5);
   if (command5.includes("/")) return void 0;
   for (const dir of (path2 ?? "").split(delimiter).filter((d5) => d5 !== "")) {
     const found2 = await exec(join27(dir, command5));
@@ -142800,11 +142812,11 @@ function acpAgent(name) {
 
 // src/servicewim.ts
 import { promises as fs20 } from "node:fs";
-var fileThere = (path2) => fs20.stat(path2).then(() => true, () => false);
+var fileThere = (path2) => fs20.stat(path2).then((s3) => s3.isFile(), () => false);
 var EXTENSION_DIR = /[\\/]distronode\.worldinmotion-\d[^\\/]*[\\/]/i;
 var INSTALL_HINT = "install wim with npm install --global worldinmotion (Node.js 22.18 or newer), or pass --wim with the absolute path of a wim.mjs that stays where it is";
 function unstable(script) {
-  if (/\.(cmd|bat)$/i.test(script)) return `${script} is a batch file (npm's shim), which would run through cmd.exe and re-read its arguments, and no worldinmotion package with its wim.mjs is in node_modules beside it`;
+  if (/\.(cmd|bat)$/i.test(script)) return `${script} is a batch file, which would run through cmd.exe and re-read its arguments; only npm's wim.cmd shim is followed, to the worldinmotion package's wim.mjs in node_modules beside it`;
   if (!/[\\/]wim\.mjs$/.test(script)) return `${script} is not a wim.mjs`;
   if (inNpxCache(script)) return `${script} is in npx's cache, which npm prunes`;
   if (EXTENSION_DIR.test(script)) return `${script} is the VS Code extension's own copy, which moves at each extension update`;
@@ -142812,8 +142824,8 @@ function unstable(script) {
 }
 async function scriptOf(command5, d5) {
   const real = await d5.realpath(command5).catch(() => void 0);
-  if (real === void 0) return void 0;
-  if (/\.mjs$/i.test(real) || d5.platform !== "win32") return real;
+  if (real === void 0 || !await d5.exists(real)) return void 0;
+  if (d5.platform !== "win32" || !/^wim\.cmd$/i.test(pathFor("win32").basename(real))) return real;
   const beside = pathFor("win32").join(pathFor("win32").dirname(real), "node_modules", "worldinmotion", "wim.mjs");
   return await d5.exists(beside) ? beside : real;
 }
@@ -142830,7 +142842,7 @@ async function serviceWim(wim, deps) {
   if (wim !== void 0) {
     if (!pathFor(deps.platform).isAbsolute(wim)) return `--wim takes an absolute path, not ${JSON.stringify(wim)}`;
     script = await scriptOf(wim, d5);
-    if (script === void 0) return `--wim ${wim} cannot be found`;
+    if (script === void 0) return `--wim ${wim} cannot be found, or is not a file`;
     const why = unstable(script);
     if (why !== void 0) return `${why}: ${INSTALL_HINT}`;
   } else {
@@ -149676,7 +149688,7 @@ TLS pin (SPKI SHA-256, for the invite): ${tls3.pin}`);
 // src/selftest.ts
 import { promises as fs22 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute as isAbsolute6, join as join29, relative as relative3, resolve as resolve5, sep as sep2 } from "node:path";
+import { isAbsolute as isAbsolute7, join as join29, relative as relative3, resolve as resolve5, sep as sep2 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 import { PassThrough as PassThrough4 } from "node:stream";
 var SandboxError = class extends Error {
@@ -149716,7 +149728,7 @@ function scriptedTerm(spec) {
 var said2 = (t2) => [...t2.out, ...t2.err].join("\n");
 function inside2(root5, path2) {
   const rel = relative3(root5, path2);
-  return rel !== ".." && !rel.startsWith(`..${sep2}`) && !isAbsolute6(rel);
+  return rel !== ".." && !rel.startsWith(`..${sep2}`) && !isAbsolute7(rel);
 }
 function onLoopback(url2) {
   let u;

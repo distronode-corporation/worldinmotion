@@ -27,8 +27,8 @@ export type ServiceWimDeps = {
   stable?: (path: string) => Promise<string>;
 };
 
-/** Whether something is at `path` on this machine. */
-export const fileThere = (path: string): Promise<boolean> => fs.stat(path).then(() => true, () => false);
+/** Whether a regular file (or a link to one) is at `path` on this machine. */
+export const fileThere = (path: string): Promise<boolean> => fs.stat(path).then((s) => s.isFile(), () => false);
 
 /** The VS Code extension's own directory: `<publisher>.<name>-<version>` under an extensions directory. */
 const EXTENSION_DIR = /[\\/]distronode\.worldinmotion-\d[^\\/]*[\\/]/i;
@@ -39,7 +39,7 @@ export const INSTALL_HINT = "install wim with npm install --global worldinmotion
 export function unstable(script: string): string | undefined {
   // A batch file runs only through cmd.exe, which parses its arguments again by rules of its own
   // (% and ^ among them): the service runs node.exe with the package's wim.mjs instead.
-  if (/\.(cmd|bat)$/i.test(script)) return `${script} is a batch file (npm's shim), which would run through cmd.exe and re-read its arguments, and no worldinmotion package with its wim.mjs is in node_modules beside it`;
+  if (/\.(cmd|bat)$/i.test(script)) return `${script} is a batch file, which would run through cmd.exe and re-read its arguments; only npm's wim.cmd shim is followed, to the worldinmotion package's wim.mjs in node_modules beside it`;
   if (!/[\\/]wim\.mjs$/.test(script)) return `${script} is not a wim.mjs`;
   if (inNpxCache(script)) return `${script} is in npx's cache, which npm prunes`;
   if (EXTENSION_DIR.test(script)) return `${script} is the VS Code extension's own copy, which moves at each extension update`;
@@ -47,14 +47,15 @@ export function unstable(script: string): string | undefined {
 }
 
 /**
- * The wim.mjs that `command` (a wim command or a wim.mjs, given or found on PATH) runs. A link (npm's
- * bin on Linux and macOS, Homebrew's) leads to it; npm's Windows shims (wim.cmd, wim.ps1, wim) do
- * not, so the package is looked for beside them, where npm puts it.
+ * The wim.mjs that `command` (a wim command or a wim.mjs, given or found on PATH) runs, when it is a
+ * file. A link (npm's bin on Linux and macOS, Homebrew's) leads to it; npm's Windows shim does not,
+ * so for a `wim.cmd`, and no other name, the package is looked for beside it, where npm puts it.
  */
 async function scriptOf(command: string, d: Required<Omit<ServiceWimDeps, "running" | "electron">>): Promise<string | undefined> {
   const real = await d.realpath(command).catch(() => undefined);
-  if (real === undefined) return undefined;
-  if (/\.mjs$/i.test(real) || d.platform !== "win32") return real;
+  // A directory named wim.mjs resolves too, and node could never run it.
+  if (real === undefined || !(await d.exists(real))) return undefined;
+  if (d.platform !== "win32" || !/^wim\.cmd$/i.test(pathFor("win32").basename(real))) return real;
   const beside = pathFor("win32").join(pathFor("win32").dirname(real), "node_modules", "worldinmotion", "wim.mjs");
   return (await d.exists(beside)) ? beside : real;
 }
@@ -73,7 +74,7 @@ export async function serviceWim(wim: string | undefined, deps: ServiceWimDeps):
   if (wim !== undefined) {
     if (!pathFor(deps.platform).isAbsolute(wim)) return `--wim takes an absolute path, not ${JSON.stringify(wim)}`;
     script = await scriptOf(wim, d);
-    if (script === undefined) return `--wim ${wim} cannot be found`;
+    if (script === undefined) return `--wim ${wim} cannot be found, or is not a file`;
     const why = unstable(script);
     if (why !== undefined) return `${why}: ${INSTALL_HINT}`;
   } else {
