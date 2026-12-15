@@ -409,6 +409,15 @@ export function ciPreview(result: unknown): CiPreview {
   return { rule: obj(o.rule, "rule"), lines: strings(o, "lines"), digest: str(o, "digest"), signer: bool(o, "signer") };
 }
 
+/**
+ * What a `ci-allow` result says about the 1.x rules file the first signed write kept (`line`, in
+ * the client's words), or undefined. The rule is in once the client answered, so an answer of
+ * another shape (an older client's `{ id }`) is not a failure: it says nothing more.
+ */
+export function ciKeptLine(result: unknown): string | undefined {
+  return isObj(result) && typeof result.line === "string" ? result.line : undefined;
+}
+
 /** The messages in a `history` result; a row of the wrong shape makes the whole answer invalid. */
 export function historyRows(result: unknown): MessageRow[] {
   const list = isObj(result) ? result.messages : undefined;

@@ -107,17 +107,19 @@ body line with a bracket.
   its sessions take no CI notice and its `wim ci` commands stop with that error until it is
   upgraded. A file holds at most 64 rules, approved and not approved together. A rule whose
   text the signer could not sign is refused before it is shown for approval, and stays removable.
-  Two GitHub rules whose events differ only in order count as one. SECURITY-MODEL sections 6.17,
+  Two GitHub rules whose events differ only in order or in repeated names count as one. SECURITY-MODEL sections 6.17,
   7.5 and 9.
   **This is a one-way change.** The file is rewritten in place, in version 2, the first time a CI
   rule change is confirmed in the signer (upgrading alone does not rewrite it). After that, 1.x's
   `wim ci list`, `allow` and `remove` stop with "not a valid CI rules file" and no CI notice is
-  accepted. That first write keeps the version 1 file it replaces as `ci-rules.1x-backup.json`
-  beside it (0600, never written over; no client reads it), and `wim ci` says where. To go back:
-  under 1.x move that mesh's `ci-rules.json` (beside its `mesh.json`) out of the way and move
-  `ci-rules.1x-backup.json` to `ci-rules.json`; rules changed after that write are not in it, so
-  note them with `wim ci list` under 2.0 first and add them again with `wim ci allow`. Without a
-  copy, add each rule again with `wim ci allow`. By
+  accepted. When the version 1 file that first write replaces holds rules, it is kept beside it as
+  `ci-rules.1x-backup.json` (or the first free numbered name, `ci-rules.1x-backup-1.json` and on;
+  0600, never written over; no client reads it), and `wim ci` and VS Code say where. Removing a
+  rule never turns a version 2 file back into version 1. To go back: note the rules with `wim ci
+  list` under 2.0, then under 1.x move that mesh's `ci-rules.json` (beside its `mesh.json`) out of
+  the way and move the copy to `ci-rules.json`. It holds the rules as they were before that write:
+  allow again with `wim ci allow` any added since, and remove again with `wim ci remove` any removed
+  since. Without a copy, add each rule again with `wim ci allow`. By
   @distronode-com in #313.
 - **CI rules and everything held in VS Code.** A new **CI Rules** view lists the rules, with
   **Allow a Repository...** (input boxes, then the client's own description of the rule in a modal

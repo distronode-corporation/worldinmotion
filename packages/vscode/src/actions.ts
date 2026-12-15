@@ -15,7 +15,7 @@
 import { randomInt } from "node:crypto";
 import * as vscode from "vscode";
 import { NAME_RE, noIcons, notice, oneLine, stamp, visible } from "./display.ts";
-import { ciList, ciPreview, type AdmittedOther, type CiList, type DeviceRef, type DeviceRow, type HeldRow, type JoinedDevice, type JoinRow } from "./protocol.ts";
+import { ciKeptLine, ciList, ciPreview, type AdmittedOther, type CiList, type DeviceRef, type DeviceRow, type HeldRow, type JoinedDevice, type JoinRow } from "./protocol.ts";
 import { RequestError } from "./process.ts";
 import { heldKey, heldSetKey, type HeldSet, type Store } from "./state.ts";
 import { showThread, type Requester } from "./thread.ts";
@@ -479,8 +479,10 @@ async function previewAndAllow(d: Deps, args: Record<string, unknown>): Promise<
   );
   if (choice !== allow) return;
   try {
-    await d.client.request("ci-allow", { rule: shown.rule, digest: shown.digest, ...signerCode(d) }, DECIDE_TIMEOUT_MS);
+    const kept = ciKeptLine(await d.client.request("ci-allow", { rule: shown.rule, digest: shown.digest, ...signerCode(d) }, DECIDE_TIMEOUT_MS));
     void vscode.window.showInformationMessage("worldinmotion: allowed. Sessions of this device that are running tell the relay now.");
+    // The first signed write kept the 1.x rules file: where it is, in the client's words.
+    if (kept !== undefined) void vscode.window.showInformationMessage(`worldinmotion: ${visible(kept)}`);
   } catch (e) {
     failure("allow it", e);
   }

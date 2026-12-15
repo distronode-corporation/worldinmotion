@@ -281,12 +281,20 @@ export async function rulesNow(files: MeshFiles, device: Device): Promise<{ all:
  * person confirmed it in the signer too (the code shown here must match the signer's), which signs
  * the new rule set. `say` shows the code.
  */
-export async function addRule(files: MeshFiles, signer: SignedChange | undefined, added: CiRule, say: (line: string) => void, code = decisionCode()): Promise<void> {
+export async function addRule(files: MeshFiles, signer: SignedChange | undefined, added: CiRule, say: (line: string) => void, code = decisionCode()): Promise<string | undefined> {
   if (signer === undefined) {
     await updateCiRules(files.ciRulesPath, files.env, (rules) => (roomFor(rules, added), [...rules, added]));
-    return;
+    return undefined;
   }
-  await signedRuleChange(files, signer, { mesh: (await files.loadConfig()).mesh, verdict: "ci-allow", rule: added, code }, say);
+  return await signedRuleChange(files, signer, { mesh: (await files.loadConfig()).mesh, verdict: "ci-allow", rule: added, code }, say);
+}
+
+/**
+ * What the person is told when a signed write kept the 1.x file (`kept`): where it is and how to go
+ * back with it, and what it does not hold.
+ */
+export function keptLine(kept: string, path: string): string {
+  return `The CI rules file is now in the 2.0 format, which 1.x cannot read. A copy of the 1.x file is kept at ${kept}; no client reads it. To go back to 1.x, move it to ${path}: rules allowed since are not in it, and rules removed since are back in it.`;
 }
 
 /**
@@ -308,13 +316,17 @@ export async function removeRule(files: MeshFiles, device: Device, signer: Signe
   });
 }
 
-/** Asks the signer to confirm and sign a change, then writes the file it built over the text it read. */
-async function signedRuleChange(files: MeshFiles, signer: SignedChange, req: CiChangeRequest, say: (line: string) => void): Promise<void> {
+/**
+ * Asks the signer to confirm and sign a change, then writes the file it built over the text it
+ * read; returns where a copy of the 1.x file was kept, if one was (writeSignedChange).
+ */
+async function signedRuleChange(files: MeshFiles, signer: SignedChange, req: CiChangeRequest, say: (line: string) => void): Promise<string | undefined> {
   say("Confirm it in the signer too: its dialog, or the terminal it runs in.");
   say(`The signer shows the code ${req.code}: confirm only if it does.`);
   const change = await signer(req);
   const kept = await writeSignedChange(files.ciRulesPath, files.env, change);
-  if (kept !== undefined) say(`The CI rules file is now in the 2.0 format, which 1.x cannot read. A copy of the 1.x file is kept at ${kept}; no client reads it. To go back to 1.x, move it to ${files.ciRulesPath} (rules changed since are not in it).`);
+  if (kept !== undefined) say(keptLine(kept, files.ciRulesPath));
+  return kept;
 }
 
 /** `wim ci allow`: the person adds a rule. */

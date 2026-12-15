@@ -353,6 +353,26 @@ describe("Allow a Repository...", () => {
     expect((warnings()[0]!.options as { detail: string }).detail).toContain("The signer asks you to confirm it next, with a code shown here.");
     expect(calls[1]).toMatchObject({ op: "ci-allow", args: { rule: RULE, digest: DIGEST, code: "123456" } });
     expect(fake.state.messages.some((m) => m.message === "worldinmotion: confirm it in the signer, only if the signer shows the code 123456.")).toBe(true);
+    // An answer without `line` (no 1.x copy kept, or a client before it said so) says nothing more.
+    expect(fake.state.messages.filter((m) => m.message.includes("1.x"))).toEqual([]);
+  });
+
+  it("says where the first signed write kept the 1.x rules file, in the client's words", async () => {
+    const line = "The CI rules file is now in the 2.0 format, which 1.x cannot read. A copy of the 1.x file is kept at /h/ci-rules.1x-backup.json; no client reads it.\u001b[2J";
+    const { d } = deps({
+      keys: "signer",
+      answer: async (c) => {
+        if (c.op === "ci-preview") return { rule: RULE, lines: LINES, digest: DIGEST, signer: true };
+        if (c.op === "ci-allow") return { id: RULE.id, kept: "/h/ci-rules.1x-backup.json", line };
+        return list({ signer: true });
+      },
+    });
+    github();
+    fake.state.messageAnswers.push("Allow");
+    await actions.ciAllow(d);
+    const said = fake.state.messages.find((m) => m.message.includes("1.x"))!;
+    expect(said.message.startsWith("worldinmotion: The CI rules file is now in the 2.0 format")).toBe(true);
+    expect(said.message).not.toContain("\u001b");
   });
 
   it("says why a preview or an allow failed, in the client's words", async () => {

@@ -96678,9 +96678,10 @@ function signedChange(text2, change) {
 function withoutUnsigned(file2, o3, id3) {
   const base2 = signedBase(file2, o3);
   if (!base2.unsigned.some((r6) => r6.id === id3)) throw new Error("that CI rule is not an unapproved one any more; nothing changed");
-  const unsigned = base2.unsigned.filter((r6) => r6.id !== id3);
-  if (file2?.v === 2 && base2.signed.length > 0) return { v: 2, rules: file2.rules, signed: file2.signed, ...unsigned.length === 0 ? {} : { unsigned } };
-  return { v: 1, rules: unsigned };
+  const f7 = file2;
+  if (f7.v === 1) return { v: 1, rules: f7.rules.filter((r6) => r6.id !== id3) };
+  const unsigned = (f7.unsigned ?? []).filter((r6) => r6.id !== id3);
+  return { v: 2, rules: f7.rules.filter((r6) => r6.id !== id3), signed: f7.signed, ...unsigned.length === 0 ? {} : { unsigned } };
 }
 var rulesAfterAllow = (counted, others, rule) => counted.length + 1 + others.filter((r6) => ruleKey(r6) !== ruleKey(rule)).length;
 var ruleKey = (r6) => JSON.stringify({ ...r6, id: "", pins: void 0, ...r6.via === "github" && r6.events !== void 0 ? { events: [...new Set(r6.events)].sort() } : {} });
@@ -133442,9 +133443,12 @@ async function rulesNow(files, device) {
 async function addRule(files, signer, added, say, code2 = decisionCode()) {
   if (signer === void 0) {
     await updateCiRules(files.ciRulesPath, files.env, (rules) => (roomFor(rules, added), [...rules, added]));
-    return;
+    return void 0;
   }
-  await signedRuleChange(files, signer, { mesh: (await files.loadConfig()).mesh, verdict: "ci-allow", rule: added, code: code2 }, say);
+  return await signedRuleChange(files, signer, { mesh: (await files.loadConfig()).mesh, verdict: "ci-allow", rule: added, code: code2 }, say);
+}
+function keptLine(kept, path2) {
+  return `The CI rules file is now in the 2.0 format, which 1.x cannot read. A copy of the 1.x file is kept at ${kept}; no client reads it. To go back to 1.x, move it to ${path2}: rules allowed since are not in it, and rules removed since are back in it.`;
 }
 async function removeRule(files, device, signer, rule, say, code2 = decisionCode()) {
   const { mesh } = await files.loadConfig();
@@ -133463,7 +133467,8 @@ async function signedRuleChange(files, signer, req, say) {
   say(`The signer shows the code ${req.code}: confirm only if it does.`);
   const change = await signer(req);
   const kept = await writeSignedChange(files.ciRulesPath, files.env, change);
-  if (kept !== void 0) say(`The CI rules file is now in the 2.0 format, which 1.x cannot read. A copy of the 1.x file is kept at ${kept}; no client reads it. To go back to 1.x, move it to ${files.ciRulesPath} (rules changed since are not in it).`);
+  if (kept !== void 0) say(keptLine(kept, files.ciRulesPath));
+  return kept;
 }
 async function allow(c5) {
   requirePerson(c5.env, c5.io, `wim ci allow ${c5.positional.slice(1).join(" ")}`);
@@ -134219,8 +134224,8 @@ async function runEvents(d5) {
           throw new RequestError("stale", "this is not the rule last shown with that text, or it was shown too long ago: nothing changed; preview it again");
         }
         previews.delete(i6.digest);
-        await addRule(d5.mesh, ciSigner(ask3), shown3.rule, () => void 0, i6.code ?? decisionCode());
-        return { id: shown3.rule.id };
+        const kept = await addRule(d5.mesh, ciSigner(ask3), shown3.rule, () => void 0, i6.code ?? decisionCode());
+        return { id: shown3.rule.id, ...kept === void 0 ? {} : { kept, line: keptLine(kept, d5.mesh.ciRulesPath) } };
       }
       case "ci-remove": {
         personOnly2(d5.agent, "removing a CI rule");

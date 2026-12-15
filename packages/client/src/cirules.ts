@@ -322,21 +322,25 @@ export function signedChange(text: string | undefined, change: { file: CiRulesFi
 
 /**
  * The file without the unhonoured rule `id`, as a device whose keys are in the signer removes one
- * (it counts for nothing, so no signature changes): a good signed set is kept as it is, and
- * anything else is written as a plain file of the rules left.
+ * (it counts for nothing, so no signature is made): a version 2 file stays version 2, its signature
+ * block as it is, even when its signed set is empty or its signature fails, so a removal never
+ * turns it back into a file 1.x reads and honours. A version 1 file stays a plain file.
  */
 export function withoutUnsigned(file: CiRulesFile | undefined, o: { signPub: Uint8Array; device: string; mesh: string }, id: string): CiRulesFile {
   const base = signedBase(file, o);
   if (!base.unsigned.some((r) => r.id === id)) throw new Error("that CI rule is not an unapproved one any more; nothing changed");
-  const unsigned = base.unsigned.filter((r) => r.id !== id);
-  if (file?.v === 2 && base.signed.length > 0) return { v: 2, rules: file.rules, signed: file.signed, ...(unsigned.length === 0 ? {} : { unsigned }) };
-  return { v: 1, rules: unsigned };
+  // A rule is unhonoured only in a file there is, so `file` is one here.
+  const f = file!;
+  if (f.v === 1) return { v: 1, rules: f.rules.filter((r) => r.id !== id) };
+  // A failed signature's rules are all unhonoured, so `id` may be in `rules`: dropped from either list.
+  const unsigned = (f.unsigned ?? []).filter((r) => r.id !== id);
+  return { v: 2, rules: f.rules.filter((r) => r.id !== id), signed: f.signed, ...(unsigned.length === 0 ? {} : { unsigned }) };
 }
 
 /**
  * How many rules the file holds once `rule` is allowed beside `counted` (the rules a new one is
  * checked against) and `others` (the rest the file holds): one of `others` with its terms is
- * approved again, so it is replaced, not added to. Never more than CI_RULES_MAX.
+ * approved again, so it is replaced, not added to. The callers refuse a count above CI_RULES_MAX.
  */
 export const rulesAfterAllow = (counted: readonly CiRule[], others: readonly CiRule[], rule: CiRule): number => counted.length + 1 + others.filter((r) => ruleKey(r) !== ruleKey(rule)).length;
 

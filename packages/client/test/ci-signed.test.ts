@@ -43,7 +43,7 @@ import {
   type CiRule,
   type CiRulesFile,
 } from "../src/cirules.ts";
-import { allowBase, roomFor } from "../src/cicli.ts";
+import { allowBase, keptLine, roomFor } from "../src/cicli.ts";
 import { CI_NEEDS_SIGNER, requestCiChange, requestPinning } from "../src/decisions.ts";
 import { CI_PREVIEW_TTL_MS, CI_PREVIEWS_MAX, ciDigest, runEvents } from "../src/events.ts";
 import { readText } from "../src/fsx.ts";
@@ -204,9 +204,12 @@ describe("a CI rules file", () => {
     const two = signedFile(keys, mesh, [a], [b, gitlab({ repo: "group/other" })]);
     expect(withoutUnsigned(two, o, b.id)).toEqual({ ...two, unsigned: [two.unsigned![1]] });
     expect(withoutUnsigned({ v: 1, rules: [a, b] }, o, a.id)).toEqual({ v: 1, rules: [b] });
-    // An empty signed set, or a signature that fails, is not kept: what is left is a plain file.
-    expect(withoutUnsigned(signedFile(keys, mesh, [], [a, b]), o, a.id)).toEqual({ v: 1, rules: [b] });
-    expect(withoutUnsigned({ ...signed, signed: { ...signed.signed, sig: "x" } }, o, b.id)).toEqual({ v: 1, rules: [a] });
+    // A version 2 file stays one, with an empty signed set or a signature that fails: 1.x never reads what is left.
+    const empty = signedFile(keys, mesh, [], [a, b]);
+    expect(withoutUnsigned(empty, o, a.id)).toEqual({ v: 2, rules: [], signed: empty.signed, unsigned: [b] });
+    const failed = { ...signed, signed: { ...signed.signed, sig: "x" } };
+    expect(withoutUnsigned(failed, o, b.id)).toEqual({ v: 2, rules: [a], signed: failed.signed });
+    expect(withoutUnsigned(failed, o, a.id)).toEqual({ v: 2, rules: [], signed: failed.signed, unsigned: [b] });
     expect(() => withoutUnsigned(signed, o, a.id)).toThrow("that CI rule is not an unapproved one any more; nothing changed");
     expect(() => withoutUnsigned(undefined, o, a.id)).toThrow("not an unapproved one");
   });
@@ -441,7 +444,8 @@ describe("wim ci, with the keys in the signer", () => {
     expect(said(a)).toContain("Confirm it in the signer too: its dialog, or the terminal it runs in.");
     // The first signed write keeps the 1.x file as it was, and says where and how to go back.
     const backup = ciRulesBackupPath(w.files.ciRulesPath, 0);
-    expect(said(a)).toContain(`A copy of the 1.x file is kept at ${backup}; no client reads it. To go back to 1.x, move it to ${w.files.ciRulesPath}`);
+    expect(said(a)).toContain(keptLine(backup, w.files.ciRulesPath));
+    expect(keptLine(backup, w.files.ciRulesPath)).toContain(`A copy of the 1.x file is kept at ${backup}; no client reads it. To go back to 1.x, move it to ${w.files.ciRulesPath}: rules allowed since are not in it, and rules removed since are back in it.`);
     expect(JSON.parse((await readText(backup))!)).toEqual({ v: 1, rules: [old] });
     const code = /The signer shows the code (\d{6}): confirm only if it does\./.exec(said(a))![1]!;
     expect(w.answers.said[0]![1]).toContain(`Code ${code}:`);
@@ -796,7 +800,9 @@ describe("the events process's ci-* actions", () => {
     expect(listed).toMatchObject({ signer: true, why: UNSIGNED_WHY, rules: [{ id: old.id, honoured: false }] });
     const shown = (await e.request("ci-preview", { via: "github", repo: "octo/deploys", ref: "main", workflow: "deploy.yml" })).result!;
     w.answers.next.push(true);
-    expect((await e.request("ci-allow", { rule: shown["rule"], digest: shown["digest"], code: "654321" })).ok).toBe(true);
+    // The first signed write: the answer says where the 1.x file is kept, in the client's words.
+    const kept = ciRulesBackupPath(w.files.ciRulesPath, 0);
+    expect((await e.request("ci-allow", { rule: shown["rule"], digest: shown["digest"], code: "654321" })).result).toEqual({ id: (shown["rule"] as CiRule).id, kept, line: keptLine(kept, w.files.ciRulesPath) });
     expect(w.answers.said[0]![1]).toContain("Code 654321:");
     expect((await honoured(w)).honoured).toEqual([shown["rule"]]);
     // Approved again from its id: its terms, a new id, ids not carried over.
@@ -804,7 +810,7 @@ describe("the events process's ci-* actions", () => {
     expect(again["rule"]).toMatchObject({ via: "gitlab", repo: old.repo, ref: old.ref });
     expect((again["rule"] as CiRule).id).not.toBe(old.id);
     w.answers.next.push(true);
-    expect((await e.request("ci-allow", { rule: again["rule"], digest: again["digest"] })).ok).toBe(true);
+    expect((await e.request("ci-allow", { rule: again["rule"], digest: again["digest"] })).result).toEqual({ id: (again["rule"] as CiRule).id });
     expect(await honoured(w)).toEqual({ honoured: [shown["rule"], again["rule"]], unhonoured: [] });
     expect((await e.request("ci-preview", { from: old.id })).error!.code).toBe("not_found");
     // A remove of an approved rule is asked there; declined, nothing changes.

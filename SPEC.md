@@ -9,9 +9,10 @@ a device with its keys in the signer honours only once the person approved them 
 is local to the device and never sent: the relay still receives only tags in `ci.rules`, so no
 frame, kind or field changes, and every existing client and relay stays compatible on the wire.
 A client from before 2.0 cannot open a version 2 file on its own disk: it reads it as not a valid
-rules file and takes no CI notice until it is upgraded (fail closed). The first signed write keeps
-the version 1 file it replaces as `ci-rules.1x-backup.json`, which no client reads; moving it back
-to `ci-rules.json` under 1.x restores those rules. This is a `wim/1` change.
+rules file and takes no CI notice until it is upgraded (fail closed). When the first signed write
+replaces a version 1 file that holds rules, it keeps that file as `ci-rules.1x-backup.json` (or the
+first free numbered name), which no client reads; moving it back to `ci-rules.json` under 1.x
+restores those rules. This is a `wim/1` change.
 
 Version note, unreleased: section 7 adds the receipt status `read` (the message's text was put in
 front of the addressed session's model) and section 8 adds `ready.features`, in which a relay
@@ -1943,10 +1944,14 @@ until it is upgraded, and its `wim ci` commands stop with the same error (fail c
 one on a device), the client first keeps that file's text, as it was, beside it as
 `ci-rules.1x-backup.json` (0600), created exclusively: an existing copy is never written over, and
 a later one is `ci-rules.1x-backup-1.json`, then `-2`, and so on. No client reads these files, so
-their rules count nowhere, under any version, until the person moves one back. `wim ci` says
-where the copy is. To go back to 1.x: move `ci-rules.json` out of the way, then move
-`ci-rules.1x-backup.json` (or the newest numbered copy) to `ci-rules.json`. Rules allowed or
-removed after that write are not in the copy; `wim ci list` under 2.0 shows them first.
+their rules count nowhere, under any version, until the person moves one back. A version 1 file
+with no rule, a damaged file or no file is not copied. `wim ci allow` and `wim ci approve` say
+which path was used, and so does the events process's `ci-allow` answer (`kept`, `line`). To go
+back to 1.x: move `ci-rules.json` out of the way, then move the copy `wim ci` named (the newest
+numbered one when there are several) to `ci-rules.json`. The copy is the file as it was before
+that write: rules allowed since are not in it, and rules removed since are in it again. Check
+`wim ci list` under 2.0 first, then under 1.x remove again any rule that must stay gone and allow
+again any that is missing.
 
 **What GitLab cannot have.** Anything that can read a GitLab job's variables (every line of its
 script and every dependency it runs) can send one notice as that project until the job times out,

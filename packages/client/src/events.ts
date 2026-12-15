@@ -25,7 +25,7 @@ import { SetupError } from "./errors.ts";
 import { resolveInvite, type BoxFetcher } from "./shortcode.ts";
 import { decideHeld, listAllHeld, resumeEverywhere, type HeldRow } from "./offline.ts";
 import { allRules, checkRule, honouredRules, isCiRuleId, loadCiRules, readCiRulesFile, ruleLine, type CiRule } from "./cirules.ts";
-import { addRule, allowBase, allowLines, countedRules, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
+import { addRule, allowBase, allowLines, countedRules, keptLine, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
 import type { Verdict } from "./held.ts";
 import { CI_NEEDS_SIGNER, CODE_RE, decisionCode, decisionFor, decisionsFor, NEEDS_SIGNER, type CiChangeRequest, type DecideRequest, type Decision, type DecisionVerdict, type SignedRules } from "./decisions.ts";
 import { pinsIds, setFields, setKey } from "./heldsets.ts";
@@ -715,8 +715,9 @@ export async function runEvents(d: EventsDeps): Promise<void> {
           throw new RequestError("stale", "this is not the rule last shown with that text, or it was shown too long ago: nothing changed; preview it again");
         }
         previews.delete(i.digest);
-        await addRule(d.mesh, ciSigner(ask), shown.rule, () => undefined, i.code ?? decisionCode());
-        return { id: shown.rule.id };
+        const kept = await addRule(d.mesh, ciSigner(ask), shown.rule, () => undefined, i.code ?? decisionCode());
+        // `kept`: where the first signed write kept the 1.x rules file, for the UI to say.
+        return { id: shown.rule.id, ...(kept === undefined ? {} : { kept, line: keptLine(kept, d.mesh.ciRulesPath) }) };
       }
       case "ci-remove": {
         personOnly(d.agent, "removing a CI rule");
