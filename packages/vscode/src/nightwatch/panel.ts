@@ -171,7 +171,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     await vscode.commands.executeCommand("setContext", CONFIGURED, path !== "");
     if (path === "") {
       this.state = this.config = this.problem = undefined;
-      this.emitter.fire(undefined);
+      this.redraw();
       return;
     }
     let text: string | undefined;
@@ -189,6 +189,21 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
       this.state = r.code === 0 ? parseState(r.stdout) : undefined;
       this.problem = r.code !== 0 ? lastLine(r) : this.state === undefined ? "wim night-watch status printed no state this extension reads; is worldinmotion.wimPath an older wim?" : undefined;
     }
+    this.redraw();
+  }
+
+  /**
+   * Forgets the nodes of sources and incidents this read no longer holds, so the map stays as
+   * large as one status, then redraws. A forgotten node a stale menu still holds is refused by
+   * the commands (its incident is gone); one that comes back gets a new node.
+   */
+  private redraw(): void {
+    const keep = new Set(["p", "w", "s", "l", "h", ...CLASSES.map((cls) => `c\n${cls}`)]);
+    if (this.state !== undefined) {
+      for (const row of sourceRows(this.state, this.config!)) keep.add(`s\n${row.name}`);
+      for (const i of this.state.incidents) keep.add(`i\n${i.id}`);
+    }
+    for (const key of this.byKey.keys()) if (!keep.has(key)) this.byKey.delete(key);
     this.emitter.fire(undefined);
   }
 

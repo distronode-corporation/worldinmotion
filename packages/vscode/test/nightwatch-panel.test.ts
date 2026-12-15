@@ -521,6 +521,41 @@ describe("reading again", () => {
   });
 });
 
+describe("the nodes it keeps (#322)", () => {
+  it("forgets the sources and incidents a read no longer holds, and keeps the rest", async () => {
+    const w = world();
+    const keys = (): string[] => [...(w.panel as unknown as { byKey: Map<string, NwNode> }).byKey.keys()].sort();
+    const busy = stateText({ incidents: { a: rawIncident("aaaaaaaaaa"), b: rawIncident("bbbbbbbbbb") }, sources: { old: { failures: 0, firing: 0 } } });
+    const calm = stateText({ incidents: { a: rawIncident("aaaaaaaaaa") } });
+    const show = (): NwNode[] => {
+      const root = w.panel.getChildren();
+      for (const n of root) for (const c of w.panel.getChildren(n)) w.panel.getChildren(c);
+      return w.panel.getChildren(root.find((n) => n.kind === "class" && n.cls === "agent-confirm"));
+    };
+    w.results.push({ code: 0, stdout: busy, stderr: "" });
+    await w.panel.refresh();
+    const [a1, b1] = show();
+    expect(keys()).toEqual(["c\nagent-confirm", "c\nmorning", "c\nwake", "h", "i\naaaaaaaaaa", "i\nbbbbbbbbbb", "l", "s", "s\nam", "s\nold", "s\nprom", "w"]);
+    w.results.push({ code: 0, stdout: calm, stderr: "" });
+    await w.panel.refresh();
+    expect(show()).toEqual([a1]);
+    expect(show()[0]).toBe(a1);
+    expect(keys()).toEqual(["c\nagent-confirm", "c\nmorning", "c\nwake", "h", "i\naaaaaaaaaa", "l", "s", "s\nam", "s\nprom", "w"]);
+    // A forgotten incident's old node is refused; when it comes back it gets a new one.
+    fake.state.messageAnswers.push("Acknowledge");
+    await w.panel.decide("ack", b1);
+    expect(w.terminals).toEqual([]);
+    w.results.push({ code: 0, stdout: busy, stderr: "" });
+    await w.panel.refresh();
+    const [, b2] = show();
+    expect(b2).not.toBe(b1);
+    // Nothing chosen: only the fixed nodes are kept.
+    await w.deps.setConfigPath("");
+    await w.panel.refresh();
+    expect(keys()).toEqual(["c\nagent-confirm", "c\nmorning", "c\nwake", "h", "l", "s", "w"]);
+  });
+});
+
 describe("the watcher log", () => {
   it("tails launchd's log file on macOS and the user journal on Linux; elsewhere it says where to look", () => {
     world({ platform: "darwin" }).panel.showLog();
