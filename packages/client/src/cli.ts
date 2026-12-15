@@ -2183,12 +2183,6 @@ async function held(ctx: Ctx): Promise<number> {
   throw new SetupError(`unknown held action ${action}`);
 }
 
-/**
- * The signer's decisions when this device's keys are in it: the person confirms them once more, in
- * the signer's own terminal or dialog, and only what the signer signs is decided. More ids than one
- * decision takes are asked in chunks, each confirmed. Undefined with a plaintext key file: then the
- * answer typed here is the decision, as before.
- */
 /** This device's signer, when its keys are in it; undefined for a plaintext key file or none. */
 async function signerRef(ctx: Ctx): Promise<SignerRef | undefined> {
   const file = await ctx.home.readKeyFile();
@@ -2196,6 +2190,12 @@ async function signerRef(ctx: Ctx): Promise<SignerRef | undefined> {
   return { root: ctx.home.root, env: ctx.home.env, signPub: b64u.decode(file.sealed.signPub) };
 }
 
+/**
+ * The signer's decisions when this device's keys are in it: the person confirms them once more, in
+ * the signer's own terminal or dialog, and only what the signer signs is decided. More ids than one
+ * decision takes are asked in chunks, each confirmed. Undefined with a plaintext key file: then the
+ * answer typed here is the decision, as before.
+ */
 async function signerDecision(ctx: Ctx, files: MeshFiles, req: Omit<DecideRequest, "mesh" | "code">): Promise<Decision[] | undefined> {
   const file = await ctx.home.readKeyFile();
   if (file === undefined || "plain" in file) return undefined;

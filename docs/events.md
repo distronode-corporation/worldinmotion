@@ -104,7 +104,7 @@ resume releases the breaker holds it showed (SECURITY-MODEL section 7.2). While 
 person, the events process keeps answering other requests; the decision is applied in the next
 free turn. When the events process stops, an ask still open is dropped and nothing is decided (the
 signer signs nothing for an asker that went away). An approve or refuse of an id no session holds
-answers `not_found` without asking the signer. A resume of more than 1000 holds is asked in parts of at most 1000, each confirmed. `ci-allow` and `ci-remove` of a rule the signer approved wait the same way; an events
+answers `not_found` without asking the signer. A resume of more than 1000 holds is asked in parts of at most 1000, each confirmed. `ci-allow` waits the same way, and so does `ci-remove` of a rule the signer approved (one it has not approved is dropped without asking it); an events
 process that cannot ask the signer answers them with code `needs_signer`.
 
 Unknown `op`, bad `args` and unknown `v` answer `ok: false` with code `input`. A send the secrets

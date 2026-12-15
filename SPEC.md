@@ -1893,10 +1893,13 @@ list.
 
 **Who changes rules.** Only the person: at the client's own command line, under the rule of
 section 5 for confirmations (an interactive terminal with no agent's variables, and a typed yes),
-or in a local UI through the events process's `ci-preview` and `ci-allow`, which take back only
-the rule whose text the person was shown (docs/events.md), and `ci-remove`. No tool, MCP call or
+or in a local UI through the events process's `ci-preview` and `ci-allow`, which allow only the
+rule whose text the person was shown (docs/events.md), and `ci-remove`. No tool, MCP call or
 message can add a rule, and an events process with an agent's variables refuses all four `ci-*`
-requests. The rules are a file under the OS user (`ci-rules.json`), as the policy is. A change
+requests (`ci-list`, `ci-preview`, `ci-allow` and `ci-remove`). The rules are a file under the OS
+user (`ci-rules.json`), as the policy is. Without the signer, a process of that user, or an agent
+allowed to write files, can therefore change them (SECURITY-MODEL section 9); with the signer, a
+rule it writes there does not count until the person approves it in the signer (below). A change
 re-reads the file under a lock after the confirmation, so two commands never write back each
 other's stale copy. Approving a held notice that pins a rule shows every other notice held under
 that rule with the ids it carries.

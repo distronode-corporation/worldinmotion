@@ -114,6 +114,9 @@ describe("a CI rules file", () => {
       expect(rulesSignedBy(f, o)).toBe(false);
       expect(honouredRules(f, { ...o, signer: true })).toEqual({ honoured: [], unhonoured: allRules(f), why: "the CI rules file's signature is not this device's signer's" });
     }
+    // With no rule in it, a file whose signature fails has nothing to say: no rule is waiting.
+    const empty = signedFile(keys, mesh, []);
+    expect(honouredRules({ ...empty, signed: { ...empty.signed, sig: "x" } }, { ...o, signer: true })).toEqual({ honoured: [], unhonoured: [] });
     expect(rulesSignedBy(signed, { ...o, mesh: b64u.encode(randomBytes(16)) })).toBe(false);
     expect(rulesSignedBy(signed, { ...o, device: "E".repeat(22) })).toBe(false);
   });
@@ -310,6 +313,9 @@ describe("the signer, asked to change the CI rules", () => {
     const notice = heldNotice({ rule: rule.id, pins });
     await box.add(notice);
     const ask = (id: string) => requestPinning(w.signer, { mesh: w.mesh, verdict: "approve", ids: [id], code: CODE });
+    // Only an approve pins: the type refuses any other verdict.
+    // @ts-expect-error a refuse cannot ask the signer to pin
+    void (() => requestPinning(w.signer, { mesh: w.mesh, verdict: "refuse", ids: [], code: CODE }));
     w.answers.next.push(true);
     const { decision, rules } = await ask(notice.id);
     expect(decision.verdict).toBe("approve");
@@ -705,6 +711,18 @@ describe("a session whose device keys are in the signer", () => {
     expect(logs.filter((l) => l.includes("not honoured"))).toEqual([`wim: 2 CI rules are not honoured: ${UNSIGNED_WHY} (wim ci list)`]);
     await fs.writeFile(w.files.ciRulesPath, "{ damaged");
     expect(await a.ciRules()).toEqual([]);
+  });
+
+  it("logs nothing about rules not honoured when a file whose signature fails holds none", async () => {
+    const w = await signerWorld();
+    const logs: string[] = [];
+    const empty = signedFile(w.keys, w.mesh, []);
+    await saveCiRulesFile(w.files.ciRulesPath, { ...empty, signed: { ...empty.signed, sig: "x" } }, FS);
+    const rulesFrames = () => w.relay.sentByClients.filter((t) => t.includes('"t":"ci.rules"'));
+    const a = await openSession(w.d, w.mesh, w.relay, { name: "a", device: w.device, log: (l) => logs.push(l) });
+    cleanup.push(() => a.stop());
+    await until(() => rulesFrames().length >= 1, "ci.rules");
+    expect(logs.filter((l) => l.includes("not honoured"))).toEqual([]);
   });
 });
 

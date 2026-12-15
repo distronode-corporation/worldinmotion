@@ -6,15 +6,16 @@
 // person-only decisions (approve, refuse, trust, untrust, resume, CI rules), and adding a device
 // (invite, admit by the comparison code the person types, join). The decisions run only from a
 // click in a view, a command the person invokes, or a dialog this extension shows, and accept
-// only nodes this extension issued; nothing in a message can reach them. Every decision ends in a
-// modal dialog whose default button decides nothing. Without the signer this is not a security
-// boundary (any program running as the person can do the same); with it, each decision needs the
-// person's confirmation in the signer's own dialog too.
+// only nodes this extension issued; nothing in a message can reach them. Approve, refuse, trust,
+// untrust and the CI rule changes end in a modal dialog whose default button decides nothing.
+// Without the signer none of this is a security boundary (any program running as the person can do
+// the same); with it, an approve, a refuse, a resume and a CI rule change also need the person's
+// confirmation in the signer's own terminal or dialog (trust and untrust do not reach the signer).
 
 import { randomInt } from "node:crypto";
 import * as vscode from "vscode";
 import { NAME_RE, noIcons, notice, oneLine, stamp, visible } from "./display.ts";
-import { ciList, ciPreview, type AdmittedOther, type DeviceRef, type DeviceRow, type HeldRow, type JoinedDevice, type JoinRow } from "./protocol.ts";
+import { ciList, ciPreview, type AdmittedOther, type CiList, type DeviceRef, type DeviceRow, type HeldRow, type JoinedDevice, type JoinRow } from "./protocol.ts";
 import { RequestError } from "./process.ts";
 import { heldKey, heldSetKey, type HeldSet, type Store } from "./state.ts";
 import { showThread, type Requester } from "./thread.ts";
@@ -397,11 +398,15 @@ export const approve = (d: Deps, arg: unknown): Promise<void> => decide(d, arg, 
 
 /** Reads the device's CI rules into the store; a refusal (an agent's environment) is kept as such. */
 export async function loadCi(d: Deps): Promise<void> {
+  const epoch = d.store.epoch;
+  let ci: CiList | { refused: string };
   try {
-    d.store.setCi(ciList(await d.client.request("ci-list")));
+    ci = ciList(await d.client.request("ci-list"));
   } catch (e) {
-    d.store.setCi({ refused: e instanceof Error ? e.message : String(e) });
+    ci = { refused: e instanceof Error ? e.message : String(e) };
   }
+  // The events process was restarted meanwhile: its successor's hello loads the rules again.
+  if (d.store.epoch === epoch) d.store.setCi(ci);
 }
 
 /** "Do not allow": the CI dialog's first button, so Enter allows nothing. */

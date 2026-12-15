@@ -426,7 +426,8 @@ export class CiRulesView extends View {
     const item = new vscode.TreeItem(noIcons(`${oneLine(row.via, 16)} ${oneLine(row.repo, 120)}`), vscode.TreeItemCollapsibleState.None);
     item.id = `ciRule:${id}`;
     item.description = noIcons(`${oneLine(row.ref, 120)}${row.honoured ? "" : " · not approved in the signer"}`);
-    item.iconPath = new vscode.ThemeIcon(row.honoured ? "github-action" : "warning", row.honoured ? undefined : new vscode.ThemeColor("list.warningForeground"));
+    // The provider's own icon for a rule that counts (none is GitLab's, so a generic one there).
+    item.iconPath = row.honoured ? new vscode.ThemeIcon(row.via === "github" ? "github-action" : "server-process") : new vscode.ThemeIcon("warning", new vscode.ThemeColor("list.warningForeground"));
     item.contextValue = row.honoured ? "ciRule" : "ciRule.unapproved";
     item.tooltip = lines(
       visible(row.line),

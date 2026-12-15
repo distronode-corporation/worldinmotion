@@ -95,29 +95,30 @@ body line with a bracket.
   counts them. A client that predates the notice ignores it. By @distronode-com in #305.
 - **Signed CI rules with the signer.** On a device whose keys are in the signer, a CI rule now
   counts only once the person approved it in the signer's own dialog, which signs the rule set:
-  `wim ci allow`, `wim ci remove` and approving a held notice that pins a rule's ids each go
-  through it, with the code shown first. `ci-rules.json` gains a version 2 format that carries the
-  signature (SPEC section 18). Without the signer nothing changes: every rule counts and the file
-  stays version 1. **Upgrading with the signer on:** rules written before (or without the signer)
+  `wim ci allow`, `wim ci remove` of a rule it approved, and approving a held notice that pins a
+  rule's ids each go through it, with the code shown first (removing a rule it has not approved
+  does not). `ci-rules.json` gains a version 2 format that carries the signature (SPEC section 18).
+  Without the signer every rule counts, signed or not, and any change writes version 1. **Upgrading with the signer on:** rules written before (or without the signer)
   are kept but not honoured until approved again. `wim ci list` marks each "not honoured: not
   approved in the signer: wim ci approve N", each session logs once that rules are not honoured,
   and the VS Code extension's CI Rules view marks them; their notices are not delivered meanwhile.
   `wim ci approve <n>` (new) asks the signer to approve one again, reading its repository ids
   again; `wim ci remove <n>` drops it. A client from before 2.0 reads a version 2 file as invalid:
   its sessions take no CI notice and its `wim ci` commands stop with that error until it is
-  upgraded. SECURITY-MODEL sections 6.17, 7.5 and 9. By @distronode-com in #313.
+  upgraded. SECURITY-MODEL sections 6.17, 7.5 and 9.
   **This is a one-way change.** The file is rewritten in place, in version 2, the first time a CI
   rule change is confirmed in the signer (upgrading alone does not rewrite it), and no copy of the
   version 1 file is kept. After that, going back to 1.x means `wim ci list`, `allow` and `remove`
   all stop with "not a valid CI rules file" and no CI notice is accepted. To go back: note the
   rules with `wim ci list` under 2.0 first, then under 1.x move that mesh's `ci-rules.json`
-  (beside its `mesh.json`) out of the way and add each rule again with `wim ci allow`.
+  (beside its `mesh.json`) out of the way and add each rule again with `wim ci allow`. By
+  @distronode-com in #313.
 - **CI rules and everything held in VS Code.** A new **CI Rules** view lists the rules, with
   **Allow a Repository...** (input boxes, then the client's own description of the rule in a modal
   whose default allows nothing), **Remove** and **Approve Again**. **Approve/Refuse Everything
   Held...** goes through every sender's set in turn, one modal each, never one click for all. These
   commands are not in the command palette. The events process gains `ci-list`, `ci-preview`,
-  `ci-allow` (which takes back only the rule shown, bound by a digest) and `ci-remove`, all refused
+  `ci-allow` (which allows only the rule shown, bound to it by a digest) and `ci-remove`, all refused
   under an agent's variables, and `hello` names the agent variable when there is one
   (docs/events.md). The MCP server has no CI or approval tool. By @distronode-com in #313.
 - **Roll call**: `wim peers --probe [--timeout 5s] [--json]` and the MCP `peers` tool's `probe`

@@ -212,7 +212,11 @@ export function honouredRules(file: CiRulesFile | undefined, o: { signer: boolea
   if (file === undefined) return { honoured: [], unhonoured: [] };
   if (!o.signer) return { honoured: allRules(file), unhonoured: [] };
   if (file.v === 1) return { honoured: [], unhonoured: file.rules, ...(file.rules.length === 0 ? {} : { why: UNSIGNED_WHY }) };
-  if (!rulesSignedBy(file, o)) return { honoured: [], unhonoured: allRules(file), why: "the CI rules file's signature is not this device's signer's" };
+  if (!rulesSignedBy(file, o)) {
+    // A file whose signature fails holds no rule that counts; with none in it there is nothing to say.
+    const all = allRules(file);
+    return { honoured: [], unhonoured: all, ...(all.length === 0 ? {} : { why: "the CI rules file's signature is not this device's signer's" }) };
+  }
   const unsigned = file.unsigned ?? [];
   return { honoured: file.rules, unhonoured: unsigned, ...(unsigned.length === 0 ? {} : { why: UNSIGNED_WHY }) };
 }

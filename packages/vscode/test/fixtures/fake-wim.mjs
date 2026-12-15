@@ -222,6 +222,7 @@ function handle(line) {
     }
     case "ci-preview": {
       const from = args.from === undefined ? undefined : ciRules.find((r) => r.id === args.from);
+      if (args.from !== undefined && from === undefined) return fail(id, "not_found", "no CI rule waiting for the signer's approval has that id");
       const via = from?.via ?? args.via;
       const repo = from?.repo ?? args.repo;
       if (typeof via !== "string" || typeof repo !== "string") return fail(id, "input", "ci-preview takes via and repo, or from");

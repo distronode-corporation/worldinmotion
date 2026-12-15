@@ -95,7 +95,7 @@ Commands, in the editor and explorer context menus and the command palette:
 | Send File to... | Sends a file from this machine with `send_file`. |
 | Open Thread | Shows the conversation with a peer as plain text in a read-only editor. |
 | Approve / Refuse | Opens the held-set dialog: everything held from that sender, then all of it or only the row you started from. |
-| Approve Everything Held... / Refuse Everything Held... | On the Held view: each sender's held-set dialog in turn. |
+| Approve Everything Held... / Refuse Everything Held... | On the Held view: each sender's held-set dialog in turn. Not in the command palette. |
 | Allow a Repository... / Remove / Approve Again / Refresh CI Rules | On the CI Rules view; see above. Not in the command palette. |
 | Trust / Trust (including relayed text) / Untrust | On a device in the Mesh view; asks you to confirm the new policy first. |
 | Resume | On a session the breaker paused. |

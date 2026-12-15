@@ -6,6 +6,7 @@
 // node this extension issued or a command the person ran, shows what it does in a modal whose
 // default decides nothing, and sends exactly what was shown.
 
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as actions from "../src/actions.ts";
 import { RequestError } from "../src/process.ts";
@@ -132,6 +133,10 @@ describe("CiRulesView", () => {
     const unapproved = item(v, b!);
     expect(unapproved).toMatchObject({ description: "refs/tags/v* · not approved in the signer", contextValue: "ciRule.unapproved" });
     expect((unapproved.iconPath as ThemeIcon).id).toBe("warning");
+    // A rule that counts shows its provider: GitHub's icon only for a GitHub rule.
+    s.setCi(list({ rules: list().rules.map((r) => ({ ...r, honoured: true })) }));
+    expect((item(v, b!).iconPath as ThemeIcon).id).toBe("server-process");
+    s.setCi(list({ signer: true, why: "it was added without the signer's approval" }));
     expect(unapproved.tooltip).toContain("Not honoured: it was added without the signer's approval. Approve Again asks the signer.");
     s.setCi(list({ signer: true }));
     expect(item(v, b!).tooltip).toContain("Not honoured: the signer has not approved it.");
@@ -174,6 +179,38 @@ describe("loadCi", () => {
     });
     await actions.loadCi(odd.d);
     expect(odd.store.ci).toEqual({ refused: "down" });
+  });
+
+  it("drops an answer that arrives after the events process was restarted", async () => {
+    let answer!: (v: unknown) => void;
+    let fail!: (e: unknown) => void;
+    const { d, store } = deps({ answer: () => new Promise((res, rej) => ((answer = res), (fail = rej))) });
+    const first = actions.loadCi(d);
+    store.reset();
+    answer(list());
+    await first;
+    expect(store.ci).toBeUndefined();
+    const second = actions.loadCi(d);
+    store.reset();
+    fail(new RequestError("error", "the wim events process stopped"));
+    await second;
+    expect(store.ci).toBeUndefined();
+  });
+
+  it("is answered by the test client's preview with not_found for a rule it does not hold", async () => {
+    const { spawn } = await import("node:child_process");
+    const fixture = fileURLToPath(new URL("./fixtures/fake-wim.mjs", import.meta.url));
+    const child = spawn(process.execPath, [fixture, "events", "--json", "--as", "vscode"], { stdio: ["pipe", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (b: Buffer) => (out += b.toString()));
+    child.stdin.write(`${JSON.stringify({ v: 1, id: "p", op: "ci-preview", args: { from: "01NOSUCHRULE00000000000000" } })}\n`);
+    await new Promise<void>((resolve) => {
+      const check = setInterval(() => out.includes('"id":"p"') && (clearInterval(check), resolve()), 20);
+    });
+    child.stdin.end();
+    child.kill();
+    const answerLine = out.split("\n").find((l) => l.includes('"id":"p"'))!;
+    expect(JSON.parse(answerLine)).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 });
 

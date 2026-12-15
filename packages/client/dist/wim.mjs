@@ -96619,7 +96619,10 @@ function honouredRules(file2, o3) {
   if (file2 === void 0) return { honoured: [], unhonoured: [] };
   if (!o3.signer) return { honoured: allRules(file2), unhonoured: [] };
   if (file2.v === 1) return { honoured: [], unhonoured: file2.rules, ...file2.rules.length === 0 ? {} : { why: UNSIGNED_WHY } };
-  if (!rulesSignedBy(file2, o3)) return { honoured: [], unhonoured: allRules(file2), why: "the CI rules file's signature is not this device's signer's" };
+  if (!rulesSignedBy(file2, o3)) {
+    const all = allRules(file2);
+    return { honoured: [], unhonoured: all, ...all.length === 0 ? {} : { why: "the CI rules file's signature is not this device's signer's" } };
+  }
   const unsigned = file2.unsigned ?? [];
   return { honoured: file2.rules, unhonoured: unsigned, ...unsigned.length === 0 ? {} : { why: UNSIGNED_WHY } };
 }

@@ -77,6 +77,11 @@ export class Store {
   /** Set while the events process runs in setup mode: this device is in no mesh yet. */
   setup: { device?: { name: string; id: string } } | undefined;
   messages: MessageRow[] = [];
+  /**
+   * Counts restarts of the events process (`reset`): an answer to a request the previous process
+   * was sent is dropped when it arrives after one.
+   */
+  epoch = 0;
   /** The device's CI rules as the last `ci-list` gave them; undefined before one answered (or when it was refused, with why). */
   ci: CiList | { refused: string } | undefined;
   /**
@@ -118,6 +123,7 @@ export class Store {
 
   /** A new events process is starting: nothing from the previous one still holds. */
   reset(): void {
+    this.epoch += 1;
     this.hello = undefined;
     this.setup = undefined;
     this.connection = { state: "starting" };

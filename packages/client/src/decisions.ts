@@ -197,7 +197,7 @@ export async function requestDecision(o: { root: string; env: AgentEnv; signPub:
  * An approve of held CI notices that pin their rules' ids, with the change to the signed rules the
  * signer made of it (`rules`); it refuses one that pins nothing. Refusals as requestDecision.
  */
-export async function requestPinning(o: { root: string; env: AgentEnv; signPub: Uint8Array }, req: DecideRequest, stop?: AbortSignal): Promise<{ decision: Decision; rules: SignedRules }> {
+export async function requestPinning(o: { root: string; env: AgentEnv; signPub: Uint8Array }, req: DecideRequest & { verdict: "approve" }, stop?: AbortSignal): Promise<{ decision: Decision; rules: SignedRules }> {
   const r = await requestSigned(o, { ...req, pin: true }, stop);
   return { decision: r["decision"] as Decision, rules: r["rules"] as SignedRules };
 }

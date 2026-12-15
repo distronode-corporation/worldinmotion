@@ -46,7 +46,7 @@ export function agentLine(agent: string): string {
 
 /** Said while the device keys are not in the signer: approving here is a convenience, not a guard. */
 export const NO_BOUNDARY =
-  "Without the signer, approvals here are not a security boundary: any program running as you, an agent included, can approve held messages and change CI rules. With the keys in the signer (wim signer encrypt), each one needs your confirmation in the signer's own dialog.";
+  "Without the signer, approvals here are not a security boundary: any program running as you, an agent included, can approve held messages and change CI rules. With the keys in the signer (wim signer encrypt), each one needs your confirmation in the signer's own terminal or dialog.";
 
 export function statusText(store: Store): { text: string; tooltip: string; warn: boolean; command: string } {
   const { state, detail } = store.connection;
