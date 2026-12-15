@@ -108,7 +108,12 @@ export class Watcher {
   private readonly rules: Rule[];
   private readonly due = new Map<string, number>();
   private readonly pending = new Set<Promise<void>>();
-  private readonly ignoredKeys = new Set<string>();
+  /**
+   * The ignored alerts seen within the last `dedupeHours`, by key, with when each was last seen: a
+   * repeat inside that window is counted once, as a firing incident is, and a key not seen for
+   * longer is dropped, so labels that change on each firing do not grow it without bound.
+   */
+  private readonly ignoredKeys = new Map<string, number>();
   private readonly scheduling = new Set<string>();
   /** The over-capacity alerts the webhook sets raised this pass: wakes whatever the rules say. */
   private readonly overCapacity = new Set<Alert>();
@@ -128,6 +133,8 @@ export class Watcher {
    * handed to the session again) changes nothing.
    */
   private readonly owner = new Map<string, number>();
+  /** The confirmation drops still waiting for their receipt, by attempt number. */
+  private readonly confirming = new Set<number>();
   /** The decision files that could not be taken or removed, already logged. */
   private readonly saidStuck = new Set<string>();
   /** The decision files this run acted on, so one that could not be removed is not acted on twice. */
@@ -257,13 +264,26 @@ export class Watcher {
       // One still being paged or confirmed is kept whatever its age, so its page ends as pages do.
       if (inc.firing || UNFINISHED.has(inc.status) || now - inc.lastSeen <= FORGET_MS) continue;
       delete this.state.incidents[k];
-      this.owner.delete(inc.id);
     }
+    for (const [key, seen] of this.ignoredKeys) if (now - seen > this.d.config.dedupeHours * 3_600_000) this.ignoredKeys.delete(key);
+    this.forgetOwners();
     this.state.heartbeat = now;
     await this.save();
     // Only now, with their effect saved, are the decision files removed: a run that stopped before
     // this reads them again, and acting on one twice changes nothing.
     this.logStuck(await (this.d.removeDecisions ?? removeDecisions)(acted));
+  }
+
+  /**
+   * Drops the owner entries no attempt will read again: those of incidents no longer in the state
+   * (forgotten, or replaced by a new incident for the same alert, which has a new id) whose attempt
+   * has ended. An attempt still under way (a page, one waiting for it, a confirmation drop) keeps
+   * its entries, so it settles its incidents exactly as before.
+   */
+  private forgetOwners(): void {
+    const kept = new Set(Object.values(this.state.incidents).map((i) => i.id));
+    const live = new Set([...this.confirming, ...[...this.pages].map((p) => p.owner), ...this.queued.map((q) => q.owner)]);
+    for (const [id, owner] of this.owner) if (!kept.has(id) && !live.has(owner)) this.owner.delete(id);
   }
 
   /** Waits for every page and delivery under way, then saves. */
@@ -340,10 +360,8 @@ export class Watcher {
    */
   private see(alert: Alert, cls: AlertClass, now: number): Fresh | undefined {
     if (cls === "ignore") {
-      if (!this.ignoredKeys.has(alert.key)) {
-        this.ignoredKeys.add(alert.key);
-        this.state.ignored += 1;
-      }
+      if (!this.ignoredKeys.has(alert.key)) this.state.ignored += 1;
+      this.ignoredKeys.set(alert.key, now);
       return undefined;
     }
     const old = this.state.incidents[alert.key];
@@ -496,6 +514,7 @@ export class Watcher {
     }
     const fresh = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 60_000;
     const owner = ++this.attempts;
+    this.confirming.add(owner);
     for (const inc of incidents) {
       this.owner.set(inc.id, owner);
       inc.status = "confirming";
@@ -504,6 +523,7 @@ export class Watcher {
     }
     this.background(
       this.drop(incidents, true).then((receipt) => {
+        this.confirming.delete(owner);
         // A decision may have closed some while the drop waited, or a later attempt taken them over.
         const open = incidents.filter((i) => i.status === "confirming" && this.owner.get(i.id) === owner);
         if (open.length === 0) return;
@@ -741,7 +761,12 @@ export class Watcher {
     }
   }
 
-  /** How the page ended: acknowledged, stopped (everything on it closed), delivered (a text or a session turn), unacknowledged, failed, dry-run, or joined (its incidents rode on the call in progress). */
+  /**
+   * How the page ended: acknowledged, stopped (everything on it closed), delivered (a session
+   * turn), accepted (a text the provider took, which says nothing of the phone having it, as
+   * `test-sms` says too), unacknowledged, failed, dry-run, or joined (its incidents rode on the
+   * call in progress).
+   */
   private async sendPage(channel: Channel, summary: string, incidents: Incident[], page: Page): Promise<string> {
     const phone = this.d.phone;
     if (phone === undefined) {
@@ -773,7 +798,7 @@ export class Watcher {
       try {
         const sms = await phone.provider.sendSms(phone.to, smsFrom, `${message} ${summary}`.slice(0, 320));
         this.d.log(`page SMS ${sms.id} (${sms.status})`);
-        if (channel === "sms") return "delivered";
+        if (channel === "sms") return "accepted";
       } catch (error) {
         if (!(error instanceof ProviderError)) throw error;
         this.d.log(`page SMS FAILED: ${error.message}; calling instead`);

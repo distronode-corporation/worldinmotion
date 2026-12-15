@@ -14,14 +14,22 @@ import { z } from "zod";
 import { names, privateDir, readIfThere, readRegular, remove, safeReadFlags, writeAtomic } from "./files.ts";
 
 /**
- * Creates the state directory when it is missing, then says what is wrong with it, if anything:
- * whoever can write it can leave decisions in it, so it must be a real directory (not a link),
- * owned by this user, with no group or other access. `uid` is undefined where file modes do not
- * govern access (Windows), and only the kind is checked.
+ * Says what is wrong with the state directory, if anything, creating it only when nothing is at the
+ * path: whoever can write it can leave decisions in it, so it must be a real directory (not a link,
+ * and not a file, which is refused rather than failing to be created), owned by this user, with no
+ * group or other access. `uid` is undefined where file modes do not govern access (Windows), and
+ * only the kind is checked.
  */
 export async function stateDirProblem(dir: string, uid: number | undefined, stat: (path: string) => Promise<DirStats> = lstat): Promise<string | undefined> {
-  await privateDir(dir);
-  return dirProblem(await stat(dir), uid);
+  let st: DirStats;
+  try {
+    st = await stat(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    await privateDir(dir);
+    st = await stat(dir);
+  }
+  return dirProblem(st, uid);
 }
 
 /** What `dirProblem` reads of a directory, from lstat (so a link reads as one). */

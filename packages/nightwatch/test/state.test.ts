@@ -128,6 +128,15 @@ describe("stateDirProblem", () => {
     expect(await stateDirProblem(dir, undefined, st({ dir: false }))).toBe("it is not a directory (a link is refused too)");
   });
 
+  it("refuses a regular file at the path rather than failing to create a directory there", async () => {
+    const file = join(scratch(), "f");
+    writeFileSync(file, "x");
+    expect(await stateDirProblem(file, process.getuid?.())).toBe("it is not a directory (a link is refused too)");
+    // Any other failure to read the path is not a refusal: it goes up as it is.
+    const denied = Object.assign(new Error("denied"), { code: "EACCES" });
+    await expect(stateDirProblem(file, 501, () => Promise.reject(denied))).rejects.toBe(denied);
+  });
+
   it.skipIf(process.platform === "win32")("refuses a real link and a real open mode", async () => {
     const uid = process.getuid!();
     const dir = join(scratch(), "s");

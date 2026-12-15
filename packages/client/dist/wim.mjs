@@ -93634,17 +93634,17 @@ function fold(text2, max) {
 }
 var alertName = (raw) => fold(raw, LABEL_MAX);
 function normalize(source2, name, severity, rawLabels, summary, value3, since) {
-  const whole = {};
+  const whole = /* @__PURE__ */ new Map();
   for (const [k5, v] of Object.entries(rawLabels)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k5) || typeof v !== "string") continue;
-    whole[k5] = v;
+    whole.set(k5, v);
   }
-  whole["alertname"] = name;
-  whole["severity"] = severity;
-  whole["source"] = source2;
-  const keys = Object.keys(whole).sort();
-  const key3 = createHash5("sha256").update(JSON.stringify(keys.map((k5) => [k5, whole[k5]]))).digest("hex").slice(0, 32);
-  const sorted = keys.map((k5) => [k5, fold(whole[k5], LABEL_MAX)]);
+  whole.set("alertname", name);
+  whole.set("severity", severity);
+  whole.set("source", source2);
+  const entries = [...whole].sort(([a5], [b5]) => a5 < b5 ? -1 : 1);
+  const key3 = createHash5("sha256").update(JSON.stringify(entries)).digest("hex").slice(0, 32);
+  const sorted = entries.map(([k5, v]) => [k5, fold(v, LABEL_MAX)]);
   const all = Object.fromEntries(sorted);
   const fixed = /* @__PURE__ */ new Set(["alertname", "severity", "source"]);
   const labels = Object.fromEntries([...sorted.filter(([k5]) => !fixed.has(k5)).slice(0, LABELS_MAX), ...sorted.filter(([k5]) => fixed.has(k5))]);
@@ -94146,8 +94146,15 @@ import { randomBytes as randomBytes6 } from "node:crypto";
 import { link as link2, lstat, open as open3 } from "node:fs/promises";
 import { basename, dirname as dirname2, join as join2 } from "node:path";
 async function stateDirProblem(dir, uid, stat5 = lstat) {
-  await privateDir(dir);
-  return dirProblem(await stat5(dir), uid);
+  let st;
+  try {
+    st = await stat5(dir);
+  } catch (error64) {
+    if (error64.code !== "ENOENT") throw error64;
+    await privateDir(dir);
+    st = await stat5(dir);
+  }
+  return dirProblem(st, uid);
 }
 function dirProblem(st, uid) {
   if (!st.isDirectory()) return "it is not a directory (a link is refused too)";
@@ -95130,7 +95137,12 @@ var Watcher = class {
   rules;
   due = /* @__PURE__ */ new Map();
   pending = /* @__PURE__ */ new Set();
-  ignoredKeys = /* @__PURE__ */ new Set();
+  /**
+   * The ignored alerts seen within the last `dedupeHours`, by key, with when each was last seen: a
+   * repeat inside that window is counted once, as a firing incident is, and a key not seen for
+   * longer is dropped, so labels that change on each firing do not grow it without bound.
+   */
+  ignoredKeys = /* @__PURE__ */ new Map();
   scheduling = /* @__PURE__ */ new Set();
   /** The over-capacity alerts the webhook sets raised this pass: wakes whatever the rules say. */
   overCapacity = /* @__PURE__ */ new Set();
@@ -95150,6 +95162,8 @@ var Watcher = class {
    * handed to the session again) changes nothing.
    */
   owner = /* @__PURE__ */ new Map();
+  /** The confirmation drops still waiting for their receipt, by attempt number. */
+  confirming = /* @__PURE__ */ new Set();
   /** The decision files that could not be taken or removed, already logged. */
   saidStuck = /* @__PURE__ */ new Set();
   /** The decision files this run acted on, so one that could not be removed is not acted on twice. */
@@ -95263,11 +95277,23 @@ var Watcher = class {
     for (const [k5, inc] of Object.entries(this.state.incidents)) {
       if (inc.firing || UNFINISHED.has(inc.status) || now - inc.lastSeen <= FORGET_MS) continue;
       delete this.state.incidents[k5];
-      this.owner.delete(inc.id);
     }
+    for (const [key3, seen] of this.ignoredKeys) if (now - seen > this.d.config.dedupeHours * 36e5) this.ignoredKeys.delete(key3);
+    this.forgetOwners();
     this.state.heartbeat = now;
     await this.save();
     this.logStuck(await (this.d.removeDecisions ?? removeDecisions)(acted));
+  }
+  /**
+   * Drops the owner entries no attempt will read again: those of incidents no longer in the state
+   * (forgotten, or replaced by a new incident for the same alert, which has a new id) whose attempt
+   * has ended. An attempt still under way (a page, one waiting for it, a confirmation drop) keeps
+   * its entries, so it settles its incidents exactly as before.
+   */
+  forgetOwners() {
+    const kept = new Set(Object.values(this.state.incidents).map((i6) => i6.id));
+    const live = /* @__PURE__ */ new Set([...this.confirming, ...[...this.pages].map((p3) => p3.owner), ...this.queued.map((q3) => q3.owner)]);
+    for (const [id3, owner] of this.owner) if (!kept.has(id3) && !live.has(owner)) this.owner.delete(id3);
   }
   /** Waits for every page and delivery under way, then saves. */
   async idle() {
@@ -95334,10 +95360,8 @@ var Watcher = class {
    */
   see(alert, cls, now) {
     if (cls === "ignore") {
-      if (!this.ignoredKeys.has(alert.key)) {
-        this.ignoredKeys.add(alert.key);
-        this.state.ignored += 1;
-      }
+      if (!this.ignoredKeys.has(alert.key)) this.state.ignored += 1;
+      this.ignoredKeys.set(alert.key, now);
       return void 0;
     }
     const old = this.state.incidents[alert.key];
@@ -95466,6 +95490,7 @@ var Watcher = class {
     }
     const fresh = now + this.d.config.classes["agent-confirm"].ackWindowMinutes * 6e4;
     const owner = ++this.attempts;
+    this.confirming.add(owner);
     for (const inc of incidents) {
       this.owner.set(inc.id, owner);
       inc.status = "confirming";
@@ -95473,6 +95498,7 @@ var Watcher = class {
     }
     this.background(
       this.drop(incidents, true).then((receipt) => {
+        this.confirming.delete(owner);
         const open5 = incidents.filter((i6) => i6.status === "confirming" && this.owner.get(i6.id) === owner);
         if (open5.length === 0) return;
         if (receipt === "turn") {
@@ -95679,7 +95705,12 @@ var Watcher = class {
       return;
     }
   }
-  /** How the page ended: acknowledged, stopped (everything on it closed), delivered (a text or a session turn), unacknowledged, failed, dry-run, or joined (its incidents rode on the call in progress). */
+  /**
+   * How the page ended: acknowledged, stopped (everything on it closed), delivered (a session
+   * turn), accepted (a text the provider took, which says nothing of the phone having it, as
+   * `test-sms` says too), unacknowledged, failed, dry-run, or joined (its incidents rode on the
+   * call in progress).
+   */
   async sendPage(channel, summary, incidents, page) {
     const phone = this.d.phone;
     if (phone === void 0) {
@@ -95708,7 +95739,7 @@ var Watcher = class {
       try {
         const sms = await phone.provider.sendSms(phone.to, smsFrom, `${message4} ${summary}`.slice(0, 320));
         this.d.log(`page SMS ${sms.id} (${sms.status})`);
-        if (channel === "sms") return "delivered";
+        if (channel === "sms") return "accepted";
       } catch (error64) {
         if (!(error64 instanceof ProviderError)) throw error64;
         this.d.log(`page SMS FAILED: ${error64.message}; calling instead`);

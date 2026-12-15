@@ -57,7 +57,13 @@ body line with a bracket.
   one read twice changes the state once (a person's escalate is known by its file, not by a clock
   time); one that cannot be read is reported and the rest still apply; a polled source's answer cut at the cap raises
   `NightWatchSourceOverCapacity` as a wake, as a webhook source at its cap does; a required alert
-  is matched by its name as read; an incident still being paged is never forgotten as stale; and a
+  is matched by its name as read; an incident still being paged is never forgotten as stale; a
+  label named `__proto__` is part of an alert's key like any other; a state directory path that is
+  a regular file is refused plainly instead of failing as an unexpected error; ignored alerts are
+  remembered for `dedupeHours` after their last sighting rather than for the watcher's life, and
+  the bookkeeping of an incident a new one replaced is dropped once its attempt ends, so neither
+  grows without bound; a page by text alone records `accepted` (the provider took it), not
+  `delivered`; and a
   session takes no drop from a grant directory another user could write, or when another user
   could write any directory above it up to and including the wim home. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending

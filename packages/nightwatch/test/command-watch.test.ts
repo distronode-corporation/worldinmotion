@@ -370,6 +370,15 @@ describe("the state directory", () => {
     expect(readdirSync(s.stateDir)).toEqual([]);
   });
 
+  it("is refused plainly when the path is a regular file, on every platform", async () => {
+    const s = setup();
+    mkdirSync(join(s.stateDir, ".."), { recursive: true });
+    writeFileSync(s.stateDir, "not a directory");
+    expect(await nightWatch(["status", "nw.json"], F, noConfigCheck(s.deps))).toBe(2);
+    expect(s.err.at(-1)).toBe(`wim night-watch: the state directory ${s.stateDir} is refused: it is not a directory (a link is refused too)`);
+    expect(readFileSync(s.stateDir, "utf8")).toBe("not a directory");
+  });
+
   it("is refused when another uid owns it, on every platform", async () => {
     const s = setup();
     mkdirSync(s.stateDir, { recursive: true, mode: 0o700 });

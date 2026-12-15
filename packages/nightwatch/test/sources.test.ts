@@ -39,14 +39,28 @@ describe("fold and normalize", () => {
 
   it("keys on every label, past the display limit and in any order", () => {
     const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`l${String(i).padStart(2, "0")}`, "v"]));
-    const one = normalize("h", "X", "", { ...many, id: "1" }, "");
-    const two = normalize("h", "X", "", { ...many, id: "2" }, "");
+    // `zz` sorts after the 32 labels kept for display, so only the key can tell the two apart.
+    const one = normalize("h", "X", "", { ...many, zz: "1" }, "");
+    const two = normalize("h", "X", "", { ...many, zz: "2" }, "");
+    expect("zz" in one.labels).toBe(false);
+    expect(one.labels).toEqual(two.labels);
     expect(one.key).not.toBe(two.key);
     expect(Object.keys(one.labels)).toHaveLength(32 + 3);
-    const reversed = Object.fromEntries(Object.entries({ ...many, id: "1" }).reverse());
+    const reversed = Object.fromEntries(Object.entries({ ...many, zz: "1" }).reverse());
     const back = normalize("h", "X", "", reversed, "");
     expect(back.key).toBe(one.key);
     expect(back.labels).toEqual(one.labels);
+  });
+
+  it("keys on a label named __proto__ like any other", () => {
+    // As a source's JSON carries it: an own key, which a plain object's assignment would turn into its prototype.
+    const one = normalize("h", "X", "", JSON.parse('{"__proto__": "a", "team": "t"}') as Record<string, unknown>, "");
+    const two = normalize("h", "X", "", JSON.parse('{"__proto__": "b", "team": "t"}') as Record<string, unknown>, "");
+    const none = normalize("h", "X", "", { team: "t" }, "");
+    expect(one.key).not.toBe(two.key);
+    expect(one.key).not.toBe(none.key);
+    expect(Object.hasOwn(one.labels, "__proto__")).toBe(true);
+    expect(Object.getPrototypeOf(one.labels)).toBe(Object.prototype);
   });
 
   it("keys on the whole value, past the display cut", () => {
