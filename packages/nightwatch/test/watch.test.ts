@@ -726,6 +726,31 @@ describe("Watcher: pages", () => {
     expect(h.incident("DbSlow")).toMatchObject({ status: "acked", by: "person" });
   });
 
+  it("holds a waiting page under a pause set while it waited: it had not started", async () => {
+    const h = harness({ noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "sms" }, morning: { channel: "session" } } } });
+    let release!: () => void;
+    const send = h.provider.sendSms.bind(h.provider);
+    h.provider.sendSms = async (to, from, body) => {
+      if (h.provider.sms.length === 0) await new Promise<void>((r) => (release = r));
+      return await send(to, from, body);
+    };
+    h.fire([{ alertname: "DbFirst" }]);
+    await h.w.tick();
+    h.fire([{ alertname: "DbFirst" }, { alertname: "DbSlow" }]);
+    h.advance(15_000);
+    await h.w.tick();
+    expect(h.incident("DbSlow")).toMatchObject({ status: "paging", queued: true });
+    const t1 = h.clock.t;
+    await writePause(h.dir, { v: 1, at: t1, until: t1 + 3_600_000 });
+    h.advance(15_000);
+    await h.w.tick();
+    release();
+    await h.w.idle();
+    expect(h.provider.sms).toHaveLength(1);
+    expect(h.incident("DbSlow")).toMatchObject({ status: "held", heldUntil: t1 + 3_600_000 });
+    expect(h.incident("DbSlow").queued).toBeUndefined();
+  });
+
   it("stops the calls once everything on the page is acknowledged, and records who", async () => {
     const h = harness({ scenarios: [[NO_ANSWER], [PRESSED]], noSession: true, config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
     h.fire([{ alertname: "Api" }, { alertname: "Db" }]);

@@ -754,6 +754,11 @@ carries each agent's ACP command (`gemini --acp`, `agy acp`, `agent acp`, `copil
   device as a local `watch` spool item (never a wire kind), MAC'd with a key from the person's
   `wim night-watch enable`. That session's client checks and rate-limits it, then may start a
   turn. See [docs/night-watch.md](night-watch.md) and SECURITY-MODEL.md section 7.10.
+  Its state directory holds `state.json`, the incidents by alert (a `held` one carries
+  `heldUntil`, and a `paging` one still waiting behind another page is marked `queued`, so a
+  restart exempts from a pause or snooze only a page that had started), and `pause.json` and
+  `snoozes.json`, which only `wim night-watch pause` and `snooze` (and `resume`, `unsnooze`) write
+  and the watcher only reads.
   `wim night-watch service install <config>` makes it a service of the person's own user, never
   of the system: a launch agent, `~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist`
   (its output in `~/Library/Logs/wim-night-watch.log`); a systemd user unit,

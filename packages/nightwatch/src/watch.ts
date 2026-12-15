@@ -579,6 +579,12 @@ export class Watcher {
    * does one a stop cut short (its page had started), whatever pause or snooze was set since.
    */
   private pageOrHold(cls: "wake" | "agent-confirm", incidents: Incident[], now: number): void {
+    const go = this.holdBack(incidents, now);
+    if (go.length > 0) this.page(this.channel(cls, now), go, now);
+  }
+
+  /** Marks `held` those of `incidents` a pause or a snooze holds, and returns the rest, to page now. */
+  private holdBack(incidents: Incident[], now: number): Incident[] {
     const go: Incident[] = [];
     for (const inc of incidents) {
       const hold = this.underWay.has(inc.id) ? undefined : this.holdOf(inc, now);
@@ -589,9 +595,10 @@ export class Watcher {
       inc.status = "held";
       inc.heldUntil = hold.until;
       delete inc.deadline;
+      delete inc.queued;
       this.d.log(`incident ${inc.id}: held by ${hold.by} until ${new Date(hold.until).toISOString()}; it pages then if it still fires`);
     }
-    if (go.length > 0) this.page(this.channel(cls, now), go, now);
+    return go;
   }
 
   /** Pages the held incidents whose pause or snooze ended (resumed, unsnoozed or run out); the rest keep their new end. */
@@ -722,12 +729,14 @@ export class Watcher {
       if (others.length > 0) this.page(this.channel("agent-confirm", this.d.now()), others, this.d.now());
       return;
     }
-    // The next waiting page starts, with what is still waiting for it (a decision may have closed some).
+    // The next waiting page starts, with what is still waiting for it (a decision may have closed
+    // some). It had not started, so a pause or a snooze set while it waited holds it.
     for (let next = this.queued.shift(); next !== undefined; next = this.queued.shift()) {
       const owner = next.owner;
       const still = next.ids.flatMap((id) => Object.values(this.state.incidents).filter((i) => i.id === id && i.status === "paging" && this.owner.get(i.id) === owner));
-      if (still.length === 0) continue;
-      this.page(next.channel, still, this.d.now());
+      const go = this.holdBack(still, this.d.now());
+      if (go.length === 0) continue;
+      this.page(next.channel, go, this.d.now());
       return;
     }
   }
