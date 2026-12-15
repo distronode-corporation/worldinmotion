@@ -19,7 +19,7 @@ export interface Child {
   /** After the process exited, once stdout and stderr are closed too: all output has been read. */
   on(ev: "close", fn: (code: number | null, signal: string | null) => void): unknown;
   on(ev: "error", fn: (err: Error) => void): unknown;
-  kill(): boolean;
+  kill(signal?: NodeJS.Signals): boolean;
 }
 
 export type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; stdio: ["pipe", "pipe", "pipe"]; windowsHide: true }) => Child;

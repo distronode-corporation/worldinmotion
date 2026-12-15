@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activate, days, deactivate, NOT_MINE_KEY, RECOVERY_LOST, settings, SETUP_HINT, type TestApi } from "../src/extension.ts";
 import { ExtensionMode, fake, FakeTerminal, Position, Selection, TextDocument, Uri } from "./fake-vscode.ts";
 import { threadUri } from "../src/thread.ts";
+import { flush } from "./helpers.ts";
 
 const PKG = fileURLToPath(new URL("..", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-wim.mjs", import.meta.url));
@@ -643,6 +644,15 @@ describe("the Night Watch view", () => {
     await waitFor(() => expect(statuses()).toBe(before + 2));
     await fake.run("worldinmotion.nightWatch.refresh");
     await waitFor(() => expect(statuses()).toBe(before + 3));
+    // A config that goes unreadable shows its problem, and polling goes on, so a fixed config is read again.
+    const good = readFileSync(config, "utf8");
+    writeFileSync(config, "{ broken");
+    poll();
+    await waitFor(() => expect(view.provider.getChildren().map((n) => (n as { kind: string }).kind)).toEqual(["problem"]));
+    writeFileSync(config, good);
+    poll();
+    await waitFor(() => expect(view.provider.getChildren().length).toBe(7));
+    expect(statuses()).toBe(before + 4);
 
     // Background commands.
     await fake.run("worldinmotion.nightWatch.preflight");
@@ -700,6 +710,10 @@ describe("the Night Watch view", () => {
     const now = statuses();
     fake.setConfig("worldinmotion.nightWatch.configPath", "");
     await waitFor(() => expect(fake.state.context.get("worldinmotion.nightWatch.configured")).toBe(false));
+    expect(statuses()).toBe(now);
+    // With no config chosen, polling reads nothing.
+    poll();
+    await flush();
     expect(statuses()).toBe(now);
     spy.mockRestore();
   });

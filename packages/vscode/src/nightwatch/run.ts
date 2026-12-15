@@ -14,13 +14,18 @@ export const MAX_OUTPUT = 4 * 1024 * 1024;
 /** How long a command may run: preflight asks the provider and may read secrets through gcloud (45 s each). */
 export const RUN_TIMEOUT_MS = 180_000;
 
+/** How long a command killed at its time limit has to end before it is killed outright and given up on. */
+export const KILL_GRACE_MS = 5000;
+
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 
 /**
  * Runs `command` with no input and returns its exit code and output. One that has not ended after
- * `timeoutMs` is killed and reads as exit code null; one that cannot start says why on stderr.
+ * `timeoutMs` is killed (SIGTERM) and reads as exit code null; one still not ended `graceMs` later
+ * is killed with SIGKILL and given up on, so a hung command never holds the view's next read. One
+ * that cannot start says why on stderr.
  */
-export function runCapture(command: Command, spawn: SpawnFn, timeoutMs = RUN_TIMEOUT_MS): Promise<RunResult> {
+export function runCapture(command: Command, spawn: SpawnFn, timeoutMs = RUN_TIMEOUT_MS, graceMs = KILL_GRACE_MS): Promise<RunResult> {
   return new Promise((resolve) => {
     let child;
     try {
@@ -39,13 +44,21 @@ export function runCapture(command: Command, spawn: SpawnFn, timeoutMs = RUN_TIM
     child.stderr!.on("data", keep(streams.err));
     child.stdin!.on("error", () => undefined);
     child.stdin!.end();
-    const timer = setTimeout(() => void child.kill(), timeoutMs);
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => {
+      child.kill();
+      grace = setTimeout(() => {
+        child.kill("SIGKILL");
+        resolve({ code: null, stdout: streams.out.text, stderr: `${streams.err.text}the command did not end after ${(timeoutMs + graceMs) / 1000} s and was killed` });
+      }, graceMs);
+    }, timeoutMs);
     child.on("error", (e: Error) => {
       clearTimeout(timer);
       resolve({ code: null, stdout: "", stderr: `the client could not start: ${e.message}` });
     });
     child.on("close", (code: number | null) => {
       clearTimeout(timer);
+      clearTimeout(grace);
       resolve({ code, stdout: streams.out.text + streams.out.dec.end(), stderr: streams.err.text + streams.err.dec.end() });
     });
   });

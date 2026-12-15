@@ -351,6 +351,11 @@ describe("person-only actions", () => {
     await w.panel.grant(false);
     expect(fake.state.messages[2]!.message).toBe("Stop night watch starting agent turns in oncall@laptop?");
     expect(w.terminals.map((t) => t.args)).toEqual([["enable", CONFIG], ["disable", CONFIG]]);
+    expect(fake.state.messages.slice(0, 3).map((m) => m.items)).toEqual([
+      ["Not Now", "Enable", "Cancel"],
+      ["Not Now", "Enable", "Cancel"],
+      ["Not Now", "Disable", "Cancel"],
+    ]);
     for (const [i, done] of [[0, "night watch may now start turns in oncall@laptop."], [1, "night watch can no longer start turns in oncall@laptop."]] as const) {
       w.terminals[i]!.t.exitStatus = { code: 0 };
       w.panel.terminalClosed(w.terminals[i]!.t as never);
@@ -377,7 +382,14 @@ describe("person-only actions", () => {
       ["demote", CONFIG, "bbbbbbbbbb"],
       ["escalate", CONFIG, "bbbbbbbbbb"],
     ]);
-    expect(fake.state.messages.map((m) => m.items[0])).toEqual(["Acknowledge", "Acknowledge", "Demote", "Escalate"]);
+    // Enter picks the first button, which does nothing; the action is the second; Escape is Cancel.
+    expect(fake.state.messages.map((m) => m.items)).toEqual([
+      ["Leave It", "Acknowledge", "Cancel"],
+      ["Leave It", "Acknowledge", "Cancel"],
+      ["Leave It", "Demote", "Cancel"],
+      ["Leave It", "Escalate", "Cancel"],
+    ]);
+    expect(fake.state.messages[0]!.raw.at(-1)).toEqual({ title: "Cancel", isCloseAffordance: true });
     expect(fake.state.messages[3]!.options).toMatchObject({ modal: true, detail: expect.stringContaining("Your phone is called now") });
     w.terminals[0]!.t.exitStatus = { code: 0 };
     w.panel.terminalClosed(w.terminals[0]!.t as never);
@@ -385,6 +397,90 @@ describe("person-only actions", () => {
     // A morning incident has no decision either.
     await w.panel.decide("ack", incidentNode(w.panel, "morning"));
     expect(w.terminals.length).toBe(3);
+  });
+});
+
+describe("the modals' default", () => {
+  it("does nothing: Not Now and Leave It, what Enter picks, open no terminal", async () => {
+    const w = world({ status: BUSY });
+    await w.panel.refresh();
+    fake.state.messageAnswers.push("Not Now", "Not Now", "Leave It", "Leave It", "Leave It", "Cancel");
+    await w.panel.grant(true);
+    await w.panel.grant(false);
+    for (const action of ["ack", "demote", "escalate"] as const) await w.panel.decide(action, incidentNode(w.panel, "agent-confirm"));
+    await w.panel.grant(true);
+    expect(w.terminals).toEqual([]);
+  });
+
+  it("names a session from the config in a notice as plain text", async () => {
+    const w = world();
+    w.files.set(CONFIG, JSON.stringify({ session: { to: "on$(alert)call\u202e@x" } }));
+    await w.panel.refresh();
+    fake.state.messageAnswers.push("Enable");
+    await w.panel.grant(true);
+    w.terminals[0]!.t.exitStatus = { code: 0 };
+    w.panel.terminalClosed(w.terminals[0]!.t as never);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: night watch may now start turns in on$ (alert)call<U+202E>@x.");
+  });
+});
+
+describe("reading again", () => {
+  it("shows the config problem, not the old state, when a config goes unreadable after a good read, and reads it again once fixed", async () => {
+    const w = world({ status: BUSY });
+    await w.panel.refresh();
+    expect(w.panel.getChildren().length).toBe(7);
+    w.files.set(CONFIG, "{ broken");
+    await w.panel.refresh();
+    const rows = w.panel.getChildren();
+    expect(rows.map((n) => n.kind)).toEqual(["problem"]);
+    // Nothing of the old read is drawn, so nothing throws.
+    expect(() => rows.map((n) => w.panel.getTreeItem(n))).not.toThrow();
+    expect(w.panel.state).toBeUndefined();
+    w.files.delete(CONFIG);
+    await w.panel.refresh();
+    expect(labels(w.panel, w.panel.getChildren())).toEqual([`Cannot read the config ${CONFIG}: ENOENT`]);
+    expect(w.panel.state).toBeUndefined();
+    w.files.set(CONFIG, CONFIG_TEXT);
+    await w.panel.refresh();
+    expect(w.panel.getChildren().length).toBe(7);
+  });
+
+  it("runs one status at a time: refreshes asked for meanwhile become one more read, whose result is shown last", async () => {
+    const w = world();
+    const pending: ((r: RunResult) => void)[] = [];
+    w.deps.run = (args) => {
+      w.runs.push(args);
+      return new Promise((resolve) => pending.push(resolve));
+    };
+    const first = w.panel.refresh();
+    await flush();
+    const more = [w.panel.refresh(), w.panel.refresh(), w.panel.refresh()];
+    await flush();
+    expect(w.runs.length).toBe(1);
+    pending.shift()!({ code: 0, stdout: stateText({ ignored: 1 }), stderr: "" });
+    await flush();
+    // The first read ended; the three asked for meanwhile are one read.
+    expect(w.runs.length).toBe(2);
+    pending.shift()!({ code: 0, stdout: stateText({ ignored: 2 }), stderr: "" });
+    await Promise.all([first, ...more]);
+    expect(w.runs.length).toBe(2);
+    expect(w.panel.state!.ignored).toBe(2);
+    // Idle again: a new refresh reads at once.
+    w.deps.run = (args) => (w.runs.push(args), Promise.resolve({ code: 0, stdout: stateText({ ignored: 3 }), stderr: "" }));
+    await w.panel.refresh();
+    expect([w.runs.length, w.panel.state!.ignored]).toEqual([3, 3]);
+  });
+
+  it("lets a read that failed go, so the next refresh reads again", async () => {
+    const w = world();
+    const path = w.deps.configPath;
+    w.deps.configPath = () => {
+      throw new Error("settings gone");
+    };
+    await expect(w.panel.refresh()).rejects.toThrow("settings gone");
+    w.deps.configPath = path;
+    await w.panel.refresh();
+    expect(w.runs.length).toBe(1);
   });
 });
 

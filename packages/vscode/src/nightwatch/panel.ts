@@ -87,6 +87,20 @@ export type PanelDeps = {
   log(line: string): void;
 };
 
+/** The first button of the enable, disable and decision modals: Enter picks it, and it does nothing. */
+export const NOT_NOW: vscode.MessageItem = { title: "Not Now" };
+export const LEAVE_IT: vscode.MessageItem = { title: "Leave It" };
+/** The close affordance: Escape and the dialog's close button do nothing either. */
+export const CANCEL: vscode.MessageItem = { title: "Cancel", isCloseAffordance: true };
+
+/**
+ * A modal's buttons. VS Code makes the first button that is not the close affordance the default
+ * (Enter), so that one is a harmless one; the action is always a deliberate click.
+ */
+function harmlessFirst(harmless: vscode.MessageItem, action: vscode.MessageItem): vscode.MessageItem[] {
+  return [harmless, action, CANCEL];
+}
+
 /** What a terminal the panel opened was for, said again when it closes. */
 type Pending = { what: string; done: string };
 
@@ -98,6 +112,9 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   private readonly issued = new WeakSet<object>();
   private readonly terminals = new Map<vscode.Terminal, Pending>();
   private readonly d: PanelDeps;
+  /** The read under way, if any, and whether another was asked for while it ran. */
+  private reading: Promise<void> | undefined;
+  private again = false;
 
   state: NwState | undefined;
   config: NwConfig | undefined;
@@ -123,8 +140,31 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     return typeof x === "object" && x !== null && this.issued.has(x) && (x as NwNode).kind === "incident" ? (x as { kind: "incident"; id: string }) : undefined;
   }
 
-  /** Reads the config and the status again, then redraws. */
-  async refresh(): Promise<void> {
+  /**
+   * Reads the config and the status again, then redraws. One read runs at a time: a refresh asked
+   * for while one runs makes that one read once more when it ends, so at most one `status` runs
+   * and the last result shown is always the newest.
+   */
+  refresh(): Promise<void> {
+    if (this.reading !== undefined) {
+      this.again = true;
+      return this.reading;
+    }
+    const reading = (async () => {
+      try {
+        do {
+          this.again = false;
+          await this.read();
+        } while (this.again);
+      } finally {
+        this.reading = undefined;
+      }
+    })();
+    this.reading = reading;
+    return reading;
+  }
+
+  private async read(): Promise<void> {
     const path = this.d.configPath();
     await vscode.commands.executeCommand("setContext", CONFIGURED, path !== "");
     if (path === "") {
@@ -140,7 +180,9 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     }
     this.config = text === undefined ? undefined : parseConfig(text);
     if (text !== undefined && this.config === undefined) this.problem = `The config ${path} is not a JSON object: run worldinmotion: Night Watch: Check Config.`;
-    if (this.config !== undefined) {
+    // A config that went unreadable after a good read leaves nothing of that read to show.
+    if (this.config === undefined) this.state = undefined;
+    else {
       const r = await this.d.run(["status", path, "--json"]);
       this.state = r.code === 0 ? parseState(r.stdout) : undefined;
       this.problem = r.code !== 0 ? lastLine(r) : this.state === undefined ? "wim night-watch status printed no state this extension reads; is worldinmotion.wimPath an older wim?" : undefined;
@@ -305,8 +347,8 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     if (p === undefined) return;
     this.terminals.delete(t);
     const code = t.exitStatus?.code;
-    if (code === 0) void vscode.window.showInformationMessage(`worldinmotion: ${p.done}`);
-    else if (code !== undefined) void vscode.window.showWarningMessage(`worldinmotion: ${p.what} did not complete (exit code ${code}); its terminal said why.`);
+    if (code === 0) void vscode.window.showInformationMessage(notice(`worldinmotion: ${p.done}`));
+    else if (code !== undefined) void vscode.window.showWarningMessage(notice(`worldinmotion: ${p.what} did not complete (exit code ${code}); its terminal said why.`));
     this.refresh().catch((e: Error) => this.d.log(`could not read the night watch status: ${e.message}`));
   }
 
@@ -350,9 +392,9 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
           ? "Alerts to confirm and scheduled prompts then start turns there, at most 6 an hour and 30 a day; any earlier grant is replaced. It runs in a terminal, where wim checks that you are the one asking. A wake still phones you whatever the session does."
           : "Alerts that would go to the session phone you instead. Enable again makes a fresh grant.",
       },
-      button,
+      ...harmlessFirst(NOT_NOW, { title: button }),
     );
-    if (choice !== button) return;
+    if (choice?.title !== button) return;
     const action = on ? "enable" : "disable";
     this.openTerminal(`worldinmotion night watch ${action}`, [action, path], { what: `night watch ${action}`, done: on ? `night watch may now start turns in ${session}.` : `night watch can no longer start turns in ${session}.` });
   }
@@ -367,9 +409,9 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     const choice = await vscode.window.showWarningMessage(
       `${what[0]} night watch incident ${i.id} (${visible(oneLine(i.name, 80))})?`,
       { modal: true, detail: `${what[1]} It runs in a terminal, so wim records it as yours; the running watcher applies it within one pass.` },
-      what[0]!,
+      ...harmlessFirst(LEAVE_IT, { title: what[0]! }),
     );
-    if (choice !== what[0]) return;
+    if (choice?.title !== what[0]) return;
     this.openTerminal(`worldinmotion night watch ${action}`, [action, path, i.id], { what: `the ${action} of ${i.id}`, done: `the ${action} of ${i.id} was recorded; the watcher applies it within one pass.` });
   }
 

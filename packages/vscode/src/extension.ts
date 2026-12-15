@@ -313,8 +313,9 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   /** The Night Watch view: `wim night-watch` status and controls (src/nightwatch/panel.ts). */
   const clientOptions = () => ({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd: homedir() });
   const nightOut = vscode.window.createOutputChannel("worldinmotion night watch");
+  const nightConfigPath = (): string => vscode.workspace.getConfiguration("worldinmotion").get<string>("nightWatch.configPath", "").trim();
   const night = new NightWatchPanel({
-    configPath: () => vscode.workspace.getConfiguration("worldinmotion").get<string>("nightWatch.configPath", "").trim(),
+    configPath: nightConfigPath,
     setConfigPath: (path) => vscode.workspace.getConfiguration("worldinmotion").update("nightWatch.configPath", path, vscode.ConfigurationTarget.Global),
     run: (args) => runCapture(nightWatchCommand(clientOptions(), args), nodeSpawn as unknown as SpawnFn),
     terminal: (name, args) => {
@@ -345,8 +346,9 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const readNight = (): void => {
     night.refresh().catch(failed("read the night watch status"));
   };
-  // Read while the view shows: when it comes into view, then every POLL_MS.
-  const nightPoll = setInterval(() => nightTree.visible && night.config !== undefined && readNight(), POLL_MS);
+  // Read while the view shows and a config is chosen (readable or not, so a fixed one is read
+  // again): when it comes into view, then every POLL_MS.
+  const nightPoll = setInterval(() => nightTree.visible && nightConfigPath() !== "" && readNight(), POLL_MS);
 
   /** The self-test's own output channel, made at its first run. */
   let selfTestOut: vscode.OutputChannel | undefined;

@@ -171,10 +171,12 @@ class FakeChild extends EventEmitter {
   readonly stderr = new EventEmitter();
   ended = false;
   readonly stdin = Object.assign(new EventEmitter(), { write: () => true, end: () => void (this.ended = true) });
-  killed = 0;
-  kill(): boolean {
-    this.killed++;
-    setImmediate(() => this.emit("close", null, "SIGTERM"));
+  killed: (string | undefined)[] = [];
+  /** Whether SIGTERM ends it; a hung one ends at SIGKILL only, or never. */
+  ends: "term" | "kill" | "never" = "term";
+  kill(signal?: string): boolean {
+    this.killed.push(signal);
+    if (this.ends === "term" || (this.ends === "kill" && signal === "SIGKILL")) setImmediate(() => this.emit("close", null, signal ?? "SIGTERM"));
     return true;
   }
 }
@@ -211,7 +213,21 @@ describe("running a background command", () => {
   it("kills a command that runs past its time", async () => {
     const child = new FakeChild();
     const r = await runCapture(cmd, (() => child) as unknown as SpawnFn, 5);
-    expect([r.code, child.killed]).toEqual([null, 1]);
+    expect([r.code, child.killed]).toEqual([null, [undefined]]);
+  });
+
+  it("kills a command that ignores SIGTERM with SIGKILL, and gives up on one that does not end even then", async () => {
+    const stubborn = new FakeChild();
+    stubborn.ends = "kill";
+    expect((await runCapture(cmd, (() => stubborn) as unknown as SpawnFn, 5, 5)).code).toBeNull();
+    expect(stubborn.killed).toEqual([undefined, "SIGKILL"]);
+    const hung = new FakeChild();
+    hung.ends = "never";
+    const done = runCapture(cmd, (() => hung) as unknown as SpawnFn, 5, 5);
+    hung.stdout.emit("data", Buffer.from("partial"));
+    hung.stderr.emit("data", Buffer.from("warn\n"));
+    expect(await done).toEqual({ code: null, stdout: "partial", stderr: "warn\nthe command did not end after 0.01 s and was killed" });
+    expect(hung.killed).toEqual([undefined, "SIGKILL"]);
   });
 
   it("says why a command could not start, thrown or as an error event", async () => {
