@@ -77,9 +77,10 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
   they printed to the **worldinmotion night watch** output, and say the outcome.
 - **Place a Test Call...**, **Send a Test SMS...**, **Enable Agent Turns...** and **Disable Agent
   Turns...** first ask in a modal (Escape or closing it does nothing; the test call and SMS also
-  offer a dry run), then open a terminal running the command. These are person-only commands: wim
-  checks in that terminal that a person is asking (an interactive terminal and no agent's
-  variables), and refuses otherwise. The terminal stays open with the exit code until you press
+  offer a dry run), then open a terminal running the command. The test call, test SMS and enable
+  are person-only commands: wim checks in that terminal that a person is asking (an interactive
+  terminal and no agent's variables), and refuses otherwise. Disable only withdraws the grant, so
+  wim runs it for anyone; the view still asks first. The terminal stays open with the exit code until you press
   Enter (under `/bin/sh`, or Windows PowerShell on Windows), and a message says the outcome when
   it closes, with the exit code when the command failed. On Windows an action whose arguments
   Windows cannot pass on exactly (a NUL character, say), or a `worldinmotion.wimPath` that is a
@@ -88,8 +89,11 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
   `node_modules\worldinmotion\wim.mjs` it wraps beside it: that script runs instead.
 - On an open **agent-confirm** incident, **Acknowledge**, **Demote to the Morning List** and
   **Escalate (Call Me Now)** ask in a modal, then run `wim night-watch ack|demote|escalate` in a
-  terminal, so wim records the decision as yours. Demote is offered only until a call starts (the
-  watcher refuses it after that: acknowledge instead).
+  terminal, so wim records the decision as yours. The watcher acts on it at its next pass if the
+  incident still allows it then; the watcher log says what it did. Demote is offered only until a
+  call starts (the watcher refuses it after that: acknowledge instead), and an incident the
+  watcher already closed that still fires offers Escalate alone (an acknowledge or demote would do
+  nothing).
 - **A wake is read-only.** Only the star press on the call stops a ringing wake, so the view offers
   no stop, acknowledge or demote for one (the CLI refuses them too) and says "answer the call and
   press star" instead.
@@ -139,7 +143,7 @@ Commands, in the editor and explorer context menus and the command palette:
 | Show Client Log / Restart Client | The client's log lines, and a fresh start. |
 | Show Activity / Refresh | Opens the Activity view; reads the mesh again. |
 | Night Watch: Choose Config... / Refresh / Check Config / Run Preflight | Points the Night Watch view at a config, reads it again, or runs `wim night-watch check` or `preflight` in the background. |
-| Night Watch: Place a Test Call... / Send a Test SMS... / Enable Agent Turns... / Disable Agent Turns... | Asks first, then runs the person-only `wim night-watch` command in a terminal. |
+| Night Watch: Place a Test Call... / Send a Test SMS... / Enable Agent Turns... / Disable Agent Turns... | Asks first, then runs the `wim night-watch` command in a terminal (all but disable are person-only). |
 | Night Watch: Edit Settings... / Show Watcher Log | The settings editor (each change saved only once `wim night-watch check` passes), and the service's log. |
 | Acknowledge / Demote to the Morning List / Escalate (Call Me Now) | On an open agent-confirm incident in the Night Watch view; asks first, then decides in a terminal. Never offered for a wake. |
 | Turn Crash Reports On... / Turn Crash Reports Off | Opens a terminal running `wim crash-reports on` or `off` (see Safety model). |

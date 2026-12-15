@@ -495,7 +495,7 @@
         },
         {
           "command": "worldinmotion.nightWatch.escalate",
-          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called|closed)$/",
           "group": "decide@3"
         }
       ],

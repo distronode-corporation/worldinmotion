@@ -306,8 +306,11 @@ file directly, as it could write any of your files ([SECURITY-MODEL section
 The worldinmotion extension's **Night Watch** view shows the same status (the watcher, each
 source, the open incidents by class, the last page and the recent history) for the config you
 choose, and runs `check` and `preflight` for you. The person-only commands (`test-call`,
-`test-sms`, `enable`, `disable`) and the decisions on an agent-confirm incident run in a
-terminal the view opens after asking, so the person check above applies unchanged. A wake is
+`test-sms`, `enable`), `disable`, and the decisions on an agent-confirm incident run in a
+terminal the view opens after asking. There the person-only commands refuse an agent as they do
+anywhere, and a decision is recorded as the person's, or as an agent's when the check says it is
+not the person (the watcher then applies only what an agent may decide). `disable` withdraws the
+grant for anyone; the view asks first all the same. A wake is
 shown read-only: answer the call and press star. Its settings editor saves a change to quiet
 hours, the wake and agent-confirm channels, or whether an unanswered call ends with a text only
 once `check` accepts it. See

@@ -11,7 +11,7 @@ import { VIEW_ID, ActivityView } from "./activity/view.ts";
 import { notice, oneLine } from "./display.ts";
 import { homedir } from "node:os";
 import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, nightWatchCommand, nightWatchTerminal, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn } from "./process.ts";
-import { NightWatchPanel, POLL_MS, VIEW as NIGHT_WATCH_VIEW } from "./nightwatch/panel.ts";
+import { NightWatchPanel, POLL_MS, VIEW as NIGHT_WATCH_VIEW, writeNewFile } from "./nightwatch/panel.ts";
 import { runCapture, systemStopperDeps, treeStopper } from "./nightwatch/run.ts";
 import { open as openFile, readFile, rename, rm } from "node:fs/promises";
 import { runSelfTest } from "./selftest.ts";
@@ -320,6 +320,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     const v: unknown = vscode.workspace.getConfiguration("worldinmotion").get("nightWatch.configPath", "");
     return typeof v === "string" ? v.trim() : "";
   };
+  const nightRemove = (path: string): Promise<void> => rm(path, { force: true });
   const night = new NightWatchPanel({
     configPath: nightConfigPath,
     setConfigPath: (path) => vscode.workspace.getConfiguration("worldinmotion").update("nightWatch.configPath", path, vscode.ConfigurationTarget.Global),
@@ -331,16 +332,9 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     },
     files: {
       readFile: (path) => readFile(path, "utf8"),
-      writeNew: async (path, text) => {
-        const h = await openFile(path, "wx", 0o600);
-        try {
-          await h.writeFile(text);
-        } finally {
-          await h.close();
-        }
-      },
+      writeNew: (path, text) => writeNewFile(path, text, { open: openFile, remove: nightRemove }),
       rename,
-      remove: (path) => rm(path, { force: true }),
+      remove: nightRemove,
     },
     channel: nightOut,
     now,
@@ -422,7 +416,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     nightTree,
     night,
     nightTree.onDidChangeVisibility((e) => e.visible && readNight()),
-    vscode.window.onDidCloseTerminal((t) => night.terminalClosed(t)),
+    vscode.window.onDidCloseTerminal((t) => night.terminalClosed(t, nightTree.visible)),
     command("worldinmotion.nightWatch.chooseConfig", () => night.chooseConfig()),
     command("worldinmotion.nightWatch.refresh", readNight),
     command("worldinmotion.nightWatch.check", () => night.check()),

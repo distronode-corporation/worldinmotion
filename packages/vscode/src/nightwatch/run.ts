@@ -51,7 +51,8 @@ export function preflightTimeoutMs(sources: readonly string[] | undefined): numb
 /** How long a command killed at its time limit has to end before it is killed outright and given up on. */
 export const KILL_GRACE_MS = 5000;
 
-export type RunResult = { code: number | null; stdout: string; stderr: string };
+/** `truncated`: stdout ran past MAX_OUTPUT and only its first MAX_OUTPUT bytes are kept. */
+export type RunResult = { code: number | null; stdout: string; stderr: string; truncated?: true };
 
 /**
  * How a command that outlived its time limit is stopped, with everything it started (a gcloud
@@ -106,9 +107,11 @@ export function treeStopper(platform: NodeJS.Platform, d: StopperDeps): Stopper 
 
 /**
  * Runs `command` with no input and returns its exit code and output. One that has not ended after
- * `timeoutMs` is stopped with everything it started (`stop.term`) and reads as exit code null; one
- * still not ended `graceMs` later is killed outright (`stop.kill`) and given up on, so a hung
- * command never holds the view's next read. One that cannot start says why on stderr.
+ * `timeoutMs` is stopped with everything it started (`stop.term`) and reads as exit code null,
+ * whatever code it then exits with; one still not ended `graceMs` later is killed outright
+ * (`stop.kill`) and given up on, so a hung command never holds the view's next read. A process
+ * group's kill runs after the grace even when the command itself ended first, for what it
+ * started may not have. One that cannot start says why on stderr.
  */
 export function runCapture(command: Command, spawn: SpawnFn, stop: Stopper, timeoutMs = RUN_TIMEOUT_MS, graceMs = KILL_GRACE_MS): Promise<RunResult> {
   return new Promise((resolve) => {
@@ -119,24 +122,28 @@ export function runCapture(command: Command, spawn: SpawnFn, stop: Stopper, time
       resolve({ code: null, stdout: "", stderr: `the client could not start: ${(error as Error).message}` });
       return;
     }
-    const streams = { out: { text: "", bytes: 0, dec: new StringDecoder("utf8") }, err: { text: "", bytes: 0, dec: new StringDecoder("utf8") } };
+    const streams = { out: { text: "", bytes: 0, cut: false, dec: new StringDecoder("utf8") }, err: { text: "", bytes: 0, cut: false, dec: new StringDecoder("utf8") } };
     const keep = (s: (typeof streams)["out"]) => (b: Buffer) => {
       const part = b.subarray(0, MAX_OUTPUT - s.bytes);
+      if (part.length < b.length) s.cut = true;
       s.bytes += part.length;
       s.text += s.dec.write(part);
     };
+    const cut = (): { truncated?: true } => (streams.out.cut ? { truncated: true } : {});
+    // On its own line, so lastLine() reads it, whatever the command left unfinished on stderr.
+    const said = (text: string, why: string): string => `${text === "" || text.endsWith("\n") ? text : `${text}\n`}${why}`;
     child.stdout!.on("data", keep(streams.out));
     child.stderr!.on("data", keep(streams.err));
     child.stdin!.on("error", () => undefined);
     child.stdin!.end();
+    let stopped = false;
     let grace: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
+      stopped = true;
       stop.term(child);
       grace = setTimeout(() => {
         stop.kill(child);
-        // On its own line, so lastLine() reads it, whatever the command left unfinished on stderr.
-        const err = streams.err.text === "" || streams.err.text.endsWith("\n") ? streams.err.text : `${streams.err.text}\n`;
-        resolve({ code: null, stdout: streams.out.text, stderr: `${err}the command did not end after ${(timeoutMs + graceMs) / 1000} s and was killed` });
+        resolve({ code: null, stdout: streams.out.text, stderr: said(streams.err.text, `the command did not end after ${(timeoutMs + graceMs) / 1000} s and was killed`), ...cut() });
       }, graceMs);
     }, timeoutMs);
     child.on("error", (e: Error) => {
@@ -145,8 +152,14 @@ export function runCapture(command: Command, spawn: SpawnFn, stop: Stopper, time
     });
     child.on("close", (code: number | null) => {
       clearTimeout(timer);
-      clearTimeout(grace);
-      resolve({ code, stdout: streams.out.text + streams.out.dec.end(), stderr: streams.err.text + streams.err.dec.end() });
+      // A process group outlives its leader: after the limit, the kill still reaches what the
+      // command started (a helper with output of its own keeps running past the close). A tree
+      // kill by pid (Windows) finds nothing once the command is gone, and its pid may be reused.
+      if (!(stopped && stop.detached)) clearTimeout(grace);
+      const stdout = streams.out.text + streams.out.dec.end();
+      const stderr = streams.err.text + streams.err.dec.end();
+      // A command stopped at its limit did not finish, whatever code it exited with on the way out.
+      resolve(stopped ? { code: null, stdout, stderr: said(stderr, `the command did not end within ${timeoutMs / 1000} s and was stopped`), ...cut() } : { code, stdout, stderr, ...cut() });
     });
   });
 }

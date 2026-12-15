@@ -153,13 +153,19 @@ export function history(state: NwState): NwIncident[] {
 /** The statuses of an incident whose call has started: the watcher refuses a demote then (ack it instead). */
 const CALLED = new Set(["paging", "paged"]);
 
+/** The statuses the watcher has closed an incident in (CLOSED in packages/nightwatch/src/watch.ts). */
+const CLOSED = new Set(["acked", "demoted", "listed", "ignored"]);
+
 /**
  * The decisions the panel offers for an incident: none for a wake (only the star press stops
  * one), and for an open agent-confirm incident ack and escalate, with demote only before a call
- * has started. The CLI checks again.
+ * has started. One the watcher already closed but that still fires is open, yet an ack or demote
+ * would only be logged as already done: escalate alone, the person's, reopens it. The CLI checks
+ * again.
  */
 export function decisionsFor(i: NwIncident): readonly ("ack" | "demote" | "escalate")[] {
   if (i.class !== "agent-confirm" || !isOpen(i)) return [];
+  if (CLOSED.has(i.status)) return ["escalate"];
   return CALLED.has(i.status) ? ["ack", "escalate"] : ["ack", "demote", "escalate"];
 }
 
@@ -176,10 +182,51 @@ export const EDITABLE_CLASSES = Object.keys(CHANNELS) as EditableClass[];
 
 export const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-/** The config's top-level object, for an edit; throws when the text is not one. */
+/**
+ * Whether any object in a valid JSON text repeats a key, compared after unescaping. The same scan
+ * as hasDuplicateKeys in @worldinmotion/protocol (a test holds the two equal); the extension keeps
+ * its own copy, as importing that package would bundle its crypto.
+ */
+export function repeatsKey(text: string): boolean {
+  // One entry per open container: the keys seen so far for an object, null for an array.
+  const stack: (Set<string> | null)[] = [];
+  let expectKey = false;
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const keys = stack.at(-1);
+      if (expectKey && keys) {
+        const key = JSON.parse(text.slice(i, j + 1)) as string;
+        if (keys.has(key)) return true;
+        keys.add(key);
+        expectKey = false;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (c === "{") {
+      stack.push(new Set());
+      expectKey = true;
+    } else if (c === "[") stack.push(null);
+    else if (c === "}" || c === "]") stack.pop();
+    else if (c === ",") expectKey = Boolean(stack.at(-1));
+    i++;
+  }
+  return false;
+}
+
+/**
+ * The config's top-level object, for an edit; throws when the text is not one, or repeats a key:
+ * JSON.parse keeps the last of two, so an edit would save the one the person may not have meant,
+ * where `check` refuses the file as it is.
+ */
 export function configObject(text: string): Record<string, unknown> {
   const v: unknown = JSON.parse(text);
   if (!isObject(v)) throw new Error("the config is not a JSON object");
+  if (repeatsKey(text)) throw new Error("the config has a key twice");
   return v;
 }
 

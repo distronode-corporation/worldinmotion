@@ -6,10 +6,10 @@
 // that a wake is read-only, that person-only actions open a terminal only after a modal the person
 // answered, and that the settings editor saves only what `night-watch check` accepted.
 
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WAKE_NOTE } from "../src/nightwatch/model.ts";
-import { CONFIGURED, HISTORY_MAX, NightWatchPanel, type NwNode, type PanelDeps } from "../src/nightwatch/panel.ts";
+import { CONFIGURED, HISTORY_MAX, NightWatchPanel, writeNewFile, type NewFileOps, type NwNode, type PanelDeps } from "../src/nightwatch/panel.ts";
 import { WindowsArgRefused } from "../src/nightwatch/winhold.ts";
 import { MAX_SECRET_SOURCES, preflightTimeoutMs, RUN_TIMEOUT_MS, type RunResult } from "../src/nightwatch/run.ts";
 import { fake, FakeTerminal, TreeItem, Uri } from "./fake-vscode.ts";
@@ -333,7 +333,7 @@ describe("person-only actions", () => {
     const said = async (i: number, code: number | undefined): Promise<string | undefined> => {
       const before = fake.state.messages.length;
       w.terminals[i]!.t.exitStatus = { code };
-      w.panel.terminalClosed(w.terminals[i]!.t as never);
+      w.panel.terminalClosed(w.terminals[i]!.t as never, true);
       await flush();
       return fake.state.messages.length === before ? undefined : fake.state.messages.at(-1)!.message;
     };
@@ -344,8 +344,8 @@ describe("person-only actions", () => {
     expect(w.runs.filter((r) => r[0] === "status").length).toBe(4);
     // A terminal the panel did not open, or one already said, is not its business.
     const runs = w.runs.length;
-    w.panel.terminalClosed(w.terminals[0]!.t as never);
-    w.panel.terminalClosed(new FakeTerminal({ name: "x", shellPath: "x", shellArgs: [], env: {}, cwd: "/" }) as never);
+    w.panel.terminalClosed(w.terminals[0]!.t as never, true);
+    w.panel.terminalClosed(new FakeTerminal({ name: "x", shellPath: "x", shellArgs: [], env: {}, cwd: "/" }) as never, true);
     expect(w.runs.length).toBe(runs);
   });
 
@@ -358,7 +358,7 @@ describe("person-only actions", () => {
     };
     const before = fake.state.messages.length;
     w.terminals[0]!.t.exitStatus = { code: undefined };
-    w.panel.terminalClosed(w.terminals[0]!.t as never);
+    w.panel.terminalClosed(w.terminals[0]!.t as never, true);
     await flush();
     expect(fake.state.messages.length).toBe(before);
     expect(w.logs).toEqual(["could not read the night watch status: settings gone"]);
@@ -382,7 +382,7 @@ describe("person-only actions", () => {
     ]);
     for (const [i, done] of [[0, "night watch may now start turns in oncall@laptop."], [1, "night watch can no longer start turns in oncall@laptop."]] as const) {
       w.terminals[i]!.t.exitStatus = { code: 0 };
-      w.panel.terminalClosed(w.terminals[i]!.t as never);
+      w.panel.terminalClosed(w.terminals[i]!.t as never, true);
       expect(fake.state.messages.at(-1)!.message).toBe(`worldinmotion: ${done}`);
     }
     // Before the config was read, the session is named generically.
@@ -416,8 +416,8 @@ describe("person-only actions", () => {
     expect(fake.state.messages[0]!.raw.at(-1)).toEqual({ title: "Cancel", isCloseAffordance: true });
     expect(fake.state.messages[3]!.options).toMatchObject({ modal: true, detail: expect.stringContaining("Your phone is called now") });
     w.terminals[0]!.t.exitStatus = { code: 0 };
-    w.panel.terminalClosed(w.terminals[0]!.t as never);
-    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the ack of bbbbbbbbbb was recorded; the watcher applies it within one pass.");
+    w.panel.terminalClosed(w.terminals[0]!.t as never, true);
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the ack of bbbbbbbbbb was recorded; the watcher log says whether it applied.");
     // A morning incident has no decision either.
     await w.panel.decide("ack", incidentNode(w.panel, "morning"));
     expect(w.terminals.length).toBe(3);
@@ -457,7 +457,7 @@ describe("the modals' default", () => {
     fake.state.messageAnswers.push("Enable");
     await w.panel.grant(true);
     w.terminals[0]!.t.exitStatus = { code: 0 };
-    w.panel.terminalClosed(w.terminals[0]!.t as never);
+    w.panel.terminalClosed(w.terminals[0]!.t as never, true);
     expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: night watch may now start turns in on$ (alert)call<U+202E>@x.");
   });
 });
@@ -705,20 +705,145 @@ describe("the settings editor", () => {
     expect(fake.state.messages.at(-1)!.message).toContain("cannot edit the night watch config");
     w.files.set(CONFIG, CONFIG_TEXT);
     w.failWrite = true;
-    expect(await w.panel.save(CONFIG, "{}")).toBe(false);
+    expect(await w.panel.save(CONFIG, "{}", CONFIG_TEXT)).toBe(false);
     expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the night watch config was not changed: EACCES");
     w.failWrite = false;
     w.failRename = true;
-    expect(await w.panel.save(CONFIG, "{}")).toBe(false);
+    expect(await w.panel.save(CONFIG, "{}", CONFIG_TEXT)).toBe(false);
     expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the night watch config was not changed: EXDEV");
     expect([...w.files.entries()]).toEqual([[CONFIG, CONFIG_TEXT]]);
     // A private file that cannot be removed afterwards does not change the outcome.
     w.failRemove = true;
-    expect(await w.panel.save(CONFIG, "{}")).toBe(false);
+    expect(await w.panel.save(CONFIG, "{}", CONFIG_TEXT)).toBe(false);
     w.failRename = false;
     w.results.push({ code: 2, stdout: "", stderr: "refused\n" });
-    expect(await w.panel.save(CONFIG, "{}")).toBe(false);
+    expect(await w.panel.save(CONFIG, "{}", CONFIG_TEXT)).toBe(false);
     expect(w.files.get(CONFIG)).toBe(CONFIG_TEXT);
+  });
+});
+
+describe("review fixes (#316)", () => {
+  it("says a status larger than it reads is too large, not that the wim is older", async () => {
+    const w = world();
+    w.results.push({ code: 0, stdout: stateText().slice(0, 20), stderr: "", truncated: true });
+    await w.panel.refresh();
+    expect(labels(w.panel, w.panel.getChildren())).toEqual(["wim night-watch status printed more than the 4 MiB this view reads: run it in a terminal"]);
+    expect(w.panel.state).toBeUndefined();
+  });
+
+  it("reads a relative config path from the home directory, where the CLI runs, for the view and every control", async () => {
+    const w = world({ configPath: "nw.json", status: BUSY });
+    const abs = resolve("/home/me", "nw.json");
+    w.files.set(abs, CONFIG_TEXT);
+    await w.panel.refresh();
+    expect(w.runs).toEqual([["status", abs, "--json"]]);
+    expect(w.panel.getChildren().length).toBe(7);
+    await w.panel.check();
+    fake.state.messageAnswers.push("Acknowledge");
+    await w.panel.decide("ack", incidentNode(w.panel, "agent-confirm"));
+    expect([w.runs.at(-1), w.terminals[0]!.args]).toEqual([["check", abs], ["ack", abs, "bbbbbbbbbb"]]);
+  });
+
+  it("does not read a hidden view when a terminal closes, but still says the outcome", async () => {
+    const w = world();
+    fake.state.messageAnswers.push("Dry Run");
+    await w.panel.test("sms");
+    w.terminals[0]!.t.exitStatus = { code: 0 };
+    w.panel.terminalClosed(w.terminals[0]!.t as never, false);
+    await flush();
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: the test-sms dry run finished; nothing was placed.");
+    expect(w.runs).toEqual([]);
+  });
+
+  it("sends a decision only to the config its row was read from, checked again after the modal", async () => {
+    const w = world({ status: BUSY });
+    await w.panel.refresh();
+    const node = incidentNode(w.panel, "agent-confirm");
+    const changed = "worldinmotion: the night watch config changed since the view was read: refresh it and choose the incident again.";
+    // Another config chosen, its read not done yet: the row is the old config's.
+    w.deps.configPath = () => "/home/me/other.json";
+    await w.panel.decide("ack", node);
+    expect([w.terminals, fake.state.messages.map((m) => m.message)]).toEqual([[], [changed]]);
+    // Chosen while the modal was open.
+    let calls = 0;
+    w.deps.configPath = () => (calls++ < 2 ? CONFIG : "/home/me/other.json");
+    fake.state.messageAnswers.push("Acknowledge");
+    await w.panel.decide("ack", node);
+    expect(w.terminals).toEqual([]);
+    expect(fake.state.messages.at(-1)!.message).toBe(changed);
+    // The modal says the watcher decides at its pass, and where its outcome is.
+    expect(fake.state.messages.at(-2)!.options).toMatchObject({ detail: expect.stringContaining("its log says what it did") });
+    // The grant names the session only of the config the view read.
+    w.deps.configPath = () => "/home/me/other.json";
+    await w.panel.grant(true);
+    expect(fake.state.messages.at(-1)!.message).toBe("Let night watch start agent turns in the session the config names?");
+  });
+
+  it("offers Escalate alone on an agent-confirm row the watcher closed that still fires", async () => {
+    const w = world({ status: stateText({ incidents: { c: rawIncident("bbbbbbbbbb", { status: "acked", firing: true }) } }) });
+    await w.panel.refresh();
+    const row = incidentNode(w.panel, "agent-confirm");
+    expect(w.panel.getTreeItem(row).contextValue).toBe("nwIncident.closed");
+    await w.panel.decide("ack", row);
+    await w.panel.decide("demote", row);
+    expect([fake.state.messages, w.terminals]).toEqual([[], []]);
+    fake.state.messageAnswers.push("Escalate");
+    await w.panel.decide("escalate", row);
+    expect(w.terminals.map((t) => t.args)).toEqual([["escalate", CONFIG, "bbbbbbbbbb"]]);
+  });
+
+  it("refuses to edit a config that repeats a key, and changes nothing", async () => {
+    const w = world();
+    const twice = '{"v":1,"session":{"to":"a@x"},"session":{"to":"b@x"}}';
+    w.files.set(CONFIG, twice);
+    fake.state.quickPickAnswers.push(() => "never asked");
+    await w.panel.editSettings();
+    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: cannot edit the night watch config: the config has a key twice. Open it and fix it, then run Check Config.");
+    expect([w.runs, w.files.get(CONFIG), fake.state.quickPicks]).toEqual([[], twice, []]);
+  });
+
+  it("does not overwrite a config saved elsewhere while the editor was open, and says so", async () => {
+    const pick = (label: string) => (items: readonly unknown[]) => items.find((i) => (typeof i === "string" ? i : (i as { label: string }).label) === label);
+    const w = world();
+    const elsewhere = JSON.stringify({ v: 1, quietHours: { timezone: "UTC", start: "22:00", end: "07:00" } });
+    // The other save lands while the channel picker is open.
+    fake.state.quickPickAnswers.push(pick("Wake channel"), (items) => (w.files.set(CONFIG, elsewhere), pick("call")(items)), pick("the same in quiet hours"));
+    await w.panel.editSettings();
+    expect(w.files.get(CONFIG)).toBe(elsewhere);
+    expect([...w.files.keys()]).toEqual([CONFIG]);
+    expect(fake.state.messages.at(-1)).toMatchObject({ level: "error", message: "worldinmotion: the night watch config was not changed: it was changed elsewhere after the editor read it: open Edit Settings again" });
+    // Nor one removed meanwhile.
+    w.files.delete(CONFIG);
+    expect(await w.panel.save(CONFIG, "{}", CONFIG_TEXT)).toBe(false);
+    expect([...w.files.keys()]).toEqual([]);
+  });
+
+  it("takes its saves one at a time: of two made from the same config, the second finds it changed", async () => {
+    const w = world();
+    const [a, b] = await Promise.all([w.panel.save(CONFIG, '{"v":1,"a":1}', CONFIG_TEXT), w.panel.save(CONFIG, '{"v":1,"b":1}', CONFIG_TEXT)]);
+    expect([a, b]).toEqual([true, false]);
+    expect(w.files.get(CONFIG)).toBe('{"v":1,"a":1}');
+    expect([...w.files.keys()]).toEqual([CONFIG]);
+  });
+
+  it("removes the private file it created when the write into it fails, and says why", async () => {
+    const log: string[] = [];
+    const ops = (fail: { write?: boolean; remove?: boolean }): NewFileOps => ({
+      open: (path, flags, mode) => (
+        log.push(`open ${path} ${flags} ${mode.toString(8)}`),
+        Promise.resolve({
+          writeFile: (text: string) => (log.push(`write ${text}`), fail.write === true ? Promise.reject(new Error("EFBIG")) : Promise.resolve()),
+          close: () => (log.push("close"), Promise.resolve()),
+        })
+      ),
+      remove: (path) => (log.push(`remove ${path}`), fail.remove === true ? Promise.reject(new Error("EBUSY")) : Promise.resolve()),
+    });
+    await writeNewFile("/c/.t.tmp", "x", ops({}));
+    expect(log.splice(0)).toEqual(["open /c/.t.tmp wx 600", "write x", "close"]);
+    await expect(writeNewFile("/c/.t.tmp", "x", ops({ write: true }))).rejects.toThrow("EFBIG");
+    expect(log.splice(0)).toEqual(["open /c/.t.tmp wx 600", "write x", "close", "remove /c/.t.tmp"]);
+    // A removal that fails too still reports the write's own error.
+    await expect(writeNewFile("/c/.t.tmp", "x", ops({ write: true, remove: true }))).rejects.toThrow("EFBIG");
   });
 });
 
@@ -746,11 +871,14 @@ it("offers the decisions only on an agent-confirm row, and keeps them out of the
   expect(whens).toEqual({
     ack: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",
     demote: "view == worldinmotion.nightWatch && viewItem == nwIncident.confirm",
-    escalate: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",
+    escalate: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called|closed)$/",
   });
   // The pattern, as VS Code reads it: an agent-confirm row before or after its call starts, and nothing else.
   const pattern = new RegExp(/=~ \/(.*)\/$/.exec(whens["ack"]!)![1]!);
-  expect(["nwIncident.confirm", "nwIncident.called", "nwIncident.wake", "nwIncident", "xnwIncident.confirm", "nwIncident.calledx"].map((v) => pattern.test(v))).toEqual([true, true, false, false, false, false]);
+  expect(["nwIncident.confirm", "nwIncident.called", "nwIncident.wake", "nwIncident", "xnwIncident.confirm", "nwIncident.calledx", "nwIncident.closed"].map((v) => pattern.test(v))).toEqual([true, true, false, false, false, false, false]);
+  // Escalate alone also matches a closed incident that still fires.
+  const escalate = new RegExp(/=~ \/(.*)\/$/.exec(whens["escalate"]!)![1]!);
+  expect(["nwIncident.confirm", "nwIncident.called", "nwIncident.closed", "nwIncident.wake", "nwIncident"].map((v) => escalate.test(v))).toEqual([true, true, true, false, false]);
   // No menu entry names a wake's row.
   expect(JSON.stringify(menus)).not.toContain("nwIncident.wake");
   expect(menus["commandPalette"]!.filter((m) => decisions.includes(m.command)).map((m) => m.when)).toEqual(["false", "false", "false"]);
