@@ -1972,7 +1972,8 @@ the phone ring, so:
   login keychain (through `/usr/bin/security`, only while it is unlocked) and are
   logged only as their length and an HMAC-SHA256 prefix keyed with a random salt kept in the state directory (`log-salt`, mode 0600), so a phone number cannot be recovered from
   a log by trying every candidate; every log and error line is also masked for
-  each resolved value, in case a provider's error text quotes one. The heartbeat's bearer token
+  each resolved value of 6 characters or more, in case a provider's error text quotes one (a
+  shorter one is left unmasked, since masking it would garble ordinary text). The heartbeat's bearer token
   is one of them; the heartbeat itself carries only the instance name and a timestamp. The phone number to call is a secret too.
 - **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,
   the spoken message and the alert summary in it. The acknowledgement is read back over Twilio's
@@ -1991,9 +1992,13 @@ most 256 KiB), and remembers the id of each drop it took for 11 minutes (the age
 allowed skew), removing a copy of one with no item and no receipt. It can also write decision files in the state
 directory, one marked as the person's included, and so close an agent-confirm incident or stop a
 call that carries only those; the person check guards the `ack` command, not the file. No
-decision file stops a wake. Another OS user cannot do the same: the state directory, and the
-session's grant directory, must be the person's own with no group or other access, or night watch
-refuses to use them (not checked on Windows). A broken or blocked
+decision file stops a wake. Night watch reads each decision file the same way, as a small regular
+file never through a link or a FIFO, and removes it only once the state recording its effect is
+saved, so a run that stops in between acts on it again (acting twice changes nothing). Another OS
+user cannot do the same: the state directory, and the session's grant directory, must be the
+person's own with no group or other access, or night watch refuses to use them, and the session's
+client takes no drop from a grant directory that fails that check (on Windows only that each is a
+real directory, not a link, is checked). A broken or blocked
 phone path fails silently to the person (a call that never rings); the health ping and
 `wim night-watch status` are how that is noticed.
 

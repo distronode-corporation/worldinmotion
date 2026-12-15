@@ -20,12 +20,12 @@
 // read without following a link or waiting on a FIFO, and only when it is a small regular file.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { unlink } from "node:fs/promises";
+import { lstat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
 import { names, privateDir, readRegular, remove, writeAtomic } from "./files.ts";
-import { pidAlive, releaseLock, takeLock } from "./state.ts";
+import { dirProblem, pidAlive, releaseLock, takeLock, type DirStats } from "./state.ts";
 
 /** Watch turns one capability may start, per rolling hour and per rolling day. */
 export const TURNS_PER_HOUR = 6;
@@ -243,6 +243,24 @@ async function readSeen(dir: string, now: number): Promise<Record<string, number
   if (!json.ok || typeof json.value !== "object" || json.value === null) return seen;
   for (const [id, at] of Object.entries(json.value)) if (DropId.safeParse(id).success && typeof at === "number" && now - at <= SEEN_KEEP_MS) seen[id] = at;
   return seen;
+}
+
+/**
+ * Why a session must not take the drops in a grant directory, or undefined. Whoever can write it
+ * can put their own key in place of the person's grant, so, like night watch's state directory,
+ * it must be a real directory owned by this user with no group or other access. `uid` is
+ * undefined where file modes do not govern access (Windows): only the kind is checked. A
+ * directory that is not there holds nothing to take.
+ */
+export async function grantDirProblem(dir: string, uid: number | undefined, stat: (path: string) => Promise<DirStats> = lstat): Promise<string | undefined> {
+  let st: DirStats;
+  try {
+    st = await stat(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  return dirProblem(st, uid);
 }
 
 /**

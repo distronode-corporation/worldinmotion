@@ -34,6 +34,9 @@ export function fold(text: string, max: number): string {
   return one.length > max ? `${one.slice(0, max - 3)}...` : one;
 }
 
+/** An alert name as `normalize` gives it: folded, and cut at LABEL_MAX. */
+export const alertName = (raw: string): string => fold(raw, LABEL_MAX);
+
 /**
  * A normalized alert from raw fields. The key is the source and every label, sorted, hashed: all of
  * them, so two alerts that differ only past the LABELS_MAX kept for display (an http-json item's
@@ -110,8 +113,8 @@ function capped(name: string, alerts: Alert[], deps: Pick<PollDeps, "log" | "req
   if (alerts.length <= MAX_SOURCE_ALERTS) return alerts;
   deps.truncated?.();
   deps.log?.(`source ${name}: ${alerts.length} alerts firing; the ${alerts.length - MAX_SOURCE_ALERTS} past ${MAX_SOURCE_ALERTS} are dropped`);
-  const required = alerts.filter((a) => a.name === deps.required);
-  return [...required, ...alerts.filter((a) => a.name !== deps.required)].slice(0, MAX_SOURCE_ALERTS);
+  const required = deps.required === undefined ? undefined : alertName(deps.required);
+  return [...alerts.filter((a) => a.name === required), ...alerts.filter((a) => a.name !== required)].slice(0, MAX_SOURCE_ALERTS);
 }
 
 /** A response body as text, counting bytes as they arrive: one past MAX_BODY is cancelled, unread. */

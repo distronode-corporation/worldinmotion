@@ -58,7 +58,7 @@ import {
   type SendResult,
   type SentFrame,
 } from "@worldinmotion/protocol";
-import { takeDrops, watchDir, type Taken } from "@worldinmotion/nightwatch";
+import { grantDirProblem, takeDrops, watchDir, type Taken } from "@worldinmotion/nightwatch";
 import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { homedir } from "node:os";
@@ -579,6 +579,8 @@ export class MeshSession extends EventEmitter {
   private delivering: Promise<void> = Promise.resolve();
   private ticker: NodeJS.Timeout | undefined;
   private ticking = false;
+  /** Why this session's night watch grant directory was last refused, so it is logged once. */
+  private watchRefused: string | undefined;
   private sentPresence: string | undefined;
   private askWaiters = new Map<string, (p: Plaintext & { kind: "result" }, from: string, framed: { rendered: string; informs?: true }) => void>();
   private myCard: Card | undefined;
@@ -2394,7 +2396,17 @@ export class MeshSession extends EventEmitter {
       // A watch item is no work assignment (SPEC section 6a), so reading it starts the derived window.
       await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true, ...(t.quiet ? { quiet: true as const } : {}) }, undefined);
     };
-    for (const line of await takeDrops(watchDir(this.o.mesh.dir, name), name, this.now(), spool)) this.log(line);
+    const dir = watchDir(this.o.mesh.dir, name);
+    // A grant directory another user could write vouches for nothing: its drops are left, and the
+    // refusal is logged once, not on every pass.
+    const problem = await grantDirProblem(dir, process.getuid?.());
+    if (problem !== undefined) {
+      if (this.watchRefused !== problem) this.log(`wim: night watch: the grant directory ${dir} is refused: ${problem}; its drops are not taken`);
+      this.watchRefused = problem;
+      return;
+    }
+    this.watchRefused = undefined;
+    for (const line of await takeDrops(dir, name, this.now(), spool)) this.log(line);
   }
 
   private async readPresence(): Promise<void> {

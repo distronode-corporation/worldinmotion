@@ -49,9 +49,9 @@ state directory's lock, 130 interrupted.
    (Linux) and install the printed service yourself. Night watch never installs or starts one.
    The service does not inherit what you exported in your shell: with an `env` source, set the
    variables in the service itself (`EnvironmentVariables` in the plist, `Environment=` or
-   `EnvironmentFile=` in the unit), or use a source the service can read (`keychain`, `gsm` with
-   `"gcloud"`). Then check `wim night-watch status` until it shows a recent pass from the service
-   before you rely on it.
+   `EnvironmentFile=` in the unit), or use a source the service can read (on macOS `keychain`;
+   anywhere `gsm` with `"gcloud"`). Then check `wim night-watch status <config>`, with the config
+   the service uses, until it shows a recent pass from the service before you rely on it.
 
 ## Config
 
@@ -119,6 +119,11 @@ Windows owner and mode are not checked.
 - **`prometheus`**: Prometheus's `/api/v1/alerts` (or a Grafana data source proxy in front of it).
   Alerts in state `firing` count; `pending` ones do not. `summary` comes from the annotations, the
   value and start time from the answer.
+
+A polled source (`prometheus` or `http-json`) reads at most 500 firing alerts per answer (the
+source's `requireAlert` first). An answer with more raises `NightWatchSourceOverCapacity` for that
+source, always a wake, since a wake could be among the alerts not read; and an alert missing from
+such an answer is not counted as cleared.
 - **`http-json`**: any JSON API. `items` is a JSON pointer to the list of firing alerts, and each
   of `fields` a pointer inside one item; `id` and `name` are required.
 - **`alertmanager-webhook`**: a listener for Alertmanager's webhook (version 4) or Grafana's
@@ -228,7 +233,7 @@ about every regular expression: keep matchers simple. `minValue` also requires t
 ## What happens to an alert
 
 An alert is keyed by its source and all its labels. A new one opens an incident with a 10-digit
-id (`wim night-watch status` lists them). While it keeps firing it is the same incident and does
+id (`wim night-watch status <config>` lists them). While it keeps firing it is the same incident and does
 nothing new. It resolves after three successful reads of its source without it, spanning at least
 5 minutes, so one poll that misses it does not close it; an alert seen again after missing that
 long cleared in between; a failed read starts that count again, so an outage does not count as
@@ -367,7 +372,7 @@ one), so it does not need the token.
 
 ## Status, logs and the service
 
-`wim night-watch status` shows the last pass's age (and `NOT RUNNING?` when it is old), each
+`wim night-watch status <config>` shows the last pass's age (and `NOT RUNNING?` when it is old), each
 source, the open incidents with their deadlines, the morning list's length, the ignored count and
 the last page. `--json` prints the state file as it is.
 

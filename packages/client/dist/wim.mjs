@@ -42213,7 +42213,7 @@ var require_node_domexception = __commonJS({
 
 // ../../node_modules/fetch-blob/from.js
 import { statSync, createReadStream as createReadStream2, promises as fs7 } from "node:fs";
-import { basename as basename5 } from "node:path";
+import { basename as basename6 } from "node:path";
 var import_node_domexception, stat, blobFromSync, blobFrom, fileFrom, fileFromSync, fromBlob, fromFile, BlobDataItem;
 var init_from = __esm({
   "../../node_modules/fetch-blob/from.js"() {
@@ -42236,7 +42236,7 @@ var init_from = __esm({
       size: stat3.size,
       lastModified: stat3.mtimeMs,
       start: 0
-    })], basename5(path2), { type, lastModified: stat3.mtimeMs });
+    })], basename6(path2), { type, lastModified: stat3.mtimeMs });
     BlobDataItem = class _BlobDataItem {
       #path;
       #start;
@@ -51143,7 +51143,7 @@ var require_filesubjecttokensupplier = __commonJS({
     }));
     var realpath = (0, util_1.promisify)(fs23.realpath ?? (() => {
     }));
-    var lstat2 = (0, util_1.promisify)(fs23.lstat ?? (() => {
+    var lstat3 = (0, util_1.promisify)(fs23.lstat ?? (() => {
     }));
     var FileSubjectTokenSupplier = class {
       filePath;
@@ -51169,7 +51169,7 @@ var require_filesubjecttokensupplier = __commonJS({
         let parsedFilePath = this.filePath;
         try {
           parsedFilePath = await realpath(parsedFilePath);
-          if (!(await lstat2(parsedFilePath)).isFile()) {
+          if (!(await lstat3(parsedFilePath)).isFile()) {
             throw new Error();
           }
         } catch (err) {
@@ -93669,7 +93669,7 @@ function abortableSleep(signal, setTimer = setTimeout, clearTimer = clearTimeout
 
 // ../nightwatch/src/local.ts
 import { createHmac as createHmac3, randomBytes as randomBytes7, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
-import { unlink } from "node:fs/promises";
+import { lstat as lstat2, unlink } from "node:fs/promises";
 import { join as join2 } from "node:path";
 
 // ../nightwatch/src/files.ts
@@ -93740,10 +93740,12 @@ async function remove(path2) {
 // ../nightwatch/src/state.ts
 import { randomBytes as randomBytes6 } from "node:crypto";
 import { link as link2, lstat, open as open3 } from "node:fs/promises";
-import { dirname as dirname2, join } from "node:path";
+import { basename, dirname as dirname2, join } from "node:path";
 async function stateDirProblem(dir, uid, stat3 = lstat) {
   await privateDir(dir);
-  const st = await stat3(dir);
+  return dirProblem(await stat3(dir), uid);
+}
+function dirProblem(st, uid) {
   if (!st.isDirectory()) return "it is not a directory (a link is refused too)";
   if (uid === void 0) return void 0;
   if (st.uid !== uid) return `it is owned by uid ${st.uid}, not by you (${uid})`;
@@ -93834,6 +93836,8 @@ var Incident = external_exports.strictObject({
   autoListed: external_exports.boolean().optional(),
   /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
   escalated: external_exports.literal(true).optional(),
+  /** When the decision that last escalated it was made: the same decision read again changes nothing. */
+  escalatedAt: external_exports.number().optional(),
   /** Who closed it, and how: "phone", "person", "agent". */
   by: external_exports.string().optional(),
   since: external_exports.number().optional(),
@@ -93918,27 +93922,37 @@ async function writeDecision(dir, d5) {
   await writeAtomic(join(dir, "decisions", `${String(d5.at).padStart(15, "0")}-${randomBytes6(4).toString("hex")}.json`), `${JSON.stringify(d5)}
 `);
 }
-async function takeDecisions(dir) {
-  const decisions = [];
-  const problems = [];
-  const stuck = [];
+var DECISION_MAX_BYTES = 4096;
+async function readDecisions(dir) {
+  const got = { decisions: [], problems: [], stuck: [], spent: [] };
   for (const n3 of await names(join(dir, "decisions"))) {
     if (!n3.endsWith(".json")) continue;
     const path2 = join(dir, "decisions", n3);
-    let text2;
-    try {
-      text2 = await readIfThere(path2);
-      await remove(path2);
-    } catch (error64) {
-      stuck.push(`decision ${n3} could not be taken (${error64.message}); left as it is`);
+    const text2 = await readRegular(path2, DECISION_MAX_BYTES);
+    if (text2 === false) {
+      got.stuck.push(`decision ${n3} is not a small plain file; left as it is`);
       continue;
     }
     const json4 = parseJson(String(text2));
     const parsed2 = json4.ok ? Decision.safeParse(json4.value) : void 0;
-    if (parsed2?.success === true) decisions.push(parsed2.data);
-    else problems.push(`decision ${n3} does not parse; removed`);
+    if (parsed2?.success === true) got.decisions.push({ file: path2, decision: parsed2.data });
+    else {
+      got.problems.push(`decision ${n3} does not parse; removed`);
+      got.spent.push(path2);
+    }
   }
-  return { decisions, problems, stuck };
+  return got;
+}
+async function removeDecisions(files) {
+  const stuck = [];
+  for (const f7 of files) {
+    try {
+      await remove(f7);
+    } catch (error64) {
+      stuck.push(`decision ${basename(f7)} could not be removed (${error64.message}); left as it is`);
+    }
+  }
+  return stuck;
 }
 
 // ../nightwatch/src/local.ts
@@ -94093,6 +94107,16 @@ async function readSeen(dir, now) {
   for (const [id3, at] of Object.entries(json4.value)) if (DropId.safeParse(id3).success && typeof at === "number" && now - at <= SEEN_KEEP_MS) seen[id3] = at;
   return seen;
 }
+async function grantDirProblem(dir, uid, stat3 = lstat2) {
+  let st;
+  try {
+    st = await stat3(dir);
+  } catch (error64) {
+    if (error64.code === "ENOENT") return void 0;
+    throw error64;
+  }
+  return dirProblem(st, uid);
+}
 async function takeDrops(dir, name, now, spool, random = randomBytes7, pid = process.pid, alive = pidAlive) {
   const all = await names(join2(dir, "in"));
   if (all.length === 0) return [];
@@ -94225,6 +94249,7 @@ function fold2(text2, max) {
   const one2 = text2.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").split(/\s+/u).filter((w) => w !== "").join(" ");
   return one2.length > max ? `${one2.slice(0, max - 3)}...` : one2;
 }
+var alertName = (raw) => fold2(raw, LABEL_MAX);
 function normalize(source2, name, severity, rawLabels, summary, value3, since) {
   const whole = {};
   for (const [k5, v] of Object.entries(rawLabels)) {
@@ -94271,8 +94296,8 @@ function capped(name, alerts2, deps) {
   if (alerts2.length <= MAX_SOURCE_ALERTS) return alerts2;
   deps.truncated?.();
   deps.log?.(`source ${name}: ${alerts2.length} alerts firing; the ${alerts2.length - MAX_SOURCE_ALERTS} past ${MAX_SOURCE_ALERTS} are dropped`);
-  const required2 = alerts2.filter((a5) => a5.name === deps.required);
-  return [...required2, ...alerts2.filter((a5) => a5.name !== deps.required)].slice(0, MAX_SOURCE_ALERTS);
+  const required2 = deps.required === void 0 ? void 0 : alertName(deps.required);
+  return [...alerts2.filter((a5) => a5.name === required2), ...alerts2.filter((a5) => a5.name !== required2)].slice(0, MAX_SOURCE_ALERTS);
 }
 async function readCapped2(res) {
   const text2 = await readBounded(res, MAX_BODY);
@@ -94702,7 +94727,7 @@ var CONFIRM_GRACE_MS = 6e4;
 var UNFINISHED = /* @__PURE__ */ new Set(["confirming", "paging"]);
 var itemName = (name) => name.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) || "unnamed";
 function withRequired(alerts2, required2) {
-  if (required2 === void 0 || alerts2.some((a5) => a5.name === required2)) return alerts2;
+  if (required2 === void 0 || alerts2.some((a5) => a5.name === alertName(required2))) return alerts2;
   throw new SourceError(`the required alert ${required2} is not firing`);
 }
 var summaryOf = (incidents) => sanitizeSummary(incidents.length === 1 ? `${incidents[0].name}. ${incidents[0].summary}` : `${incidents.length} alerts: ${incidents.map((i6) => i6.name).join(", ")}`);
@@ -94733,8 +94758,10 @@ var Watcher = class {
    * handed to the session again) changes nothing.
    */
   owner = /* @__PURE__ */ new Map();
-  /** The decision files that could not be taken, already logged. */
+  /** The decision files that could not be taken or removed, already logged. */
   saidStuck = /* @__PURE__ */ new Set();
+  /** The decision files this run acted on, so one that could not be removed is not acted on twice. */
+  actedOn = /* @__PURE__ */ new Set();
   attempts = 0;
   /** When the health ping was last due in a dry run, which sends none and saves no state. */
   dryPing;
@@ -94755,7 +94782,7 @@ var Watcher = class {
   /** One pass. Pages and deliveries it starts run on; `idle()` waits for them. */
   async tick() {
     const now = this.d.now();
-    await this.applyDecisions(now);
+    const acted = await this.applyDecisions(now);
     const fresh = [];
     const polled2 = await Promise.all(
       this.d.config.sources.map(async (s3) => {
@@ -94774,7 +94801,12 @@ var Watcher = class {
       st.firing = answer.length;
       const keys = new Set(answer.map((a5) => a5.key));
       for (const inc of Object.values(this.state.incidents)) {
-        if (inc.source === s3.name && inc.firing && !keys.has(inc.key) && (!cut.truncated || inc.key === sourceDownKey(s3.name))) this.miss(inc, now);
+        if (inc.source !== s3.name || !inc.firing || keys.has(inc.key)) continue;
+        if (!cut.truncated || inc.key === sourceDownKey(s3.name)) this.miss(inc, now);
+        else {
+          delete inc.missing;
+          delete inc.missingSince;
+        }
       }
       for (const alert of answer) {
         const cls = this.overCapacity.has(alert) ? "wake" : classify(this.rules, alert)?.class ?? "ignore";
@@ -94805,12 +94837,13 @@ var Watcher = class {
     this.beat(now);
     await this.ping(now);
     for (const [k5, inc] of Object.entries(this.state.incidents)) {
-      if (inc.firing || now - inc.lastSeen <= FORGET_MS) continue;
+      if (inc.firing || UNFINISHED.has(inc.status) || now - inc.lastSeen <= FORGET_MS) continue;
       delete this.state.incidents[k5];
       this.owner.delete(inc.id);
     }
     this.state.heartbeat = now;
     await this.save();
+    this.logStuck(await (this.d.removeDecisions ?? removeDecisions)(acted));
   }
   /** Waits for every page and delivery under way, then saves. */
   async idle() {
@@ -94839,7 +94872,8 @@ var Watcher = class {
     this.due.set(s3.name, now + s3.intervalSeconds * 1e3);
     const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log, truncated: () => void (cut.truncated = true), ...s3.requireAlert === void 0 ? {} : { required: s3.requireAlert } };
     try {
-      return withRequired(s3.type === "prometheus" ? await pollPrometheus(s3.name, s3.url, s3.bearerSecret, deps) : await pollHttpJson(s3, deps), s3.requireAlert);
+      const alerts2 = withRequired(s3.type === "prometheus" ? await pollPrometheus(s3.name, s3.url, s3.bearerSecret, deps) : await pollHttpJson(s3, deps), s3.requireAlert);
+      return cut.truncated ? [...alerts2, this.cutShort(s3.name)] : alerts2;
     } catch (error64) {
       if (!(error64 instanceof SourceError)) throw error64;
       for (const inc of Object.values(this.state.incidents)) {
@@ -94858,6 +94892,16 @@ var Watcher = class {
       }
       return void 0;
     }
+  }
+  /**
+   * The alert a polled source raises when the cap left firing alerts unread: a wake may be among
+   * them, so, as for a webhook source at its cap, it pages as a wake whatever the rules say.
+   */
+  cutShort(source2) {
+    const over = normalize(source2, SOURCE_OVER_CAPACITY, "critical", {}, `source ${source2} answered with more than ${MAX_SOURCE_ALERTS} firing alerts; the rest were not read; some may be wakes`);
+    const marked = { ...over, key: `over-capacity:${source2}` };
+    this.overCapacity.add(marked);
+    return marked;
   }
   /**
    * Records a sighting. Returns the incident when it needs action: a new alert, one that fires again
@@ -95166,16 +95210,28 @@ var Watcher = class {
     );
     return r6.acknowledged ? "acknowledged" : r6.stopped === true ? "stopped" : "unacknowledged";
   }
+  /** Acts on the waiting decisions; returns the files to remove once the state is saved. */
   async applyDecisions(now) {
-    if (this.d.phone === void 0) return;
-    const { decisions, problems, stuck } = await takeDecisions(this.d.stateDir);
+    if (this.d.phone === void 0) return [];
+    const { decisions, problems, stuck, spent } = await readDecisions(this.d.stateDir);
     for (const p3 of problems) this.d.log(p3);
-    for (const p3 of stuck) {
+    this.logStuck(stuck);
+    const acted = [...spent];
+    for (const { file: file2, decision } of decisions) {
+      acted.push(file2);
+      if (this.actedOn.has(file2)) continue;
+      this.actedOn.add(file2);
+      this.decide(decision, now);
+    }
+    return acted;
+  }
+  /** A file left in place is met again every pass: each is logged once. */
+  logStuck(lines) {
+    for (const p3 of lines) {
       if (this.saidStuck.has(p3)) continue;
       this.saidStuck.add(p3);
       this.d.log(p3);
     }
-    for (const d5 of decisions) this.decide(d5, now);
   }
   decide(d5, now) {
     const inc = Object.values(this.state.incidents).find((i6) => i6.id === d5.id);
@@ -95183,8 +95239,10 @@ var Watcher = class {
     if (inc === void 0) return say("no such incident");
     if (inc.class === "wake") return say("ignored: a wake stops only by the key press on the call");
     if (d5.action === "escalate" && d5.by === "person" && (CLOSED.has(inc.status) || inc.status === "paged")) {
+      if (inc.escalatedAt !== void 0 && d5.at <= inc.escalatedAt) return say("already acted on");
       say(`was ${inc.status}; paging now`);
       inc.escalated = true;
+      inc.escalatedAt = d5.at;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (CLOSED.has(inc.status)) return say(`already ${inc.status}`);
@@ -95192,6 +95250,7 @@ var Watcher = class {
       if (inc.status === "paging" || inc.status === "paged") return say("already paged");
       say("paging now");
       inc.escalated = true;
+      inc.escalatedAt = d5.at;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (d5.by === "agent") {
@@ -95694,7 +95753,7 @@ function units(configPath2, flags, deps) {
 import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs6 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { basename as basename4, join as join14, resolve as resolve2 } from "node:path";
+import { basename as basename5, join as join14, resolve as resolve2 } from "node:path";
 
 // src/breaker.ts
 var HOUR2 = 36e5;
@@ -95955,7 +96014,7 @@ function releasedNotice(peer, p3, released, kept, why) {
 }
 
 // src/cards.ts
-import { basename, dirname as dirname4, isAbsolute as isAbsolute2, join as join3, resolve } from "node:path";
+import { basename as basename2, dirname as dirname4, isAbsolute as isAbsolute2, join as join3, resolve } from "node:path";
 
 // src/fsx.ts
 import { constants as constants2, promises as fs } from "node:fs";
@@ -95988,7 +96047,7 @@ function keyFileProblem(facts, platform2, myUid) {
   if ((facts.mode & 63) !== 0) return `it is readable by group or others (mode ${(facts.mode & 511).toString(8)}); run chmod 600 on it`;
   return void 0;
 }
-function dirProblem(mode, platform2) {
+function dirProblem2(mode, platform2) {
   if (platform2 === "win32") return void 0;
   return (mode & 63) === 0 ? void 0 : `mode ${(mode & 511).toString(8)} lets group or others in; run chmod 700 on it`;
 }
@@ -96015,7 +96074,7 @@ function agentDirProblem(facts, platform2, myUid) {
   if (!facts.isDirectory) return "it is not a directory";
   if (platform2 === "win32") return void 0;
   if (myUid !== void 0 && facts.uid !== myUid) return "it is owned by another user";
-  return dirProblem(facts.mode, platform2);
+  return dirProblem2(facts.mode, platform2);
 }
 function agentEndpointFor(dir, platform2, token) {
   return platform2 === "win32" ? `\\\\.\\pipe\\wim-agent-${token}` : pathFor(platform2).join(dir, "sock");
@@ -96340,7 +96399,7 @@ async function readBranch(cwd) {
 }
 async function cardFor(cwd, full, home2) {
   const branch = await readBranch(cwd);
-  const shown3 = full ? cwd : basename(resolve(cwd));
+  const shown3 = full ? cwd : basename2(resolve(cwd));
   return { ...resolve(cwd) === resolve(home2) ? {} : { cwd: shown3.slice(0, CARD_LIMITS.cwd) }, ...branch === void 0 ? {} : { branch } };
 }
 function sameCard(a5, b5) {
@@ -96663,7 +96722,7 @@ function noticeId(raw) {
 
 // src/files.ts
 import { promises as fs2 } from "node:fs";
-import { basename as basename2, extname, isAbsolute as isAbsolute3, join as join4, relative } from "node:path";
+import { basename as basename3, extname, isAbsolute as isAbsolute3, join as join4, relative } from "node:path";
 function safeFileName(id3, name) {
   const reduced = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+/, "").slice(0, 80);
   return `${id3}-${reduced === "" ? "file" : reduced}`;
@@ -96725,7 +96784,7 @@ function unsendable(path2, wimHome, userHome, envDirs = []) {
   if (inside(wimHome, path2)) return "it is in the worldinmotion state directory";
   for (const d5 of CREDENTIAL_DIRS) if (inside(join4(userHome, d5), path2)) return `it is under ~/${d5}, which holds credentials`;
   for (const d5 of envDirs) if (inside(d5.dir, path2)) return `it is under ${d5.label}, which holds credentials`;
-  const name = basename2(path2).toLowerCase();
+  const name = basename3(path2).toLowerCase();
   if (name === ".env" || name.startsWith(".env.")) return "it is an environment file";
   if (name.endsWith(".pem") || name.endsWith(".key") || name.endsWith(".p12") || name.endsWith(".pfx")) return "it looks like a key or certificate file";
   if (/^id_[a-z0-9_-]+$/.test(name) || /^id_[a-z0-9_-]+\.pub$/.test(name)) return "it looks like an SSH key";
@@ -97460,7 +97519,7 @@ function policyNow(item, config2, inRoster) {
 
 // src/history.ts
 import { promises as fs4 } from "node:fs";
-import { basename as basename3, dirname as dirname5, join as join7 } from "node:path";
+import { basename as basename4, dirname as dirname5, join as join7 } from "node:path";
 function directOf(e6) {
   return e6.direct === true ? { direct: true } : {};
 }
@@ -97529,14 +97588,14 @@ var History = class {
 `, { mode: 384 }));
   }
   rotated() {
-    const stem = basename3(this.path, ".jsonl");
+    const stem = basename4(this.path, ".jsonl");
     return listDir(dirname5(this.path)).then(
       (names2) => names2.filter((n3) => n3.startsWith(`${stem}-`) && n3.endsWith(".jsonl")).sort()
     );
   }
   async rotate() {
     const now = this.now();
-    const stem = basename3(this.path, ".jsonl");
+    const stem = basename4(this.path, ".jsonl");
     await fs4.rename(this.path, join7(dirname5(this.path), `${stem}-${ulid3(now)}.jsonl`));
     for (const name of await this.rotated()) {
       const id3 = name.slice(stem.length + 1, -6);
@@ -100067,6 +100126,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   delivering = Promise.resolve();
   ticker;
   ticking = false;
+  /** Why this session's night watch grant directory was last refused, so it is logged once. */
+  watchRefused;
   sentPresence;
   askWaiters = /* @__PURE__ */ new Map();
   myCard;
@@ -101613,7 +101674,15 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const spool = async (t2) => {
       await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid3(this.now()), at: this.now(), rendered: t2.rendered, informs: true, ...t2.quiet ? { quiet: true } : {} }, void 0);
     };
-    for (const line of await takeDrops(watchDir(this.o.mesh.dir, name), name, this.now(), spool)) this.log(line);
+    const dir = watchDir(this.o.mesh.dir, name);
+    const problem2 = await grantDirProblem(dir, process.getuid?.());
+    if (problem2 !== void 0) {
+      if (this.watchRefused !== problem2) this.log(`wim: night watch: the grant directory ${dir} is refused: ${problem2}; its drops are not taken`);
+      this.watchRefused = problem2;
+      return;
+    }
+    this.watchRefused = void 0;
+    for (const line of await takeDrops(dir, name, this.now(), spool)) this.log(line);
   }
   async readPresence() {
     const read = (await readText(this.files.presencePath))?.trim();
@@ -102771,7 +102840,7 @@ ${frameEntry(entry)}`);
     }
     const file2 = {
       blob: sealed.blob,
-      name: wireFileName(basename4(full)),
+      name: wireFileName(basename5(full)),
       size: sealed.size,
       mime: mimeFor(full),
       key: sealed.key,
@@ -132127,7 +132196,7 @@ async function runCi(config2, io, deps = {}) {
 
 // src/cli.ts
 import { promises as fs22 } from "node:fs";
-import { basename as basename7, join as pathJoin, resolve as pathResolve } from "node:path";
+import { basename as basename8, join as pathJoin, resolve as pathResolve } from "node:path";
 
 // src/admin.ts
 import { rm as rm2 } from "node:fs/promises";
@@ -132344,7 +132413,7 @@ var Home = class {
     } catch (error64) {
       return error64.code === "ENOENT" ? null : `cannot be read: ${error64.message}`;
     }
-    return dirProblem(mode, this.env.platform);
+    return dirProblem2(mode, this.env.platform);
   }
   async meshIds() {
     const names2 = await listDir(join19(this.root, "meshes"));
@@ -151801,7 +151870,7 @@ async function mcp(ctx) {
   const envKind = ctx.env["WIM_KIND"];
   const envName2 = ctx.env["WIM_NAME"];
   const kind = flagKind ?? (isName(envKind) ? envKind : "mcp");
-  const name = isName(envName2) ? envName2 : toName(basename7(ctx.io.cwd), "agent");
+  const name = isName(envName2) ? envName2 : toName(basename8(ctx.io.cwd), "agent");
   const attempt = async () => {
     try {
       return { session: await ctx.sessionOptions(name, kind, true) };

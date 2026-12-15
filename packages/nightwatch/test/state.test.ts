@@ -2,11 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { emptyState, expandHome, logSalt, pidAlive, readConfigFile, stateDirProblem, readState, releaseLock, takeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
+import { emptyState, expandHome, logSalt, pidAlive, readConfigFile, stateDirProblem, readDecisions, readState, releaseLock, removeDecisions, takeLock, writeDecision, writeState } from "../src/state.ts";
 import { scratch } from "./helpers.ts";
 
 describe("state file", () => {
@@ -180,31 +181,49 @@ describe("run.lock", () => {
 });
 
 describe("decisions", () => {
-  it("are written for the watcher and taken oldest first; a bad one is removed and reported", async () => {
+  it("are written for the watcher and read oldest first, none removed; a bad one is reported and marked spent", async () => {
     const dir = scratch();
-    expect(await takeDecisions(dir)).toEqual({ decisions: [], problems: [], stuck: [] });
+    expect(await readDecisions(dir)).toEqual({ decisions: [], problems: [], stuck: [], spent: [] });
     await writeDecision(dir, { v: 1, action: "ack", id: "0123456789", by: "agent", at: 20 });
     await writeDecision(dir, { v: 1, action: "escalate", id: "0123456789", by: "person", at: 10 });
     writeFileSync(join(dir, "decisions", "zzz.json"), "{");
     writeFileSync(join(dir, "decisions", "partial.tmp"), "x");
-    const got = await takeDecisions(dir);
-    expect(got.decisions.map((d) => d.action)).toEqual(["escalate", "ack"]);
+    const got = await readDecisions(dir);
+    expect(got.decisions.map((d) => d.decision.action)).toEqual(["escalate", "ack"]);
     expect(got.problems).toEqual(["decision zzz.json does not parse; removed"]);
+    expect(got.spent).toEqual([join(dir, "decisions", "zzz.json")]);
+    // Nothing is removed until the caller says so.
+    expect(readdirSync(join(dir, "decisions"))).toHaveLength(4);
+    expect(await removeDecisions([...got.decisions.map((d) => d.file), ...got.spent])).toEqual([]);
     expect(readdirSync(join(dir, "decisions"))).toEqual(["partial.tmp"]);
   });
 
-  it("keeps the decisions taken when a later one cannot be taken, and leaves that one", async () => {
+  it("reads past an entry that is not a small plain file, and leaves it", async () => {
     const dir = scratch();
     await writeDecision(dir, { v: 1, action: "ack", id: "0123456789", by: "agent", at: 10 });
     // Sorted between the two decisions, so the one after it proves the pass goes on.
     const stuck = `${"0".repeat(13)}15-stuck.json`;
     mkdirSync(join(dir, "decisions", stuck));
     await writeDecision(dir, { v: 1, action: "demote", id: "0123456789", by: "agent", at: 20 });
-    const got = await takeDecisions(dir);
-    expect(got.decisions.map((d) => d.action)).toEqual(["ack", "demote"]);
+    const got = await readDecisions(dir);
+    expect(got.decisions.map((d) => d.decision.action)).toEqual(["ack", "demote"]);
     expect(got.problems).toEqual([]);
-    expect(got.stuck).toHaveLength(1);
-    expect(got.stuck[0]).toMatch(new RegExp(`^decision ${stuck.replace(".", "\\.")} could not be taken \\(.+\\); left as it is$`));
-    expect(readdirSync(join(dir, "decisions"))).toEqual([stuck]);
+    expect(got.stuck).toEqual([`decision ${stuck} is not a small plain file; left as it is`]);
+    // A directory under a decision's name cannot be removed either: said, and left.
+    const left = await removeDecisions([join(dir, "decisions", stuck)]);
+    expect(left).toHaveLength(1);
+    expect(left[0]).toMatch(new RegExp(`^decision ${stuck.replace(".", "\\.")} could not be removed \\(.+\\); left as it is$`));
+  });
+
+  // A FIFO and a link are POSIX things here (mkfifo; links need privileges on Windows).
+  it.skipIf(process.platform === "win32")("never waits on a FIFO nor follows a link under a decision's name", async () => {
+    const dir = scratch();
+    await writeDecision(dir, { v: 1, action: "ack", id: "0123456789", by: "agent", at: 10 });
+    execFileSync("mkfifo", [join(dir, "decisions", "fifo.json")]);
+    writeFileSync(join(dir, "elsewhere.json"), JSON.stringify({ v: 1, action: "demote", id: "0123456789", by: "agent", at: 5 }));
+    symlinkSync(join(dir, "elsewhere.json"), join(dir, "decisions", "link.json"));
+    const got = await readDecisions(dir);
+    expect(got.decisions.map((d) => d.decision.action)).toEqual(["ack"]);
+    expect(got.stuck.sort()).toEqual(["decision fifo.json is not a small plain file; left as it is", "decision link.json is not a small plain file; left as it is"]);
   });
 });

@@ -16,8 +16,8 @@ import { escalate, Interrupted, ProviderError, sanitizeSummary, type PhoneProvid
 import { sendHeartbeat } from "./heartbeat.ts";
 import { ENTRIES_MAX, type Receipt, type WatchDraft, type WatchEntry, type WatchEvent } from "./local.ts";
 import { classify, type Alert, type AlertClass, type Rule } from "./matchers.ts";
-import { normalize, pollHttpJson, pollPrometheus, SourceError, type WebhookSet } from "./sources.ts";
-import { FORGET_MS, MORNING_MAX, takeDecisions, writeState, type Decision, type Incident, type State } from "./state.ts";
+import { alertName, MAX_SOURCE_ALERTS, normalize, pollHttpJson, pollPrometheus, SOURCE_OVER_CAPACITY, SourceError, type WebhookSet } from "./sources.ts";
+import { FORGET_MS, MORNING_MAX, readDecisions, removeDecisions, writeState, type Decision, type Incident, type State } from "./state.ts";
 
 /** The alert name of the alert a source that keeps failing becomes. */
 export const SOURCE_DOWN = "NightWatchSourceDown";
@@ -53,6 +53,8 @@ export type WatcherDeps = {
   /** The webhook sources' alert sets, by source name. */
   webhooks: ReadonlyMap<string, WebhookSet>;
   signal?: AbortSignal;
+  /** Removes decision files acted on, saying which could not be; `removeDecisions` when left out (tests replace it). */
+  removeDecisions?: (files: readonly string[]) => Promise<string[]>;
 };
 
 type Fresh = { incident: Incident; cls: Exclude<AlertClass, "ignore"> };
@@ -73,7 +75,8 @@ export const itemName = (name: string): string => name.replace(/[^A-Za-z0-9_.:-]
 /** The answer, when it holds the source's required alert (or the source names none); a SourceError otherwise. */
 function withRequired(alerts: Alert[], required: string | undefined): Alert[] {
   // An answer without the always-firing alert is from a source that stopped evaluating: it would read as all clear.
-  if (required === undefined || alerts.some((a) => a.name === required)) return alerts;
+  // Names are folded as they are read (spaces runs to one, cut at a length), so the required one is compared folded too.
+  if (required === undefined || alerts.some((a) => a.name === alertName(required))) return alerts;
   throw new SourceError(`the required alert ${required} is not firing`);
 }
 
@@ -116,8 +119,10 @@ export class Watcher {
    * handed to the session again) changes nothing.
    */
   private readonly owner = new Map<string, number>();
-  /** The decision files that could not be taken, already logged. */
+  /** The decision files that could not be taken or removed, already logged. */
   private readonly saidStuck = new Set<string>();
+  /** The decision files this run acted on, so one that could not be removed is not acted on twice. */
+  private readonly actedOn = new Set<string>();
   private attempts = 0;
   /** When the health ping was last due in a dry run, which sends none and saves no state. */
   private dryPing: number | undefined;
@@ -141,7 +146,7 @@ export class Watcher {
   /** One pass. Pages and deliveries it starts run on; `idle()` waits for them. */
   async tick(): Promise<void> {
     const now = this.d.now();
-    await this.applyDecisions(now);
+    const acted = await this.applyDecisions(now);
     const fresh: Fresh[] = [];
     // Every source is polled at once, so a wake waits for the slowest poll, never for the sum of
     // them; what they found is then taken in the config's order, as one pass.
@@ -161,10 +166,16 @@ export class Watcher {
       delete st.lastError;
       st.firing = answer.length;
       const keys = new Set(answer.map((a) => a.key));
-      // An answer the cap cut short does not show what cleared: an alert left out may still fire.
-      // The source's own down alert is the exception: any answer at all clears it.
+      // An answer the cap cut short does not show what cleared: an alert left out may still fire,
+      // so its count of misses starts again. The source's own down alert is the exception: any
+      // answer at all clears it.
       for (const inc of Object.values(this.state.incidents)) {
-        if (inc.source === s.name && inc.firing && !keys.has(inc.key) && (!cut.truncated || inc.key === sourceDownKey(s.name))) this.miss(inc, now);
+        if (inc.source !== s.name || !inc.firing || keys.has(inc.key)) continue;
+        if (!cut.truncated || inc.key === sourceDownKey(s.name)) this.miss(inc, now);
+        else {
+          delete inc.missing;
+          delete inc.missingSince;
+        }
       }
       for (const alert of answer) {
         const cls = this.overCapacity.has(alert) ? "wake" : (classify(this.rules, alert)?.class ?? "ignore");
@@ -198,12 +209,16 @@ export class Watcher {
     this.beat(now);
     await this.ping(now);
     for (const [k, inc] of Object.entries(this.state.incidents)) {
-      if (inc.firing || now - inc.lastSeen <= FORGET_MS) continue;
+      // One still being paged or confirmed is kept whatever its age, so its page ends as pages do.
+      if (inc.firing || UNFINISHED.has(inc.status) || now - inc.lastSeen <= FORGET_MS) continue;
       delete this.state.incidents[k];
       this.owner.delete(inc.id);
     }
     this.state.heartbeat = now;
     await this.save();
+    // Only now, with their effect saved, are the decision files removed: a run that stopped before
+    // this reads them again, and acting on one twice changes nothing.
+    this.logStuck(await (this.d.removeDecisions ?? removeDecisions)(acted));
   }
 
   /** Waits for every page and delivery under way, then saves. */
@@ -237,7 +252,8 @@ export class Watcher {
     this.due.set(s.name, now + s.intervalSeconds * 1000);
     const deps = { fetch: this.d.fetch, secret: this.d.secret, log: this.d.log, truncated: () => void (cut.truncated = true), ...(s.requireAlert === undefined ? {} : { required: s.requireAlert }) };
     try {
-      return withRequired(s.type === "prometheus" ? await pollPrometheus(s.name, s.url, s.bearerSecret, deps) : await pollHttpJson(s, deps), s.requireAlert);
+      const alerts = withRequired(s.type === "prometheus" ? await pollPrometheus(s.name, s.url, s.bearerSecret, deps) : await pollHttpJson(s, deps), s.requireAlert);
+      return cut.truncated ? [...alerts, this.cutShort(s.name)] : alerts;
     } catch (error) {
       // The pollers turn every transport and parse failure into a SourceError; anything else is a bug and stops the run.
       if (!(error instanceof SourceError)) throw error;
@@ -259,6 +275,17 @@ export class Watcher {
       }
       return undefined;
     }
+  }
+
+  /**
+   * The alert a polled source raises when the cap left firing alerts unread: a wake may be among
+   * them, so, as for a webhook source at its cap, it pages as a wake whatever the rules say.
+   */
+  private cutShort(source: string): Alert {
+    const over = normalize(source, SOURCE_OVER_CAPACITY, "critical", {}, `source ${source} answered with more than ${MAX_SOURCE_ALERTS} firing alerts; the rest were not read; some may be wakes`);
+    const marked = { ...over, key: `over-capacity:${source}` };
+    this.overCapacity.add(marked);
+    return marked;
   }
 
   /**
@@ -620,18 +647,31 @@ export class Watcher {
     return r.acknowledged ? "acknowledged" : r.stopped === true ? "stopped" : "unacknowledged";
   }
 
-  private async applyDecisions(now: number): Promise<void> {
+  /** Acts on the waiting decisions; returns the files to remove once the state is saved. */
+  private async applyDecisions(now: number): Promise<string[]> {
     // A dry run leaves decision files for the real watcher: taking one would remove it.
-    if (this.d.phone === undefined) return;
-    const { decisions, problems, stuck } = await takeDecisions(this.d.stateDir);
+    if (this.d.phone === undefined) return [];
+    const { decisions, problems, stuck, spent } = await readDecisions(this.d.stateDir);
     for (const p of problems) this.d.log(p);
-    // A file left in place is met again every pass: it is logged once.
-    for (const p of stuck) {
+    this.logStuck(stuck);
+    const acted = [...spent];
+    for (const { file, decision } of decisions) {
+      acted.push(file);
+      // One this run acted on whose file could not be removed is not acted on again.
+      if (this.actedOn.has(file)) continue;
+      this.actedOn.add(file);
+      this.decide(decision, now);
+    }
+    return acted;
+  }
+
+  /** A file left in place is met again every pass: each is logged once. */
+  private logStuck(lines: readonly string[]): void {
+    for (const p of lines) {
       if (this.saidStuck.has(p)) continue;
       this.saidStuck.add(p);
       this.d.log(p);
     }
-    for (const d of decisions) this.decide(d, now);
   }
 
   private decide(d: Decision, now: number): void {
@@ -643,8 +683,11 @@ export class Watcher {
     if (inc.class === "wake") return say("ignored: a wake stops only by the key press on the call");
     // The person's escalate reopens even a closed incident, and phones again for one already paged: a demote or ack (an agent's, or an earlier one) never stands in the person's way.
     if (d.action === "escalate" && d.by === "person" && (CLOSED.has(inc.status) || inc.status === "paged")) {
+      // The same decision read again (the run stopped before its file was removed) pages nothing.
+      if (inc.escalatedAt !== undefined && d.at <= inc.escalatedAt) return say("already acted on");
       say(`was ${inc.status}; paging now`);
       inc.escalated = true;
+      inc.escalatedAt = d.at;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (CLOSED.has(inc.status)) return say(`already ${inc.status}`);
@@ -652,6 +695,7 @@ export class Watcher {
       if (inc.status === "paging" || inc.status === "paged") return say("already paged");
       say("paging now");
       inc.escalated = true;
+      inc.escalatedAt = d.at;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (d.by === "agent") {

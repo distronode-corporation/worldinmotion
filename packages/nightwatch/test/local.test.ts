@@ -12,6 +12,7 @@ import {
   DROP_MAX_AGE_MS,
   DROP_MAX_BYTES,
   enable,
+  grantDirProblem,
   macOf,
   readCapability,
   RECEIPT_KEEP_MS,
@@ -460,5 +461,19 @@ describe("takeDrops", () => {
     await dropOne(dir, 100_000_000);
     const back = await take(dir, "oncall", 100_000_000);
     expect(back.taken[0]!.why).toBe(`the limit of ${TURNS_PER_HOUR} watch turns an hour is reached`);
+  });
+});
+
+describe("grantDirProblem", () => {
+  it("passes a missing or private directory, and refuses a link, another owner or open modes", async () => {
+    const st = (over: { dir?: boolean; uid?: number; mode?: number }) => () => Promise.resolve({ isDirectory: () => over.dir ?? true, uid: over.uid ?? 501, mode: over.mode ?? 0o40700 });
+    expect(await grantDirProblem(join(scratch(), "none"), 501)).toBeUndefined();
+    expect(await grantDirProblem("g", 501, st({}))).toBeUndefined();
+    expect(await grantDirProblem("g", 501, st({ dir: false }))).toBe("it is not a directory (a link is refused too)");
+    expect(await grantDirProblem("g", 502, st({}))).toBe("it is owned by uid 501, not by you (502)");
+    expect(await grantDirProblem("g", 501, st({ mode: 0o40770 }))).toBe("its mode is 770: run chmod 700 on it");
+    // Where modes are not access control (no uid), only the kind is checked.
+    expect(await grantDirProblem("g", undefined, st({ uid: 0, mode: 0o40777 }))).toBeUndefined();
+    await expect(grantDirProblem("g", 501, () => Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })))).rejects.toThrow("denied");
   });
 });

@@ -8,7 +8,7 @@
 import { randomBytes } from "node:crypto";
 import type { Stats } from "node:fs";
 import { link, lstat, open, type FileHandle } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
 import { names, privateDir, readIfThere, readRegular, remove, safeReadFlags, writeAtomic } from "./files.ts";
@@ -19,9 +19,16 @@ import { names, privateDir, readIfThere, readRegular, remove, safeReadFlags, wri
  * owned by this user, with no group or other access. `uid` is undefined where file modes do not
  * govern access (Windows), and only the kind is checked.
  */
-export async function stateDirProblem(dir: string, uid: number | undefined, stat: (path: string) => Promise<Pick<Stats, "isDirectory" | "uid" | "mode">> = lstat): Promise<string | undefined> {
+export async function stateDirProblem(dir: string, uid: number | undefined, stat: (path: string) => Promise<DirStats> = lstat): Promise<string | undefined> {
   await privateDir(dir);
-  const st = await stat(dir);
+  return dirProblem(await stat(dir), uid);
+}
+
+/** What `dirProblem` reads of a directory, from lstat (so a link reads as one). */
+export type DirStats = Pick<Stats, "isDirectory" | "uid" | "mode">;
+
+/** What is wrong with a directory only this user may write, by its lstat, if anything (see stateDirProblem). */
+export function dirProblem(st: DirStats, uid: number | undefined): string | undefined {
   if (!st.isDirectory()) return "it is not a directory (a link is refused too)";
   if (uid === undefined) return undefined;
   if (st.uid !== uid) return `it is owned by uid ${st.uid}, not by you (${uid})`;
@@ -141,6 +148,8 @@ const Incident = z.strictObject({
   autoListed: z.boolean().optional(),
   /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
   escalated: z.literal(true).optional(),
+  /** When the decision that last escalated it was made: the same decision read again changes nothing. */
+  escalatedAt: z.number().optional(),
   /** Who closed it, and how: "phone", "person", "agent". */
   by: z.string().optional(),
   since: z.number().optional(),
@@ -259,31 +268,50 @@ export async function writeDecision(dir: string, d: Decision): Promise<void> {
   await writeAtomic(join(dir, "decisions", `${String(d.at).padStart(15, "0")}-${randomBytes(4).toString("hex")}.json`), `${JSON.stringify(d)}\n`);
 }
 
+/** A decision file's size limit: one is a few hundred bytes. */
+const DECISION_MAX_BYTES = 4096;
+
+/** What `readDecisions` found: the decisions, oldest first, with the file each came from. */
+export type DecisionsRead = { decisions: Array<{ file: string; decision: Decision }>; problems: string[]; stuck: string[]; spent: string[] };
+
 /**
- * Takes every waiting decision, oldest first; one that does not parse is removed and reported. One
- * that cannot be read or removed (a directory under its name, say) is left, and reported in
- * `stuck`: it never costs the other decisions, nor the rest of the pass.
+ * Reads every waiting decision, oldest first, and removes none: the caller removes each file
+ * (`removeDecisions`) once the state that records its effect is saved, so a run that stops in
+ * between reads it again. Each is read as a small plain file, never through a link and never
+ * waiting on a FIFO. One that does not parse is reported, and listed in `spent` for removal; one
+ * that is not a small plain file is reported in `stuck` and left.
  */
-export async function takeDecisions(dir: string): Promise<{ decisions: Decision[]; problems: string[]; stuck: string[] }> {
-  const decisions: Decision[] = [];
-  const problems: string[] = [];
-  const stuck: string[] = [];
+export async function readDecisions(dir: string): Promise<DecisionsRead> {
+  const got: DecisionsRead = { decisions: [], problems: [], stuck: [], spent: [] };
   for (const n of await names(join(dir, "decisions"))) {
     if (!n.endsWith(".json")) continue;
     const path = join(dir, "decisions", n);
-    let text: string | undefined;
-    try {
-      text = await readIfThere(path);
-      await remove(path);
-    } catch (error) {
-      stuck.push(`decision ${n} could not be taken (${(error as Error).message}); left as it is`);
+    const text = await readRegular(path, DECISION_MAX_BYTES);
+    if (text === false) {
+      got.stuck.push(`decision ${n} is not a small plain file; left as it is`);
       continue;
     }
-    // One removed since the listing reads as "undefined", which does not parse.
+    // One removed since the listing reads as "undefined", which does not parse (removing it again is a no-op).
     const json = parseJson(String(text));
     const parsed = json.ok ? Decision.safeParse(json.value) : undefined;
-    if (parsed?.success === true) decisions.push(parsed.data);
-    else problems.push(`decision ${n} does not parse; removed`);
+    if (parsed?.success === true) got.decisions.push({ file: path, decision: parsed.data });
+    else {
+      got.problems.push(`decision ${n} does not parse; removed`);
+      got.spent.push(path);
+    }
   }
-  return { decisions, problems, stuck };
+  return got;
+}
+
+/** Removes decision files already acted on; says which could not be removed. */
+export async function removeDecisions(files: readonly string[]): Promise<string[]> {
+  const stuck: string[] = [];
+  for (const f of files) {
+    try {
+      await remove(f);
+    } catch (error) {
+      stuck.push(`decision ${basename(f)} could not be removed (${(error as Error).message}); left as it is`);
+    }
+  }
+  return stuck;
 }

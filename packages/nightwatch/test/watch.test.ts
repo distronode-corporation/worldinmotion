@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.ts";
 import { Interrupted, ProviderError } from "../src/escalate.ts";
@@ -1374,7 +1376,7 @@ describe("Watcher: what an attempt still owns, and answers cut short", () => {
   };
 
   it("does not count an alert a capped answer left out as missing", async () => {
-    const h = harness();
+    const h = harness({ scenarios: [[PRESSED]] });
     h.fire([{ alertname: "Old", severity: "warning" }]);
     await h.pass();
     // 500 others come first, so the cap leaves Old out of every answer: it may still fire.
@@ -1390,7 +1392,7 @@ describe("Watcher: what an attempt still owns, and answers cut short", () => {
   });
 
   it("clears a source's own down alert on an answer the cap cut short, so its next outage phones again", async () => {
-    const h = harness({ noSession: true, scenarios: [[PRESSED], [PRESSED]], config: { sources: [{ type: "prometheus", name: "prom", url: PROM, intervalSeconds: 15, downAfter: 2, downClass: "wake" }] } });
+    const h = harness({ noSession: true, scenarios: [[PRESSED], [PRESSED], [PRESSED]], config: { sources: [{ type: "prometheus", name: "prom", url: PROM, intervalSeconds: 15, downAfter: 2, downClass: "wake" }] } });
     const outage = async (): Promise<void> => {
       h.failProm(new TypeError("fetch failed"));
       for (const ms of [15_000, 15_000]) {
@@ -1406,10 +1408,113 @@ describe("Watcher: what an attempt still owns, and answers cut short", () => {
     h.advance(15_000);
     await h.pass();
     expect(h.w.state.incidents["source-down:prom"]!.firing).toBe(false);
-    // Down again past the re-arm time, well inside the dedupe window: a new call.
+    // Down again past the re-arm time, well inside the dedupe window: a new call (the capped
+    // answer's own over-capacity wake was the second).
     h.advance(5 * 60_000);
     await outage();
+    expect(h.provider.calls.map((c) => c.summary.split(".")[0])).toEqual([SOURCE_DOWN, SOURCE_OVER_CAPACITY, SOURCE_DOWN]);
+  });
+
+  it("phones a wake when a polled answer is cut at the cap, whatever the rules say, and clears the miss count of what it left out", async () => {
+    const h = harness({ noSession: true, scenarios: [[PRESSED]], config: { rules: [{ match: ['alertname=~".+"'], class: "morning" }] } });
+    h.fire([{ alertname: "Old" }]);
+    await h.pass();
+    h.fire([]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("Old").missing).toBe(1);
+    h.fire([...Array.from({ length: MAX_SOURCE_ALERTS }, (_, i) => ({ alertname: `N${i}` })), { alertname: "Old" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.incident("Old")).toMatchObject({ firing: true });
+    expect(h.incident("Old").missing).toBeUndefined();
+    expect(h.incident("Old").missingSince).toBeUndefined();
+    expect(h.w.state.incidents["over-capacity:prom"]).toMatchObject({ class: "wake", status: "acked", by: "phone" });
+    expect(h.provider.calls[0]!.summary).toContain(`source prom answered with more than ${MAX_SOURCE_ALERTS} firing alerts`);
+  });
+
+  it("finds a required alert by its name as read, runs of spaces and all, under the cap too", async () => {
+    const config = { sources: [{ type: "prometheus", name: "prom", url: PROM, intervalSeconds: 15, downAfter: 1, downClass: "wake", requireAlert: "Watch  Dog" }], rules: [{ match: ['alertname=~".+"'], class: "morning" }] };
+    const h = harness({ noSession: true, scenarios: [[PRESSED]], config });
+    h.fire([{ alertname: "Watch  Dog" }]);
+    await h.pass();
+    expect(h.w.state.sources["prom"]!.failures).toBe(0);
+    // Past the cap, last in the answer: kept first, so the poll still proves the source evaluates.
+    h.fire([...Array.from({ length: MAX_SOURCE_ALERTS }, (_, i) => ({ alertname: `N${i}` })), { alertname: "Watch  Dog" }]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.w.state.sources["prom"]!.failures).toBe(0);
+    expect(h.w.state.incidents["source-down:prom"]).toBeUndefined();
+  });
+
+  it("keeps an incident still being paged however old, so its call ends with the key press", async () => {
+    const first = harness({ noSession: true, scenarios: [[PRESSED]], config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
+    first.fire([{ alertname: "WakeDisk" }]);
+    await first.pass();
+    const inc = first.incident("WakeDisk");
+    // The last run stopped mid-page more than FORGET_MS ago, after the alert cleared.
+    const state = structuredClone(first.w.state);
+    state.incidents[inc.key] = { ...state.incidents[inc.key]!, status: "paging", firing: false, clearedAt: inc.lastSeen };
+    const h = harness({ dir: first.dir, state, noSession: true, scenarios: [[PRESSED]], config: { classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } } });
+    h.advance(FORGET_MS + 60_000);
+    await h.pass();
+    expect(h.provider.calls).toHaveLength(1);
+    expect(h.w.state.incidents[inc.key]).toMatchObject({ status: "acked", by: "phone" });
+  });
+
+  it("removes a decision file only after the state that records it is saved, so a stopped run's decision is acted on by the next", async () => {
+    const config = { phone: { call: { attempts: 1, finalSms: false } }, classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } }, sources: [{ type: "prometheus", name: "prom", url: PROM, bearerSecret: "TOKEN", intervalSeconds: 15 }] };
+    const first = harness({ noSession: true, scenarios: [[NO_ANSWER]], config });
+    first.fire([{ alertname: "Disk" }]);
+    await first.pass();
+    const inc = first.incident("Disk");
+    expect(inc.status).toBe("paged");
+    await first.decide({ action: "escalate", id: inc.id, by: "person" });
+    // The run stops (a failure that is not the source's) after acting on the decision, before saving.
+    (first.w as unknown as { d: { secret: () => Promise<string> } }).d.secret = () => Promise.reject(new Error("gone"));
+    first.advance(15_000);
+    await expect(first.w.tick()).rejects.toThrow("gone");
+    expect(readdirSync(join(first.dir, "decisions"))).toHaveLength(1);
+    const { state } = await readState(first.dir);
+    expect(state.incidents[inc.key]!.status).toBe("paged");
+    // The next run acts on it, then removes it.
+    const next = harness({ dir: first.dir, state, noSession: true, scenarios: [[PRESSED]], config });
+    next.fire([{ alertname: "Disk" }]);
+    await next.pass();
+    expect(next.lines).toContain(`decision escalate ${inc.id} by person: was paged; paging now`);
+    expect(next.provider.calls).toHaveLength(1);
+    expect(readdirSync(join(first.dir, "decisions"))).toEqual([]);
+  });
+
+  it("acts on a decision once: read again after its effect was saved, or left by a failed removal", async () => {
+    const config = { phone: { call: { attempts: 1, finalSms: false } }, classes: { wake: { channel: "call" }, "agent-confirm": { channel: "call" }, morning: { channel: "session" } } };
+    const h = harness({ noSession: true, scenarios: [[NO_ANSWER], [PRESSED]], config });
+    h.fire([{ alertname: "Disk" }]);
+    await h.pass();
+    const id = h.incident("Disk").id;
+    const decision: Decision = { v: 1, action: "escalate", id, by: "person", at: h.clock.t };
+    await writeDecision(h.dir, decision);
+    h.advance(5_000);
+    await h.pass();
     expect(h.provider.calls).toHaveLength(2);
+    // The same decision again, as after a stop between the save and the removal: nothing pages.
+    await writeDecision(h.dir, decision);
+    h.advance(5_000);
+    await h.pass();
+    expect(h.lines).toContain(`decision escalate ${id} by person: already acted on`);
+    expect(h.provider.calls).toHaveLength(2);
+    // A file this run acted on that could not be removed is not acted on again, and is logged once.
+    const stuck = harness({ noSession: true, scenarios: [[NO_ANSWER]], config });
+    (stuck.w as unknown as { d: { removeDecisions: (f: readonly string[]) => Promise<string[]> } }).d.removeDecisions = (f) => Promise.resolve(f.map(() => "decision x.json could not be removed (EPERM); left as it is"));
+    stuck.fire([{ alertname: "Disk" }]);
+    await stuck.pass();
+    await stuck.decide({ action: "ack", id: stuck.incident("Disk").id, by: "person" });
+    for (let n = 0; n < 2; n++) {
+      stuck.advance(5_000);
+      await stuck.pass();
+    }
+    expect(stuck.lines.filter((l) => l.startsWith("decision ack"))).toHaveLength(1);
+    expect(stuck.lines.filter((l) => l === "decision x.json could not be removed (EPERM); left as it is")).toHaveLength(1);
   });
 
   it("logs a decision file that cannot be taken once, however many passes meet it", async () => {
@@ -1419,7 +1524,7 @@ describe("Watcher: what an attempt still owns, and answers cut short", () => {
     await h.pass();
     h.advance(15_000);
     await h.pass();
-    expect(h.lines.filter((l) => l.startsWith("decision stuck.json could not be taken"))).toHaveLength(1);
+    expect(h.lines.filter((l) => l === "decision stuck.json is not a small plain file; left as it is")).toHaveLength(1);
   });
 
   it("keeps a source's own down alert apart from a real alert with the same name and labels", async () => {

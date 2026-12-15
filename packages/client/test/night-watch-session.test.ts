@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { deliverDrop, disable, enable, watchDir, type WatchDraft } from "@worldinmotion/nightwatch";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { plaintextSchema } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { MeshSession } from "../src/client.ts";
@@ -68,6 +70,25 @@ describe("a session takes night watch drops", () => {
       },
     });
   }
+
+  it("takes no drop from a grant directory that is not a private directory, and says so once", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const d = devices[0]!;
+    const logs: string[] = [];
+    const s = await openSession(d, mesh, relay, { name: "oncall", ...BY_HAND, log: (l) => logs.push(l) });
+    open.push(s);
+    const dir = watchDir(d.home.meshDir(mesh), "oncall");
+    // A plain file where the directory goes: refused on every platform (owner and mode are checked where they govern access).
+    mkdirSync(dirname(dir), { recursive: true });
+    writeFileSync(dir, "x");
+    await pass(s);
+    await pass(s);
+    expect(logs.filter((l) => l === `wim: night watch: the grant directory ${dir} is refused: it is not a directory (a link is refused too); its drops are not taken`)).toHaveLength(1);
+    rmSync(dir);
+    await enable(dir, "oncall", Date.now());
+    expect(await dropAndPass(s, dir)).toBe("turn");
+  });
 
   it("spools a verified drop as a watch item that may start a turn, and answers turn", async () => {
     const { s, dir } = await setup();
