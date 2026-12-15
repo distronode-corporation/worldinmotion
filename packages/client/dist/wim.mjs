@@ -2315,7 +2315,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls3 = __require("tls");
-    var { randomBytes: randomBytes12, createHash: createHash14 } = __require("crypto");
+    var { randomBytes: randomBytes13, createHash: createHash14 } = __require("crypto");
     var { Duplex, Readable: Readable9 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2869,7 +2869,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key3 = randomBytes12(16).toString("base64");
+      const key3 = randomBytes13(16).toString("base64");
       const request2 = isSecure ? https2.request : http3.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -87231,18 +87231,18 @@ function validateTableBytes(numPoints, fpBytes) {
   if (bytes3 > TABLE_BYTES_MAX)
     throw new Error("invalid window size: table would need ~" + Math.ceil(bytes3 / 2 ** 20) + " MiB, max " + TABLE_BYTES_MAX / 2 ** 20 + " MiB");
 }
-function probeRandomBytes(randomBytes12, length2) {
-  if (randomBytes12 === void 0)
+function probeRandomBytes(randomBytes13, length2) {
+  if (randomBytes13 === void 0)
     return void 0;
-  afunction(randomBytes12, "randomBytes");
+  afunction(randomBytes13, "randomBytes");
   try {
-    const probe3 = randomBytes12(length2);
+    const probe3 = randomBytes13(length2);
     if (!isBytes2(probe3) || probe3.length !== length2)
       return void 0;
   } catch {
     return void 0;
   }
-  return randomBytes12;
+  return randomBytes13;
 }
 function validateMSMPoints(points, c5) {
   aarray(points, "points");
@@ -87335,9 +87335,9 @@ var ScalarMultiplier = class {
   baseCanBeBlinded;
   bits;
   // Parametrized with a given Point class (not individual point)
-  constructor(Point, randomBytes12) {
+  constructor(Point, randomBytes13) {
     validatePointCons(Point);
-    this.randomBytes = probeRandomBytes(randomBytes12, BLIND_BYTES);
+    this.randomBytes = probeRandomBytes(randomBytes13, BLIND_BYTES);
     this.Point = Point;
     this.BASE = Point.BASE;
     this.ZERO = Point.ZERO;
@@ -87608,7 +87608,7 @@ function edwards(params, extraOpts = {}) {
   if (FpLegendre(Fp2, CURVE.d) !== -1)
     throw new Error("edwards: CURVE.d must be a non-square in Fp for complete addition formulas");
   validateObject(opts, {}, { uvRatio: "function", randomBytes: "function" });
-  const randomBytes12 = opts.randomBytes === void 0 ? randomBytes3 : opts.randomBytes;
+  const randomBytes13 = opts.randomBytes === void 0 ? randomBytes3 : opts.randomBytes;
   const MASK = _2n2 << BigInt(Fp2.BYTES * 8) - _1n4;
   function isOdd(n3) {
     if (!Fp2.isOdd)
@@ -87869,7 +87869,7 @@ function edwards(params, extraOpts = {}) {
     }
   }
   const normalize3 = (points) => normalizeZ(Point, points);
-  const wnaf = new ScalarMultiplier(Point, randomBytes12);
+  const wnaf = new ScalarMultiplier(Point, randomBytes13);
   if (wnaf.bits >= 6)
     Point.BASE.precompute(6);
   Object.freeze(Point.prototype);
@@ -87901,7 +87901,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
     if (outputLen !== expectedLen)
       throw new Error(`hash.outputLen must be ${expectedLen}, got ${outputLen}`);
   }
-  const randomBytes12 = opts.randomBytes === void 0 ? randomBytes3 : opts.randomBytes;
+  const randomBytes13 = opts.randomBytes === void 0 ? randomBytes3 : opts.randomBytes;
   const toMontgomery2 = opts.toMontgomery;
   const toMontgomerySecret2 = opts.toMontgomerySecret;
   const adjustScalarBytes2 = opts.adjustScalarBytes === void 0 ? (bytes3) => bytes3 : opts.adjustScalarBytes;
@@ -87991,7 +87991,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
     seed: _size2
   };
   function randomSecretKey(seed) {
-    seed = seed === void 0 ? randomBytes12(lengths.seed) : seed;
+    seed = seed === void 0 ? randomBytes13(lengths.seed) : seed;
     return abytes2(seed, lengths.seed, "seed");
   }
   function isValidSecretKey(key3) {
@@ -92308,6 +92308,7 @@ async function startGateway(config2, mesh, deps = {}) {
 }
 
 // ../nightwatch/src/command.ts
+import { randomBytes as randomBytes9 } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute as isAbsolute2, posix as posix2, win32 as win322 } from "node:path";
 
@@ -94798,11 +94799,15 @@ function windowsRoot(systemRoot) {
 var LAUNCHCTL = "/bin/launchctl";
 var SYSTEMCTL = ["/usr/bin/systemctl", "/bin/systemctl"];
 var schtasks = (w) => `${windowsRoot(w.env["SystemRoot"])}\\System32\\schtasks.exe`;
+function taskName(env4) {
+  const dom = env4["USERDOMAIN"];
+  return `${TASK_NAME} (${env4["USERNAME"]}${dom === void 0 || dom === "" ? "" : `@${dom}`})`;
+}
 var domain2 = (w) => `gui/${w.uid}`;
 function serviceLocation(w) {
   if (w.platform === "darwin") return { kind: "launchd", where: posix.join(w.home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`), log: posix.join(w.home, "Library", "Logs", "wim-night-watch.log") };
   if (w.platform === "linux") return { kind: "systemd", where: posix.join(w.home, ".config", "systemd", "user", SYSTEMD_UNIT), log: `journalctl --user -u ${SYSTEMD_UNIT}` };
-  return { kind: "task", where: TASK_NAME, log: "the console window the task opens" };
+  return { kind: "task", where: taskName(w.env), log: "the console window the task opens" };
 }
 function windowsUser(env4) {
   const user = env4["USERNAME"];
@@ -94842,9 +94847,9 @@ function installPlan(w, argv, taskFile) {
     ...base2,
     steps: [
       { write: taskFile, text: taskXml(argv, windowsUser(w.env)), transient: true },
-      { run: { cmd: exe, args: ["/End", "/TN", TASK_NAME], tolerate: "it fails when no earlier copy is running" } },
-      { run: { cmd: exe, args: ["/Create", "/TN", TASK_NAME, "/XML", taskFile, "/F"] } },
-      { run: { cmd: exe, args: ["/Run", "/TN", TASK_NAME] } }
+      { run: { cmd: exe, args: ["/End", "/TN", at.where], tolerate: "it fails when no earlier copy is running" } },
+      { run: { cmd: exe, args: ["/Create", "/TN", at.where, "/XML", taskFile, "/F"] } },
+      { run: { cmd: exe, args: ["/Run", "/TN", at.where] } }
     ]
   };
 }
@@ -94861,7 +94866,7 @@ function uninstallPlan(w, loaded) {
     };
   }
   const exe = schtasks(w);
-  return { ...base2, steps: [{ run: { cmd: exe, args: ["/End", "/TN", TASK_NAME], tolerate: "it fails when the task is not running" } }, { run: { cmd: exe, args: ["/Delete", "/TN", TASK_NAME, "/F"] } }] };
+  return { ...base2, steps: [{ run: { cmd: exe, args: ["/End", "/TN", at.where], tolerate: "it fails when the task is not running" } }, { run: { cmd: exe, args: ["/Delete", "/TN", at.where, "/F"] } }] };
 }
 function shownWord(a5) {
   return /^[A-Za-z0-9_\-./=:@+,\\]+$/.test(a5) ? a5 : JSON.stringify(a5);
@@ -94916,22 +94921,24 @@ async function inspect(w, sys) {
     if (r7.code !== 0) return { text: text2, loaded: false, state: "not loaded" };
     const state2 = /^\s*state = (.+)$/m.exec(r7.stdout)?.[1]?.trim() ?? "loaded";
     const pid = /^\s*pid = (\d+)$/m.exec(r7.stdout)?.[1];
-    return { text: text2, loaded: true, state: pid === void 0 ? state2 : `${state2}, pid ${pid}` };
+    const origin = /^\s*path = (.+)$/m.exec(r7.stdout)?.[1]?.trim();
+    return { text: text2, loaded: true, state: pid === void 0 ? state2 : `${state2}, pid ${pid}`, ...origin === void 0 ? {} : { origin } };
   }
   if (at.kind === "systemd") {
     const text2 = await sys.read(at.where);
-    const r7 = await ran(w.systemctl, ["--user", "show", SYSTEMD_UNIT, "--property=LoadState,ActiveState,SubState,UnitFileState,MainPID"]);
+    const r7 = await ran(w.systemctl, ["--user", "show", SYSTEMD_UNIT, "--property=LoadState,ActiveState,SubState,UnitFileState,MainPID,FragmentPath"]);
     const p3 = Object.fromEntries(r7.stdout.split("\n").map((l3) => [l3.slice(0, l3.indexOf("=")), l3.slice(l3.indexOf("=") + 1)]));
     if (r7.code !== 0 || p3["LoadState"] === void 0) return { text: text2, loaded: false, state: "the user manager did not answer" };
     const loaded = p3["LoadState"] === "loaded";
-    return { text: text2, loaded, state: loaded ? `${p3["ActiveState"]} (${p3["SubState"]}), ${p3["UnitFileState"]}${p3["MainPID"] !== void 0 && p3["MainPID"] !== "0" ? `, pid ${p3["MainPID"]}` : ""}` : p3["LoadState"] };
+    const origin = p3["FragmentPath"];
+    return { text: text2, loaded, ...origin === void 0 || origin === "" ? {} : { origin }, state: loaded ? `${p3["ActiveState"]} (${p3["SubState"]}), ${p3["UnitFileState"]}${p3["MainPID"] !== void 0 && p3["MainPID"] !== "0" ? `, pid ${p3["MainPID"]}` : ""}` : p3["LoadState"] };
   }
-  const r6 = await ran(schtasks(w), ["/Query", "/TN", TASK_NAME, "/XML"]);
+  const r6 = await ran(schtasks(w), ["/Query", "/TN", at.where, "/XML"]);
   const list4 = await ran(schtasks(w), ["/Query", "/FO", "CSV", "/NH"]);
-  const row2 = list4.stdout.split(/\r?\n/).find((l3) => l3.startsWith(`"\\${TASK_NAME}"`));
+  const row2 = list4.stdout.split(/\r?\n/).find((l3) => l3.startsWith(`"\\${at.where}"`));
   if (r6.code !== 0) {
     if (list4.code === 0 && row2 === void 0) return { text: void 0, loaded: false, state: "no such task" };
-    throw new StepFailed(`schtasks could not read the task ${JSON.stringify(TASK_NAME)}: ${sanitizeForDisplay(said(r6))}`);
+    throw new StepFailed(`schtasks could not read the task ${JSON.stringify(at.where)}: ${sanitizeForDisplay(said(r6))}`);
   }
   return { text: r6.stdout, loaded: true, state: /"([^"]*)"\s*$/.exec(row2 ?? "")?.[1] ?? "registered" };
 }
@@ -96048,6 +96055,7 @@ async function service(positional2, flags, deps) {
   if (sys === void 0) throw new Refused2("this wim cannot install a service");
   if (!SERVICE_PLATFORMS.includes(sys.platform)) throw new Refused2(`a night watch service is made on macOS, Linux and Windows only; on ${sys.platform}, run wim night-watch run under your own service manager`);
   const platform2 = sys.platform;
+  if (platform2 === "win32" && windowsUser(deps.env) === void 0) throw new Refused2("USERNAME is not set, so the scheduled task cannot name its user");
   if (platform2 === "darwin" && sys.uid === void 0) throw new Refused2("this wim cannot tell your user id, which launchd needs");
   let systemctl = "";
   if (platform2 === "linux") {
@@ -96061,8 +96069,10 @@ async function service(positional2, flags, deps) {
 function notOurs(where) {
   return new Refused2(`${where} is there but was not written by wim night-watch service install (a unit saved from wim night-watch units, perhaps): stop and remove it yourself, then run this again`);
 }
-function loadedElsewhere(where, state2) {
-  return new Refused2(`a night watch service is loaded (${state2}) but ${where} is not there, so it is not one wim night-watch service install can vouch for: stop and remove it yourself, then run this again`);
+function loadedElsewhere(where, found2) {
+  const from = found2.text === void 0 ? `but ${where} is not there` : found2.origin !== void 0 && found2.origin !== where ? `from ${found2.origin}, not from ${where}` : void 0;
+  if (!found2.loaded || from === void 0) return void 0;
+  return new Refused2(`a night watch service is loaded (${found2.state}) ${from}, so it is not one wim night-watch service install can vouch for: stop and remove it yourself, then run this again`);
 }
 async function confirmed(deps, question) {
   const answer = deps.prompt === void 0 ? "" : await deps.prompt(`${question} [y/N] `);
@@ -96083,7 +96093,6 @@ async function serviceInstall(where, sys, configPath2, flags, deps) {
   const config2 = await loadConfig2(configPath2, deps);
   const abs = deps.absolute?.(configPath2) ?? configPath2;
   if (deps.mesh !== void 0 && !isMeshId(deps.mesh)) throw new Refused2("--mesh or WIM_MESH is not a mesh id");
-  if (where.platform === "win32" && windowsUser(deps.env) === void 0) throw new Refused2("USERNAME is not set, so the scheduled task cannot name its user");
   const launch2 = deps.launch === void 0 ? "this wim cannot look for one" : await deps.launch(flags.wim);
   if (typeof launch2 === "string") throw new Refused2(`the service needs a standalone wim: ${launch2}`);
   const argv = [launch2.node, launch2.script, "night-watch", "run", abs, ...deps.mesh === void 0 ? [] : ["--mesh", deps.mesh]];
@@ -96091,13 +96100,22 @@ async function serviceInstall(where, sys, configPath2, flags, deps) {
   const p3 = where.platform === "win32" ? win322 : posix2;
   const stateDir = expandHome(config2.stateDir, where.home);
   if (!isAbsolute2(stateDir)) throw new Refused2(`the config's stateDir ${JSON.stringify(config2.stateDir)} is relative, and the service does not start in this directory: make it absolute, or start it with ~/`);
-  const taskFile = p3.join(stateDir, "service-task.xml");
+  for (const s3 of config2.sources) {
+    const tls3 = s3.type === "alertmanager-webhook" ? s3.tls : void 0;
+    const relative4 = [tls3?.certPath, tls3?.keyPath].find((f7) => f7 !== void 0 && !isAbsolute2(f7));
+    if (relative4 !== void 0) throw new Refused2(`source ${s3.name}: its TLS file ${JSON.stringify(relative4)} is relative, and the service does not start in this directory: make it absolute`);
+  }
+  if (config2.session !== void 0 && deps.wimHomes !== void 0 && deps.wimHomes.now !== deps.wimHomes.service) {
+    throw new Refused2(`the config names a session, whose grant is in ${deps.wimHomes.now}, and the service would use ${deps.wimHomes.service}: it starts without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME. Run wim night-watch run under your own service manager with them set`);
+  }
+  const taskFile = p3.join(stateDir, `service-task-${randomBytes9(6).toString("hex")}.xml`);
   const files = where.platform === "darwin" ? [at.where, at.log] : where.platform === "win32" ? [taskFile] : [at.where];
   const problem2 = argvProblem([...argv, ...files], [launch2.node, launch2.script, abs, ...files], where.platform);
   if (problem2 !== void 0) throw new Refused2(problem2);
   const found2 = await inspect(where, sys);
   if (found2.text !== void 0 && recorded(found2.text) === void 0) throw notOurs(at.where);
-  if (found2.text === void 0 && found2.loaded) throw loadedElsewhere(at.where, found2.state);
+  const elsewhere = loadedElsewhere(at.where, found2);
+  if (elsewhere !== void 0) throw elsewhere;
   const plan = installPlan(where, argv, taskFile);
   deps.out(`wim night-watch service install${flags.dryRun ? " (dry run: nothing is written or changed)" : ""}`);
   if (found2.text !== void 0) deps.out(`It replaces the one installed now (${found2.state}).`);
@@ -96112,8 +96130,9 @@ async function serviceInstall(where, sys, configPath2, flags, deps) {
 async function serviceUninstall(where, sys, flags, deps) {
   const found2 = await inspect(where, sys);
   const plan = uninstallPlan(where, found2.loaded);
+  const elsewhere = loadedElsewhere(plan.where, found2);
+  if (elsewhere !== void 0) throw elsewhere;
   if (found2.text === void 0) {
-    if (found2.loaded) throw loadedElsewhere(plan.where, found2.state);
     deps.out(`no night watch service is installed at ${plan.where} (${found2.state}); nothing to remove`);
     return 0;
   }
@@ -140047,7 +140066,7 @@ async function upstreamAuth(auth, apiKey, upstream, deps) {
 }
 
 // ../agent/src/privileged/proxy.ts
-import { randomBytes as randomBytes9, timingSafeEqual as timingSafeEqual7 } from "node:crypto";
+import { randomBytes as randomBytes10, timingSafeEqual as timingSafeEqual7 } from "node:crypto";
 import { createServer as createServer5 } from "node:http";
 import { Readable as Readable8 } from "node:stream";
 var PROXY_PATHS = ["/v1/messages", "/v1/messages/count_tokens"];
@@ -140085,7 +140104,7 @@ function checkBody(body2, o3, counted) {
   return void 0;
 }
 async function startProxy(o3) {
-  const key3 = `wimjob-${randomBytes9(32).toString("base64url")}`;
+  const key3 = `wimjob-${randomBytes10(32).toString("base64url")}`;
   const want = Buffer.from(key3, "utf8");
   let count = 0;
   async function handle(req, res) {
@@ -140534,7 +140553,7 @@ async function privilegedMain(argv, env4, self2, deps) {
 
 // ../agent/src/privileged/system.ts
 import { execFile as execFile4, spawn } from "node:child_process";
-import { randomBytes as randomBytes10 } from "node:crypto";
+import { randomBytes as randomBytes11 } from "node:crypto";
 import { constants as constants4, promises as fs15 } from "node:fs";
 import { dirname as dirname14 } from "node:path";
 
@@ -140721,7 +140740,7 @@ async function secureRead(path2, rule) {
   }
 }
 async function secureWrite(path2, data, mode, owner) {
-  const tmp = `${path2}.${randomBytes10(6).toString("hex")}.new`;
+  const tmp = `${path2}.${randomBytes11(6).toString("hex")}.new`;
   const file2 = await fs15.open(tmp, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_EXCL | constants4.O_NOFOLLOW, mode);
   try {
     if (owner !== void 0) await file2.chown(owner.uid, owner.gid);
@@ -142827,7 +142846,7 @@ async function scriptOf(command5, d5) {
   if (real === void 0 || !await d5.exists(real)) return void 0;
   if (d5.platform !== "win32" || !/^wim\.cmd$/i.test(pathFor("win32").basename(real))) return real;
   const beside = pathFor("win32").join(pathFor("win32").dirname(real), "node_modules", "worldinmotion", "wim.mjs");
-  return await d5.exists(beside) ? beside : real;
+  return await d5.exists(beside) ? await d5.realpath(beside) : real;
 }
 async function serviceWim(wim, deps) {
   const d5 = {
@@ -149271,7 +149290,7 @@ import { createServer as createHttpsServer2 } from "node:https";
 import { networkInterfaces } from "node:os";
 
 // ../relay-node/src/tls.ts
-import { generateKeyPairSync as generateKeyPairSync2, randomBytes as randomBytes11, sign as sign2, X509Certificate } from "node:crypto";
+import { generateKeyPairSync as generateKeyPairSync2, randomBytes as randomBytes12, sign as sign2, X509Certificate } from "node:crypto";
 import { readFileSync as readFileSync3, writeFileSync } from "node:fs";
 function length(n3) {
   if (n3 < 128) return [n3];
@@ -149306,7 +149325,7 @@ function altName(host) {
 }
 function selfSignedCert(hosts, now) {
   const { privateKey, publicKey } = generateKeyPairSync2("ec", { namedCurve: "P-256" });
-  const serial = randomBytes11(16);
+  const serial = randomBytes12(16);
   serial[0] = serial[0] & 63 | 64;
   const name = seq(tlv(49, seq(oid("2.5.4.3"), tlv(12, Buffer.from("wim-relay")))));
   const algorithm = seq(oid(ECDSA_SHA256));
@@ -152542,8 +152561,11 @@ async function nightWatchCommand(ctx) {
       ...mesh === void 0 || mesh === "" ? {} : { mesh },
       // `service install` writes a standalone wim into the service, never VS Code's runtime.
       launch: (w) => serviceWim(w, { platform: ctx.io.platform, env: ctx.env, running: ctx.io.programs?.wim, electron: process.versions.electron !== void 0 }),
-      service: realServiceSystem(ctx.io.platform, ctx.io.uid, ctx.io.programs?.run ?? NO_PROGRAMS),
-      prompt: ctx.io.prompt
+      service: ctx.io.nightWatchService ?? realServiceSystem(ctx.io.platform, ctx.io.uid, ctx.io.programs?.run ?? NO_PROGRAMS),
+      prompt: ctx.io.prompt,
+      // A service starts without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME
+      // (Windows gives a task the person's APPDATA), so it uses the default home.
+      wimHomes: { now: ctx.home.root, service: homeChoice({ APPDATA: ctx.env["APPDATA"] }, ctx.io.platform, ctx.io.homedir).root }
     }
   );
 }

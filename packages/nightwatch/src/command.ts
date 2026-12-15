@@ -10,6 +10,7 @@
 // 2 a usage, config or secret problem found before any provider request, 3 another run holds the
 // lock, 130 interrupted.
 
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, posix, win32 } from "node:path";
 import { MIN_SECRET_LENGTH } from "@worldinmotion/alerts";
@@ -24,7 +25,7 @@ import { listenWebhook, normalize, WebhookSet, type WebhookListener } from "./so
 import { expandHome, logSalt, pidAlive, readConfigFile, readState, releaseLock, stateDirProblem, takeLock, writeDecision, type ConfigRead, type DecisionAction } from "./state.ts";
 import { buildTwiml, conferenceName, credentialProblem, TwilioProvider, type TwilioCredentials } from "./twilio.ts";
 import { launchdPlist, systemdUnit } from "./units.ts";
-import { argvProblem, inspect, installPlan, perform as performSteps, preview, recorded, SERVICE_PLATFORMS, serviceLocation, StepFailed, SYSTEMCTL, uninstallPlan, windowsUser, type Launch, type ServicePlatform, type ServiceSystem, type ServiceWhere } from "./service.ts";
+import { argvProblem, inspect, installPlan, perform as performSteps, preview, recorded, SERVICE_PLATFORMS, serviceLocation, StepFailed, SYSTEMCTL, uninstallPlan, windowsUser, type Found, type Launch, type ServicePlatform, type ServiceSystem, type ServiceWhere } from "./service.ts";
 import { Watcher } from "./watch.ts";
 
 export const NIGHT_WATCH_USAGE = [
@@ -100,6 +101,11 @@ export type NightWatchDeps = {
   service?: ServiceSystem;
   /** Asks the person at the terminal; the answer typed. */
   prompt?: (question: string) => Promise<string>;
+  /**
+   * The wim state directory this command uses, and the one a service would: a service starts
+   * without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME. A session's grant is in it.
+   */
+  wimHomes?: { now: string; service: string };
 };
 
 const ACTIONS = ["preflight", "test-call", "test-sms", "run", "check", "status", "escalate", "demote", "ack", "enable", "disable", "units"] as const;
@@ -577,6 +583,7 @@ async function service(positional: readonly string[], flags: NightWatchFlags, de
   if (sys === undefined) throw new Refused("this wim cannot install a service");
   if (!SERVICE_PLATFORMS.includes(sys.platform)) throw new Refused(`a night watch service is made on macOS, Linux and Windows only; on ${sys.platform}, run wim night-watch run under your own service manager`);
   const platform = sys.platform as ServicePlatform;
+  if (platform === "win32" && windowsUser(deps.env) === undefined) throw new Refused("USERNAME is not set, so the scheduled task cannot name its user");
   if (platform === "darwin" && sys.uid === undefined) throw new Refused("this wim cannot tell your user id, which launchd needs");
   let systemctl = "";
   if (platform === "linux") {
@@ -594,11 +601,14 @@ function notOurs(where: string): Refused {
 }
 
 /**
- * What to tell a person whose service manager has the service loaded with no file where install
- * puts it (loaded from elsewhere, or its file removed since): no install made what runs now.
+ * Why the service its manager has loaded is not one install made, or undefined when it may be:
+ * loaded with no file where install puts it (loaded from elsewhere, or its file removed since), or
+ * loaded from another file than that one. Install and uninstall then leave it to the person.
  */
-function loadedElsewhere(where: string, state: string): Refused {
-  return new Refused(`a night watch service is loaded (${state}) but ${where} is not there, so it is not one wim night-watch service install can vouch for: stop and remove it yourself, then run this again`);
+function loadedElsewhere(where: string, found: Found): Refused | undefined {
+  const from = found.text === undefined ? `but ${where} is not there` : found.origin !== undefined && found.origin !== where ? `from ${found.origin}, not from ${where}` : undefined;
+  if (!found.loaded || from === undefined) return undefined;
+  return new Refused(`a night watch service is loaded (${found.state}) ${from}, so it is not one wim night-watch service install can vouch for: stop and remove it yourself, then run this again`);
 }
 
 /** Asks the person; only a typed yes is a yes. */
@@ -623,7 +633,6 @@ async function serviceInstall(where: ServiceWhere, sys: ServiceSystem, configPat
   const config = await loadConfig(configPath, deps);
   const abs = deps.absolute?.(configPath) ?? configPath;
   if (deps.mesh !== undefined && !isMeshId(deps.mesh)) throw new Refused("--mesh or WIM_MESH is not a mesh id");
-  if (where.platform === "win32" && windowsUser(deps.env) === undefined) throw new Refused("USERNAME is not set, so the scheduled task cannot name its user");
   const launch = deps.launch === undefined ? "this wim cannot look for one" : await deps.launch(flags.wim);
   if (typeof launch === "string") throw new Refused(`the service needs a standalone wim: ${launch}`);
   // A service has neither this shell's WIM_MESH nor its flags, so the mesh goes in its argv.
@@ -634,13 +643,25 @@ async function serviceInstall(where: ServiceWhere, sys: ServiceSystem, configPat
   // one. It is a path on this machine, which the watcher makes and checks (stateDirOf).
   const stateDir = expandHome(config.stateDir, where.home);
   if (!isAbsolute(stateDir)) throw new Refused(`the config's stateDir ${JSON.stringify(config.stateDir)} is relative, and the service does not start in this directory: make it absolute, or start it with ~/`);
-  const taskFile = p.join(stateDir, "service-task.xml");
+  // So would a relative TLS file of a webhook source, which `run` reads as given.
+  for (const s of config.sources) {
+    const tls = s.type === "alertmanager-webhook" ? s.tls : undefined;
+    const relative = [tls?.certPath, tls?.keyPath].find((f) => f !== undefined && !isAbsolute(f));
+    if (relative !== undefined) throw new Refused(`source ${s.name}: its TLS file ${JSON.stringify(relative)} is relative, and the service does not start in this directory: make it absolute`);
+  }
+  // The service reads the session's grant from its own wim state directory, which must be this one.
+  if (config.session !== undefined && deps.wimHomes !== undefined && deps.wimHomes.now !== deps.wimHomes.service) {
+    throw new Refused(`the config names a session, whose grant is in ${deps.wimHomes.now}, and the service would use ${deps.wimHomes.service}: it starts without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME. Run wim night-watch run under your own service manager with them set`);
+  }
+  // Its own name, so two installs at once never register each other's task.
+  const taskFile = p.join(stateDir, `service-task-${randomBytes(6).toString("hex")}.xml`);
   const files = where.platform === "darwin" ? [at.where, at.log] : where.platform === "win32" ? [taskFile] : [at.where];
   const problem = argvProblem([...argv, ...files], [launch.node, launch.script, abs, ...files], where.platform);
   if (problem !== undefined) throw new Refused(problem);
   const found = await inspect(where, sys);
   if (found.text !== undefined && recorded(found.text) === undefined) throw notOurs(at.where);
-  if (found.text === undefined && found.loaded) throw loadedElsewhere(at.where, found.state);
+  const elsewhere = loadedElsewhere(at.where, found);
+  if (elsewhere !== undefined) throw elsewhere;
   const plan = installPlan(where, argv, taskFile);
   deps.out(`wim night-watch service install${flags.dryRun ? " (dry run: nothing is written or changed)" : ""}`);
   if (found.text !== undefined) deps.out(`It replaces the one installed now (${found.state}).`);
@@ -658,8 +679,9 @@ async function serviceInstall(where: ServiceWhere, sys: ServiceSystem, configPat
 async function serviceUninstall(where: ServiceWhere, sys: ServiceSystem, flags: NightWatchFlags, deps: NightWatchDeps): Promise<number> {
   const found = await inspect(where, sys);
   const plan = uninstallPlan(where, found.loaded);
+  const elsewhere = loadedElsewhere(plan.where, found);
+  if (elsewhere !== undefined) throw elsewhere;
   if (found.text === undefined) {
-    if (found.loaded) throw loadedElsewhere(plan.where, found.state);
     deps.out(`no night watch service is installed at ${plan.where} (${found.state}); nothing to remove`);
     return 0;
   }

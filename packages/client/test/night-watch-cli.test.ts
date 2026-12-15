@@ -5,7 +5,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { NIGHT_WATCH_USAGE, readCapability, watchDir } from "@worldinmotion/nightwatch";
+import { NIGHT_WATCH_USAGE, readCapability, realServiceSystem, watchDir } from "@worldinmotion/nightwatch";
 import type { Programs } from "../src/autostart.ts";
 import { commandUsage } from "../src/cli.ts";
 import { makeMesh, RelayHarness, run, scratch, term } from "./helpers.ts";
@@ -148,8 +148,12 @@ describe("wim night-watch", () => {
     await fs.mkdir(join(root, "lib", "node_modules", "worldinmotion"), { recursive: true });
     await fs.writeFile(script, "");
     // A service manager that has nothing installed: every query fails, and the task list is empty.
-    const programs = { platform: process.platform, run: (_cmd: string, args: readonly string[]) => Promise.resolve({ code: args.includes("/FO") ? 0 : 1, stdout: "", stderr: "" }), wim: [process.execPath, script] } as unknown as Programs;
-    const t = term(root, new RelayHarness(), { programs }, { ...SECRETS, USERNAME: "me" });
+    const manager = (_cmd: string, args: readonly string[]) => Promise.resolve({ code: args.includes("/FO") ? 0 : 1, stdout: "", stderr: "" });
+    const programs = { platform: process.platform, run: manager, wim: [process.execPath, script] } as unknown as Programs;
+    // This machine's files, but a systemctl wherever the host has none: the preview needs no systemd.
+    const real = realServiceSystem(process.platform, process.getuid?.(), manager);
+    const nightWatchService = { ...real, exists: (p: string) => (p.endsWith("systemctl") ? Promise.resolve(true) : real.exists(p)) };
+    const t = term(root, new RelayHarness(), { programs, nightWatchService }, { ...SECRETS, USERNAME: "me" });
     expect(await run(t, "night-watch", "service", "install", "nw.json", "--dry-run", "--wim", script)).toBe(0);
     expect(t.out[0]).toBe("wim night-watch service install (dry run: nothing is written or changed)");
     // The resolved wim.mjs and the config's absolute path (shown JSON-quoted where a word is not plain).

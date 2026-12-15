@@ -1986,8 +1986,9 @@ the phone ring, so:
   runs a standalone wim by recorded absolute paths, never VS Code's runtime or the extension's
   own copy, nor a Windows batch file (npm's `wim.cmd`, and no other, is followed to the package's
   `wim.mjs` beside it, which `node.exe` runs). Uninstall removes only what carries install's
-  mark, and neither install nor uninstall acts on a service its manager has loaded without
-  that file. What
+  mark, and neither install nor uninstall acts on a service its manager has loaded from
+  anything but that file. The Windows task's name carries its user, so one person's install
+  never targets another's task. What
   this does not protect against: a process of the same OS user (section 5.8) can write its own
   launch agent, user unit or task, or edit this one, without wim.
 - **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,

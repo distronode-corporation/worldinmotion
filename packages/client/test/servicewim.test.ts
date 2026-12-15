@@ -5,6 +5,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { stableBrewPath } from "../src/agentsetup.ts";
 import { fileThere, INSTALL_HINT, serviceWim, unstable, type ServiceWimDeps } from "../src/servicewim.ts";
 import { scratch } from "./helpers.ts";
 
@@ -76,6 +77,10 @@ describe("the standalone wim a service runs", () => {
     expect(await serviceWim("C:\\tools\\WIM.CMD", { ...near, running: [node, pkg], electron: false })).toEqual({ node, script: beside });
     expect(await serviceWim("C:\\tools\\run.bat", { ...near, running: [node, pkg], electron: false })).toMatch(/^C:\\tools\\run\.bat is a batch file, /);
     expect(await serviceWim("C:\\tools\\wim.ps1", { ...near, running: [node, pkg], electron: false })).toBe(`C:\\tools\\wim.ps1 is not a wim.mjs: ${INSTALL_HINT}`);
+    // The package beside the shim is followed where it leads (a junction into npx's cache, here), and that is checked.
+    const npx = "C:\\Users\\me\\AppData\\Local\\npm-cache\\_npx\\ab12\\node_modules\\worldinmotion\\wim.mjs";
+    const junction = machine({ platform: "win32", files: ["C:\\j\\wim.cmd", "C:\\j\\node_modules\\worldinmotion\\wim.mjs", node], links: { "C:\\j\\node_modules\\worldinmotion\\wim.mjs": npx } });
+    expect(await serviceWim("C:\\j\\wim.cmd", { ...junction, running: [node, pkg], electron: false })).toBe(`${npx} is in npx's cache, which npm prunes: ${INSTALL_HINT}`);
     expect(await serviceWim(pkg, { ...win, running: ["C:\\nvm\\node.cmd", pkg], electron: false })).toBe("C:\\nvm\\node.cmd is a batch file, which would run through cmd.exe and re-read the arguments: put node.exe itself on PATH");
     expect(unstable("C:\\x\\WIM.BAT")).toMatch(/is a batch file/);
   });
@@ -86,7 +91,9 @@ describe("the standalone wim a service runs", () => {
     await fs.mkdir(join(dir, "lib", "node_modules", "worldinmotion"), { recursive: true });
     await fs.writeFile(script, "");
     const real = await fs.realpath(script);
-    expect(await serviceWim(script, { platform: process.platform, env: { PATH: "" }, running: [process.execPath, script], electron: false })).toEqual({ node: await fs.realpath(process.execPath), script: real });
+    // A Homebrew Node.js is named by its stable opt path, as the service will be.
+    const node = await stableBrewPath(await fs.realpath(process.execPath));
+    expect(await serviceWim(script, { platform: process.platform, env: { PATH: "" }, running: [process.execPath, script], electron: false })).toEqual({ node, script: real });
     expect(await serviceWim(script, { platform: process.platform, env: { PATH: "" }, running: [process.execPath], electron: true })).toMatch(/^no Node\.js is on PATH/);
     expect(await fileThere(script)).toBe(true);
     expect(await fileThere(join(dir, "nope"))).toBe(false);
