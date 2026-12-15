@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as actions from "../src/actions.ts";
+import { notice } from "../src/display.ts";
 import { activate, days, deactivate, NOT_MINE_KEY, RECOVERY_LOST, settings, SETUP_HINT, type TestApi } from "../src/extension.ts";
 import { ExtensionMode, fake, FakeTerminal, Position, Selection, TextDocument, Uri } from "./fake-vscode.ts";
 import { threadUri } from "../src/thread.ts";
@@ -366,7 +367,8 @@ describe("activate", () => {
           await fake.run(id);
           expect(fake.state.messages.at(-1)).toMatchObject({
             level: "error",
-            message: `worldinmotion: Windows gives VS Code's own runtime (Code.exe) no keyboard input, so this step runs wim on Node.js instead. worldinmotion.nodePath is "${shown}", which is not a file: point it at node.exe, or clear it to use the node.exe on Path.`,
+            // Shortened as every notice is (300 characters): macOS's temp folder is a long path.
+            message: notice(`worldinmotion: Windows gives VS Code's own runtime (Code.exe) no keyboard input, so this step runs wim on Node.js instead. worldinmotion.nodePath is "${shown}", which is not a file: point it at node.exe, or clear it to use the node.exe on Path.`),
           });
         }
       }
