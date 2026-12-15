@@ -106,7 +106,7 @@ describe("startup", () => {
 describe("settings", () => {
   it("has defaults", () => {
     fake.reset();
-    expect(settings()).toEqual({ sessionName: "vscode", wimPath: "", notifyOnMessage: true, notifyForClaudeTabs: false, hideOfflineAfterDays: 7 });
+    expect(settings()).toEqual({ sessionName: "vscode", wimPath: "", nodePath: "", notifyOnMessage: true, notifyForClaudeTabs: false, hideOfflineAfterDays: 7 });
   });
 
   it("reads hideOfflineAfterDays as a whole number of days, falling back to 7 for anything else", () => {
@@ -345,6 +345,28 @@ describe("activate", () => {
     api!.store.exited("exited with code 1: wim: the signer is locked: run `wim signer unlock` in your own terminal");
     await fake.run("worldinmotion.startSigner");
     expect(fake.state.terminals[3]!.options.shellArgs).toEqual([FIXTURE, "signer", "unlock"]);
+  });
+
+  it("on Windows with no node.exe, says what to do and opens no terminal a person could not answer in", async () => {
+    const { api } = start();
+    await waitFor(() => expect(api!.store.hello).toBeDefined());
+    const starts = () => fake.state.output.filter((l) => l.startsWith("starting ")).length;
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    try {
+      fake.setConfig("worldinmotion.nodePath", "Z:\\no-such\\node.exe");
+      for (const id of ["worldinmotion.startSigner", "worldinmotion.crashReportsOn"]) {
+        await fake.run(id);
+        expect(fake.state.messages.at(-1)).toMatchObject({ level: "error", message: expect.stringMatching(/^worldinmotion: Windows gives VS Code's own runtime \(Code\.exe\) no keyboard input, .*worldinmotion\.nodePath is "Z:\\no-such\\node\.exe", which does not exist/) });
+      }
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+    expect(fake.state.terminals).toEqual([]);
+    expect(starts()).toBe(1);
+    // Back on a system where it can run, the signer's terminal opens as before.
+    await fake.run("worldinmotion.startSigner");
+    expect(fake.state.terminals).toHaveLength(1);
   });
 
   it("opens a terminal for wim crash-reports on and off, and restarts the client when VS Code's telemetry changes", async () => {

@@ -6,7 +6,8 @@
 // responses to requests by id, and restarts it with backoff when it exits. No `vscode` import.
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { join, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { NAME_RE } from "./display.ts";
 import { parseLine, type WimEvent } from "./protocol.ts";
@@ -320,7 +321,7 @@ export function selfTestCommand(o: ClientOptions & { cwd: string }): Command {
  * terminal they opened by running the command, not in one an agent drives. The terminal adds its
  * `env` to VS Code's own, so only Electron's run-as-Node switch is set (or cleared).
  */
-export function signerTerminal(o: ClientOptions & { locked: boolean; cwd: string }): TerminalSpec {
+export function signerTerminal(o: TerminalOptions & { locked: boolean }): TerminalSpec {
   return clientTerminal(o, "worldinmotion signer", ["signer", o.locked ? "unlock" : "start"]);
 }
 
@@ -332,7 +333,7 @@ export type TerminalSpec = { name: string; shellPath: string; shellArgs: string[
  * events`. Turning them on is the person's answer, typed in a terminal they opened by running the
  * command; the client shows what a report holds and asks first.
  */
-export function crashReportsTerminal(o: ClientOptions & { on: boolean; cwd: string }): TerminalSpec {
+export function crashReportsTerminal(o: TerminalOptions & { on: boolean }): TerminalSpec {
   return clientTerminal(o, "worldinmotion crash reports", ["crash-reports", o.on ? "on" : "off"]);
 }
 
@@ -342,14 +343,61 @@ export function crashReportsTerminal(o: ClientOptions & { on: boolean; cwd: stri
  * clicking, never in a view, notification or output channel. `--wait` keeps it on screen until
  * the person presses Enter, since VS Code closes the terminal when its command ends.
  */
-export function recoveryTerminal(o: ClientOptions & { cwd: string }): TerminalSpec {
+export function recoveryTerminal(o: TerminalOptions): TerminalSpec {
   return clientTerminal(o, "worldinmotion recovery code", ["recovery", "show", "--wait"]);
 }
 
-/** A terminal running the client with `rest`; its `env` is added to VS Code's own. */
-function clientTerminal(o: ClientOptions & { cwd: string }, name: string, rest: string[]): TerminalSpec {
+/**
+ * What a terminal also needs: `platform` is this machine's (`process.platform`), `nodePath` the
+ * worldinmotion.nodePath setting, and `exists` (fs.existsSync unless a test gives its own) how a
+ * node.exe is found.
+ */
+type TerminalOptions = ClientOptions & { cwd: string; platform: NodeJS.Platform; nodePath: string; exists?: (path: string) => boolean };
+
+/** No node.exe to run a person's terminal on, on Windows; its message says what to do. */
+export class NodeNotFound extends Error {}
+
+/**
+ * The node.exe a person's terminal runs the client on, on Windows: worldinmotion.nodePath when it
+ * is set, else the first node.exe in an absolute Path folder (Windows spells it Path, and its
+ * variable names are case-insensitive). Code.exe as Node is no stand-in: Windows starts it, a GUI
+ * program, with no standard input, so the client's person check refuses every answer typed there
+ * (#328). With no node.exe this throws NodeNotFound rather than open a terminal that cannot work.
+ */
+function windowsNode(o: TerminalOptions): string {
+  const exists = o.exists ?? existsSync;
+  const why = "Windows gives VS Code's own runtime (Code.exe) no keyboard input, so this step runs wim on Node.js instead.";
+  const set = o.nodePath.trim();
+  if (set !== "") {
+    if (exists(set)) return set;
+    throw new NodeNotFound(`${why} worldinmotion.nodePath is "${set}", which does not exist: point it at node.exe, or clear it to use the node.exe on Path.`);
+  }
+  const value = Object.entries(o.env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
+  const found = value
+    .split(";")
+    .map((d) => d.trim().replace(/^"(.*)"$/, "$1"))
+    .filter((d) => win32.isAbsolute(d))
+    .map((d) => win32.join(d, "node.exe"))
+    .find((p) => exists(p));
+  if (found !== undefined) return found;
+  throw new NodeNotFound(`${why} No node.exe was found on Path: install Node.js 22.18 or later, or set worldinmotion.nodePath to its node.exe, then try again.`);
+}
+
+/**
+ * A terminal running the client with `rest`, where a person types; its `env` is added to VS
+ * Code's own. A script runs on VS Code's Node, except on Windows, where it runs on node.exe
+ * (windowsNode) with Electron's switch cleared.
+ */
+function clientTerminal(o: TerminalOptions, name: string, rest: string[]): TerminalSpec {
   const run = wimInvocation(o, rest);
-  return { name, shellPath: run.cmd, shellArgs: run.args, env: { ELECTRON_RUN_AS_NODE: run.script ? "1" : null, ...(o.telemetry ? {} : NO_CRASH_REPORTS) }, cwd: o.cwd };
+  const onNode = run.script && o.platform === "win32";
+  return {
+    name,
+    shellPath: onNode ? windowsNode(o) : run.cmd,
+    shellArgs: run.args,
+    env: { ELECTRON_RUN_AS_NODE: run.script && !onNode ? "1" : null, ...(o.telemetry ? {} : NO_CRASH_REPORTS) },
+    cwd: o.cwd,
+  };
 }
 
 /**

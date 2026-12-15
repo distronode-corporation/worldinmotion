@@ -512,6 +512,12 @@
           "scope": "machine",
           "description": "Path to another wim client to run instead of the one bundled with the extension. A .mjs or .js file runs on VS Code's own Node; anything else runs as an executable. User or remote settings only, never workspace settings."
         },
+        "worldinmotion.nodePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Windows only: the node.exe that runs wim in the terminals where you type an answer (Start Signer, crash reports, a new mesh's recovery code). Windows gives VS Code's own runtime no keyboard input, so these use Node.js 22.18 or later: this path when set, else the first node.exe on Path. User or remote settings only, never workspace settings."
+        },
         "worldinmotion.notifyOnMessage": {
           "type": "boolean",
           "default": true,

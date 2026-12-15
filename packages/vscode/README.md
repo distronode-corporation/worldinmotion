@@ -213,6 +213,7 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
 |---|---|---|
 | `worldinmotion.sessionName` | `vscode` | The session name on the mesh: lowercase letters, digits and hyphens, up to 32. Peers reach it as `<name>@<device>`. |
 | `worldinmotion.wimPath` | (empty) | Another `wim` client to run instead of the bundled one. A `.mjs`, `.cjs` or `.js` path runs on VS Code's Node; anything else runs as an executable, without a shell. |
+| `worldinmotion.nodePath` | (empty) | Windows only: the `node.exe` that runs wim in the terminals where you type an answer (Start Signer, crash reports, a new mesh's recovery code), since Windows gives VS Code's own runtime no keyboard input. Empty means the first `node.exe` on `Path`; with neither, the command says so and opens nothing. Node.js 22.18 or later. |
 | `worldinmotion.notifyOnMessage` | `true` | A notification when a message arrives for this window's session. |
 | `worldinmotion.notifyForClaudeTabs` | `false` | Also a notification when a message arrives for any Claude Code session on this device, naming the tab it went to (`<folder>@<device>`). Needs `notifyOnMessage`. |
 | `worldinmotion.hideOfflineAfterDays` | `7` | The Mesh view leaves out an offline session not seen for more than this many days (0 lists every one). Nothing is deleted. |

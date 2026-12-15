@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { EventEmitter } from "node:events";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { BACKOFF_MS, clientCommand, clientCwd, crashReportsTerminal, recoveryTerminal, signerTerminal, EventsProcess, LineSplitter, MAX_LINE, REQUEST_TIMEOUT_MS, RequestError, STABLE_MS, type Child, type SpawnFn, type Timers } from "../src/process.ts";
+import { BACKOFF_MS, clientCommand, clientCwd, crashReportsTerminal, NodeNotFound, recoveryTerminal, signerTerminal, EventsProcess, LineSplitter, MAX_LINE, REQUEST_TIMEOUT_MS, RequestError, STABLE_MS, type Child, type SpawnFn, type Timers } from "../src/process.ts";
 import type { WimEvent } from "../src/protocol.ts";
 import { flush } from "./helpers.ts";
 
@@ -347,7 +347,7 @@ describe("clientCwd", () => {
 });
 
 describe("signerTerminal", () => {
-  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, cwd: "/h", locked: false };
+  const base = { extensionPath: "/ext", wimPath: "", nodePath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, platform: "linux" as const, cwd: "/h", locked: false };
 
   it("runs the bundled client's wim signer start on VS Code's Node, or unlock when the signer is locked", () => {
     expect(signerTerminal(base)).toEqual({
@@ -370,7 +370,7 @@ describe("signerTerminal", () => {
 });
 
 describe("recoveryTerminal", () => {
-  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, cwd: "/h" };
+  const base = { extensionPath: "/ext", wimPath: "", nodePath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, platform: "linux" as const, cwd: "/h" };
 
   it("runs wim recovery show --wait with the bundled client, or wimPath, with crash reports off while telemetry is", () => {
     expect(recoveryTerminal(base)).toEqual({
@@ -386,7 +386,7 @@ describe("recoveryTerminal", () => {
 });
 
 describe("crashReportsTerminal", () => {
-  const base = { extensionPath: "/ext", wimPath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, cwd: "/h" };
+  const base = { extensionPath: "/ext", wimPath: "", nodePath: "", execPath: "/electron", env: { HOME: "/h" }, telemetry: true, platform: "linux" as const, cwd: "/h" };
 
   it("runs wim crash-reports on or off with the bundled client", () => {
     expect(crashReportsTerminal({ ...base, on: true })).toEqual({
@@ -405,5 +405,46 @@ describe("crashReportsTerminal", () => {
       shellArgs: ["crash-reports", "on"],
       env: { ELECTRON_RUN_AS_NODE: null, WIM_NO_CRASH_REPORTS: "1" },
     });
+  });
+});
+
+describe("on Windows, a terminal runs wim on a real node.exe (Code.exe as Node gets no standard input)", () => {
+  const nodeDir = "C:\\Program Files\\nodejs";
+  const node = `${nodeDir}\\node.exe`;
+  const env = { HOME: "C:\\Users\\me", Path: `C:\\Windows\\system32;relative\\bin;"${nodeDir}";C:\\tools` };
+  const base = { extensionPath: "C:\\ext", wimPath: "", execPath: "C:\\VS Code\\Code.exe", env, telemetry: true, cwd: "C:\\Users\\me", platform: "win32" as const, nodePath: "" };
+  const only = (...paths: string[]) => (p: string) => paths.includes(p);
+
+  it("finds node.exe on Path (any case, quoted or not) and clears Electron's switch, for every person's terminal", () => {
+    const exists = only(node);
+    // The bundled script is joined with this system's separator, as on Windows itself.
+    const script = join("C:\\ext", "dist", "wim.mjs");
+    expect(signerTerminal({ ...base, exists, locked: false })).toEqual({ name: "worldinmotion signer", shellPath: node, shellArgs: [script, "signer", "start"], env: { ELECTRON_RUN_AS_NODE: null }, cwd: "C:\\Users\\me" });
+    expect(recoveryTerminal({ ...base, exists })).toMatchObject({ shellPath: node, shellArgs: [script, "recovery", "show", "--wait"], env: { ELECTRON_RUN_AS_NODE: null } });
+    expect(crashReportsTerminal({ ...base, exists, on: true, telemetry: false })).toMatchObject({ shellPath: node, shellArgs: [script, "crash-reports", "on"], env: { ELECTRON_RUN_AS_NODE: null, WIM_NO_CRASH_REPORTS: "1" } });
+    // A script wimPath runs on that node.exe too.
+    expect(signerTerminal({ ...base, exists, locked: false, wimPath: "D:\\wim\\wim.mjs" }).shellArgs).toEqual(["D:\\wim\\wim.mjs", "signer", "start"]);
+    // PATH spelled another way is the same variable on Windows.
+    expect(signerTerminal({ ...base, env: { PATH: nodeDir }, exists, locked: false }).shellPath).toBe(node);
+  });
+
+  it("uses worldinmotion.nodePath when it is set, and only that", () => {
+    const mine = "D:\\node22\\node.exe";
+    expect(signerTerminal({ ...base, nodePath: ` ${mine} `, exists: only(mine, node), locked: false }).shellPath).toBe(mine);
+  });
+
+  it("refuses, saying what to do, when no node.exe is found: never Code.exe as Node, never a relative Path entry", () => {
+    const missing = "Windows gives VS Code's own runtime (Code.exe) no keyboard input";
+    expect(() => signerTerminal({ ...base, exists: only("relative\\bin\\node.exe"), locked: false })).toThrow(NodeNotFound);
+    expect(() => recoveryTerminal({ ...base, exists: only() })).toThrow(missing);
+    expect(() => crashReportsTerminal({ ...base, env: {}, exists: only(), on: true })).toThrow("No node.exe was found on Path");
+    // A set nodePath that is not there is named, and Path is not searched instead.
+    expect(() => signerTerminal({ ...base, nodePath: "D:\\gone\\node.exe", exists: only(node), locked: false })).toThrow('worldinmotion.nodePath is "D:\\gone\\node.exe", which does not exist');
+  });
+
+  it("leaves an executable wimPath, the background client and other systems as they were", () => {
+    expect(signerTerminal({ ...base, wimPath: "C:\\bin\\wim.exe", exists: only(), locked: false })).toMatchObject({ shellPath: "C:\\bin\\wim.exe", env: { ELECTRON_RUN_AS_NODE: null } });
+    expect(signerTerminal({ ...base, platform: "linux", exists: only(), locked: false })).toMatchObject({ shellPath: "C:\\VS Code\\Code.exe", env: { ELECTRON_RUN_AS_NODE: "1" } });
+    expect(signerTerminal({ ...base, platform: "darwin", exists: only(), locked: false }).shellPath).toBe("C:\\VS Code\\Code.exe");
   });
 });

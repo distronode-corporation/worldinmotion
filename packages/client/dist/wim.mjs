@@ -152786,11 +152786,10 @@ async function notifyTest(ctx) {
 }
 
 // src/io.ts
-import { closeSync, fstatSync as fstatSync2, openSync } from "node:fs";
+import { fstatSync as fstatSync2 } from "node:fs";
 import { homedir as homedir4, hostname as hostname3 } from "node:os";
 import { createInterface as createInterface3 } from "node:readline";
 import { Writable as Writable4 } from "node:stream";
-import { isatty, ReadStream as ReadStream2 } from "node:tty";
 function ask2(input2, open5, question, stop) {
   if (input2.readableEnded || stop.signal.aborted) return Promise.resolve("");
   const rl = open5();
@@ -152808,34 +152807,8 @@ function written(out, text2) {
   if (out.destroyed || out.writableEnded) return Promise.resolve(false);
   return new Promise((resolve6) => void out.write(text2, (error64) => resolve6(error64 == null)));
 }
-var REAL_CONSOLE = { fstat: fstatSync2, open: openSync, isatty, close: closeSync, Stream: ReadStream2 };
-function windowsConsole(platform2, ops = REAL_CONSOLE) {
-  if (platform2 !== "win32") return void 0;
-  try {
-    ops.fstat(0);
-    return void 0;
-  } catch (error64) {
-    if (error64.code !== "EBADF") return void 0;
-  }
-  let fd;
-  try {
-    fd = ops.open("CONIN$", "r+");
-  } catch {
-    return void 0;
-  }
-  if (ops.isatty(fd)) return new ops.Stream(fd);
-  ops.close(fd);
-  return void 0;
-}
-function processIo(proc, machine = {
-  homedir: homedir4,
-  hostname: hostname3,
-  kill: (pid, s3) => void process.kill(pid, s3),
-  wim: wimCommand,
-  console: windowsConsole
-}) {
+function processIo(proc, machine = { homedir: homedir4, hostname: hostname3, kill: (pid, s3) => void process.kill(pid, s3), wim: wimCommand }) {
   const stop = new AbortController();
-  const input2 = (proc.stdin.isTTY === true ? void 0 : machine.console?.(proc.platform)) ?? proc.stdin;
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) proc.once(signal, () => stop.abort());
   const parent = proc.ppid;
   const unexpected = [];
@@ -152857,11 +152830,11 @@ function processIo(proc, machine = {
     // `wim mcp` owns stdout for the protocol, so diagnostics always go to stderr.
     err: (line) => void proc.stderr.write(`${line}
 `),
-    prompt: (question) => ask2(input2, () => createInterface3({ input: input2, output: proc.stderr }), question, stop),
+    prompt: (question) => ask2(proc.stdin, () => createInterface3({ input: proc.stdin, output: proc.stderr }), question, stop),
     // The question goes to stderr; what is typed is echoed nowhere (readline writes it to a sink).
     promptSecret: async (question) => {
       proc.stderr.write(question);
-      const answer = await ask2(input2, () => createInterface3({ input: input2, output: new Writable4({ write: (_chunk, _enc, done) => done() }), terminal: true }), "", stop);
+      const answer = await ask2(proc.stdin, () => createInterface3({ input: proc.stdin, output: new Writable4({ write: (_chunk, _enc, done) => done() }), terminal: true }), "", stop);
       proc.stderr.write("\n");
       return answer;
     },
@@ -152880,7 +152853,7 @@ function processIo(proc, machine = {
     stdin: proc.stdin,
     stdout: proc.stdout,
     isTTY: proc.stdout.isTTY === true,
-    inputIsTTY: input2.isTTY === true,
+    inputIsTTY: proc.stdin.isTTY === true,
     fetch: globalThis.fetch,
     onUnexpected: (listener) => void unexpected.push(listener),
     // Orphaned children are re-parented, so a changed ppid means the parent died.
