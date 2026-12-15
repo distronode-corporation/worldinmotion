@@ -148,6 +148,12 @@ describe("the watcher's settings", () => {
     expect(c.session).toBeUndefined();
   });
 
+  it("refuses a tickSeconds below 1 or above 60, or not whole, with what it must be (#321)", () => {
+    const why = "tickSeconds: must be a whole number of seconds from 1 to 60: the pause between the watcher's passes";
+    for (const bad of [-5, -1, 0, 0.5, 61]) expect(refused({ ...baseConfig(), tickSeconds: bad }), String(bad)).toBe(why);
+    for (const ok of [1, 60]) expect(parse({ ...baseConfig(), tickSeconds: ok }).tickSeconds).toBe(ok);
+  });
+
   it("accepts a required alert on a polled source", () => {
     const c = parse({ ...baseConfig(), sources: [{ ...api, requireAlert: "Watchdog" }] });
     expect(c.sources[0]).toMatchObject({ requireAlert: "Watchdog" });

@@ -128,7 +128,7 @@ Windows owner and mode are not checked.
 | `pauseMaxHours` | the longest a pause holds pages (1 to 24); the watcher ends a longer one at this, whatever the pause file says | 12 |
 | `snoozeMaxHours` | the longest a snooze holds one alert's pages (1 to 72) | 12 |
 | `dedupeHours` | while an alert fires, a sighting within this many hours of the last one (across a gap in the reads) is the same incident | 24 |
-| `tickSeconds` | how often the watcher makes a pass | 5 |
+| `tickSeconds` | the pause between the watcher's passes, 1 to 60 seconds | 5 |
 
 ### Sources
 

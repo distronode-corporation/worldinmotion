@@ -93381,6 +93381,7 @@ var RuleConfig = external_exports.strictObject({
   /** Only alerts from these sources; every source when left out. */
   sources: external_exports.array(Name).min(1).optional()
 });
+var TICK_RANGE = "must be a whole number of seconds from 1 to 60: the pause between the watcher's passes";
 var ConfigSchema2 = external_exports.strictObject({
   v: external_exports.literal(1),
   /** Where the watcher keeps its state, decisions and lock; `~` is the home directory. */
@@ -93429,7 +93430,12 @@ var ConfigSchema2 = external_exports.strictObject({
   pauseMaxHours: external_exports.number().int().min(1).max(24).default(12),
   /** The longest a snooze (`wim night-watch snooze`) holds one alert's new pages. */
   snoozeMaxHours: external_exports.number().int().min(1).max(72).default(12),
-  tickSeconds: external_exports.number().int().min(1).max(60).default(5)
+  /**
+   * The pause between passes. Each pass reads the decision files and writes the state file, and
+   * sources poll on their own interval (15 s at least), so a second is the shortest pause that is
+   * still a pause: 0 or less would run passes back to back, a busy loop rewriting the state file.
+   */
+  tickSeconds: external_exports.number().int(TICK_RANGE).min(1, TICK_RANGE).max(60, TICK_RANGE).default(5)
 });
 var ConfigError = class extends Error {
 };
