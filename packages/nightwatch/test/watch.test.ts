@@ -2376,3 +2376,30 @@ describe("Watcher: an alert that resolves while it is paged", () => {
     expect(h.w.state.morning.filter((m) => m.id === inc.id)).toHaveLength(1);
   });
 });
+
+describe("Watcher: saves", () => {
+  it("writes one save at a time, of the state as it is when its turn comes, and goes on after one that failed", async () => {
+    // A page's call reads run beside the pass that started them (tests run passes from them), so
+    // saves can overlap: on Windows the second rename over state.json failed while the first ran.
+    const h = harness({ noSession: true });
+    const deps = (h.w as unknown as { d: { stateDir: string } }).d;
+    const good = deps.stateDir;
+    const saves: Array<Promise<void>> = [];
+    for (let n = 1; n <= 5; n++) {
+      h.w.state.heartbeat = n;
+      saves.push(h.w.save());
+    }
+    await Promise.all(saves);
+    expect((await readState(good)).state.heartbeat).toBe(5);
+    // A save that fails (its directory is a file) rejects, and the one queued behind it still runs.
+    let reads = 0;
+    Object.defineProperty(deps, "stateDir", { get: () => (++reads === 1 ? join(good, "state.json") : good) });
+    const failed = h.w.save();
+    h.w.state.heartbeat = 6;
+    const next = h.w.save();
+    await expect(failed).rejects.toThrow();
+    await next;
+    expect(reads).toBe(2);
+    expect((await readState(good)).state.heartbeat).toBe(6);
+  });
+});

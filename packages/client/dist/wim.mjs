@@ -95143,6 +95143,8 @@ var Watcher = class {
   rules;
   due = /* @__PURE__ */ new Map();
   pending = /* @__PURE__ */ new Set();
+  /** The save in flight, settled either way: the next one starts after it (see save). */
+  saving = Promise.resolve();
   /**
    * The ignored alerts seen within the last `dedupeHours`, by key, with when each was last seen: a
    * repeat inside that window is counted once, as a firing incident is, and a key not seen for
@@ -95306,10 +95308,16 @@ var Watcher = class {
     while (this.pending.size > 0) await Promise.all([...this.pending]);
     await this.save();
   }
-  /** Saves the state; a dry run saves nothing, so a rehearsal leaves no record a real run would read. */
+  /**
+   * Saves the state; a dry run saves nothing, so a rehearsal leaves no record a real run would read.
+   * One write at a time, each of the state as it is when its turn comes: two at once could land in
+   * either order, and on Windows the second rename over the file fails while the first is under way.
+   */
   async save() {
     if (this.d.phone === void 0) return;
-    await writeState(this.d.stateDir, this.state);
+    const write2 = this.saving.then(() => writeState(this.d.stateDir, this.state));
+    this.saving = Promise.allSettled([write2]);
+    await write2;
   }
   sourceState(name) {
     if (!Object.hasOwn(this.state.sources, name)) this.state.sources[name] = { failures: 0, firing: 0 };
