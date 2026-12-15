@@ -758,7 +758,7 @@ carries each agent's ACP command (`gemini --acp`, `agy acp`, `agent acp`, `copil
   of the system: a launch agent, `~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist`
   (its output in `~/Library/Logs/wim-night-watch.log`); a systemd user unit,
   `~/.config/systemd/user/wim-night-watch.service`; or a logon scheduled task, `worldinmotion
-  night watch (<user>@<domain>)`, whose XML is written to `<stateDir>/service-task-<random>.xml`
+  night watch (<user>@<domain>)` (just `(<user>)` without a `USERDOMAIN`), whose XML is written to `<stateDir>/service-task-<random>.xml`
   only while `schtasks` reads it. Each records the absolute Node.js and `wim.mjs` it runs in a mark (`wim-night-watch-service
   v1` and the command as base64 JSON) that `service status` reads back and `service uninstall`
   requires before it stops the service and removes the file or task; nothing else is kept.

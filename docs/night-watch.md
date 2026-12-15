@@ -394,7 +394,7 @@ now and at each log in, restarted when it exits. It never needs root or an admin
 |---|---|---|
 | macOS | a launch agent, `~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist`, logging to `~/Library/Logs/wim-night-watch.log` | `launchctl bootstrap gui/<your uid>` |
 | Linux | a systemd user unit, `~/.config/systemd/user/wim-night-watch.service` (`journalctl --user -u wim-night-watch.service`) | `systemctl --user daemon-reload`, `enable`, `restart` |
-| Windows | a scheduled task, `worldinmotion night watch (<user>@<domain>)` (task names are machine-wide, so each person's is their own), at your log on, as you, with least privilege (not a Windows service, which needs an administrator) | `schtasks /Create /XML`, then `/Run`; its output is in the console window it opens |
+| Windows | a scheduled task, `worldinmotion night watch (<user>@<domain>)`, or `(<user>)` without a `USERDOMAIN` (task names are machine-wide, so each person's is their own), at your log on, as you, with least privilege (not a Windows service, which needs an administrator) | `schtasks /Create /XML`, then `/Run`; its output is in the console window it opens |
 
 - **Preview first.** `--dry-run` prints every file in full and every command, in order, and
   changes nothing; any session, an agent's included, may run it. Without it, install and

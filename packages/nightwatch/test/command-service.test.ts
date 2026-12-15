@@ -429,6 +429,18 @@ describe("service install", () => {
     expect(await nightWatch(["service", "install", n.arg], DRY, { ...n.deps, wimHomes: homes })).toBe(0);
   });
 
+  it("takes another spelling of the service's wim home as the same home", async () => {
+    const l = setup("linux", { config: { session: { to: "oncall@laptop" } } });
+    for (const now of ["/home/me/.config/worldinmotion/", "/home/me//.config/./worldinmotion", "/home/me/x/../.config/worldinmotion"]) {
+      expect(await nightWatch(["service", "install", l.arg], DRY, { ...l.deps, wimHomes: { now, service: "/home/me/.config/worldinmotion" } })).toBe(0);
+    }
+    // Windows paths are case-blind and take either slash; POSIX ones are case-sensitive.
+    const w = setup("win32", { config: { session: { to: "oncall@laptop" } } });
+    expect(await nightWatch(["service", "install", w.arg], DRY, { ...w.deps, wimHomes: { now: "c:/users/me/appdata/roaming/worldinmotion\\", service: "C:\\Users\\me\\AppData\\Roaming\\worldinmotion" } })).toBe(0);
+    expect(await nightWatch(["service", "install", l.arg], DRY, { ...l.deps, wimHomes: { now: "/home/me/.config/WorldInMotion", service: "/home/me/.config/worldinmotion" } })).toBe(2);
+    expect(l.err).toHaveLength(1);
+  });
+
   it("removes a launch agent's file only once launchd has let the agent go, and boots out only a loaded one", async () => {
     const s = setup("darwin");
     const plist = "/Users/me/Library/LaunchAgents/dev.worldinmotion.night-watch.plist";

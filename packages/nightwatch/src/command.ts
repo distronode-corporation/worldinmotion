@@ -649,8 +649,10 @@ async function serviceInstall(where: ServiceWhere, sys: ServiceSystem, configPat
     const relative = [tls?.certPath, tls?.keyPath].find((f) => f !== undefined && !isAbsolute(f));
     if (relative !== undefined) throw new Refused(`source ${s.name}: its TLS file ${JSON.stringify(relative)} is relative, and the service does not start in this directory: make it absolute`);
   }
-  // The service reads the session's grant from its own wim state directory, which must be this one.
-  if (config.session !== undefined && deps.wimHomes !== undefined && deps.wimHomes.now !== deps.wimHomes.service) {
+  // The service reads the session's grant from its own wim state directory, which must be this one
+  // (in any spelling: a trailing slash, `..`; Windows paths are case-blind).
+  const sameDir = (a: string, b: string): boolean => (where.platform === "win32" ? p.resolve(a).toLowerCase() === p.resolve(b).toLowerCase() : p.resolve(a) === p.resolve(b));
+  if (config.session !== undefined && deps.wimHomes !== undefined && !sameDir(deps.wimHomes.now, deps.wimHomes.service)) {
     throw new Refused(`the config names a session, whose grant is in ${deps.wimHomes.now}, and the service would use ${deps.wimHomes.service}: it starts without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME. Run wim night-watch run under your own service manager with them set`);
   }
   // Its own name, so two installs at once never register each other's task.
