@@ -93691,7 +93691,22 @@ async function writeAtomic(path2, data) {
   } finally {
     await handle.close();
   }
-  await rename(tmp, path2);
+  await renameOver(tmp, path2);
+}
+function pause(ms) {
+  return new Promise((resolve6) => setTimeout(resolve6, ms));
+}
+var RENAME_TRIES = 50;
+async function renameOver(from, to, platform2 = process.platform, ops = { rename, sleep: pause }) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await ops.rename(from, to);
+    } catch (error64) {
+      const code2 = error64.code;
+      if (platform2 !== "win32" || code2 !== "EPERM" && code2 !== "EBUSY" || attempt >= RENAME_TRIES) throw error64;
+      await ops.sleep(20);
+    }
+  }
 }
 async function readIfThere(path2) {
   try {
@@ -96225,9 +96240,9 @@ var Breaker = class {
     const last = this.released.get(peer);
     const auto = trusted2 && limits.cooldownMinutes !== void 0 && (last === void 0 || now - last >= HOUR2);
     const until = now + (auto ? limits.cooldownMinutes * MINUTE2 : HOUR2);
-    const pause = { peer, ...tripped, at: now, until, auto, ...wake ? { wake: true } : {} };
-    this.paused.set(peer, pause);
-    return { ok: false, reason: tripped.rule, newly: true, pause };
+    const pause2 = { peer, ...tripped, at: now, until, auto, ...wake ? { wake: true } : {} };
+    this.paused.set(peer, pause2);
+    return { ok: false, reason: tripped.rule, newly: true, pause: pause2 };
   }
   /**
    * Decides whether an idle notice about `peer`'s session may start a turn (SPEC section 8), as
@@ -101620,26 +101635,26 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if ((await this.releaseDue()).has(p3.id)) return;
     const admitted = this.breaker.admit(p3.from.device, entry.text.length, isTrusted(this.config, p3.from.device));
     if (!admitted.ok) {
-      const pause = admitted.pause;
+      const pause2 = admitted.pause;
       if (admitted.newly) {
-        this.pauseFrom.set(pause.peer, { from, told: /* @__PURE__ */ new Set(), announced: false });
+        this.pauseFrom.set(pause2.peer, { from, told: /* @__PURE__ */ new Set(), announced: false });
         await this.savePauses();
-        this.emit("breaker", { peer: from, state: "tripped", reason: pause.rule, ...breakerFields(pause) });
+        this.emit("breaker", { peer: from, state: "tripped", reason: pause2.rule, ...breakerFields(pause2) });
       }
-      const record2 = this.pauseFrom.get(pause.peer);
+      const record2 = this.pauseFrom.get(pause2.peer);
       if (this.redacting) {
         this.receipt(p3.id, "refused");
         if (!record2.announced) {
           record2.announced = true;
           void this.send(from, BREAKER_REFUSED, { relayed: true, reply_to: p3.id }).catch((e6) => this.log(`wim: no busy reply sent to ${from}: ${e6.message}`));
         }
-        this.tellPaused(pause, record2, from, p3.id);
+        this.tellPaused(pause2, record2, from, p3.id);
         return;
       }
-      const under = { rule: pause.rule, count: pause.count, limit: pause.limit, minutes: pause.minutes, at: pause.at, until: pause.until, auto: pause.auto };
-      await this.hold({ ...held2, reason: "breaker", pause: under }, record2.announced ? void 0 : { person: pauseNotice(from, pause), agent: pauseNoticeForAgent(from, pause) });
+      const under = { rule: pause2.rule, count: pause2.count, limit: pause2.limit, minutes: pause2.minutes, at: pause2.at, until: pause2.until, auto: pause2.auto };
+      await this.hold({ ...held2, reason: "breaker", pause: under }, record2.announced ? void 0 : { person: pauseNotice(from, pause2), agent: pauseNoticeForAgent(from, pause2) });
       record2.announced = true;
-      this.tellPaused(pause, record2, from, p3.id);
+      this.tellPaused(pause2, record2, from, p3.id);
       return;
     }
     this.countsChanged = true;
@@ -101679,14 +101694,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry), ...directOf(entry) }, entry, written2);
   }
   /** `pause`: the breaker tripped on this item, which the person and (once) the agent are told. */
-  async hold(item, pause) {
+  async hold(item, pause2) {
     await this.held.add(item);
     if (item.ci === void 0) this.receipt(item.id, "held");
     const count = await this.held.count();
-    if (item.ci !== void 0) return this.heldCi(item, item.ci.rule, count, pause);
-    const line = pause?.person ?? `${count} message${count === 1 ? "" : "s"} held for the person's approval (latest from ${item.from}).`;
+    if (item.ci !== void 0) return this.heldCi(item, item.ci.rule, count, pause2);
+    const line = pause2?.person ?? `${count} message${count === 1 ? "" : "s"} held for the person's approval (latest from ${item.from}).`;
     await this.notice(item.from, line, count);
-    if (pause !== void 0) await this.notice(item.from, pause.agent);
+    if (pause2 !== void 0) await this.notice(item.from, pause2.agent);
     await this.o.notifier?.notify(`worldinmotion: ${count} message${count === 1 ? "" : "s"} held for approval`);
     this.emit("held", item);
   }
@@ -101695,12 +101710,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * for the person (`forPerson`: a toast in the plugin, never pushed as a channel turn), at most
    * once an hour per rule, apart from a breaker's pause, which trips once per hour anyway.
    */
-  async heldCi(item, rule, count, pause) {
+  async heldCi(item, rule, count, pause2) {
     const told = this.ciTold.get(rule);
-    if (pause !== void 0 || told === void 0 || this.now() - told >= CI_TELL_MS) {
+    if (pause2 !== void 0 || told === void 0 || this.now() - told >= CI_TELL_MS) {
       this.ciTold.set(rule, this.now());
-      await this.notice(item.from, pause?.person ?? `${count} message${count === 1 ? "" : "s"} held for the person's approval (latest from ${item.from}).`, count, void 0, true);
-      if (pause !== void 0) await this.notice(item.from, pause.agent, void 0, void 0, true);
+      await this.notice(item.from, pause2?.person ?? `${count} message${count === 1 ? "" : "s"} held for the person's approval (latest from ${item.from}).`, count, void 0, true);
+      if (pause2 !== void 0) await this.notice(item.from, pause2.agent, void 0, void 0, true);
       await this.o.notifier?.notify(`worldinmotion: ${count} message${count === 1 ? "" : "s"} held for approval`);
     }
     this.emit("held", item);
@@ -101808,12 +101823,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.countsChanged = true;
     if (admitted.ok) return true;
     if (!admitted.newly) return false;
-    const pause = admitted.pause;
-    this.pauseFrom.set(pause.peer, { from, told: /* @__PURE__ */ new Set(), announced: true });
+    const pause2 = admitted.pause;
+    this.pauseFrom.set(pause2.peer, { from, told: /* @__PURE__ */ new Set(), announced: true });
     await this.savePauses();
-    this.emit("breaker", { peer: from, state: "tripped", reason: pause.rule, ...breakerFields(pause) });
-    await this.notice(from, pauseNotice(from, pause), void 0, void 0, true);
-    await this.watchNotice(from, pauseNoticeForAgent(from, pause), void 0, true);
+    this.emit("breaker", { peer: from, state: "tripped", reason: pause2.rule, ...breakerFields(pause2) });
+    await this.notice(from, pauseNotice(from, pause2), void 0, void 0, true);
+    await this.watchNotice(from, pauseNoticeForAgent(from, pause2), void 0, true);
     await this.o.notifier?.notify(`worldinmotion: paused ${from}: its idle notices reached the loop breaker's limit`);
     return false;
   }
@@ -102276,8 +102291,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   async resumeNow(peer, only, before) {
     const device = this.roster.devices.find((d5) => d5.name === peer.slice(peer.indexOf("@") + 1));
     if (device === void 0) return 0;
-    const pause = this.breaker.kept().find((p3) => p3.peer === device.id);
-    if (before === void 0 || pause !== void 0 && pause.at <= before) {
+    const pause2 = this.breaker.kept().find((p3) => p3.peer === device.id);
+    if (before === void 0 || pause2 !== void 0 && pause2.at <= before) {
       this.breaker.resume(device.id);
       for (const to of this.pauseFrom.get(device.id)?.told ?? []) this.pendingLifts.add(to);
       this.pauseFrom.delete(device.id);
@@ -102326,13 +102341,13 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const file2 = await readBreakerFile(this.files.breakerPath);
     const held2 = await this.held.list();
     for (const r6 of file2.pauses) {
-      const { from, told, ...pause } = r6;
-      if (pause.wake !== true && !held2.some((h6) => h6.reason === "breaker" && h6.device === pause.peer && h6.pause !== void 0 && h6.pause.at === pause.at)) {
+      const { from, told, ...pause2 } = r6;
+      if (pause2.wake !== true && !held2.some((h6) => h6.reason === "breaker" && h6.device === pause2.peer && h6.pause !== void 0 && h6.pause.at === pause2.at)) {
         for (const to of told) this.pendingLifts.add(to);
         continue;
       }
-      this.breaker.restore(pause);
-      this.pauseFrom.set(pause.peer, { from, told: new Set(told), announced: true });
+      this.breaker.restore(pause2);
+      this.pauseFrom.set(pause2.peer, { from, told: new Set(told), announced: true });
     }
     for (const [peer, at] of Object.entries(file2.released)) this.breaker.restoreRelease(peer, at);
     for (const [peer, times] of Object.entries(file2.counts)) this.breaker.restoreCounts(peer, times);
@@ -102472,11 +102487,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * a pause. Without waiting for the relay, like a pong; one that cannot be sent is tried again
    * with that session's next held message.
    */
-  tellPaused(pause, record2, to, id3) {
+  tellPaused(pause2, record2, to, id3) {
     if (record2.told.has(to)) return;
     record2.told.add(to);
     this.pendingLifts.delete(to);
-    const info2 = { state: "paused", rule: pause.rule, count: pause.count, limit: pause.limit, minutes: pause.minutes, until: pause.until, auto: pause.auto };
+    const info2 = { state: "paused", rule: pause2.rule, count: pause2.count, limit: pause2.limit, minutes: pause2.minutes, until: pause2.until, auto: pause2.auto };
     void this.savePauses().then(() => this.post(to, void 0, { kind: "pause", pause: info2, reply_to: id3 })).catch((e6) => {
       record2.told.delete(to);
       this.log(`wim: no pause sent to ${to}: ${e6.message}`);
@@ -133562,8 +133577,8 @@ function heldRow(h6, session, rules) {
   };
 }
 function pausedFromHold(row2) {
-  const pause = row2["pause"];
-  return { peer: row2["from"], at: row2["at"], ...pause === void 0 ? {} : { reason: pause.rule, until: pause.until, auto: pause.auto } };
+  const pause2 = row2["pause"];
+  return { peer: row2["from"], at: row2["at"], ...pause2 === void 0 ? {} : { reason: pause2.rule, until: pause2.until, auto: pause2.auto } };
 }
 function personOnly2(agent, what) {
   if (agent !== void 0) throw new RequestError("refused", `${what} is the person's: this events process runs with an agent's variables (${agent})`);
@@ -151617,7 +151632,7 @@ function lastReceipts(receipts) {
   return new Map(receipts.map((r6) => [r6.to, r6.status]));
 }
 var isFinal = (status4) => status4 !== void 0 && status4 !== "held";
-async function waitForReceipts(ctx, read, wanted, ms, pause, onHeld) {
+async function waitForReceipts(ctx, read, wanted, ms, pause2, onHeld) {
   const until = Date.now() + ms;
   const told = /* @__PURE__ */ new Set();
   const heldAt = /* @__PURE__ */ new Map();
@@ -151625,7 +151640,7 @@ async function waitForReceipts(ctx, read, wanted, ms, pause, onHeld) {
     const got = lastReceipts(await read());
     for (const to of wanted.filter((a5) => got.get(a5) === "held" && !told.has(a5))) {
       if (!heldAt.has(to)) heldAt.set(to, Date.now());
-      const b5 = await pause(to);
+      const b5 = await pause2(to);
       if (b5 === void 0 && Date.now() - heldAt.get(to) < PAUSE_GRACE_MS) continue;
       told.add(to);
       onHeld(to, b5);
@@ -151709,18 +151724,18 @@ async function send2(ctx) {
     }
     ctx.io.out(`Waiting up to ${waitText} for receipts (Ctrl-C stops waiting; the message stays sent)...`);
     const paused = new PausedBy(files.pausedByPath, ctx.fsEnv, ctx.io.now);
-    const pause = async (a5) => pauseFrom(await paused.active(), a5);
-    const got = await waitForReceipts(ctx, receipts, took, waitMs, pause, (a5, b5) => ctx.io.out(`${heldWaitLine(a5, out.id, b5)}. Still waiting for it to be delivered...`));
-    return reportReceipts(ctx, out, took, got, code2, await pausesOf(took, got, pause));
+    const pause2 = async (a5) => pauseFrom(await paused.active(), a5);
+    const got = await waitForReceipts(ctx, receipts, took, waitMs, pause2, (a5, b5) => ctx.io.out(`${heldWaitLine(a5, out.id, b5)}. Still waiting for it to be delivered...`));
+    return reportReceipts(ctx, out, took, got, code2, await pausesOf(took, got, pause2));
   } finally {
     waiter?.close();
     if (s3 !== void 0) await ctx.finish(s3);
   }
 }
-async function pausesOf(took, got, pause) {
+async function pausesOf(took, got, pause2) {
   const out = /* @__PURE__ */ new Map();
   for (const to of took.filter((a5) => got.get(a5) === "held")) {
-    const b5 = await pause(to);
+    const b5 = await pause2(to);
     if (b5 !== void 0) out.set(to, b5);
   }
   return out;

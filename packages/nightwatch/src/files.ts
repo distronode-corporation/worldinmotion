@@ -26,7 +26,39 @@ export async function writeAtomic(path: string, data: string): Promise<void> {
   } finally {
     await handle.close();
   }
-  await rename(tmp, path);
+  await renameOver(tmp, path);
+}
+
+/** Waits `ms`: the default wait between renameOver's tries. */
+export function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** How many times a rename Windows reports busy is tried, 20 ms apart (about a second in all). */
+export const RENAME_TRIES = 50;
+
+/**
+ * Renames `from` over `to`. On Windows a file another handle has open (an antivirus scan of the
+ * file the last write put there, a reader) refuses the rename with EPERM or EBUSY for a moment, so
+ * it is tried again; on other systems those codes are real permission errors and throw at once,
+ * as any other error does everywhere. The platform and the calls are parameters, so every branch
+ * is tested on every system.
+ */
+export async function renameOver(
+  from: string,
+  to: string,
+  platform: string = process.platform,
+  ops: { rename: (from: string, to: string) => Promise<void>; sleep: (ms: number) => Promise<void> } = { rename, sleep: pause },
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await ops.rename(from, to);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (platform !== "win32" || (code !== "EPERM" && code !== "EBUSY") || attempt >= RENAME_TRIES) throw error;
+      await ops.sleep(20);
+    }
+  }
 }
 
 /** The file's text, or undefined when it is not there. Any other failure throws. */
