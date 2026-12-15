@@ -285,6 +285,16 @@ describe("the attempt loop", () => {
     expect(h.provider.calls).toHaveLength(1);
   });
 
+  it("sends no final text when everything was closed after the last attempt ended", async () => {
+    const h = harness([[{ status: "no-answer" }]]);
+    let asked = 0;
+    // Open while the only call rings; closed (resolved at its source, say) once it has ended.
+    const r = await escalate(req({ attempts: 1 }), { ...h.deps, stopped: () => Promise.resolve(++asked > 1) });
+    expect(r).toEqual({ acknowledged: false, stopped: true, attempts: 1, outcomes: ["no-answer"] });
+    expect(h.provider.sms).toEqual([]);
+    expect(h.lines.at(-1)).toBe("not acknowledged after 1 attempts, but everything on the page was closed meanwhile; no final SMS");
+  });
+
   it("uses the poll interval it is given", async () => {
     const h = harness([[RINGING, PRESSED]]);
     await escalate(req(), { ...h.deps, pollMs: 500 });

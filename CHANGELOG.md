@@ -19,9 +19,10 @@ body line with a bracket.
   the night watch. It polls Prometheus (`/api/v1/alerts`) or any JSON API, or receives
   Alertmanager and Grafana webhooks, sorts each alert by Prometheus-style label rules into wake,
   agent-confirm, morning or ignore, and phones you (a call you acknowledge by pressing star, with
-  answering machine detection, redials and a final text) only when it matters. An agent-confirm
+  speech the moment it is answered, redials and a final text) only when it matters; an alert
+  that resolves at its source stops its calls. An agent-confirm
   alert goes to an agent session on the same machine first, which may escalate, demote or
-  acknowledge it before its deadline. Only the key press on the call stops a wake: no decision,
+  acknowledge it before its deadline. Only the key press on the call, or the alert resolving, stops a wake: no decision,
   from an agent or from the command line, applies to one. The state directory must be yours alone
   (`chmod 700`, not a link), or night watch refuses to use it, and secrets are logged by length
   and an HMAC prefix under a random per-install salt (`log-salt` in it), never a plain hash.

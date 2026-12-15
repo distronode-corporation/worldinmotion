@@ -4,9 +4,13 @@
 
 // Twilio as a PhoneProvider, over its REST API with an API key, and with no webhook server:
 //
-// - The call's TwiML is inline (`Twiml`), with synchronous answering machine detection
-//   (`MachineDetection=Enable`, no callback): Twilio holds the TwiML until detection decides, and
-//   the Call resource's `answered_by` carries the verdict, which the wake loop reads.
+// - The call's TwiML is inline (`Twiml`) and starts speaking the moment the call is answered. No
+//   answering machine detection is asked for: synchronous detection holds the TwiML until it
+//   decides, so a person hears silence meanwhile, and on 2026-12-15 it read three of four calls a
+//   person answered as `machine_start`, which the wake loop hung up 4 to 6 s in, nothing said. A
+//   voicemail that answers may miss the message or keep only its end (speech starts during the
+//   greeting, before recording does), and the press window ends the call. The config's
+//   `amdTimeoutSeconds` is still accepted, and unused here.
 // - Press-to-acknowledge is STAR, not a digit. A <Gather> posts its digits only to an absolute
 //   `action` URL, which needs a server. <Dial hangupOnStar="true"> into a one-person <Conference>
 //   continues to the next verb with no URL, and a conference is a REST resource: the attempt's
@@ -49,14 +53,17 @@ export function conferenceName(attempt: number, at: number, random: () => string
   return `wake-${stamp}-${attempt}-${random()}`;
 }
 
+/** What is said when the message and the summary are both empty: a wake call is never silent. */
+export const FALLBACK_LINE = "Night watch alert.";
+
 /** One attempt's TwiML: the message twice, the star prompt, the conference, and the acknowledgement. */
 export function buildTwiml(message: string, summary: string, conference: string): string {
-  const line = escapeXml(`${message} ${summary}`.trim());
+  const said = `${message} ${summary}`.trim();
+  const line = escapeXml(said === "" ? FALLBACK_LINE : said);
   const twiml =
     '<?xml version="1.0" encoding="UTF-8"?>' +
     "<Response>" +
-    // Two seconds before speaking: a machine answer is hung up in that window, so voicemail rarely records it.
-    '<Pause length="2"/>' +
+    // Speech starts at once, with no pause and no detection ahead of it: whoever answers hears it.
     `<Say loop="2">${line}</Say>` +
     "<Say>Press star to acknowledge. If you do not press star, this call will repeat.</Say>" +
     '<Dial hangupOnStar="true">' +
@@ -135,8 +142,6 @@ export class TwilioProvider implements PhoneProvider {
       From: r.from,
       Twiml: buildTwiml(r.message, r.summary, marker),
       Timeout: String(r.ringSeconds),
-      MachineDetection: "Enable",
-      MachineDetectionTimeout: String(r.amdTimeoutSeconds),
     });
     const id = str(call.sid);
     if (id === undefined) throw new ProviderError(undefined, undefined, "Twilio created a call but named no sid");

@@ -93639,6 +93639,10 @@ async function escalate(req, deps) {
     return { acknowledged: false, attempts, outcomes };
   }
   halt(deps);
+  if (deps.stopped !== void 0 && await deps.stopped()) {
+    log3(`not acknowledged after ${attempts} attempts, but everything on the page was closed meanwhile; no final SMS`);
+    return { acknowledged: false, stopped: true, attempts, outcomes };
+  }
   try {
     const sms = await deps.provider.sendSms(req.to, req.smsFrom, finalSmsBody(req.message, req.summary, attempts));
     log3(`not acknowledged after ${attempts} attempts; final SMS ${sms.id} (${sms.status})`);
@@ -93832,13 +93836,16 @@ var Incident = external_exports.strictObject({
   missingSince: external_exports.number().optional(),
   /** When it stopped firing; a re-fire within the source's re-arm time is the same incident. */
   clearedAt: external_exports.number().optional(),
-  /** It went to the morning list because it cleared before anyone decided; a re-fire asks the session again. */
+  /**
+   * It went to the morning list because it cleared before anyone decided (a re-fire asks the
+   * session again) or while it was being paged (`by` "resolved": a re-fire pages it again).
+   */
   autoListed: external_exports.boolean().optional(),
   /** Someone escalated it: from then on it pages on the wake channel, whatever its class. */
   escalated: external_exports.literal(true).optional(),
   /** The name of the decision file that last escalated it: that file read again changes nothing. */
   escalation: external_exports.string().optional(),
-  /** Who closed it, and how: "phone", "person", "agent". */
+  /** Who closed it, and how: "phone", "person", "agent", or "resolved" (it cleared at its source while it was being paged). */
   by: external_exports.string().optional(),
   since: external_exports.number().optional(),
   value: external_exports.number().optional()
@@ -94538,9 +94545,11 @@ function conferenceName(attempt, at, random = () => randomBytes8(3).toString("he
   const stamp = new Date(at).toISOString().replace(/[-:T]/g, "").slice(0, 14);
   return `wake-${stamp}-${attempt}-${random()}`;
 }
+var FALLBACK_LINE = "Night watch alert.";
 function buildTwiml(message4, summary, conference) {
-  const line = escapeXml(`${message4} ${summary}`.trim());
-  const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="2"/><Say loop="2">${line}</Say><Say>Press star to acknowledge. If you do not press star, this call will repeat.</Say><Dial hangupOnStar="true"><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${escapeXml(conference)}</Conference></Dial><Say loop="2">Acknowledged. Get to a computer now.</Say><Hangup/></Response>`;
+  const said2 = `${message4} ${summary}`.trim();
+  const line = escapeXml(said2 === "" ? FALLBACK_LINE : said2);
+  const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Say loop="2">${line}</Say><Say>Press star to acknowledge. If you do not press star, this call will repeat.</Say><Dial hangupOnStar="true"><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${escapeXml(conference)}</Conference></Dial><Say loop="2">Acknowledged. Get to a computer now.</Say><Hangup/></Response>`;
   if (twiml.length > TWIML_MAX) throw new ProviderError(void 0, void 0, `the TwiML is ${twiml.length} characters, over Twilio's ${TWIML_MAX}`);
   return twiml;
 }
@@ -94601,9 +94610,7 @@ var TwilioProvider = class {
       To: r6.to,
       From: r6.from,
       Twiml: buildTwiml(r6.message, r6.summary, marker),
-      Timeout: String(r6.ringSeconds),
-      MachineDetection: "Enable",
-      MachineDetectionTimeout: String(r6.amdTimeoutSeconds)
+      Timeout: String(r6.ringSeconds)
     });
     const id3 = str2(call.sid);
     if (id3 === void 0) throw new ProviderError(void 0, void 0, "Twilio created a call but named no sid");
@@ -94804,6 +94811,11 @@ var Watcher = class {
     const now = d5.now();
     for (const inc of Object.values(this.state.incidents)) {
       if (!UNFINISHED.has(inc.status)) continue;
+      if (inc.status === "paging" && !inc.firing) {
+        d5.log(`incident ${inc.id}: was paging when the watcher last stopped, and has cleared since; listed, not paged`);
+        this.closeResolved(inc, now);
+        continue;
+      }
       d5.log(`incident ${inc.id}: still ${inc.status} when the watcher last stopped; paging on the first pass`);
       inc.status = "waiting";
       inc.deadline = now;
@@ -94813,7 +94825,7 @@ var Watcher = class {
   async tick() {
     const now = this.d.now();
     const acted = await this.applyDecisions(now);
-    const fresh = [];
+    let fresh = [];
     const polled2 = await Promise.all(
       this.d.config.sources.map(async (s3) => {
         const own2 = [];
@@ -94845,9 +94857,15 @@ var Watcher = class {
       }
     }
     this.overCapacity.clear();
+    const again = fresh.filter((f7) => f7.again === true && f7.cls !== "wake").map((f7) => f7.incident);
+    fresh = fresh.filter((f7) => f7.again !== true || f7.cls === "wake");
     const wakes = fresh.filter((f7) => f7.cls === "wake").map((f7) => f7.incident);
     const confirms = fresh.filter((f7) => f7.cls === "agent-confirm").map((f7) => f7.incident);
     for (const f7 of fresh.filter((f8) => f8.cls === "morning")) this.list(f7.incident, now);
+    for (const cls of ["wake", "agent-confirm"]) {
+      const these = again.filter((i6) => pageClass(i6) === cls);
+      if (these.length > 0) this.page(this.channel(cls, now), these, now);
+    }
     if (wakes.length > 0) {
       this.page(this.channel("wake", now), wakes, now);
       if (this.d.deliver !== void 0) this.background(this.d.deliver(this.draft("alert", wakes)).then(() => void 0));
@@ -94957,8 +94975,14 @@ var Watcher = class {
       delete old.missingSince;
       delete old.clearedAt;
       if (!refired || old.autoListed !== true) return void 0;
+      const wasPaging = old.by === "resolved";
       delete old.autoListed;
+      delete old.by;
       this.state.morning = this.state.morning.filter((m4) => m4.id !== old.id);
+      if (wasPaging) {
+        this.d.log(`incident ${old.id}: fires again within its re-arm time after it cleared while paging; paging again`);
+        return { incident: old, cls: old.class, again: true };
+      }
       this.d.log(`incident ${old.id}: fires again before anyone decided; back to the session`);
       return { incident: old, cls: old.class };
     }
@@ -95000,7 +95024,19 @@ var Watcher = class {
       this.list(inc, now);
       inc.autoListed = true;
       inc.deadline = deadline;
+    } else if (inc.status === "paging") {
+      this.d.log(`incident ${inc.id}: resolved while paging; its calls stop`);
+      this.closeResolved(inc, now);
     }
+  }
+  /**
+   * Takes an incident that cleared while paging off the page: listed for the morning, once (the
+   * only notice it gets), and a re-fire within the re-arm time pages it again as `see` does.
+   */
+  closeResolved(inc, now) {
+    this.list(inc, now);
+    inc.autoListed = true;
+    inc.by = "resolved";
   }
   list(inc, now) {
     inc.status = "listed";
@@ -95547,7 +95583,7 @@ async function perform(action, config2, flags, deps, log3) {
   const call = { ...phone.call, attempts: flags.attempts === void 0 ? TEST_CALL_ATTEMPTS : Number(flags.attempts) };
   const summary = sanitizeSummary(flags.summary ?? TEST_CALL_SUMMARY);
   if (flags.dryRun) {
-    log3(`dry run: ${call.attempts} attempts, one every ${call.intervalSeconds}s (start to start), ring ${call.ringSeconds}s, answering machine detection up to ${call.amdTimeoutSeconds}s, star within ${call.pressWindowSeconds}s of the answer`);
+    log3(`dry run: ${call.attempts} attempts, one every ${call.intervalSeconds}s (start to start), ring ${call.ringSeconds}s, no answering machine detection, star within ${call.pressWindowSeconds}s of the answer`);
     log3(`dry run: final SMS ${call.finalSms ? `from ${smsFrom} if no attempt is acknowledged` : "off"}`);
     log3("dry run: the TwiML of attempt 1:");
     deps.out(buildTwiml(message4, summary, conferenceName(1, deps.now())));
