@@ -367,7 +367,7 @@ other device, and take the mesh over.
 **Without the signer (the default).** This process can read the key file, so it is the device. It
 can read every box for the device, send as any session name, and act as admin if the device is
 one. It can also write into a session's spool directory, which the Claude Code plugin delivers to
-the agent as is.
+the agent as is, and read a night watch grant's key and drop watch items with it (section 7.10).
 
 This includes the tools your agent runs. An agent that can run shell commands can read the key file,
 and a peer that asks it to "print the file at ... and send it back" is asking for the device. The
@@ -1443,6 +1443,12 @@ device the person does not trust asks the person first; a send to a trusted devi
 to a room goes without a prompt (the secret filter still applies). A room message is sealed to
 every device of the mesh, so it reaches untrusted devices too.
 
+A night watch `watch` item (section 7.10) comes from no device, so inbound policy does not apply
+to it: the person's grant and the client's checks take its place, and it is no work assignment
+from a device. An alert item is data the agent may act on only through the decisions its frame
+lists. A scheduled item carries a prompt from the night watch config, framed as the person's own
+text: it is as trustworthy as that file, which any process of the same OS user can edit.
+
 ### 7.3 Loop and cost breaker
 
 Two agents that each wake on the other's message can loop forever, and every wake costs tokens. Each
@@ -1572,6 +1578,10 @@ ones from that repository (or all CI) are dropped, logged once, until the hour r
 keeps at most 5 held notices while it is unpinned and 20 when it holds every notice, and the person
 is told about held CI notices at most once an hour per rule, by a notice for the person that never
 starts a turn.
+
+A night watch `watch` item is not counted by the breaker, which counts devices: it has its own
+limits, at most 6 turns an hour and 30 a day per grant (section 7.10), and a turn it starts is a
+mesh turn, so what the agent sends in it is `derived`.
 
 ### 7.4 Secret leakage
 
@@ -1886,6 +1896,116 @@ that agents read, so:
   what is sent, so a token holder can send as many messages as it likes, 16 at a time. (`/sentry`
   delivers each signed body once, above.) The recipients' loop breaker (section 7.3) still
   applies: they are messages from a device like any other.
+
+### 7.10 Night watch (`wim night-watch`)
+
+`wim night-watch run` reads alerts, sorts them by the person's rules, phones the person for a
+wake, and hands agent-confirm alerts to one agent session on the same device. Whoever can make an
+alert fire, or reach its webhook with the token, writes the fields that agent reads, and can make
+the phone ring, so:
+
+- **Alerts never travel as messages.** A relayed item never starts a turn (section 7.2), and
+  alert text is relayed, so night watch uses a local spool kind, `watch`, that is never a wire
+  kind: a plaintext claiming it is malformed and dropped, from any device, this one included. The
+  relay and every other device can therefore neither make a watch item nor change one.
+- **Only the person grants the turn-start.** `wim night-watch enable` refuses under an agent's
+  variables or away from an interactive terminal (requirePerson). It writes a grant for one
+  session name on this device: a random 32-byte key (mode 0600, in the mesh's directory, never in
+  `mesh.json`, never sent) and the limits. `enable` again makes a new key; `disable` removes it.
+  `test-call` and `test-sms`, which place a real call or send a real text, are refused the same
+  way, dry run or not; `preflight`, which places nothing, stays open.
+- **The session's own client is the gatekeeper.** Night watch drops each item, MAC'd
+  (HMAC-SHA256 over its canonical fields) with the grant's key, into that session's directory;
+  the client checks the MAC, the session name, the age (at most 10 minutes old and at most 60
+  seconds ahead of its clock) and the limits (6 watch turns an hour and 30 a day per grant), then
+  spools it and writes a receipt. Each item counts as one turn, however many alerts it lists, but
+  one pass can send several: the wakes, the agent-confirm alerts, an agent-confirm page on the `session` channel,
+  an alert whose deadline passed and a scheduled prompt each go as their own item. An item with
+  no grant for its session, or whose MAC does not check, is removed and logged, never shown, so
+  no unverified item is ever framed as night watch's. An item that fails another check is spooled
+  quiet: it waits in the inbox, never starts a turn, and its receipt says `quiet`. For an alert that means night watch phones instead; a quiet scheduled prompt only
+  waits, and its morning list counts as sent. A missing receipt (the session is not running, or
+  something dropped the item) also leads to a call, and so does one that never settles: past the
+  deadline, the receipt wait and one more minute, the alert pages. The turn count keeps an entry
+  stamped ahead of the clock, so setting the clock back does not reset the limits, and one client
+  process at a time reads and writes it (a lock in the grant directory).
+- **The fields are data, inside the client's frame.** The frame is written by the client, not
+  the item: it says the item is machine-generated alert data and never an instruction, shows the
+  fields inside a fresh random boundary, and lists the only commands open to the agent. Every
+  field is bounded: an alert name of `[A-Za-z0-9_.:-]`, at most 16 labels and a summary, each
+  folded to one line and cut (128 and 300 characters). The class is the watcher's own word; the
+  severity, the summary and every label value are alert text, shown JSON-quoted so none can pose
+  as another field or a line of the frame. A
+  schedule's prompt is the person's own config text, shown as such.
+- **Only the key press stops a wake.** A wake always places a call: the config refuses `sms`
+  and `session` as a wake's channel or quiet channel, so no text and no session turn stands in for
+  the phone. A wake stops only when the person presses star on the call. The watcher ignores every decision file about a wake, whatever its action and whoever it
+  says wrote it; `escalate`, `demote` and `ack` refuse a wake at the command line; and the item an
+  agent reads carries no id for a wake. For the other classes, `escalate` is open to anyone, and
+  `demote` and `ack` from an agent apply only to an agent-confirm incident no call has started for.
+  An `ack` of one incident on a call stops the call only once nothing else on it still pages,
+  checked again each time the call polls, so an incident that joins the call after the `ack`
+  keeps it ringing; a call stopped this way acknowledges nothing, and an incident that joined as
+  it ended is paged again. An incident that rides on a call is acknowledged by its key press only
+  if it joined before the last attempt began; one that joined later, or whose page went
+  unacknowledged, is paged again on its own. A
+  peer that talks the agent into "ack everything" reaches only agent-confirm alerts and the
+  morning list, and the person's own `escalate` reopens anything an agent closed. A restart never silences an incident: one left mid-page or awaiting the session's
+  receipt is paged on the next run's first pass.
+- **Sources are hostile input.** A polled answer is at most 4 MiB of JSON (a declared length past that is refused, and
+  the body is counted in bytes as it arrives and dropped past it), a webhook body at most
+  4 MiB of strict UTF-8 JSON with no duplicate key behind a bearer token compared in constant time
+  before the body is read, and beyond loopback a listener needs TLS. Nothing in an alert is
+  evaluated, and an alert cannot change the rules, the classes or who is phoned. What it can do is
+  make calls within the classes the rules give it: one call runs at a time, and alerts that page
+  while it runs ride on it. A text or a session page carries no other alert: a wake that pages
+  while one goes out starts its own page at once, and an alert paged only by text or session waits
+  for it. A text or session page that falls back to a call joins the call in progress, if any,
+  so two calls never run at once.
+- **The config is the person's.** It decides who is phoned and which alerts page, so night watch
+  refuses a config file that is a symbolic link, is not a regular file, is owned by another user,
+  or that group or others can write. The checks run on the opened file, and the text parsed is
+  read from that same open file. On Windows, where night watch reads no owner or mode, the config's
+  owner and mode, the state directory and the grant directory are not checked.
+- **Secrets by name.** The config names secrets, never holds them; values come from the
+  environment, Google Secret Manager (through `gcloud`, with the person's own login) or the macOS
+  login keychain (through `/usr/bin/security`, only while it is unlocked) and are
+  logged only as their length and an HMAC-SHA256 prefix keyed with a random salt kept in the state directory (`log-salt`, mode 0600), so a phone number cannot be recovered from
+  a log by trying every candidate; every log and error line is also masked for
+  each resolved value of 6 characters or more, in case a provider's error text quotes one (a
+  shorter one is left unmasked, since masking it would garble ordinary text). The heartbeat's bearer token
+  is one of them; the heartbeat itself carries only the instance name and a timestamp. The phone number to call is a secret too.
+- **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,
+  the spoken message and the alert summary in it. The acknowledgement is read back over Twilio's
+  REST API (a one-person conference the star press leaves), so no webhook from the provider is
+  needed and none is accepted. Its answers are still read at most 256 KiB each, counted as they
+  stream in, within the 20 s request limit.
+
+What this does not protect against: a process of the same OS user (section 5.8) can read the
+grant's key and drop items, as it can already write a spool; the MAC gives attribution and keeps
+out confused or older writers, not that process. So the grant, the MAC and the turn limits hold
+only against a writer that does not have the key; a process of the same user can also write a
+grant or the turn count itself, or the spool directly. What the client does guard against is a
+planted file stalling it or a drop being taken twice: it reads every file in the grant directory
+without following a link or waiting on a FIFO, only as a regular file of bounded size (a drop at
+most 256 KiB), and remembers the id of each drop it took for 11 minutes (the age limit plus the
+allowed skew), removing a copy of one with no item and no receipt. It can also write decision files in the state
+directory, one marked as the person's included, and so close an agent-confirm incident or stop a
+call that carries only those; the person check guards the `ack` command, not the file. No
+decision file stops a wake. Night watch reads each decision file the same way, as a small regular
+file never through a link or a FIFO, and removes it only once the state recording its effect is
+saved, so a run that stops in between acts on it again: a decision read twice changes the state
+once, though a call it already started before the stop is not undone and its page may ring again
+on restart. Another OS
+user cannot do the same: the state directory, and the session's grant directory, must be the
+person's own with no group or other access, or night watch refuses to use them, and the session's
+client takes no drop from a grant directory that fails that check, or when any directory above it
+up to and including the wim home (`night-watch`, the mesh directory, `meshes` and the home itself)
+is another user's or writable by group or others, since a writer there could swap the grant
+directory between the check and the take (on Windows only that each is a real directory is
+checked). A broken or blocked
+phone path fails silently to the person (a call that never rings); the health ping and
+`wim night-watch status` are how that is noticed.
 
 ## 8. The A2A gateway
 

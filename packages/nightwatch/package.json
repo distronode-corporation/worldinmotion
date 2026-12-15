@@ -1,0 +1,22 @@
+{
+  "name": "@worldinmotion/nightwatch",
+  "version": "1.2.1",
+  "description": "wim night-watch: alert-driven wake calls, texts and agent-confirmed escalation for worldinmotion",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {
+    "@worldinmotion/alerts": "1.2.1",
+    "@worldinmotion/protocol": "1.2.1",
+    "zod": "4.6.7"
+  }
+}

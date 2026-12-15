@@ -41,5 +41,8 @@
   // CI senders (WIM_CI, SPEC section 18) stay off unless you add "WIM_CI": "1" to vars.
   // The guardrails (WIM_MAX_MESHES, WIM_IDLE_MESH_DAYS, WIM_BLOB_BYTES_*) and WIM_OFFER are vars
   // too; unset, there is no cap, no expiry and the protocol's limits (see README.md).
-  "observability": { "enabled": false }
+  "observability": { "enabled": false },
+  // Uploads the Worker's source maps with each deploy, so an exception's stack in the dashboard
+  // and in `wrangler tail` points at src/*.ts lines, not the bundle.
+  "upload_source_maps": true
 }

@@ -102,7 +102,7 @@ The full documentation is in [docs/](docs/README.md):
   [Forgetting sessions](docs/forget.md),
   [Connecting other agents](docs/peers.md), the [Claude Code plugin](plugins/claude-code/README.md)
   and the [VS Code extension](packages/vscode/README.md).
-- **Features:** [Alerts](docs/alerts.md), [CI](docs/ci.md), [`wim bot`](packages/bot/README.md),
+- **Features:** [Alerts](docs/alerts.md), [Night watch](docs/night-watch.md), [CI](docs/ci.md), [`wim bot`](packages/bot/README.md),
   [`wim a2a`](packages/a2a/README.md), [`wim agent`](packages/agent/README.md).
 - **Relays:** [hosted or your own](docs/relays.md), [Docker](docs/docker.md).
 - **Security:** [in plain words](docs/security.md), [SECURITY-MODEL.md](SECURITY-MODEL.md),

@@ -17,6 +17,7 @@ Packages are written against it; change it here first.
 | `packages/ci` | `wim ci`: watches GitLab and GitHub pipelines and deployments with a read-only token and posts state changes into a room |
 | `packages/a2a` | `wim a2a`: a gateway between the mesh and Agent2Agent (A2A) agents, in both directions |
 | `packages/alerts` | `wim alerts`: receives Alertmanager, Grafana and Sentry alert webhooks on a local port and delivers each alert or alert group to a session or room as a relayed message |
+| `packages/nightwatch` | `wim night-watch`: polls or receives alerts, sorts them by rules, phones the person (Twilio) for a wake, and hands agent-confirm alerts to a session on the same device through the local `watch` turn-start |
 | `packages/vscode` | the VS Code extension: the mesh, rooms, leases, held messages and live activity, through `wim events` ([events.md](events.md)) |
 | `plugins/claude-code` | the Claude Code plugin: a mod, `.mcp.json` running the client from npm (`npx -y worldinmotion@<version> mcp --kind claude-code`, pinned to the release), a skill |
 
@@ -616,7 +617,8 @@ receipt from it arrives.
   address names, and `quiet: true` when it may not start a turn (that device is not trusted, is
   paused, or is past the breaker's limits; SECURITY-MODEL section 7.3): a quiet notice waits for
   `inbox`, `wait` or a running turn. So does the notice that a watch lapsed or was refused. Only a
-  message, task, result or file, or a notice with `watched`, and none with `quiet`, may start a
+  message, task, result or file, a night watch `watch` item, or a notice with `watched`, and none
+  with `quiet`, may start a
   turn: the plugin, like `wim hook`, treats every other item (a notice from an older client, a kind
   it does not know or none) as quiet, as it does a relayed item: appended
   to a running turn, otherwise listed in its pane (under quiet notices), never submitted; any
@@ -738,5 +740,11 @@ carries each agent's ACP command (`gemini --acp`, `agy acp`, `agent acp`, `copil
   each alert or alert group as one relayed message to a session or room;
   `wim alerts test` sends a synthetic pair through it. See
   [`packages/alerts`](../packages/alerts/README.md) and SECURITY-MODEL.md section 7.9.
+- **Night watch:** `wim night-watch run` polls Prometheus or a JSON API, or receives Alertmanager
+  and Grafana webhooks, sorts each alert by label rules, phones the person through Twilio for a
+  wake (press star to acknowledge), and hands agent-confirm alerts to one session on the same
+  device as a local `watch` spool item (never a wire kind), MAC'd with a key from the person's
+  `wim night-watch enable`. That session's client checks and rate-limits it, then may start a
+  turn. See [docs/night-watch.md](night-watch.md) and SECURITY-MODEL.md section 7.10.
 - **A2A gateway:** `wim a2a` exposes mesh peers as Agent2Agent agents on a local port (agent cards
   and JSON-RPC `message/send`), and relays A2A tasks as `task` messages.

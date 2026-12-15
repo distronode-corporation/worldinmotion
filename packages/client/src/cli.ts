@@ -11,10 +11,11 @@ import { runGateway } from "./run-a2a.ts";
 import { loadConfig as loadGatewayConfig } from "@worldinmotion/a2a";
 import { loadConfig as loadBotConfig, runBot } from "@worldinmotion/bot";
 import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, requireTlsBeyondLoopback, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
+import { abortableSleep, nightWatch, NIGHT_WATCH_USAGE, watchDir, type LocalSession, type RunProgram } from "@worldinmotion/nightwatch";
 import { loadConfig as loadCiConfig, runCi } from "@worldinmotion/ci";
 import { b64u, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
-import { basename, join as pathJoin } from "node:path";
+import { basename, join as pathJoin, resolve as pathResolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { admitPending, createMesh, decideJoin, deleteMesh, forgetMesh, issueInvite, joinMesh, promoteDevice, recoverMesh, revokeDevice, rotateRecovery, type JoinPrompt } from "./admin.ts";
 import { Invites, PendingJoins, sameCode } from "./joins.ts";
@@ -43,7 +44,7 @@ import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys } from "./session.ts";
 import type { SpoolItem } from "./spool.ts";
 import { LIMITS } from "@worldinmotion/protocol";
-import { agentEnv, canConfirm, canShowSecret, confirmTyped, fetchHeldCode, holdForShow, notAPerson, personOnly, requirePerson, showPaths, SHOW_WINDOW_MINUTES, type ShowKind } from "./secretout.ts";
+import { agentEnv, canConfirm, cannotConfirm, canShowSecret, confirmTyped, fetchHeldCode, holdForShow, notAPerson, personOnly, requirePerson, showPaths, SHOW_WINDOW_MINUTES, type ShowKind } from "./secretout.ts";
 import { checkDialable, Link, UNKNOWN_MESH, WireError, wsDialer, type Dialer } from "./wire.ts";
 import { describeInfo, fetchRelayInfo } from "./relayinfo.ts";
 import { resolveInvite } from "./shortcode.ts";
@@ -144,10 +145,10 @@ export type CliIO = {
 
 type Args = { positional: string[]; flags: Map<string, string | true> };
 
-const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "probe"]);
+const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"]);
+const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -173,6 +174,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
   alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"],
+  "night-watch": ["dry-run", "attempts", "summary", "once", "json", "alerts", "launchd", "systemd"],
   recover: ["relay", "tls", "revoke", "name"],
   recovery: ["wait"],
   signer: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase"],
@@ -212,11 +214,25 @@ export function parseArgs(argv: readonly string[]): Args {
     if (eq !== -1 && BOOLEAN_FLAGS.has(name)) throw new SetupError(`--${name} takes no value`);
     if (eq !== -1) flags.set(name, a.slice(eq + 1));
     else if (!VALUE_FLAGS.has(name)) flags.set(name, true);
-    else if (i + 1 < argv.length && !(OPTIONAL_VALUE_FLAGS.has(name) && argv[i + 1]!.startsWith("--"))) flags.set(name, argv[++i]!);
+    // A missing value is never taken from the flag after it (`--summary --dry-run` is not a summary),
+    // nor from -h or the -- terminator: such a value is given as --name=value.
+    else if (i + 1 < argv.length && !boundary(argv[i + 1]!, OPTIONAL_VALUE_FLAGS.has(name))) flags.set(name, argv[++i]!);
     else if (OPTIONAL_VALUE_FLAGS.has(name)) flags.set(name, true);
-    else throw new SetupError(`--${name} needs a value`);
+    else throw new SetupError(`--${name} needs a value${i + 1 < argv.length ? ` (to give one that starts with -, write --${name}=<value>)` : ""}`);
   }
   return { positional, flags };
+}
+
+/**
+ * Whether the argument after a value flag ends it rather than being its value: -h, the --
+ * terminator, a flag this CLI knows (`--name` or `--name=value`), or, after a flag whose value is
+ * optional, anything that starts with --.
+ */
+function boundary(a: string, optional: boolean): boolean {
+  if (a === "-h" || a === "--") return true;
+  if (!a.startsWith("--")) return false;
+  const name = a.slice(2).split("=")[0]!;
+  return optional || BOOLEAN_FLAGS.has(name) || VALUE_FLAGS.has(name);
 }
 
 /** The first flag `command` does not take, as an error line with the closest one it does take. */
@@ -284,6 +300,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
   wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
   wim alerts test [--url http://${DEFAULT_LISTEN}] [--token-env WIM_ALERTS_TOKEN]
+  ${NIGHT_WATCH_USAGE}
   wim recover <code> --relay <url> [--tls <pin>] [--revoke <name,...>]
   wim recovery show [--wait] | wim recovery rotate
   wim status | wim doctor
@@ -299,7 +316,7 @@ Common: --mesh <id> (or WIM_MESH) when this device is in more than one mesh.`;
 export const SHORT_USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI agent sessions
 
 Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, send, wait-idle, ping, watch, held,
-history, mcp, hook, run, bot, ci, alerts, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
+history, mcp, hook, run, bot, ci, alerts, night-watch, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
 crash-reports, legacy-boxes, test, signer, agent.
 Run \`wim help\` for all of them, or \`wim help <command>\` for one.`;
 
@@ -647,6 +664,8 @@ export async function main(argv: readonly string[], env: Record<string, string |
         return await service(ctx, command);
       case "alerts":
         return await alerts(ctx);
+      case "night-watch":
+        return await nightWatchCommand(ctx);
       case "recover":
         return await recover(ctx);
       case "recovery":
@@ -2733,6 +2752,56 @@ async function alertsTest(ctx: Ctx): Promise<number> {
   for (const line of result.lines) ctx.io.out(sanitizeForDisplay(line));
   ctx.io.out("A recipient sees them only if its device delivers relayed text from this device; wim held list on that device shows any it holds.");
   return result.ok ? 0 : 1;
+}
+
+/** A program runner for when this process was given none: every program reads as not installed. */
+const NO_PROGRAMS: RunProgram = () => Promise.reject(new Error("no program runner"));
+
+/** `wim night-watch` (docs/night-watch.md): the watcher, its decisions and grant, and the phone path on its own. */
+async function nightWatchCommand(ctx: Ctx): Promise<number> {
+  const attempts = flag(ctx.args, "attempts");
+  const summary = flag(ctx.args, "summary");
+  const alerts = flag(ctx.args, "alerts");
+  const mesh = flag(ctx.args, "mesh") ?? ctx.env["WIM_MESH"];
+  const on = (name: string): boolean => ctx.args.flags.get(name) === true;
+  // The grant directory of a session on this device: per session name, in the mesh's directory.
+  const local = async (address: string): Promise<LocalSession> => {
+    const { device, files } = await ctx.mesh();
+    const at = address.indexOf("@");
+    if (address.slice(at + 1) !== device.name) return { problem: `is not a session on this device (${device.name})` };
+    return { dir: watchDir(files.dir, address.slice(0, at)), name: address.slice(0, at) };
+  };
+  // What the provider and the config say is shown with controls made visible, like every error.
+  return await nightWatch(
+    ctx.args.positional,
+    {
+      dryRun: on("dry-run"),
+      once: on("once"),
+      json: on("json"),
+      launchd: on("launchd"),
+      systemd: on("systemd"),
+      ...(attempts === undefined ? {} : { attempts }),
+      ...(summary === undefined ? {} : { summary }),
+      ...(alerts === undefined ? {} : { alerts }),
+    },
+    {
+      env: ctx.env,
+      out: (line) => ctx.io.out(sanitizeForDisplay(line)),
+      err: (line) => ctx.io.err(sanitizeForDisplay(line)),
+      fetch: ctx.io.fetch,
+      now: ctx.io.now,
+      sleep: abortableSleep(ctx.io.signal),
+      run: ctx.io.programs?.run ?? NO_PROGRAMS,
+      readFile: (path) => fs.readFile(pathResolve(ctx.io.cwd, path), "utf8"),
+      signal: ctx.io.signal,
+      absolute: (path) => pathResolve(ctx.io.cwd, path),
+      notPerson: () => cannotConfirm(ctx.env, ctx.io),
+      local,
+      home: ctx.io.homedir,
+      ...(ctx.io.programs === undefined ? {} : { wimArgv: ctx.io.programs.wim }),
+      ...(mesh === undefined || mesh === "" ? {} : { mesh }),
+    },
+  );
 }
 
 async function recover(ctx: Ctx): Promise<number> {

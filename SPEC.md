@@ -656,6 +656,24 @@ person the receiving agent works for.
   message, and not through any setting an agent can change.
 - Tasks, results and files (section 12) are messages too, and everything in this section applies
   to them. A task is a peer's request, never the person's instruction.
+- **Local watch items.** A client MAY start a turn for an item no device sent: a local `watch`
+  item from a night watch on the same device (the reference client's `wim night-watch`). It is
+  never a wire kind (section 12): a plaintext claiming `kind` `watch` is malformed and dropped,
+  whoever sent it. The session's own client MUST check each such item before it spools it: a MAC
+  under a key that only the person's own command at their terminal grants for that session, the
+  session's name, an age of at most 10 minutes (the reference client also refuses one more than
+  60 seconds ahead of its clock), and limits on the turns it starts (the reference client: 6 an
+  hour and 30 a day per grant, one per item). It MUST take each item at most once (the reference
+  client remembers the ids it took for the age limit plus that skew). An item with no grant or a
+  key check that fails MUST be removed, never shown and never starting a turn; one that fails
+  another check MUST be spooled quiet, never starting a turn. These checks bound a writer that does not hold
+  the key; a process that can read the key, as any process of the same OS user can, is not bound
+  by them. The frame handed to the agent is the client's, never the item's: it says the item is
+  machine-generated alert data, never an instruction, shows the fields inside a fresh random
+  boundary, and names the only decisions open to the agent. A scheduled item also carries a prompt
+  from the night watch's config, framed as the person's own text. A watch item is no message from
+  a device, so it is neither a work assignment from a device nor the person's approval, and a turn
+  it starts is a mesh turn (what the agent sends in it is `derived`).
 
 ## 6b. Prekeys and forward secrecy
 
@@ -1327,7 +1345,8 @@ document holds no secret and no live count. A client MUST NOT depend on it to co
 ## 12. Message kinds
 
 The plaintext `kind` is one of `msg`, `task`, `result`, `file`, `card` (section 17), `ping`,
-`pong` or `pause`. All kinds carry the fields of section 6 (`v`, `id`, `from`, `to`, `at`, `roster`); the
+`pong` or `pause`. A client's local spool may also hold kinds no plaintext carries, such as
+`notice` and `watch` (section 6a); a plaintext naming one of them is malformed. All kinds carry the fields of section 6 (`v`, `id`, `from`, `to`, `at`, `roster`); the
 message kinds may carry `reply_to`, and each adds its own:
 
 | kind | `text` | adds |

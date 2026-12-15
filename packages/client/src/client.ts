@@ -58,10 +58,11 @@ import {
   type SendResult,
   type SentFrame,
 } from "@worldinmotion/protocol";
+import { grantDirProblem, takeDrops, watchDir, type Taken } from "@worldinmotion/nightwatch";
 import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Breaker, pauseNotice, pauseNoticeForAgent, pauseRule, releasedNotice, clock, type Pause } from "./breaker.ts";
 import { cardFor, sameCard } from "./cards.ts";
 import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciLabel, CiParked, ciPauseNotices, fetchJwks, jtiKey, noticeId } from "./cireceive.ts";
@@ -578,6 +579,8 @@ export class MeshSession extends EventEmitter {
   private delivering: Promise<void> = Promise.resolve();
   private ticker: NodeJS.Timeout | undefined;
   private ticking = false;
+  /** Why this session's night watch grant directory was last refused, so it is logged once. */
+  private watchRefused: string | undefined;
   private sentPresence: string | undefined;
   private askWaiters = new Map<string, (p: Plaintext & { kind: "result" }, from: string, framed: { rendered: string; informs?: true }) => void>();
   private myCard: Card | undefined;
@@ -2374,11 +2377,38 @@ export class MeshSession extends EventEmitter {
       if (this.link !== undefined) await this.sendCiRules(this.link);
       await this.retryCiParked();
       this.flushCiDrops();
+      await this.takeWatchDrops();
     } catch (error) {
       this.log(`wim: housekeeping: ${(error as Error).message}`);
     } finally {
       this.ticking = false;
     }
+  }
+
+  /**
+   * Night watch drops for this session's name (SPEC section 6a): verified against the person's
+   * grant, then spooled as `watch` items, quiet when they fail a check. No device sent them, so no
+   * receipt goes back over the mesh; night watch reads the one its drop directory gets.
+   */
+  private async takeWatchDrops(): Promise<void> {
+    const name = this.address.slice(0, this.address.indexOf("@"));
+    const spool = async (t: Taken): Promise<void> => {
+      // A watch item is no work assignment (SPEC section 6a), so reading it starts the derived window.
+      await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true, ...(t.quiet ? { quiet: true as const } : {}) }, undefined);
+    };
+    const dir = watchDir(this.o.mesh.dir, name);
+    // A grant directory another user could write vouches for nothing: its drops are left, and the
+    // refusal is logged once, not on every pass.
+    // Checked up to the wim home (the mesh directory is `<home>/meshes/<mesh>`), so no directory
+    // above the grant is left that another user could write.
+    const problem = await grantDirProblem(dir, dirname(dirname(this.o.mesh.dir)), process.getuid?.());
+    if (problem !== undefined) {
+      if (this.watchRefused !== problem) this.log(`wim: night watch: the grant directory ${dir} is refused: ${problem}; its drops are not taken`);
+      this.watchRefused = problem;
+      return;
+    }
+    this.watchRefused = undefined;
+    for (const line of await takeDrops(dir, name, this.now(), spool)) this.log(line);
   }
 
   private async readPresence(): Promise<void> {

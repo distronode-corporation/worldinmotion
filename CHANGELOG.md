@@ -15,6 +15,63 @@ body line with a bracket.
 
 ### Added
 
+- **Night watch** (`wim night-watch`, a new package, `@worldinmotion/nightwatch`): your agents keep
+  the night watch. It polls Prometheus (`/api/v1/alerts`) or any JSON API, or receives
+  Alertmanager and Grafana webhooks, sorts each alert by Prometheus-style label rules into wake,
+  agent-confirm, morning or ignore, and phones you (a call you acknowledge by pressing star, with
+  answering machine detection, redials and a final text) only when it matters. An agent-confirm
+  alert goes to an agent session on the same machine first, which may escalate, demote or
+  acknowledge it before its deadline. Only the key press on the call stops a wake: no decision,
+  from an agent or from the command line, applies to one. The state directory must be yours alone
+  (`chmod 700`, not a link), or night watch refuses to use it, and secrets are logged by length
+  and an HMAC prefix under a random per-install salt (`log-salt` in it), never a plain hash.
+  Hardening before release: a webhook token needs at least 16 printable characters, as for
+  `wim alerts`; a polled answer is refused past 4 MiB as it arrives; an alert whose session
+  receipt never comes pages after its deadline and a grace; an alert that needs a call never
+  rides on a page that only texts; a wake's channel must place a call (`call` or `both`); an
+  alert that joins a call after its last attempt began, or one that went unacknowledged, is paged
+  again on its own, and each attempt names every alert still on the call; an escalated alert
+  keeps the wake channel; a webhook source that drops alerts at its cap pages a wake; regular
+  expressions are refused when their shape can backtrack past a bound, nest past 32 groups or
+  leave a parenthesis unbalanced; the agent's frame quotes severity and summary; a session
+  takes each watch item once and reads its grant files only as small plain files; Twilio's
+  answers are read with a bound; `units --mesh` keeps the mesh in the printed service,
+  refusing anything that is not a mesh id or that holds a control or invisible character;
+  `test-call` and `test-sms` run only for a person at a terminal, like `enable`; the config must
+  be a plain file you own and only you can write (on Windows, owner and mode are not checked),
+  checked on the open file it is read from; a session's grant directory is checked like the state
+  directory; a dry run writes no state, takes no decision file and sends no health ping; sources
+  are polled at once; the turn count survives a clock set back; a value flag never takes the
+  flag after it as its value (`--summary --dry-run` and `--summary -h` are refused); a stopping run starts no new text
+  or call; a session page settles only the alerts it listed; a late answer from a page or a
+  confirmation that a later one took over changes nothing, and such a page never calls for, or
+  joins to a call, an incident it no longer holds; only the alerts a confirmation listed
+  wait for a decision, and the rest page; an answer cut short by the 500-alert cap clears nothing;
+  a source's own down alert is never confused with a polled alert of the same name (a state file
+  from a pre-release build keeps such an alert under its old key, so a source still down across
+  the upgrade may page once more); a webhook
+  source forgets stale alerts before it counts its cap; one unreadable decision file no longer
+  costs the decisions taken before it; decision files are read as small plain files (never
+  through a link or a FIFO) and removed only once the state recording their effect is saved, and
+  one read twice changes the state once (a person's escalate is known by its file, not by a clock
+  time); one that cannot be read is reported and the rest still apply; a polled source's answer cut at the cap raises
+  `NightWatchSourceOverCapacity` as a wake, as a webhook source at its cap does; a required alert
+  is matched by its name as read; an incident still being paged is never forgotten as stale; and a
+  session takes no drop from a grant directory another user could write, or when another user
+  could write any directory above it up to and including the wim home. Also: quiet hours, a
+  daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
+  its always-firing required alert) as its own alert,
+  a health ping, a heartbeat pushed to an OTLP/HTTP JSON metrics endpoint so a dead or wedged
+  watcher is noticed, `status`, `check --alerts`, printed launchd and systemd units (never installed),
+  and `preflight`, `test-call` and `test-sms` to prove the phone path first. Twilio is the first
+  provider; secrets are named in the config, never held in it, and come from the environment,
+  Google Secret Manager or the macOS login keychain. See `docs/night-watch.md`.
+- **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
+  a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
+  session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own
+  client checks it (MAC, age, at most 6 turns an hour and 30 a day) and frames it as data. The
+  Claude Code plugin, `wim hook` and channel pushes start a turn for it; one the grant does not
+  vouch for is removed, never shown, and one that fails another check is spooled quiet.
 - **Read receipts for direct messages.** A recipient's client now sends a `read` receipt once a
   direct message's text was put in front of its agent (the `inbox` or `wait` tool returned it, or
   the Claude Code plugin handed it into a turn), once per message and after `delivered`. History,
@@ -45,6 +102,8 @@ body line with a bracket.
 
 ### Changed
 
+- **The Cloudflare relay uploads its source maps** (`upload_source_maps` in `wrangler.jsonc`), so
+  a Worker exception's stack points at the TypeScript source.
 - **`wim ping` output**: rows now read `answered`, `silent` or `unknown` with a reason, as
   `wim peers --probe` does, instead of `pong in`, `no pong in` and `offline, not pinged`; the
   word "offline" no longer appears. `--timeout` takes 1s to 30s; a bare number is milliseconds,
