@@ -20,6 +20,7 @@ import {
   openOf,
   parseConfig,
   parseState,
+  repeatsKey,
   setChannel,
   setFinalSms,
   setQuietHours,
@@ -30,6 +31,7 @@ import {
 } from "../src/nightwatch/model.ts";
 import { lastLine, MAX_OUTPUT, systemStopperDeps, treeStopper, type Stopper, type StopperDeps, MAX_SECRET_SOURCES, PREFLIGHT_MARGIN_MS, PREFLIGHT_REQUESTS, PREFLIGHT_SECRETS, preflightTimeoutMs, PROVIDER_REQUEST_MS, RUN_TIMEOUT_MS, runCapture, SECRET_READ_MS } from "../src/nightwatch/run.ts";
 import type { SpawnFn } from "../src/process.ts";
+import { hasDuplicateKeys } from "@worldinmotion/protocol";
 import { NOW as T, rawIncident, stateText } from "./helpers.ts";
 
 const inc = (over: Partial<NwIncident> = {}): NwIncident => ({ id: "0123456789", key: "k", class: "agent-confirm", status: "confirming", name: "A", source: "prom", severity: "", summary: "", firing: false, firstSeen: 0, lastSeen: 0, ...over });
@@ -175,6 +177,15 @@ describe("the status view's reading", () => {
     expect(decisionsFor(inc({ status: "paged", firing: true }))).toEqual(["ack", "escalate"]);
     expect(decisionsFor(inc({ status: "paged", firing: false }))).toEqual([]);
   });
+
+  it("offers Escalate alone for one the watcher closed that still fires: an ack or demote would only be logged as done", () => {
+    for (const status of ["acked", "demoted", "listed", "ignored"]) {
+      expect(decisionsFor(inc({ status, firing: true })), status).toEqual(["escalate"]);
+      // Still counted open, as status counts it.
+      expect(isOpen(inc({ status, firing: true }))).toBe(true);
+    }
+    expect(decisionsFor(inc({ status: "confirming", firing: true }))).toEqual(["ack", "demote", "escalate"]);
+  });
 });
 
 describe("the settings editor's edits", () => {
@@ -209,6 +220,36 @@ describe("the settings editor's edits", () => {
   it("refuses a config that is not an object", () => {
     expect(() => configObject("[]")).toThrow("not a JSON object");
     expect(() => configObject("{")).toThrow(SyntaxError);
+  });
+
+  it("refuses a config that repeats a key, which JSON.parse would quietly read as the last one", () => {
+    expect(() => configObject('{"session":{"to":"a@x"},"session":{"to":"b@x"}}')).toThrow("the config has a key twice");
+    expect(() => configObject('{"phone":{"call":{"finalSms":true,"finalSms":false}}}')).toThrow("the config has a key twice");
+    expect(configObject('{"a":{"x":1},"b":{"x":1}}')).toEqual({ a: { x: 1 }, b: { x: 1 } });
+  });
+
+  it("finds a repeated key as the protocol's hasDuplicateKeys does, escapes and nesting included", () => {
+    const texts = [
+      "{}",
+      "[]",
+      '"a"',
+      '{"a":1,"b":2}',
+      '{"a":1,"a":2}',
+      '{"a":1,"\\u0061":2}',
+      '{"a\\"b":1,"a\\"b":2}',
+      '{"a":"a","b":"a"}',
+      '{"a":[{"x":1},{"x":1}]}',
+      '{"a":[{"x":1,"x":2}]}',
+      '{"a":{"b":1},"c":{"b":1}}',
+      '{"a":{"b":1},"a":{"b":1}}',
+      '[{"k":1},{"k":2}]',
+      '[{"k":1,"k":2}]',
+      '{"s":"{\\"k\\":1,\\"k\\":2}"}',
+      '{"a":["a","a"],"b":1}',
+      '{ "a" : 1 , "b" : { "a" : 2 } , "a" : 3 }',
+    ];
+    for (const t of texts) expect(repeatsKey(t), t).toBe(hasDuplicateKeys(t));
+    expect(texts.filter((t) => repeatsKey(t)).length).toBe(7);
   });
 });
 
@@ -269,7 +310,7 @@ describe("running a background command", () => {
     child.stdin.emit("error", new Error("EPIPE"));
   });
 
-  it("keeps at most MAX_OUTPUT bytes of a stream", async () => {
+  it("keeps at most MAX_OUTPUT bytes of a stream, and says when stdout ran past it", async () => {
     const child = new FakeChild();
     const done = runCapture(cmd, (() => child) as unknown as SpawnFn, LEADER);
     child.stdout.emit("data", Buffer.alloc(MAX_OUTPUT - 1, "a"));
@@ -278,11 +319,77 @@ describe("running a background command", () => {
     const r = await done;
     expect(r.stdout.length).toBe(MAX_OUTPUT);
     expect(r.stdout.endsWith("ab")).toBe(true);
+    expect(r.truncated).toBe(true);
+    // Exactly MAX_OUTPUT, or a long stderr, is not a cut stdout.
+    const exact = new FakeChild();
+    const whole = runCapture(cmd, (() => exact) as unknown as SpawnFn, LEADER);
+    exact.stdout.emit("data", Buffer.alloc(MAX_OUTPUT, "a"));
+    exact.stderr.emit("data", Buffer.alloc(MAX_OUTPUT + 1, "e"));
+    exact.emit("close", 0);
+    expect(await whole).not.toHaveProperty("truncated");
+    // Nor is it lost when the command is given up on.
+    const hung = new FakeChild();
+    hung.ends = "never";
+    const given = runCapture(cmd, (() => hung) as unknown as SpawnFn, LEADER, 5, 5);
+    hung.stdout.emit("data", Buffer.alloc(MAX_OUTPUT + 1, "a"));
+    expect((await given).truncated).toBe(true);
+  });
+
+  it("keeps the end of a long stderr, where the reason is, and does not call stdout cut for it", async () => {
+    const child = new FakeChild();
+    const done = runCapture(cmd, (() => child) as unknown as SpawnFn, LEADER);
+    // Past twice the limit, so the running trim happens too.
+    child.stderr.emit("data", Buffer.alloc(2 * MAX_OUTPUT + 10, "e"));
+    child.stderr.emit("data", Buffer.from("\nthe real reason\n"));
+    child.emit("close", 1);
+    const r = await done;
+    expect(lastLine(r)).toBe("the real reason");
+    expect(r.stderr.length).toBe(MAX_OUTPUT);
+    expect(r).not.toHaveProperty("truncated");
+  });
+
+  it("keeps a split character a command given up on left unfinished, as a replacement character", async () => {
+    const hung = new FakeChild();
+    hung.ends = "never";
+    const given = runCapture(cmd, (() => hung) as unknown as SpawnFn, LEADER, 5, 5);
+    const e = Buffer.from("é");
+    hung.stdout.emit("data", Buffer.concat([Buffer.from("out "), e.subarray(0, 1)]));
+    hung.stderr.emit("data", Buffer.concat([Buffer.from("err "), e.subarray(0, 1)]));
+    const r = await given;
+    expect(r.stdout).toBe("out \ufffd");
+    expect(r.stderr).toBe("err \ufffd\nthe command did not end after 0.01 s and was killed");
+  });
+
+  it("reads a command stopped at its limit as not finished, even when it then exits 0", async () => {
+    const wrapper = new FakeChild();
+    const stop: Stopper = { detached: false, term: (c) => void setImmediate(() => (c as unknown as FakeChild).emit("close", 0, null)), kill: () => undefined };
+    const done = runCapture(cmd, (() => wrapper) as unknown as SpawnFn, stop, 5, 5);
+    wrapper.stderr.emit("data", Buffer.from("reading secret"));
+    const r = await done;
+    expect(r).toEqual({ code: null, stdout: "", stderr: "reading secret\nthe command did not end within 0.005 s and was stopped" });
+    expect(lastLine(r)).toBe("the command did not end within 0.005 s and was stopped");
+    // One that ends before its limit keeps its own code.
+    const quick = new FakeChild();
+    const ok = runCapture(cmd, (() => quick) as unknown as SpawnFn, stop, 60_000, 5);
+    quick.emit("close", 0, null);
+    expect(await ok).toEqual({ code: 0, stdout: "", stderr: "" });
+  });
+
+  it("still kills a process group after the grace when its leader closed first, but no tree by a pid that is gone (#323)", async () => {
+    const calls: string[] = [];
+    const stopper = (detached: boolean): Stopper => ({ detached, term: (c) => (calls.push(`term ${String(detached)}`), void setImmediate(() => (c as unknown as FakeChild).emit("close", null, "SIGTERM"))), kill: () => void calls.push(`kill ${String(detached)}`) });
+    for (const detached of [true, false]) {
+      const leader = new FakeChild();
+      expect((await runCapture(cmd, (() => leader) as unknown as SpawnFn, stopper(detached), 5, 20)).code).toBeNull();
+      // The grace has not run yet when the result comes back; give it time to.
+      await new Promise((f) => setTimeout(f, 60));
+    }
+    expect(calls).toEqual(["term true", "kill true", "term false"]);
   });
 
   it("kills a command that runs past its time", async () => {
     const child = new FakeChild();
-    const r = await runCapture(cmd, (() => child) as unknown as SpawnFn, LEADER, 5);
+    const r = await runCapture(cmd, (() => child) as unknown as SpawnFn, LEADER, 5, 5);
     expect([r.code, child.killed]).toEqual([null, [undefined]]);
   });
 
@@ -441,10 +548,17 @@ describe("stopping a command's whole tree (#323)", () => {
     // A shell that starts a long helper, says its pid, and waits on it: the shape of a client
     // waiting on gcloud.
     const shell = { cmd: "/bin/sh", args: ["-c", "sleep 60 & echo $!; wait"], env: process.env, cwd: "/" };
-    const r = await runCapture(shell, spawn as unknown as SpawnFn, stop, 300, 2000);
-    expect(r.code).toBeNull();
-    const helper = Number(r.stdout.trim());
-    expect(helper).toBeGreaterThan(0);
+    // The limit is the test's own: the stop waits until the shell has said its helper's pid, so a
+    // slow start cannot stop the shell before the helper exists. Setting up has a limit of its own.
+    let ready!: (pid: number) => void;
+    const started = new Promise<number>((f) => (ready = f));
+    const watched = ((...a: Parameters<typeof spawn>) => {
+      const c = (spawn as (...x: unknown[]) => import("node:child_process").ChildProcess)(...a);
+      c.stdout!.once("data", (b: Buffer) => ready(Number(b.toString().trim())));
+      return c;
+    }) as unknown as SpawnFn;
+    const setup = setTimeout(() => ready(0), 20_000);
+    const afterReady: Stopper = { detached: stop.detached, term: (c) => void started.then(() => stop.term(c)), kill: (c) => void started.then(() => stop.kill(c)) };
     const alive = (pid: number): boolean => {
       try {
         process.kill(pid, 0);
@@ -453,10 +567,22 @@ describe("stopping a command's whole tree (#323)", () => {
         return false;
       }
     };
-    // A dead child may linger as a zombie until reaped by init; give it a moment.
-    for (let i = 0; i < 50 && alive(helper); i++) await new Promise((f) => setTimeout(f, 20));
-    expect(alive(helper)).toBe(false);
-  });
+    let helper = 0;
+    try {
+      const r = await runCapture(shell, watched, afterReady, 1, 2000);
+      helper = await started;
+      expect(helper).toBeGreaterThan(0);
+      expect(r.code).toBeNull();
+      expect(Number(r.stdout.trim())).toBe(helper);
+      // A dead child may linger as a zombie until reaped by init; give it a moment.
+      for (let i = 0; i < 50 && alive(helper); i++) await new Promise((f) => setTimeout(f, 20));
+      expect(alive(helper)).toBe(false);
+    } finally {
+      clearTimeout(setup);
+      // Whatever the outcome, the helper does not outlive the test.
+      if (helper > 0 && alive(helper)) process.kill(helper, "SIGKILL");
+    }
+  }, 30_000);
 });
 
 describe("snoozes", () => {

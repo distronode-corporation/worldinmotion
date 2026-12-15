@@ -87,17 +87,28 @@ view reads nothing. Its controls run the `wim night-watch` command of this windo
   they printed to the **worldinmotion night watch** output, and say the outcome.
 - **Place a Test Call...**, **Send a Test SMS...**, **Enable Agent Turns...** and **Disable Agent
   Turns...** first ask in a modal (Escape or closing it does nothing; the test call and SMS also
-  offer a dry run), then open a terminal running the command. These are person-only commands: wim
-  checks in that terminal that a person is asking (an interactive terminal and no agent's
-  variables), and refuses otherwise. The terminal stays open with the exit code until you press
+  offer a dry run), then open a terminal running the command. The test call, test SMS and enable
+  are person-only commands: wim checks in that terminal that a person is asking (an interactive
+  terminal and no agent's variables), and refuses otherwise. Disable only withdraws the grant, so
+  wim runs it for anyone; the view still asks first. Enable and Disable read the session from the
+  config when they ask, name it in the question, and pass it to wim as `--session`, so a config
+  that names another session by the time wim loads it changes nothing (a config that names none
+  is not asked about). The terminal stays open with the exit code until you press
   Enter (under `/bin/sh`, or Windows PowerShell on Windows), and a message says the outcome when
   it closes, with the exit code when the command failed. On Windows an action whose arguments
   Windows cannot pass on exactly (a NUL character, say), or a `worldinmotion.wimPath` that is a
-  `.cmd` or `.bat` file other than npm's `wim.cmd` shim, is refused with the reason instead.
+  `.cmd` or `.bat` file, is refused with the reason instead. The one exception is npm's `wim.cmd`
+  shim (by that file name, as a full path or a bare `wim.cmd` found on `PATH`) with the
+  `node_modules\worldinmotion\wim.mjs` it wraps beside it: that script runs instead.
 - On an open **agent-confirm** incident, **Acknowledge**, **Demote to the Morning List** and
   **Escalate (Call Me Now)** ask in a modal, then run `wim night-watch ack|demote|escalate` in a
-  terminal, so wim records the decision as yours. Demote is offered only until a call starts (the
-  watcher refuses it after that: acknowledge instead).
+  terminal, where wim records the decision as yours, or as an agent's when its check finds agent
+  variables or no interactive terminal (the watcher then applies only what an agent may decide: an
+  agent's escalate does not reopen a closed incident). The watcher acts on it at its next pass if
+  the incident still allows it then; the watcher log says what it did. Demote is offered only until
+  a call starts (the watcher refuses it after that: acknowledge instead), and an incident the
+  watcher already closed that still fires offers Escalate alone (an acknowledge or demote would do
+  nothing).
 - **Pause...** (in the view's menu) holds new pages for a length or until a time: it asks in a
   modal, then runs `wim night-watch pause` in a terminal. While a pause is in force the view shows
   **Paused until** with a **Resume** button, which runs `wim night-watch resume` in the
@@ -160,7 +171,7 @@ Commands, in the editor and explorer context menus and the command palette:
 | Show Client Log / Restart Client | The client's log lines, and a fresh start. |
 | Show Activity / Refresh | Opens the Activity view; reads the mesh again. |
 | Night Watch: Choose Config... / Refresh / Check Config / Run Preflight | Points the Night Watch view at a config, reads it again, or runs `wim night-watch check` or `preflight` in the background. |
-| Night Watch: Place a Test Call... / Send a Test SMS... / Enable Agent Turns... / Disable Agent Turns... | Asks first, then runs the person-only `wim night-watch` command in a terminal. |
+| Night Watch: Place a Test Call... / Send a Test SMS... / Enable Agent Turns... / Disable Agent Turns... | Asks first, then runs the `wim night-watch` command in a terminal (all but disable are person-only). |
 | Night Watch: Edit Settings... / Show Watcher Log | The settings editor (each change saved only once `wim night-watch check` passes), and the service's log. |
 | Night Watch: Pause... / Resume | Asks first, then holds new pages in a terminal; Resume ends the pause in the background. |
 | Snooze... / Unsnooze | On an open agent-confirm incident: holds that alert's new pages (asks first, in a terminal), or ends the snooze (in the background). Never offered for a wake. |
@@ -274,7 +285,7 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
 | Setting | Default | |
 |---|---|---|
 | `worldinmotion.sessionName` | `vscode` | The session name on the mesh: lowercase letters, digits and hyphens, up to 32. Peers reach it as `<name>@<device>`. |
-| `worldinmotion.wimPath` | (empty) | Another `wim` client to run instead of the bundled one. A `.mjs`, `.cjs` or `.js` path runs on VS Code's Node; so does npm's `wim.cmd` on Windows, as the `node_modules\worldinmotion\wim.mjs` it wraps beside it; anything else runs as an executable, without a shell. |
+| `worldinmotion.wimPath` | (empty) | Another `wim` client to run instead of the bundled one. A `.mjs`, `.cjs` or `.js` path runs on VS Code's Node; so does npm's `wim.cmd` on Windows (that file name only, as a full path or found on `PATH`), as the `node_modules\worldinmotion\wim.mjs` it wraps beside it; anything else runs as an executable, without a shell. |
 | `worldinmotion.notifyOnMessage` | `true` | A notification when a message arrives for this window's session. |
 | `worldinmotion.notifyForClaudeTabs` | `false` | Also a notification when a message arrives for any Claude Code session on this device, naming the tab it went to (`<folder>@<device>`). Needs `notifyOnMessage`. |
 | `worldinmotion.hideOfflineAfterDays` | `7` | The Mesh view leaves out an offline session not seen for more than this many days (0 lists every one). Nothing is deleted. |

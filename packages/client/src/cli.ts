@@ -11,7 +11,7 @@ import { runGateway } from "./run-a2a.ts";
 import { loadConfig as loadGatewayConfig } from "@worldinmotion/a2a";
 import { loadConfig as loadBotConfig, runBot } from "@worldinmotion/bot";
 import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, requireTlsBeyondLoopback, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
-import { abortableSleep, nightWatch, NIGHT_WATCH_USAGE, watchDir, type LocalSession, type RunProgram } from "@worldinmotion/nightwatch";
+import { abortableSleep, nightWatch, NIGHT_WATCH_USAGE, realServiceSystem, watchDir, type LocalSession, type RunProgram, type ServiceSystem } from "@worldinmotion/nightwatch";
 import { loadConfig as loadCiConfig, runCi } from "@worldinmotion/ci";
 import { b64u, deviceIdFromSignPub, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
@@ -55,6 +55,7 @@ import { agentRoute, signerRenamed, WORKER_USAGE, workerCommand } from "./worker
 import type { DoctorDeps } from "@worldinmotion/agent";
 import { RECOVERY_TITLE, runSetup, STORED_PROMPT, type ToolRun } from "./setup.ts";
 import { ACP_AGENTS, acpAgent, findLaunch, onPath, setupAgents, whichPath } from "./agentsetup.ts";
+import { serviceWim } from "./servicewim.ts";
 import { delay, runHosted, startAcpAgent, type AgentProcess } from "./run.ts";
 import { npxSetup, type Relaunch } from "./npxsetup.ts";
 import { allRules, loadCiRules, pinRule, readCiRulesFile, signedBase, updateCiRules, writeSignedChange, type CiPins, type CiRule } from "./cirules.ts";
@@ -119,6 +120,8 @@ export type CliIO = {
   workerDoctor?: Partial<DoctorDeps>;
   /** Where `wim agent init --kit` looks for the deployment kit (tests). */
   workerKit?: readonly string[];
+  /** Replaces the service manager and files `wim night-watch service` uses (tests). */
+  nightWatchService?: ServiceSystem;
   /** HTTP for `wim ci`, `wim a2a` and crash reports. */
   fetch: typeof fetch;
   /**
@@ -148,7 +151,7 @@ type Args = { positional: string[]; flags: Map<string, string | true> };
 const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "until", "for"]);
+const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -174,7 +177,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
   alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"],
-  "night-watch": ["dry-run", "attempts", "summary", "once", "json", "alerts", "launchd", "systemd", "until", "for"],
+  "night-watch": ["dry-run", "attempts", "summary", "once", "json", "alerts", "launchd", "systemd", "session", "wim", "until", "for"],
   recover: ["relay", "tls", "revoke", "name"],
   recovery: ["wait"],
   signer: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase"],
@@ -2793,6 +2796,8 @@ async function nightWatchCommand(ctx: Ctx): Promise<number> {
   const attempts = flag(ctx.args, "attempts");
   const summary = flag(ctx.args, "summary");
   const alerts = flag(ctx.args, "alerts");
+  const session = flag(ctx.args, "session");
+  const wim = flag(ctx.args, "wim");
   const until = flag(ctx.args, "until");
   const forLength = flag(ctx.args, "for");
   const mesh = flag(ctx.args, "mesh") ?? ctx.env["WIM_MESH"];
@@ -2816,6 +2821,8 @@ async function nightWatchCommand(ctx: Ctx): Promise<number> {
       ...(attempts === undefined ? {} : { attempts }),
       ...(summary === undefined ? {} : { summary }),
       ...(alerts === undefined ? {} : { alerts }),
+      ...(session === undefined ? {} : { session }),
+      ...(wim === undefined ? {} : { wim }),
       ...(until === undefined ? {} : { until }),
       ...(forLength === undefined ? {} : { for: forLength }),
     },
@@ -2835,6 +2842,13 @@ async function nightWatchCommand(ctx: Ctx): Promise<number> {
       home: ctx.io.homedir,
       ...(ctx.io.programs === undefined ? {} : { wimArgv: ctx.io.programs.wim }),
       ...(mesh === undefined || mesh === "" ? {} : { mesh }),
+      // `service install` writes a standalone wim into the service, never VS Code's runtime.
+      launch: (w) => serviceWim(w, { platform: ctx.io.platform, env: ctx.env, running: ctx.io.programs?.wim, electron: process.versions.electron !== undefined }),
+      service: ctx.io.nightWatchService ?? realServiceSystem(ctx.io.platform, ctx.io.uid, ctx.io.programs?.run ?? NO_PROGRAMS),
+      prompt: ctx.io.prompt,
+      // A service starts without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME
+      // (Windows gives a task the person's APPDATA), so it uses the default home.
+      wimHomes: { now: ctx.home.root, service: homeChoice({ APPDATA: ctx.env["APPDATA"] }, ctx.io.platform, ctx.io.homedir).root },
     },
   );
 }

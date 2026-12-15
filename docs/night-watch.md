@@ -19,7 +19,7 @@ wim night-watch check <config.json> [--alerts <file.json>]   validate the config
 wim night-watch preflight <config.json>                      resolve the secrets, check the numbers; no call
 wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]   (person only)
 wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]                  (person only)
-wim night-watch enable <config.json>                         let night watch start turns in the session (person only)
+wim night-watch enable <config.json> [--session <name@device>]   let night watch start turns in the session (person only)
 wim night-watch run <config.json> [--once] [--dry-run]       the watcher
 wim night-watch status <config.json> [--json]                sources, open incidents, the last page
 wim night-watch escalate|demote|ack <config.json> <id>       decide an incident
@@ -27,8 +27,11 @@ wim night-watch pause <config.json> --for <length>|--until <HH:MM>   hold new pa
 wim night-watch resume <config.json>                         end the pause
 wim night-watch snooze <config.json> <id> --for <length>     hold one alert's new pages for a while (person only)
 wim night-watch unsnooze <config.json> <id>                  end the snooze
-wim night-watch disable <config.json>                        withdraw the turn-start
+wim night-watch disable <config.json> [--session <name@device>]  withdraw the turn-start
 wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs
+wim night-watch service install <config.json> [--dry-run] [--wim <path>]   install it as your own service (person only)
+wim night-watch service uninstall [--dry-run]                remove exactly what install made (person only)
+wim night-watch service status [--json]                      is it installed, running, and are its paths still there
 ```
 
 `status --json` prints the state file as the watcher keeps it; when that file does not parse it
@@ -54,8 +57,10 @@ state directory's lock, 130 interrupted.
    own terminal run `wim night-watch enable <config>`. Only a person can: it refuses under an
    agent's variables or without a terminal.
 4. Run `wim night-watch run <config> --once --dry-run` to see one pass with every page logged
-   instead of placed, then `wim night-watch units <config> --launchd` (macOS) or `--systemd`
-   (Linux) and install the printed service yourself. Night watch never installs or starts one.
+   instead of placed, then `wim night-watch service install <config> --dry-run` to see the service
+   it would install, and `wim night-watch service install <config>` in your own terminal to
+   install it ([Run it as a service](#run-it-as-a-service)). If you would rather install it
+   yourself, `wim night-watch units <config> --launchd` (macOS) or `--systemd` (Linux) prints one.
    The service does not inherit what you exported in your shell: with an `env` source, set the
    variables in the service itself (`EnvironmentVariables` in the plist, `Environment=` or
    `EnvironmentFile=` in the unit), or use a source the service can read (on macOS `keychain`;
@@ -359,9 +364,14 @@ directly.
 The worldinmotion extension's **Night Watch** view shows the same status (the watcher, each
 source, the open incidents by class, the last page and the recent history) for the config you
 choose, and runs `check` and `preflight` for you. The person-only commands (`test-call`,
-`test-sms`, `enable`, `disable`, `pause`) and the decisions and snooze on an agent-confirm
-incident run in a terminal the view opens after asking, so the person check above applies
-unchanged; resume and unsnooze run in the background. A wake is
+`test-sms`, `enable`, `pause`), `disable`, and the decisions and snooze on an agent-confirm
+incident run in a terminal the view opens after asking; resume and unsnooze only page sooner, so
+they run in the background. There the person-only commands refuse an agent as they do
+anywhere, and a decision is recorded as the person's, or as an agent's when the check says it is
+not the person (the watcher then applies only what an agent may decide). `disable` withdraws the
+grant for anyone; the view asks first all the same. Enable and disable name, in the view's
+question, the session the config names at that moment, and pass it as `--session`: if the config
+the command loads names another session by then, it changes nothing and says so. A wake is
 shown read-only: answer the call and press star. Its settings editor saves a change to quiet
 hours, the wake and agent-confirm channels, or whether an unanswered call ends with a text only
 once `check` accepts it. See
@@ -439,6 +449,65 @@ one), so it does not need the token.
 - A page by text in the daytime is not repeated by a call when quiet hours begin.
 - The run lock decides that its holder is gone by its process id only; after a reboot a reused pid
   can make a new `run` refuse with exit 3 until the stale `run.lock` is removed.
+
+## Run it as a service
+
+`wim night-watch service install <config>` makes the watcher a service of your own user, started
+now and at each log in, restarted when it exits. It never needs root or an administrator:
+
+| | what it writes | how it is started |
+|---|---|---|
+| macOS | a launch agent, `~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist`, logging to `~/Library/Logs/wim-night-watch.log` | `launchctl bootstrap gui/<your uid>` |
+| Linux | a systemd user unit, `~/.config/systemd/user/wim-night-watch.service` (`journalctl --user -u wim-night-watch.service`) | `systemctl --user daemon-reload`, `enable`, `restart` |
+| Windows | a scheduled task, `worldinmotion night watch (<user>@<domain>)`, or `(<user>)` without a `USERDOMAIN` (task names are machine-wide, so each person's is their own), at your log on, as you, with least privilege (not a Windows service, which needs an administrator) | `schtasks /Create /XML`, then `/Run`; its output is in the console window it opens |
+
+- **Preview first.** `--dry-run` prints every file in full and every command, in order, and
+  changes nothing; any session, an agent's included, may run it. Without it, install and
+  uninstall run only for a person at a terminal (the check `enable` makes), show the same preview
+  and go on only after a typed `y`.
+- **The service runs a standalone wim**, by absolute paths it records: a Node.js binary and the
+  `wim.mjs` of an npm install (`npm install --global worldinmotion`), a Homebrew install (by its
+  `opt` path, which survives `brew upgrade`) or the release file. With `--wim <path>` you name it
+  (a `wim.mjs`, or the `wim` command npm installed); otherwise it is this wim, or the `wim` on
+  `PATH`. It is refused when it is not a file, the VS Code extension's own copy (its directory
+  changes at each extension update), npx's cache (which npm prunes), or, on Windows, a batch
+  file: only npm's `wim.cmd` shim (in any case) is followed, to the
+  `node_modules\worldinmotion\wim.mjs` beside it, and the task runs `node.exe` with that file,
+  never `cmd.exe`. VS Code's runtime is never used: under VS Code, Node.js comes from `PATH`.
+- **The config must work from anywhere.** The service does not start in your directory, so the
+  config's `stateDir` must be absolute (or `~`, or start with `~/`), and so must a webhook
+  source's TLS files (on Windows with their drive, `C:\...`, or a `\\server\share` path: a
+  path such as `\certs\c.pem` is on whichever drive the task starts on). After the `y` the state directory is made and checked as `run` checks it,
+  so a directory the watcher would refuse at every start fails the install before anything is
+  written. The service also starts without your shell's `WIM_HOME`, `CLAUDE_CONFIG_DIR` and
+  `XDG_CONFIG_HOME` (the installed systemd unit unsets them, should the user manager have them), so it
+  uses the default wim state directory: a config that names a session
+  is refused when this wim uses another one (the session's grant is there); run `wim night-watch
+  run` under your own service manager with those set instead.
+- **No shell, anywhere.** Each program is run by its absolute path (`/bin/launchctl`,
+  `/usr/bin/systemctl` or `/bin/systemctl`, `schtasks.exe` in System32) with a list of
+  arguments. Each file is escaped for what reads it: XML in the plist, systemd's quoting (`\`,
+  `"`, `%` and `$` escaped) in the unit, and on Windows each argument quoted as Node reads its
+  command line, inside the task's XML. A path with a line break, a control or invisible
+  character is refused, as `units` refuses it, and on Windows so is a `%`, which Task Scheduler
+  expands with no escape.
+- **Uninstall removes exactly what install made**: the service stopped and unregistered, then its
+  file (the launch agent's log stays). Each file and task install writes carries a mark with the
+  command it runs; uninstall refuses one without it (a unit you saved from `units`, say) rather
+  than remove it, and says there is nothing to remove when nothing is installed, so it can run
+  twice. Install replaces only its own earlier copy. Only install writes the mark, so a file
+  with the mark whose record of the command no longer reads (edited since) still counts as
+  install's: status says the record does not read, and uninstall can remove it. When the service
+  manager has the service loaded but not from the file install puts there (loaded from another
+  file, which launchd's `path` or systemd's `FragmentPath` names, or the file removed since),
+  install and uninstall both refuse and leave it to you.
+  On macOS a loaded agent is booted out before its file is removed, and a failure stops there.
+- **Status** says whether it is installed, what the service manager says of it, the command it
+  runs, and whether that Node.js and `wim.mjs` are still there: after a Node.js upgrade or a move
+  of wim, run `service install` again. It does not say whether the watcher passes; `wim
+  night-watch status <config>` does.
+- A systemd user service runs while you are logged in. To keep it running after you log out,
+  `loginctl enable-linger` is yours to decide; install does not run it.
 
 ## Status, logs and the service
 

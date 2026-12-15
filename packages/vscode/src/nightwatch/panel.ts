@@ -16,7 +16,7 @@
 //   config only once `night-watch check` accepts it, and otherwise leaves the config as it was.
 
 import { randomBytes } from "node:crypto";
-import { basename, dirname, join, posix } from "node:path";
+import { basename, dirname, join, posix, win32 } from "node:path";
 import * as vscode from "vscode";
 import { noIcons, notice, oneLine, stamp, visible } from "../display.ts";
 import {
@@ -46,7 +46,7 @@ import {
   type NwIncident,
   type NwState,
 } from "./model.ts";
-import { lastLine, preflightTimeoutMs, type RunResult } from "./run.ts";
+import { lastLine, MAX_OUTPUT, preflightTimeoutMs, type RunResult } from "./run.ts";
 
 export const VIEW = "worldinmotion.nightWatch";
 /** The context key the view's welcome content reads: whether a config is chosen. */
@@ -78,8 +78,37 @@ export type Files = {
   remove(path: string): Promise<void>;
 };
 
+/** What writeNewFile needs of the file system: an exclusive open, and a removal. */
+export type NewFileOps = {
+  open(path: string, flags: string, mode: number): Promise<{ writeFile(text: string): Promise<void>; close(): Promise<void> }>;
+  remove(path: string): Promise<void>;
+};
+
+/**
+ * Files.writeNew on a real file system: creates `path` for this user only, failing if it exists.
+ * A write or close that fails part way (a full disk, a file size limit) removes the file it
+ * created, so a refused edit leaves nothing beside the config; the first error is the one thrown.
+ */
+export async function writeNewFile(path: string, text: string, fs: NewFileOps): Promise<void> {
+  const h = await fs.open(path, "wx", 0o600);
+  let failed: { error: unknown } | undefined;
+  try {
+    await h.writeFile(text);
+  } catch (e) {
+    failed = { error: e };
+  }
+  try {
+    await h.close();
+  } catch (e) {
+    failed ??= { error: e };
+  }
+  if (failed === undefined) return;
+  await fs.remove(path).catch(() => undefined);
+  throw failed.error;
+}
+
 export type PanelDeps = {
-  /** The config path setting (`""`: none chosen). */
+  /** The config path setting (`""`: none chosen); a relative one is read from `home`, as the CLI runs there. */
   configPath(): string;
   setConfigPath(path: string): Thenable<void>;
   /** Runs `wim night-watch <args>` in the background, within `timeoutMs` (RUN_TIMEOUT_MS when left out). */
@@ -127,6 +156,10 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   config: NwConfig | undefined;
   /** Why there is no state to show, when there is none. */
   problem: string | undefined;
+  /** The config path the shown config and state were read from: a decision or a grant uses it only while it is still the chosen one. */
+  private from: string | undefined;
+  /** The settings editor's saves, one at a time, so each one's check that the config is unchanged holds until it replaces it. */
+  private saving: Promise<unknown> = Promise.resolve();
 
   constructor(d: PanelDeps) {
     this.d = d;
@@ -171,29 +204,59 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     return reading;
   }
 
-  private async read(): Promise<void> {
+  /** The view hid: a read queued behind the running one is dropped; the view reads again when it shows. */
+  hidden(): void {
+    this.again = false;
+  }
+
+  /** The chosen config path, `""` when none is; a relative one is resolved from the home directory, where the CLI runs, so the view and the CLI read the same file. */
+  private configPath(): string {
     const path = this.d.configPath();
+    if (path === "") return path;
+    // On Windows only a path with a drive, or a UNC path, is kept as it is: one rooted at a
+    // separator but naming no drive is on the drive of the CLI's working directory, the home
+    // directory, not the extension host's.
+    if (this.d.platform === "win32") return /^([a-zA-Z]:[\\/]|[\\/]{2})/.test(path) ? path : win32.resolve(this.d.home, path);
+    return posix.isAbsolute(path) ? path : posix.resolve(this.d.home, path);
+  }
+
+  private async read(): Promise<void> {
+    const path = this.configPath();
     await vscode.commands.executeCommand("setContext", CONFIGURED, path !== "");
     if (path === "") {
-      this.state = this.config = this.problem = undefined;
+      this.state = this.config = this.problem = this.from = undefined;
       this.redraw();
       return;
     }
     let text: string | undefined;
+    let problem: string | undefined;
     try {
       text = await this.d.files.readFile(path);
     } catch (e) {
-      this.problem = `Cannot read the config ${path}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`;
+      problem = `Cannot read the config ${path}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`;
     }
-    this.config = text === undefined ? undefined : parseConfig(text);
-    if (text !== undefined && this.config === undefined) this.problem = `The config ${path} is not a JSON object: run worldinmotion: Night Watch: Check Config.`;
+    const config = text === undefined ? undefined : parseConfig(text);
+    if (text !== undefined && config === undefined) problem = `The config ${path} is not a JSON object: run worldinmotion: Night Watch: Check Config.`;
     // A config that went unreadable after a good read leaves nothing of that read to show.
-    if (this.config === undefined) this.state = undefined;
-    else {
+    let state: NwState | undefined;
+    if (config !== undefined) {
       const r = await this.d.run(["status", path, "--json"]);
-      this.state = r.code === 0 ? parseState(r.stdout) : undefined;
-      this.problem = r.code !== 0 ? lastLine(r) : this.state === undefined ? "wim night-watch status printed no state this extension reads; is worldinmotion.wimPath an older wim?" : this.state.problem;
+      state = r.code === 0 && r.truncated !== true ? parseState(r.stdout) : undefined;
+      problem =
+        r.code !== 0
+          ? lastLine(r)
+          : r.truncated === true
+            ? `wim night-watch status printed more than the ${MAX_OUTPUT / 1024 / 1024} MiB this view reads: run it in a terminal`
+            : state === undefined
+              ? "wim night-watch status printed no state this extension reads; is worldinmotion.wimPath an older wim?"
+              : state.problem;
     }
+    // The config, its state and the path they came from change together: until this read ends,
+    // the view shows the last one whole.
+    this.config = config;
+    this.state = state;
+    this.problem = problem;
+    this.from = path;
     this.redraw();
   }
 
@@ -312,11 +375,13 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     item.description = noIcons(`${i.status}${i.firing ? ", firing" : ""}${until === undefined ? "" : `, until ${stamp(until)}`}${snoozed === undefined ? "" : `, snoozed until ${stamp(snoozed)}`}`);
     item.iconPath = new vscode.ThemeIcon(i.class === "wake" ? "bell-dot" : i.class === "agent-confirm" ? "question" : "clock");
     // A wake has no decision to offer: its context value matches no menu entry. Once a call has
-    // started, an agent-confirm incident's value drops Demote from its menu (package.json); its
-    // suffix offers Snooze or Unsnooze.
+    // started, an agent-confirm incident's value drops Demote from its menu (package.json).
+    // One the watcher closed that still fires offers Escalate alone. An open agent-confirm
+    // incident's suffix offers Snooze or Unsnooze.
     const offered = decisionsFor(i);
-    const hold = offered.length === 0 ? "" : snoozed !== undefined ? ".unsnooze" : snoozable(this.state!, i) ? ".snooze" : "";
-    item.contextValue = `${offered.includes("demote") ? "nwIncident.confirm" : offered.length > 0 ? "nwIncident.called" : i.class === "wake" ? "nwIncident.wake" : "nwIncident"}${hold}`;
+    const kind = offered.includes("demote") ? "nwIncident.confirm" : offered.includes("ack") ? "nwIncident.called" : offered.length > 0 ? "nwIncident.closed" : i.class === "wake" ? "nwIncident.wake" : "nwIncident";
+    const hold = !offered.includes("ack") ? "" : snoozed !== undefined ? ".unsnooze" : snoozable(this.state!, i) ? ".snooze" : "";
+    item.contextValue = `${kind}${hold}`;
     item.tooltip = noIcons(
       [
         `${i.id}, ${i.class}, ${i.status}${i.by === undefined ? "" : ` by ${visible(i.by)}`}`,
@@ -337,7 +402,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
 
   /** The config path, or undefined after saying how to choose one. */
   private configOrAsk(): string | undefined {
-    const path = this.d.configPath();
+    const path = this.configPath();
     if (path === "") void vscode.window.showWarningMessage("worldinmotion: choose the night watch config first (worldinmotion: Night Watch: Choose Config...).");
     return path === "" ? undefined : path;
   }
@@ -390,15 +455,18 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     this.terminals.set(t, pending);
   }
 
-  /** VS Code's onDidCloseTerminal: a terminal the panel opened ended. Closed before its command ended: nothing is said. */
-  terminalClosed(t: vscode.Terminal): void {
+  /**
+   * VS Code's onDidCloseTerminal: a terminal the panel opened ended. Closed before its command
+   * ended: nothing is said. A hidden view is not read: it reads when it shows again.
+   */
+  terminalClosed(t: vscode.Terminal, visible: boolean): void {
     const p = this.terminals.get(t);
     if (p === undefined) return;
     this.terminals.delete(t);
     const code = t.exitStatus?.code;
     if (code === 0) void vscode.window.showInformationMessage(notice(`worldinmotion: ${p.done}`));
     else if (code !== undefined) void vscode.window.showWarningMessage(notice(`worldinmotion: ${p.what} did not complete (exit code ${code}); its terminal said why.`));
-    this.refresh().catch((e: Error) => this.d.log(`could not read the night watch status: ${e.message}`));
+    if (visible) this.refresh().catch((e: Error) => this.d.log(`could not read the night watch status: ${e.message}`));
   }
 
   /** Night Watch: Place a Test Call... / Send a Test SMS...: the phone rings for real unless the person picks the dry run. */
@@ -431,7 +499,11 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   async grant(on: boolean): Promise<void> {
     const path = this.configOrAsk();
     if (path === undefined) return;
-    const session = this.config?.session ?? "the session the config names";
+    // The session the config names now is the one the person confirms, and the CLI is told it: if
+    // the config it loads names another by then, it changes nothing. None named, nothing asked.
+    const text = await this.d.files.readFile(path).catch(() => undefined);
+    const session = text === undefined ? undefined : parseConfig(text)?.session;
+    if (session === undefined) return void vscode.window.showWarningMessage("worldinmotion: the night watch config names no session (session.to), or could not be read: nothing was asked or changed.");
     const button = on ? "Enable" : "Disable";
     const choice = await vscode.window.showWarningMessage(
       on ? `Let night watch start agent turns in ${visible(session)}?` : `Stop night watch starting agent turns in ${visible(session)}?`,
@@ -444,24 +516,34 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
       ...harmlessFirst(NOT_NOW, { title: button }),
     );
     if (choice?.title !== button) return;
+    // Another config chosen while the modal was open: the answer was about the one it named.
+    if (this.configPath() !== path) return void vscode.window.showWarningMessage("worldinmotion: the night watch config changed while the command asked: run it again.");
     const action = on ? "enable" : "disable";
-    this.openTerminal(`worldinmotion night watch ${action}`, [action, path], { what: `night watch ${action}`, done: on ? `night watch may now start turns in ${session}.` : `night watch can no longer start turns in ${session}.` });
+    this.openTerminal(`worldinmotion night watch ${action}`, [action, path, `--session=${session}`], {
+      what: `night watch ${action}`,
+      done: on ? `night watch may now start turns in ${session}.` : `night watch can no longer start turns in ${session}.`,
+    });
   }
 
   /** Acknowledge, Demote or Escalate on an agent-confirm incident's row; nothing for a wake. */
   async decide(action: "ack" | "demote" | "escalate", arg: unknown): Promise<void> {
     const node = this.ours(arg);
     const i: NwIncident | undefined = node === undefined ? undefined : this.state?.incidents.find((x) => x.id === node.id);
-    const path = this.d.configPath();
+    const path = this.configPath();
     if (i === undefined || path === "" || !decisionsFor(i).includes(action)) return;
+    // The row came from the config the view last read: a decision goes to that config only.
+    const moved = (): boolean => this.from !== path || this.configPath() !== path;
+    const say = (): void => void vscode.window.showWarningMessage("worldinmotion: the night watch config changed since the view was read: refresh it and choose the incident again.");
+    if (moved()) return say();
     const what = { ack: ["Acknowledge", "It is closed as handled."], demote: ["Demote", "It moves to the morning list."], escalate: ["Escalate", "Your phone is called now, as for a wake."] }[action];
     const choice = await vscode.window.showWarningMessage(
       `${what[0]} night watch incident ${i.id} (${visible(oneLine(i.name, 80))})?`,
-      { modal: true, detail: `${what[1]} It runs in a terminal, so wim records it as yours; the running watcher applies it within one pass.` },
+      { modal: true, detail: `${what[1]} It runs in a terminal, where wim records it as yours, or as an agent's when its check finds you are not the one asking. The running watcher acts on it at its next pass, if the incident still allows it then: its log says what it did.` },
       ...harmlessFirst(LEAVE_IT, { title: what[0]! }),
     );
     if (choice?.title !== what[0]) return;
-    this.openTerminal(`worldinmotion night watch ${action}`, [action, path, i.id], { what: `the ${action} of ${i.id}`, done: `the ${action} of ${i.id} was recorded; the watcher applies it within one pass.` });
+    if (moved()) return say();
+    this.openTerminal(`worldinmotion night watch ${action}`, [action, path, i.id], { what: `the ${action} of ${i.id}`, done: `the ${action} of ${i.id} was recorded; the watcher log says whether it applied.` });
   }
 
   /** Night Watch: Pause...: new pages wait for a length or until a time; person only, in a terminal. */
@@ -555,9 +637,11 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
   async editSettings(): Promise<void> {
     const path = this.configOrAsk();
     if (path === undefined) return;
+    let text: string;
     let obj: Record<string, unknown>;
     try {
-      obj = configObject(await this.d.files.readFile(path));
+      text = await this.d.files.readFile(path);
+      obj = configObject(text);
     } catch (e) {
       void vscode.window.showErrorMessage(notice(`worldinmotion: cannot edit the night watch config: ${(e as Error).message}. Open it and fix it, then run Check Config.`));
       return;
@@ -579,7 +663,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
       return;
     }
     const edit = picked.key === "quiet" ? this.editQuiet(obj) : picked.key === "finalSms" ? Promise.resolve((setFinalSms(obj, !now.finalSms), true)) : this.editChannel(obj, picked.key as EditableClass);
-    if (await edit) await this.save(path, `${JSON.stringify(obj, null, 2)}\n`);
+    if (await edit) await this.save(path, `${JSON.stringify(obj, null, 2)}\n`, text);
   }
 
   private async editQuiet(obj: Record<string, unknown>): Promise<boolean> {
@@ -611,9 +695,11 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
 
   /**
    * Writes `text` to a private file beside the config, runs `night-watch check` on it, and only
-   * when it passes moves it over the config. A refused edit leaves the config as it was.
+   * when it passes, and the config still reads as `base` (the text the edit was made from), moves
+   * it over the config. A refused edit, or a config saved elsewhere meanwhile, leaves the config as
+   * it was.
    */
-  async save(path: string, text: string): Promise<boolean> {
+  async save(path: string, text: string, base: string): Promise<boolean> {
     const tmp = join(dirname(path), `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`);
     try {
       await this.d.files.writeNew(tmp, text);
@@ -629,16 +715,29 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
       void vscode.window.showErrorMessage(notice(`worldinmotion: the night watch config was not changed: night-watch check refused the edit: ${lastLine(r)}`), "Show Output").then((c) => c === "Show Output" && this.d.channel.show(true));
       return false;
     }
-    try {
-      await this.d.files.rename(tmp, path);
-    } catch (e) {
+    const turn = this.saving.then(() => this.replace(tmp, path, base));
+    this.saving = turn;
+    const failed = await turn;
+    if (failed !== undefined) {
       await this.d.files.remove(tmp).catch(() => undefined);
-      void vscode.window.showErrorMessage(notice(`worldinmotion: the night watch config was not changed: ${(e as Error).message}`));
+      void vscode.window.showErrorMessage(notice(`worldinmotion: the night watch config was not changed: ${failed}`));
       return false;
     }
     void vscode.window.showInformationMessage("worldinmotion: the night watch config passed night-watch check and was saved. A running watcher reads it only when it starts: restart its service to apply it.");
     await this.refresh();
     return true;
+  }
+
+  /** Moves the checked edit over the config if the config still reads as `base`; why not, if not. Never rejects. */
+  private async replace(tmp: string, path: string, base: string): Promise<string | undefined> {
+    const now = await this.d.files.readFile(path).catch(() => undefined);
+    if (now !== base) return "it was changed elsewhere after the editor read it: open Edit Settings again";
+    try {
+      await this.d.files.rename(tmp, path);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return undefined;
   }
 
   dispose(): void {

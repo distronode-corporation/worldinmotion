@@ -1951,6 +1951,9 @@ the phone ring, so:
   variables or away from an interactive terminal (requirePerson). It writes a grant for one
   session name on this device: a random 32-byte key (mode 0600, in the mesh's directory, never in
   `mesh.json`, never sent) and the limits. `enable` again makes a new key; `disable` removes it.
+  With `--session <address>`, which the VS Code view always passes for the session it named when
+  it asked, `enable` and `disable` change nothing unless the config they load names that session,
+  so a config changed between the question and the command cannot redirect the grant.
   `test-call` and `test-sms`, which place a real call or send a real text, are refused the same
   way, dry run or not; `preflight`, which places nothing, stays open.
 - **The session's own client is the gatekeeper.** Night watch drops each item, MAC'd
@@ -2019,6 +2022,22 @@ the phone ring, so:
   each resolved value of 6 characters or more, in case a provider's error text quotes one (a
   shorter one is left unmasked, since masking it would garble ordinary text). The heartbeat's bearer token
   is one of them; the heartbeat itself carries only the instance name and a timestamp. The phone number to call is a secret too.
+- **The service is the person's own, and only the person installs it.** `wim night-watch
+  service install` writes a launch agent (macOS), a systemd user unit (Linux) or a logon
+  scheduled task with least privilege (Windows), each in the user's own scope: nothing runs as
+  root or an administrator, and the service can do only what the user's `wim night-watch run`
+  can. Install and uninstall refuse under an agent's variables or without a terminal, and act
+  only on a typed `y` after the full preview (every file and command); a dry run is open to
+  agents. Programs are run by absolute path with argument lists, never a shell, and every file is
+  written by an escaping writer; a path the format cannot carry exactly is refused. The service
+  runs a standalone wim by recorded absolute paths, never VS Code's runtime or the extension's
+  own copy, nor a Windows batch file (npm's `wim.cmd`, and no other, is followed to the package's
+  `wim.mjs` beside it, which `node.exe` runs). Uninstall removes only what carries install's
+  mark, and neither install nor uninstall acts on a service its manager has loaded from
+  anything but that file. The Windows task's name carries its user, so one person's install
+  never targets another's task. What
+  this does not protect against: a process of the same OS user (section 5.8) can write its own
+  launch agent, user unit or task, or edit this one, without wim.
 - **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,
   the spoken message and the alert summary in it. The acknowledgement is read back over Twilio's
   REST API (a one-person conference the star press leaves), so no webhook from the provider is

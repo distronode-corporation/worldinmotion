@@ -12,8 +12,10 @@ wim night-watch status <config.json> [--json]                sources, open incid
 wim night-watch escalate|demote|ack <config.json> <id>       decide an incident
 wim night-watch pause <config.json> --for <length>|--until <HH:MM>   hold new pages (person only); resume ends it
 wim night-watch snooze <config.json> <id> --for <length>     hold one alert's new pages (person only); unsnooze ends it
-wim night-watch enable|disable <config.json>                 grant the session its turn-start (person only)
+wim night-watch enable <config.json> [--session <address>]   grant the session its turn-start (person only)
+wim night-watch disable <config.json> [--session <address>]  withdraw the grant (anyone)
 wim night-watch units <config.json> --launchd|--systemd      print a service definition; never installs
+wim night-watch service install|uninstall|status ...          install it as your own service (docs/night-watch.md)
 wim night-watch preflight <config.json>                      resolve the secrets, check the numbers; no call, no SMS
 wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]
 wim night-watch test-sms  <config.json> [--dry-run] [--summary <text>]
@@ -35,6 +37,7 @@ state directory's lock, 130 interrupted (a live call is hung up first).
 | `twilio.ts` | Twilio over REST, `fetch` injected |
 | `local.ts` | the trusted local turn-start: the grant, the MAC'd drop, the session-side checks and the frame |
 | `state.ts`, `files.ts`, `clock.ts`, `units.ts`, `secrets.ts` | state and lock, atomic files, time zones, service units, secret sources |
+| `service.ts` | `service install\|uninstall\|status`: the user-level launch agent, systemd user unit or logon task, its plans, preview and escaping writers |
 
 ## How a call works
 

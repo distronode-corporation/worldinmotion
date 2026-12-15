@@ -716,7 +716,7 @@ describe("the Night Watch view", () => {
     // PowerShell with the command in one variable (nightwatch/winhold.ts).
     const win = process.platform === "win32";
     const wim = [process.execPath, FIXTURE, "night-watch", "test-call", config, "--dry-run"];
-    const winRun = (o: { env: Record<string, string | null> }): { file: string; commandLine: string } => JSON.parse(o.env["WIM_NIGHT_WATCH_RUN"]!) as { file: string; commandLine: string };
+    const winRun = (o: { env: Record<string, string | null> }): { file: string; commandLine: string } => ({ file: o.env["WIM_NIGHT_WATCH_FILE"]!, commandLine: o.env["WIM_NIGHT_WATCH_ARGS"]! });
     if (win) expect(winRun(t.options)).toEqual({ file: wim[0], commandLine: wim.slice(1).map(quoteWindowsArg).join(" ") });
     expect(t.options).toMatchObject({ name: "worldinmotion night watch test-call", shellPath: win ? expect.stringMatching(/powershell\.exe$/) : "/bin/sh", shellArgs: win ? expect.arrayContaining(["-EncodedCommand"]) : ["-c", expect.stringContaining("read -r _"), "wim", ...wim], cwd: homedir() });
     expect(t.shown).toBe(1);
@@ -742,8 +742,8 @@ describe("the Night Watch view", () => {
     const actions = [
       ["test-call", config, "--dry-run"],
       ["test-sms", config],
-      ["enable", config],
-      ["disable", config],
+      ["enable", config, "--session=oncall@laptop"],
+      ["disable", config, "--session=oncall@laptop"],
       ["ack", config, "bbbbbbbbbb"],
       ["demote", config, "bbbbbbbbbb"],
       ["escalate", config, "bbbbbbbbbb"],
@@ -810,6 +810,10 @@ describe("the Night Watch view", () => {
     expect(view.provider.getChildren()).toEqual([]);
     view.setVisible(true);
     await waitFor(() => expect(view.provider.getChildren().length).toBe(7));
+    expect(statuses()).toBe(1);
+    // Hiding it again starts nothing.
+    view.setVisible(false);
+    await flush();
     expect(statuses()).toBe(1);
   });
 });

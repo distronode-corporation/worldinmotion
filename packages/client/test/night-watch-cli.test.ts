@@ -5,7 +5,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { NIGHT_WATCH_USAGE, readCapability, watchDir } from "@worldinmotion/nightwatch";
+import { NIGHT_WATCH_USAGE, readCapability, realServiceSystem, watchDir } from "@worldinmotion/nightwatch";
 import type { Programs } from "../src/autostart.ts";
 import { commandUsage } from "../src/cli.ts";
 import { makeMesh, RelayHarness, run, scratch, term } from "./helpers.ts";
@@ -122,6 +122,12 @@ describe("wim night-watch", () => {
     expect(agent.err[0]).toMatch(/^wim night-watch: only the person can enable night watch, at a terminal: CLAUDECODE is set/);
     expect(await run(t, "night-watch", "disable", "nw.json")).toBe(0);
     expect(t.out.at(-1)).toBe("night watch can no longer start turns in oncall@one");
+    // --session must be the session the config names.
+    expect(await run(t, "night-watch", "enable", "nw.json", "--session", "else@one")).toBe(2);
+    expect(t.err.at(-1)).toBe("wim night-watch: the config names the session oncall@one, not else@one as confirmed: nothing was changed");
+    expect(await run(t, "night-watch", "enable", "nw.json", "--session", "oncall@one")).toBe(0);
+    expect(await run(t, "night-watch", "disable", "nw.json", "--session=oncall@one")).toBe(0);
+    expect(t.out.at(-1)).toBe("night watch can no longer start turns in oncall@one");
     await home({ session: { to: "oncall@two" } }, root);
     expect(await run(t, "night-watch", "enable", "nw.json")).toBe(2);
     expect(t.err.at(-1)).toBe("wim night-watch: session oncall@two: is not a session on this device (one)");
@@ -151,6 +157,30 @@ describe("wim night-watch", () => {
     expect(await run(t, "night-watch", "units", "nw.json", "--systemd", "--mesh", other)).toBe(0);
     expect(t.out.at(-1)).toContain(`"--mesh" "${other}"\n`);
     expect(await run(t, "night-watch", "units", "nw.json", "--systemd", "--mesh", "m-other")).toBe(2);
+  });
+
+  it("previews the service with the standalone wim from --wim, on any platform, and lets only the person install it", async () => {
+    const root = await home();
+    const script = join(root, "lib", "node_modules", "worldinmotion", "wim.mjs");
+    await fs.mkdir(join(root, "lib", "node_modules", "worldinmotion"), { recursive: true });
+    await fs.writeFile(script, "");
+    // A service manager that has nothing installed: every query fails (launchctl print with its
+    // "could not find service", 113), and the task list is empty.
+    const manager = (_cmd: string, args: readonly string[]) => Promise.resolve({ code: args.includes("/FO") ? 0 : args[0] === "print" ? 113 : 1, stdout: "", stderr: "" });
+    const programs = { platform: process.platform, run: manager, wim: [process.execPath, script] } as unknown as Programs;
+    // This machine's files, but a systemctl wherever the host has none: the preview needs no systemd.
+    const real = realServiceSystem(process.platform, process.getuid?.(), manager);
+    const nightWatchService = { ...real, exists: (p: string) => (p.endsWith("systemctl") ? Promise.resolve(true) : real.exists(p)) };
+    const t = term(root, new RelayHarness(), { programs, nightWatchService }, { ...SECRETS, USERNAME: "me" });
+    expect(await run(t, "night-watch", "service", "install", "nw.json", "--dry-run", "--wim", script)).toBe(0);
+    expect(t.out[0]).toBe("wim night-watch service install (dry run: nothing is written or changed)");
+    // The resolved wim.mjs and the config's absolute path (shown JSON-quoted where a word is not plain).
+    expect(t.out[1]).toMatch(/^The service runs: .+node_modules.+worldinmotion.+wim\.mjs"? night-watch run .+nw\.json"?$/);
+    expect(await run(t, "night-watch", "service", "status", "--json")).toBe(0);
+    expect(JSON.parse(t.out.at(-1)!).installed).toBe(false);
+    const agent = term(root, new RelayHarness(), { programs }, { ...SECRETS, CLAUDECODE: "1" });
+    expect(await run(agent, "night-watch", "service", "install", "nw.json")).toBe(2);
+    expect(agent.err[0]).toMatch(/^wim night-watch: only the person can install the night watch service, at a terminal: CLAUDECODE is set/);
   });
 
   it("refuses its flags on other commands", async () => {

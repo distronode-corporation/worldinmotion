@@ -88,12 +88,12 @@
           "name": "Held"
         },
         {
-          "id": "worldinmotion.nightWatch",
-          "name": "Night Watch"
-        },
-        {
           "id": "worldinmotion.ciRules",
           "name": "CI Rules"
+        },
+        {
+          "id": "worldinmotion.nightWatch",
+          "name": "Night Watch"
         }
       ],
       "worldinmotion-activity": [
@@ -428,6 +428,26 @@
           "group": "navigation@3"
         },
         {
+          "command": "worldinmotion.approveEverything",
+          "when": "view == worldinmotion.held",
+          "group": "navigation@1"
+        },
+        {
+          "command": "worldinmotion.refuseEverything",
+          "when": "view == worldinmotion.held",
+          "group": "navigation@2"
+        },
+        {
+          "command": "worldinmotion.ciAllow",
+          "when": "view == worldinmotion.ciRules",
+          "group": "navigation@1"
+        },
+        {
+          "command": "worldinmotion.ciRefresh",
+          "when": "view == worldinmotion.ciRules",
+          "group": "navigation@2"
+        },
+        {
           "command": "worldinmotion.nightWatch.refresh",
           "when": "view == worldinmotion.nightWatch && worldinmotion.nightWatch.configured",
           "group": "navigation@1"
@@ -481,26 +501,6 @@
           "command": "worldinmotion.nightWatch.chooseConfig",
           "when": "view == worldinmotion.nightWatch",
           "group": "nightWatch@6"
-        },
-        {
-          "command": "worldinmotion.approveEverything",
-          "when": "view == worldinmotion.held",
-          "group": "navigation@1"
-        },
-        {
-          "command": "worldinmotion.refuseEverything",
-          "when": "view == worldinmotion.held",
-          "group": "navigation@2"
-        },
-        {
-          "command": "worldinmotion.ciAllow",
-          "when": "view == worldinmotion.ciRules",
-          "group": "navigation@1"
-        },
-        {
-          "command": "worldinmotion.ciRefresh",
-          "when": "view == worldinmotion.ciRules",
-          "group": "navigation@2"
         }
       ],
       "view/item/context": [
@@ -570,6 +570,16 @@
           "group": "forget@2"
         },
         {
+          "command": "worldinmotion.ciApproveAgain",
+          "when": "view == worldinmotion.ciRules && viewItem == ciRule.unapproved",
+          "group": "inline@1"
+        },
+        {
+          "command": "worldinmotion.ciRemove",
+          "when": "view == worldinmotion.ciRules && viewItem =~ /^ciRule(\\.unapproved)?$/",
+          "group": "inline@2"
+        },
+        {
           "command": "worldinmotion.nightWatch.ack",
           "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)(\\.(un)?snooze)?$/",
           "group": "decide@1"
@@ -581,7 +591,7 @@
         },
         {
           "command": "worldinmotion.nightWatch.escalate",
-          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)(\\.(un)?snooze)?$/",
+          "when": "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called|closed)(\\.(un)?snooze)?$/",
           "group": "decide@3"
         },
         {
@@ -598,16 +608,6 @@
           "command": "worldinmotion.nightWatch.resume",
           "when": "view == worldinmotion.nightWatch && viewItem == nwPaused",
           "group": "inline"
-        },
-        {
-          "command": "worldinmotion.ciApproveAgain",
-          "when": "view == worldinmotion.ciRules && viewItem == ciRule.unapproved",
-          "group": "inline@1"
-        },
-        {
-          "command": "worldinmotion.ciRemove",
-          "when": "view == worldinmotion.ciRules && viewItem =~ /^ciRule(\\.unapproved)?$/",
-          "group": "inline@2"
         }
       ],
       "commandPalette": [
@@ -636,26 +636,6 @@
           "when": "false"
         },
         {
-          "command": "worldinmotion.nightWatch.ack",
-          "when": "false"
-        },
-        {
-          "command": "worldinmotion.nightWatch.demote",
-          "when": "false"
-        },
-        {
-          "command": "worldinmotion.nightWatch.escalate",
-          "when": "false"
-        },
-        {
-          "command": "worldinmotion.nightWatch.snooze",
-          "when": "false"
-        },
-        {
-          "command": "worldinmotion.nightWatch.unsnooze",
-          "when": "false"
-        },
-        {
           "command": "worldinmotion.approveEverything",
           "when": "false"
         },
@@ -677,6 +657,26 @@
         },
         {
           "command": "worldinmotion.ciRefresh",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.ack",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.demote",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.escalate",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.snooze",
+          "when": "false"
+        },
+        {
+          "command": "worldinmotion.nightWatch.unsnooze",
           "when": "false"
         }
       ]
