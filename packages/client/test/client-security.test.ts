@@ -528,6 +528,38 @@ describe("peer cards", () => {
     void c;
   });
 
+  it("sends no second card while its first is still sealing, so the card a minute later is not refused (#231)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const work = await scratch("work");
+    // Each session's first seal is slow (a signer, a loaded machine): the housekeeping passes of
+    // the next 200 ms run while ready's card is not out yet.
+    const proto = MeshSession.prototype as unknown as { cardFrame: (...x: unknown[]) => Promise<unknown> };
+    const seal = proto.cardFrame;
+    const slowed = new WeakSet<object>();
+    const slow = vi.spyOn(proto, "cardFrame").mockImplementation(function (this: object, ...x: unknown[]) {
+      const sealed = seal.apply(this, x);
+      if (slowed.has(this)) return sealed;
+      slowed.add(this);
+      return sealed.then((frame) => sleep(200).then(() => frame));
+    });
+    try {
+      let ahead = 0;
+      const a = await session(devices[0]!, mesh, relay, { name: "a", cwd: work, now: () => Date.now() + ahead });
+      const b = await session(devices[1]!, mesh, relay, { name: "b" });
+      await cardsSent(a, b);
+      await until(() => knowsPrekey(a, devices[1]!.device.id), 3000, "b's prekey at a");
+      const cardsOf = (name: string): number => relay.sentByClients.filter((x) => x.startsWith('{"t":"card.set"') && (JSON.parse(x) as { msg: SendFrame }).msg.from.session === name).length;
+      // One card, not two: two spend the relay's burst, and it refuses the next within the minute.
+      expect(cardsOf("a")).toBe(1);
+      ahead = 61_000;
+      await until(async () => (await b.listPeers()).some((p) => p.address === "a@one" && p.card !== undefined), 3000, "a's card at b");
+      expect(cardsOf("a")).toBe(2);
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
   it("sends a card with no labels when the mesh turns cards off: only its prekey", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);

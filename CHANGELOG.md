@@ -205,6 +205,11 @@ body line with a bracket.
   as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
   still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
   @distronode-com in #302.
+- **A session no longer sends two cards as it connects.** When its first card was slow to seal (a
+  signer, a loaded machine), a housekeeping pass sent a second beside it. That spent the relay's
+  allowance of two cards a minute, so the next card, the one that carries a box for a device whose
+  prekey had just arrived, was refused, and that device saw no card for a minute more. Card sends
+  now wait for the one in flight. Refs #231.
 
 ### Maintenance
 
