@@ -34,7 +34,7 @@ type World = {
   failRemove?: boolean;
 };
 
-function world(over: { configPath?: string; platform?: NodeJS.Platform; status?: string } = {}): World {
+function world(over: { configPath?: string; platform?: NodeJS.Platform; status?: string; home?: string } = {}): World {
   const w = { runs: [] as string[][], timeouts: [] as (number | undefined)[], results: [] as RunResult[], files: new Map([[CONFIG, CONFIG_TEXT]]), channel: [] as string[], terminals: [] as World["terminals"], logs: [] as string[] } as World;
   let path = over.configPath ?? CONFIG;
   w.deps = {
@@ -60,7 +60,7 @@ function world(over: { configPath?: string; platform?: NodeJS.Platform; status?:
     channel: { appendLine: (l) => w.channel.push(l), show: () => (fake.state.outputShown += 1) },
     now: () => T,
     platform: over.platform ?? "linux",
-    home: "/home/me",
+    home: over.home ?? "/home/me",
     log: (l) => w.logs.push(l),
   };
   w.panel = new NightWatchPanel(w.deps);
@@ -380,7 +380,8 @@ describe("person-only actions", () => {
       ["Not Now", "Enable", "Cancel"],
       ["Not Now", "Disable", "Cancel"],
     ]);
-    for (const [i, done] of [[0, "night watch may now start turns in oncall@laptop."], [1, "night watch can no longer start turns in oncall@laptop."]] as const) {
+    // The notice names no session: the terminal says which one the CLI read and changed.
+    for (const [i, done] of [[0, "night watch enable finished; its terminal names the session it applied to."], [1, "night watch disable finished; its terminal names the session it applied to."]] as const) {
       w.terminals[i]!.t.exitStatus = { code: 0 };
       w.panel.terminalClosed(w.terminals[i]!.t as never, true);
       expect(fake.state.messages.at(-1)!.message).toBe(`worldinmotion: ${done}`);
@@ -450,15 +451,13 @@ describe("the modals' default", () => {
     expect(w.terminals).toEqual([]);
   });
 
-  it("names a session from the config in a notice as plain text", async () => {
+  it("names a session from the config in the modal as plain text", async () => {
     const w = world();
     w.files.set(CONFIG, JSON.stringify({ session: { to: "on$(alert)call\u202e@x" } }));
     await w.panel.refresh();
     fake.state.messageAnswers.push("Enable");
     await w.panel.grant(true);
-    w.terminals[0]!.t.exitStatus = { code: 0 };
-    w.panel.terminalClosed(w.terminals[0]!.t as never, true);
-    expect(fake.state.messages.at(-1)!.message).toBe("worldinmotion: night watch may now start turns in on$ (alert)call<U+202E>@x.");
+    expect(fake.state.messages.at(-1)!.message).toBe("Let night watch start agent turns in on$(alert)call<U+202E>@x?");
   });
 });
 
@@ -744,6 +743,38 @@ describe("review fixes (#316)", () => {
     expect([w.runs.at(-1), w.terminals[0]!.args]).toEqual([["check", abs], ["ack", abs, "bbbbbbbbbb"]]);
   });
 
+  it("reads a Windows path rooted at a separator but no drive from the home drive, as the CLI does", async () => {
+    for (const [given, read] of [
+      ["\\nw.json", "D:\\nw.json"],
+      ["/nw.json", "D:\\nw.json"],
+      ["C:\\nw.json", "C:\\nw.json"],
+      ["\\\\server\\share\\nw.json", "\\\\server\\share\\nw.json"],
+    ] as const) {
+      const w = world({ configPath: given, platform: "win32", home: "D:\\Users\\me" });
+      w.files.set(read, CONFIG_TEXT);
+      await w.panel.refresh();
+      expect(w.runs, given).toEqual([["status", read, "--json"]]);
+    }
+    // Elsewhere a path rooted at a separator is absolute as it is.
+    const posixWorld = world({ configPath: "/nw.json" });
+    posixWorld.files.set("/nw.json", CONFIG_TEXT);
+    await posixWorld.panel.refresh();
+    expect(posixWorld.runs).toEqual([["status", "/nw.json", "--json"]]);
+  });
+
+  it("drops a read queued behind a running one once the view hides", async () => {
+    const w = world();
+    let answer!: (r: RunResult) => void;
+    w.deps.run = (args) => (w.runs.push(args), new Promise<RunResult>((r) => (answer = r)));
+    const first = w.panel.refresh();
+    await flush();
+    void w.panel.refresh();
+    w.panel.hidden();
+    answer({ code: 0, stdout: stateText(), stderr: "" });
+    await first;
+    expect(w.runs.filter((r) => r[0] === "status").length).toBe(1);
+  });
+
   it("does not read a hidden view when a terminal closes, but still says the outcome", async () => {
     const w = world();
     fake.state.messageAnswers.push("Dry Run");
@@ -864,12 +895,15 @@ describe("review fixes (#316)", () => {
   });
 });
 
-it("disposes its event emitter", () => {
+it("disposes its event emitter", async () => {
   const w = world();
   const fired = vi.fn();
   w.panel.onDidChangeTreeData(fired);
+  await w.panel.refresh();
+  expect(fired).toHaveBeenCalled();
+  fired.mockClear();
   w.panel.dispose();
-  void w.panel.refresh();
+  await w.panel.refresh();
   expect(fired).not.toHaveBeenCalled();
   expect(new TreeItem("x").label).toBe("x");
 });
@@ -881,9 +915,9 @@ it("offers the decisions only on an agent-confirm row, and keeps them out of the
   };
   const menus = manifest.contributes.menus;
   const decisions = ["worldinmotion.nightWatch.ack", "worldinmotion.nightWatch.demote", "worldinmotion.nightWatch.escalate"];
-  const offered = Object.values(menus)
-    .flat()
-    .filter((m) => decisions.includes(m.command) && m.when !== "false");
+  // Offered on the incident row only, once each, and in no other menu.
+  const offered = Object.entries(menus).flatMap(([where, entries]) => entries.filter((m) => decisions.includes(m.command) && m.when !== "false").map((m) => ({ where, ...m })));
+  expect(offered.map((m) => [m.where, m.command])).toEqual(decisions.map((d) => ["view/item/context", d]));
   const whens = Object.fromEntries(offered.map((m) => [m.command.split(".").at(-1), m.when]));
   expect(whens).toEqual({
     ack: "view == worldinmotion.nightWatch && viewItem =~ /^nwIncident\\.(confirm|called)$/",

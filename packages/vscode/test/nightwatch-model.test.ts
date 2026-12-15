@@ -314,6 +314,19 @@ describe("running a background command", () => {
     expect((await given).truncated).toBe(true);
   });
 
+  it("keeps the end of a long stderr, where the reason is, and does not call stdout cut for it", async () => {
+    const child = new FakeChild();
+    const done = runCapture(cmd, (() => child) as unknown as SpawnFn, LEADER);
+    // Past twice the limit, so the running trim happens too.
+    child.stderr.emit("data", Buffer.alloc(2 * MAX_OUTPUT + 10, "e"));
+    child.stderr.emit("data", Buffer.from("\nthe real reason\n"));
+    child.emit("close", 1);
+    const r = await done;
+    expect(lastLine(r)).toBe("the real reason");
+    expect(r.stderr.length).toBe(MAX_OUTPUT);
+    expect(r).not.toHaveProperty("truncated");
+  });
+
   it("keeps a split character a command given up on left unfinished, as a replacement character", async () => {
     const hung = new FakeChild();
     hung.ends = "never";

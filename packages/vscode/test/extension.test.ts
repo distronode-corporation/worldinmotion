@@ -802,5 +802,9 @@ describe("the Night Watch view", () => {
     view.setVisible(true);
     await waitFor(() => expect(view.provider.getChildren().length).toBe(7));
     expect(statuses()).toBe(1);
+    // Hiding it again starts nothing.
+    view.setVisible(false);
+    await flush();
+    expect(statuses()).toBe(1);
   });
 });

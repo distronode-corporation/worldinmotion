@@ -439,7 +439,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     nightOut,
     nightTree,
     night,
-    nightTree.onDidChangeVisibility((e) => e.visible && readNight()),
+    nightTree.onDidChangeVisibility((e) => (e.visible ? readNight() : night.hidden())),
     vscode.window.onDidCloseTerminal((t) => night.terminalClosed(t, nightTree.visible)),
     command("worldinmotion.nightWatch.chooseConfig", () => night.chooseConfig()),
     command("worldinmotion.nightWatch.refresh", readNight),

@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import type { Child, Command, SpawnFn } from "../process.ts";
 
-/** The longest output kept of each stream; a status is a few kilobytes. */
+/** The longest output kept of each stream (stdout's start, stderr's end, where the reason is); a status is a few kilobytes. */
 export const MAX_OUTPUT = 4 * 1024 * 1024;
 
 /** How long status and check may run (preflight's limit is preflightTimeoutMs). */
@@ -51,7 +51,7 @@ export function preflightTimeoutMs(sources: readonly string[] | undefined): numb
 /** How long a command killed at its time limit has to end before it is killed outright and given up on. */
 export const KILL_GRACE_MS = 5000;
 
-/** `truncated`: stdout ran past MAX_OUTPUT and only its first MAX_OUTPUT bytes are kept. */
+/** `truncated`: stdout ran past MAX_OUTPUT and only its first MAX_OUTPUT bytes are kept (stderr keeps its last MAX_OUTPUT characters, unmarked). */
 export type RunResult = { code: number | null; stdout: string; stderr: string; truncated?: true };
 
 /**
@@ -129,11 +129,18 @@ export function runCapture(command: Command, spawn: SpawnFn, stop: Stopper, time
       s.bytes += part.length;
       s.text += s.dec.write(part);
     };
+    // Stderr keeps its end: the reason a command gives is its last line. Trimmed in steps, so a
+    // long stderr is not copied on every chunk.
+    const tail = (s: (typeof streams)["err"]) => (b: Buffer) => {
+      s.text += s.dec.write(b);
+      if (s.text.length > 2 * MAX_OUTPUT) s.text = s.text.slice(-MAX_OUTPUT);
+    };
+    const errText = (): string => (streams.err.text + streams.err.dec.end()).slice(-MAX_OUTPUT);
     const cut = (): { truncated?: true } => (streams.out.cut ? { truncated: true } : {});
     // On its own line, so lastLine() reads it, whatever the command left unfinished on stderr.
     const said = (text: string, why: string): string => `${text === "" || text.endsWith("\n") ? text : `${text}\n`}${why}`;
     child.stdout!.on("data", keep(streams.out));
-    child.stderr!.on("data", keep(streams.err));
+    child.stderr!.on("data", tail(streams.err));
     child.stdin!.on("error", () => undefined);
     child.stdin!.end();
     let stopped = false;
@@ -145,7 +152,7 @@ export function runCapture(command: Command, spawn: SpawnFn, stop: Stopper, time
         stop.kill(child);
         // What the decoders still hold (a character the command left split) is kept, as at a close.
         const stdout = streams.out.text + streams.out.dec.end();
-        const stderr = streams.err.text + streams.err.dec.end();
+        const stderr = errText();
         resolve({ code: null, stdout, stderr: said(stderr, `the command did not end after ${(timeoutMs + graceMs) / 1000} s and was killed`), ...cut() });
       }, graceMs);
     }, timeoutMs);
@@ -160,7 +167,7 @@ export function runCapture(command: Command, spawn: SpawnFn, stop: Stopper, time
       // kill by pid (Windows) finds nothing once the command is gone, and its pid may be reused.
       if (!(stopped && stop.detached)) clearTimeout(grace);
       const stdout = streams.out.text + streams.out.dec.end();
-      const stderr = streams.err.text + streams.err.dec.end();
+      const stderr = errText();
       // A command stopped at its limit did not finish, whatever code it exited with on the way out.
       resolve(stopped ? { code: null, stdout, stderr: said(stderr, `the command did not end within ${timeoutMs / 1000} s and was stopped`), ...cut() } : { code, stdout, stderr, ...cut() });
     });

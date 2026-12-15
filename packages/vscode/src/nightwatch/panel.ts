@@ -15,7 +15,7 @@
 //   config only once `night-watch check` accepts it, and otherwise leaves the config as it was.
 
 import { randomBytes } from "node:crypto";
-import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
+import { basename, dirname, join, posix, win32 } from "node:path";
 import * as vscode from "vscode";
 import { noIcons, notice, oneLine, stamp, visible } from "../display.ts";
 import {
@@ -199,10 +199,20 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     return reading;
   }
 
+  /** The view hid: a read queued behind the running one is dropped; the view reads again when it shows. */
+  hidden(): void {
+    this.again = false;
+  }
+
   /** The chosen config path, `""` when none is; a relative one is resolved from the home directory, where the CLI runs, so the view and the CLI read the same file. */
   private configPath(): string {
     const path = this.d.configPath();
-    return path === "" || isAbsolute(path) ? path : resolve(this.d.home, path);
+    if (path === "") return path;
+    // On Windows only a path with a drive, or a UNC path, is kept as it is: one rooted at a
+    // separator but naming no drive is on the drive of the CLI's working directory, the home
+    // directory, not the extension host's.
+    if (this.d.platform === "win32") return /^([a-zA-Z]:[\\/]|[\\/]{2})/.test(path) ? path : win32.resolve(this.d.home, path);
+    return posix.isAbsolute(path) ? path : posix.resolve(this.d.home, path);
   }
 
   private async read(): Promise<void> {
@@ -487,7 +497,7 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     // Another config chosen while the modal was open: the answer was about the one it named.
     if (this.configPath() !== path) return void vscode.window.showWarningMessage("worldinmotion: the night watch config changed while the command asked: run it again.");
     const action = on ? "enable" : "disable";
-    this.openTerminal(`worldinmotion night watch ${action}`, [action, path], { what: `night watch ${action}`, done: on ? `night watch may now start turns in ${session}.` : `night watch can no longer start turns in ${session}.` });
+    this.openTerminal(`worldinmotion night watch ${action}`, [action, path], { what: `night watch ${action}`, done: `night watch ${action} finished; its terminal names the session it applied to.` });
   }
 
   /** Acknowledge, Demote or Escalate on an agent-confirm incident's row; nothing for a wake. */
