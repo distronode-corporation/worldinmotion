@@ -107,13 +107,19 @@ class Machine {
 
 function setup(platform: string, o: { person?: boolean | null; answer?: string | null; launch?: NightWatchDeps["launch"] | null; env?: Record<string, string>; uid?: number; config?: Record<string, unknown> } = {}) {
   const dir = scratch();
-  writeFileSync(join(dir, "nw.json"), JSON.stringify({ ...baseConfig(), stateDir: join(dir, "state"), ...o.config }), { mode: 0o600 });
+  const text = JSON.stringify({ ...baseConfig(), stateDir: join(dir, "state"), ...o.config });
+  writeFileSync(join(dir, "nw.json"), text, { mode: 0o600 });
   const m = new Machine(platform, o.uid);
   const out: string[] = [];
   const err: string[] = [];
   const asked: string[] = [];
   const clock = new Clock();
   const win = platform === "win32";
+  const home = win ? "C:\\Users\\me" : platform === "darwin" ? "/Users/me" : "/home/me";
+  // The config path the service names must be absolute on the platform it is made for. A host path
+  // is not on every host (the Windows runner's D:\\... is no POSIX path), so for macOS and Linux the
+  // config is a POSIX path read through readFile; Windows takes a host path, read from disk.
+  const arg = win ? "nw.json" : `${home}/nw.json`;
   const deps: NightWatchDeps = {
     env: o.env ?? (win ? { USERNAME: "me", USERDOMAIN: "PC" } : {}),
     out: (l) => out.push(l),
@@ -122,16 +128,16 @@ function setup(platform: string, o: { person?: boolean | null; answer?: string |
     now: clock.now,
     sleep: clock.sleep,
     run: NONE,
-    readFile: () => Promise.reject(new Error("unused")),
-    absolute: (p) => join(dir, p),
-    home: win ? "C:\\Users\\me" : platform === "darwin" ? "/Users/me" : "/home/me",
+    readFile: (p) => (p === arg ? Promise.resolve(text) : Promise.reject(new Error("unused"))),
+    ...(win ? { absolute: (p: string) => join(dir, p) } : {}),
+    home,
     service: m.sys,
     ...(o.person === null ? {} : { notPerson: () => (o.person === false ? "an agent's variables are set" : undefined) }),
     ...(o.answer === null ? {} : { prompt: (q: string) => (asked.push(q), Promise.resolve(o.answer ?? "y")) }),
     ...(o.launch === null ? {} : { launch: o.launch ?? ((w) => Promise.resolve(w === "bad" ? "--wim bad cannot be found" : win ? { node: WIN_NODE, script: WIN_WIM } : { node: NODE, script: WIM })) }),
   };
-  const cfg = join(dir, "nw.json");
-  return { dir, cfg, m, out, err, asked, deps };
+  const cfg = win ? join(dir, "nw.json") : arg;
+  return { dir, cfg, arg, m, out, err, asked, deps };
 }
 
 const mutating = (ran: readonly string[]): string[] => ran.filter((l) => !/ (print|show) |\/Query/.test(l));
@@ -157,7 +163,7 @@ describe("service usage", () => {
 
   it("lets only the person install or uninstall; anyone may preview or read the status", async () => {
     for (const [person, why] of [[false, "an agent's variables are set"], [null, "this wim cannot tell"]] as const) {
-      for (const [argv, action] of [[["service", "install", "nw.json"], "install"], [["service", "uninstall"], "uninstall"]] as const) {
+      for (const [argv, action] of [[["service", "install", "/home/me/nw.json"], "install"], [["service", "uninstall"], "uninstall"]] as const) {
         const s = setup("linux", { person });
         expect(await nightWatch(argv, F, s.deps)).toBe(2);
         expect(s.err).toEqual([`wim night-watch: only the person can ${action} the night watch service, at a terminal: ${why}. --dry-run shows what it would do.`]);
@@ -197,7 +203,7 @@ describe("service usage", () => {
 describe("service install", () => {
   it("previews a systemd unit on a dry run, writing and changing nothing", async () => {
     const s = setup("linux");
-    expect(await nightWatch(["service", "install", "nw.json"], DRY, { ...s.deps, mesh: MESH })).toBe(0);
+    expect(await nightWatch(["service", "install", s.arg], DRY, { ...s.deps, mesh: MESH })).toBe(0);
     expect(s.out[0]).toBe("wim night-watch service install (dry run: nothing is written or changed)");
     expect(s.out[1]).toBe(`The service runs: ${NODE} ${WIM} night-watch run ${s.cfg} --mesh ${MESH}`);
     expect(s.out).toContain(`ExecStart="${NODE}" "${WIM}" "night-watch" "run" "${s.cfg}" "--mesh" "${MESH}"`);
@@ -209,7 +215,7 @@ describe("service install", () => {
 
   it("installs on Linux after a typed yes, replaces its own unit, and uninstalls it exactly, twice", async () => {
     const s = setup("linux");
-    expect(await nightWatch(["service", "install", "nw.json"], F, s.deps)).toBe(0);
+    expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(0);
     expect(s.asked).toEqual(["Install this service? [y/N] "]);
     const unit = "/home/me/.config/systemd/user/wim-night-watch.service";
     expect(recorded(s.m.files.get(unit)!)).toEqual([NODE, WIM, "night-watch", "run", s.cfg]);
@@ -218,7 +224,7 @@ describe("service install", () => {
     expect(await nightWatch(["service", "status"], F, s.deps)).toBe(0);
     expect(s.out.slice(-3)).toEqual([`service: ${unit}, active (running), enabled, pid 77`, `runs: ${NODE} ${WIM} night-watch run ${s.cfg}`, "output: journalctl --user -u wim-night-watch.service"]);
     // Again: the one installed is replaced.
-    expect(await nightWatch(["service", "install", "nw.json"], F, s.deps)).toBe(0);
+    expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(0);
     expect(s.out).toContain("It replaces the one installed now (active (running), enabled, pid 77).");
     s.m.ran.length = 0;
     expect(await nightWatch(["service", "uninstall"], F, s.deps)).toBe(0);
@@ -236,7 +242,7 @@ describe("service install", () => {
   it("installs on macOS into the GUI domain, and uninstalls, keeping the log", async () => {
     const s = setup("darwin");
     const plist = "/Users/me/Library/LaunchAgents/dev.worldinmotion.night-watch.plist";
-    expect(await nightWatch(["service", "install", "nw.json"], F, s.deps)).toBe(0);
+    expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(0);
     expect(mutating(s.m.ran)).toEqual(["/bin/launchctl bootout gui/501/dev.worldinmotion.night-watch", `/bin/launchctl bootstrap gui/501 ${plist}`]);
     expect(s.m.files.get(plist)).toContain(`<string>${s.cfg}</string>`);
     expect(await nightWatch(["service", "status"], F, s.deps)).toBe(0);
@@ -256,7 +262,7 @@ describe("service install", () => {
 
   it("installs on Windows as a logon task, its XML file removed once schtasks has read it", async () => {
     const s = setup("win32");
-    expect(await nightWatch(["service", "install", "nw.json"], F, s.deps)).toBe(0);
+    expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(0);
     const xmlFile = mutating(s.m.ran).find((l) => l.includes("/Create"))!.split(" /XML ")[1]!.replace(/ \/F$/, "");
     expect(xmlFile.endsWith("service-task.xml")).toBe(true);
     expect(s.m.files.has(xmlFile)).toBe(false);
@@ -283,23 +289,23 @@ describe("service install", () => {
     expect(await nightWatch(["service", "status"], F, s.deps)).toBe(1);
     expect(s.err).toEqual(['wim night-watch: schtasks could not read the task "worldinmotion night watch": exit code 1']);
     const u = setup("win32", { env: {} });
-    expect(await nightWatch(["service", "install", "nw.json"], DRY, u.deps)).toBe(2);
+    expect(await nightWatch(["service", "install", u.arg], DRY, u.deps)).toBe(2);
     expect(u.err).toEqual(["wim night-watch: USERNAME is not set, so the scheduled task cannot name its user"]);
     const p = setup("win32", { launch: () => Promise.resolve({ node: WIN_NODE, script: "C:\\100%\\wim.mjs" }) });
-    expect(await nightWatch(["service", "install", "nw.json"], DRY, p.deps)).toBe(2);
+    expect(await nightWatch(["service", "install", p.arg], DRY, p.deps)).toBe(2);
     expect(p.err).toEqual(["wim night-watch: a scheduled task expands %NAME% in its command and arguments, with no way to escape it: use paths without a % sign"]);
   });
 
   it("changes nothing unless the answer is a typed yes", async () => {
     for (const answer of ["", "n", "yes please", null] as const) {
       const s = setup("linux", { answer });
-      expect(await nightWatch(["service", "install", "nw.json"], F, s.deps)).toBe(1);
+      expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(1);
       expect(s.err).toEqual(["wim night-watch: nothing changed."]);
       expect(s.m.files.size).toBe(0);
       expect(mutating(s.m.ran)).toEqual([]);
     }
     const y = setup("linux", { answer: " YES " });
-    expect(await nightWatch(["service", "install", "nw.json"], F, y.deps)).toBe(0);
+    expect(await nightWatch(["service", "install", y.arg], F, y.deps)).toBe(0);
     const n = setup("linux", { answer: "n" });
     n.m.files.set("/home/me/.config/systemd/user/wim-night-watch.service", `# ${markOf([NODE, WIM])}\n`);
     expect(await nightWatch(["service", "uninstall"], F, n.deps)).toBe(1);
@@ -311,7 +317,7 @@ describe("service install", () => {
     const unit = "/home/me/.config/systemd/user/wim-night-watch.service";
     s.m.files.set(unit, "[Service]\nExecStart=/my/own\n");
     const line = `wim night-watch: ${unit} is there but was not written by wim night-watch service install (a unit saved from wim night-watch units, perhaps): stop and remove it yourself, then run this again`;
-    expect(await nightWatch(["service", "install", "nw.json"], F, s.deps)).toBe(2);
+    expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(2);
     expect(s.err).toEqual([line]);
     expect(await nightWatch(["service", "uninstall"], F, s.deps)).toBe(2);
     expect(s.err.at(-1)).toBe(line);
@@ -331,7 +337,7 @@ describe("service install", () => {
 
   it("says when the Node.js or wim the service names is gone", async () => {
     const s = setup("linux");
-    expect(await nightWatch(["service", "install", "nw.json"], F, s.deps)).toBe(0);
+    expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(0);
     s.m.present.delete(WIM);
     expect(await nightWatch(["service", "status"], F, s.deps)).toBe(0);
     expect(s.out).toContain(`MISSING: ${WIM}; run wim night-watch service install again from the wim you use now`);
@@ -356,7 +362,7 @@ describe("service install", () => {
   it("stops at a step that fails, says which and what it said, and removes the task file anyway", async () => {
     const s = setup("linux");
     s.m.fail = "enable";
-    expect(await nightWatch(["service", "install", "nw.json"], F, s.deps)).toBe(1);
+    expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(1);
     expect(s.err).toEqual([
       "wim night-watch: /usr/bin/systemctl --user enable wim-night-watch.service failed: it went wrong<U+001B>[31m",
       "wim night-watch: the steps after it were not done; wim night-watch service uninstall removes what was",
@@ -367,7 +373,7 @@ describe("service install", () => {
     expect(s.err.slice(-1)).toEqual(["wim night-watch: the steps after it were not done"]);
     const w = setup("win32");
     w.m.throwOn = "/Create";
-    expect(await nightWatch(["service", "install", "nw.json"], F, w.deps)).toBe(1);
+    expect(await nightWatch(["service", "install", w.arg], F, w.deps)).toBe(1);
     expect(w.err[0]).toMatch(/schtasks\.exe \/Create .* failed: spawn EACCES$/);
     expect(w.m.removed).toHaveLength(1);
     expect(w.m.files.size).toBe(0);
@@ -375,7 +381,7 @@ describe("service install", () => {
 
   it("previews an uninstall without changing anything, and finds the home directory itself", async () => {
     const s = setup("linux");
-    expect(await nightWatch(["service", "install", "nw.json"], F, s.deps)).toBe(0);
+    expect(await nightWatch(["service", "install", s.arg], F, s.deps)).toBe(0);
     s.m.ran.length = 0;
     expect(await nightWatch(["service", "uninstall"], DRY, { ...s.deps, notPerson: () => "an agent's variables are set" })).toBe(0);
     expect(s.out.slice(-5)).toEqual([
@@ -395,33 +401,32 @@ describe("service install", () => {
   it("passes on an error that is not a step's", async () => {
     const s = setup("linux");
     s.m.sys.write = () => Promise.reject(new Error("disk full"));
-    await expect(nightWatch(["service", "install", "nw.json"], F, s.deps)).rejects.toThrow("disk full");
+    await expect(nightWatch(["service", "install", s.arg], F, s.deps)).rejects.toThrow("disk full");
   });
 
   it("refuses without a standalone wim, with a bad mesh, a bad config, or a path a unit cannot carry", async () => {
     const a = setup("linux", { launch: null });
-    expect(await nightWatch(["service", "install", "nw.json"], DRY, a.deps)).toBe(2);
+    expect(await nightWatch(["service", "install", a.arg], DRY, a.deps)).toBe(2);
     expect(a.err).toEqual(["wim night-watch: the service needs a standalone wim: this wim cannot look for one"]);
     const b = setup("linux");
-    expect(await nightWatch(["service", "install", "nw.json"], { ...DRY, wim: "bad" }, b.deps)).toBe(2);
+    expect(await nightWatch(["service", "install", b.arg], { ...DRY, wim: "bad" }, b.deps)).toBe(2);
     expect(b.err).toEqual(["wim night-watch: the service needs a standalone wim: --wim bad cannot be found"]);
     const c = setup("linux");
-    expect(await nightWatch(["service", "install", "nw.json"], DRY, { ...c.deps, mesh: "m1" })).toBe(2);
+    expect(await nightWatch(["service", "install", c.arg], DRY, { ...c.deps, mesh: "m1" })).toBe(2);
     expect(c.err).toEqual(["wim night-watch: --mesh or WIM_MESH is not a mesh id"]);
     const d = setup("linux", { config: { v: 2 } });
-    expect(await nightWatch(["service", "install", "nw.json"], DRY, d.deps)).toBe(2);
-    expect(d.err[0]).toBe("wim night-watch: the config nw.json is refused:");
+    expect(await nightWatch(["service", "install", d.arg], DRY, d.deps)).toBe(2);
+    expect(d.err[0]).toBe(`wim night-watch: the config ${d.arg} is refused:`);
     const e = setup("linux", { launch: () => Promise.resolve({ node: NODE, script: "/opt/w\nExecStartPre=/bin/sh/wim.mjs" }) });
-    expect(await nightWatch(["service", "install", "nw.json"], DRY, e.deps)).toBe(2);
+    expect(await nightWatch(["service", "install", e.arg], DRY, e.deps)).toBe(2);
     expect(e.err).toEqual(["wim night-watch: a service argument (the config path, the wim command or the home directory) has a control or invisible character; use a path without one"]);
     // Without `absolute`, the config path stays as given, and a relative one is refused.
     const f = setup("linux");
-    const { absolute: _, ...rest } = f.deps;
-    expect(await nightWatch(["service", "install", "nw.json"], DRY, { ...rest, readFile: () => Promise.resolve(JSON.stringify(baseConfig())) })).toBe(2);
+    expect(await nightWatch(["service", "install", "nw.json"], DRY, { ...f.deps, readFile: () => Promise.resolve(JSON.stringify(baseConfig())) })).toBe(2);
     expect(f.err).toEqual(['wim night-watch: the service needs absolute paths, not "nw.json"']);
     // On macOS the log path under the home directory is checked too.
     const g = setup("darwin");
-    expect(await nightWatch(["service", "install", "nw.json"], DRY, { ...g.deps, home: "/Users/a\u200Db" })).toBe(2);
+    expect(await nightWatch(["service", "install", g.arg], DRY, { ...g.deps, home: "/Users/a\u200Db" })).toBe(2);
     expect(g.m.files.size).toBe(0);
   });
 });
