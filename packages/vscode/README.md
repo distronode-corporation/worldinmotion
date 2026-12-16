@@ -283,7 +283,7 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
   show what is held and let you decide it; it cannot bypass any of them. A send the secrets
   check refuses stays refused here; sending it anyway is `wim send --allow-secret` at a
   terminal.
-- **Settings come from you, not from a workspace.** All five settings have `machine` scope,
+- **Settings come from you, not from a workspace.** All six settings have `machine` scope,
   so a repository's `.vscode/settings.json` cannot point the extension at another program or
   change its session name.
 - **Crash reports are off until you turn them on.** The extension itself never reports: it runs
@@ -300,6 +300,7 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
 |---|---|---|
 | `worldinmotion.sessionName` | `vscode` | The session name on the mesh: lowercase letters, digits and hyphens, up to 32. Peers reach it as `<name>@<device>`. |
 | `worldinmotion.wimPath` | (empty) | Another `wim` client to run instead of the bundled one. A `.mjs`, `.cjs` or `.js` path runs on VS Code's Node; so does npm's `wim.cmd` on Windows (that file name only, as a full path or found on `PATH`), as the `node_modules\worldinmotion\wim.mjs` it wraps beside it; anything else runs as an executable, without a shell. |
+| `worldinmotion.nodePath` | (empty) | Windows only: the `node.exe` that runs wim in the terminals where you type an answer (Start Signer, crash reports, a new mesh's recovery code, a person-only Night Watch action), since Windows gives VS Code's own runtime no keyboard input. Empty means the first `node.exe` in an absolute folder on `Path` (a relative entry is skipped); with neither, the command says so and opens nothing. An executable `wimPath` runs as itself and needs neither. Node.js 22.18 or later. |
 | `worldinmotion.notifyOnMessage` | `true` | A notification when a message arrives for this window's session. |
 | `worldinmotion.notifyForClaudeTabs` | `false` | Also a notification when a message arrives for any Claude Code session on this device, naming the tab it went to (`<folder>@<device>`). Needs `notifyOnMessage`. |
 | `worldinmotion.hideOfflineAfterDays` | `7` | The Mesh view leaves out an offline session not seen for more than this many days (0 lists every one). Nothing is deleted. |

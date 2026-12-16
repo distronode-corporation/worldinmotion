@@ -399,7 +399,8 @@ describe("wim send", () => {
     // Said once, however many times the wait looks again, then where the wait ended.
     expect(t.out.filter((l) => l === progress)).toHaveLength(1);
     expect(t.out.at(-1)).toBe("taker@two: still held for the approval of that device's person when the wait ended, so not delivered yet");
-  });
+    // The 3 s wait is part of the test, so the default 5 s left too little for a slow runner's setup.
+  }, 30_000);
 
   /** b@two trips on one@'s second message an hour; a trusted device's pause is a cool-down of a minute. */
   async function coolingDown() {

@@ -10,7 +10,7 @@ import * as actions from "./actions.ts";
 import { VIEW_ID, ActivityView } from "./activity/view.ts";
 import { notice, oneLine } from "./display.ts";
 import { homedir } from "node:os";
-import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, nightWatchCommand, nightWatchTerminal, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn } from "./process.ts";
+import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, nightWatchCommand, nightWatchTerminal, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn, type TerminalSpec } from "./process.ts";
 import { NightWatchPanel, POLL_MS, VIEW as NIGHT_WATCH_VIEW, writeNewFile } from "./nightwatch/panel.ts";
 import { runCapture, systemStopperDeps, treeStopper } from "./nightwatch/run.ts";
 import { open as openFile, readFile, rename, rm } from "node:fs/promises";
@@ -47,13 +47,14 @@ export type ViewState = "setup" | "mesh" | "closed";
 /** Said when a new mesh's recovery code was not collected, or the client holding it was stopped. */
 export const RECOVERY_LOST = "worldinmotion: the recovery code was not collected and is gone. In a terminal: wim recovery rotate";
 
-export type Settings = { sessionName: string; wimPath: string; notifyOnMessage: boolean; notifyForClaudeTabs: boolean; hideOfflineAfterDays: number };
+export type Settings = { sessionName: string; wimPath: string; nodePath: string; notifyOnMessage: boolean; notifyForClaudeTabs: boolean; hideOfflineAfterDays: number };
 
 export function settings(): Settings {
   const c = vscode.workspace.getConfiguration("worldinmotion");
   return {
     sessionName: c.get<string>("sessionName", "vscode"),
     wimPath: c.get<string>("wimPath", ""),
+    nodePath: c.get<string>("nodePath", ""),
     notifyOnMessage: c.get<boolean>("notifyOnMessage", true),
     notifyForClaudeTabs: c.get<boolean>("notifyForClaudeTabs", false),
     hideOfflineAfterDays: days(c.get<unknown>("hideOfflineAfterDays", HIDE_OFFLINE_AFTER_DAYS)),
@@ -283,27 +284,34 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
    * closes, the client is restarted at once instead of waiting out its backoff.
    */
   let signer: vscode.Terminal | undefined;
-  const startSigner = (): void => {
+  /** What every terminal a person types into is opened with (process.ts, TerminalOptions). */
+  const terminalOptions = () => {
     const s = settings();
-    const t = vscode.window.createTerminal(
-      signerTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, locked: signerState(store) === "locked", cwd: homedir() }),
-    );
-    signer = t;
+    return { extensionPath: context.extensionPath, wimPath: s.wimPath, nodePath: s.nodePath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd: homedir() };
+  };
+  /** Opens and shows a terminal a person types into; one that cannot run (no node.exe on Windows) is said instead. */
+  const personTerminal = (spec: () => TerminalSpec): vscode.Terminal | undefined => {
+    let t: vscode.Terminal;
+    try {
+      t = vscode.window.createTerminal(spec());
+    } catch (e) {
+      void vscode.window.showErrorMessage(notice(`worldinmotion: ${(e as Error).message}`));
+      return undefined;
+    }
     t.show();
+    return t;
+  };
+  const startSigner = (): void => {
+    signer = personTerminal(() => signerTerminal({ ...terminalOptions(), locked: signerState(store) === "locked" })) ?? signer;
   };
   /** Opens the terminal where `wim recovery show --wait` shows a new mesh's recovery code. */
-  const showRecovery = (): void => {
-    const s = settings();
-    vscode.window.createTerminal(recoveryTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd: homedir() })).show();
-  };
+  const showRecovery = (): void => void personTerminal(() => recoveryTerminal(terminalOptions()));
   /** The crash-reports terminals still open, and whether each turns reports on. */
   const crashTerminals = new Map<vscode.Terminal, boolean>();
   /** Opens a terminal running `wim crash-reports on` (which asks first) or `off`. */
   const crashReports = (on: boolean): void => {
-    const s = settings();
-    const t = vscode.window.createTerminal(crashReportsTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, on, cwd: homedir() }));
-    crashTerminals.set(t, on);
-    t.show();
+    const t = personTerminal(() => crashReportsTerminal({ ...terminalOptions(), on }));
+    if (t !== undefined) crashTerminals.set(t, on);
   };
   /**
    * VS Code closes a terminal as soon as its process exits, taking the client's last line with it,
@@ -343,7 +351,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     run: (args, timeoutMs) => runCapture(nightWatchCommand(clientOptions(), args), nodeSpawn as unknown as SpawnFn, nightStop, timeoutMs),
     wimPath: () => settings().wimPath,
     terminal: (name, args) => {
-      const t = vscode.window.createTerminal(nightWatchTerminal(clientOptions(), name, args));
+      const t = vscode.window.createTerminal(nightWatchTerminal(terminalOptions(), name, args));
       t.show();
       return t;
     },

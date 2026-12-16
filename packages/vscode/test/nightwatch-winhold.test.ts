@@ -137,16 +137,18 @@ describe("the Windows hold-open wrapper (#324)", () => {
   });
 
   it("is what nightWatchTerminal opens on Windows, with the client's own variables kept", () => {
-    const base = { extensionPath: "C:\\ext", wimPath: "", execPath: "C:\\Code\\Code.exe", env: { SystemRoot: "C:\\Windows" }, telemetry: false, cwd: "C:\\Users\\me" };
-    const t = nightWatchTerminal({ ...base, platform: "win32" }, "nw", ["enable", "C:\\nw.json"]);
+    const node = "C:\\nodejs\\node.exe";
+    const base = { extensionPath: "C:\\ext", wimPath: "", nodePath: "", execPath: "C:\\Code\\Code.exe", env: { SystemRoot: "C:\\Windows", Path: "C:\\nodejs" }, telemetry: false, cwd: "C:\\Users\\me" };
+    // The bundled script runs on node.exe, found on Path, as in every terminal a person types into.
+    const t = nightWatchTerminal({ ...base, exists: (p) => p === node, platform: "win32" }, "nw", ["enable", "C:\\nw.json"]);
     expect(t).toEqual({
       name: "nw",
       shellPath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       shellArgs: ["-NoLogo", "-NoProfile", "-EncodedCommand", WIN_HOLD_OPEN_ENCODED],
       env: {
-        ELECTRON_RUN_AS_NODE: "1",
+        ELECTRON_RUN_AS_NODE: null,
         WIM_NO_CRASH_REPORTS: "1",
-        [RUN_FILE_VAR]: "C:\\Code\\Code.exe",
+        [RUN_FILE_VAR]: node,
         [RUN_ARGS_VAR]: `${join("C:\\ext", "dist", "wim.mjs")} night-watch enable C:\\nw.json`,
       },
       cwd: "C:\\Users\\me",
@@ -156,28 +158,30 @@ describe("the Windows hold-open wrapper (#324)", () => {
     );
   });
 
-  it("never goes through a batch file by default: no wimPath runs the bundled script on VS Code's own program", () => {
-    const base = { extensionPath: "C:\\ext", wimPath: "", execPath: "C:\\Code\\Code.exe", env: {}, telemetry: true, cwd: "C:\\" };
-    const env = nightWatchTerminal({ ...base, platform: "win32" }, "nw", ["enable", "C:\\nw.json"]).env;
+  it("never goes through a batch file by default: no wimPath runs the bundled script on node.exe", () => {
+    const node = "D:\\node22\\node.exe";
+    const base = { extensionPath: "C:\\ext", wimPath: "", nodePath: node, execPath: "C:\\Code\\Code.exe", env: {}, telemetry: true, cwd: "C:\\" };
+    const env = nightWatchTerminal({ ...base, exists: (p) => p === node, platform: "win32" }, "nw", ["enable", "C:\\nw.json"]).env;
     const run = { file: env[RUN_FILE_VAR]!, commandLine: env[RUN_ARGS_VAR]! };
-    expect(run.file).toBe("C:\\Code\\Code.exe");
+    expect(run.file).toBe(node);
     expect(run.file).not.toMatch(/\.(cmd|bat)$/i);
     expect(parseWindowsArgs(run.commandLine)).toEqual([join("C:\\ext", "dist", "wim.mjs"), "night-watch", "enable", "C:\\nw.json"]);
   });
 
-  it("runs the script npm's wim.cmd wraps, on VS Code's own program, when wimPath is that shim", () => {
+  it("runs the script npm's wim.cmd wraps, on node.exe, when wimPath is that shim", () => {
     const npm = "C:\\Users\\me\\AppData\\Roaming\\npm";
-    const o = { extensionPath: "C:\\ext", execPath: "C:\\Code\\Code.exe", env: {}, telemetry: true, cwd: "C:\\", platform: "win32" as const };
+    const node = "D:\\node22\\node.exe";
+    const o = { extensionPath: "C:\\ext", nodePath: node, execPath: "C:\\Code\\Code.exe", env: {}, telemetry: true, cwd: "C:\\", platform: "win32" as const };
     // Beside the shim, by Windows' path rules on every platform the tests run on.
     const script = `${npm}\\node_modules\\worldinmotion\\wim.mjs`;
     for (const name of ["wim.cmd", "WIM.CMD"]) {
       const shim = `${npm}\\${name}`;
       const seen: string[] = [];
-      const t = nightWatchTerminal({ ...o, wimPath: ` ${shim} `, exists: (p) => (seen.push(p), p === script) }, "nw", ["enable", "C:\\nw.json"]);
+      const t = nightWatchTerminal({ ...o, wimPath: ` ${shim} `, exists: (p) => (seen.push(p), p === script || p === node) }, "nw", ["enable", "C:\\nw.json"]);
       const run = { file: t.env[RUN_FILE_VAR]!, commandLine: t.env[RUN_ARGS_VAR]! };
-      expect(run.file).toBe("C:\\Code\\Code.exe");
+      expect(run.file).toBe(node);
       expect(parseWindowsArgs(run.commandLine)).toEqual([script, "night-watch", "enable", "C:\\nw.json"]);
-      expect([t.env["ELECTRON_RUN_AS_NODE"], seen]).toEqual(["1", [script]]);
+      expect([t.env["ELECTRON_RUN_AS_NODE"], seen]).toEqual([null, [script, node]]);
     }
     // Any other batch file is not npm's shim, even with that script beside it: refused.
     for (const name of ["wim.bat", "other.cmd"]) {
@@ -192,7 +196,7 @@ describe("the Windows hold-open wrapper (#324)", () => {
     const out = join(dir, "argv.json");
     // The fake client: writes the argv it got (after the script path) and exits 3.
     writeFileSync(join(dir, "dist", "wim.mjs"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(out)}, JSON.stringify(process.argv.slice(2)));\nprocess.stdout.write("said\\n");\nprocess.exit(3);\n`);
-    const t = nightWatchTerminal({ extensionPath: dir, wimPath: "", execPath: process.execPath, env: process.env, telemetry: true, cwd: dir, platform: "win32" }, "nw", HOSTILE);
+    const t = nightWatchTerminal({ extensionPath: dir, wimPath: "", nodePath: process.execPath, execPath: process.execPath, env: process.env, telemetry: true, cwd: dir, platform: "win32" }, "nw", HOSTILE);
     const env: NodeJS.ProcessEnv = { ...process.env };
     for (const [k, v] of Object.entries(t.env)) {
       if (v === null) delete env[k];
