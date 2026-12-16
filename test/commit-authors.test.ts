@@ -2,12 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { allowed, authorErrors, ORG_DOMAIN, readCommits, SHARED_ADDRESS } from "../.github/scripts/commit-authors.mjs";
+import { allowed, authorErrors, BATCH, ORG_DOMAIN, readCommits, SHARED_ADDRESS } from "../.github/scripts/commit-authors.mjs";
 
 // A personal address at the organization's domain, assembled here so that no such address is
 // written out in the repository's text.
@@ -66,6 +66,35 @@ describe("the commit author check", () => {
         [PERSONAL, "noreply@github.com", `one\n\nCo-authored-by: P <${PERSONAL}>`],
       ]);
       expect(authorErrors(commits)).toHaveLength(3);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a range whose whole log is past Node's default 1 MiB buffer, every commit of it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "wim-authors-"));
+    try {
+      // Node's own default maxBuffer, so a single `git log` of the range fails here as it did in CI.
+      const opts: ExecFileSyncOptionsWithStringEncoding = { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } };
+      const git = (args: string[], input?: string) => execFileSync("git", args, { ...opts, input });
+      git(["init", "-q"]);
+      // 2.5 batches of commits with 8 KiB messages, about 2.1 MiB of log, written by one fast-import.
+      const count = Math.floor(BATCH * 2.5);
+      const body = "x".repeat(8 * 1024);
+      let stream = "";
+      for (let n = 0; n <= count; n++) {
+        // The oldest commit after the base lands in the last batch; its trailer must still be read.
+        const message = n === 1 ? `c${n}\n\n${body}\n\nCo-authored-by: P <${PERSONAL}>\n` : `c${n}\n\n${body}\n`;
+        stream += `commit refs/heads/main\nmark :${n + 1}\nauthor a <${SHARED_ADDRESS}> ${n} +0000\ncommitter c <noreply@github.com> ${n} +0000\ndata ${Buffer.byteLength(message)}\n${message}${n > 0 ? `from :${n}\n` : ""}\n`;
+      }
+      git(["fast-import", "--quiet"], stream);
+      const base = git(["rev-parse", `main~${count}`]).trim();
+      expect(() => git(["log", "-z", "--format=%H%x00%ae%x00%ce%x00%B", `${base}..main`])).toThrow(expect.objectContaining({ code: "ENOBUFS" }));
+      const commits = readCommits(base, "main", (args) => git(args));
+      expect(commits).toHaveLength(count);
+      expect(commits.map((c) => c.message.split("\n")[0])).toEqual(Array.from({ length: count }, (_, i) => `c${count - i}`));
+      expect(commits.every((c) => c.message.includes(body))).toBe(true);
+      expect(authorErrors(commits)).toEqual([`${commits[count - 1].sha.slice(0, 7)}: a Co-authored-by trailer names a personal address at ${ORG_DOMAIN}`]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

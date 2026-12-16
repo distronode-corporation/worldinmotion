@@ -43,16 +43,25 @@ export function authorErrors(commits) {
   return out;
 }
 
+/** Commits per `git log` call, and the most output one git call may give (Node's default is 1 MiB). */
+export const BATCH = 100;
+const MAX_BUFFER = 64 * 1024 * 1024;
+
 /**
  * The commits in `base..head`, read with git. Fields and commits are both separated by NUL, the
- * one character a commit message cannot hold, so no message can shift a field.
+ * one character a commit message cannot hold, so no message can shift a field. The messages are
+ * read `BATCH` commits per call: one `git log` of a whole release range outgrows any fixed buffer,
+ * and execFileSync throws ENOBUFS past it, while the list of hashes stays small (41 bytes each).
  */
-export function readCommits(base, head, git = (args) => execFileSync("git", args, { encoding: "utf8" })) {
-  const fields = git(["log", "-z", "--format=%H%x00%ae%x00%ce%x00%B", `${base}..${head}`]).split("\0");
+export function readCommits(base, head, git = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: MAX_BUFFER })) {
+  const shas = git(["rev-list", `${base}..${head}`]).split("\n").filter((s) => s !== "");
   const out = [];
-  for (let i = 0; i + 3 < fields.length; i += 4) {
-    const [sha, authorEmail, committerEmail, message] = fields.slice(i, i + 4);
-    out.push({ sha, authorEmail, committerEmail, message });
+  for (let b = 0; b < shas.length; b += BATCH) {
+    const fields = git(["log", "--no-walk=unsorted", "-z", "--format=%H%x00%ae%x00%ce%x00%B", ...shas.slice(b, b + BATCH)]).split("\0");
+    for (let i = 0; i + 3 < fields.length; i += 4) {
+      const [sha, authorEmail, committerEmail, message] = fields.slice(i, i + 4);
+      out.push({ sha, authorEmail, committerEmail, message });
+    }
   }
   return out;
 }
