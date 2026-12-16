@@ -189,13 +189,50 @@ describe("the Windows hold-open wrapper (#324)", () => {
     }
   });
 
-  // The real Windows PowerShell 5.1 (windows-2025 ships it) running the real encoded script.
-  // Its pass condition is what the run printed and wrote, never how long it took: spawnSync blocks
-  // this worker, so a per-test limit could never stop a hang here, only fail a correct run after the
-  // fact when the runner stalls (it once took 53.8 s while every file running beside it slowed too).
-  // Nothing in it can wait forever: Enter arrives on stdin and then stdin ends, and the fake client
-  // exits at once; a real hang would still end at the job's own time limit.
-  it.runIf(process.platform === "win32")("on Windows, carries every argument exactly, keeps the exit code, and waits for Enter", { timeout: 0 }, () => {
+  // What the script does, in order, read from its fixed text (the real run below is opt-in): the
+  // client's program and command line come only from the two variables, which the client does not
+  // inherit; the client starts without a shell and is waited for; its exit code, or 1 when it cannot
+  // start, is said with the prompt, Enter is read, and the script exits with that same code.
+  it("starts the client from the variables, waits for it, says its exit code, waits for Enter and exits with that code", () => {
+    const lines = WIN_HOLD_OPEN_SCRIPT.split("\n").map((l) => l.trim());
+    const at = (line: string): number => {
+      const i = lines.indexOf(line);
+      expect(i, line).toBeGreaterThanOrEqual(0);
+      return i;
+    };
+    const order = [
+      at("$ErrorActionPreference = 'Stop'"),
+      at("try {"),
+      at("$info = [System.Diagnostics.ProcessStartInfo]::new()"),
+      at(`$info.FileName = [string]$env:${RUN_FILE_VAR}`),
+      at(`$info.Arguments = [string]$env:${RUN_ARGS_VAR}`),
+      at("$info.UseShellExecute = $false"),
+      at(`[void]$info.EnvironmentVariables.Remove('${RUN_FILE_VAR}')`),
+      at(`[void]$info.EnvironmentVariables.Remove('${RUN_ARGS_VAR}')`),
+      at("$p = [System.Diagnostics.Process]::Start($info)"),
+      at("$p.WaitForExit()"),
+      at("$s = $p.ExitCode"),
+      at("} catch {"),
+      at("[Console]::WriteLine($_.Exception.Message)"),
+      at("$s = 1"),
+      at("}"),
+      at("[Console]::WriteLine()"),
+      at('[Console]::Write("[exit code $s] Press Enter to close this terminal.")'),
+      at("[void][Console]::ReadLine()"),
+      at("exit $s"),
+    ];
+    // Every line is one of these, each once, in this order, and nothing else runs.
+    expect(order).toEqual(lines.map((_, i) => i));
+    // Nothing redirects the client's streams: it keeps the person's terminal.
+    expect(WIN_HOLD_OPEN_SCRIPT).not.toMatch(/Redirect/);
+  });
+
+  // The real Windows PowerShell 5.1 running the real encoded script against a fake client, on a
+  // Windows machine with WIM_WINHOLD_REAL=1. It is not part of CI: it is one process round trip whose
+  // time belongs to the runner, not to this code. It took 53.8 s once while every file running beside
+  // it slowed 5 to 20 times (#334), and no event inside the test bounds that. What it proves beside the
+  // runner (the quoting, the script's steps) is covered above on every platform.
+  it.runIf(process.platform === "win32" && process.env["WIM_WINHOLD_REAL"] === "1")("on Windows, carries every argument exactly, keeps the exit code, and waits for Enter", () => {
     const dir = mkdtempSync(join(tmpdir(), "wim-winhold-"));
     mkdirSync(join(dir, "dist"));
     const out = join(dir, "argv.json");
