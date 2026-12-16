@@ -55,7 +55,7 @@ jobs:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
-      - uses: distronode-corporation/worldinmotion/packaging/github-action@92120e84584755cadd37a95bc491c0e288af2db1 # v1.2.1
+      - uses: distronode-corporation/worldinmotion/packaging/github-action@136b5f69e7a9bd58cb31b004d3d161f0af6bf7dd # v2.0.0
         with:
           recipient: ${{ vars.WIM_CI_RECIPIENT }}
           to: ${{ vars.WIM_CI_TO }}
