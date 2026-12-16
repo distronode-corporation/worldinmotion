@@ -282,6 +282,8 @@ below).
 ### Dependencies
 
 - Dependency and workflow updates from `dependabot[bot]`: #284, #285, #286 and #287.
+- `semver` 7.8.6 (a development dependency only, through `@vscode/vsce` and others), for
+  GHSA-rfgr-cjwv-66j6, a ReDoS in range parsing. Nothing published carries it.
 
 ## [1.2.1] - 2026-12-12
 
