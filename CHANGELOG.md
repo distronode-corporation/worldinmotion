@@ -127,7 +127,8 @@ below).
   incidents a read no longer holds (#322). On Windows, its terminal steps run under one fixed,
   encoded PowerShell script that prints the exit code and keeps the terminal open until Enter,
   as on macOS and Linux, with no argument ever part of a command line a shell parses (#324).
-  Closes #296, #322, #323 and #324. By @distronode-com in #316.
+  Closes #296, #320 (the view shows the state file's problem), #322, #323 and #324. By
+  @distronode-com in #316.
 - **Read receipts for direct messages.** A recipient's client now sends a `read` receipt once a
   direct message's text was put in front of its agent (the `inbox` or `wait` tool returned it, or
   the Claude Code plugin handed it into a turn), once per message and after `delivered`. History,
@@ -171,7 +172,8 @@ below).
   `wim ci list`, `allow` and `remove` stop with "not a valid CI rules file" and no CI notice is
   accepted. When the version 1 file that first write replaces holds rules, it is kept beside it as
   `ci-rules.1x-backup.json` (or the first free numbered name, `ci-rules.1x-backup-1.json` and on;
-  0600, never written over; no client reads it), and `wim ci` and VS Code say where (#312). Removing a
+  0600 on macOS and Linux, while on Windows it inherits its folder's permissions; never written
+  over; no client reads it), and `wim ci` and VS Code say where (#312). Removing a
   rule never turns a version 2 file back into version 1. To go back: note the rules with `wim ci
   list` under 2.0, then under 1.x move that mesh's `ci-rules.json` (beside its `mesh.json`) out of
   the way and move the copy to `ci-rules.json`. It holds the rules as they were before that write:
