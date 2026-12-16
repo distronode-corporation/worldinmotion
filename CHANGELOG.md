@@ -76,7 +76,9 @@ below).
   remembered for `dedupeHours` after their last sighting rather than for the watcher's life, and
   the bookkeeping of an incident a new one replaced is dropped once its attempt ends, so neither
   grows without bound; a page by text alone records `accepted` (the provider took it), not
-  `delivered`; and a
+  `delivered` (#311); a `tickSeconds` that is not a whole number from 1 to 60 is refused with
+  what it must be (#321); `status --json` (and `status`) carry the problem when the state file
+  does not parse, so a broken state never reads as a watcher that never ran (#320); and a
   session takes no drop from a grant directory another user could write, or when another user
   could write any directory above it up to and including the wim home. Also: quiet hours, a
   daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
@@ -86,7 +88,8 @@ below).
   and `preflight`, `test-call` and `test-sms` to prove the phone path first. Twilio is the first
   provider; secrets are named in the config, never held in it, and come from the environment,
   Google Secret Manager or the macOS login keychain. See `docs/night-watch.md`. By
-  @distronode-com in #299, with follow-ups by @seandean in #325 and #327.
+  @distronode-com in #299, with follow-ups by @seandean in #325 and #327 and by @distronode-com
+  in #329.
 - **Night watch as your own service** (#319): `wim night-watch service install <config>
   [--dry-run] [--wim <path>]`, `service uninstall [--dry-run]` and `service status [--json]`
   install the watcher as a launch agent (macOS), a systemd user unit (Linux) or a logon scheduled
@@ -119,7 +122,12 @@ below).
   star": the view offers no stop, acknowledge or demote for one. A settings editor changes quiet
   hours, each class's channels and the text after an unanswered call, and saves a change only once
   `wim night-watch check` accepts it. Show Watcher Log tails the launchd log or the systemd journal.
-  Closes #296. By @distronode-com in #316.
+  A background command stopped at its time limit takes its helpers with it (its own process
+  group on macOS and Linux, `taskkill /T` on Windows) (#323). The view forgets the sources and
+  incidents a read no longer holds (#322). On Windows, its terminal steps run under one fixed,
+  encoded PowerShell script that prints the exit code and keeps the terminal open until Enter,
+  as on macOS and Linux, with no argument ever part of a command line a shell parses (#324).
+  Closes #296, #322, #323 and #324. By @distronode-com in #316.
 - **Read receipts for direct messages.** A recipient's client now sends a `read` receipt once a
   direct message's text was put in front of its agent (the `inbox` or `wait` tool returned it, or
   the Claude Code plugin handed it into a turn), once per message and after `delivered`. History,
@@ -163,7 +171,7 @@ below).
   `wim ci list`, `allow` and `remove` stop with "not a valid CI rules file" and no CI notice is
   accepted. When the version 1 file that first write replaces holds rules, it is kept beside it as
   `ci-rules.1x-backup.json` (or the first free numbered name, `ci-rules.1x-backup-1.json` and on;
-  0600, never written over; no client reads it), and `wim ci` and VS Code say where. Removing a
+  0600, never written over; no client reads it), and `wim ci` and VS Code say where (#312). Removing a
   rule never turns a version 2 file back into version 1. To go back: note the rules with `wim ci
   list` under 2.0, then under 1.x move that mesh's `ci-rules.json` (beside its `mesh.json`) out of
   the way and move the copy to `ci-rules.json`. It holds the rules as they were before that write:
@@ -229,7 +237,7 @@ below).
   `node.exe` named by the new `worldinmotion.nodePath` setting, else the first one in an absolute
   folder on `Path`. With neither, the command says so and opens no terminal. An executable
   `wimPath` runs as itself, as before. The client's person check is unchanged: it still refuses an input that is
-  not a terminal. Closes #324. By @seandean in #328.
+  not a terminal. By @seandean in #328.
 - **An intermittent VS Code extension test** (#276's read-count test) read the status bar as soon
   as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
   still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
