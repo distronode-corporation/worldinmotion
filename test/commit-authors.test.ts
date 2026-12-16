@@ -39,7 +39,7 @@ describe("the commit author check", () => {
       `bbbbbbb: its committer is a personal address at ${ORG_DOMAIN}`,
       `ccccccc: a Co-authored-by trailer names a personal address at ${ORG_DOMAIN}`,
     ]);
-    expect(errors.join("\n")).not.toContain("person@");
+    expect(errors.join("\n")).not.toContain(PERSONAL);
   });
 
   it("reads each commit's addresses and whole message from git", () => {

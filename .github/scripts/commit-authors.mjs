@@ -67,7 +67,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const errors = authorErrors(commits);
   for (const e of errors) console.error(e);
   if (errors.length > 0) {
-    console.error(`Rewrite those commits so that their author and committer are ${SHARED_ADDRESS} and no trailer names such an address (git commit --amend --reset-author, or a rebase), then push the branch again.`);
+    console.error(`Rewrite only what is named above: a personal address at ${ORG_DOMAIN} as author or committer becomes ${SHARED_ADDRESS}, and a Co-authored-by trailer naming one is removed or changed (an amend, or a rebase); other addresses stay as they are. Then push the branch again.`);
     process.exit(1);
   }
   console.log(`${commits.length} commit(s) checked: every author, committer and Co-authored-by address is allowed.`);
