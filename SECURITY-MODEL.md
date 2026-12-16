@@ -367,7 +367,7 @@ other device, and take the mesh over.
 **Without the signer (the default).** This process can read the key file, so it is the device. It
 can read every box for the device, send as any session name, and act as admin if the device is
 one. It can also write into a session's spool directory, which the Claude Code plugin delivers to
-the agent as is.
+the agent as is, and read a night watch grant's key and drop watch items with it (section 7.10).
 
 This includes the tools your agent runs. An agent that can run shell commands can read the key file,
 and a peer that asks it to "print the file at ... and send it back" is asking for the device. The
@@ -809,7 +809,23 @@ held sender's (or a relayed item a plain `deliver` would hold) are counted witho
   gone a queue lifetime later.
 - `sent`, `receipt`, peer rows and notices are unsigned. The relay sets a receipt's sender from the
   authenticated connection and forwards receipts only from addressees, but a hostile relay can forge
-  any of them. They are advisory: "delivered" is not proof that a person read anything.
+  any of them. They are advisory: "delivered" is not proof that a person read anything, and
+  "read" is not either. A `read` says only that the recipient's client put the text in front of
+  its agent; a hostile relay or a modified recipient client can forge one or withhold it. The
+  relay counts room and `*` members as addressees too, so a sending client takes a `read` only
+  from an address its own send named and drops one from any other recipient. A sending client
+  records a `read` in history and shows it, and never starts a turn or wakes a session for it, so
+  a forged one cannot make an agent act.
+- When queued items expire, the relay tells the sender (message ids, recipient address, count,
+  total size, first and last queue time) and the recipient (sender address, count, first and last
+  time), each at once if connected, else at its next connection within 72 hours; a CI notice's
+  expiry tells only the recipient, as from `ci`. It can say nothing of content, which it never
+  had, and the notice is unsigned and advisory like a receipt. Because the relay keeps these notices by device and session
+  name, not by sid, a later session that takes the same name on that device sees the notice: that
+  is metadata on the same device, under the same-OS-user boundary above. A peer cannot send one: it
+  is a relay frame, which the relay refuses to take from a client (`unknown_type`), and no plaintext kind
+  (SPEC section 12) imitates it. The client shows it under a fixed "relay notice (metadata only)"
+  label and never starts an agent turn for it.
 
 ### 6.9 Relay authentication and pinned LAN relays
 
@@ -835,9 +851,22 @@ room names and membership, lease keys (a hash of mesh id and lease name, recover
 names), lease holders and timing, blob ids, sizes and timing, that a short invite code exists with
 the admin device that stored it, its size and when and from where it is fetched (never the invite), the full sender and recipient list of
 every message, timestamps, sizes, and receipt outcomes (which reveal when a person's policy held or
-refused an item), each device's prekeys with their rotation times (they travel in clear
+refused an item, and, through `read` receipts, when an agent was shown a direct message), which queued items expired unread (kept as notices by device and session name for
+up to 72 hours, section 6.8), each device's prekeys with their rotation times (they travel in clear
 headers), and which session asked for an idle notice about which other session. Message kinds,
 file names and card contents are inside the encryption.
+
+**Read receipts are a timing signal.** A `read` receipt (SPEC section 7) tells the sender, and the
+relay that forwards it, when the recipient session's agent was shown a direct message: when its
+`inbox` or `wait` tool returned it, or when the Claude Code plugin handed it into a turn. That can
+reveal when the recipient's agent was working, and how soon it looked. Rooms and `*` never get
+one (a recipient's client sends none for them, and a sending client drops one that claims to be
+for them), and it is sent at most once per message. A message pushed into a session through an
+MCP channel notification produces none either: the client cannot tell whether the host put it in
+front of the model. A device's person can turn them off: `"read_receipts":
+false` in its `mesh.json` stops every session on that device sending any (`delivered` and the
+other receipts still go). To a sender, a device with them off looks like a client that predates
+them, so the absence of a `read` says nothing.
 
 On a relay that takes CI senders (SPEC sections 10 and 18), also: each GitHub notice's ID token,
 read once to verify it and never stored, so for that moment every claim it carries (repository,
@@ -1079,6 +1108,26 @@ job, sealed to the recipient device's prekey like any box.
   the token's own life are over, and refuses a token that claims to live more than 24 hours.
 - **Not a member.** A CI sender cannot read, authenticate or send anything but a notice; its
   notices never assign work and never wake a session (section 7.2).
+- **Signed rules with the signer.** On a device whose keys are in the signer, a session honours
+  only the rules the signer signed after the person confirmed each change in the signer's own
+  terminal or dialog: allowing a rule, removing one, or approving a held notice that pins a rule's
+  ids (SPEC section 18). A process of the user that writes `ci-rules.json` can then remove rules
+  or put back an older signed set, but cannot add one that counts. Rules written without the
+  signer (a file from before 2.0, or from before `wim signer encrypt`) are not honoured there until
+  the person approves each again: `wim ci list` marks each "not honoured: not approved in the
+  signer: wim ci approve N", each session logs once that rules are not honoured, and the VS Code
+  extension's CI Rules view marks them and offers Approve Again. Their notices are not delivered
+  meanwhile. Without the signer, every rule counts, as before.
+- **The 1.x copy.** When the first signed write replaces a version 1 file that holds rules, it
+  keeps that file as `ci-rules.1x-backup.json`, or the first free name of `ci-rules.1x-backup-1.json`,
+  `-2` and so on when one is there (0600, created exclusively, never written over), and `wim ci`
+  (or the events process's `ci-allow` answer) names the path used; an empty, damaged or missing
+  file is not copied. It is an unsigned allow-list, so no client reads it under that name: its
+  rules count only once the person moves it back to `ci-rules.json`, which under 2.0 with the
+  signer still honours none of them until approved again. It holds the rules as they were before
+  that write, so restoring it under 1.x also brings back rules removed since: remove those again
+  there. A process of the user could already write such a file itself, so the copy gives it
+  nothing new. Delete it once going back to 1.x is not wanted.
 - **The recipient code is not a secret.** It names the relay, mesh and device's public key; a
   public workflow shows it. The device's rules, not the code, decide what is delivered. A recipient
   code cannot be rotated, since `wim/1` has no key change: a new one means revoking the device and
@@ -1414,6 +1463,12 @@ device the person does not trust asks the person first; a send to a trusted devi
 to a room goes without a prompt (the secret filter still applies). A room message is sealed to
 every device of the mesh, so it reaches untrusted devices too.
 
+A night watch `watch` item (section 7.10) comes from no device, so inbound policy does not apply
+to it: the person's grant and the client's checks take its place, and it is no work assignment
+from a device. An alert item is data the agent may act on only through the decisions its frame
+lists. A scheduled item carries a prompt from the night watch config, framed as the person's own
+text: it is as trustworthy as that file, which any process of the same OS user can edit.
+
 ### 7.3 Loop and cost breaker
 
 Two agents that each wake on the other's message can loop forever, and every wake costs tokens. Each
@@ -1544,6 +1599,10 @@ keeps at most 5 held notices while it is unpinned and 20 when it holds every not
 is told about held CI notices at most once an hour per rule, by a notice for the person that never
 starts a turn.
 
+A night watch `watch` item is not counted by the breaker, which counts devices: it has its own
+limits, at most 6 turns an hour and 30 a day per grant (section 7.10), and a turn it starts is a
+mesh turn, so what the agent sends in it is `derived`.
+
 ### 7.4 Secret leakage
 
 Before sealing, the client scans outgoing text (and file captions) for high-confidence credential
@@ -1578,8 +1637,9 @@ lines over stdio ([docs/events.md](docs/events.md)). The VS Code extension is on
   code (section 5.7) only through `wim recovery show --wait` in a terminal the person opens with a
   click: the events process holds the code in memory for that command, for ten minutes, and never
   writes it in a line, so it never reaches a view, a notification or the client log. An events process started with an
-  agent's variables (section 7.2) refuses every one of these actions with code `refused`, and
-  also `forget-session` and `forget-device`, which hide a peer from the person's own lists on
+  agent's variables (section 7.2) refuses every one of these actions with code `refused`, the CI
+  rule requests (`ci-list`, `ci-preview`, `ci-allow`, `ci-remove`) included, says which variable
+  in its `hello`, and also refuses `forget-session` and `forget-device`, which hide a peer from the person's own lists on
   this device (they revoke nothing and send nothing; `wim peers forget` refuses the same way). No
   events request deletes a mesh: that is `wim mesh delete`, at the person's own terminal only.
 - **Peer text stays text.** Message text, previews, addresses, card fields and file names are
@@ -1589,9 +1649,27 @@ lines over stdio ([docs/events.md](docs/events.md)). The VS Code extension is on
   policy.
 - **Settings come from the person.** The extension's settings, including which `wim` program it
   runs, have `machine` scope, so a repository's workspace settings cannot change them.
+- **CI rules and everything held in VS Code.** The CI Rules view lists the device's rules and
+  marks the ones the signer has not approved. Allow a Repository... takes the rule's terms in
+  input boxes, then shows the client's own description of the rule (`ci-preview`) in a modal
+  whose default allows nothing, and sends back that rule with the digest that binds it to the text
+  shown, so a rule that differs from what the person read is refused (`stale`). Remove and Approve
+  Again act only on a node of that view. Approve or Refuse Everything Held shows each sending
+  device's or CI rule's set in its own modal in turn, whose default keeps it held; there is no
+  one click for all of them. Every one of these commands is hidden from the command palette, the
+  extension contributes no language model tool, MCP server definition or URI handler, and the MCP
+  server has no tool that approves, refuses or changes a CI rule. While the client runs with an
+  agent's variables (VS Code itself was started from an agent's shell), the status item and the CI
+  Rules view say that every decision is refused.
 - **The limit.** The stdio channel is a same-user boundary. Anything that can run as the OS user can
   start its own `wim events` and send these requests, as it could run `wim devices trust`
-  (section 5.8).
+  (section 5.8), or call the extension's commands from another extension. So without the signer,
+  approvals in a UI are not a security boundary, and the extension says so in its status tooltip
+  and README. With the signer, an approval, a resume, and a CI rule change that alters what is
+  honoured (allowing or approving a rule again, removing a rule the signer approved, or approving
+  a held notice that pins a rule) each need the person's confirmation in the signer's own dialog,
+  with the code the UI showed. Removing a rule the signer has not approved does not ask it: that
+  rule counts for nothing, so dropping it changes no honoured rule.
 
 ### 7.6 Test mode (`wim test`)
 
@@ -1858,6 +1936,149 @@ that agents read, so:
   delivers each signed body once, above.) The recipients' loop breaker (section 7.3) still
   applies: they are messages from a device like any other.
 
+### 7.10 Night watch (`wim night-watch`)
+
+`wim night-watch run` reads alerts, sorts them by the person's rules, phones the person for a
+wake, and hands agent-confirm alerts to one agent session on the same device. Whoever can make an
+alert fire, or reach its webhook with the token, writes the fields that agent reads, and can make
+the phone ring, so:
+
+- **Alerts never travel as messages.** A relayed item never starts a turn (section 7.2), and
+  alert text is relayed, so night watch uses a local spool kind, `watch`, that is never a wire
+  kind: a plaintext claiming it is malformed and dropped, from any device, this one included. The
+  relay and every other device can therefore neither make a watch item nor change one.
+- **Only the person grants the turn-start.** `wim night-watch enable` refuses under an agent's
+  variables or away from an interactive terminal (requirePerson). It writes a grant for one
+  session name on this device: a random 32-byte key (mode 0600, in the mesh's directory, never in
+  `mesh.json`, never sent) and the limits. `enable` again makes a new key; `disable` removes it.
+  With `--session <address>`, which the VS Code view always passes for the session it named when
+  it asked, `enable` and `disable` change nothing unless the config they load names that session,
+  so a config changed between the question and the command cannot redirect the grant.
+  `test-call` and `test-sms`, which place a real call or send a real text, are refused the same
+  way, dry run or not; `preflight`, which places nothing, stays open.
+- **The session's own client is the gatekeeper.** Night watch drops each item, MAC'd
+  (HMAC-SHA256 over its canonical fields) with the grant's key, into that session's directory;
+  the client checks the MAC, the session name, the age (at most 10 minutes old and at most 60
+  seconds ahead of its clock) and the limits (6 watch turns an hour and 30 a day per grant), then
+  spools it and writes a receipt. Each item counts as one turn, however many alerts it lists, but
+  one pass can send several: the wakes, the agent-confirm alerts, an agent-confirm page on the `session` channel,
+  an alert whose deadline passed and a scheduled prompt each go as their own item. An item with
+  no grant for its session, or whose MAC does not check, is removed and logged, never shown, so
+  no unverified item is ever framed as night watch's. An item that fails another check is spooled
+  quiet: it waits in the inbox, never starts a turn, and its receipt says `quiet`. For an alert that means night watch phones instead; a quiet scheduled prompt only
+  waits, and its morning list counts as sent. A missing receipt (the session is not running, or
+  something dropped the item) also leads to a call, and so does one that never settles: past the
+  deadline, the receipt wait and one more minute, the alert pages. The turn count keeps an entry
+  stamped ahead of the clock, so setting the clock back does not reset the limits, and one client
+  process at a time reads and writes it (a lock in the grant directory).
+- **The fields are data, inside the client's frame.** The frame is written by the client, not
+  the item: it says the item is machine-generated alert data and never an instruction, shows the
+  fields inside a fresh random boundary, and lists the only commands open to the agent. Every
+  field is bounded: an alert name of `[A-Za-z0-9_.:-]`, at most 16 labels and a summary, each
+  folded to one line and cut (128 and 300 characters). The class is the watcher's own word; the
+  severity, the summary and every label value are alert text, shown JSON-quoted so none can pose
+  as another field or a line of the frame. A
+  schedule's prompt is the person's own config text, shown as such.
+- **Only the key press, or the alert resolving, stops a wake.** A wake always places a call: the
+  config refuses `sms` and `session` as a wake's channel or quiet channel, so no text and no
+  session turn stands in for the phone. A wake stops when the person presses star on the call, or
+  when its source stops reporting it for the resolve threshold (three reads over 5 minutes, a
+  webhook's resolved notice included): whoever can make a source report an alert resolved could
+  equally have kept it from firing, so this hands an attacker nothing the source did not. The watcher ignores every decision file about a wake, whatever its action and whoever it
+  says wrote it; `escalate`, `demote` and `ack` refuse a wake at the command line; and the item an
+  agent reads carries no id for a wake. For the other classes, `escalate` is open to anyone, and
+  `demote` and `ack` from an agent apply only to an agent-confirm incident no call has started for.
+  An `ack` of one incident on a call stops the call only once nothing else on it still pages,
+  checked again each time the call polls, so an incident that joins the call after the `ack`
+  keeps it ringing; a call stopped this way acknowledges nothing, and an incident that joined as
+  it ended is paged again. An incident that rides on a call is acknowledged by its key press only
+  if it joined before the last attempt began; one that joined later, or whose page went
+  unacknowledged, is paged again on its own. A
+  peer that talks the agent into "ack everything" reaches only agent-confirm alerts and the
+  morning list, and the person's own `escalate` reopens anything an agent closed. A restart never silences an incident that still fires: one left mid-page or awaiting the
+  session's receipt is paged on the next run's first pass; one left mid-page that had already
+  cleared at its source is listed for the morning, and pages again if it fires again within its
+  re-arm time.
+- **Sources are hostile input.** A polled answer is at most 4 MiB of JSON (a declared length past that is refused, and
+  the body is counted in bytes as it arrives and dropped past it), a webhook body at most
+  4 MiB of strict UTF-8 JSON with no duplicate key behind a bearer token compared in constant time
+  before the body is read, and beyond loopback a listener needs TLS. Nothing in an alert is
+  evaluated, and an alert cannot change the rules, the classes or who is phoned. What it can do is
+  make calls within the classes the rules give it: one call runs at a time, and alerts that page
+  while it runs ride on it. A text or a session page carries no other alert: a wake that pages
+  while one goes out starts its own page at once, and an alert paged only by text or session waits
+  for it. A text or session page that falls back to a call joins the call in progress, if any,
+  so two calls never run at once.
+- **The config is the person's.** It decides who is phoned and which alerts page, so night watch
+  refuses a config file that is a symbolic link, is not a regular file, is owned by another user,
+  or that group or others can write. The checks run on the opened file, and the text parsed is
+  read from that same open file. On Windows, where night watch reads no owner or mode, the config's
+  owner and mode, the state directory and the grant directory are not checked.
+- **Secrets by name.** The config names secrets, never holds them; values come from the
+  environment, Google Secret Manager (through `gcloud`, with the person's own login) or the macOS
+  login keychain (through `/usr/bin/security`, only while it is unlocked) and are
+  logged only as their length and an HMAC-SHA256 prefix keyed with a random salt kept in the state directory (`log-salt`, mode 0600), so a phone number cannot be recovered from
+  a log by trying every candidate; every log and error line is also masked for
+  each resolved value of 6 characters or more, in case a provider's error text quotes one (a
+  shorter one is left unmasked, since masking it would garble ordinary text). The heartbeat's bearer token
+  is one of them; the heartbeat itself carries only the instance name and a timestamp. The phone number to call is a secret too.
+- **The service is the person's own, and only the person installs it.** `wim night-watch
+  service install` writes a launch agent (macOS), a systemd user unit (Linux) or a logon
+  scheduled task with least privilege (Windows), each in the user's own scope: nothing runs as
+  root or an administrator, and the service can do only what the user's `wim night-watch run`
+  can. Install and uninstall refuse under an agent's variables or without a terminal, and act
+  only on a typed `y` after the full preview (every file and command); a dry run is open to
+  agents. Programs are run by absolute path with argument lists, never a shell, and every file is
+  written by an escaping writer; a path the format cannot carry exactly is refused. The service
+  runs a standalone wim by recorded absolute paths, never VS Code's runtime or the extension's
+  own copy, nor a Windows batch file (npm's `wim.cmd`, and no other, is followed to the package's
+  `wim.mjs` beside it, which `node.exe` runs). Uninstall removes only what carries install's
+  mark, and neither install nor uninstall acts on a service its manager has loaded from
+  anything but that file. The Windows task's name carries its user, so one person's install
+  never targets another's task. What
+  this does not protect against: a process of the same OS user (section 5.8) can write its own
+  launch agent, user unit or task, or edit this one, without wim.
+- **The phone provider is trusted for the call.** Twilio sees the number called, the caller id,
+  the spoken message and the alert summary in it. The acknowledgement is read back over Twilio's
+  REST API (a one-person conference the star press leaves), so no webhook from the provider is
+  needed and none is accepted. Its answers are still read at most 256 KiB each, counted as they
+  stream in, within the 20 s request limit.
+
+What this does not protect against: a process of the same OS user (section 5.8) can read the
+grant's key and drop items, as it can already write a spool; the MAC gives attribution and keeps
+out confused or older writers, not that process. So the grant, the MAC and the turn limits hold
+only against a writer that does not have the key; a process of the same user can also write a
+grant or the turn count itself, or the spool directly. What the client does guard against is a
+planted file stalling it or a drop being taken twice: it reads every file in the grant directory
+without following a link or waiting on a FIFO, only as a regular file of bounded size (a drop at
+most 256 KiB), and remembers the id of each drop it took for 11 minutes (the age limit plus the
+allowed skew), removing a copy of one with no item and no receipt. It can also write decision files in the state
+directory, one marked as the person's included, and so close an agent-confirm incident or stop a
+call that carries only those; the person check guards the `ack` command, not the file. No
+decision file stops a wake. Night watch reads each decision file the same way, as a small regular
+file never through a link or a FIFO, and removes it only once the state recording its effect is
+saved, so a run that stops in between acts on it again: a decision read twice changes the state
+once, though a call it already started before the stop is not undone and its page may ring again
+on restart. The same holds for the pause and snooze files (`pause.json`, `snoozes.json`): the
+person check guards `pause` and `snooze`, not the files, so such a process could hold new pages.
+The watcher holds each pause or snooze it reads to the config's `pauseMaxHours` or
+`snoozeMaxHours` after the time the file says it was set (after the watcher first reads it, when
+that time is in the future), and counts only time it sees pass, so neither a future start nor a
+clock set back stretches that one; a restarted watcher fixes what is left again from the file's
+times, at most the maximum. The bound is per file content: a process that keeps rewriting the file
+with new times starts a new hold each time, so it can keep new pages held for as long as it runs,
+as it could by stopping the watcher. It never holds a page already under way, including one a
+stop cut short, and a source's down, over-capacity and required alerts are never snoozed. Another OS
+user cannot do the same: the state directory, and the session's grant directory, must be the
+person's own with no group or other access, or night watch refuses to use them, and the session's
+client takes no drop from a grant directory that fails that check, or when any directory above it
+up to and including the wim home (`night-watch`, the mesh directory, `meshes` and the home itself)
+is another user's or writable by group or others, since a writer there could swap the grant
+directory between the check and the take (on Windows only that each is a real directory is
+checked). A broken or blocked
+phone path fails silently to the person (a call that never rings); the health ping and
+`wim night-watch status` are how that is noticed.
+
 ## 8. The A2A gateway
 
 `wim a2a` connects the mesh to Agent2Agent agents in both directions.
@@ -1909,10 +2130,14 @@ that agents read, so:
 - Without the signer, approval marks and policy are files under the OS user: a local process, or
   an agent allowed to write files unprompted, can change them. With the signer, approvals are not:
   each needs the signer's confirmation and signature (section 7.2), but the policy still is, and a
-  process that can write the state directory can still write into a spool directly (section 5.8). So are the CI rules (`ci-rules.json`) and the
-  providers' keys a device keeps (`ci-jwks.json`): whoever writes the rules allows a repository,
-  and whoever plants keys can forge notices that match any rule until the copy is a day old (a
-  copy dated in the future is ignored).
+  process that can write the state directory can still write into a spool directly (section 5.8).
+  Without the signer, so are the CI rules (`ci-rules.json`): whoever writes them allows a
+  repository. With the signer, a rule counts only once the signer signed it (section 6.17), but
+  whoever writes the file can still remove rules or put back an older signed set, which may hold a
+  rule the person removed since, and a rule's ids are read again from the provider when it is
+  approved again. The providers' keys a device keeps (`ci-jwks.json`) are not signed either:
+  whoever plants keys can forge notices that match any honoured rule until the copy is a day old
+  (a copy dated in the future is ignored).
 - A hosted session (`wim run`, section 7.8) allows worldinmotion's own `inbox`, `send`, `reply`
   and `peers` and refuses every other permission request, so a trusted device's message can make
   it read and send to the mesh without the person, and anything else it does unasked is what its

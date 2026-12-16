@@ -82,6 +82,27 @@ export type MessageRow = { id: string; sender: string; at: number; rcpts: string
  */
 export type IdleRow = { sub: string; target: string; exp: number; fired: IdleWhy | null };
 
+/**
+ * Queued items that expired unread, waiting to be told (SPEC section 7): one row per target
+ * session, role and peer, merged as more expire. The target is a device and session name, not a
+ * sid, since the relay forgets an abandoned session once its queue is empty: a later session under
+ * that name on that device is told. `role` `sender` names the recipient address as `peer` and keeps
+ * the first EXPIRED_IDS_MAX message ids; `recipient` names the sender (an address, or `ci`) and
+ * keeps none. `first` and `last` are queue times, `at` when the row last changed.
+ */
+export type ExpiryRow = {
+  device: string;
+  name: string;
+  role: "sender" | "recipient";
+  peer: string;
+  ids: string[];
+  count: number;
+  bytes: number;
+  first: number;
+  last: number;
+  at: number;
+};
+
 /** A token bucket: `tokens` left as of time `at`. */
 export type BucketRow = { bkey: string; tokens: number; at: number };
 
@@ -191,6 +212,17 @@ export interface MeshStore {
   deleteIdle(sub: string, target: string): void;
   /** Deletes subscriptions with `exp <= now`. */
   pruneIdle(now: number): void;
+
+  getExpiry(device: string, name: string, role: ExpiryRow["role"], peer: string): ExpiryRow | undefined;
+  /** Inserts or replaces a row by device, name, role and peer. */
+  putExpiry(row: ExpiryRow): void;
+  /** The rows for one target session, senders first, then by peer. */
+  expiriesFor(device: string, name: string): ExpiryRow[];
+  deleteExpiry(device: string, name: string, role: ExpiryRow["role"], peer: string): void;
+  /** Deletes every row whose target is on `device` (a revocation). */
+  dropExpiriesOf(device: string): void;
+  /** Deletes rows last changed at or before `before`. */
+  pruneExpiries(before: number): void;
 
   getBucket(bkey: string): BucketRow | undefined;
   putBucket(row: BucketRow): void;

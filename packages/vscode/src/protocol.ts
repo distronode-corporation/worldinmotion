@@ -71,7 +71,8 @@ export type LeaseRow = { name: string; holder: string; token: number; expires_at
 export type BreakerReason = "peer" | "total" | "pingpong";
 /** `until`: when the pause ends, from a client that reports it (0.1.9); else it lapses after an hour. */
 export type BreakerRow = { peer: string; reason?: BreakerReason; at: number; until?: number };
-export type ReceiptStatus = "delivered" | "held" | "refused" | "expired";
+/** `read` (2.0): the message was put in front of the recipient session's agent; advisory. */
+export type ReceiptStatus = "delivered" | "held" | "refused" | "expired" | "read";
 /** A device waiting to join (an admin device only): never its comparison code, which the person types. */
 /** `own` (from 0.2.0): the invite was made for one of the person's own devices, so admitting it trusts it. */
 export type JoinRow = { name: string; id: string; invite: string; at: number; exp: number; own?: boolean };
@@ -89,7 +90,7 @@ export type ForgottenRow = { address: string; sid?: string; since: number; at: n
 export type KeysAt = "local" | "signer";
 
 export type WimEvent =
-  | { type: "hello"; at: number; version: string; device: { name: string; id: string }; keys?: KeysAt; session: string; relay: string; mesh: string }
+  | { type: "hello"; at: number; version: string; device: { name: string; id: string }; keys?: KeysAt; agent?: string; session: string; relay: string; mesh: string }
   | { type: "connection"; at: number; state: "connecting" | "open" | "closed"; detail?: string }
   | {
       type: "snapshot";
@@ -315,6 +316,8 @@ function event(o: Obj, type: string, at: number): WimEvent | undefined {
         device: { name: str(device, "name"), id: str(device, "id") },
         // Added later, so optional; a value this extension does not know is ignored.
         keys: o.keys === "local" || o.keys === "signer" ? (o.keys as KeysAt) : undefined,
+        // Added in 2.0: the agent variable the client inherited, when it did.
+        agent: typeof o.agent === "string" && o.agent !== "" ? o.agent : undefined,
         session: str(o, "session"),
         relay: str(o, "relay"),
         mesh: str(o, "mesh"),
@@ -344,7 +347,7 @@ function event(o: Obj, type: string, at: number): WimEvent | undefined {
     case "message":
       return { type, at, message: messageRow(o) };
     case "receipt":
-      return { type, at, id: str(o, "id"), to: str(o, "to"), status: oneOf(o, "status", ["delivered", "held", "refused", "expired"]) };
+      return { type, at, id: str(o, "id"), to: str(o, "to"), status: oneOf(o, "status", ["delivered", "held", "refused", "expired", "read"]) };
     case "held":
       return { type, at, op: oneOf(o, "op", ["add", "remove"]), item: heldRow(o.item) };
     case "lease":
@@ -380,6 +383,39 @@ function response(o: Obj): WimResponse {
   if (bool(o, "ok")) return { id, ok: true, result: o.result ?? {} };
   const error = obj(o.error, "error");
   return { id, ok: false, error: { code: str(error, "code"), message: str(error, "message") } };
+}
+
+/** A CI rule as `ci-list` shows it: `honoured` is false for one the signer has not approved. */
+export type CiRuleRow = { id: string; via: string; repo: string; ref: string; line: string; honoured: boolean };
+/** A `ci-list` result. */
+export type CiList = { signer: boolean; rules: CiRuleRow[]; why?: string; recipient: string };
+/** A `ci-preview` result: the rule exactly as `ci-allow` takes it back, what allowing it means, and the digest binding the two. */
+export type CiPreview = { rule: Record<string, unknown>; lines: string[]; digest: string; signer: boolean };
+
+function ciRuleRow(x: unknown): CiRuleRow {
+  const o = obj(x, "rule");
+  return { id: str(o, "id"), via: str(o, "via"), repo: str(o, "repo"), ref: str(o, "ref"), line: str(o, "line"), honoured: bool(o, "honoured") };
+}
+
+/** A `ci-list` result; one of the wrong shape throws. */
+export function ciList(result: unknown): CiList {
+  const o = obj(result, "result");
+  return compact({ signer: bool(o, "signer"), rules: list(o, "rules", ciRuleRow), why: opt(o, "why", str), recipient: str(o, "recipient") });
+}
+
+/** A `ci-preview` result; one of the wrong shape throws. */
+export function ciPreview(result: unknown): CiPreview {
+  const o = obj(result, "result");
+  return { rule: obj(o.rule, "rule"), lines: strings(o, "lines"), digest: str(o, "digest"), signer: bool(o, "signer") };
+}
+
+/**
+ * What a `ci-allow` result says about the 1.x rules file the first signed write kept (`line`, in
+ * the client's words), or undefined. The rule is in once the client answered, so an answer of
+ * another shape (an older client's `{ id }`) is not a failure: it says nothing more.
+ */
+export function ciKeptLine(result: unknown): string | undefined {
+  return isObj(result) && typeof result.line === "string" ? result.line : undefined;
 }
 
 /** The messages in a `history` result; a row of the wrong shape makes the whole answer invalid. */

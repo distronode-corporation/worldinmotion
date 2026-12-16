@@ -11,6 +11,8 @@
     { "path": "./packages/ci/test" },
     { "path": "./packages/alerts" },
     { "path": "./packages/alerts/test" },
+    { "path": "./packages/nightwatch" },
+    { "path": "./packages/nightwatch/test" },
     { "path": "./packages/a2a" },
     { "path": "./packages/a2a/test" },
     { "path": "./packages/relay-core" },

@@ -6,7 +6,7 @@
 // session of its own; the UI sees what the device's sessions do and acts through it, without
 // ever touching keys or the relay itself.
 
-import { hash, HOSTED_RELAY, isName, isRecoveryName, isUlid, LIMITS, parseInvite, sanitizeForDisplay } from "@worldinmotion/protocol";
+import { b64u, canonBytes, hash, HOSTED_RELAY, isCiRefPattern, isName, sha256, ulid, isRecoveryName, isUlid, LIMITS, parseInvite, sanitizeForDisplay, type ExpiredNoticeFrame } from "@worldinmotion/protocol";
 import { constants, promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { createInterface } from "node:readline";
@@ -24,9 +24,10 @@ import type { Dialer } from "./wire.ts";
 import { SetupError } from "./errors.ts";
 import { resolveInvite, type BoxFetcher } from "./shortcode.ts";
 import { decideHeld, listAllHeld, resumeEverywhere, type HeldRow } from "./offline.ts";
-import { loadCiRules, type CiRule } from "./cirules.ts";
+import { allRules, checkRule, honouredRules, isCiRuleId, loadCiRules, readCiRulesFile, ruleLine, type CiRule } from "./cirules.ts";
+import { addRule, allowBase, allowLines, countedRules, keptLine, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
 import type { Verdict } from "./held.ts";
-import { CODE_RE, decisionCode, decisionFor, decisionsFor, NEEDS_SIGNER, type DecideRequest, type Decision, type DecisionVerdict } from "./decisions.ts";
+import { CI_NEEDS_SIGNER, CODE_RE, decisionCode, decisionFor, decisionsFor, NEEDS_SIGNER, type CiChangeRequest, type DecideRequest, type Decision, type DecisionVerdict, type SignedRules } from "./decisions.ts";
 import { pinsIds, setFields, setKey } from "./heldsets.ts";
 import { listAllPauses } from "./pauses.ts";
 import { policyLevel } from "./render.ts";
@@ -77,7 +78,21 @@ export type EventsDeps = {
    * when the keys are in the signer: then an approve, refuse or resume goes ahead only signed.
    */
   decide?: (req: DecideRequest, stop?: AbortSignal) => Promise<Decision>;
+  /** Asks this device's signer to confirm and sign a change to the CI rules (decisions.ts requestCiChange). */
+  ciChange?: (req: CiChangeRequest, stop?: AbortSignal) => Promise<SignedRules>;
+  /** For `ci-preview`: the provider's public API (a repository's ids) and the relay's `/v1/info`. */
+  fetch: typeof fetch;
 };
+
+/** At most this many `ci-preview` answers are remembered for a `ci-allow`, the newest kept. */
+export const CI_PREVIEWS_MAX = 16;
+/** How long a `ci-preview` answer may be allowed after it was given: a dialog left open longer is shown again. */
+export const CI_PREVIEW_TTL_MS = 10 * 60_000;
+
+/** The digest that binds a rule to the lines the person was shown for it (`ci-preview`, `ci-allow`). */
+export function ciDigest(rule: CiRule, lines: readonly string[]): string {
+  return b64u.encode(sha256(canonBytes({ rule, lines })));
+}
 
 type Row = Record<string, unknown>;
 
@@ -101,6 +116,24 @@ const Args = {
   resume: z.object({ peer: z.string(), code: z.string().regex(CODE_RE).optional() }),
   invite: z.object({ exp: z.number().int().min(60_000).max(LIMITS.inviteMaxTtlMs).optional(), own: z.boolean().optional() }),
   admit: z.object({ device: z.string(), code: z.string().min(1).max(64) }),
+  // CI rules (SPEC section 18): the person's, as `wim ci` is. `ci-preview` builds a rule from the
+  // fields `wim ci allow` takes (or from an unapproved rule, `from`), and says what allowing it
+  // means; `ci-allow` allows exactly that rule, bound to that text by `digest`.
+  "ci-list": z.object({}),
+  "ci-preview": z.object({
+    via: z.enum(["github", "gitlab"]).optional(),
+    repo: z.string().min(1).max(600).optional(),
+    ref: z.string().min(1).max(400).optional(),
+    tag: z.string().min(1).max(400).optional(),
+    workflow: z.string().min(1).max(220).optional(),
+    events: z.array(z.string().min(1).max(64)).min(1).max(16).optional(),
+    environment: z.string().min(1).max(255).optional(),
+    hold: z.boolean().optional(),
+    unprotected: z.boolean().optional(),
+    from: z.string().optional(),
+  }),
+  "ci-allow": z.object({ rule: z.record(z.string(), z.unknown()), digest: z.string().regex(/^[A-Za-z0-9_-]{43}$/), code: z.string().regex(CODE_RE).optional() }),
+  "ci-remove": z.object({ id: z.string(), code: z.string().regex(CODE_RE).optional() }),
   "forget-session": z.object({ address: z.string().min(1).max(200) }),
   "forget-device": z.object({ device: z.string().min(1).max(200) }),
   unforget: z.object({ address: z.string().min(1).max(200).optional(), device: z.string().min(1).max(200).optional() }),
@@ -274,6 +307,45 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     return ask(() => decisionsFor((chunk) => decide({ mesh: s.config.mesh, verdict, ids: chunk, code: shown, ...(peer === undefined ? {} : { peer }) }, stopping.signal), ids));
   }
 
+  /** `ci-preview` answers not yet allowed, by digest: a `ci-allow` takes only one of these, once. */
+  const previews = new Map<string, { rule: CiRule; at: number }>();
+
+  /** The signer's confirmation of a CI rules change, when this device's keys are in it; undefined when they are not. */
+  function ciSigner(ask: Ask): SignedChange | undefined {
+    if (d.device.keyring.kind !== "signer") return undefined;
+    const change = d.ciChange;
+    if (change === undefined) throw new RequestError("needs_signer", `${CI_NEEDS_SIGNER}, and this process cannot ask it`);
+    // As a decision on held messages: the request gives up its turn while the person reads it.
+    return (req) => ask(() => change(req, stopping.signal));
+  }
+
+  /** The rule a `ci-preview` describes: from its fields, or (`from`) an unapproved rule's terms, approved again. */
+  async function previewRule(i: z.infer<(typeof Args)["ci-preview"]>, signer: boolean): Promise<CiRule> {
+    if (i.from !== undefined) {
+      const was = signer && isCiRuleId(i.from) ? (await rulesNow(d.mesh, d.device)).unsigned.find((r) => r.id === i.from) : undefined;
+      if (was === undefined) throw new RequestError("not_found", "no CI rule waiting for the signer's approval has that id");
+      // Ids it pinned are not kept: the file is not signed, so they are read again.
+      const { pins: _pins, ...terms } = was;
+      try {
+        return checkRule({ ...terms, id: ulid(d.now()) } as CiRule);
+      } catch (e) {
+        // A rule on disk the signer could not sign (checkRule): refused before any preview.
+        throw new RequestError("input", (e as Error).message);
+      }
+    }
+    if (i.via === undefined || i.repo === undefined) throw new RequestError("input", "ci-preview takes via and repo, or from");
+    const flags = new Map<string, string | true>();
+    for (const k of ["ref", "tag", "workflow", "environment"] as const) if (i[k] !== undefined) flags.set(k, i[k]);
+    if (i.events !== undefined) flags.set("event", i.events.join(","));
+    if (i.hold === true) flags.set("hold", true);
+    if (i.unprotected === true) flags.set("unprotected", true);
+    try {
+      return ruleOf(i.via, i.repo, flags, d.now());
+    } catch (e) {
+      throw new RequestError("input", (e as Error).message);
+    }
+  }
+
   /** Decides one held id wherever it is held; false when nothing held it. */
   async function decideOne(id: string, verdict: Verdict, decision: Decision | undefined): Promise<boolean> {
     // This process decides its own items itself (it can send the receipt); others on disk.
@@ -292,8 +364,9 @@ export async function runEvents(d: EventsDeps): Promise<void> {
    */
   async function decideSet(ask: Ask, held: string, ids: readonly string[], verdict: Verdict, code: string | undefined): Promise<Row> {
     if (!ids.includes(held) || !ids.every(isUlid)) throw new RequestError("input", "set must be the held ids shown, held among them");
-    const rules = await loadCiRules(d.mesh.ciRulesPath).catch(() => []);
+    // The rules are read after the rows, as heldNow reads them (see there).
     const rows = await listAllHeld(d.mesh, d.env);
+    const rules = await loadCiRules(d.mesh.ciRulesPath).catch(() => []);
     const unique = [...new Set(ids)];
     const now = unique.flatMap((id) => rows.filter((r) => r.id === id).slice(0, 1));
     // The set is the one its ids still held are in: `held` itself may have been decided elsewhere.
@@ -327,8 +400,12 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   /** Every held item on this device, keyed by holding session and id. */
   async function heldNow(): Promise<Map<string, { sid: string; row: Row }>> {
     const out = new Map<string, { sid: string; row: Row }>();
+    // The held items first, then the rules: a rule saved before a notice for it was held is then
+    // always read with it. Read the other way round, a pass that read the rules just before the
+    // rule was saved and listed the items just after showed its notice as one whose rule was removed.
+    const listed = await listAllHeld(d.mesh, d.env);
     const rules = await loadCiRules(d.mesh.ciRulesPath).catch(() => []);
-    for (const h of await listAllHeld(d.mesh, d.env)) {
+    for (const h of listed) {
       const address = await addressOf(h.sid);
       out.set(`${h.sid}/${h.id}`, { sid: h.sid, row: heldRow(h, address, rules) });
     }
@@ -607,6 +684,54 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         }
         return { released };
       }
+      case "ci-list": {
+        personOnly(d.agent, "listing the CI rules");
+        const file = await readCiRulesFile(d.mesh.ciRulesPath);
+        const signer = d.device.keyring.kind === "signer";
+        const h = honouredRules(file, { signer, signPub: d.device.keyring.signPub, device: d.device.id, mesh: s.config.mesh });
+        // In `wim ci list`'s order, so a rule here has the number it has there.
+        const rules = allRules(file).map((r) => ({ id: r.id, via: r.via, repo: r.repo, ref: r.ref, line: ruleLine(r), honoured: h.honoured.includes(r) }));
+        return { signer, rules, ...(h.why === undefined ? {} : { why: h.why }), recipient: (await recipient(d.mesh, d.device)).code };
+      }
+      case "ci-preview": {
+        personOnly(d.agent, "allowing a CI sender");
+        const signer = d.device.keyring.kind === "signer";
+        const base = await previewRule(a as z.infer<(typeof Args)["ci-preview"]>, signer);
+        const now = await allowBase(d.mesh, d.device, signer);
+        try {
+          roomFor(countedRules(now, signer), base, signer ? now.unsigned : []);
+        } catch (e) {
+          throw new RequestError("refused", (e as Error).message);
+        }
+        const pins = await publicIds(d.fetch, base.via, base.repo);
+        const patterns = base.via === "github" && isCiRefPattern(base.ref) ? await relayTakesPatterns(d.mesh, d.fetch) : "yes";
+        const lines = allowLines(base, pins, patterns);
+        const rule = checkRule({ ...base, ...(pins === undefined ? {} : { pins }) } as CiRule);
+        const digest = ciDigest(rule, lines);
+        previews.set(digest, { rule, at: d.now() });
+        if (previews.size > CI_PREVIEWS_MAX) previews.delete(previews.keys().next().value!);
+        return { rule, lines, digest, signer };
+      }
+      case "ci-allow": {
+        personOnly(d.agent, "allowing a CI sender");
+        const i = a as z.infer<(typeof Args)["ci-allow"]>;
+        const shown = previews.get(i.digest);
+        if (shown === undefined || d.now() - shown.at > CI_PREVIEW_TTL_MS || stableJson(shown.rule) !== stableJson(i.rule)) {
+          throw new RequestError("stale", "this is not the rule last shown with that text, or it was shown too long ago: nothing changed; preview it again");
+        }
+        previews.delete(i.digest);
+        const kept = await addRule(d.mesh, ciSigner(ask), shown.rule, () => undefined, i.code ?? decisionCode());
+        // `kept`: where the first signed write kept the 1.x rules file, for the UI to say.
+        return { id: shown.rule.id, ...(kept === undefined ? {} : { kept, line: keptLine(kept, d.mesh.ciRulesPath) }) };
+      }
+      case "ci-remove": {
+        personOnly(d.agent, "removing a CI rule");
+        const i = a as z.infer<(typeof Args)["ci-remove"]>;
+        const rule = isCiRuleId(i.id) ? (await rulesNow(d.mesh, d.device)).all.find((r) => r.id === i.id) : undefined;
+        if (rule === undefined) throw new RequestError("not_found", "no CI rule with that id");
+        await removeRule(d.mesh, d.device, ciSigner(ask), rule, () => undefined, i.code ?? decisionCode());
+        return { removed: rule.id };
+      }
       case "invite": {
         personOnly(d.agent, "inviting a device");
         // Never `auto`: a UI's invite is always admitted by the person, with the code they type.
@@ -690,6 +815,9 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     device: { name: d.device.name, id: d.device.id },
     // Where the device keys are: in this process (`local`), or in the signer (`signer`).
     keys: d.device.keyring.kind,
+    // The agent variable this process inherited, if any: then every decision of the person's is
+    // refused here, and a UI says so.
+    ...(d.agent === undefined ? {} : { agent: d.agent }),
     session: s.address,
     relay: relayHost(s.config.relay),
     mesh: `${s.config.mesh.slice(0, 4)}…`,
@@ -705,6 +833,10 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
   });
   s.on("receipt", (f: { id: string; to: string; status: string }) => emit("receipt", { id: f.id, to: f.to, status: f.status }));
+  // The relay's notice of queued items that expired unread: metadata only, never text.
+  s.on("expired", (f: ExpiredNoticeFrame) =>
+    emit("expired", f.role === "sender" ? { role: f.role, to: f.to, ids: f.ids, count: f.count, bytes: f.bytes, first: f.first, last: f.last } : { role: f.role, from: f.from, count: f.count, first: f.first, last: f.last }),
+  );
   s.on("breaker", (b: Row) => breaker(b));
 
   await follow(true);

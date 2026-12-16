@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { promises as fs } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ulid, ulidTime } from "@worldinmotion/protocol";
 import { describe, expect, it } from "vitest";
 import { Breaker, clock, pauseNotice, pauseNoticeForAgent, releasedNotice, type Pause } from "../src/breaker.ts";
@@ -299,6 +299,36 @@ describe("files", () => {
     // Windows has no POSIX mode bits to check.
     if (POSIX) expect((await fs.stat(path)).mode & 0o777).toBe(0o600);
     await expect(saveReceived(join(dir, "f"), "ID", "a.sh", new Uint8Array([1]))).rejects.toThrow();
+  });
+
+  it("saves a received file under a name with no invisible, control or composed character, whatever the sender named it", async () => {
+    const dir = join(await scratch("files"), "f");
+    const id = ulid(1);
+    const hostile = {
+      "zero-width": "a​‌‍⁠b.txt",
+      bom: "﻿report.txt",
+      bidi: "invoice‮txt.exe‬⁦⁧⁨⁩‎‏؜.pdf",
+      c0: "a\u0000\u0001\u0009\u000A\u000D\u001Bb.txt",
+      c1: "a\u007F\u0080\u0085\u009B\u009Fb.txt",
+      nfc: "café.txt",
+      nfd: "café.txt",
+      tag: "a\u{E0041}\u{E007F}b.txt",
+      surrogate: "lone\uD800.txt",
+    };
+    const saved: string[] = [];
+    for (const [i, name] of Object.values(hostile).entries()) {
+      const path = await saveReceived(dir, `${id.slice(0, 25)}${i}`, name, new Uint8Array([1]));
+      expect(dirname(path)).toBe(dir);
+      saved.push(basename(path));
+    }
+    // The names on disk, as the file system lists them: the id, then only [A-Za-z0-9._-].
+    expect((await fs.readdir(dir)).sort()).toEqual([...saved].sort());
+    for (const name of saved) {
+      expect(name).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}-[A-Za-z0-9._-]+$/);
+      expect(name.normalize("NFC")).toBe(name);
+      expect(name.normalize("NFD")).toBe(name);
+    }
+    expect(saved.map((n) => n.slice(27))).toEqual(["a_b.txt", "report.txt", "invoice_txt.exe_.pdf", "a_b.txt", "a_b.txt", "caf_.txt", "cafe_.txt", "a_b.txt", "lone_.txt"]);
   });
 
   it("labels MIME types and wire names", () => {

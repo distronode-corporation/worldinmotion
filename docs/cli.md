@@ -56,7 +56,7 @@ wim devices pending | wim devices admit <name> <code>
 ### `wim peers`
 
 ```text
-wim peers [--all] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
+wim peers [--all] [--probe [--timeout 5s] [--json]] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
 ```
 
 ### `wim send`
@@ -140,7 +140,7 @@ wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>
 wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]
 wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]
 wim ci allow ... --tag 'v*' | --ref 'release/*': a pattern, one * at the end, quoted
-wim ci list | wim ci remove <n>
+wim ci list | wim ci remove <n> | wim ci approve <n> (with the signer: approve again a rule it has not approved)
 wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
 ```
 
@@ -155,6 +155,27 @@ wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>
 ```text
 wim alerts serve --to <session@device | #room> [--listen 127.0.0.1:9095] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
 wim alerts test [--url http://127.0.0.1:9095] [--token-env WIM_ALERTS_TOKEN]
+```
+
+### `wim night-watch`
+
+```text
+wim night-watch run <config.json> [--once] [--dry-run]
+wim night-watch check <config.json> [--alerts <file.json>]
+wim night-watch status <config.json> [--json]
+wim night-watch escalate|demote|ack <config.json> <id>
+wim night-watch pause <config.json> --for <duration>|--until <HH:MM>
+wim night-watch resume <config.json>
+wim night-watch snooze <config.json> <id> --for <duration>
+wim night-watch unsnooze <config.json> <id>
+wim night-watch enable|disable <config.json> [--session <name@device>]
+wim night-watch units <config.json> --launchd|--systemd
+wim night-watch service install <config.json> [--dry-run] [--wim <path>]
+wim night-watch service uninstall [--dry-run]
+wim night-watch service status [--json]
+wim night-watch preflight <config.json>
+wim night-watch test-call <config.json> [--dry-run] [--attempts N] [--summary <text>]
+wim night-watch test-sms <config.json> [--dry-run] [--summary <text>]
 ```
 
 ### `wim recover`
@@ -230,31 +251,36 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 <!-- generated:flags (WIM_UPDATE_DOCS=1 npx vitest run test/docs.test.ts) -->
 | flag | commands | meaning |
 |---|---|---|
-| `--all` | devices, held, peers, ping | devices: trust or untrust every device; held: decide every held set; peers: include long-offline sessions; ping: every live session |
+| `--alerts` | night-watch | night-watch check: a JSON list of sample alerts to classify by the config's rules |
+| `--all` | devices, held, peers, ping | devices: trust or untrust every device; held: decide every held set; peers: include long-offline sessions; ping: every session the relay lists as connected |
 | `--allow` | agent | agent init: the device ids allowed to wake the agent, comma-separated |
 | `--allow-agent-passphrase` | agent, signer | signer: accept a passphrase from an agent's shell (refused by default) |
 | `--allow-secret` | send | send this one message even though it looks like a credential; only for a person at their own terminal |
 | `--any` | wait-idle | end the wait when any one address finishes, not all |
 | `--as` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | run as this session name instead of the command's default (`cli`, `bot`, `ci`, `alerts`, `a2a`, ...) |
 | `--ask-gui` | agent, signer | signer: ask for the passphrase in a dialog of its own |
+| `--attempts` | night-watch | night-watch test-call: how many calls to place before the final SMS (default 2, 1 to 60) |
 | `--auth` | agent | agent init: how the privileged runner signs in to Anthropic, `api-key` or `wif` (Workload Identity Federation) |
 | `--auto` | invite | invite: admit the first device that uses the code, with no comparison code (for an unattended machine you control); never trusts it |
 | `--budget` | test | test: a time limit for the whole run, in whole seconds (1 to 86400) |
 | `--config` | agent | agent runner: the runner's own config file |
 | `--device` | held, peers | held clear: the sending device, by id or name; peers forget: forget every offline session of this device |
+| `--dry-run` | night-watch | night-watch test-call, test-sms: resolve the secrets and print what would be sent; no call, no SMS, no provider request; night-watch run: log each page instead of placing it; night-watch service install, uninstall: print every file and command, change nothing |
 | `--environment` | ci | ci allow: take only notices from jobs in this deployment environment (on GitLab, a protected one) |
 | `--event` | ci | ci allow (GitHub): the events a rule takes, comma-separated; `pull_request_target` and `workflow_run` are refused unless named |
 | `--exp` | invite | invite: how long the code stays valid (default 1h) |
+| `--for` | night-watch | night-watch pause, snooze: how long to hold new pages, as `90m`, `2h` or `1h30m` (at most the config's `pauseMaxHours` or `snoozeMaxHours`) |
 | `--foreground` | agent, signer | signer: run in this terminal instead of the background |
 | `--from` | held | held approve or refuse: every held item from this session or device |
 | `--full` | invite, test | invite: print the long invite code instead of the short one; test: add the signer and a CI notice to the run |
 | `--help` | every command | print the command's usage lines |
 | `--hold` | ci | ci allow: hold every notice the rule matches for you instead of delivering it |
-| `--json` | events, test, wait-idle | one JSON object per line, for scripts |
+| `--json` | events, night-watch, peers, test, wait-idle | one JSON object per line, for scripts (peers `--probe`: one object, `{v, from, timeout_ms, rows}`); night-watch status: the state file as JSON; night-watch service status: the service as JSON |
 | `--key-env` | init, mesh, setup, test | the variable holding the relay's operator key (`WIM_CREATE_KEY`), for a relay that needs one to create a mesh |
 | `--keyring` | agent, signer | signer: keep the passphrase in the macOS keychain or libsecret (read SECURITY-MODEL.md section 5.8 first) |
 | `--kind` | mcp | mcp: the label other peers see for this session (never `claude-code`) |
 | `--kit` | agent | agent init: write the deployment kit (systemd units, sudoers line, launcher) into this new or empty directory |
+| `--launchd` | night-watch | night-watch units: print a launchd agent for `run`; never installs it |
 | `--limit` | history | history: how many items, at most 200 |
 | `--listen` | alerts | alerts serve: the `host:port` to listen on (default `127.0.0.1:9095`); beyond loopback it needs `--tls-cert` and `--tls-key` |
 | `--mark-read` | inbox | inbox: mark what was printed as read, even into a pipe or file |
@@ -263,13 +289,14 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--mode` | agent | agent init: `direct` (the built-in runner) or `privileged` (a root runner behind one sudoers line) |
 | `--name` | init, join, recover, setup | the device name (default: the host name) |
 | `--no-recovery` | init, mesh | create the mesh with no recovery code |
-| `--once` | agent | agent run: run one job from a runner request on stdin, without the mesh |
+| `--once` | agent, night-watch | agent run: run one job from a runner request on stdin, without the mesh; night-watch run: one pass, then exit |
 | `--passphrase-stdin` | agent, signer | signer: read the passphrase from standard input |
 | `--peek` | inbox | inbox: print without marking anything read |
 | `--peer` | history | history: only items with this address |
 | `--peer-user` | agent | agent: the Unix user the agent runs as (default `wim-agent`) |
 | `--person` | test | test: you type the steps that need a person, instead of the test playing them |
 | `--privileged-config` | agent | agent doctor: the privileged runner's config file to check |
+| `--probe` | peers | peers: ask each listed session's client to answer, and print each one answered, silent or unknown |
 | `--profiles` | agent | agent init: the profile names a task may start with, comma-separated |
 | `--prompt` | run | run: the first prompt the hosted agent gets |
 | `--recipient` | ci | ci notify: the recipient code `wim ci allow` printed (or `WIM_CI_RECIPIENT`) |
@@ -280,23 +307,27 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--room` | agent | agent init: a room that also gets a copy of each answer (`replies.room`) |
 | `--sentry-secret-env` | alerts | alerts serve: the variable holding the Sentry integration's client secret; turns on `/sentry` |
 | `--service` | agent | agent doctor: the systemd unit to check (default `wim-agent.service`) |
-| `--session` | history | history: only this session's items |
+| `--session` | history, night-watch | history: only this session's items; night-watch enable (the person's alone) and disable (anyone's, as it only withdraws the grant): the session confirmed, so nothing changes unless the config names it |
 | `--sudoers` | agent | agent doctor: the sudoers file to check |
+| `--summary` | night-watch | night-watch test-call, test-sms: the line said or texted after the opening message |
+| `--systemd` | night-watch | night-watch units: print a systemd user service for `run`; never installs it |
 | `--tag` | ci | ci allow: the tag a rule takes; a pattern may end in one `*` |
 | `--take` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | with `--as`: take over an offline session of this device that holds the name, with its queue, held items and leases |
 | `--text` | ci | ci notify: the notice's text |
-| `--timeout` | ping, send, wait-idle | how long to wait: wait-idle and send `--wait-idle` (default and most 12h), ping (default 5s) |
+| `--timeout` | peers, ping, send, wait-idle | how long to wait: wait-idle and send `--wait-idle` (default and most 12h), peers `--probe` and ping (1s to 30s, default 5s) |
 | `--tls` | init, mesh, recover | the relay's TLS pin (SPKI SHA-256), for a LAN-mode relay with a self-signed certificate |
 | `--tls-cert` | alerts | alerts serve: the PEM certificate for listening beyond loopback |
 | `--tls-key` | alerts | alerts serve: the PEM key for listening beyond loopback |
 | `--to` | alerts, ci | alerts serve: the session (`name@device`) or `#room` that gets the alerts; ci notify: the session that gets the notice |
 | `--token-env` | alerts | alerts: the variable holding the bearer token (default `WIM_ALERTS_TOKEN`) |
 | `--unprotected` | ci | ci allow (GitLab): also take notices from unprotected refs |
+| `--until` | night-watch | night-watch pause: hold new pages until the next time the wall clock reads `HH:MM`, in the config's quiet-hours time zone, else this computer's |
 | `--url` | alerts | alerts test: the receiver to test (default `http://127.0.0.1:9095`) |
 | `--via` | ci | ci notify: the provider, `github` or `gitlab` (found from the CI environment when left out) |
 | `--wait` | recovery, send | send: wait this long for the delivery receipt (up to 1h); recovery show: keep the code on screen until Enter |
 | `--wait-idle` | send | send: wait until each recipient finishes its turn |
 | `--wake-file` | agent | agent init: a file holding the wake code a message must start with |
+| `--wim` | night-watch | night-watch service install: the standalone wim the service runs (an absolute path to wim.mjs, or the wim command npm installed); default: this wim, else the wim on PATH |
 | `--worker` | agent | agent privileged: the job child the root launcher starts itself (internal) |
 | `--workflow` | ci | ci allow (GitHub): the workflow file a rule takes, such as `ci.yml` |
 | `--yes` | held | held: refused with an explanation; no flag stands in for your typed `y` (SECURITY-MODEL.md section 7.2) |

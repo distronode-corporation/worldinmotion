@@ -303,8 +303,8 @@ session. Then, in another terminal on each machine:
 wim ping --all
 ```
 
-It pings every live session, and each device's client answers with a pong by itself (no agent,
-no inbox). A pong proves both directions between the two devices, encryption included, so three
+It pings every session the relay lists as connected, and each device's client answers with a pong
+by itself (no agent, no inbox); each row reads `answered`, `silent` or `unknown`. A pong proves both directions between the two devices, encryption included, so three
 machines that each print `both directions ok` for the other two have tested all six routes.
 
 To test real messages as well, send to the other two from each machine and wait for the
@@ -317,7 +317,7 @@ wim send cli@build "hello from laptop" --wait 2m
 # on desk, then on build: the same to the other two
 ```
 
-Each send answers `routed` (handed to a live session; not yet read) while a `wim watch` reads
+Each send answers `routed` (handed to a live session; that alone does not confirm it was taken) while a `wim watch` reads
 there, else `queued`. The `wim watch` on the other machine prints the message, and the waiting
 `wim send` prints `delivered` once that session has taken it. Answer each one to test the way
 back, for example on `desk`: `wim send cli@laptop "reply from desk" --wait 2m`. Without a

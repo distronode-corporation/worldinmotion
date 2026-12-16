@@ -11,10 +11,11 @@ import { runGateway } from "./run-a2a.ts";
 import { loadConfig as loadGatewayConfig } from "@worldinmotion/a2a";
 import { loadConfig as loadBotConfig, runBot } from "@worldinmotion/bot";
 import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, requireTlsBeyondLoopback, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
+import { abortableSleep, nightWatch, NIGHT_WATCH_USAGE, realServiceSystem, watchDir, type LocalSession, type RunProgram, type ServiceSystem } from "@worldinmotion/nightwatch";
 import { loadConfig as loadCiConfig, runCi } from "@worldinmotion/ci";
-import { b64u, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
+import { b64u, deviceIdFromSignPub, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
-import { basename, join as pathJoin } from "node:path";
+import { basename, join as pathJoin, resolve as pathResolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { admitPending, createMesh, decideJoin, deleteMesh, forgetMesh, issueInvite, joinMesh, promoteDevice, recoverMesh, revokeDevice, rotateRecovery, type JoinPrompt } from "./admin.ts";
 import { Invites, PendingJoins, sameCode } from "./joins.ts";
@@ -24,7 +25,7 @@ import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseF
 import { readJson, readText, tryRemove, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
 import { History, renderForPerson } from "./history.ts";
-import { decider, decisionCode, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, requestDecision, type DecideRequest, type Decision } from "./decisions.ts";
+import { decider, decisionCode, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, requestCiChange, requestDecision, requestPinning, type CiChangeRequest, type DecideRequest, type SignedRules, type Decision } from "./decisions.ts";
 import { runEvents, runSetupEvents } from "./events.ts";
 import { WimMcp, type Retried } from "./mcp.ts";
 import { HOOK_AGENTS, hookAnswer, readInput } from "./hook.ts";
@@ -39,29 +40,31 @@ import { listAllPauses, PausedBy } from "./pauses.ts";
 import { homeChoice, type Platform } from "./platform.ts";
 import { isStalePeer, peerLine, policyLevel } from "./render.ts";
 import { deviceForgotLines, deviceToForget, ForgottenList, isForgotten, sessionForgotLines, sessionToForget } from "./forgotten.ts";
-import { PING, pingReport } from "./ping.ts";
+import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys } from "./session.ts";
 import type { SpoolItem } from "./spool.ts";
 import { LIMITS } from "@worldinmotion/protocol";
-import { agentEnv, canConfirm, canShowSecret, confirmTyped, fetchHeldCode, holdForShow, notAPerson, personOnly, requirePerson, showPaths, SHOW_WINDOW_MINUTES, type ShowKind } from "./secretout.ts";
+import { agentEnv, canConfirm, cannotConfirm, canShowSecret, confirmTyped, fetchHeldCode, holdForShow, notAPerson, personOnly, requirePerson, showPaths, SHOW_WINDOW_MINUTES, type ShowKind } from "./secretout.ts";
 import { checkDialable, Link, UNKNOWN_MESH, WireError, wsDialer, type Dialer } from "./wire.ts";
 import { describeInfo, fetchRelayInfo } from "./relayinfo.ts";
 import { resolveInvite } from "./shortcode.ts";
 import { agentCommand, SIGNER_USAGE, wimCommand } from "./agentcli.ts";
 import type { Programs } from "./autostart.ts";
-import { CI_ACTIONS, ciCommand } from "./cicli.ts";
+import { CI_ACTIONS, ciCommand, type SignerRef } from "./cicli.ts";
 import { agentRoute, signerRenamed, WORKER_USAGE, workerCommand } from "./workercli.ts";
 import type { DoctorDeps } from "@worldinmotion/agent";
 import { RECOVERY_TITLE, runSetup, STORED_PROMPT, type ToolRun } from "./setup.ts";
 import { ACP_AGENTS, acpAgent, findLaunch, onPath, setupAgents, whichPath } from "./agentsetup.ts";
+import { serviceWim } from "./servicewim.ts";
 import { delay, runHosted, startAcpAgent, type AgentProcess } from "./run.ts";
 import { npxSetup, type Relaunch } from "./npxsetup.ts";
-import { loadCiRules, pinRule, updateCiRules, type CiPins, type CiRule } from "./cirules.ts";
+import { allRules, loadCiRules, pinRule, readCiRulesFile, signedBase, updateCiRules, writeSignedChange, type CiPins, type CiRule } from "./cirules.ts";
 import { bakedDsn, CRASH_REPORTS_FILE, CrashReporter, forcedOff, readConsent } from "./crash.ts";
 import { droppedCount, droppedLine, droppedPath, LEGACY_BOXES_FILE, legacyBoxesLine, refusesLegacy, setLegacyBoxes } from "./legacyboxes.ts";
+import { EXPIRED_COUNT_FILE, expiredCounts, expiredStatusLine } from "./expired.ts";
 import { selfTest } from "./selftest.ts";
 
-export const VERSION = "1.2.1";
+export const VERSION = "2.0.0";
 
 /** Everything the CLI touches outside itself, so tests can run every command in-process. */
 export type CliIO = {
@@ -117,6 +120,8 @@ export type CliIO = {
   workerDoctor?: Partial<DoctorDeps>;
   /** Where `wim agent init --kit` looks for the deployment kit (tests). */
   workerKit?: readonly string[];
+  /** Replaces the service manager and files `wim night-watch service` uses (tests). */
+  nightWatchService?: ServiceSystem;
   /** HTTP for `wim ci`, `wim a2a` and crash reports. */
   fetch: typeof fetch;
   /**
@@ -143,10 +148,10 @@ export type CliIO = {
 
 type Args = { positional: string[]; flags: Map<string, string | true> };
 
-const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle"]);
+const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"]);
+const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -159,7 +164,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   invite: ["exp", "auto", "full"],
   join: ["name"],
   devices: ["relayed", "all"],
-  peers: ["all", "as", "take", "device"],
+  peers: ["all", "as", "take", "device", "probe", "timeout", "json"],
   send: ["allow-secret", "as", "take", "wait", "wait-idle", "timeout"],
   "wait-idle": ["any", "json", "timeout", "as", "take"],
   ping: ["all", "timeout"],
@@ -172,6 +177,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   ci: ["as", "take", "ref", "tag", "workflow", "event", "environment", "hold", "unprotected", "recipient", "to", "text", "via"],
   a2a: ["as", "take"],
   alerts: ["as", "take", "to", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env"],
+  "night-watch": ["dry-run", "attempts", "summary", "once", "json", "alerts", "launchd", "systemd", "session", "wim", "until", "for"],
   recover: ["relay", "tls", "revoke", "name"],
   recovery: ["wait"],
   signer: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase"],
@@ -211,11 +217,25 @@ export function parseArgs(argv: readonly string[]): Args {
     if (eq !== -1 && BOOLEAN_FLAGS.has(name)) throw new SetupError(`--${name} takes no value`);
     if (eq !== -1) flags.set(name, a.slice(eq + 1));
     else if (!VALUE_FLAGS.has(name)) flags.set(name, true);
-    else if (i + 1 < argv.length && !(OPTIONAL_VALUE_FLAGS.has(name) && argv[i + 1]!.startsWith("--"))) flags.set(name, argv[++i]!);
+    // A missing value is never taken from the flag after it (`--summary --dry-run` is not a summary),
+    // nor from -h or the -- terminator: such a value is given as --name=value.
+    else if (i + 1 < argv.length && !boundary(argv[i + 1]!, OPTIONAL_VALUE_FLAGS.has(name))) flags.set(name, argv[++i]!);
     else if (OPTIONAL_VALUE_FLAGS.has(name)) flags.set(name, true);
-    else throw new SetupError(`--${name} needs a value`);
+    else throw new SetupError(`--${name} needs a value${i + 1 < argv.length ? ` (to give one that starts with -, write --${name}=<value>)` : ""}`);
   }
   return { positional, flags };
+}
+
+/**
+ * Whether the argument after a value flag ends it rather than being its value: -h, the --
+ * terminator, a flag this CLI knows (`--name` or `--name=value`), or, after a flag whose value is
+ * optional, anything that starts with --.
+ */
+function boundary(a: string, optional: boolean): boolean {
+  if (a === "-h" || a === "--") return true;
+  if (!a.startsWith("--")) return false;
+  const name = a.slice(2).split("=")[0]!;
+  return optional || BOOLEAN_FLAGS.has(name) || VALUE_FLAGS.has(name);
 }
 
 /** The first flag `command` does not take, as an error line with the closest one it does take. */
@@ -261,7 +281,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim join <code> [--name <device>]
   wim devices [list | trust <name>|--all [--relayed] | untrust <name>|--all | revoke <name> | promote <name>]
   wim devices pending | wim devices admit <name> <code>
-  wim peers [--all] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
+  wim peers [--all] [--probe [--timeout 5s] [--json]] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
   wim send <to> <text...> [--allow-secret] [--as <name> [--take]] [--wait <30s> | --wait-idle [--timeout 12h]]
   wim wait-idle <address,...> [--any] [--timeout 12h] [--json] [--as <name> [--take]]
   wim ping <address,...> | --all [--timeout 5s]
@@ -279,10 +299,11 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]
   wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]
   wim ci allow ... --tag 'v*' | --ref 'release/*': a pattern, one * at the end, quoted
-  wim ci list | wim ci remove <n>
+  wim ci list | wim ci remove <n> | wim ci approve <n> (with the signer: approve again a rule it has not approved)
   wim ci notify --to <session> --text <text> [--recipient <wimci1_...>] [--via github|gitlab]
   wim alerts serve --to <session@device | #room> [--listen ${DEFAULT_LISTEN}] [--min-severity info|warning|error|critical] [--token-env WIM_ALERTS_TOKEN] [--sentry-secret-env NAME] [--tls-cert <pem> --tls-key <pem>] [--as <name>]
   wim alerts test [--url http://${DEFAULT_LISTEN}] [--token-env WIM_ALERTS_TOKEN]
+  ${NIGHT_WATCH_USAGE}
   wim recover <code> --relay <url> [--tls <pin>] [--revoke <name,...>]
   wim recovery show [--wait] | wim recovery rotate
   wim status | wim doctor
@@ -298,7 +319,7 @@ Common: --mesh <id> (or WIM_MESH) when this device is in more than one mesh.`;
 export const SHORT_USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI agent sessions
 
 Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, send, wait-idle, ping, watch, held,
-history, mcp, hook, run, bot, ci, alerts, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
+history, mcp, hook, run, bot, ci, alerts, night-watch, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
 crash-reports, legacy-boxes, test, signer, agent.
 Run \`wim help\` for all of them, or \`wim help <command>\` for one.`;
 
@@ -376,6 +397,7 @@ class Ctx {
       cwd: this.io.cwd,
       ...(notifier === undefined ? {} : { notifier }),
       legacyBoxesPath: pathJoin(this.home.root, LEGACY_BOXES_FILE),
+      expiredCountPath: pathJoin(this.home.root, EXPIRED_COUNT_FILE),
       // A claim of an offline session's name is only ever asked for (design.md, taking a session back).
       ...(this.args.flags.get("take") === true || (this.env["WIM_TAKE"] === "1" && this.env["WIM_NAME"] === name) ? { take: true } : {}),
     };
@@ -638,13 +660,15 @@ export async function main(argv: readonly string[], env: Record<string, string |
       case "run":
         return await hosted(ctx);
       case "ci":
-        if (CI_ACTIONS.includes(rest[0] ?? "")) return await ciCommand({ env, io, positional: rest, flags: args.flags, mesh: () => ctx.mesh() });
+        if (CI_ACTIONS.includes(rest[0] ?? "")) return await ciCommand({ env, io, positional: rest, flags: args.flags, mesh: () => ctx.mesh(), signer: () => signerRef(ctx) });
         return await service(ctx, command);
       case "bot":
       case "a2a":
         return await service(ctx, command);
       case "alerts":
         return await alerts(ctx);
+      case "night-watch":
+        return await nightWatchCommand(ctx);
       case "recover":
         return await recover(ctx);
       case "recovery":
@@ -1446,6 +1470,9 @@ async function peers(ctx: Ctx): Promise<number> {
   const device = flag(ctx.args, "device");
   const usage = (): SetupError => new SetupError(`usage: ${commandUsage("peers")!}`);
   if (!PEER_ACTIONS.includes(action) || extra !== undefined) throw usage();
+  const probe = ctx.args.flags.get("probe") === true;
+  if (!probe && (flag(ctx.args, "timeout") !== undefined || ctx.args.flags.get("json") === true)) throw new SetupError("--timeout and --json go with --probe");
+  if (probe && action !== "list") throw usage();
   if (action === "unforget") {
     if (target === undefined || device !== undefined) throw usage();
     return unforget(ctx, target);
@@ -1456,6 +1483,7 @@ async function peers(ctx: Ctx): Promise<number> {
     const agent = agentEnv(ctx.env);
     if (agent !== undefined) throw new SetupError(personOnly(`${agent} is set: forgetting a session hides it from the person's lists, so it is the person's`, `wim peers forget ${target ?? `--device ${device!}`}`));
   } else if (target !== undefined || device !== undefined) throw usage();
+  const waitMs = probe ? probeWait(ctx) : 0;
   const s = await ctx.session(nameFor(ctx, "cli"));
   try {
     const all = await s.listPeers();
@@ -1464,6 +1492,7 @@ async function peers(ctx: Ctx): Promise<number> {
     const forgotten = await list.read();
     const everything = ctx.args.flags.get("all") === true;
     const rows = everything ? all : all.filter((p) => !isStalePeer(p, ctx.io.now()) && !isForgotten(p, forgotten));
+    if (probe) return await printRollCall(ctx, s, rows.filter((p) => p.address !== s.address), waitMs);
     if (rows.length === 0) ctx.io.out("No other sessions.");
     for (const p of rows) ctx.io.out(isForgotten(p, forgotten) ? `${peerLine(p)}  forgotten` : peerLine(p));
     const gone = all.filter((p) => isForgotten(p, forgotten)).length;
@@ -1474,6 +1503,25 @@ async function peers(ctx: Ctx): Promise<number> {
   } finally {
     await ctx.finish(s);
   }
+}
+
+/** The wait of a probe or a ping: --timeout, PROBE.minS to PROBE.cliMaxS seconds, PING.waitMs by default. */
+function probeWait(ctx: Ctx): number {
+  const ms = parseDuration(flag(ctx.args, "timeout") ?? `${PING.waitMs}`);
+  if (ms < PROBE.minS * 1000 || ms > PROBE.cliMaxS * 1000) throw new SetupError(`--timeout takes ${PROBE.minS}s to ${PROBE.cliMaxS}s`);
+  return ms;
+}
+
+/**
+ * `wim peers --probe`: pings every listed session in one send and prints each one answered,
+ * silent or unknown (ping.ts), or the same rows as JSON. Exit 0 when every one answered.
+ */
+async function printRollCall(ctx: Ctx, s: MeshSession, peers: readonly PeerRow[], waitMs: number): Promise<number> {
+  const rows = await s.rollCall(probeTargets(peers), waitMs);
+  if (ctx.args.flags.get("json") === true) ctx.io.out(JSON.stringify({ v: 1, from: s.address, timeout_ms: waitMs, rows }));
+  else if (rows.length === 0) ctx.io.out("No other sessions to probe.");
+  else for (const line of probeReport(rows, s.address, waitMs)) ctx.io.out(line);
+  return rows.every((r) => r.state === "answered") ? 0 : 1;
 }
 
 /** `wim peers forget <name@device>` or `--device <name>`: hides offline sessions from this device's lists (forgotten.ts). */
@@ -1509,7 +1557,7 @@ export const SENT_MEANING: Readonly<Record<string, string>> = {
 /** The longest `wim send --wait`. */
 export const WAIT_MAX_MS = 3_600_000;
 
-/** One recipient's receipt for a person: what its client did with the message, never whether anyone read it. */
+/** One recipient's receipt for a person: what its client did with the message. `read` is advisory, never proof that a person read it. */
 export function receiptLine(to: string, status: string, id: string): string {
   switch (status) {
     case "delivered":
@@ -1520,6 +1568,8 @@ export function receiptLine(to: string, status: string, id: string): string {
       return `${to}: refused by that device's inbound policy`;
     case "expired":
       return `${to}: expired (no session took it within 24 hours)`;
+    case "read":
+      return `${to}: read (put in front of that session's agent; advisory, not proof that anyone acted on it)`;
     default:
       return `${to}: ${sanitizeForDisplay(status)}`;
   }
@@ -1865,29 +1915,27 @@ async function waitIdle(ctx: Ctx): Promise<number> {
 
 /**
  * `wim ping`: pings sessions, each answered by the client on the other end with a pong (SPEC
- * section 12), and prints one row per session and one per device. A pong proves both directions,
- * encryption included. `--all` pings every live session on the mesh; offline sessions are not
- * pinged, so no ping waits in a queue for them.
+ * section 12), and prints one row per session (answered, silent or unknown, as `wim peers --probe`)
+ * and one per device. A pong proves both directions, encryption included. `--all` pings every
+ * session the relay lists as connected; one it does not is never pinged, so no ping waits in a queue.
  */
 async function ping(ctx: Ctx): Promise<number> {
   const all = ctx.args.flags.get("all") === true;
   const named = ctx.args.positional[0];
   if (all === (named !== undefined)) throw new SetupError("usage: wim ping <address,...> | --all");
-  const waitMs = parseDuration(flag(ctx.args, "timeout") ?? `${PING.waitMs}`);
+  const waitMs = probeWait(ctx);
   const s = await ctx.session("ping", { keyed: false });
   try {
     const live = (await s.listPeers()).filter((p) => p.address !== s.address);
-    const offline = new Set(live.filter((p) => p.status === "offline").map((p) => p.address));
-    const targets = all ? live.map((p) => p.address).filter((a) => !offline.has(a)) : MeshSession.parseTo(named!);
+    const listed = probeTargets(live);
+    const targets = all ? listed.filter((t) => t.connected) : MeshSession.parseTo(named!).map((a) => listed.find((t) => t.address === a) ?? { address: a, connected: true });
     if (targets.length === 0) {
-      ctx.io.out("No other live sessions to ping.");
+      ctx.io.out("No other connected sessions to ping.");
       return 0;
     }
-    const asked = targets.filter((a) => !offline.has(a));
-    const rows = asked.length === 0 ? [] : await s.ping(asked, waitMs);
-    const report = targets.map((a) => rows.find((r) => r.to === a) ?? { to: a, status: "offline" });
-    for (const line of pingReport(report, s.address, waitMs)) ctx.io.out(line);
-    return report.every((r) => r.ms !== undefined) ? 0 : 1;
+    const rows = await s.rollCall(targets, waitMs);
+    for (const line of pingReport(rows, s.address, waitMs)) ctx.io.out(line);
+    return rows.every((r) => r.state === "answered") ? 0 : 1;
   } finally {
     await s.stop({ ended: true });
   }
@@ -1984,8 +2032,10 @@ async function events(ctx: Ctx): Promise<number> {
   const o = await ctx.sessionOptions(name, isName(envKind) ? envKind : "vscode", true);
   const s = await MeshSession.open({ ...o, sessionKey: `events:${name}` });
   try {
-    const decide = decider({ root: ctx.home.root, env: ctx.home.env, signPub: o.device.keyring.signPub });
-    await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, write: ctx.io.out, input: ctx.io.stdin, signal: ctx.io.signal, now: ctx.io.now, decide, ...(agent === undefined ? {} : { agent }) });
+    const signer = { root: ctx.home.root, env: ctx.home.env, signPub: o.device.keyring.signPub };
+    const decide = decider(signer);
+    const ciChange = (req: CiChangeRequest, stop?: AbortSignal): Promise<SignedRules> => requestCiChange(signer, req, stop);
+    await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, write: ctx.io.out, input: ctx.io.stdin, signal: ctx.io.signal, now: ctx.io.now, decide, ciChange, fetch: ctx.io.fetch, ...(agent === undefined ? {} : { agent }) });
     return 0;
   } finally {
     await s.stop();
@@ -2136,6 +2186,13 @@ async function held(ctx: Ctx): Promise<number> {
   throw new SetupError(`unknown held action ${action}`);
 }
 
+/** This device's signer, when its keys are in it; undefined for a plaintext key file or none. */
+async function signerRef(ctx: Ctx): Promise<SignerRef | undefined> {
+  const file = await ctx.home.readKeyFile();
+  if (file === undefined || "plain" in file) return undefined;
+  return { root: ctx.home.root, env: ctx.home.env, signPub: b64u.decode(file.sealed.signPub) };
+}
+
 /**
  * The signer's decisions when this device's keys are in it: the person confirms them once more, in
  * the signer's own terminal or dialog, and only what the signer signs is decided. More ids than one
@@ -2181,15 +2238,37 @@ async function decideOne(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
   // A CI notice held because its rule had no ids yet: approving it pins them (SPEC section 18).
   const pins = action === "approve" ? rows[0]!.ci?.pins : undefined;
   // Refused before the prompt when it cannot pin, and pinned after it on the rules as they are
-  // then (another terminal may have removed or pinned the rule meanwhile).
-  const rules = pins === undefined ? undefined : await loadCiRules(files.ciRulesPath);
-  const refusal = rules === undefined ? undefined : pinRefusal(rules, rows[0]!.ci!.rule, pins!);
+  // then (another terminal may have removed or pinned the rule meanwhile). With the keys in the
+  // signer, only the rules it signed can be pinned: the signer refuses any other.
+  const signer = pins === undefined ? undefined : await signerRef(ctx);
+  const file = pins === undefined ? undefined : await readCiRulesFile(files.ciRulesPath);
+  const rules = pins === undefined ? undefined : signer === undefined ? allRules(file) : signedBase(file, { signPub: signer.signPub, device: deviceIdFromSignPub(signer.signPub), mesh: (await files.loadConfig()).mesh }).signed;
+  const ruleId = rows[0]!.ci?.rule;
+  if (signer !== undefined && !rules!.some((r) => r.id === ruleId) && allRules(file).some((r) => r.id === ruleId)) {
+    throw new SetupError(`held CI notice ${arg}: its rule is not approved in the signer yet, so approving this notice cannot pin its ids. Refuse it (wim held refuse ${arg}) and approve the rule again (wim ci list, then wim ci approve <n>): the next notice comes under the approved rule.`);
+  }
+  const refusal = rules === undefined ? undefined : pinRefusal(rules, ruleId!, pins!);
   if (refusal !== undefined) throw refusal;
   const details = heldDetails(rows, await files.loadConfig(), all, rules);
   // A peer's breaker hold also offers to resume its device: approving one item leaves the pause on.
   const resumable = action === "approve" && rows[0]!.reason === "breaker" && rows[0]!.ci === undefined;
   if (resumable) return approveOrResume(ctx, files, rows, all, details, question);
   if (!(await confirmed(ctx, details, question))) return 1;
+  // With the keys in the signer, the pin is a change to the signed rules: the signer shows it with
+  // the decision and signs both, and the rules it signed are written before the notice goes.
+  if (signer !== undefined) {
+    const code = decisionCode();
+    ctx.io.out("Confirm it in the signer too: its dialog, or the terminal it runs in.");
+    ctx.io.out(`The signer shows the code ${code}: confirm only if it does.`);
+    const { decision, rules } = await requestPinning(signer, { mesh: (await files.loadConfig()).mesh, verdict: "approve", ids: [arg], code });
+    // No 1.x copy is kept here: the signer pins only a rule of its signed set, so the text it read,
+    // the only text this writes over, is a version 2 file already.
+    await writeSignedChange(files.ciRulesPath, files.env, rules);
+    const n = await decideHeld(files, arg, action, ctx.fsEnv, ctx.io.now, undefined, decision);
+    if (n === 0) throw new SetupError(`no held message ${arg}`);
+    ctx.io.out(`Approved ${arg}.`);
+    return 0;
+  }
   // Before the pin: a decision the signer is refused leaves the rule as it was.
   const decision = decisionFor(await signerDecision(ctx, files, { verdict: action, ids: [arg] }), arg);
   if (pins !== undefined) await updateCiRules(files.ciRulesPath, files.env, (now) => pinRule(now, rows[0]!.ci!.rule, pins));
@@ -2709,6 +2788,71 @@ async function alertsTest(ctx: Ctx): Promise<number> {
   return result.ok ? 0 : 1;
 }
 
+/** A program runner for when this process was given none: every program reads as not installed. */
+const NO_PROGRAMS: RunProgram = () => Promise.reject(new Error("no program runner"));
+
+/** `wim night-watch` (docs/night-watch.md): the watcher, its decisions and grant, and the phone path on its own. */
+async function nightWatchCommand(ctx: Ctx): Promise<number> {
+  const attempts = flag(ctx.args, "attempts");
+  const summary = flag(ctx.args, "summary");
+  const alerts = flag(ctx.args, "alerts");
+  const session = flag(ctx.args, "session");
+  const wim = flag(ctx.args, "wim");
+  const until = flag(ctx.args, "until");
+  const forLength = flag(ctx.args, "for");
+  const mesh = flag(ctx.args, "mesh") ?? ctx.env["WIM_MESH"];
+  const on = (name: string): boolean => ctx.args.flags.get(name) === true;
+  // The grant directory of a session on this device: per session name, in the mesh's directory.
+  const local = async (address: string): Promise<LocalSession> => {
+    const { device, files } = await ctx.mesh();
+    const at = address.indexOf("@");
+    if (address.slice(at + 1) !== device.name) return { problem: `is not a session on this device (${device.name})` };
+    return { dir: watchDir(files.dir, address.slice(0, at)), name: address.slice(0, at) };
+  };
+  // What the provider and the config say is shown with controls made visible, like every error.
+  return await nightWatch(
+    ctx.args.positional,
+    {
+      dryRun: on("dry-run"),
+      once: on("once"),
+      json: on("json"),
+      launchd: on("launchd"),
+      systemd: on("systemd"),
+      ...(attempts === undefined ? {} : { attempts }),
+      ...(summary === undefined ? {} : { summary }),
+      ...(alerts === undefined ? {} : { alerts }),
+      ...(session === undefined ? {} : { session }),
+      ...(wim === undefined ? {} : { wim }),
+      ...(until === undefined ? {} : { until }),
+      ...(forLength === undefined ? {} : { for: forLength }),
+    },
+    {
+      env: ctx.env,
+      out: (line) => ctx.io.out(sanitizeForDisplay(line)),
+      err: (line) => ctx.io.err(sanitizeForDisplay(line)),
+      fetch: ctx.io.fetch,
+      now: ctx.io.now,
+      sleep: abortableSleep(ctx.io.signal),
+      run: ctx.io.programs?.run ?? NO_PROGRAMS,
+      readFile: (path) => fs.readFile(pathResolve(ctx.io.cwd, path), "utf8"),
+      signal: ctx.io.signal,
+      absolute: (path) => pathResolve(ctx.io.cwd, path),
+      notPerson: () => cannotConfirm(ctx.env, ctx.io),
+      local,
+      home: ctx.io.homedir,
+      ...(ctx.io.programs === undefined ? {} : { wimArgv: ctx.io.programs.wim }),
+      ...(mesh === undefined || mesh === "" ? {} : { mesh }),
+      // `service install` writes a standalone wim into the service, never VS Code's runtime.
+      launch: (w) => serviceWim(w, { platform: ctx.io.platform, env: ctx.env, running: ctx.io.programs?.wim, electron: process.versions.electron !== undefined }),
+      service: ctx.io.nightWatchService ?? realServiceSystem(ctx.io.platform, ctx.io.uid, ctx.io.programs?.run ?? NO_PROGRAMS),
+      prompt: ctx.io.prompt,
+      // A service starts without this shell's WIM_HOME, CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME
+      // (Windows gives a task the person's APPDATA), so it uses the default home.
+      wimHomes: { now: ctx.home.root, service: homeChoice({ APPDATA: ctx.env["APPDATA"] }, ctx.io.platform, ctx.io.homedir).root },
+    },
+  );
+}
+
 async function recover(ctx: Ctx): Promise<number> {
   const code = ctx.args.positional[0];
   const relay = flag(ctx.args, "relay");
@@ -2888,6 +3032,8 @@ async function status(ctx: Ctx): Promise<number> {
     // Shown once there is a count to show: refusing is the default from 1.0, and a count of none is no news.
     const dropped = await droppedCount(droppedPath(setting));
     if (dropped > 0) ctx.io.out(droppedLine(dropped));
+    const expired = expiredStatusLine(await expiredCounts(pathJoin(ctx.home.root, EXPIRED_COUNT_FILE)));
+    if (expired !== undefined) ctx.io.out(expired);
     if (meshes.length === 0) ctx.io.out("It is in no mesh yet: `wim mesh create --relay <url>` makes one, or `wim join <code>` joins one with an invite.");
     for (const m of meshes) for (const line of meshStatus(m)) ctx.io.out(line);
   }

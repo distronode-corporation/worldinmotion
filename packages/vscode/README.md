@@ -22,7 +22,7 @@ Release Version** on the extension's page in VS Code to follow releases.
 
 ## What it shows
 
-An activity bar container, **worldinmotion**, with four views:
+An activity bar container, **worldinmotion**, with five views:
 
 - **Mesh:** each device (this one first, with its inbound policy), then its sessions. A
   session's icon shows its presence (idle, busy, offline, or paused by the breaker). Its
@@ -43,7 +43,20 @@ An activity bar container, **worldinmotion**, with four views:
 - **Held:** messages held for you, grouped under the device (or CI rule) that sent them, with
   **Approve** and **Refuse** on each group and each row. Either opens the held-set dialog (below).
   A message held by two of this device's sessions shows once for each; deciding it decides every
-  copy.
+  copy. **Approve Everything Held...** and **Refuse Everything Held...** (buttons on the view) go
+  through every sender's set in turn, each in its own held-set dialog: **Keep them held** moves on
+  to the next sender, Cancel stops. There is no one click that decides every sender at once.
+- **CI Rules:** the repositories whose CI jobs may send this device's sessions notices (`wim ci
+  list`). **Allow a Repository...** asks for the provider, the repository, the branch or tag (a
+  pattern ends in one `*`) and, on GitHub, the workflow file, then shows what allowing it means in
+  the client's own words, in a dialog whose default button is **Do not allow**. Only the rule shown
+  is allowed. **Remove** (default **Keep it**) is on each rule. On a device whose keys are in the
+  signer, a rule counts only once the signer approved it: one written without the signer is marked
+  "not approved in the signer", its notices are not delivered, and **Approve Again** asks the
+  signer.
+- **Night Watch:** the night watch (`wim night-watch`, [docs/night-watch.md](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/night-watch.md))
+  on this machine, read from `wim night-watch status --json` with the config you choose (see Night
+  Watch below).
 
 **The held-set dialog.** Approve or Refuse opens a modal that lists everything held from that
 sender, in order, with the count and the time span. **Approve all** (or **Refuse all**) decides
@@ -56,7 +69,87 @@ keys are in the signer, a notification shows a six-digit code and the signer ask
 its own terminal or dialog: confirm only if it shows the same code. The extension waits up to 7
 minutes for that answer.
 
-A status bar item shows the connection state and the number of unread and held messages. A
+**Night Watch.** Choose the config file once (**Choose Config...** in the empty view; it is kept
+in the machine-scoped `worldinmotion.nightWatch.configPath` setting). The view then shows:
+
+- the watcher: running, with the age of its last pass, or **NOT RUNNING?** when the last pass is
+  older than three passes and a minute (the rule `wim night-watch status` uses), or never ran;
+- each source, reachable with its firing count, failing with its failures in a row (the last error
+  in the tooltip), or not read yet;
+- the open incidents by class (Wake, Agent confirm, Morning), with the morning list's length and
+  the ignored count;
+- the last page and how it ended, and the incidents closed in the last 7 days under **History**.
+
+The view reads the status when it comes into view and every 30 seconds while it shows; a hidden
+view reads nothing. Its controls run the `wim night-watch` command of this window's client:
+
+- **Run Preflight** and **Check Config** run in the background (they place nothing), write what
+  they printed to the **worldinmotion night watch** output, and say the outcome.
+- **Place a Test Call...**, **Send a Test SMS...**, **Enable Agent Turns...** and **Disable Agent
+  Turns...** first ask in a modal (Escape or closing it does nothing; the test call and SMS also
+  offer a dry run), then open a terminal running the command. The test call, test SMS and enable
+  are person-only commands: wim checks in that terminal that a person is asking (an interactive
+  terminal and no agent's variables), and refuses otherwise. Disable only withdraws the grant, so
+  wim runs it for anyone; the view still asks first. Enable and Disable read the session from the
+  config when they ask, name it in the question, and pass it to wim as `--session`, so a config
+  that names another session by the time wim loads it changes nothing (a config that names none
+  is not asked about). The terminal stays open with the exit code until you press
+  Enter (under `/bin/sh`, or Windows PowerShell on Windows), and a message says the outcome when
+  it closes, with the exit code when the command failed. On Windows an action whose arguments
+  Windows cannot pass on exactly (a NUL character, say), or a `worldinmotion.wimPath` that is a
+  `.cmd` or `.bat` file, is refused with the reason instead. The one exception is npm's `wim.cmd`
+  shim (by that file name, as a full path or a bare `wim.cmd` found on `PATH`) with the
+  `node_modules\worldinmotion\wim.mjs` it wraps beside it: that script runs instead.
+- On an open **agent-confirm** incident, **Acknowledge**, **Demote to the Morning List** and
+  **Escalate (Call Me Now)** ask in a modal, then run `wim night-watch ack|demote|escalate` in a
+  terminal, where wim records the decision as yours, or as an agent's when its check finds agent
+  variables or no interactive terminal (the watcher then applies only what an agent may decide: an
+  agent's escalate does not reopen a closed incident). The watcher acts on it at its next pass if
+  the incident still allows it then; the watcher log says what it did. Demote is offered only until
+  a call starts (the watcher refuses it after that: acknowledge instead), and an incident the
+  watcher already closed that still fires offers Escalate alone (an acknowledge or demote would do
+  nothing).
+- **Pause...** (in the view's menu) holds new pages for a length or until a time: it asks in a
+  modal, then runs `wim night-watch pause` in a terminal. Pausing is person-only: wim checks in
+  that terminal that you are the one asking, and refuses an agent. The lengths offered are those
+  within the config's `pauseMaxHours`. While a pause is in force the view shows
+  **Paused until** with a **Resume** button, which runs `wim night-watch resume` in the
+  background. A page under way goes on.
+- On an open agent-confirm incident, **Snooze...** holds that alert's new pages for a length within
+  the config's `snoozeMaxHours` (asked in a modal, run in a terminal, person-only as for Pause),
+  and **Unsnooze** ends it (in the background). A held incident shows `held` and when it pages.
+  Not offered while the incident is being paged, nor for a source's own down or over-capacity
+  alert or the alert the config requires of its source. Like the decisions, neither acts once the
+  view's config has changed since it was read.
+- **Install as a Service...** and **Remove the Service...** run `wim night-watch service install`
+  (or `uninstall`) with `--dry-run` in the background and open its output in a preview: every
+  file it writes or removes, in full, and every command it runs. Then a modal asks (Not Now is the
+  default); the change itself runs in a terminal, where wim checks that you are the one asking
+  and asks for a typed `y`. The service is your own user's (a launch agent on macOS, a systemd
+  user unit on Linux, a logon scheduled task on Windows) and needs no administrator. It runs a
+  standalone wim, never this extension's copy or VS Code's runtime: `worldinmotion.wimPath` when
+  set, else the `wim` installed with `npm install --global worldinmotion`; with neither, the
+  preview says how to install one. After a Node.js upgrade or a move of wim, install it again.
+- **A wake is read-only.** Only the star press on the call stops a ringing wake, so the view offers
+  no stop, acknowledge, demote or snooze for one (the CLI refuses the decisions too) and says "answer the call and
+  press star" instead.
+- **Edit Settings...** changes quiet hours, the Wake and Agent confirm channels and their
+  quiet-hours channels (a wake must place a call), and whether an unanswered call ends with a
+  text. The morning list always goes to the session, so it has no channel to change. Each change is written to a
+  private file beside the config, checked with `wim night-watch check`, and saved over the config
+  only when the check passes; a refused change leaves the config as it was and the check's output
+  in the **worldinmotion night watch** output. The saved file is the same JSON, reformatted with
+  two-space indents. Rules, sources and everything else open the config as JSON. A running
+  watcher reads the config only when it starts: restart its service to apply a change.
+- **Show Watcher Log** tails the service's log in a terminal: `~/Library/Logs/wim-night-watch.log`
+  on macOS, the user journal (`journalctl --user -u wim-night-watch`) on Linux.
+
+Installing the service stays a terminal step for now (`wim night-watch units`, docs/night-watch.md).
+
+A status bar item shows the connection state and the number of unread and held messages. Its
+tooltip says plainly when approvals here are not a security boundary (the device's keys are not in
+the signer), and it warns when VS Code was started with an agent's variables in its environment,
+in which case the client refuses every approval, trust change and CI rule change from this window. A
 message counts as read once the Activity view or its thread has been in view, including one that
 arrives while either shows. Click it to open **Activity**, a view in the panel with:
 
@@ -82,12 +175,21 @@ Commands, in the editor and explorer context menus and the command palette:
 | Send File to... | Sends a file from this machine with `send_file`. |
 | Open Thread | Shows the conversation with a peer as plain text in a read-only editor. |
 | Approve / Refuse | Opens the held-set dialog: everything held from that sender, then all of it or only the row you started from. |
+| Approve Everything Held... / Refuse Everything Held... | On the Held view: each sender's held-set dialog in turn. Not in the command palette. |
+| Allow a Repository... / Remove / Approve Again / Refresh CI Rules | On the CI Rules view; see above. Not in the command palette. |
 | Trust / Trust (including relayed text) / Untrust | On a device in the Mesh view; asks you to confirm the new policy first. |
 | Resume | On a session the breaker paused. |
 | Forget Session / Forget Device | On an offline session, or a device, in the Mesh view; asks you to confirm first. Forget Session hides that session; Forget Device hides the device's offline sessions, and its online ones stay listed. Each hidden session is left out of this device's lists only (the Mesh view, `wim peers`, the agents' `peers` tool) until it comes back online. Nothing is revoked. |
 | Bring Back Forgotten Sessions... | Lists again the forgotten sessions you pick. |
 | Show Client Log / Restart Client | The client's log lines, and a fresh start. |
 | Show Activity / Refresh | Opens the Activity view; reads the mesh again. |
+| Night Watch: Choose Config... / Refresh / Check Config / Run Preflight | Points the Night Watch view at a config, reads it again, or runs `wim night-watch check` or `preflight` in the background. |
+| Night Watch: Place a Test Call... / Send a Test SMS... / Enable Agent Turns... / Disable Agent Turns... | Asks first, then runs the `wim night-watch` command in a terminal (all but disable are person-only). |
+| Night Watch: Install as a Service... / Remove the Service... | Previews `wim night-watch service install` or `uninstall` (every file and command), asks, then runs it in a terminal. |
+| Night Watch: Edit Settings... / Show Watcher Log | The settings editor (each change saved only once `wim night-watch check` passes), and the service's log. |
+| Night Watch: Pause... / Resume | Asks first, then holds new pages in a terminal; Resume ends the pause in the background. |
+| Snooze... / Unsnooze | On an open agent-confirm incident: holds that alert's new pages (asks first, in a terminal), or ends the snooze (in the background). Never offered for a wake. |
+| Acknowledge / Demote to the Morning List / Escalate (Call Me Now) | On an open agent-confirm incident in the Night Watch view; asks first, then decides in a terminal. Never offered for a wake. |
 | Turn Crash Reports On... / Turn Crash Reports Off | Opens a terminal running `wim crash-reports on` or `off` (see Safety model). |
 
 ## Set up this device
@@ -165,16 +267,23 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
   you run, ask for your typed answers and a click in a modal, and the client refuses them when it
   was started with an agent's variables. The recovery code is shown only by `wim recovery show`
   in a terminal you open, never in a view, notification or the client log.
-- **Approve, refuse, trust, untrust and resume are yours.** They run only from a click in a view
-  or a command you run. They accept only items from the extension's own views, so nothing in a
-  message, and no look-alike argument from elsewhere, can trigger one. Trust changes ask you to
-  confirm in a dialog that names the device and the new policy.
+- **Approve, refuse, trust, untrust, resume and CI rule changes are yours.** They run only from a
+  click in a view or a command you run. They accept only items from the extension's own views, so
+  nothing in a message, and no look-alike argument from elsewhere, can trigger one. Each ends in a
+  modal whose default button decides nothing. Trust changes ask you to confirm in a dialog that
+  names the device and the new policy. The extension contributes no language model tool, MCP
+  server or URI handler, and the CI rule commands are not in the command palette.
+- **Without the signer, this is not a security boundary.** Any program running as you, an agent
+  included, can start its own `wim events` or call these commands and approve held messages or
+  change CI rules. With the device's keys in the signer (`wim signer encrypt`), each approval,
+  resume and CI rule change also needs your confirmation in the signer's own dialog, with the code
+  the extension showed. The status bar tooltip says which applies.
 - **The client still applies the rules.** Your device's inbound policy, the loop and cost
   breaker and the secrets check run in `wim events` exactly as in `wim watch`. The extension can
   show what is held and let you decide it; it cannot bypass any of them. A send the secrets
   check refuses stays refused here; sending it anyway is `wim send --allow-secret` at a
   terminal.
-- **Settings come from you, not from a workspace.** All five settings have `machine` scope,
+- **Settings come from you, not from a workspace.** All six settings have `machine` scope,
   so a repository's `.vscode/settings.json` cannot point the extension at another program or
   change its session name.
 - **Crash reports are off until you turn them on.** The extension itself never reports: it runs
@@ -190,10 +299,12 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
 | Setting | Default | |
 |---|---|---|
 | `worldinmotion.sessionName` | `vscode` | The session name on the mesh: lowercase letters, digits and hyphens, up to 32. Peers reach it as `<name>@<device>`. |
-| `worldinmotion.wimPath` | (empty) | Another `wim` client to run instead of the bundled one. A `.mjs`, `.cjs` or `.js` path runs on VS Code's Node; anything else runs as an executable, without a shell. |
+| `worldinmotion.wimPath` | (empty) | Another `wim` client to run instead of the bundled one. A `.mjs`, `.cjs` or `.js` path runs on VS Code's Node; so does npm's `wim.cmd` on Windows (that file name only, as a full path or found on `PATH`), as the `node_modules\worldinmotion\wim.mjs` it wraps beside it; anything else runs as an executable, without a shell. |
+| `worldinmotion.nodePath` | (empty) | Windows only: the `node.exe` that runs wim in the terminals where you type an answer (Start Signer, crash reports, a new mesh's recovery code, a person-only Night Watch action), since Windows gives VS Code's own runtime no keyboard input. Empty means the first `node.exe` in an absolute folder on `Path` (a relative entry is skipped); with neither, the command says so and opens nothing. An executable `wimPath` runs as itself and needs neither. Node.js 22.18 or later. |
 | `worldinmotion.notifyOnMessage` | `true` | A notification when a message arrives for this window's session. |
 | `worldinmotion.notifyForClaudeTabs` | `false` | Also a notification when a message arrives for any Claude Code session on this device, naming the tab it went to (`<folder>@<device>`). Needs `notifyOnMessage`. |
 | `worldinmotion.hideOfflineAfterDays` | `7` | The Mesh view leaves out an offline session not seen for more than this many days (0 lists every one). Nothing is deleted. |
+| `worldinmotion.nightWatch.configPath` | (empty) | The night watch config the Night Watch view reads and its controls use. User or remote settings only: the config decides who is phoned. |
 
 Changing `sessionName` or `wimPath` restarts the client, and so does turning VS Code's telemetry
 setting on or off.
@@ -236,7 +347,10 @@ The unit tests run against a typed fake of the VS Code API (`test/fake-vscode.ts
 they and the smoke test run against a fake events process (`test/fixtures/fake-wim.mjs`) that
 holds a small fixed mesh. Neither touches a relay or a key. One more test,
 `test/contract.test.ts`, runs the real client's `wim events` against an in-process relay and
-reads every line it writes with the extension's parser, so the two cannot drift apart.
+reads every line it writes with the extension's parser, so the two cannot drift apart. The smoke
+test also loads a second extension (`test-electron/caller`) that calls every command this one
+contributes, with forged arguments and with none, and checks that no decision reaches the client
+without a click in a modal.
 
 The `--coverage.include` matters: the root configuration measures every package's source, and
 without it a run filtered to this package fails the per-file thresholds on the others.

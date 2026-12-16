@@ -102,7 +102,7 @@ const EMPTY_PANEL: WimPanel = {
 
 // Change a shape tag when that value's fields change: a reload keeps what the
 // previous code stored, and the tag makes new code read an old value as initial.
-const link = atom({ plugin: 'worldinmotion', key: 'link' } as const, null, { shape: 'link-3' })
+const link = atom({ plugin: 'worldinmotion', key: 'link' } as const, null, { shape: 'link-4' })
 const cursor = atom({ plugin: 'worldinmotion', key: 'cursor' } as const, '', { shape: 'cursor-1' })
 const busy = atom({ plugin: 'worldinmotion', key: 'busy' } as const, false)
 // True while the running main-loop turn is one the plugin started with a mesh item.
@@ -165,8 +165,11 @@ const sentence = (text: string): string => text.trim().replace(/\.?$/, '.')
 /** What one pass handed over: the items' pane lines, the idle batch, relayed items and quiet notices left for the pane. */
 type Pass = { seen: WimItem[]; batch: Omit<WimKept, 'isSending'>[]; relaysWaiting: number; quietWaiting: number }
 
-/** The kinds of message that may start a turn, as wakeKind lists them: nothing else does. */
-const WAKING_KINDS: readonly string[] = ['msg', 'task', 'result', 'file']
+/**
+ * The kinds of item that may start a turn, as wakeKind lists them: nothing else does. `watch` is
+ * a night watch item the client verified against the person's grant; it is local, never a wire kind.
+ */
+const WAKING_KINDS: readonly string[] = ['msg', 'task', 'result', 'file', 'watch']
 
 const FAILED = 'worldinmotion: the send failed in the plugin.'
 // What a send's statuses mean, said with them so no one is told "delivered" for a queued send.
@@ -194,7 +197,7 @@ const TEST_BUDGET_SECONDS = 480
  * same command as the MCP server's in .mcp.json. The release's version check holds both to the
  * release version (.github/scripts/check-versions.mjs).
  */
-const CLIENT = ['npx', '-y', 'worldinmotion@1.2.1']
+const CLIENT = ['npx', '-y', 'worldinmotion@2.0.0']
 
 /**
  * Warns once a session, never blocks, when Claude Code is older than 2.1.321: the plugin's own
@@ -495,6 +498,7 @@ async function handOverKept($: EngineInterface): Promise<void> {
     }
     await update($, kept, list => list.filter(one => !names.includes(one.name)))
     await update($, recent, list => [...list, ...taking.map(one => one.item)].slice(-RECENT_MAX))
+    await markRead($, taking.map(one => one.id))
   }
   const entered = await tellLate($, taking.map(one => one.text).join('\n\n')).catch(async error => {
     await settle(false)
@@ -644,7 +648,10 @@ async function deliverSpool($: EngineInterface): Promise<void> {
     // relayed one behind it is claimed and given back each tick, so a timer that
     // told late items on every pass would be dropped each tick while a Stop stands.
     const isHanding = pass.batch.length > 0 || claimed.some(name => done.has(name))
-    if (isHanding && !(await sendBatch($, pass.batch))) await keep($, pass.batch)
+    if (isHanding) {
+      if (await sendBatch($, pass.batch)) await markRead($, pass.batch.map(one => one.id))
+      else await keep($, pass.batch)
+    }
     for (const one of pass.batch) done.add(one.name)
   } finally {
     await unclaim($, claimed.filter(name => !done.has(name)))
@@ -665,7 +672,7 @@ async function sendBatch($: EngineInterface, batch: Pass['batch']): Promise<bool
 
 /**
  * Whether a spool item may start a turn, as the client's `wim hook` decides (wakeKind): a
- * message, task, result or file, or an idle notice this session armed (`watched`), and nothing
+ * message, task, result or file, a night watch item, or an idle notice this session armed (`watched`), and nothing
  * the client made quiet. Every other item (a notice in a format from before `watched`, a kind
  * missing or unknown) is quiet: an allow-list, so what the plugin does not know never starts a
  * turn. Trust is the client's: it spools a held sender's released item quiet.
@@ -742,8 +749,12 @@ async function handOne($: EngineInterface, name: string, text: string, pass: Pas
     // Refused as a row: a turn of its own instead. Appended: if the turn's last
     // request had already begun, the turn's end names it (tellLate), once.
     if (appended.deny !== undefined) {
-      if (!(await submitTurn($, item.rendered))) await keep($, [{ name, id: item.id, text: item.rendered, item: seen }])
-    } else await update($, late, list => [...list, { name, from: item.from, id: item.id }])
+      if (await submitTurn($, item.rendered)) await markRead($, [item.id])
+      else await keep($, [{ name, id: item.id, text: item.rendered, item: seen }])
+    } else {
+      await markRead($, [item.id])
+      await update($, late, list => [...list, { name, from: item.from, id: item.id }])
+    }
   }
   return true
 }
@@ -785,6 +796,7 @@ async function keepRelayed($: EngineInterface, one: WimRelayed): Promise<boolean
     })
     isShown = appended.deny === undefined
   }
+  if (isShown) await markRead($, [one.id])
   await update($, relayed, list => [...list, { ...one, isShown }].slice(-RECENT_MAX))
   return isShown
 }
@@ -795,15 +807,32 @@ async function handOver($: EngineInterface, name: string): Promise<void> {
   if (one === undefined) return
   await update($, relayed, list => list.map(item => (item.name === name ? { ...item, isShown: true } : item)))
   if (await read($, busy)) {
-    await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: one.text }] } })
+    const appended = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: one.text }] } })
+    if (appended.deny === undefined) await markRead($, [one.id])
   } else {
     // Dropped (a Stop stands): the button comes back for the person to press again.
     void submitTurn($, one.text).then(
-      entered => (entered ? undefined : update($, relayed, list => list.map(item => (item.name === name ? { ...item, isShown: false } : item)))),
+      entered => (entered ? markRead($, [one.id]) : update($, relayed, list => list.map(item => (item.name === name ? { ...item, isShown: false } : item)))),
       () => undefined,
     )
   }
   await dismissInClient($, one)
+}
+
+/**
+ * Tells the client that these items' text is now in front of the model (the engine took the
+ * submit, or accepted the appended row): a `<id>.read` mark each, in the directory the client
+ * named, which it turns into read receipts (SPEC section 7). Nothing when it named none (an older
+ * client, or read receipts off on this device). A mark that cannot be written is logged only:
+ * a read receipt is advisory.
+ */
+async function markRead($: EngineInterface, ids: readonly string[]): Promise<void> {
+  const dir = (await read($, link))?.read
+  for (const id of ids) {
+    const path = markPath(dir, id, 'read')
+    if (path === undefined) continue
+    await $.fs.write(path, '').catch(() => $.ui.log(`worldinmotion: could not mark ${id} read`))
+  }
 }
 
 /**

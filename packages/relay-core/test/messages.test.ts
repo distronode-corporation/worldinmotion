@@ -205,6 +205,28 @@ describe.each(KINDS)("receipts and expiry (%s store)", (kind) => {
     expect(b.frame({ t: "receipt", id, to: b.address, status: "refused" })).toEqual([]);
   });
 
+  it("lists read receipts in ready, and forwards a read receipt only from an addressee, as any receipt", () => {
+    const w = world(kind, ["laptop", "server"]);
+    const a = new Client(w.h, w.members[0]!, "writer");
+    const b = new Client(w.h, w.members[1]!, "reviewer");
+    const root = w.root;
+    expect(a.connect().find((f) => f["t"] === "ready")).toMatchObject({ t: "ready", features: ["read"] });
+    b.connect();
+    const id = a.send([b.address])["id"] as string;
+    for (const c of [root, a, b]) c.conn.take();
+    b.frame({ t: "receipt", id, to: b.address, status: "delivered" });
+    b.frame({ t: "receipt", id, to: "spoof@admin", status: "read" });
+    expect(a.conn.take()).toEqual([
+      { t: "receipt", id, to: "reviewer@server", status: "delivered" },
+      { t: "receipt", id, to: "reviewer@server", status: "read" },
+    ]);
+    // Not an addressee, or no message the relay remembers: dropped without an answer.
+    root.conn.take();
+    expect(root.frame({ t: "receipt", id, to: root.address, status: "read" })).toEqual([]);
+    expect(b.frame({ t: "receipt", id: ulid(), to: b.address, status: "read" })).toEqual([]);
+    expect(a.conn.take()).toEqual([]);
+  });
+
   it("expires queued messages after 24 hours with an expired receipt to an online sender", () => {
     const { h, a, b } = pair(kind);
     h.drop(b.conn);
@@ -213,7 +235,7 @@ describe.each(KINDS)("receipts and expiry (%s store)", (kind) => {
     expect(h.store.queueCount(b.sid)).toBe(1);
     h.advance(1);
     expect(h.store.queueCount(b.sid)).toBe(0);
-    expect(a.conn.last()).toEqual({ t: "receipt", id, to: "reviewer@server", status: "expired" });
+    expect(a.conn.last("receipt")).toEqual({ t: "receipt", id, to: "reviewer@server", status: "expired" });
   });
 
   it("never holds a box for an offline device past the 72-hour retention, even when a host raises the queue lifetime", () => {
@@ -226,7 +248,7 @@ describe.each(KINDS)("receipts and expiry (%s store)", (kind) => {
     expect(h.store.queueCount(b.sid)).toBe(1);
     h.advance(1);
     expect(h.store.queueCount(b.sid)).toBe(0);
-    expect(a.conn.last()).toEqual({ t: "receipt", id, to: "reviewer@server", status: "expired" });
+    expect(a.conn.last("receipt")).toEqual({ t: "receipt", id, to: "reviewer@server", status: "expired" });
   });
 
   it("counts the queue in a sweep only for a session that could be deleted", () => {

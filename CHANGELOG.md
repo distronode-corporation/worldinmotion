@@ -13,6 +13,288 @@ body line with a bracket.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-16
+
+2.0.0 brings night watch: your agents watch your alerts overnight and phone you only when one
+matters, from the command line or from the VS Code extension's new Night Watch view, and the
+watcher can run as your own service. It also tells you what happened to what you sent: direct
+messages carry read receipts, history shows each recipient's delivery state, a message that
+expires unread is reported to both ends, and `wim peers --probe` takes a roll call of the sessions
+you can reach. On a device with the signer, a CI rule counts only once the person approves it in
+the signer, and VS Code gains a CI Rules view. Two changes can break a script or a downgrade:
+`wim ping`'s rows and `--timeout` values (Changed, below), and the one-way rewrite of
+`ci-rules.json` to version 2 the first time a rule change is confirmed in the signer (Added,
+below).
+
+### Added
+
+- **Night watch** (`wim night-watch`, a new package, `@worldinmotion/nightwatch`): your agents keep
+  the night watch. It polls Prometheus (`/api/v1/alerts`) or any JSON API, or receives
+  Alertmanager and Grafana webhooks, sorts each alert by Prometheus-style label rules into wake,
+  agent-confirm, morning or ignore, and phones you (a call you acknowledge by pressing star, with
+  speech the moment it is answered, redials and a final text) only when it matters; an alert
+  that resolves at its source stops its calls. An agent-confirm
+  alert goes to an agent session on the same machine first, which may escalate, demote or
+  acknowledge it before its deadline. Only the key press on the call, or the alert resolving, stops a wake: no decision,
+  from an agent or from the command line, applies to one. The state directory must be yours alone
+  (`chmod 700`, not a link), or night watch refuses to use it, and secrets are logged by length
+  and an HMAC prefix under a random per-install salt (`log-salt` in it), never a plain hash.
+  Hardening before release: a webhook token needs at least 16 printable characters, as for
+  `wim alerts`; a polled answer is refused past 4 MiB as it arrives; an alert whose session
+  receipt never comes pages after its deadline and a grace; an alert that needs a call never
+  rides on a page that only texts; a wake's channel must place a call (`call` or `both`); an
+  alert that joins a call after its last attempt began, or one that went unacknowledged, is paged
+  again on its own, and each attempt names every alert still on the call; an escalated alert
+  keeps the wake channel; a webhook source that drops alerts at its cap pages a wake; regular
+  expressions are refused when their shape can backtrack past a bound, nest past 32 groups or
+  leave a parenthesis unbalanced; the agent's frame quotes severity and summary; a session
+  takes each watch item once and reads its grant files only as small plain files; Twilio's
+  answers are read with a bound; `units --mesh` keeps the mesh in the printed service,
+  refusing anything that is not a mesh id or that holds a control or invisible character;
+  `test-call` and `test-sms` run only for a person at a terminal, like `enable`; the config must
+  be a plain file you own and only you can write (on Windows, owner and mode are not checked),
+  checked on the open file it is read from; a session's grant directory is checked like the state
+  directory; a dry run writes no state, takes no decision file and sends no health ping; sources
+  are polled at once; the turn count survives a clock set back; a value flag never takes the
+  flag after it as its value (`--summary --dry-run` and `--summary -h` are refused); a stopping run starts no new text
+  or call; a session page settles only the alerts it listed; a late answer from a page or a
+  confirmation that a later one took over changes nothing, and such a page never calls for, or
+  joins to a call, an incident it no longer holds; only the alerts a confirmation listed
+  wait for a decision, and the rest page; an answer cut short by the 500-alert cap clears nothing;
+  a source's own down alert is never confused with a polled alert of the same name (a state file
+  from a pre-release build keeps such an alert under its old key, so a source still down across
+  the upgrade may page once more); a webhook
+  source forgets stale alerts before it counts its cap; one unreadable decision file no longer
+  costs the decisions taken before it; decision files are read as small plain files (never
+  through a link or a FIFO) and removed only once the state recording their effect is saved, and
+  one read twice changes the state once (a person's escalate is known by its file, not by a clock
+  time); one that cannot be read is reported and the rest still apply; a polled source's answer cut at the cap raises
+  `NightWatchSourceOverCapacity` as a wake, as a webhook source at its cap does; a required alert
+  is matched by its name as read; an incident still being paged is never forgotten as stale; a
+  label named `__proto__` is part of an alert's key like any other; a state directory path that is
+  a regular file is refused plainly instead of failing as an unexpected error; ignored alerts are
+  remembered for `dedupeHours` after their last sighting rather than for the watcher's life, and
+  the bookkeeping of an incident a new one replaced is dropped once its attempt ends, so neither
+  grows without bound; a page by text alone records `accepted` (the provider took it), not
+  `delivered` (#311); a `tickSeconds` that is not a whole number from 1 to 60 is refused with
+  what it must be (#321); `status --json` (and `status`) carry the problem when the state file
+  does not parse, so a broken state never reads as a watcher that never ran (#320); and a
+  session takes no drop from a grant directory another user could write, or when another user
+  could write any directory above it up to and including the wim home. Also: quiet hours, a
+  daily scheduled prompt carrying the morning list, a source that keeps failing (or stops sending
+  its always-firing required alert) as its own alert,
+  a health ping, a heartbeat pushed to an OTLP/HTTP JSON metrics endpoint so a dead or wedged
+  watcher is noticed, `status`, `check --alerts`, printed launchd and systemd units (never installed),
+  and `preflight`, `test-call` and `test-sms` to prove the phone path first. Twilio is the first
+  provider; secrets are named in the config, never held in it, and come from the environment,
+  Google Secret Manager or the macOS login keychain. See `docs/night-watch.md`. By
+  @distronode-com in #299, with follow-ups by @seandean in #325 and #327 and by @distronode-com
+  in #329.
+- **Night watch as your own service** (#319): `wim night-watch service install <config>
+  [--dry-run] [--wim <path>]`, `service uninstall [--dry-run]` and `service status [--json]`
+  install the watcher as a launch agent (macOS), a systemd user unit (Linux) or a logon scheduled
+  task (Windows), with no root or administrator. A dry run prints every file and command; a real
+  install or uninstall runs only for a person at a terminal, after a typed `y`. The service runs a
+  standalone wim (npm, Homebrew or `--wim`), never VS Code's runtime or the extension's copy, nor
+  a batch file other than npm's `wim.cmd` (followed to its package's `wim.mjs`), and no shell;
+  uninstall removes only what install marked, and neither acts on a service loaded from another
+  file, nor removes a launch agent's file while launchctl cannot say whether it is loaded. A
+  relative `stateDir` or TLS file (on Windows, one with neither a drive nor a UNC root), a state directory the watcher would refuse, or a
+  session config whose grant is in another wim home than the service would use, fails the
+  install before anything is written. `units` still prints one to install yourself. In VS Code,
+  the Night Watch view's **Install as a Service...** and **Remove the Service...** preview the dry
+  run, ask, then run it in a terminal. Closes #319. By @seandean in #326 and @distronode-com in
+  #330.
+- **A trusted local turn-start for night watch** (SPEC section 6a, SECURITY-MODEL section 7.10):
+  a local spool kind, `watch`, that never travels over the mesh. Night watch drops an item for one
+  session, MAC'd with a key only the person's `wim night-watch enable` grants; that session's own
+  client checks it (MAC, age, at most 6 turns an hour and 30 a day) and frames it as data. The
+  Claude Code plugin, `wim hook` and channel pushes start a turn for it; one the grant does not
+  vouch for is removed, never shown, and one that fails another check is spooled quiet. By
+  @distronode-com in #299.
+- **A Night Watch view in the VS Code extension** (#296). Point it at the night watch config and it
+  shows the watcher (running, or `NOT RUNNING?` by the rule `status` uses), each source, the open
+  incidents by class, the last page and the last 7 days' closed incidents, read from
+  `wim night-watch status --json`. Preflight and Check Config run in the background; the test
+  call and SMS (each with a dry run), enabling or disabling agent turns, and acknowledging,
+  demoting or escalating an agent-confirm incident ask in a modal first, then run in a terminal,
+  where wim checks that a person is asking. A wake is shown read-only, "answer the call and press
+  star": the view offers no stop, acknowledge or demote for one. A settings editor changes quiet
+  hours, each class's channels and the text after an unanswered call, and saves a change only once
+  `wim night-watch check` accepts it. Show Watcher Log tails the launchd log or the systemd journal.
+  A background command stopped at its time limit takes its helpers with it (its own process
+  group on macOS and Linux, `taskkill /T` on Windows) (#323). The view forgets the sources and
+  incidents a read no longer holds (#322). On Windows, its terminal steps run under one fixed,
+  encoded PowerShell script that prints the exit code and keeps the terminal open until Enter,
+  as on macOS and Linux, with no argument ever part of a command line a shell parses (#324).
+  Closes #296, #320 (the view shows the state file's problem), #322, #323 and #324. By
+  @distronode-com in #316.
+- **Read receipts for direct messages.** A recipient's client now sends a `read` receipt once a
+  direct message's text was put in front of its agent (the `inbox` or `wait` tool returned it, or
+  the Claude Code plugin handed it into a turn), once per message and after `delivered`. History,
+  the `history` tool and `wim send --wait` show it; it never wakes the sender or starts a turn.
+  A recipient reached only through a room or `*` stays at `delivered` (the sender's client takes
+  a `read` only from an address it named), and neither a person's `wim inbox` nor an MCP channel
+  push is a read. A client
+  sends it only to a relay that lists `read` in its `ready` (relays from this release do), and an
+  older client ignores it. It reveals when the agent looked: `"read_receipts": false` in
+  `mesh.json` turns it off for the device (SECURITY-MODEL section 6.10). SPEC sections 7 and 8.
+  By @distronode-com in #309, hardened in #310.
+- **Missed-mail notices.** When a queued message expires unread after 24 hours, the relay now
+  tells the sender's session even if it was offline at that moment (at its next connection), with
+  the message ids, the recipient, how many and when they were queued, and tells the recipient's
+  session, at once or on its return, how many items from whom it missed. An expired CI notice
+  tells only the recipient, as from `ci`. Before, only a sender connected at that moment heard of
+  it, by an `expired` receipt, which it still gets. Both relays (Cloudflare
+  and self-hosted) keep the notice by device and session name for up to 72 hours; it is metadata
+  only, unsigned and advisory like a receipt, and never text. The client shows it under a fixed
+  "relay notice (metadata only)" label as a quiet notice that never starts an agent turn, marks
+  the ids it sent `expired`, emits an `expired` event in `wim events --json`, and `wim status`
+  counts them. A client that predates the notice ignores it. By @distronode-com in #305.
+- **Signed CI rules with the signer.** On a device whose keys are in the signer, a CI rule now
+  counts only once the person approved it in the signer's own dialog, which signs the rule set:
+  `wim ci allow`, `wim ci remove` of a rule it approved, and approving a held notice that pins a
+  rule's ids each go through it, with the code shown first (removing a rule it has not approved
+  does not). `ci-rules.json` gains a version 2 format that carries the signature (SPEC section 18).
+  Without the signer every rule counts, signed or not, and any change writes version 1. **Upgrading with the signer on:** rules written before (or without the signer)
+  are kept but not honoured until approved again. `wim ci list` marks each "not honoured: not
+  approved in the signer: wim ci approve N", each session logs once that rules are not honoured,
+  and the VS Code extension's CI Rules view marks them; their notices are not delivered meanwhile.
+  `wim ci approve <n>` (new) asks the signer to approve one again, reading its repository ids
+  again; `wim ci remove <n>` drops it. A client from before 2.0 reads a version 2 file as invalid:
+  its sessions take no CI notice and its `wim ci` commands stop with that error until it is
+  upgraded. A file holds at most 64 rules, approved and not approved together. A rule whose
+  text the signer could not sign is refused before it is shown for approval, and stays removable.
+  Two GitHub rules whose events differ only in order or in repeated names count as one. SECURITY-MODEL sections 6.17,
+  7.5 and 9.
+  **This is a one-way change.** The file is rewritten in place, in version 2, the first time a CI
+  rule change is confirmed in the signer (upgrading alone does not rewrite it). After that, 1.x's
+  `wim ci list`, `allow` and `remove` stop with "not a valid CI rules file" and no CI notice is
+  accepted. When the version 1 file that first write replaces holds rules, it is kept beside it as
+  `ci-rules.1x-backup.json` (or the first free numbered name, `ci-rules.1x-backup-1.json` and on;
+  0600 on macOS and Linux, while on Windows it inherits its folder's permissions; never written
+  over; no client reads it), and `wim ci` and VS Code say where (#312). Removing a
+  rule never turns a version 2 file back into version 1. To go back: note the rules with `wim ci
+  list` under 2.0, then under 1.x move that mesh's `ci-rules.json` (beside its `mesh.json`) out of
+  the way and move the copy to `ci-rules.json`. It holds the rules as they were before that write:
+  allow again with `wim ci allow` any added since, and remove again with `wim ci remove` any removed
+  since. Without a copy, add each rule again with `wim ci allow`. By
+  @distronode-com in #313.
+- **CI rules and everything held in VS Code.** A new **CI Rules** view lists the rules, with
+  **Allow a Repository...** (input boxes, then the client's own description of the rule in a modal
+  whose default allows nothing), **Remove** and **Approve Again**. **Approve/Refuse Everything
+  Held...** goes through every sender's set in turn, one modal each, never one click for all. These
+  commands are not in the command palette. The events process gains `ci-list`, `ci-preview`,
+  `ci-allow` (which allows only the rule shown, bound to it by a digest) and `ci-remove`, all refused
+  under an agent's variables, and `hello` names the agent variable when there is one
+  (docs/events.md). The MCP server has no CI or approval tool. By @distronode-com in #313.
+- **Roll call**: `wim peers --probe [--timeout 5s] [--json]` and the MCP `peers` tool's `probe`
+  and `timeout_s` ask each listed session's client to answer, and report each one `answered`
+  (with the round trip), `silent` (did not answer within the wait) or `unknown` (with why, such as
+  not connected to the relay, so not asked). It reuses ping and pong, so clients from 1.2.1 on answer; one
+  send asks every session, one probe per session every 10 s, and nothing reaches the probed
+  sessions' agents. By @distronode-com in #308.
+- **Night watch pause and snooze**: `wim night-watch pause <config> --for <length>|--until <HH:MM>` holds
+  every new page, and `snooze <config> <id> --for <length>` holds one alert's, until then (at most
+  `pauseMaxHours` and `snoozeMaxHours`, 12 by default); `resume` and `unsnooze` end them early.
+  Neither silences a page already under way, so a ringing wake still stops only by the key press
+  (also when the watcher restarts mid-call), and neither outlasts its maximum after the time it
+  was set (after the watcher first reads it, when that time is in the future), whatever a clock
+  set back says,
+  and a source's down, over-capacity and required alerts cannot be snoozed. A held incident that
+  still fires pages when the hold ends; one that cleared goes to the morning list. Both are
+  person-only, survive a watcher restart and end on their own. The VS Code Night Watch view offers
+  Pause..., Resume, Snooze... and Unsnooze (never on a wake). Closes #317 and #318. By
+  @distronode-com in #329.
+
+### Changed
+
+- **The Cloudflare relay uploads its source maps** (`upload_source_maps` in `wrangler.jsonc`), so
+  a Worker exception's stack points at the TypeScript source. By @distronode-com in #299.
+- **The VS Code extension says when approvals are not a security boundary.** Without the signer,
+  its status tooltip and README say that any program running as the person can approve held
+  messages and change CI rules; with VS Code started from an agent's shell, the status bar warns
+  that the client refuses every decision from that window. A decision the client refuses there is
+  now reported in the client's words, not as a secret-filter refusal. By @distronode-com in #313.
+- **`wim ping` output**: rows now read `answered`, `silent` or `unknown` with a reason, as
+  `wim peers --probe` does, instead of `pong in`, `no pong in` and `offline, not pinged`; the
+  word "offline" no longer appears. `--timeout` takes 1s to 30s; a bare number is milliseconds,
+  so `--timeout 200` is now refused. By @distronode-com in #308.
+- **Delivery states are told apart in history.** A sent item now records the relay's status for
+  each recipient (`sent`: `routed` or `queued`, or `unknown` for an address no device answers
+  to), and `wim history` and the `history` tool show
+  each recipient's furthest known state: the newest receipt (`delivered`, `held`, `refused`,
+  `expired`), else the relay's status: `routed` or `queued` with "no receipt yet", or a refusal
+  such as `unknown`, said as not sent. `delivered` says its session took
+  the item and that nothing says it was read, since no receipt reports reading. The `send` tool's
+  description, the plugin skill and the docs no longer let `routed` read as received. `wim events`
+  `message` rows for sent items carry `sent` too. No protocol change. By @distronode-com in #303.
+
+### Fixed
+
+- **A person-only step from VS Code's terminal on Windows** (Start Signer, Turn Crash Reports On,
+  a new mesh's recovery code, a person-only Night Watch action) was refused as "input is not an interactive terminal": the extension
+  ran wim with Code.exe as Node, a GUI program that Windows gives no usable standard input. On
+  Windows these terminals now run the bundled client (or a script `wimPath`) on Node.js: the
+  `node.exe` named by the new `worldinmotion.nodePath` setting, else the first one in an absolute
+  folder on `Path`. With neither, the command says so and opens no terminal. An executable
+  `wimPath` runs as itself, as before. The client's person check is unchanged: it still refuses an input that is
+  not a terminal. By @seandean in #328.
+- **An intermittent VS Code extension test** (#276's read-count test) read the status bar as soon
+  as a reply arrived, but the bar is drawn in 50 ms batches, so a round trip quicker than one batch
+  still showed the old `$(mail) 1`. The test now waits for the draw. Closes #295. By
+  @distronode-com in #302.
+- **A session no longer sends two cards as it connects.** When its first card was slow to seal (a
+  signer, a loaded machine), a housekeeping pass sent a second beside it. That spent the relay's
+  allowance of two cards a minute, so the next card, the one that carries a box for a device whose
+  prekey had just arrived, was refused, and that device saw no card for a minute more. Card sends
+  now wait for the one in flight. Refs #231. By @seandean in #327.
+- **The Claude Code plugin** refuses `wait`, and `inbox` without `peek`, in a subagent or
+  teammate. They share the tab's address, so an item one of them took was marked read and never
+  reached the main conversation, with nothing to tell the sender or the person. `inbox` with
+  `peek`, `history`, `send` and `ask` still run there. Closes #282. By @distronode-com in #288.
+
+### Maintenance
+
+- **The internal `@worldinmotion/*` workspace packages are `"private": true`**, so npm will not
+  publish one: the `wim-relay`, `wim-agent-runner` and `wim-agent-privileged-runner` `bin` entries
+  point at TypeScript sources, which Node does not run from `node_modules`. Nothing published
+  changes: the release publishes only the `worldinmotion` package (`packaging/npm`). Closes #314.
+  By @seandean in #327.
+- **The client tests remove their scratch directories.** `scratch()` used to leave every
+  directory it made under `wim-client-tests`, thousands per run. Each run now gets one `wim-ct-*`
+  directory from a vitest `globalSetup`, removed when the run ends (kept with
+  `WIM_KEEP_SCRATCH=1`). Closes #315. By @seandean in #327.
+- **A regression test for received file names**: a file whose sender named it with zero-width,
+  BOM, bidi, C0, C1, tag or lone-surrogate characters, or in NFC or NFD form, is saved under the
+  message id and only `[A-Za-z0-9._-]`, as the file system lists it. This already held on main
+  (`safeFileName`); the test keeps it so. By @distronode-com in #304.
+- **A worldinmotion notice when a CI run fails**: `.github/workflows/wim-notify.yml` sends one
+  information-only notice when a push run on main, or a release run, fails. Successes send
+  nothing. By @distronode-com in #297.
+- **The macOS test leg runs on `macos-latest`**, which gets a hosted runner when `macos-15` did
+  not. By @distronode-com in #307.
+
+### Documentation
+
+- **The CI notice READMEs** (`packaging/github-action`, `packaging/gitlab-component`),
+  `docs/ci.md`, `docs/install.md` and `packaging/README.md` describe only the forms that work: the
+  action and the template used from this repository, pinned to the commit a release tag points
+  to. Release tags are annotated, so the pin is `git rev-parse 'vX.Y.Z^{commit}'`, never the tag
+  object's own sha. The GitLab template is included by `include:remote` at a commit URL with
+  `integrity` (GitLab 17.9 or newer). The notifiers are not published to the GitHub Marketplace or
+  the GitLab CI/CD Catalog, so the "Not published yet" notes and the published forms are gone. By
+  @distronode-com in #298 and #300.
+- **The agent deployment guide** (`packages/agent/docs/deploy.md`) installs
+  `@anthropic-ai/claude-agent-sdk@0.3.337`, the version the agent package pins since #285; it
+  still named 0.3.332. A test now holds the guide to the pin. By @distronode-com in #301.
+
+### Dependencies
+
+- Dependency and workflow updates from `dependabot[bot]`: #284, #285, #286 and #287.
+- `semver` 7.8.6 (a development dependency only, through `@vscode/vsce` and others), for
+  GHSA-rfgr-cjwv-66j6, a ReDoS in range parsing. Nothing published carries it.
+
 ## [1.2.1] - 2026-12-12
 
 1.2.1 lets you forget sessions and devices that are gone for good, so they stop cluttering every
@@ -48,10 +330,6 @@ fixes `wim help a2a`. @daocuong11 landed two more changes in this release: thank
 
 ### Fixed
 
-- **The Claude Code plugin** refuses `wait`, and `inbox` without `peek`, in a subagent or
-  teammate. They share the tab's address, so an item one of them took was marked read and never
-  reached the main conversation, with nothing to tell the sender or the person. `inbox` with
-  `peek`, `history`, `send` and `ask` still run there (#282).
 - **The Claude Code plugin** no longer says "submitted turns never started" for mesh messages the
   engine delivered into the running turn (or into its own turn, reworded by a hook): such a submit
   is logged as delivered, and the warning is kept for a submit after which no turn ran at all.
@@ -1929,7 +2207,8 @@ The first pre-release. The wire format and the commands may still change before 
   MCP clients (`docs/peers.md`), the threat model (`SECURITY-MODEL.md`), and the hosted relay's
   terms (`docs/hosted-relay.md`).
 
-[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.0.0
 [1.2.1]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.2.1
 [1.2.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.2.0
 [1.1.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.1.0

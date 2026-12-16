@@ -7,8 +7,9 @@
     "types": ["node", "vscode"]
   },
   // contract.test.ts runs the real client against the extension's copy of its contract, so the
-  // client's source and test helpers are checked here too.
-  "include": ["**/*.ts", "../src/**/*.ts", "../../client/src/**/*.ts", "../../client/test/helpers.ts"],
+  // client's source and test helpers are checked here too, with scratch-setup.ts for the type of
+  // the scratch directory helpers.ts injects.
+  "include": ["**/*.ts", "../src/**/*.ts", "../../client/src/**/*.ts", "../../client/test/helpers.ts", "../../client/test/scratch-setup.ts"],
   "references": [
     { "path": "../../protocol" },
     { "path": "../../bot" },

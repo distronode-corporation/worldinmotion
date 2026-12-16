@@ -31,6 +31,7 @@ import {
   isUlid,
   type BlobChunkFrame,
   type ErrorFrame,
+  type ExpiredNoticeFrame,
   type Card,
   type CiClaims,
   type CiNotice,
@@ -57,32 +58,34 @@ import {
   type SendResult,
   type SentFrame,
 } from "@worldinmotion/protocol";
+import { grantDirProblem, takeDrops, watchDir, type Taken } from "@worldinmotion/nightwatch";
 import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Breaker, pauseNotice, pauseNoticeForAgent, pauseRule, releasedNotice, clock, type Pause } from "./breaker.ts";
 import { cardFor, sameCard } from "./cards.ts";
 import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciLabel, CiParked, ciPauseNotices, fetchJwks, jtiKey, noticeId } from "./cireceive.ts";
-import { isPinned, readCiRules, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
+import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
 import { ensureDir, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
-import { frameEntry, History, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
+import { directOf, frameEntry, History, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
 import type { Device } from "./home.ts";
 import { heldFeedLimits, RosterBook, type MeshConfig, type MeshFiles, type Policy } from "./mesh.ts";
 import { resumeEverywhere } from "./offline.ts";
 import { PausedBy, readBreakerFile, savePauses, SentTo, type PausedByEntry, type PauseRow } from "./pauses.ts";
 import type { Notifier } from "./notify.ts";
 import { countDropped, droppedNotice, droppedPath, refusedLine, refusesLegacy, skippedNote } from "./legacyboxes.ts";
+import { countExpired, expiredLine } from "./expired.ts";
 import { PeerPrekeys, PrekeyStore } from "./prekeys.ts";
 import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
 import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
 import { NeedsSigner } from "./keyring.ts";
-import { PongBudget, type PingRow } from "./ping.ts";
+import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
 import { Invites, PendingJoins, screenJoin } from "./joins.ts";
 import { SignerError } from "./signer.ts";
 import { keptInBox, mayStartTurn, Spool, type SpoolItem } from "./spool.ts";
@@ -199,6 +202,8 @@ export type SessionOptions = {
    * session refuses v0.1 boxes, as from 1.0.
    */
   legacyBoxesPath?: string;
+  /** The device's count of expired items it was told of (expired.ts), which `wim status` shows. Without a path, none is kept. */
+  expiredCountPath?: string;
   /**
    * Keeps no message text on disk (`wim worker`): an inbound item's spool file and history entry
    * keep every field but the text, so ids, receipts and the audit trail still work while a wake
@@ -404,8 +409,13 @@ export const PARKED_MAX = 64;
 export const SENT_IDS_MAX = 4096;
 /** How many sent ids keep their receipts in memory (MeshSession.receipts). */
 export const RECEIPTS_MAX = 1024;
+/** How many ids a session keeps waiting for their `read` receipt, on either side (MeshSession.flushReads). */
+export const READ_IDS_MAX = 1024;
 /** How many history lookups for receipts of unknown ids may run at once; more are dropped. */
 export const RECEIPT_LOOKUPS_MAX = 4;
+
+/** Expiry notices one run remembers having taken (expiredNotice). */
+export const EXPIRED_SEEN_MAX = 256;
 /** How far ahead of this clock a send id's time may be and still be this session's. */
 const RECEIPT_SKEW_MS = 5 * 60_000;
 /** How long an answer to a handed-over send waits for the CLI that asked. */
@@ -454,6 +464,13 @@ function keyless(file: FileInfo | undefined): { fileInfo?: KeylessFile } {
   if (file === undefined) return {};
   const { key: _key, ...rest } = file;
   return { fileInfo: rest };
+}
+
+/** Adds `id` to a set kept to its newest READ_IDS_MAX. */
+function remember(set: Set<string>, id: string): void {
+  set.delete(id);
+  set.add(id);
+  if (set.size > READ_IDS_MAX) set.delete(set.values().next().value!);
 }
 
 function entryOf(p: Message, from: string): HistoryEntry {
@@ -562,6 +579,8 @@ export class MeshSession extends EventEmitter {
   private delivering: Promise<void> = Promise.resolve();
   private ticker: NodeJS.Timeout | undefined;
   private ticking = false;
+  /** Why this session's night watch grant directory was last refused, so it is logged once. */
+  private watchRefused: string | undefined;
   private sentPresence: string | undefined;
   private askWaiters = new Map<string, (p: Plaintext & { kind: "result" }, from: string, framed: { rendered: string; informs?: true }) => void>();
   private myCard: Card | undefined;
@@ -589,6 +608,8 @@ export class MeshSession extends EventEmitter {
   private gotCards!: () => void;
   /** Sender devices already told about once: a message this device could no longer read. */
   private readonly unreadable = new Set<string>();
+  /** Expiry notices taken by this run, by role, peer and span, so one the relay sends twice is shown once. */
+  private readonly expiredSeen = new Set<string>();
   /** Sender devices already told about once: a message dropped for its v0.1 box. */
   private readonly legacyTold = new Set<string>();
   private stopped = false;
@@ -596,8 +617,16 @@ export class MeshSession extends EventEmitter {
   private sweeping: Promise<void> = Promise.resolve();
   /** Relayed items an agent read through `inbox`, so they are not kept for later. */
   private readonly readRelayed = new Set<string>();
+  /** The link whose relay listed `read` in its `ready` (SPEC section 8): read receipts go only there. */
+  private readLink: Link | undefined;
+  /** Direct items whose `delivered` this process sent, which may get a `read` once (newest READ_IDS_MAX). */
+  private readonly readable = new Set<string>();
+  /** Items the agent was shown, whose `read` waits for them to be readable (newest READ_IDS_MAX). */
+  private readonly readWanted = new Set<string>();
   /** How many pings this session answers (SPEC section 12). */
   private readonly pongBudget = new PongBudget();
+  /** When this session last probed (`rollCall`), for its one-per-PROBE.everyMs limit. */
+  private lastProbe: number | undefined;
   /** Per paused sender device: its pause's record (PauseEntry). Changed only with the breaker's pause, on the inbound queue. */
   private readonly pauseFrom = new Map<string, PauseEntry>();
   /** `breaker.json` writes, one at a time, each taking the rows when its turn comes. */
@@ -833,6 +862,8 @@ export class MeshSession extends EventEmitter {
     this.config = await this.o.mesh.loadConfig();
     this.book = await RosterBook.open(this.o.mesh);
     this.spool = await Spool.open(this.files.spoolDir, this.o.env, this.state.spool);
+    // The plugin's read marks: here for a session an older version made too.
+    await ensureDir(this.files.readDir);
     this.prekeys = new PrekeyStore({ path: this.o.mesh.prekeysPath, env: this.o.env, device: this.device, mesh: this.config.mesh, now: this.now });
     // Store, rotate, delete: every process that opens the mesh runs the schedule once (SPEC section 6b).
     await this.prekeys.maintain();
@@ -1022,10 +1053,14 @@ export class MeshSession extends EventEmitter {
     this.peers.clear();
     for (const p of ready.peers) this.peers.set(p.address, p);
     this.emit("peers");
+    // A relay that does not list `read` refuses the status as malformed: none goes to it.
+    this.readLink = ready.features?.includes("read") === true ? link : undefined;
+    // The connection makes `link` current only once this returns: reads kept waiting go now.
+    this.flushReads(link);
     this.sentPresence = undefined;
     this.cardsIn = new Promise((resolve) => (this.gotCards = resolve));
     this.emit("ready", this.address);
-    this.carding = this.sendCard(link, true);
+    void this.card(link, true);
     this.ciSent = undefined;
     void this.sendCiRules(link);
     // Never rejects: a damaged file reads as no watches, and sending an arm never throws.
@@ -1158,7 +1193,11 @@ export class MeshSession extends EventEmitter {
         this.onReceipt(f);
         return;
       case "notice":
-        void this.idleNotice(f.of, knownIdleWhy(f.why)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
+        // On the inbound queue, which `settled` and `stop` wait for: the relay deleted the notice
+        // when it sent it, so a one-shot command must not end before it is spooled. One at a time,
+        // so a burst of notices runs one history scan after another, never all at once.
+        if (f.kind === "expired") this.inbound = this.inbound.then(() => this.expiredNotice(f)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
+        else void this.idleNotice(f.of, knownIdleWhy(f.why)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
         return;
       case "error":
         // Other refusals go to the request that waits for them; one for an arm has no waiter.
@@ -1393,8 +1432,54 @@ export class MeshSession extends EventEmitter {
     this.retryDelay = RETRY_FIRST_MS;
   }
 
-  private receipt(id: string, status: "delivered" | "held" | "refused"): void {
-    this.sendIfOpen({ t: "receipt", id, to: this.address, status });
+  /** Whether it went: while offline a receipt is dropped. */
+  private receipt(id: string, status: "delivered" | "held" | "refused"): boolean {
+    return this.sendIfOpen({ t: "receipt", id, to: this.address, status });
+  }
+
+  /** Whether this device's sessions send read receipts (`read_receipts` in mesh.json, on unless false). */
+  get sendsReads(): boolean {
+    return this.config.read_receipts !== false;
+  }
+
+  /**
+   * The agent was shown these items' text: an `inbox` or `wait` result (with or without `peek`),
+   * or a turn the plugin handed them into (its `<id>.read` marks). Only a direct item gets a `read`
+   * receipt, once, after its `delivered`. A person's `wim inbox` is not a read and never calls this.
+   */
+  readByAgent(ids: readonly string[]): void {
+    if (!this.sendsReads) return;
+    for (const id of ids) remember(this.readWanted, id);
+    this.flushReads();
+  }
+
+  /**
+   * The plugin marks every item it hands into a turn; only a direct one this session holds (its
+   * `delivered` sent, or its file still in the spool, whether or not the cursor has passed it) is
+   * kept, so a stream of room or `*` items, or marks for ids it never had, cannot push a direct
+   * one out of the bounded wait.
+   */
+  private async directOnly(ids: readonly string[]): Promise<string[]> {
+    const unknown = ids.filter((id) => !this.readable.has(id));
+    const spooled = unknown.length === 0 ? new Set<string>() : new Set((await this.spool.onDisk()).filter((i) => i.direct === true).map((i) => i.id));
+    return ids.filter((id) => this.readable.has(id) || spooled.has(id));
+  }
+
+  /**
+   * Sends `read` for each item that is both wanted and readable, on a link whose relay lists the
+   * feature. Each id sent is dropped from both sets, so a read goes at most once. Until such a link
+   * is open (none open, its `ready` not yet handled, or a relay that does not list `read`) they
+   * wait, bounded by READ_IDS_MAX, and go on the first link that takes them.
+   */
+  private flushReads(link = this.link): void {
+    // Opted out since they were wanted (mesh.json is read again): they wait, unsent.
+    if (link === undefined || !link.isOpen || link !== this.readLink || !this.sendsReads) return;
+    for (const id of [...this.readWanted]) {
+      if (!this.readable.has(id)) continue;
+      this.readWanted.delete(id);
+      this.readable.delete(id);
+      link.send({ t: "receipt", id, to: this.address, status: "read" });
+    }
   }
 
   private async handleDeliver(cursor: number, msg: SendFrame, via: Link | undefined): Promise<void> {
@@ -1562,17 +1647,27 @@ export class MeshSession extends EventEmitter {
 
   // ---- CI notices (SPEC section 18) ----
 
-  /** The CI rules as they are, for grouping held notices into sets (none when the file is missing or damaged). */
+  /** Every CI rule on disk, honoured or not, for grouping held notices into sets (none when the file is missing or damaged). */
   async ciRules(): Promise<CiRule[]> {
-    return (await this.ciRulesNow()) ?? [];
+    return allRules(await readCiRulesFile(this.o.mesh.ciRulesPath).catch(() => undefined));
   }
 
-  /** The person's CI rules: undefined with no rules file; none when the file is damaged (logged once until it reads again). */
+  /**
+   * The person's CI rules this session honours: undefined with no rules file; none when the file
+   * is damaged (logged once until it reads again). With the keys in the signer, only the rules the
+   * person approved there, under a good signature (cirules.ts honouredRules); why the others are
+   * not honoured is logged once until it changes.
+   */
   private ciRulesNow(): Promise<CiRule[] | undefined> {
-    return readCiRules(this.o.mesh.ciRulesPath).then(
-      (rules) => {
+    return readCiRulesFile(this.o.mesh.ciRulesPath).then(
+      (file) => {
         this.ciDamaged = false;
-        return rules;
+        if (file === undefined) return undefined;
+        const h = honouredRules(file, { signer: this.signed, signPub: this.device.keyring.signPub, device: this.device.id, mesh: this.config.mesh });
+        const why = h.why === undefined ? undefined : `wim: ${h.unhonoured.length} CI ${h.unhonoured.length === 1 ? "rule is" : "rules are"} not honoured: ${h.why} (wim ci list)`;
+        if (why !== undefined && why !== this.ciUnhonoured) this.log(why);
+        this.ciUnhonoured = why;
+        return h.honoured;
       },
       (e: unknown) => {
         if (!this.ciDamaged) this.log(`wim: ${(e as Error).message}; no CI notice is accepted until it is fixed`);
@@ -1581,6 +1676,9 @@ export class MeshSession extends EventEmitter {
       },
     );
   }
+
+  /** The last line logged about CI rules that are not honoured, so it is logged once until it changes. */
+  private ciUnhonoured: string | undefined;
 
   /**
    * Tells the relay this device's rule tags (`ci.rules`), which also marks this session as taking
@@ -1772,7 +1870,9 @@ export class MeshSession extends EventEmitter {
       return;
     }
     const unsolicited = p.kind === "result" && !(await this.solicited(p.reply_to, p.from.device, p.from.session));
-    const entry: HistoryEntry = { ...entryOf(p, from), ...(unsolicited ? { unsolicited: true as const } : {}) };
+    // Addressed by name, not only through a room or `*`: the one kind of item a `read` receipt is for.
+    const direct = p.to.includes(this.address);
+    const entry: HistoryEntry = { ...entryOf(p, from), ...(unsolicited ? { unsolicited: true as const } : {}), ...(direct ? { direct: true as const } : {}) };
     if (p.kind === "task") await this.recordTask(p.id, from, p.at);
     const held: Omit<HeldItem, "reason"> = {
       id: p.id,
@@ -1863,7 +1963,7 @@ export class MeshSession extends EventEmitter {
     // A session that keeps no message content does not fetch a file to disk either (and holds one without its key).
     if (file !== undefined) entry.savedTo = "key" in file && !this.redacting ? await this.fetchFile(item.id, file).catch((e: unknown) => `(not saved: ${(e as Error).message})`) : REDACTED_FILE;
     // The same trust decision as a release applied on disk (offline.ts).
-    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry) }, entry, written);
+    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry), ...directOf(entry) }, entry, written);
   }
 
   /** `pause`: the breaker tripped on this item, which the person and (once) the agent are told. */
@@ -1971,6 +2071,33 @@ export class MeshSession extends EventEmitter {
     const wakes = device !== undefined && (await this.mayWake(device.id, watch.of));
     // Only the address the agent armed: never one the relay or the peer chose since (a rename).
     await this.watchNotice(watch.of, `${watch.of} is now idle (or has ended).`, device?.id, !wakes, { of: watch.of, end: "idle", until: watch.until, ...(why === undefined ? {} : { why }) });
+  }
+
+  /**
+   * The relay's notice of queued items that expired unread (SPEC section 7). Relay-authored and
+   * advisory like a receipt (SECURITY-MODEL section 6.8): it is shown under a fixed label as a
+   * quiet notice, so it never starts an agent turn (the agent sees it at its next inbox or hook),
+   * and counted for `wim status`. A sender's ids that this session sent are marked `expired` in
+   * its receipts, as the per-id receipt does for an online sender; an id it did not send is
+   * ignored. Taken once per role, peer and span.
+   */
+  private async expiredNotice(f: ExpiredNoticeFrame): Promise<void> {
+    const peer = f.role === "sender" ? f.to : f.from;
+    const key = JSON.stringify([f.role, peer, f.first, f.last, f.count]);
+    if (this.expiredSeen.has(key)) return;
+    this.expiredSeen.add(key);
+    if (this.expiredSeen.size > EXPIRED_SEEN_MAX) this.expiredSeen.delete(this.expiredSeen.values().next().value!);
+    this.emit("expired", f);
+    if (f.role === "sender") {
+      // Ids this run sent are known at once; the rest are looked up in history in one pass.
+      // takeReceipt drops one the per-id receipt already gave.
+      const unknown = f.ids.filter((id) => !this.sentIds.has(id));
+      const sent = await this.history.sentAmong(unknown);
+      for (const id of f.ids) if (this.sentIds.has(id) || sent.has(id)) this.takeReceipt({ id, to: f.to, status: "expired" });
+    }
+    // The count is for `wim status` only: a count that cannot be written never costs the notice.
+    if (this.o.expiredCountPath !== undefined) await countExpired(this.o.expiredCountPath, f.role, f.count, this.o.env).catch((e: unknown) => this.log(`wim: expired count: ${(e as Error).message}`));
+    await this.notice(peer, expiredLine(f));
   }
 
   /**
@@ -2084,8 +2211,12 @@ export class MeshSession extends EventEmitter {
    * person and is not delivered. Branches before any await (see AgentServer.answerLine).
    */
   private onReceipt(f: { id: string; to: string; status: string }): void {
-    if (this.sentIds.has(f.id)) return this.takeReceipt(f);
     const dropped = (why: string): void => this.log(`wim: dropped a receipt for ${sanitizeForDisplay(f.id)}: ${why}`);
+    // A `read` counts only from a session this one named itself: the relay lists room and `*`
+    // members as recipients too, and a read from one of them is not one this session asked for.
+    const named = (to: readonly string[]): void => (f.status !== "read" || to.includes(f.to) ? this.takeReceipt(f) : dropped("a read from a session not addressed by name"));
+    const direct = this.sentIds.get(f.id);
+    if (direct !== undefined) return named(direct);
     // Not sent by this run: sent before a restart (its history has it), or the relay's invention.
     // Only an id history could hold is looked up, and only a few at a time.
     const now = this.now();
@@ -2094,7 +2225,8 @@ export class MeshSession extends EventEmitter {
     this.receiptLookups++;
     void this.history
       .find(f.id)
-      .then((entry) => (entry?.dir === "out" ? this.takeReceipt(f) : dropped("not a message this session sent")))
+      // `peer` lists the addresses the send named (a refused one too), comma-separated.
+      .then((entry) => (entry?.dir === "out" ? named(entry.peer.split(",")) : dropped("not a message this session sent")))
       .catch((e: unknown) => this.log(`wim: receipt: ${(e as Error).message}`))
       .finally(() => this.receiptLookups--);
   }
@@ -2105,6 +2237,9 @@ export class MeshSession extends EventEmitter {
   /** A receipt for a message this session sent: kept for `send --wait` (the newest RECEIPTS_MAX ids), told, recorded. */
   private takeReceipt(f: { id: string; to: string; status: string }): void {
     const list = this.receipts.get(f.id) ?? [];
+    // An expiry comes as a receipt and in the relay's notice, whose lookups may finish in either
+    // order: it is taken once.
+    if (f.status === "expired" && list.some((r) => r.to === f.to && r.status === "expired")) return;
     list.push({ to: f.to, status: f.status });
     this.receipts.delete(f.id);
     this.receipts.set(f.id, list);
@@ -2131,13 +2266,17 @@ export class MeshSession extends EventEmitter {
   /** Recipients whose `held` receipt the agent was told about, since the last `delivered` from each. */
   private readonly heldTold = new Set<string>();
 
-  /** Ids this run put on the wire, newest last, at most SENT_IDS_MAX: a receipt may come before the send is in history. */
-  private readonly sentIds = new Set<string>();
+  /**
+   * Ids this run put on the wire, newest last, at most SENT_IDS_MAX: a receipt may come before the
+   * send is in history. Each with the `name@device` addresses the send named, the only ones whose
+   * `read` it takes.
+   */
+  private readonly sentIds = new Map<string, readonly string[]>();
 
-  private noteSentId(id: string): void {
+  private noteSentId(id: string, to: readonly string[]): void {
     this.sentIds.delete(id);
-    this.sentIds.add(id);
-    if (this.sentIds.size > SENT_IDS_MAX) this.sentIds.delete(this.sentIds.values().next().value!);
+    this.sentIds.set(id, to.filter((a) => a !== "*" && !isRoom(a)));
+    if (this.sentIds.size > SENT_IDS_MAX) this.sentIds.delete(this.sentIds.keys().next().value!);
   }
 
   /**
@@ -2173,8 +2312,17 @@ export class MeshSession extends EventEmitter {
   /** One sweep at a time: two at once could both copy a relayed item to its box, one after a dismiss. */
   private sweep(): Promise<void> {
     const run = this.sweeping.then(async () => {
-      // Notices are the client's own, and CI notices (no device) get no receipt.
-      for (const item of await this.spool.sweep(this.readRelayed)) if (item.kind !== "notice" && item.device !== "") this.receipt(item.id, "delivered");
+      // Notices are the client's own, and CI notices (no device) get no receipt. A direct item
+      // whose `delivered` went may get a `read` after it, once its agent is shown it.
+      for (const item of await this.spool.sweep(this.readRelayed)) {
+        if (item.kind === "notice" || item.device === "") continue;
+        if (this.receipt(item.id, "delivered") && item.direct === true) remember(this.readable, item.id);
+      }
+      // The plugin's marks for items it handed into a turn, taken even when reads are off. Inside
+      // the sweep, so no other sweep moves an item between the spool and `readable` meanwhile.
+      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m) => m.id);
+      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
+      this.flushReads();
     });
     this.sweeping = run.catch(() => undefined);
     return run;
@@ -2238,15 +2386,42 @@ export class MeshSession extends EventEmitter {
       await this.book.reload();
       // Rotation and deletion on schedule; a new prekey goes out with the card below.
       if (this.now() >= this.prekeys.due) await this.prekeys.maintain();
-      if (this.link !== undefined) await this.sendCard(this.link, false);
+      if (this.link !== undefined) await this.card(this.link, false);
       if (this.link !== undefined) await this.sendCiRules(this.link);
       await this.retryCiParked();
       this.flushCiDrops();
+      await this.takeWatchDrops();
     } catch (error) {
       this.log(`wim: housekeeping: ${(error as Error).message}`);
     } finally {
       this.ticking = false;
     }
+  }
+
+  /**
+   * Night watch drops for this session's name (SPEC section 6a): verified against the person's
+   * grant, then spooled as `watch` items, quiet when they fail a check. No device sent them, so no
+   * receipt goes back over the mesh; night watch reads the one its drop directory gets.
+   */
+  private async takeWatchDrops(): Promise<void> {
+    const name = this.address.slice(0, this.address.indexOf("@"));
+    const spool = async (t: Taken): Promise<void> => {
+      // A watch item is no work assignment (SPEC section 6a), so reading it starts the derived window.
+      await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true, ...(t.quiet ? { quiet: true as const } : {}) }, undefined);
+    };
+    const dir = watchDir(this.o.mesh.dir, name);
+    // A grant directory another user could write vouches for nothing: its drops are left, and the
+    // refusal is logged once, not on every pass.
+    // Checked up to the wim home (the mesh directory is `<home>/meshes/<mesh>`), so no directory
+    // above the grant is left that another user could write.
+    const problem = await grantDirProblem(dir, dirname(dirname(this.o.mesh.dir)), process.getuid?.());
+    if (problem !== undefined) {
+      if (this.watchRefused !== problem) this.log(`wim: night watch: the grant directory ${dir} is refused: ${problem}; its drops are not taken`);
+      this.watchRefused = problem;
+      return;
+    }
+    this.watchRefused = undefined;
+    for (const line of await takeDrops(dir, name, this.now(), spool)) this.log(line);
   }
 
   private async readPresence(): Promise<void> {
@@ -2259,6 +2434,18 @@ export class MeshSession extends EventEmitter {
     const seen = status === "busy" ? status : read!;
     if (this.sentPresence === seen) return;
     if (this.sendIfOpen({ t: "presence", status })) this.sentPresence = seen;
+  }
+
+  /**
+   * Sends the card once the one still being sealed is out (sendCard), never beside it: until a
+   * card is sent nothing records it, so a housekeeping pass that ran while ready's card waited on
+   * its seal sent a second. That spent the relay's burst of two cards a minute, so the next card
+   * (one the clock or a newly learned prekey owed) was refused, and peers went a minute more
+   * without it; the relay also kept whichever card went last, maybe the one with fewer boxes (#231).
+   */
+  private card(link: Link, force: boolean): Promise<void> {
+    this.carding = this.carding.then(() => this.sendCard(link, force));
+    return this.carding;
   }
 
   /**
@@ -2906,7 +3093,14 @@ export class MeshSession extends EventEmitter {
 
   /** What a sent message adds to the post: the breaker's count and history. Not async (see publishCard). */
   private recordSend(out: Awaited<ReturnType<MeshSession["post"]>>, text: string | undefined, opts: SendOptions): Promise<SendOutcome> {
-    if (out.sent === undefined) return Promise.resolve({ id: out.id, results: out.local });
+    if (out.sent === undefined) {
+      // Nothing reached the relay: every address was one no device answers to. History says so too.
+      const outcome = { id: out.id, results: out.local };
+      return this.history
+        .append(this.sentEntry(out.id, out.local.map((r) => r.to).join(","), this.now(), out.local, text, opts))
+        .catch((e: unknown) => this.log(`wim: history: ${(e as Error).message}`))
+        .then(() => outcome);
+    }
     const { id, routed, frame, missing, sent } = out;
     for (const a of routed) if (!isRoom(a) && a !== "*") this.breaker.noteSent(this.pairOf(a).split("/")[0]!, (text ?? "").length);
     const name = (d: string): string => this.roster.devices.find((r) => r.id === d)!.name;
@@ -2917,12 +3111,26 @@ export class MeshSession extends EventEmitter {
       results: [...out.local, ...sent.results],
       ...(missing.length > 0 ? { ...(unprotected.length > 0 ? { unprotected } : {}), no_prekey: missing.map(name) } : {}),
     };
-    return this.history.append({
+    // Where the relay put it for each recipient (routed or queued), so history can say so until a
+    // receipt comes, and each address no device answers to (unknown, never sent on), so `peer` names
+    // every requested address and a filter on one of them finds the send.
+    return this.history.append(this.sentEntry(id, [...out.local.map((r) => r.to), ...routed].join(","), frame.at, [...out.local, ...sent.results], text, opts))
+      // Bookkeeping only: the relay took the message, so a failure here never fails the send (a
+      // caller that read it as one would send again, as `wim alerts` retries do).
+      .catch((e: unknown) => this.log(`wim: history: ${(e as Error).message}`))
+      .then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e: unknown) => this.log(`wim: sent-to: ${(e as Error).message}`)))
+      .then(() => this.heldRows(outcome));
+  }
+
+  /** The history entry for a send: what went where, with each recipient's status when it was sent. */
+  private sentEntry(id: string, peer: string, at: number, results: readonly SendResult[], text: string | undefined, opts: SendOptions): HistoryEntry {
+    return {
       dir: "out",
-      peer: routed.join(","),
+      peer,
       id,
       kind: opts.kind ?? "msg",
-      at: frame.at,
+      at,
+      sent: results.map((r) => ({ to: r.to, status: r.status })),
       // A session that keeps no message text keeps none of what it sends either (an answer can quote files).
       text: this.redacting ? "" : (text ?? ""),
       ...(this.redacting ? { redacted: true as const } : {}),
@@ -2930,12 +3138,7 @@ export class MeshSession extends EventEmitter {
       ...(opts.status === undefined ? {} : { status: opts.status }),
       ...(opts.file === undefined ? {} : { file: { name: opts.file.name, size: opts.file.size, mime: opts.file.mime } }),
       ...(opts.relayed === true ? { relayed: true as const } : {}),
-    })
-      // Bookkeeping only: the relay took the message, so a failure here never fails the send (a
-      // caller that read it as one would send again, as `wim alerts` retries do).
-      .catch((e: unknown) => this.log(`wim: history: ${(e as Error).message}`))
-      .then(() => this.sentTo.note(this.sessionsOf(routed)).catch((e: unknown) => this.log(`wim: sent-to: ${(e as Error).message}`)))
-      .then(() => this.heldRows(outcome));
+    };
   }
 
   /**
@@ -3026,7 +3229,7 @@ export class MeshSession extends EventEmitter {
       // Recorded before sending, so a quick answer already finds its task.
       if (opts.kind === "task") await this.recordSentTask(id, routed);
       // Before the frame goes out, so its receipts are known as this session's.
-      this.noteSentId(id);
+      this.noteSentId(id, routed);
       return { frame: sealed.frame!, missing: sealed.missing, answer: this.sendFrame(link, sealed.frame!, id) };
     });
     const answer = await answering;
@@ -3079,16 +3282,62 @@ export class MeshSession extends EventEmitter {
       check();
     });
     try {
-      const results = pingResults(await this.post(to, undefined, { kind: "ping", id }));
+      let results: SendResult[];
+      try {
+        results = pingResults(await this.post(to, undefined, { kind: "ping", id }));
+      } catch (error) {
+        // The relay went away before it said where the ping went: a pong that came anyway counts.
+        if (!(error instanceof WireError) || !["closed", "offline", "timeout"].includes(error.code)) throw error;
+        return to.map((a) => (pongs.has(a) ? { to: a, status: "routed", ms: pongs.get(a)! } : { to: a, status: "lost" }));
+      }
       waiting = results.filter((r) => r.status === "routed").map((r) => r.to);
       check();
+      // A connection lost while waiting ends the wait: what has not answered by then is not silent.
+      // The relay's `sent` came over the current link with no I/O since, so there is one.
+      let lost = false;
       let timer: NodeJS.Timeout | undefined;
-      await Promise.race([all, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
+      const gone = this.link!.closed.then(() => void (lost = true));
+      await Promise.race([all, gone, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
       clearTimeout(timer);
-      return to.map((a) => pingRow(a, results, pongs));
+      return to.map((a) => {
+        const row = pingRow(a, results, pongs);
+        return lost && row.ms === undefined && row.status === "routed" ? { to: a, status: "lost" } : row;
+      });
     } finally {
       this.pongWaiters.delete(id);
     }
+  }
+
+  /**
+   * A roll call (SPEC section 12): pings, in one send, every target the relay lists as connected,
+   * and classes each target answered, silent or unknown (`probeRows`). A target that is not
+   * connected is not pinged. At most one probe per session every PROBE.everyMs.
+   */
+  async rollCall(targets: readonly ProbeTarget[], waitMs: number): Promise<ProbeRow[]> {
+    const now = this.now();
+    if (this.lastProbe !== undefined && now - this.lastProbe < PROBE.everyMs) {
+      throw new ClientError(`one probe per session every ${PROBE.everyMs / 1000} s: try again in ${Math.ceil((PROBE.everyMs - (now - this.lastProbe)) / 1000)} s`, "limited");
+    }
+    this.lastProbe = now;
+    let ask = targets.filter((t) => t.connected && t.address !== this.address).map((t) => t.address);
+    const unkeyed = new Set<string>();
+    let asked: PingRow[] = [];
+    // On a device that refuses v0.1 boxes, a direct send naming a device with no prekey is refused
+    // whole (SPEC section 6b): such targets are left out of the one send and said as not asked.
+    if (ask.length > 0 && (await this.refusesLegacy())) {
+      const deviceOf = (a: string): string => this.pairOf(a).split("/")[0]!;
+      const ids = [...new Set(ask.map(deviceOf))];
+      let missing = this.keysFor(ids, false, true).missing;
+      if (missing.length > 0) {
+        await this.prekeysArrive(missing);
+        missing = this.keysFor(ids, false, true).missing;
+      }
+      for (const a of ask) if (missing.includes(deviceOf(a))) unkeyed.add(a);
+      ask = ask.filter((a) => !unkeyed.has(a));
+    }
+    // A relay lost while asking makes the unanswered rows unknown, not silent (`ping`).
+    if (ask.length > 0) asked = await this.ping(ask, waitMs);
+    return probeRows(targets, asked, this.address, waitMs, unkeyed);
   }
 
   private serially<T>(fn: () => Promise<T>): Promise<T> {

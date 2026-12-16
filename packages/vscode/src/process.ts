@@ -6,9 +6,11 @@
 // responses to requests by id, and restarts it with backoff when it exits. No `vscode` import.
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { join, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { NAME_RE } from "./display.ts";
+import { windowsHoldOpen } from "./nightwatch/winhold.ts";
 import { parseLine, type WimEvent } from "./protocol.ts";
 
 /** The parts of a ChildProcess this module uses. */
@@ -19,10 +21,13 @@ export interface Child {
   /** After the process exited, once stdout and stderr are closed too: all output has been read. */
   on(ev: "close", fn: (code: number | null, signal: string | null) => void): unknown;
   on(ev: "error", fn: (err: Error) => void): unknown;
-  kill(): boolean;
+  kill(signal?: NodeJS.Signals): boolean;
+  /** Undefined until it started (and when it could not). */
+  pid?: number | undefined;
 }
 
-export type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; stdio: ["pipe", "pipe", "pipe"]; windowsHide: true }) => Child;
+/** `detached` starts it in a process group of its own (POSIX), so its whole tree can be signalled. */
+export type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; stdio: ["pipe", "pipe", "pipe"]; windowsHide: true; detached?: boolean }) => Child;
 
 /** `cwd` matters: the client publishes its working directory (and that folder's git branch) on its card. */
 export type Command = { cmd: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string };
@@ -280,7 +285,35 @@ export class EventsProcess {
  * own switch (`vscode.env.isTelemetryEnabled`): while it is off, the client is told to send no
  * crash report (WIM_NO_CRASH_REPORTS) whatever `wim crash-reports` says.
  */
-type ClientOptions = { extensionPath: string; wimPath: string; execPath: string; env: NodeJS.ProcessEnv; telemetry: boolean };
+/**
+ * `platform` is this machine's (`process.platform`): only on Windows is a `wim.cmd` wimPath npm's
+ * shim. `exists` (fs.existsSync unless a test gives its own) is how that shim, and the script it
+ * wraps, are found.
+ */
+type ClientOptions = { extensionPath: string; wimPath: string; execPath: string; env: NodeJS.ProcessEnv; telemetry: boolean; platform: NodeJS.Platform; exists?: (path: string) => boolean };
+
+/** Where npm's global install puts the script its `wim.cmd` shim runs, beside the shim. */
+export const NPM_SHIM_SCRIPT = ["node_modules", "worldinmotion", "wim.mjs"] as const;
+
+/**
+ * On Windows, the script npm's `wim.cmd` shim at `path` wraps, when it is there; anything else
+ * (another platform, another batch file name, no script beside it) is `path` unchanged. A bare
+ * `wim.cmd` is the first one on PATH, as Windows finds it.
+ */
+function npmShimScript(o: ClientOptions, path: string): string {
+  if (o.platform !== "win32" || win32.basename(path).toLowerCase() !== "wim.cmd") return path;
+  const exists = o.exists ?? existsSync;
+  let shim: string | undefined = path;
+  if (win32.basename(path) === path) {
+    // Windows spells it Path, and its variable names are case-insensitive.
+    const value = Object.entries(o.env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
+    const dirs = value.split(";").filter((d) => d !== "");
+    shim = dirs.map((d) => win32.join(d, path)).find((p) => exists(p));
+  }
+  if (shim === undefined) return path;
+  const wrapped = win32.join(win32.dirname(shim), ...NPM_SHIM_SCRIPT);
+  return exists(wrapped) ? wrapped : path;
+}
 
 /** The variable that keeps the client's crash reports off, set while VS Code's telemetry is off. */
 const NO_CRASH_REPORTS = { WIM_NO_CRASH_REPORTS: "1" } as const;
@@ -288,12 +321,15 @@ const NO_CRASH_REPORTS = { WIM_NO_CRASH_REPORTS: "1" } as const;
 /**
  * A command line of the client: the bundled client on VS Code's own Node (Electron run as Node),
  * or `wimPath` instead. A `.mjs`, `.cjs` or `.js` path also runs on VS Code's Node; anything else
- * runs as an executable, without a shell.
+ * runs as an executable, without a shell. On Windows, npm's `wim.cmd` shim (which Node cannot
+ * start without a shell) runs the script it wraps, found beside it, on VS Code's Node like any
+ * other script (npmShimScript); any other batch file, or a shim without that script, is kept,
+ * and whatever starts it says why it cannot.
  */
 function wimInvocation(o: ClientOptions, rest: string[]): { cmd: string; args: string[]; env: NodeJS.ProcessEnv; script: boolean } {
   const env: NodeJS.ProcessEnv = { ...o.env, ...(o.telemetry ? {} : NO_CRASH_REPORTS) };
   delete env.ELECTRON_RUN_AS_NODE;
-  const path = o.wimPath.trim();
+  const path = npmShimScript(o, o.wimPath.trim());
   if (path !== "" && !/\.[cm]?js$/i.test(path)) return { cmd: path, args: rest, env, script: false };
   const script = path === "" ? join(o.extensionPath, "dist", "wim.mjs") : path;
   return { cmd: o.execPath, args: [script, ...rest], env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, script: true };
@@ -320,7 +356,7 @@ export function selfTestCommand(o: ClientOptions & { cwd: string }): Command {
  * terminal they opened by running the command, not in one an agent drives. The terminal adds its
  * `env` to VS Code's own, so only Electron's run-as-Node switch is set (or cleared).
  */
-export function signerTerminal(o: ClientOptions & { locked: boolean; cwd: string }): TerminalSpec {
+export function signerTerminal(o: TerminalOptions & { locked: boolean }): TerminalSpec {
   return clientTerminal(o, "worldinmotion signer", ["signer", o.locked ? "unlock" : "start"]);
 }
 
@@ -332,7 +368,7 @@ export type TerminalSpec = { name: string; shellPath: string; shellArgs: string[
  * events`. Turning them on is the person's answer, typed in a terminal they opened by running the
  * command; the client shows what a report holds and asks first.
  */
-export function crashReportsTerminal(o: ClientOptions & { on: boolean; cwd: string }): TerminalSpec {
+export function crashReportsTerminal(o: TerminalOptions & { on: boolean }): TerminalSpec {
   return clientTerminal(o, "worldinmotion crash reports", ["crash-reports", o.on ? "on" : "off"]);
 }
 
@@ -342,14 +378,105 @@ export function crashReportsTerminal(o: ClientOptions & { on: boolean; cwd: stri
  * clicking, never in a view, notification or output channel. `--wait` keeps it on screen until
  * the person presses Enter, since VS Code closes the terminal when its command ends.
  */
-export function recoveryTerminal(o: ClientOptions & { cwd: string }): TerminalSpec {
+export function recoveryTerminal(o: TerminalOptions): TerminalSpec {
   return clientTerminal(o, "worldinmotion recovery code", ["recovery", "show", "--wait"]);
 }
 
-/** A terminal running the client with `rest`; its `env` is added to VS Code's own. */
-function clientTerminal(o: ClientOptions & { cwd: string }, name: string, rest: string[]): TerminalSpec {
+/** The command for `wim night-watch <rest>` (status, check, preflight), with the same client as `wim events`. */
+export function nightWatchCommand(o: ClientOptions & { cwd: string }, rest: string[]): Command {
+  const { cmd, args, env } = wimInvocation(o, ["night-watch", ...rest]);
+  return { cmd, args, env, cwd: o.cwd };
+}
+
+/**
+ * The integrated terminal for a person-only `wim night-watch` action (enable, disable, a test
+ * call or SMS, a decision), with the same client as `wim events`. The client decides there, at
+ * the person's own terminal, whether the action is the person's. VS Code closes a terminal as
+ * soon as its process exits, so it runs under a wrapper that prints the exit code and waits for
+ * Enter: `/bin/sh` with HOLD_OPEN, or on Windows PowerShell with a fixed script that gets the
+ * command only through an environment variable (nightwatch/winhold.ts; it throws
+ * WindowsArgRefused for an argument Windows cannot carry exactly). On Windows a script runs on
+ * node.exe, as in every terminal a person types into (clientTerminal; NodeNotFound without one).
+ */
+export function nightWatchTerminal(o: TerminalOptions, name: string, rest: string[]): TerminalSpec {
+  const t = clientTerminal(o, name, ["night-watch", ...rest]);
+  if (o.platform === "win32") {
+    const w = windowsHoldOpen(t.shellPath, t.shellArgs, o.env["SystemRoot"]);
+    return { ...t, shellPath: w.shellPath, shellArgs: w.shellArgs, env: { ...t.env, ...w.env } };
+  }
+  return { ...t, shellPath: "/bin/sh", shellArgs: ["-c", HOLD_OPEN, "wim", t.shellPath, ...t.shellArgs] };
+}
+
+/** Runs its arguments, then keeps the terminal open until Enter, exiting with their code. */
+export const HOLD_OPEN = '"$@"; s=$?; printf "\\n[exit code %s] Press Enter to close this terminal." "$s"; read -r _; exit "$s"';
+
+/**
+ * What a terminal also needs: `platform` is this machine's (`process.platform`), `nodePath` the
+ * worldinmotion.nodePath setting, and `exists` (isFile unless a test gives its own) how a node.exe
+ * is found.
+ */
+type TerminalOptions = ClientOptions & { cwd: string; platform: NodeJS.Platform; nodePath: string; exists?: (path: string) => boolean };
+
+/** Whether `path` is a file: a folder named node.exe is not one to run. */
+const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+
+/** No node.exe to run a person's terminal on, on Windows; its message says what to do. */
+export class NodeNotFound extends Error {}
+
+/**
+ * The node.exe a person's terminal runs the client on, on Windows: worldinmotion.nodePath when it
+ * is set, else the first node.exe in an absolute Path folder (Windows spells it Path, and its
+ * variable names are case-insensitive). Code.exe as Node is no stand-in: Windows starts it, a GUI
+ * program, with no standard input, so the client's person check refuses every answer typed there
+ * (#328). With no node.exe this throws NodeNotFound rather than open a terminal that cannot work.
+ * A Path folder this account may not read (EACCES, EPERM) is passed over, as Windows itself
+ * passes it over; any other error looking there, or any error on a set nodePath, is thrown as is.
+ */
+function windowsNode(o: TerminalOptions): string {
+  const exists = o.exists ?? isFile;
+  const why = "Windows gives VS Code's own runtime (Code.exe) no keyboard input, so this step runs wim on Node.js instead.";
+  const set = o.nodePath.trim();
+  if (set !== "") {
+    if (exists(set)) return set;
+    throw new NodeNotFound(`${why} worldinmotion.nodePath is "${set}", which is not a file: point it at node.exe, or clear it to use the node.exe on Path.`);
+  }
+  const value = Object.entries(o.env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
+  const found = value
+    .split(";")
+    .map((d) => d.trim().replace(/^"(.*)"$/, "$1"))
+    .filter((d) => win32.isAbsolute(d))
+    .map((d) => win32.join(d, "node.exe"))
+    .find((p) => readable(exists, p));
+  if (found !== undefined) return found;
+  throw new NodeNotFound(`${why} No node.exe was found on Path: install Node.js 22.18 or later, or set worldinmotion.nodePath to its node.exe, then try again.`);
+}
+
+/** Whether `path` exists, false when this account may not look (EACCES, EPERM). */
+function readable(exists: (path: string) => boolean, path: string): boolean {
+  try {
+    return exists(path);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM") return false;
+    throw e;
+  }
+}
+
+/**
+ * A terminal running the client with `rest`, where a person types; its `env` is added to VS
+ * Code's own. A script runs on VS Code's Node, except on Windows, where it runs on node.exe
+ * (windowsNode) with Electron's switch cleared.
+ */
+function clientTerminal(o: TerminalOptions, name: string, rest: string[]): TerminalSpec {
   const run = wimInvocation(o, rest);
-  return { name, shellPath: run.cmd, shellArgs: run.args, env: { ELECTRON_RUN_AS_NODE: run.script ? "1" : null, ...(o.telemetry ? {} : NO_CRASH_REPORTS) }, cwd: o.cwd };
+  const onNode = run.script && o.platform === "win32";
+  return {
+    name,
+    shellPath: onNode ? windowsNode(o) : run.cmd,
+    shellArgs: run.args,
+    env: { ELECTRON_RUN_AS_NODE: run.script && !onNode ? "1" : null, ...(o.telemetry ? {} : NO_CRASH_REPORTS) },
+    cwd: o.cwd,
+  };
 }
 
 /**

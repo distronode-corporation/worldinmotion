@@ -17,6 +17,7 @@ Packages are written against it; change it here first.
 | `packages/ci` | `wim ci`: watches GitLab and GitHub pipelines and deployments with a read-only token and posts state changes into a room |
 | `packages/a2a` | `wim a2a`: a gateway between the mesh and Agent2Agent (A2A) agents, in both directions |
 | `packages/alerts` | `wim alerts`: receives Alertmanager, Grafana and Sentry alert webhooks on a local port and delivers each alert or alert group to a session or room as a relayed message |
+| `packages/nightwatch` | `wim night-watch`: polls or receives alerts, sorts them by rules, phones the person (Twilio) for a wake, and hands agent-confirm alerts to a session on the same device through the local `watch` turn-start |
 | `packages/vscode` | the VS Code extension: the mesh, rooms, leases, held messages and live activity, through `wim events` ([events.md](events.md)) |
 | `plugins/claude-code` | the Claude Code plugin: a mod, `.mcp.json` running the client from npm (`npx -y worldinmotion@<version> mcp --kind claude-code`, pinned to the release), a skill |
 
@@ -37,6 +38,10 @@ $WIM_HOME/
                                ChaCha20-Poly1305) under the passphrase
   crash-reports          0600  `on` or `off`, written by `wim crash-reports`: no file, or anything else,
                                is off (crash-reports.md)
+  relay-expired                two counts, `<sent> <received>`: queued items that expired unread
+                               that the relay told this device's sessions of, as sender and as
+                               recipient (SPEC section 7), which `wim status` shows; counts only,
+                               no address or id, added to under `relay-expired.lock`
   agent/                 0700  the signer (`wim signer`), when one was ever started here
     sock                 0600  its Unix socket (Windows: a named pipe `\\.\pipe\wim-agent-<token>`)
     pipe                 0600  Windows only: the pipe's random token
@@ -62,6 +67,14 @@ $WIM_HOME/
     peer-prekeys.json          the newest verified prekey of each peer device (public, a cache)
     forgotten.json             sessions the person forgot on this device: a local hide-list, never a
                                revocation (Forgetting a session or a device)
+    ci-rules.json        0600  the person's CI sender rules (SPEC section 18): `{ v: 1, rules }`, or,
+                               written by the signer, `{ v: 2, rules, signed, unsigned? }`, whose
+                               `rules` the device key signed once the person confirmed the change in
+                               the signer; with the keys in the signer only those count. Locked writes
+    ci-rules.1x-backup.json 0600  the version 1 file as it was when the first signed write replaced it,
+                               kept for going back to 1.x; no client reads it. Never written over:
+                               a later one is ci-rules.1x-backup-1.json, and so on (SPEC section 18)
+    ci-jwks.json         0600  the CI providers' public keys this device fetched, with when (a cache)
     sessions/<sid>/
       session.json             name, kind, resume secret (0600), cursor, rooms
       spool/                   inbound items for the agent (see below)
@@ -272,7 +285,7 @@ Tools (few and short, to keep the per-request cost down):
 
 | tool | input | does |
 |---|---|---|
-| `peers` | `{ all? }` | lists sessions: address, kind, status, rooms. One line each. Long-offline sessions without a card, and sessions the person forgot on this device, are left out unless `all` (which marks a forgotten one `forgotten`). |
+| `peers` | `{ all?, probe?, timeout_s? }` | lists sessions: address, kind, status, rooms. One line each. Long-offline sessions without a card, and sessions the person forgot on this device, are left out unless `all` (which marks a forgotten one `forgotten`). With `probe`, a roll call (SPEC section 12): each listed session answered (with the round trip), silent (did not answer within `timeout_s`, 1 to 15, default 5) or unknown (with why); one send, at most one probe every 10 s, and no turn starts. `timeout_s` goes with `probe`. |
 | `send` | `{ to, text?, reply_to?, notify_when_idle? }` | sends a message. `to` is an address, `#room`, `*`, or a list. Returns the per-recipient status. With `notify_when_idle`, also arms one idle notice per `name@device` (SPEC section 8) and returns `watching: [{ to, until }]`, with `watch_note` for what was not armed (a room, `*`, past 16 open watches, or a watch that could not be recorded); with no `text` (or empty text) it only arms. `text` is required otherwise. |
 | `ask` | `{ to, task, timeout_s? }` | sends a `task` and waits (up to `timeout_s`, default 110, max 300) for its `result`; returns the result, or `pending` with the task id so the agent can pick the result up later from `inbox`. The result is framed as `inbox` would frame it (relayed or derived text says so and only informs, and then starts the derived window). |
 | `reply` | `{ task_id, status?, text }` | answers a task, message or file you received, by its id. For a task it sends the `result`, and `status` (`done`, `failed`, `declined` or `timeout`) is required; for a message or file it sends a message with `reply_to` set to that id, and ignores `status`. Any other id is refused. |
@@ -351,6 +364,14 @@ labels). One-off CLI commands publish no labels either. Every session still send
 its header carries the device's current prekey (SPEC section 6b); a card with no labels shows
 nothing in listings. Logs keep less: connection lines on stderr name the relay
 host and only the first four characters of the mesh id (the full URL with `WIM_DEBUG=1`).
+
+A session also tells the sender of a direct message (`name@device`, never a room or `*`) when the
+message's text was put in front of its agent: a `read` receipt (SPEC section 7), after its
+`delivered`, once per message. That reveals when the agent looked. `"read_receipts": false` in
+`mesh.json` stops this device's sessions sending any; to senders it then looks like an older
+client. The Claude Code plugin tells the client which items it handed into a turn with an empty
+`<id>.read` file in the session's `read` directory (named in the link the client hands it, and
+absent when read receipts are off); the `inbox` and `wait` tools count as reads themselves.
 
 ## Forgetting a session or a device
 
@@ -536,7 +557,9 @@ CLI session's name like any running command: only a session whose `handover` fil
 process holding `live.lock` counts as a `wim watch`, so a second `wim send` meanwhile sends on a
 throwaway session of its own instead of handing over, and `wim watch` and `wim inbox` say the name
 is busy (try again, or `--as` another name). `wim history` and the
-`history` tool show a sent item's receipts with it.
+`history` tool show, for each recipient of a sent item, its furthest known state: the newest
+receipt, else the relay's status when it was sent (recorded with the item as `sent`, a list of `{
+to, status }`; items written by a client that predates `sent` have none and list their receipts alone).
 
 What each status means, as the CLI, the `send` tool and the plugin word it: `routed`, handed to a
 live session; `queued`, that session is offline and the relay keeps it 24 hours. Neither means
@@ -602,7 +625,8 @@ receipt from it arrives.
   address names, and `quiet: true` when it may not start a turn (that device is not trusted, is
   paused, or is past the breaker's limits; SECURITY-MODEL section 7.3): a quiet notice waits for
   `inbox`, `wait` or a running turn. So does the notice that a watch lapsed or was refused. Only a
-  message, task, result or file, or a notice with `watched`, and none with `quiet`, may start a
+  message, task, result or file, a night watch `watch` item, or a notice with `watched`, and none
+  with `quiet`, may start a
   turn: the plugin, like `wim hook`, treats every other item (a notice from an older client, a kind
   it does not know or none) as quiet, as it does a relayed item: appended
   to a running turn, otherwise listed in its pane (under quiet notices), never submitted; any
@@ -724,5 +748,24 @@ carries each agent's ACP command (`gemini --acp`, `agy acp`, `agent acp`, `copil
   each alert or alert group as one relayed message to a session or room;
   `wim alerts test` sends a synthetic pair through it. See
   [`packages/alerts`](../packages/alerts/README.md) and SECURITY-MODEL.md section 7.9.
+- **Night watch:** `wim night-watch run` polls Prometheus or a JSON API, or receives Alertmanager
+  and Grafana webhooks, sorts each alert by label rules, phones the person through Twilio for a
+  wake (press star to acknowledge), and hands agent-confirm alerts to one session on the same
+  device as a local `watch` spool item (never a wire kind), MAC'd with a key from the person's
+  `wim night-watch enable`. That session's client checks and rate-limits it, then may start a
+  turn. See [docs/night-watch.md](night-watch.md) and SECURITY-MODEL.md section 7.10.
+  Its state directory holds `state.json`, the incidents by alert (a `held` one carries
+  `heldUntil`, and a `paging` one still waiting behind another page is marked `queued`, so a
+  restart exempts from a pause or snooze only a page that had started), and `pause.json` and
+  `snoozes.json`, which only `wim night-watch pause` and `snooze` (and `resume`, `unsnooze`) write
+  and the watcher only reads.
+  `wim night-watch service install <config>` makes it a service of the person's own user, never
+  of the system: a launch agent, `~/Library/LaunchAgents/dev.worldinmotion.night-watch.plist`
+  (its output in `~/Library/Logs/wim-night-watch.log`); a systemd user unit,
+  `~/.config/systemd/user/wim-night-watch.service`; or a logon scheduled task, `worldinmotion
+  night watch (<user>@<domain>)` (just `(<user>)` without a `USERDOMAIN`), whose XML is written to `<stateDir>/service-task-<random>.xml`
+  only while `schtasks` reads it. Each records the absolute Node.js and `wim.mjs` it runs in a mark (`wim-night-watch-service
+  v1` and the command as base64 JSON) that `service status` reads back and `service uninstall`
+  requires before it stops the service and removes the file or task; nothing else is kept.
 - **A2A gateway:** `wim a2a` exposes mesh peers as Agent2Agent agents on a local port (agent cards
   and JSON-RPC `message/send`), and relays A2A tasks as `task` messages.

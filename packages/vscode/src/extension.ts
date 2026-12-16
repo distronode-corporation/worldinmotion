@@ -10,14 +10,17 @@ import * as actions from "./actions.ts";
 import { VIEW_ID, ActivityView } from "./activity/view.ts";
 import { notice, oneLine } from "./display.ts";
 import { homedir } from "node:os";
-import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn } from "./process.ts";
+import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, nightWatchCommand, nightWatchTerminal, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn, type TerminalSpec } from "./process.ts";
+import { NightWatchPanel, POLL_MS, VIEW as NIGHT_WATCH_VIEW, writeNewFile } from "./nightwatch/panel.ts";
+import { runCapture, systemStopperDeps, treeStopper } from "./nightwatch/run.ts";
+import { open as openFile, readFile, rename, rm } from "node:fs/promises";
 import { runSelfTest } from "./selftest.ts";
 import { spawn as nodeSpawn } from "node:child_process";
 import { historyRows, type AdmittedOther, type DeviceRef, type JoinedDevice, type MessageRow } from "./protocol.ts";
 import { Store, toNotify } from "./state.ts";
 import { signerState, StatusItem } from "./status.ts";
 import { parseThreadUri, SCHEME, showThread, ThreadProvider, type Requester } from "./thread.ts";
-import { HeldView, HIDE_OFFLINE_AFTER_DAYS, LeasesView, MeshView, Nodes, RoomsView } from "./tree.ts";
+import { CiRulesView, HeldView, HIDE_OFFLINE_AFTER_DAYS, LeasesView, MeshView, Nodes, RoomsView } from "./tree.ts";
 
 export const HISTORY_ON_START = 200;
 /** Redraws are batched: a burst of events draws once. */
@@ -44,13 +47,14 @@ export type ViewState = "setup" | "mesh" | "closed";
 /** Said when a new mesh's recovery code was not collected, or the client holding it was stopped. */
 export const RECOVERY_LOST = "worldinmotion: the recovery code was not collected and is gone. In a terminal: wim recovery rotate";
 
-export type Settings = { sessionName: string; wimPath: string; notifyOnMessage: boolean; notifyForClaudeTabs: boolean; hideOfflineAfterDays: number };
+export type Settings = { sessionName: string; wimPath: string; nodePath: string; notifyOnMessage: boolean; notifyForClaudeTabs: boolean; hideOfflineAfterDays: number };
 
 export function settings(): Settings {
   const c = vscode.workspace.getConfiguration("worldinmotion");
   return {
     sessionName: c.get<string>("sessionName", "vscode"),
     wimPath: c.get<string>("wimPath", ""),
+    nodePath: c.get<string>("nodePath", ""),
     notifyOnMessage: c.get<boolean>("notifyOnMessage", true),
     notifyForClaudeTabs: c.get<boolean>("notifyForClaudeTabs", false),
     hideOfflineAfterDays: days(c.get<unknown>("hideOfflineAfterDays", HIDE_OFFLINE_AFTER_DAYS)),
@@ -63,7 +67,7 @@ export function days(value: unknown): number {
 }
 
 /** What the integration smoke test may look at; returned only in test mode. */
-export type TestApi = { store: Store; nodes: Nodes; mesh: MeshView; held: HeldView };
+export type TestApi = { store: Store; nodes: Nodes; mesh: MeshView; held: HeldView; ci: CiRulesView };
 
 export function activate(context: vscode.ExtensionContext): TestApi | undefined {
   const out = vscode.window.createOutputChannel("worldinmotion");
@@ -100,10 +104,12 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const rooms = new RoomsView(store, nodes, now);
   const leases = new LeasesView(store, nodes, now);
   const held = new HeldView(store, nodes, now);
+  const ci = new CiRulesView(store, nodes, now);
   const meshTree = vscode.window.createTreeView("worldinmotion.mesh", { treeDataProvider: mesh, showCollapseAll: true });
   const roomsTree = vscode.window.createTreeView("worldinmotion.rooms", { treeDataProvider: rooms });
   const leasesTree = vscode.window.createTreeView("worldinmotion.leases", { treeDataProvider: leases });
   const heldTree = vscode.window.createTreeView("worldinmotion.held", { treeDataProvider: held });
+  const ciTree = vscode.window.createTreeView("worldinmotion.ciRules", { treeDataProvider: ci });
   const status = new StatusItem(store);
   const threads = new ThreadProvider(client);
 
@@ -134,7 +140,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   let viewState: ViewState | undefined;
   const draw = (): void => {
     redraw = undefined;
-    for (const v of [mesh, rooms, leases, held]) v.refresh();
+    for (const v of [mesh, rooms, leases, held, ci]) v.refresh();
     status.refresh();
     activity.refresh();
     const n = store.held.size;
@@ -153,6 +159,17 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       now !== "closed" ? undefined : `Not connected (${state}${detail === undefined ? "" : `: ${oneLine(detail, 200)}`}).${setup}`;
     roomsTree.message = store.rooms.size === 0 ? "No rooms." : undefined;
     leasesTree.message = store.leases.size === 0 ? "No leases." : undefined;
+    const rules = store.ci;
+    ciTree.message =
+      rules === undefined
+        ? undefined
+        : "refused" in rules
+          ? `Not shown: ${oneLine(rules.refused, 200)}`
+          : rules.rules.length === 0
+            ? "No CI rules: this device takes no CI notices. Allow a repository... adds one."
+            : rules.why === undefined
+              ? undefined
+              : `Some rules are not honoured: ${oneLine(rules.why, 200)}.`;
   };
   const schedule = (): void => {
     redraw ??= setTimeout(draw, REDRAW_MS);
@@ -182,7 +199,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       // client, so the card keeps the folder it started with; opening another folder reloads
       // the window, which starts a new client there.
       const cwd = clientCwd(vscode.workspace.workspaceFolders?.map((f) => f.uri), homedir());
-      return clientCommand({ extensionPath: context.extensionPath, wimPath: s.wimPath, sessionName: s.sessionName, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd });
+      return clientCommand({ extensionPath: context.extensionPath, wimPath: s.wimPath, sessionName: s.sessionName, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd });
     },
     onEvent: (ev) => {
       store.apply(ev);
@@ -197,7 +214,10 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         asked.add(row.id);
         void actions.thirdDevice(deps, row);
       }
-      if (ev.type === "hello") loadHistory();
+      if (ev.type === "hello") {
+        loadHistory();
+        void actions.loadCi(deps);
+      }
       if (ev.type === "join" && ev.op === "add") void actions.joinRequested(deps, ev.request);
       if (ev.type === "join_failed") void vscode.window.showErrorMessage(notice(`worldinmotion: joining the mesh failed: ${ev.message}`));
       if (ev.type === "joined") {
@@ -264,27 +284,34 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
    * closes, the client is restarted at once instead of waiting out its backoff.
    */
   let signer: vscode.Terminal | undefined;
-  const startSigner = (): void => {
+  /** What every terminal a person types into is opened with (process.ts, TerminalOptions). */
+  const terminalOptions = () => {
     const s = settings();
-    const t = vscode.window.createTerminal(
-      signerTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, locked: signerState(store) === "locked", cwd: homedir() }),
-    );
-    signer = t;
+    return { extensionPath: context.extensionPath, wimPath: s.wimPath, nodePath: s.nodePath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd: homedir() };
+  };
+  /** Opens and shows a terminal a person types into; one that cannot run (no node.exe on Windows) is said instead. */
+  const personTerminal = (spec: () => TerminalSpec): vscode.Terminal | undefined => {
+    let t: vscode.Terminal;
+    try {
+      t = vscode.window.createTerminal(spec());
+    } catch (e) {
+      void vscode.window.showErrorMessage(notice(`worldinmotion: ${(e as Error).message}`));
+      return undefined;
+    }
     t.show();
+    return t;
+  };
+  const startSigner = (): void => {
+    signer = personTerminal(() => signerTerminal({ ...terminalOptions(), locked: signerState(store) === "locked" })) ?? signer;
   };
   /** Opens the terminal where `wim recovery show --wait` shows a new mesh's recovery code. */
-  const showRecovery = (): void => {
-    const s = settings();
-    vscode.window.createTerminal(recoveryTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd: homedir() })).show();
-  };
+  const showRecovery = (): void => void personTerminal(() => recoveryTerminal(terminalOptions()));
   /** The crash-reports terminals still open, and whether each turns reports on. */
   const crashTerminals = new Map<vscode.Terminal, boolean>();
   /** Opens a terminal running `wim crash-reports on` (which asks first) or `off`. */
   const crashReports = (on: boolean): void => {
-    const s = settings();
-    const t = vscode.window.createTerminal(crashReportsTerminal({ extensionPath: context.extensionPath, wimPath: s.wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, on, cwd: homedir() }));
-    crashTerminals.set(t, on);
-    t.show();
+    const t = personTerminal(() => crashReportsTerminal({ ...terminalOptions(), on }));
+    if (t !== undefined) crashTerminals.set(t, on);
   };
   /**
    * VS Code closes a terminal as soon as its process exits, taking the client's last line with it,
@@ -307,6 +334,48 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     restartClient();
   };
 
+  /** The Night Watch view: `wim night-watch` status and controls (src/nightwatch/panel.ts). */
+  const clientOptions = () => ({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd: homedir() });
+  const nightOut = vscode.window.createOutputChannel("worldinmotion night watch");
+  // A command stopped at its time limit is stopped with everything it started (run.ts).
+  const nightStop = treeStopper(process.platform, systemStopperDeps());
+  // A hand-edited value that is not a string counts as no config chosen.
+  const nightConfigPath = (): string => {
+    const v: unknown = vscode.workspace.getConfiguration("worldinmotion").get("nightWatch.configPath", "");
+    return typeof v === "string" ? v.trim() : "";
+  };
+  const nightRemove = (path: string): Promise<void> => rm(path, { force: true });
+  const night = new NightWatchPanel({
+    configPath: nightConfigPath,
+    setConfigPath: (path) => vscode.workspace.getConfiguration("worldinmotion").update("nightWatch.configPath", path, vscode.ConfigurationTarget.Global),
+    run: (args, timeoutMs) => runCapture(nightWatchCommand(clientOptions(), args), nodeSpawn as unknown as SpawnFn, nightStop, timeoutMs),
+    wimPath: () => settings().wimPath,
+    terminal: (name, args) => {
+      const t = vscode.window.createTerminal(nightWatchTerminal(terminalOptions(), name, args));
+      t.show();
+      return t;
+    },
+    files: {
+      readFile: (path) => readFile(path, "utf8"),
+      writeNew: (path, text) => writeNewFile(path, text, { open: openFile, remove: nightRemove }),
+      rename,
+      remove: nightRemove,
+    },
+    channel: nightOut,
+    now,
+    platform: process.platform,
+    home: homedir(),
+    log,
+  });
+  const nightTree = vscode.window.createTreeView(NIGHT_WATCH_VIEW, { treeDataProvider: night });
+  const readNight = (): void => {
+    night.refresh().catch(failed("read the night watch status"));
+  };
+  // Read only while the view shows: when it comes into view (or already shows at startup), when
+  // its config or client changes, then every POLL_MS while a config is chosen (readable or not,
+  // so a fixed one is read again). A hidden view starts no client.
+  const nightPoll = setInterval(() => nightTree.visible && nightConfigPath() !== "" && readNight(), POLL_MS);
+
   /** The self-test's own output channel, made at its first run. */
   let selfTestOut: vscode.OutputChannel | undefined;
   const selfTest = (): Promise<void> => {
@@ -315,7 +384,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       window: vscode.window,
       notification: vscode.ProgressLocation.Notification,
       channel: selfTestOut,
-      command: () => selfTestCommand({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, cwd: homedir() }),
+      command: () => selfTestCommand({ extensionPath: context.extensionPath, wimPath: settings().wimPath, execPath: process.execPath, env: process.env, telemetry: vscode.env.isTelemetryEnabled, platform: process.platform, cwd: homedir() }),
       spawn: nodeSpawn as unknown as SpawnFn,
     });
   };
@@ -327,6 +396,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     roomsTree,
     leasesTree,
     heldTree,
+    ciTree,
+    ci,
     mesh,
     rooms,
     leases,
@@ -343,6 +414,12 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     command("worldinmotion.openThread", (arg) => actions.openThread(deps, arg)),
     command("worldinmotion.approve", (arg) => actions.approve(deps, arg)),
     command("worldinmotion.refuse", (arg) => actions.refuse(deps, arg)),
+    command("worldinmotion.approveEverything", () => actions.approveEverything(deps)),
+    command("worldinmotion.refuseEverything", () => actions.refuseEverything(deps)),
+    command("worldinmotion.ciAllow", () => actions.ciAllow(deps)),
+    command("worldinmotion.ciApproveAgain", (arg) => actions.ciApproveAgain(deps, arg)),
+    command("worldinmotion.ciRemove", (arg) => actions.ciRemove(deps, arg)),
+    command("worldinmotion.ciRefresh", () => actions.loadCi(deps)),
     command("worldinmotion.trust", (arg) => actions.setTrust(deps, arg, "trust")),
     command("worldinmotion.trustRelayed", (arg) => actions.setTrust(deps, arg, "trustRelayed")),
     command("worldinmotion.untrust", (arg) => actions.setTrust(deps, arg, "untrust")),
@@ -368,6 +445,30 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     command("worldinmotion.crashReportsOn", () => crashReports(true)),
     command("worldinmotion.crashReportsOff", () => crashReports(false)),
     command("worldinmotion.runSelfTest", selfTest),
+    nightOut,
+    nightTree,
+    night,
+    nightTree.onDidChangeVisibility((e) => (e.visible ? readNight() : night.hidden())),
+    vscode.window.onDidCloseTerminal((t) => night.terminalClosed(t, nightTree.visible)),
+    command("worldinmotion.nightWatch.chooseConfig", () => night.chooseConfig()),
+    command("worldinmotion.nightWatch.refresh", readNight),
+    command("worldinmotion.nightWatch.check", () => night.check()),
+    command("worldinmotion.nightWatch.preflight", () => night.preflight()),
+    command("worldinmotion.nightWatch.testCall", () => night.test("call")),
+    command("worldinmotion.nightWatch.testSms", () => night.test("sms")),
+    command("worldinmotion.nightWatch.enable", () => night.grant(true)),
+    command("worldinmotion.nightWatch.disable", () => night.grant(false)),
+    command("worldinmotion.nightWatch.ack", (arg) => night.decide("ack", arg)),
+    command("worldinmotion.nightWatch.demote", (arg) => night.decide("demote", arg)),
+    command("worldinmotion.nightWatch.escalate", (arg) => night.decide("escalate", arg)),
+    command("worldinmotion.nightWatch.pause", () => night.pause()),
+    command("worldinmotion.nightWatch.resume", () => night.resume()),
+    command("worldinmotion.nightWatch.snooze", (arg) => night.snooze(arg)),
+    command("worldinmotion.nightWatch.unsnooze", (arg) => night.unsnooze(arg)),
+    command("worldinmotion.nightWatch.showLog", () => night.showLog()),
+    command("worldinmotion.nightWatch.installService", () => night.service(true)),
+    command("worldinmotion.nightWatch.uninstallService", () => night.service(false)),
+    command("worldinmotion.nightWatch.editSettings", () => night.editSettings()),
     // The client is told at start whether VS Code's telemetry is off (no crash reports then).
     vscode.env.onDidChangeTelemetryEnabled(restartClient),
     vscode.window.onDidCloseTerminal(signerClosed),
@@ -376,6 +477,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("worldinmotion.sessionName") || e.affectsConfiguration("worldinmotion.wimPath")) restartClient();
       if (e.affectsConfiguration("worldinmotion.hideOfflineAfterDays")) schedule();
+      if (nightTree.visible && (e.affectsConfiguration("worldinmotion.nightWatch.configPath") || e.affectsConfiguration("worldinmotion.wimPath"))) readNight();
     }),
     {
       dispose: () => {
@@ -383,6 +485,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         proc!.stop();
         stopStore();
         clearInterval(tick);
+        clearInterval(nightPoll);
         if (redraw !== undefined) clearTimeout(redraw);
       },
     },
@@ -390,7 +493,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
 
   proc.start();
   draw();
-  return context.extensionMode === vscode.ExtensionMode.Test ? { store, nodes, mesh, held } : undefined;
+  if (nightTree.visible) readNight();
+  return context.extensionMode === vscode.ExtensionMode.Test ? { store, nodes, mesh, held, ci } : undefined;
 }
 
 export function deactivate(): void {

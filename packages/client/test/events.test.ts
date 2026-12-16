@@ -9,11 +9,12 @@ import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession } from "../src/client.ts";
 import { relayHost, runEvents, stableJson } from "../src/events.ts";
+import { fsOps } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { saveCiRules, type CiRule } from "../src/cirules.ts";
 import type { HeldItem } from "../src/held.ts";
 import { readPauses } from "../src/pauses.ts";
-import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice, breakerOf } from "./helpers.ts";
+import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice, breakerOf, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -46,7 +47,7 @@ async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { 
   const stop = new AbortController();
   const files = new MeshFiles(d.home.meshDir(mesh), FS);
   const session = await MeshSession.open({ ...sessionOpts(d, mesh, relay, { name: extra.name ?? "vscode", kind: "vscode", cwd: d.root, ...(extra.answerMs === undefined ? {} : { answerMs: extra.answerMs }) }), handover: true, sessionKey: "events:vscode" });
-  const running = runEvents({
+  const running = runEvents({ fetch: OFFLINE,
     session,
     mesh: files,
     env: FS,
@@ -161,6 +162,20 @@ describe("wim events --json", () => {
     expect(e.of("message").some((m) => m["text"] === "half")).toBe(false);
     await fs.writeFile(f, `${JSON.stringify({ dir: "in", peer: "x@two", id: ulid(), kind: "msg", at: 2, text: "rotated" })}\nnot json\n`);
     await until(() => e.of("message").some((m) => m["text"] === "rotated"));
+  });
+
+  it("reports the relay's expiry notices to this process's session as expired events, metadata only", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const e = await start(devices[0]!, mesh, relay);
+    const id = ulid();
+    relay.inject(mesh, JSON.stringify({ t: "notice", kind: "expired", role: "sender", to: "b@two", ids: [id], count: 2, bytes: 40, first: 1, last: 2 }));
+    relay.inject(mesh, JSON.stringify({ t: "notice", kind: "expired", role: "recipient", from: "ci", count: 1, first: 3, last: 3, extra: "kept out" }));
+    await until(() => e.of("expired").length === 2);
+    expect(e.of("expired").map(({ v: _v, at: _at, ...rest }) => rest)).toEqual([
+      { type: "expired", role: "sender", to: "b@two", ids: [id], count: 2, bytes: 40, first: 1, last: 2 },
+      { type: "expired", role: "recipient", from: "ci", count: 1, first: 3, last: 3 },
+    ]);
   });
 
   it("answers history requests across sessions, filtered and paged", async () => {
@@ -362,7 +377,7 @@ describe("wim events --json", () => {
     const session = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "x" }));
     const stop = new AbortController();
     stop.abort();
-    await runEvents({ session, mesh: new MeshFiles(devices[0]!.home.meshDir(mesh), FS), env: FS, device: devices[0]!.device, version: "t", write: () => undefined, input: new PassThrough(), signal: stop.signal, now: Date.now });
+    await runEvents({ fetch: OFFLINE, session, mesh: new MeshFiles(devices[0]!.home.meshDir(mesh), FS), env: FS, device: devices[0]!.device, version: "t", write: () => undefined, input: new PassThrough(), signal: stop.signal, now: Date.now });
     await session.stop();
   });
 
@@ -504,6 +519,52 @@ describe("wim events: deciding a held set", () => {
     await fs.writeFile(e.files.ciRulesPath, "damaged");
     await sleep(100);
     expect(await e.request("approve", { held: gone.id, set: [gone.id] })).toMatchObject({ ok: true, result: { decided: [gone.id] } });
+  });
+});
+
+describe("wim events: a rule saved while a pass is reading", () => {
+  it("shows a notice held after its rule was saved in the rule's set, though the pass read the rules file before the save", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const e = await start(devices[0]!, mesh, relay);
+    const rule = { id: ulid(), via: "github", repo: "octo-org/deploys", ref: "refs/heads/main", workflow: "deploy.yml", hold: true } as CiRule;
+    // The events loop's next read of the rules file (heldNow's, by its stack) happens now, with no
+    // file yet, and answers only once the rule is saved and its notice held: a pass in the middle.
+    const realRead = fsOps.readFile;
+    let gate: (() => void) | undefined;
+    const opened = new Promise<void>((resolve) => (gate = resolve));
+    let reading!: () => void;
+    const caught = new Promise<void>((resolve) => (reading = resolve));
+    fsOps.readFile = (path) => {
+      const read = realRead(path);
+      if (path !== e.files.ciRulesPath || gate === undefined || !String(new Error().stack).includes("heldNow")) return read;
+      reading();
+      read.catch(() => undefined);
+      return opened.then(() => read);
+    };
+    cleanup.push(async () => (fsOps.readFile = realRead));
+    await caught;
+    await saveCiRules(e.files.ciRulesPath, [rule], FS);
+    const id = ulid();
+    const at = Date.now();
+    await e.session.held.add({
+      id,
+      from: "ci:github:octo-org/deploys",
+      device: "",
+      kind: "msg",
+      at,
+      preview: "n",
+      rendered: "framed",
+      reason: "policy",
+      entry: { dir: "in", peer: "ci:github:octo-org/deploys", id, kind: "msg", at, text: "n", relayed: true, ci: { via: "github", repo: "octo-org/deploys", ref: "refs/heads/main", event: "push" } },
+      ci: { rule: rule.id },
+    });
+    const release = gate!;
+    gate = undefined;
+    release();
+    const rows = () => e.lines.flatMap((l) => (l.type === "snapshot" ? (l["held"] as Array<Record<string, unknown>>) : l.type === "held" && l["op"] === "add" ? [l["item"] as Record<string, unknown>] : [])).filter((r) => r["id"] === id);
+    await until(() => rows().length > 0);
+    expect(rows().map((r) => r["set"])).toEqual([`ci:${rule.id}`]);
   });
 });
 

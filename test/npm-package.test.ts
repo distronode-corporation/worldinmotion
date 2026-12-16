@@ -69,6 +69,20 @@ describe("the worldinmotion npm package", () => {
   });
 });
 
+describe("the workspace packages", () => {
+  // They export TypeScript sources, and some bins point at them (wim-relay, wim-agent-runner), which
+  // Node refuses to strip inside node_modules: from a registry they would not run (#314). Private,
+  // npm skips each on publish ("marked as private"); only packaging/npm, outside them, is published.
+  const dirs = readdirSync(join(root, "packages"), { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => `packages/${d.name}`);
+
+  it("are all private, so `npm publish -w` cannot ship one", () => {
+    expect(dirs.length).toBeGreaterThan(10);
+    for (const dir of dirs) expect(json(`${dir}/package.json`).private, dir).toBe(true);
+  });
+});
+
 describe("the deployment kit in the npm package", () => {
   it("is copied in by the release, from the tagged sources", () => {
     const release = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");

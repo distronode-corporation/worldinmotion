@@ -11,8 +11,8 @@ For users, [docs/install.md](../docs/install.md) shows how to install from each 
 | Homebrew | `brew install distronode-corporation/tap/worldinmotion` | the npm tarball | the tap's `bump-worldinmotion.yml`, in [homebrew-tap](https://github.com/distronode-corporation/homebrew-tap) |
 | VS Code Marketplace | the extension `distronode.worldinmotion` | `packages/vscode` | `release.yml` `marketplace` (gated) |
 | Open VSX | the same extension, for Cursor, VSCodium and others | `packages/vscode` | `release.yml` `openvsx` (gated) |
-| GitHub Marketplace | the action `worldinmotion CI notice` | `packaging/github-action` + `wim.mjs` | `release.yml` `notify-github` (gated) commits and tags its own repository; the Marketplace listing of each tag is a release drafted there by hand |
-| GitLab CI/CD Catalog | the component `notify` | `packaging/gitlab-component` | `release.yml` `notify-gitlab` (gated), into its own project |
+| CI notice, GitHub | the action `packaging/github-action`, used from this repository at a release tag's commit | `packaging/github-action` + the committed `packages/client/dist/wim.mjs` | nothing: the tag itself (see CI senders below) |
+| CI notice, GitLab | the template `packaging/gitlab-component/templates/notify.yml`, by `include:remote` at a release tag's commit | `packaging/gitlab-component` | no publish of its own; its jobs install the `worldinmotion` npm release of the same version (the npm row) |
 | Claude Code plugin | `/plugin marketplace add distronode-corporation/worldinmotion`, then `/plugin install worldinmotion@worldinmotion`; the plugin runs the npm package at the release version (`npx -y worldinmotion@X.Y.Z mcp --kind claude-code`) | `plugins/claude-code` | the plugin pin pull request after each tag (CONTRIBUTING.md, Releasing) |
 
 ## npm: `packaging/npm`
@@ -34,8 +34,11 @@ It is not a workspace package, for two reasons:
   `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`), so they would not run from npm as they are.
   The bundle has no such problem, and needs none of their runtime dependencies.
 
-The `@worldinmotion` scope is reserved on npm for library packages, which would first need a
-build that emits JavaScript.
+So every workspace package is `"private": true` (test/npm-package.test.ts holds them to it), and
+npm will not publish one (`npm publish --workspaces` skips it as private): their `bin` entries (`wim-relay`,
+`wim-agent-runner`, `wim-agent-privileged-runner`) point at TypeScript sources and would not start
+from a registry install. The `@worldinmotion` scope is reserved on npm for library packages,
+which would first need a build that emits JavaScript.
 
 To see what the npm job would publish, from the repository root:
 
@@ -76,35 +79,24 @@ daily run (or a run by hand) once the release is on npm.
 
 ## CI senders: `packaging/github-action` and `packaging/gitlab-component`
 
-The two ways a CI job sends a notice (SPEC section 18), each laid out as the root of the
-repository or project it is published from, both named `distronode-corporation/worldinmotion-notify`:
-a GitHub repository for the Marketplace (`action.yml` at its root) and a GitLab project for the
-CI/CD Catalog (`templates/notify.yml`). `.github/workflows/ci-notice-staging.yml` runs the action
-from this repository by hand against a relay.
+The two ways a CI job sends a notice (SPEC section 18). Both are used straight from this
+repository, pinned to the commit a release tag points to, so a release needs no publish step of
+their own (the GitLab template's jobs install the npm release, above): the GitHub Action by `uses: distronode-corporation/worldinmotion/packaging/github-action@<sha>`,
+and the GitLab template by `include:remote` of its raw file at that commit, with `integrity`.
+[docs/ci.md](../docs/ci.md) and each folder's README show the job. `.github/workflows/ci-notice-staging.yml`
+runs the action from this repository by hand against a relay.
 
-`.github/scripts/notify-trees.mjs` builds both trees, which `release.yml`'s `notify-github` and
-`notify-gitlab` jobs commit and tag (`vX.Y.Z` on GitHub, `X.Y.Z` on GitLab, whose own
-`.gitlab-ci.yml` lists the tag in the Catalog), and which `test/notify-trees.test.ts` checks:
+- **The action** is a JavaScript action on GitHub's Node.js 24. `main.mjs` (through `notify.mjs`)
+  runs `wim ci notify` from the committed client bundle `packages/client/dist/wim.mjs`, which CI
+  checks against a fresh build, so the pinned commit is the code that runs and nothing is
+  downloaded.
+- **The template** runs `npm exec` of `worldinmotion` at the exact version in its `wim_package`
+  default, which `check-versions.mjs` holds to the release version.
 
-- GitHub: `action.yml`, `main.mjs`, `notify.mjs`, the release's `wim.mjs`, `README.md`,
-  `LICENSE` and `NOTICE`, only what the action needs (no workflow, no tests);
-- GitLab: `templates/notify.yml`, `.gitlab-ci.yml`, `README.md`, `LICENSE` and `NOTICE`.
-
-Each README drops its `<!-- unpublished -->` blocks in the published copy. To see the trees, from
-the repository root:
-
-```sh
-npm run bundle -w @worldinmotion/client
-node .github/scripts/notify-trees.mjs "$(node -p 'require("./package.json").version')" packages/client/dist/wim.mjs ../notify-trees
-```
-
-- **The action** is a JavaScript action on GitHub's Node.js 24. `main.mjs` (through `notify.mjs`) runs `wim ci notify`
-  from the bundle beside it (`wim.mjs` in its own repository; here, the committed client
-  bundle `packages/client/dist/wim.mjs`, which CI checks against a fresh build), so the pinned commit is the code
-  that runs and nothing is downloaded. Its own repository holds the `wim.mjs` of the release
-  it was published from.
-- **The component** runs `npm exec` of `worldinmotion` at the exact version in its
-  `wim_package` default, which `check-versions.mjs` holds to the release version.
+`release.yml` still holds the `notify-github` and `notify-gitlab` jobs, built by
+`.github/scripts/notify-trees.mjs` and checked by `test/notify-trees.test.ts`, which would copy
+each folder into a repository of its own. They are off (their repository variables are not set),
+and no such repository exists.
 
 `test/ci-integrations.test.ts` holds both to the contract of `wim ci notify`.
 

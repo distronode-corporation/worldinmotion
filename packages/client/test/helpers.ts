@@ -8,8 +8,8 @@
 import { MemoryStore, MeshRelay, Rendezvous, type Conn, type ConnState, type RdvOutcome, type RdvPut } from "@worldinmotion/relay-core";
 import { promises as fs } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inject } from "vitest";
 import { createMesh, decideJoin, issueInvite, joinMesh } from "../src/admin.ts";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import type { SpoolItem } from "../src/spool.ts";
@@ -23,11 +23,6 @@ import { MeshFiles, type BreakerLimits, type BreakerTier } from "../src/mesh.ts"
 import type { Dialer, WireSocket } from "../src/wire.ts";
 import { main, type CliIO } from "../src/cli.ts";
 import { said, scriptedTerm, type Term } from "../src/selftest.ts";
-
-/** Where test scratch directories go: `WIM_TEST_TMP` when set, else the system temp directory (honours TMPDIR). */
-function scratchRoot(): string {
-  return process.env["WIM_TEST_TMP"] || tmpdir();
-}
 
 export const RELAY = "ws://127.0.0.1:4444";
 /** The real platform: tests that use real files run the client as it runs on this machine. */
@@ -49,13 +44,19 @@ export const POSIX_VIEW: Platform = POSIX ? process.platform : "linux";
  */
 export const LIVE_PID = process.ppid;
 
-const ROOT = join(scratchRoot(), "wim-client-tests");
-
-/** A fresh directory under the scratch root. */
+/**
+ * A fresh directory in this run's scratch directory, which scratch-setup.ts (the globalSetup in
+ * vitest.config.ts) makes under `WIM_TEST_TMP` or the system temp directory, and removes when the
+ * run ends unless WIM_KEEP_SCRATCH=1.
+ */
 export async function scratch(prefix = "t"): Promise<string> {
-  await fs.mkdir(ROOT, { recursive: true });
-  return fs.mkdtemp(join(ROOT, `${prefix}-`));
+  return fs.mkdtemp(join(inject("wimClientScratch"), `${prefix}-`));
 }
+
+/** A fetch for tests that must reach no network: every call fails as an unreachable host would. */
+export const OFFLINE = (async () => {
+  throw new Error("no network in tests");
+}) as unknown as typeof fetch;
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 

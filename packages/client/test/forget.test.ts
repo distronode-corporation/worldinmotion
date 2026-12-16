@@ -16,7 +16,7 @@ import { ClientError, MeshSession } from "../src/client.ts";
 import { runEvents } from "../src/events.ts";
 import { deviceForgotLines, deviceToForget, FORGET_IS_LOCAL, FORGOTTEN_ABSENT_KEEP_MS, ForgottenList, hides, isForgotten, sessionForgotLines, sessionToForget, type Forgotten } from "../src/forgotten.ts";
 import { MeshFiles } from "../src/mesh.ts";
-import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
+import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -251,7 +251,7 @@ describe("wim peers forget", () => {
     for (const args of [["nope"], ["list", "x"], ["--device", "x"], ["forget"], ["forget", "a@b", "--device", "b"], ["forget", "a@b", "c@d"], ["unforget"], ["unforget", "a@b", "--device", "b"]]) {
       const t = term(devices[0]!.root, relay);
       expect(await run(t, "peers", ...args)).toBe(1);
-      expect(said(t)).toMatch(/usage: wim peers \[--all\] \| wim peers forget <name@device> \| wim peers forget --device <name> \| wim peers unforget/);
+      expect(said(t)).toMatch(/usage: wim peers \[--all\] \[--probe \[--timeout 5s\] \[--json\]\] \| wim peers forget <name@device> \| wim peers forget --device <name> \| wim peers unforget/);
     }
   });
 });
@@ -265,7 +265,7 @@ describe("forgetting through wim events", () => {
     const stop = new AbortController();
     let n = 0;
     const session = await MeshSession.open({ ...sessionOpts(d, mesh, relay, { name: "vscode", kind: "vscode" }), sessionKey: "events:vscode" });
-    const running = runEvents({
+    const running = runEvents({ fetch: OFFLINE,
       session,
       mesh: new MeshFiles(d.home.meshDir(mesh), FS),
       env: FS,

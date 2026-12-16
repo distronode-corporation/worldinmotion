@@ -65,18 +65,21 @@ describe("M2", () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two", "three", "four"]);
     await setBreaker(devices[1]!, mesh, limits({ perPeerPerHour: 2, totalPerHour: 2 }));
-    const a = await session(devices[0]!, mesh, relay, { name: "a" });
-    const c = await session(devices[2]!, mesh, relay, { name: "c" });
-    const e = await session(devices[3]!, mesh, relay, { name: "e" });
+    const a = await session(devices[0]!, mesh, relay, { name: "a", tickMs: 3_600_000 });
+    const c = await session(devices[2]!, mesh, relay, { name: "c", tickMs: 3_600_000 });
+    const e = await session(devices[3]!, mesh, relay, { name: "e", tickMs: 3_600_000 });
     let offset = 0;
     const b = await session(devices[1]!, mesh, relay, { name: "b", now: () => Date.now() + offset });
-    // Each wait below is on b's own events, with no clock of its own (#147): this test holds and
-    // releases a dozen messages, and on a slow Windows disk that took longer than a fixed budget.
+    // Each wait below is on b's own events, with no clock of its own (#147). The test's time is its
+    // file work, so it does no more than the finding needs (#231: a windows-2025 runner whose disk
+    // ran several times slower for minutes took it past 30 s). a, c and e only send, so they run no
+    // timed housekeeping: with it, their passes were half the file calls. Two held per device are
+    // enough: a release of the per-peer limit (2) each, the bug, still delivers 2 + 3 x 2 = 8.
     for (const t of ["a1", "a2"]) await a.send("b@two", t);
     await reaches(b, 2, (i) => i.kind === "msg");
-    for (const [s, p] of [[c, "c"], [e, "e"], [a, "a"]] as const) for (const n of [3, 4, 5]) await s.send("b@two", `${p}${n}`);
-    await reaches(b, 9);
-    expect(await b.held.list()).toHaveLength(9);
+    for (const [s, p] of [[c, "c"], [e, "e"], [a, "a"]] as const) for (const n of [3, 4]) await s.send("b@two", `${p}${n}`);
+    await reaches(b, 6);
+    expect(await b.held.list()).toHaveLength(6);
     offset += 61_000;
     const ended = (i: SpoolItem): boolean => i.kind === "notice" && i.rendered.includes("cool-down for");
     await reaches(b, 3, ended);

@@ -42,12 +42,30 @@ Tool: `send` with `to` and `text` (and optionally `reply_to`, the id of the mess
 
 Each recipient gets a status:
 
-- `routed`: handed to a live session, not yet read;
+- `routed`: handed to a live session; that alone does not confirm it was taken;
 - `queued`: that session is offline, and the relay keeps the message, sealed, for up to 24 hours;
 - `held`: the recipient's loop breaker holds this device's messages for now, or its person has
-  not trusted this device yet;
-- `delivered`, as a receipt that comes back later, once that session has taken the message
-  (`--wait` prints it; `history` shows it).
+  not trusted this device yet.
+
+Neither `routed` nor `queued` means the message was received. A receipt comes back later, but
+only to a sending session that is connected then: the relay drops a receipt for one that is
+offline, so "no receipt yet" can stay on a message that was taken. The receipt is
+`delivered` once that session has taken the message, or `held` (held on that device, by its loop
+breaker or for its person's approval), `refused` or `expired`. `--wait` prints it, and `history`
+shows each recipient's state: the newest receipt, else the relay's status when it was sent
+(`routed` or `queued` with "no receipt yet", or a refusal such as `unknown`, which means it was
+not sent to that recipient). Items sent by a client older than this list their receipts only.
+A message sent to a session by name (`name@device`) can go one step further: `read`, sent by the
+recipient's client once the text was put in front of that session's agent (its `inbox` or `wait`
+tool returned it, or the Claude Code plugin handed it into a turn). It is advisory: a hint that the
+agent was shown the text, never proof that a person read it or that the agent acted on it. It
+comes only from a 2.0 client on a relay that supports it, never for a room or `*` send (the
+sender's client drops one that claims to be), never for an item pushed through an MCP channel
+notification (the host does not say whether the model saw it), and never
+from a device whose person turned read receipts off (`"read_receipts": false` in `mesh.json`), so
+a recipient that stays at `delivered` may simply not report reading. A person's own `wim inbox`
+in a terminal is not a read. A `read` changes only the sender's history and `--wait` output: it
+never wakes the sending session or starts a turn.
 
 Text is at most 256 KiB. Outgoing text that looks like a credential (cloud and API keys, tokens,
 private keys, invite and recovery codes) is refused, best effort; a person at their own terminal
@@ -151,11 +169,16 @@ Tool: `send_file` with `to`, `path` and an optional `caption`. In VS Code: **Sen
 wim history --peer reviewer@laptop --limit 20
 wim ping reviewer@laptop
 wim ping --all
+wim peers --probe
 ```
 
 - `history` (tool and command) shows past items for a session, newest last, up to 200 at a time.
 - `wim ping` checks that a session answers: its client replies by itself, so one pong proves both
   directions between the two devices, encryption included.
+- `wim peers --probe` (or the `peers` tool with `probe: true`) is a roll call: it asks every listed
+  session at once and marks each `answered` (with the round trip), `silent` (did not answer within
+  the wait, 5 s by default) or `unknown` (with why: a session the relay lists as not connected is
+  not asked). `--json` gives the rows to a script. A probe starts no turn anywhere.
 - Tool `rename` changes this session's name (`take` to take over an offline session's address, as
   above, only when the person asked for it).
 
@@ -167,5 +190,10 @@ wim ping --all
   change the limits.
 - **Held messages** wait for your decision at your own terminal (`wim held`), in the VS Code Held
   view or in the Claude Code `/wim` pane ([first run, step 10](first-run.md#10-when-a-message-does-not-arrive)).
-- **Offline delivery** lasts 24 hours: after that, a queued message expires and the sender gets an
-  `expired` receipt.
+- **Offline delivery** lasts 24 hours: after that, a queued message expires. The sender's session
+  gets an `expired` receipt if it is connected, and a relay notice (metadata only) either way, at
+  once or when it next connects: how many messages to whom (naming the first 50), when they were
+  queued, and their total size as queued send frames (sealed boxes with their clear headers). The recipient's session gets one too, at once or when it comes back, saying how many
+  items from whom it missed. Neither wakes an agent: it sees the notice at its next inbox, wait or
+  hook. A notice nobody comes back for lapses 72 hours after it last changed, and `wim status`
+  counts the expired items this device's sessions were told of.

@@ -25,6 +25,7 @@ packages/client/           `wim`: the CLI, the client library and the MCP server
 packages/bot/              `wim bot`: a model API as a mesh peer.
 packages/ci/               `wim ci`: GitLab and GitHub pipeline and deployment watcher.
 packages/alerts/           `wim alerts`: the Alertmanager, Grafana and Sentry webhook receiver.
+packages/nightwatch/       `wim night-watch`: alert rules, wake calls and texts, the agent-confirm path.
 packages/a2a/              `wim a2a`: the Agent2Agent gateway.
 packages/vscode/           The VS Code extension.
 plugins/claude-code/       The Claude Code plugin, installed from the repo at the release tag
@@ -134,6 +135,15 @@ A pull request that adds or changes functionality adds tests for it to the autom
 same pull request, and a bug fix adds a test that fails without the fix. For the code under
 `packages/*/src` the coverage floor below makes the first half mechanical: new code without tests
 fails CI.
+
+The packages' test helpers put scratch directories under `WIM_TEST_TMP` when it is set, else the
+system temp directory. So do the VS Code extension's contract tests
+(`packages/vscode/test/contract.test.ts`), through the client's `scratch()`; its other tests, its
+smoke test and the crash-report test use the system temp directory (`TMPDIR`) whatever
+`WIM_TEST_TMP` says.
+The client tests' ones (`scratch()` in `packages/client/test/helpers.ts`) share one `wim-ct-*`
+directory per run, removed when the run ends; set `WIM_KEEP_SCRATCH=1` to keep it for a look after
+a failure (the run prints where it is).
 
 ## Coverage is 100 percent
 

@@ -12,7 +12,7 @@ import { ulid } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MeshSession } from "../src/client.ts";
-import { listDir } from "../src/fsx.ts";
+import { durability, listDir } from "../src/fsx.ts";
 import { HeldBox } from "../src/held.ts";
 import { History } from "../src/history.ts";
 import { MeshFiles } from "../src/mesh.ts";
@@ -32,7 +32,7 @@ type Fn = (...a: unknown[]) => unknown;
 const CALLS = ["access", "appendFile", "copyFile", "link", "lstat", "mkdir", "open", "readFile", "readdir", "readlink", "rename", "rm", "stat", "unlink", "utimes", "writeFile"] as const;
 const HANDLE = ["read", "readFile", "stat", "sync", "write", "writeFile"] as const;
 
-/** The calls made while `fn` runs, by name. */
+/** The calls made while `fn` runs, by name, with writes flushed as in production (fast-flush.ts). */
 async function counted(fn: () => Promise<unknown>): Promise<Record<string, number>> {
   const by: Record<string, number> = {};
   const probe = await fs.open(import.meta.filename, "r");
@@ -47,9 +47,11 @@ async function counted(fn: () => Promise<unknown>): Promise<Record<string, numbe
   };
   for (const name of CALLS) spy(fs as unknown as Record<string, Fn>, name, name);
   for (const name of HANDLE) spy(proto, name, `handle.${name}`);
+  durability.flush = true;
   try {
     await fn();
   } finally {
+    durability.flush = false;
     vi.restoreAllMocks();
   }
   return by;

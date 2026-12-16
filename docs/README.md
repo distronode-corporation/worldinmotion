@@ -29,6 +29,8 @@ across machines, accounts and vendors. Start with **Getting started**; the rest 
 
 - [Alerts](alerts.md): `wim alerts` relays Alertmanager, Grafana and Sentry alerts to a session
   or room.
+- [Night watch](night-watch.md): `wim night-watch` sorts your alerts by rules, lets an agent
+  session judge the ones you choose, and phones you only when it matters.
 - [CI](ci.md): notices from a GitHub Actions or GitLab CI/CD job (`wim ci allow`, `wim ci notify`),
   and pipeline watching (`wim ci <config.json>`).
 - [`wim bot`](../packages/bot/README.md): a plain model API (Bedrock, Vertex AI Gemini, Ollama) as

@@ -563,7 +563,7 @@ test('/wim test runs the self-test through the pinned client from npm, passes on
   expect((await $.command.run({ ...WIM, args: 'test' })).text).toBe('The self-test did not finish: the client wrote no report')
   expect((await $.command.run({ ...WIM, args: 'test' })).text).toBe('The self-test did not finish: worldinmotion: $.process.run: timed out')
   // The client from npm at exactly the version .mcp.json starts, never a range or `latest`.
-  const client = ['npx', '-y', 'worldinmotion@1.2.1']
+  const client = ['npx', '-y', 'worldinmotion@2.0.0']
   // A total time budget well under the host's 10-minute limit, so a slow run still cleans up and reports.
   const budget = ['--budget', '480']
   expect(480_000).toBeLessThan(600_000 - 60_000)
@@ -1523,11 +1523,21 @@ test('an item of a kind the plugin does not know, or with no kind, never starts 
   expect(w.files.get(`${SPOOL}/cursor`)).toBe('000000000003.json')
   expect(w.toasts).toEqual(['worldinmotion: 3 notices in the inbox, not started as a turn (/wim)'])
   // Each known kind still does, once.
-  for (const [at, kind] of ['msg', 'task', 'result', 'file'].entries()) w.files.set(...item(4 + at, `a ${kind}`, { kind }))
+  for (const [at, kind] of ['msg', 'task', 'result', 'file', 'watch'].entries()) w.files.set(...item(4 + at, `a ${kind}`, { kind }))
   await clock.advance(250)
   await clock.settle()
   expect(w.submitted).toHaveLength(1)
-  for (const kind of ['msg', 'task', 'result', 'file']) expect(w.submitted[0]).toContain(`a ${kind}`)
+  for (const kind of ['msg', 'task', 'result', 'file', 'watch']) expect(w.submitted[0]).toContain(`a ${kind}`)
+})
+
+test('a quiet night watch item never starts a turn', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  await $.session.start(START)
+  w.files.set(...item(1, 'held quiet: past the limit', { kind: 'watch', quiet: true }))
+  await clock.advance(250)
+  await clock.settle()
+  expect(w.submitted).toHaveLength(0)
 })
 
 test('a notice whose watched is empty names no watch: it never starts a turn', async ($, on) => {
@@ -2706,4 +2716,77 @@ test('a submit that Stop takes out of the queue is never said as delivered, thou
   // Forgotten on the drop, so the idle wait has nothing to report, delivered or not.
   expect(w.logs.filter(line => line.includes('delivered into') || line.includes('never started'))).toEqual([])
   expect(w.logs).toContain(`worldinmotion: a delivery was dropped: ${UNQUEUED}`)
+})
+
+const READ_DIR = `${SESSION}/read`
+const withRead = () => json({ spool: SPOOL, sid: 's1', address: 'builder@desk', token: TOKEN, held: HELD_DIR, dismiss: DISMISS_DIR, read: READ_DIR })
+/** The read marks the plugin wrote, as ids. */
+const readMarks = (w: World) =>
+  [...w.files.keys()]
+    .filter(path => path.startsWith(`${READ_DIR}/`))
+    .map(path => path.slice(READ_DIR.length + 1))
+    .sort()
+
+test('an item the engine took into a turn gets a read mark: a submit while idle, an append while busy', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, { tools: { _hello: withRead } })
+  mock.session(on)
+  await $.session.start(START)
+  w.files.set(...item(1, 'first'))
+  w.files.set(...item(2, 'second'))
+  await clock.advance(250)
+  await clock.settle()
+  expect(w.submitted).toHaveLength(1)
+  expect(readMarks(w)).toEqual([`${ulidOf(1)}.read`, `${ulidOf(2)}.read`])
+
+  await $.turn.start({ text: 'work', turnId: 't1' })
+  w.files.set(...item(3, 'mid-turn'))
+  await clock.advance(250)
+  await clock.settle()
+  expect(readMarks(w)).toEqual([`${ulidOf(1)}.read`, `${ulidOf(2)}.read`, `${ulidOf(3)}.read`])
+})
+
+test('no read mark for a dropped turn until it is handed over, for a relayed item left in the pane, or without a read directory', async ($, on) => {
+  const clock = mock.clock(on)
+  let isStopped = true
+  const w = world(on, { tools: { _hello: withRead }, dropWhen: () => (isStopped ? STOPPED : undefined) })
+  mock.session(on)
+  await $.session.start(START)
+  w.files.set(...item(1, 'after the stop'))
+  await clock.advance(250)
+  await clock.settle()
+  expect(w.dropped).toHaveLength(1)
+  expect(readMarks(w)).toEqual([])
+
+  // The person types again: the kept message goes at that turn's end, and is marked then.
+  isStopped = false
+  await $.turn.start({ text: 'back', turnId: 't2' })
+  await $.turn.complete({ ...COMPLETE, turnId: 't2' })
+  await clock.settle()
+  expect(w.submitted).toHaveLength(1)
+  expect(readMarks(w)).toEqual([`${ulidOf(1)}.read`])
+
+  // A relayed item waits in the pane unmarked, and is marked once the person hands it over.
+  await clock.advance(250)
+  await clock.settle()
+  w.files.set(...item(2, 'relayed one', { relayed: true }))
+  await clock.advance(250)
+  await clock.settle()
+  expect(readMarks(w)).toEqual([`${ulidOf(1)}.read`])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'deliver:000000000002.json' })
+  await clock.settle()
+  expect(readMarks(w)).toEqual([`${ulidOf(1)}.read`, `${ulidOf(2)}.read`])
+  await ui.unmount()
+})
+
+test('a client that names no read directory gets no read marks', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  await $.session.start(START)
+  w.files.set(...item(1, 'hello'))
+  await clock.advance(250)
+  await clock.settle()
+  expect(w.submitted).toHaveLength(1)
+  expect([...w.files.keys()].filter(path => path.endsWith('.read'))).toEqual([])
 })

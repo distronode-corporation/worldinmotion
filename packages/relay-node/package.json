@@ -1,6 +1,7 @@
 {
   "name": "@worldinmotion/relay-node",
-  "version": "1.2.1",
+  "version": "2.0.0",
+  "private": true,
   "description": "A self-hosted worldinmotion relay: node:http, ws and node:sqlite, one process for many meshes",
   "license": "Apache-2.0",
   "type": "module",
@@ -18,8 +19,8 @@
     "node": ">=22.18.0"
   },
   "dependencies": {
-    "@worldinmotion/protocol": "1.2.1",
-    "@worldinmotion/relay-core": "1.2.1",
+    "@worldinmotion/protocol": "2.0.0",
+    "@worldinmotion/relay-core": "2.0.0",
     "ws": "8.23.1"
   },
   "devDependencies": {

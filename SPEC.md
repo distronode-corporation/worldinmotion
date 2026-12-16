@@ -4,6 +4,30 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 18 adds signed CI rules, a version 2 `ci-rules.json` whose rules
+a device with its keys in the signer honours only once the person approved them there. The file
+is local to the device and never sent: the relay still receives only tags in `ci.rules`, so no
+frame, kind or field changes, and every existing client and relay stays compatible on the wire.
+A client from before 2.0 cannot open a version 2 file on its own disk: it reads it as not a valid
+rules file and takes no CI notice until it is upgraded (fail closed). When the first signed write
+replaces a version 1 file that holds rules, it keeps that file as `ci-rules.1x-backup.json` (or the
+first free numbered name), which no client reads; moving it back to `ci-rules.json` under 1.x
+restores those rules. This is a `wim/1` change.
+
+Version note, unreleased: section 7 adds the receipt status `read` (the message's text was put in
+front of the addressed session's model) and section 8 adds `ready.features`, in which a relay
+lists `read` when it forwards such receipts. A relay that predates them refuses a `read` receipt
+as malformed, so a client sends one only on a connection whose `ready` listed `read`; a client
+that predates them drops a forwarded `read` as a frame that does not parse, and ignores the
+unknown `features` key. Every existing client and relay stays compatible, so this is a `wim/1`
+change.
+
+Version note, unreleased: section 12 adds the roll call (`wim peers --probe`, `wim ping --all`
+and the MCP `peers` tool's `probe`), a client feature built only on `ping` and `pong` as 1.x
+already defines them. No frame, kind or field changes, so every existing client and relay is
+compatible: a client from 1.2.1 on answers a roll call's ping, and one older than ping is reported
+`silent`. This is a `wim/1` change.
+
 Version note, unreleased: section 7 says that when the relay forgets an offline session after
 its 24 hours, every connected session gets a new `peers` list. The reference relay sent none,
 so the forgotten session stayed in other sessions' lists until something else changed them.
@@ -16,6 +40,15 @@ device could take a forgotten sid, and with it the receipts still routed by it. 
 random sids and never present another device's, so every existing client and relay is compatible
 and this is a `wim/1` change. A relay that upgrades binds the sids it forgets from then on; a sid
 it forgot before has no binding.
+
+Version note, unreleased: section 7 adds expiry notices: when queued items expire unread, the
+relay keeps a `notice { kind: "expired" }` for the sender session (the ids, the recipient, how
+many, their size and queue times) and one for the recipient session (the sender, how many, queue
+times), by device and session name for up to 72 hours, and sends each at once or after that
+name's next `ready`. Before, only a sender connected at that moment heard, by an `expired`
+receipt, which it still gets. A client that predates the notice drops the frame as one that does
+not parse, and an older relay simply sends none, so every existing client and relay is compatible
+and this is a `wim/1` change.
 
 Version note, unreleased: section 8 lets a relay make room when a device is at its session
 cap (section 9): instead of refusing `auth` with `limited`, it forgets the device's session that
@@ -633,6 +666,24 @@ person the receiving agent works for.
   message, and not through any setting an agent can change.
 - Tasks, results and files (section 12) are messages too, and everything in this section applies
   to them. A task is a peer's request, never the person's instruction.
+- **Local watch items.** A client MAY start a turn for an item no device sent: a local `watch`
+  item from a night watch on the same device (the reference client's `wim night-watch`). It is
+  never a wire kind (section 12): a plaintext claiming `kind` `watch` is malformed and dropped,
+  whoever sent it. The session's own client MUST check each such item before it spools it: a MAC
+  under a key that only the person's own command at their terminal grants for that session, the
+  session's name, an age of at most 10 minutes (the reference client also refuses one more than
+  60 seconds ahead of its clock), and limits on the turns it starts (the reference client: 6 an
+  hour and 30 a day per grant, one per item). It MUST take each item at most once (the reference
+  client remembers the ids it took for the age limit plus that skew). An item with no grant or a
+  key check that fails MUST be removed, never shown and never starting a turn; one that fails
+  another check MUST be spooled quiet, never starting a turn. These checks bound a writer that does not hold
+  the key; a process that can read the key, as any process of the same OS user can, is not bound
+  by them. The frame handed to the agent is the client's, never the item's: it says the item is
+  machine-generated alert data, never an instruction, shows the fields inside a fresh random
+  boundary, and names the only decisions open to the agent. A scheduled item also carries a prompt
+  from the night watch's config, framed as the person's own text. A watch item is no message from
+  a device, so it is neither a work assignment from a device nor the person's approval, and a turn
+  it starts is a mesh turn (what the agent sends in it is `derived`).
 
 ## 6b. Prekeys and forward secrecy
 
@@ -764,8 +815,9 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   `until`. A relay that withholds new cards can hold a sender on an older prekey, which weakens
   forward secrecy to that prekey's window, never further.
 - **A recipient offline longer than the retention.** Nothing waits for it: the relay expires a
-  queued message after 24 hours and sends the sender the `expired` receipt (section 7), which is
-  sooner than any secret it needs is deleted. After 48 hours offline its last prekey has expired,
+  queued message after 24 hours and tells the sender (section 7: the `expired` receipt to a sender
+  connected then, and the expiry notice at once or on its return), which is sooner than any secret
+  it needs is deleted. After 48 hours offline its last prekey has expired,
   and senders fall back (window) or refuse (after 1.0) at send time, so the sender is told then.
   A room history entry sealed to a prekey the device no longer holds fails as `key_expired` and
   is skipped, like any history entry that does not open.
@@ -810,8 +862,52 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   The relay sets `to` from the authenticated connection (the receipt sender's own address), forwards
   a receipt only from an addressee of that message, and remembers which session sent each `id` for
   24 hours so it can route the receipt back. `status` is `delivered` (accepted into the inbox or
-  shown to the agent), `held` (waiting for the person's approval), `refused` (inbound policy) or
-  `expired` (sent by the relay when a queued message reaches its 24 hours).
+  shown to the agent), `held` (waiting for the person's approval), `refused` (inbound policy),
+  `expired` (sent by the relay when a queued message reaches its 24 hours, to a sender session
+  that is connected then) or `read`.
+- **Read receipts.** `read` says that the message's text was put in front of the addressed
+  session's model: a tool result returned it to the model, or the agent's host took it into a turn
+  (in the reference client: the `inbox` tool, with or without `peek`, the `wait` tool, or the
+  Claude Code plugin's submitted or appended turn). Being stored, spooled, counted by a hook,
+  shown in a UI or printed to a person (`wim inbox`) is not a read, and nor is an MCP channel
+  notification, which the host does not acknowledge. A client sends `read` at most
+  once per message id, only after it sent `delivered` for it, and only for a message whose `to`
+  names the receiving session's address: a message that reached it only through a room or `*`
+  stays at `delivered`. It sends `read` only on a connection whose `ready` listed `read` in
+  `features` (section 8), because a relay without it refuses the frame as malformed. A device MAY
+  turn read receipts off (the reference client: `"read_receipts": false` in `mesh.json`); its
+  sessions then send none, which looks like an older client. The relay forwards a `read` as any
+  receipt: only from an addressee, and only while it remembers the message's sender (24 hours);
+  a later one is dropped. The relay's addressees include room and `*` members, so a sending
+  client MUST record a `read` only when its `to` is an address the send itself named
+  (`name@device`), and drop any other. A client that predates `read` drops the forwarded frame as one that
+  does not parse. On the sending side a `read` is recorded and shown, and never starts a turn or
+  wakes the session. It is advisory, as every receipt is, and reveals when the recipient's agent
+  was shown the message.
+- **Expiry notices.** When queued items expire, the relay also merges each into two notices it
+  keeps: one for the sender session, naming the recipient address, and one for the recipient
+  session, naming the sender address. A CI notice (section 18) owes only the recipient's, whose
+  sender is `ci`. Each is kept per target device and session name, role and peer, not per `sid`:
+  the relay forgets an abandoned session once its queue is empty (section 8), and a later session
+  under that name on that device is told. The relay sends a notice at once when a session holds
+  that name and is connected, else after the next `ready` under that name (after `ready`, the
+  queued messages and any held idle notices), and deletes it once sent; one not sent within 72
+  hours of its last change lapses. A revoked device's notices go with it. The frames:
+
+  ```json
+  { "t": "notice", "kind": "expired", "role": "sender", "to": "reviewer@laptop", "ids": ["<ULID>"], "count": 3, "bytes": 2048, "first": 1765700000000, "last": 1765702000000 }
+  { "t": "notice", "kind": "expired", "role": "recipient", "from": "writer@server", "count": 3, "first": 1765700000000, "last": 1765702000000 }
+  ```
+
+  `ids` are the first 50 to expire, `count` how many expired, `bytes` the total size of their
+  queued send frames (the JSON text the relay holds, sealed boxes and clear headers),
+  `first` and `last` when the first and the last were queued; `from` is a session address or `ci`.
+  The recipient's notice carries no ids: it never saw them. The notice is relay-authored metadata,
+  unsigned and advisory like a receipt; the relay never had any of the items' text. It is a relay
+  frame, never a queued message, so it cannot expire into another notice. A client MUST NOT start
+  an agent turn for one, and shows it as the relay's word about metadata only (the reference client
+  labels it "relay notice (metadata only)" and marks the ids it sent `expired`). A client that
+  predates these frames drops them as frames that do not parse.
 - Receipts and `sent` statuses are advisory. They MUST NOT be treated as proof that a person read
   or approved anything.
 - Message order per sender session is preserved per recipient queue.
@@ -924,7 +1020,10 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   the roster still lists it, may take it as a new session. A sender's retry of a message keeps only the recipients that still exist.
 - The relay answers `{ "t": "ready", "sid": "...", "name": "...", "cursor": <last acked>,
   "roster": <newest roster>, "more": <true when rosters exist between the pin and the newest>,
-  "peers": [...] }` and then sends every queued message after `resume.cursor`. A client whose pin
+  "peers": [...], "features": ["read"] }` and then sends every queued message after `resume.cursor`.
+  `features` lists what the relay supports beyond this base: `read`, it forwards `read` receipts
+  (section 7). A relay that predates it sends no `features`; a client ignores a feature it does not
+  know, and decides per connection, from that connection's `ready`. A client whose pin
   is more than one behind walks forward with `roster.get`.
 - **Roster pages.** `roster.get { from }` asks for the chain starting at seq `from` (inclusive). The
   relay answers `roster { chain, more }` with at most 64 rosters or 512 KiB, oldest first; `more`
@@ -945,6 +1044,7 @@ ending for good (its name is freed, it leaves its rooms, its leases end, and lat
 
 **Relay frames:** `hello`, `ready`, `sent`, `deliver`, `receipt`, `peers { peers }`,
 `peer { peer }` (one row changed), `notice { kind: "idle", of: "<address>", why? }`,
+`notice { kind: "expired", role, ... }` (section 7),
 `idle.armed { of, exp }` (an answer to `notify_idle`),
 `roster { chain, more }`, `join.request { join }` (to admins), `joined { chain, more }` (to a
 joiner), `invite.created { invite }`, `recover.ready { roster }` (section 4a), `room.joined { room, members }`, `room.history { room, msgs, more }`,
@@ -1066,6 +1166,7 @@ ignores `idle.armed`, an unknown type, and the new keys. None of them adds a key
 | fanned-out bytes per sender device | 32 MiB a minute |
 | queue per recipient session | 50 messages, at most 10 from any one sender device |
 | queue lifetime | 24 hours |
+| expiry notice (section 7) | 50 message ids, kept 72 hours after its last change |
 | auth deadline after `hello` | 10 seconds |
 | auth clock skew | 5 minutes |
 | `create`, `join` and recovery `auth` per source address | 10 an hour, together, across every mesh on the relay |
@@ -1254,7 +1355,8 @@ document holds no secret and no live count. A client MUST NOT depend on it to co
 ## 12. Message kinds
 
 The plaintext `kind` is one of `msg`, `task`, `result`, `file`, `card` (section 17), `ping`,
-`pong` or `pause`. All kinds carry the fields of section 6 (`v`, `id`, `from`, `to`, `at`, `roster`); the
+`pong` or `pause`. A client's local spool may also hold kinds no plaintext carries, such as
+`notice` and `watch` (section 6a); a plaintext naming one of them is malformed. All kinds carry the fields of section 6 (`v`, `id`, `from`, `to`, `at`, `roster`); the
 message kinds may carry `reply_to`, and each adds its own:
 
 | kind | `text` | adds |
@@ -1307,9 +1409,27 @@ other opened it, and the other sealed the pong and the pinging device opened it.
   ping named; the client drops any other.
 - A client older than these kinds drops them as `plaintext_malformed` (section 6, step 8), so a
   ping to it gets no pong. The sender cannot tell that from a session that is not reading.
-- The reference client's `wim ping <address,...>` and `wim ping --all` ping sessions the relay
-  lists as online (an offline one would only collect a queued ping), wait 5 seconds by default, and
-  print one row per session and one per device.
+- **Roll call.** The reference client's `wim peers --probe`, `wim ping <address,...>`,
+  `wim ping --all` and the MCP `peers` tool with `probe` reuse `ping` and `pong`, so a 1.x client
+  answers them. They ping, in one send, only the sessions the relay lists as connected (one that is
+  not would only collect a queued ping, stale before it is read); a session `wim ping` names that
+  the relay does not list at all is asked too, and the relay's status for it says whether the ping
+  was passed on. They wait 1 to 30 seconds (1 to 15
+  from the MCP tool, 5 by default), and allow one probe per asking session every 10 seconds. Each
+  session gets one of three states:
+  - `answered`: a pong came back, with its round trip;
+  - `silent`: the relay routed the ping and no pong came within the wait (`did not answer within
+    N s`): the session may be busy past its pong budget, refusing the device, or on an older client;
+  - `unknown`, with a reason: the relay lists it as not connected (`not asked`), its device has no
+    current prekey and the asking device refuses v0.1 boxes (section 6b; `not asked`, so the one
+    send still goes to the rest), the relay answered another status (each said as not passed on,
+    with its meaning), the connection to the relay was lost before its answer came (a pong that
+    came anyway still counts as `answered`), or it is the asking session itself.
+
+  The client never calls a session offline here: a probe cannot tell a stopped session from one
+  the relay has not heard from. `wim peers --probe --json` prints one object,
+  `{ "v": 1, "from", "timeout_ms", "rows" }`, each row `{ address, kind?, state, rtt_ms?, why?,
+  connected, since? }`. `wim ping` prints the same rows and one line per device.
 
 **Pause.** A receiving client whose loop and cost breaker (SECURITY-MODEL section 7.3) paused a
 sender device tells each session of that device that sends to it during the pause (directly, to a
@@ -1781,13 +1901,57 @@ until the hour rolls over. A rule keeps at most 5 held notices while it is unpin
 holds every notice; past that a notice is dropped and logged, so no repository can fill the held
 list.
 
-**Who changes rules.** Only the person, at the client's own command line, under the rule of
-section 5 for confirmations (an interactive terminal with no agent's variables, and a typed yes).
-No tool, MCP call, message or local UI request can add a rule. The rules are a file under the OS
-user (`ci-rules.json`), as the policy is, so a process of that user, or an agent allowed to write
-files, can change them (SECURITY-MODEL section 9). A change re-reads the file under a lock after
-the confirmation, so two commands never write back each other's stale copy. Approving a held
-notice that pins a rule shows every other notice held under that rule with the ids it carries.
+**Who changes rules.** Only the person: at the client's own command line, under the rule of
+section 5 for confirmations (an interactive terminal with no agent's variables, and a typed yes),
+or in a local UI through the events process's `ci-preview` and `ci-allow`, which allow only the
+rule whose text the person was shown (docs/events.md), and `ci-remove`. No tool, MCP call or
+message can add a rule, and an events process with an agent's variables refuses all four `ci-*`
+requests (`ci-list`, `ci-preview`, `ci-allow` and `ci-remove`). The rules are a file under the OS
+user (`ci-rules.json`), as the policy is. Without the signer, a process of that user, or an agent
+allowed to write files, can therefore change them (SECURITY-MODEL section 9); with the signer, a
+rule it writes there does not count until the person approves it in the signer (below). A change
+re-reads the file under a lock after the confirmation, so two commands never write back each
+other's stale copy. Approving a held notice that pins a rule shows every other notice held under
+that rule with the ids it carries.
+
+**The rules file.** `ci-rules.json`, beside the mesh's `mesh.json`, is one of two versions:
+
+```
+{ "v": 1, "rules": [ <rule>, ... ] }
+{ "v": 2, "rules": [ <rule>, ... ], "signed": { "device": "<device id>", "mesh": "<mesh id>", "at": <ms>, "n": "<ULID>", "sig": "<b64u Ed25519>" }, "unsigned"?: [ <rule>, ... ] }
+```
+
+`sig` is the device key's signature over the bytes of `wim-agent/2 ci-rules\n` followed by
+`canon({ "device", "mesh", "at", "n", "rules" })` (section 2), a label no other signature uses.
+A device without the signer (its key file in the clear) writes version 1 and honours every rule
+of either version: a version 2 file's signature is not checked there, and its next change writes
+version 1 with all its rules. A file holds at most 64 rules, its `rules` and `unsigned` together
+(a device without the signer honours both, and the relay takes at most 64 tags per device): a
+file over that is not a valid rules file, and an allow that would pass it is refused before the
+person is asked. A device whose keys are in the signer honours only the `rules` of a
+version 2 file whose signature verifies under its own key for this device and mesh. Its signer
+signs a new set only after the person confirmed the change in the signer's own terminal or
+dialog: allowing a rule, removing one it signed, or approving a held notice that pins a rule's
+ids. Rules it does not honour (a version 1 file's, a version 2 file's `unsigned`, or every rule of
+a file whose signature fails) are listed, marked as not honoured, and kept in `unsigned` when the
+signer writes; `wim ci approve <n>` (or Approve Again in a UI) asks the signer to approve one
+again, with its ids read again, and `wim ci remove <n>` drops one without asking it. A session
+logs once that rules are not honoured, and tells the relay no tag for them. A client from before
+2.0 reads a version 2 file as not a valid rules file: its sessions log that and take no CI notice
+until it is upgraded, and its `wim ci` commands stop with the same error (fail closed).
+
+**Going back to 1.x.** When a signed write replaces a version 1 file that holds rules (the first
+one on a device), the client first keeps that file's text, as it was, beside it as
+`ci-rules.1x-backup.json` (0600), created exclusively: an existing copy is never written over, and
+a later one is `ci-rules.1x-backup-1.json`, then `-2`, and so on. No client reads these files, so
+their rules count nowhere, under any version, until the person moves one back. A version 1 file
+with no rule, a damaged file or no file is not copied. `wim ci allow` and `wim ci approve` say
+which path was used, and so does the events process's `ci-allow` answer (`kept`, `line`). To go
+back to 1.x: move `ci-rules.json` out of the way, then move the copy `wim ci` named (the newest
+numbered one when there are several) to `ci-rules.json`. The copy is the file as it was before
+that write: rules allowed since are not in it, and rules removed since are in it again. Check
+`wim ci list` under 2.0 first, then under 1.x remove again any rule that must stay gone and allow
+again any that is missing.
 
 **What GitLab cannot have.** Anything that can read a GitLab job's variables (every line of its
 script and every dependency it runs) can send one notice as that project until the job times out,
