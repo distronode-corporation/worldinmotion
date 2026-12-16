@@ -51,18 +51,30 @@ const MAX_BUFFER = 64 * 1024 * 1024;
  * The commits in `base..head`, read with git. Fields and commits are both separated by NUL, the
  * one character a commit message cannot hold, so no message can shift a field. The messages are
  * read `BATCH` commits per call: one `git log` of a whole release range outgrows any fixed buffer,
- * and execFileSync throws ENOBUFS past it, while the list of hashes stays small (41 bytes each).
+ * and execFileSync throws ENOBUFS past it, while the list of hashes stays small (41 bytes each). A
+ * batch whose messages still outgrow the buffer is read again in halves, down to one commit.
  */
 export function readCommits(base, head, git = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: MAX_BUFFER })) {
   const shas = git(["rev-list", `${base}..${head}`]).split("\n").filter((s) => s !== "");
   const out = [];
-  for (let b = 0; b < shas.length; b += BATCH) {
-    const fields = git(["log", "--no-walk=unsorted", "-z", "--format=%H%x00%ae%x00%ce%x00%B", ...shas.slice(b, b + BATCH)]).split("\0");
+  const read = (batch) => {
+    let log;
+    try {
+      log = git(["log", "--no-walk=unsorted", "-z", "--format=%H%x00%ae%x00%ce%x00%B", ...batch]);
+    } catch (e) {
+      if (e?.code !== "ENOBUFS" || batch.length === 1) throw e;
+      const half = Math.ceil(batch.length / 2);
+      read(batch.slice(0, half));
+      read(batch.slice(half));
+      return;
+    }
+    const fields = log.split("\0");
     for (let i = 0; i + 3 < fields.length; i += 4) {
       const [sha, authorEmail, committerEmail, message] = fields.slice(i, i + 4);
       out.push({ sha, authorEmail, committerEmail, message });
     }
-  }
+  };
+  for (let b = 0; b < shas.length; b += BATCH) read(shas.slice(b, b + BATCH));
   return out;
 }
 
@@ -72,7 +84,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     console.error("usage: node .github/scripts/commit-authors.mjs <base-sha> <head-sha>");
     process.exit(2);
   }
-  const commits = readCommits(base, head);
+  let commits;
+  try {
+    commits = readCommits(base, head);
+  } catch (e) {
+    // Only the first line: an uncaught git error is printed with the output it captured, the very
+    // addresses and messages this check must not put in a public Actions log.
+    console.error(`could not read ${base}..${head} with git: ${String(e?.message ?? e).split("\n")[0]}`);
+    process.exit(2);
+  }
   const errors = authorErrors(commits);
   for (const e of errors) console.error(e);
   if (errors.length > 0) {

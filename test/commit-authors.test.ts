@@ -74,9 +74,10 @@ describe("the commit author check", () => {
   it("reads a range whose whole log is past Node's default 1 MiB buffer, every commit of it", () => {
     const dir = mkdtempSync(join(tmpdir(), "wim-authors-"));
     try {
-      // Node's own default maxBuffer, so a single `git log` of the range fails here as it did in CI.
+      // Node's own default maxBuffer (1 MiB) unless a test passes one, so a single `git log` of the
+      // range fails here as it did in CI. An undefined maxBuffer would mean no limit at all.
       const opts: ExecFileSyncOptionsWithStringEncoding = { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } };
-      const git = (args: string[], input?: string) => execFileSync("git", args, { ...opts, input });
+      const git = (args: string[], input?: string, maxBuffer = 1024 * 1024) => execFileSync("git", args, { ...opts, input, maxBuffer });
       git(["init", "-q"]);
       // 2.5 batches of commits with 8 KiB messages, about 2.1 MiB of log, written by one fast-import.
       const count = Math.floor(BATCH * 2.5);
@@ -95,6 +96,15 @@ describe("the commit author check", () => {
       expect(commits.map((c) => c.message.split("\n")[0])).toEqual(Array.from({ length: count }, (_, i) => `c${count - i}`));
       expect(commits.every((c) => c.message.includes(body))).toBe(true);
       expect(authorErrors(commits)).toEqual([`${commits[count - 1].sha.slice(0, 7)}: a Co-authored-by trailer names a personal address at ${ORG_DOMAIN}`]);
+
+      // A batch whose messages outgrow the buffer (100 commits of 8 KiB against 64 KiB) is read
+      // again in halves until each call fits, with the same commits in the same order.
+      const calls: string[][] = [];
+      const small = readCommits(base, "main", (args) => (calls.push(args), git(args, undefined, 64 * 1024)));
+      expect(small).toEqual(commits);
+      expect(calls.filter((a) => a[0] === "log").length).toBeGreaterThan(Math.ceil(count / BATCH));
+      // One commit past the buffer cannot be split, so the error reaches the caller.
+      expect(() => readCommits(base, "main", (args) => git(args, undefined, 4 * 1024))).toThrow(expect.objectContaining({ code: "ENOBUFS" }));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

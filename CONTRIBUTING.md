@@ -92,15 +92,15 @@ claude plugin test plugins/claude-code                             # the plugin'
 claude plugin validate --strict plugins/claude-code                # the manifest, and the directory checks
 docker build --file packages/relay-node/Dockerfile --tag wim-relay:ci .
 node .github/scripts/check-versions.mjs                            # every version string agrees, and the plugin pin
-node .github/scripts/commit-authors.mjs "origin/$BASE" HEAD        # no personal organization address on a commit
+node .github/scripts/commit-authors.mjs "origin/${BASE:-main}" HEAD # no personal organization address on a commit
 ./mcp-publisher validate server.json                               # the MCP Registry entry (below)
 ```
 
 `check-versions.mjs` reads the release tags with git, so run it in a clone with the tags
 (`git fetch --tags`), not a shallow one. `commit-authors.mjs` reads the commits the pull request
-brings, as CI does: `$BASE` is the branch it targets (`main` for most, a release branch for some;
-`gh pr view --json baseRefName -q .baseRefName` prints it), and `origin` must be this repository,
-fetched.
+brings, as CI does, so for a pull request into a branch other than `main` (a release branch), set
+`BASE` to that branch first (`BASE=$(gh pr view --json baseRefName -q .baseRefName)`); unset, it
+is `main`. `origin` must be this repository, fetched.
 
 `mcp-publisher` is not an npm dependency. Download the release that `ci.yml`'s `server-json` job
 pins, checked against the same SHA-256 (`MCP_PUBLISHER_VERSION` and `MCP_PUBLISHER_SHA256` there;
