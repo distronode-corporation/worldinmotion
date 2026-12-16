@@ -2,10 +2,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { allowed, authorErrors, BATCH, ORG_DOMAIN, readCommits, SHARED_ADDRESS } from "../.github/scripts/commit-authors.mjs";
 
@@ -105,6 +106,35 @@ describe("the commit author check", () => {
       expect(calls.filter((a) => a[0] === "log").length).toBeGreaterThan(Math.ceil(count / BATCH));
       // One commit past the buffer cannot be split, so the error reaches the caller.
       expect(() => readCommits(base, "main", (args) => git(args, undefined, 4 * 1024))).toThrow(expect.objectContaining({ code: "ENOBUFS" }));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // 64 MiB of message is written and read here, so it gets more than the default 5 s.
+  it("as a command, exits 2 when git cannot be read, without printing what git returned", { timeout: 60_000 }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "wim-authors-"));
+    try {
+      const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+      const git = (args: string[], input?: string) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env, input, maxBuffer: 1024 * 1024 });
+      const script = fileURLToPath(new URL("../.github/scripts/commit-authors.mjs", import.meta.url));
+      const run = (base: string) => spawnSync(process.execPath, [script, base, "main"], { cwd: dir, encoding: "utf8", env });
+      git(["init", "-q"]);
+      // One commit whose message alone is past the command's 64 MiB buffer, so no batch can hold
+      // it; the address and the message start are what an uncaught error would print.
+      const address = "leak-marker@example.org";
+      const message = `leak-marker subject\n\n${"x".repeat(65 * 1024 * 1024)}\n`;
+      git(["fast-import", "--quiet"], `commit refs/heads/main\nmark :1\nauthor a <${SHARED_ADDRESS}> 0 +0000\ncommitter c <noreply@github.com> 0 +0000\ndata 5\nbase\n\ncommit refs/heads/main\nmark :2\nauthor a <${address}> 1 +0000\ncommitter c <noreply@github.com> 1 +0000\ndata ${Buffer.byteLength(message)}\n${message}from :1\n\n`);
+      const big = run("main~1");
+      expect(big.status).toBe(2);
+      expect(big.stdout).toBe("");
+      expect(big.stderr).toBe("could not read main~1..main with git: spawnSync git ENOBUFS\n");
+      expect(big.stderr).not.toContain(address);
+      expect(big.stderr).not.toContain("leak-marker subject");
+      // A base git does not know fails the same way, on one line of ours after git's own.
+      const unknown = run("no-such-ref");
+      expect(unknown.status).toBe(2);
+      expect(unknown.stderr.trimEnd().split("\n").at(-1)).toBe("could not read no-such-ref..main with git: Command failed: git rev-list no-such-ref..main");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
