@@ -50,6 +50,10 @@ function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; re
   let pingStatus: number | Error = 200;
   let beatStatus: number | Error = 200;
   let promHang = false;
+  // Resolved when a poll enters the hung fetch, so a test waits for that event, not for a count
+  // of event-loop turns: the pass reads its state directory first, real file work whose time no
+  // count of turns bounds on a loaded runner.
+  let hung: () => void = () => undefined;
   const fetched: string[] = [];
   const beats: RequestInit[] = [];
   const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -59,7 +63,10 @@ function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; re
       if (beatStatus instanceof Error) throw beatStatus;
       return new Response("", { status: beatStatus });
     }
-    if (promHang) return new Promise<Response>(() => undefined);
+    if (promHang) {
+      hung();
+      return new Promise<Response>(() => undefined);
+    }
     if (String(url) === PING) {
       if (pingStatus instanceof Error) throw pingStatus;
       return new Response("", { status: pingStatus });
@@ -133,7 +140,11 @@ function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; re
     fetched,
     beats,
     beat: (s: number | Error) => void (beatStatus = s),
-    hangProm: () => void (promHang = true),
+    /** Every Prometheus poll from now on hangs; the promise resolves once one is stuck in it. */
+    hangProm: (): Promise<void> => {
+      promHang = true;
+      return new Promise<void>((r) => (hung = r));
+    },
     fire: (f: Fire[]) => void (firing = f),
     failProm: (e: number | Error | undefined) => void (promError = e),
     ping: (s: number | Error) => void (pingStatus = s),
@@ -1912,10 +1923,10 @@ describe("Watcher: the heartbeat push", () => {
 
   it("stops when a pass hangs: it is sent from the pass itself", async () => {
     const h = harness({ config: beatConfig });
-    h.hangProm();
+    const stuck = h.hangProm();
     void h.w.tick();
-    // Wait (bounded) until the pass is stuck in its poll, then let it sit there a while longer.
-    for (let i = 0; i < 1000 && h.fetched.length === 0; i++) await new Promise((r) => setImmediate(r));
+    // Wait until the pass is stuck in its poll, then let it sit there a while longer.
+    await stuck;
     for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
     expect(h.fetched).toEqual([PROM]);
     expect(h.beats).toHaveLength(0);

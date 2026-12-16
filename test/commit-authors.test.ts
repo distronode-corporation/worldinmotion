@@ -1,0 +1,73 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { allowed, authorErrors, ORG_DOMAIN, readCommits, SHARED_ADDRESS } from "../.github/scripts/commit-authors.mjs";
+
+// A personal address at the organization's domain, assembled here so that no such address is
+// written out in the repository's text.
+const PERSONAL = `person@${ORG_DOMAIN}`;
+
+const commit = (o: Partial<{ sha: string; authorEmail: string; committerEmail: string; message: string }>) => ({
+  sha: "0123456789abcdef0123456789abcdef01234567",
+  authorEmail: SHARED_ADDRESS,
+  committerEmail: "noreply@github.com",
+  message: "subject\n",
+  ...o,
+});
+
+describe("the commit author check", () => {
+  it("allows the shared address, noreply addresses and outside contributors", () => {
+    for (const e of [SHARED_ADDRESS, SHARED_ADDRESS.toUpperCase(), "noreply@github.com", "1234+someone@users.noreply.github.com", "noreply@anthropic.com", "someone@example.org", `x@${ORG_DOMAIN}.example`]) expect(allowed(e), e).toBe(true);
+    for (const e of [PERSONAL, ` ${PERSONAL.toUpperCase()} `]) expect(allowed(e), e).toBe(false);
+  });
+
+  it("names the commit and the field for a personal org address, never the address itself", () => {
+    const errors = authorErrors([
+      commit({}),
+      commit({ sha: "aaaaaaa" + "0".repeat(33), authorEmail: PERSONAL }),
+      commit({ sha: "bbbbbbb" + "0".repeat(33), committerEmail: PERSONAL }),
+      commit({ sha: "ccccccc" + "0".repeat(33), message: `s\n\nCo-authored-by: Claude <noreply@anthropic.com>\nco-authored-by: P <${PERSONAL}>\n` }),
+    ]);
+    expect(errors).toEqual([
+      `aaaaaaa: its author is a personal address at ${ORG_DOMAIN}`,
+      `bbbbbbb: its committer is a personal address at ${ORG_DOMAIN}`,
+      `ccccccc: a Co-authored-by trailer names a personal address at ${ORG_DOMAIN}`,
+    ]);
+    expect(errors.join("\n")).not.toContain("person@");
+  });
+
+  it("reads each commit's addresses and whole message from git", () => {
+    const dir = mkdtempSync(join(tmpdir(), "wim-authors-"));
+    try {
+      const git = (args: string[], env: Record<string, string> = {}) =>
+        execFileSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", ...env } });
+      const as = (name: string, email: string) => ({ GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: "c", GIT_COMMITTER_EMAIL: "noreply@github.com" });
+      git(["init", "-q"]);
+      writeFileSync(join(dir, "f"), "1");
+      git(["add", "f"]);
+      git(["commit", "-q", "-m", "base"], as("a", SHARED_ADDRESS));
+      const base = git(["rev-parse", "HEAD"]).trim();
+      writeFileSync(join(dir, "f"), "2");
+      git(["commit", "-q", "-am", `one\n\nCo-authored-by: P <${PERSONAL}>`], as("p", PERSONAL));
+      writeFileSync(join(dir, "f"), "3");
+      // A message holding the unit and record separators (and a newline after them) cannot shift a
+      // field: the trailer after them is still read, and still refused.
+      const hostile = `two\u001f\u001e\n\nCo-authored-by: P <${PERSONAL}>`;
+      git(["commit", "-q", "-am", hostile], as("a", SHARED_ADDRESS));
+      const commits = readCommits(base, "HEAD", (args) => git(args));
+      expect(commits.map((c) => [c.authorEmail, c.committerEmail, c.message.trim()])).toEqual([
+        [SHARED_ADDRESS, "noreply@github.com", hostile],
+        [PERSONAL, "noreply@github.com", `one\n\nCo-authored-by: P <${PERSONAL}>`],
+      ]);
+      expect(authorErrors(commits)).toHaveLength(3);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -21,6 +21,8 @@ name: CI
 #   versions           every version string in the repository agrees, and the marketplace
 #                      pins the plugin to the latest release.
 #   server-json        the MCP Registry entry, checked by the registry's own publisher CLI.
+#   commit-authors     on a pull request only: no commit it brings carries a personal address
+#                      at the organization's domain (.github/scripts/commit-authors.mjs).
 # The supply-chain checks on pull requests and on the workflows themselves
 # (dependency-review, zizmor) are in supply-chain.yml.
 #
@@ -308,6 +310,31 @@ jobs:
 
       - name: every version string agrees
         run: node .github/scripts/check-versions.mjs
+
+  # A squash merge makes every distinct author on the pull request a Co-authored-by of the commit
+  # on main, so a personal address that reached a branch (a squash-merged pull request opened from a
+  # personal account, say) would land in main's public history with it. Pull requests only: a push
+  # to main, a merge-queue run and a release have no base to compare against here.
+  commit-authors:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: no personal organization address on any commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/commit-authors.mjs "$BASE_SHA" "$HEAD_SHA"
 
   # server.json, checked by the MCP Registry's own publisher CLI (schema and semantic rules), the
   # entry release.yml's registry job publishes. The binary is the upstream release checked against

@@ -190,7 +190,12 @@ describe("the Windows hold-open wrapper (#324)", () => {
   });
 
   // The real Windows PowerShell 5.1 (windows-2025 ships it) running the real encoded script.
-  it.runIf(process.platform === "win32")("on Windows, carries every argument exactly, keeps the exit code, and waits for Enter", () => {
+  // Its pass condition is what the run printed and wrote, never how long it took: spawnSync blocks
+  // this worker, so a per-test limit could never stop a hang here, only fail a correct run after the
+  // fact when the runner stalls (it once took 53.8 s while every file running beside it slowed too).
+  // Nothing in it can wait forever: Enter arrives on stdin and then stdin ends, and the fake client
+  // exits at once; a real hang would still end at the job's own time limit.
+  it.runIf(process.platform === "win32")("on Windows, carries every argument exactly, keeps the exit code, and waits for Enter", { timeout: 0 }, () => {
     const dir = mkdtempSync(join(tmpdir(), "wim-winhold-"));
     mkdirSync(join(dir, "dist"));
     const out = join(dir, "argv.json");
