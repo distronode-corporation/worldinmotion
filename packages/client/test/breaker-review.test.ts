@@ -360,7 +360,12 @@ describe("F9: a `pause` that fails to send is never sent again", () => {
       }
       return post(...args);
     };
-    for (const t of ["1", "2", "3"]) await a.send("b@two", t);
+    const said: string[] = [];
+    (b as unknown as { log: (l: string) => void }).log = (l) => void said.push(l);
+    for (const t of ["1", "2"]) await a.send("b@two", t);
+    // Only a hold after the failure sends the pause again, so the next message waits for the failure.
+    await until(() => said.some((l) => l.startsWith("wim: no pause sent to a@one")), 10_000, "the first pause that could not be sent");
+    await a.send("b@two", "3");
     await until(async () => (await b.held.list()).length === 2);
     // Waited for, not slept on: a slow runner (Windows CI) takes longer than a fixed half second.
     await until(async () => (await pausedByCount(a)) === 1, 10_000, "a@one learned of the pause from the second hold");

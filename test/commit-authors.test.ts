@@ -14,6 +14,9 @@ import { allowed, authorErrors, BATCH, ORG_DOMAIN, readCommits, SHARED_ADDRESS }
 // written out in the repository's text.
 const PERSONAL = `person@${ORG_DOMAIN}`;
 
+// Windows can still hold a file of a temporary repository for a moment after git exits (EPERM).
+const REMOVE = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
+
 const commit = (o: Partial<{ sha: string; authorEmail: string; committerEmail: string; message: string }>) => ({
   sha: "0123456789abcdef0123456789abcdef01234567",
   authorEmail: SHARED_ADDRESS,
@@ -68,7 +71,7 @@ describe("the commit author check", () => {
       ]);
       expect(authorErrors(commits)).toHaveLength(3);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, REMOVE);
     }
   });
 
@@ -107,7 +110,7 @@ describe("the commit author check", () => {
       // One commit past the buffer cannot be split, so the error reaches the caller.
       expect(() => readCommits(base, "main", (args) => git(args, undefined, 4 * 1024))).toThrow(expect.objectContaining({ code: "ENOBUFS" }));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, REMOVE);
     }
   });
 
@@ -136,7 +139,7 @@ describe("the commit author check", () => {
       expect(unknown.status).toBe(2);
       expect(unknown.stderr.trimEnd().split("\n").at(-1)).toBe("could not read no-such-ref..main with git: Command failed: git rev-list no-such-ref..main");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, REMOVE);
     }
   });
 });
