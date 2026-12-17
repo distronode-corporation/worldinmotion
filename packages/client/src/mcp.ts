@@ -765,9 +765,9 @@ export class WimMcp {
   /**
    * Asks the person, in the agent's client and never through the model (MCP elicitation), whether to
    * approve held items that no mark file approves (held assignments). The op that leads here only
-   * asks: it decides nothing itself. Long items are asked about in more than one form, and the first
-   * that is not a yes ends it. Returns the ids approved: those of each yes, but any that changed or
-   * went while the person was reading.
+   * asks: it decides nothing itself. The items are grouped into as many forms as their text needs,
+   * each item whole in one, and the first that is not a yes, or that cannot be shown, ends it. Returns
+   * the ids approved: those of each yes, but any that changed or went while the person was reading.
    */
   private async confirmHeld(s: MeshSession, ids: readonly string[]): Promise<string[]> {
     if (s.signed) throw new ClientError(`${NEEDS_SIGNER}. ${ASSIGNMENT_WHERE(ids[0]!)}`, "needs_signer");
@@ -777,13 +777,18 @@ export class WimMcp {
     const approved: string[] = [];
     for (const form of forms(items)) {
       const n = form.items.length;
-      const answer = await this.server.elicitInput(
+      const asked = this.server.elicitInput(
         {
           message: `Approve ${n === 1 ? "this held item" : `these ${n} held items`} for this session? It does not ask you before it acts, so what you approve is carried out with nobody watching.\n${form.text}`,
           requestedSchema: { type: "object", properties: { approve: { type: "boolean", title: "Approve", default: false } }, required: ["approve"] },
         },
         { timeout: CONFIRM_MS },
       );
+      // What an earlier form approved is done: a later one that fails takes nothing back.
+      const answer = await asked.catch((e: unknown) => {
+        if (approved.length === 0) throw e;
+        return { action: "cancel" as const, content: undefined };
+      });
       if (answer.action !== "accept" || answer.content?.["approve"] !== true) break;
       for (const shown of form.items) if (await s.approveShown(shown)) approved.push(shown.id);
     }

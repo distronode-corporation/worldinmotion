@@ -1269,8 +1269,10 @@ derived text, and sessions whose agent does ask are treated as before.
   extension say where it is approved instead. The client keeps its own record, in memory, of which
   tasks it holds for this reason, so an edit to the held file, or to this device's id or policy in
   `mesh.json`, does not release one while the session runs. A restart forgets which of them were
-  held only because the mode was not known, so those wait for the person too. Where no client runs, `wim held` leaves its
-  approval of any task from a trusted device to that session, which takes it only if its agent asks.
+  held only because the mode was not known, so those wait for the person too. A trusted device's task
+  that is held for another reason (the policy then, or the breaker) in a session that is not running
+  can be approved with `wim held`, which leaves the approval to that session: it takes the task only
+  if its agent asks, and otherwise holds it for the person as here.
   Refusing works everywhere, since it
   delivers nothing.
 - *What it does not cover.* It is the client's rule, and a process of the same OS user is the

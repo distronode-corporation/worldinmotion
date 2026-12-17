@@ -319,6 +319,19 @@ describe("the Claude Code plugin's server", () => {
     expect(await heldIds(s)).toEqual([held]);
   });
 
+  it("does not deliver a task the person marked to refuse before the mode was known", async () => {
+    let asks: boolean | undefined;
+    const { bot, send } = await pair(() => asks);
+    const id = await send("deploy it", "task");
+    await fs.writeFile(join(bot.files.heldDir, `${id}.refuse`), "");
+    asks = true;
+    await bot.asksKnown();
+    expect(await items(bot)).toEqual([]);
+    await pass(bot);
+    await until(async () => (await heldIds(bot)).length === 0);
+    expect(await items(bot)).toEqual([]);
+  });
+
   it("delivers a task whose hold was being written when the first mode was reported", async () => {
     let asks: boolean | undefined;
     const { bot, send } = await pair(() => asks);
@@ -407,6 +420,22 @@ describe("the Claude Code plugin's server", () => {
     // The second form was not a yes, so nothing in it is approved.
     expect(asked).toHaveLength(2);
     expect((await heldIds(s)).sort()).toEqual(ids.slice(1).sort());
+  });
+
+  it("keeps what one form approved when the next cannot be shown", async () => {
+    let n = 0;
+    const { s, op, task } = await served(() => {
+      if (++n === 2) throw new Error("the form went away");
+      return { action: "accept", content: { approve: true } };
+    });
+    await op("hello", { claudeSessionId: "c", mode: "bypassPermissions" });
+    const ids = [await task("a".repeat(CONFIRM_TEXT)), await task("b".repeat(CONFIRM_TEXT))];
+    expect((await op("confirm", { ids })).json).toEqual({ approved: [ids[0]] });
+    expect(await heldIds(s)).toEqual([ids[1]]);
+    // With nothing approved yet, the failure is the answer.
+    n = 1;
+    expect((await op("confirm", { ids: [ids[1]] })).text).toContain("the form went away");
+    expect(await heldIds(s)).toEqual([ids[1]]);
   });
 
   it("shows that a session that keeps no text has none to show", async () => {

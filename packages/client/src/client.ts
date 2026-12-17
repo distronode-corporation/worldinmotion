@@ -1998,17 +1998,19 @@ export class MeshSession extends EventEmitter {
   /**
    * The agent's host said for the first time whether it asks. If it does, the tasks held only
    * because that was not known yet are delivered, each within the breaker's limits and counted, as a
-   * review's are (reviewHeld); what they leave, or a paused device's, waits for the person.
+   * review's are (reviewHeld). What they leave, what a paused device sent (or one whose cool-down
+   * ended but was not released yet) and what the person marked to refuse is not delivered here.
    */
   asksKnown(): Promise<void> {
     return this.onQueue(async () => {
       const early = [...this.assignments].filter(([, unknown]) => unknown).map(([id]) => id);
       for (const id of early) this.assignments.set(id, false);
       if (this.o.asks?.() !== true) return;
-      const paused = new Set(this.breaker.pauses().map((p) => p.peer));
+      const paused = new Set(this.breaker.kept().map((p) => p.peer));
+      const marks = new Set(await listDir(this.files.heldDir));
       for (const id of early) {
         const item = await this.held.get(id);
-        if (item === undefined || paused.has(item.device) || this.breaker.headroom(item.device) === 0) continue;
+        if (item === undefined || marks.has(`${id}.refuse`) || paused.has(item.device) || this.breaker.headroom(item.device) === 0) continue;
         this.breaker.count(item.device, Number(await this.decideEach(id, "approve", "person")));
         this.countsChanged = true;
       }
@@ -2697,6 +2699,7 @@ export class MeshSession extends EventEmitter {
       if (item.reason !== "assignment") {
         const { pause: _pause, ...rest } = item;
         await this.held.add({ ...rest, reason: "assignment" });
+        // Marked before the mode is known (or while the session was stopped): taken once it is one that asks.
         this.assignments.set(id, this.o.asks?.() === undefined);
       }
       throw new ClientError(ASSIGNMENT_WHERE(id), "person_only");

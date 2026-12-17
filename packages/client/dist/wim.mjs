@@ -102288,17 +102288,19 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /**
    * The agent's host said for the first time whether it asks. If it does, the tasks held only
    * because that was not known yet are delivered, each within the breaker's limits and counted, as a
-   * review's are (reviewHeld); what they leave, or a paused device's, waits for the person.
+   * review's are (reviewHeld). What they leave, what a paused device sent (or one whose cool-down
+   * ended but was not released yet) and what the person marked to refuse is not delivered here.
    */
   asksKnown() {
     return this.onQueue(async () => {
       const early = [...this.assignments].filter(([, unknown2]) => unknown2).map(([id3]) => id3);
       for (const id3 of early) this.assignments.set(id3, false);
       if (this.o.asks?.() !== true) return;
-      const paused = new Set(this.breaker.pauses().map((p3) => p3.peer));
+      const paused = new Set(this.breaker.kept().map((p3) => p3.peer));
+      const marks = new Set(await listDir(this.files.heldDir));
       for (const id3 of early) {
         const item = await this.held.get(id3);
-        if (item === void 0 || paused.has(item.device) || this.breaker.headroom(item.device) === 0) continue;
+        if (item === void 0 || marks.has(`${id3}.refuse`) || paused.has(item.device) || this.breaker.headroom(item.device) === 0) continue;
         this.breaker.count(item.device, Number(await this.decideEach(id3, "approve", "person")));
         this.countsChanged = true;
       }
@@ -138104,9 +138106,9 @@ var WimMcp = class {
   /**
    * Asks the person, in the agent's client and never through the model (MCP elicitation), whether to
    * approve held items that no mark file approves (held assignments). The op that leads here only
-   * asks: it decides nothing itself. Long items are asked about in more than one form, and the first
-   * that is not a yes ends it. Returns the ids approved: those of each yes, but any that changed or
-   * went while the person was reading.
+   * asks: it decides nothing itself. The items are grouped into as many forms as their text needs,
+   * each item whole in one, and the first that is not a yes, or that cannot be shown, ends it. Returns
+   * the ids approved: those of each yes, but any that changed or went while the person was reading.
    */
   async confirmHeld(s3, ids) {
     if (s3.signed) throw new ClientError(`${NEEDS_SIGNER}. ${ASSIGNMENT_WHERE(ids[0])}`, "needs_signer");
@@ -138116,7 +138118,7 @@ var WimMcp = class {
     const approved = [];
     for (const form of forms(items)) {
       const n3 = form.items.length;
-      const answer = await this.server.elicitInput(
+      const asked = this.server.elicitInput(
         {
           message: `Approve ${n3 === 1 ? "this held item" : `these ${n3} held items`} for this session? It does not ask you before it acts, so what you approve is carried out with nobody watching.
 ${form.text}`,
@@ -138124,6 +138126,10 @@ ${form.text}`,
         },
         { timeout: CONFIRM_MS }
       );
+      const answer = await asked.catch((e6) => {
+        if (approved.length === 0) throw e6;
+        return { action: "cancel", content: void 0 };
+      });
       if (answer.action !== "accept" || answer.content?.["approve"] !== true) break;
       for (const shown3 of form.items) if (await s3.approveShown(shown3)) approved.push(shown3.id);
     }
