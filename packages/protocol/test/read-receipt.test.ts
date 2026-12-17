@@ -30,7 +30,7 @@ describe("read receipts", () => {
 
   it("an older relay refuses one as malformed, so it is sent only to a relay that lists the feature", () => {
     expect(v010.parseClientFrame(JSON.stringify(read))).toEqual({ ok: false, reason: "malformed" });
-    expect(RELAY_FEATURES).toEqual(["read"]);
+    expect(RELAY_FEATURES).toEqual(["read", "blobSize"]);
   });
 
   it("ready lists the relay's features; an older client keeps the key as an unknown one", () => {

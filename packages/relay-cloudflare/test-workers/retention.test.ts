@@ -53,7 +53,7 @@ describe("room history retention", () => {
     expect(due).toBe(at + LIMITS.queueLifetimeMs);
   });
 
-  it("schedules an untold expiry notice to lapse 72 hours after it last changed", async () => {
+  it("schedules nothing for an untold expiry notice, which waits for its session", async () => {
     const mesh = meshId();
     const at = Date.now();
     const due = await runInDurableObject(meshStub(mesh), (_o, state) => {
@@ -65,7 +65,7 @@ describe("room history retention", () => {
       state.storage.sql.exec("DELETE FROM expiry_notices");
       return d;
     });
-    expect(due).toBe(at + RETENTION_MS);
+    expect(due).toBeUndefined();
   });
 
   it("trims history to a byte cap in one statement, and sums the chunk bytes a sweep deletes, in the Durable Object's SQLite", async () => {

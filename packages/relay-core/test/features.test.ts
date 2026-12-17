@@ -516,6 +516,65 @@ describe.each(KINDS)("blobs (%s store)", (kind) => {
     expect(b.frame(put(ulid()))).toEqual([refused]);
   });
 
+  /** A 3-chunk upload's frames, and its ciphertext bytes. */
+  const big = () => {
+    const b = sealBlob(new Uint8Array(2 * LIMITS.blobChunkBytes + 1000).fill(5));
+    const frames = b.chunks.map((c) => ({ t: "blob.put", blob: b.blob, index: c.index, last: c.last, n: c.n, data: c.data }));
+    const sizes = b.chunks.map((c) => Math.floor((c.data.length * 3) / 4));
+    return { blob: b.blob, frames, sizes, size: sizes.reduce((n, x) => n + x, 0) };
+  };
+
+  it("refuses an upload that says its size on the first chunk when the whole would not fit, spending nothing", () => {
+    const up = big();
+    for (const limits of [{ blobBytesPerMeshPerDay: up.size - 1 }, { blobBytesPerDevicePerDay: up.size - 1 }, { blobBytesPerMesh: up.size - 1 }]) {
+      const { h, a } = trio(kind, { limits });
+      for (let i = 0; i < 3; i++) expect(a.frame({ ...up.frames[0]!, size: up.size })[0]).toMatchObject({ code: "blob_quota", ref: "blob.put" });
+      expect(h.store.blobBytes()).toBe(0);
+      // The allowance is whole: what does fit is stored.
+      expect(a.frame(up.frames[0])[0]!["t"]).toBe("blob.stored");
+      expect(a.frame(up.frames[1])[0]!["t"]).toBe("blob.stored");
+    }
+    const { a } = trio(kind, { limits: { blobBytesPerMeshPerDay: up.size } });
+    expect(a.frame({ ...up.frames[0]!, size: up.size })[0]!["t"]).toBe("blob.stored");
+    for (const f of up.frames.slice(1)) expect(a.frame(f)[0]!["t"]).toBe("blob.stored");
+  });
+
+  it("takes back an upload refused part way: its chunks go and both daily allowances are whole again", () => {
+    const up = big();
+    const { h, a, b } = trio(kind, { limits: { blobBytesPerMeshPerDay: up.size - 1 } });
+    // Without a size (an older client), the third chunk is the one that does not fit.
+    expect(up.frames.map((f) => a.frame(f)[0]!["t"])).toEqual(["blob.stored", "blob.stored", "error"]);
+    expect(h.store.blobBytes()).toBe(0);
+    expect(b.frame({ t: "blob.get", blob: up.blob, index: 0 })[0]!["code"]).toBe("blob_missing");
+    expect(h.store.getBucket("blob:mesh")!.tokens).toBe(up.size - 1);
+    expect(h.store.getBucket(`blob:${a.d.id}`)!.tokens).toBe(LIMITS.blobBytesPerDevicePerDay);
+    // Another device can use what came back.
+    const other = big();
+    expect(b.frame(other.frames[0])[0]!["t"]).toBe("blob.stored");
+  });
+
+  it("gives a device back at most its daily allowance a day", () => {
+    const up = big();
+    const two = up.sizes[0]! + up.sizes[1]!;
+    // Two full chunks fit a day and the third never does.
+    const { h, a } = trio(kind, { limits: { blobBytesPerDevicePerDay: two } });
+    expect(up.frames.map((f) => a.frame(f)[0]!["t"])).toEqual(["blob.stored", "blob.stored", "error"]);
+    const again = big();
+    expect(again.frames.map((f) => a.frame(f)[0]!["t"])).toEqual(["blob.stored", "blob.stored", "error"]);
+    // What it gets back is spent, so the second upload stays counted, though its chunks are gone.
+    expect(h.store.blobBytes()).toBe(0);
+    expect(a.frame(big().frames[0])[0]!["code"]).toBe("blob_quota");
+    h.now += DAY;
+    expect(a.frame(big().frames[0])[0]!["t"]).toBe("blob.stored");
+  });
+
+  it("leaves a complete blob alone when a chunk of it put again is refused", () => {
+    const { h, a } = trio(kind, { limits: { blobBytesPerDevicePerDay: Math.floor((chunk.data.length * 3) / 4) } });
+    a.frame(put());
+    expect(a.frame(put())[0]!["code"]).toBe("blob_quota");
+    expect(h.store.getChunk(sealed.blob, 0)).toBeDefined();
+  });
+
   it("sums the mesh's stored bytes once, then keeps the total as chunks are stored, replaced, expire or go", () => {
     const bytes = Math.floor((chunk.data.length * 3) / 4);
     const w = world(kind, ["laptop", "phone"], { limits: { blobBytesPerMesh: bytes * 3 } });

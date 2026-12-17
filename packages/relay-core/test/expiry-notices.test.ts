@@ -5,11 +5,10 @@
 // Notices of queued items that expired unread (SPEC section 7): the sender is told which of its
 // messages went unread by whom, the recipient on its return how many items from whom it missed.
 // Rows are keyed by device and session name, since the relay forgets an abandoned session's sid
-// once its queue is empty, and kept for the 72-hour retention. The harness clock is wound by hand.
+// once its queue is empty, and kept until told, up to a cap per device. The harness clock is wound by hand.
 
 import { EXPIRED_IDS_MAX, LIMITS, utf8 } from "@worldinmotion/protocol";
 import { describe, expect, it } from "vitest";
-import { RETENTION_MS } from "../src/index.ts";
 import { Client, KINDS, publish, world } from "./helpers.ts";
 
 const DAY = LIMITS.queueLifetimeMs;
@@ -124,41 +123,45 @@ describe.each(KINDS)("expiry notices (%s store)", (kind) => {
     expect(notice!["count"]).toBe(60);
   });
 
-  it("lapses an untold row 72 hours after it last changed, and never sends one past that", () => {
+  it("keeps an untold row until its session is back, however long that takes", () => {
     const { h, a, b } = pair(kind);
     h.drop(b.conn);
+    const first = h.now;
     a.send([b.address]);
     h.advance(DAY);
-    expect(h.store.expiriesFor(b.d.id, "reviewer")).toHaveLength(1);
-    h.advance(RETENTION_MS - 1);
-    expect(h.store.expiriesFor(b.d.id, "reviewer")).toHaveLength(1);
-    // Past the retention with no sweep yet: the ready drops the row instead of sending it.
-    h.now += 1;
+    h.advance(60 * DAY);
     const back = new Client(h, b.d, "reviewer");
-    expect(back.connect().filter((f) => f["t"] === "notice")).toEqual([]);
+    expect(back.connect().filter((f) => f["t"] === "notice")).toEqual([{ t: "notice", kind: "expired", role: "recipient", from: a.address, count: 1, first, last: first }]);
+    // Told once, and gone.
+    h.drop(back.conn);
     expect(h.store.expiriesFor(b.d.id, "reviewer")).toEqual([]);
   });
 
-  it("starts a lapsed row over when a sweep comes late, rather than reviving its old items", () => {
+  it("merges a later expiry into a row that has waited for weeks", () => {
     const { h, a, b } = pair(kind);
     h.drop(b.conn);
+    const first = h.now;
     a.send([b.address]);
-    h.advance(DAY);
-    // Queued before the next sweep, which comes only after the first row lapsed (a relay that was down).
-    const later = h.now;
+    h.now += 30 * DAY;
+    const second = h.now;
     a.send([b.address]);
-    h.now += RETENTION_MS;
     h.relay.tick(h.now);
-    expect(h.store.expiriesFor(b.d.id, "reviewer")).toMatchObject([{ role: "recipient", count: 1, first: later, last: later }]);
+    h.advance(DAY);
+    expect(h.store.expiriesFor(b.d.id, "reviewer")).toMatchObject([{ role: "recipient", count: 2, first, last: second }]);
   });
 
-  it("prunes a lapsed row in the sweep", () => {
-    const { h, a, b } = pair(kind);
+  it("keeps at most the capped number of rows per device, the ones that changed last", () => {
+    const { h, a, b, root } = pair(kind, { expiryNoticesPerDevice: 2 });
     h.drop(b.conn);
-    a.send([b.address]);
-    h.advance(DAY);
-    h.advance(RETENTION_MS);
-    expect(h.store.expiriesFor(b.d.id, "reviewer")).toEqual([]);
+    const third = new Client(h, a.d, "third");
+    third.connect();
+    for (const from of [a, root, third]) {
+      from.send([b.address]);
+      h.now += 1000;
+    }
+    h.advance(DAY - 3000);
+    for (let i = 0; i < 3; i++) h.advance(1000);
+    expect(h.store.expiriesFor(b.d.id, "reviewer").map((r) => r.peer).sort()).toEqual([root.address, third.address].sort());
   });
 
   it("holds a notice for a sender that ended until a new session takes its name", () => {

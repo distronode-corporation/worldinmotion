@@ -42,13 +42,16 @@ export type FileInfo = z.infer<typeof fileSchema>;
 /** One encrypted chunk, as carried by `blob.put` and `blob.chunk`. */
 export type BlobChunk = { index: number; last: boolean; n: string; data: string };
 
+/** The authentication tag each chunk's ciphertext carries beyond its plaintext. */
+export const BLOB_TAG_BYTES = 16;
+
 export const blobChunkFields = {
   blob: ulidSchema,
   index: z.int().min(0).max(LIMITS.blobMaxChunks - 1),
   last: z.boolean(),
   n: b64uBytes(24),
   // A chunk's ciphertext: up to 256 KiB plus the 16-byte tag.
-  data: b64uRange(16, LIMITS.blobChunkBytes + 16),
+  data: b64uRange(BLOB_TAG_BYTES, LIMITS.blobChunkBytes + BLOB_TAG_BYTES),
 };
 
 const chunkSchema = z.strictObject({

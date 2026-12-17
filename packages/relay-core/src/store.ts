@@ -221,8 +221,8 @@ export interface MeshStore {
   deleteExpiry(device: string, name: string, role: ExpiryRow["role"], peer: string): void;
   /** Deletes every row whose target is on `device` (a revocation). */
   dropExpiriesOf(device: string): void;
-  /** Deletes rows last changed at or before `before`. */
-  pruneExpiries(before: number): void;
+  /** Keeps the `keep` rows for `device` that changed last (of one time, the newer rows), and deletes the rest. */
+  trimExpiries(device: string, keep: number): void;
 
   getBucket(bkey: string): BucketRow | undefined;
   putBucket(row: BucketRow): void;
@@ -292,6 +292,11 @@ export interface MeshStore {
   blobBytes(): number;
   /** Deletes chunks stored at or before `before`, and returns how many bytes they held. */
   pruneChunks(before: number): number;
+  /**
+   * Deletes the chunks `device` stored of a blob that has no `last` chunk yet, and returns how many
+   * bytes they held. A blob with its `last` chunk may be announced already, so it stays.
+   */
+  dropPartialBlob(blob: string, device: string): number;
   dropChunksFrom(device: string): void;
 
   /** The newest peer card (a sealed send frame as JSON) per session, replacing any older one. */

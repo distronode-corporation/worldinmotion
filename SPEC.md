@@ -44,11 +44,16 @@ it forgot before has no binding.
 Version note, unreleased: section 7 adds expiry notices: when queued items expire unread, the
 relay keeps a `notice { kind: "expired" }` for the sender session (the ids, the recipient, how
 many, their size and queue times) and one for the recipient session (the sender, how many, queue
-times), by device and session name for up to 72 hours, and sends each at once or after that
+times), by device and session name until it is sent, and sends each at once or after that
 name's next `ready`. Before, only a sender connected at that moment heard, by an `expired`
 receipt, which it still gets. A client that predates the notice drops the frame as one that does
 not parse, and an older relay simply sends none, so every existing client and relay is compatible
 and this is a `wim/1` change.
+
+Version note, unreleased: section 15 lets the first `blob.put` of a file say the whole size
+(`size`), to a relay that lists the feature `blobSize`, and has a relay give back what a refused
+upload spent. Before, a file refused part way left its chunks stored and counted. An older client
+sends no `size`, and a client sends none to an older relay, so this is a `wim/1` change.
 
 Version note, unreleased: section 8 lets a relay make room when a device is at its session
 cap (section 9): instead of refusing `auth` with `limited`, it forgets the device's session that
@@ -891,8 +896,9 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   the relay forgets an abandoned session once its queue is empty (section 8), and a later session
   under that name on that device is told. The relay sends a notice at once when a session holds
   that name and is connected, else after the next `ready` under that name (after `ready`, the
-  queued messages and any held idle notices), and deletes it once sent; one not sent within 72
-  hours of its last change lapses. A revoked device's notices go with it. The frames:
+  queued messages and any held idle notices), and deletes it once sent. However long that takes it
+  does not lapse, but a relay keeps a limited number per device (section 9) and drops the ones that
+  changed longest ago past it. A revoked device's notices go with it. The frames:
 
   ```json
   { "t": "notice", "kind": "expired", "role": "sender", "to": "reviewer@laptop", "ids": ["<ULID>"], "count": 3, "bytes": 2048, "first": 1765700000000, "last": 1765702000000 }
@@ -1020,9 +1026,9 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   the roster still lists it, may take it as a new session. A sender's retry of a message keeps only the recipients that still exist.
 - The relay answers `{ "t": "ready", "sid": "...", "name": "...", "cursor": <last acked>,
   "roster": <newest roster>, "more": <true when rosters exist between the pin and the newest>,
-  "peers": [...], "features": ["read"] }` and then sends every queued message after `resume.cursor`.
+  "peers": [...], "features": ["read", "blobSize"] }` and then sends every queued message after `resume.cursor`.
   `features` lists what the relay supports beyond this base: `read`, it forwards `read` receipts
-  (section 7). A relay that predates it sends no `features`; a client ignores a feature it does not
+  (section 7); `blobSize`, it takes `size` on `blob.put` (section 15). A relay that predates it sends no `features`; a client ignores a feature it does not
   know, and decides per connection, from that connection's `ready`. A client whose pin
   is more than one behind walks forward with `roster.get`.
 - **Roster pages.** `roster.get { from }` asks for the chain starting at seq `from` (inclusive). The
@@ -1035,7 +1041,7 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
 (admins), `roster.publish { roster }` (admins), `roster.get { from }`, `roster.fork { a, b }`,
 `room.join { room }`, `room.leave { room }`, `room.history { room, before?, limit? }` (section 13),
 `lease.acquire { key, ttl, wait?, timeout? }`, `lease.renew { key, token, ttl }`, `lease.release { key, token }`,
-`lease.list`, `lease.watch { key }` (section 14), `blob.put { blob, index, last, n, data }`,
+`lease.list`, `lease.watch { key }` (section 14), `blob.put { blob, index, last, n, data, size? }`,
 `blob.get { blob, index }` (section 15), `card.set { msg }`, `cards.get { after? }` (section 17),
 `rdv.put { rdv, exp, n, c }` (admins; section 5, short invite codes), `ci.rules { tags, gitlab }`
 (section 18), `mesh.delete { mesh }` (admins; section 11), `ping`, and `bye { ended: true }` when the session is
@@ -1166,7 +1172,7 @@ ignores `idle.armed`, an unknown type, and the new keys. None of them adds a key
 | fanned-out bytes per sender device | 32 MiB a minute |
 | queue per recipient session | 50 messages, at most 10 from any one sender device |
 | queue lifetime | 24 hours |
-| expiry notice (section 7) | 50 message ids, kept 72 hours after its last change |
+| expiry notice (section 7) | 50 message ids, kept until sent, 256 notices per device |
 | auth deadline after `hello` | 10 seconds |
 | auth clock skew | 5 minutes |
 | `create`, `join` and recovery `auth` per source address | 10 an hour, together, across every mesh on the relay |
@@ -1561,13 +1567,19 @@ Files travel as encrypted chunks stored by the relay, announced by a `file` mess
   AAD = `UTF-8("wim/1 blob " + blob + " " + index + " " + (last ? "1" : "0"))`. The AAD binds each
   chunk to its blob, its position and whether it ends the file, so chunks cannot be reordered,
   moved between blobs, or dropped from the end without failing decryption.
-- Client frames: `blob.put { blob, index, last, n, data }` (`n` the b64u nonce, `data` the b64u
-  ciphertext) and `blob.get { blob, index }`. Relay frames: `blob.stored { blob, index }`,
+- Client frames: `blob.put { blob, index, last, n, data, size? }` (`n` the b64u nonce, `data` the b64u
+  ciphertext, `size` the whole blob's ciphertext bytes, on chunk 0 only and only to a relay that
+  lists `blobSize`, section 8) and `blob.get { blob, index }`. Relay frames: `blob.stored { blob, index }`,
   `blob.chunk { blob, index, last, n, data }`, and `error` with code `blob_missing` (no such
   chunk) or `blob_quota` (a storage limit).
 - The relay stores chunks for 24 hours, keyed by mesh and blob id, readable by any session of the
   mesh. A blob is complete when a `last` chunk is stored and every lower index exists. A stored
   chunk may be replaced only by the device that stored it.
+- With `size` on chunk 0, a relay refuses with `blob_quota` a blob that does not fit what is left
+  of any limit below, before the rest is sent; it sets nothing aside, so a later chunk can still be
+  refused. When it refuses a chunk with `blob_quota` and holds no `last` chunk of the blob, it
+  deletes the chunks the sender stored of it and gives their bytes back to both daily limits, at
+  most one device's daily limit per device a day. The sender starts again with a new blob.
 - After storing every chunk, the sender sends the `file` message carrying the key.
 - The receiver fetches every chunk, decrypts each, checks that every chunk but the last is exactly
   256 KiB, that the indexes run from 0 to `chunks - 1` with `last` on the final one only, and that

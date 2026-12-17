@@ -297,8 +297,10 @@ export class MemoryStore implements MeshStore {
     for (const [k, row] of this.expiries) if (row.device === device) this.expiries.delete(k);
   }
 
-  pruneExpiries(before: number): void {
-    for (const [k, row] of this.expiries) if (row.at <= before) this.expiries.delete(k);
+  trimExpiries(device: string, keep: number): void {
+    // Newest row first, then a stable sort by age, as SQL orders `at DESC, rowid DESC`.
+    const of = [...this.expiries].filter(([, r]) => r.device === device).reverse().sort(([, a], [, b]) => b.at - a.at);
+    for (const [k] of of.slice(keep)) this.expiries.delete(k);
   }
 
   getBucket(bkey: string): BucketRow | undefined {
@@ -475,6 +477,18 @@ export class MemoryStore implements MeshStore {
     let freed = 0;
     for (const [k, c] of this.chunks) {
       if (c.at > before) continue;
+      freed += c.bytes;
+      this.chunks.delete(k);
+    }
+    return freed;
+  }
+
+  dropPartialBlob(blob: string, device: string): number {
+    const of = [...this.chunks].filter(([, c]) => c.blob === blob);
+    if (of.some(([, c]) => c.last)) return 0;
+    let freed = 0;
+    for (const [k, c] of of) {
+      if (c.device !== device) continue;
       freed += c.bytes;
       this.chunks.delete(k);
     }

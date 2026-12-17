@@ -153,6 +153,7 @@ const MIGRATIONS: { reader: number; sql: string[] }[] = [
   },
   // Notices of queued items that expired unread (SPEC section 7). Additive, so its reader stays 1:
   // an older relay never reads the table, and tells only an online sender, by receipt, as it did.
+  // The age index served a lapse by age; nothing reads it now, and dropping it is not worth a step.
   {
     reader: 1,
     sql: [
@@ -648,8 +649,13 @@ export class SqlStore implements MeshStore {
     this.run("DELETE FROM expiry_notices WHERE mesh = ? AND device = ?", device);
   }
 
-  pruneExpiries(before: number): void {
-    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND at <= ?", before);
+  trimExpiries(device: string, keep: number): void {
+    this.run(
+      `DELETE FROM expiry_notices WHERE mesh = ?1 AND rowid IN (SELECT rowid FROM expiry_notices
+         WHERE mesh = ?1 AND device = ?2 ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?3)`,
+      device,
+      keep,
+    );
   }
 
   getBucket(bkey: string): BucketRow | undefined {
@@ -869,6 +875,13 @@ export class SqlStore implements MeshStore {
     // Read by the age index, so a sweep with nothing expired reads no chunk.
     const freed = this.count("SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ? AND at <= ?", before);
     this.run("DELETE FROM chunks WHERE mesh = ? AND at <= ?", before);
+    return freed;
+  }
+
+  dropPartialBlob(blob: string, device: string): number {
+    if (this.count("SELECT COUNT(*) AS n FROM chunks WHERE mesh = ? AND blob = ? AND last = 1", blob) > 0) return 0;
+    const freed = this.count("SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ? AND blob = ? AND device = ?", blob, device);
+    this.run("DELETE FROM chunks WHERE mesh = ? AND blob = ? AND device = ?", blob, device);
     return freed;
   }
 

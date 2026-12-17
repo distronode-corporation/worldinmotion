@@ -73,8 +73,7 @@ time you give (at most 1h) and prints `delivered` if they approve within it.
 **`wim send` answers `queued`.** The session is offline. The relay keeps the message, sealed, for
 up to 24 hours. If nobody takes it, a sender connected then gets an `expired` receipt, and the
 sender's session gets a relay notice (metadata only) that it expired unread, at once or when it
-next connects within 72 hours; the recipient's session gets one too, at once or when it comes back
-within 72 hours.
+next connects; the recipient's session gets one too, at once or when it comes back.
 
 **A session I expect is missing from `wim peers`.** It may be offline for long, or forgotten on
 this device: `wim peers --all` lists both, marking forgotten ones, and `wim peers unforget

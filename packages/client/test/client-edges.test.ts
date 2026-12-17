@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  LIMITS,
   b64u,
   generateDeviceKeys,
   makeDeviceRecord,
@@ -318,6 +319,30 @@ describe("receiving edge cases", () => {
     expect((await unread(b)).filter((i) => i.kind === "file")[1]!.rendered).toMatch(/not saved: blob_decrypt_failed/);
     relay.toClient = (text) => (text.startsWith('{"t":"blob.stored"') ? JSON.stringify({ t: "error", code: "blob_quota", message: "full", ref: "blob.put" }) : text);
     await expect(a.sendFile("b@two", join(dir, "t.txt"))).rejects.toThrow(/did not store the file: full/);
+  });
+
+  it("says a file's whole size on its first chunk, only to a relay that lists blobSize", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const dir = await scratch("size");
+    const bytes = LIMITS.blobChunkBytes + 10;
+    await fs.writeFile(join(dir, "two-chunks.bin"), Buffer.alloc(bytes, 7));
+    const puts: Array<Record<string, unknown>> = [];
+    relay.toRelay = (text) => {
+      if (text.startsWith('{"t":"blob.put"')) puts.push(JSON.parse(text) as Record<string, unknown>);
+      return text;
+    };
+    const a = await openSession(devices[0]!, mesh, relay, { name: "a" });
+    open.push(a);
+    await a.sendFile("*", join(dir, "two-chunks.bin"));
+    expect(puts.map((p) => p["size"])).toEqual([bytes + 2 * 16, undefined]);
+    puts.length = 0;
+    // An older relay refuses the field, so it never gets it.
+    relay.toClient = (text) => (text.startsWith('{"t":"ready"') ? text.replace('"blobSize"', '"other"') : text);
+    const old = await openSession(devices[1]!, mesh, relay, { name: "old" });
+    open.push(old);
+    await old.sendFile("*", join(dir, "two-chunks.bin"));
+    expect(puts.map((p) => "size" in p)).toEqual([false, false]);
   });
 
   it("logs inbound failures and housekeeping failures without stopping", async () => {

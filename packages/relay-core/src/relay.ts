@@ -346,9 +346,8 @@ export class MeshRelay {
     }
     for (const t of told.values()) {
       const c = this.connFor(this.liveSession(t.device, t.name));
-      if (c) this.sendExpired(c, t.device, t.name, now);
+      if (c) this.sendExpired(c, t.device, t.name);
     }
-    this.store.pruneExpiries(now - RETENTION_MS);
     this.store.pruneMessages(now - L.queueLifetimeMs);
     this.store.pruneRetired(now - L.queueLifetimeMs);
     this.store.pruneJtis(now);
@@ -569,7 +568,7 @@ export class MeshRelay {
     }
     this.pushPeer(row);
     this.sendHeld(conn, row.sid, now);
-    this.sendExpired(conn, row.device, row.name, now);
+    this.sendExpired(conn, row.device, row.name);
   }
 
   /**
@@ -1047,9 +1046,8 @@ export class MeshRelay {
   }
 
   private mergeExpiry(device: string, name: string, role: ExpiryRow["role"], peer: string, item: QueueItem, now: number, told: Map<string, { device: string; name: string }>): void {
-    // A row past the retention that no sweep has pruned yet (a relay that was down) starts over.
     const kept = this.store.getExpiry(device, name, role, peer);
-    const row = kept !== undefined && kept.at > now - RETENTION_MS ? kept : { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
+    const row = kept ?? { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
     // A sender's row keeps the first ids to expire; `count` goes on past them. A retried message
     // queued twice for one recipient is named once.
     if (role === "sender" && row.ids.length < EXPIRED_IDS_MAX && !row.ids.includes(item.id)) row.ids.push(item.id);
@@ -1061,18 +1059,18 @@ export class MeshRelay {
       last: Math.max(row.last, item.queuedAt),
       at: now,
     });
+    // A row waits for its session however long that takes, so a cap per device bounds them.
+    if (kept === undefined) this.store.trimExpiries(device, this.limits.expiryNoticesPerDevice);
     told.set(JSON.stringify([device, name]), { device, name });
   }
 
   /**
    * Sends a session the expiry notices kept for its device and name, and deletes them: from the
-   * sweep that made them when it is connected, else after its next `ready`. One past the
-   * retention that the sweep has not reached yet is dropped.
+   * sweep that made them when it is connected, else after its next `ready`.
    */
-  private sendExpired(conn: Conn, device: string, name: string, now: number): void {
+  private sendExpired(conn: Conn, device: string, name: string): void {
     for (const row of this.store.expiriesFor(device, name)) {
       this.store.deleteExpiry(row.device, row.name, row.role, row.peer);
-      if (row.at <= now - RETENTION_MS) continue;
       const span = { count: row.count, first: row.first, last: row.last };
       if (row.role === "sender") this.emit(conn, { t: "notice", kind: "expired", role: "sender", to: row.peer, ids: row.ids, bytes: row.bytes, ...span });
       else this.emit(conn, { t: "notice", kind: "expired", role: "recipient", from: row.peer, ...span });
@@ -1416,17 +1414,39 @@ export class MeshRelay {
     const day = this.level(dayKey, L.blobBytesPerDevicePerDay, L.blobBytesPerDevicePerDay / DAY, now);
     // The mesh's stored bytes are summed once per relay instance, then kept as chunks come and go.
     const used = (this.blobUsed ??= this.store.blobBytes());
-    if (used - replaced + bytes > L.blobBytesPerMesh || day < bytes) {
-      return this.error(conn, "blob_quota", "blob storage limit reached", "blob.put");
-    }
     // The whole mesh's daily allowance, shared by its devices (a hosted relay sets it low).
     const meshDay = this.level("blob:mesh", L.blobBytesPerMeshPerDay, L.blobBytesPerMeshPerDay / DAY, now);
-    if (meshDay < bytes) return this.error(conn, "blob_quota", "this mesh's daily file allowance is used up; it refills over the day", "blob.put");
+    // The first chunk of a blob that says its size is refused when the whole blob would not fit,
+    // before any of it is sent. Nothing is set aside, so a later chunk can still be refused.
+    const need = f.index === 0 ? Math.max(bytes, f.size ?? 0) : bytes;
+    const full = used - replaced + need > L.blobBytesPerMesh || day < need;
+    if (full || meshDay < need) {
+      this.undoBlob(f.blob, s.device, day, meshDay, now);
+      return this.error(conn, "blob_quota", full ? "blob storage limit reached" : "this mesh's daily file allowance is used up; it refills over the day", "blob.put");
+    }
     this.spend("blob:mesh", meshDay, bytes, now);
     this.spend(dayKey, day, bytes, now);
     this.store.putChunk({ blob: f.blob, idx: f.index, last: f.last, n: f.n, data: f.data, bytes, device: s.device, at: now });
     this.blobUsed = used - replaced + bytes;
     this.emit(conn, { t: "blob.stored", blob: f.blob, index: f.index });
+  }
+
+  /**
+   * Takes back what a refused upload stored so far: its chunks go, and the daily allowances get
+   * their bytes back. A device gets back at most its own daily allowance a day, so repeating
+   * uploads that end refused still has a limit; past that the chunks go and stay counted.
+   */
+  private undoBlob(blob: string, device: string, day: number, meshDay: number, now: number): void {
+    const freed = this.store.dropPartialBlob(blob, device);
+    if (freed === 0) return;
+    const L = this.limits;
+    this.blobUsed! -= freed;
+    const key = `blob:back:${device}`;
+    const left = this.level(key, L.blobBytesPerDevicePerDay, L.blobBytesPerDevicePerDay / DAY, now);
+    const back = Math.min(freed, left);
+    this.spend(key, left, back, now);
+    this.spend(`blob:${device}`, day, -back, now);
+    this.spend("blob:mesh", meshDay, -back, now);
   }
 
   private blobGet(conn: Conn, blob: string, index: number): void {
