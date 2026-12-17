@@ -252,6 +252,8 @@ export function sessionOpts(d: TestDevice, mesh: string, relay: RelayHarness, ex
     answerMs: 2000,
     reconnectMs: 20,
     random: () => 0.5,
+    // An agent that asks before it acts, as most tests mean; tests of one that does not say so.
+    asks: () => true,
     ...extra,
   };
 }

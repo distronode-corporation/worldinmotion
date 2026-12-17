@@ -9,6 +9,7 @@
 import { join, relative } from "node:path";
 import { isPinned, loadCiRules } from "./cirules.ts";
 import { covers, type Decision } from "./decisions.ts";
+import { SetupError } from "./errors.ts";
 import { expiredFeedLines } from "./feeds.ts";
 import { listFiles, writeAtomic, type FsEnv } from "./fsx.ts";
 import { HeldBox, type HeldItem, type Verdict } from "./held.ts";
@@ -86,7 +87,7 @@ class OfflineSession {
     this.opened ??= this.files.load().then((state) => Spool.open(this.files.spoolDir, this.env, state?.spool ?? 0));
     const spool = await this.opened;
     // A CI notice was framed when it arrived, and only ever informs (SPEC section 18).
-    const framed = item.ci === undefined ? releasedFrame(this.config, item.device, item.entry) : { rendered: item.rendered, relayed: true as const, informs: true as const };
+    const framed = item.ci === undefined ? releasedFrame(this.config, item.device, item.entry, true) : { rendered: item.rendered, relayed: true as const, informs: true as const };
     // In the spool before it leaves held/, as in a live session: if this stops in between, the
     // session's next process finds it delivered and only takes it out of held/.
     await spool.write({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...(item.ci === undefined ? directOf(item.entry) : {}) });
@@ -118,6 +119,15 @@ class OfflineSession {
   }
 }
 
+/** Whether only the session that holds this item, or the signer, takes its approval. */
+export function needsItsSession(item: Pick<HeldItem, "reason">): boolean {
+  return item.reason === "assignment";
+}
+
+/** Where a held assignment is approved. */
+export const ASSIGNMENT_WHERE = (id: string): string =>
+  `held message ${id} is a task for a session that does not ask before it acts, so it is approved only where no program can answer for you: the /wim pane of that Claude Code session, or here once this device's keys are in the signer (wim signer)`;
+
 /** Only the copies a signed decision covers, unchanged since the signer showed them; every copy without one. */
 function coveredBy(decision: Decision | undefined, row: HeldRow): boolean {
   if (decision === undefined) return true;
@@ -131,7 +141,8 @@ function coveredBy(decision: Decision | undefined, row: HeldRow): boolean {
  * person's terminal, has pinned them (SPEC section 18); until then it stays held.
  *
  * `decision`: the signer's, when this device's keys are in it. Then only the copies it covers are
- * decided, and a session another process runs gets the decision file, never a mark.
+ * decided, and a session another process runs gets the decision file, never a mark. Without one, a
+ * held assignment is not approved here (`needsItsSession`): what this writes, any program can.
  */
 export async function decideHeld(mesh: MeshFiles, id: string, verdict: Verdict, env: FsEnv, now: () => number, skipSid?: string, decision?: Decision): Promise<number> {
   let n = 0;
@@ -142,6 +153,7 @@ export async function decideHeld(mesh: MeshFiles, id: string, verdict: Verdict, 
     if (row.id !== id || row.sid === skipSid || !coveredBy(decision, row)) continue;
     const pins = row.ci?.pins;
     if (verdict === "approve" && pins !== undefined && !isPinned(rules, row.ci!.rule, pins)) continue;
+    if (verdict === "approve" && decision === undefined && needsItsSession(row)) throw new SetupError(ASSIGNMENT_WHERE(id));
     const files = new SessionFiles(mesh, row.sid, env);
     // A file is fetched by the session itself when it next runs: nothing is downloaded here.
     const later = (await files.isLiveElsewhere()) || (verdict === "approve" && row.fileInfo !== undefined);

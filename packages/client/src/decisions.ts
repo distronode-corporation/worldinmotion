@@ -101,7 +101,7 @@ export const heldItemSchema = z.looseObject({
   at: z.int().min(0).max(8.64e15),
   preview: z.string(),
   rendered: z.string(),
-  reason: z.enum(["policy", "breaker"]),
+  reason: z.enum(["policy", "breaker", "assignment"]),
   entry: z.looseObject({ text: z.string() }),
   ci: z.looseObject({ rule: z.string() }).optional(),
 });

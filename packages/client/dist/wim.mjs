@@ -98276,7 +98276,7 @@ var heldItemSchema = external_exports.looseObject({
   at: external_exports.int().min(0).max(864e13),
   preview: external_exports.string(),
   rendered: external_exports.string(),
-  reason: external_exports.enum(["policy", "breaker"]),
+  reason: external_exports.enum(["policy", "breaker", "assignment"]),
   entry: external_exports.looseObject({ text: external_exports.string() }),
   ci: external_exports.looseObject({ rule: external_exports.string() }).optional()
 });
@@ -98409,6 +98409,10 @@ function policyLevel(config2, sender) {
 function isTrusted(config2, sender) {
   const level = policyLevel(config2, sender);
   return level === "deliver" || level === "deliver-relayed";
+}
+var ASKING_MODES = /* @__PURE__ */ new Set(["default", "acceptEdits", "plan", "auto", "dontAsk"]);
+function asksFirst(mode) {
+  return ASKING_MODES.has(mode);
 }
 function policyFor(config2, sender, relayed2) {
   const level = policyLevel(config2, sender);
@@ -98659,15 +98663,15 @@ function frameEntry(e6, trust = "inform") {
     trust
   });
 }
-function releasedFrame(config2, device, entry) {
+function releasedFrame(config2, device, entry, assigns) {
   const level = policyLevel(config2, device);
   const trusted2 = level === "deliver" || level === "deliver-relayed";
-  const works = trusted2 && entry.relayed !== true && entry.derived !== true;
-  const trust = !works ? "inform" : device === config2.device ? "self" : "assign";
+  const own2 = trusted2 && entry.relayed !== true && entry.derived !== true;
+  const trust = !(own2 && assigns) ? "inform" : device === config2.device ? "self" : "assign";
   return {
     rendered: frameEntry(entry, trust),
     ...entry.relayed === true ? { relayed: true } : {},
-    ...trust === "inform" ? { informs: true } : {},
+    ...own2 ? {} : { informs: true },
     ...trusted2 ? {} : { quiet: true }
   };
 }
@@ -99598,7 +99602,7 @@ var OfflineSession = class {
     if (verdict === "refuse") return this.box.remove(item.id);
     this.opened ??= this.files.load().then((state2) => Spool.open(this.files.spoolDir, this.env, state2?.spool ?? 0));
     const spool = await this.opened;
-    const framed = item.ci === void 0 ? releasedFrame(this.config, item.device, item.entry) : { rendered: item.rendered, relayed: true, informs: true };
+    const framed = item.ci === void 0 ? releasedFrame(this.config, item.device, item.entry, true) : { rendered: item.rendered, relayed: true, informs: true };
     await spool.write({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...item.ci === void 0 ? directOf(item.entry) : {} });
     this.wrote = true;
     await this.box.markDelivered(item.id);
@@ -99625,6 +99629,10 @@ var OfflineSession = class {
     }
   }
 };
+function needsItsSession(item) {
+  return item.reason === "assignment";
+}
+var ASSIGNMENT_WHERE = (id3) => `held message ${id3} is a task for a session that does not ask before it acts, so it is approved only where no program can answer for you: the /wim pane of that Claude Code session, or here once this device's keys are in the signer (wim signer)`;
 function coveredBy(decision, row2) {
   if (decision === void 0) return true;
   const { sid: _sid, session: _session, ...item } = row2;
@@ -99638,6 +99646,7 @@ async function decideHeld(mesh, id3, verdict, env4, now, skipSid, decision) {
     if (row2.id !== id3 || row2.sid === skipSid || !coveredBy(decision, row2)) continue;
     const pins = row2.ci?.pins;
     if (verdict === "approve" && pins !== void 0 && !isPinned(rules, row2.ci.rule, pins)) continue;
+    if (verdict === "approve" && decision === void 0 && needsItsSession(row2)) throw new SetupError(ASSIGNMENT_WHERE(id3));
     const files = new SessionFiles(mesh, row2.sid, env4);
     const later = await files.isLiveElsewhere() || verdict === "approve" && row2.fileInfo !== void 0;
     const box = new HeldBox(files.heldDir, env4);
@@ -101064,6 +101073,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** Why this session's night watch grant directory was last refused, so it is logged once. */
   watchRefused;
   sentPresence;
+  /**
+   * The assignments this process held for the person, each with whether it was held only because the
+   * agent's mode was not known yet. In memory, so no edit of a held file takes one out of it.
+   */
+  assignments = /* @__PURE__ */ new Map();
   askWaiters = /* @__PURE__ */ new Map();
   myCard;
   cardAt = 0;
@@ -102189,7 +102203,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
       entry,
       ...p3.kind === "file" ? { fileInfo: p3.file } : {}
     };
-    if (policy === "hold") return this.hold(this.redacting ? { ...held2, preview: REDACTED_TEXT, entry: this.stored(entry), ...keyless(p3.kind === "file" ? p3.file : void 0), reason: "policy" } : { ...held2, reason: "policy" });
+    const reason = policy === "hold" ? "policy" : this.needsPerson(held2) ? "assignment" : void 0;
+    if (reason !== void 0) {
+      await this.hold(this.redacting ? { ...held2, preview: REDACTED_TEXT, entry: this.stored(entry), ...keyless(p3.kind === "file" ? p3.file : void 0), reason } : { ...held2, reason });
+      if (reason === "assignment") this.assignments.set(p3.id, this.o.asks?.() === void 0);
+      return;
+    }
     if ((await this.releaseDue()).has(p3.id)) return;
     const admitted = this.breaker.admit(p3.from.device, entry.text.length, isTrusted(this.config, p3.from.device));
     if (!admitted.ok) {
@@ -102219,7 +102238,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const waiter = p3.kind === "result" && !unsolicited ? this.askWaiters.get(p3.reply_to) : void 0;
     if (waiter !== void 0 && p3.kind === "result") {
       await this.history.append(this.stored(entry));
-      waiter(p3, from, releasedFrame(this.config, p3.from.device, entry));
+      waiter(p3, from, releasedFrame(this.config, p3.from.device, entry, this.assigns(p3.from.device, "client")));
       this.receipt(p3.id, "delivered");
       return;
     }
@@ -102240,16 +102259,51 @@ var MeshSession = class _MeshSession extends EventEmitter {
       void this.post(to, void 0, { kind: "pong", reply_to: p3.id }).catch((e6) => this.log(`wim: no pong sent to ${to}: ${e6.message}`));
     });
   }
+  /**
+   * Whether an item from `device` may assign work in this session: from this device's own sessions,
+   * once the person approved it, or when the agent here asks before it acts. This device is the one
+   * whose keys the session holds, not the one a file names.
+   */
+  assigns(device, by) {
+    return by === "person" || device === this.device.id || this.o.asks?.() === true;
+  }
+  /**
+   * Whether `item` waits for the person themselves: a task a trusted device assigns while this
+   * session does not ask before it acts, or one this process held as such, whatever its file and the
+   * policy say since.
+   */
+  needsPerson(item) {
+    if (item.reason === "assignment" || this.assignments.has(item.id)) return true;
+    const task = item.kind === "task" || item.entry.kind === "task";
+    return task && item.ci === void 0 && item.entry.relayed !== true && item.entry.derived !== true && isTrusted(this.config, item.device) && !this.assigns(item.device, "client");
+  }
+  /**
+   * The agent's host said for the first time whether it asks. If it does, the tasks held only
+   * because that was not known yet are delivered, counted by the breaker like any other.
+   */
+  asksKnown() {
+    return this.onQueue(async () => {
+      const early = [...this.assignments].filter(([, unknown2]) => unknown2).map(([id3]) => id3);
+      for (const id3 of early) this.assignments.set(id3, false);
+      if (this.o.asks?.() !== true) return;
+      for (const id3 of early) {
+        const item = await this.held.get(id3);
+        if (item === void 0 || !this.breaker.admit(item.device, item.entry.text.length, isTrusted(this.config, item.device)).ok) continue;
+        this.countsChanged = true;
+        await this.decideEach(id3, "approve", "person");
+      }
+    });
+  }
   /** Fetches a file if there is one, renders the frame and puts the item in the spool. */
   /** `written`: what a release from held/ records once the item is in the spool (decideNow). */
-  async release(item, file2, written2) {
+  async release(item, file2, written2, by = "client") {
     if (item.ci !== void 0) {
       await this.deliver({ kind: item.kind, from: item.from, device: "", id: item.id, at: item.at, rendered: item.rendered, relayed: true, informs: true }, item.entry, written2);
       return;
     }
     const entry = { ...item.entry };
     if (file2 !== void 0) entry.savedTo = "key" in file2 && !this.redacting ? await this.fetchFile(item.id, file2).catch((e6) => `(not saved: ${e6.message})`) : REDACTED_FILE;
-    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry), ...directOf(entry) }, entry, written2);
+    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry, this.assigns(item.device, by)), ...directOf(entry) }, entry, written2);
   }
   /** `pause`: the breaker tripped on this item, which the person and (once) the agent are told. */
   async hold(item, pause2) {
@@ -102570,7 +102624,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       await this.readPresence();
       for (const { id: id3, verdict } of await this.held.takeMarks()) {
         if (this.signed) this.log(`wim: ${unsignedRefusal(`${verdict} mark for held message ${id3}`)}; it stays held`);
-        else void this.onQueue(() => this.applyMark(id3, verdict)).catch(ignore);
+        else void this.onQueue(() => this.applyMark(id3, verdict)).catch((e6) => e6.code === "person_only" ? this.log(`wim: ${e6.message}`) : void 0);
       }
       for (const raw of await this.held.takeDecisions()) void this.onQueue(() => this.applyDecision(raw)).catch(ignore);
       this.queueRelease();
@@ -102595,7 +102649,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
         const body2 = req === null ? void 0 : await readJson(path2).catch(() => void 0);
         if (!await tryRemove(path2, this.o.env)) continue;
         if (m4 !== null && this.signed) this.log(`wim: ${unsignedRefusal(`resume of ${sanitizeForDisplay(m4[1])}`)}`);
-        else if (m4 !== null) void this.onQueue(() => this.resumeNow(m4[1])).catch((e6) => this.log(`wim: housekeeping: ${e6.message}`));
+        else if (m4 !== null) void this.onQueue(() => this.resumeNow(m4[1], "file")).catch((e6) => this.log(`wim: housekeeping: ${e6.message}`));
         if (req !== null && this.o.handover === true) await this.handOverSend(req[1], body2);
       }
       await this.book.reload();
@@ -102729,7 +102783,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
           throw new ClientError(`${NEEDS_SIGNER}: ${typeof d5 === "string" ? d5 : `it does not ${verdict} ${id3} as it is held`}`, "needs_signer");
         }
       }
-      return this.decideNow(id3, verdict);
+      return this.decideNow(id3, verdict, "person");
     });
   }
   /**
@@ -102766,32 +102820,43 @@ var MeshSession = class _MeshSession extends EventEmitter {
       return;
     }
     const mine = new Set((await this.held.list()).filter((item) => covers(d5, item)).map((i6) => i6.id));
-    if (d5.verdict === "resume") await this.resumeNow(d5.peer, mine, d5.at);
-    else for (const id3 of mine) await this.decideEach(id3, d5.verdict);
+    if (d5.verdict === "resume") await this.resumeNow(d5.peer, "person", mine, d5.at);
+    else for (const id3 of mine) await this.decideEach(id3, d5.verdict, "person");
   }
   /** decideNow for one item of several: a failure is logged, and the rest are still decided. */
-  async decideEach(id3, verdict) {
+  async decideEach(id3, verdict, by) {
     try {
-      await this.decideNow(id3, verdict);
+      await this.decideNow(id3, verdict, by);
       return true;
     } catch (error64) {
       this.log(`wim: held message ${id3}: ${error64.message}; it stays held`);
       return false;
     }
   }
-  async decideNow(id3, verdict) {
+  /**
+   * `by`: only the person (a UI's press in this process, or the signer) approves what waits for them
+   * (needsPerson). A mark file, a policy that changed and a cool-down that ended leave it held.
+   */
+  async decideNow(id3, verdict, by) {
     const item = await this.held.get(id3);
     if (item === void 0) throw new ClientError(`no held message ${id3}`, "not_found");
     const pins = item.ci?.pins;
     if (verdict === "approve" && pins !== void 0 && !isPinned(await this.ciRulesNow() ?? [], item.ci.rule, pins)) {
       throw new ClientError(`held CI notice ${id3} pins its rule's ids: approve it with \`wim held approve ${id3}\` in a terminal you opened yourself`, "person_only");
     }
+    if (verdict === "approve" && by !== "person" && this.needsPerson(item)) {
+      if (item.reason !== "assignment") {
+        const { pause: _pause, ...rest } = item;
+        await this.held.add({ ...rest, reason: "assignment" });
+      }
+      throw new ClientError(ASSIGNMENT_WHERE(id3), "person_only");
+    }
     if (verdict === "refuse") {
       await this.held.remove(id3);
       if (item.ci === void 0) this.receipt(id3, "refused");
       return this.decided(item);
     }
-    if (!await this.held.wasDelivered(id3)) await this.release(item, item.fileInfo, () => this.held.markDelivered(id3));
+    if (!await this.held.wasDelivered(id3)) await this.release(item, item.fileInfo, () => this.held.markDelivered(id3), by);
     await this.decided(item);
     await this.held.settle(id3);
   }
@@ -102814,6 +102879,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * frame was not acknowledged) is dropped, never held or delivered a second time.
    */
   decided(item) {
+    this.assignments.delete(item.id);
     return this.seen.add(item.id, this.replayKey, dedupeExpiry(item.at), this.now());
   }
   /**
@@ -102843,12 +102909,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   resumePeer(peer, decision) {
     return this.onQueue(async () => {
-      if (!this.signed) return this.resumeNow(peer);
+      if (!this.signed) return this.resumeNow(peer, "person");
       const d5 = this.checked(decision);
       if (typeof d5 === "string" || d5.verdict !== "resume" || d5.peer !== peer) throw new ClientError(`${NEEDS_SIGNER}: ${typeof d5 === "string" ? d5 : `it does not resume ${peer}`}`, "needs_signer");
       if (!await this.firstUse(d5)) throw new ClientError(`${NEEDS_SIGNER}: decision ${d5.n} was acted on already`, "needs_signer");
       const mine = (await this.held.list()).filter((item) => covers(d5, item));
-      return this.resumeNow(peer, new Set(mine.map((i6) => i6.id)), d5.at);
+      return this.resumeNow(peer, "person", new Set(mine.map((i6) => i6.id)), d5.at);
     });
   }
   /**
@@ -102857,7 +102923,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * it played later lifts no pause that came after. Each item released on its own: one that fails
    * is logged and stays held, and the rest go.
    */
-  async resumeNow(peer, only, before) {
+  async resumeNow(peer, by, only, before) {
     const device = this.roster.devices.find((d5) => d5.name === peer.slice(peer.indexOf("@") + 1));
     if (device === void 0) return 0;
     const pause2 = this.breaker.kept().find((p3) => p3.peer === device.id);
@@ -102871,7 +102937,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     let n3 = 0;
     for (const item of await this.held.list()) {
       if (item.device !== device.id || item.reason !== "breaker" || only !== void 0 && !only.has(item.id)) continue;
-      if (await this.decideEach(item.id, "approve")) n3++;
+      if (await this.decideEach(item.id, "approve", by)) n3++;
     }
     return n3;
   }
@@ -102881,9 +102947,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * there, in this session and in the device's other sessions, as `wim held resume` does.
    */
   async applyMark(id3, mark) {
-    if (mark !== "resume") return this.decideNow(id3, mark);
+    if (mark !== "resume") return this.decideNow(id3, mark, "file");
     const item = await this.held.get(id3);
-    if (item?.reason !== "breaker" || await this.resumeNow(item.from) === 0) return this.decideNow(id3, "approve");
+    if (item?.reason !== "breaker" || await this.resumeNow(item.from, "file") === 0) return this.decideNow(id3, "approve", "file");
     await resumeEverywhere(this.o.mesh, item.from, this.o.env, this.now, this.sid);
   }
   // ---- the loop breaker's pauses ----
@@ -102990,7 +103056,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const limits = heldFeedLimits(this.config);
     const expired = expiredFeedLines(items, limits, this.now());
     let dropped = 0;
-    for (const item of expired) dropped += Number(await this.decideEach(item.id, "refuse"));
+    for (const item of expired) dropped += Number(await this.decideEach(item.id, "refuse", "client"));
     if (dropped > 0) this.log(`wim: ${dropped} held feed line${dropped === 1 ? "" : "s"} expired (${expiryText(limits)}), never delivered`);
     const gone = new Set(expired.map((i6) => i6.id));
     const inRoster = (device) => this.roster.devices.some((d5) => d5.id === device);
@@ -103001,7 +103067,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       const now = policyNow(item, this.config, inRoster);
       if (now === "hold") continue;
       if (now === "refuse") {
-        out.refused += Number(await this.decideEach(item.id, "refuse"));
+        out.refused += Number(await this.decideEach(item.id, "refuse", "client"));
         continue;
       }
       const file2 = item.fileInfo !== void 0;
@@ -103010,7 +103076,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
         continue;
       }
       files += Number(file2);
-      const ok3 = Number(await this.decideEach(item.id, "approve"));
+      const ok3 = Number(await this.decideEach(item.id, "approve", "client"));
       this.breaker.count(item.device, ok3);
       this.countsChanged = true;
       out.delivered += ok3;
@@ -103030,14 +103096,15 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.config = await this.o.mesh.loadConfig();
     const still = isTrusted(this.config, p3.peer) && this.roster.devices.some((d5) => d5.id === p3.peer);
     const mine = (await this.held.list()).filter((h6) => h6.reason === "breaker" && h6.device === p3.peer && h6.pause !== void 0 && h6.pause.at === p3.at);
-    const out = mine.slice(0, still ? this.breaker.allowance() : 0);
+    const most = still ? this.breaker.allowance() : 0;
     let released = 0;
     try {
-      for (const item of out) {
-        const done = await this.decideNow(item.id, "approve").then(
+      for (const item of mine) {
+        if (released >= most) break;
+        const done = await this.decideNow(item.id, "approve", "client").then(
           () => true,
           (e6) => {
-            if (e6.code !== "not_found") throw e6;
+            if (!["not_found", "person_only"].includes(e6.code)) throw e6;
             return false;
           }
         );
@@ -134726,7 +134793,7 @@ async function runEvents(d5) {
     if (stranger !== void 0) throw new RequestError("input", `${stranger.id} is not held in the same set as ${held3}: each set is decided on its own`);
     const decided = [];
     const gone = unique.filter((id3) => !now.some((r6) => r6.id === id3));
-    const kept = now.filter((r6) => verdict === "approve" && pinsIds(r6)).map((r6) => r6.id);
+    const kept = now.filter((r6) => verdict === "approve" && (pinsIds(r6) || !s3.signed && needsItsSession(r6))).map((r6) => r6.id);
     const go = now.filter((r6) => !kept.includes(r6.id));
     const decisions = go.length === 0 ? void 0 : await signed(ask3, verdict, go.map((r6) => r6.id), code2);
     for (const r6 of go) {
@@ -137513,13 +137580,21 @@ var PUBLIC = {
 };
 var PUBLIC_TOOLS = Object.entries(PUBLIC).map(([name, t2]) => ({ name, description: t2.description, inputSchema: jsonSchema(t2.input) }));
 var HOSTED_TOOLS = ["inbox", "send", "reply", "peers"];
-var INTERNAL_OPS = ["hello", "peers", "route", "held", "leases", "status"];
+var INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "status"];
+var CONFIRM_MS = 5 * 6e4;
+function byModel(meta3) {
+  const id3 = meta3?.["claudecode/toolUseId"];
+  return typeof id3 === "string" && !id3.startsWith("toolu_plugin_");
+}
 var InternalCall = external_exports.object({ op: external_exports.enum(INTERNAL_OPS), args: external_exports.record(external_exports.string(), external_exports.unknown()).optional(), token: external_exports.string().optional() });
 var INTERNAL_TOOLS = [{ name: "_internal", description: "Internal to the worldinmotion plugin. Do not call.", inputSchema: jsonSchema(InternalCall) }];
 var PUBLIC_INPUTS = Object.fromEntries(Object.entries(PUBLIC).map(([name, t2]) => [name, t2.input]));
 var Inputs = {
   ...PUBLIC_INPUTS,
-  _hello: external_exports.object({ claudeSessionId: external_exports.string().min(1).max(256), token: external_exports.string().optional() }),
+  // `mode`: the permission mode of the Claude Code session, as its settings spell it.
+  _hello: external_exports.object({ claudeSessionId: external_exports.string().min(1).max(256), mode: external_exports.string().max(64).optional(), token: external_exports.string().optional() }),
+  _mode: external_exports.object({ mode: external_exports.string().max(64), token: external_exports.string() }),
+  _confirm: external_exports.object({ ids: external_exports.array(external_exports.string().max(64)).min(1).max(1e3), token: external_exports.string() }),
   _peers: external_exports.object({ forPane: external_exports.boolean().optional(), token: external_exports.string() }),
   _route: external_exports.object({ to: external_exports.string().min(1).max(256), token: external_exports.string() }),
   _held: external_exports.object({ token: external_exports.string() }),
@@ -137577,6 +137652,8 @@ var WimMcp = class {
   opening;
   /** Handed out by the first `hello`; every other internal op must carry it. */
   token;
+  /** The permission mode of the agent's session, as the plugin last said it (setMode). */
+  mode;
   /** The session options, once known (at the start, or later through `retry`). */
   sessionOpts;
   problem;
@@ -137593,7 +137670,7 @@ var WimMcp = class {
   pushing = /* @__PURE__ */ new Map();
   constructor(o3) {
     this.o = o3;
-    this.sessionOpts = o3.session;
+    this.sessionOpts = o3.session === void 0 ? void 0 : this.feeding(o3.session);
     this.problem = o3.setupProblem;
     this.retry = o3.retry;
     this.server = new Server(
@@ -137607,8 +137684,21 @@ var WimMcp = class {
     this.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: offered }));
     this.server.setRequestHandler(
       CallToolRequestSchema,
-      (req, extra) => this.call(req.params.name, req.params.arguments ?? {}, req.params._meta?.progressToken, extra.sendNotification)
+      (req, extra) => req.params.name === "_internal" && byModel(req.params._meta) ? Promise.resolve(fail3("worldinmotion: _internal is the plugin's. Do not call it.")) : this.call(req.params.name, req.params.arguments ?? {}, req.params._meta?.progressToken, extra.sendNotification)
     );
+  }
+  /** Session options for a session that feeds this server's agent: whether it asks is what the plugin last said. */
+  feeding(o3) {
+    return { ...o3, asks: () => this.mode === void 0 ? void 0 : asksFirst(this.mode) };
+  }
+  /**
+   * The plugin said which permission mode its session is in. It is kept in this process only, never
+   * in a file, and only the plugin can say it (the token). An agent with no plugin never has one.
+   */
+  async setMode(mode) {
+    const first = this.mode === void 0;
+    this.mode = mode;
+    if (first) await this.session?.asksKnown();
   }
   get current() {
     return this.session;
@@ -137647,7 +137737,7 @@ var WimMcp = class {
     this.retrying ??= this.retry().then(async (r6) => {
       this.retrying = void 0;
       if ("session" in r6) {
-        this.sessionOpts = r6.session;
+        this.sessionOpts = this.feeding(r6.session);
         this.problem = void 0;
         this.retry = void 0;
         return;
@@ -137784,6 +137874,7 @@ var WimMcp = class {
     if (this.token !== void 0 && (input2.token === void 0 || !sameToken(input2.token, this.token))) {
       return fail3("worldinmotion: this server already completed its handshake with another caller");
     }
+    if (input2.mode !== void 0) await this.setMode(input2.mode);
     let s3;
     try {
       s3 = await this.need();
@@ -137822,6 +137913,10 @@ var WimMcp = class {
     if (name === "_status") return this.status();
     if (name.startsWith("_") && (this.token === void 0 || !sameToken(a5.token, this.token))) {
       return fail3("worldinmotion: internal operations need the token from hello");
+    }
+    if (name === "_mode") {
+      await this.setMode(a5.mode);
+      return json3({ ok: true });
     }
     const s3 = await this.need();
     switch (name) {
@@ -137921,6 +138016,8 @@ var WimMcp = class {
           ),
           paused: s3.pausedRows().map((p3) => ({ from: p3.from, rule: p3.rule, until: p3.until, auto: p3.auto, why: pauseRule(p3.from, p3), ends: pauseEnd(p3) }))
         });
+      case "_confirm":
+        return json3({ approved: await this.confirmHeld(s3, a5.ids) });
       case "_leases":
         return json3({ leases: (await s3.listLeases()).map((l3) => ({ name: sanitizeForDisplay(l3.name), holder: l3.holder, expires_at: l3.expires_at })) });
     }
@@ -137949,6 +138046,36 @@ var WimMcp = class {
     this.opening = this.use(next);
     await this.opening;
     return `This session is now ${next.address}: it took over that offline session. A notice follows with what came with it.`;
+  }
+  /**
+   * Asks the person, in the agent's client and never through the model (MCP elicitation), whether to
+   * approve held items that no mark file approves (held assignments). The op that leads here only
+   * asks: it decides nothing itself. Returns the ids approved: all on a yes but those that changed or
+   * went while the person was reading, none on anything else.
+   */
+  async confirmHeld(s3, ids) {
+    if (this.server.getClientCapabilities()?.elicitation === void 0) throw new ClientError(`this client cannot ask the person (it does not support MCP elicitation). ${ASSIGNMENT_WHERE(ids[0])}`, "person_only");
+    const items = (await s3.held.list()).filter((h6) => ids.includes(h6.id));
+    if (items.length === 0) throw new ClientError("none of these is held any more", "not_found");
+    const answer = await this.server.elicitInput(
+      {
+        message: [
+          `Approve ${items.length === 1 ? "this held item" : `these ${items.length} held items`} for this session? It does not ask you before it acts, so what you approve is carried out with nobody watching.`,
+          ...items.map((h6) => `- ${sanitizeForDisplay(h6.from)}, ${h6.kind}: ${preview2(h6.preview)}`)
+        ].join("\n"),
+        requestedSchema: { type: "object", properties: { approve: { type: "boolean", title: "Approve", default: false } }, required: ["approve"] }
+      },
+      { timeout: CONFIRM_MS }
+    );
+    if (answer.action !== "accept" || answer.content?.["approve"] !== true) return [];
+    const approved = [];
+    for (const shown3 of items) {
+      const now = await s3.held.get(shown3.id);
+      if (now === void 0 || heldDigest(now) !== heldDigest(shown3)) continue;
+      await s3.decide(shown3.id, "approve");
+      approved.push(shown3.id);
+    }
+    return approved;
   }
   async rooms(s3, i6) {
     if (i6.action === "list") {
@@ -150942,6 +151069,8 @@ var Run2 = class {
       mesh: new MeshFiles(home2.meshDir(this.mesh), env4),
       name,
       kind: "mcp",
+      // It feeds no agent: the test itself answers the task it sends.
+      asks: () => true,
       dialer: sandboxDialer(this.box.relayUrl, wsDialer),
       env: env4,
       now: this.io.now,
@@ -151523,6 +151652,9 @@ var Ctx = class {
       name,
       kind,
       dialer: this.dialer,
+      // A session of the person's own terminal, UI or bridge feeds no agent: what it shows is theirs to
+      // act on. Run under an agent's variables it does, and `wim mcp` says for itself what its agent does.
+      ...agentEnv(this.env) === void 0 ? { asks: () => true } : {},
       env: this.fsEnv,
       now: this.io.now,
       log: (line) => verbose || this.env["WIM_DEBUG"] === "1" ? this.io.err(line) : void 0,
@@ -151798,7 +151930,8 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
           mesh: () => ctx.mesh(),
           // No message text on disk: a wake code or a task never lands in this session's files. The
           // signed frames ride along in memory, for a runner that verifies the sender itself.
-          session: async (name) => MeshSession.open({ ...await ctx.sessionOptions(name, "worker"), sessionKey: `worker:${name}`, redactStoredText: true, withFrame: true }),
+          // Its agent runs in mode dontAsk, whatever the shell that started it: what its config does not allow is refused.
+          session: async (name) => MeshSession.open({ ...await ctx.sessionOptions(name, "worker"), asks: () => asksFirst("dontAsk"), sessionKey: `worker:${name}`, redactStoredText: true, withFrame: true }),
           name: nameFor(ctx, "worker"),
           home: ctx.home.root,
           untilStopped: () => ctx.untilStopped(),
@@ -152956,6 +153089,7 @@ async function decideOne(ctx, files, action, arg, all) {
   if (rows.length === 0) throw new SetupError(`no held message ${arg}`);
   const question = action === "approve" ? `Approve it, delivering it to ${heldFor(rows)}?` : "Refuse it? It is dropped, never delivered.";
   const pins = action === "approve" ? rows[0].ci?.pins : void 0;
+  if (action === "approve" && rows.some(needsItsSession) && await signerRef(ctx) === void 0) throw new SetupError(ASSIGNMENT_WHERE(arg));
   const signer = pins === void 0 ? void 0 : await signerRef(ctx);
   const file2 = pins === void 0 ? void 0 : await readCiRulesFile(files.ciRulesPath);
   const rules = pins === void 0 ? void 0 : signer === void 0 ? allRules(file2) : signedBase(file2, { signPub: signer.signPub, device: deviceIdFromSignPub(signer.signPub), mesh: (await files.loadConfig()).mesh }).signed;
@@ -152987,11 +153121,16 @@ async function decideOne(ctx, files, action, arg, all) {
   ctx.io.out(`${action === "approve" ? "Approved" : "Refused"} ${arg}.`);
   return 0;
 }
+async function approvedElsewhere(ctx, action, rows) {
+  if (action === "refuse" || await signerRef(ctx) !== void 0) return [];
+  return [...new Set(rows.filter(needsItsSession).map((r6) => r6.id))];
+}
 async function decideSet(ctx, files, action, arg, set2, rules) {
-  const covered = action === "approve" ? approvableIds(set2) : set2.ids;
+  const elsewhere = await approvedElsewhere(ctx, action, set2.rows);
+  const covered = (action === "approve" ? approvableIds(set2) : set2.ids).filter((id3) => !elsewhere.includes(id3));
   const verb = action === "approve" ? "approve" : "refuse";
   for (const line of setView(set2, rules, await files.loadConfig())) ctx.io.out(line);
-  const all = covered.length === set2.ids.length ? `all ${covered.length}` : `the ${covered.length} that do not pin ids`;
+  const all = covered.length === set2.ids.length ? `all ${covered.length}` : elsewhere.length === 0 ? `the ${covered.length} that do not pin ids` : `the ${covered.length} that can be approved here`;
   const options = covered.length === 0 ? `Type one to ${verb} only ${arg}` : `Type all to ${verb} ${all}, or one to ${verb} only ${arg}`;
   const choices = `[${covered.length === 0 ? "" : "all/"}one/N] `;
   let typed = (await ctx.io.prompt(`${options} ${choices}`)).trim();
@@ -153007,7 +153146,8 @@ async function decideSet(ctx, files, action, arg, set2, rules) {
   const title = setTitle(set2.rows[0], rules);
   ctx.io.out(`${action === "approve" ? "Approved" : "Refused"} ${done.length} held from ${title}: ${done.join(" ")}.`);
   if (done.length < covered.length) ctx.io.out(`${covered.length - done.length} of the ${covered.length} shown had been decided elsewhere meanwhile.`);
-  for (const id3 of set2.ids.filter((x2) => !covered.includes(x2))) ctx.io.out(`Still held: ${id3} pins its rule's ids, so it is approved only on its own: wim held approve ${id3}`);
+  for (const id3 of elsewhere) ctx.io.out(`Not approved: ${ASSIGNMENT_WHERE(id3)}`);
+  for (const id3 of set2.ids.filter((x2) => !covered.includes(x2) && !elsewhere.includes(x2))) ctx.io.out(`Still held: ${id3} pins its rule's ids, so it is approved only on its own: wim held approve ${id3}`);
   const paused = set2.rows.find((r6) => r6.reason === "breaker" && r6.ci === void 0);
   if (action === "approve" && paused !== void 0) ctx.io.out(`The breaker still pauses ${sanitizeForDisplay(paused.from)}: \`wim held resume ${paused.from}\` lifts it.`);
   ctx.io.out("Anything held after this list was drawn stays held: wim held list shows it.");
@@ -153027,9 +153167,11 @@ async function decideBulk(ctx, files, action, pick2) {
   const config2 = await files.loadConfig();
   for (const set2 of sets) for (const line of setView(set2, rules, config2)) ctx.io.out(line);
   const picked = new Set(rows.map((r6) => r6.id));
+  const elsewhere = await approvedElsewhere(ctx, action, rows);
   const ids = sets.flatMap((set2) => set2.ids);
-  const covered = sets.flatMap((set2) => action === "approve" ? approvableIds(set2) : set2.ids).filter((id3) => picked.has(id3));
-  for (const id3 of [...picked].filter((x2) => !covered.includes(x2))) ctx.io.out(`Not in this approval: ${id3} pins its rule's ids, so it is approved only on its own: wim held approve ${id3}`);
+  const covered = sets.flatMap((set2) => action === "approve" ? approvableIds(set2) : set2.ids).filter((id3) => picked.has(id3) && !elsewhere.includes(id3));
+  for (const id3 of elsewhere) ctx.io.out(`Not in this approval: ${ASSIGNMENT_WHERE(id3)}`);
+  for (const id3 of [...picked].filter((x2) => !covered.includes(x2) && !elsewhere.includes(x2))) ctx.io.out(`Not in this approval: ${id3} pins its rule's ids, so it is approved only on its own: wim held approve ${id3}`);
   if (covered.length === 0) return 1;
   const verb = action === "approve" ? "Approve" : "Refuse";
   const what = `${covered.length === ids.length ? `all ${ids.length} held${source2}` : `${covered.length} of the ${ids.length} shown${source2 === "" ? "" : ` (those${source2})`}`}, in ${sets.length} set${sets.length === 1 ? "" : "s"}`;
@@ -153075,7 +153217,7 @@ function setView(set2, rules, config2) {
   set2.ids.forEach((id3, i6) => {
     const rows = set2.rows.filter((r7) => r7.id === id3);
     const r6 = rows[0];
-    const why = r6.reason === "breaker" ? "the loop breaker paused it" : r6.ci === void 0 ? policyWhy(config2, r6) : "its CI rule holds it";
+    const why = r6.reason === "breaker" ? "the loop breaker paused it" : r6.reason === "assignment" ? ASSIGNMENT_WHY : r6.ci === void 0 ? policyWhy(config2, r6) : "its CI rule holds it";
     lines.push(`  ${i6 + 1} of ${n3}  ${id3}  ${sanitizeForDisplay(r6.from)} -> ${heldFor(rows)}  ${r6.kind}  ${new Date(r6.at).toISOString()}  held because ${why}`);
     if (r6.ci !== void 0) lines.push(`           ci    ${ciText(r6.entry)}`);
     if (r6.fileInfo !== void 0) lines.push(`           file  ${sanitizeForDisplay(r6.fileInfo.name)} (${r6.fileInfo.size} bytes, fetched once approved)`);
@@ -153113,6 +153255,7 @@ function policyWhy(config2, r6) {
   if (level !== "deliver" || r6.entry.relayed !== true) return `its device's policy here is ${level}`;
   return `it is relayed text, and its device's policy here is deliver, which holds relayed text (\`wim devices trust ${sanitizeForDisplay(r6.from.slice(r6.from.lastIndexOf("@") + 1))} --relayed\` delivers it)`;
 }
+var ASSIGNMENT_WHY = "it is a task from a device you trust, for a session that does not ask you before it acts";
 function heldLine(r6) {
   const why = r6.pause === void 0 ? r6.reason : `${r6.reason} (${pauseRule(sanitizeForDisplay(r6.from), r6.pause)})`;
   return `${r6.id}  ${sanitizeForDisplay(r6.from)} -> ${r6.session}  ${r6.kind}  ${why}  ${new Date(r6.at).toISOString()}: ${r6.preview}`;
@@ -153130,7 +153273,7 @@ function pinRefusal(rules, ruleId2, pins) {
 }
 function heldDetails(rows, config2, all, rules) {
   const r6 = rows[0];
-  const why = r6.reason === "breaker" ? `the loop breaker paused that peer${r6.pause === void 0 ? "" : ` on ${pauseRule(sanitizeForDisplay(r6.from), r6.pause)}; the pause runs ${pauseEnd(r6.pause)}`}` : r6.ci === void 0 ? policyWhy(config2, r6) : r6.ci.pins === void 0 ? "its CI rule holds every notice" : `its CI rule has no repository ids yet; approving it pins ${Object.entries(r6.ci.pins).map(([k5, v]) => `${k5}=${v}`).join(" ")}, and only that repository can send under the rule from then on`;
+  const why = r6.reason === "breaker" ? `the loop breaker paused that peer${r6.pause === void 0 ? "" : ` on ${pauseRule(sanitizeForDisplay(r6.from), r6.pause)}; the pause runs ${pauseEnd(r6.pause)}`}` : r6.reason === "assignment" ? ASSIGNMENT_WHY : r6.ci === void 0 ? policyWhy(config2, r6) : r6.ci.pins === void 0 ? "its CI rule holds every notice" : `its CI rule has no repository ids yet; approving it pins ${Object.entries(r6.ci.pins).map(([k5, v]) => `${k5}=${v}`).join(" ")}, and only that repository can send under the rule from then on`;
   return [
     `Held message ${r6.id}:`,
     r6.ci === void 0 ? `  from     ${sanitizeForDisplay(r6.from)} (device id ${r6.device})` : `  from     ${sanitizeForDisplay(r6.from)} (a CI job, information only)`,

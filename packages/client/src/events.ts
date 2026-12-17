@@ -23,7 +23,7 @@ import { addersOf, joinApproval, MeshFiles, setDevicePolicy, trustLevel, type Ad
 import type { Dialer } from "./wire.ts";
 import { SetupError } from "./errors.ts";
 import { resolveInvite, type BoxFetcher } from "./shortcode.ts";
-import { decideHeld, listAllHeld, resumeEverywhere, type HeldRow } from "./offline.ts";
+import { decideHeld, listAllHeld, needsItsSession, resumeEverywhere, type HeldRow } from "./offline.ts";
 import { allRules, checkRule, honouredRules, isCiRuleId, loadCiRules, readCiRulesFile, ruleLine, type CiRule } from "./cirules.ts";
 import { addRule, allowBase, allowLines, countedRules, keptLine, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
 import type { Verdict } from "./held.ts";
@@ -377,7 +377,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     if (stranger !== undefined) throw new RequestError("input", `${stranger.id} is not held in the same set as ${held}: each set is decided on its own`);
     const decided: string[] = [];
     const gone = unique.filter((id) => !now.some((r) => r.id === id));
-    const kept = now.filter((r) => verdict === "approve" && pinsIds(r)).map((r) => r.id);
+    // Nor a held assignment, unless the signer signs for it: that one is approved in its own session.
+    const kept = now.filter((r) => verdict === "approve" && (pinsIds(r) || (!s.signed && needsItsSession(r)))).map((r) => r.id);
     const go = now.filter((r) => !kept.includes(r.id));
     const decisions = go.length === 0 ? undefined : await signed(ask, verdict, go.map((r) => r.id), code);
     for (const r of go) {

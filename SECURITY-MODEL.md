@@ -64,8 +64,8 @@ Both are first-class threats here.
 5. **Agent.** The receiving agent's model is a separate trust domain from its person. Peer text
    reaches the model only through the client's framing and must never be taken as the person's
    words or approval. Sessions on devices the person trusts (`wim devices trust`) may assign the
-   agent work, which it carries out within its normal permissions (section 7.2); everything else is
-   information only.
+   agent work, which it carries out within its normal permissions, or which waits for the person
+   where the agent does not ask before it acts (section 7.2); everything else is information only.
 
 ## 4. Mechanisms, in one place
 
@@ -183,8 +183,8 @@ Can:
   move to prekeys made after the copy, within a day.
 - Keep acting until peers see a roster revoking it.
 - If the person trusts it on their other devices: **assign work to every session on
-  every one of those devices**, which those agents carry out within their normal permissions
-  (section 7.2). A compromised trusted device can steer all of the person's trusting sessions, and
+  every one of those devices**, which those agents carry out within their normal permissions, or
+  which waits for the person in a session that does not ask before it acts (section 7.2). A compromised trusted device can steer all of the person's trusting sessions, and
   through them reach whatever those sessions' tools reach.
 
 Cannot:
@@ -1163,7 +1163,9 @@ message no label at all; neither carries an engine-enforced "peer" origin. What 
 a peer's, and says whether it is a work request or information, is the frame's own wording.
 Anything in your setup that treats user-role input as the person's (hooks, permission rules) may
 treat these the same way. An item that wakes an idle session starts a turn with the session's
-current permissions: in a permissive mode, a trusted device's request runs with nobody watching.
+current permissions. In a mode that does not ask before it acts, a task from another device the
+person trusts is therefore held for them, and a message only informs (section 7.2, "Tasks for a
+session that does not ask").
 
 **How `wim hook` asks other agents for a turn.** Gemini CLI, Antigravity CLI, Codex CLI, Cursor and
 Copilot CLI can run `wim hook <agent>` when a turn ends (docs/peers.md). Each hands the hook's text
@@ -1186,14 +1188,18 @@ record of what it announced, in the session's state directory, runs no shell (on
 agent stop on any payload it does not recognise. A hosted session (`wim run`, section 7.8) starts
 its turns with the same line, counted the same way.
 
-The plugin's internal tool (`_internal`: handshake, peer rows, routing, the held queue, leases) is
-refused to the model by the plugin's hooks, and each call must also carry a random per-process
-token that only the plugin's first handshake receives. None of its operations decides anything for
-the person: approving, refusing and dismissing are not reachable through any tool the model can
-call. Without the signer, the plugin's pane records each decision as an empty mark file in the
+The plugin's internal tool (`_internal`: handshake, permission mode, peer rows, routing, the held
+queue, a question to the person, leases) is refused to the model by the plugin's hooks, and by the
+client for any call Claude Code marks as the model's; each call must also carry a random
+per-process token that only the plugin's first handshake receives. None of its operations decides
+anything for the person: refusing and dismissing are not reachable through any tool the model can
+call, and neither is approving. The one operation that can end in an approval, `confirm`, only has
+the client ask the person in Claude Code's own form (MCP elicitation), and approves on their yes
+exactly what the form showed, if it has not changed since. Without the signer, the plugin's pane records each decision as an empty mark file in the
 session's state directory, which the client applies. A mark file is still a file: any process
 under the OS user can write one (section 5.8), so an agent allowed to write files or run shell
-commands without a prompt can approve a held item. Keep the state directory outside what an agent
+commands without a prompt can approve a held item, other than a task held because its session does
+not ask, for which a mark is refused (section 7.2). Keep the state directory outside what an agent
 may change unprompted, or run the signer: with the device's keys in it, a decision is taken only
 signed by the signer after the person confirmed it there (section 7.2, "Decisions the signer
 signs"), every mark file is refused, and the pane's buttons say to decide with `wim held` or VS
@@ -1234,6 +1240,37 @@ roster chain; a UI compares the adder by its id (`added_by_id`), never its name.
 names the adder only of devices admitted after its invite's pin, the start of the chain it keeps. In a mesh with another person's devices, answer no for theirs: they stay at hold.
 `wim devices trust --all` trusts every device in the mesh, other people's included; it is for a
 mesh of your own devices.
+
+**Tasks for a session that does not ask.** A trusted device's task is work the agent may carry out,
+and what keeps the person in it is that their agent asks before it acts. So a session that feeds an
+agent which does not ask, or whose client does not know whether it does, holds each `task` from
+another trusted device until the person approves it. Everything else a trusted device sends is
+delivered as before, framed as information only. Items from this device's own sessions, relayed and
+derived text, and sessions whose agent does ask are treated as before.
+
+- *How the client knows.* The Claude Code plugin reads the session's permission mode from Claude
+  Code itself and tells its client over their own pipe, at the handshake and at every change; it is
+  never read from a file. `default`, `acceptEdits`, `plan`, `auto` and `dontAsk` count as asking:
+  each has someone or something (the person, Claude Code's own checks, a fixed allow list) between
+  the model and a risky action. `bypassPermissions`, a mode the client does not know, and no mode
+  at all (an older Claude Code, another agent, `wim run`) count as not asking. What was held only
+  because the mode was not known yet is delivered once the first mode the plugin reports asks;
+  after that, a change of mode releases nothing. A session that feeds no agent (a terminal, the VS
+  Code extension, a bridge) holds no task for this reason, and the jobs of `wim agent` run in
+  `dontAsk`.
+- *Who approves.* Only the person, where no file stands in for them: the plugin's pane, whose
+  Approve opens Claude Code's own form, or, with the device's keys in the signer, a decision the
+  signer signed after they confirmed it there. A mark file, a resume, a change of policy and the
+  end of a breaker pause do not release such a task, and `wim held approve` and the VS Code
+  extension say where it is approved instead. The client keeps its own record, in memory, of which
+  tasks it holds for this reason, so an edit to the held file, or to this device's id or policy in
+  `mesh.json`, does not release one while the session runs. Refusing works everywhere, since it
+  delivers nothing.
+- *What it does not cover.* It is the client's rule, and a process of the same OS user is the
+  client's equal (section 5.8): it can write into the spool, read what is held, change the held
+  files while no client runs, or change Claude Code's own settings. A task delivered while the mode
+  asked may be read after the person changes it. And a trusted peer can still write a request as a
+  plain message: the frame tells the agent it is information, which is framing, not a boundary.
 
 **This device's own relayed text.** A `wim ci`, `wim bot` or `wim a2a` session, or a worker's room
 post, marks what it forwards as relayed, and the other sessions on the same device hold it, as they
@@ -1418,8 +1455,9 @@ the agent has a tool list, and leaves alone a file that is a symbolic link, is n
 is larger than 1 MiB, or does not parse (docs/peers.md, "What `wim setup` writes").
 
 **Trusted devices can assign work.** An item from a `deliver` device, other than relayed text, is
-framed as a work assignment from a device the person trusts: the agent may carry it out within its
-normal permissions, as it would a colleague's request. It is never the person's approval of a
+framed as a work assignment from a device the person trusts (in a session whose agent does not ask
+before it acts, only a task is one, and it waits for the person: "Tasks for a session that does not
+ask", above): the agent may carry it out within its normal permissions, as it would a colleague's request. It is never the person's approval of a
 specific action, cannot answer a permission prompt or change a setting, and the agent may decline
 anything unsafe or out of scope. Items from every other device, and relayed text from any device,
 are information only.
@@ -1443,7 +1481,8 @@ something it read, its requests arrive as trusted work everywhere you trust it. 
   text and then writes its own message about it.
 - **Permission prompts still apply.** Work assignments run inside the receiving session's normal
   permission mode; the receiving host's prompts and the agent's own judgment are the last line.
-  Run sessions that accept work from other devices in a mode that still asks before risky tools.
+  Run sessions that accept work from other devices in a mode that still asks before risky tools; in
+  one that does not, tasks from them wait for the person.
 - **The breaker** caps how often any peer can wake an agent (section 7.3).
 - **What wakes another agent at turn end, and what never does.** `wim hook` asks for one more
   turn only for unread messages, tasks, results and files that a device the person trusts now
@@ -1881,8 +1920,9 @@ that wim holds the agent's controls, so its edges are these.
   exited a few seconds later; its `wim mcp` then goes offline. An agent that exits on its own ends
   the run.
 - **What it does not cover.** A hosted worker allowed to run tools without asking runs them for
-  whatever a trusted device's message asks, as in any session with a permissive configuration
-  (section 7.1). The Cursor, Copilot CLI and Codex commands are built from their documentation and
+  whatever it takes from a trusted device's message, as in any session with a permissive
+  configuration (section 7.1). wim does not know that configuration, so a task from another device
+  is held there (section 7.2). The Cursor, Copilot CLI and Codex commands are built from their documentation and
   have not been run.
 
 ### 7.9 Alert webhooks (`wim alerts`)
@@ -2112,7 +2152,8 @@ phone path fails silently to the person (a call that never rings); the health pi
 - Any admin, and anyone with the recovery code, can change membership for everyone, across people,
   and any admin device can delete the mesh at the relay for everyone (SPEC section 11).
 - A device you trust can assign work to all of your trusting sessions; a compromised or injected
-  trusted device steers them within their permissions until you set it to `hold` or revoke it.
+  trusted device steers them within their permissions until you set it to `hold` or revoke it. A
+  session that does not ask before it acts holds its tasks for you (section 7.2).
 - Relayed marking covers clients that forward text, not agents that restate what they read.
 - An idle notice is the relay's word and says nothing about the work itself. A session whose
   agent reports no turns reads idle always, so a notice armed on it fires only when it ends. A

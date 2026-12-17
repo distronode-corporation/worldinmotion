@@ -174,7 +174,9 @@ sent and to whom, and for how long.
   (`SECURITY-MODEL.md` section 7.1). A message from a device you trust (not
   relayed text) arrives as a work assignment: the model may carry it out within its normal
   permissions, with its permission prompts and its own judgment, and may decline anything
-  unsafe. Relayed text and messages from other devices are information only. The frame says
+  unsafe. In bypass permissions mode, or when Claude Code does not tell the plugin the mode, a task
+  from another device you trust is held for you instead, and its messages are information only.
+  Relayed text and messages from other devices are information only. The frame says
   "a device your person chose to trust" (or "another session on this same device"), never that a
   trusted device is yours, because you can trust another person's device too.
 - Whoever sent it, a peer's message is never an approval of a specific action and cannot answer
@@ -187,11 +189,13 @@ sent and to whom, and for how long.
   your own terminal: the keys move into a separate signer process, and `wim signer lock` stops their
   use until you unlock it. See `SECURITY-MODEL.md` section 5.8 for what that does and does not stop.
 - The plugin talks to its client through one internal tool, `_internal`, carrying a token the
-  client issues at the handshake. It is refused to the model, every operation of it, and every
-  operation of it only reads. Your Approve, Refuse and Dismiss presses in the pane do not go
+  client issues at the handshake. It is refused to the model, every operation of it, and no
+  operation of it decides anything for you: each reads, tells the client the permission mode, or has
+  Claude Code ask you. Approve on a task held because this tab does not ask you is the last kind:
+  Claude Code shows its own form, and only your yes there approves it. Your other Approve, Refuse and Dismiss presses in the pane do not go
   through it at all: the plugin writes an empty mark file (`<id>.approve`, `<id>.refuse` or
   `<id>.dismiss`) in the directory the client named at the handshake, and the client acts on it,
-  as it does for `wim held approve`. No MCP tool can approve a held message. Outside the pane it
+  as it does for `wim held approve`. No tool the model can call approves a held message. Outside the pane it
   takes `wim held approve <id>` in a terminal you opened yourself: run from Claude's shell, or
   with `!`, it refuses (`CLAUDECODE is set`), and so do `wim devices trust` and `untrust`.
 - Every tool the model calls goes through Claude Code's normal permission flow: the plugin
@@ -275,8 +279,9 @@ before you install. The code is `hooks/register.tsx` (the mod) and `.mcp.json` (
 **Tools it calls itself.** The mod calls its own MCP server's tools, never another server's:
 
 - `_internal`, the plugin's own tool, with the operations `hello` (the handshake, carrying this
-  Claude Code session's id, which stays on this machine), `peers`, `route`, `held`, `leases` and
-  `status`. Every one only reads.
+  Claude Code session's id and permission mode, which stay on this machine), `mode` (when you change
+  the permission mode), `peers`, `route`, `held`, `leases` and `status`, which only read or report,
+  and `confirm`, which has Claude Code ask you about a held task and approves it on your yes.
 - `send`, for SendMessage to a mesh address and for another plugin's `$.session.send` (below).
 - `peers`, when ListAgents runs and the structured list is not available.
 - `rename`, for `/wim name`.

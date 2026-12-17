@@ -14,6 +14,11 @@ replaces a version 1 file that holds rules, it keeps that file as `ci-rules.1x-b
 first free numbered name), which no client reads; moving it back to `ci-rules.json` under 1.x
 restores those rules. This is a `wim/1` change.
 
+Version note, unreleased: section 6a lets a client hold a task from a trusted device for its person
+where the agent does not ask before it acts, and present that device's other items as information
+only. No frame, kind or field changes: the sender sees the `held` receipt it already knows, so
+every existing client and relay stays compatible. This is a `wim/1` change.
+
 Version note, unreleased: section 7 adds the receipt status `read` (the message's text was put in
 front of the addressed session's model) and section 8 adds `ready.features`, in which a relay
 lists `read` when it forwards such receipts. A relay that predates them refuses a `read` receipt
@@ -624,7 +629,10 @@ person the receiving agent works for.
   presented to the agent as a work assignment from a device its person trusts. The agent MAY carry
   it out within its normal permissions: permission prompts and its own judgment still apply, and it may decline
   anything unsafe or out of scope. It is still never the person's approval of a specific action,
-  and still cannot answer a permission prompt or change a setting. Relayed or derived text (from
+  and still cannot answer a permission prompt or change a setting. Where the agent does not ask its
+  person before it acts, or the client cannot tell, the client SHOULD hold a `task` from such a
+  device, other than one of its own, for the person's approval, and present the device's other items
+  as information only. Relayed or derived text (from
   any device) and messages from devices whose policy is not `deliver` are information only.
 - Text shown to a person MUST have these escaped visibly: C0 and C1 control characters (except
   newline and tab), line and paragraph separators, every format character (general category

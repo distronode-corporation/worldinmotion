@@ -971,6 +971,56 @@ test('ListAgents keeps its own result when peers fails', async ($, on) => {
   expect((listed.result as { listing: string }).listing).toBe('researcher (subagent)')
 })
 
+test('a held assignment is approved by the client asking the person, never by a mark', async ($, on) => {
+  const [t1, t2, m1] = [ulidOf(911), ulidOf(912), ulidOf(913)]
+  const set = { set: 'device:D2', set_title: 'device laptop2' }
+  const held = [
+    { id: t1, from: 'own@laptop2', kind: 'task', at: 0, preview: 'deploy', reason: 'assignment', ...set },
+    { id: t2, from: 'own@laptop2', kind: 'task', at: 1, preview: 'migrate', reason: 'assignment', ...set },
+    { id: m1, from: 'own@laptop2', kind: 'msg', at: 2, preview: 'status?', reason: 'policy', ...set },
+  ]
+  let approves: string[] = []
+  const w = world(on, {
+    tools: { _peers: () => json({ peers: [] }), _leases: () => json({ leases: [] }), _held: () => json({ held, paused: [] }), _confirm: () => json({ approved: approves }) },
+  })
+  mock.clock(on)
+  await $.session.start(START)
+  await $.command.run(WIM)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^A task from a device you trust\. This session does not ask you/ })).toBeDefined()
+  // The person said no in the form: nothing is approved, and no mark is left.
+  await ui.press({ key: `approve:${t1}` })
+  expect(w.calls.at(-1)).toMatchObject({ tool: '_confirm', args: { ids: [t1] } })
+  expect(w.files.has(`${HELD_DIR}/${t1}.approve`)).toBe(false)
+  expect(await ui.find({ type: 'Text', text: new RegExp(`${t1} stays held`) })).toBeDefined()
+  // Approve all: one question for the assignments, a mark for the rest; only what was approved goes.
+  approves = [t1]
+  await ui.press({ key: 'approveSet:device:D2' })
+  expect(w.calls.at(-1)).toMatchObject({ tool: '_confirm', args: { ids: [t1, t2] } })
+  expect(w.files.get(`${HELD_DIR}/${m1}.approve`)).toBe('')
+  expect([t1, t2].some(id => w.files.has(`${HELD_DIR}/${id}.approve`))).toBe(false)
+  expect(await ui.find({ key: `approve:${t1}` })).toBeUndefined()
+  expect(await ui.find({ key: `approve:${t2}` })).toBeDefined()
+  // A refusal releases nothing, so it stays a mark.
+  await ui.press({ key: `refuse:${t2}` })
+  expect(w.files.get(`${HELD_DIR}/${t2}.refuse`)).toBe('')
+})
+
+test('the handshake carries the permission mode, and no mode at all where the host serves none', async ($, on) => {
+  // The engine alone raises its `state.set`, so a change of mode has no test here.
+  let mode: string | undefined = 'acceptEdits'
+  on('state.get', { plugin: 'engine', key: 'mode' }, () => ({ value: { value: mode, version: 1 } }))
+  const w = world(on)
+  mock.clock(on)
+  await $.session.start(START)
+  expect(w.calls.find(call => call.tool === '_hello')?.args).toMatchObject({ mode: 'acceptEdits' })
+  mode = undefined
+  const before = w.calls.length
+  await $.session.start(START)
+  const again = w.calls.slice(before).find(call => call.tool === '_hello')
+  expect(again === undefined || 'mode' in again.args).toBe(false)
+})
+
 test('the pane lists peers, pauses and the held queue, and its buttons write approve, resume and refuse marks', async ($, on) => {
   const [h1, h2, h3] = [ulidOf(901), ulidOf(902), ulidOf(905)]
   const held = [

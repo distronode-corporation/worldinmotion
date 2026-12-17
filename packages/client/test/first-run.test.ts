@@ -290,7 +290,7 @@ describe("wim mesh delete", () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);
     expect(PUBLIC_TOOLS.map((t) => t.name)).toEqual(["peers", "send", "ask", "reply", "inbox", "wait", "rooms", "lease", "send_file", "history", "rename"]);
-    expect([...INTERNAL_OPS]).toEqual(["hello", "peers", "route", "held", "leases", "status"]);
+    expect([...INTERNAL_OPS]).toEqual(["hello", "mode", "peers", "route", "held", "confirm", "leases", "status"]);
     const server = new WimMcp({ channel: false, internalTools: true, version: "test", session: sessionOpts(devices[0]!, mesh, relay, { name: "agent", kind: "claude-code" }) });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "test", version: "1" });

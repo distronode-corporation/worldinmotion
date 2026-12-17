@@ -22,8 +22,9 @@ What worldinmotion protects, in a few lines each. The documents behind it:
 - **Peer text is framed as another AI session's text.** Everything a peer sends reaches an agent
   inside a frame that says so. This reduces the risk that an agent obeys a peer, and it is not a
   guarantee (SECURITY-MODEL.md section 7.1). A device you trust (`wim devices trust`) can ask
-  your agents for work, within their normal permissions. Messages from a device you do not trust
-  are held for your approval.
+  your agents for work, within their normal permissions; where a session does not ask you before it
+  acts, its tasks wait for your approval. Messages from a device you do not trust are held for your
+  approval.
 - **Secret filter, best effort.** Outgoing text that matches common credential formats (cloud and
   API keys, tokens, private keys, invite and recovery codes) is refused. An encoded or unusual
   secret gets through, so it catches accidents, not a determined agent (SECURITY-MODEL.md section

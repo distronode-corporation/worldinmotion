@@ -16,7 +16,10 @@ import { ClientError, heldSendLine, MeshSession, prekeyNote, type PeerRow, type 
 import { HISTORY_MAX, renderForAgent } from "./history.ts";
 import { setFields } from "./heldsets.ts";
 import { PING, PROBE, probeReport, probeTargets } from "./ping.ts";
-import { isStalePeer, peerLine } from "./render.ts";
+import { heldDigest } from "./decisions.ts";
+import { preview } from "./held.ts";
+import { ASSIGNMENT_WHERE } from "./offline.ts";
+import { asksFirst, isStalePeer, peerLine } from "./render.ts";
 import { ForgottenList, isForgotten } from "./forgotten.ts";
 import { POINTER_LEVELS, type Ancestor } from "./ancestry.ts";
 import { ensureDir, tryRemove, writeAtomic, writeJson } from "./fsx.ts";
@@ -118,7 +121,19 @@ export const HOSTED_TOOLS: readonly string[] = ["inbox", "send", "reply", "peers
  * The internal operations (design.md). All of them read or hand over state; none decides for the
  * person: approving, refusing and dismissing are mark files that the plugin's pane writes.
  */
-export const INTERNAL_OPS = ["hello", "peers", "route", "held", "leases", "status"] as const;
+export const INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "status"] as const;
+
+/** How long the person has to answer a question about held items. */
+export const CONFIRM_MS = 5 * 60_000;
+
+/**
+ * Whether Claude Code says the model made this call: it names each call's tool use, and a plugin's
+ * own start with `toolu_plugin_`. The plugin refuses the model this tool too, where its hooks run.
+ */
+function byModel(meta: Record<string, unknown> | undefined): boolean {
+  const id = meta?.["claudecode/toolUseId"];
+  return typeof id === "string" && !id.startsWith("toolu_plugin_");
+}
 
 const InternalCall = z.object({ op: z.enum(INTERNAL_OPS), args: z.record(z.string(), z.unknown()).optional(), token: z.string().optional() });
 
@@ -136,7 +151,10 @@ const PUBLIC_INPUTS = Object.fromEntries(Object.entries(PUBLIC).map(([name, t]) 
 /** Every input: public tools by name, internal ops as `_op`. */
 const Inputs = {
   ...PUBLIC_INPUTS,
-  _hello: z.object({ claudeSessionId: z.string().min(1).max(256), token: z.string().optional() }),
+  // `mode`: the permission mode of the Claude Code session, as its settings spell it.
+  _hello: z.object({ claudeSessionId: z.string().min(1).max(256), mode: z.string().max(64).optional(), token: z.string().optional() }),
+  _mode: z.object({ mode: z.string().max(64), token: z.string() }),
+  _confirm: z.object({ ids: z.array(z.string().max(64)).min(1).max(1000), token: z.string() }),
   _peers: z.object({ forPane: z.boolean().optional(), token: z.string() }),
   _route: z.object({ to: z.string().min(1).max(256), token: z.string() }),
   _held: z.object({ token: z.string() }),
@@ -265,6 +283,8 @@ export class WimMcp {
   private opening: Promise<MeshSession> | undefined;
   /** Handed out by the first `hello`; every other internal op must carry it. */
   private token: string | undefined;
+  /** The permission mode of the agent's session, as the plugin last said it (setMode). */
+  private mode: string | undefined;
   /** The session options, once known (at the start, or later through `retry`). */
   private sessionOpts: Omit<SessionOptions, "sessionKey"> | undefined;
   private problem: string | undefined;
@@ -282,7 +302,7 @@ export class WimMcp {
 
   constructor(o: McpOptions) {
     this.o = o;
-    this.sessionOpts = o.session;
+    this.sessionOpts = o.session === undefined ? undefined : this.feeding(o.session);
     this.problem = o.setupProblem;
     this.retry = o.retry;
     this.server = new Server(
@@ -295,8 +315,25 @@ export class WimMcp {
     const offered = o.hosted === true ? PUBLIC_TOOLS.filter((t) => HOSTED_TOOLS.includes(t.name)) : [...PUBLIC_TOOLS, ...(o.internalTools ? INTERNAL_TOOLS : [])];
     this.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: offered }));
     this.server.setRequestHandler(CallToolRequestSchema, (req, extra) =>
-      this.call(req.params.name, req.params.arguments ?? {}, req.params._meta?.progressToken, extra.sendNotification),
+      req.params.name === "_internal" && byModel(req.params._meta)
+        ? Promise.resolve(fail("worldinmotion: _internal is the plugin's. Do not call it."))
+        : this.call(req.params.name, req.params.arguments ?? {}, req.params._meta?.progressToken, extra.sendNotification),
     );
+  }
+
+  /** Session options for a session that feeds this server's agent: whether it asks is what the plugin last said. */
+  private feeding(o: Omit<SessionOptions, "sessionKey">): Omit<SessionOptions, "sessionKey"> {
+    return { ...o, asks: () => (this.mode === undefined ? undefined : asksFirst(this.mode)) };
+  }
+
+  /**
+   * The plugin said which permission mode its session is in. It is kept in this process only, never
+   * in a file, and only the plugin can say it (the token). An agent with no plugin never has one.
+   */
+  private async setMode(mode: string): Promise<void> {
+    const first = this.mode === undefined;
+    this.mode = mode;
+    if (first) await this.session?.asksKnown();
   }
 
   get current(): MeshSession | undefined {
@@ -341,7 +378,7 @@ export class WimMcp {
     this.retrying ??= this.retry!().then(async (r) => {
       this.retrying = undefined;
       if ("session" in r) {
-        this.sessionOpts = r.session;
+        this.sessionOpts = this.feeding(r.session);
         this.problem = undefined;
         this.retry = undefined;
         return;
@@ -499,11 +536,12 @@ export class WimMcp {
   }
 
   /** The plugin's handshake: take back the session this Claude Code session had before, if any. */
-  private async hello(input: { claudeSessionId: string; token?: string }): Promise<CallToolResult> {
+  private async hello(input: { claudeSessionId: string; mode?: string; token?: string }): Promise<CallToolResult> {
     // One caller per process: the first handshake gets the token, later ones must present it.
     if (this.token !== undefined && (input.token === undefined || !sameToken(input.token, this.token))) {
       return fail("worldinmotion: this server already completed its handshake with another caller");
     }
+    if (input.mode !== undefined) await this.setMode(input.mode);
     let s: MeshSession;
     try {
       s = await this.need();
@@ -544,11 +582,15 @@ export class WimMcp {
 
   // `a` was validated against Inputs[name] by `call`, so each branch reads it as that shape.
   private async run(name: ToolName, a: any, progressToken: string | number | undefined, notify: (n: never) => Promise<void>): Promise<CallToolResult> {
-    if (name === "_hello") return this.hello(a as { claudeSessionId: string; token?: string });
+    if (name === "_hello") return this.hello(a as { claudeSessionId: string; mode?: string; token?: string });
     if (name === "_status") return this.status();
     // The token proves the caller is the one that did the handshake: the plugin, not the model.
     if (name.startsWith("_") && (this.token === undefined || !sameToken((a as { token: string }).token, this.token))) {
       return fail("worldinmotion: internal operations need the token from hello");
+    }
+    if (name === "_mode") {
+      await this.setMode((a as { mode: string }).mode);
+      return json({ ok: true });
     }
     const s = await this.need();
     switch (name) {
@@ -656,6 +698,8 @@ export class WimMcp {
           ),
           paused: s.pausedRows().map((p) => ({ from: p.from, rule: p.rule, until: p.until, auto: p.auto, why: pauseRule(p.from, p), ends: pauseEnd(p) })),
         });
+      case "_confirm":
+        return json({ approved: await this.confirmHeld(s, (a as { ids: string[] }).ids) });
       case "_leases":
         return json({ leases: (await s.listLeases()).map((l) => ({ name: sanitizeForDisplay(l.name), holder: l.holder, expires_at: l.expires_at })) });
     }
@@ -686,6 +730,37 @@ export class WimMcp {
     this.opening = this.use(next);
     await this.opening;
     return `This session is now ${next.address}: it took over that offline session. A notice follows with what came with it.`;
+  }
+
+  /**
+   * Asks the person, in the agent's client and never through the model (MCP elicitation), whether to
+   * approve held items that no mark file approves (held assignments). The op that leads here only
+   * asks: it decides nothing itself. Returns the ids approved: all on a yes but those that changed or
+   * went while the person was reading, none on anything else.
+   */
+  private async confirmHeld(s: MeshSession, ids: readonly string[]): Promise<string[]> {
+    if (this.server.getClientCapabilities()?.elicitation === undefined) throw new ClientError(`this client cannot ask the person (it does not support MCP elicitation). ${ASSIGNMENT_WHERE(ids[0]!)}`, "person_only");
+    const items = (await s.held.list()).filter((h) => ids.includes(h.id));
+    if (items.length === 0) throw new ClientError("none of these is held any more", "not_found");
+    const answer = await this.server.elicitInput(
+      {
+        message: [
+          `Approve ${items.length === 1 ? "this held item" : `these ${items.length} held items`} for this session? It does not ask you before it acts, so what you approve is carried out with nobody watching.`,
+          ...items.map((h) => `- ${sanitizeForDisplay(h.from)}, ${h.kind}: ${preview(h.preview)}`),
+        ].join("\n"),
+        requestedSchema: { type: "object", properties: { approve: { type: "boolean", title: "Approve", default: false } }, required: ["approve"] },
+      },
+      { timeout: CONFIRM_MS },
+    );
+    if (answer.action !== "accept" || answer.content?.["approve"] !== true) return [];
+    const approved: string[] = [];
+    for (const shown of items) {
+      const now = await s.held.get(shown.id);
+      if (now === undefined || heldDigest(now) !== heldDigest(shown)) continue;
+      await s.decide(shown.id, "approve");
+      approved.push(shown.id);
+    }
+    return approved;
   }
 
   private async rooms(s: MeshSession, i: In<"rooms">): Promise<CallToolResult> {

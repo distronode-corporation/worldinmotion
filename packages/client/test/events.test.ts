@@ -586,6 +586,20 @@ describe("wim events: a held set decided while another decides some of it", () =
       return decide(id, verdict);
     };
     expect(await e.request("approve", { held: x[0], set: x })).toMatchObject({ ok: true, result: { decided: [x[0], x[1]], kept: [], gone: [x[2]] } });
+    // A task held for another session, whose agent does not ask: kept here, whether alone or in its set.
+    s.decide = decide;
+    const bot = await openSession(devices[1]!, mesh, relay, { name: "bot", asks: () => false });
+    cleanup.push(() => bot.stop());
+    await bot.mesh.updateConfig((c) => ({ ...c, policy: { [devices[0]!.device.id]: "deliver" } }));
+    const { id: task } = await a.send("bot@two", "deploy", { kind: "task" });
+    await until(async () => (await bot.held.get(task)) !== undefined);
+    await bot.mesh.updateConfig((c) => ({ ...c, policy: {} }));
+    const { id: beside } = await a.send("vscode@two", "beside it");
+    await heldAll(1);
+    expect(await e.request("approve", { held: task, set: [task, beside] })).toMatchObject({ ok: true, result: { decided: [beside], kept: [task], gone: [] } });
+    expect(await e.request("approve", { held: task })).toMatchObject({ ok: false, error: { message: expect.stringContaining("approved only where no program can answer for you") } });
+    expect(await bot.held.get(task)).toMatchObject({ reason: "assignment" });
+    expect(await e.request("refuse", { held: task, set: [task] })).toMatchObject({ ok: true, result: { decided: [task] } });
     // Decided elsewhere between this process's look and its decision: not found, so gone.
     const y = [await a.send("vscode@two", "4"), await a.send("vscode@two", "5")].map((m) => m.id);
     await heldAll(2);
