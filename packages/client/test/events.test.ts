@@ -606,6 +606,29 @@ describe("wim events: a held set decided while another decides some of it", () =
   });
 });
 
+describe("wim events: a snapshot whose lookups at the relay fail", () => {
+  it("shows the peers the session last knew and no leases, and the next one has both again", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    await peer.acquireLease("deploy", 60_000, false);
+    const e = await start(devices[0]!, mesh, relay);
+    const last = () => e.of("snapshot").at(-1)!;
+    const known = [expect.objectContaining({ address: "peer@two" })];
+    const peers = vi.spyOn(e.session, "listPeers").mockRejectedValue(new Error("the relay did not answer"));
+    const leases = vi.spyOn(e.session, "listLeases").mockRejectedValue(new Error("the relay did not answer"));
+    expect(await e.request("snapshot")).toMatchObject({ ok: true });
+    expect(peers).toHaveBeenCalled();
+    expect(leases).toHaveBeenCalled();
+    expect([last()["sessions"], last()["leases"]]).toEqual([known, []]);
+    peers.mockRestore();
+    leases.mockRestore();
+    expect(await e.request("snapshot")).toMatchObject({ ok: true });
+    expect([last()["sessions"], last()["leases"]]).toEqual([known, [expect.objectContaining({ holder: "peer@two" })]]);
+  });
+});
+
 describe("wim events: a held set whose first id was decided elsewhere", () => {
   it("decides the rest by the set the ids still held are in, the first in gone; with none held, not found", async () => {
     const relay = new RelayHarness();

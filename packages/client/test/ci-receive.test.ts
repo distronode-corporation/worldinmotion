@@ -297,6 +297,10 @@ describe("the providers' keys", () => {
     const s = await agent(w, "agent", { jwksFetch: () => Promise.reject(new Error("offline")), now: () => Date.now() + shift });
     await github(w, "first");
     await until(() => copy !== undefined && w.logs.some((l) => l.includes("it is kept")), SLOW, "the first park");
+    // A housekeeping pass that read the list before this would write its own copy over the full one:
+    // wait for the running pass, and run one, after which the next retry is a minute away.
+    await (s as unknown as { ticked: Promise<void> }).ticked;
+    await s.tick();
     // The list is full: the next is dropped, and logged.
     const old = { ...copy!, at: copy!.at - 48 * 3_600_000 };
     await fs.writeFile(s.files.ciParkedPath, JSON.stringify({ v: 1, notices: Array.from({ length: CI_PARKED_MAX }, () => old) }));

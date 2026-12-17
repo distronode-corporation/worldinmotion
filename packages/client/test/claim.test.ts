@@ -11,13 +11,13 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema, ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js";
 import { promises as fs } from "node:fs";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { claimLine, ClientError, MeshSession, reclaimedLine } from "../src/client.ts";
 import { TAKE_CANNOT_ASK, TAKE_HINT, WimMcp } from "../src/mcp.ts";
 import { HOOK_AGENTS, hookAnswer, POINTER_FILE, wakeText } from "../src/hook.ts";
 import type { Ancestor } from "../src/ancestry.ts";
 import { join } from "node:path";
-import { CLAIM_SHOWN_MS, parseSessionState, recentTakeovers, SessionKeys } from "../src/session.ts";
+import { CLAIM_SHOWN_MS, parseSessionState, recentTakeovers, SessionFiles, SessionKeys } from "../src/session.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, spooled, term, until, type TestDevice } from "./helpers.ts";
 
 const open: Array<{ stop(): Promise<unknown> }> = [];
@@ -191,6 +191,22 @@ describe("a claim takes over an offline name on this device", () => {
     expect(won.map((s) => s.sid)).toEqual([old.sid]);
     const lost = tries.flatMap((t) => (t.status === "rejected" ? [(t.reason as ClientError).code] : []));
     expect(lost).toEqual(["name_live"]);
+  });
+
+  it("is refused when another process takes the name between the look for a live holder and the claim", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const holder = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "hub", env: { ...FS, pid: LIVE_PID } }));
+    open.push(holder);
+    // The look saw no live holder, as it does just before the other process starts; the claim itself finds it.
+    const look = vi.spyOn(SessionFiles.prototype, "isLiveElsewhere").mockResolvedValueOnce(false);
+    try {
+      const refused = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "hub", take: true })).then(notRefused, refusal);
+      expect(refused.code).toBe("name_live");
+      expect(look).toHaveBeenCalledTimes(1);
+    } finally {
+      look.mockRestore();
+    }
   });
 
   it("comes before a session key, which is moved to the session taken over", async () => {
