@@ -156,9 +156,6 @@ let isTicking = false
 // come. A turn the engine dropped (a Stop stands) is not retried from the timer.
 let isPresenceStalled = false
 
-/** The permission mode the client was last told, or undefined when it was told none (tellMode). */
-let toldMode: string | undefined
-
 // Every op only reads: the person's decisions are mark files, written by `writeMark` below, so the
 // model cannot make one even when this plugin's hooks are not loaded.
 type InternalOp = 'hello' | 'mode' | 'peers' | 'route' | 'held' | 'confirm' | 'leases' | 'status'
@@ -521,14 +518,14 @@ async function permissionMode($: EngineInterface): Promise<string | undefined> {
 }
 
 /**
- * Tells the client the permission mode, unless it was told this one already. A failure is logged and
- * tried again at the next turn's start, so a mode it missed does not stand for longer than that.
+ * Tells the client the permission mode: when it changes, and at every turn's start whether or not it
+ * did, so a report that failed, or a client that restarted and knows none, is put right by then.
  */
-async function tellMode($: EngineInterface, mode: string | undefined): Promise<void> {
-  if (mode === undefined || mode === toldMode) return
+async function tellMode($: EngineInterface): Promise<void> {
+  const mode = await permissionMode($)
+  if (mode === undefined) return
   const answer = await callInternal($, 'mode', { mode }).catch(() => undefined)
-  if (answer !== undefined && answer.isError !== true) toldMode = mode
-  else $.ui.log('worldinmotion: could not tell the client the permission mode; tried again when the next turn starts')
+  if (answer === undefined || answer.isError === true) $.ui.log('worldinmotion: could not tell the client the permission mode; tried again when the next turn starts')
 }
 
 /** Inside a hook dispatch only: an MCP call from a timer raises a permission prompt. */
@@ -542,7 +539,6 @@ async function linkHandshake($: EngineInterface): Promise<boolean> {
   const mode = await permissionMode($)
   // A repeat hello carries the token too (callInternalOnce).
   const hello = await callInternalOnce($, 'hello', { claudeSessionId, ...(mode === undefined ? {} : { mode }) })
-  toldMode = hello === undefined || hello.isError === true ? undefined : mode
   const json = hello === undefined ? undefined : toolJson(hello)
   const answered = parseLink(json)
   if (answered !== undefined) return adoptLink($, answered)
@@ -1227,7 +1223,7 @@ export const register: Register = on => {
   // is told at once, over its own pipe and never through a file.
   on('state.set', { plugin: 'engine', key: 'mode' }, async ($, e, next) => {
     const done = await next(e)
-    await tellMode($, await permissionMode($))
+    await tellMode($)
     return done
   })
 
@@ -1280,7 +1276,7 @@ export const register: Register = on => {
       if ((await read($, link)) === null) {
         await linkHandshake($).catch(error => unlinked($, `could not reach the plugin's client (${String(error)}).`))
       } else {
-        await tellMode($, await permissionMode($))
+        await tellMode($)
       }
       const isMesh = await takeSubmit($, e.text)
       await update($, busy, () => true)

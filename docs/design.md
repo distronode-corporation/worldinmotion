@@ -329,7 +329,7 @@ block of JSON):
 | op | args | output |
 |---|---|---|
 | `hello` | `{ claudeSessionId, mode? }` (`mode`: the permission mode, left out when Claude Code serves none) | `{ spool, sid, address, token, held, dismiss }`, where `held` and `dismiss` are the absolute paths of the session's mark directories (below). While no session can open yet for a reason that clears on its own (the signer is not running or is locked, or the device has no keys or no mesh yet), `{ pending: true, problem, link, token }`: the server keeps asking every 5 s, and once a session opens it maps this Claude session to it and writes `link` (an absolute path under `<state dir>/links/`) with the same fields as a linked answer; if the problem turns into one that stands, or the session fails to open (the next call tries again), it writes `{ problem }` there instead. A repeat `hello` carries the token of the pending answer. Any other problem is an error result |
-| `mode` | `{ mode }` | `{ ok: true }`: the permission mode the person changed to |
+| `mode` | `{ mode }` | `{ ok: true }`: the permission mode, told at each turn's start and when the person changes it |
 | `peers` | `{ forPane? }` | `{ peers: [{ address, kind, status, rooms, cwd?, branch? }] }` (card fields of untrusted devices only with `forPane`; sessions the person forgot are left out) |
 | `route` | `{ to }` | `{ mesh, policy }`: whether `to` is a mesh address, and its device's policy (`deliver` for a room only when every device is) |
 | `held` | `{}` | `{ held: [{ id, from, kind, at, preview }] }` |
@@ -345,7 +345,8 @@ person trusts (`wim devices trust <name>`) is `deliver`; any other device is `ho
 A held item waits in `held/` with a receipt `held`; the person approves (the pane, `wim held
 approve <id>`, or many at once with `--from <session@device>`, `--from <device>` or `--all`) and it
 moves to the spool. A task from a trusted device is held too (reason `assignment`) when the session's
-agent does not ask before it acts; that one takes the person's yes in the form Claude Code
+agent does not ask before it acts, or the client does not know whether it does (no mode, or one it
+does not know, was reported); that one takes the person's yes in the form Claude Code
 shows after Approve in the pane (the `confirm` op) or, with the keys in the signer, a decision the
 signer signed, never a mark file (SECURITY-MODEL section 7.2). No message can change policy. A
 session looks again at its policy holds when it starts, whenever `mesh.json`'s policy changes, and every minute (`MeshSession` `reviewHeld`): what

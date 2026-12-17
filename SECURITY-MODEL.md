@@ -1249,8 +1249,8 @@ delivered as before, framed as information only. Items from this device's own se
 derived text, and sessions whose agent does ask are treated as before.
 
 - *How the client knows.* The Claude Code plugin reads the session's permission mode from Claude
-  Code itself and tells its client over their own pipe, at the handshake and at every change; it is
-  never read from a file. `default`, `acceptEdits`, `plan`, `auto` and `dontAsk` count as asking:
+  Code itself and tells its client over their own pipe, at the handshake, at every turn's start and at
+  every change; it is never read from a file. `default`, `acceptEdits`, `plan`, `auto` and `dontAsk` count as asking:
   each has someone or something (the person, Claude Code's own checks, a fixed allow list) between
   the model and a risky action. `acceptEdits` lets edits to files through and still asks before
   commands and everything else, so a task can change files there without a question. `bypassPermissions`, a mode the client does not know, and no mode

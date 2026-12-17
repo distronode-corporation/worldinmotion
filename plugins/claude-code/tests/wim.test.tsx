@@ -1023,13 +1023,14 @@ test('the handshake carries the permission mode, and no mode at all where the ho
 
 // The engine alone raises `state.set` for its own state, so the report at the change itself has no
 // test here; it is the same function, called with the mode read the same way.
-test('a mode the client was not told is told when the next turn starts, and again until it takes it', async ($, on) => {
+test('the client is told the mode at every turn start: after a report that failed, and after it restarted', async ($, on) => {
   let mode: string | undefined = 'default'
   on('state.get', { plugin: 'engine', key: 'mode' }, () => ({ value: { value: mode, version: 1 } }))
-  let refuses = true
+  let refuses = false
   const w = world(on, {
     tools: { _mode: () => (refuses ? { content: [{ type: 'text', text: 'busy' }], isError: true } : json({ ok: true })) },
   })
+  const failures = (): number => w.logs.filter(line => line.includes('could not tell the client the permission mode')).length
   mock.clock(on)
   const told = (): unknown[] => w.calls.filter(call => call.tool === '_mode').map(call => call.args.mode)
   const turn = async (turnId: string): Promise<void> => {
@@ -1037,21 +1038,26 @@ test('a mode the client was not told is told when the next turn starts, and agai
     await $.turn.complete(COMPLETE)
   }
   await $.session.start(START)
-  // The handshake told it this one.
   await turn('t1')
-  expect(told()).toEqual([])
+  expect(told()).toEqual(['default'])
   mode = 'bypassPermissions'
+  refuses = true
   await turn('t2')
-  expect(told()).toEqual(['bypassPermissions'])
-  expect(w.logs.filter(line => line.includes('could not tell the client the permission mode'))).toHaveLength(1)
+  expect(failures()).toBe(1)
   refuses = false
   await turn('t3')
+  expect(told()).toEqual(['default', 'bypassPermissions', 'bypassPermissions'])
+  // The client restarted: it refuses the old token and knows no mode, so the handshake runs again with it.
+  w.token = 'issued-after-restart'
+  const before = w.calls.length
   await turn('t4')
-  expect(told()).toEqual(['bypassPermissions', 'bypassPermissions'])
-  // An engine that no longer says keeps the last one.
+  expect(w.calls.slice(before).find(call => call.tool === '_hello')?.args).toMatchObject({ mode: 'bypassPermissions' })
+  expect(failures()).toBe(1)
+  // An engine that says no mode: nothing to tell.
   mode = undefined
+  const last = told().length
   await turn('t5')
-  expect(told()).toHaveLength(2)
+  expect(told()).toHaveLength(last)
 })
 
 test('the pane lists peers, pauses and the held queue, and its buttons write approve, resume and refuse marks', async ($, on) => {

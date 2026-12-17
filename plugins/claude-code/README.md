@@ -284,8 +284,8 @@ before you install. The code is `hooks/register.tsx` (the mod) and `.mcp.json` (
 **Tools it calls itself.** The mod calls its own MCP server's tools, never another server's:
 
 - `_internal`, the plugin's own tool, with the operations `hello` (the handshake, carrying this
-  Claude Code session's id and permission mode, which stay on this machine), `mode` (when the
-  permission mode is not the one it was last told), `peers`, `route`, `held`, `leases` and
+  Claude Code session's id and permission mode, which stay on this machine), `mode` (the
+  permission mode, at each turn's start and when it changes), `peers`, `route`, `held`, `leases` and
   `status`, which only read or report, and `confirm`, which has Claude Code ask you about a held task and approves it on your yes.
 - `send`, for SendMessage to a mesh address and for another plugin's `$.session.send` (below).
 - `peers`, when ListAgents runs and the structured list is not available.
@@ -369,7 +369,7 @@ hands a waiting item over the same way, as your own act.
   tool search, so it costs the model as little as possible. Other tools' descriptions pass
   unchanged.
 - `turn.start`: for a turn of the main conversation, links a tab that is not linked yet (the
-  handshake), tells the client the permission mode if it does not have it yet, records that a turn
+  handshake), tells the client the permission mode, records that a turn
   runs and whether the plugin started it, writes `presence`
   (`busy` or `busy-mesh`), and notes the local teammates' names. `turn.step` empties the list of
   items that arrived too late for the request now starting. `turn.complete` records that the
