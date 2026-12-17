@@ -1,0 +1,50 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+// What release.yml and ci.yml promise about themselves, read from the files: neither runs the
+// release path before a tag does, so a job added without these would be found only then.
+const read = (name: string): string => readFileSync(join(import.meta.dirname, "..", ".github/workflows", name), "utf8");
+
+/** The jobs of a workflow by id, each with its lines, comments left out. */
+function jobs(text: string): Map<string, string> {
+  const body = text.slice(text.indexOf("\njobs:\n") + 7).split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  return new Map(body.split(/\n(?= {2}[a-z][a-z0-9-]*:\n)/).map((job) => [/^\s*([a-z0-9-]+):/.exec(job)![1]!, job]));
+}
+
+/** A job that holds a write scope or a secret of its own: it can publish. */
+const publishes = (job: string): boolean => /^ +[a-z-]+: write$/m.test(job) || /secrets\.(?!GITHUB_TOKEN)/.test(job);
+
+describe("release.yml", () => {
+  const release = jobs(read("release.yml"));
+  const publishing = [...release].filter(([, job]) => publishes(job));
+
+  it("has the publishing jobs this test is about", () => {
+    expect(publishing.map(([id]) => id).sort()).toEqual(["draft", "image", "marketplace", "notify-github", "notify-gitlab", "npm", "openvsx", "publish", "registry"]);
+  });
+
+  it.each(publishing)("%s reaches only the hosts it lists, from its first step on", (_, job) => {
+    const first = job.slice(job.indexOf("    steps:\n")).split("\n").slice(1);
+    expect(first[0]).toMatch(/^ {6}- uses: step-security\/harden-runner@[0-9a-f]{40} # v/);
+    expect(first.slice(1, 4)).toEqual(["        with:", "          egress-policy: block", "          allowed-endpoints: >"]);
+    const hosts = first.slice(4, first.findIndex((l, i) => i >= 4 && !l.startsWith("            "))).map((l) => l.trim());
+    expect(hosts.length).toBeGreaterThan(0);
+    // One host and port each, no wildcard, sorted, none twice.
+    for (const host of hosts) expect(host).toMatch(/^[a-z0-9-]+(\.[a-z0-9-]+)+:\d+$/);
+    expect(hosts).toEqual([...new Set(hosts)].sort());
+    // Every host the job's own commands name is in it.
+    for (const [, host] of job.matchAll(/https:\/\/([a-z0-9.-]+)\//g)) expect(hosts).toContain(`${host}:443`);
+  });
+});
+
+describe("ci.yml", () => {
+  it("lets only macOS fail, and only on a push to main", () => {
+    const allowed = [...jobs(read("ci.yml"))].filter(([, job]) => job.includes("continue-on-error"));
+    expect(allowed.map(([id]) => id)).toEqual(["test"]);
+    expect(allowed[0]![1].match(/continue-on-error: .*/g)).toEqual(["continue-on-error: ${{ matrix.os == 'macos-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}"]);
+  });
+});
