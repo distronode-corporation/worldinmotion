@@ -116,11 +116,11 @@ would give the other one `name-N` again while it holds the name.
 `take` parameter, which the person confirms first. Without it, `rename` to a name an offline
 session holds is still refused with `name_taken`, with a hint that names `take`: a session never
 falls into another role's queue by accident. Once the relay has forgotten that session (after 24
-hours offline) the name is free there, but its unread and held items are still on this device, so
-`rename` without `take` is refused the same way while any are left, and with `take` it is a claim
-of that session, which brings them. A claim finds the session on this device whose saved name is that name, not ended, of
-the same kind (the rule for terminal commands below holds for claims too) and with a free liveness
-lock, and reconnects with its sid and resume secret, so the relay hands over its queue, rooms,
+hours with nothing queued) the name is free there, but its unread and held items are still on this
+device, so `rename` without `take` is refused the same way while any are left, and with `take` it
+is a claim of that session, which brings them. A claim finds the session on this device whose saved
+name is that name, not ended, of the same kind (the rule for terminal commands below holds for
+claims too) and with a free liveness lock, and reconnects with its sid and resume secret, so the relay hands over its queue, rooms,
 leases (same fencing token), cards and receipts by proof, and its held items, breaker state,
 history and tasks come with its directory. The lock is the gate: while a live process holds the
 name, or only a session of another kind has it, the claim is refused with the reason, never
@@ -618,7 +618,9 @@ receipt from it arrives.
 - The server writes each inbound item as `spool/<cursor zero-padded to 12 digits>.json`:
   `{ "cursor": 42, "kind": "msg" | "task" | "result" | "file" | "notice", "from": "<address>",
   "device": "<device id>", "id": "<ULID>", "at": <ms>, "rendered": "<frameForAgent output>" }`,
-  with five optional fields. A `notice` item carries `held: <count>` when it reports messages
+  with five optional fields. A `notice` is the client's own line, rendered with `frameNotice`
+  instead: the line after a fixed heading, between `<<<wim-notice B>>>` and `<<<wim-end B>>>`, with
+  `B` drawn at random for each. A `notice` item carries `held: <count>` when it reports messages
   waiting for approval, or `heldBy: "<address>"` when a message this session sent is held for the
   approval of that address's person (a `held` receipt); the plugin shows either as a toast and
   does not pass it to the model. A notice with none of the three flags is for the model, as

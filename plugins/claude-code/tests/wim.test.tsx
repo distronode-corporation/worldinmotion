@@ -1383,6 +1383,9 @@ test('a waking notice (its device trusted, not paused, admitted) starts one turn
   expect(w.submitted).toEqual([framed('bob@laptop-b is now idle (or has ended).')])
   expect(w.toasts).toHaveLength(0)
   expect(w.files.get(`${SESSION}/presence`)).toBe('busy-mesh')
+  // Under Recent, the pane shows the notice's own line, not the frame around it.
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'bob@laptop-b  notice  0s: bob@laptop-b is now idle (or has ended).' })).toBeDefined()
   await $.turn.start({ text: w.submitted[0] ?? '', turnId: 't1' })
   expect(w.files.get(`${SESSION}/presence`)).toBe('busy-mesh')
   await $.turn.complete(COMPLETE)

@@ -122,9 +122,11 @@ and `Retry-After` (section 8), and counts a recovery `auth` against the per-sour
 retry with backoff, so every existing client is compatible.
 
 Version note, unreleased: section 12 no longer allows hidden characters (format and
-default-ignorable code points, unpaired surrogates) in a file's `name`. The reference client has
-always replaced them before it sends, so its files are unaffected; a message from another
-implementation that keeps them is now malformed. This is a `wim/1` change.
+default-ignorable code points, line and paragraph separators, unpaired surrogates) in a file's
+`name`. No frame changed, relays never see a name, and existing clients accept every name this
+allows. The reference client has replaced these characters before it sends since 1.1.0, so files
+from 1.1.0 or later are unaffected; a file from an older client, or from another implementation,
+whose name keeps one is refused as malformed by a client that follows this rule.
 
 Version note, 0.1.6: section 8 documents the keepalive and liveness timings of the reference client
 and relays, and what a sender sees while a recipient is frozen. Informative only: no frame, status
@@ -1380,7 +1382,8 @@ message kinds may carry `reply_to`, and each adds its own:
 ```
 
 - `name` is 1 to 255 characters with no `/`, `\`, control character or hidden character (a format
-  or default-ignorable code point, or an unpaired surrogate), and is not `.` or `..`.
+  or default-ignorable code point, a line or paragraph separator (U+2028, U+2029), or an unpaired
+  surrogate), and is not `.` or `..`.
   `size` is in bytes, at most 25 MiB. `mime` is 1 to 127 printable ASCII characters. `key` is the
   file key and `sha256` the SHA-256 of the whole plaintext file (section 15). `chunks` MUST equal
   the chunk count for `size`: `max(1, ceil(size / 262144))`.

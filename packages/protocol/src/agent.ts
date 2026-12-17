@@ -292,7 +292,8 @@ const SECRET_PATTERNS: ReadonlyArray<[string, RegExp]> = [
   ["npm_token", new RegExp(`${START}npm_[A-Za-z0-9]{36}${END}`)],
   ["sentry_token", new RegExp(`${START}sntry[suai]_[A-Za-z0-9+/=_-]{40,}`)],
   // 40 characters and an 8-digit checksum, after a prefix for a key, a user, account or service token.
-  ["cloudflare_token", new RegExp(`${START}cf(?:k|ut|at|ast)_[A-Za-z0-9]{40}[0-9a-fA-F]{8}${END}`)],
+  // Wrangler's OAuth token has the prefix `cfoat_`; the length of what follows is not published.
+  ["cloudflare_token", new RegExp(`${START}(?:cf(?:k|ut|at|ast)_[A-Za-z0-9]{40}[0-9a-fA-F]{8}${END}|cfoat_[A-Za-z0-9_-]{32,})`)],
   ["telnyx_api_key", new RegExp(`${START}KEY[0-9A-F]{32}_[A-Za-z0-9]{22}${END}`)],
   ["twilio_api_key", new RegExp(`${START}SK[0-9a-f]{32}${END}`)],
   ["jwt", new RegExp(`${START}eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{20,}`)],
@@ -329,6 +330,8 @@ function entropy(value: string): number {
  */
 function assignsSecret(text: string): boolean {
   for (const m of text.matchAll(ASSIGNED)) {
+    // npm's two names are exact, so they are held to a password's rule: an older npm token is a
+    // UUID, which has no unbroken run of 16.
     const name = m[1] ?? "PASSWORD";
     const value = (m[2] ?? m[3] ?? m[4])!;
     if (PUBLIC_NAME.test(name) || REFERENCE.test(value) || PLACEHOLDER.test(value)) continue;

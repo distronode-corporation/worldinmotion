@@ -925,10 +925,11 @@ hostile member can still block a lease that others need for that long. Leases su
   well-known credential directories (`.ssh`, `.aws`, `.azure`, `.gnupg`, `.kube`, `.docker`,
   `.terraform.d`, and `gcloud`, `gh`, `glab` and `mcp` configuration, under the home directory or, on
   Windows, `gcloud`, `GitHub CLI`, `glab-cli` and `terraform.d` under `%APPDATA%`, and wherever
-  `CLOUDSDK_CONFIG`, `GH_CONFIG_DIR`, `GLAB_CONFIG_DIR` or `AZURE_CONFIG_DIR` moves them), files
+  `CLOUDSDK_CONFIG`, `GH_CONFIG_DIR`, `GLAB_CONFIG_DIR`, `AZURE_CONFIG_DIR` or, for `gh` and `glab`,
+  `XDG_CONFIG_HOME` moves them), files
   known to hold credentials by name (`.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.pgpass`,
-  `.claude.json`, `credentials.json` and the like), `.env` and `*.env` files, `*.pem`, `*.key`,
-  `*.p12` and `*.pfx` files, and SSH-style `id_*` keys. An agent that can upload files can still
+  `.claude.json`, `credentials.json` and the like), `.env`, `.env.*` and `*.env` files, `*.pem`,
+  `*.key`, `*.p12` and `*.pfx` files, and SSH-style `id_*` keys. An agent that can upload files can still
   upload a credential stored elsewhere, or one encoded to evade the patterns. Uploading is not
   auto-allowed by the Claude Code plugin; keep it behind your host's permission prompt.
 - A file sent to a room is readable by every device of the mesh.

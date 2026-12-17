@@ -100,13 +100,16 @@ const CREDENTIAL_FILES: ReadonlySet<string> = new Set([
 /**
  * Credential directories named by the environment, not by the home directory: gcloud's, gh's,
  * glab's and Terraform's on Windows (under `%APPDATA%`), and one moved anywhere (`CLOUDSDK_CONFIG`,
- * `GH_CONFIG_DIR`, `GLAB_CONFIG_DIR`, `AZURE_CONFIG_DIR`). A variable that is unset, empty or not an absolute path names nothing.
+ * `GH_CONFIG_DIR`, `GLAB_CONFIG_DIR`, `AZURE_CONFIG_DIR`, and `XDG_CONFIG_HOME` for gh and glab). A
+ * variable that is unset, empty or not an absolute path names nothing.
  */
 const ENV_CREDENTIAL_DIRS: ReadonlyArray<readonly [variable: string, sub?: string]> = [
   ["APPDATA", "gcloud"],
   ["APPDATA", "GitHub CLI"],
   ["APPDATA", "glab-cli"],
   ["APPDATA", "terraform.d"],
+  ["XDG_CONFIG_HOME", "gh"],
+  ["XDG_CONFIG_HOME", "glab-cli"],
   ["CLOUDSDK_CONFIG"],
   ["GH_CONFIG_DIR"],
   ["GLAB_CONFIG_DIR"],
@@ -130,7 +133,8 @@ export function credentialDirsFrom(vars: Record<string, string | undefined>): Cr
   for (const [variable, sub] of ENV_CREDENTIAL_DIRS) {
     const base = vars[variable];
     if (base === undefined || !isAbsolute(base)) continue;
-    dirs.push(sub === undefined ? { dir: base, label: `$${variable}` } : { dir: join(base, sub), label: `%${variable}%\\${sub}` });
+    if (sub === undefined) dirs.push({ dir: base, label: `$${variable}` });
+    else dirs.push({ dir: join(base, sub), label: variable === "APPDATA" ? `%APPDATA%\\${sub}` : `$${variable}/${sub}` });
   }
   return dirs;
 }

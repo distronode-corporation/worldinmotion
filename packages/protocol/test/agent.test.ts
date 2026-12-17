@@ -167,6 +167,7 @@ describe("findSecrets", () => {
     ["sentry_token", "sntrys_" + alnum(44) + "="],
     ["sentry_token", "sntryu_" + "0123456789abcdef".repeat(4)],
     ["cloudflare_token", "cfut_" + alnum(40) + "0f1e2d3c"],
+    ["cloudflare_token", "cfoat_" + alnum(43)],
     ["telnyx_api_key", "KEY" + "0123456789ABCDEF".repeat(2) + "_" + alnum(22)],
     ["twilio_api_key", "SK" + "0123456789abcdef".repeat(2)],
     ["jwt", "Bearer " + "eyJhbGciOiJIUzI1NiJ9" + "." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0" + "." + alnum(30)],
@@ -202,6 +203,7 @@ describe("findSecrets", () => {
       "ULID " + ulid(),
       "npm_config_registry and npm_" + alnum(35),
       "cfut_" + alnum(40),
+      "cfoat_short and xcfoat_" + alnum(43),
       "SK" + "0123456789ABCDEF".repeat(2),
     ];
     for (const text of negatives) expect(findSecrets(text), text).toEqual([]);
@@ -218,6 +220,7 @@ describe("findSecrets", () => {
       `set CLIENT_SECRET=${value}`,
       `TOKEN=${value}`,
       `//registry.npmjs.org/:_authToken=${value}`,
+      "//registry.npmjs.org/:_authToken=" + ["01234567", "89ab", "4def", "8123", "456789abcdef"].join("-"),
       `first line\nPLAIN=1\nSIGNING_KEY=${value}\n`,
       `API_KEY=process.env.API_KEY then API_KEY=${value}`,
     ];

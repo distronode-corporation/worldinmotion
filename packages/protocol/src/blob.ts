@@ -29,7 +29,7 @@ export function isFileName(name: unknown): name is string {
 export const fileSchema = z
   .strictObject({
     blob: ulidSchema,
-    name: z.string().refine(isFileName, { message: "expected a file name without separators or controls" }),
+    name: z.string().refine(isFileName, { message: "expected a file name without separators, controls or hidden characters" }),
     size: z.int().min(0).max(LIMITS.blobFileBytes),
     mime: z.string().regex(/^[\x20-\x7E]{1,127}$/, { message: "expected a MIME type of at most 127 characters" }),
     key: b64uBytes(32),

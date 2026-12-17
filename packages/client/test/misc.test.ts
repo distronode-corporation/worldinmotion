@@ -368,12 +368,14 @@ describe("files", () => {
 describe("credential directories named by the environment", () => {
   it("refuses the tools' directories under %APPDATA%, and wherever the environment moves them", () => {
     const appdata = join("/u", "AppData", "Roaming");
-    const dirs = credentialDirsFrom({ APPDATA: appdata, CLOUDSDK_CONFIG: join("/cfg", "gcloud"), GH_CONFIG_DIR: join("/cfg", "gh"), GLAB_CONFIG_DIR: join("/cfg", "glab"), AZURE_CONFIG_DIR: join("/cfg", "azure") });
+    const dirs = credentialDirsFrom({ APPDATA: appdata, XDG_CONFIG_HOME: "/xdg", CLOUDSDK_CONFIG: join("/cfg", "gcloud"), GH_CONFIG_DIR: join("/cfg", "gh"), GLAB_CONFIG_DIR: join("/cfg", "glab"), AZURE_CONFIG_DIR: join("/cfg", "azure") });
     expect(dirs).toEqual([
       { dir: join(appdata, "gcloud"), label: "%APPDATA%\\gcloud" },
       { dir: join(appdata, "GitHub CLI"), label: "%APPDATA%\\GitHub CLI" },
       { dir: join(appdata, "glab-cli"), label: "%APPDATA%\\glab-cli" },
       { dir: join(appdata, "terraform.d"), label: "%APPDATA%\\terraform.d" },
+      { dir: join("/xdg", "gh"), label: "$XDG_CONFIG_HOME/gh" },
+      { dir: join("/xdg", "glab-cli"), label: "$XDG_CONFIG_HOME/glab-cli" },
       { dir: join("/cfg", "gcloud"), label: "$CLOUDSDK_CONFIG" },
       { dir: join("/cfg", "gh"), label: "$GH_CONFIG_DIR" },
       { dir: join("/cfg", "glab"), label: "$GLAB_CONFIG_DIR" },
