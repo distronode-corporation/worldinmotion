@@ -1001,13 +1001,13 @@ test('a held assignment is approved by the client asking the person, never by a 
   expect([t1, t2].some(id => w.files.has(`${HELD_DIR}/${id}.approve`))).toBe(false)
   expect(await ui.find({ key: `approve:${t1}` })).toBeUndefined()
   expect(await ui.find({ key: `approve:${t2}` })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: new RegExp(`Could not mark ${t2} approved; 2 marked\\. A task this session`) })).toBeDefined()
   // A refusal releases nothing, so it stays a mark.
   await ui.press({ key: `refuse:${t2}` })
   expect(w.files.get(`${HELD_DIR}/${t2}.refuse`)).toBe('')
 })
 
 test('the handshake carries the permission mode, and no mode at all where the host serves none', async ($, on) => {
-  // The engine alone raises its `state.set`, so a change of mode has no test here.
   let mode: string | undefined = 'acceptEdits'
   on('state.get', { plugin: 'engine', key: 'mode' }, () => ({ value: { value: mode, version: 1 } }))
   const w = world(on)
@@ -1019,6 +1019,39 @@ test('the handshake carries the permission mode, and no mode at all where the ho
   await $.session.start(START)
   const again = w.calls.slice(before).find(call => call.tool === '_hello')
   expect(again === undefined || 'mode' in again.args).toBe(false)
+})
+
+// The engine alone raises `state.set` for its own state, so the report at the change itself has no
+// test here; it is the same function, called with the mode read the same way.
+test('a mode the client was not told is told when the next turn starts, and again until it takes it', async ($, on) => {
+  let mode: string | undefined = 'default'
+  on('state.get', { plugin: 'engine', key: 'mode' }, () => ({ value: { value: mode, version: 1 } }))
+  let refuses = true
+  const w = world(on, {
+    tools: { _mode: () => (refuses ? { content: [{ type: 'text', text: 'busy' }], isError: true } : json({ ok: true })) },
+  })
+  mock.clock(on)
+  const told = (): unknown[] => w.calls.filter(call => call.tool === '_mode').map(call => call.args.mode)
+  const turn = async (turnId: string): Promise<void> => {
+    await $.turn.start({ text: 'my own prompt', turnId })
+    await $.turn.complete(COMPLETE)
+  }
+  await $.session.start(START)
+  // The handshake told it this one.
+  await turn('t1')
+  expect(told()).toEqual([])
+  mode = 'bypassPermissions'
+  await turn('t2')
+  expect(told()).toEqual(['bypassPermissions'])
+  expect(w.logs.filter(line => line.includes('could not tell the client the permission mode'))).toHaveLength(1)
+  refuses = false
+  await turn('t3')
+  await turn('t4')
+  expect(told()).toEqual(['bypassPermissions', 'bypassPermissions'])
+  // An engine that no longer says keeps the last one.
+  mode = undefined
+  await turn('t5')
+  expect(told()).toHaveLength(2)
 })
 
 test('the pane lists peers, pauses and the held queue, and its buttons write approve, resume and refuse marks', async ($, on) => {

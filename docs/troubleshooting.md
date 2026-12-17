@@ -88,7 +88,7 @@ hides its offline sessions on this device. To remove the device from the mesh, a
 terminal inbox. Send to the tab's own address (`<folder>@desk`, shown on its status line and in
 `wim peers`).
 
-**A task from my own device is held.** The session it is for does not ask you before it acts (Claude
+**A task from another device I trust is held.** The session it is for does not ask you before it acts (Claude
 Code in bypass permissions mode, or an agent whose mode wim cannot tell), so the task waits for you.
 Approve it in that tab's `/wim` pane, where Claude Code asks you once more in its own form, or with
 `wim held approve` on a device whose keys are in the signer. Outside Claude Code the signer is the

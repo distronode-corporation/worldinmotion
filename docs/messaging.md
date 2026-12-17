@@ -197,7 +197,8 @@ wim peers --probe
   would see a task before the agent starts on it, so a task from another of your trusted devices
   waits for you: press Approve in `/wim` and answer yes in the form Claude Code shows. `wim held
   approve` and VS Code approve one only on a device whose keys are in the signer (`wim signer`),
-  which asks you itself; refusing works anywhere. The same goes for any other agent (Codex, Gemini
+  which asks you itself; refusing works anywhere. Trusting the device again, `wim held resume` and
+  the end of a breaker pause do not release one. The same goes for any other agent (Codex, Gemini
   CLI, `wim run`), since wim cannot tell whether it asks. Sessions on the same device, and tabs in
   any other permission mode, work as before. To send something that only informs, use `send`.
 - **Offline delivery** lasts 24 hours: after that, a queued message expires. The sender's session

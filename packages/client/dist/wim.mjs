@@ -101075,7 +101075,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   sentPresence;
   /**
    * The assignments this process held for the person, each with whether it was held only because the
-   * agent's mode was not known yet. In memory, so no edit of a held file takes one out of it.
+   * agent's mode was not known yet. In memory, so no edit of a held file takes one out of it; after
+   * a restart what was held as an assignment waits for the person, whatever the first mode is.
    */
   assignments = /* @__PURE__ */ new Map();
   askWaiters = /* @__PURE__ */ new Map();
@@ -102787,6 +102788,20 @@ var MeshSession = class _MeshSession extends EventEmitter {
     });
   }
   /**
+   * The person's yes to a held item exactly as a form in this process showed it. One that changed or
+   * went meanwhile stays as it is, and the answer is false: the item compared is the item released,
+   * in one step of the queue. With the keys in the signer only a signed decision approves.
+   */
+  approveShown(shown3) {
+    return this.onQueue(async () => {
+      if (this.signed) throw new ClientError(NEEDS_SIGNER, "needs_signer");
+      const item = await this.held.get(shown3.id);
+      if (item === void 0 || heldDigest(item) !== heldDigest(shown3)) return false;
+      await this.decideItem(item, "approve", "person");
+      return true;
+    });
+  }
+  /**
    * Whether this session has not acted on decision `d` yet; it is recorded as acted on now, in the
    * mesh's record. A record that cannot be read refuses the decision (`needs_signer`).
    */
@@ -102840,6 +102855,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
   async decideNow(id3, verdict, by) {
     const item = await this.held.get(id3);
     if (item === void 0) throw new ClientError(`no held message ${id3}`, "not_found");
+    await this.decideItem(item, verdict, by);
+  }
+  /** decideNow for an item as just read from held/. */
+  async decideItem(item, verdict, by) {
+    const { id: id3 } = item;
     const pins = item.ci?.pins;
     if (verdict === "approve" && pins !== void 0 && !isPinned(await this.ciRulesNow() ?? [], item.ci.rule, pins)) {
       throw new ClientError(`held CI notice ${id3} pins its rule's ids: approve it with \`wim held approve ${id3}\` in a terminal you opened yourself`, "person_only");
@@ -138054,6 +138074,7 @@ var WimMcp = class {
    * went while the person was reading, none on anything else.
    */
   async confirmHeld(s3, ids) {
+    if (s3.signed) throw new ClientError(`${NEEDS_SIGNER}. ${ASSIGNMENT_WHERE(ids[0])}`, "needs_signer");
     if (this.server.getClientCapabilities()?.elicitation === void 0) throw new ClientError(`this client cannot ask the person (it does not support MCP elicitation). ${ASSIGNMENT_WHERE(ids[0])}`, "person_only");
     const items = (await s3.held.list()).filter((h6) => ids.includes(h6.id));
     if (items.length === 0) throw new ClientError("none of these is held any more", "not_found");
@@ -138069,12 +138090,7 @@ var WimMcp = class {
     );
     if (answer.action !== "accept" || answer.content?.["approve"] !== true) return [];
     const approved = [];
-    for (const shown3 of items) {
-      const now = await s3.held.get(shown3.id);
-      if (now === void 0 || heldDigest(now) !== heldDigest(shown3)) continue;
-      await s3.decide(shown3.id, "approve");
-      approved.push(shown3.id);
-    }
+    for (const shown3 of items) if (await s3.approveShown(shown3)) approved.push(shown3.id);
     return approved;
   }
   async rooms(s3, i6) {
@@ -151652,8 +151668,9 @@ var Ctx = class {
       name,
       kind,
       dialer: this.dialer,
-      // A session of the person's own terminal, UI or bridge feeds no agent: what it shows is theirs to
-      // act on. Run under an agent's variables it does, and `wim mcp` says for itself what its agent does.
+      // A session of the person's own terminal, UI or bridge feeds no agent of this device: what it
+      // shows is theirs to act on, and a bridge passes on what they configured it to.
+      // Run under an agent's variables it does, and `wim mcp` says for itself what its agent does.
       ...agentEnv(this.env) === void 0 ? { asks: () => true } : {},
       env: this.fsEnv,
       now: this.io.now,

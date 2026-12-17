@@ -336,7 +336,7 @@ block of JSON):
 | `confirm` | `{ ids }` | `{ approved: [id] }`: has Claude Code ask the person, in its own form, whether to approve these held items, and approves on a yes those that did not change meanwhile. For a task held because the session does not ask (SECURITY-MODEL section 7.2); the model cannot answer the form |
 | `leases` | `{}` | `{ leases: [{ name, holder, expires_at }] }` (`expires_at` in ms; `name` is the plain name when this device knows it, else the key) |
 | `status` | `{}` | `{ address, device, mesh, relay, signer, held, state_dir, state_dir_why }` for an open session (`relay` is `connected` or `connecting`; `signer` says whether the keys are in the signer), else `{ problem, state_dir, state_dir_why }`. `/wim status` prints it |
-| (no op) | | Every other decision of the person is never an op: the plugin's pane writes an empty mark file, `<held>/<id>.approve`, `<held>/<id>.refuse` or `<dismiss>/<id>.dismiss` (a relayed item), and the session applies it on its next housekeeping pass. Only regular files named exactly `<ULID>.approve`, `.refuse` or `.dismiss` count; links are ignored |
+| (no op) | | Every other decision of the person is never an op: the plugin's pane writes an empty mark file, and the session applies it on its next housekeeping pass: `<held>/<id>.approve` releases the item, `<held>/<id>.refuse` drops it, `<held>/<id>.resume` releases it and lifts the breaker's pause on its device with what that pause held, and `<dismiss>/<id>.dismiss` is done with a relayed item. None of them releases a task held because the session does not ask. Only regular files named exactly `<ULID>` and one of these suffixes count; links are ignored |
 
 ## Inbound policy
 
@@ -345,9 +345,10 @@ person trusts (`wim devices trust <name>`) is `deliver`; any other device is `ho
 A held item waits in `held/` with a receipt `held`; the person approves (the pane, `wim held
 approve <id>`, or many at once with `--from <session@device>`, `--from <device>` or `--all`) and it
 moves to the spool. A task from a trusted device is held too (reason `assignment`) when the session's
-agent does not ask before it acts; that one takes the person's yes in the pane or the signer's
-signature, never a mark file (SECURITY-MODEL section 7.2). No message can change policy. A session looks again at its policy holds when it
-starts, whenever `mesh.json`'s policy changes, and every minute (`MeshSession` `reviewHeld`): what
+agent does not ask before it acts; that one takes the person's yes in the form Claude Code
+shows after Approve in the pane (the `confirm` op) or, with the keys in the signer, a decision the
+signer signed, never a mark file (SECURITY-MODEL section 7.2). No message can change policy. A
+session looks again at its policy holds when it starts, whenever `mesh.json`'s policy changes, and every minute (`MeshSession` `reviewHeld`): what
 the policy now delivers goes to the spool, through the breaker's hourly limits, and what it now
 refuses is dropped. Held feed lines (relayed `msg`s that answer nothing, held by policy or by the
 loop breaker) are dropped once older than

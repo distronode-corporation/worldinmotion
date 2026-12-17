@@ -156,6 +156,9 @@ let isTicking = false
 // come. A turn the engine dropped (a Stop stands) is not retried from the timer.
 let isPresenceStalled = false
 
+/** The permission mode the client was last told, or undefined when it was told none (tellMode). */
+let toldMode: string | undefined
+
 // Every op only reads: the person's decisions are mark files, written by `writeMark` below, so the
 // model cannot make one even when this plugin's hooks are not loaded.
 type InternalOp = 'hello' | 'mode' | 'peers' | 'route' | 'held' | 'confirm' | 'leases' | 'status'
@@ -508,7 +511,6 @@ async function handOverKept($: EngineInterface): Promise<void> {
   await settle(entered)
 }
 
-/** Inside a hook dispatch only: an MCP call from a timer raises a permission prompt. */
 /**
  * This session's permission mode, or undefined on an engine that does not say. The client holds a
  * trusted device's tasks for the person unless the mode is one that asks, so not known is the safe side.
@@ -518,6 +520,18 @@ async function permissionMode($: EngineInterface): Promise<string | undefined> {
   return typeof value === 'string' ? value : undefined
 }
 
+/**
+ * Tells the client the permission mode, unless it was told this one already. A failure is logged and
+ * tried again at the next turn's start, so a mode it missed does not stand for longer than that.
+ */
+async function tellMode($: EngineInterface, mode: string | undefined): Promise<void> {
+  if (mode === undefined || mode === toldMode) return
+  const answer = await callInternal($, 'mode', { mode }).catch(() => undefined)
+  if (answer !== undefined && answer.isError !== true) toldMode = mode
+  else $.ui.log('worldinmotion: could not tell the client the permission mode; tried again when the next turn starts')
+}
+
+/** Inside a hook dispatch only: an MCP call from a timer raises a permission prompt. */
 async function linkHandshake($: EngineInterface): Promise<boolean> {
   const server = await $.mcp.connect(SERVER)
   if (!server.isConnected) {
@@ -528,6 +542,7 @@ async function linkHandshake($: EngineInterface): Promise<boolean> {
   const mode = await permissionMode($)
   // A repeat hello carries the token too (callInternalOnce).
   const hello = await callInternalOnce($, 'hello', { claudeSessionId, ...(mode === undefined ? {} : { mode }) })
+  toldMode = hello === undefined || hello.isError === true ? undefined : mode
   const json = hello === undefined ? undefined : toolJson(hello)
   const answered = parseLink(json)
   if (answered !== undefined) return adoptLink($, answered)
@@ -983,8 +998,10 @@ async function decideSet($: EngineInterface, op: 'approve' | 'refuse', ids: read
     await update($, panel, value => ({ ...value, note: signedNote(ids[0] ?? '<id>') }))
     return
   }
+  const listed = (await read($, panel)).held
   const done = await decideInClient($, ids, op)
   const failed = ids.filter(id => !done.includes(id))
+  const waits = op === 'approve' && listed.some(one => one.isAssignment && failed.includes(one.id))
   const verb = op === 'approve' ? 'approved' : 'refused'
   await update($, panel, value => ({
     ...value,
@@ -992,7 +1009,7 @@ async function decideSet($: EngineInterface, op: 'approve' | 'refuse', ids: read
     note:
       failed.length === 0
         ? `${done.length} marked ${verb}. Anything held after the pane drew them stays held. Press Refresh to see the queue as the client has it.`
-        : `Could not mark ${failed.join(' ')} ${verb}; ${done.length} marked. A task this session would act on unasked is approved only by your yes in the form the client shows.`,
+        : `Could not mark ${failed.join(' ')} ${verb}; ${done.length} marked.${waits ? ' A task this session would act on unasked is approved only by your yes in the form the client shows.' : ''}`,
   }))
 }
 
@@ -1210,10 +1227,7 @@ export const register: Register = on => {
   // is told at once, over its own pipe and never through a file.
   on('state.set', { plugin: 'engine', key: 'mode' }, async ($, e, next) => {
     const done = await next(e)
-    // A mode the client could not be told is told with the next handshake or change.
-    if (typeof e.value === 'string') {
-      await callInternal($, 'mode', { mode: e.value }).catch(error => $.ui.log(`worldinmotion: could not tell the client the permission mode: ${String(error)}`))
-    }
+    await tellMode($, await permissionMode($))
     return done
   })
 
@@ -1265,6 +1279,8 @@ export const register: Register = on => {
       // and a new one never writes the file the old one named.
       if ((await read($, link)) === null) {
         await linkHandshake($).catch(error => unlinked($, `could not reach the plugin's client (${String(error)}).`))
+      } else {
+        await tellMode($, await permissionMode($))
       }
       const isMesh = await takeSubmit($, e.text)
       await update($, busy, () => true)

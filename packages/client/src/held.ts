@@ -29,7 +29,8 @@ export type HeldItem = {
   rendered: string;
   /**
    * Why it waits: the person's policy for its sender, the loop breaker, or `assignment`: a task from
-   * a device the person trusts, for a session that does not ask them before it acts (asksFirst).
+   * a device the person trusts, for a session that does not ask them before it acts, or whose client
+   * does not know whether it does (asksFirst).
    */
   reason: "policy" | "breaker" | "assignment";
   /** For a breaker hold: the pause it was held under (the rule, its numbers, when it ends). */

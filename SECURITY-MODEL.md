@@ -1252,11 +1252,14 @@ derived text, and sessions whose agent does ask are treated as before.
   Code itself and tells its client over their own pipe, at the handshake and at every change; it is
   never read from a file. `default`, `acceptEdits`, `plan`, `auto` and `dontAsk` count as asking:
   each has someone or something (the person, Claude Code's own checks, a fixed allow list) between
-  the model and a risky action. `bypassPermissions`, a mode the client does not know, and no mode
+  the model and a risky action. `acceptEdits` lets edits to files through and still asks before
+  commands and everything else, so a task can change files there without a question. `bypassPermissions`, a mode the client does not know, and no mode
   at all (an older Claude Code, another agent, `wim run`) count as not asking. What was held only
   because the mode was not known yet is delivered once the first mode the plugin reports asks;
   after that, a change of mode releases nothing. A session that feeds no agent (a terminal, the VS
-  Code extension, a bridge) holds no task for this reason, and the jobs of `wim agent` run in
+  Code extension) holds no task for this reason, nor does a bridge (`wim a2a`, `wim bot`), which
+  passes on what the person configured it to: what an agent beyond it does is for its own side to
+  ask. The jobs of `wim agent` run in
   `dontAsk`.
 - *Who approves.* Only the person, where no file stands in for them: the plugin's pane, whose
   Approve opens Claude Code's own form, or, with the device's keys in the signer, a decision the
@@ -1264,7 +1267,8 @@ derived text, and sessions whose agent does ask are treated as before.
   end of a breaker pause do not release such a task, and `wim held approve` and the VS Code
   extension say where it is approved instead. The client keeps its own record, in memory, of which
   tasks it holds for this reason, so an edit to the held file, or to this device's id or policy in
-  `mesh.json`, does not release one while the session runs. Refusing works everywhere, since it
+  `mesh.json`, does not release one while the session runs. A restart forgets which of them were
+  held only because the mode was not known, so those wait for the person too. Refusing works everywhere, since it
   delivers nothing.
 - *What it does not cover.* It is the client's rule, and a process of the same OS user is the
   client's equal (section 5.8): it can write into the spool, read what is held, change the held

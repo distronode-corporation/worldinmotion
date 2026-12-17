@@ -390,8 +390,9 @@ class Ctx {
       name,
       kind,
       dialer: this.dialer,
-      // A session of the person's own terminal, UI or bridge feeds no agent: what it shows is theirs to
-      // act on. Run under an agent's variables it does, and `wim mcp` says for itself what its agent does.
+      // A session of the person's own terminal, UI or bridge feeds no agent of this device: what it
+      // shows is theirs to act on, and a bridge passes on what they configured it to.
+      // Run under an agent's variables it does, and `wim mcp` says for itself what its agent does.
       ...(agentEnv(this.env) === undefined ? { asks: () => true } : {}),
       env: this.fsEnv,
       now: this.io.now,

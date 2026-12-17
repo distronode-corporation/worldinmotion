@@ -69,7 +69,7 @@ import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciL
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
 import { ensureDir, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
-import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
+import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
 import { directOf, frameEntry, History, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
@@ -596,7 +596,8 @@ export class MeshSession extends EventEmitter {
   private sentPresence: string | undefined;
   /**
    * The assignments this process held for the person, each with whether it was held only because the
-   * agent's mode was not known yet. In memory, so no edit of a held file takes one out of it.
+   * agent's mode was not known yet. In memory, so no edit of a held file takes one out of it; after
+   * a restart what was held as an assignment waits for the person, whatever the first mode is.
    */
   private readonly assignments = new Map<string, boolean>();
   private askWaiters = new Map<string, (p: Plaintext & { kind: "result" }, from: string, framed: { rendered: string; informs?: true }) => void>();
@@ -2604,6 +2605,21 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
+   * The person's yes to a held item exactly as a form in this process showed it. One that changed or
+   * went meanwhile stays as it is, and the answer is false: the item compared is the item released,
+   * in one step of the queue. With the keys in the signer only a signed decision approves.
+   */
+  approveShown(shown: HeldItem): Promise<boolean> {
+    return this.onQueue(async () => {
+      if (this.signed) throw new ClientError(NEEDS_SIGNER, "needs_signer");
+      const item = await this.held.get(shown.id);
+      if (item === undefined || heldDigest(item) !== heldDigest(shown)) return false;
+      await this.decideItem(item, "approve", "person");
+      return true;
+    });
+  }
+
+  /**
    * Whether this session has not acted on decision `d` yet; it is recorded as acted on now, in the
    * mesh's record. A record that cannot be read refuses the decision (`needs_signer`).
    */
@@ -2662,6 +2678,12 @@ export class MeshSession extends EventEmitter {
   private async decideNow(id: string, verdict: Verdict, by: DecidedBy): Promise<void> {
     const item = await this.held.get(id);
     if (item === undefined) throw new ClientError(`no held message ${id}`, "not_found");
+    await this.decideItem(item, verdict, by);
+  }
+
+  /** decideNow for an item as just read from held/. */
+  private async decideItem(item: HeldItem, verdict: Verdict, by: DecidedBy): Promise<void> {
+    const { id } = item;
     // Approving a notice that pins its rule's ids changes a rule: only `wim held approve` at the
     // person's terminal pins them (SPEC section 18), and the notice is released once they are.
     const pins = item.ci?.pins;

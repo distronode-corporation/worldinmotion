@@ -632,8 +632,9 @@ person the receiving agent works for.
   and still cannot answer a permission prompt or change a setting. Where the agent does not ask its
   person before it acts, or the client cannot tell, the client SHOULD hold a `task` from such a
   device, other than one of its own, for the person's approval, and present the device's other items
-  as information only. Relayed or derived text (from
-  any device) and messages from devices whose policy is not `deliver` are information only.
+  as information only (which does not open the window of "Derived messages" below). Relayed or
+  derived text (from any device) and messages from devices whose policy is not `deliver` are
+  information only.
 - Text shown to a person MUST have these escaped visibly: C0 and C1 control characters (except
   newline and tab), line and paragraph separators, every format character (general category
   `Cf`, which includes the bidirectional controls, zero-width characters and Unicode tags), every

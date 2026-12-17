@@ -16,7 +16,7 @@ import { ClientError, heldSendLine, MeshSession, prekeyNote, type PeerRow, type 
 import { HISTORY_MAX, renderForAgent } from "./history.ts";
 import { setFields } from "./heldsets.ts";
 import { PING, PROBE, probeReport, probeTargets } from "./ping.ts";
-import { heldDigest } from "./decisions.ts";
+import { NEEDS_SIGNER } from "./decisions.ts";
 import { preview } from "./held.ts";
 import { ASSIGNMENT_WHERE } from "./offline.ts";
 import { asksFirst, isStalePeer, peerLine } from "./render.ts";
@@ -739,6 +739,7 @@ export class WimMcp {
    * went while the person was reading, none on anything else.
    */
   private async confirmHeld(s: MeshSession, ids: readonly string[]): Promise<string[]> {
+    if (s.signed) throw new ClientError(`${NEEDS_SIGNER}. ${ASSIGNMENT_WHERE(ids[0]!)}`, "needs_signer");
     if (this.server.getClientCapabilities()?.elicitation === undefined) throw new ClientError(`this client cannot ask the person (it does not support MCP elicitation). ${ASSIGNMENT_WHERE(ids[0]!)}`, "person_only");
     const items = (await s.held.list()).filter((h) => ids.includes(h.id));
     if (items.length === 0) throw new ClientError("none of these is held any more", "not_found");
@@ -754,12 +755,7 @@ export class WimMcp {
     );
     if (answer.action !== "accept" || answer.content?.["approve"] !== true) return [];
     const approved: string[] = [];
-    for (const shown of items) {
-      const now = await s.held.get(shown.id);
-      if (now === undefined || heldDigest(now) !== heldDigest(shown)) continue;
-      await s.decide(shown.id, "approve");
-      approved.push(shown.id);
-    }
+    for (const shown of items) if (await s.approveShown(shown)) approved.push(shown.id);
     return approved;
   }
 

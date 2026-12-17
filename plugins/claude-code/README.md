@@ -174,8 +174,10 @@ sent and to whom, and for how long.
   (`SECURITY-MODEL.md` section 7.1). A message from a device you trust (not
   relayed text) arrives as a work assignment: the model may carry it out within its normal
   permissions, with its permission prompts and its own judgment, and may decline anything
-  unsafe. In bypass permissions mode, or when Claude Code does not tell the plugin the mode, a task
-  from another device you trust is held for you instead, and its messages are information only.
+  unsafe. In bypass permissions mode, in a mode the client does not know, or when Claude Code does
+  not tell the plugin the mode, a task from another device you trust is held for you instead, and its
+  messages are information only. A task held only because the mode was not known yet is delivered
+  once the first mode reported is one that asks; no later change of mode releases one.
   Relayed text and messages from other devices are information only. The frame says
   "a device your person chose to trust" (or "another session on this same device"), never that a
   trusted device is yours, because you can trust another person's device too.
@@ -192,12 +194,15 @@ sent and to whom, and for how long.
   client issues at the handshake. It is refused to the model, every operation of it, and no
   operation of it decides anything for you: each reads, tells the client the permission mode, or has
   Claude Code ask you. Approve on a task held because this tab does not ask you is the last kind:
-  Claude Code shows its own form, and only your yes there approves it. Your other Approve, Refuse and Dismiss presses in the pane do not go
-  through it at all: the plugin writes an empty mark file (`<id>.approve`, `<id>.refuse` or
-  `<id>.dismiss`) in the directory the client named at the handshake, and the client acts on it,
-  as it does for `wim held approve`. No tool the model can call approves a held message. Outside the pane it
-  takes `wim held approve <id>` in a terminal you opened yourself: run from Claude's shell, or
-  with `!`, it refuses (`CLAUDECODE is set`), and so do `wim devices trust` and `untrust`.
+  Claude Code shows its own form, and only your yes there approves it. Your other Approve, Refuse
+  and Dismiss presses in the pane do not go through it at all: the plugin writes an empty mark file
+  (`<id>.approve`, `<id>.resume`, `<id>.refuse` or `<id>.dismiss`) in the directory the client named
+  at the handshake, and the client acts on it, as it does for `wim held approve`. It takes no mark
+  for a task held because this tab does not ask you: Approve this one and resume this device lifts
+  the pause there, and the task still waits for your yes in the form. No tool the model can call
+  approves a held message. Outside the pane it takes `wim held approve <id>` in a terminal you opened
+  yourself: run from Claude's shell, or with `!`, it refuses (`CLAUDECODE is set`), and so do
+  `wim devices trust` and `untrust`.
 - Every tool the model calls goes through Claude Code's normal permission flow: the plugin
   allows none itself. See Permissions, below, to let the read-only ones run without a prompt.
 - Items a bot, CI job or gateway relays for a device never start a turn. While a turn is running
@@ -279,9 +284,9 @@ before you install. The code is `hooks/register.tsx` (the mod) and `.mcp.json` (
 **Tools it calls itself.** The mod calls its own MCP server's tools, never another server's:
 
 - `_internal`, the plugin's own tool, with the operations `hello` (the handshake, carrying this
-  Claude Code session's id and permission mode, which stay on this machine), `mode` (when you change
-  the permission mode), `peers`, `route`, `held`, `leases` and `status`, which only read or report,
-  and `confirm`, which has Claude Code ask you about a held task and approves it on your yes.
+  Claude Code session's id and permission mode, which stay on this machine), `mode` (when the
+  permission mode is not the one it was last told), `peers`, `route`, `held`, `leases` and
+  `status`, which only read or report, and `confirm`, which has Claude Code ask you about a held task and approves it on your yes.
 - `send`, for SendMessage to a mesh address and for another plugin's `$.session.send` (below).
 - `peers`, when ListAgents runs and the structured list is not available.
 - `rename`, for `/wim name`.
@@ -295,9 +300,10 @@ use Claude Code's own question dialog (`$.ui.ask`).
 - It reads the files the client writes for this session: the spool of incoming messages, the
   client's `spool/cursor`, the held queue, and the link file the client names while it waits for
   the signer. It reads the names of this session's local agents and teammates (`$.agent.list`),
-  only to keep SendMessage to them local; they are never sent anywhere. It does not read the
-  stored transcript. It sees the text of each prompt that starts a turn (`turn.start`), only to
-  recognise the prompts it submitted itself, and keeps none of it.
+  only to keep SendMessage to them local; they are never sent anywhere. It reads this session's
+  permission mode from Claude Code when the tab links, at each turn's start and when the mode
+  changes, and tells it to the client on this machine only. It does not read the stored transcript.
+  It sees the text of each prompt that starts a turn (`turn.start`), only to recognise the prompts it submitted itself, and keeps none of it.
 - What the mod sends out: the text of a SendMessage to a mesh address (a room, or
   `name@device` in your mesh's roster), and the text another plugin sends through
   `$.session.send` to one. The mod hands it to its client, which encrypts it for each recipient
@@ -363,12 +369,15 @@ hands a waiting item over the same way, as your own act.
   tool search, so it costs the model as little as possible. Other tools' descriptions pass
   unchanged.
 - `turn.start`: for a turn of the main conversation, links a tab that is not linked yet (the
-  handshake), records that a turn runs and whether the plugin started it, writes `presence`
+  handshake), tells the client the permission mode if it does not have it yet, records that a turn
+  runs and whether the plugin started it, writes `presence`
   (`busy` or `busy-mesh`), and notes the local teammates' names. `turn.step` empties the list of
   items that arrived too late for the request now starting. `turn.complete` records that the
   session is idle, writes `presence` (`idle`, or `busy-mesh` while a submit of the plugin's is
   pending) and hands over any items kept for a turn's end. None of them changes the turn, the
   prompt or the model's answer.
+- `state.set` on Claude Code's own permission mode: after the change, tells the client the new mode.
+  It never changes or stops the change.
 
 ## Files on disk
 

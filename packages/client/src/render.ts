@@ -43,7 +43,8 @@ export function isTrusted(config: MeshConfig, sender: string): boolean {
 /**
  * The permission modes in which an agent's host stands between a request and the action: it asks
  * the person (`default`, `acceptEdits`, `plan`), has its classifier decide (`auto`), or refuses what
- * was not allowed beforehand (`dontAsk`). Any other, `bypassPermissions` and one this client does
+ * was not allowed beforehand (`dontAsk`). `acceptEdits` lets file edits through and still asks
+ * before commands and everything else. Any other, `bypassPermissions` and one this client does
  * not know included, counts as a session that does not ask.
  */
 const ASKING_MODES: ReadonlySet<string> = new Set(["default", "acceptEdits", "plan", "auto", "dontAsk"]);

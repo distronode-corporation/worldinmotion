@@ -38,7 +38,7 @@ body line with a bracket.
 ### Fixed
 
 - A file the relay refuses part way takes nothing from the daily allowance: its chunks are deleted
-  and the bytes given back, up to a device's daily limit a day.
+  and their bytes are returned to the allowance, at most a device's daily limit each day.
 - A notice that queued messages expired unread waits until its session connects, instead of lapsing
   after 72 hours. The relay keeps the latest 256 per device.
 - A file name with invisible or direction-changing characters is refused, and the path a file was

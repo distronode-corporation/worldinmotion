@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { MeshSession, SessionOptions } from "../src/client.ts";
+import { NEEDS_SIGNER } from "../src/decisions.ts";
 import { WimMcp } from "../src/mcp.ts";
 import { ASSIGNMENT_WHERE, decideHeld, resumeEverywhere } from "../src/offline.ts";
 import { asksFirst } from "../src/render.ts";
@@ -316,6 +317,20 @@ describe("the Claude Code plugin's server", () => {
     expect(await heldIds(s)).toEqual([edited]);
     meanwhile = async () => undefined;
     expect((await op("confirm", { ids: [edited] })).json).toEqual({ approved: [edited] });
+  });
+
+  it("leaves the decision to the signer when it holds the keys, without asking here", async () => {
+    const asked: string[] = [];
+    const { s, op, task } = await served((q) => (asked.push(q), { action: "accept", content: { approve: true } }));
+    await op("hello", { claudeSessionId: "c", mode: "bypassPermissions" });
+    const id = await task("deploy it");
+    const shown = (await s.held.get(id))!;
+    Object.defineProperty(s, "signed", { value: true });
+    const r = await op("confirm", { ids: [id] });
+    expect([r.isError, r.text]).toEqual([true, expect.stringContaining(NEEDS_SIGNER)]);
+    expect(asked).toEqual([]);
+    await expect(s.approveShown(shown)).rejects.toMatchObject({ code: "needs_signer" });
+    expect(await heldIds(s)).toEqual([id]);
   });
 
   it("says where to approve when the client cannot ask, and refuses the model every internal op", async () => {
