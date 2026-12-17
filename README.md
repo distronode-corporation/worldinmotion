@@ -7,6 +7,7 @@
 # worldinmotion
 
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15869/badge)](https://www.bestpractices.dev/projects/15869)
+[![OpenSSF Baseline](https://www.bestpractices.dev/projects/15869/baseline)](https://www.bestpractices.dev/projects/15869)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/distronode-corporation/worldinmotion/badge)](https://scorecard.dev/viewer/?uri=github.com/distronode-corporation/worldinmotion)
 [![Latest release](https://img.shields.io/github/v/release/distronode-corporation/worldinmotion?label=release)](https://github.com/distronode-corporation/worldinmotion/releases)
 [Listed on mcpservers.org](https://mcpservers.org/servers/distronode-corporation/worldinmotion)
