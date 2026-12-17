@@ -503,3 +503,10 @@ export function handHello(
 export function breakerOf(tier: BreakerTier): BreakerLimits {
   return { ...tier, cooldownMinutes: 60 };
 }
+
+/** A notice's line without its frame, once the frame is checked: one fresh boundary opens and closes it. */
+export function unframed(rendered: string): string {
+  const m = /^<<<wim-notice ([A-Za-z0-9_-]{16})>>>\n([^]*)\n<<<wim-end \1>>>$/.exec(rendered);
+  if (m === null) throw new Error(`not a framed notice: ${rendered}`);
+  return m[2]!;
+}

@@ -83,7 +83,7 @@ export function parseItem(text: string): SpoolItem | undefined {
 
 /** A client notice's own line, without the frame that tells the model where it came from. */
 export function noticeLine(rendered: string): string {
-  return rendered.replace(/^worldinmotion notice \([^)]*\): /, '').split(/\r?\n/, 1)[0] ?? ''
+  return rendered.replace(/^<<<wim-notice \S+>>>\r?\n/, '').replace(/^worldinmotion notice \([^)]*\): /, '').split(/\r?\n/, 1)[0] ?? ''
 }
 
 /**
@@ -108,12 +108,13 @@ export function statusLines(value: unknown): string[] {
 }
 
 /**
- * The first line of the peer's own text inside a frameForAgent block, so the
- * pane shows what was said rather than the framing header.
+ * The first line of the peer's own text inside a frameForAgent block, or a
+ * client notice's own line, so the pane shows what was said rather than the
+ * framing header.
  */
 export function firstLine(rendered: string): string {
   const framed = /-text \S+>>>\r?\n([^\r\n]*)/.exec(rendered)
-  const line = framed?.[1] ?? rendered.split(/\r?\n/, 1)[0] ?? ''
+  const line = framed?.[1] ?? noticeLine(rendered)
   return line.length > 120 ? `${line.slice(0, 119)}…` : line
 }
 

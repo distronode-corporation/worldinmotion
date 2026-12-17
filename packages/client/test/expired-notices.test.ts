@@ -14,9 +14,9 @@ import { clock } from "../src/breaker.ts";
 import { EXPIRED_SEEN_MAX, type MeshSession } from "../src/client.ts";
 import { countExpired, EXPIRED_COUNT_FILE, EXPIRED_LABEL, expiredCounts, expiredLine, expiredStatusLine } from "../src/expired.ts";
 import { History } from "../src/history.ts";
-import { noticeText } from "../src/render.ts";
+import { NOTICE_HEAD } from "../src/render.ts";
 import type { SpoolItem } from "../src/spool.ts";
-import { FS, makeMesh, openSession, RelayHarness, run, scratch, term, until, type TestDevice } from "./helpers.ts";
+import { FS, makeMesh, openSession, RelayHarness, run, scratch, term, until, type TestDevice, unframed } from "./helpers.ts";
 
 const open: Array<{ stop(): Promise<unknown> }> = [];
 afterEach(async () => {
@@ -58,7 +58,7 @@ describe("expiry notices in the client", () => {
     await until(async () => (await notices(a)).length === 1);
     const [n] = await notices(a);
     expect(n).toMatchObject({ from: "b@two", quiet: true });
-    expect(n!.rendered).toMatch(new RegExp(`^${noticeText(`${EXPIRED_LABEL}: 1 message to b@two expired unread`).replace(/[()]/g, "\\$&")}`));
+    expect(unframed(n!.rendered).startsWith(`${NOTICE_HEAD}${EXPIRED_LABEL}: 1 message to b@two expired unread`)).toBe(true);
     expect(n!.rendered).not.toMatch(/never read/);
     expect(events).toMatchObject([{ role: "sender", to: "b@two", ids: [sent.id], count: 1 }]);
     // The per-id receipt and the notice name the same id: it is recorded expired once.

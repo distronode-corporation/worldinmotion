@@ -27,7 +27,7 @@ the tab's folder (`/wim name <name>` renames the tab), and in VS Code `vscode`. 
 A name stays its session's while it is offline (24 hours, longer while messages wait for it), so
 a new session asking for it gets `name-2`. To take a role's address over on the same device, ask
 for it: `--take` with `--as <name>`, `WIM_TAKE=1` with `WIM_NAME`, or the `rename` tool with
-`take`. A name a live session holds is never taken, and every takeover is listed by `wim status`
+`take`, which the person confirms. A name a live session holds is never taken, and every takeover is listed by `wim status`
 for 24 hours ([design.md](design.md), "Taking a session back").
 
 ## Send

@@ -1254,11 +1254,13 @@ test('a relayed item is appended while busy and never re-submitted at the turn e
 })
 
 const NOTICE_HEAD = 'worldinmotion notice (from the local client, not from a peer or the person): '
+/** A notice as the client frames it. (The restart notice above is in the form of an older client.) */
+const framed = (line: string): string => `<<<wim-notice AAAAAAAAAAAAAAAA>>>\n${NOTICE_HEAD}${line}\n<<<wim-end AAAAAAAAAAAAAAAA>>>`
 const WATCHED = 'wwwwwwwwwwwwwwwwwwwwww'
 
 /** An idle notice as the client spools it: `watched` names the armed device; `quiet` when it may not wake. */
 function notice(n: number, line: string, extra: Record<string, unknown> = {}): [string, string] {
-  return item(n, '', { kind: 'notice', from: 'bob@laptop-b', device: '', rendered: `${NOTICE_HEAD}${line}`, ...extra })
+  return item(n, '', { kind: 'notice', from: 'bob@laptop-b', device: '', rendered: framed(line), ...extra })
 }
 
 // What the client spools quiet (packages/client/src/client.ts, idleNotice, mayWake, armRefused, lapseWatches).
@@ -1378,9 +1380,12 @@ test('a waking notice (its device trusted, not paused, admitted) starts one turn
   await clock.advance(250)
   await clock.settle()
 
-  expect(w.submitted).toEqual([`${NOTICE_HEAD}bob@laptop-b is now idle (or has ended).`])
+  expect(w.submitted).toEqual([framed('bob@laptop-b is now idle (or has ended).')])
   expect(w.toasts).toHaveLength(0)
   expect(w.files.get(`${SESSION}/presence`)).toBe('busy-mesh')
+  // Under Recent, the pane shows the notice's own line, not the frame around it.
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'bob@laptop-b  notice  0s: bob@laptop-b is now idle (or has ended).' })).toBeDefined()
   await $.turn.start({ text: w.submitted[0] ?? '', turnId: 't1' })
   expect(w.files.get(`${SESSION}/presence`)).toBe('busy-mesh')
   await $.turn.complete(COMPLETE)
@@ -1507,7 +1512,7 @@ test('a quiet field in any form but false keeps a notice, or any item, from star
   w.files.set(...notice(20, 'idle notice, quiet false', { watched: WATCHED, quiet: false }))
   await clock.advance(250)
   await clock.settle()
-  expect(w.submitted).toEqual([`${NOTICE_HEAD}idle notice, quiet false`])
+  expect(w.submitted).toEqual([framed('idle notice, quiet false')])
 })
 
 test('an item of a kind the plugin does not know, or with no kind, never starts a turn', async ($, on) => {

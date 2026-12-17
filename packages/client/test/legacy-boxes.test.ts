@@ -17,11 +17,11 @@ import { z } from "zod";
 import { ClientError, MeshSession } from "../src/client.ts";
 import { LEGACY_ACCEPT_TERMS } from "../src/cli.ts";
 import { countDropped, droppedCount, droppedLine, droppedNotice, droppedPath, LEGACY_BOXES_FILE, LEGACY_DROPPED_FILE, legacyBoxesLine, refusesLegacy, setLegacyBoxes, skippedNote } from "../src/legacyboxes.ts";
-import { noticeText } from "../src/render.ts";
+import { NOTICE_HEAD } from "../src/render.ts";
 import { INTERNAL_OPS, PUBLIC_TOOLS, WimMcp } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { AGENT_ENV_VARS } from "../src/secretout.ts";
-import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, windowOpen, type TestDevice } from "./helpers.ts";
+import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, windowOpen, type TestDevice, unframed } from "./helpers.ts";
 
 const LONG = 30_000;
 /** Housekeeping only when a test calls tick(): nothing runs on a timer behind the test's back. */
@@ -277,7 +277,7 @@ describe("a session given no setting file", () => {
 });
 
 describe("a dropped v0.1 box, told and counted", () => {
-  const notices = async (s: MeshSession): Promise<string[]> => (await s.spool.unread()).map((i) => i.rendered).filter((r) => r.includes("old box format"));
+  const notices = async (s: MeshSession): Promise<string[]> => (await s.spool.unread()).map((i) => i.rendered).filter((r) => r.includes("old box format")).map(unframed);
   const drops = (logs: string[]): number => logs.filter((l) => / legacy_box$/.test(l)).length;
 
   it("tells the session once per sender device, with no message text, and counts every drop for wim status", async () => {
@@ -286,21 +286,21 @@ describe("a dropped v0.1 box, told and counted", () => {
     await old.send("a@one", "second secret words");
     await until(async () => drops(logs) === 2, undefined, "one drops both");
     // A second drop from the same sender adds no notice.
-    expect(await notices(a)).toEqual([noticeText(droppedNotice("o@old"))]);
+    expect(await notices(a)).toEqual([`${NOTICE_HEAD}${droppedNotice("o@old")}`]);
     // Quiet, with no watch named: a sender the person may not trust cannot start a turn with it.
     expect((await a.spool.unread()).filter((i) => i.rendered.includes("old box format")).map((i) => [i.quiet, i.watched])).toEqual([[true, undefined]]);
-    expect(noticeText(droppedNotice("o@old"))).toContain("A message from o@old was dropped because it used the old box format");
+    expect(`${NOTICE_HEAD}${droppedNotice("o@old")}`).toContain("A message from o@old was dropped because it used the old box format");
     // Another session of the same device adds none: the session name is the sender's to choose,
     // so a notice per name would let one device flood the spool.
     const sibling = await session(devices[2]!, mesh, relay, { name: "p", ...HAND, legacyBoxesPath: fileOf(devices[2]!) });
     await sibling.send("a@one", "third secret words");
     await until(async () => drops(logs) === 3, undefined, "one drops the third");
-    expect(await notices(a)).toEqual([noticeText(droppedNotice("o@old"))]);
+    expect(await notices(a)).toEqual([`${NOTICE_HEAD}${droppedNotice("o@old")}`]);
     // Another v0.1 device gets its own.
     const other = await session(devices[3]!, mesh, relay, { name: "q", ...HAND, legacyBoxesPath: fileOf(devices[3]!) });
     await other.send("a@one", "fourth secret words");
     await until(async () => drops(logs) === 4, undefined, "one drops the fourth");
-    expect(await notices(a)).toEqual([noticeText(droppedNotice("o@old")), noticeText(droppedNotice("q@older"))]);
+    expect(await notices(a)).toEqual([`${NOTICE_HEAD}${droppedNotice("o@old")}`, `${NOTICE_HEAD}${droppedNotice("q@older")}`]);
     // No notice, nor the count, carries anything of what was sent.
     const items = await a.spool.unread();
     expect(items.some((i) => /secret words/.test(JSON.stringify(i)))).toBe(false);

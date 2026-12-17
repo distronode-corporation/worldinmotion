@@ -113,11 +113,14 @@ would give the other one `name-N` again while it holds the name.
 
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside
 `--as <name>`, `WIM_TAKE=1` beside `WIM_NAME` (for `wim mcp`, too), or the MCP `rename` tool's
-`take` parameter. Without it, `rename` to a name an offline session holds is still refused with
-`name_taken`, with a hint that names `take`: a session never falls into another role's queue by
-accident. A claim finds the session on this device whose saved name is that name, not ended, of
-the same kind (the rule for terminal commands below holds for claims too) and with a free liveness
-lock, and reconnects with its sid and resume secret, so the relay hands over its queue, rooms,
+`take` parameter, which the person confirms first. Without it, `rename` to a name an offline
+session holds is still refused with `name_taken`, with a hint that names `take`: a session never
+falls into another role's queue by accident. Once the relay has forgotten that session (after 24
+hours with nothing queued) the name is free there, but its unread and held items are still on this
+device, so `rename` without `take` is refused the same way while any are left, and with `take` it
+is a claim of that session, which brings them. A claim finds the session on this device whose saved
+name is that name, not ended, of the same kind (the rule for terminal commands below holds for
+claims too) and with a free liveness lock, and reconnects with its sid and resume secret, so the relay hands over its queue, rooms,
 leases (same fencing token), cards and receipts by proof, and its held items, breaker state,
 history and tasks come with its directory. The lock is the gate: while a live process holds the
 name, or only a session of another kind has it, the claim is refused with the reason, never
@@ -131,7 +134,9 @@ The count waits on a `lease.list` request sent after `ready`: this relies on the
 request only after it has flushed the queue it sends on `ready` (both relays do), so every
 queued message is spooled before it is counted; the answer also gives the lease count.
 Held items stay the person's to approve or refuse. Because a peer's text can prompt an agent to
-claim, the `rename` tool tells agents to take only on the person's word, and every claim is
+claim, the `rename` tool's `take` asks the person, through the agent's client and not the model
+(an MCP elicitation form, five minutes to answer): only a yes there goes on, and a client that
+cannot ask gets a refusal that names `WIM_NAME` and `WIM_TAKE=1`. Every claim is
 recorded in the taken-over session's `session.json` (`claims`: when, the address, and the
 claiming process's working directory, kept 24 hours); `wim status` and `wim doctor` list the
 takeovers of the last 24 hours per mesh ("release@laptop was taken over 12 min ago by a session in
@@ -613,7 +618,9 @@ receipt from it arrives.
 - The server writes each inbound item as `spool/<cursor zero-padded to 12 digits>.json`:
   `{ "cursor": 42, "kind": "msg" | "task" | "result" | "file" | "notice", "from": "<address>",
   "device": "<device id>", "id": "<ULID>", "at": <ms>, "rendered": "<frameForAgent output>" }`,
-  with five optional fields. A `notice` item carries `held: <count>` when it reports messages
+  with five optional fields. A `notice` is the client's own line, rendered with `frameNotice`
+  instead: the line after a fixed heading, between `<<<wim-notice B>>>` and `<<<wim-end B>>>`, with
+  `B` drawn at random for each. A `notice` item carries `held: <count>` when it reports messages
   waiting for approval, or `heldBy: "<address>"` when a message this session sent is held for the
   approval of that address's person (a `held` receipt); the plugin shows either as a toast and
   does not pass it to the model. A notice with none of the three flags is for the model, as

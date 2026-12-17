@@ -5,6 +5,7 @@
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { z } from "zod";
 import { b64u, bytesEqual, sha256, utf8 } from "./encoding.ts";
+import { hasHidden } from "./hidden.ts";
 import { randomBytes, ulid } from "./ids.ts";
 import { fail, LIMITS, ok, PROTOCOL, type Result } from "./limits.ts";
 import { b64uBytes, b64uRange, ulidSchema } from "./schema.ts";
@@ -17,18 +18,18 @@ export function blobChunkCount(size: number): number {
 // Path separators, C0 and C1 controls and DEL. A receiver still writes files under its own safe name.
 const BAD_NAME_CHAR = /[/\\\u0000-\u001F\u007F-\u009F]/;
 
-/** A file name as sent: 1 to 255 characters, no path separators or controls, not `.` or `..`. */
+/** A file name as sent: 1 to 255 characters, no path separators, controls or hidden characters, not `.` or `..`. */
 export function isFileName(name: unknown): name is string {
   if (typeof name !== "string") return false;
   const length = [...name].length;
-  return length >= 1 && length <= 255 && !BAD_NAME_CHAR.test(name) && name !== "." && name !== "..";
+  return length >= 1 && length <= 255 && !BAD_NAME_CHAR.test(name) && !hasHidden(name) && name !== "." && name !== "..";
 }
 
 /** The `file` field of a `file` message (SPEC section 12). */
 export const fileSchema = z
   .strictObject({
     blob: ulidSchema,
-    name: z.string().refine(isFileName, { message: "expected a file name without separators or controls" }),
+    name: z.string().refine(isFileName, { message: "expected a file name without separators, controls or hidden characters" }),
     size: z.int().min(0).max(LIMITS.blobFileBytes),
     mime: z.string().regex(/^[\x20-\x7E]{1,127}$/, { message: "expected a MIME type of at most 127 characters" }),
     key: b64uBytes(32),

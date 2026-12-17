@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ClientError, MeshSession, notAnAddress } from "../src/client.ts";
 import type { SpoolItem } from "../src/spool.ts";
-import { framedText, FS, LIVE_PID, makeMesh, newDevice, openSession, RelayHarness, scratch, sessionOpts, sleep, until } from "./helpers.ts";
+import { framedText, FS, LIVE_PID, makeMesh, newDevice, openSession, RelayHarness, scratch, sessionOpts, sleep, until, unframed } from "./helpers.ts";
 
 const open: MeshSession[] = [];
 afterEach(async () => {
@@ -313,7 +313,7 @@ describe("rooms, leases and files", () => {
     await until(async () => (await unread(b)).length === 1, 5000);
     const [item] = await unread(b);
     expect(item!.kind).toBe("file");
-    const saved = /saved to (\S+)\./.exec(item!.rendered)![1]!;
+    const saved = /saved to (\S+)/.exec(item!.rendered)![1]!;
     expect(saved.startsWith(b.files.filesDir)).toBe(true);
     expect(saved).toMatch(/-big_data\.bin$/);
     expect(new Uint8Array(await fs.readFile(saved))).toEqual(bytes);
@@ -370,7 +370,7 @@ describe("the session's own address", () => {
     expect(notices[0]).not.toHaveProperty("held");
     expect(notices[0]).not.toHaveProperty("heldBy");
     expect(notices[0]).not.toHaveProperty("forPerson");
-    expect(notices[0]!.rendered).toBe(
+    expect(unframed(notices[0]!.rendered)).toBe(
       "worldinmotion notice (from the local client, not from a peer or the person): this session's address is distronode-2@one, not distronode@one: another session on this device holds that name. Give peers distronode-2@one; messages sent to distronode@one do not reach this session.",
     );
     // Reconnecting under the address it was given says nothing again.

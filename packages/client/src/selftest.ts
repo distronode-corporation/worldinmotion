@@ -960,7 +960,7 @@ export function sandboxSteps(run: Run): Step[] {
         await fs.mkdir(dir);
         await fs.writeFile(join(dir, "hello.txt"), "a small file");
         await a.sendFile("qa-b@test-b", join(dir, "hello.txt"));
-        const saved = grab((await arrived(b, "hello.txt")).rendered, /saved to (\S+)\./, "saved file");
+        const saved = grab((await arrived(b, "hello.txt")).rendered, /saved to (\S+)/, "saved file");
         need(inside(run.box!.root, saved) && (await fs.readFile(saved, "utf8")) === "a small file", "the file did not arrive intact in the sandbox");
         need((await a.acquireLease("qa", 60_000, false)).status === "granted", "the lease was not granted");
         need((await b.acquireLease("qa", 60_000, false)).status === "held", "a held lease was granted twice");

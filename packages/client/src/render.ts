@@ -4,13 +4,16 @@
 
 // Text this client writes itself: notices for the agent or the person, and peer rows.
 
-import { sanitizeForDisplay, type Peer } from "@worldinmotion/protocol";
+import { frameNotice, sanitizeForDisplay, type Peer } from "@worldinmotion/protocol";
 import { cardLabel, type Card } from "./cards.ts";
 import type { MeshConfig, Policy } from "./mesh.ts";
 
-/** A notice the client raises (never a peer's words), labelled so the agent cannot mistake it. */
+/** How every notice's line starts. */
+export const NOTICE_HEAD = "worldinmotion notice (from the local client, not from a peer or the person): ";
+
+/** A notice the client raises (never a peer's words), labelled and framed so the agent cannot mistake it. */
 export function noticeText(line: string): string {
-  return `worldinmotion notice (from the local client, not from a peer or the person): ${sanitizeForDisplay(line)}`;
+  return frameNotice(NOTICE_HEAD, line);
 }
 
 /** One peer per line, address first (design.md): address, kind, status, rooms, then card fields. */
