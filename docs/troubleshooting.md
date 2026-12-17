@@ -94,7 +94,8 @@ recipient's device trusts the sender's device with `--relayed`: run
 name, when they start, each recipient that would hold their lines.
 
 **The send is refused because the text looks like a credential.** The secret filter refuses common
-credential formats. Do not send secrets over the mesh. For a false match, a person at their own
+credential formats, and a value that looks random after a name in capitals that ends in `KEY`,
+`TOKEN`, `SECRET` or `PASSWORD` and an `=`. Do not send secrets over the mesh. For a false match, a person at their own
 terminal can send it once with `wim send ... --allow-secret`.
 
 **An agent other than Claude Code never reacts to messages.** Only Claude Code's plugin pushes

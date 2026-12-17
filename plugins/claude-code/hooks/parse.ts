@@ -83,7 +83,7 @@ export function parseItem(text: string): SpoolItem | undefined {
 
 /** A client notice's own line, without the frame that tells the model where it came from. */
 export function noticeLine(rendered: string): string {
-  return rendered.replace(/^worldinmotion notice \([^)]*\): /, '').split(/\r?\n/, 1)[0] ?? ''
+  return rendered.replace(/^<<<wim-notice \S+>>>\r?\n/, '').replace(/^worldinmotion notice \([^)]*\): /, '').split(/\r?\n/, 1)[0] ?? ''
 }
 
 /**

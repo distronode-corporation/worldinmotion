@@ -246,7 +246,7 @@ describe("spool items, read by the plugin", () => {
       device: "",
       id: "01JAAAAAAAAAAAAAAAAAAAAAAA",
       at: 1000,
-      rendered: "worldinmotion notice (from the local client, not from a peer or the person): bob@laptop-b is now idle (or has ended).",
+      rendered: "<<<wim-notice AAAAAAAAAAAAAAAA>>>\nworldinmotion notice (from the local client, not from a peer or the person): bob@laptop-b is now idle (or has ended).\n<<<wim-end AAAAAAAAAAAAAAAA>>>",
       held: 2,
       heldBy: "carol@desk",
       relayed: true,

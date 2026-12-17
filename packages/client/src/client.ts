@@ -134,6 +134,11 @@ export function relayRefusal(what: string, frame: ErrorFrame): ClientError {
   return new ClientError(`${what}: ${said}`, relayCode(frame.code), { what, said });
 }
 
+/** The refusal of a claim while a live process holds the name. */
+function nameLive(address: string): ClientError {
+  return new ClientError(`cannot take ${address}: a live session on this device holds it now. A claim takes only an offline name; this one is left as it is`, "name_live");
+}
+
 /**
  * Whether a send's status means the message was taken (SPEC section 9): routed now, or queued, or
  * `held`, which the client reports for a routed or queued message that the recipient's loop breaker
@@ -823,26 +828,49 @@ export class MeshSession extends EventEmitter {
    * never a replaced connection. Undefined when no session on this device has the name.
    */
   private static async claimState(o: SessionOptions): Promise<SessionState | undefined> {
+    const mine = await MeshSession.findClaim(o);
+    if (mine === undefined) return undefined;
+    const address = `${o.name}@${o.device.name}`;
+    if (!(await mine.files.claim())) throw nameLive(address);
+    // The name asked for is now this one, so the same-project rule never hands it back as another.
+    // The claim is recorded for the person (`wim status`), the records of the last 24 hours kept.
+    const at = (o.now ?? Date.now)();
+    const claims = (mine.saved.claims ?? []).filter((c) => at - c.at < CLAIM_SHOWN_MS);
+    return { ...mine.saved, asked: o.name, claims: [...claims, { at, address, ...(o.cwd === undefined ? {} : { cwd: o.cwd }) }] };
+  }
+
+  /**
+   * The offline session a claim of `o.name` would take, without taking it: claimState's rules and
+   * refusals. `besides` is the asking session, which never finds itself.
+   */
+  private static async findClaim(o: SessionOptions, besides?: string): Promise<{ files: SessionFiles; saved: SessionState } | undefined> {
     const address = `${o.name}@${o.device.name}`;
     const found: Array<{ files: SessionFiles; saved: SessionState }> = [];
     for (const sid of (await listSessions(o.mesh)).reverse()) {
       const files = new SessionFiles(o.mesh, sid, o.env);
       const saved = await files.load();
-      if (saved?.name === o.name && saved.ended !== true) found.push({ files, saved });
+      if (sid !== besides && saved?.name === o.name && saved.ended !== true) found.push({ files, saved });
     }
     const mine = found.find((f) => f.saved.kind === o.kind);
     if (mine === undefined) {
       if (found.length === 0) return undefined;
       throw new ClientError(`cannot take ${address}: it belongs to a session of another kind on this device (${found[0]!.saved.kind}), so messages for that name are its own`, "name_kind");
     }
-    const live = `cannot take ${address}: a live session on this device holds it now. A claim takes only an offline name; this one is left as it is`;
-    for (const f of found) if (f !== mine && (await f.files.isLiveElsewhere())) throw new ClientError(live, "name_live");
-    if (!(await mine.files.claim())) throw new ClientError(live, "name_live");
-    // The name asked for is now this one, so the same-project rule never hands it back as another.
-    // The claim is recorded for the person (`wim status`), the records of the last 24 hours kept.
-    const at = (o.now ?? Date.now)();
-    const claims = (mine.saved.claims ?? []).filter((c) => at - c.at < CLAIM_SHOWN_MS);
-    return { ...mine.saved, asked: o.name, claims: [...claims, { at, address, ...(o.cwd === undefined ? {} : { cwd: o.cwd }) }] };
+    for (const f of found) if (await f.files.isLiveElsewhere()) throw nameLive(address);
+    return mine;
+  }
+
+  /**
+   * What an offline session of this device left under `o.name`, for a rename to that name: how
+   * many unread and held items, or undefined when a claim would find no session. The relay forgets
+   * an offline session after a day, so its name reads as free there while these still wait here.
+   */
+  static async leftUnder(o: SessionOptions, besides: string): Promise<{ unread: number; held: number } | undefined> {
+    const left = await MeshSession.findClaim(o, besides);
+    if (left === undefined) return undefined;
+    const spool = await Spool.open(left.files.spoolDir, o.env, left.saved.spool);
+    const unread = (await spool.unread()).filter((i) => i.kind !== "notice").length;
+    return { unread, held: await new HeldBox(left.files.heldDir, o.env).count() };
   }
 
   /**

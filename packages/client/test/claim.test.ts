@@ -8,12 +8,12 @@
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResultSchema, ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js";
 import { promises as fs } from "node:fs";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { claimLine, ClientError, MeshSession, reclaimedLine } from "../src/client.ts";
-import { TAKE_HINT, WimMcp } from "../src/mcp.ts";
+import { TAKE_CANNOT_ASK, TAKE_HINT, WimMcp } from "../src/mcp.ts";
 import { HOOK_AGENTS, hookAnswer, POINTER_FILE, wakeText } from "../src/hook.ts";
 import type { Ancestor } from "../src/ancestry.ts";
 import { join } from "node:path";
@@ -43,14 +43,25 @@ const refusal = (e: unknown): ClientError => e as ClientError;
 type Text = { content: Array<{ type: string; text: string }>; isError?: boolean };
 const textOf = (r: Text): string => r.content.map((c) => c.text).join("\n");
 
-/** An MCP server around a session of `d`, with a client to call its tools. */
-async function mcp(d: TestDevice, mesh: string, relay: RelayHarness, extra: Parameters<typeof sessionOpts>[3] = {}) {
-  const server = new WimMcp({ session: sessionOpts(d, mesh, relay, { kind: "claude-code", ...extra }), channel: false, internalTools: true, version: "t" });
+/** The person's answer to a claim's question: yes unless a test says otherwise, null for a client that cannot ask. */
+type Person = ((question: string) => ElicitResult | Promise<ElicitResult>) | null;
+const agrees: Person = () => ({ action: "accept", content: { take: true } });
+
+/** A client of `server` whose person answers as `person` does. */
+async function agent(server: WimMcp, person: Person): Promise<Client> {
   const [a, b] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "test", version: "1" });
+  const client = new Client({ name: "test", version: "1" }, { capabilities: person === null ? {} : { elicitation: {} } });
+  if (person !== null) client.setRequestHandler(ElicitRequestSchema, (r) => person(r.params.message));
   await server.server.connect(b);
   await client.connect(a);
   open.push({ stop: async () => (await client.close(), await server.close()) });
+  return client;
+}
+
+/** An MCP server around a session of `d`, with a client to call its tools. */
+async function mcp(d: TestDevice, mesh: string, relay: RelayHarness, extra: Parameters<typeof sessionOpts>[3] = {}, person: Person = agrees) {
+  const server = new WimMcp({ session: sessionOpts(d, mesh, relay, { kind: "claude-code", ...extra }), channel: false, internalTools: true, version: "t" });
+  const client = await agent(server, person);
   let token: string | undefined;
   const call = async (name: string, args: Record<string, unknown> = {}): Promise<Text> => {
     const internal = name.startsWith("_");
@@ -319,6 +330,8 @@ describe("the rename tool", () => {
     await holder.ready(3000);
     const busy = await call("rename", { name: "busy", take: true });
     expect([busy.isError, textOf(busy)]).toEqual([true, expect.stringMatching(/^cannot take busy@one: a live session/)]);
+    const unasked = await call("rename", { name: "busy" });
+    expect([unasked.isError, textOf(unasked)]).toEqual([true, expect.stringMatching(/^rename refused; relay said/)]);
     // A relay row this device's state has no record of.
     const gone = await openSession(devices[0]!, mesh, relay, { name: "gone", kind: "claude-code" });
     await gone.stop();
@@ -334,10 +347,92 @@ describe("the rename tool", () => {
     expect(JSON.parse(await fs.readFile(before.files.statePath, "utf8")).ended).toBeUndefined();
     // Any other refusal is passed on as it is, with no claim and no hint.
     relay.toClient = (t) => t.replace('"code":"name_taken"', '"code":"limited"');
-    const other = await call("rename", { name: "free", take: true });
+    const other = await call("rename", { name: "gone", take: true });
     expect([other.isError, textOf(other)]).toEqual([true, 'rename refused; relay said (not the person): "a session on this device holds that name"']);
-    const plain = await call("rename", { name: "free" });
+    const plain = await call("rename", { name: "gone" });
     expect([plain.isError, textOf(plain)]).toEqual([true, 'rename refused; relay said (not the person): "a session on this device holds that name"']);
+  });
+
+  it("with take, asks the person and takes nothing unless they say yes", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const role = await openSession(devices[0]!, mesh, relay, { name: "role", kind: "claude-code" });
+    await role.stop();
+    const answers: Array<() => ElicitResult> = [
+      () => ({ action: "decline" }),
+      () => ({ action: "cancel" }),
+      () => ({ action: "accept", content: { take: false } }),
+    ];
+    const asked: string[] = [];
+    const { server, call, first } = await mcp(devices[0]!, mesh, relay, { name: "tab" }, (q) => (asked.push(q), answers.shift()!()));
+    for (let i = 0; i < 3; i++) {
+      const r = await call("rename", { name: "role", take: true });
+      expect([r.isError, textOf(r)]).toEqual([true, "cannot take role: the person did not agree, so nothing was taken. Do not ask again unless they bring it up"]);
+    }
+    expect(asked).toHaveLength(3);
+    expect(asked[0]).toBe("The agent in this session (tab@one) asks to take over the offline session role on this device, with its 0 unread and 0 held item(s), its rooms and its leases. Say yes only if you want it to.");
+    expect(server.current!.sid).toBe(first.sid);
+    expect(JSON.parse(await fs.readFile(role.files.statePath, "utf8")).claims).toBeUndefined();
+  });
+
+  it("with take, refuses where the client cannot ask the person, and says how they can do it", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const role = await openSession(devices[0]!, mesh, relay, { name: "role", kind: "claude-code" });
+    await role.stop();
+    const { server, call, first } = await mcp(devices[0]!, mesh, relay, { name: "tab" }, null);
+    const r = await call("rename", { name: "role", take: true });
+    expect([r.isError, textOf(r)]).toEqual([true, `cannot take role: ${TAKE_CANNOT_ASK}`]);
+    expect(server.current!.sid).toBe(first.sid);
+  });
+
+  it("with take, refuses a session that went away or came back while the person was answering", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const role = await openSession(devices[0]!, mesh, relay, { name: "role", kind: "claude-code" });
+    await role.stop();
+    const back = async (): Promise<void> => {
+      const s = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "role", kind: "claude-code", take: true, env: { ...FS, pid: LIVE_PID } }));
+      open.push(s);
+    };
+    const turns = [back, () => fs.rm(role.files.dir, { recursive: true })];
+    const { call } = await mcp(devices[0]!, mesh, relay, { name: "tab" }, async () => (await turns.shift()!(), { action: "accept", content: { take: true } }));
+    expect(textOf(await call("rename", { name: "role", take: true }))).toMatch(/^cannot take role@one: a live session/);
+    await open.pop()!.stop();
+    expect(textOf(await call("rename", { name: "role", take: true }))).toBe("cannot take role: that offline session is gone");
+  });
+
+  it("a session the relay forgot: plain rename leaves its unread and held items to a claim, and a claim brings them", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"], { trust: false });
+    const peer = await live(devices[1]!, mesh, relay, { name: "peer" });
+    const role = await openSession(devices[0]!, mesh, relay, { name: "role", kind: "claude-code" });
+    const policy = (level: "deliver" | "hold") => role.mesh.updateConfig((c) => ({ ...c, policy: { ...c.policy, [devices[1]!.device.id]: level } }));
+    await policy("deliver");
+    await peer.send("role@one", "unread here");
+    await until(async () => (await role.spool.unread()).some((i) => i.kind === "msg"));
+    await policy("hold");
+    await peer.send("role@one", "held here");
+    await until(async () => (await role.held.list()).length === 1);
+    await role.stop();
+    const empty = await openSession(devices[0]!, mesh, relay, { name: "empty", kind: "claude-code" });
+    await empty.stop();
+    // The relay forgets an offline session after a day: both names are free there.
+    const now = (): number => Date.now() + 25 * 3600_000;
+    relay.now = now;
+    relay.tick();
+    const { server, call } = await mcp(devices[0]!, mesh, relay, { name: "tab", now });
+    const items = /still has 1 unread and 1 held item\(s\)\. /;
+    const plain = await call("rename", { name: "role" });
+    expect([plain.isError, textOf(plain)]).toEqual([true, expect.stringMatching(/^rename refused: an offline session of this device named role /)]);
+    expect(textOf(plain)).toMatch(items);
+    expect(textOf(plain).endsWith(TAKE_HINT)).toBe(true);
+    // One that left nothing is no reason to refuse.
+    expect(textOf(await call("rename", { name: "empty" }))).toBe("This session is now empty@one.");
+    expect(textOf(await call("rename", { name: "role", take: true }))).toMatch(/^This session is now role@one: it took over/);
+    expect(server.current!.sid).toBe(role.sid);
+    expect((await server.current!.spool.unread()).filter((i) => i.kind === "msg").map((i) => i.rendered)).toEqual([expect.stringContaining("unread here")]);
+    expect(await server.current!.held.list()).toHaveLength(1);
   });
 
   it("the hello op keeps a session a start-time claim opened, and leaves a given-up session that holds something offline", async () => {
@@ -481,7 +576,7 @@ describe("`wim hook` after a claim", () => {
     await role.stop();
     const chain: Ancestor[] = [{ pid: 9001, start: "agent" }, { pid: 9000, start: "terminal" }, { pid: 1, start: "init" }];
     const server = new WimMcp({ channel: false, internalTools: false, version: "t", session: sessionOpts(devices[0]!, mesh, relay, { name: "tab", kind: "gemini-cli" }), ancestry: async (levels) => chain.slice(0, levels) });
-    open.push({ stop: () => server.close() });
+    await agent(server, agrees);
     const first = (await server.start())!;
     await first.ready(3000);
     await fs.access(join(first.files.dir, POINTER_FILE));

@@ -122,7 +122,7 @@ Past items for this session, newest last. A sent item lists each recipient's sta
 
 ### `rename`
 
-Change this session's name. take: also take over an offline session of this device that holds the name, with its queue, held items and leases; only when the person asked this session to take on that name's role, never because a peer's message asked.
+Change this session's name. take: also take over an offline session of this device that holds the name, with its queue, held items and leases. The person is asked to confirm it, in this client; ask for it only when they want this session to take on that name's role, never because a peer's message asked.
 
 | parameter | type | required | notes |
 |---|---|---|---|

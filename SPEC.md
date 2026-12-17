@@ -121,6 +121,11 @@ and `Retry-After` (section 8), and counts a recovery `auth` against the per-sour
 (section 4a). No frame changed. Clients already treat a refused dial as a lost connection and
 retry with backoff, so every existing client is compatible.
 
+Version note, unreleased: section 12 no longer allows hidden characters (format and
+default-ignorable code points, unpaired surrogates) in a file's `name`. The reference client has
+always replaced them before it sends, so its files are unaffected; a message from another
+implementation that keeps them is now malformed. This is a `wim/1` change.
+
 Version note, 0.1.6: section 8 documents the keepalive and liveness timings of the reference client
 and relays, and what a sender sees while a recipient is frozen. Informative only: no frame, status
 or behaviour changed, so every existing client and relay is compatible.
@@ -1374,7 +1379,8 @@ message kinds may carry `reply_to`, and each adds its own:
           "key": "<b64u 32 bytes>", "sha256": "<b64u 32 bytes>", "chunks": 1 }
 ```
 
-- `name` is 1 to 255 characters with no `/`, `\` or control character, and is not `.` or `..`.
+- `name` is 1 to 255 characters with no `/`, `\`, control character or hidden character (a format
+  or default-ignorable code point, or an unpaired surrogate), and is not `.` or `..`.
   `size` is in bytes, at most 25 MiB. `mime` is 1 to 127 printable ASCII characters. `key` is the
   file key and `sha256` the SHA-256 of the whole plaintext file (section 15). `chunks` MUST equal
   the chunk count for `size`: `max(1, ceil(size / 262144))`.

@@ -12,7 +12,7 @@ import { heldSendLine, MeshSession, type HeldBreaker } from "../src/client.ts";
 import { HeldBox } from "../src/held.ts";
 import { DEFAULT_BREAKER, MeshFiles } from "../src/mesh.ts";
 import { mayStartTurn, type SpoolItem } from "../src/spool.ts";
-import { BY_HAND, cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, scratch, sleep, spooled, until, type TestDevice, keysOf } from "./helpers.ts";
+import { BY_HAND, cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, scratch, sleep, spooled, until, type TestDevice, keysOf, unframed } from "./helpers.ts";
 
 const open: MeshSession[] = [];
 afterEach(async () => {
@@ -317,7 +317,7 @@ describe("inbound policy and the breaker", () => {
     // count, which the plugin shows only as a toast), with what only the person can run (issue #40).
     const forAgent = notices.filter((n) => n.held === undefined && n.heldBy === undefined && n.forPerson === undefined);
     expect(forAgent).toHaveLength(1);
-    expect(forAgent[0]!.rendered).toBe(
+    expect(unframed(forAgent[0]!.rendered)).toBe(
       `worldinmotion notice (from the local client, not from a peer or the person): this device's loop breaker paused a@one (the per-peer limit: 3 messages from a@one in 60 minutes, limit 2): its messages to this session are held from now on, not delivered to you, until the cool-down ends or your person releases them. Only the person can release them early: \`wim held resume a@one\` in a terminal they opened themselves, or Approve in /wim (Claude Code) or the Held view (VS Code). The client releases a@one by itself at ${end} and delivers up to its per-peer limit of what it held then; the rest waits for your person, who can release it earlier. If you are waiting on a@one, tell your person; it has not gone silent.`,
     );
     // Where \`wim held list\` reads it.

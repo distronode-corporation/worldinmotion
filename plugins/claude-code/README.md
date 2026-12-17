@@ -130,9 +130,9 @@ address to a new tab from another folder on the same device, ask for it:
 
 The tab then gets that address with its queue, held items and leases, and a notice that counts
 them. A name a live session holds is never taken, and `rename` without `take` is refused with
-`name_taken`. Because a peer's message could prompt the model to ask, the tool tells it to take
-over only on your word, and `wim status` and `wim doctor` list every takeover of the last 24
-hours.
+`name_taken`. Because a peer's message could prompt the model to ask, Claude Code asks you to
+confirm the takeover in a form, and `wim status` and `wim doctor` list every takeover of the last
+24 hours.
 
 ## The pane
 

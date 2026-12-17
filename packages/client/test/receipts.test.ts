@@ -16,7 +16,7 @@ import { deliveryNote, History, parseEntry, parseReceipt, renderForAgent, render
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles, takesSends } from "../src/session.ts";
 import type { SpoolItem } from "../src/spool.ts";
-import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
+import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, unframed } from "./helpers.ts";
 
 const open: Array<{ stop(): Promise<unknown> }> = [];
 afterEach(async () => {
@@ -189,7 +189,7 @@ describe("a session's receipts", () => {
     await sleep(200);
     const told = await forAgent();
     expect(told.map((n) => n.from).sort()).toEqual(["inbox@two", "other@three"]);
-    expect(told.find((n) => n.from === "inbox@two")!.rendered).toBe(
+    expect(unframed(told.find((n) => n.from === "inbox@two")!.rendered)).toBe(
       `worldinmotion notice (from the local client, not from a peer or the person): ${heldForAgentLine("inbox@two", first.id)}`,
     );
     expect(heldForAgentLine("x@y", "I")).toBe(

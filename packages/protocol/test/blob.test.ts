@@ -122,11 +122,11 @@ describe("file metadata", () => {
     expect(fileSchema.safeParse({ ...file, mime: "a\nb" }).success).toBe(false);
   });
 
-  it("isFileName refuses separators, controls, dot names and over-long names", () => {
+  it("isFileName refuses separators, controls, hidden characters, dot names and over-long names", () => {
     for (const good of ["a", "report.pdf", ".hidden", "caf\u00E9 \u{1F600}.txt", "x".repeat(255), "\u{1F600}".repeat(255)]) {
       expect(isFileName(good), good).toBe(true);
     }
-    for (const bad of ["", ".", "..", "a/b", "a\\b", "a\nb", "a\u0000", "a\u0085", "a\u007F", "x".repeat(256), 5]) {
+    for (const bad of ["", ".", "..", "a/b", "a\\b", "a\nb", "a\u0000", "a\u0085", "a\u007F", "x".repeat(256), 5, "fdp\u202Etxt.exe", "a\u2066b", "a\u200Bb", "a\uFEFF", "a\u00ADb", "a\u2028b", "a\u{E0041}", "a\uFE0F"]) {
       expect(isFileName(bad), String(bad)).toBe(false);
     }
   });

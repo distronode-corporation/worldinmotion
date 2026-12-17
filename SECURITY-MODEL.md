@@ -789,8 +789,10 @@ held sender's (or a relayed item a plain `deliver` would hold) are counted witho
   needs read access to the state directory, as the device keys do, and adds no trust. A peer's
   text can ask an agent to take over an offline name of its own device. That changes no trust and
   reaches no other device, but it routes that name's queue, held items and leases to the agent
-  that took it, so the tool asks agents to take only on the person's word, and `wim status` shows
-  every takeover of the last 24 hours.
+  that took it, so the tool asks the person to confirm in the agent's client (MCP elicitation) and
+  takes nothing without a yes, or where the client cannot ask. `wim status` shows every takeover of
+  the last 24 hours. The question is answered by the client the agent runs in, so a client set to
+  answer for the person decides for them.
   These rules separate honest sessions; they are not a boundary against a hostile process under
   the same OS user, which is the device anyway (section 5.8). An offline session is kept for 24
   hours, and while its queue holds messages. A closed Claude Code tab is such an offline session
@@ -920,13 +922,15 @@ hostile member can still block a lease that others need for that long. Leases su
 - The secret filter scans the caption and, for a file that reads as text, the file's contents
   (section 7.4); a binary file (one with a zero byte in its first 8 KiB) is not scanned. The client
   also refuses to send anything from its own state directory (which holds the device key), from
-  well-known credential directories (`.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `gcloud` and
-  `gh` configuration, under the home directory or, on Windows, `%APPDATA%\gcloud` and
-  `%APPDATA%\GitHub CLI`, and wherever `CLOUDSDK_CONFIG` or `GH_CONFIG_DIR` moves them), `.env`
-  files, `*.pem`, `*.key`, `*.p12` and `*.pfx` files, and SSH-style `id_*` keys. An agent that can
-  upload files can still upload a credential stored elsewhere, or one encoded to evade the
-  patterns. Uploading is not auto-allowed by the Claude Code plugin; keep
-  it behind your host's permission prompt.
+  well-known credential directories (`.ssh`, `.aws`, `.azure`, `.gnupg`, `.kube`, `.docker`,
+  `.terraform.d`, and `gcloud`, `gh`, `glab` and `mcp` configuration, under the home directory or, on
+  Windows, `gcloud`, `GitHub CLI`, `glab-cli` and `terraform.d` under `%APPDATA%`, and wherever
+  `CLOUDSDK_CONFIG`, `GH_CONFIG_DIR`, `GLAB_CONFIG_DIR` or `AZURE_CONFIG_DIR` moves them), files
+  known to hold credentials by name (`.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.pgpass`,
+  `.claude.json`, `credentials.json` and the like), `.env` and `*.env` files, `*.pem`, `*.key`,
+  `*.p12` and `*.pfx` files, and SSH-style `id_*` keys. An agent that can upload files can still
+  upload a credential stored elsewhere, or one encoded to evade the patterns. Uploading is not
+  auto-allowed by the Claude Code plugin; keep it behind your host's permission prompt.
 - A file sent to a room is readable by every device of the mesh.
 
 ### 6.13 Peer cards
@@ -1606,9 +1610,13 @@ mesh turn, so what the agent sends in it is `derived`.
 ### 7.4 Secret leakage
 
 Before sealing, the client scans outgoing text (and file captions) for high-confidence credential
-patterns: invite codes (full and short), recovery codes, the key-file format, PEM private keys, AWS access key ids, GitHub, GitLab,
-Slack, Stripe, Google, Anthropic and OpenAI keys, and JWTs. A match refuses the send and names the
-pattern, never the value. A person can override it for one send, only at the client's own command
+patterns: invite codes (full and short), recovery codes, the key-file format, PEM private keys, AWS
+access key ids, GitHub, GitLab, Slack, Stripe, Google, Anthropic, OpenAI, npm, Sentry, Cloudflare,
+Telnyx and Twilio keys, and JWTs.
+It also refuses a value that looks random assigned to a name in capitals that ends in `KEY`,
+`TOKEN`, `SECRET` or `PASSWORD` (`assigned_secret`): a heuristic that passes references,
+placeholders and public or cache keys, and misses a short or lower-case name.
+A match refuses the send and names the pattern, never the value. A person can override it for one send, only at the client's own command
 line; no tool, MCP call, message, local UI request or agent-writable setting can. `send_file` runs
 the same patterns over the contents of a file that reads as text, and refuses the upload on a match
 (binary files are not scanned). This catches accidents, not determined exfiltration: an agent can

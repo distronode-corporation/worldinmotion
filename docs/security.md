@@ -86,7 +86,7 @@ What worldinmotion protects, in a few lines each. The documents behind it:
   (SECURITY-MODEL.md sections 5.8 and 7.2).
 - **Takeovers are shown.** A new session takes over an offline session's address, with its queue,
   held items and leases, only when asked to (`--take`, `WIM_TAKE=1`, or the `rename` tool's
-  `take`), and never from a live session. Because a peer's text could prompt an agent to ask,
+  `take`, which the person confirms in the agent's client), and never from a live session.
   `wim status` and `wim doctor` list every takeover of the last 24 hours.
 
 Every one of the 15 published [security advisories](https://github.com/distronode-corporation/worldinmotion/security/advisories)
