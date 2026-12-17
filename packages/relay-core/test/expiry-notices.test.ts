@@ -162,6 +162,11 @@ describe.each(KINDS)("expiry notices (%s store)", (kind) => {
     h.advance(DAY - 3000);
     for (let i = 0; i < 3; i++) h.advance(1000);
     expect(h.store.expiriesFor(b.d.id, "reviewer").map((r) => r.peer).sort()).toEqual([root.address, third.address].sort());
+    // Rows a relay from before the cap left: the session is sent the newest, and the rest go.
+    for (let i = 0; i < 4; i++) h.store.putExpiry({ device: b.d.id, name: "reviewer", role: "recipient", peer: `old${i}@x`, ids: [], count: 1, bytes: 0, first: i, last: i, at: h.now + i });
+    const back = new Client(h, b.d, "reviewer");
+    expect(back.connect().filter((f) => f["t"] === "notice").map((f) => f["from"])).toEqual(["old2@x", "old3@x"]);
+    expect(h.store.expiriesFor(b.d.id, "reviewer")).toEqual([]);
   });
 
   it("holds a notice for a sender that ended until a new session takes its name", () => {

@@ -288,8 +288,8 @@ export interface MeshStore {
   getChunk(blob: string, idx: number): ChunkRow | undefined;
   /** Inserts or replaces a chunk by blob and index. */
   putChunk(row: ChunkRow): void;
-  /** Bytes of every chunk stored for the mesh. */
-  blobBytes(): number;
+  /** Bytes of every chunk stored for the mesh, or of one blob's. */
+  blobBytes(blob?: string): number;
   /** Deletes chunks stored at or before `before`, and returns how many bytes they held. */
   pruneChunks(before: number): number;
   /**

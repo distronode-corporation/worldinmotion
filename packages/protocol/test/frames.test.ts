@@ -126,7 +126,7 @@ const clientCases: Array<[string, object, object[]]> = [
   [
     "blob.put",
     { t: "blob.put", blob: blob.blob, ...chunk },
-    [{ t: "blob.put", blob: blob.blob, ...chunk, index: 100 }, { t: "blob.put", blob: blob.blob, ...chunk, n: "short" }, { t: "blob.put", blob: "x", ...chunk }],
+    [{ t: "blob.put", blob: blob.blob, ...chunk, index: 100 }, { t: "blob.put", blob: blob.blob, ...chunk, n: "short" }, { t: "blob.put", blob: "x", ...chunk }, ...[0, -1, 1.5, "9", LIMITS.blobFileBytes + LIMITS.blobMaxChunks * 16 + 1].map((size) => ({ t: "blob.put", blob: blob.blob, ...chunk, index: 0, size })), { t: "blob.put", blob: blob.blob, ...chunk, index: 1, size: 100 }],
   ],
   ["blob.get", { t: "blob.get", blob: blob.blob, index: 0 }, [{ t: "blob.get", blob: blob.blob, index: -1 }]],
   [

@@ -467,9 +467,9 @@ export class MemoryStore implements MeshStore {
     this.chunks.set(pair(row.blob, row.idx), copy(row));
   }
 
-  blobBytes(): number {
+  blobBytes(blob?: string): number {
     let total = 0;
-    for (const c of this.chunks.values()) total += c.bytes;
+    for (const c of this.chunks.values()) if (blob === undefined || c.blob === blob) total += c.bytes;
     return total;
   }
 

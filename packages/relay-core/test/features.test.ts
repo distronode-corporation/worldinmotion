@@ -539,6 +539,14 @@ describe.each(KINDS)("blobs (%s store)", (kind) => {
     for (const f of up.frames.slice(1)) expect(a.frame(f)[0]!["t"]).toBe("blob.stored");
   });
 
+  it("counts what is stored of an upload once when its first chunk is put again with the size", () => {
+    const up = big();
+    const { h, a } = trio(kind, { limits: { blobBytesPerMesh: up.size } });
+    for (const f of up.frames) expect(a.frame(f)[0]!["t"]).toBe("blob.stored");
+    expect(a.frame({ ...up.frames[0]!, size: up.size })[0]!["t"]).toBe("blob.stored");
+    expect(h.store.blobBytes()).toBe(up.size);
+  });
+
   it("takes back an upload refused part way: its chunks go and both daily allowances are whole again", () => {
     const up = big();
     const { h, a, b } = trio(kind, { limits: { blobBytesPerMeshPerDay: up.size - 1 } });

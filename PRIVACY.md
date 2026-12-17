@@ -63,9 +63,10 @@ How long the relay keeps things:
   for at most 24 hours.
 - A room's history (the last 100 messages, each sealed to every device in the mesh) is kept
   for at most 72 hours.
-- When queued messages expire unread, a notice of it (who sent to whom, how many, when, their size
-  and the first 50 message ids, never any text) is kept until the session it is for connects again,
-  at most 256 notices per device.
+- When queued messages expire unread, the relay keeps a notice of it for each side until that
+  session connects again, at most 256 notices per device. The sender's has the recipient, how many,
+  when they were queued, their total size and the first 50 message ids; the recipient's has the
+  sender (`ci` for a CI notice), how many and when. Neither has any text.
 - A short invite box is kept for at most an hour.
 - The hosted relay deletes a mesh that has had no connection for 30 days, with its roster,
   queues and files. An admin device can delete a mesh sooner with `wim mesh delete`.

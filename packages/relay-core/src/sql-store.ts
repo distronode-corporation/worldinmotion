@@ -867,8 +867,9 @@ export class SqlStore implements MeshStore {
     );
   }
 
-  blobBytes(): number {
-    return this.count("SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ?");
+  blobBytes(blob?: string): number {
+    const sum = "SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ?";
+    return blob === undefined ? this.count(sum) : this.count(`${sum} AND blob = ?`, blob);
   }
 
   pruneChunks(before: number): number {

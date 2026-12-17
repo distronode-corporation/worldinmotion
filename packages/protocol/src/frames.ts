@@ -208,7 +208,7 @@ export const blobPutFrameSchema = z.strictObject({
   ...blobChunkFields,
   /** On chunk 0, to a relay that lists `blobSize`: the blob's ciphertext bytes, every chunk together. */
   size: z.int().min(1).max(LIMITS.blobFileBytes + LIMITS.blobMaxChunks * BLOB_TAG_BYTES).optional(),
-});
+}).refine((f) => f.size === undefined || f.index === 0, "size goes on chunk 0 only");
 export const blobGetFrameSchema = z.strictObject({ t: z.literal("blob.get"), blob: blobChunkFields.blob, index: blobChunkFields.index });
 
 // Peer cards (SPEC section 17): the newest card per session, never delivered as a message.

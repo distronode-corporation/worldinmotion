@@ -221,6 +221,7 @@ describe.each(KINDS)("store contract (%s)", (kind) => {
     s.putChunk({ ...chunk, blob: "b", idx: 1, last: false, bytes: 4, device: "y" });
     s.putChunk({ ...chunk, blob: "c", idx: 0, last: false, bytes: 2, device: "x" });
     s.putChunk({ ...chunk, blob: "c", idx: 1, last: true, bytes: 1, device: "x" });
+    expect([s.blobBytes("b"), s.blobBytes("c"), s.blobBytes("none")]).toEqual([14, 3, 0]);
     expect(s.dropPartialBlob("b", "x")).toBe(10);
     expect(s.getChunk("b", 0)).toBeUndefined();
     expect(s.getChunk("b", 1)).toBeDefined();

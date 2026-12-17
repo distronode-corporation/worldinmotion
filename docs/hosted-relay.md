@@ -81,7 +81,8 @@ later). On a relay without it, a GitHub notice that only a pattern rule allows i
 - **Files: 200 MiB per mesh per day**, in total across the mesh's devices, refilling over the day.
   The size counted is the encrypted one, a few bytes more than the file's. Each single file is
   limited to 25 MiB by the protocol, whatever is left of the day's allowance. A file the relay
-  refuses takes nothing from the allowance.
+  refuses takes nothing from the allowance, until a device's refused files reach its own daily limit
+  (200 MiB): past that, what was stored of one before it was refused stays counted.
 - **A mesh with no connection for 30 days is deleted**, with its roster, queues and files. A mesh
   any of whose devices connects at least once in 30 days is kept. An admin device deletes one
   sooner with `wim mesh delete` (a test mesh, say), which also frees its place in the 2,000.

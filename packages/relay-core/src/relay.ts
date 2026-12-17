@@ -1060,7 +1060,7 @@ export class MeshRelay {
       at: now,
     });
     // A row waits for its session however long that takes, so a cap per device bounds them.
-    if (kept === undefined) this.store.trimExpiries(device, this.limits.expiryNoticesPerDevice);
+    this.store.trimExpiries(device, this.limits.expiryNoticesPerDevice);
     told.set(JSON.stringify([device, name]), { device, name });
   }
 
@@ -1069,6 +1069,8 @@ export class MeshRelay {
    * sweep that made them when it is connected, else after its next `ready`.
    */
   private sendExpired(conn: Conn, device: string, name: string): void {
+    // Rows from a relay before the cap are held to it here.
+    this.store.trimExpiries(device, this.limits.expiryNoticesPerDevice);
     for (const row of this.store.expiriesFor(device, name)) {
       this.store.deleteExpiry(row.device, row.name, row.role, row.peer);
       const span = { count: row.count, first: row.first, last: row.last };
@@ -1418,7 +1420,8 @@ export class MeshRelay {
     const meshDay = this.level("blob:mesh", L.blobBytesPerMeshPerDay, L.blobBytesPerMeshPerDay / DAY, now);
     // The first chunk of a blob that says its size is refused when the whole blob would not fit,
     // before any of it is sent. Nothing is set aside, so a later chunk can still be refused.
-    const need = f.index === 0 ? Math.max(bytes, f.size ?? 0) : bytes;
+    // What is stored of it besides this chunk (an upload put again) is in `used` and counted already.
+    const need = f.size === undefined ? bytes : Math.max(bytes, f.size - (this.store.blobBytes(f.blob) - replaced));
     const full = used - replaced + need > L.blobBytesPerMesh || day < need;
     if (full || meshDay < need) {
       this.undoBlob(f.blob, s.device, day, meshDay, now);

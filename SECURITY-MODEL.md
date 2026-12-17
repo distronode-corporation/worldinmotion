@@ -852,7 +852,7 @@ names), lease holders and timing, blob ids, sizes and timing, that a short invit
 the admin device that stored it, its size and when and from where it is fetched (never the invite), the full sender and recipient list of
 every message, timestamps, sizes, and receipt outcomes (which reveal when a person's policy held or
 refused an item, and, through `read` receipts, when an agent was shown a direct message), which queued items expired unread (kept as notices by device and session name until
-that session next connects, at most 256 per device, section 6.8), a file's whole size when its upload starts, each device's prekeys with their rotation times (they travel in clear
+that session next connects, at most 256 per device, section 6.8), a file's size (the whole of it when the upload starts, where the client and the relay both know `blobSize`, else as its chunks arrive), each device's prekeys with their rotation times (they travel in clear
 headers), and which session asked for an idle notice about which other session. Message kinds,
 file names and card contents are inside the encryption.
 

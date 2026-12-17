@@ -90119,7 +90119,7 @@ var blobPutFrameSchema = external_exports.strictObject({
   ...blobChunkFields,
   /** On chunk 0, to a relay that lists `blobSize`: the blob's ciphertext bytes, every chunk together. */
   size: external_exports.int().min(1).max(LIMITS.blobFileBytes + LIMITS.blobMaxChunks * BLOB_TAG_BYTES).optional()
-});
+}).refine((f7) => f7.size === void 0 || f7.index === 0, "size goes on chunk 0 only");
 var blobGetFrameSchema = external_exports.strictObject({ t: external_exports.literal("blob.get"), blob: blobChunkFields.blob, index: blobChunkFields.index });
 var cardSetFrameSchema = external_exports.strictObject({ t: external_exports.literal("card.set"), msg: sendFrameSchema });
 var cardsGetFrameSchema = external_exports.strictObject({ t: external_exports.literal("cards.get"), after: ulidSchema.optional() });
@@ -148620,7 +148620,7 @@ var MeshRelay = class {
       last: Math.max(row2.last, item.queuedAt),
       at: now
     });
-    if (kept === void 0) this.store.trimExpiries(device, this.limits.expiryNoticesPerDevice);
+    this.store.trimExpiries(device, this.limits.expiryNoticesPerDevice);
     told.set(JSON.stringify([device, name]), { device, name });
   }
   /**
@@ -148628,6 +148628,7 @@ var MeshRelay = class {
    * sweep that made them when it is connected, else after its next `ready`.
    */
   sendExpired(conn, device, name) {
+    this.store.trimExpiries(device, this.limits.expiryNoticesPerDevice);
     for (const row2 of this.store.expiriesFor(device, name)) {
       this.store.deleteExpiry(row2.device, row2.name, row2.role, row2.peer);
       const span2 = { count: row2.count, first: row2.first, last: row2.last };
@@ -148914,7 +148915,7 @@ var MeshRelay = class {
     const day = this.level(dayKey, L.blobBytesPerDevicePerDay, L.blobBytesPerDevicePerDay / DAY3, now);
     const used = this.blobUsed ??= this.store.blobBytes();
     const meshDay = this.level("blob:mesh", L.blobBytesPerMeshPerDay, L.blobBytesPerMeshPerDay / DAY3, now);
-    const need2 = f7.index === 0 ? Math.max(bytes3, f7.size ?? 0) : bytes3;
+    const need2 = f7.size === void 0 ? bytes3 : Math.max(bytes3, f7.size - (this.store.blobBytes(f7.blob) - replaced));
     const full = used - replaced + need2 > L.blobBytesPerMesh || day < need2;
     if (full || meshDay < need2) {
       this.undoBlob(f7.blob, s3.device, day, meshDay, now);
@@ -150098,8 +150099,9 @@ var SqlStore = class {
       row2.at
     );
   }
-  blobBytes() {
-    return this.count("SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ?");
+  blobBytes(blob) {
+    const sum = "SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ?";
+    return blob === void 0 ? this.count(sum) : this.count(`${sum} AND blob = ?`, blob);
   }
   pruneChunks(before) {
     const freed = this.count("SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ? AND at <= ?", before);
