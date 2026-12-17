@@ -418,8 +418,9 @@ describe("F11: a restart forgets the cool-down's release, so a second trip is au
     await b.stop();
     b = await session(devices[1]!, mesh, relay, holder);
     for (const t of ["3", "4"]) await a.send("b@two", t);
-    await until(async () => (await b.held.list()).length === 1);
-    expect((await b.held.list())[0]!.pause, "second trip within the hour").toMatchObject({ auto: false });
+    // The hour's counts hold across the restart, so both are over the limit: wait for both, never for a count of one on the way.
+    await until(async () => (await b.held.list()).length === 2);
+    expect((await b.held.list()).map((i) => i.pause?.auto), "second trip within the hour").toEqual([false, false]);
     // The person resumes it at the command line while the session is stopped: its release is
     // forgotten with it (the next trip is a cool-down again), another device's is kept.
     await b.stop();
