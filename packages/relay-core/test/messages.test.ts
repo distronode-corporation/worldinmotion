@@ -210,7 +210,7 @@ describe.each(KINDS)("receipts and expiry (%s store)", (kind) => {
     const a = new Client(w.h, w.members[0]!, "writer");
     const b = new Client(w.h, w.members[1]!, "reviewer");
     const root = w.root;
-    expect(a.connect().find((f) => f["t"] === "ready")).toMatchObject({ t: "ready", features: ["read"] });
+    expect(a.connect().find((f) => f["t"] === "ready")).toMatchObject({ t: "ready", features: ["read", "blobSize"] });
     b.connect();
     const id = a.send([b.address])["id"] as string;
     for (const c of [root, a, b]) c.conn.take();

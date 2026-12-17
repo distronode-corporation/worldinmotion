@@ -4,7 +4,7 @@
 
 import { z } from "zod";
 import { fitsUtf8 } from "./encoding.ts";
-import { blobChunkFields } from "./blob.ts";
+import { BLOB_TAG_BYTES, blobChunkFields } from "./blob.ts";
 import { ciDeliverFrameSchema, ciRulesAnswerSchema, ciRulesFrameSchema } from "./ci-schema.ts";
 import { joinBodySchema } from "./invite.ts";
 import { rdvBoxFields } from "./shortcode.ts";
@@ -203,7 +203,12 @@ export const leaseListFrameSchema = z.strictObject({ t: z.literal("lease.list") 
 export const leaseWatchFrameSchema = z.strictObject({ t: z.literal("lease.watch"), key: leaseKeySchema });
 
 // Blobs (SPEC section 15).
-export const blobPutFrameSchema = z.strictObject({ t: z.literal("blob.put"), ...blobChunkFields });
+export const blobPutFrameSchema = z.strictObject({
+  t: z.literal("blob.put"),
+  ...blobChunkFields,
+  /** On chunk 0, to a relay that lists `blobSize`: the blob's ciphertext bytes, every chunk together. */
+  size: z.int().min(1).max(LIMITS.blobFileBytes + LIMITS.blobMaxChunks * BLOB_TAG_BYTES).optional(),
+}).refine((f) => f.size === undefined || f.index === 0, "size goes on chunk 0 only");
 export const blobGetFrameSchema = z.strictObject({ t: z.literal("blob.get"), blob: blobChunkFields.blob, index: blobChunkFields.index });
 
 // Peer cards (SPEC section 17): the newest card per session, never delivered as a message.
@@ -321,9 +326,10 @@ export const helloFrameSchema = z.looseObject({
 });
 /**
  * What this relay version does beyond the base protocol, listed in `ready.features` (SPEC section
- * 8): `read`, it forwards `read` receipts (section 7). A relay that lists nothing predates them.
+ * 8): `read`, it forwards `read` receipts (section 7); `blobSize`, it takes `size` on a `blob.put`
+ * (section 15). A relay that lists nothing predates them.
  */
-export const RELAY_FEATURES = ["read"] as const;
+export const RELAY_FEATURES = ["read", "blobSize"] as const;
 
 export const readyFrameSchema = z.looseObject({
   t: z.literal("ready"),

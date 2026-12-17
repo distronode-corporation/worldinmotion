@@ -818,7 +818,7 @@ held sender's (or a relayed item a plain `deliver` would hold) are counted witho
   a forged one cannot make an agent act.
 - When queued items expire, the relay tells the sender (message ids, recipient address, count,
   total size, first and last queue time) and the recipient (sender address, count, first and last
-  time), each at once if connected, else at its next connection within 72 hours; a CI notice's
+  time), each at once if connected, else at its next connection; a CI notice's
   expiry tells only the recipient, as from `ci`. It can say nothing of content, which it never
   had, and the notice is unsigned and advisory like a receipt. Because the relay keeps these notices by device and session
   name, not by sid, a later session that takes the same name on that device sees the notice: that
@@ -851,8 +851,8 @@ room names and membership, lease keys (a hash of mesh id and lease name, recover
 names), lease holders and timing, blob ids, sizes and timing, that a short invite code exists with
 the admin device that stored it, its size and when and from where it is fetched (never the invite), the full sender and recipient list of
 every message, timestamps, sizes, and receipt outcomes (which reveal when a person's policy held or
-refused an item, and, through `read` receipts, when an agent was shown a direct message), which queued items expired unread (kept as notices by device and session name for
-up to 72 hours, section 6.8), each device's prekeys with their rotation times (they travel in clear
+refused an item, and, through `read` receipts, when an agent was shown a direct message), which queued items expired unread (kept as notices by device and session name until
+that session next connects, at most 256 per device, section 6.8), a file's size (the whole of it when the upload starts, where the client and the relay both know `blobSize`, else as its chunks arrive), each device's prekeys with their rotation times (they travel in clear
 headers), and which session asked for an idle notice about which other session. Message kinds,
 file names and card contents are inside the encryption.
 

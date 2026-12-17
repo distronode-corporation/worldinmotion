@@ -118,6 +118,8 @@ export const LIMITS = {
   blobBytesPerMesh: 1024 * MiB,
   /** Chunk bytes all devices of one mesh may store per day (a hosted relay lowers this). */
   blobBytesPerMeshPerDay: 1024 * MiB,
+  /** Expiry notices a relay keeps for one device until its sessions take them; past it the oldest go. */
+  expiryNoticesPerDevice: 256,
   /** How long a relay keeps blob chunks. */
   blobLifetimeMs: DAY,
   /** Largest `card.set` or `card` frame (SPEC section 17). */

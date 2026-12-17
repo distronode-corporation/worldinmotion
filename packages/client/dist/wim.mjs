@@ -86423,6 +86423,8 @@ var LIMITS = {
   blobBytesPerMesh: 1024 * MiB,
   /** Chunk bytes all devices of one mesh may store per day (a hosted relay lowers this). */
   blobBytesPerMeshPerDay: 1024 * MiB,
+  /** Expiry notices a relay keeps for one device until its sessions take them; past it the oldest go. */
+  expiryNoticesPerDevice: 256,
   /** How long a relay keeps blob chunks. */
   blobLifetimeMs: DAY,
   /** Largest `card.set` or `card` frame (SPEC section 17). */
@@ -89729,13 +89731,14 @@ var fileSchema = external_exports.strictObject({
   sha256: b64uBytes(32),
   chunks: external_exports.int().min(1).max(LIMITS.blobMaxChunks)
 }).refine((f7) => f7.chunks === blobChunkCount(f7.size), { message: "chunks does not match size", path: ["chunks"] });
+var BLOB_TAG_BYTES = 16;
 var blobChunkFields = {
   blob: ulidSchema,
   index: external_exports.int().min(0).max(LIMITS.blobMaxChunks - 1),
   last: external_exports.boolean(),
   n: b64uBytes(24),
   // A chunk's ciphertext: up to 256 KiB plus the 16-byte tag.
-  data: b64uRange(16, LIMITS.blobChunkBytes + 16)
+  data: b64uRange(BLOB_TAG_BYTES, LIMITS.blobChunkBytes + BLOB_TAG_BYTES)
 };
 var chunkSchema = external_exports.strictObject({
   index: blobChunkFields.index,
@@ -90111,7 +90114,12 @@ var leaseRenewFrameSchema = external_exports.strictObject({
 var leaseReleaseFrameSchema = external_exports.strictObject({ t: external_exports.literal("lease.release"), key: leaseKeySchema, token: leaseTokenSchema });
 var leaseListFrameSchema = external_exports.strictObject({ t: external_exports.literal("lease.list") });
 var leaseWatchFrameSchema = external_exports.strictObject({ t: external_exports.literal("lease.watch"), key: leaseKeySchema });
-var blobPutFrameSchema = external_exports.strictObject({ t: external_exports.literal("blob.put"), ...blobChunkFields });
+var blobPutFrameSchema = external_exports.strictObject({
+  t: external_exports.literal("blob.put"),
+  ...blobChunkFields,
+  /** On chunk 0, to a relay that lists `blobSize`: the blob's ciphertext bytes, every chunk together. */
+  size: external_exports.int().min(1).max(LIMITS.blobFileBytes + LIMITS.blobMaxChunks * BLOB_TAG_BYTES).optional()
+}).refine((f7) => f7.size === void 0 || f7.index === 0, "size goes on chunk 0 only");
 var blobGetFrameSchema = external_exports.strictObject({ t: external_exports.literal("blob.get"), blob: blobChunkFields.blob, index: blobChunkFields.index });
 var cardSetFrameSchema = external_exports.strictObject({ t: external_exports.literal("card.set"), msg: sendFrameSchema });
 var cardsGetFrameSchema = external_exports.strictObject({ t: external_exports.literal("cards.get"), after: ulidSchema.optional() });
@@ -90210,7 +90218,7 @@ var helloFrameSchema = external_exports.looseObject({
   nonce: nonceSchema,
   at: timeSchema
 });
-var RELAY_FEATURES = ["read"];
+var RELAY_FEATURES = ["read", "blobSize"];
 var readyFrameSchema = external_exports.looseObject({
   t: external_exports.literal("ready"),
   sid: ulidSchema,
@@ -101101,6 +101109,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   readRelayed = /* @__PURE__ */ new Set();
   /** The link whose relay listed `read` in its `ready` (SPEC section 8): read receipts go only there. */
   readLink;
+  /** The link whose relay listed `blobSize`: an upload says its whole size only there. */
+  sizeLink;
   /** Direct items whose `delivered` this process sent, which may get a `read` once (newest READ_IDS_MAX). */
   readable = /* @__PURE__ */ new Set();
   /** Items the agent was shown, whose `read` waits for them to be readable (newest READ_IDS_MAX). */
@@ -101485,6 +101495,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     for (const p3 of ready.peers) this.peers.set(p3.address, p3);
     this.emit("peers");
     this.readLink = ready.features?.includes("read") === true ? link3 : void 0;
+    this.sizeLink = ready.features?.includes("blobSize") === true ? link3 : void 0;
     this.flushReads(link3);
     this.sentPresence = void 0;
     this.cardsIn = new Promise((resolve6) => this.gotCards = resolve6);
@@ -103788,9 +103799,10 @@ ${frameEntry(entry)}`);
     if (secrets.length > 0) throw new ClientError(`refusing to send ${path2}: it appears to contain a secret (${secrets.join(", ")})`, "secret");
     const sealed = sealBlob(bytes3);
     const link3 = await this.ready();
+    const size = link3 === this.sizeLink ? sealed.chunks.reduce((n3, c5) => n3 + Math.floor(c5.data.length * 3 / 4), 0) : void 0;
     for (const c5 of sealed.chunks) {
       const answer = await link3.request(
-        { t: "blob.put", blob: sealed.blob, index: c5.index, last: c5.last, n: c5.n, data: c5.data },
+        { t: "blob.put", blob: sealed.blob, index: c5.index, last: c5.last, n: c5.n, data: c5.data, ...c5.index === 0 && size !== void 0 ? { size } : {} },
         (f7) => f7.t === "blob.stored" && f7.blob === sealed.blob && f7.index === c5.index || errorFor("blob.put")(f7),
         this.answerMs * 3
       );
@@ -147990,9 +148002,8 @@ var MeshRelay = class {
     }
     for (const t2 of told.values()) {
       const c5 = this.connFor(this.liveSession(t2.device, t2.name));
-      if (c5) this.sendExpired(c5, t2.device, t2.name, now);
+      if (c5) this.sendExpired(c5, t2.device, t2.name);
     }
-    this.store.pruneExpiries(now - RETENTION_MS);
     this.store.pruneMessages(now - L.queueLifetimeMs);
     this.store.pruneRetired(now - L.queueLifetimeMs);
     this.store.pruneJtis(now);
@@ -148185,7 +148196,7 @@ var MeshRelay = class {
     }
     this.pushPeer(row2);
     this.sendHeld(conn, row2.sid, now);
-    this.sendExpired(conn, row2.device, row2.name, now);
+    this.sendExpired(conn, row2.device, row2.name);
   }
   /**
    * Finds or creates the session an `auth` claims (SPEC section 8, names). Returns the row to
@@ -148599,7 +148610,7 @@ var MeshRelay = class {
   }
   mergeExpiry(device, name, role, peer, item, now, told) {
     const kept = this.store.getExpiry(device, name, role, peer);
-    const row2 = kept !== void 0 && kept.at > now - RETENTION_MS ? kept : { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
+    const row2 = kept ?? { device, name, role, peer, ids: [], count: 0, bytes: 0, first: item.queuedAt, last: item.queuedAt, at: now };
     if (role === "sender" && row2.ids.length < EXPIRED_IDS_MAX && !row2.ids.includes(item.id)) row2.ids.push(item.id);
     this.store.putExpiry({
       ...row2,
@@ -148609,17 +148620,17 @@ var MeshRelay = class {
       last: Math.max(row2.last, item.queuedAt),
       at: now
     });
+    this.store.trimExpiries(device, this.limits.expiryNoticesPerDevice);
     told.set(JSON.stringify([device, name]), { device, name });
   }
   /**
    * Sends a session the expiry notices kept for its device and name, and deletes them: from the
-   * sweep that made them when it is connected, else after its next `ready`. One past the
-   * retention that the sweep has not reached yet is dropped.
+   * sweep that made them when it is connected, else after its next `ready`.
    */
-  sendExpired(conn, device, name, now) {
+  sendExpired(conn, device, name) {
+    this.store.trimExpiries(device, this.limits.expiryNoticesPerDevice);
     for (const row2 of this.store.expiriesFor(device, name)) {
       this.store.deleteExpiry(row2.device, row2.name, row2.role, row2.peer);
-      if (row2.at <= now - RETENTION_MS) continue;
       const span2 = { count: row2.count, first: row2.first, last: row2.last };
       if (row2.role === "sender") this.emit(conn, { t: "notice", kind: "expired", role: "sender", to: row2.peer, ids: row2.ids, bytes: row2.bytes, ...span2 });
       else this.emit(conn, { t: "notice", kind: "expired", role: "recipient", from: row2.peer, ...span2 });
@@ -148903,16 +148914,35 @@ var MeshRelay = class {
     const dayKey = `blob:${s3.device}`;
     const day = this.level(dayKey, L.blobBytesPerDevicePerDay, L.blobBytesPerDevicePerDay / DAY3, now);
     const used = this.blobUsed ??= this.store.blobBytes();
-    if (used - replaced + bytes3 > L.blobBytesPerMesh || day < bytes3) {
-      return this.error(conn, "blob_quota", "blob storage limit reached", "blob.put");
-    }
     const meshDay = this.level("blob:mesh", L.blobBytesPerMeshPerDay, L.blobBytesPerMeshPerDay / DAY3, now);
-    if (meshDay < bytes3) return this.error(conn, "blob_quota", "this mesh's daily file allowance is used up; it refills over the day", "blob.put");
+    const need2 = f7.size === void 0 ? bytes3 : Math.max(bytes3, f7.size - (this.store.blobBytes(f7.blob) - replaced));
+    const full = used - replaced + need2 > L.blobBytesPerMesh || day < need2;
+    if (full || meshDay < need2) {
+      this.undoBlob(f7.blob, s3.device, day, meshDay, now);
+      return this.error(conn, "blob_quota", full ? "blob storage limit reached" : "this mesh's daily file allowance is used up; it refills over the day", "blob.put");
+    }
     this.spend("blob:mesh", meshDay, bytes3, now);
     this.spend(dayKey, day, bytes3, now);
     this.store.putChunk({ blob: f7.blob, idx: f7.index, last: f7.last, n: f7.n, data: f7.data, bytes: bytes3, device: s3.device, at: now });
     this.blobUsed = used - replaced + bytes3;
     this.emit(conn, { t: "blob.stored", blob: f7.blob, index: f7.index });
+  }
+  /**
+   * Takes back what a refused upload stored so far: its chunks go, and the daily allowances get
+   * their bytes back. A device gets back at most its own daily allowance a day, so repeating
+   * uploads that end refused still has a limit; past that the chunks go and stay counted.
+   */
+  undoBlob(blob, device, day, meshDay, now) {
+    const freed = this.store.dropPartialBlob(blob, device);
+    if (freed === 0) return;
+    const L = this.limits;
+    this.blobUsed -= freed;
+    const key3 = `blob:back:${device}`;
+    const left = this.level(key3, L.blobBytesPerDevicePerDay, L.blobBytesPerDevicePerDay / DAY3, now);
+    const back = Math.min(freed, left);
+    this.spend(key3, left, back, now);
+    this.spend(`blob:${device}`, day, -back, now);
+    this.spend("blob:mesh", meshDay, -back, now);
   }
   blobGet(conn, blob, index) {
     const c5 = this.store.getChunk(blob, index);
@@ -149478,6 +149508,7 @@ var MIGRATIONS = [
   },
   // Notices of queued items that expired unread (SPEC section 7). Additive, so its reader stays 1:
   // an older relay never reads the table, and tells only an online sender, by receipt, as it did.
+  // The age index served a lapse by age; nothing reads it now, and dropping it is not worth a step.
   {
     reader: 1,
     sql: [
@@ -149888,8 +149919,13 @@ var SqlStore = class {
   dropExpiriesOf(device) {
     this.run("DELETE FROM expiry_notices WHERE mesh = ? AND device = ?", device);
   }
-  pruneExpiries(before) {
-    this.run("DELETE FROM expiry_notices WHERE mesh = ? AND at <= ?", before);
+  trimExpiries(device, keep) {
+    this.run(
+      `DELETE FROM expiry_notices WHERE mesh = ?1 AND rowid IN (SELECT rowid FROM expiry_notices
+         WHERE mesh = ?1 AND device = ?2 ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?3)`,
+      device,
+      keep
+    );
   }
   getBucket(bkey) {
     const r6 = this.one("SELECT bkey, tokens, at FROM buckets WHERE mesh = ? AND bkey = ?", bkey);
@@ -150063,12 +150099,19 @@ var SqlStore = class {
       row2.at
     );
   }
-  blobBytes() {
-    return this.count("SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ?");
+  blobBytes(blob) {
+    const sum = "SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ?";
+    return blob === void 0 ? this.count(sum) : this.count(`${sum} AND blob = ?`, blob);
   }
   pruneChunks(before) {
     const freed = this.count("SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ? AND at <= ?", before);
     this.run("DELETE FROM chunks WHERE mesh = ? AND at <= ?", before);
+    return freed;
+  }
+  dropPartialBlob(blob, device) {
+    if (this.count("SELECT COUNT(*) AS n FROM chunks WHERE mesh = ? AND blob = ? AND last = 1", blob) > 0) return 0;
+    const freed = this.count("SELECT COALESCE(SUM(bytes), 0) AS n FROM chunks WHERE mesh = ? AND blob = ? AND device = ?", blob, device);
+    this.run("DELETE FROM chunks WHERE mesh = ? AND blob = ? AND device = ?", blob, device);
     return freed;
   }
   dropChunksFrom(device) {

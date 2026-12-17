@@ -126,7 +126,7 @@ const clientCases: Array<[string, object, object[]]> = [
   [
     "blob.put",
     { t: "blob.put", blob: blob.blob, ...chunk },
-    [{ t: "blob.put", blob: blob.blob, ...chunk, index: 100 }, { t: "blob.put", blob: blob.blob, ...chunk, n: "short" }, { t: "blob.put", blob: "x", ...chunk }],
+    [{ t: "blob.put", blob: blob.blob, ...chunk, index: 100 }, { t: "blob.put", blob: blob.blob, ...chunk, n: "short" }, { t: "blob.put", blob: "x", ...chunk }, ...[0, -1, 1.5, "9", LIMITS.blobFileBytes + LIMITS.blobMaxChunks * 16 + 1].map((size) => ({ t: "blob.put", blob: blob.blob, ...chunk, index: 0, size })), { t: "blob.put", blob: blob.blob, ...chunk, index: 1, size: 100 }],
   ],
   ["blob.get", { t: "blob.get", blob: blob.blob, index: 0 }, [{ t: "blob.get", blob: blob.blob, index: -1 }]],
   [
@@ -373,6 +373,14 @@ describe("card frames", () => {
     // Other frames keep the 1 MiB limit.
     expect(parseRelayFrame(JSON.stringify({ t: "pong", pad })).ok).toBe(true);
   });
+});
+
+it("blob.put takes a size on chunk 0 from 1 byte to the largest file's, and none at all", () => {
+  const most = LIMITS.blobFileBytes + LIMITS.blobMaxChunks * 16;
+  for (const size of [undefined, 1, most]) {
+    const frame = { t: "blob.put", blob: blob.blob, ...chunk, index: 0, ...(size === undefined ? {} : { size }) };
+    expect(parseClientFrame(JSON.stringify(frame))).toEqual({ ok: true, value: JSON.parse(JSON.stringify(frame)) });
+  }
 });
 
 it("invite.create without a pin still parses (the field was added later)", () => {

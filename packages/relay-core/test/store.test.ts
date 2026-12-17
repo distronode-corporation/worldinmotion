@@ -179,7 +179,7 @@ describe.each(KINDS)("store contract (%s)", (kind) => {
     expect(byTarget(s.idleBy("Z")).map((r) => r.fired)).toEqual(["ended", null]);
   });
 
-  it("keeps expiry rows per device, name, role and peer: senders first, then by peer, pruned by age and by device", () => {
+  it("keeps expiry rows per device, name, role and peer: senders first, then by peer, trimmed to the newest and dropped by device", () => {
     const s = makeStore(kind);
     const row = (over: Partial<ExpiryRow>): ExpiryRow => ({ device: "d1", name: "w", role: "sender", peer: "b@x", ids: ["i1"], count: 1, bytes: 5, first: 1, last: 1, at: 10, ...over });
     s.putExpiry(row({ role: "recipient", peer: "a@x", ids: [] }));
@@ -201,12 +201,33 @@ describe.each(KINDS)("store contract (%s)", (kind) => {
     expect(s.getExpiry("d1", "w", "sender", "b@x")!.ids).toEqual(["i1", "i2"]);
     s.deleteExpiry("d1", "w", "sender", "c@x");
     expect(s.expiriesFor("d1", "w")).toHaveLength(2);
-    s.pruneExpiries(10);
-    expect(s.expiriesFor("d1", "w").map((r) => r.peer)).toEqual(["b@x"]);
+    // Of three rows, the two that changed last stay; of two that changed at one time, the newer row.
+    s.trimExpiries("d1", 2);
+    expect(s.expiriesFor("d1", "w").map((r) => r.peer)).toEqual(["b@x", "a@x"]);
     expect(s.expiriesFor("d1", "other")).toEqual([]);
+    s.putExpiry(row({ name: "late", at: 10 }));
+    s.trimExpiries("d1", 2);
+    expect(s.expiriesFor("d1", "w").map((r) => r.peer)).toEqual(["b@x"]);
+    expect(s.expiriesFor("d1", "late")).toHaveLength(1);
     s.dropExpiriesOf("d1");
     expect(s.expiriesFor("d1", "w")).toEqual([]);
     expect(s.expiriesFor("d2", "w")).toHaveLength(1);
+  });
+
+  it("drops one device's chunks of a blob that has no last chunk, and nothing of one that has", () => {
+    const s = makeStore(kind);
+    const chunk = { n: "n", data: "d", at: 1 };
+    s.putChunk({ ...chunk, blob: "b", idx: 0, last: false, bytes: 10, device: "x" });
+    s.putChunk({ ...chunk, blob: "b", idx: 1, last: false, bytes: 4, device: "y" });
+    s.putChunk({ ...chunk, blob: "c", idx: 0, last: false, bytes: 2, device: "x" });
+    s.putChunk({ ...chunk, blob: "c", idx: 1, last: true, bytes: 1, device: "x" });
+    expect([s.blobBytes("b"), s.blobBytes("c"), s.blobBytes("none")]).toEqual([14, 3, 0]);
+    expect(s.dropPartialBlob("b", "x")).toBe(10);
+    expect(s.getChunk("b", 0)).toBeUndefined();
+    expect(s.getChunk("b", 1)).toBeDefined();
+    expect(s.dropPartialBlob("b", "x")).toBe(0);
+    expect(s.dropPartialBlob("c", "x")).toBe(0);
+    expect(s.blobBytes()).toBe(7);
   });
 
   it("stores chunks with their last flag, and totals their bytes", () => {

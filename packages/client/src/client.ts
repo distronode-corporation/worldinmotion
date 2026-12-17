@@ -619,6 +619,8 @@ export class MeshSession extends EventEmitter {
   private readonly readRelayed = new Set<string>();
   /** The link whose relay listed `read` in its `ready` (SPEC section 8): read receipts go only there. */
   private readLink: Link | undefined;
+  /** The link whose relay listed `blobSize`: an upload says its whole size only there. */
+  private sizeLink: Link | undefined;
   /** Direct items whose `delivered` this process sent, which may get a `read` once (newest READ_IDS_MAX). */
   private readonly readable = new Set<string>();
   /** Items the agent was shown, whose `read` waits for them to be readable (newest READ_IDS_MAX). */
@@ -1055,6 +1057,7 @@ export class MeshSession extends EventEmitter {
     this.emit("peers");
     // A relay that does not list `read` refuses the status as malformed: none goes to it.
     this.readLink = ready.features?.includes("read") === true ? link : undefined;
+    this.sizeLink = ready.features?.includes("blobSize") === true ? link : undefined;
     // The connection makes `link` current only once this returns: reads kept waiting go now.
     this.flushReads(link);
     this.sentPresence = undefined;
@@ -3771,9 +3774,12 @@ export class MeshSession extends EventEmitter {
     if (secrets.length > 0) throw new ClientError(`refusing to send ${path}: it appears to contain a secret (${secrets.join(", ")})`, "secret");
     const sealed = sealBlob(bytes);
     const link = await this.ready();
+    // With the whole size on the first chunk, the relay refuses a file that does not fit before
+    // the rest is sent. A relay that does not list `blobSize` refuses the field.
+    const size = link === this.sizeLink ? sealed.chunks.reduce((n, c) => n + Math.floor((c.data.length * 3) / 4), 0) : undefined;
     for (const c of sealed.chunks) {
       const answer = (await link.request(
-        { t: "blob.put", blob: sealed.blob, index: c.index, last: c.last, n: c.n, data: c.data },
+        { t: "blob.put", blob: sealed.blob, index: c.index, last: c.last, n: c.n, data: c.data, ...(c.index === 0 && size !== undefined ? { size } : {}) },
         (f) => (f.t === "blob.stored" && f.blob === sealed.blob && f.index === c.index) || errorFor("blob.put")(f),
         this.answerMs * 3,
       )) as RelayFrame;
