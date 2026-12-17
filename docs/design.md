@@ -333,13 +333,15 @@ block of JSON):
 
 | op | args | output |
 |---|---|---|
-| `hello` | `{ claudeSessionId }` | `{ spool, sid, address, token, held, dismiss }`, where `held` and `dismiss` are the absolute paths of the session's mark directories (below). While no session can open yet for a reason that clears on its own (the signer is not running or is locked, or the device has no keys or no mesh yet), `{ pending: true, problem, link, token }`: the server keeps asking every 5 s, and once a session opens it maps this Claude session to it and writes `link` (an absolute path under `<state dir>/links/`) with the same fields as a linked answer; if the problem turns into one that stands, or the session fails to open (the next call tries again), it writes `{ problem }` there instead. A repeat `hello` carries the token of the pending answer. Any other problem is an error result |
+| `hello` | `{ claudeSessionId, mode? }` (`mode`: the permission mode, left out when Claude Code serves none) | `{ spool, sid, address, token, held, dismiss }`, where `held` and `dismiss` are the absolute paths of the session's mark directories (below). While no session can open yet for a reason that clears on its own (the signer is not running or is locked, or the device has no keys or no mesh yet), `{ pending: true, problem, link, token }`: the server keeps asking every 5 s, and once a session opens it maps this Claude session to it and writes `link` (an absolute path under `<state dir>/links/`) with the same fields as a linked answer; if the problem turns into one that stands, or the session fails to open (the next call tries again), it writes `{ problem }` there instead. A repeat `hello` carries the token of the pending answer. Any other problem is an error result |
+| `mode` | `{ mode }` | `{ ok: true }`: the permission mode, told at each turn's start and when the person changes it |
 | `peers` | `{ forPane? }` | `{ peers: [{ address, kind, status, rooms, cwd?, branch? }] }` (card fields of untrusted devices only with `forPane`; sessions the person forgot are left out) |
 | `route` | `{ to }` | `{ mesh, policy }`: whether `to` is a mesh address, and its device's policy (`deliver` for a room only when every device is) |
 | `held` | `{}` | `{ held: [{ id, from, kind, at, preview }] }` |
+| `confirm` | `{ ids }` | `{ approved: [id] }`: has Claude Code ask the person, in its own form, whether to approve these held items, and approves on a yes those that did not change meanwhile. The form has each item's text, at most 4,000 characters of it with the cut said, and items that do not fit one form together are asked about in several. Refused when the keys are in the signer, whose decision it takes then. For a task held because the session does not ask (SECURITY-MODEL section 7.2); the model cannot answer the form |
 | `leases` | `{}` | `{ leases: [{ name, holder, expires_at }] }` (`expires_at` in ms; `name` is the plain name when this device knows it, else the key) |
 | `status` | `{}` | `{ address, device, mesh, relay, signer, held, state_dir, state_dir_why }` for an open session (`relay` is `connected` or `connecting`; `signer` says whether the keys are in the signer), else `{ problem, state_dir, state_dir_why }`. `/wim status` prints it |
-| (no op) | | The person's decisions are never an op: the plugin's pane writes an empty mark file, `<held>/<id>.approve`, `<held>/<id>.refuse` or `<dismiss>/<id>.dismiss` (a relayed item), and the session applies it on its next housekeeping pass. Only regular files named exactly `<ULID>.approve`, `.refuse` or `.dismiss` count; links are ignored |
+| (no op) | | Every other decision of the person is never an op: the plugin's pane writes an empty mark file, and the session applies it on its next housekeeping pass: `<held>/<id>.approve` releases the item, `<held>/<id>.refuse` drops it, `<held>/<id>.resume` releases it and lifts the breaker's pause on its device with what that pause held, and `<dismiss>/<id>.dismiss` is done with a relayed item. None of them releases a task held because the session does not ask. Only regular files named exactly `<ULID>` and one of these suffixes count; links are ignored |
 
 ## Inbound policy
 
@@ -347,8 +349,12 @@ Per sender device id: `deliver`, `hold` or `refuse`, stored in `mesh.json`. Defa
 person trusts (`wim devices trust <name>`) is `deliver`; any other device is `hold`.
 A held item waits in `held/` with a receipt `held`; the person approves (the pane, `wim held
 approve <id>`, or many at once with `--from <session@device>`, `--from <device>` or `--all`) and it
-moves to the spool. No message can change policy. A session looks again at its policy holds when it
-starts, whenever `mesh.json`'s policy changes, and every minute (`MeshSession` `reviewHeld`): what
+moves to the spool. A task from a trusted device is held too (reason `assignment`) when the session's
+agent does not ask before it acts, or the client does not know whether it does (no mode, or one it
+does not know, was reported); that one takes the person's yes in the form Claude Code
+shows after Approve in the pane (the `confirm` op) or, with the keys in the signer, a decision the
+signer signed, never a mark file (SECURITY-MODEL section 7.2). No message can change policy. A
+session looks again at its policy holds when it starts, whenever `mesh.json`'s policy changes, and every minute (`MeshSession` `reviewHeld`): what
 the policy now delivers goes to the spool, through the breaker's hourly limits, and what it now
 refuses is dropped. Held feed lines (relayed `msg`s that answer nothing, held by policy or by the
 loop breaker) are dropped once older than

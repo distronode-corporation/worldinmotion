@@ -27,7 +27,12 @@ export type HeldItem = {
   preview: string;
   /** Unused for messages held here: the frame is rendered when the item is released. */
   rendered: string;
-  reason: "policy" | "breaker";
+  /**
+   * Why it waits: the person's policy for its sender, the loop breaker, or `assignment`: a task from
+   * a device the person trusts, for a session that does not ask them before it acts, or whose client
+   * does not know whether it does (asksFirst).
+   */
+  reason: "policy" | "breaker" | "assignment";
   /** For a breaker hold: the pause it was held under (the rule, its numbers, when it ends). */
   pause?: Pick<Pause, "rule" | "count" | "limit" | "minutes" | "at" | "until" | "auto">;
   /**

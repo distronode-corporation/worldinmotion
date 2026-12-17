@@ -32,13 +32,13 @@ import { HOOK_AGENTS, hookAnswer, readInput } from "./hook.ts";
 import type { Ancestor, SignerChecks } from "./ancestry.ts";
 import { addersOf, heldFeedLimits, joinApproval, MeshFiles, RosterBook, setDevicePolicy, trustLevel, type MeshConfig, type Policy } from "./mesh.ts";
 import { loadNotifier, quiet, type Notifier } from "./notify.ts";
-import { decideHeld, expireOffline, listAllHeld, resumeEverywhere, unsignedMarks } from "./offline.ts";
+import { ASSIGNMENT_WHERE, decideHeld, expireOffline, listAllHeld, needsItsSession, resumeEverywhere, unsignedMarks } from "./offline.ts";
 import { expiredFeedLines, expiryText, policyNow, sessionOf } from "./feeds.ts";
 import { approvableIds, ciText, countText, groupHeld, pinText, setKey, setOf, setTitle, spanText, type HeldSet } from "./heldsets.ts";
 import { pauseEnd, pauseRule } from "./breaker.ts";
 import { listAllPauses, PausedBy } from "./pauses.ts";
 import { homeChoice, type Platform } from "./platform.ts";
-import { isStalePeer, peerLine, policyLevel } from "./render.ts";
+import { asksFirst, isStalePeer, peerLine, policyLevel } from "./render.ts";
 import { deviceForgotLines, deviceToForget, ForgottenList, isForgotten, sessionForgotLines, sessionToForget } from "./forgotten.ts";
 import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys } from "./session.ts";
@@ -390,6 +390,10 @@ class Ctx {
       name,
       kind,
       dialer: this.dialer,
+      // A session of the person's own terminal, UI or bridge feeds no agent of this device: what it
+      // shows is theirs to act on, and a bridge passes on what they configured it to.
+      // Run under an agent's variables it does, and `wim mcp` says for itself what its agent does.
+      ...(agentEnv(this.env) === undefined ? { asks: () => true } : {}),
       env: this.fsEnv,
       now: this.io.now,
       log: (line) => (verbose || this.env["WIM_DEBUG"] === "1" ? this.io.err(line) : undefined),
@@ -708,7 +712,8 @@ export async function main(argv: readonly string[], env: Record<string, string |
           mesh: () => ctx.mesh(),
           // No message text on disk: a wake code or a task never lands in this session's files. The
           // signed frames ride along in memory, for a runner that verifies the sender itself.
-          session: async (name) => MeshSession.open({ ...(await ctx.sessionOptions(name, "worker")), sessionKey: `worker:${name}`, redactStoredText: true, withFrame: true }),
+          // Its agent runs in mode dontAsk, whatever the shell that started it: what its config does not allow is refused.
+          session: async (name) => MeshSession.open({ ...(await ctx.sessionOptions(name, "worker")), asks: () => asksFirst("dontAsk"), sessionKey: `worker:${name}`, redactStoredText: true, withFrame: true }),
           name: nameFor(ctx, "worker"),
           home: ctx.home.root,
           untilStopped: () => ctx.untilStopped(),
@@ -2240,6 +2245,7 @@ async function decideOne(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
   // Refused before the prompt when it cannot pin, and pinned after it on the rules as they are
   // then (another terminal may have removed or pinned the rule meanwhile). With the keys in the
   // signer, only the rules it signed can be pinned: the signer refuses any other.
+  if (action === "approve" && rows.some(needsItsSession) && (await signerRef(ctx)) === undefined) throw new SetupError(ASSIGNMENT_WHERE(arg));
   const signer = pins === undefined ? undefined : await signerRef(ctx);
   const file = pins === undefined ? undefined : await readCiRulesFile(files.ciRulesPath);
   const rules = pins === undefined ? undefined : signer === undefined ? allRules(file) : signedBase(file, { signPub: signer.signPub, device: deviceIdFromSignPub(signer.signPub), mesh: (await files.loadConfig()).mesh }).signed;
@@ -2278,6 +2284,12 @@ async function decideOne(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
   return 0;
 }
 
+/** The ids among `rows` this command cannot approve: held assignments, unless the signer signs for them. */
+async function approvedElsewhere(ctx: Ctx, action: "approve" | "refuse", rows: HeldRows): Promise<string[]> {
+  if (action === "refuse" || (await signerRef(ctx)) !== undefined) return [];
+  return [...new Set(rows.filter(needsItsSession).map((r) => r.id))];
+}
+
 /**
  * Every item held from one device (or under one CI rule), shown together before the person
  * decides, and the decision covers exactly the ids shown: an item that arrives after the list
@@ -2285,10 +2297,11 @@ async function decideOne(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
  * was shown, through the same prompt as a set of one.
  */
 async function decideSet(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse", arg: string, set: HeldSet<HeldRows[number]>, rules: readonly CiRule[]): Promise<number> {
-  const covered = action === "approve" ? approvableIds(set) : set.ids;
+  const elsewhere = await approvedElsewhere(ctx, action, set.rows);
+  const covered = (action === "approve" ? approvableIds(set) : set.ids).filter((id) => !elsewhere.includes(id));
   const verb = action === "approve" ? "approve" : "refuse";
   for (const line of setView(set, rules, await files.loadConfig())) ctx.io.out(line);
-  const all = covered.length === set.ids.length ? `all ${covered.length}` : `the ${covered.length} that do not pin ids`;
+  const all = covered.length === set.ids.length ? `all ${covered.length}` : elsewhere.length === 0 ? `the ${covered.length} that do not pin ids` : `the ${covered.length} that can be approved here`;
   const options = covered.length === 0 ? `Type one to ${verb} only ${arg}` : `Type all to ${verb} ${all}, or one to ${verb} only ${arg}`;
   const choices = `[${covered.length === 0 ? "" : "all/"}one/N] `;
   let typed = (await ctx.io.prompt(`${options} ${choices}`)).trim();
@@ -2306,7 +2319,8 @@ async function decideSet(ctx: Ctx, files: MeshFiles, action: "approve" | "refuse
   const title = setTitle(set.rows[0]!, rules);
   ctx.io.out(`${action === "approve" ? "Approved" : "Refused"} ${done.length} held from ${title}: ${done.join(" ")}.`);
   if (done.length < covered.length) ctx.io.out(`${covered.length - done.length} of the ${covered.length} shown had been decided elsewhere meanwhile.`);
-  for (const id of set.ids.filter((x) => !covered.includes(x))) ctx.io.out(`Still held: ${id} pins its rule's ids, so it is approved only on its own: wim held approve ${id}`);
+  for (const id of elsewhere) ctx.io.out(`Not approved: ${ASSIGNMENT_WHERE(id)}`);
+  for (const id of set.ids.filter((x) => !covered.includes(x) && !elsewhere.includes(x))) ctx.io.out(`Still held: ${id} pins its rule's ids, so it is approved only on its own: wim held approve ${id}`);
   const paused = set.rows.find((r) => r.reason === "breaker" && r.ci === undefined);
   if (action === "approve" && paused !== undefined) ctx.io.out(`The breaker still pauses ${sanitizeForDisplay(paused.from)}: \`wim held resume ${paused.from}\` lifts it.`);
   ctx.io.out("Anything held after this list was drawn stays held: wim held list shows it.");
@@ -2336,9 +2350,11 @@ async function decideBulk(ctx: Ctx, files: MeshFiles, action: "approve" | "refus
   const config = await files.loadConfig();
   for (const set of sets) for (const line of setView(set, rules, config)) ctx.io.out(line);
   const picked = new Set(rows.map((r) => r.id));
+  const elsewhere = await approvedElsewhere(ctx, action, rows);
   const ids = sets.flatMap((set) => set.ids);
-  const covered = sets.flatMap((set) => (action === "approve" ? approvableIds(set) : set.ids)).filter((id) => picked.has(id));
-  for (const id of [...picked].filter((x) => !covered.includes(x))) ctx.io.out(`Not in this approval: ${id} pins its rule's ids, so it is approved only on its own: wim held approve ${id}`);
+  const covered = sets.flatMap((set) => (action === "approve" ? approvableIds(set) : set.ids)).filter((id) => picked.has(id) && !elsewhere.includes(id));
+  for (const id of elsewhere) ctx.io.out(`Not in this approval: ${ASSIGNMENT_WHERE(id)}`);
+  for (const id of [...picked].filter((x) => !covered.includes(x) && !elsewhere.includes(x))) ctx.io.out(`Not in this approval: ${id} pins its rule's ids, so it is approved only on its own: wim held approve ${id}`);
   if (covered.length === 0) return 1;
   const verb = action === "approve" ? "Approve" : "Refuse";
   const what = `${covered.length === ids.length ? `all ${ids.length} held${source}` : `${covered.length} of the ${ids.length} shown${source === "" ? "" : ` (those${source})`}`}, in ${sets.length} set${sets.length === 1 ? "" : "s"}`;
@@ -2413,7 +2429,7 @@ function setView(set: HeldSet<HeldRows[number]>, rules: readonly CiRule[], confi
   set.ids.forEach((id, i) => {
     const rows = set.rows.filter((r) => r.id === id);
     const r = rows[0]!;
-    const why = r.reason === "breaker" ? "the loop breaker paused it" : r.ci === undefined ? policyWhy(config, r) : "its CI rule holds it";
+    const why = r.reason === "breaker" ? "the loop breaker paused it" : r.reason === "assignment" ? ASSIGNMENT_WHY : r.ci === undefined ? policyWhy(config, r) : "its CI rule holds it";
     lines.push(`  ${i + 1} of ${n}  ${id}  ${sanitizeForDisplay(r.from)} -> ${heldFor(rows)}  ${r.kind}  ${new Date(r.at).toISOString()}  held because ${why}`);
     if (r.ci !== undefined) lines.push(`           ci    ${ciText(r.entry)}`);
     if (r.fileInfo !== undefined) lines.push(`           file  ${sanitizeForDisplay(r.fileInfo.name)} (${r.fileInfo.size} bytes, fetched once approved)`);
@@ -2465,6 +2481,9 @@ function policyWhy(config: MeshConfig, r: Pick<HeldRows[number], "device" | "fro
   return `it is relayed text, and its device's policy here is deliver, which holds relayed text (\`wim devices trust ${sanitizeForDisplay(r.from.slice(r.from.lastIndexOf("@") + 1))} --relayed\` delivers it)`;
 }
 
+/** Why a held assignment waits. */
+const ASSIGNMENT_WHY = "it is a task from a device you trust, for a session that does not ask you before it acts";
+
 /** One held item on one line, as `wim held list` shows it. */
 function heldLine(r: HeldRows[number]): string {
   const why = r.pause === undefined ? r.reason : `${r.reason} (${pauseRule(sanitizeForDisplay(r.from), r.pause)})`;
@@ -2496,6 +2515,8 @@ function heldDetails(rows: HeldRows, config: MeshConfig, all: HeldRows, rules: r
   const why =
     r.reason === "breaker"
       ? `the loop breaker paused that peer${r.pause === undefined ? "" : ` on ${pauseRule(sanitizeForDisplay(r.from), r.pause)}; the pause runs ${pauseEnd(r.pause)}`}`
+      : r.reason === "assignment"
+      ? ASSIGNMENT_WHY
       : r.ci === undefined
         ? policyWhy(config, r)
         : r.ci.pins === undefined

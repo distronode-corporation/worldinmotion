@@ -215,6 +215,14 @@ describe("LeasesView", () => {
 });
 
 describe("HeldView", () => {
+  it("says where a task held for a session that does not ask is approved", () => {
+    const s = mesh();
+    s.apply({ type: "held", at: NOW, op: "add", item: heldRow("h0", { at: NOW - 5, kind: "task", reason: "assignment" }) });
+    const v = new HeldView(s, new Nodes(), now);
+    const task = v.getChildren().flatMap((n) => v.getChildren(n))[0]!;
+    expect(item(v, task).tooltip).toContain("A task from a device you trust, for a session that does not ask before it acts. Approve it in that session's /wim pane");
+  });
+
   it("lists a set per sender, oldest first, each item under it with an inline-action context value", () => {
     const s = mesh();
     s.apply({ type: "held", at: NOW, op: "add", item: heldRow("h0", { at: NOW - 5, reason: "breaker", file: { name: "a.bin", size: 2048, mime: "x/y" } }) });

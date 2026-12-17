@@ -52,7 +52,8 @@ as of 1.0. "Partly" means some of the guideline holds and some does not; the not
   dialog by driving the desktop, and could still write into a session's spool directly (5.8).
   `wim doctor` advises the signer when it is not used.
 - **Framing is not a boundary.** An agent may still follow a peer's text. Messages from devices
-  the person trusts may assign work within the agent's normal permissions (7.2).
+  the person trusts may assign work within the agent's normal permissions; where the agent does not
+  ask before it acts, their tasks are held for the person (7.2).
 - **Held messages are decided a set at a time, not a thread.** Since 0.2.0 every approve and refuse
   surface shows everything held from one sending device (or under one CI rule) together, in order,
   with its count and time span, and the decision covers exactly the ids shown, so a request split

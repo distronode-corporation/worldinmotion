@@ -9,10 +9,11 @@
 import { join, relative } from "node:path";
 import { isPinned, loadCiRules } from "./cirules.ts";
 import { covers, type Decision } from "./decisions.ts";
+import { SetupError } from "./errors.ts";
 import { expiredFeedLines } from "./feeds.ts";
 import { listFiles, writeAtomic, type FsEnv } from "./fsx.ts";
 import { HeldBox, type HeldItem, type Verdict } from "./held.ts";
-import { directOf, History, releasedFrame } from "./history.ts";
+import { directOf, History, isAssignment, releasedFrame } from "./history.ts";
 import { heldFeedLimits, type MeshConfig, type MeshFiles } from "./mesh.ts";
 import { readBreakerFile, savePauses } from "./pauses.ts";
 import { listSessions, SessionFiles } from "./session.ts";
@@ -86,7 +87,7 @@ class OfflineSession {
     this.opened ??= this.files.load().then((state) => Spool.open(this.files.spoolDir, this.env, state?.spool ?? 0));
     const spool = await this.opened;
     // A CI notice was framed when it arrived, and only ever informs (SPEC section 18).
-    const framed = item.ci === undefined ? releasedFrame(this.config, item.device, item.entry) : { rendered: item.rendered, relayed: true as const, informs: true as const };
+    const framed = item.ci === undefined ? releasedFrame(this.config, item.device, item.entry, true) : { rendered: item.rendered, relayed: true as const, informs: true as const };
     // In the spool before it leaves held/, as in a live session: if this stops in between, the
     // session's next process finds it delivered and only takes it out of held/.
     await spool.write({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...(item.ci === undefined ? directOf(item.entry) : {}) });
@@ -118,6 +119,24 @@ class OfflineSession {
   }
 }
 
+/** Whether only the session that holds this item, or the signer, takes its approval. */
+export function needsItsSession(item: Pick<HeldItem, "reason">): boolean {
+  return item.reason === "assignment";
+}
+
+/**
+ * Whether an unsigned approval of `item` is left to its session, as a mark, rather than applied on
+ * disk: a task from a trusted device held for another reason. Only the session knows whether its
+ * agent asks; it takes the mark if so, and holds the task for the person if not.
+ */
+function leftToSession(config: MeshConfig, item: HeldItem, decision: Decision | undefined): boolean {
+  return decision === undefined && isAssignment(config, config.device, item);
+}
+
+/** Where a held assignment is approved. */
+export const ASSIGNMENT_WHERE = (id: string): string =>
+  `held message ${id} is a task for a session that does not ask before it acts, so it is approved only where no program can answer for you: the /wim pane of that Claude Code session, or here once this device's keys are in the signer (wim signer)`;
+
 /** Only the copies a signed decision covers, unchanged since the signer showed them; every copy without one. */
 function coveredBy(decision: Decision | undefined, row: HeldRow): boolean {
   if (decision === undefined) return true;
@@ -131,20 +150,23 @@ function coveredBy(decision: Decision | undefined, row: HeldRow): boolean {
  * person's terminal, has pinned them (SPEC section 18); until then it stays held.
  *
  * `decision`: the signer's, when this device's keys are in it. Then only the copies it covers are
- * decided, and a session another process runs gets the decision file, never a mark.
+ * decided, and a session another process runs gets the decision file, never a mark. Without one, a
+ * held assignment is not approved here (`needsItsSession`): what this writes, any program can.
  */
 export async function decideHeld(mesh: MeshFiles, id: string, verdict: Verdict, env: FsEnv, now: () => number, skipSid?: string, decision?: Decision): Promise<number> {
   let n = 0;
   const config = await mesh.loadConfig();
   const rules = await loadCiRules(mesh.ciRulesPath).catch(() => []);
-  for (const row of await listAllHeld(mesh, env)) {
-    // The caller's own live session decides its items itself (it can send the receipt).
-    if (row.id !== id || row.sid === skipSid || !coveredBy(decision, row)) continue;
+  // The caller's own live session decides its items itself (it can send the receipt).
+  const rows = (await listAllHeld(mesh, env)).filter((row) => row.id === id && row.sid !== skipSid && coveredBy(decision, row));
+  // Before any copy is decided: one that waits in its own session keeps them all held.
+  if (verdict === "approve" && decision === undefined && rows.some(needsItsSession)) throw new SetupError(ASSIGNMENT_WHERE(id));
+  for (const row of rows) {
     const pins = row.ci?.pins;
     if (verdict === "approve" && pins !== undefined && !isPinned(rules, row.ci!.rule, pins)) continue;
     const files = new SessionFiles(mesh, row.sid, env);
     // A file is fetched by the session itself when it next runs: nothing is downloaded here.
-    const later = (await files.isLiveElsewhere()) || (verdict === "approve" && row.fileInfo !== undefined);
+    const later = (await files.isLiveElsewhere()) || (verdict === "approve" && (row.fileInfo !== undefined || leftToSession(config, row, decision)));
     const box = new HeldBox(files.heldDir, env);
     if (later && decision !== undefined) await box.leaveDecision(decision);
     else if (later) await box.mark(id, verdict);
@@ -213,7 +235,7 @@ async function resumeOffline(files: SessionFiles, device: string, config: MeshCo
   await new OfflineSession(files, config, env, now).run(async (offline) => {
     for (const item of items) {
       if (item.fileInfo !== undefined && decision !== undefined) await box.leaveDecision(decision);
-      else if (item.fileInfo !== undefined) await box.mark(item.id, "approve");
+      else if (item.fileInfo !== undefined || leftToSession(config, item, decision)) await box.mark(item.id, "approve");
       else await offline.apply(item, "approve");
     }
   });

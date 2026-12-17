@@ -101,7 +101,7 @@ describe("wim mcp", () => {
     expect(byName["wait"]!.description).toBe("Block until the next item arrives (default 110 s, max 300). For a message addressed to this session by name, its sender may get a read receipt (advisory); none when this device turned them off or the relay does not support them.");
     expect(byName["send_file"]!.description).toContain("at most 25 MiB");
     for (const t of [...PUBLIC_TOOLS, ...INTERNAL_TOOLS]) expect(t.inputSchema["$schema"]).toBeUndefined();
-    expect((INTERNAL_TOOLS[0]!.inputSchema["properties"] as Record<string, { enum?: string[] }>)["op"]!.enum).toEqual(["hello", "peers", "route", "held", "leases", "status"]);
+    expect((INTERNAL_TOOLS[0]!.inputSchema["properties"] as Record<string, { enum?: string[] }>)["op"]!.enum).toEqual(["hello", "mode", "peers", "route", "held", "confirm", "leases", "status"]);
   });
 
   it("reports a failure that is neither a refusal nor the relay's as the client's own", async () => {
@@ -131,6 +131,8 @@ describe("wim mcp", () => {
     const { call, server, client } = await connect({ device: devices[0]!, mesh, relay, name: "writer" });
     await server.start();
     await server.current!.ready(3000);
+    // As from a Claude Code that asks its person first: a trusted device's tasks then arrive as they always did.
+    await call("_hello", { claudeSessionId: "w", mode: "default" });
     expect(text(await call("peers"))).toMatch(/^peer@two {2}mcp {2}idle {2}-$/m);
     const sent = await call("send", { to: "peer@two", text: "hi", notify_when_idle: true });
     expect(sent.structuredContent).toMatchObject({ results: [{ to: "peer@two", status: "routed" }], watching: [{ to: "peer@two", until: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/) }] });

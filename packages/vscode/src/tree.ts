@@ -362,7 +362,7 @@ export class HeldView extends View {
     item.tooltip = lines(
       `From ${visible(h.from)} on device ${visible(h.device)}`,
       `For ${visible(h.session)}, ${h.kind}, ${stamp(h.at)}`,
-      h.reason === "breaker" ? "Held because the breaker paused this peer." : h.ci === undefined ? "Held by this device's policy for the sending device." : "Held by its CI rule.",
+      h.reason === "breaker" ? "Held because the breaker paused this peer." : h.reason === "assignment" ? "A task from a device you trust, for a session that does not ask before it acts. Approve it in that session's /wim pane, or here once this device's keys are in the signer." : h.ci === undefined ? "Held by this device's policy for the sending device." : "Held by its CI rule.",
       h.ci === undefined ? undefined : `CI: ${visible(h.ci)}`,
       h.pins === undefined ? undefined : `Approved only on its own, in a terminal: it pins ${visible(h.pins)}`,
       h.file === undefined ? undefined : `File: ${visible(h.file.name)}, ${size(h.file.size)}, ${visible(h.file.mime)}`,

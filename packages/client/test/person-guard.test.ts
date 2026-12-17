@@ -202,8 +202,9 @@ describe("only a person approves held messages and trusts devices", () => {
   it("offers no MCP tool or internal op that approves, refuses, resumes or trusts", async () => {
     const s = await heldSetup();
     expect(PUBLIC_TOOLS.map((t) => t.name)).toEqual(["peers", "send", "ask", "reply", "inbox", "wait", "rooms", "lease", "send_file", "history", "rename"]);
-    // Every internal op only reads or hands over state; the pane's buttons write mark files.
-    expect([...INTERNAL_OPS]).toEqual(["hello", "peers", "route", "held", "leases", "status"]);
+    // Every internal op only reads, hands over state or asks the person (`confirm`, in the client's own
+    // form: assignments.test.ts); the pane's other buttons write mark files.
+    expect([...INTERNAL_OPS]).toEqual(["hello", "mode", "peers", "route", "held", "confirm", "leases", "status"]);
     const server = new WimMcp({ channel: false, internalTools: true, version: "test", session: sessionOpts(s.devices[1]!, s.mesh, s.relay, { name: "agent", kind: "claude-code" }) });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "test", version: "1" });
@@ -225,6 +226,8 @@ describe("only a person approves held messages and trusts devices", () => {
     expect(await call("_internal", { op: "held", args: {}, token })).toBe('{"held":[],"paused":[]}');
     // An extra argument is dropped, not acted on.
     expect(await call("_internal", { op: "held", args: { approve: s.id, verdict: "approve" }, token })).toBe('{"held":[],"paused":[]}');
+    // Nor does `confirm`, from a client with no person to ask.
+    expect(await call("_internal", { op: "confirm", args: { ids: [s.id] }, token })).toMatch(/cannot ask the person/);
     expect(await s.stillHeld()).toBe(true);
     expect(await s.policyOfOne()).toBeUndefined();
   }, 30_000);

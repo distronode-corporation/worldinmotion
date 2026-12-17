@@ -97,9 +97,9 @@ async function world() {
   const two = devices[1]!;
   const signed = await underSigner(two);
   const logs: string[] = [];
-  const open = async (name: string) => {
+  const open = async (name: string, asks = true) => {
     // The same session each time (its id kept by key), so what peers send it waits for it at the relay.
-    const s = await openSession(two, mesh, relay, { name, device: signed.device, log: (l) => logs.push(l), sessionKey: `test:${name}` });
+    const s = await openSession(two, mesh, relay, { name, device: signed.device, log: (l) => logs.push(l), sessionKey: `test:${name}`, asks: () => asks });
     cleanup.push(() => s.stop().catch(() => undefined));
     return s;
   };
@@ -653,6 +653,31 @@ describe("a live session whose keys are in the signer", () => {
     }
     expect(w.answers.said).toEqual([]);
     expect((await w.inbox.held.list()).map((h) => h.id)).toEqual([m1.id]);
+  });
+
+  it("wim held approves a task held for a session that does not ask, running or stopped, as the signer's own window answered", async () => {
+    const w = await world();
+    await w.files.updateConfig((c) => ({ ...c, policy: { [w.devices[0]!.device.id]: "deliver" } }));
+    const bot = await w.open("bot", false);
+    const ids: string[] = [];
+    for (const text of ["one", "two", "three"]) ids.push((await w.one.send("bot@two", text, { kind: "task" })).id);
+    expect((await heldIn(bot, 3)).map((h) => h.reason)).toEqual(["assignment", "assignment", "assignment"]);
+    const t = term(w.two.root, w.relay);
+    // Cancelled in the signer's window, it stays; confirmed there, it goes.
+    w.answers.next.push(false);
+    t.answers.push("one", "y");
+    expect(await run(t, "held", "approve", ids[0]!)).not.toBe(0);
+    expect(await bot.held.list()).toHaveLength(3);
+    w.answers.next.push(true);
+    t.answers.push("one", "y");
+    expect(await run(t, "held", "approve", ids[0]!)).toBe(0);
+    await until(async () => (await bot.held.list()).length === 2, "one approved");
+    expect((await bot.spool.unread()).find((i) => i.id === ids[0])?.rendered).toMatch(/sessions may assign you work/);
+    await bot.stop();
+    w.answers.next.push(true);
+    t.answers.push("all");
+    expect(await run(t, "held", "approve", ids[1]!)).toBe(0);
+    expect(await new HeldBox(bot.files.heldDir, FS).list()).toEqual([]);
   });
 
   it("wim held approves a set, one item, and resumes, each after the signer's confirmation", async () => {

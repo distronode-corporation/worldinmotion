@@ -11,8 +11,9 @@ import { frameCiForAgent, frameForAgent, isUlid, sanitizeForDisplay, ulid, ulidT
 import { promises as fs } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { inDir, listDir, readText, removeFile } from "./fsx.ts";
+import type { HeldItem } from "./held.ts";
 import type { MeshConfig } from "./mesh.ts";
-import { policyLevel } from "./render.ts";
+import { isTrusted, policyLevel } from "./render.ts";
 import type { SpoolItem } from "./spool.ts";
 
 export type HistoryEntry = {
@@ -317,19 +318,22 @@ export function frameEntry(e: HistoryEntry, trust: "self" | "assign" | "inform" 
  * decision applied on disk to a session nobody runs (offline.ts): one rule for both. This device,
  * or a device the person delivers from, may assign work; relayed text, derived text and held
  * senders only inform. The frame says which, never that a trusted device is the person's own, and
- * an item that only informs carries `informs`, so reading it starts the `derived` window.
+ * an item that only informs carries `informs`, so reading it starts the `derived` window. `assigns`:
+ * whether the item may assign work here at all: the session asks the person before it acts, or the
+ * person approved this item. Without it a trusted device's item is framed as information, and is
+ * otherwise what it was: it may start a turn, and opens no `derived` window of its own.
  */
-export function releasedFrame(config: MeshConfig, device: string, entry: HistoryEntry): Pick<SpoolItem, "rendered" | "relayed" | "informs" | "quiet"> {
+export function releasedFrame(config: MeshConfig, device: string, entry: HistoryEntry, assigns: boolean): Pick<SpoolItem, "rendered" | "relayed" | "informs" | "quiet"> {
   const level = policyLevel(config, device);
   const trusted = level === "deliver" || level === "deliver-relayed";
-  const works = trusted && entry.relayed !== true && entry.derived !== true;
-  const trust = !works ? "inform" : device === config.device ? "self" : "assign";
+  const own = trusted && entry.relayed !== true && entry.derived !== true;
+  const trust = !(own && assigns) ? "inform" : device === config.device ? "self" : "assign";
   // A held sender's item the person released is theirs to read, never a turn: the rule `wim hook`
   // applies (wakeKind), written into the item so every reader of the spool keeps it.
   return {
     rendered: frameEntry(entry, trust),
     ...(entry.relayed === true ? { relayed: true as const } : {}),
-    ...(trust === "inform" ? { informs: true as const } : {}),
+    ...(own ? {} : { informs: true as const }),
     ...(trusted ? {} : { quiet: true as const }),
   };
 }
@@ -396,4 +400,13 @@ export function renderForPerson(e: HistoryEntry): string {
   const extra = e.file === undefined ? "" : ` [file ${sanitizeForDisplay(e.file.name)} ${e.file.size} bytes]`;
   const receipts = e.receipts === undefined ? "" : ` [${deliveryNote(e)}]`;
   return `${new Date(e.at).toISOString()} ${arrow} ${sanitizeForDisplay(e.peer)} ${e.kind}${extra}${receipts}: ${sanitizeForDisplay(e.text)}`;
+}
+
+/**
+ * Whether `item` is a task that a device the person trusts, other than this one (`own`), assigns:
+ * what waits for the person in a session that does not ask before it acts (SECURITY-MODEL section 7.2).
+ */
+export function isAssignment(config: MeshConfig, own: string, item: Pick<HeldItem, "kind" | "device" | "entry" | "ci">): boolean {
+  const task = item.kind === "task" || item.entry.kind === "task";
+  return task && item.ci === undefined && item.entry.relayed !== true && item.entry.derived !== true && item.device !== own && isTrusted(config, item.device);
 }

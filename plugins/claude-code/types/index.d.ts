@@ -106,6 +106,8 @@ export type WimHeld = {
   preview: string
   /** Held by the loop breaker (not by policy): the pane also offers to resume its device. */
   isBreaker: boolean
+  /** A task from a trusted device, held because this session does not ask before it acts. */
+  isAssignment: boolean
   /** The set it is decided with (one per sending device or CI rule); an older client's item is a set of its own. */
   set: string
   /** Who that set is from. */

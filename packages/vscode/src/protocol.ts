@@ -53,7 +53,7 @@ export type HeldRow = {
   kind: MessageKind;
   at: number;
   preview: string;
-  reason: "policy" | "breaker";
+  reason: "policy" | "breaker" | "assignment";
   file?: FileInfo;
   /**
    * The set it is decided with (one per sending device or CI rule) and who that set is from, from
@@ -256,7 +256,7 @@ function heldRow(x: unknown): HeldRow {
     kind: oneOf(o, "kind", KINDS),
     at: num(o, "at"),
     preview: str(o, "preview"),
-    reason: oneOf(o, "reason", ["policy", "breaker"]),
+    reason: oneOf(o, "reason", ["policy", "breaker", "assignment"]),
     file: opt(o, "file", file),
     set: opt(o, "set", str),
     set_title: opt(o, "set_title", str),

@@ -69,13 +69,13 @@ import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciL
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
 import { ensureDir, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
-import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
+import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
-import { directOf, frameEntry, History, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
+import { directOf, frameEntry, History, isAssignment, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
 import type { Device } from "./home.ts";
 import { heldFeedLimits, RosterBook, type MeshConfig, type MeshFiles, type Policy } from "./mesh.ts";
-import { resumeEverywhere } from "./offline.ts";
+import { ASSIGNMENT_WHERE, resumeEverywhere } from "./offline.ts";
 import { PausedBy, readBreakerFile, savePauses, SentTo, type PausedByEntry, type PauseRow } from "./pauses.ts";
 import type { Notifier } from "./notify.ts";
 import { countDropped, droppedNotice, droppedPath, refusedLine, refusesLegacy, skippedNote } from "./legacyboxes.ts";
@@ -161,6 +161,12 @@ export function notAnAddress(a: string, known: readonly string[]): string {
   return `${said}: ${JSON.stringify(a)} is ambiguous, ${same.length} sessions carry that name (${same.join(", ")}). Name one of them as name@device.`;
 }
 
+/**
+ * Who decided a held item: the person (a press in a UI this process serves, or the signer), a file
+ * that any program of theirs can write, or the client itself (a policy that changed, a cool-down).
+ */
+type DecidedBy = "person" | "file" | "client";
+
 export type SessionOptions = {
   device: Device;
   mesh: MeshFiles;
@@ -173,6 +179,12 @@ export type SessionOptions = {
    * (`--take`, `WIM_TAKE=1`): refused while a live process holds the name (MeshSession.claimState).
    */
   take?: boolean;
+  /**
+   * Whether the agent this session feeds asks the person before it acts, read at every delivery.
+   * Absent, or undefined while not known yet, counts as no: a task from a device the person trusts
+   * is then held for them, and its other items only inform (SECURITY-MODEL section 7.2).
+   */
+  asks?: () => boolean | undefined;
   dialer: Dialer;
   env: FsEnv;
   now?: () => number;
@@ -587,6 +599,12 @@ export class MeshSession extends EventEmitter {
   /** Why this session's night watch grant directory was last refused, so it is logged once. */
   private watchRefused: string | undefined;
   private sentPresence: string | undefined;
+  /**
+   * The assignments this process held for the person, each with whether it was held only because the
+   * agent's mode was not known yet. In memory, so no edit of a held file takes one out of it; after
+   * a restart what was held as an assignment waits for the person, whatever the first mode is.
+   */
+  private readonly assignments = new Map<string, boolean>();
   private askWaiters = new Map<string, (p: Plaintext & { kind: "result" }, from: string, framed: { rendered: string; informs?: true }) => void>();
   private myCard: Card | undefined;
   private cardAt = 0;
@@ -1919,7 +1937,14 @@ export class MeshSession extends EventEmitter {
     // A file from a sender that is not delivered is not even fetched until the person approves.
     // A session that keeps no text holds only the metadata for the person's decision: a file
     // without its key, since it is never fetched (#132).
-    if (policy === "hold") return this.hold(this.redacting ? { ...held, preview: REDACTED_TEXT, entry: this.stored(entry), ...keyless(p.kind === "file" ? p.file : undefined), reason: "policy" } : { ...held, reason: "policy" });
+    const reason = policy === "hold" ? "policy" : this.needsPerson(held) ? "assignment" : undefined;
+    if (reason !== undefined) {
+      // Read before the hold is written: the first mode may be reported meanwhile (asksKnown, queued behind this).
+      const unknown = this.o.asks?.() === undefined;
+      await this.hold(this.redacting ? { ...held, preview: REDACTED_TEXT, entry: this.stored(entry), ...keyless(p.kind === "file" ? p.file : undefined), reason } : { ...held, reason });
+      if (reason === "assignment") this.assignments.set(p.id, unknown);
+      return;
+    }
 
     // A trusted peer whose cool-down ended is released first (this runs on the inbound queue, as
     // every release does), so what it held comes before this, and this is counted after it. A
@@ -1958,7 +1983,7 @@ export class MeshSession extends EventEmitter {
       // The asker is waiting in a tool call: hand it over there instead of waking the agent again.
       await this.history.append(this.stored(entry));
       // Framed as a release frames it: relayed or derived text only informs, and says so.
-      waiter(p, from, releasedFrame(this.config, p.from.device, entry));
+      waiter(p, from, releasedFrame(this.config, p.from.device, entry, this.assigns(p.from.device, "client")));
       this.receipt(p.id, "delivered");
       return;
     }
@@ -1982,9 +2007,50 @@ export class MeshSession extends EventEmitter {
     });
   }
 
+  /**
+   * Whether an item from `device` may assign work in this session: from this device's own sessions,
+   * once the person approved it, or when the agent here asks before it acts. This device is the one
+   * whose keys the session holds, not the one a file names.
+   */
+  private assigns(device: string, by: DecidedBy): boolean {
+    return by === "person" || device === this.device.id || this.o.asks?.() === true;
+  }
+
+  /**
+   * Whether `item` waits for the person themselves: a task a trusted device assigns while this
+   * session does not ask before it acts, or one this process held as such, whatever its file and the
+   * policy say since.
+   */
+  private needsPerson(item: Omit<HeldItem, "reason"> & { reason?: HeldItem["reason"] }): boolean {
+    if (item.reason === "assignment" || this.assignments.has(item.id)) return true;
+    return this.o.asks?.() !== true && isAssignment(this.config, this.device.id, item);
+  }
+
+  /**
+   * The agent's host said for the first time whether it asks. If it does, the tasks held only
+   * because that was not known yet are delivered, each within the breaker's limits and counted, as a
+   * review's are (reviewHeld). What they leave, what a paused device sent (or one whose cool-down
+   * ended but was not released yet) and what the person marked to refuse is not delivered here.
+   */
+  asksKnown(): Promise<void> {
+    return this.onQueue(async () => {
+      const early = [...this.assignments].filter(([, unknown]) => unknown).map(([id]) => id);
+      for (const id of early) this.assignments.set(id, false);
+      if (this.o.asks?.() !== true) return;
+      const paused = new Set(this.breaker.kept().map((p) => p.peer));
+      const marks = new Set(await listDir(this.files.heldDir));
+      for (const id of early) {
+        const item = await this.held.get(id);
+        if (item === undefined || marks.has(`${id}.refuse`) || paused.has(item.device) || this.breaker.headroom(item.device) === 0) continue;
+        this.breaker.count(item.device, Number(await this.decideEach(id, "approve", "person")));
+        this.countsChanged = true;
+      }
+    });
+  }
+
   /** Fetches a file if there is one, renders the frame and puts the item in the spool. */
   /** `written`: what a release from held/ records once the item is in the spool (decideNow). */
-  private async release(item: Omit<HeldItem, "reason">, file: FileInfo | KeylessFile | undefined, written?: () => Promise<void>): Promise<void> {
+  private async release(item: Omit<HeldItem, "reason">, file: FileInfo | KeylessFile | undefined, written?: () => Promise<void>, by: DecidedBy = "client"): Promise<void> {
     // A CI notice was framed when it arrived, and is always information only.
     if (item.ci !== undefined) {
       await this.deliver({ kind: item.kind, from: item.from, device: "", id: item.id, at: item.at, rendered: item.rendered, relayed: true, informs: true }, item.entry, written);
@@ -1994,7 +2060,7 @@ export class MeshSession extends EventEmitter {
     // A session that keeps no message content does not fetch a file to disk either (and holds one without its key).
     if (file !== undefined) entry.savedTo = "key" in file && !this.redacting ? await this.fetchFile(item.id, file).catch((e: unknown) => `(not saved: ${(e as Error).message})`) : REDACTED_FILE;
     // The same trust decision as a release applied on disk (offline.ts).
-    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry), ...directOf(entry) }, entry, written);
+    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry, this.assigns(item.device, by)), ...directOf(entry) }, entry, written);
   }
 
   /** `pause`: the breaker tripped on this item, which the person and (once) the agent are told. */
@@ -2381,7 +2447,7 @@ export class MeshSession extends EventEmitter {
       // With the keys in the signer, a mark file is no decision: anything of the user's can write one.
       for (const { id, verdict } of await this.held.takeMarks()) {
         if (this.signed) this.log(`wim: ${unsignedRefusal(`${verdict} mark for held message ${id}`)}; it stays held`);
-        else void this.onQueue(() => this.applyMark(id, verdict)).catch(ignore);
+        else void this.onQueue(() => this.applyMark(id, verdict)).catch((e: unknown) => ((e as ClientError).code === "person_only" ? this.log(`wim: ${(e as Error).message}`) : undefined));
       }
       for (const raw of await this.held.takeDecisions()) void this.onQueue(() => this.applyDecision(raw)).catch(ignore);
       this.queueRelease();
@@ -2411,7 +2477,7 @@ export class MeshSession extends EventEmitter {
         // Taking a request is removing it: one that cannot be removed yet is left for the next pass.
         if (!(await tryRemove(path, this.o.env))) continue;
         if (m !== null && this.signed) this.log(`wim: ${unsignedRefusal(`resume of ${sanitizeForDisplay(m[1]!)}`)}`);
-        else if (m !== null) void this.onQueue(() => this.resumeNow(m[1]!)).catch((e: unknown) => this.log(`wim: housekeeping: ${(e as Error).message}`));
+        else if (m !== null) void this.onQueue(() => this.resumeNow(m[1]!, "file")).catch((e: unknown) => this.log(`wim: housekeeping: ${(e as Error).message}`));
         if (req !== null && this.o.handover === true) await this.handOverSend(req[1]!, body);
       }
       await this.book.reload();
@@ -2570,7 +2636,22 @@ export class MeshSession extends EventEmitter {
           throw new ClientError(`${NEEDS_SIGNER}: ${typeof d === "string" ? d : `it does not ${verdict} ${id} as it is held`}`, "needs_signer");
         }
       }
-      return this.decideNow(id, verdict);
+      return this.decideNow(id, verdict, "person");
+    });
+  }
+
+  /**
+   * The person's yes to a held item exactly as a form in this process showed it. One that changed or
+   * went meanwhile stays as it is, and the answer is false: the item compared is the item released,
+   * in one step of the queue. With the keys in the signer only a signed decision approves.
+   */
+  approveShown(shown: HeldItem): Promise<boolean> {
+    return this.onQueue(async () => {
+      if (this.signed) throw new ClientError(NEEDS_SIGNER, "needs_signer");
+      const item = await this.held.get(shown.id);
+      if (item === undefined || heldDigest(item) !== heldDigest(shown)) return false;
+      await this.decideItem(item, "approve", "person");
+      return true;
     });
   }
 
@@ -2611,14 +2692,14 @@ export class MeshSession extends EventEmitter {
     }
     const mine = new Set((await this.held.list()).filter((item) => covers(d, item)).map((i) => i.id));
     // A resume releases only breaker holds (the signer signs no other for one).
-    if (d.verdict === "resume") await this.resumeNow(d.peer!, mine, d.at);
-    else for (const id of mine) await this.decideEach(id, d.verdict);
+    if (d.verdict === "resume") await this.resumeNow(d.peer!, "person", mine, d.at);
+    else for (const id of mine) await this.decideEach(id, d.verdict, "person");
   }
 
   /** decideNow for one item of several: a failure is logged, and the rest are still decided. */
-  private async decideEach(id: string, verdict: Verdict): Promise<boolean> {
+  private async decideEach(id: string, verdict: Verdict, by: DecidedBy): Promise<boolean> {
     try {
-      await this.decideNow(id, verdict);
+      await this.decideNow(id, verdict, by);
       return true;
     } catch (error) {
       this.log(`wim: held message ${id}: ${(error as Error).message}; it stays held`);
@@ -2626,14 +2707,33 @@ export class MeshSession extends EventEmitter {
     }
   }
 
-  private async decideNow(id: string, verdict: Verdict): Promise<void> {
+  /**
+   * `by`: only the person (a UI's press in this process, or the signer) approves what waits for them
+   * (needsPerson). A mark file, a policy that changed and a cool-down that ended leave it held.
+   */
+  private async decideNow(id: string, verdict: Verdict, by: DecidedBy): Promise<void> {
     const item = await this.held.get(id);
     if (item === undefined) throw new ClientError(`no held message ${id}`, "not_found");
+    await this.decideItem(item, verdict, by);
+  }
+
+  /** decideNow for an item as just read from held/. */
+  private async decideItem(item: HeldItem, verdict: Verdict, by: DecidedBy): Promise<void> {
+    const { id } = item;
     // Approving a notice that pins its rule's ids changes a rule: only `wim held approve` at the
     // person's terminal pins them (SPEC section 18), and the notice is released once they are.
     const pins = item.ci?.pins;
     if (verdict === "approve" && pins !== undefined && !isPinned((await this.ciRulesNow()) ?? [], item.ci!.rule, pins)) {
       throw new ClientError(`held CI notice ${id} pins its rule's ids: approve it with \`wim held approve ${id}\` in a terminal you opened yourself`, "person_only");
+    }
+    if (verdict === "approve" && by !== "person" && this.needsPerson(item)) {
+      if (item.reason !== "assignment") {
+        const { pause: _pause, ...rest } = item;
+        await this.held.add({ ...rest, reason: "assignment" });
+        // Marked before the mode is known (or while the session was stopped): taken once it is one that asks.
+        this.assignments.set(id, this.o.asks?.() === undefined);
+      }
+      throw new ClientError(ASSIGNMENT_WHERE(id), "person_only");
     }
     if (verdict === "refuse") {
       await this.held.remove(id);
@@ -2643,7 +2743,7 @@ export class MeshSession extends EventEmitter {
     // Written to the spool before it leaves held/, so a process that stops in between loses
     // nothing: the next one finds it delivered (its mark, or the spool) and only takes it out of
     // held/ (settleDelivered), and one that cannot be delivered (a full disk) simply stays held.
-    if (!(await this.held.wasDelivered(id))) await this.release(item, item.fileInfo, () => this.held.markDelivered(id));
+    if (!(await this.held.wasDelivered(id))) await this.release(item, item.fileInfo, () => this.held.markDelivered(id), by);
     await this.decided(item);
     await this.held.settle(id);
   }
@@ -2668,6 +2768,7 @@ export class MeshSession extends EventEmitter {
    * frame was not acknowledged) is dropped, never held or delivered a second time.
    */
   private decided(item: HeldItem): Promise<void> {
+    this.assignments.delete(item.id);
     return this.seen.add(item.id, this.replayKey, dedupeExpiry(item.at), this.now());
   }
 
@@ -2701,12 +2802,12 @@ export class MeshSession extends EventEmitter {
    */
   resumePeer(peer: string, decision?: unknown): Promise<number> {
     return this.onQueue(async () => {
-      if (!this.signed) return this.resumeNow(peer);
+      if (!this.signed) return this.resumeNow(peer, "person");
       const d = this.checked(decision);
       if (typeof d === "string" || d.verdict !== "resume" || d.peer !== peer) throw new ClientError(`${NEEDS_SIGNER}: ${typeof d === "string" ? d : `it does not resume ${peer}`}`, "needs_signer");
       if (!(await this.firstUse(d))) throw new ClientError(`${NEEDS_SIGNER}: decision ${d.n} was acted on already`, "needs_signer");
       const mine = (await this.held.list()).filter((item) => covers(d, item));
-      return this.resumeNow(peer, new Set(mine.map((i) => i.id)), d.at);
+      return this.resumeNow(peer, "person", new Set(mine.map((i) => i.id)), d.at);
     });
   }
 
@@ -2716,7 +2817,7 @@ export class MeshSession extends EventEmitter {
    * it played later lifts no pause that came after. Each item released on its own: one that fails
    * is logged and stays held, and the rest go.
    */
-  private async resumeNow(peer: string, only?: ReadonlySet<string>, before?: number): Promise<number> {
+  private async resumeNow(peer: string, by: DecidedBy, only?: ReadonlySet<string>, before?: number): Promise<number> {
     const device = this.roster.devices.find((d) => d.name === peer.slice(peer.indexOf("@") + 1));
     if (device === undefined) return 0;
     const pause = this.breaker.kept().find((p) => p.peer === device.id);
@@ -2731,7 +2832,7 @@ export class MeshSession extends EventEmitter {
     let n = 0;
     for (const item of await this.held.list()) {
       if (item.device !== device.id || item.reason !== "breaker" || (only !== undefined && !only.has(item.id))) continue;
-      if (await this.decideEach(item.id, "approve")) n++;
+      if (await this.decideEach(item.id, "approve", by)) n++;
     }
     return n;
   }
@@ -2742,10 +2843,10 @@ export class MeshSession extends EventEmitter {
    * there, in this session and in the device's other sessions, as `wim held resume` does.
    */
   private async applyMark(id: string, mark: Mark): Promise<void> {
-    if (mark !== "resume") return this.decideNow(id, mark);
+    if (mark !== "resume") return this.decideNow(id, mark, "file");
     const item = await this.held.get(id);
     // A policy hold has no pause to lift: the item alone is approved.
-    if (item?.reason !== "breaker" || (await this.resumeNow(item.from)) === 0) return this.decideNow(id, "approve");
+    if (item?.reason !== "breaker" || (await this.resumeNow(item.from, "file")) === 0) return this.decideNow(id, "approve", "file");
     await resumeEverywhere(this.o.mesh, item.from, this.o.env, this.now, this.sid);
   }
 
@@ -2863,7 +2964,7 @@ export class MeshSession extends EventEmitter {
     const expired = expiredFeedLines(items, limits, this.now());
     let dropped = 0;
     // decideEach logs an item it could not decide (taken out by another process meanwhile), which then counts for nothing.
-    for (const item of expired) dropped += Number(await this.decideEach(item.id, "refuse"));
+    for (const item of expired) dropped += Number(await this.decideEach(item.id, "refuse", "client"));
     if (dropped > 0) this.log(`wim: ${dropped} held feed line${dropped === 1 ? "" : "s"} expired (${expiryText(limits)}), never delivered`);
     const gone = new Set(expired.map((i) => i.id));
     const inRoster = (device: string): boolean => this.roster.devices.some((d) => d.id === device);
@@ -2876,7 +2977,7 @@ export class MeshSession extends EventEmitter {
       const now = policyNow(item, this.config, inRoster);
       if (now === "hold") continue;
       if (now === "refuse") {
-        out.refused += Number(await this.decideEach(item.id, "refuse"));
+        out.refused += Number(await this.decideEach(item.id, "refuse", "client"));
         continue;
       }
       const file = item.fileInfo !== undefined;
@@ -2886,7 +2987,7 @@ export class MeshSession extends EventEmitter {
       }
       files += Number(file);
       // Counted as the breaker counts any delivery; one that failed stays held and counts nothing.
-      const ok = Number(await this.decideEach(item.id, "approve"));
+      const ok = Number(await this.decideEach(item.id, "approve", "client"));
       this.breaker.count(item.device, ok);
       this.countsChanged = true;
       out.delivered += ok;
@@ -2908,16 +3009,18 @@ export class MeshSession extends EventEmitter {
     const still = isTrusted(this.config, p.peer) && this.roster.devices.some((d) => d.id === p.peer);
     const mine = (await this.held.list()).filter((h) => h.reason === "breaker" && h.device === p.peer && h.pause !== undefined && h.pause.at === p.at);
     // At most the per-peer limit, and no more than is left under the total.
-    const out = mine.slice(0, still ? this.breaker.allowance() : 0);
+    const most = still ? this.breaker.allowance() : 0;
     let released = 0;
     try {
-      for (const item of out) {
+      for (const item of mine) {
+        if (released >= most) break;
         // Each is counted as it is delivered; one that fails stays held, and ends this release.
-        // One that is gone (taken out of held/ by another process) is passed over.
-        const done = await this.decideNow(item.id, "approve").then(
+        // One that is gone (taken out of held/ by another process) is passed over, and so is one
+        // that now waits for the person themselves: neither takes a place from the rest.
+        const done = await this.decideNow(item.id, "approve", "client").then(
           () => true,
           (e: unknown) => {
-            if ((e as ClientError).code !== "not_found") throw e;
+            if (!["not_found", "person_only"].includes((e as ClientError).code)) throw e;
             return false;
           },
         );

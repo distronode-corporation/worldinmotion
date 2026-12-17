@@ -26,6 +26,7 @@ import {
   markPath,
   newNames,
   noticeLine,
+  parseConfirmed,
   heldSets,
   isOlderRelease,
   parseHeld,
@@ -157,7 +158,7 @@ let isPresenceStalled = false
 
 // Every op only reads: the person's decisions are mark files, written by `writeMark` below, so the
 // model cannot make one even when this plugin's hooks are not loaded.
-type InternalOp = 'hello' | 'peers' | 'route' | 'held' | 'leases' | 'status'
+type InternalOp = 'hello' | 'mode' | 'peers' | 'route' | 'held' | 'confirm' | 'leases' | 'status'
 
 /** A sentence from the engine, ended with one full stop. */
 const sentence = (text: string): string => text.trim().replace(/\.?$/, '.')
@@ -507,6 +508,26 @@ async function handOverKept($: EngineInterface): Promise<void> {
   await settle(entered)
 }
 
+/**
+ * This session's permission mode, or undefined on an engine that does not say. The client holds a
+ * trusted device's tasks for the person unless the mode is one that asks, so not known is the safe side.
+ */
+async function permissionMode($: EngineInterface): Promise<string | undefined> {
+  const { value } = await $.state.get({ plugin: 'engine', key: 'mode' } as const).catch(() => ({ value: undefined }))
+  return typeof value === 'string' ? value : undefined
+}
+
+/**
+ * Tells the client the permission mode: when it changes, and at every turn's start whether or not it
+ * did, so a report that failed, or a client that restarted and knows none, is put right by then.
+ */
+async function tellMode($: EngineInterface): Promise<void> {
+  const mode = await permissionMode($)
+  if (mode === undefined) return
+  const answer = await callInternal($, 'mode', { mode }).catch(() => undefined)
+  if (answer === undefined || answer.isError === true) $.ui.log('worldinmotion: could not tell the client the permission mode; tried again when the next turn starts')
+}
+
 /** Inside a hook dispatch only: an MCP call from a timer raises a permission prompt. */
 async function linkHandshake($: EngineInterface): Promise<boolean> {
   const server = await $.mcp.connect(SERVER)
@@ -515,8 +536,9 @@ async function linkHandshake($: EngineInterface): Promise<boolean> {
     return false
   }
   const claudeSessionId = await $.session.id()
+  const mode = await permissionMode($)
   // A repeat hello carries the token too (callInternalOnce).
-  const hello = await callInternalOnce($, 'hello', { claudeSessionId })
+  const hello = await callInternalOnce($, 'hello', { claudeSessionId, ...(mode === undefined ? {} : { mode }) })
   const json = hello === undefined ? undefined : toolJson(hello)
   const answered = parseLink(json)
   if (answered !== undefined) return adoptLink($, answered)
@@ -923,6 +945,22 @@ async function refreshPanel($: EngineInterface, note: string): Promise<void> {
 }
 
 /**
+ * Passes one press on to the client, for the ids it covers; returns those taken. A held assignment
+ * (a task for a session that does not ask before it acts) takes no mark file, which any program
+ * here could write: the client asks the person itself, in a form of Claude Code's, and approves on
+ * their yes. Everything else is a mark. Only a press calls this.
+ */
+async function decideInClient($: EngineInterface, ids: readonly string[], op: 'approve' | 'resume' | 'refuse'): Promise<string[]> {
+  const listed = (await read($, panel)).held
+  const asked = op === 'approve' ? ids.filter(id => listed.some(one => one.id === id && one.isAssignment)) : []
+  const done: string[] = []
+  for (const id of ids) if (!asked.includes(id) && (await writeMark($, id, op))) done.push(id)
+  if (asked.length === 0) return done
+  const approved = parseConfirmed(await internalJson($, 'confirm', { ids: asked }))
+  return [...done, ...asked.filter(id => approved.includes(id))]
+}
+
+/**
  * The person's Approve, Approve and resume (the item's device: the breaker's pause lifts and
  * everything it held from there is released) or Refuse: a mark file the client acts on at its
  * next pass. Only a press in the pane calls this.
@@ -933,8 +971,9 @@ async function decide($: EngineInterface, op: 'approve' | 'resume' | 'refuse', i
     await update($, panel, value => ({ ...value, note: signedNote(id) }))
     return
   }
-  if (!(await writeMark($, id, op))) {
-    await update($, panel, value => ({ ...value, note: `Could not mark ${id} ${verb}.` }))
+  const waits = op === 'approve' && (await read($, panel)).held.some(one => one.id === id && one.isAssignment)
+  if ((await decideInClient($, [id], op)).length === 0) {
+    await update($, panel, value => ({ ...value, note: waits ? `Message ${id} stays held: it is approved only by your yes in the form the client shows.` : `Could not mark ${id} ${verb}.` }))
     return
   }
   // The client takes the mark within a second; until then `_held` still lists the item.
@@ -955,9 +994,10 @@ async function decideSet($: EngineInterface, op: 'approve' | 'refuse', ids: read
     await update($, panel, value => ({ ...value, note: signedNote(ids[0] ?? '<id>') }))
     return
   }
-  const failed: string[] = []
-  for (const id of ids) if (!(await writeMark($, id, op))) failed.push(id)
-  const done = ids.filter(id => !failed.includes(id))
+  const listed = (await read($, panel)).held
+  const done = await decideInClient($, ids, op)
+  const failed = ids.filter(id => !done.includes(id))
+  const waits = op === 'approve' && listed.some(one => one.isAssignment && failed.includes(one.id))
   const verb = op === 'approve' ? 'approved' : 'refused'
   await update($, panel, value => ({
     ...value,
@@ -965,7 +1005,7 @@ async function decideSet($: EngineInterface, op: 'approve' | 'refuse', ids: read
     note:
       failed.length === 0
         ? `${done.length} marked ${verb}. Anything held after the pane drew them stays held. Press Refresh to see the queue as the client has it.`
-        : `Could not mark ${failed.join(' ')} ${verb}; ${done.length} marked.`,
+        : `Could not mark ${failed.join(' ')} ${verb}; ${done.length} marked.${waits ? ' A task this session would act on unasked is approved only by your yes in the form the client shows.' : ''}`,
   }))
 }
 
@@ -1179,6 +1219,14 @@ export const register: Register = on => {
     return started
   })
 
+  // The person switched the permission mode (shift+tab, /permissions): the client
+  // is told at once, over its own pipe and never through a file.
+  on('state.set', { plugin: 'engine', key: 'mode' }, async ($, e, next) => {
+    const done = await next(e)
+    await tellMode($)
+    return done
+  })
+
   // Refuses the model the internal tools. `_internal` is the plugin's alone: the
   // model gets no op of it, read-only or not, since every op it needs has a
   // public tool. The mod's own calls ($.mcp.call) are left to the engine, which
@@ -1227,6 +1275,8 @@ export const register: Register = on => {
       // and a new one never writes the file the old one named.
       if ((await read($, link)) === null) {
         await linkHandshake($).catch(error => unlinked($, `could not reach the plugin's client (${String(error)}).`))
+      } else {
+        await tellMode($)
       }
       const isMesh = await takeSubmit($, e.text)
       await update($, busy, () => true)
@@ -1384,6 +1434,7 @@ export const register: Register = on => {
               {set.items.map((one, i) => (
                 <Box flexDirection="column">
                   <Text>{`${i + 1} of ${set.items.length}  ${one.from}  ${one.kind}  ${age(one.at, now)} ago: ${one.preview}`}</Text>
+                  {one.isAssignment && <Text dimColor>A task from a device you trust. This session does not ask you before it acts, so it waits for you here.</Text>}
                   {one.ci !== undefined && <Text dimColor>{`CI: ${one.ci}`}</Text>}
                   {one.pins !== undefined && <Text dimColor>{`Approve on its own, in a terminal: it pins ${one.pins} (wim held approve ${one.id})`}</Text>}
                   <Box flexDirection="row">

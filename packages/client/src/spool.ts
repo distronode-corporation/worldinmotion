@@ -28,7 +28,11 @@ export type SpoolItem = {
   heldBy?: string;
   /** The sender did not write this text itself (revision 4, H1): never start a turn for it. */
   relayed?: true;
-  /** Framed as information only; handing it to the agent starts the `derived` window. */
+  /**
+   * Information only because of who wrote it (relayed or derived text, a CI notice, a night watch
+   * alert, a device that is not trusted); handing it to the agent starts the `derived` window (SPEC
+   * section 6a).
+   */
   informs?: true;
   /** A notice only the person can act on (restart this session): the plugin shows it, never starts a turn. */
   forPerson?: true;

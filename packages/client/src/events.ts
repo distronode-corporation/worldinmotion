@@ -23,7 +23,7 @@ import { addersOf, joinApproval, MeshFiles, setDevicePolicy, trustLevel, type Ad
 import type { Dialer } from "./wire.ts";
 import { SetupError } from "./errors.ts";
 import { resolveInvite, type BoxFetcher } from "./shortcode.ts";
-import { decideHeld, listAllHeld, resumeEverywhere, type HeldRow } from "./offline.ts";
+import { ASSIGNMENT_WHERE, decideHeld, listAllHeld, needsItsSession, resumeEverywhere, type HeldRow } from "./offline.ts";
 import { allRules, checkRule, honouredRules, isCiRuleId, loadCiRules, readCiRulesFile, ruleLine, type CiRule } from "./cirules.ts";
 import { addRule, allowBase, allowLines, countedRules, keptLine, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
 import type { Verdict } from "./held.ts";
@@ -350,6 +350,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   async function decideOne(id: string, verdict: Verdict, decision: Decision | undefined): Promise<boolean> {
     // This process decides its own items itself (it can send the receipt); others on disk.
     const mine = (await s.held.get(id)) !== undefined;
+    // Checked before its own copy is decided: another session may hold the same task for its person.
+    if (mine && verdict === "approve" && decision === undefined && (await listAllHeld(d.mesh, d.env)).some((r) => r.id === id && needsItsSession(r))) throw new SetupError(ASSIGNMENT_WHERE(id));
     if (mine) await s.decide(id, verdict, decision);
     const others = await decideHeld(d.mesh, id, verdict, d.env, d.now, s.sid, decision);
     return mine || others > 0;
@@ -377,7 +379,9 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     if (stranger !== undefined) throw new RequestError("input", `${stranger.id} is not held in the same set as ${held}: each set is decided on its own`);
     const decided: string[] = [];
     const gone = unique.filter((id) => !now.some((r) => r.id === id));
-    const kept = now.filter((r) => verdict === "approve" && pinsIds(r)).map((r) => r.id);
+    // Nor a held assignment, unless the signer signs for it: that one is approved in its own session.
+    const elsewhere = new Set(s.signed ? [] : rows.filter(needsItsSession).map((r) => r.id));
+    const kept = now.filter((r) => verdict === "approve" && (pinsIds(r) || elsewhere.has(r.id))).map((r) => r.id);
     const go = now.filter((r) => !kept.includes(r.id));
     const decisions = go.length === 0 ? undefined : await signed(ask, verdict, go.map((r) => r.id), code);
     for (const r of go) {

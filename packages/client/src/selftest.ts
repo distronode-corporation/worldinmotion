@@ -632,6 +632,8 @@ export class Run {
       mesh: new MeshFiles(home.meshDir(this.mesh), env),
       name,
       kind: "mcp",
+      // It feeds no agent: the test itself answers the task it sends.
+      asks: () => true,
       dialer: sandboxDialer(this.box!.relayUrl, wsDialer),
       env,
       now: this.io.now,

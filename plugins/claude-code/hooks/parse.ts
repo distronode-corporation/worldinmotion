@@ -279,6 +279,7 @@ export function parseHeld(value: unknown): WimHeld[] {
           at: num(row.at),
           preview: str(row.preview),
           isBreaker: row.reason === 'breaker',
+          isAssignment: row.reason === 'assignment',
           set: typeof row.set === 'string' && row.set !== '' ? row.set : `one:${row.id}`,
           setTitle: str(row.set_title, str(row.from, '?')),
           ...(typeof row.ci === 'string' ? { ci: row.ci } : {}),
@@ -286,6 +287,11 @@ export function parseHeld(value: unknown): WimHeld[] {
         }]
       : [],
   )
+}
+
+/** The ids `_confirm` approved, on the person's yes. */
+export function parseConfirmed(value: unknown): string[] {
+  return isRecord(value) && Array.isArray(value.approved) ? value.approved.filter((id): id is string => typeof id === 'string') : []
 }
 
 /**

@@ -13,6 +13,37 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Added
+
+- A file upload says its whole size on the first chunk, to a relay that lists the feature
+  `blobSize`, so a file that does not fit the day's allowance is refused before it is sent (SPEC
+  section 15).
+- The send check refuses more credential formats, files and folders, and a `KEY=`, `TOKEN=`,
+  `SECRET=` or `PASSWORD=` assignment whose value looks like a credential. A reference to a variable,
+  a placeholder and ordinary prose are not refused.
+
+### Changed
+
+- **A task from another device you trust waits for your approval when the session it is for does
+  not ask you before it acts**: a Claude Code tab in bypass permissions mode, or an agent whose mode
+  wim cannot tell (Codex, Gemini CLI, `wim run`). Approve it in the tab's `/wim` pane, where Claude
+  Code asks you in its own form, or with `wim held approve` on a device whose keys are in the
+  signer. Messages from that device arrive as information. Sessions in any other permission mode,
+  and tasks between sessions of one device, work as before (SECURITY-MODEL section 7.2).
+- The `rename` tool with `take` asks you, in the agent's own client, before a session takes over an
+  offline one, and works also when the relay has forgotten that session. A plain rename to a name
+  whose offline session still has unread or held items is refused, and says how to take it over.
+- The hosted relay takes 200 MiB of files per mesh per day. A single file is still limited to 25 MiB.
+
+### Fixed
+
+- A file the relay refuses part way takes nothing from the daily allowance: its chunks are deleted
+  and their bytes are returned to the allowance, at most a device's daily limit each day.
+- A notice that queued messages expired unread waits until its session connects, instead of lapsing
+  after 72 hours. The relay keeps the latest 256 per device.
+- A file name with invisible or direction-changing characters is refused, and the path a file was
+  saved to is printed without a period after it.
+
 ## [2.0.0] - 2026-12-16
 
 2.0.0 brings night watch: your agents watch your alerts overnight and phone you only when one

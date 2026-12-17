@@ -43,6 +43,20 @@ export function isTrusted(config: MeshConfig, sender: string): boolean {
   return level === "deliver" || level === "deliver-relayed";
 }
 
+/**
+ * The permission modes in which an agent's host stands between a request and the action: it asks
+ * the person (`default`, `acceptEdits`, `plan`), has its classifier decide (`auto`), or refuses what
+ * was not allowed beforehand (`dontAsk`). `acceptEdits` lets file edits through and still asks
+ * before commands and everything else. Any other, `bypassPermissions` and one this client does
+ * not know included, counts as a session that does not ask.
+ */
+const ASKING_MODES: ReadonlySet<string> = new Set(["default", "acceptEdits", "plan", "auto", "dontAsk"]);
+
+/** Whether a session in permission mode `mode` asks before it acts. */
+export function asksFirst(mode: string): boolean {
+  return ASKING_MODES.has(mode);
+}
+
 /** What happens to one item: a relayed item from a plain `deliver` device is held. */
 export function policyFor(config: MeshConfig, sender: string, relayed: boolean): "deliver" | "hold" | "refuse" {
   const level = policyLevel(config, sender);

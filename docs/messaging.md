@@ -6,7 +6,10 @@ its parameters are in [MCP tools](mcp-tools.md), and every command in the
 [CLI reference](cli.md).
 
 Messages from a device you have not trusted are held for your approval, whichever way they are
-sent ([first run, step 4](first-run.md#4-trust-your-own-devices)).
+sent ([first run, step 4](first-run.md#4-trust-your-own-devices)). A **task** (the `ask`
+tool) from another device you trust is held too when the session that gets it does not ask you
+before it acts: a Claude Code tab in bypass permissions mode, or an agent whose mode wim cannot tell.
+Plain messages from that device arrive as information. See [Limits that protect you](#limits-that-protect-you).
 
 ## Addresses
 
@@ -190,6 +193,15 @@ wim peers --probe
   change the limits.
 - **Held messages** wait for your decision at your own terminal (`wim held`), in the VS Code Held
   view or in the Claude Code `/wim` pane ([first run, step 10](first-run.md#10-when-a-message-does-not-arrive)).
+- **Tasks for a session that does not ask you.** In Claude Code's bypass permissions mode nobody
+  would see a task before the agent starts on it, so a task from another of your trusted devices
+  waits for you: press Approve in `/wim` and answer yes in the form Claude Code shows, which has the
+  task's text. On a device whose keys are in the signer (`wim signer`) it is the signer that asks
+  you instead, from `wim held approve` or VS Code, and the pane says so; without the signer those two
+  approve none of these; refusing works anywhere. Trusting the device again, `wim held resume` and
+  the end of a breaker pause do not release one. The same goes for any other agent (Codex, Gemini
+  CLI, `wim run`), since wim cannot tell whether it asks. Sessions on the same device, and tabs in
+  any other permission mode, work as before. To send something that only informs, use `send`.
 - **Offline delivery** lasts 24 hours: after that, a queued message expires. The sender's session
   gets an `expired` receipt if it is connected, and a relay notice (metadata only) either way, at
   once or when it next connects: how many messages to whom (naming the first 50), when they were
