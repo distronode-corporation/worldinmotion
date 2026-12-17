@@ -11,8 +11,9 @@ import { frameCiForAgent, frameForAgent, isUlid, sanitizeForDisplay, ulid, ulidT
 import { promises as fs } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { inDir, listDir, readText, removeFile } from "./fsx.ts";
+import type { HeldItem } from "./held.ts";
 import type { MeshConfig } from "./mesh.ts";
-import { policyLevel } from "./render.ts";
+import { isTrusted, policyLevel } from "./render.ts";
 import type { SpoolItem } from "./spool.ts";
 
 export type HistoryEntry = {
@@ -399,4 +400,13 @@ export function renderForPerson(e: HistoryEntry): string {
   const extra = e.file === undefined ? "" : ` [file ${sanitizeForDisplay(e.file.name)} ${e.file.size} bytes]`;
   const receipts = e.receipts === undefined ? "" : ` [${deliveryNote(e)}]`;
   return `${new Date(e.at).toISOString()} ${arrow} ${sanitizeForDisplay(e.peer)} ${e.kind}${extra}${receipts}: ${sanitizeForDisplay(e.text)}`;
+}
+
+/**
+ * Whether `item` is a task that a device the person trusts, other than this one (`own`), assigns:
+ * what waits for the person in a session that does not ask before it acts (SECURITY-MODEL section 7.2).
+ */
+export function isAssignment(config: MeshConfig, own: string, item: Pick<HeldItem, "kind" | "device" | "entry" | "ci">): boolean {
+  const task = item.kind === "task" || item.entry.kind === "task";
+  return task && item.ci === undefined && item.entry.relayed !== true && item.entry.derived !== true && item.device !== own && isTrusted(config, item.device);
 }

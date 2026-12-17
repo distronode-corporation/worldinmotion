@@ -17,7 +17,7 @@ import { HISTORY_MAX, renderForAgent } from "./history.ts";
 import { setFields } from "./heldsets.ts";
 import { PING, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { NEEDS_SIGNER } from "./decisions.ts";
-import { preview } from "./held.ts";
+import type { HeldItem } from "./held.ts";
 import { ASSIGNMENT_WHERE } from "./offline.ts";
 import { asksFirst, isStalePeer, peerLine } from "./render.ts";
 import { ForgottenList, isForgotten } from "./forgotten.ts";
@@ -125,6 +125,36 @@ export const INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm
 
 /** How long the person has to answer a question about held items. */
 export const CONFIRM_MS = 5 * 60_000;
+
+/** How much of one item's text the form shows, and about how much text one form holds. */
+export const CONFIRM_TEXT = 4000;
+const CONFIRM_FORM = 2 * CONFIRM_TEXT;
+
+/**
+ * A held item as the form shows it: the text the approval covers, not a preview of it, indented so
+ * that none of its lines reads as another item or as the form's own words. A cut is said.
+ */
+function formItem(h: HeldItem): string {
+  const text = [...sanitizeForDisplay(h.entry.text === "" ? h.preview : h.entry.text)];
+  const lines = text.slice(0, CONFIRM_TEXT).join("").split("\n").map((line) => `    ${line}`);
+  const cut = text.length - CONFIRM_TEXT;
+  return [`- ${sanitizeForDisplay(h.from)}, ${h.kind}:`, ...lines, ...(cut > 0 ? [`  (Not all of it: ${cut} more characters are not shown. Say yes only if you know the rest.)`] : [])].join("\n");
+}
+
+/** Items in the order given, in groups one form each can show. */
+function forms(items: readonly HeldItem[]): Array<{ items: HeldItem[]; text: string }> {
+  const out: Array<{ items: HeldItem[]; text: string }> = [];
+  for (const h of items) {
+    const text = formItem(h);
+    const last = out.at(-1);
+    if (last === undefined || last.text.length + text.length > CONFIRM_FORM) out.push({ items: [h], text });
+    else {
+      last.items.push(h);
+      last.text += `\n${text}`;
+    }
+  }
+  return out;
+}
 
 /**
  * Whether Claude Code says the model made this call: it names each call's tool use, and a plugin's
@@ -735,27 +765,28 @@ export class WimMcp {
   /**
    * Asks the person, in the agent's client and never through the model (MCP elicitation), whether to
    * approve held items that no mark file approves (held assignments). The op that leads here only
-   * asks: it decides nothing itself. Returns the ids approved: all on a yes but those that changed or
-   * went while the person was reading, none on anything else.
+   * asks: it decides nothing itself. Long items are asked about in more than one form, and the first
+   * that is not a yes ends it. Returns the ids approved: those of each yes, but any that changed or
+   * went while the person was reading.
    */
   private async confirmHeld(s: MeshSession, ids: readonly string[]): Promise<string[]> {
     if (s.signed) throw new ClientError(`${NEEDS_SIGNER}. ${ASSIGNMENT_WHERE(ids[0]!)}`, "needs_signer");
     if (this.server.getClientCapabilities()?.elicitation === undefined) throw new ClientError(`this client cannot ask the person (it does not support MCP elicitation). ${ASSIGNMENT_WHERE(ids[0]!)}`, "person_only");
     const items = (await s.held.list()).filter((h) => ids.includes(h.id));
     if (items.length === 0) throw new ClientError("none of these is held any more", "not_found");
-    const answer = await this.server.elicitInput(
-      {
-        message: [
-          `Approve ${items.length === 1 ? "this held item" : `these ${items.length} held items`} for this session? It does not ask you before it acts, so what you approve is carried out with nobody watching.`,
-          ...items.map((h) => `- ${sanitizeForDisplay(h.from)}, ${h.kind}: ${preview(h.preview)}`),
-        ].join("\n"),
-        requestedSchema: { type: "object", properties: { approve: { type: "boolean", title: "Approve", default: false } }, required: ["approve"] },
-      },
-      { timeout: CONFIRM_MS },
-    );
-    if (answer.action !== "accept" || answer.content?.["approve"] !== true) return [];
     const approved: string[] = [];
-    for (const shown of items) if (await s.approveShown(shown)) approved.push(shown.id);
+    for (const form of forms(items)) {
+      const n = form.items.length;
+      const answer = await this.server.elicitInput(
+        {
+          message: `Approve ${n === 1 ? "this held item" : `these ${n} held items`} for this session? It does not ask you before it acts, so what you approve is carried out with nobody watching.\n${form.text}`,
+          requestedSchema: { type: "object", properties: { approve: { type: "boolean", title: "Approve", default: false } }, required: ["approve"] },
+        },
+        { timeout: CONFIRM_MS },
+      );
+      if (answer.action !== "accept" || answer.content?.["approve"] !== true) break;
+      for (const shown of form.items) if (await s.approveShown(shown)) approved.push(shown.id);
+    }
     return approved;
   }
 

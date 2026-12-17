@@ -194,7 +194,8 @@ sent and to whom, and for how long.
   client issues at the handshake. It is refused to the model, every operation of it, and no
   operation of it decides anything for you: each reads, tells the client the permission mode, or has
   Claude Code ask you. Approve on a task held because this tab does not ask you is the last kind:
-  Claude Code shows its own form, and only your yes there approves it. Your other Approve, Refuse
+  Claude Code shows its own form with the task's text, and only your yes there approves it (with
+  your keys in the signer the pane sends you to `wim held` or VS Code instead). Your other Approve, Refuse
   and Dismiss presses in the pane do not go through it at all: the plugin writes an empty mark file
   (`<id>.approve`, `<id>.resume`, `<id>.refuse` or `<id>.dismiss`) in the directory the client named
   at the handshake, and the client acts on it, as it does for `wim held approve`. It takes no mark

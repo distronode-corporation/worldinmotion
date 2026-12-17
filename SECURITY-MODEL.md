@@ -1195,7 +1195,8 @@ per-process token that only the plugin's first handshake receives. None of its o
 anything for the person: refusing and dismissing are not reachable through any tool the model can
 call, and neither is approving. The one operation that can end in an approval, `confirm`, only has
 the client ask the person in Claude Code's own form (MCP elicitation), and approves on their yes
-exactly what the form showed, if it has not changed since. Without the signer, the plugin's pane records each decision as an empty mark file in the
+the items the form showed, if they have not changed since. The form has each item's text, not a
+preview; of a text longer than 4,000 characters it shows that much and says how many it leaves out. Without the signer, the plugin's pane records each decision as an empty mark file in the
 session's state directory, which the client applies. A mark file is still a file: any process
 under the OS user can write one (section 5.8), so an agent allowed to write files or run shell
 commands without a prompt can approve a held item, other than a task held because its session does
@@ -1268,7 +1269,9 @@ derived text, and sessions whose agent does ask are treated as before.
   extension say where it is approved instead. The client keeps its own record, in memory, of which
   tasks it holds for this reason, so an edit to the held file, or to this device's id or policy in
   `mesh.json`, does not release one while the session runs. A restart forgets which of them were
-  held only because the mode was not known, so those wait for the person too. Refusing works everywhere, since it
+  held only because the mode was not known, so those wait for the person too. Where no client runs, `wim held` leaves its
+  approval of any task from a trusted device to that session, which takes it only if its agent asks.
+  Refusing works everywhere, since it
   delivers nothing.
 - *What it does not cover.* It is the client's rule, and a process of the same OS user is the
   client's equal (section 5.8): it can write into the spool, read what is held, change the held

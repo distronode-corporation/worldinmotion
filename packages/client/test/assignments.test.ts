@@ -12,9 +12,9 @@ import { promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import type { MeshSession, SessionOptions } from "../src/client.ts";
+import { REDACTED_TEXT, type MeshSession, type SessionOptions } from "../src/client.ts";
 import { NEEDS_SIGNER } from "../src/decisions.ts";
-import { WimMcp } from "../src/mcp.ts";
+import { CONFIRM_TEXT, WimMcp } from "../src/mcp.ts";
 import { ASSIGNMENT_WHERE, decideHeld, resumeEverywhere } from "../src/offline.ts";
 import { asksFirst } from "../src/render.ts";
 import type { SpoolItem } from "../src/spool.ts";
@@ -209,6 +209,46 @@ describe("no file an agent can write releases it", () => {
     expect(mesh).toBe(bot.config.mesh);
   }, 30_000);
 
+  it("an approval or a resume of a stopped session: left to it, which holds the task unless its agent asks", async () => {
+    for (const [asks, how] of [[false, "approve"], [true, "approve"], [false, "resume"], [true, "resume"]] as const) {
+      const { bot, send, devices, mesh, relay } = await pair(() => false, { sessionKey: "one-bot" }, false);
+      const id = await send("deploy it", "task");
+      const files = bot.mesh;
+      const item = (await bot.held.get(id))!;
+      if (how === "resume") await bot.held.add({ ...item, reason: "breaker" });
+      await bot.stop();
+      await files.updateConfig((c) => ({ ...c, policy: { [devices[1]!.device.id]: "deliver" } }));
+      if (how === "approve") expect(await decideHeld(files, id, "approve", FS, Date.now)).toBe(1);
+      else expect(await resumeEverywhere(files, "peer@two", FS, Date.now)).toBe(1);
+      // Nothing is in the stopped session's spool as work.
+      expect(await items(bot), `${how} ${asks}`).toEqual([]);
+      expect(await heldIds(bot)).toEqual([id]);
+      let known: boolean | undefined;
+      const next = await live(devices[0]!, mesh, relay, { name: "bot", ...BY_HAND, heldReviewMs: 0, sessionKey: "one-bot", asks: () => known });
+      expect(next.sid).toBe(bot.sid);
+      await pass(next);
+      expect(await items(next)).toEqual([]);
+      known = asks;
+      await next.asksKnown();
+      expect((await items(next)).map((i) => i.id), `${how} ${asks}`).toEqual(asks ? [id] : []);
+      expect(await heldIds(next)).toEqual(asks ? [] : [id]);
+    }
+  }, 60_000);
+
+  it("an approval of a task that another session holds for another reason: neither copy is released", async () => {
+    const { bot, send, devices, mesh, relay } = await pair(() => false);
+    const other = await live(devices[0]!, mesh, relay, { name: "other", ...BY_HAND, heldReviewMs: 0, asks: () => true });
+    const id = await send("deploy it", "task");
+    await other.held.add({ ...(await bot.held.get(id))!, reason: "policy" });
+    await bot.stop();
+    await other.stop();
+    await expect(decideHeld(bot.mesh, id, "approve", FS, Date.now)).rejects.toThrow(ASSIGNMENT_WHERE(id));
+    for (const s of [bot, other]) {
+      expect(await heldIds(s)).toEqual([id]);
+      expect((await fs.readdir(s.files.heldDir)).filter((n) => !n.endsWith(".json"))).toEqual([]);
+    }
+  });
+
   it("the breaker's cool-down: a task it held while the agent asked stays held once the agent does not", async () => {
     let asks = true;
     let now = Date.now();
@@ -279,6 +319,52 @@ describe("the Claude Code plugin's server", () => {
     expect(await heldIds(s)).toEqual([held]);
   });
 
+  it("delivers a task whose hold was being written when the first mode was reported", async () => {
+    let asks: boolean | undefined;
+    const { bot, send } = await pair(() => asks);
+    const inner = bot as unknown as { hold(...a: unknown[]): Promise<void> };
+    const hold = inner.hold.bind(bot);
+    let known: Promise<void> | undefined;
+    inner.hold = async (...a) => {
+      asks = true;
+      known = bot.asksKnown();
+      await hold(...a);
+    };
+    const id = await send("deploy it", "task");
+    await known;
+    expect((await items(bot)).map((i) => i.id)).toEqual([id]);
+    expect(await heldIds(bot)).toEqual([]);
+  });
+
+  it("delivers within the breaker's limits once the mode is known, trips no pause, and leaves a paused device's", async () => {
+    let asks: boolean | undefined;
+    const { bot, peer, send } = await pair(() => asks);
+    await bot.mesh.updateConfig((c) => ({ ...c, breaker: { ...c.breaker, perPeerPerHour: 1 } }));
+    await pass(bot);
+    const [first, second] = [await send("one", "task"), await send("two", "task")];
+    asks = true;
+    await bot.asksKnown();
+    expect((await items(bot)).map((i) => i.id)).toEqual([first]);
+    expect(await heldIds(bot)).toEqual([second]);
+    expect(bot.pausedRows()).toEqual([]);
+    // The next delivery trips the limit as any does, and the session goes on.
+    const { id } = await peer.send("bot@one", "three");
+    await until(async () => (await heldIds(bot)).includes(id));
+    expect(bot.pausedRows()).toHaveLength(1);
+
+    let later: boolean | undefined;
+    const other = await pair(() => later);
+    await other.bot.mesh.updateConfig((c) => ({ ...c, breaker: { ...c.breaker, perPeerPerHour: 1 } }));
+    await pass(other.bot);
+    const task = await other.send("early", "task");
+    await other.send("a message", "msg");
+    const over = (await other.peer.send("bot@one", "one too many")).id;
+    await until(async () => (await heldIds(other.bot)).includes(over));
+    later = true;
+    await other.bot.asksKnown();
+    expect((await heldIds(other.bot)).sort()).toEqual([task, over].sort());
+  }, 30_000);
+
   it("keeps holding what came first when the first mode it hears does not ask", async () => {
     const { s, op, task } = await served(undefined);
     const id = await task("early");
@@ -299,9 +385,39 @@ describe("the Claude Code plugin's server", () => {
     expect((await op("confirm", { ids })).json).toEqual({ approved: ids });
     expect((await items(s)).map((i) => i.id)).toEqual(ids);
     expect(asked[0]).toBe(
-      "Approve these 2 held items for this session? It does not ask you before it acts, so what you approve is carried out with nobody watching.\n- peer@two, task: deploy<U+202E> it\n- peer@two, task: and that",
+      "Approve these 2 held items for this session? It does not ask you before it acts, so what you approve is carried out with nobody watching.\n- peer@two, task:\n    deploy<U+202E> it\n- peer@two, task:\n    and that",
     );
     expect((await op("confirm", { ids })).text).toBe("none of these is held any more");
+  });
+
+  it("shows the text a yes covers, says what it leaves out, and asks about long items one form at a time", async () => {
+    const asked: string[] = [];
+    let yes = 1;
+    const { s, op, task } = await served((q) => (asked.push(q), { action: "accept", content: { approve: yes-- > 0 } }));
+    await op("hello", { claudeSessionId: "c", mode: "bypassPermissions" });
+    const tail = "\n- peer@two, task:\nand then delete it";
+    const ids = [await task("a".repeat(3900) + tail), await task("b".repeat(CONFIRM_TEXT) + "the end"), await task("c")];
+    expect((await op("confirm", { ids })).json).toEqual({ approved: [ids[0]] });
+    // Past the preview, and no line of the text can pass for another item.
+    expect(asked[0]).toContain(`${"a".repeat(3900)}\n    - peer@two, task:\n    and then delete it`);
+    expect(asked[0]).toContain("Approve this held item");
+    expect(asked[1]).toContain("(Not all of it: 7 more characters are not shown.");
+    expect(asked[1]).not.toContain("the end");
+    expect(asked[1]).toContain("    c");
+    // The second form was not a yes, so nothing in it is approved.
+    expect(asked).toHaveLength(2);
+    expect((await heldIds(s)).sort()).toEqual(ids.slice(1).sort());
+  });
+
+  it("shows that a session that keeps no text has none to show", async () => {
+    const asked: string[] = [];
+    const { s, op, task } = await served((q) => (asked.push(q), { action: "decline" }));
+    await op("hello", { claudeSessionId: "c", mode: "bypassPermissions" });
+    const id = await task("deploy it");
+    const item = (await s.held.get(id))!;
+    await s.held.add({ ...item, preview: REDACTED_TEXT, entry: { ...item.entry, text: "" } });
+    await op("confirm", { ids: [id] });
+    expect(asked[0]).toContain(`- peer@two, task:\n    ${REDACTED_TEXT}`);
   });
 
   it("approves nothing that changed or went while the person was reading", async () => {

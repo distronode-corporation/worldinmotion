@@ -72,7 +72,7 @@ import { ensureDir, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
-import { directOf, frameEntry, History, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
+import { directOf, frameEntry, History, isAssignment, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
 import type { Device } from "./home.ts";
 import { heldFeedLimits, RosterBook, type MeshConfig, type MeshFiles, type Policy } from "./mesh.ts";
 import { ASSIGNMENT_WHERE, resumeEverywhere } from "./offline.ts";
@@ -1908,8 +1908,10 @@ export class MeshSession extends EventEmitter {
     // without its key, since it is never fetched (#132).
     const reason = policy === "hold" ? "policy" : this.needsPerson(held) ? "assignment" : undefined;
     if (reason !== undefined) {
+      // Read before the hold is written: the first mode may be reported meanwhile (asksKnown, queued behind this).
+      const unknown = this.o.asks?.() === undefined;
       await this.hold(this.redacting ? { ...held, preview: REDACTED_TEXT, entry: this.stored(entry), ...keyless(p.kind === "file" ? p.file : undefined), reason } : { ...held, reason });
-      if (reason === "assignment") this.assignments.set(p.id, this.o.asks?.() === undefined);
+      if (reason === "assignment") this.assignments.set(p.id, unknown);
       return;
     }
 
@@ -1990,24 +1992,25 @@ export class MeshSession extends EventEmitter {
    */
   private needsPerson(item: Omit<HeldItem, "reason"> & { reason?: HeldItem["reason"] }): boolean {
     if (item.reason === "assignment" || this.assignments.has(item.id)) return true;
-    const task = item.kind === "task" || item.entry.kind === "task";
-    return task && item.ci === undefined && item.entry.relayed !== true && item.entry.derived !== true && isTrusted(this.config, item.device) && !this.assigns(item.device, "client");
+    return this.o.asks?.() !== true && isAssignment(this.config, this.device.id, item);
   }
 
   /**
    * The agent's host said for the first time whether it asks. If it does, the tasks held only
-   * because that was not known yet are delivered, counted by the breaker like any other.
+   * because that was not known yet are delivered, each within the breaker's limits and counted, as a
+   * review's are (reviewHeld); what they leave, or a paused device's, waits for the person.
    */
   asksKnown(): Promise<void> {
     return this.onQueue(async () => {
       const early = [...this.assignments].filter(([, unknown]) => unknown).map(([id]) => id);
       for (const id of early) this.assignments.set(id, false);
       if (this.o.asks?.() !== true) return;
+      const paused = new Set(this.breaker.pauses().map((p) => p.peer));
       for (const id of early) {
         const item = await this.held.get(id);
-        if (item === undefined || !this.breaker.admit(item.device, item.entry.text.length, isTrusted(this.config, item.device)).ok) continue;
+        if (item === undefined || paused.has(item.device) || this.breaker.headroom(item.device) === 0) continue;
+        this.breaker.count(item.device, Number(await this.decideEach(id, "approve", "person")));
         this.countsChanged = true;
-        await this.decideEach(id, "approve", "person");
       }
     });
   }
@@ -2694,6 +2697,7 @@ export class MeshSession extends EventEmitter {
       if (item.reason !== "assignment") {
         const { pause: _pause, ...rest } = item;
         await this.held.add({ ...rest, reason: "assignment" });
+        this.assignments.set(id, this.o.asks?.() === undefined);
       }
       throw new ClientError(ASSIGNMENT_WHERE(id), "person_only");
     }

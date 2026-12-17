@@ -599,6 +599,11 @@ describe("wim events: a held set decided while another decides some of it", () =
     expect(await e.request("approve", { held: task, set: [task, beside] })).toMatchObject({ ok: true, result: { decided: [beside], kept: [task], gone: [] } });
     expect(await e.request("approve", { held: task })).toMatchObject({ ok: false, error: { message: expect.stringContaining("approved only where no program can answer for you") } });
     expect(await bot.held.get(task)).toMatchObject({ reason: "assignment" });
+    // Held here for another reason too: this session's own copy is not approved before the other is seen.
+    await s.held.add({ ...(await bot.held.get(task))!, reason: "policy" });
+    expect(await e.request("approve", { held: task })).toMatchObject({ ok: false, error: { message: expect.stringContaining("approved only where no program can answer for you") } });
+    expect(await e.request("approve", { held: task, set: [task] })).toMatchObject({ ok: true, result: { decided: [], kept: [task], gone: [] } });
+    expect(await s.held.get(task)).toMatchObject({ reason: "policy" });
     expect(await e.request("refuse", { held: task, set: [task] })).toMatchObject({ ok: true, result: { decided: [task] } });
     // Decided elsewhere between this process's look and its decision: not found, so gone.
     const y = [await a.send("vscode@two", "4"), await a.send("vscode@two", "5")].map((m) => m.id);

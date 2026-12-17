@@ -98720,6 +98720,10 @@ function renderForPerson(e6) {
   const receipts = e6.receipts === void 0 ? "" : ` [${deliveryNote(e6)}]`;
   return `${new Date(e6.at).toISOString()} ${arrow} ${sanitizeForDisplay(e6.peer)} ${e6.kind}${extra}${receipts}: ${sanitizeForDisplay(e6.text)}`;
 }
+function isAssignment(config2, own2, item) {
+  const task = item.kind === "task" || item.entry.kind === "task";
+  return task && item.ci === void 0 && item.entry.relayed !== true && item.entry.derived !== true && item.device !== own2 && isTrusted(config2, item.device);
+}
 
 // src/mesh.ts
 import { join as join10 } from "node:path";
@@ -99632,6 +99636,9 @@ var OfflineSession = class {
 function needsItsSession(item) {
   return item.reason === "assignment";
 }
+function leftToSession(config2, item, decision) {
+  return decision === void 0 && isAssignment(config2, config2.device, item);
+}
 var ASSIGNMENT_WHERE = (id3) => `held message ${id3} is a task for a session that does not ask before it acts, so it is approved only where no program can answer for you: the /wim pane of that Claude Code session, or here once this device's keys are in the signer (wim signer)`;
 function coveredBy(decision, row2) {
   if (decision === void 0) return true;
@@ -99642,13 +99649,13 @@ async function decideHeld(mesh, id3, verdict, env4, now, skipSid, decision) {
   let n3 = 0;
   const config2 = await mesh.loadConfig();
   const rules = await loadCiRules(mesh.ciRulesPath).catch(() => []);
-  for (const row2 of await listAllHeld(mesh, env4)) {
-    if (row2.id !== id3 || row2.sid === skipSid || !coveredBy(decision, row2)) continue;
+  const rows = (await listAllHeld(mesh, env4)).filter((row2) => row2.id === id3 && row2.sid !== skipSid && coveredBy(decision, row2));
+  if (verdict === "approve" && decision === void 0 && rows.some(needsItsSession)) throw new SetupError(ASSIGNMENT_WHERE(id3));
+  for (const row2 of rows) {
     const pins = row2.ci?.pins;
     if (verdict === "approve" && pins !== void 0 && !isPinned(rules, row2.ci.rule, pins)) continue;
-    if (verdict === "approve" && decision === void 0 && needsItsSession(row2)) throw new SetupError(ASSIGNMENT_WHERE(id3));
     const files = new SessionFiles(mesh, row2.sid, env4);
-    const later = await files.isLiveElsewhere() || verdict === "approve" && row2.fileInfo !== void 0;
+    const later = await files.isLiveElsewhere() || verdict === "approve" && (row2.fileInfo !== void 0 || leftToSession(config2, row2, decision));
     const box = new HeldBox(files.heldDir, env4);
     if (later && decision !== void 0) await box.leaveDecision(decision);
     else if (later) await box.mark(id3, verdict);
@@ -99697,7 +99704,7 @@ async function resumeOffline(files, device, config2, env4, now, decision) {
   await new OfflineSession(files, config2, env4, now).run(async (offline) => {
     for (const item of items) {
       if (item.fileInfo !== void 0 && decision !== void 0) await box.leaveDecision(decision);
-      else if (item.fileInfo !== void 0) await box.mark(item.id, "approve");
+      else if (item.fileInfo !== void 0 || leftToSession(config2, item, decision)) await box.mark(item.id, "approve");
       else await offline.apply(item, "approve");
     }
   });
@@ -102206,8 +102213,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
     };
     const reason = policy === "hold" ? "policy" : this.needsPerson(held2) ? "assignment" : void 0;
     if (reason !== void 0) {
+      const unknown2 = this.o.asks?.() === void 0;
       await this.hold(this.redacting ? { ...held2, preview: REDACTED_TEXT, entry: this.stored(entry), ...keyless(p3.kind === "file" ? p3.file : void 0), reason } : { ...held2, reason });
-      if (reason === "assignment") this.assignments.set(p3.id, this.o.asks?.() === void 0);
+      if (reason === "assignment") this.assignments.set(p3.id, unknown2);
       return;
     }
     if ((await this.releaseDue()).has(p3.id)) return;
@@ -102275,23 +102283,24 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   needsPerson(item) {
     if (item.reason === "assignment" || this.assignments.has(item.id)) return true;
-    const task = item.kind === "task" || item.entry.kind === "task";
-    return task && item.ci === void 0 && item.entry.relayed !== true && item.entry.derived !== true && isTrusted(this.config, item.device) && !this.assigns(item.device, "client");
+    return this.o.asks?.() !== true && isAssignment(this.config, this.device.id, item);
   }
   /**
    * The agent's host said for the first time whether it asks. If it does, the tasks held only
-   * because that was not known yet are delivered, counted by the breaker like any other.
+   * because that was not known yet are delivered, each within the breaker's limits and counted, as a
+   * review's are (reviewHeld); what they leave, or a paused device's, waits for the person.
    */
   asksKnown() {
     return this.onQueue(async () => {
       const early = [...this.assignments].filter(([, unknown2]) => unknown2).map(([id3]) => id3);
       for (const id3 of early) this.assignments.set(id3, false);
       if (this.o.asks?.() !== true) return;
+      const paused = new Set(this.breaker.pauses().map((p3) => p3.peer));
       for (const id3 of early) {
         const item = await this.held.get(id3);
-        if (item === void 0 || !this.breaker.admit(item.device, item.entry.text.length, isTrusted(this.config, item.device)).ok) continue;
+        if (item === void 0 || paused.has(item.device) || this.breaker.headroom(item.device) === 0) continue;
+        this.breaker.count(item.device, Number(await this.decideEach(id3, "approve", "person")));
         this.countsChanged = true;
-        await this.decideEach(id3, "approve", "person");
       }
     });
   }
@@ -102868,6 +102877,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       if (item.reason !== "assignment") {
         const { pause: _pause, ...rest } = item;
         await this.held.add({ ...rest, reason: "assignment" });
+        this.assignments.set(id3, this.o.asks?.() === void 0);
       }
       throw new ClientError(ASSIGNMENT_WHERE(id3), "person_only");
     }
@@ -134796,6 +134806,7 @@ async function runEvents(d5) {
   }
   async function decideOne2(id3, verdict, decision) {
     const mine = await s3.held.get(id3) !== void 0;
+    if (mine && verdict === "approve" && decision === void 0 && (await listAllHeld(d5.mesh, d5.env)).some((r6) => r6.id === id3 && needsItsSession(r6))) throw new SetupError(ASSIGNMENT_WHERE(id3));
     if (mine) await s3.decide(id3, verdict, decision);
     const others = await decideHeld(d5.mesh, id3, verdict, d5.env, d5.now, s3.sid, decision);
     return mine || others > 0;
@@ -134813,7 +134824,8 @@ async function runEvents(d5) {
     if (stranger !== void 0) throw new RequestError("input", `${stranger.id} is not held in the same set as ${held3}: each set is decided on its own`);
     const decided = [];
     const gone = unique.filter((id3) => !now.some((r6) => r6.id === id3));
-    const kept = now.filter((r6) => verdict === "approve" && (pinsIds(r6) || !s3.signed && needsItsSession(r6))).map((r6) => r6.id);
+    const elsewhere = new Set(s3.signed ? [] : rows.filter(needsItsSession).map((r6) => r6.id));
+    const kept = now.filter((r6) => verdict === "approve" && (pinsIds(r6) || elsewhere.has(r6.id))).map((r6) => r6.id);
     const go = now.filter((r6) => !kept.includes(r6.id));
     const decisions = go.length === 0 ? void 0 : await signed(ask3, verdict, go.map((r6) => r6.id), code2);
     for (const r6 of go) {
@@ -137602,6 +137614,28 @@ var PUBLIC_TOOLS = Object.entries(PUBLIC).map(([name, t2]) => ({ name, descripti
 var HOSTED_TOOLS = ["inbox", "send", "reply", "peers"];
 var INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "status"];
 var CONFIRM_MS = 5 * 6e4;
+var CONFIRM_TEXT = 4e3;
+var CONFIRM_FORM = 2 * CONFIRM_TEXT;
+function formItem(h6) {
+  const text2 = [...sanitizeForDisplay(h6.entry.text === "" ? h6.preview : h6.entry.text)];
+  const lines = text2.slice(0, CONFIRM_TEXT).join("").split("\n").map((line) => `    ${line}`);
+  const cut = text2.length - CONFIRM_TEXT;
+  return [`- ${sanitizeForDisplay(h6.from)}, ${h6.kind}:`, ...lines, ...cut > 0 ? [`  (Not all of it: ${cut} more characters are not shown. Say yes only if you know the rest.)`] : []].join("\n");
+}
+function forms(items) {
+  const out = [];
+  for (const h6 of items) {
+    const text2 = formItem(h6);
+    const last = out.at(-1);
+    if (last === void 0 || last.text.length + text2.length > CONFIRM_FORM) out.push({ items: [h6], text: text2 });
+    else {
+      last.items.push(h6);
+      last.text += `
+${text2}`;
+    }
+  }
+  return out;
+}
 function byModel(meta3) {
   const id3 = meta3?.["claudecode/toolUseId"];
   return typeof id3 === "string" && !id3.startsWith("toolu_plugin_");
@@ -138070,27 +138104,29 @@ var WimMcp = class {
   /**
    * Asks the person, in the agent's client and never through the model (MCP elicitation), whether to
    * approve held items that no mark file approves (held assignments). The op that leads here only
-   * asks: it decides nothing itself. Returns the ids approved: all on a yes but those that changed or
-   * went while the person was reading, none on anything else.
+   * asks: it decides nothing itself. Long items are asked about in more than one form, and the first
+   * that is not a yes ends it. Returns the ids approved: those of each yes, but any that changed or
+   * went while the person was reading.
    */
   async confirmHeld(s3, ids) {
     if (s3.signed) throw new ClientError(`${NEEDS_SIGNER}. ${ASSIGNMENT_WHERE(ids[0])}`, "needs_signer");
     if (this.server.getClientCapabilities()?.elicitation === void 0) throw new ClientError(`this client cannot ask the person (it does not support MCP elicitation). ${ASSIGNMENT_WHERE(ids[0])}`, "person_only");
     const items = (await s3.held.list()).filter((h6) => ids.includes(h6.id));
     if (items.length === 0) throw new ClientError("none of these is held any more", "not_found");
-    const answer = await this.server.elicitInput(
-      {
-        message: [
-          `Approve ${items.length === 1 ? "this held item" : `these ${items.length} held items`} for this session? It does not ask you before it acts, so what you approve is carried out with nobody watching.`,
-          ...items.map((h6) => `- ${sanitizeForDisplay(h6.from)}, ${h6.kind}: ${preview2(h6.preview)}`)
-        ].join("\n"),
-        requestedSchema: { type: "object", properties: { approve: { type: "boolean", title: "Approve", default: false } }, required: ["approve"] }
-      },
-      { timeout: CONFIRM_MS }
-    );
-    if (answer.action !== "accept" || answer.content?.["approve"] !== true) return [];
     const approved = [];
-    for (const shown3 of items) if (await s3.approveShown(shown3)) approved.push(shown3.id);
+    for (const form of forms(items)) {
+      const n3 = form.items.length;
+      const answer = await this.server.elicitInput(
+        {
+          message: `Approve ${n3 === 1 ? "this held item" : `these ${n3} held items`} for this session? It does not ask you before it acts, so what you approve is carried out with nobody watching.
+${form.text}`,
+          requestedSchema: { type: "object", properties: { approve: { type: "boolean", title: "Approve", default: false } }, required: ["approve"] }
+        },
+        { timeout: CONFIRM_MS }
+      );
+      if (answer.action !== "accept" || answer.content?.["approve"] !== true) break;
+      for (const shown3 of form.items) if (await s3.approveShown(shown3)) approved.push(shown3.id);
+    }
     return approved;
   }
   async rooms(s3, i6) {
