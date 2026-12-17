@@ -375,6 +375,14 @@ describe("card frames", () => {
   });
 });
 
+it("blob.put takes a size on chunk 0 from 1 byte to the largest file's, and none at all", () => {
+  const most = LIMITS.blobFileBytes + LIMITS.blobMaxChunks * 16;
+  for (const size of [undefined, 1, most]) {
+    const frame = { t: "blob.put", blob: blob.blob, ...chunk, index: 0, ...(size === undefined ? {} : { size }) };
+    expect(parseClientFrame(JSON.stringify(frame))).toEqual({ ok: true, value: JSON.parse(JSON.stringify(frame)) });
+  }
+});
+
 it("invite.create without a pin still parses (the field was added later)", () => {
   expect(parseClientFrame(JSON.stringify({ t: "invite.create", invite: invite.inviteId, exp: T0 })).ok).toBe(true);
 });

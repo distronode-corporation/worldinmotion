@@ -1577,7 +1577,8 @@ Files travel as encrypted chunks stored by the relay, announced by a `file` mess
   chunk may be replaced only by the device that stored it.
 - With `size` on chunk 0, a relay refuses with `blob_quota` a blob that does not fit what is left
   of any limit below, before the rest is sent; it sets nothing aside, so a later chunk can still be
-  refused. When it refuses a chunk with `blob_quota` and holds no `last` chunk of the blob, it
+  refused. A `size` past what the largest file can come to, or on another chunk, makes the frame
+  malformed, as any field out of range does. When it refuses a chunk with `blob_quota` and holds no `last` chunk of the blob, it
   deletes the chunks the sender stored of it and gives their bytes back to both daily limits, at
   most one device's daily limit per device a day. The sender starts again with a new blob.
 - After storing every chunk, the sender sends the `file` message carrying the key.
