@@ -10,7 +10,7 @@ name: DCO
 # district-scheduler's dco.yml, without its upstream (Calnode) exemption.
 #
 # Dependabot's commits in a pull request Dependabot opened are exempt: Dependabot signs
-# off as support@github.com, not as the address it authors under. The exemption needs both
+# off under another address than the one it authors under. The exemption needs both
 # the pull request's author (GitHub's own record) and the commit's author address, so a
 # commit cannot claim it by its address alone. A merge commit is checked like any other
 # when it carries changes of its own (a conflict resolution, say); one whose tree is
@@ -22,7 +22,9 @@ name: DCO
 # a pull request enters the queue only after its required checks, this one included,
 # passed on its head, and the queue's own commit is made by GitHub.
 on:
+  # `edited` too: changing a pull request's base branch changes the commits to check.
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   merge_group:
     types: [checks_requested]
 
@@ -80,15 +82,22 @@ jobs:
               continue
             fi
             checked=$((checked + 1))
-            if git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$c" \
-                | grep -qiF "<$email>"; then
+            # One Signed-off-by trailer must be exactly the author's name and address
+            # (either case): an address quoted inside another signer's trailer, or an
+            # author with no address, does not count. The trailers are read whole first,
+            # so grep stopping at its first match cannot fail git under pipefail.
+            author=$(git log -1 --format='%an <%ae>' "$c")
+            signoffs=$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$c")
+            if [ -n "$email" ] && grep -qixF -- "$author" <<<"$signoffs"; then
               continue
             fi
-            echo "::error::$(git log -1 --format='%h %s' "$c"): no Signed-off-by for its author <$email>"
+            echo "::error::$(git log -1 --format='%h %s' "$c"): no Signed-off-by for its author, $author"
             missing=$((missing + 1))
           done
           if [ "$missing" -gt 0 ]; then
-            echo "$missing commit(s) lack a sign-off. Add one with: git commit --amend -s (or git rebase --signoff $BASE_SHA)."
+            echo "$missing commit(s) lack their author's sign-off. git commit -s signs as your user.name and user.email, so they must be the commit author's."
+            echo "Fix the last commit with git commit --amend --no-edit -s, or every commit with git rebase --signoff $BASE_SHA on a branch with no merge commits (a rebase drops them)."
+            echo "A commit someone else authored needs their own sign-off."
             exit 1
           fi
           echo "All $checked commit(s) that need a sign-off have one."

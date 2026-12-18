@@ -174,16 +174,20 @@ Every dependency is a piece of code that runs next to private keys, so:
 - **Pinned exactly.** `"1.2.3"`, never `^1.2.3` or `~1.2.3`. `package-lock.json` is
   committed and CI installs with `npm ci`.
 - **At least 7 days old.** A new dependency, or a new version of an existing one, must have
-  been published at least seven days before the pull request adds it. A compromised
-  release is usually caught and pulled within days; the wait keeps it out of this tree.
-  Dependabot applies the same 7-day cooldown to its own updates.
+  been published at least seven days before the pull request adds it. A compromised release
+  is usually caught and pulled within days; the wait keeps it out of this tree. Dependabot
+  applies the same 7-day cooldown to its routine updates; a security update comes as soon
+  as its advisory lands.
 - **Few.** Prefer the standard library and the existing dependencies. Say in the pull
   request why a new dependency is worth its weight, and check its licence is compatible
   with Apache-2.0.
 
 Dependabot proposes npm, Docker and GitHub Actions updates weekly, and `audit.yml` runs `npm audit`
-and OSV-Scanner; `supply-chain.yml` runs GitHub's dependency review on pull requests. Choosing,
-pinning and tracking a dependency follows the organization's
+and OSV-Scanner on the root `package-lock.json`. The two CI tools with their own lockfiles
+(`.github/claude-code/` and `.github/publish/`) are covered by Dependabot's updates and security
+alerts and by the dependency review, not by `audit.yml`; `supply-chain.yml` runs GitHub's
+dependency review on pull requests. Choosing, pinning and tracking a dependency follows the
+organization's
 [dependency policy](https://github.com/distronode-corporation/.github/blob/main/GOVERNANCE.md#dependencies).
 
 ## Crash reports
@@ -258,12 +262,16 @@ By opening a pull request you agree that your contribution is licensed under the
 Version 2.0, as section 5 of that licence describes.
 
 Every commit carries a [Developer Certificate of Origin](https://developercertificate.org/)
-sign-off: a `Signed-off-by:` line naming the commit's author, which `git commit -s` adds. It
-certifies that you wrote the change, or otherwise have the right to submit it under the project's
-licence. The `dco` check fails a pull request with a commit that lacks one; add it with
-`git commit --amend --no-edit -s` for the last commit, or `git rebase --signoff origin/main` for
-several, then `git push --force-with-lease`. Dependabot's commits in its own pull requests are
-exempt. The organization's
+sign-off: a `Signed-off-by:` line naming the commit's author, which `git commit -s` adds from
+your git `user.name` and `user.email`, so those must be the commit author's; a commit someone
+else wrote needs their sign-off, not yours. It certifies that you wrote the change, or otherwise
+have the right to submit it under the project's licence. The `dco` check fails a pull request
+with a commit that lacks one; add it with `git commit --amend --no-edit -s` for the last commit,
+or, on a branch with no merge commits, `git rebase --signoff origin/<base>` for several, where
+`<base>` is the pull request's base branch (a rebase drops merge commits, and any change made
+inside one), then `git push --force-with-lease`. Dependabot's commits in its own pull requests
+are exempt, and so is a merge commit that only joins its parents, as GitHub's "Update branch"
+makes. The organization's
 [CONTRIBUTING.md](https://github.com/distronode-corporation/.github/blob/main/CONTRIBUTING.md#sign-off-developer-certificate-of-origin)
 has the details.
 
