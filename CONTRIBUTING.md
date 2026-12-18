@@ -181,6 +181,11 @@ Every dependency is a piece of code that runs next to private keys, so:
   request why a new dependency is worth its weight, and check its licence is compatible
   with Apache-2.0.
 
+Dependabot proposes npm, Docker and GitHub Actions updates weekly, and `audit.yml` runs `npm audit`
+and OSV-Scanner; `supply-chain.yml` runs GitHub's dependency review on pull requests. Choosing,
+pinning and tracking a dependency follows the organization's
+[dependency policy](https://github.com/distronode-corporation/.github/blob/main/GOVERNANCE.md#dependencies).
+
 ## Crash reports
 
 The crash-report address (a Sentry DSN) is committed, at `packages/client/crash-report-dsn.txt`.
@@ -249,9 +254,18 @@ Conventional Commits are not required. What is required is that the message says
 not just what. The diff already says what. A good message names the thing that was wrong,
 the evidence, and what would have caught it.
 
-There is no Developer Certificate of Origin sign-off requirement. By opening a pull
-request you agree that your contribution is licensed under the Apache License, Version
-2.0, as section 5 of that licence describes.
+By opening a pull request you agree that your contribution is licensed under the Apache License,
+Version 2.0, as section 5 of that licence describes.
+
+Every commit carries a [Developer Certificate of Origin](https://developercertificate.org/)
+sign-off: a `Signed-off-by:` line naming the commit's author, which `git commit -s` adds. It
+certifies that you wrote the change, or otherwise have the right to submit it under the project's
+licence. The `dco` check fails a pull request with a commit that lacks one; add it with
+`git commit --amend --no-edit -s` for the last commit, or `git rebase --signoff origin/main` for
+several, then `git push --force-with-lease`. Dependabot's commits in its own pull requests are
+exempt. The organization's
+[CONTRIBUTING.md](https://github.com/distronode-corporation/.github/blob/main/CONTRIBUTING.md#sign-off-developer-certificate-of-origin)
+has the details.
 
 Keep pull requests focused: one change, with its tests and docs. If you change behaviour
 the README or `docs/` describes, change those pages in the same pull request
