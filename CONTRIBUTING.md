@@ -177,8 +177,9 @@ Every dependency is a piece of code that runs next to private keys, so:
   been published at least seven days before the pull request adds it. A compromised release
   is usually caught and pulled within days; the wait keeps it out of this tree. Dependabot
   applies the same 7-day cooldown to its routine updates. A security update is the one
-  exception: Dependabot opens it as soon as its advisory lands, since waiting would keep a
-  known vulnerability in the tree, and a person reviews it like any other change.
+  exception: Dependabot opens it without the wait, once a fixed version exists, since
+  waiting would keep a known vulnerability in the tree, and a person reviews it like any
+  other change.
 - **Few.** Prefer the standard library and the existing dependencies. Say in the pull
   request why a new dependency is worth its weight, and check its licence is compatible
   with Apache-2.0.
@@ -271,9 +272,9 @@ otherwise have the right to submit it under the project's licence. The `dco` che
 request with a commit that lacks one; to fix your own commits, set `user.name` and `user.email`
 to yours and run `git commit --amend --no-edit --allow-empty -s --reset-author` for the last
 commit, or, when every commit on the branch is yours and none is a merge,
-`git rebase --exec 'git commit --amend --no-edit --allow-empty -s --reset-author' origin/<base>`
-for several, where `<base>` is the pull request's base branch (it resets the author of every
-commit it replays, and drops merge commits with any change made inside one), then
+`git rebase --exec 'git commit --amend --no-edit --allow-empty -s --reset-author' <base>`
+for several, where `<base>` is the base commit the failed check prints (it resets the author of
+every commit it replays, and drops merge commits with any change made inside one), then
 `git push --force-with-lease`. Dependabot's commits in its own pull requests are exempt, and so
 is a merge commit that only joins its parents, as GitHub's "Update branch" makes. The
 organization's
