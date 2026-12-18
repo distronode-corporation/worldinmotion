@@ -95,9 +95,7 @@ jobs:
             missing=$((missing + 1))
           done
           if [ "$missing" -gt 0 ]; then
-            echo "$missing commit(s) lack their author's sign-off. git commit -s signs as your user.name and user.email, so they must be the commit author's."
-            echo "Fix the last commit with git commit --amend --no-edit -s, or every commit with git rebase --signoff $BASE_SHA on a branch with no merge commits (a rebase drops them)."
-            echo "A commit someone else authored needs their own sign-off."
+            echo "$missing commit(s) lack a sign-off matching the author's name and email exactly. Set user.name and user.email to yours, then fix your last commit with git commit --amend --no-edit -s --reset-author, or several (on a branch with no merge commits) with git rebase --exec 'git commit --amend --no-edit -s --reset-author' $BASE_SHA; someone else's commit needs their own sign-off."
             exit 1
           fi
           echo "All $checked commit(s) that need a sign-off have one."
