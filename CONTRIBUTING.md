@@ -174,12 +174,23 @@ Every dependency is a piece of code that runs next to private keys, so:
 - **Pinned exactly.** `"1.2.3"`, never `^1.2.3` or `~1.2.3`. `package-lock.json` is
   committed and CI installs with `npm ci`.
 - **At least 7 days old.** A new dependency, or a new version of an existing one, must have
-  been published at least seven days before the pull request adds it. A compromised
-  release is usually caught and pulled within days; the wait keeps it out of this tree.
-  Dependabot applies the same 7-day cooldown to its own updates.
+  been published at least seven days before the pull request adds it. A compromised release
+  is usually caught and pulled within days; the wait keeps it out of this tree. Dependabot
+  applies the same 7-day cooldown to its routine updates. A security update is the one
+  exception: Dependabot opens it without the wait, once a fixed version exists, since
+  waiting would keep a known vulnerability in the tree, and a person reviews it like any
+  other change.
 - **Few.** Prefer the standard library and the existing dependencies. Say in the pull
   request why a new dependency is worth its weight, and check its licence is compatible
   with Apache-2.0.
+
+Dependabot proposes npm, Docker and GitHub Actions updates weekly, and `audit.yml` runs `npm audit`
+and OSV-Scanner on the root `package-lock.json`. The two CI tools with their own lockfiles
+(`.github/claude-code/` and `.github/publish/`) are covered by Dependabot's updates and security
+alerts and by the dependency review, not by `audit.yml`; `supply-chain.yml` runs GitHub's
+dependency review on pull requests. Choosing, pinning and tracking a dependency follows the
+organization's
+[dependency policy](https://github.com/distronode-corporation/.github/blob/main/GOVERNANCE.md#dependencies).
 
 ## Crash reports
 
@@ -249,9 +260,29 @@ Conventional Commits are not required. What is required is that the message says
 not just what. The diff already says what. A good message names the thing that was wrong,
 the evidence, and what would have caught it.
 
-There is no Developer Certificate of Origin sign-off requirement. By opening a pull
-request you agree that your contribution is licensed under the Apache License, Version
-2.0, as section 5 of that licence describes.
+By opening a pull request you agree that your contribution is licensed under the Apache License,
+Version 2.0, as section 5 of that licence describes.
+
+Every commit carries a [Developer Certificate of Origin](https://developercertificate.org/)
+sign-off: a `Signed-off-by:` line that matches the commit author's name and email exactly, apart
+from letter case. A plain `git commit -s` writes one from your git `user.name` and `user.email`,
+so it matches when those are the author's; when they differ, the `dco` check fails. A commit
+someone else wrote needs their sign-off, not yours. It certifies that you wrote the change, or
+otherwise have the right to submit it under the project's licence. The `dco` check fails a pull
+request with a commit that lacks one; to fix your own commits, set `user.name` and `user.email`
+to yours and run `git commit --amend --no-edit --allow-empty -s --reset-author` for the last
+commit, when it is the only one without a sign-off, or, when every commit on the branch is yours
+and none is a merge, fix them all, where `<base>` is the base commit the failed check prints:
+run `git fetch https://github.com/distronode-corporation/worldinmotion.git <base>` (with
+`--unshallow` after `fetch` if your clone is shallow), then
+`git rebase --reapply-cherry-picks --empty=keep --exec 'git commit --amend --no-edit --allow-empty -s --reset-author' <base>`
+(it keeps a commit even when its patch is already upstream, resets the author of every commit it
+replays, and drops merge commits with any change made inside one), then
+`git push --force-with-lease`. Dependabot's commits in its own pull requests are exempt, and so
+is a merge commit that only joins its parents, as GitHub's "Update branch" makes. The
+organization's
+[CONTRIBUTING.md](https://github.com/distronode-corporation/.github/blob/main/CONTRIBUTING.md#sign-off-developer-certificate-of-origin)
+has the details.
 
 Keep pull requests focused: one change, with its tests and docs. If you change behaviour
 the README or `docs/` describes, change those pages in the same pull request

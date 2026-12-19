@@ -17,8 +17,9 @@ Include what you did, what happened, and what you expected. A proof of concept i
 but not required. Never include a real device key, invite code or operator key; if one
 is part of the problem, say where it appeared, not what it was.
 
-Expect an acknowledgement within a few working days. This is a small project with no paid
-bug bounty; what you get is credit in the changelog entry for the fix, if you want it.
+Expect an acknowledgement within 2 working days, an assessment within 7 days, and for a confirmed
+vulnerability a fix or a mitigation within 30 days of the report. This is a small project with no
+paid bug bounty; what you get is credit in the changelog entry for the fix, if you want it.
 
 ## Supported versions
 

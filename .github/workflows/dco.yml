@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: Distronode Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: DCO
+
+# Checks that every commit a pull request adds carries a Developer Certificate of Origin
+# sign-off (`Signed-off-by:` naming the commit's author, as `git commit -s` writes it).
+# See CONTRIBUTING.md and the organization's GOVERNANCE.md. The check is
+# district-scheduler's dco.yml, without its upstream (Calnode) exemption.
+#
+# Dependabot's commits in a pull request Dependabot opened are exempt: Dependabot signs
+# off under another address than the one it authors under. The exemption needs both
+# the pull request's author (GitHub's own record) and the commit's author address, so a
+# commit cannot claim it by its address alone. A merge commit is checked like any other
+# when it carries changes of its own (a conflict resolution, say); one whose tree is
+# exactly git's own merge of its two parents, as GitHub's "Update branch" makes, adds
+# nothing to sign and is skipped. Like the DCO itself, the check reads the identities
+# recorded in the commits; it does not authenticate them.
+#
+# In the merge queue the job only reports success, so that `dco` can be a required check:
+# a pull request enters the queue only after its required checks, this one included,
+# passed on its head, and the queue's own commit is made by GitHub.
+on:
+  # `edited` too: changing a pull request's base branch changes the commits to check.
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dco-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dco:
+    name: dco
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "Each pull request in the queue passed this check on its head commit."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Check sign-offs
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          # Listed first, so a failing rev-list stops the step (set -e) instead of
+          # leaving an empty loop that would pass.
+          commits=$(git rev-list "$BASE_SHA..$HEAD_SHA")
+          missing=0
+          checked=0
+          for c in $commits; do
+            email=$(git log -1 --format='%ae' "$c")
+            if [ "$PR_AUTHOR" = 'dependabot[bot]' ] \
+                && [ "$email" = '49699333+dependabot[bot]@users.noreply.github.com' ]; then
+              continue
+            fi
+            # A two-parent merge whose tree is exactly what git merges on its own (as
+            # GitHub's "Update branch" makes) adds nothing that is not in a parent, and
+            # each parent's own commits are checked or already on the base. A merge that
+            # resolved a conflict, or changed anything else, differs and is checked.
+            read -r -a parents <<<"$(git log -1 --format='%P' "$c")"
+            if [ "${#parents[@]}" -eq 2 ] \
+                && auto=$(git merge-tree --write-tree "${parents[0]}" "${parents[1]}" 2>/dev/null) \
+                && [ "$auto" = "$(git rev-parse "$c^{tree}")" ]; then
+              continue
+            fi
+            checked=$((checked + 1))
+            # One Signed-off-by trailer must be exactly the author's name and address
+            # (either case): an address quoted inside another signer's trailer, or an
+            # author with no address, does not count. The trailers are read whole first,
+            # so grep stopping at its first match cannot fail git under pipefail.
+            author=$(git log -1 --format='%an <%ae>' "$c")
+            signoffs=$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$c")
+            if [ -n "$email" ] && grep -qixF -- "$author" <<<"$signoffs"; then
+              continue
+            fi
+            echo "::error::$(git log -1 --format='%h %s' "$c"): no Signed-off-by for its author, $author"
+            missing=$((missing + 1))
+          done
+          if [ "$missing" -gt 0 ]; then
+            echo "$missing commit(s) lack a sign-off matching the author's name and email (letter case aside). Set user.name and user.email to yours, then, if your last commit is the only one without a sign-off, fix it with git commit --amend --no-edit --allow-empty -s --reset-author, or, only if every commit in the range is yours and none is a merge, fix all of them with git fetch https://github.com/$GITHUB_REPOSITORY.git $BASE_SHA (with --unshallow after fetch if your clone is shallow), then git rebase --reapply-cherry-picks --empty=keep --exec 'git commit --amend --no-edit --allow-empty -s --reset-author' $BASE_SHA (it keeps a commit even when its patch is already upstream, and resets each commit's author); either way, then run git push --force-with-lease. Someone else's commit needs their own sign-off."
+            exit 1
+          fi
+          echo "All $checked commit(s) that need a sign-off have one."
