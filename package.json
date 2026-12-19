@@ -16,7 +16,7 @@
     "typecheck": "tsc -b"
   },
   "devDependencies": {
-    "@types/node": "22.20.7",
+    "@types/node": "22.20.8",
     "@vitest/coverage-v8": "5.1.2",
     "fast-check": "4.11.0",
     "typescript": "7.0.2",
