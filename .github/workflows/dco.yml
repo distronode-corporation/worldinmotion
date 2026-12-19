@@ -95,7 +95,7 @@ jobs:
             missing=$((missing + 1))
           done
           if [ "$missing" -gt 0 ]; then
-            echo "$missing commit(s) lack a sign-off matching the author's name and email (letter case aside). Set user.name and user.email to yours, then fix your last commit with git commit --amend --no-edit --allow-empty -s --reset-author, or, only if every commit in the range is yours and none is a merge, all of them with git fetch https://github.com/$GITHUB_REPOSITORY.git $BASE_SHA (run git fetch --unshallow first if your clone is shallow), then git rebase --reapply-cherry-picks --exec 'git commit --amend --no-edit --allow-empty -s --reset-author' $BASE_SHA (it keeps a commit whose patch also appears upstream, and resets each commit's author); someone else's commit needs their own sign-off."
+            echo "$missing commit(s) lack a sign-off matching the author's name and email (letter case aside). Set user.name and user.email to yours, then, if your last commit is the only one without a sign-off, fix it with git commit --amend --no-edit --allow-empty -s --reset-author, or, only if every commit in the range is yours and none is a merge, fix all of them with git fetch https://github.com/$GITHUB_REPOSITORY.git $BASE_SHA (with --unshallow after fetch if your clone is shallow), then git rebase --reapply-cherry-picks --empty=keep --exec 'git commit --amend --no-edit --allow-empty -s --reset-author' $BASE_SHA (it keeps a commit even when its patch is already upstream, and resets each commit's author); either way, then run git push --force-with-lease. Someone else's commit needs their own sign-off."
             exit 1
           fi
           echo "All $checked commit(s) that need a sign-off have one."

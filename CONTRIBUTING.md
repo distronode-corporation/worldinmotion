@@ -271,12 +271,12 @@ someone else wrote needs their sign-off, not yours. It certifies that you wrote 
 otherwise have the right to submit it under the project's licence. The `dco` check fails a pull
 request with a commit that lacks one; to fix your own commits, set `user.name` and `user.email`
 to yours and run `git commit --amend --no-edit --allow-empty -s --reset-author` for the last
-commit, or, when every commit on the branch is yours and none is a merge, fix them all, where
-`<base>` is the base commit the failed check prints: run `git fetch --unshallow` first if your
-clone is shallow, then
-`git fetch https://github.com/distronode-corporation/worldinmotion.git <base>` and
-`git rebase --reapply-cherry-picks --exec 'git commit --amend --no-edit --allow-empty -s --reset-author' <base>`
-(it keeps a commit whose patch also appears upstream, resets the author of every commit it
+commit, when it is the only one without a sign-off, or, when every commit on the branch is yours
+and none is a merge, fix them all, where `<base>` is the base commit the failed check prints:
+run `git fetch https://github.com/distronode-corporation/worldinmotion.git <base>` (with
+`--unshallow` after `fetch` if your clone is shallow), then
+`git rebase --reapply-cherry-picks --empty=keep --exec 'git commit --amend --no-edit --allow-empty -s --reset-author' <base>`
+(it keeps a commit even when its patch is already upstream, resets the author of every commit it
 replays, and drops merge commits with any change made inside one), then
 `git push --force-with-lease`. Dependabot's commits in its own pull requests are exempt, and so
 is a merge commit that only joins its parents, as GitHub's "Update branch" makes. The
