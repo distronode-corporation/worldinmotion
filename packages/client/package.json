@@ -23,8 +23,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@noble/ciphers": "2.4.0",
-    "@sentry/core": "11.23.0",
+    "@noble/ciphers": "2.5.0",
+    "@sentry/core": "11.27.0",
     "@worldinmotion/a2a": "2.0.0",
     "@worldinmotion/agent": "2.0.0",
     "@worldinmotion/alerts": "2.0.0",
@@ -34,7 +34,7 @@
     "@worldinmotion/protocol": "2.0.0",
     "@worldinmotion/relay-node": "2.0.0",
     "smol-toml": "1.9.1",
-    "ws": "8.23.1",
+    "ws": "8.23.2",
     "zod": "4.6.7"
   },
   "devDependencies": {
