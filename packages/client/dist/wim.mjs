@@ -109604,7 +109604,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const mine = found2.find((f7) => f7.saved.kind === o3.kind);
     if (mine === void 0) {
       if (found2.length === 0) return void 0;
-      throw new ClientError(`cannot take ${address}: it belongs to a session of another kind on this device (${found2[0].saved.kind}), so messages for that name are its own`, "name_kind");
+      const holderKind = found2[0].saved.kind;
+      throw new ClientError(
+        `cannot take ${address}: it belongs to a session of another kind on this device (${holderKind}). Reopen the ${holderKind} session to receive its messages, or choose a different name for this session (CLI: --as <name>)`,
+        "name_kind"
+      );
     }
     for (const f7 of found2) if (await f7.files.isLiveElsewhere()) throw nameLive(address);
     return mine;

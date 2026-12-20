@@ -94,6 +94,7 @@ function world(
   on: On,
   options: {
     connected?: boolean
+    connectError?: () => string | undefined
     tools?: Record<string, Responder>
     drop?: string
     isWriteDenied?: (path: string) => boolean
@@ -143,11 +144,12 @@ function world(
     w.files.set(e.path, e.text)
     return { value: undefined }
   })
-  on('mcp.connect', () =>
-    options.connected === false
-      ? { value: { isConnected: false, reason: 'failed', message: 'not connected' } }
-      : { value: { isConnected: true, server: SERVER } },
-  )
+  on('mcp.connect', () => {
+    const error = options.connected === false ? 'not connected' : options.connectError?.()
+    return error === undefined
+      ? { value: { isConnected: true, server: SERVER } }
+      : { value: { isConnected: false, reason: 'failed', message: error } }
+  })
   const fail = (text: string): McpToolResult => ({ content: [{ type: 'text', text }], isError: true })
   // As the client: public tools by name, plugin-only ops through `_internal`
   // with the token `hello` issued. A call is recorded as `_<op>` with its
@@ -281,6 +283,30 @@ test('with the client not running, one status line saying so and nothing else', 
   expect(w.calls).toHaveLength(0)
   expect(w.submitted).toHaveLength(0)
   expect(w.files.has(`${SPOOL}/cursor`)).toBe(false)
+})
+
+test('retries a startup MCP connect timeout without waiting for another turn', async ($, on) => {
+  mock.clock(on)
+  let attempts = 0
+  const w = world(on, { connectError: () => (++attempts === 1 ? 'CONNECT_TIMEOUT' : undefined) })
+  await $.session.start(START)
+
+  expect(w.calls).toEqual([{ tool: '_hello', args: { claudeSessionId: 'claude-session-1' } }])
+  expect(w.statuses).toEqual(['builder@desk, 0 held'])
+})
+
+test('a repeated startup MCP connect timeout still leaves the tab unlinked', async ($, on) => {
+  mock.clock(on)
+  let attempts = 0
+  const w = world(on, { connectError: () => {
+    attempts += 1
+    return 'CONNECT_TIMEOUT'
+  } })
+  await $.session.start(START)
+
+  expect(attempts).toBe(2)
+  expect(w.calls).toHaveLength(0)
+  expect(w.statuses[0]).toContain('CONNECT_TIMEOUT')
 })
 
 const NOT_SET_UP = 'this device is not set up (no device keys at /home/u/.config/worldinmotion/device.json): run `wim init` first'
