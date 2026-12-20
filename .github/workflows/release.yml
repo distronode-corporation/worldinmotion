@@ -36,8 +36,11 @@ name: Release
 # each registry needs a one-time setup outside this repository first. Each authenticates
 # with this workflow's OIDC token through a trusted publisher that names this repository
 # and this file, release.yml, with no environment (Open VSX only from its second
-# version); renaming the file or adding an environment breaks them until each
-# registry's entry is changed to match.
+# version); renaming the file or adding an environment to one of those jobs breaks them
+# until each registry's entry is changed to match. So the approval gate is on `publish`
+# alone: it runs in the protected environment `release`, which waits for a reviewer, and
+# npm, registry, marketplace, openvsx and the two senders all need `publish` (directly or
+# through npm or marketplace), so one approval releases everything after it.
 #   npm          vars.NPM_PUBLISH == 'true', after the `worldinmotion` package exists
 #                on npm and its trusted publisher names this workflow. npm requires the
 #                first publish under a new trusted publisher within 2 days of creating it.
@@ -450,6 +453,9 @@ jobs:
 
   publish:
     needs: [draft, image]
+    # The one approval gate (see the header): the protected environment `release` waits for
+    # a reviewer before the draft becomes public and before every publish job after it runs.
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
