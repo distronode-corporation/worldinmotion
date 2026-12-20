@@ -39,8 +39,8 @@ name: Release
 # version); renaming the file or adding an environment to one of those jobs breaks them
 # until each registry's entry is changed to match. So the approval gate is on `publish`
 # alone: it runs in the protected environment `release`, which waits for a reviewer, and
-# npm, registry, marketplace, openvsx and the two senders all need `publish` (directly or
-# through npm or marketplace), so one approval releases everything after it.
+# image, npm, registry, marketplace, openvsx and the two senders all need `publish`
+# (directly or through npm or marketplace), so one approval releases everything after it.
 #   npm          vars.NPM_PUBLISH == 'true', after the `worldinmotion` package exists
 #                on npm and its trusted publisher names this workflow. npm requires the
 #                first publish under a new trusted publisher within 2 days of creating it.
@@ -82,9 +82,10 @@ name: Release
 #            artifact store.
 #   draft    attests wim.mjs and creates the release as a DRAFT holding exactly the three
 #            assets. It sees the built files, never source.
-#   image    builds, pushes and attests the relay image. Holds `packages: write`. It runs
-#            only once the draft exists, so a failed asset build never ships an image.
-#   publish  makes the draft public, once the image is pushed.
+#   publish  makes the draft public, in the protected environment `release`: it waits for
+#            a reviewer's approval, so nothing below it runs without one.
+#   image    needs `publish`; builds, pushes and attests the relay image. Holds `packages:
+#            write`. Behind the approval like every other job that publishes something.
 # Then, each gated by a repository variable (see above):
 #   npm          needs `publish`; publishes wim.mjs, the bytes `client` built, as
 #                `worldinmotion`.
@@ -95,7 +96,8 @@ name: Release
 #   notify-github  needs `publish`; commits and tags the GitHub Action's repository.
 #   notify-gitlab  needs `npm`; commits and tags the GitLab component's project.
 # A run that fails before `publish` leaves at most a draft release, which a re-run
-# rebuilds, and an image job that fails leaves no public release. The registry jobs run
+# rebuilds. An image job that fails leaves the release public without its image; re-run
+# it on its own (`Re-run failed jobs`). The registry jobs run
 # only after `publish`, so nothing reaches a registry without its GitHub Release; a
 # registry job that fails leaves the release public and can be re-run on its own
 # (`Re-run failed jobs`). Each refuses a version its registry already holds.
@@ -321,7 +323,7 @@ jobs:
           test -s "$BUNDLE"
           cp "$BUNDLE" assets/wim.mjs.sigstore.json
 
-      # Draft first, so nothing is visible until the image is pushed too.
+      # Draft first, so nothing is visible until the release is approved.
       - name: Create the draft release
         env:
           NOTES: ${{ needs.guard.outputs.body }}
@@ -362,7 +364,8 @@ jobs:
           fi
 
   image:
-    needs: [guard, draft]
+    # After the approval: the image is published too, so it waits for `publish`.
+    needs: [guard, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -452,7 +455,7 @@ jobs:
           push-to-registry: true
 
   publish:
-    needs: [draft, image]
+    needs: [draft]
     # The one approval gate (see the header): the protected environment `release` waits for
     # a reviewer before the draft becomes public and before every publish job after it runs.
     environment: release
