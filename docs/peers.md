@@ -527,9 +527,11 @@ under the same name. See docs/design.md, "Taking a session back".
   and directory lets the client reclaim an offline session. Use `WIM_SESSION_KEY` when the
   launcher can supply a stable, unique value per conversation. If the replacement started with the
   same `WIM_SESSION_KEY` while the original was still live, that key now points at the
-  replacement, so restarting with it does not bring the original back. Recover the original with
-  a claim: `WIM_NAME` set to its name plus `WIM_TAKE=1`. A claim comes before a session key, which
-  is then mapped to the session taken over (docs/design.md, "A claim").
+  replacement, so restarting with it does not bring the original back. Once the original process
+  has exited and its session is offline, recover it with a claim: `WIM_NAME` set to its name plus
+  `WIM_TAKE=1`, in a client of the same kind on the same device. A claim is refused while a live
+  process holds the name. It comes before a session key, which is then mapped to the session taken
+  over (docs/design.md, "A claim").
 - **Use the original client type to recover its inbox.** If a terminal name belongs to an offline
   Claude Code session, resume it in Claude Code. Choose a different name with `--as <name>` for a
   separate terminal session. `wim history --session <name>` can show the local message history.
