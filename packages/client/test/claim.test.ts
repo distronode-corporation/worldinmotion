@@ -158,7 +158,10 @@ describe("a claim takes over an offline name on this device", () => {
     const tab = await openSession(devices[0]!, mesh, relay, { name: "desk", kind: "claude-code" });
     await tab.stop();
     const kind = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "desk", kind: "cli", take: true })).then(notRefused, refusal);
-    expect([kind.code, kind.message]).toEqual(["name_kind", "cannot take desk@one: it belongs to a session of another kind on this device (claude-code), so messages for that name are its own"]);
+    expect(kind.code).toBe("name_kind");
+    expect(kind.message).toBe(
+      "cannot take desk@one: it belongs to a session of another kind on this device (claude-code). Reopen the claude-code session to receive its messages, or choose a different name for this session (CLI: --as <name>)",
+    );
     // A same-kind offline session, but a live one of another kind holds the name now.
     const watch = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "desk", kind: "cli", env: { ...FS, pid: LIVE_PID } }));
     open.push(watch);

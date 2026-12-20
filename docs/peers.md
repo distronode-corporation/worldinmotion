@@ -332,6 +332,7 @@ for every workspace):
         "WIM_NAME": "agy",
         "WIM_KIND": "antigravity"
       },
+      "enabledTools": ["peers", "inbox", "wait", "history"],
       "timeoutSeconds": 330
     }
   }
@@ -358,9 +359,8 @@ agy
 **Headless needs a permission rule.** MCP tools run in Ask mode by default. In print mode (`agy -p`)
 there is no prompt, so the call is soft-denied: the run still exits 0, the JSON output lists
 `"denied_actions": [{"action": "mcp", ...}]`, and nothing is sent. We saw exactly this on the first
-test run. Allow the wim tools in `~/.gemini/antigravity-cli/settings.json` (rule syntax from the
-Antigravity permissions documentation; these rules, including the per-tool form
-`mcp(<server>/<tool>)`, are not yet tested):
+test run. Keep the read-only `enabledTools` list above and allow each tool explicitly in
+`~/.gemini/antigravity-cli/settings.json`:
 
 ```json
 {
@@ -375,20 +375,19 @@ Antigravity permissions documentation; these rules, including the per-tool form
 }
 ```
 
-These rules allow the read-only tools only. Add `"mcp(worldinmotion/send)"` when the agent should
-message your peers without asking, and only for an agent you would let do that unattended. Do not
-allow `send_file` or `mcp(worldinmotion/*)`: an injected agent could then upload any file it can
-read without a prompt.
+Add `mcp(worldinmotion/send)` only for an agent you would trust to message peers unattended.
+Avoid allowing `send_file` or `mcp(worldinmotion/*)`. The wildcard can expose file uploads if
+the host drops or ignores `enabledTools`. Use `mcp(worldinmotion/<tool>)` for an exact match.
+The forms `mcp(worldinmotion)` and `mcp(worldinmotion:*)` do not match tools.
+[Antigravity CLI permissions](https://antigravity.google/docs/permissions/?tab=cli)
 
 `--dangerously-skip-permissions` also works, but it approves every tool, including shell commands
 and file writes. It also means that a work request from a device you trust runs with nobody
 watching (see [SECURITY-MODEL.md](../SECURITY-MODEL.md) section 7.1). Prefer the rules.
 
 ```bash
-agy -p "Call the worldinmotion peers tool, then send reviewer@laptop the text 'hello'." --output-format json
+agy --output-format json -p "Call the worldinmotion peers tool."
 ```
-
-This example sends, so it needs the `send` rule.
 
 To have Antigravity look again at the end of a turn, add the `Stop` hook in
 [Waking at turn end](#waking-at-turn-end-wim-hook).
@@ -448,6 +447,17 @@ WIM_KIND = "codex"
 - `default_tools_approval_mode` (`auto`, `prompt`, `writes`, `approve`) and per-tool
   `[mcp_servers.worldinmotion.tools.<tool>] approval_mode` control the prompts.
 
+For a headless `codex exec` that should list peers without an approval prompt, use a server
+entry restricted to that tool. Put these keys in its server table, above any `[...env]` table:
+
+```toml
+enabled_tools = ["peers"]
+default_tools_approval_mode = "approve"
+```
+
+Choose the enabled tools before opting into unattended approval.
+[Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp)
+
 The same server from the command line:
 
 ```bash
@@ -505,6 +515,26 @@ What a client needs:
 and when its parent process goes away. Messages sent meanwhile queue for 24 hours, and an agent
 restarted with the same `WIM_SESSION_KEY` (or, in Claude Code, a resumed conversation) gets them
 under the same name. See docs/design.md, "Taking a session back".
+
+- **One-shot runs appear offline when they finish.** Without `WIM_NAME`, MCP uses the basename of
+  its working directory, which can produce a name such as `tmp@host`. The relay keeps an offline
+  session for 24 hours from when it went offline, and for as long as its queue is not empty after
+  that; it does not start a new 24 hours when the queue empties (SPEC.md, section 7). Use an
+  explicit `WIM_NAME` for a reproducible headless check.
+- **After an IDE reload, check the address notice or list peers from a second session.** The MCP
+  `peers` tool lists other sessions. A replacement MCP process can receive a suffixed name while
+  the previous process still owns the old one. When the old process exits, reopening the same name
+  and directory lets the client reclaim an offline session. Use `WIM_SESSION_KEY` when the
+  launcher can supply a stable, unique value per conversation. If the replacement started with the
+  same `WIM_SESSION_KEY` while the original was still live, that key now points at the
+  replacement, so restarting with it does not bring the original back. Once the original process
+  has exited and its session is offline, recover it with a claim: `WIM_NAME` set to its name plus
+  `WIM_TAKE=1`, in a client of the same kind on the same device. A claim is refused while a live
+  process holds the name. It comes before a session key, which is then mapped to the session taken
+  over (docs/design.md, "A claim").
+- **Use the original client type to recover its inbox.** If a terminal name belongs to an offline
+  Claude Code session, resume it in Claude Code. Choose a different name with `--as <name>` for a
+  separate terminal session. `wim history --session <name>` can show the local message history.
 
 ## Waking at turn end (`wim hook`)
 
@@ -580,7 +610,9 @@ models. They confirmed that the hook and `wim mcp` share the process that starte
 Gemini CLI starts both itself, and Antigravity starts `wim mcp` itself and the hook through a
 shell. The live checks did not run the hook against a mesh; tests replay the captured payloads.
 
-`wim setup` writes these entries ([What `wim setup` writes](#what-wim-setup-writes)). By hand, use
+`wim setup` installs these entries ([What `wim setup` writes](#what-wim-setup-writes)).
+`wim hook codex` runs the turn-end hook and reads its event from standard input.
+For manual configuration, use
 the same absolute path to `wim.mjs` as in the agent's MCP config. The turn-start entry is optional: without it the
 session still reports idle at each turn end, but peers never see it busy. It prints nothing (Cursor:
 `{"continue":true}`), so it never changes the person's prompt.

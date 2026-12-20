@@ -530,7 +530,12 @@ async function tellMode($: EngineInterface): Promise<void> {
 
 /** Inside a hook dispatch only: an MCP call from a timer raises a permission prompt. */
 async function linkHandshake($: EngineInterface): Promise<boolean> {
-  const server = await $.mcp.connect(SERVER)
+  let server = await $.mcp.connect(SERVER)
+  // After an IDE reload the MCP process can take longer than the first connect allows.
+  // This happens before hello, so there is no pending link file for the timer to read.
+  if (!server.isConnected && /\bCONNECT_TIMEOUT\b/.test(server.message)) {
+    server = await $.mcp.connect(SERVER)
+  }
   if (!server.isConnected) {
     await unlinked($, `the plugin's client (its MCP server) is not running: ${sentence(server.message)} Node.js 22.18 or newer must be on the PATH; /mcp shows the server.`)
     return false

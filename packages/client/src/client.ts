@@ -874,7 +874,11 @@ export class MeshSession extends EventEmitter {
     const mine = found.find((f) => f.saved.kind === o.kind);
     if (mine === undefined) {
       if (found.length === 0) return undefined;
-      throw new ClientError(`cannot take ${address}: it belongs to a session of another kind on this device (${found[0]!.saved.kind}), so messages for that name are its own`, "name_kind");
+      const holderKind = found[0]!.saved.kind;
+      throw new ClientError(
+        `cannot take ${address}: it belongs to a session of another kind on this device (${holderKind}). Reopen the ${holderKind} session to receive its messages, or choose a different name for this session (CLI: --as <name>)`,
+        "name_kind",
+      );
     }
     for (const f of found) if (await f.files.isLiveElsewhere()) throw nameLive(address);
     return mine;
