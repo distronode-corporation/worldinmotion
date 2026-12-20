@@ -517,14 +517,19 @@ restarted with the same `WIM_SESSION_KEY` (or, in Claude Code, a resumed convers
 under the same name. See docs/design.md, "Taking a session back".
 
 - **One-shot runs appear offline when they finish.** Without `WIM_NAME`, MCP uses the basename of
-  its working directory, which can produce a name such as `tmp@host`. The relay forgets an offline
-  session after 24 hours once its queue is empty. Use an explicit `WIM_NAME` for a reproducible
-  headless check.
+  its working directory, which can produce a name such as `tmp@host`. The relay keeps an offline
+  session for 24 hours from when it went offline, and for as long as its queue is not empty after
+  that; it does not start a new 24 hours when the queue empties (SPEC.md, section 7). Use an
+  explicit `WIM_NAME` for a reproducible headless check.
 - **After an IDE reload, check the address notice or list peers from a second session.** The MCP
   `peers` tool lists other sessions. A replacement MCP process can receive a suffixed name while
   the previous process still owns the old one. When the old process exits, reopening the same name
   and directory lets the client reclaim an offline session. Use `WIM_SESSION_KEY` when the
-  launcher can supply a stable, unique value per conversation.
+  launcher can supply a stable, unique value per conversation. If the replacement started with the
+  same `WIM_SESSION_KEY` while the original was still live, that key now points at the
+  replacement, so restarting with it does not bring the original back. Recover the original with
+  a claim: `WIM_NAME` set to its name plus `WIM_TAKE=1`. A claim comes before a session key, which
+  is then mapped to the session taken over (docs/design.md, "A claim").
 - **Use the original client type to recover its inbox.** If a terminal name belongs to an offline
   Claude Code session, resume it in Claude Code. Choose a different name with `--as <name>` for a
   separate terminal session. `wim history --session <name>` can show the local message history.

@@ -1,7 +1,8 @@
 # Vendor integration issue drafts
 
 These drafts record the reported behavior. Each proposed reproduction uses a scratch session
-and a harmless prompt. The versions cited for the idle-turn investigation are from the iMac.
+and a harmless prompt. The versions cited for the idle-turn investigation were observed on macOS
+with the agent hosts installed at those versions.
 
 ## Antigravity #2 · Model names differ across surfaces
 
