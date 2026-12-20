@@ -27,6 +27,16 @@ describe("release.yml", () => {
     expect(publishing.map(([id]) => id).sort()).toEqual(["draft", "image", "marketplace", "notify-github", "notify-gitlab", "npm", "openvsx", "publish", "registry"]);
   });
 
+  it("holds every publish behind the release approval, and nothing but the draft before it", () => {
+    // A job's direct needs; `guard` has none.
+    const needs = (id: string): string[] => /^ {4}needs: \[?([a-z, -]+?)\]?$/m.exec(release.get(id)!)?.[1]!.split(/, */) ?? [];
+    expect(release.get("publish")).toMatch(/^ {4}environment: release$/m);
+    expect(needs("publish")).toEqual(["draft"]);
+    // Every other publishing job waits for the approval, directly or through a job that does.
+    const approved = (id: string): boolean => id === "publish" || needs(id).some(approved);
+    for (const [id] of publishing) if (id !== "draft") expect([id, approved(id)]).toEqual([id, true]);
+  });
+
   it.each(publishing)("%s reaches only the hosts it lists, from its first step on", (_, job) => {
     const first = job.slice(job.indexOf("    steps:\n")).split("\n").slice(1);
     expect(first[0]).toMatch(/^ {6}- uses: step-security\/harden-runner@[0-9a-f]{40} # v/);
