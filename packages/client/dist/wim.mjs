@@ -22926,7 +22926,7 @@ var init_package = __esm({
   "../../node_modules/@aws-sdk/nested-clients/package.json"() {
     package_default = {
       name: "@aws-sdk/nested-clients",
-      version: "3.998.6",
+      version: "3.998.7",
       description: "Nested clients for AWS SDK packages.",
       homepage: "https://github.com/aws/aws-sdk-js-v3/tree/main/packages/nested-clients",
       license: "Apache-2.0",
@@ -23026,7 +23026,7 @@ var init_package = __esm({
         "test:watch": "yarn g:vitest watch"
       },
       dependencies: {
-        "@aws-sdk/core": "^3.981.3",
+        "@aws-sdk/core": "^3.981.4",
         "@aws-sdk/signature-v4-multi-region": "^3.996.53",
         "@aws-sdk/types": "^3.975.2",
         "@smithy/core": "^3.42.0",
@@ -27305,9 +27305,9 @@ var init_sso_oidc = __esm({
   }
 });
 
-// ../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js
+// ../../node_modules/@aws-sdk/credential-provider-sso/node_modules/@aws-sdk/token-providers/dist-cjs/index.js
 var require_dist_cjs11 = __commonJS({
-  "../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
+  "../../node_modules/@aws-sdk/credential-provider-sso/node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
     var { setTokenFeature: setTokenFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { getBearerTokenEnvKey: getBearerTokenEnvKey2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
     var { TokenProviderError: TokenProviderError2, getSSOTokenFilepath: getSSOTokenFilepath2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2, loadSsoSessionData: loadSsoSessionData2, getSSOTokenFromFile: getSSOTokenFromFile2, memoize: memoize2, chain: chain2 } = (init_config2(), __toCommonJS(config_exports));
@@ -31610,8 +31610,174 @@ var require_dist_cjs19 = __commonJS({
   }
 });
 
-// ../../node_modules/@aws-sdk/client-bedrock-runtime/dist-cjs/index.js
+// ../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js
 var require_dist_cjs20 = __commonJS({
+  "../../node_modules/@aws-sdk/token-providers/dist-cjs/index.js"(exports) {
+    var { setTokenFeature: setTokenFeature2 } = (init_client3(), __toCommonJS(client_exports2));
+    var { getBearerTokenEnvKey: getBearerTokenEnvKey2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
+    var { TokenProviderError: TokenProviderError2, getSSOTokenFilepath: getSSOTokenFilepath2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2, loadSsoSessionData: loadSsoSessionData2, getSSOTokenFromFile: getSSOTokenFromFile2, memoize: memoize2, chain: chain2 } = (init_config2(), __toCommonJS(config_exports));
+    var { promises } = __require("node:fs");
+    var fromEnvSigningName = ({ logger: logger2, signingName } = {}) => async () => {
+      logger2?.debug?.("@aws-sdk/token-providers - fromEnvSigningName");
+      if (!signingName) {
+        throw new TokenProviderError2("Please pass 'signingName' to compute environment variable key", { logger: logger2 });
+      }
+      const bearerTokenKey = getBearerTokenEnvKey2(signingName);
+      if (!(bearerTokenKey in process.env)) {
+        throw new TokenProviderError2(`Token not present in '${bearerTokenKey}' environment variable`, { logger: logger2 });
+      }
+      const token = { token: process.env[bearerTokenKey] };
+      setTokenFeature2(token, "BEARER_SERVICE_ENV_VARS", "3");
+      return token;
+    };
+    var EXPIRE_WINDOW_MS = 5 * 60 * 1e3;
+    var REFRESH_MESSAGE = `To refresh this SSO session run 'aws sso login' with the corresponding profile.`;
+    var getSsoOidcClient = async (ssoRegion, init3 = {}, callerClientConfig) => {
+      const { SSOOIDCClient: SSOOIDCClient2 } = (init_sso_oidc(), __toCommonJS(sso_oidc_exports));
+      const coalesce2 = (prop) => init3.clientConfig?.[prop] ?? init3.parentClientConfig?.[prop] ?? callerClientConfig?.[prop];
+      const ssoOidcClient = new SSOOIDCClient2(Object.assign({}, init3.clientConfig ?? {}, {
+        region: ssoRegion ?? init3.clientConfig?.region,
+        logger: coalesce2("logger"),
+        userAgentAppId: coalesce2("userAgentAppId")
+      }));
+      return ssoOidcClient;
+    };
+    var getNewSsoOidcToken = async (ssoToken, ssoRegion, init3 = {}, callerClientConfig) => {
+      const { CreateTokenCommand: CreateTokenCommand2 } = (init_sso_oidc(), __toCommonJS(sso_oidc_exports));
+      const ssoOidcClient = await getSsoOidcClient(ssoRegion, init3, callerClientConfig);
+      return ssoOidcClient.send(new CreateTokenCommand2({
+        clientId: ssoToken.clientId,
+        clientSecret: ssoToken.clientSecret,
+        refreshToken: ssoToken.refreshToken,
+        grantType: "refresh_token"
+      }));
+    };
+    var validateTokenExpiry = (token) => {
+      if (token.expiration && token.expiration.getTime() < Date.now()) {
+        throw new TokenProviderError2(`Token is expired. ${REFRESH_MESSAGE}`, false);
+      }
+    };
+    var validateTokenKey = (key3, value3, forRefresh = false) => {
+      if (typeof value3 === "undefined") {
+        throw new TokenProviderError2(`Value not present for '${key3}' in SSO Token${forRefresh ? ". Cannot refresh" : ""}. ${REFRESH_MESSAGE}`, false);
+      }
+    };
+    var { writeFile: writeFile6 } = promises;
+    var writeSSOTokenToFile = (id3, ssoToken) => {
+      const tokenFilepath = getSSOTokenFilepath2(id3);
+      const tokenString = JSON.stringify(ssoToken, null, 2);
+      return writeFile6(tokenFilepath, tokenString);
+    };
+    var lastRefreshAttemptTimes = /* @__PURE__ */ new Map();
+    var inFlightRefreshes = /* @__PURE__ */ new Map();
+    var fromSso = (init3 = {}) => async ({ callerClientConfig } = {}) => {
+      init3.logger?.debug("@aws-sdk/token-providers - fromSso");
+      const profiles = await parseKnownFiles2(init3);
+      const profileName2 = getProfileName2({
+        profile: init3.profile ?? callerClientConfig?.profile
+      });
+      const profile = profiles[profileName2];
+      if (!profile) {
+        throw new TokenProviderError2(`Profile '${profileName2}' could not be found in shared credentials file.`, false);
+      } else if (!profile["sso_session"]) {
+        throw new TokenProviderError2(`Profile '${profileName2}' is missing required property 'sso_session'.`);
+      }
+      const ssoSessionName = profile["sso_session"];
+      const inFlightRefresh = inFlightRefreshes.get(ssoSessionName);
+      if (inFlightRefresh) {
+        return await inFlightRefresh;
+      }
+      const ssoSessions = await loadSsoSessionData2(init3);
+      const ssoSession = ssoSessions[ssoSessionName];
+      if (!ssoSession) {
+        throw new TokenProviderError2(`Sso session '${ssoSessionName}' could not be found in shared credentials file.`, false);
+      }
+      for (const ssoSessionRequiredKey of ["sso_start_url", "sso_region"]) {
+        if (!ssoSession[ssoSessionRequiredKey]) {
+          throw new TokenProviderError2(`Sso session '${ssoSessionName}' is missing required property '${ssoSessionRequiredKey}'.`, false);
+        }
+      }
+      ssoSession["sso_start_url"];
+      const ssoRegion = ssoSession["sso_region"];
+      let ssoToken;
+      try {
+        ssoToken = await getSSOTokenFromFile2(ssoSessionName);
+      } catch (e6) {
+        throw new TokenProviderError2(`The SSO session token associated with profile=${profileName2} was not found or is invalid. ${REFRESH_MESSAGE}`, false);
+      }
+      validateTokenKey("accessToken", ssoToken.accessToken);
+      validateTokenKey("expiresAt", ssoToken.expiresAt);
+      const { accessToken, expiresAt } = ssoToken;
+      const existingToken = {
+        token: accessToken,
+        expiration: new Date(expiresAt)
+      };
+      if (existingToken.expiration.getTime() - Date.now() > EXPIRE_WINDOW_MS) {
+        return existingToken;
+      }
+      const inFlightRefreshAfterReadingToken = inFlightRefreshes.get(ssoSessionName);
+      if (inFlightRefreshAfterReadingToken) {
+        return await inFlightRefreshAfterReadingToken;
+      }
+      const lastRefreshAttemptTime = lastRefreshAttemptTimes.get(ssoSessionName) ?? 0;
+      if (Date.now() - lastRefreshAttemptTime < 30 * 1e3) {
+        validateTokenExpiry(existingToken);
+        return existingToken;
+      }
+      validateTokenKey("clientId", ssoToken.clientId, true);
+      validateTokenKey("clientSecret", ssoToken.clientSecret, true);
+      validateTokenKey("refreshToken", ssoToken.refreshToken, true);
+      const refresh = (async () => {
+        try {
+          lastRefreshAttemptTimes.set(ssoSessionName, Date.now());
+          const newSsoOidcToken = await getNewSsoOidcToken(ssoToken, ssoRegion, init3, callerClientConfig);
+          validateTokenKey("accessToken", newSsoOidcToken.accessToken);
+          validateTokenKey("expiresIn", newSsoOidcToken.expiresIn);
+          const newTokenExpiration = new Date(Date.now() + newSsoOidcToken.expiresIn * 1e3);
+          try {
+            await writeSSOTokenToFile(ssoSessionName, {
+              ...ssoToken,
+              accessToken: newSsoOidcToken.accessToken,
+              expiresAt: newTokenExpiration.toISOString(),
+              refreshToken: newSsoOidcToken.refreshToken
+            });
+          } catch (error64) {
+          }
+          return {
+            token: newSsoOidcToken.accessToken,
+            expiration: newTokenExpiration
+          };
+        } catch (error64) {
+          validateTokenExpiry(existingToken);
+          return existingToken;
+        }
+      })();
+      inFlightRefreshes.set(ssoSessionName, refresh);
+      try {
+        return await refresh;
+      } finally {
+        inFlightRefreshes.delete(ssoSessionName);
+      }
+    };
+    var fromStatic2 = ({ token, logger: logger2 }) => async () => {
+      logger2?.debug("@aws-sdk/token-providers - fromStatic");
+      if (!token || !token.token) {
+        throw new TokenProviderError2(`Please pass a valid token to fromStatic`, false);
+      }
+      return token;
+    };
+    var nodeProvider = (init3 = {}) => memoize2(chain2(fromSso(init3), async () => {
+      throw new TokenProviderError2("Could not load token from any providers", false);
+    }), (token) => token.expiration !== void 0 && token.expiration.getTime() - Date.now() < 3e5, (token) => token.expiration !== void 0);
+    exports.fromEnvSigningName = fromEnvSigningName;
+    exports.fromSso = fromSso;
+    exports.fromStatic = fromStatic2;
+    exports.nodeProvider = nodeProvider;
+  }
+});
+
+// ../../node_modules/@aws-sdk/client-bedrock-runtime/dist-cjs/index.js
+var require_dist_cjs21 = __commonJS({
   "../../node_modules/@aws-sdk/client-bedrock-runtime/dist-cjs/index.js"(exports) {
     var { awsEndpointFunctions: awsEndpointFunctions2, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider: createDefaultUserAgentProvider2, NODE_APP_ID_CONFIG_OPTIONS: NODE_APP_ID_CONFIG_OPTIONS2, getAwsRegionExtensionConfiguration: getAwsRegionExtensionConfiguration2, resolveAwsRegionExtensionConfiguration: resolveAwsRegionExtensionConfiguration2, resolveUserAgentConfig: resolveUserAgentConfig2, resolveHostHeaderConfig: resolveHostHeaderConfig2, getUserAgentPlugin: getUserAgentPlugin2, getHostHeaderPlugin: getHostHeaderPlugin2, getLoggerPlugin: getLoggerPlugin2, getRecursionDetectionPlugin: getRecursionDetectionPlugin2 } = (init_client3(), __toCommonJS(client_exports2));
     var { resolveEventStreamConfig, getEventStreamPlugin } = require_dist_cjs2();
@@ -31630,7 +31796,7 @@ var require_dist_cjs20 = __commonJS({
     var { resolveAwsSdkSigV4Config: resolveAwsSdkSigV4Config2, AwsSdkSigV4Signer: AwsSdkSigV4Signer2, NODE_AUTH_SCHEME_PREFERENCE_OPTIONS: NODE_AUTH_SCHEME_PREFERENCE_OPTIONS2 } = (init_httpAuthSchemes2(), __toCommonJS(httpAuthSchemes_exports));
     var { defaultProvider } = require_dist_cjs18();
     var { eventStreamPayloadHandlerProvider } = require_dist_cjs19();
-    var { fromEnvSigningName, nodeProvider } = require_dist_cjs11();
+    var { fromEnvSigningName, nodeProvider } = require_dist_cjs20();
     var { toUtf8: toUtf83, fromUtf8: fromUtf84, toBase64: toBase643, fromBase64: fromBase642, calculateBodyLength: calculateBodyLength2 } = (init_serde(), __toCommonJS(serde_exports));
     var { streamCollector: streamCollector7, NodeHttp2Handler } = require_dist_cjs8();
     var { AwsRestJsonProtocol: AwsRestJsonProtocol2 } = (init_protocols2(), __toCommonJS(protocols_exports2));
@@ -61320,7 +61486,7 @@ var require_dist3 = __commonJS({
 });
 
 // ../../node_modules/@aws-sdk/client-sts/dist-cjs/index.js
-var require_dist_cjs21 = __commonJS({
+var require_dist_cjs22 = __commonJS({
   "../../node_modules/@aws-sdk/client-sts/dist-cjs/index.js"(exports) {
     var { awsEndpointFunctions: awsEndpointFunctions2, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider: createDefaultUserAgentProvider2, getDefaultSocketTimeout: getDefaultSocketTimeout2, NODE_APP_ID_CONFIG_OPTIONS: NODE_APP_ID_CONFIG_OPTIONS2, getAwsRegionExtensionConfiguration: getAwsRegionExtensionConfiguration2, resolveAwsRegionExtensionConfiguration: resolveAwsRegionExtensionConfiguration2, resolveUserAgentConfig: resolveUserAgentConfig2, resolveHostHeaderConfig: resolveHostHeaderConfig2, getUserAgentPlugin: getUserAgentPlugin2, getHostHeaderPlugin: getHostHeaderPlugin2, getLoggerPlugin: getLoggerPlugin2, getRecursionDetectionPlugin: getRecursionDetectionPlugin2, setCredentialFeature: setCredentialFeature2, stsRegionDefaultResolver: stsRegionDefaultResolver2 } = (init_client3(), __toCommonJS(client_exports2));
     var { NoAuthSigner: NoAuthSigner2, getHttpAuthSchemeEndpointRuleSetPlugin: getHttpAuthSchemeEndpointRuleSetPlugin2, DefaultIdentityProviderConfig: DefaultIdentityProviderConfig2, getHttpSigningPlugin: getHttpSigningPlugin2 } = (init_dist_es(), __toCommonJS(dist_es_exports));
@@ -61657,7 +61823,7 @@ var require_dist_cjs21 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version2 = "3.1184.0";
+    var version2 = "3.1188.0";
     var packageInfo = {
       version: version2
     };
@@ -62381,9 +62547,9 @@ var require_dist_cjs21 = __commonJS({
       n05,
       _ARWWIR2,
       0,
-      [_RA2, _RSN2, _WIT2, _PI2, _PA2, _P2, _DS2, _MSTS2],
-      [0, 0, [() => clientTokenType2, 0], 0, () => policyDescriptorListType2, 0, 1, 1],
-      3
+      [_RA2, _WIT2, _RSN2, _PI2, _PA2, _P2, _DS2, _MSTS2],
+      [0, [() => clientTokenType2, 0], 0, 0, () => policyDescriptorListType2, 0, 1, 1],
+      2
     ];
     var AssumeRoleWithWebIdentityResponse$2 = [
       3,
@@ -63336,10 +63502,84 @@ var require_dist_cjs21 = __commonJS({
   }
 });
 
+// ../../node_modules/@anthropic-ai/sdk/internal/tslib.mjs
+function __classPrivateFieldSet(receiver, state2, value3, kind, f7) {
+  if (kind === "m")
+    throw new TypeError("Private method is not writable");
+  if (kind === "a" && !f7)
+    throw new TypeError("Private accessor was defined without a setter");
+  if (typeof state2 === "function" ? receiver !== state2 || !f7 : !state2.has(receiver))
+    throw new TypeError("Cannot write private member to an object whose class did not declare it");
+  return kind === "a" ? f7.call(receiver, value3) : f7 ? f7.value = value3 : state2.set(receiver, value3), value3;
+}
+function __classPrivateFieldGet(receiver, state2, kind, f7) {
+  if (kind === "a" && !f7)
+    throw new TypeError("Private accessor was defined without a getter");
+  if (typeof state2 === "function" ? receiver !== state2 || !f7 : !state2.has(receiver))
+    throw new TypeError("Cannot read private member from an object whose class did not declare it");
+  return kind === "m" ? f7 : kind === "a" ? f7.call(receiver) : f7 ? f7.value : state2.get(receiver);
+}
+var init_tslib = __esm({
+  "../../node_modules/@anthropic-ai/sdk/internal/tslib.mjs"() {
+  }
+});
+
+// ../../node_modules/@anthropic-ai/sdk/internal/errors.mjs
+var isDroppedConnection, castToError;
+var init_errors5 = __esm({
+  "../../node_modules/@anthropic-ai/sdk/internal/errors.mjs"() {
+    isDroppedConnection = (error64) => (
+      // By name, because an error from another realm is not an instance of this realm's `TypeError`.
+      error64.name === "TypeError" || // Bun
+      error64.code === "ECONNRESET" || // Cloudflare Workers
+      error64.message === "Network connection lost."
+    );
+    castToError = (err) => {
+      if (err instanceof Error)
+        return err;
+      if (typeof err === "object" && err !== null) {
+        try {
+          const tag2 = Object.prototype.toString.call(err);
+          if (tag2 === "[object Error]" || tag2 === "[object DOMException]") {
+            const error64 = new Error(err.message, err.cause ? { cause: err.cause } : {});
+            if (err.stack)
+              error64.stack = err.stack;
+            if (err.cause && !error64.cause)
+              error64.cause = err.cause;
+            if (err.name)
+              error64.name = err.name;
+            return error64;
+          }
+        } catch {
+        }
+        try {
+          return new Error(JSON.stringify(err));
+        } catch {
+        }
+      }
+      return new Error(err);
+    };
+  }
+});
+
 // ../../node_modules/@anthropic-ai/sdk/core/error.mjs
-var AnthropicError;
+function withoutCredentials(request2) {
+  if (!request2)
+    return void 0;
+  try {
+    const url2 = new URL(request2.url);
+    url2.username = "";
+    url2.password = "";
+    return { method: request2.method, url: url2.href };
+  } catch {
+    return void 0;
+  }
+}
+var _APIError_request, AnthropicError, APIError2, APIConnectionError2, APIConnectionTimeoutError2, BadRequestError2, AuthenticationError2, PaymentRequiredError, PermissionDeniedError2, NotFoundError2, RequestTimeoutError2, ConflictError2, PreconditionFailedError, ContentTooLargeError, UnprocessableEntityError2, RateLimitError2, RequestHeaderFieldsTooLargeError, ClientClosedRequestError, InternalServerError2, NotImplementedError, ServiceUnavailableError, GatewayTimeoutError, OverloadedError, STATUS_ERROR_CLASSES;
 var init_error = __esm({
   "../../node_modules/@anthropic-ai/sdk/core/error.mjs"() {
+    init_tslib();
+    init_errors5();
     AnthropicError = /* @__PURE__ */ (() => {
       class AnthropicError2 extends Error {
         /** @internal */
@@ -63351,6 +63591,346 @@ var init_error = __esm({
       AnthropicError2._errorName = "AnthropicError";
       return AnthropicError2;
     })();
+    APIError2 = /* @__PURE__ */ (() => {
+      class APIError3 extends AnthropicError {
+        constructor(status4, error64, message4, headers, type, options) {
+          const request2 = withoutCredentials(options?.request);
+          super(`${APIError3.makeMessage(status4, error64, message4, headers, request2)}`);
+          _APIError_request.set(this, void 0);
+          this.status = status4;
+          this.headers = headers;
+          this.requestID = headers?.get("request-id");
+          this.workspaceID = headers?.get("anthropic-workspace-id");
+          this.error = error64;
+          __classPrivateFieldSet(this, _APIError_request, request2, "f");
+          const body2 = error64 ?? {};
+          this.apiMessage = body2.error?.message ?? null;
+          this.type = type ?? body2.error?.type ?? null;
+          const errorCode = body2.error?.details?.error_code;
+          this.errorCode = typeof errorCode === "string" ? errorCode : null;
+          this.details = body2.error?.details ?? null;
+        }
+        /**
+         * The method and URL of the request that caused the error. The client built
+         * them, except that the URL's origin and path come from `Response.url` if it is
+         * set, which shows where a redirect or a rewritten URL led. The URL has no
+         * username or password. `undefined` if the error was given no request, or one
+         * whose URL isn't absolute.
+         */
+        get request() {
+          return __classPrivateFieldGet(this, _APIError_request, "f");
+        }
+        static makeMessage(status4, error64, message4, headers, request2) {
+          const body2 = error64 ?? {};
+          const apiMessage = body2.error?.message;
+          const msg = typeof apiMessage === "string" && apiMessage ? apiMessage : error64?.message ? typeof error64.message === "string" ? error64.message : JSON.stringify(error64.message) : error64 ? JSON.stringify(error64) : message4;
+          const values = [
+            ["error_code", body2.error?.details?.error_code],
+            ["request_id", headers?.get("request-id") || body2.request_id],
+            ["path", request2 && new URL(request2.url).pathname],
+            ["type", body2.error?.type]
+          ].flatMap(([label, value3]) => typeof value3 === "string" && value3 ? [`${label}: ${value3}`] : []);
+          const brackets = values.length ? ` (${values.join(", ")})` : "";
+          const details = body2.error?.details;
+          const hasMoreThanCode = details != null && (typeof details !== "object" || Array.isArray(details) || Object.keys(details).some((key3) => key3 !== "error_code"));
+          const suffix = msg === apiMessage && hasMoreThanCode ? `${brackets}
+
+${JSON.stringify(details, null, 2)}` : brackets;
+          if (status4 && msg) {
+            return `${status4} ${msg}${suffix}`;
+          }
+          if (status4) {
+            return `${status4} status code (no body)${suffix}`;
+          }
+          if (msg) {
+            return `${msg}${suffix}`;
+          }
+          return `(no status code or body)${suffix}`;
+        }
+        static generate(status4, errorResponse, message4, headers, options) {
+          if (!status4 || !headers) {
+            return new APIConnectionError2({ message: message4, cause: castToError(errorResponse) });
+          }
+          const error64 = errorResponse;
+          const errorClass = STATUS_ERROR_CLASSES.get(status4);
+          if (errorClass) {
+            return new errorClass(status4, error64, message4, headers, void 0, options);
+          }
+          if (status4 >= 500) {
+            return new InternalServerError2(status4, error64, message4, headers, void 0, options);
+          }
+          return new APIError3(status4, error64, message4, headers, void 0, options);
+        }
+      }
+      _APIError_request = /* @__PURE__ */ new WeakMap();
+      APIError3._errorName = "APIError";
+      return APIError3;
+    })();
+    APIConnectionError2 = /* @__PURE__ */ (() => {
+      class APIConnectionError3 extends APIError2 {
+        constructor({ message: message4, cause }) {
+          super(void 0, void 0, message4 || "Connection error.", void 0);
+          if (cause)
+            this.cause = cause;
+        }
+      }
+      APIConnectionError3._errorName = "APIConnectionError";
+      return APIConnectionError3;
+    })();
+    APIConnectionTimeoutError2 = /* @__PURE__ */ (() => {
+      class APIConnectionTimeoutError3 extends APIConnectionError2 {
+        constructor({ message: message4 } = {}) {
+          super({ message: message4 ?? "Request timed out." });
+        }
+      }
+      APIConnectionTimeoutError3._errorName = "APIConnectionTimeoutError";
+      return APIConnectionTimeoutError3;
+    })();
+    BadRequestError2 = /* @__PURE__ */ (() => {
+      class BadRequestError3 extends APIError2 {
+      }
+      BadRequestError3._errorName = "BadRequestError";
+      return BadRequestError3;
+    })();
+    AuthenticationError2 = /* @__PURE__ */ (() => {
+      class AuthenticationError3 extends APIError2 {
+      }
+      AuthenticationError3._errorName = "AuthenticationError";
+      return AuthenticationError3;
+    })();
+    PaymentRequiredError = /* @__PURE__ */ (() => {
+      class PaymentRequiredError2 extends APIError2 {
+      }
+      PaymentRequiredError2._errorName = "PaymentRequiredError";
+      return PaymentRequiredError2;
+    })();
+    PermissionDeniedError2 = /* @__PURE__ */ (() => {
+      class PermissionDeniedError3 extends APIError2 {
+      }
+      PermissionDeniedError3._errorName = "PermissionDeniedError";
+      return PermissionDeniedError3;
+    })();
+    NotFoundError2 = /* @__PURE__ */ (() => {
+      class NotFoundError3 extends APIError2 {
+      }
+      NotFoundError3._errorName = "NotFoundError";
+      return NotFoundError3;
+    })();
+    RequestTimeoutError2 = /* @__PURE__ */ (() => {
+      class RequestTimeoutError3 extends APIError2 {
+      }
+      RequestTimeoutError3._errorName = "RequestTimeoutError";
+      return RequestTimeoutError3;
+    })();
+    ConflictError2 = /* @__PURE__ */ (() => {
+      class ConflictError3 extends APIError2 {
+      }
+      ConflictError3._errorName = "ConflictError";
+      return ConflictError3;
+    })();
+    PreconditionFailedError = /* @__PURE__ */ (() => {
+      class PreconditionFailedError2 extends APIError2 {
+      }
+      PreconditionFailedError2._errorName = "PreconditionFailedError";
+      return PreconditionFailedError2;
+    })();
+    ContentTooLargeError = /* @__PURE__ */ (() => {
+      class ContentTooLargeError2 extends APIError2 {
+      }
+      ContentTooLargeError2._errorName = "ContentTooLargeError";
+      return ContentTooLargeError2;
+    })();
+    UnprocessableEntityError2 = /* @__PURE__ */ (() => {
+      class UnprocessableEntityError3 extends APIError2 {
+      }
+      UnprocessableEntityError3._errorName = "UnprocessableEntityError";
+      return UnprocessableEntityError3;
+    })();
+    RateLimitError2 = /* @__PURE__ */ (() => {
+      class RateLimitError3 extends APIError2 {
+      }
+      RateLimitError3._errorName = "RateLimitError";
+      return RateLimitError3;
+    })();
+    RequestHeaderFieldsTooLargeError = /* @__PURE__ */ (() => {
+      class RequestHeaderFieldsTooLargeError2 extends APIError2 {
+      }
+      RequestHeaderFieldsTooLargeError2._errorName = "RequestHeaderFieldsTooLargeError";
+      return RequestHeaderFieldsTooLargeError2;
+    })();
+    ClientClosedRequestError = /* @__PURE__ */ (() => {
+      class ClientClosedRequestError2 extends APIError2 {
+      }
+      ClientClosedRequestError2._errorName = "ClientClosedRequestError";
+      return ClientClosedRequestError2;
+    })();
+    InternalServerError2 = /* @__PURE__ */ (() => {
+      class InternalServerError3 extends APIError2 {
+      }
+      InternalServerError3._errorName = "InternalServerError";
+      return InternalServerError3;
+    })();
+    NotImplementedError = /* @__PURE__ */ (() => {
+      class NotImplementedError2 extends InternalServerError2 {
+      }
+      NotImplementedError2._errorName = "NotImplementedError";
+      return NotImplementedError2;
+    })();
+    ServiceUnavailableError = /* @__PURE__ */ (() => {
+      class ServiceUnavailableError2 extends InternalServerError2 {
+      }
+      ServiceUnavailableError2._errorName = "ServiceUnavailableError";
+      return ServiceUnavailableError2;
+    })();
+    GatewayTimeoutError = /* @__PURE__ */ (() => {
+      class GatewayTimeoutError2 extends InternalServerError2 {
+      }
+      GatewayTimeoutError2._errorName = "GatewayTimeoutError";
+      return GatewayTimeoutError2;
+    })();
+    OverloadedError = /* @__PURE__ */ (() => {
+      class OverloadedError2 extends InternalServerError2 {
+      }
+      OverloadedError2._errorName = "OverloadedError";
+      return OverloadedError2;
+    })();
+    STATUS_ERROR_CLASSES = /* @__PURE__ */ new Map([
+      [400, BadRequestError2],
+      [401, AuthenticationError2],
+      [402, PaymentRequiredError],
+      [403, PermissionDeniedError2],
+      [404, NotFoundError2],
+      [408, RequestTimeoutError2],
+      [409, ConflictError2],
+      [412, PreconditionFailedError],
+      [413, ContentTooLargeError],
+      [422, UnprocessableEntityError2],
+      [429, RateLimitError2],
+      [431, RequestHeaderFieldsTooLargeError],
+      [499, ClientClosedRequestError],
+      [501, NotImplementedError],
+      [503, ServiceUnavailableError],
+      [504, GatewayTimeoutError],
+      [529, OverloadedError]
+    ]);
+  }
+});
+
+// ../../node_modules/@anthropic-ai/sdk/internal/utils/timeout.mjs
+function withTimeout(promise2, ms, controller, message4) {
+  if (ms === void 0)
+    return promise2;
+  let timer;
+  const timeout2 = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new APIConnectionTimeoutError2({ message: message4 }));
+      controller.abort();
+    }, ms);
+  });
+  return Promise.race([promise2, timeout2]).finally(() => clearTimeout(timer));
+}
+var init_timeout = __esm({
+  "../../node_modules/@anthropic-ai/sdk/internal/utils/timeout.mjs"() {
+    init_error();
+  }
+});
+
+// ../../node_modules/@anthropic-ai/sdk/internal/shims.mjs
+function readableStreamIterator(stream, signal) {
+  if (!stream.getReader)
+    return stream[Symbol.asyncIterator]();
+  const reader = stream.getReader();
+  let cancelled = false;
+  const cancel = async () => {
+    cancelled = true;
+    try {
+      await reader.cancel();
+    } catch {
+    }
+  };
+  const stopListening = () => signal?.removeEventListener("abort", cancel);
+  if (signal?.aborted)
+    cancel();
+  else
+    signal?.addEventListener("abort", cancel, { once: true });
+  reader.closed?.then(stopListening, stopListening);
+  return {
+    async next() {
+      try {
+        const result = await reader.read();
+        if (result?.done && cancelled) {
+          throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+        }
+        if (result?.done)
+          reader.releaseLock();
+        return result;
+      } catch (e6) {
+        reader.releaseLock();
+        throw e6;
+      }
+    },
+    async return() {
+      const cancelPromise = reader.cancel();
+      reader.releaseLock();
+      await cancelPromise;
+      return { done: true, value: void 0 };
+    }
+  };
+}
+function closeWithoutWaiting(iter) {
+  return {
+    next: () => iter.next(),
+    async return() {
+      iter.return?.().catch(() => {
+      });
+      return { done: true, value: void 0 };
+    }
+  };
+}
+async function* ReadableStreamToAsyncIterable(stream, signal) {
+  const iter = readableStreamIterator(stream, signal);
+  const reader = {};
+  droppedReaders?.register(reader, iter, reader);
+  try {
+    for await (const chunk of { [Symbol.asyncIterator]: () => closeWithoutWaiting(iter) })
+      yield chunk;
+  } finally {
+    droppedReaders?.unregister(reader);
+  }
+}
+async function* iterBody(body2, controller, idleTimeout) {
+  const locked = body2.locked;
+  const chunks = ReadableStreamToAsyncIterable(body2, controller?.signal);
+  try {
+    yield* controller && idleTimeout != null ? limitReads(chunks, controller, idleTimeout) : chunks;
+  } catch (err) {
+    const error64 = castToError(err);
+    if (!locked && isDroppedConnection(error64))
+      throw new APIConnectionError2({ cause: error64 });
+    throw err;
+  }
+}
+function limitReads(chunks, controller, ms) {
+  const message4 = `Received no data from the stream for ${ms / 1e3}s (streamIdleTimeout)`;
+  return {
+    [Symbol.asyncIterator]: () => ({
+      next: () => withTimeout(chunks.next(), ms, controller, message4),
+      return: () => chunks.return()
+    })
+  };
+}
+var droppedReaders;
+var init_shims = __esm({
+  "../../node_modules/@anthropic-ai/sdk/internal/shims.mjs"() {
+    init_error();
+    init_errors5();
+    init_timeout();
+    droppedReaders = typeof FinalizationRegistry === "undefined" ? void 0 : /* @__PURE__ */ new FinalizationRegistry(async (iter) => {
+      try {
+        await iter.return?.();
+      } catch {
+      }
+    });
   }
 });
 
@@ -63422,18 +64002,13 @@ async function readLimitedText(resp) {
   if (!resp.body) {
     return "";
   }
-  const reader = resp.body.getReader();
   const chunks = [];
   let received = 0;
-  for (; ; ) {
-    const { done, value: value3 } = await reader.read();
-    if (done)
-      break;
+  for await (const value3 of iterBody(resp.body)) {
     if (received + value3.length > MAX_TOKEN_RESPONSE_BYTES) {
       const remaining = MAX_TOKEN_RESPONSE_BYTES - received;
       if (remaining > 0)
         chunks.push(value3.subarray(0, remaining));
-      await reader.cancel();
       break;
     }
     chunks.push(value3);
@@ -63456,6 +64031,7 @@ var GRANT_TYPE_JWT_BEARER, TOKEN_ENDPOINT, OAUTH_API_BETA_HEADER, FEDERATION_BET
 var init_types3 = __esm({
   "../../node_modules/@anthropic-ai/sdk/lib/credentials/types.mjs"() {
     init_error();
+    init_shims();
     GRANT_TYPE_JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer";
     TOKEN_ENDPOINT = "/v1/oauth/token";
     OAUTH_API_BETA_HEADER = "oauth-2025-04-20";
@@ -63494,7 +64070,7 @@ var init_time = __esm({
 var VERSION;
 var init_version = __esm({
   "../../node_modules/@anthropic-ai/sdk/version.mjs"() {
-    VERSION = "1.17.0";
+    VERSION = "1.20.0";
   }
 });
 
@@ -63536,6 +64112,8 @@ function oidcFederationProvider(config2) {
         body: JSON.stringify(body2)
       });
     } catch (err) {
+      if (err instanceof APIConnectionError2)
+        throw err;
       if (config2.baseURL.includes("@")) {
         throw new WorkloadIdentityError("Failed to reach token endpoint (the URL and the reason are left out because the URL may hold a password)");
       }
@@ -63566,6 +64144,7 @@ function oidcFederationProvider(config2) {
 var init_oidc_federation = __esm({
   "../../node_modules/@anthropic-ai/sdk/lib/credentials/oidc-federation.mjs"() {
     init_types3();
+    init_error();
     init_time();
     init_version();
   }
@@ -103866,10 +104445,10 @@ ${frameEntry(entry)}`);
     const key3 = await this.keyFor(name);
     const link3 = await this.ready();
     const timeout2 = wait ? waitMs : void 0;
-    const ask3 = (withTimeout) => link3.request(
-      { t: "lease.acquire", key: key3, ttl: ttlMs, ...wait ? { wait: true } : {}, ...withTimeout ? { timeout: timeout2 } : {} },
-      (f7) => leaseAnswer(key3)(f7) || withTimeout && f7.t === "error" && f7.code === "malformed" && f7.ref === void 0,
-      (wait ? withTimeout ? timeout2 : ttlMs : 0) + this.answerMs
+    const ask3 = (withTimeout2) => link3.request(
+      { t: "lease.acquire", key: key3, ttl: ttlMs, ...wait ? { wait: true } : {}, ...withTimeout2 ? { timeout: timeout2 } : {} },
+      (f7) => leaseAnswer(key3)(f7) || withTimeout2 && f7.t === "error" && f7.code === "malformed" && f7.ref === void 0,
+      (wait ? withTimeout2 ? timeout2 : ttlMs : 0) + this.answerMs
     );
     let answer = await ask3(timeout2 !== void 0);
     if (answer.t === "error") {
@@ -104265,7 +104844,7 @@ function parseModelSpec(spec) {
 }
 
 // ../bot/src/bedrock.ts
-var import_client_bedrock_runtime = __toESM(require_dist_cjs20(), 1);
+var import_client_bedrock_runtime = __toESM(require_dist_cjs21(), 1);
 var BedrockConverseModel = class {
   id;
   modelId;
@@ -141177,7 +141756,7 @@ async function fetchIdentityToken(identity, audience, deps) {
   }
 }
 async function awsWebIdentityToken(input2) {
-  const { STSClient: STSClient2, GetWebIdentityTokenCommand } = await Promise.resolve().then(() => __toESM(require_dist_cjs21(), 1));
+  const { STSClient: STSClient2, GetWebIdentityTokenCommand } = await Promise.resolve().then(() => __toESM(require_dist_cjs22(), 1));
   const out = await new STSClient2({ region: input2.region }).send(
     new GetWebIdentityTokenCommand({ Audience: [input2.audience], SigningAlgorithm: "RS256", DurationSeconds: input2.durationSeconds }),
     { abortSignal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS) }
