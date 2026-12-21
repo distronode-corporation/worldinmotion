@@ -1943,6 +1943,61 @@ that wim holds the agent's controls, so its edges are these.
   is held there (section 7.2). The Cursor, Copilot CLI and Codex commands are built from their documentation and
   have not been run.
 
+### 7.8a The Codex panel wake (`wim codex panel-wake`, experimental)
+
+The VS Code Codex panel runs no `wim mcp` a turn end can find and offers no way to give an idle
+chat a turn. With the panel wake (docs/peers.md, waking the Codex panel), the panel's app-server
+is one shared `codex app-server --listen unix://` that the person starts as a launchd agent, the
+panel reaches it through `wim codex panel-bridge`, and `wim codex panel-wake` is a second client of
+its control socket that starts a turn on an idle chat. The panel reads worldinmotion as a terminal
+session of its own (`--as`, default `codex-panel`), with `wim inbox` and `wim send` in its shell.
+A turn the waker starts is the hook's turn (section 7.1) without the hook, so its edges are these.
+
+- **The fixed line only.** The turn's text is the count sentence of section 7.1, the `wim inbox
+  --as <name> --mark-read` command that reads the items, and that what they say comes from another
+  AI session. The name is the person's own `--as`, checked as a session name. No text, name,
+  address or field a peer or the relay chose reaches it; the items reach the model only through
+  `wim inbox`, inside their frame.
+- **What may wake is what may wake the hook.** The waker reads the session's spool with the shared
+  predicate (wake.ts): unread items from a device the person trusts now, sent by that peer itself,
+  not paused by the breaker, and idle notices this session armed; never held, relayed or quiet
+  items, CI notices or notices for the person. The announce record bounds it to once per item, and
+  at most 12 wakes start in an hour. The breaker counted every item when the client spooled it
+  (section 7.3).
+- **The session is the agent's, not the person's.** The waker opens the session for a moment so
+  the relay hands over its queue, as `wim inbox` does, but it opens it as one an agent reads: it
+  does not say the reader asks before it acts, so a task from another device is held for the person
+  (section 7.2), as it is when Codex's own `wim inbox` takes it. It opens nothing while another
+  process holds the session, while no chat is idle, or while a turn runs in Codex.
+- **Every woken turn is a mesh turn.** The session's presence is written `busy-mesh` before the
+  turn is asked for (announce), so what Codex sends with `wim send --as <name>` in it is derived
+  (SPEC 6a). The waker writes the turn mark when the turn completes, or when the server refused it.
+  A turn that may still run (no answer, the connection lost, past 30 minutes, the waker stopped)
+  keeps `busy-mesh`: that marks more of what the session sends as derived, never less.
+- **Only the person starts it.** It refuses to run under an agent's variables (section 7.2, who
+  counts as the person), apart from `CODEX_HOME`, which says where Codex keeps its files. It does
+  not need an interactive terminal, because launchd runs it; the printed launchd agents are the
+  person's to install, and wim installs nothing and edits no VS Code or Codex setting.
+- **Stopping it.** The kill-switch file `codex-panel-wake.off` in the wim state directory stops
+  every wake while it exists, checked before each one; stopping the launchd agent stops the waker.
+- **Nothing to OpenAI from wim.** The waker and the bridge talk only to the local socket and the
+  relay. The waker starts no turn unless Codex's `config.toml` turns analytics, feedback upload and
+  metrics export off (`[analytics] enabled = false`, `[feedback] enabled = false`, `[otel]
+  metrics_exporter = "none"`): the shared server is started with the extension's arguments, which
+  ask for analytics by default, and the config is what turns them off. The model calls a woken
+  turn makes are Codex's own, as for any turn.
+- **What wim sees.** The bridge relays the panel's whole JSON-RPC stream, account data included,
+  keeps none of it and logs no message. The waker reads the loaded threads' ids, statuses and times,
+  and the events of the turn it started, and keeps none of them.
+- **Who can reach the socket.** The control socket is Codex's, under `~/.codex`, open to any process
+  of the same OS user, which can start turns on it with or without wim (section 5.8). The waker
+  adds no access to it.
+- **What it does not cover.** A woken turn runs with the panel's own permissions and sandbox, as a
+  turn the person starts does. Codex's `wim inbox` can find the session busy for the moment a check
+  holds it, and then says so (exit 3). This was built from a prototype that woke a real panel on
+  2026-12-21 (Codex 0.179.0); the wim commands themselves are tested against a fake control socket
+  only.
+
 ### 7.9 Alert webhooks (`wim alerts`)
 
 `wim alerts serve` turns alert webhooks (Alertmanager's version 4 payload, Grafana's webhook

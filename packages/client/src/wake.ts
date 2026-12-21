@@ -48,13 +48,17 @@ export function wakeKind(i: SpoolItem, config: MeshConfig, paused: ReadonlySet<s
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-/** The line the agent is given: the counts and the instruction, nothing else. */
-export function wakeText(messages: number, notices = 0): string {
+/** The counts, as the sentence every wake line opens with. */
+export function waitingLine(messages: number, notices = 0): string {
   const m = plural(messages, "message from another AI session", "messages from other AI sessions");
   const n = plural(notices, "notice this session asked for", "notices this session asked for");
   const what = notices === 0 ? m : messages === 0 ? n : `${m} and ${n}`;
-  const one = messages + notices === 1;
-  return `${what} ${one ? "is" : "are"} waiting in worldinmotion. Call the worldinmotion inbox tool to read ${one ? "it" : "them"}.`;
+  return `${what} ${messages + notices === 1 ? "is" : "are"} waiting in worldinmotion.`;
+}
+
+/** The line the agent is given: the counts and the instruction, nothing else. */
+export function wakeText(messages: number, notices = 0): string {
+  return `${waitingLine(messages, notices)} Call the worldinmotion inbox tool to read ${messages + notices === 1 ? "it" : "them"}.`;
 }
 
 /** What waits in a session that may wake: how many messages and notices, and the newest item's number. */

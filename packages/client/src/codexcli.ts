@@ -1,0 +1,140 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// `wim codex panel-wake|panel-bridge` (experimental; codexwake.ts): the words, the refusals and
+// the real sockets, files and processes the two commands use.
+
+import { spawn as nodeSpawn } from "node:child_process";
+import { dirname, join } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { connectCodex, controlSocket, DEFAULT_NAME, newestCodex, openSocket, panelBridge, panelUnits, runPanelWake, type Child, type CodexConnection } from "./codexwake.ts";
+import { SetupError } from "./errors.ts";
+import type { FsEnv } from "./fsx.ts";
+import type { MeshFiles } from "./mesh.ts";
+import { agentEnv } from "./secretout.ts";
+import type { SessionFiles } from "./session.ts";
+
+export const CODEX_USAGE = `wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)
+  wim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)`;
+
+export { DEFAULT_NAME };
+
+export type CodexDeps = {
+  env: Record<string, string | undefined>;
+  homedir: string;
+  /** The wim home (state directory). */
+  wimHome: string;
+  version: string;
+  /** The words after `wim codex`. */
+  positional: readonly string[];
+  flags: ReadonlyMap<string, string | true>;
+  /** The session name (`--as`, else WIM_NAME, else codex-panel), checked by the CLI. */
+  name: () => string;
+  mesh: () => Promise<MeshFiles>;
+  /** Opens the CLI session `name`, lets the relay hand over its queue, and closes it. */
+  drain: (name: string) => Promise<SessionFiles>;
+  fsEnv: FsEnv;
+  /** What runs this wim: the launchd agents run it. */
+  wim: readonly string[];
+  stdin: Readable;
+  stdout: Writable;
+  out: (line: string) => void;
+  err: (line: string) => void;
+  now: () => number;
+  signal: AbortSignal;
+  /** The control socket, instead of the one under `$CODEX_HOME` (tests: a fake server's). */
+  sock?: string;
+  /** The app-server connection. */
+  connect?: (sock: string) => Promise<CodexConnection>;
+  /** Runs the real codex for the bridge. */
+  spawn?: (file: string, args: readonly string[]) => Child;
+};
+
+const usage = (): never => {
+  throw new SetupError(`usage: ${CODEX_USAGE.split("\n").map((l) => l.trim()).join(" | ")}`);
+};
+
+/** `$CODEX_HOME`, else `~/.codex`. */
+const codexHome = (d: CodexDeps): string => d.env["CODEX_HOME"] || join(d.homedir, ".codex");
+
+/** Runs `wim codex ...`. */
+export async function codexCommand(d: CodexDeps): Promise<number> {
+  const [action, ...rest] = d.positional;
+  if (action !== "panel-wake" && action !== "panel-bridge") return usage();
+  if (action === "panel-bridge") return bridge(d, rest);
+  // CODEX_HOME says where Codex keeps its state, not that Codex runs this shell.
+  const { CODEX_HOME: _home, ...shell } = d.env;
+  const agent = agentEnv(shell);
+  if (agent !== undefined) throw new SetupError(`${agent} is set: an agent's shell does not start the panel wake. Run it from your own terminal or a launchd agent (wim codex panel-wake units --launchd)`);
+  if (rest[0] === "units") return units(d, rest.slice(1));
+  if (rest.length > 0 || d.flags.has("launchd") || d.flags.has("codex")) return usage();
+  const name = d.name();
+  const sock = d.sock ?? controlSocket(codexHome(d));
+  const mesh = await d.mesh();
+  return runPanelWake({
+    name,
+    sock,
+    mesh,
+    fsEnv: d.fsEnv,
+    home: d.wimHome,
+    codexConfig: join(codexHome(d), "config.toml"),
+    drain: () => d.drain(name),
+    connect: d.connect ?? ((s) => connectCodex(s, d.version)),
+    now: d.now,
+    delay: (ms) => wait(ms, d.signal),
+    signal: d.signal,
+    out: d.out,
+    debug: d.env["WIM_DEBUG"] === "1",
+    once: d.flags.get("once") === true,
+  });
+}
+
+function units(d: CodexDeps, rest: readonly string[]): number {
+  const only = rest[0];
+  if (d.flags.get("launchd") !== true || rest.length > 1 || (only !== undefined && only !== "server" && only !== "wake") || d.flags.has("once") || d.flags.has("codex")) return usage();
+  const path = [...new Set([dirname(d.wim[0]!), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"])].join(":");
+  d.out(panelUnits({ wim: d.wim, wimHome: d.wimHome, userHome: d.homedir, name: d.name(), path, ...(only === undefined ? {} : { only }) }));
+  return 0;
+}
+
+function bridge(d: CodexDeps, args: readonly string[]): Promise<number> {
+  if (d.flags.has("once") || d.flags.has("launchd") || d.flags.has("as")) return usage();
+  const named = d.flags.get("codex");
+  if (named === true) return usage();
+  return panelBridge({
+    args,
+    sock: d.sock ?? controlSocket(codexHome(d)),
+    codex: async () => named ?? (await newestCodex(join(d.homedir, ".vscode", "extensions"))),
+    spawn: d.spawn ?? runChild,
+    open: openSocket,
+    stdin: d.stdin,
+    stdout: d.stdout,
+    err: d.err,
+    signal: d.signal,
+  });
+}
+
+/** The real codex with this process's stdio; its exit code (1 when it could not start or a signal ended it). */
+export function runChild(file: string, args: readonly string[], spawn: typeof nodeSpawn = nodeSpawn): Child {
+  const child = spawn(file, [...args], { stdio: "inherit" });
+  const exited = new Promise<number>((resolve) => {
+    child.once("error", () => resolve(1));
+    child.once("exit", (code) => resolve(code ?? 1));
+  });
+  return { exited, kill: () => void child.kill("SIGTERM") };
+}
+
+/** A timer the signal ends early. */
+export function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    if (signal.aborted) return done();
+    signal.addEventListener("abort", done, { once: true });
+  });
+}

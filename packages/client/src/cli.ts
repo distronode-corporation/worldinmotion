@@ -52,6 +52,7 @@ import { agentCommand, SIGNER_USAGE, wimCommand } from "./agentcli.ts";
 import type { Programs } from "./autostart.ts";
 import { CI_ACTIONS, ciCommand, type SignerRef } from "./cicli.ts";
 import { agentRoute, signerRenamed, WORKER_USAGE, workerCommand } from "./workercli.ts";
+import { CODEX_USAGE, codexCommand, DEFAULT_NAME } from "./codexcli.ts";
 import type { DoctorDeps } from "@worldinmotion/agent";
 import { RECOVERY_TITLE, runSetup, STORED_PROMPT, type ToolRun } from "./setup.ts";
 import { ACP_AGENTS, acpAgent, findLaunch, onPath, setupAgents, whichPath } from "./agentsetup.ts";
@@ -147,6 +148,8 @@ export type CliIO = {
   spawnAcp?: (file: string, args: readonly string[], o: { env: Record<string, string | undefined>; cwd: string; platform: Platform }) => AgentProcess;
   /** The timer `wim run` waits with (run.ts delay). */
   delay?: (ms: number) => Promise<void>;
+  /** The Codex app-server control socket `wim codex` uses, instead of the one under `$CODEX_HOME` (tests). */
+  codexSocket?: string;
 };
 
 type Args = { positional: string[]; flags: Map<string, string | true> };
@@ -154,7 +157,7 @@ type Args = { positional: string[]; flags: Map<string, string | true> };
 const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd"]);
+const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -187,6 +190,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   // The worker, and the signer's words under their old name for one release (agentRoute).
   agent: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "as", "take", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "once", "config", "worker", "kit", "service", "cli", "senders", "accept-derived-from", "cwd", "dry-run", "wim"],
   run: ["prompt"],
+  codex: ["as", "once", "launchd", "codex"],
   mcp: ["kind"],
   "crash-reports": [],
   "legacy-boxes": [],
@@ -298,6 +302,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim mcp [--kind <agent>]
   wim hook gemini|antigravity|codex|cursor|copilot [start]
   wim run ${ACP_AGENTS.map((a) => a.name).join("|")} [--prompt <text>]
+  ${CODEX_USAGE}
   wim bot <config.json> | wim ci <config.json> | wim a2a <config.json>
   wim ci allow github <owner/repo> (--ref <branch or full ref> | --tag <tag>) --workflow <file.yml> [--event <name,...>] [--environment <name>] [--hold]
   wim ci allow gitlab <group/project> (--ref <branch or full ref> | --tag <tag>) [--unprotected] [--environment <name>] [--hold]
@@ -322,7 +327,7 @@ Common: --mesh <id> (or WIM_MESH) when this device is in more than one mesh.`;
 export const SHORT_USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI agent sessions
 
 Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, send, wait-idle, ping, watch, held,
-history, mcp, hook, run, bot, ci, alerts, night-watch, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
+history, mcp, hook, run, codex, bot, ci, alerts, night-watch, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
 crash-reports, legacy-boxes, test, signer, agent.
 Run \`wim help\` for all of them, or \`wim help <command>\` for one.`;
 
@@ -415,8 +420,10 @@ class Ctx {
    * command with that name (or one taking over an earlier one's name) reads what arrived. Only
    * `wim watch` publishes a card and takes handed-over sends.
    */
-  async session(name: string, opts: { keyed?: boolean; card?: boolean; handover?: boolean; mesh?: string } = {}): Promise<MeshSession> {
+  async session(name: string, opts: { keyed?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean } = {}): Promise<MeshSession> {
     const base = await this.sessionOptions(name, "cli", false, opts.mesh);
+    // `agent`: an agent reads this session (the Codex panel's), so it is not the person's own.
+    if (opts.agent === true) delete base.asks;
     // While another live command holds this name (a `wim watch`), a short command takes a
     // throwaway session instead of a `cli-N` that would linger: it ends for good when done.
     const ephemeral = opts.keyed !== false && (await liveHolder(base.mesh, name, this.fsEnv)) !== undefined;
@@ -666,6 +673,36 @@ export async function main(argv: readonly string[], env: Record<string, string |
         return await mcp(ctx);
       case "run":
         return await hosted(ctx);
+      case "codex":
+        return await codexCommand({
+          env,
+          homedir: io.homedir,
+          wimHome: ctx.home.root,
+          version: VERSION,
+          positional: rest,
+          flags: args.flags,
+          name: () => nameFor(ctx, DEFAULT_NAME),
+          mesh: async () => (await ctx.mesh()).files,
+          drain: async (name) => {
+            const s = await ctx.session(name, { agent: true });
+            try {
+              await s.listPeers();
+              await s.settled();
+              return s.files;
+            } finally {
+              await ctx.finish(s);
+            }
+          },
+          fsEnv: ctx.fsEnv,
+          wim: io.wim?.() ?? wimCommand(),
+          stdin: io.stdin,
+          stdout: io.stdout,
+          out: io.out,
+          err: io.err,
+          now: io.now,
+          signal: io.signal,
+          ...(io.codexSocket === undefined ? {} : { sock: io.codexSocket }),
+        });
       case "ci":
         if (CI_ACTIONS.includes(rest[0] ?? "")) return await ciCommand({ env, io, positional: rest, flags: args.flags, mesh: () => ctx.mesh(), signer: () => signerRef(ctx) });
         return await service(ctx, command);
