@@ -299,6 +299,17 @@ function handle(line) {
       emit("device", d);
       return respond(id, { device: request.name, trusted });
     }
+    case "mesh-turn": {
+      // As the client answers it: the session is then in a mesh turn (busy) until its turn end,
+      // which this fake never reports, so a second mark is refused.
+      if (typeof args.session !== "string") return fail(id, "input", "mesh-turn needs session");
+      if (args.session === self) return fail(id, "self", "this events process's own session takes no turns");
+      const target = sessions.find((s) => s.address === args.session && s.local && s.status !== "offline");
+      if (target === undefined) return fail(id, "not_found", `no running session on this device has the address ${args.session}`);
+      if (target.status === "busy") return fail(id, "busy", `${args.session} is in a turn`);
+      target.status = "busy";
+      return respond(id, { session: args.session });
+    }
     default:
       return fail(id, "input", `unknown op ${op}`);
   }

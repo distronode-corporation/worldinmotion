@@ -533,6 +533,8 @@ describe("activate", () => {
     await waitFor(() => expect(sent.map((s) => s[0])).toEqual(["antigravity.startNewConversation", "antigravity.addContext", "antigravity.triggerSend"]));
     expect(sent[1]![1]).toBe("1 message from another AI session is waiting in worldinmotion. Call the worldinmotion inbox tool to read it.");
     expect(fake.state.output).toContain("agy wake: waking the panel for 1 message");
+    // The turn was marked a mesh turn through the events process before the panel was driven.
+    expect(fake.state.output).toContain("agy wake: The turn is marked a mesh turn.");
   });
 
   it("tests the agy wake on command, and says when Antigravity's commands are missing", async () => {

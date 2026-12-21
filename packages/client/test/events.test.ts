@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession } from "../src/client.ts";
 import { relayHost, runEvents, stableJson } from "../src/events.ts";
 import { fsOps } from "../src/fsx.ts";
+import { History } from "../src/history.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { saveCiRules, type CiRule } from "../src/cirules.ts";
 import type { HeldItem } from "../src/held.ts";
@@ -216,6 +217,9 @@ describe("wim events --json", () => {
     expect(added).toEqual(expect.arrayContaining([expect.objectContaining({ id: m1.id, session: "vscode@one", from: "peer@two", preview: "please hold", reason: "policy" })]));
     expect(JSON.stringify(added)).not.toContain('"text"');
     expect(await e.request("approve", { held: m1.id })).toMatchObject({ ok: true, result: {} });
+    // Released while its device is not trusted: its message event is quiet, so no UI wakes a session for it.
+    await until(() => e.of("message").some((m) => m["id"] === m1.id && m["dir"] === "in"));
+    expect(e.of("message").find((m) => m["id"] === m1.id && m["dir"] === "in")).toMatchObject({ session: "vscode@one", quiet: true });
     expect(await e.request("refuse", { held: m2.id })).toMatchObject({ ok: true });
     await until(() => e.of("held").filter((h) => h["op"] === "remove").length === 2);
     expect(await e.request("approve", { held: ulid() })).toMatchObject({ ok: false, error: { code: "not_found" } });
@@ -235,13 +239,23 @@ describe("wim events --json", () => {
     await until(() => e.of("breaker").filter((b) => b["state"] === "tripped").length === 2);
     // Every breaker hold has landed before the resume, so none arrives after it.
     await until(async () => (await other.held.list()).filter((h) => h.reason === "breaker").length === 2);
-    // A snapshot lists the paused peer once, with this process's reason.
+    // Each breaker row names the session that paused the peer: the trips here, and a snapshot's
+    // rows, once per session.
+    expect(e.of("breaker").filter((b) => b["state"] === "tripped").map((b) => b["session"]).sort()).toEqual(["other@one", "vscode@one"]);
     await e.request("snapshot");
-    expect(e.of("snapshot").at(-1)!["breakers"]).toEqual([expect.objectContaining({ peer: "peer@two", reason: "peer", at: expect.any(Number) })]);
+    const rows = e.of("snapshot").at(-1)!["breakers"] as Array<Record<string, unknown>>;
+    expect([...rows].sort((x, y) => String(x["session"]).localeCompare(String(y["session"])))).toEqual([
+      expect.objectContaining({ peer: "peer@two", session: "other@one", reason: "peer", at: expect.any(Number) }),
+      expect.objectContaining({ peer: "peer@two", session: "vscode@one", reason: "peer", at: expect.any(Number) }),
+    ]);
+    // Resuming another peer leaves these rows alone.
+    expect(await e.request("resume", { peer: "nobody@nowhere" })).toMatchObject({ ok: true, result: { released: 0 } });
+    expect(e.of("breaker").some((b) => b["state"] === "resumed")).toBe(false);
     const resumed = await e.request("resume", { peer: "peer@two" });
     expect(resumed).toMatchObject({ ok: true });
     expect((resumed["result"] as { released: number }).released).toBeGreaterThanOrEqual(2);
-    expect(e.of("breaker").some((b) => b["state"] === "resumed" && b["peer"] === "peer@two")).toBe(true);
+    // The resume lifts the pause in both sessions, so each row goes.
+    expect(e.of("breaker").filter((b) => b["state"] === "resumed" && b["peer"] === "peer@two").map((b) => b["session"]).sort()).toEqual(["other@one", "vscode@one"]);
     await e.request("snapshot");
     expect(e.of("snapshot").at(-1)!["breakers"]).toEqual([]);
     // A device or policy change made elsewhere shows up too.
@@ -250,6 +264,52 @@ describe("wim events --json", () => {
     e.session.config = await e.files.loadConfig();
     await until(() => e.of("device").some((d) => d["name"] === "two" && d["policy"] === "refuse"));
   }, 20_000);
+
+  it("marks a local session's next turn a mesh turn (mesh-turn), so what it sends then is derived", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const panel = await openSession(devices[0]!, mesh, relay, { name: "panel" });
+    cleanup.push(() => panel.stop());
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const e = await start(devices[0]!, mesh, relay);
+    // An older client has no such op: it answers `input`, and a UI then starts no turn.
+    expect(await e.request("mesh-turn", {})).toMatchObject({ ok: false, error: { code: "input" } });
+    expect(await e.request("mesh-turn", { session: "vscode@one" })).toMatchObject({ ok: false, error: { code: "self" } });
+    expect(await e.request("mesh-turn", { session: "peer@two" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await e.request("mesh-turn", { session: "nobody@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await fs.readFile(panel.files.presencePath, "utf8").catch(() => undefined)).not.toBe("busy-mesh");
+    expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: true, result: { session: "panel@one" } });
+    expect(await fs.readFile(panel.files.presencePath, "utf8")).toBe("busy-mesh");
+    // In a turn already, a mesh turn or its own: no other is given until its turn end.
+    expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: false, error: { code: "busy" } });
+    await fs.writeFile(panel.files.presencePath, "busy");
+    expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: false, error: { code: "busy" } });
+    await fs.writeFile(panel.files.presencePath, "busy-mesh");
+    const sent = await panel.send("peer@two", "an answer in the woken turn");
+    await until(async () => (await new History(peer.files.historyPath, Date.now).query({})).some((m) => m.id === sent.id));
+    expect((await new History(peer.files.historyPath, Date.now).query({})).find((m) => m.id === sent.id)).toMatchObject({ derived: true });
+    // Renamed after its history was followed: the address in its state now is the one that counts.
+    await until(() => e.of("message").some((m) => m["id"] === sent.id && m["session"] === "panel@one"));
+    expect(await panel.rename("panel2")).toBe("panel2@one");
+    await fs.writeFile(panel.files.presencePath, "idle 1");
+    expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: true, result: { session: "panel2@one" } });
+    // A presence file that cannot be written fails the request: the UI then starts no turn.
+    await fs.rm(panel.files.presencePath);
+    await fs.mkdir(panel.files.presencePath);
+    expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "error" } });
+    // A running session whose state cannot be read is none a UI can name.
+    const state = await fs.readFile(panel.files.statePath, "utf8");
+    for (const damaged of ["{}", "not json"]) {
+      await fs.writeFile(panel.files.statePath, damaged);
+      expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    }
+    await fs.writeFile(panel.files.statePath, state);
+    // A session no process runs takes no turn.
+    await panel.stop();
+    expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
 
   it("refuses bad requests and secrets, checks file paths, and ends when stdin closes", async () => {
     const relay = new RelayHarness();

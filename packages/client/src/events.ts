@@ -15,7 +15,7 @@ import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { admitPending, createMesh, issueInvite, joinMesh } from "./admin.ts";
 import { ClientError, MeshSession, type PeerRow } from "./client.ts";
-import { noFollow, openNoFollow, type FsEnv } from "./fsx.ts";
+import { noFollow, openNoFollow, readText, writeAtomic, type FsEnv } from "./fsx.ts";
 import { History, parseEntry, type HistoryEntry } from "./history.ts";
 import type { Device, Home } from "./home.ts";
 import { Invites, PendingJoins } from "./joins.ts";
@@ -137,6 +137,8 @@ const Args = {
   "forget-session": z.object({ address: z.string().min(1).max(200) }),
   "forget-device": z.object({ device: z.string().min(1).max(200) }),
   unforget: z.object({ address: z.string().min(1).max(200).optional(), device: z.string().min(1).max(200).optional() }),
+  // A UI that is about to start a turn in a local session for what arrived marks it a mesh turn first.
+  "mesh-turn": z.object({ session: z.string().min(1).max(200) }),
 } as const;
 
 type Op = keyof typeof Args;
@@ -183,11 +185,17 @@ function heldRow(h: HeldRow, session: string, rules: readonly CiRule[]): Row {
   };
 }
 
-/** A paused peer as a breaker hold on disk shows it: the rule and the pause's end when the hold recorded them. */
+/**
+ * A paused peer as a breaker hold on disk shows it: the session holding it, and the rule and the
+ * pause's end when the hold recorded them.
+ */
 function pausedFromHold(row: Row): Row {
   const pause = row["pause"] as { rule: string; until: number; auto: boolean } | undefined;
-  return { peer: row["from"], at: row["at"], ...(pause === undefined ? {} : { reason: pause.rule, until: pause.until, auto: pause.auto }) };
+  return { peer: row["from"], session: row["session"], at: row["at"], ...(pause === undefined ? {} : { reason: pause.rule, until: pause.until, auto: pause.auto }) };
 }
+
+/** Where `paused` keeps a pause: the breaker counts per receiving session, so one session's pause is not another's. */
+const pauseKey = (b: Row): string => `${b["session"] as string} ${b["peer"] as string}`;
 
 /** A join request as the UI sees it: never its comparison code, which the person types from the new device. */
 type JoinRow = { name: string; id: string; invite: string; at: number; exp: number; own: boolean };
@@ -249,14 +257,28 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   const followed = new Map<string, { ino: bigint; offset: number }>();
   /** Whether a snapshot went out since the last connection change: peer changes count only then. */
   let synced = false;
-  /** Peers paused and not yet resumed, as the `breaker` events reported them. */
+  /** Peers paused and not yet resumed, per receiving session (pauseKey), as the `breaker` events reported them. */
   const paused = new Map<string, Row>();
-  const breaker = (b: Row): void => {
+  /**
+   * When each paused row's pause started, by pauseKey, for a signed resume's cutoff: a row's `at`
+   * is when this process saw it. A hold that recorded no pause gives its own time.
+   */
+  const pauseStarts = new Map<string, number>();
+  const breaker = (b: Row, started = d.now()): void => {
     const { state: _state, ...row } = b;
-    if (b["state"] === "tripped" && !paused.has(b["peer"] as string)) paused.set(b["peer"] as string, { ...row, at: d.now() });
-    if (b["state"] === "resumed") paused.delete(b["peer"] as string);
+    const key = pauseKey(b);
+    if (b["state"] === "tripped" && !paused.has(key)) {
+      paused.set(key, { ...row, at: d.now() });
+      pauseStarts.set(key, started);
+    }
+    if (b["state"] === "resumed") {
+      paused.delete(key);
+      pauseStarts.delete(key);
+    }
     emit("breaker", b);
   };
+  /** The pause start of a hold's row: the pause it recorded, else the hold's own time. */
+  const holdStart = (row: Row): number => (row["pause"] as { at: number } | undefined)?.at ?? (row["at"] as number);
   const addresses = new Map<string, string>();
   /** The person's hide-list (forgotten.ts) as last read, and its JSON, to tell a change. */
   const hideList = new ForgottenList(d.mesh.forgottenPath, d.env, d.now);
@@ -431,11 +453,18 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     // Running pauses on disk count as paused peers too (from before this process started, or in
     // another session), and so do breaker holds an older client wrote without a pause file.
     for (const p of await listAllPauses(d.mesh, d.env, d.now())) {
-      if (!paused.has(p.from)) paused.set(p.from, { peer: p.from, at: p.at, reason: p.rule, until: p.until, auto: p.auto });
+      const row = { peer: p.from, session: await addressOf(p.sid), at: p.at, reason: p.rule, until: p.until, auto: p.auto };
+      if (!paused.has(pauseKey(row))) {
+        paused.set(pauseKey(row), row);
+        pauseStarts.set(pauseKey(row), p.at);
+      }
     }
     for (const h of held.values()) {
-      const peer = h.row["from"] as string;
-      if (h.row["reason"] === "breaker" && !paused.has(peer)) paused.set(peer, pausedFromHold(h.row));
+      const row = pausedFromHold(h.row);
+      if (h.row["reason"] === "breaker" && !paused.has(pauseKey(row))) {
+        paused.set(pauseKey(row), row);
+        pauseStarts.set(pauseKey(row), holdStart(h.row));
+      }
     }
     // The hide-list is read last, and the rows filtered with it in the same turn as the emit, so a
     // forget another process made meanwhile is never published with rows from before it.
@@ -583,7 +612,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
       if (h.row["reason"] === "breaker" && h.sid !== s.sid && !pausedIn.has(pair)) {
         pausedIn.add(pair);
         const { at: _at, ...row } = pausedFromHold(h.row);
-        breaker({ ...row, state: "tripped" });
+        breaker({ ...row, state: "tripped" }, holdStart(h.row));
       }
     }
     for (const [k, h] of held) if (!next.has(k)) emit("held", { op: "remove", item: h.row });
@@ -680,11 +709,20 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         const { peer, code } = a as { peer: string; code?: string };
         // What the pause holds now, for the signer to show: a resume releases only those.
         const device = peer.split("@")[1];
-        const paused = (await listAllHeld(d.mesh, d.env)).filter((r) => r.reason === "breaker" && r.from.split("@")[1] === device).map((r) => r.id);
+        const holds = (await listAllHeld(d.mesh, d.env)).filter((r) => r.reason === "breaker" && r.from.split("@")[1] === device).map((r) => r.id);
         // More than one decision takes holds in chunks; without a signer, one resume with none.
         let released = 0;
-        for (const decision of (await signed(ask, "resume", [...new Set(paused)], code, peer)) ?? [undefined]) {
+        // A signed resume lifts only the pauses that started by its time (resumeOffline).
+        let upTo = Number.NEGATIVE_INFINITY;
+        for (const decision of (await signed(ask, "resume", [...new Set(holds)], code, peer)) ?? [undefined]) {
           released += (await s.resumePeer(peer, decision)) + (await resumeEverywhere(d.mesh, peer, d.env, d.now, s.sid, decision));
+          upTo = Math.max(upTo, decision?.at ?? Number.POSITIVE_INFINITY);
+        }
+        // The resume lifts the device's pauses in every local session (the breaker counts per sender
+        // device), so every row for a session of that device goes, whichever address it names. A
+        // session another process runs lifts its own at its next pass; its row goes now.
+        for (const [key, row] of [...paused]) {
+          if ((row["peer"] as string).split("@")[1] === device && pauseStarts.get(key)! <= upTo) breaker({ peer: row["peer"], session: row["session"], state: "resumed" });
         }
         return { released };
       }
@@ -773,6 +811,33 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         await forgottenPass();
         return { restored };
       }
+      case "mesh-turn": {
+        // Marks a local session's next turn a mesh turn, as `wim hook` does before a wake
+        // (SECURITY-MODEL section 7.1): what the agent sends in it is derived. It only ever marks
+        // more as derived, so an agent's events process may ask it too. The session's turn end
+        // ends it.
+        const { session } = a as z.infer<(typeof Args)["mesh-turn"]>;
+        if (session === s.address) throw new RequestError("self", "this events process's own session takes no turns");
+        // Only a running session, by the address in its state now (not addressOf's, which a rename
+        // since leaves behind). The relay gives an address to one live session at a time.
+        const found: SessionFiles[] = [];
+        for (const sid of await listSessions(d.mesh)) {
+          const files = new SessionFiles(d.mesh, sid, d.env);
+          // Running in another process, or in this one beside the events session (as in an embedding host).
+          if (sid === s.sid || !((await files.isLiveElsewhere()) || (await files.holds()))) continue;
+          // One the relay has not given an address yet, or whose state cannot be read, is not a session a UI can name.
+          if ((await files.load().catch(() => undefined))?.address === session) found.push(files);
+        }
+        if (found.length === 0) throw new RequestError("not_found", `no running session on this device has the address ${sanitizeForDisplay(session)}`);
+        // A session already in a turn (its own, or a mesh turn) is not given another: the UI waits
+        // for its turn end. A turn its agent gives no turn-start hook for cannot be seen here.
+        for (const files of found) {
+          const now = (await readText(files.presencePath).catch(() => undefined))?.trim();
+          if (now === "busy" || now === "busy-mesh") throw new RequestError("busy", `${sanitizeForDisplay(session)} is in a turn`);
+        }
+        for (const files of found) await writeAtomic(files.presencePath, "busy-mesh", d.env);
+        return { session };
+      }
       case "admit": {
         personOnly(d.agent, "admitting a device");
         const i = a as z.infer<typeof Args.admit>;
@@ -841,7 +906,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   s.on("expired", (f: ExpiredNoticeFrame) =>
     emit("expired", f.role === "sender" ? { role: f.role, to: f.to, ids: f.ids, count: f.count, bytes: f.bytes, first: f.first, last: f.last } : { role: f.role, from: f.from, count: f.count, first: f.first, last: f.last }),
   );
-  s.on("breaker", (b: Row) => breaker(b));
+  // This process's own breaker: the receiving session is its own.
+  s.on("breaker", (b: Row) => breaker({ ...b, session: s.address }));
 
   await follow(true);
   // The hide-list as it is now is the baseline: the first poll reports changes only.

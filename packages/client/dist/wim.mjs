@@ -107906,7 +107906,7 @@ var OfflineSession = class {
     await spool.write({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...item.ci === void 0 ? directOf(item.entry) : {} });
     this.wrote = true;
     await this.box.markDelivered(item.id);
-    await new History(this.files.historyPath, this.now).append(item.entry);
+    await new History(this.files.historyPath, this.now).append("quiet" in framed && framed.quiet === true ? { ...item.entry, quiet: true } : item.entry);
     await this.box.settle(item.id);
   }
   /**
@@ -110734,7 +110734,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
     }
     const entry = { ...item.entry };
     if (file2 !== void 0) entry.savedTo = "key" in file2 && !this.redacting ? await this.fetchFile(item.id, file2).catch((e6) => `(not saved: ${e6.message})`) : REDACTED_FILE;
-    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry, this.assigns(item.device, by)), ...directOf(entry) }, entry, written2);
+    const framed = releasedFrame(this.config, item.device, entry, this.assigns(item.device, by));
+    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...directOf(entry) }, framed.quiet === true ? { ...entry, quiet: true } : entry, written2);
   }
   /** `pause`: the breaker tripped on this item, which the person and (once) the agent are told. */
   async hold(item, pause2) {
@@ -143233,7 +143234,9 @@ var Args = {
   "ci-remove": external_exports.object({ id: external_exports.string(), code: external_exports.string().regex(CODE_RE).optional() }),
   "forget-session": external_exports.object({ address: external_exports.string().min(1).max(200) }),
   "forget-device": external_exports.object({ device: external_exports.string().min(1).max(200) }),
-  unforget: external_exports.object({ address: external_exports.string().min(1).max(200).optional(), device: external_exports.string().min(1).max(200).optional() })
+  unforget: external_exports.object({ address: external_exports.string().min(1).max(200).optional(), device: external_exports.string().min(1).max(200).optional() }),
+  // A UI that is about to start a turn in a local session for what arrived marks it a mesh turn first.
+  "mesh-turn": external_exports.object({ session: external_exports.string().min(1).max(200) })
 };
 var RequestError = class extends Error {
   code;
@@ -143268,8 +143271,9 @@ function heldRow(h6, session, rules) {
 }
 function pausedFromHold(row2) {
   const pause2 = row2["pause"];
-  return { peer: row2["from"], at: row2["at"], ...pause2 === void 0 ? {} : { reason: pause2.rule, until: pause2.until, auto: pause2.auto } };
+  return { peer: row2["from"], session: row2["session"], at: row2["at"], ...pause2 === void 0 ? {} : { reason: pause2.rule, until: pause2.until, auto: pause2.auto } };
 }
+var pauseKey = (b6) => `${b6["session"]} ${b6["peer"]}`;
 function personOnly2(agent, what) {
   if (agent !== void 0) throw new RequestError("refused", `${what} is the person's: this events process runs with an agent's variables (${agent})`);
 }
@@ -143311,12 +143315,21 @@ async function runEvents(d6) {
   const followed = /* @__PURE__ */ new Map();
   let synced = false;
   const paused = /* @__PURE__ */ new Map();
-  const breaker2 = (b6) => {
+  const pauseStarts = /* @__PURE__ */ new Map();
+  const breaker2 = (b6, started2 = d6.now()) => {
     const { state: _state, ...row2 } = b6;
-    if (b6["state"] === "tripped" && !paused.has(b6["peer"])) paused.set(b6["peer"], { ...row2, at: d6.now() });
-    if (b6["state"] === "resumed") paused.delete(b6["peer"]);
+    const key3 = pauseKey(b6);
+    if (b6["state"] === "tripped" && !paused.has(key3)) {
+      paused.set(key3, { ...row2, at: d6.now() });
+      pauseStarts.set(key3, started2);
+    }
+    if (b6["state"] === "resumed") {
+      paused.delete(key3);
+      pauseStarts.delete(key3);
+    }
     emit("breaker", b6);
   };
+  const holdStart = (row2) => row2["pause"]?.at ?? row2["at"];
   const addresses = /* @__PURE__ */ new Map();
   const hideList = new ForgottenList(d6.mesh.forgottenPath, d6.env, d6.now);
   let forgotten = [];
@@ -143440,11 +143453,18 @@ async function runEvents(d6) {
     devices2 = remember2(devs, (r6) => r6["id"]);
     leases = remember2(leaseRows, (l4) => l4.name);
     for (const p4 of await listAllPauses(d6.mesh, d6.env, d6.now())) {
-      if (!paused.has(p4.from)) paused.set(p4.from, { peer: p4.from, at: p4.at, reason: p4.rule, until: p4.until, auto: p4.auto });
+      const row2 = { peer: p4.from, session: await addressOf(p4.sid), at: p4.at, reason: p4.rule, until: p4.until, auto: p4.auto };
+      if (!paused.has(pauseKey(row2))) {
+        paused.set(pauseKey(row2), row2);
+        pauseStarts.set(pauseKey(row2), p4.at);
+      }
     }
     for (const h6 of held2.values()) {
-      const peer = h6.row["from"];
-      if (h6.row["reason"] === "breaker" && !paused.has(peer)) paused.set(peer, pausedFromHold(h6.row));
+      const row2 = pausedFromHold(h6.row);
+      if (h6.row["reason"] === "breaker" && !paused.has(pauseKey(row2))) {
+        paused.set(pauseKey(row2), row2);
+        pauseStarts.set(pauseKey(row2), holdStart(h6.row));
+      }
     }
     forgotten = await hideList.read();
     forgottenJson = JSON.stringify(forgotten);
@@ -143553,7 +143573,7 @@ async function runEvents(d6) {
       if (h6.row["reason"] === "breaker" && h6.sid !== s3.sid && !pausedIn.has(pair)) {
         pausedIn.add(pair);
         const { at: _at2, ...row2 } = pausedFromHold(h6.row);
-        breaker2({ ...row2, state: "tripped" });
+        breaker2({ ...row2, state: "tripped" }, holdStart(h6.row));
       }
     }
     for (const [k5, h6] of held2) if (!next.has(k5)) emit("held", { op: "remove", item: h6.row });
@@ -143640,10 +143660,15 @@ async function runEvents(d6) {
         personOnly2(d6.agent, "releasing what the loop breaker held");
         const { peer, code: code2 } = a5;
         const device = peer.split("@")[1];
-        const paused2 = (await listAllHeld(d6.mesh, d6.env)).filter((r6) => r6.reason === "breaker" && r6.from.split("@")[1] === device).map((r6) => r6.id);
+        const holds = (await listAllHeld(d6.mesh, d6.env)).filter((r6) => r6.reason === "breaker" && r6.from.split("@")[1] === device).map((r6) => r6.id);
         let released = 0;
-        for (const decision of await signed(ask3, "resume", [...new Set(paused2)], code2, peer) ?? [void 0]) {
+        let upTo = Number.NEGATIVE_INFINITY;
+        for (const decision of await signed(ask3, "resume", [...new Set(holds)], code2, peer) ?? [void 0]) {
           released += await s3.resumePeer(peer, decision) + await resumeEverywhere(d6.mesh, peer, d6.env, d6.now, s3.sid, decision);
+          upTo = Math.max(upTo, decision?.at ?? Number.POSITIVE_INFINITY);
+        }
+        for (const [key3, row2] of [...paused]) {
+          if (row2["peer"].split("@")[1] === device && pauseStarts.get(key3) <= upTo) breaker2({ peer: row2["peer"], session: row2["session"], state: "resumed" });
         }
         return { released };
       }
@@ -143726,6 +143751,23 @@ async function runEvents(d6) {
         await forgottenPass();
         return { restored };
       }
+      case "mesh-turn": {
+        const { session } = a5;
+        if (session === s3.address) throw new RequestError("self", "this events process's own session takes no turns");
+        const found2 = [];
+        for (const sid of await listSessions(d6.mesh)) {
+          const files = new SessionFiles(d6.mesh, sid, d6.env);
+          if (sid === s3.sid || !(await files.isLiveElsewhere() || await files.holds())) continue;
+          if ((await files.load().catch(() => void 0))?.address === session) found2.push(files);
+        }
+        if (found2.length === 0) throw new RequestError("not_found", `no running session on this device has the address ${sanitizeForDisplay(session)}`);
+        for (const files of found2) {
+          const now = (await readText(files.presencePath).catch(() => void 0))?.trim();
+          if (now === "busy" || now === "busy-mesh") throw new RequestError("busy", `${sanitizeForDisplay(session)} is in a turn`);
+        }
+        for (const files of found2) await writeAtomic2(files.presencePath, "busy-mesh", d6.env);
+        return { session };
+      }
       case "admit": {
         personOnly2(d6.agent, "admitting a device");
         const i6 = a5;
@@ -143789,7 +143831,7 @@ async function runEvents(d6) {
     "expired",
     (f7) => emit("expired", f7.role === "sender" ? { role: f7.role, to: f7.to, ids: f7.ids, count: f7.count, bytes: f7.bytes, first: f7.first, last: f7.last } : { role: f7.role, from: f7.from, count: f7.count, first: f7.first, last: f7.last })
   );
-  s3.on("breaker", (b6) => breaker2(b6));
+  s3.on("breaker", (b6) => breaker2({ ...b6, session: s3.address }));
   await follow(true);
   forgotten = await hideList.read();
   forgottenJson = JSON.stringify(forgotten);

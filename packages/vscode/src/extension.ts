@@ -199,6 +199,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     },
     folders: () => localFolders(vscode.workspace.workspaceFolders),
     now,
+    meshTurn: (session) => client.request("mesh-turn", { session }),
   });
 
   const loadHistory = (): void => {

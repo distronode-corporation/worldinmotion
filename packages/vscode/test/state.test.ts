@@ -4,7 +4,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { clock } from "../src/display.ts";
-import { counterparts, toNotify, edges, groups, heldKey, MESSAGE_CAP, PAUSE_MS, RECEIPT_CAP, Store, TEXT_CHARS, timeline } from "../src/state.ts";
+import { breakerKey, counterparts, toNotify, edges, groups, heldKey, MESSAGE_CAP, PAUSE_MS, RECEIPT_CAP, Store, TEXT_CHARS, timeline } from "../src/state.ts";
 import { device, heldRow, hello, mesh, message, NOW, session } from "./helpers.ts";
 import type { WimEvent } from "../src/protocol.ts";
 
@@ -33,7 +33,7 @@ describe("Store: events", () => {
     expect(s.held.has(heldKey(heldRow("h1")))).toBe(true);
     s.apply({ type: "snapshot", at: NOW, devices: [], sessions: [], rooms: [], leases: [], held: [], breakers: [{ peer: "x@y", at: NOW }], joins: [], forgotten: [] });
     expect(s.devices.size + s.sessions.size + s.rooms.size + s.leases.size + s.held.size).toBe(0);
-    expect(s.breakers.has("x@y")).toBe(true);
+    expect(s.breakers.has(breakerKey({ peer: "x@y" }))).toBe(true);
   });
 
   it("updates and removes devices", () => {

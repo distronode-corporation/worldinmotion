@@ -2187,8 +2187,10 @@ export class MeshSession extends EventEmitter {
     const entry = { ...item.entry };
     // A session that keeps no message content does not fetch a file to disk either (and holds one without its key).
     if (file !== undefined) entry.savedTo = "key" in file && !this.redacting ? await this.fetchFile(item.id, file).catch((e: unknown) => `(not saved: ${(e as Error).message})`) : REDACTED_FILE;
-    // The same trust decision as a release applied on disk (offline.ts).
-    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...releasedFrame(this.config, item.device, entry, this.assigns(item.device, by)), ...directOf(entry) }, entry, written);
+    // The same trust decision as a release applied on disk (offline.ts). A quiet item's history
+    // entry says so too, so a UI that follows history never wakes the session for it.
+    const framed = releasedFrame(this.config, item.device, entry, this.assigns(item.device, by));
+    await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...directOf(entry) }, framed.quiet === true ? { ...entry, quiet: true } : entry, written);
   }
 
   /** `pause`: the breaker tripped on this item, which the person and (once) the agent are told. */

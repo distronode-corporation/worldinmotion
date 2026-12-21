@@ -42,6 +42,8 @@ export type MessageRow = {
   relayed?: true;
   derived?: true;
   unsolicited?: true;
+  /** Released by the person while its device was not trusted (2.2.0): it never starts a turn. */
+  quiet?: true;
   at: number;
   to?: string[];
 };
@@ -70,7 +72,8 @@ export type RoomRow = { name: string; members: string[] };
 export type LeaseRow = { name: string; holder: string; token: number; expires_at: number };
 export type BreakerReason = "peer" | "total" | "pingpong";
 /** `until`: when the pause ends, from a client that reports it (0.1.9); else it lapses after an hour. */
-export type BreakerRow = { peer: string; reason?: BreakerReason; at: number; until?: number };
+/** `session` (2.2.0): the local session the pause is in; a row without one, from an older client, covers every session. */
+export type BreakerRow = { peer: string; session?: string; reason?: BreakerReason; at: number; until?: number };
 /** `read` (2.0): the message was put in front of the recipient session's agent; advisory. */
 export type ReceiptStatus = "delivered" | "held" | "refused" | "expired" | "read";
 /** A device waiting to join (an admin device only): never its comparison code, which the person types. */
@@ -113,7 +116,7 @@ export type WimEvent =
   | { type: "held"; at: number; op: "add" | "remove"; item: HeldRow }
   | { type: "lease"; at: number; lease: LeaseRow }
   | { type: "lease-released"; at: number; name: string }
-  | { type: "breaker"; at: number; peer: string; state: "tripped" | "resumed"; reason?: BreakerReason; until?: number }
+  | { type: "breaker"; at: number; peer: string; session?: string; state: "tripped" | "resumed"; reason?: BreakerReason; until?: number }
   | { type: "join"; at: number; op: "add" | "remove"; request: JoinRow }
   | { type: "forgotten"; at: number; entries: ForgottenRow[] }
   | { type: "setup"; at: number; version: string; device?: DeviceRef }
@@ -241,6 +244,7 @@ export function messageRow(x: unknown): MessageRow {
     relayed: flag(o, "relayed"),
     derived: flag(o, "derived"),
     unsolicited: flag(o, "unsolicited"),
+    quiet: flag(o, "quiet"),
     at: num(o, "at"),
     to: opt(o, "to", strings),
   });
@@ -277,7 +281,7 @@ function leaseRow(x: unknown): LeaseRow {
 
 function breakerRow(x: unknown): BreakerRow {
   const o = obj(x, "breaker");
-  return compact<BreakerRow>({ peer: str(o, "peer"), reason: opt(o, "reason", (o, k) => oneOf(o, k, REASONS)), at: num(o, "at"), until: opt(o, "until", num) });
+  return compact<BreakerRow>({ peer: str(o, "peer"), session: opt(o, "session", str), reason: opt(o, "reason", (o, k) => oneOf(o, k, REASONS)), at: num(o, "at"), until: opt(o, "until", num) });
 }
 
 function joinRow(x: unknown): JoinRow {
@@ -357,6 +361,7 @@ function event(o: Obj, type: string, at: number): WimEvent | undefined {
         type,
         at,
         peer: str(o, "peer"),
+        session: opt(o, "session", str),
         state: oneOf(o, "state", ["tripped", "resumed"] as const),
         reason: opt(o, "reason", (o, k) => oneOf(o, k, REASONS)),
         until: opt(o, "until", num),
