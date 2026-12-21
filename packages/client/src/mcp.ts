@@ -672,8 +672,9 @@ export class WimMcp {
         // Returned to the model, peeked or not: a read (SPEC section 7).
         s.readByAgent(items.filter((i) => i.direct === true).map((i) => i.id));
         // Named each time: an agent whose session got a new address learns it here (issue #381).
-        // Before the first `ready` it is only the name asked for, which the relay may not give.
-        const self = s.link === undefined ? `${s.address} (not confirmed: this session has not reached the relay yet, which may give it another name)` : s.address;
+        // Until a relay first gave this session an address it is only the name asked for, which
+        // the relay may not give; one it gave stays this session's while it is offline.
+        const self = s.state.address === undefined ? `${s.address} (not confirmed: this session has not reached the relay yet, which may give it another name)` : s.address;
         return text(items.length === 0 ? `No unread items for ${self}.` : [`Unread items for ${self}:`, ...items.map(itemText)].join("\n\n"));
       }
       case "wait": {

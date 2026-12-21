@@ -297,6 +297,81 @@ describe("a reloaded panel takes back the session it renamed", () => {
     expect(await locked(b)).toBe(false);
   });
 
+  it("gives back the lock of a candidate whose second read fails", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const work = await scratch("proj");
+    const [, b] = await twoRenamed(devices[0]!, mesh, relay, work);
+    // Newest first: `b` is claimed, then the read under its lock fails.
+    const claim = SessionFiles.prototype.claim;
+    const load = SessionFiles.prototype.load;
+    let claimed = false;
+    vi.spyOn(SessionFiles.prototype, "claim").mockImplementation(async function (this: SessionFiles) {
+      const got = await claim.call(this);
+      if (this.sid === b.sid) claimed = got;
+      return got;
+    });
+    vi.spyOn(SessionFiles.prototype, "load").mockImplementation(async function (this: SessionFiles) {
+      if (this.sid === b.sid && claimed) throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
+      return load.call(this);
+    });
+    await expect(MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work }))).rejects.toThrow(/EIO/);
+    expect(claimed).toBe(true);
+    expect(await locked(b)).toBe(false);
+  });
+
+  it("does not write the stranded notice again when it failed after the spool took it", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const work = await scratch("proj");
+    await twoRenamed(devices[0]!, mesh, relay, work);
+    const notice = MeshSession.prototype.notice;
+    let failed = false;
+    vi.spyOn(MeshSession.prototype, "notice").mockImplementation(async function (this: MeshSession, ...args: Parameters<MeshSession["notice"]>) {
+      await notice.apply(this, args);
+      if (!failed && args[1].includes("resumed none")) {
+        failed = true;
+        throw new Error("EIO: i/o error, write");
+      }
+    });
+    const logs: string[] = [];
+    const fresh = await live(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work, log: (l) => void logs.push(l) });
+    await until(() => logs.includes("wim: notice: EIO: i/o error, write"));
+    const again = new Promise((resolve) => fresh.once("ready", resolve));
+    relay.dropAll();
+    await again;
+    // After any notice the reconnect began: the spool takes notices in order.
+    await fresh.notice(fresh.address, "marker");
+    expect((await fresh.spool.unread()).filter((i) => i.rendered.includes("resumed none"))).toHaveLength(1);
+  });
+
+  it("a stop waits for the stranded notice under way", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const work = await scratch("proj");
+    await twoRenamed(devices[0]!, mesh, relay, work);
+    const notice = MeshSession.prototype.notice;
+    let begun = false;
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    vi.spyOn(MeshSession.prototype, "notice").mockImplementation(async function (this: MeshSession, ...args: Parameters<MeshSession["notice"]>) {
+      if (args[1].includes("resumed none")) {
+        begun = true;
+        await gate;
+      }
+      return notice.apply(this, args);
+    });
+    const fresh = await openSession(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work });
+    await until(() => begun);
+    let stopped = false;
+    const stop = fresh.stop().then(() => void (stopped = true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(stopped).toBe(false);
+    go();
+    await stop;
+    expect((await fresh.spool.unread()).filter((i) => i.rendered.includes("resumed none"))).toHaveLength(1);
+  });
+
   it("names the stranded sessions before a name-N line, and writes that notice again when it failed", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);
@@ -342,5 +417,20 @@ describe("a reloaded panel takes back the session it renamed", () => {
     await server.start();
     const answer = await server.call("inbox", {}, undefined, async () => undefined);
     expect(answer.content[0]).toMatchObject({ text: "No unread items for proj@one (not confirmed: this session has not reached the relay yet, which may give it another name)." });
+  });
+
+  it("the inbox tool names an address the relay gave as confirmed while the session is offline", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const work = await scratch("proj");
+    const old = await openSession(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work });
+    await old.stop();
+    relay.down = true;
+    // The same-project rule gives it back, with the address the relay gave it.
+    const server = new WimMcp({ session: sessionOpts(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work }), channel: false, internalTools: false, version: "t" });
+    open.push({ stop: () => server.close() });
+    await server.start();
+    const answer = await server.call("inbox", {}, undefined, async () => undefined);
+    expect(answer.content[0]).toMatchObject({ text: "No unread items for proj@one." });
   });
 });

@@ -759,6 +759,8 @@ export class MeshSession extends EventEmitter {
   private claimTold = false;
   /** The claim notice under way, which `stop` waits for, so a one-off command does not exit before it. */
   private claimNoticing: Promise<void> = Promise.resolve();
+  /** The stranded notice under way (strandedNotice), which `stop` waits for, as for the claim notice. */
+  private strandedNoticing: Promise<void> = Promise.resolve();
   /** Whether this session was taken over by the same-project rule; its inherited leases are told once (checkLeases). */
   private projectTaken = false;
   /** The lease check of the last `ready` (checkLeases), which `stop` waits for. */
@@ -912,8 +914,12 @@ export class MeshSession extends EventEmitter {
             // One this process runs reads as its own lock, which a claim would take: it is live.
             if ((await files.holds()) || !(await files.claim())) continue;
             // Read again with the lock: a holder that stopped just before the claim wrote its last
-            // state (a later cursor, or `ended`) after the read above.
-            const saved = await files.load();
+            // state (a later cursor, or `ended`) after the read above. Not yet in `offline`, so a
+            // read that fails gives this lock back itself.
+            const saved = await files.load().catch(async (e: unknown) => {
+              await files.release();
+              throw e;
+            });
             if (matches(saved)) offline.push({ files, saved });
             else await files.release();
           }
@@ -1140,8 +1146,9 @@ export class MeshSession extends EventEmitter {
     // A ready under way runs to its end first: it starts the card, claim notice and lease check
     // awaited below. One that fails has nothing for them to wait on (the connection logs it).
     await this.readying.catch(ignore);
-    // A claim notice under way is written before the connection goes.
+    // A claim or stranded notice under way is written before the connection goes.
     await this.claimNoticing;
+    await this.strandedNoticing;
     await this.leaseChecking;
     await this.carding;
     clearInterval(this.ticker);
@@ -1254,12 +1261,17 @@ export class MeshSession extends EventEmitter {
     }
   }
 
-  /** Writes the stranded notice once (strandedLine); one not written is tried again at the next `ready`. */
+  /**
+   * Writes the stranded notice once (strandedLine); one not in the spool is tried again at the next
+   * `ready`. One the spool took is not, whatever failed after it, or a reconnect told it twice.
+   */
   private strandedNotice(): void {
     const left = this.stranded;
     this.stranded = [];
-    void this.notice(this.address, strandedLine(this.address, this.o.name, left)).catch((e: unknown) => {
-      this.stranded = left;
+    let written = false;
+    const wrote = async (): Promise<void> => void (written = true);
+    this.strandedNoticing = this.notice(this.address, strandedLine(this.address, this.o.name, left), undefined, undefined, false, wrote).catch((e: unknown) => {
+      if (!written) this.stranded = left;
       this.log(`wim: notice: ${(e as Error).message}`);
     });
   }
@@ -2407,14 +2419,15 @@ export class MeshSession extends EventEmitter {
 
   /**
    * A notice for the agent or the person, written to the spool like any item. `forPerson`: only
-   * the person can act on it (restart this session).
+   * the person can act on it (restart this session). `afterWrite`: as for deliver.
    */
-  async notice(from: string, line: string, held?: number, heldBy?: string, forPerson = false): Promise<void> {
+  async notice(from: string, line: string, held?: number, heldBy?: string, forPerson = false, afterWrite?: () => Promise<void>): Promise<void> {
     // Quiet always: only an idle notice this session armed may start a turn (watchNotice).
     const item = { kind: "notice" as const, from, device: "", id: ulid(this.now()), at: this.now(), rendered: noticeText(line), quiet: true as const };
     await this.deliver(
       { ...item, ...(held === undefined ? {} : { held }), ...(heldBy === undefined ? {} : { heldBy }), ...(forPerson ? { forPerson: true as const } : {}) },
       undefined,
+      afterWrite,
     );
   }
 

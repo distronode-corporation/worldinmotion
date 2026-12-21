@@ -109517,6 +109517,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   claimTold = false;
   /** The claim notice under way, which `stop` waits for, so a one-off command does not exit before it. */
   claimNoticing = Promise.resolve();
+  /** The stranded notice under way (strandedNotice), which `stop` waits for, as for the claim notice. */
+  strandedNoticing = Promise.resolve();
   /** Whether this session was taken over by the same-project rule; its inherited leases are told once (checkLeases). */
   projectTaken = false;
   /** The lease check of the last `ready` (checkLeases), which `stop` waits for. */
@@ -109652,7 +109654,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
             const files = new SessionFiles(o3.mesh, sid, o3.env);
             if (!matches2(await files.load())) continue;
             if (await files.holds() || !await files.claim()) continue;
-            const saved = await files.load();
+            const saved = await files.load().catch(async (e6) => {
+              await files.release();
+              throw e6;
+            });
             if (matches2(saved)) offline.push({ files, saved });
             else await files.release();
           }
@@ -109853,6 +109858,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.stopped = true;
     await this.readying.catch(ignore);
     await this.claimNoticing;
+    await this.strandedNoticing;
     await this.leaseChecking;
     await this.carding;
     clearInterval(this.ticker);
@@ -109942,12 +109948,17 @@ var MeshSession = class _MeshSession extends EventEmitter {
       this.unsentArms.add(of);
     }
   }
-  /** Writes the stranded notice once (strandedLine); one not written is tried again at the next `ready`. */
+  /**
+   * Writes the stranded notice once (strandedLine); one not in the spool is tried again at the next
+   * `ready`. One the spool took is not, whatever failed after it, or a reconnect told it twice.
+   */
   strandedNotice() {
     const left = this.stranded;
     this.stranded = [];
-    void this.notice(this.address, strandedLine(this.address, this.o.name, left)).catch((e6) => {
-      this.stranded = left;
+    let written2 = false;
+    const wrote = async () => void (written2 = true);
+    this.strandedNoticing = this.notice(this.address, strandedLine(this.address, this.o.name, left), void 0, void 0, false, wrote).catch((e6) => {
+      if (!written2) this.stranded = left;
       this.log(`wim: notice: ${e6.message}`);
     });
   }
@@ -110926,13 +110937,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /**
    * A notice for the agent or the person, written to the spool like any item. `forPerson`: only
-   * the person can act on it (restart this session).
+   * the person can act on it (restart this session). `afterWrite`: as for deliver.
    */
-  async notice(from, line, held2, heldBy, forPerson = false) {
+  async notice(from, line, held2, heldBy, forPerson = false, afterWrite) {
     const item = { kind: "notice", from, device: "", id: ulid3(this.now()), at: this.now(), rendered: noticeText(line), quiet: true };
     await this.deliver(
       { ...item, ...held2 === void 0 ? {} : { held: held2 }, ...heldBy === void 0 ? {} : { heldBy }, ...forPerson ? { forPerson: true } : {} },
-      void 0
+      void 0,
+      afterWrite
     );
   }
   /**
@@ -146575,7 +146587,7 @@ var WimMcp = class {
       case "inbox": {
         const items = await s3.inbox(a5.peek === true);
         s3.readByAgent(items.filter((i6) => i6.direct === true).map((i6) => i6.id));
-        const self2 = s3.link === void 0 ? `${s3.address} (not confirmed: this session has not reached the relay yet, which may give it another name)` : s3.address;
+        const self2 = s3.state.address === void 0 ? `${s3.address} (not confirmed: this session has not reached the relay yet, which may give it another name)` : s3.address;
         return text(items.length === 0 ? `No unread items for ${self2}.` : [`Unread items for ${self2}:`, ...items.map(itemText)].join("\n\n"));
       }
       case "wait": {
