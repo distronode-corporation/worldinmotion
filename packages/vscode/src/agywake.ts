@@ -1,0 +1,226 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// Experimental: wakes an open Google Antigravity ("agy") chat panel when a message its wim session
+// would take arrives. The panel's session is the `wim mcp` server Antigravity started, which waits
+// for a turn: its turn-end hook wakes it only at the end of a turn, so an idle panel never sees a
+// message until the person types. This starts a new conversation in the panel, adds the client's
+// fixed wake line (`wakeText`, packages/client/src/wake.ts) to its composer and sends it, so the
+// agent calls its inbox tool and reads the message there, framed by the client.
+//
+// Nothing a peer wrote or chose reaches the composer: the line holds only a count, as the hook's
+// does (SECURITY-MODEL section 7.1). And only what the client delivered wakes the panel: a message
+// event is a line of the session's history, which the client writes only once it delivered the
+// item, never for one it holds (section 7.2). The client's wake rule (wakeKind) is applied on top:
+// relayed text never starts a turn, and neither does an item from a device the person does not
+// trust (one the person approved by hand), or from a peer the loop breaker paused. The trust is
+// the client's: the policy its device rows carry. No `vscode` import: the caller hands in the parts of the API it uses.
+//
+// Antigravity's commands are internal (not in its manifest) and an update can rename them, so
+// each run looks them up first and refuses, calling none, when any is missing. Its composer may
+// hold the person's draft, which `addContext` appends to and `triggerSend` would send; no command
+// reads the draft, so a wake always starts a new conversation first.
+
+import { notice, oneLine } from "./display.ts";
+import type { MessageRow, SessionRow } from "./protocol.ts";
+import { heldKey, type Store } from "./state.ts";
+
+export const AGY_NEW_CONVERSATION = "antigravity.startNewConversation";
+export const AGY_ADD_CONTEXT = "antigravity.addContext";
+export const AGY_TRIGGER_SEND = "antigravity.triggerSend";
+/** Every command a wake runs, in the order it runs them. */
+export const AGY_COMMANDS = [AGY_NEW_CONVERSATION, AGY_ADD_CONTEXT, AGY_TRIGGER_SEND] as const;
+
+/** The session kinds an Antigravity `wim mcp` reports (`wim agent install agy` sets `antigravity`). */
+export const AGY_KINDS: readonly string[] = ["antigravity", "agy"];
+
+/** What worldinmotion: Test Agy Wake sends. */
+export const TEST_PROMPT = "Reply with the word WAKE-OK and nothing else.";
+/**
+ * A message older than this when its event comes is not a new arrival: the client reads a history
+ * file it sees first from its beginning, which replays what that session took long ago.
+ */
+export const FRESH_MS = 2 * 60_000;
+/** Messages that arrive this close together are woken for once. */
+export const GATHER_MS = 1500;
+/** How many woken message ids are remembered, so a replayed event never wakes twice. */
+const SEEN_MAX = 500;
+
+/** The client's wake line (wakeText in packages/client/src/wake.ts; a test holds the two equal). */
+export function wakeText(messages: number): string {
+  const one = messages === 1;
+  return `${messages} ${one ? "message from another AI session" : "messages from other AI sessions"} ${one ? "is" : "are"} waiting in worldinmotion. Call the worldinmotion inbox tool to read ${one ? "it" : "them"}.`;
+}
+
+/** The parts of `vscode.commands` a wake uses. */
+export type Commands = {
+  getCommands(filterInternal?: boolean): Thenable<string[]>;
+  executeCommand(id: string, ...args: unknown[]): Thenable<unknown>;
+};
+
+/** The parts of `vscode.window` a wake uses. */
+export type Window = {
+  showInformationMessage(message: string): Thenable<unknown>;
+  showErrorMessage(message: string): Thenable<unknown>;
+};
+
+export type AgyWakeSettings = { enabled: boolean; session: string };
+
+/** The settings as stored; a hand-edited value of the wrong type counts as unset. */
+export function agyWakeSettings(get: (key: string) => unknown): AgyWakeSettings {
+  const enabled = get("experimental.agyWake");
+  const session = get("experimental.agyWakeSession");
+  return { enabled: enabled === true, session: typeof session === "string" ? session.trim() : "" };
+}
+
+/** Antigravity's commands that are missing in this window, in run order; empty when all are there. */
+export async function missingCommands(commands: Commands): Promise<string[]> {
+  const have = new Set(await commands.getCommands(true));
+  return AGY_COMMANDS.filter((id) => !have.has(id));
+}
+
+/** The paths of the window's folders on this machine's disk (a remote folder's cards name another machine's paths). */
+export function localFolders(folders: readonly { uri: { scheme: string; fsPath: string } }[] | undefined): string[] {
+  return (folders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath);
+}
+
+/** Whether `cwd` is `folder` or inside it. */
+function within(cwd: string, folder: string): boolean {
+  const base = folder.replace(/[\\/]+$/, "");
+  return cwd === base || cwd.startsWith(`${base}/`) || cwd.startsWith(`${base}\\`);
+}
+
+/**
+ * The agy panel's session on this device: the one the setting names (an address, or a name on this
+ * device), else the one live Antigravity session whose working directory is in a folder of this
+ * window. Undefined when there is none, or more than one could be meant.
+ */
+export function agySession(store: Store, setting: string, folders: readonly string[]): SessionRow | undefined {
+  const local = [...store.sessions.values()].filter((s) => s.local);
+  if (setting !== "") {
+    const address = setting.includes("@") ? setting : `${setting}@${store.hello?.device.name ?? ""}`;
+    return local.find((s) => s.address === address);
+  }
+  const found = local.filter((s) => AGY_KINDS.includes(s.kind) && s.status !== "offline" && s.card?.cwd !== undefined && folders.some((f) => within(s.card!.cwd!, f)));
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/**
+ * Why `m` does not wake `target`, or undefined when it does: the client delivered it (it is in the
+ * session's history, and not held) and the client's wake rule counts it.
+ */
+export function whyNotWoken(store: Store, m: MessageRow, target: SessionRow, now: number): string | undefined {
+  if (m.dir !== "in" || m.session !== target.address) return "not a message to the agy session";
+  // Every kind a message event carries (msg, task, result, file: protocol.ts) is one the wake rule counts.
+  if (m.relayed === true) return "relayed text never starts a turn";
+  if (now - m.at > FRESH_MS) return "not a new arrival";
+  if (store.held.has(heldKey(m))) return "held for the person";
+  const device = [...store.devices.values()].find((d) => d.id === m.device);
+  if (device === undefined || (device.policy !== "deliver" && device.policy !== "deliver-relayed")) return "its device is not one the person trusts";
+  if (store.pause(m.peer, now) !== undefined) return "the loop breaker paused its sender";
+  if (target.status === "busy") return "the session is in a turn, whose end wakes it";
+  return undefined;
+}
+
+export type AgyWakeDeps = {
+  commands: Commands;
+  window: Window;
+  log: (line: string) => void;
+  setTimeout: (fn: () => void, ms: number) => unknown;
+};
+
+/** Says each step of a run: in a message for the test command, in the log for a wake. */
+type Say = (line: string) => void;
+
+/**
+ * Runs the wake in the panel: checks Antigravity's commands, starts a new conversation, adds
+ * `text` and sends it. True when every step ran; on a failure, says it as an error and stops.
+ */
+export async function runWake(deps: AgyWakeDeps, text: string, say: Say): Promise<boolean> {
+  const failed = (what: string): false => {
+    deps.log(`agy wake: ${what}`);
+    void deps.window.showErrorMessage(notice(`worldinmotion: agy wake: ${what}`));
+    return false;
+  };
+  let missing: string[];
+  try {
+    missing = await missingCommands(deps.commands);
+  } catch (e) {
+    return failed(`could not list VS Code's commands: ${oneLine((e as Error).message, 200)}`);
+  }
+  if (missing.length > 0) return failed(`Antigravity's chat commands are not in this window (missing ${missing.join(", ")}), so nothing was sent. This needs Antigravity with its agent panel.`);
+  say("Antigravity's chat commands found.");
+  const steps: [id: string, args: unknown[], done: string][] = [
+    [AGY_NEW_CONVERSATION, [], "a new conversation started."],
+    [AGY_ADD_CONTEXT, [text], "the prompt was added."],
+    [AGY_TRIGGER_SEND, [], "the prompt was sent."],
+  ];
+  for (const [id, args, done] of steps) {
+    try {
+      await deps.commands.executeCommand(id, ...args);
+    } catch (e) {
+      return failed(`${id} failed: ${oneLine((e as Error).message, 200)}`);
+    }
+    say(done.charAt(0).toUpperCase() + done.slice(1));
+  }
+  return true;
+}
+
+/** Wakes the panel for what arrives: gathered, one run at a time, each message at most once. */
+export class AgyWaker {
+  private readonly deps: AgyWakeDeps;
+  private readonly seen = new Set<string>();
+  private pending = 0;
+  private timer: unknown;
+  private running = false;
+  private stopped = false;
+
+  constructor(deps: AgyWakeDeps) {
+    this.deps = deps;
+  }
+
+  /** An event's message, for the panel's session as `settings` and `folders` find it. */
+  arrived(store: Store, m: MessageRow, settings: AgyWakeSettings, folders: readonly string[], now: number): void {
+    if (!settings.enabled || m.dir !== "in") return;
+    const target = agySession(store, settings.session, folders);
+    if (target === undefined) {
+      // Said only for a message to an Antigravity session, so other sessions' traffic logs nothing.
+      if (AGY_KINDS.includes(store.sessions.get(m.session)?.kind ?? "")) this.deps.log(`agy wake: ${m.id} to ${m.session} wakes nothing: ${settings.session === "" ? "not exactly one live Antigravity session in this window's folders" : `the setting names ${settings.session}`}`);
+      return;
+    }
+    if (m.session !== target.address) return;
+    const key = heldKey(m);
+    if (this.seen.has(key)) return;
+    const why = whyNotWoken(store, m, target, now);
+    if (why !== undefined) return this.deps.log(`agy wake: ${m.id} to ${target.address} does not wake the panel: ${why}`);
+    this.seen.add(key);
+    if (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value!);
+    this.pending += 1;
+    this.timer ??= this.deps.setTimeout(() => this.flush(), GATHER_MS);
+  }
+
+  /** The extension is going away: a gathered wake does not run. */
+  stop(): void {
+    this.stopped = true;
+  }
+
+  private flush(): void {
+    this.timer = undefined;
+    if (this.stopped) return;
+    // One run at a time: what arrives meanwhile is gathered for the next one.
+    if (this.running) return void (this.timer = this.deps.setTimeout(() => this.flush(), GATHER_MS));
+    const n = this.pending;
+    this.pending = 0;
+    this.running = true;
+    this.deps.log(`agy wake: waking the panel for ${n} message${n === 1 ? "" : "s"}`);
+    void runWake(this.deps, wakeText(n), (line) => this.deps.log(`agy wake: ${line}`)).finally(() => {
+      this.running = false;
+    });
+  }
+
+  /** worldinmotion: Test Agy Wake: the same run with a fixed prompt, each step said in a message. */
+  test(): Promise<boolean> {
+    return runWake(this.deps, TEST_PROMPT, (line) => void this.deps.window.showInformationMessage(`worldinmotion: agy wake test: ${line}`));
+  }
+}

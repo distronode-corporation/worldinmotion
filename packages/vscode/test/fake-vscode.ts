@@ -530,6 +530,10 @@ export const commands = {
     fake.state.commands.set(id, fn);
     return { dispose: () => fake.state.commands.delete(id) };
   },
+  /** Like the real API: every registered command's id (the built-in ones this fake knows are not listed). */
+  getCommands(_filterInternal?: boolean): Promise<string[]> {
+    return Promise.resolve([...fake.state.commands.keys()]);
+  },
   async executeCommand(id: string, ...args: unknown[]): Promise<unknown> {
     fake.state.executed.push({ id, args });
     if (id === "setContext") return void fake.state.context.set(args[0] as string, args[1]);

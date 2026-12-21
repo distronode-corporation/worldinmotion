@@ -8,6 +8,7 @@
 import * as vscode from "vscode";
 import * as actions from "./actions.ts";
 import { VIEW_ID, ActivityView } from "./activity/view.ts";
+import { AgyWaker, agyWakeSettings, localFolders } from "./agywake.ts";
 import { notice, oneLine } from "./display.ts";
 import { homedir } from "node:os";
 import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, nightWatchCommand, nightWatchTerminal, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn, type TerminalSpec } from "./process.ts";
@@ -185,6 +186,13 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     });
   };
 
+  /** Experimental: wakes an Antigravity chat panel for what its session takes (agywake.ts). */
+  const agy = new AgyWaker({ commands: vscode.commands, window: vscode.window, log, setTimeout: (fn, ms) => setTimeout(fn, ms) });
+  const agyArrived = (m: MessageRow): void => {
+    const c = vscode.workspace.getConfiguration("worldinmotion");
+    agy.arrived(store, m, agyWakeSettings((key) => c.get<unknown>(key)), localFolders(vscode.workspace.workspaceFolders), now());
+  };
+
   const loadHistory = (): void => {
     client
       .request("history", { limit: HISTORY_ON_START })
@@ -242,6 +250,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       if (ev.type === "message") {
         threads.messageArrived(ev.message);
         seenOnArrival(ev.message);
+        agyArrived(ev.message);
       }
       const s = settings();
       const m = toNotify(store, ev, s.notifyForClaudeTabs);
@@ -445,6 +454,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     command("worldinmotion.crashReportsOn", () => crashReports(true)),
     command("worldinmotion.crashReportsOff", () => crashReports(false)),
     command("worldinmotion.runSelfTest", selfTest),
+    command("worldinmotion.testAgyWake", () => agy.test()),
     nightOut,
     nightTree,
     night,
@@ -482,6 +492,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     {
       dispose: () => {
         selfTestOut?.dispose();
+        agy.stop();
         proc!.stop();
         stopStore();
         clearInterval(tick);

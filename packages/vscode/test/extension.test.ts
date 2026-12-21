@@ -508,6 +508,35 @@ describe("activate", () => {
     expect(fake.state.messages.filter((m) => m.message.includes("to reviewer@laptop"))).toHaveLength(0);
   });
 
+  it("wakes an Antigravity panel in this window's folder for a message its session takes, only when asked to", async () => {
+    const sent: unknown[][] = [];
+    for (const id of ["antigravity.startNewConversation", "antigravity.addContext", "antigravity.triggerSend"]) fake.state.commands.set(id, (...args: unknown[]) => void sent.push([id, ...args]));
+    fake.state.workspaceFolders = [{ uri: Uri.file(dir), name: "work", index: 0 }];
+    vi.stubEnv("WIM_FAKE_SCENARIO", "agy-message");
+    // Off by default: the message arrives and nothing is driven.
+    const quiet = start();
+    await waitFor(() => expect(quiet.api!.store.messages.some((m) => m.text === "for the agy panel")).toBe(true));
+    stop();
+    expect(sent).toEqual([]);
+    fake.setConfig("worldinmotion.experimental.agyWake", true);
+    start();
+    await waitFor(() => expect(sent.map((s) => s[0])).toEqual(["antigravity.startNewConversation", "antigravity.addContext", "antigravity.triggerSend"]));
+    expect(sent[1]![1]).toBe("1 message from another AI session is waiting in worldinmotion. Call the worldinmotion inbox tool to read it.");
+    expect(fake.state.output).toContain("agy wake: waking the panel for 1 message");
+  });
+
+  it("tests the agy wake on command, and says when Antigravity's commands are missing", async () => {
+    start();
+    await fake.run("worldinmotion.testAgyWake");
+    expect(fake.state.messages.map((m) => [m.level, m.message])).toEqual([["error", expect.stringContaining("missing antigravity.startNewConversation, antigravity.addContext, antigravity.triggerSend")]]);
+    const sent: unknown[][] = [];
+    for (const id of ["antigravity.startNewConversation", "antigravity.addContext", "antigravity.triggerSend"]) fake.state.commands.set(id, (...args: unknown[]) => void sent.push([id, ...args]));
+    fake.state.messages.length = 0;
+    await fake.run("worldinmotion.testAgyWake");
+    expect(sent).toEqual([["antigravity.startNewConversation"], ["antigravity.addContext", "Reply with the word WAKE-OK and nothing else."], ["antigravity.triggerSend"]]);
+    expect(fake.state.messages.map((m) => m.level)).toEqual(["info", "info", "info", "info"]);
+  });
+
   it("joins a mesh in setup mode, asks about trust once in it, and adds a device by its code", async () => {
     vi.stubEnv("WIM_FAKE_SCENARIO", "setup");
     const { api } = start();

@@ -2,7 +2,7 @@
   "name": "worldinmotion",
   "displayName": "worldinmotion",
   "description": "See and act on your worldinmotion mesh from VS Code: devices, sessions, rooms, leases, held messages and live activity",
-  "version": "2.1.0",
+  "version": "2.1.1-dev.agywake.1",
   "publisher": "distronode",
   "icon": "media/marketplace-icon.png",
   "galleryBanner": {
@@ -293,6 +293,11 @@
       {
         "command": "worldinmotion.runSelfTest",
         "title": "Run Self-Test",
+        "category": "worldinmotion"
+      },
+      {
+        "command": "worldinmotion.testAgyWake",
+        "title": "Test Agy Wake (experimental)",
         "category": "worldinmotion"
       },
       {
@@ -760,6 +765,18 @@
           "minimum": 0,
           "scope": "machine",
           "description": "The Mesh view lists each device's offline sessions under a collapsed Offline row, and leaves out an offline session not seen for more than this many days. 0 lists every one. Nothing is deleted: Open Thread still shows a hidden session's history."
+        },
+        "worldinmotion.experimental.agyWake": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Experimental, off by default. In Google Antigravity: when a message the agy panel's wim session takes arrives while the panel is idle, start a new conversation in the panel and send it a fixed line asking it to read its worldinmotion inbox. The line names no sender and holds no text from the message. Never for a held message, relayed text, or a message from a device you do not trust. worldinmotion: Test Agy Wake (experimental) checks that the panel can be driven."
+        },
+        "worldinmotion.experimental.agyWakeSession": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "The agy panel's wim session for worldinmotion.experimental.agyWake: its address (<name>@<device>) or its name on this device. Empty: the one live Antigravity session (kind antigravity or agy) whose working directory is in a folder of this window; with none, or more than one, nothing is woken."
         },
         "worldinmotion.nightWatch.configPath": {
           "type": "string",
