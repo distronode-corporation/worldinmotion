@@ -177,7 +177,7 @@ describe("a run", () => {
   it("starts a new conversation, then adds the text, then sends it, saying each step", async () => {
     const f = fakeDeps();
     const said: string[] = [];
-    expect(await runWake(f.deps, "hello", (l) => void said.push(l))).toBe(true);
+    expect(await runWake(f.deps, "hello", (l) => void said.push(l))).toBe("sent");
     expect(f.ran()).toEqual([
       { id: AGY_NEW_CONVERSATION, args: [] },
       { id: AGY_ADD_CONTEXT, args: ["hello"] },
@@ -190,7 +190,7 @@ describe("a run", () => {
   for (const have of [[AGY_NEW_CONVERSATION, AGY_TRIGGER_SEND], [AGY_NEW_CONVERSATION, AGY_ADD_CONTEXT], [AGY_ADD_CONTEXT, AGY_TRIGGER_SEND]]) {
     it(`refuses, calling none of them, without ${AGY_COMMANDS.find((c) => !have.includes(c))}`, async () => {
       const f = fakeDeps({ have });
-      expect(await runWake(f.deps, "hello", () => undefined)).toBe(false);
+      expect(await runWake(f.deps, "hello", () => undefined)).toBe("none");
       expect(f.ran()).toEqual([]);
       expect(f.messages).toHaveLength(1);
       expect(f.messages[0]!.level).toBe("error");
@@ -201,18 +201,18 @@ describe("a run", () => {
 
   it("says why when VS Code cannot list its commands, and calls none", async () => {
     const f = fakeDeps({ listFails: true });
-    expect(await runWake(f.deps, "hello", () => undefined)).toBe(false);
+    expect(await runWake(f.deps, "hello", () => undefined)).toBe("none");
     expect(f.ran()).toEqual([]);
     expect(f.messages).toEqual([{ level: "error", text: "worldinmotion: agy wake: could not list VS Code's commands: no list" }]);
   });
 
   it("stops at the first step that fails: no text is added to a conversation that did not start, and nothing is sent", async () => {
     const f = fakeDeps({ failing: AGY_NEW_CONVERSATION });
-    expect(await runWake(f.deps, "hello", () => undefined)).toBe(false);
+    expect(await runWake(f.deps, "hello", () => undefined)).toBe("failed");
     expect(f.ran().map((c) => c.id)).toEqual([AGY_NEW_CONVERSATION]);
     expect(f.messages).toEqual([{ level: "error", text: `worldinmotion: agy wake: ${AGY_NEW_CONVERSATION} failed: ${AGY_NEW_CONVERSATION} broke` }]);
     const g = fakeDeps({ failing: AGY_ADD_CONTEXT });
-    expect(await runWake(g.deps, "hello", () => undefined)).toBe(false);
+    expect(await runWake(g.deps, "hello", () => undefined)).toBe("failed");
     expect(g.ran().map((c) => c.id)).toEqual([AGY_NEW_CONVERSATION, AGY_ADD_CONTEXT]);
   });
 });
@@ -401,6 +401,78 @@ describe("the waker", () => {
     await flush();
     await f.tick();
     expect(f.ran().filter((c) => c.id === AGY_NEW_CONVERSATION)).toHaveLength(2);
+  });
+
+  it("runs the test command and the wakes one at a time, in either order", async () => {
+    const f = fakeDeps();
+    let release!: () => void;
+    let gate = new Promise<void>((r) => (release = r));
+    const direct = f.deps.commands.executeCommand;
+    // Each send waits for the gate, so a run is held in its last step until the test opens it.
+    f.deps.commands.executeCommand = (id, ...args) => (id === AGY_TRIGGER_SEND ? gate.then(() => direct(id, ...args)) : direct(id, ...args));
+    const w = wakerOf(f, agyMesh());
+    const sent = () => f.ran().filter((c) => c.id === AGY_ADD_CONTEXT).map((c) => c.args[0]);
+    // A wake is sending: the test command waits for it, and a second test waits for the first.
+    w.arrived(toAgy("m1"));
+    await f.tick();
+    const first = w.test();
+    const second = w.test();
+    await flush();
+    expect(sent()).toEqual([wakeText(1)]);
+    let open = release;
+    gate = new Promise<void>((r) => (release = r));
+    open();
+    await flush();
+    expect(sent()).toEqual([wakeText(1), TEST_PROMPT]);
+    // The first test is sending: what arrives now waits for both tests.
+    w.arrived(toAgy("m2"));
+    await f.tick();
+    expect(sent()).toEqual([wakeText(1), TEST_PROMPT]);
+    expect(f.timers.map((t) => t.ms)).toEqual([GATHER_MS]);
+    open = release;
+    gate = Promise.resolve();
+    open();
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(sent()).toEqual([wakeText(1), TEST_PROMPT, TEST_PROMPT]);
+    await f.tick();
+    expect(sent()).toEqual([wakeText(1), TEST_PROMPT, TEST_PROMPT, wakeText(1)]);
+  });
+
+  it("starts the next run after one that threw", async () => {
+    const f = fakeDeps();
+    const w = wakerOf(f, agyMesh());
+    f.deps.window.showInformationMessage = () => {
+      throw new Error("no window");
+    };
+    // Saying its first step threw, so the test command ran none of Antigravity's commands.
+    await expect(w.test()).rejects.toThrow("no window");
+    expect(f.ran()).toEqual([]);
+    w.arrived(toAgy("m1"));
+    await f.tick();
+    expect(f.ran().filter((c) => c.id === AGY_ADD_CONTEXT).map((c) => c.args)).toEqual([[wakeText(1)]]);
+  });
+
+  it("forgets a message whose wake called no command, and remembers one whose wake started", async () => {
+    // Antigravity's commands are not there yet: nothing ran, so the message may wake once they are.
+    const have: string[] = [];
+    const f = fakeDeps({ have });
+    const w = wakerOf(f, agyMesh());
+    w.arrived(toAgy("m1"));
+    await f.tick();
+    expect(f.ran()).toEqual([]);
+    have.push(...AGY_COMMANDS);
+    w.arrived(toAgy("m1"));
+    await f.tick();
+    expect(f.ran().filter((c) => c.id === AGY_ADD_CONTEXT).map((c) => c.args)).toEqual([[wakeText(1)]]);
+    // A step failed after the conversation started: a replay would start another, so it does not wake.
+    const g = fakeDeps({ failing: AGY_ADD_CONTEXT });
+    const v = wakerOf(g, agyMesh());
+    v.arrived(toAgy("m2"));
+    await g.tick();
+    expect(g.ran().map((c) => c.id)).toEqual([AGY_NEW_CONVERSATION, AGY_ADD_CONTEXT]);
+    v.arrived(toAgy("m2"));
+    expect(g.timers).toEqual([]);
   });
 
   it("runs nothing gathered once stopped", async () => {

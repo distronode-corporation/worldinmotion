@@ -136,22 +136,28 @@ export type AgyWakeDeps = {
 type Say = (line: string) => void;
 
 /**
- * Runs the wake in the panel: checks Antigravity's commands, starts a new conversation, adds
- * `text` and sends it. True when every step ran; on a failure, says it as an error and stops.
+ * How a run ended: every step ran (`sent`), it stopped before calling any of Antigravity's
+ * commands (`none`), or one of them failed after the run had started (`failed`).
  */
-export async function runWake(deps: AgyWakeDeps, text: string, say: Say): Promise<boolean> {
-  const failed = (what: string): false => {
+export type WakeRun = "sent" | "none" | "failed";
+
+/**
+ * Runs the wake in the panel: checks Antigravity's commands, starts a new conversation, adds
+ * `text` and sends it. On a failure, says it as an error and stops.
+ */
+export async function runWake(deps: AgyWakeDeps, text: string, say: Say): Promise<WakeRun> {
+  const failed = <R extends WakeRun>(what: string, run: R): R => {
     deps.log(`agy wake: ${what}`);
     void deps.window.showErrorMessage(notice(`worldinmotion: agy wake: ${what}`));
-    return false;
+    return run;
   };
   let missing: string[];
   try {
     missing = await missingCommands(deps.commands);
   } catch (e) {
-    return failed(`could not list VS Code's commands: ${oneLine((e as Error).message, 200)}`);
+    return failed(`could not list VS Code's commands: ${oneLine((e as Error).message, 200)}`, "none");
   }
-  if (missing.length > 0) return failed(`Antigravity's chat commands are not in this window (missing ${missing.join(", ")}), so nothing was sent. This needs Antigravity with its agent panel.`);
+  if (missing.length > 0) return failed(`Antigravity's chat commands are not in this window (missing ${missing.join(", ")}), so nothing was sent. This needs Antigravity with its agent panel.`, "none");
   say("Antigravity's chat commands found.");
   const steps: [id: string, args: unknown[], done: string][] = [
     [AGY_NEW_CONVERSATION, [], "a new conversation started."],
@@ -162,11 +168,11 @@ export async function runWake(deps: AgyWakeDeps, text: string, say: Say): Promis
     try {
       await deps.commands.executeCommand(id, ...args);
     } catch (e) {
-      return failed(`${id} failed: ${oneLine((e as Error).message, 200)}`);
+      return failed(`${id} failed: ${oneLine((e as Error).message, 200)}`, "failed");
     }
     say(done.charAt(0).toUpperCase() + done.slice(1));
   }
-  return true;
+  return "sent";
 }
 
 /** What a waker reads each time it decides: the store, the setting, the window's folders and the clock. */
@@ -178,7 +184,8 @@ export type WakerDeps = AgyWakeDeps & {
 };
 
 /**
- * Wakes the panel for what arrives: gathered, one run at a time, each message at most once. Each
+ * Wakes the panel for what arrives: gathered, one run at a time (the test command's included),
+ * each message at most once, unless its run called none of Antigravity's commands. Each
  * message is judged when it arrives, to log why one does not wake, and again just before the run,
  * since the setting, the folders, the device's trust, a pause or the session's turn can change
  * while it waits. Before the events process's first snapshot the store holds no sessions or
@@ -189,7 +196,10 @@ export class AgyWaker {
   private readonly seen = new Set<string>();
   private pending: MessageRow[] = [];
   private timer: unknown;
-  private running = false;
+  /** Runs (wakes and the test command's) going or waiting their turn. */
+  private runs = 0;
+  /** The runs in order: each starts once the one before it ended. */
+  private queue: Promise<unknown> = Promise.resolve();
   private stopped = false;
 
   constructor(deps: WakerDeps) {
@@ -225,7 +235,7 @@ export class AgyWaker {
     this.timer = undefined;
     if (this.stopped) return;
     // One run at a time, and none before the first snapshot: what is gathered waits for the next pass.
-    if (this.running || (!this.deps.store.synced && this.pending.some((m) => this.deps.now() - m.at <= FRESH_MS))) return void (this.timer = this.deps.setTimeout(() => this.flush(), GATHER_MS));
+    if (this.runs > 0 || (!this.deps.store.synced && this.pending.some((m) => this.deps.now() - m.at <= FRESH_MS))) return void (this.timer = this.deps.setTimeout(() => this.flush(), GATHER_MS));
     const { store } = this.deps;
     const on = this.deps.on();
     const target = on ? agySession(store, this.deps.folders()) : undefined;
@@ -241,15 +251,28 @@ export class AgyWaker {
     for (const m of wake) this.seen.add(heldKey(m));
     while (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value!);
     const n = wake.length;
-    this.running = true;
     this.deps.log(`agy wake: waking the panel for ${n} message${n === 1 ? "" : "s"}`);
-    void runWake(this.deps, wakeText(n), (line) => this.deps.log(`agy wake: ${line}`)).finally(() => {
-      this.running = false;
+    void this.exclusive(() => runWake(this.deps, wakeText(n), (line) => this.deps.log(`agy wake: ${line}`))).then((run) => {
+      // A run that called no command woke nothing, so a replay may still wake. Once one ran, a
+      // replay would start another conversation, so the ids stay.
+      if (run === "none") for (const m of wake) this.seen.delete(heldKey(m));
     });
   }
 
   /** worldinmotion: Test Agy Wake: the same run with a fixed prompt, each step said in a message. */
-  test(): Promise<boolean> {
-    return runWake(this.deps, TEST_PROMPT, (line) => void this.deps.window.showInformationMessage(`worldinmotion: agy wake test: ${line}`));
+  async test(): Promise<boolean> {
+    return (await this.exclusive(() => runWake(this.deps, TEST_PROMPT, (line) => void this.deps.window.showInformationMessage(`worldinmotion: agy wake test: ${line}`)))) === "sent";
+  }
+
+  /** Runs `run` once every run before it ended, so two never drive the panel at once. */
+  private exclusive<T>(run: () => Promise<T>): Promise<T> {
+    this.runs += 1;
+    const go = (): Promise<T> => run();
+    // A run that threw does not stop the next one: it starts either way.
+    const next = this.queue.then(go, go).finally(() => {
+      this.runs -= 1;
+    });
+    this.queue = next;
+    return next;
   }
 }
