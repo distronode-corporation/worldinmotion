@@ -13,6 +13,9 @@ import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   atLeast,
+  Backoff,
+  BACKING_OFF,
+  BACKOFF_MAX_MS,
   check,
   CodexConnection,
   CodexRpcError,
@@ -54,6 +57,8 @@ const TRUSTED = "dev-trusted";
 const HELD = "dev-held";
 const PRIVATE = '[analytics]\nenabled = false\n[feedback]\nenabled = false\n[otel]\nmetrics_exporter = "none"\n';
 const MARK = /^idle [0-9]+$/;
+/** The world's mesh id (16 bytes of base64url), which the wake line carries. */
+const MESH = "AAAAAAAAAAAAAAAAAAAAAA";
 
 const fakes: FakeCodex[] = [];
 afterEach(async () => {
@@ -70,9 +75,9 @@ type World = { root: string; mesh: MeshFiles; files: SessionFiles; codexConfig: 
 /** A wim home with one mesh and the panel's session, and a Codex config.toml with the privacy settings. */
 async function world(config: string | undefined = PRIVATE): Promise<World> {
   const root = await scratch("cxw");
-  const meshDir = join(root, "meshes", "m1");
+  const meshDir = join(root, "meshes", MESH);
   await fs.mkdir(join(meshDir, "sessions"), { recursive: true });
-  await fs.writeFile(join(meshDir, "mesh.json"), JSON.stringify({ v: 1, mesh: "m1", relay: "ws://127.0.0.1:4444", device: SELF, pin: { seq: 1, hash: "h" }, policy: { [TRUSTED]: "deliver", [HELD]: "hold" } }));
+  await fs.writeFile(join(meshDir, "mesh.json"), JSON.stringify({ v: 1, mesh: MESH, relay: "ws://127.0.0.1:4444", device: SELF, pin: { seq: 1, hash: "h" }, policy: { [TRUSTED]: "deliver", [HELD]: "hold" } }));
   const mesh = new MeshFiles(meshDir, FS);
   const files = new SessionFiles(mesh, ulid(), FS);
   await fs.mkdir(files.spoolDir, { recursive: true });
@@ -96,6 +101,7 @@ function opts(w: World, f: FakeCodex, extra: Partial<PanelWakeOptions> = {}): Pa
   const lines: string[] = [];
   return {
     name: "codex-panel",
+    backoff: new Backoff(),
     sock: f.path,
     mesh: w.mesh,
     fsEnv: FS,
@@ -194,7 +200,7 @@ describe("a check", () => {
     expect(f.calls[0]!.params).toEqual({ clientInfo: { name: "wim_codex_panel_wake", title: "worldinmotion panel wake", version: "0.0.0-test" }, capabilities: { experimentalApi: false } });
     expect(f.calls.find((c) => c.method === "turn/start")!.params["threadId"]).toBe("new");
     // The mesh is the one the waker reads, so Codex's own shell needs no WIM_MESH.
-    expect(turnText(f)).toBe(panelWakeText("codex-panel", "m1", 1));
+    expect(turnText(f)).toBe(panelWakeText("codex-panel", MESH, 1));
     expect(turnText(f)).not.toContain("PEER TEXT");
     expect(during).toBe("busy-mesh");
     expect(await presence(w)).toMatch(MARK);
@@ -519,6 +525,109 @@ describe("a check", () => {
     expect(await check(opts(w, f, { connect: (sock) => connectCodex(sock, "v", 50) }))).toEqual({ why: "the app-server: thread/resume: no answer within 0.05 seconds" });
     expect(await presence(w)).toMatch(MARK);
     expect(await ledger()).toHaveLength(2);
+  });
+});
+
+describe("the backoff for refused wakes", () => {
+  it("doubles the wait after each refusal up to the cap, says only when it grows, and tries no wake meanwhile", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    f.handlers.set("turn/start", () => ({ error: { code: -32000, message: "thread is busy" } }));
+    await item(w);
+    let t = Date.now();
+    const o = opts(w, f, { now: () => t });
+    const said = (): string[] => o.lines.splice(0).map((l) => l.replace(/^\S+ /, ""));
+    const starts = (): number => f.methods().filter((m) => m === "turn/start").length;
+    const waits: number[] = [];
+    for (let n = 1; n <= 9; n++) {
+      expect(await check(o)).toEqual({ why: "the app-server: thread is busy" });
+      expect(starts()).toBe(n);
+      waits.push(o.backoff.waitMs);
+      // Until the wait is over nothing is tried: no turn, no busy-mesh, the same line each time.
+      t += o.backoff.waitMs - 1;
+      expect(await check(o)).toEqual({ why: BACKING_OFF });
+      expect(await check(o)).toEqual({ why: BACKING_OFF });
+      expect(starts()).toBe(n);
+      expect(await presence(w)).toMatch(MARK);
+      t += 1;
+    }
+    expect(waits).toEqual([15, 30, 60, 120, 240, 480, 900, 900, 900].map((s) => s * 1000));
+    expect(BACKOFF_MAX_MS).toBe(900_000);
+    expect(said()).toEqual([
+      "Codex refused 1 wake: the next try waits 15 s",
+      "Codex refused 2 wakes in a row: the next try waits 30 s",
+      "Codex refused 3 wakes in a row: the next try waits 60 s",
+      "Codex refused 4 wakes in a row: the next try waits 120 s",
+      "Codex refused 5 wakes in a row: the next try waits 240 s",
+      "Codex refused 6 wakes in a row: the next try waits 480 s",
+      "Codex refused 7 wakes in a row: the next try waits 900 s",
+    ]);
+    // The items were given back each time: the ledger holds no wake.
+    expect((JSON.parse(await fs.readFile(join(w.files.dir, WAKES_FILE), "utf8")) as { at: number[] }).at).toEqual([]);
+  });
+
+  it("ends on new mail for the session and on a turn that starts, and a refused resume counts too", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    f.handlers.set("thread/resume", () => ({ error: { code: 1, message: "no such thread" } }));
+    await item(w);
+    let t = Date.now();
+    const o = opts(w, f, { now: () => t });
+    const said = (): string[] => o.lines.splice(0).map((l) => l.replace(/^\S+ /, ""));
+    expect(await check(o)).toEqual({ why: "the app-server: no such thread" });
+    t += 15_000;
+    expect(await check(o)).toEqual({ why: "the app-server: no such thread" });
+    expect(await check(o)).toEqual({ why: BACKING_OFF });
+    expect(said()).toEqual(["Codex refused 1 wake: the next try waits 15 s", "Codex refused 2 wakes in a row: the next try waits 30 s"]);
+
+    // New mail ends the wait at once, and the count starts again.
+    await item(w);
+    expect(await check(o)).toEqual({ why: "the app-server: no such thread" });
+    expect(said()).toEqual(["the backoff for refused wakes ends: new mail for the session", "Codex refused 1 wake: the next try waits 15 s"]);
+
+    // A turn that starts ends it too; a wake with no backoff says nothing of it.
+    f.handlers.set("thread/resume", () => ({}));
+    f.turns("t");
+    t += 15_000;
+    expect(await check(o)).toMatchObject({ woke: expect.any(String) });
+    expect(said()).toEqual(["the backoff for refused wakes ends: a turn started"]);
+    expect(o.backoff).toEqual(new Backoff());
+    await item(w);
+    expect(await check(o)).toMatchObject({ woke: expect.any(String) });
+    expect(said()).toEqual([]);
+  });
+
+  it("is not counted for a stop or the kill switch, nor for a turn/start with no answer", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    await item(w);
+    const o = opts(w, f, { connect: (sock) => connectCodex(sock, "v", 50) });
+    f.handlers.set("thread/resume", async () => (await fs.writeFile(join(w.root, KILL_FILE), ""), {}));
+    expect(await check(o)).toEqual({ why: `${join(w.root, KILL_FILE)} exists (the kill switch)` });
+    await fs.rm(join(w.root, KILL_FILE));
+    f.handlers.set("thread/resume", () => ({}));
+    f.handlers.set("turn/start", () => NO_ANSWER);
+    expect(await check(o)).toEqual({ why: "the app-server: turn/start: no answer within 0.05 seconds" });
+    expect(o.backoff).toEqual(new Backoff());
+    expect(o.lines).toEqual([]);
+  });
+});
+
+describe("the mesh id", () => {
+  it("wakes nothing when the mesh directory is not named by a mesh id", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    f.turns("t");
+    await item(w);
+    for (const bad of ["m1", "AAAAAAAAAAAAAAAAAAAAAB", "a b;rm -rf ~"]) {
+      expect(await check(opts(w, f, { mesh: new MeshFiles(join(w.root, "meshes", bad), FS) }))).toEqual({ why: `the mesh directory ${JSON.stringify(bad)} is not named by a mesh id` });
+    }
+    expect(f.methods()).toEqual([]);
+    expect(await check(opts(w, f))).toMatchObject({ woke: expect.any(String) });
   });
 });
 

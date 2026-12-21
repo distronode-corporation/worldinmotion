@@ -824,6 +824,9 @@ How it fits together:
   the session. The hour's count is taken under a lock, and a wake it cannot record starts no turn.
   A wake whose turn never starts (Codex refuses the resume or the turn, or the waker is stopped
   or the kill switch appears first) gives back its count and its items, so they wake again.
+  After each refusal in a row the waker waits twice as long before it tries again (15 seconds,
+  30, 60, and so on, at most 15 minutes), and says so in its log once each time the wait grows.
+  A turn that starts or new mail for the session ends the wait; a restarted waker starts afresh.
 - **Codex does the reading.** The woken turn runs `wim inbox` and `wim send` in Codex's own shell,
   so `wim` must be on the PATH that shell gets, and Codex's sandbox must let it reach the relay.
 

@@ -31,7 +31,7 @@ import { basename, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { parse as parseToml } from "smol-toml";
 import WebSocket from "ws";
-import { CLOSE } from "@worldinmotion/protocol";
+import { CLOSE, isMeshId } from "@worldinmotion/protocol";
 import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 import { listSessions, SessionFiles } from "./session.ts";
@@ -50,6 +50,8 @@ export const WAKES_PER_HOUR = 12;
  * The fourth number is 1 for a release and 0 for a prerelease, which comes before its release.
  */
 export const MIN_CODEX: readonly [number, number, number, number] = [0, 179, 0, 1];
+/** The longest a refused wake waits before the next try. */
+export const BACKOFF_MAX_MS = 15 * 60_000;
 /** In the wim home: while this file exists, nothing is woken. */
 export const KILL_FILE = "codex-panel-wake.off";
 /** In the session directory: the wakes of the last hour. */
@@ -326,9 +328,32 @@ async function release(files: SessionFiles, sessionKey: string, newest: number, 
 
 const capped = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
 
+/**
+ * The wakes Codex refused in a row (a resume that failed or timed out, a refused turn/start), in
+ * memory only, so a restarted waker starts fresh. Each refusal doubles the wait before the next
+ * try: POLL_MS, twice that, and so on up to BACKOFF_MAX_MS. A turn that starts, or newer mail
+ * for the session, ends it. A wake given back is otherwise tried at every check, and each try
+ * marks the session busy-mesh and idle again.
+ */
+export class Backoff {
+  /** Refusals in a row. */
+  refusals = 0;
+  /** The wait the last refusal set. */
+  waitMs = 0;
+  /** No try before this time. */
+  until = 0;
+  /** The newest item when Codex last refused: anything newer ends the wait. */
+  newest = 0;
+}
+
+/** Why a check does not try while the backoff waits: the same line each time, so it is said once. */
+export const BACKING_OFF = "Codex refused the last wake: waiting before the next try";
+
 export type PanelWakeOptions = {
   /** The CLI session the panel reads as. */
   name: string;
+  /** This waker's backoff for refused wakes (one per process). */
+  backoff: Backoff;
   sock: string;
   mesh: MeshFiles;
   fsEnv: FsEnv;
@@ -359,12 +384,34 @@ export async function runPanelWake(o: PanelWakeOptions): Promise<number> {
   for (;;) {
     const r = await check(o);
     const line = "woke" in r ? r.woke : `no wake: ${r.why}`;
-    if (o.once || o.debug || "woke" in r || line !== last) o.out(`${new Date(o.now()).toISOString()} ${line}`);
+    if (o.once || o.debug || "woke" in r || line !== last) say(o, line);
     last = line;
     if (o.once || o.signal.aborted) return 0;
     await o.delay(POLL_MS);
     if (o.signal.aborted) return 0;
   }
+}
+
+/** One line of the waker's log, stamped with the time. */
+function say(o: PanelWakeOptions, line: string): void {
+  o.out(`${new Date(o.now()).toISOString()} ${line}`);
+}
+
+/** Codex refused the wake for `newest`: the wait doubles, and a longer one is said. */
+function refused(o: PanelWakeOptions, newest: number): void {
+  const b = o.backoff;
+  b.refusals++;
+  const wait = Math.min(POLL_MS * 2 ** (b.refusals - 1), BACKOFF_MAX_MS);
+  if (wait > b.waitMs) say(o, `Codex refused ${b.refusals} ${b.refusals === 1 ? "wake" : "wakes in a row"}: the next try waits ${wait / 1000} s`);
+  b.waitMs = wait;
+  b.until = o.now() + wait;
+  b.newest = newest;
+}
+
+/** Ends the backoff, and says why. */
+function resetBackoff(o: PanelWakeOptions, why: string): void {
+  Object.assign(o.backoff, new Backoff());
+  say(o, `the backoff for refused wakes ends: ${why}`);
 }
 
 /** Why the kill switch stops every wake now, or undefined. */
@@ -386,6 +433,9 @@ export async function check(o: PanelWakeOptions): Promise<Outcome> {
   if (killed !== undefined) return { why: killed };
   const privacy = privacyProblems(await fs.readFile(o.codexConfig, "utf8").catch(() => undefined));
   if (privacy.length > 0) return { why: `${o.codexConfig} does not set ${privacy.join(", ")} (docs/peers.md, waking the Codex panel)` };
+  // The id goes into the line Codex runs: a directory name that is not one wakes nothing.
+  const meshId = basename(o.mesh.dir);
+  if (!isMeshId(meshId)) return { why: `the mesh directory ${JSON.stringify(meshId)} is not named by a mesh id` };
   let c: CodexConnection;
   try {
     c = await o.connect(o.sock);
@@ -412,6 +462,10 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   if (halt !== undefined) return { why: halt };
   const waiting = await waitingIn(o.mesh, files, o.fsEnv, o.now());
   if (waiting === undefined) return { why: "nothing waiting that may wake" };
+  if (o.backoff.refusals > 0) {
+    if (waiting.newest > o.backoff.newest) resetBackoff(o, "new mail for the session");
+    else if (o.now() < o.backoff.until) return { why: BACKING_OFF };
+  }
   const key = `codex-panel\0${o.name}`;
   const reserved = await reserveWake(files, key, waiting.newest, o.now, o.fsEnv);
   if (typeof reserved === "string") return { why: reserved };
@@ -442,6 +496,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     asked = true;
     const started = (await c.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o.name, basename(o.mesh.dir), waiting.messages, waiting.notices) }] })) as { turn?: { id?: unknown } } | null;
     turnId = typeof started?.turn?.id === "string" ? started.turn.id : undefined;
+    if (o.backoff.refusals > 0) resetBackoff(o, "a turn started");
     const how = await Promise.race([
       completed.then(() => COMPLETED),
       c.closed.then(() => "was lost: the connection closed first"),
@@ -455,7 +510,10 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     // Nothing was asked yet, or the server refused the turn: no turn runs, so the items may wake
     // again and the mark ends the mesh turn. A turn/start with no answer may have started one:
     // the announcement, the wake and `busy-mesh` stay.
-    if (!asked || error instanceof CodexRpcError) await giveBack();
+    if (!asked || error instanceof CodexRpcError) {
+      await giveBack();
+      refused(o, waiting.newest);
+    }
     throw error;
   } finally {
     unsubscribe();

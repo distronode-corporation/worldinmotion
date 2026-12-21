@@ -1957,7 +1957,8 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   --as <name> --mesh <mesh id> --mark-read` command that reads the items, and that what they say
   comes from another AI session. The name is the person's own `--as`, checked as a session name;
   the mesh id is the waker's own mesh, a directory of the wim home that only a checked mesh id
-  (22 base64url characters) creates. No text, name, address or field a peer or the relay chose
+  (22 base64url characters) creates, and checked again at every wake: a directory named anything
+  else wakes nothing. No text, name, address or field a peer or the relay chose
   reaches it; the items reach the model only through `wim inbox`, inside their frame.
 - **What may wake is what may wake the hook.** The waker reads the session's spool with the shared
   predicate (wake.ts): unread items from a device the person trusts now, sent by that peer itself,
@@ -1966,7 +1967,10 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   record unused for 7 days lapses, as the hook's does), and at most 12 wakes start in an hour for
   the session, counted under a lock; a wake it cannot record starts no turn, and one whose turn
   never starts (a refused resume or turn, a stop or the kill switch first) is given back. A
-  `turn/start` left unanswered may have started one, so it keeps both. The breaker counted
+  `turn/start` left unanswered may have started one, so it keeps both. Refusals in a row double
+  the wait before the next try, from the 15-second check up to 15 minutes, so a Codex that keeps
+  refusing is not asked every check; a started turn or newer mail ends the wait, which is kept
+  in memory only. The breaker counted
   every item when the client spooled it (section 7.3).
 - **The session is the agent's, not the person's.** The waker opens the session for a moment so
   the relay hands over its queue, as `wim inbox` does, but it opens it as one an agent reads: it

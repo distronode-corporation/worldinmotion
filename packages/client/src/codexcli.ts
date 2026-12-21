@@ -8,7 +8,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { connectCodex, controlSocket, DEFAULT_NAME, newestCodex, openSocket, panelBridge, panelUnits, runPanelWake, type Child, type CodexConnection } from "./codexwake.ts";
+import { Backoff, connectCodex, controlSocket, DEFAULT_NAME, newestCodex, openSocket, panelBridge, panelUnits, runPanelWake, type Child, type CodexConnection } from "./codexwake.ts";
 import { SetupError } from "./errors.ts";
 import type { FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
@@ -74,6 +74,7 @@ export async function codexCommand(d: CodexDeps): Promise<number> {
   const mesh = await d.mesh();
   return runPanelWake({
     name,
+    backoff: new Backoff(),
     sock,
     mesh,
     fsEnv: d.fsEnv,
