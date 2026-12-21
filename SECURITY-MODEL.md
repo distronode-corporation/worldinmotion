@@ -1193,6 +1193,15 @@ record of what it announced, in the session's state directory, runs no shell (on
 agent stop on any payload it does not recognise. A hosted session (`wim run`, section 7.8) starts
 its turns with the same line, counted the same way.
 
+The VS Code extension can also start a turn in an idle Antigravity agent panel, behind an
+experimental setting that is off by default (`worldinmotion.experimental.agyWake`,
+packages/vscode/README.md). It sends the same fixed line, only for a message the client delivered
+to that panel's session and that the hook's rule would count (never held or relayed items, an
+untrusted device's, or a paused sender's), in a new conversation, so nothing in the composer goes
+with it. Unlike the hook, it does not mark that turn `busy-mesh`: the extension writes no session
+state, so what the agent sends in a turn it starts is derived only when the agent read something
+that only informs.
+
 The plugin's internal tool (`_internal`: handshake, permission mode, peer rows, routing, the held
 queue, a question to the person, leases) is refused to the model by the plugin's hooks, and by the
 client for any call Claude Code marks as the model's; each call must also carry a random

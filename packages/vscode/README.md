@@ -283,7 +283,7 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
   show what is held and let you decide it; it cannot bypass any of them. A send the secrets
   check refuses stays refused here; sending it anyway is `wim send --allow-secret` at a
   terminal.
-- **Settings come from you, not from a workspace.** All six settings have `machine` scope,
+- **Settings come from you, not from a workspace.** Every setting has `machine` scope,
   so a repository's `.vscode/settings.json` cannot point the extension at another program or
   change its session name.
 - **Crash reports are off until you turn them on.** The extension itself never reports: it runs
@@ -304,10 +304,69 @@ client exits, the extension restarts it, waiting longer after each failure (1 s 
 | `worldinmotion.notifyOnMessage` | `true` | A notification when a message arrives for this window's session. |
 | `worldinmotion.notifyForClaudeTabs` | `false` | Also a notification when a message arrives for any Claude Code session on this device, naming the tab it went to (`<folder>@<device>`). Needs `notifyOnMessage`. |
 | `worldinmotion.hideOfflineAfterDays` | `7` | The Mesh view leaves out an offline session not seen for more than this many days (0 lists every one). Nothing is deleted. |
+| `worldinmotion.experimental.agyWake` | `false` | Experimental: in Google Antigravity, wake the idle agent panel when a message for its session arrives ([below](#experimental-waking-an-antigravity-panel)). |
 | `worldinmotion.nightWatch.configPath` | (empty) | The night watch config the Night Watch view reads and its controls use. User or remote settings only: the config decides who is phoned. |
 
 Changing `sessionName` or `wimPath` restarts the client, and so does turning VS Code's telemetry
 setting on or off.
+
+## Experimental: waking an Antigravity panel
+
+Off by default. In Google Antigravity, the agent panel's worldinmotion session (the `wim mcp`
+server Antigravity starts) looks at its inbox only in a turn, so a message that arrives while the
+panel is idle waits until you type. With `worldinmotion.experimental.agyWake` on, the extension
+wakes the panel instead:
+
+1. It finds the panel's session: the one live Antigravity session on this device whose working
+   directory is a folder of this window, matched by the folder's name when the session's card
+   names only that (the default). With none, or more than one, nothing is woken, and the
+   worldinmotion output channel says why.
+2. It checks that Antigravity's chat commands are in the window (`antigravity.startNewConversation`,
+   `antigravity.addContext`, `antigravity.triggerSend`). They are internal, not in Antigravity's
+   manifest, so an update can rename them: when one is missing, it shows an error and runs none.
+3. It starts a new conversation. No command reads the composer, so this is how a draft you left
+   there is neither sent nor mixed into the wake.
+4. It adds the client's fixed line, for example "1 message from another AI session is waiting in
+   worldinmotion. Call the worldinmotion inbox tool to read it.", and sends it. The agent reads
+   the message itself through its inbox tool, framed like any message from a peer.
+
+Messages that arrive within 1.5 seconds of each other share one wake, and one wake runs at a
+time (Test Agy Wake waits for a running wake, and a wake for it). Each message is checked again
+just before its wake runs, so turning the setting off, closing the folder, untrusting the device or
+a pause in the meantime cancels it. A message wakes the panel once: the extension remembers the
+last 500 it woke for, and a replayed event older than two minutes never wakes. A wake that ran
+none of Antigravity's commands (one was missing) does not count, so a replay of its messages may
+wake the panel once the commands are there. A message that arrives before the client's first snapshot waits for it.
+
+**The hold rule.** The line is the one `wim hook` gives an agent at a turn's end: a count, never
+the sender, the text or anything else a peer chose. And a message wakes the panel only when the
+hook's rule would let it start a turn: the client delivered it to the session (never one held for
+you), it comes from a device you trust now, it is the sender's own text (relayed text never wakes,
+even from a device trusted with relayed text), and the loop breaker has not paused its sender. A
+message more than two minutes old when the extension sees it is history, not an arrival.
+
+**A turn in the panel is not seen.** A wake waits while the session is marked in a turn, but only
+a turn `wim hook` started is marked: Antigravity gives `wim hook` no turn-start entry
+(docs/peers.md), the extension writes no session's state, and no Antigravity command says whether
+the panel is answering. So a message that arrives while the panel is answering, a prompt you typed
+or an earlier wake, starts a new conversation anyway. This is the main reason the setting is
+experimental and off by default.
+
+**Not yet marked derived.** A turn that `wim hook` asks for is marked as a mesh turn, so what the
+agent sends in it is marked derived (SPEC section 6a). A turn this wake starts is not marked, so
+what the agent sends in it is marked derived only when something it read there only informs (such
+as relayed or derived text). Leave the setting off where a peer that receives the panel's replies
+relies on that mark. Marking it is
+[#386](https://github.com/distronode-corporation/worldinmotion/issues/386).
+
+**Test Agy Wake.** While the setting is on, **worldinmotion: Test Agy Wake (experimental)** is in
+the Command Palette. It runs the same steps with a fixed prompt ("Reply with the word WAKE-OK and
+nothing else.") and says each step in a notification, so you can check that the panel can still
+be driven, for example after an Antigravity update. It starts a new conversation and costs one
+model turn; it carries no text from any peer.
+
+Tried on macOS with Antigravity 1.14.0 on 2026-12-21: a message from another session on the same
+device woke an idle panel, with no typing, and its reply came 14 seconds after the send.
 
 ## Remote SSH, containers and WSL
 
