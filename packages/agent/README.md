@@ -355,7 +355,8 @@ Run it from a checkout (`npm ci` done), as the worker's user, with that worker's
 nothing in your own CLI config. With the defaults of `wim agent install`:
 
 ```sh
-# Sign the worker's CLI in first, once (the install prints the same):
+# Sign the worker's CLI in first, once (the install prints the same). For --device-auth, turn on
+# device code sign-in in the ChatGPT account's security settings first (off by default).
 env CODEX_HOME="$WIM_HOME/agents/codex-worker/cli-home/.codex" codex login --device-auth
 env HOME="$WIM_HOME/agents/agy-worker/cli-home" agy        # sign in when it asks, then quit
 
@@ -421,7 +422,8 @@ the CLI's home has no MCP server or hook, and that the service is installed and 
 user. Never copy a credential file from another profile.
 
 - **codex**: `env CODEX_HOME=<cli-home>/.codex codex login --device-auth` (a ChatGPT sign-in by
-  device code), or `printenv OPENAI_API_KEY | env CODEX_HOME=<cli-home>/.codex codex login
+  device code; turn on device code sign-in in the ChatGPT account's security settings first, as
+  it is off by default), or `printenv OPENAI_API_KEY | env CODEX_HOME=<cli-home>/.codex codex login
   --with-api-key` (an API key, read from stdin). Codex keeps the sign-in in `$CODEX_HOME`.
 - **agy**: `env HOME=<cli-home> agy`, and sign in when it asks. Or use Google Cloud application
   default credentials: `env HOME=<cli-home> gcloud auth application-default login`, then set
