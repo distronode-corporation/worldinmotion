@@ -89,6 +89,17 @@ describe("wim codex: the words", () => {
     expect(await codexCommand(d)).toBe(0);
   });
 
+  it("carries CODEX_HOME and the chosen mesh (--mesh, else WIM_MESH) into the printed agents", async () => {
+    const flagged = deps({ env: { CODEX_HOME: "/c/home", WIM_MESH: "from-env" }, positional: ["panel-wake", "units", "wake"], flags: new Map<string, string | true>([["launchd", true], ["mesh", "m2"]]) });
+    expect(await codexCommand(flagged)).toBe(0);
+    expect(flagged.outs[0]).toContain("<key>CODEX_HOME</key><string>/c/home</string>");
+    expect(flagged.outs[0]).toContain("<key>WIM_MESH</key><string>m2</string>");
+    const fromEnv = deps({ env: { WIM_MESH: "from-env" }, positional: ["panel-wake", "units", "wake"], flags: new Map([["launchd", true]]) });
+    expect(await codexCommand(fromEnv)).toBe(0);
+    expect(fromEnv.outs[0]).toContain("<key>WIM_MESH</key><string>from-env</string>");
+    expect(fromEnv.outs[0]).not.toContain("CODEX_HOME");
+  });
+
   it("prints both launchd agents, or one, for this wim and its home", async () => {
     const both = deps({ positional: ["panel-wake", "units"], flags: new Map([["launchd", true]]) });
     expect(await codexCommand(both)).toBe(0);
@@ -135,9 +146,13 @@ describe("wim codex panel-wake: where it looks", () => {
 
 describe("wim codex: processes and timers", () => {
   it("runs the real codex with this process's stdio and gives its exit code", async () => {
-    expect(await runChild(process.execPath, ["-e", "process.exit(4)"]).exited).toBe(4);
-    expect(await runChild(join(await scratch("cxn"), "no-such-codex"), []).exited).toBe(1);
-    const long = runChild(process.execPath, ["-e", "setTimeout(() => {}, 60000)"]);
+    const errs: string[] = [];
+    const err = (l: string): void => void errs.push(l);
+    expect(await runChild(process.execPath, ["-e", "process.exit(4)"], err).exited).toBe(4);
+    const missing = join(await scratch("cxn"), "no-such-codex");
+    expect(await runChild(missing, [], err).exited).toBe(1);
+    expect(errs).toEqual([expect.stringMatching(new RegExp(`^wim codex panel-bridge: cannot run ${missing.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}: .*ENOENT`))]);
+    const long = runChild(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], err);
     long.kill();
     expect(await long.exited).toBe(1);
   });

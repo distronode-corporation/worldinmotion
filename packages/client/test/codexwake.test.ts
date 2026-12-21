@@ -46,6 +46,7 @@ import { SessionFiles } from "../src/session.ts";
 import { itemName, type SpoolItem } from "../src/spool.ts";
 import { ANNOUNCED_FILE } from "../src/wake.ts";
 import { FakeCodex, NO_ANSWER, socketPath } from "./codex-fake.ts";
+import { withLock } from "../src/fsx.ts";
 import { FS, LIVE_PID, scratch, until } from "./helpers.ts";
 
 const SELF = "dev-self";
@@ -132,14 +133,18 @@ describe("the panel wake line", () => {
 
 describe("what a check reads", () => {
   it("knows Codex's version from its user agent", () => {
-    expect(codexVersion("codex_vscode/0.179.0 (Mac OS; x86_64) vscode/1")).toEqual([0, 179, 0]);
-    expect(codexVersion("codex_cli_rs/0.180.2")).toEqual([0, 180, 2]);
-    expect(codexVersion("codex/1.2.3-alpha.1")).toEqual([1, 2, 3]);
-    for (const bad of [undefined, 7, "", "no version", "x/1.2", "x/1.2.3.4", " x/1.2.3"]) expect(codexVersion(bad)).toBeUndefined();
-    expect(atLeast([0, 179, 0], MIN_CODEX)).toBe(true);
-    expect(atLeast([0, 180, 0], MIN_CODEX)).toBe(true);
-    expect(atLeast([1, 0, 0], MIN_CODEX)).toBe(true);
-    expect(atLeast([0, 178, 9], MIN_CODEX)).toBe(false);
+    expect(codexVersion("codex_vscode/0.179.0 (Mac OS; x86_64) vscode/1")).toEqual([0, 179, 0, 1]);
+    expect(codexVersion("codex_cli_rs/0.180.2")).toEqual([0, 180, 2, 1]);
+    expect(codexVersion("codex/0.180.0+build.7 (x)")).toEqual([0, 180, 0, 1]);
+    // A prerelease comes before its release.
+    expect(codexVersion("codex/1.2.3-alpha.1")).toEqual([1, 2, 3, 0]);
+    expect(codexVersion("codex/0.179.0-rc.1 (x)")).toEqual([0, 179, 0, 0]);
+    for (const bad of [undefined, 7, "", "no version", "x/1.2", "x/1.2.3.4", " x/1.2.3", "x/1.2.3-", "x/1.2.3_rc"]) expect(codexVersion(bad)).toBeUndefined();
+    expect(atLeast([0, 179, 0, 1], MIN_CODEX)).toBe(true);
+    expect(atLeast([0, 179, 0, 0], MIN_CODEX)).toBe(false);
+    expect(atLeast([0, 180, 0, 0], MIN_CODEX)).toBe(true);
+    expect(atLeast([1, 0, 0, 1], MIN_CODEX)).toBe(true);
+    expect(atLeast([0, 178, 9, 1], MIN_CODEX)).toBe(false);
   });
 
   it("needs analytics, feedback upload and metrics export off in Codex's config.toml", () => {
@@ -229,6 +234,8 @@ describe("a check", () => {
     expect(gone).toMatchObject({ why: expect.stringMatching(/^cannot reach the app-server: /) });
     f.handlers.set("initialize", () => ({ userAgent: "codex_vscode/0.178.3 (x)" }));
     expect(await check(opts(w, f))).toEqual({ why: "cannot reach the app-server: the app-server is Codex 0.178.3; the panel wake needs Codex 0.179.0 or newer" });
+    f.handlers.set("initialize", () => ({ userAgent: "codex_vscode/0.179.0-rc.1 (x)" }));
+    expect(await check(opts(w, f))).toEqual({ why: "cannot reach the app-server: the app-server is Codex 0.179.0 (a prerelease); the panel wake needs Codex 0.179.0 or newer" });
     f.handlers.set("initialize", () => ({}));
     expect(await check(opts(w, f))).toEqual({ why: "cannot reach the app-server: the app-server is a Codex that names no version; the panel wake needs Codex 0.179.0 or newer" });
     expect(f.methods()).not.toContain("thread/loaded/list");
@@ -293,11 +300,51 @@ describe("a check", () => {
     expect(await check(opts(w, f))).toMatchObject({ woke: expect.any(String) });
   });
 
-  it("still wakes when the wakes file cannot be written, and keeps the mark when the turn mark cannot be written", async () => {
+  it("starts no turn when the hour's ledger cannot be written, and ends the mesh turn", async () => {
     const w = await world();
     const f = await fake();
     f.threads([{ id: "a", status: "idle" }]);
+    f.turns("t");
     await fs.mkdir(join(w.files.dir, WAKES_FILE, "x"), { recursive: true });
+    await item(w);
+    expect(await check(opts(w, f))).toMatchObject({ why: expect.stringMatching(/^cannot record the wake: /) });
+    expect(f.methods()).not.toContain("turn/start");
+    expect(await presence(w)).toMatch(MARK);
+  });
+
+  it("takes the hour's last wake under a lock: a waker that finds it taken meanwhile, or the lock held, starts no turn", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    f.turns("t");
+    const ledger = join(w.files.dir, WAKES_FILE);
+    const now = Date.now();
+    await fs.writeFile(ledger, JSON.stringify({ v: 1, at: Array.from({ length: WAKES_PER_HOUR - 1 }, () => now - 1000) }));
+    await item(w);
+    // Another waker holds the ledger's lock: this one gets past the first read and announces, then
+    // finds the hour full once the lock is free.
+    await withLock(`${ledger}.lock`, async () => {
+      const checked = check(opts(w, f, { now: () => now }));
+      await until(async () => (await presence(w)) === "busy-mesh");
+      await fs.writeFile(ledger, JSON.stringify({ v: 1, at: Array.from({ length: WAKES_PER_HOUR }, () => now - 1000) }));
+      return { checked };
+    }, FS).then(async ({ checked }) => expect(await checked).toEqual({ why: `${WAKES_PER_HOUR} wakes in the last hour, the most it starts` }));
+    expect(f.methods()).not.toContain("turn/start");
+    expect(await presence(w)).toMatch(MARK);
+
+    // A lock held past its wait (2 s): no wake either.
+    await fs.writeFile(ledger, JSON.stringify({ v: 1, at: [] }));
+    await item(w);
+    await withLock(`${ledger}.lock`, async () => {
+      expect(await check(opts(w, f))).toMatchObject({ why: expect.stringMatching(/^cannot record the wake: .*held by another process$/) });
+    }, FS);
+    expect(f.methods()).not.toContain("turn/start");
+  }, 15_000);
+
+  it("keeps the mesh-turn mark when the turn mark cannot be written", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
     f.handlers.set("turn/start", async (params, conn) => {
       await fs.rm(w.files.presencePath);
       await fs.mkdir(join(w.files.presencePath, "x"), { recursive: true });
@@ -543,6 +590,18 @@ describe("the bridge", () => {
     expect(o.errs).toEqual([]);
   });
 
+  it("ends cleanly on a signal (the panel or launchd stopping it), with the panel's input still open", async () => {
+    const f = await fake();
+    const stop = new AbortController();
+    const o = bridgeOpts({ sock: f.path, signal: stop.signal });
+    const done = panelBridge(o);
+    await until(() => f.conns.length === 1);
+    stop.abort();
+    expect(await done).toBe(0);
+    expect(o.errs).toEqual([]);
+    expect(o.input.isPaused()).toBe(true);
+  });
+
   it("exits 1 when the server closes first", async () => {
     const f = await fake();
     const o = bridgeOpts({ sock: f.path });
@@ -581,6 +640,15 @@ describe("the printed launchd agents", () => {
     expect(text).toContain(`# ${join("/Users/me", "Library", "LaunchAgents", `${LABELS.wake}.plist`)} (wim codex panel-wake units --launchd wake)`);
     expect(text).toContain("<string>/opt/wim &amp; co/wim.mjs</string>");
     expect(text).toContain("<key>WIM_HOME</key><string>/Users/me/.config/worldinmotion</string>");
+  });
+
+  it("carries a custom CODEX_HOME into both agents and the chosen mesh into the waker, and neither when not given", () => {
+    const env = (text: string): string[] => [...text.matchAll(/<key>([A-Z_]+)<\/key><string>([^<]*)<\/string>/g)].map((m) => `${m[1]}=${m[2]}`);
+    expect(env(panelUnits({ ...o, only: "server" }))).toEqual(["WIM_HOME=/Users/me/.config/worldinmotion", "PATH=/usr/local/bin:/usr/bin:/bin"]);
+    expect(env(panelUnits({ ...o, only: "wake" }))).toEqual(["WIM_HOME=/Users/me/.config/worldinmotion", "PATH=/usr/local/bin:/usr/bin:/bin"]);
+    const given = { ...o, codexHome: "/Users/me/codex-home", mesh: "m2" };
+    expect(env(panelUnits({ ...given, only: "server" }))).toEqual(["WIM_HOME=/Users/me/.config/worldinmotion", "PATH=/usr/local/bin:/usr/bin:/bin", "CODEX_HOME=/Users/me/codex-home"]);
+    expect(env(panelUnits({ ...given, only: "wake" }))).toEqual(["WIM_HOME=/Users/me/.config/worldinmotion", "PATH=/usr/local/bin:/usr/bin:/bin", "CODEX_HOME=/Users/me/codex-home", "WIM_MESH=m2"]);
   });
 
   it("prints one plist alone, as the file holds it", () => {

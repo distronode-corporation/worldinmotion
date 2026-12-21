@@ -18,7 +18,8 @@ body line with a bracket.
 - Experimental: `wim codex panel-wake` wakes an idle VS Code Codex panel when a message from a
   device you trust waits for it. It starts one turn in the newest idle chat with a fixed line (the
   counts and the `wim inbox --as <name>` command to read them, never a peer's text), under the
-  same rule as `wim hook`, once per item and at most 12 times an hour, with a kill-switch file. It
+  same rule as `wim hook`, once per item and at most 12 times an hour per session, with a
+  kill-switch file. It
   needs Codex 0.179.0 or newer, and it starts nothing unless Codex's `config.toml` turns off
   analytics, feedback upload and metrics export. `wim codex panel-bridge` connects the panel to the
   shared app-server it wakes through, and `wim codex panel-wake units --launchd` prints both launchd

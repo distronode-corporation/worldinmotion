@@ -1961,8 +1961,10 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
 - **What may wake is what may wake the hook.** The waker reads the session's spool with the shared
   predicate (wake.ts): unread items from a device the person trusts now, sent by that peer itself,
   not paused by the breaker, and idle notices this session armed; never held, relayed or quiet
-  items, CI notices or notices for the person. The announce record bounds it to once per item, and
-  at most 12 wakes start in an hour. The breaker counted every item when the client spooled it
+  items, CI notices or notices for the person. The announce record bounds it to once per item (a
+  record unused for 7 days lapses, as the hook's does), and at most 12 wakes start in an hour for
+  the session, counted under a lock; a wake it cannot record starts no turn. The breaker counted
+  every item when the client spooled it
   (section 7.3).
 - **The session is the agent's, not the person's.** The waker opens the session for a moment so
   the relay hands over its queue, as `wim inbox` does, but it opens it as one an agent reads: it
@@ -1989,9 +1991,9 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
 - **What wim sees.** The bridge relays the panel's whole JSON-RPC stream, account data included,
   keeps none of it and logs no message. The waker reads the loaded threads' ids, statuses and times,
   and the events of the turn it started, and keeps none of them.
-- **Who can reach the socket.** The control socket is Codex's, under `~/.codex`, open to any process
-  of the same OS user, which can start turns on it with or without wim (section 5.8). The waker
-  adds no access to it.
+- **Who can reach the socket.** The control socket is Codex's, under `~/.codex` (or `$CODEX_HOME`
+  when set), open to any process of the same OS user, which can start turns on it with or without
+  wim (section 5.8). The waker adds no access to it.
 - **What it does not cover.** A woken turn runs with the panel's own permissions and sandbox, as a
   turn the person starts does. Codex's `wim inbox` can find the session busy for the moment a check
   holds it, and then says so (exit 3). This was built from a prototype that woke a real panel on

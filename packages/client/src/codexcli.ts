@@ -94,7 +94,21 @@ function units(d: CodexDeps, rest: readonly string[]): number {
   const only = rest[0];
   if (d.flags.get("launchd") !== true || rest.length > 1 || (only !== undefined && only !== "server" && only !== "wake") || d.flags.has("once") || d.flags.has("codex")) return usage();
   const path = [...new Set([dirname(d.wim[0]!), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"])].join(":");
-  d.out(panelUnits({ wim: d.wim, wimHome: d.wimHome, userHome: d.homedir, name: d.name(), path, ...(only === undefined ? {} : { only }) }));
+  const home = d.env["CODEX_HOME"];
+  const mesh = d.flags.get("mesh");
+  const meshId = typeof mesh === "string" ? mesh : d.env["WIM_MESH"];
+  d.out(
+    panelUnits({
+      wim: d.wim,
+      wimHome: d.wimHome,
+      userHome: d.homedir,
+      name: d.name(),
+      path,
+      ...(home ? { codexHome: home } : {}),
+      ...(meshId ? { mesh: meshId } : {}),
+      ...(only === undefined ? {} : { only }),
+    }),
+  );
   return 0;
 }
 
@@ -106,7 +120,7 @@ function bridge(d: CodexDeps, args: readonly string[]): Promise<number> {
     args,
     sock: d.sock ?? controlSocket(codexHome(d)),
     codex: async () => named ?? (await newestCodex(join(d.homedir, ".vscode", "extensions"))),
-    spawn: d.spawn ?? runChild,
+    spawn: d.spawn ?? ((file, args) => runChild(file, args, d.err)),
     open: openSocket,
     stdin: d.stdin,
     stdout: d.stdout,
@@ -115,11 +129,17 @@ function bridge(d: CodexDeps, args: readonly string[]): Promise<number> {
   });
 }
 
-/** The real codex with this process's stdio; its exit code (1 when it could not start or a signal ended it). */
-export function runChild(file: string, args: readonly string[], spawn: typeof nodeSpawn = nodeSpawn): Child {
+/**
+ * The real codex with this process's stdio; its exit code (1 when it could not start, which `err`
+ * says, or when a signal ended it).
+ */
+export function runChild(file: string, args: readonly string[], err: (line: string) => void, spawn: typeof nodeSpawn = nodeSpawn): Child {
   const child = spawn(file, [...args], { stdio: "inherit" });
   const exited = new Promise<number>((resolve) => {
-    child.once("error", () => resolve(1));
+    child.once("error", (error) => {
+      err(`wim codex panel-bridge: cannot run ${file}: ${error.message}`);
+      resolve(1);
+    });
     child.once("exit", (code) => resolve(code ?? 1));
   });
   return { exited, kill: () => void child.kill("SIGTERM") };

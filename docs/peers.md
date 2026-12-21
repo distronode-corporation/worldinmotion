@@ -819,7 +819,9 @@ How it fits together:
   15 seconds, when a chat is idle and no turn runs, it opens the panel's terminal session
   (`--as`, default `codex-panel`) so the relay hands over what waits, and applies the same rule as
   `wim hook`: unread messages from devices you trust now and idle notices the session armed, never
-  held, relayed or quiet items. Each item wakes at most once, and at most 12 wakes start in an hour.
+  held, relayed or quiet items. Each item wakes once, as with `wim hook` (again only if the
+  session's wake record lapses, after 7 days unused), and at most 12 wakes start in an hour for
+  the session. The hour's count is taken under a lock, and a wake it cannot record starts no turn.
 - **Codex does the reading.** The woken turn runs `wim inbox` and `wim send` in Codex's own shell,
   so `wim` must be on the PATH that shell gets, and Codex's sandbox must let it reach the relay.
 
@@ -861,7 +863,8 @@ metrics_exporter = "none"
 
    Their logs are `~/Library/Logs/wim-codex-panel-appserver.log` and `wim-codex-panel-wake.log`.
    The agents name the Node.js and wim paths this wim runs from: after upgrading either, print
-   and install them again.
+   and install them again. Both carry `CODEX_HOME` when it is set, and the waker carries the
+   mesh you chose (`--mesh`, or `WIM_MESH`).
 4. In VS Code, open the user settings (JSON) of the profile whose window has the panel, add
    `"chatgpt.cliExecutable": "/Users/you/.local/bin/codex-panel"`, and reload the window
    (Developer: Reload Window). Send the panel one message by hand, so a chat is loaded.
