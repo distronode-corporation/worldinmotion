@@ -1010,7 +1010,8 @@ task per device. Otherwise one short line: `busy: ...`, which says which case it
 from the device already waits; over 6 attempts from the device in an hour, counting refused ones,
 with the minutes until the next; or the CLI's quota used up, which pauses the worker for 30 minutes
 for Codex and an hour for Antigravity), `declined: today's job limit is reached` (20 jobs a day for Codex, 10 for
-Antigravity), `not accepted: derived`, `the job timed out` (after 10 minutes), or `the job failed;
+Antigravity), `not accepted: derived`, `declined: this
+worker takes text tasks, not files`, `the job timed out` (after 10 minutes), or `the job failed;
 the worker's operator can see why in its log`. A device that is not allowed, or relayed text, gets
 no reply at all. The full table is in [What the sender
 hears](../packages/agent/README.md#what-the-sender-hears).

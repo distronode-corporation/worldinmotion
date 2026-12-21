@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DailyLedger } from "../src/limits.ts";
 import type { RunnerOutcome, RunnerRequest, RunnerSpec } from "../src/runner.ts";
-import { BUSY, DAILY_CAP, FAILED, NO_TASK, NOT_ACCEPTED, NOT_ACCEPTED_DERIVED, rateLimited, readCode, runWorker, STOPPING, TIMED_OUT, TRUNCATED_NOTE, WAITING, Worker, type WorkerItem, type WorkerIO } from "../src/worker.ts";
+import { BUSY, DAILY_CAP, FAILED, NO_TASK, NOT_ACCEPTED, NOT_ACCEPTED_DERIVED, NO_FILES, rateLimited, readCode, runWorker, STOPPING, TIMED_OUT, TRUNCATED_NOTE, WAITING, Worker, type WorkerItem, type WorkerIO } from "../src/worker.ts";
 import { clock, config, DESKTOP, LAPTOP, scratchDir, STRANGER } from "./helpers.ts";
 
 const CODE = "Zq7-wake-91";
@@ -114,11 +114,31 @@ describe("who may wake it", () => {
     expect(v.runs).toHaveLength(1);
   });
 
-  it("never runs relayed or derived text, results or files", async () => {
+  it("answers a file from an allowed, trusted device, and only from one (#374)", async () => {
+    const w = await make({ limits: { perSenderPerHour: 2 } });
+    await w.send(item({ kind: "file", device: STRANGER }));
+    await w.send(item({ kind: "file", device: undefined }));
+    await w.send(item({ kind: "file", trusted: false }));
+    await w.send(item({ kind: "file", relayed: true }));
+    expect(w.sent).toEqual([]);
+    await w.send(item({ kind: "file" }));
+    expect(w.sent).toEqual([{ to: "me@laptop", text: NO_FILES, opts: { reply_to: `id${n}`, kind: "msg" } }]);
+    // A file written while its sender handled another agent's item is a file first.
+    await w.send(item({ kind: "file", derived: true }));
+    await w.send(item({ kind: "file" }));
+    expect(w.sent.map((s) => s.text)).toEqual([NO_FILES, NO_FILES, rateLimited(3_600_000)]);
+    expect(w.runs).toEqual([]);
+    expect(w.logs.map((l) => l.split(": ").at(-1))).toEqual(["not_allowed", "no_device", "untrusted", "relayed", "kind", "kind", "rate"]);
+    const q = await make({ replies: { refused: "silent" } });
+    await q.send(item({ kind: "file" }));
+    expect(q.sent).toEqual([]);
+    expect(q.logs.at(-1)).toMatch(/^worker: not running file id\d+ .*: kind$/);
+  });
+
+  it("never runs relayed or derived text, or results", async () => {
     const w = await make();
     await w.send(item({ relayed: true }));
     await w.send(item({ kind: "result" }));
-    await w.send(item({ kind: "file" }));
     await w.send(item({ derived: true }));
     expect(w.runs).toEqual([]);
     // Only the derived one hears why, as a generic refusal; with silent refusals not even that.
@@ -126,7 +146,7 @@ describe("who may wake it", () => {
     const q = await make({ replies: { refused: "silent" } });
     await q.send(item({ derived: true }));
     expect(q.sent).toEqual([]);
-    expect(w.logs.map((l) => l.split(": ").at(-1))).toEqual(["relayed", "kind", "kind", "derived"]);
+    expect(w.logs.map((l) => l.split(": ").at(-1))).toEqual(["relayed", "kind", "derived"]);
   });
 });
 

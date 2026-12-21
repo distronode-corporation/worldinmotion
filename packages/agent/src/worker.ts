@@ -60,6 +60,8 @@ export const DAILY_CAP = "declined: today's job limit is reached";
 export const FAILED = "the job failed; the worker's operator can see why in its log";
 export const TIMED_OUT = "the job timed out";
 export const NO_TASK = "declined: the message holds no task";
+/** To an allowed device that sent a file. */
+export const NO_FILES = "declined: this worker takes text tasks, not files";
 export const TRUNCATED_NOTE = `\n\n[answer cut at ${RUNNER_MAX_BYTES / 1024} KiB]`;
 
 export interface WorkerOptions {
@@ -144,14 +146,22 @@ export class Worker {
 
   private async process(item: WorkerItem): Promise<void> {
     const c = this.o.config;
-    // A result never wakes the worker (answering results is how two peers loop), nor does a file.
-    if (item.kind !== "msg" && item.kind !== "task") return this.refused(item, "kind");
+    // A result never wakes the worker: answering results is how two peers loop.
+    if (item.kind === "result") return this.refused(item, "kind");
     // Silent from here until the sender is known to be allowed: a stranger learns nothing.
     if (item.device === undefined) return this.refused(item, "no_device");
     if (!this.allowed.has(item.device)) return this.refused(item, "not_allowed");
     if (c.senders.requireTrusted && !item.trusted) return this.refused(item, "untrusted");
     // Another model's output must not drive a job, or two agents could drive each other.
     if (item.relayed) return this.refused(item, "relayed");
+    // A file is never read, only answered: its sender would otherwise wait for a job that never
+    // starts. It counts as an attempt, so a stream of files draws no more replies than one of tasks.
+    if (item.kind === "file") {
+      const within = this.rate.take(item.device);
+      this.refused(item, within ? "kind" : "rate");
+      if (c.replies.refused === "generic") await this.reply(item, within ? NO_FILES : rateLimited(this.rate.retryIn(item.device)), "declined");
+      return;
+    }
     // Nor text a session wrote while it handled another agent's message (information only),
     // unless its address is a coordinator the config names. The device checks above still hold:
     // the address is the sender's choice, so it only narrows which allowed device's derived text runs.

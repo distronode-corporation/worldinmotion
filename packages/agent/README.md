@@ -130,7 +130,8 @@ worker whose runner cannot change anything (the CLI runners below, or the built-
 
 | case | reply (`msg`, or `result` with this status for a task) |
 |---|---|
-| device not on the list, not trusted, relayed text, a `result` or a `file` | nothing |
+| device not on the list, not trusted, relayed text, or a `result` | nothing |
+| a file from an allowed, trusted device | `declined: this worker takes text tasks, not files`, or nothing with `silent` |
 | derived text (see above), unless its address is in `senders.acceptDerivedFrom` | `not accepted: derived` (`declined`), or nothing with `silent` |
 | over `maxTaskChars` | `declined: the task is over N characters` (`declined`) |
 | wrong code or profile, or the runner exits 3 | `not accepted` (`declined`), or nothing with `silent` |
