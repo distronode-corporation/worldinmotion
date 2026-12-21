@@ -9,13 +9,15 @@
 
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession, resumedLine, strandedLine } from "../src/client.ts";
-import { parseSessionState } from "../src/session.ts";
+import { WimMcp } from "../src/mcp.ts";
+import { parseSessionState, SessionFiles } from "../src/session.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, sessionOpts, spooled, until, type TestDevice } from "./helpers.ts";
 
 const open: Array<{ stop(): Promise<unknown> }> = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const s of open.splice(0).reverse()) await s.stop().catch(() => undefined);
 });
 
@@ -32,6 +34,25 @@ async function renamedAway(d: TestDevice, mesh: string, relay: RelayHarness, kin
   await s.rename(to);
   await s.stop();
   return s;
+}
+
+/** Two offline Codex sessions from `cwd`, both renamed from `proj` (`rev-a`, then `rev-b`). */
+async function twoRenamed(d: TestDevice, mesh: string, relay: RelayHarness, cwd: string): Promise<[MeshSession, MeshSession]> {
+  // Both open at once (`b` from another process, as `proj-2`), or the second would take back the first.
+  const a = await openSession(d, mesh, relay, { name: "proj", kind: "codex", cwd });
+  const b = await openSession(d, mesh, relay, { name: "proj", kind: "codex", cwd, env: { ...FS, pid: LIVE_PID } });
+  await a.rename("rev-a");
+  await b.rename("rev-b");
+  await a.stop();
+  await b.stop();
+  expect([a.state.origin, b.state.origin]).toEqual(["proj", "proj"]);
+  return [a, b];
+}
+
+/** Whether a process (this one included) holds the session's liveness lock. */
+async function locked(s: MeshSession): Promise<boolean> {
+  const files = new SessionFiles(s.mesh, s.sid, FS);
+  return (await files.holds()) || (await files.isLiveElsewhere());
 }
 
 /** Edits a stopped session's saved state, as an older client or a damaged file would have left it. */
@@ -200,5 +221,126 @@ describe("a reloaded panel takes back the session it renamed", () => {
     expect(parseSessionState({ ...base, origin: "proj" })?.origin).toBe("proj");
     expect(parseSessionState({ ...base, origin: "Not A Name" })?.origin).toBeUndefined();
     expect(parseSessionState({ ...base, origin: 7 })).not.toHaveProperty("origin");
+  });
+
+  it("is not used by a keyed open: its key proves which session it had", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const work = await scratch("proj");
+    const old = await renamedAway(devices[0]!, mesh, relay, "codex", work, "codex-review");
+    const keyed = await live(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work, sessionKey: "key:new" });
+    expect(keyed.sid).not.toBe(old.sid);
+    expect(keyed.resumedFrom).toBeUndefined();
+    expect(await locked(old)).toBe(false);
+  });
+
+  it("two panels reloading at once take neither of a pair", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const work = await scratch("proj");
+    const [a, b] = await twoRenamed(devices[0]!, mesh, relay, work);
+    // The first scan waits, holding `b` (the newest), for the other to reach a claim: without the
+    // lock it does, finds `b` held, takes `a`, and each scan sees one candidate. With it, the wait
+    // runs out.
+    const claim = SessionFiles.prototype.claim;
+    let paused = false;
+    let other = 0;
+    vi.spyOn(SessionFiles.prototype, "claim").mockImplementation(async function (this: SessionFiles) {
+      if (this.sid === a.sid) other++;
+      const got = await claim.call(this);
+      if (this.sid === b.sid && !paused) {
+        paused = true;
+        await until(() => other > 0, 300).catch(() => undefined);
+      }
+      return got;
+    });
+    // Two processes: within one, a liveness lock this process holds is its own to claim again.
+    const both = await Promise.all([FS, { ...FS, pid: LIVE_PID }].map((env) => MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work, env }))));
+    open.push(...both);
+    for (const s of both) {
+      expect([a.sid, b.sid]).not.toContain(s.sid);
+      expect(s.resumedFrom).toBeUndefined();
+    }
+    expect(await locked(a)).toBe(false);
+    expect(await locked(b)).toBe(false);
+  });
+
+  it("reads a candidate again once its lock is taken, and passes over one that ended meanwhile", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const work = await scratch("proj");
+    const [a, b] = await twoRenamed(devices[0]!, mesh, relay, work);
+    // `b`'s holder stops for good just before the claim: its last write lands after the first read.
+    const claim = SessionFiles.prototype.claim;
+    vi.spyOn(SessionFiles.prototype, "claim").mockImplementation(async function (this: SessionFiles) {
+      if (this.sid === b.sid) await edit(b, (st) => (st["ended"] = true));
+      return claim.call(this);
+    });
+    const back = await live(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work });
+    expect(back.sid).toBe(a.sid);
+    expect(back.address).toBe("rev-a@one");
+    expect(await locked(b)).toBe(false);
+  });
+
+  it("gives back the locks it took when the scan fails part way", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const work = await scratch("proj");
+    const [a, b] = await twoRenamed(devices[0]!, mesh, relay, work);
+    // Newest first: `b` is claimed, then the lock of `a` cannot be made.
+    const claim = SessionFiles.prototype.claim;
+    vi.spyOn(SessionFiles.prototype, "claim").mockImplementation(async function (this: SessionFiles) {
+      if (this.sid === a.sid) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      return claim.call(this);
+    });
+    await expect(MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work }))).rejects.toThrow(/EACCES/);
+    expect(await locked(b)).toBe(false);
+  });
+
+  it("names the stranded sessions before a name-N line, and writes that notice again when it failed", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const work = await scratch("proj");
+    await twoRenamed(devices[0]!, mesh, relay, work);
+    await live(devices[0]!, mesh, relay, { name: "proj", kind: "cli", cwd: work, env: { ...FS, pid: LIVE_PID } });
+    const notice = MeshSession.prototype.notice;
+    let failed = false;
+    vi.spyOn(MeshSession.prototype, "notice").mockImplementation(async function (this: MeshSession, ...args: Parameters<MeshSession["notice"]>) {
+      if (!failed && args[1].includes("resumed none")) {
+        failed = true;
+        throw new Error("ENOSPC: no space left on device");
+      }
+      return notice.apply(this, args);
+    });
+    const logs: string[] = [];
+    const fresh = await live(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work, log: (l) => void logs.push(l) });
+    expect(fresh.address).toBe("proj-2@one");
+    await until(() => logs.includes("wim: notice: ENOSPC: no space left on device"));
+    await spooled(fresh, (i) => i.rendered.includes("not proj@one"));
+    expect((await fresh.spool.unread()).some((i) => i.rendered.includes("resumed none"))).toBe(false);
+    relay.dropAll();
+    const told = await spooled(fresh, (i) => i.rendered.includes("resumed none"));
+    expect(told.rendered).toContain("this session's address is proj-2@one, a new session");
+
+    // A notice written the first time comes before the name-N line.
+    vi.restoreAllMocks();
+    await fresh.stop({ ended: true });
+    const next = await live(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work });
+    expect(next.address).toBe("proj-2@one");
+    await spooled(next, (i) => i.rendered.includes("not proj@one"));
+    const notices = (await next.spool.unread()).filter((i) => i.kind === "notice").map((i) => i.rendered);
+    expect(notices.findIndex((r) => r.includes("resumed none"))).toBeLessThan(notices.findIndex((r) => r.includes("not proj@one")));
+    expect(notices.findIndex((r) => r.includes("resumed none"))).toBeGreaterThanOrEqual(0);
+  });
+
+  it("the inbox tool names the address, and says when the relay has not confirmed it yet", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    relay.down = true;
+    const server = new WimMcp({ session: sessionOpts(devices[0]!, mesh, relay, { name: "proj", kind: "codex" }), channel: false, internalTools: false, version: "t" });
+    open.push({ stop: () => server.close() });
+    await server.start();
+    const answer = await server.call("inbox", {}, undefined, async () => undefined);
+    expect(answer.content[0]).toMatchObject({ text: "No unread items for proj@one (not confirmed: this session has not reached the relay yet, which may give it another name)." });
   });
 });

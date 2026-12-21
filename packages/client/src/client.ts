@@ -882,7 +882,8 @@ export class MeshSession extends EventEmitter {
     // Stable: newest first within each group.
     found.sort((a, b) => Number(b.saved.name === o.name) - Number(a.saved.name === o.name));
     for (const { files, saved } of found) if (await files.claim()) return { state: { ...saved, name: o.name, kind: o.kind } };
-    return MeshSession.renamedHere(o);
+    // A keyed client proves which session it had by its key; a key with no mapping is a new one.
+    return o.sessionKey === undefined ? MeshSession.renamedHere(o) : undefined;
   }
 
   /**
@@ -893,27 +894,48 @@ export class MeshSession extends EventEmitter {
    * is the only one. Any session whose name or `asked` is that name was the first pass's to take.
    * With two or more, which one this process was is not known: none is taken, and the agent is told
    * of each (strandedLine). A live session is never a candidate: its lock is not free.
+   *
+   * The scan runs under one lock per mesh: the locks it takes to count candidates look live to a
+   * concurrent scan, so two panels reloading at once would each see one of a pair as the only one.
    */
   private static async renamedHere(o: SessionOptions): Promise<ProjectFind | undefined> {
-    const offline: Array<{ files: SessionFiles; saved: SessionState }> = [];
-    for (const sid of (await listSessions(o.mesh)).reverse()) {
-      const files = new SessionFiles(o.mesh, sid, o.env);
-      const saved = await files.load();
-      if (saved?.origin !== o.name || saved.cwd !== o.cwd || saved.kind !== o.kind || saved.ended === true) continue;
-      // One this process runs reads as its own lock, which a claim would take: it is live.
-      if (!(await files.holds()) && (await files.claim())) offline.push({ files, saved });
-    }
-    if (offline.length === 1) return { state: offline[0]!.saved, renamedFrom: o.name };
-    // The locks taken to count the offline ones are given back.
-    for (const f of offline) await f.files.release();
-    if (offline.length === 0) return undefined;
-    const stranded: Stranded[] = [];
-    for (const { files, saved } of offline) {
-      const spool = await Spool.open(files.spoolDir, o.env, saved.spool);
-      const unread = (await spool.unread()).filter((i) => i.kind !== "notice").length;
-      stranded.push({ address: saved.address ?? `${saved.name}@${o.device.name}`, unread });
-    }
-    return { stranded };
+    const matches = (s: SessionState | undefined): s is SessionState => s?.origin === o.name && s.cwd === o.cwd && s.kind === o.kind && s.ended !== true;
+    return withLock(
+      o.mesh.renamedLock,
+      async () => {
+        const offline: Array<{ files: SessionFiles; saved: SessionState }> = [];
+        let kept = false;
+        try {
+          for (const sid of (await listSessions(o.mesh)).reverse()) {
+            const files = new SessionFiles(o.mesh, sid, o.env);
+            if (!matches(await files.load())) continue;
+            // One this process runs reads as its own lock, which a claim would take: it is live.
+            if ((await files.holds()) || !(await files.claim())) continue;
+            // Read again with the lock: a holder that stopped just before the claim wrote its last
+            // state (a later cursor, or `ended`) after the read above.
+            const saved = await files.load();
+            if (matches(saved)) offline.push({ files, saved });
+            else await files.release();
+          }
+          if (offline.length === 1) {
+            kept = true;
+            return { state: offline[0]!.saved, renamedFrom: o.name };
+          }
+        } finally {
+          // The locks taken to count the offline ones are given back, whatever ended the scan.
+          if (!kept) for (const f of offline) await f.files.release();
+        }
+        if (offline.length === 0) return undefined;
+        const stranded: Stranded[] = [];
+        for (const { files, saved } of offline) {
+          const spool = await Spool.open(files.spoolDir, o.env, saved.spool);
+          const unread = (await spool.unread()).filter((i) => i.kind !== "notice").length;
+          stranded.push({ address: saved.address ?? `${saved.name}@${o.device.name}`, unread });
+        }
+        return { stranded };
+      },
+      o.env,
+    );
   }
 
   /**
@@ -1176,12 +1198,10 @@ export class MeshSession extends EventEmitter {
     await this.save({ name: ready.name, asked, address, cursor: Math.max(this.state.cursor, ready.cursor) });
     // The relay gave another name (another session on this device holds the one asked for): the
     // agent must learn its own address, or it gives peers one that does not reach it (issue #36).
+    // The stranded sessions first: that notice names this session's address too.
+    if (this.stranded.length > 0) this.strandedNotice();
     if (address !== was) this.noticeLater(this.address, ready.name === asked ? reclaimedLine(was, address) : renamedLine(was, address));
     if ((this.takenOver || this.resumedFrom !== undefined) && !this.claimTold) this.claimNotice(link);
-    if (this.stranded.length > 0) {
-      this.noticeLater(this.address, strandedLine(this.address, this.o.name, this.stranded));
-      this.stranded = [];
-    }
     this.checkLeases(link);
     this.peers.clear();
     for (const p of ready.peers) this.peers.set(p.address, p);
@@ -1232,6 +1252,16 @@ export class MeshSession extends EventEmitter {
     } catch {
       this.unsentArms.add(of);
     }
+  }
+
+  /** Writes the stranded notice once (strandedLine); one not written is tried again at the next `ready`. */
+  private strandedNotice(): void {
+    const left = this.stranded;
+    this.stranded = [];
+    void this.notice(this.address, strandedLine(this.address, this.o.name, left)).catch((e: unknown) => {
+      this.stranded = left;
+      this.log(`wim: notice: ${(e as Error).message}`);
+    });
   }
 
   /**

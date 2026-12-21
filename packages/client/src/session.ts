@@ -41,7 +41,8 @@ export type SessionState = {
   /**
    * The name this session asked for before its first rename (the folder default a client without
    * a session key asks for again when it restarts), so the same-project rule can take a renamed
-   * session back (issue #381). Absent for a session never renamed, or renamed before this was kept.
+   * session back (issue #381). Absent for a session never renamed, or renamed before this was kept;
+   * such a session renamed again records the name it had then, the earliest one still known.
    */
   origin?: string;
   /** Claims that took this session over (`--take`, `WIM_TAKE=1`, `rename` with `take`), for `wim status`. */

@@ -107146,6 +107146,10 @@ var MeshFiles = class {
   get rosterLock() {
     return join10(this.dir, "roster.lock");
   }
+  /** Serializes the same-project rule's scan for a renamed session (MeshSession.renamedHere). */
+  get renamedLock() {
+    return join10(this.dir, "renamed.lock");
+  }
   sessionDir(sid) {
     return join10(this.sessionsDir, sid);
   }
@@ -109622,7 +109626,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     }
     found2.sort((a5, b6) => Number(b6.saved.name === o3.name) - Number(a5.saved.name === o3.name));
     for (const { files, saved } of found2) if (await files.claim()) return { state: { ...saved, name: o3.name, kind: o3.kind } };
-    return _MeshSession.renamedHere(o3);
+    return o3.sessionKey === void 0 ? _MeshSession.renamedHere(o3) : void 0;
   }
   /**
    * A client with no session key (a Codex or Antigravity panel) asks for the folder's default name
@@ -109632,25 +109636,44 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * is the only one. Any session whose name or `asked` is that name was the first pass's to take.
    * With two or more, which one this process was is not known: none is taken, and the agent is told
    * of each (strandedLine). A live session is never a candidate: its lock is not free.
+   *
+   * The scan runs under one lock per mesh: the locks it takes to count candidates look live to a
+   * concurrent scan, so two panels reloading at once would each see one of a pair as the only one.
    */
   static async renamedHere(o3) {
-    const offline = [];
-    for (const sid of (await listSessions(o3.mesh)).reverse()) {
-      const files = new SessionFiles(o3.mesh, sid, o3.env);
-      const saved = await files.load();
-      if (saved?.origin !== o3.name || saved.cwd !== o3.cwd || saved.kind !== o3.kind || saved.ended === true) continue;
-      if (!await files.holds() && await files.claim()) offline.push({ files, saved });
-    }
-    if (offline.length === 1) return { state: offline[0].saved, renamedFrom: o3.name };
-    for (const f7 of offline) await f7.files.release();
-    if (offline.length === 0) return void 0;
-    const stranded = [];
-    for (const { files, saved } of offline) {
-      const spool = await Spool.open(files.spoolDir, o3.env, saved.spool);
-      const unread = (await spool.unread()).filter((i6) => i6.kind !== "notice").length;
-      stranded.push({ address: saved.address ?? `${saved.name}@${o3.device.name}`, unread });
-    }
-    return { stranded };
+    const matches2 = (s3) => s3?.origin === o3.name && s3.cwd === o3.cwd && s3.kind === o3.kind && s3.ended !== true;
+    return withLock(
+      o3.mesh.renamedLock,
+      async () => {
+        const offline = [];
+        let kept = false;
+        try {
+          for (const sid of (await listSessions(o3.mesh)).reverse()) {
+            const files = new SessionFiles(o3.mesh, sid, o3.env);
+            if (!matches2(await files.load())) continue;
+            if (await files.holds() || !await files.claim()) continue;
+            const saved = await files.load();
+            if (matches2(saved)) offline.push({ files, saved });
+            else await files.release();
+          }
+          if (offline.length === 1) {
+            kept = true;
+            return { state: offline[0].saved, renamedFrom: o3.name };
+          }
+        } finally {
+          if (!kept) for (const f7 of offline) await f7.files.release();
+        }
+        if (offline.length === 0) return void 0;
+        const stranded = [];
+        for (const { files, saved } of offline) {
+          const spool = await Spool.open(files.spoolDir, o3.env, saved.spool);
+          const unread = (await spool.unread()).filter((i6) => i6.kind !== "notice").length;
+          stranded.push({ address: saved.address ?? `${saved.name}@${o3.device.name}`, unread });
+        }
+        return { stranded };
+      },
+      o3.env
+    );
   }
   /**
    * A claim (`--take`, `WIM_TAKE=1`, the `rename` tool's `take`): the session on this device whose
@@ -109873,12 +109896,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const was = this.state.address ?? `${this.state.name}@${this.device.name}`;
     const asked = this.state.asked ?? this.state.name;
     await this.save({ name: ready.name, asked, address, cursor: Math.max(this.state.cursor, ready.cursor) });
+    if (this.stranded.length > 0) this.strandedNotice();
     if (address !== was) this.noticeLater(this.address, ready.name === asked ? reclaimedLine(was, address) : renamedLine(was, address));
     if ((this.takenOver || this.resumedFrom !== void 0) && !this.claimTold) this.claimNotice(link3);
-    if (this.stranded.length > 0) {
-      this.noticeLater(this.address, strandedLine(this.address, this.o.name, this.stranded));
-      this.stranded = [];
-    }
     this.checkLeases(link3);
     this.peers.clear();
     for (const p4 of ready.peers) this.peers.set(p4.address, p4);
@@ -109921,6 +109941,15 @@ var MeshSession = class _MeshSession extends EventEmitter {
     } catch {
       this.unsentArms.add(of);
     }
+  }
+  /** Writes the stranded notice once (strandedLine); one not written is tried again at the next `ready`. */
+  strandedNotice() {
+    const left = this.stranded;
+    this.stranded = [];
+    void this.notice(this.address, strandedLine(this.address, this.o.name, left)).catch((e6) => {
+      this.stranded = left;
+      this.log(`wim: notice: ${e6.message}`);
+    });
   }
   /**
    * Writes the claim notice once (claimLine, or resumedLine for a renamed session taken back). The
@@ -146546,7 +146575,8 @@ var WimMcp = class {
       case "inbox": {
         const items = await s3.inbox(a5.peek === true);
         s3.readByAgent(items.filter((i6) => i6.direct === true).map((i6) => i6.id));
-        return text(items.length === 0 ? `No unread items for ${s3.address}.` : [`Unread items for ${s3.address}:`, ...items.map(itemText)].join("\n\n"));
+        const self2 = s3.link === void 0 ? `${s3.address} (not confirmed: this session has not reached the relay yet, which may give it another name)` : s3.address;
+        return text(items.length === 0 ? `No unread items for ${self2}.` : [`Unread items for ${self2}:`, ...items.map(itemText)].join("\n\n"));
       }
       case "wait": {
         const seconds3 = a5.timeout_s ?? WAIT_DEFAULT_S;
