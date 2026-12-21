@@ -43,6 +43,11 @@ $WIM_HOME/
                                that the relay told this device's sessions of, as sender and as
                                recipient (SPEC section 7), which `wim status` shows; counts only,
                                no address or id, added to under `relay-expired.lock`
+  codex-panel-wake.off         the kill switch for `wim codex panel-wake`: while this file exists, no
+                               panel wake starts (an empty file; the person creates and removes it).
+                               The waker looks at the start of each check, after the session
+                               drains, and last just before it asks Codex for the turn; a file
+                               created after that last look does not stop the turn already asked for
   agent/                 0700  the signer (`wim signer`), when one was ever started here
     sock                 0600  its Unix socket (Windows: a named pipe `\\.\pipe\wim-agent-<token>`)
     pipe                 0600  Windows only: the pipe's random token
@@ -86,9 +91,20 @@ $WIM_HOME/
                                "busy-mesh" before a wake, and "idle <n>" (a new turn mark) at
                                each turn end that lets the agent stop; or by `wim run` (hosted
                                sessions): "busy" for the person's first turn, "busy-mesh" before
-                               a wake, "idle <n>" at each turn end
-      hook-announced.json      the newest item each wake announced, per agent session (`wim hook`
-                               and `wim run`), so an unread item is not announced twice
+                               a wake, "idle <n>" at each turn end; or by `wim codex panel-wake`:
+                               "busy-mesh" before a wake, and "idle <n>" when the turn it started
+                               completes or a wake is given back (a turn that may still run keeps
+                               "busy-mesh")
+      hook-announced.json      the newest item each wake announced, per agent session (`wim hook`,
+                               `wim run` and `wim codex panel-wake`), so an unread item is not
+                               announced twice; locked writes, an entry unused for 7 days lapses.
+                               When a panel wake's turn never starts (Codex refuses the resume or
+                               the turn, or the waker stops first), its entry is given back: put
+                               back as it was before that wake, or removed when there was none,
+                               unless a later announcement already replaced it
+      codex-panel-wakes.json   the times of the panel wakes started in the last hour (`wim codex
+                               panel-wake`, at most 12), locked writes; a wake whose turn never
+                               starts is taken out again
       held/                    messages held for the person's approval (and approve/refuse marks)
       dismiss/                 dismiss marks for relayed items
       files/                   received files (safe names)

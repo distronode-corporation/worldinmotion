@@ -1,0 +1,221 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// `wim codex panel-wake|panel-bridge` from the command line: the words, the refusals, the printed
+// launchd agents, the real codex for the bridge, and one wake end to end: a peer's message through
+// the in-process relay, the panel's CLI session, and a fake app-server control socket.
+
+import { promises as fs } from "node:fs";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { afterEach, describe, expect, it } from "vitest";
+import { codexCommand, runChild, wait, type CodexDeps } from "../src/codexcli.ts";
+import { LABELS, panelWakeText } from "../src/codexwake.ts";
+import { MeshFiles } from "../src/mesh.ts";
+import { FakeCodex } from "./codex-fake.ts";
+import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, term } from "./helpers.ts";
+
+const PRIVATE = '[analytics]\nenabled = false\n[feedback]\nenabled = false\n[otel]\nmetrics_exporter = "none"\n';
+
+const open: Array<{ stop(): Promise<unknown> }> = [];
+afterEach(async () => {
+  for (const s of open.splice(0)) await s.stop().catch(() => undefined);
+});
+
+async function fake(): Promise<FakeCodex> {
+  const f = await FakeCodex.start();
+  open.push(f);
+  return f;
+}
+
+function deps(extra: Partial<CodexDeps> & { flags?: Map<string, string | true> } = {}): CodexDeps & { outs: string[]; errs: string[] } {
+  const outs: string[] = [];
+  const errs: string[] = [];
+  return {
+    env: {},
+    homedir: "/Users/me",
+    wimHome: "/Users/me/.config/worldinmotion",
+    version: "0.0.0-test",
+    positional: [],
+    flags: new Map(),
+    name: () => "codex-panel",
+    mesh: () => Promise.reject(new Error("no mesh in this test")),
+    drain: () => Promise.reject(new Error("no session in this test")),
+    fsEnv: FS,
+    wim: ["/usr/local/bin/node", "/opt/wim/wim.mjs"],
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    out: (l) => void outs.push(l),
+    err: (l) => void errs.push(l),
+    now: Date.now,
+    signal: new AbortController().signal,
+    ...extra,
+    outs,
+    errs,
+  };
+}
+
+const USAGE = "usage: wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental) | wim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)";
+
+describe("wim codex: the words", () => {
+  it("says its usage for anything it does not take", async () => {
+    const cases: Array<[string[], Array<[string, string | true]>]> = [
+      [[], []],
+      [["wake"], []],
+      [["panel-wake", "now"], []],
+      [["panel-wake"], [["launchd", true]]],
+      [["panel-wake"], [["codex", "/x"]]],
+      [["panel-wake", "units"], []],
+      [["panel-wake", "units", "both"], [["launchd", true]]],
+      [["panel-wake", "units", "server", "wake"], [["launchd", true]]],
+      [["panel-wake", "units"], [["launchd", true], ["once", true]]],
+      [["panel-wake", "units"], [["launchd", true], ["codex", "/x"]]],
+      [["panel-bridge"], [["once", true]]],
+      [["panel-bridge"], [["launchd", true]]],
+      [["panel-bridge"], [["as", "p"]]],
+      [["panel-bridge"], [["codex", true]]],
+    ];
+    for (const [positional, flags] of cases) await expect(codexCommand(deps({ positional, flags: new Map(flags) })), positional.join(" ")).rejects.toThrow(USAGE);
+  });
+
+  it("refuses to start the waker or print its agents under an agent's variables, but not for CODEX_HOME", async () => {
+    for (const env of [{ CLAUDECODE: "1" }, { CODEX_SANDBOX: "seatbelt" }]) {
+      for (const positional of [["panel-wake"], ["panel-wake", "units"]]) {
+        await expect(codexCommand(deps({ env, positional }))).rejects.toThrow(`${Object.keys(env)[0]} is set: an agent's shell does not start the panel wake. Run it from your own terminal or a launchd agent (wim codex panel-wake units --launchd)`);
+      }
+    }
+    const d = deps({ env: { CODEX_HOME: "/c" }, positional: ["panel-wake", "units"], flags: new Map([["launchd", true]]) });
+    expect(await codexCommand(d)).toBe(0);
+  });
+
+  it("carries CODEX_HOME and the chosen mesh (--mesh, else WIM_MESH) into the printed agents", async () => {
+    const flagged = deps({ env: { CODEX_HOME: "/c/home", WIM_MESH: "from-env" }, positional: ["panel-wake", "units", "wake"], flags: new Map<string, string | true>([["launchd", true], ["mesh", "m2"]]) });
+    expect(await codexCommand(flagged)).toBe(0);
+    expect(flagged.outs[0]).toContain("<key>CODEX_HOME</key><string>/c/home</string>");
+    expect(flagged.outs[0]).toContain("<key>WIM_MESH</key><string>m2</string>");
+    const fromEnv = deps({ env: { WIM_MESH: "from-env" }, positional: ["panel-wake", "units", "wake"], flags: new Map([["launchd", true]]) });
+    expect(await codexCommand(fromEnv)).toBe(0);
+    expect(fromEnv.outs[0]).toContain("<key>WIM_MESH</key><string>from-env</string>");
+    expect(fromEnv.outs[0]).not.toContain("CODEX_HOME");
+  });
+
+  it("prints both launchd agents, or one, for this wim and its home", async () => {
+    const both = deps({ positional: ["panel-wake", "units"], flags: new Map([["launchd", true]]) });
+    expect(await codexCommand(both)).toBe(0);
+    expect(both.outs).toHaveLength(1);
+    expect(both.outs[0]).toContain(`<key>Label</key><string>${LABELS.server}</string>`);
+    expect(both.outs[0]).toContain(`<key>Label</key><string>${LABELS.wake}</string>`);
+    expect(both.outs[0]).toContain("<key>PATH</key><string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>");
+    const one = deps({ positional: ["panel-wake", "units", "wake"], flags: new Map([["launchd", true]]), name: () => "p2" });
+    expect(await codexCommand(one)).toBe(0);
+    expect(one.outs[0]!.startsWith("<?xml")).toBe(true);
+    expect(one.outs[0]).toContain("<string>p2</string>");
+    expect(one.outs[0]).not.toContain(LABELS.server);
+    const node = deps({ positional: ["panel-wake", "units", "server"], flags: new Map([["launchd", true]]), wim: ["/opt/node/bin/node", "/w.mjs"] });
+    expect(await codexCommand(node)).toBe(0);
+    expect(node.outs[0]).toContain("<string>/opt/node/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>");
+  });
+
+  it("bridges to the socket under CODEX_HOME, and runs the codex it is told to, else the newest extension's", async () => {
+    const codexHome = await scratch("cxh");
+    const missing = deps({ positional: ["panel-bridge", "app-server"], env: { CODEX_HOME: codexHome } });
+    expect(await codexCommand(missing)).toBe(1);
+    expect(missing.errs[0]).toContain(join(codexHome, "app-server-control", "app-server-control.sock"));
+    const ran: string[] = [];
+    const named = deps({ positional: ["panel-bridge", "--version"], flags: new Map([["codex", "/x/codex"]]), spawn: (file) => (ran.push(file), { exited: Promise.resolve(0), kill: () => undefined }) });
+    expect(await codexCommand(named)).toBe(0);
+    expect(ran).toEqual(["/x/codex"]);
+    const home = await scratch("cxu");
+    const none = deps({ positional: ["panel-bridge", "--version"], homedir: home });
+    expect(await codexCommand(none)).toBe(1);
+    expect(none.errs).toEqual(["wim codex panel-bridge: no codex binary found: install the Codex extension, or name the binary with --codex <path>"]);
+  });
+});
+
+describe("wim codex panel-wake: where it looks", () => {
+  it("uses the control socket and config.toml under CODEX_HOME, else ~/.codex", async () => {
+    for (const [env, home] of [[{ CODEX_HOME: "/c/x" }, "/c/x"], [{}, join("/Users/me", ".codex")]] as const) {
+      const d = deps({ env, positional: ["panel-wake"], flags: new Map([["once", true]]), mesh: async () => new MeshFiles("/no/mesh", FS) });
+      expect(await codexCommand(d)).toBe(0);
+      expect(d.outs[0]).toBe(`wim codex panel-wake (experimental): wakes the Codex panel on ${join(home, "app-server-control", "app-server-control.sock")} for the session codex-panel, one check.`);
+      expect(d.outs[1]).toContain(`no wake: ${join(home, "config.toml")} does not set analytics.enabled = false`);
+    }
+  });
+});
+
+describe("wim codex: processes and timers", () => {
+  it("runs the real codex with this process's stdio and gives its exit code", async () => {
+    const errs: string[] = [];
+    const err = (l: string): void => void errs.push(l);
+    expect(await runChild(process.execPath, ["-e", "process.exit(4)"], err).exited).toBe(4);
+    const missing = join(await scratch("cxn"), "no-such-codex");
+    expect(await runChild(missing, [], err).exited).toBe(1);
+    expect(errs).toEqual([expect.stringMatching(new RegExp(`^wim codex panel-bridge: cannot run ${missing.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}: .*ENOENT`))]);
+    const long = runChild(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], err);
+    long.kill();
+    expect(await long.exited).toBe(1);
+  });
+
+  it("waits, and stops waiting when the signal aborts", async () => {
+    const stop = new AbortController();
+    const started = Date.now();
+    await wait(5, stop.signal);
+    const pending = wait(60_000, stop.signal);
+    stop.abort();
+    await pending;
+    await wait(60_000, stop.signal);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
+describe("wim codex from the command line", () => {
+  it("is listed in the help", async () => {
+    const t = term(await scratch("cxhelp"), new RelayHarness());
+    expect(await run(t, "help", "codex")).toBe(0);
+    expect(t.out.join("\n")).toBe("wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)\nwim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)");
+    const bad = term(await scratch("cxhelp"), new RelayHarness());
+    expect(await run(bad, "codex", "panel-wake", "--prompt", "x")).toBe(2);
+  });
+
+  it("wakes the panel for a trusted peer's message, with the fixed line, and Codex can then read it as the session", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["imac", "laptop"]);
+    const root = devices[0]!.root;
+    const codexHome = await scratch("cxh");
+    await fs.writeFile(join(codexHome, "config.toml"), PRIVATE);
+    const f = await fake();
+    f.threads([{ id: "thread-1", status: "idle" }]);
+    f.turns("turn-1");
+    const env = { CODEX_HOME: codexHome };
+    // The first `wim inbox` registers codex-panel@imac with the relay, so sends to it queue.
+    const prime = term(root, relay, {}, env);
+    expect(await run(prime, "inbox", "--as", "codex-panel")).toBe(0);
+    expect(said(prime)).toContain("Nothing new for codex-panel@imac.");
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    open.push(peer);
+    await peer.ready(3000);
+    expect((await peer.send("codex-panel@imac", "PEER TEXT: please review")).results[0]!.status).toBe("queued");
+
+    const t = term(root, relay, { codexSocket: f.path }, env);
+    expect(await run(t, "codex", "panel-wake", "--once")).toBe(0);
+    expect(said(t)).toMatch(/woke thread thread-1 \(1 messages, 0 notices waiting\); the turn completed/);
+    const text = (f.calls.find((c) => c.method === "turn/start")!.params["input"] as Array<{ text: string }>)[0]!.text;
+    expect(text).toBe(panelWakeText("codex-panel", mesh, 1));
+    expect(text).not.toContain("PEER TEXT");
+
+    // The same message does not wake again; Codex reads it with the command the line names.
+    const again = term(root, relay, { codexSocket: f.path }, env);
+    expect(await run(again, "codex", "panel-wake", "--once", "--as", "codex-panel")).toBe(0);
+    expect(said(again)).toContain("no wake: nothing new since the last announcement");
+    // The line names the mesh, so a WIM_MESH Codex's shell inherits points nowhere else.
+    const read = term(root, relay, {}, { ...env, CODEX_SANDBOX: "seatbelt", WIM_MESH: "not-this-mesh" });
+    expect(await run(read, "inbox", "--as", "codex-panel", "--mesh", mesh, "--mark-read")).toBe(0);
+    expect(said(read)).toContain("PEER TEXT: please review");
+  }, 30_000);
+
+  it("bridges through the CLI: a codex command that is not the panel's server runs the real codex", async () => {
+    const t = term(await scratch("cxb"), new RelayHarness());
+    expect(await run(t, "codex", "panel-bridge", "--codex", process.execPath, "--", "-e", "process.exit(5)")).toBe(5);
+  });
+});
