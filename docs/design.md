@@ -43,6 +43,11 @@ $WIM_HOME/
                                that the relay told this device's sessions of, as sender and as
                                recipient (SPEC section 7), which `wim status` shows; counts only,
                                no address or id, added to under `relay-expired.lock`
+  codex-panel-wake.off         the kill switch for `wim codex panel-wake`: while this file exists, no
+                               panel wake starts (an empty file; the person creates and removes it).
+                               The waker looks at the start of each check, after the session
+                               drains, and last just before it asks Codex for the turn; a file
+                               created after that last look does not stop the turn already asked for
   agent/                 0700  the signer (`wim signer`), when one was ever started here
     sock                 0600  its Unix socket (Windows: a named pipe `\\.\pipe\wim-agent-<token>`)
     pipe                 0600  Windows only: the pipe's random token
@@ -76,8 +81,6 @@ $WIM_HOME/
                                kept for going back to 1.x; no client reads it. Never written over:
                                a later one is ci-rules.1x-backup-1.json, and so on (SPEC section 18)
     ci-jwks.json         0600  the CI providers' public keys this device fetched, with when (a cache)
-    codex-panel-wake.off       the kill switch for `wim codex panel-wake`: while this file exists, no
-                               panel wake starts (an empty file; the person creates and removes it)
     sessions/<sid>/
       session.json             name, kind, resume secret (0600), cursor, rooms
       spool/                   inbound items for the agent (see below)

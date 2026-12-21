@@ -1988,7 +1988,10 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   not need an interactive terminal, because launchd runs it; the printed launchd agents are the
   person's to install, and wim installs nothing and edits no VS Code or Codex setting.
 - **Stopping it.** The kill-switch file `codex-panel-wake.off` in the wim state directory stops
-  every wake while it exists, checked before each one; stopping the launchd agent stops the waker.
+  every wake while it exists, checked at each check, after the session drains and last just
+  before `turn/start`, as is a stop (Ctrl-C, SIGTERM). A file created after that last look, or a
+  stop then, does not take back the turn already asked for, which the next check cannot start a
+  second of; stopping the launchd agent stops the waker.
 - **Nothing to OpenAI from wim.** The waker and the bridge talk only to the local socket and the
   relay. The waker starts no turn unless Codex's `config.toml` turns analytics, feedback upload and
   metrics export off (`[analytics] enabled = false`, `[feedback] enabled = false`, `[otel]

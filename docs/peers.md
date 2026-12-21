@@ -887,7 +887,8 @@ service manager of your own.
 ### Stopping and removing it
 
 - **Pause every wake:** `touch "<wim state directory>/codex-panel-wake.off"` (the state directory
-  `wim doctor` names first); remove the file to resume.
+  `wim doctor` names first); remove the file to resume. The waker looks for it last just before
+  it asks Codex for a turn, so a turn already asked for when the file appears still runs.
 - **Remove it:** delete the `chatgpt.cliExecutable` line and reload the window (the panel starts
   its own app-server again); then `launchctl bootout gui/$(id -u)/dev.worldinmotion.codex-panel-wake`
   and the same for `dev.worldinmotion.codex-panel-appserver`, and delete both plists and the
