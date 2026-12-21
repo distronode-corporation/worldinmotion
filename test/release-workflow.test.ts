@@ -49,7 +49,11 @@ describe("release.yml", () => {
     expect(guard).toMatch(/upload-artifact@[0-9a-f]{40} # v[\d.]+\n {8}with:\n {10}name: release-notes\n {10}path: notes\/\n {10}if-no-files-found: error/);
     expect(draft).toMatch(/download-artifact@[0-9a-f]{40} # v[\d.]+\n {8}with:\n {10}name: release-notes\n {10}path: notes\n/);
     expect(draft).toContain("--notes-file notes/release-notes.md");
-    expect(draft).toContain("Refusing to draft a release with an empty body.");
+    // The refusal is guarded by the emptiness check and ends the step, before any `gh release create`.
+    expect(draft).toMatch(
+      /if \[ "\$HAVE_NOTES" = "true" \]; then\n(?: *#.*\n)* *if ! grep -q '\[\^\[:space:\]\]' notes\/release-notes\.md; then\n *echo "::error::[^\n]*Refusing to draft a release with an empty body\."\n *exit 1\n *fi\n *gh release create /,
+    );
+    expect(guard).toContain("if grep -q '[^[:space:]]' release-notes.md; then");
   });
 
   it("holds every publish behind the release approval, and nothing but the draft before it", () => {
