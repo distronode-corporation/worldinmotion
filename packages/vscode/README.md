@@ -335,14 +335,15 @@ time (Test Agy Wake waits for a running wake, and a wake for it). Each message i
 just before its wake runs, so turning the setting off, closing the folder, untrusting the device or
 a pause in the meantime cancels it. A message wakes the panel once: the extension remembers the
 last 500 it woke for, and a replayed event older than two minutes never wakes. A wake that ran
-none of Antigravity's commands (one was missing) does not count, so a replay of its messages may
+none of Antigravity's commands (one was missing, or the turn could not be marked) does not count, so a replay of its messages may
 wake the panel once the commands are there. A message that arrives before the client's first snapshot waits for it.
 
 **The hold rule.** The line is the one `wim hook` gives an agent at a turn's end: a count, never
 the sender, the text or anything else a peer chose. And a message wakes the panel only when the
 hook's rule would let it start a turn: the client delivered it to the session (never one held for
 you), it comes from a device you trust now, it is the sender's own text (relayed text never wakes,
-even from a device trusted with relayed text), and the loop breaker has not paused its sender. A
+even from a device trusted with relayed text), the loop breaker has not paused its sender in that session, and you did not approve it while its
+device was untrusted (such an item never starts a turn). A
 message more than two minutes old when the extension sees it is history, not an arrival.
 
 **A turn in the panel is not seen.** A wake waits while the session is marked in a turn, but only
@@ -352,12 +353,11 @@ the panel is answering. So a message that arrives while the panel is answering, 
 or an earlier wake, starts a new conversation anyway. This is the main reason the setting is
 experimental and off by default.
 
-**Not yet marked derived.** A turn that `wim hook` asks for is marked as a mesh turn, so what the
-agent sends in it is marked derived (SPEC section 6a). A turn this wake starts is not marked, so
-what the agent sends in it is marked derived only when something it read there only informs (such
-as relayed or derived text). Leave the setting off where a peer that receives the panel's replies
-relies on that mark. Marking it is
-[#386](https://github.com/distronode-corporation/worldinmotion/issues/386).
+**A mesh turn.** As for a turn `wim hook` asks for, the woken turn is marked as a mesh turn, so
+what the agent sends in it is marked derived (SPEC section 6a): once Antigravity's commands are
+found, the extension asks `wim events` to mark the session (its `mesh-turn` request), and drives
+the panel only if that succeeded. A `wim` too old for the request refuses it, so the panel is not
+woken, and the log says why.
 
 **Test Agy Wake.** While the setting is on, **worldinmotion: Test Agy Wake (experimental)** is in
 the Command Palette. It runs the same steps with a fixed prompt ("Reply with the word WAKE-OK and

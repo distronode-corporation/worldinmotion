@@ -299,6 +299,9 @@ function handle(line) {
       emit("device", d);
       return respond(id, { device: request.name, trusted });
     }
+    case "mesh-turn":
+      // The client marks the session `busy-mesh`; here it is only answered.
+      return typeof args.session === "string" ? respond(id, { session: args.session }) : fail(id, "input", "mesh-turn needs session");
     default:
       return fail(id, "input", `unknown op ${op}`);
   }

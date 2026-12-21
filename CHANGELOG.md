@@ -21,10 +21,12 @@ body line with a bracket.
   count and the instruction to read the inbox, never a peer's text), and only for what the hook's
   rule would let start a turn: never a held message, relayed text, a device the person does not
   trust or a paused sender. It drives Antigravity's internal chat commands, checked before each
-  run. **worldinmotion: Test Agy Wake (experimental)** checks the panel can be driven. Two limits:
+  run. **worldinmotion: Test Agy Wake (experimental)** checks the panel can be driven. One limit:
   a turn in the panel (one the person started, or an earlier wake's) is not seen, so a message
-  then starts a new conversation anyway; and a woken turn is not yet marked as a mesh turn (#386), so what the agent sends in it
-  is not marked derived on that account. See "Experimental: waking an Antigravity panel" in packages/vscode/README.md.
+  then starts a new conversation anyway. A woken turn is a mesh turn (#386): the extension marks it
+  through `wim events` first, so what the agent sends in it is marked derived, and it never wakes
+  through a `wim` without that request. See "Experimental: waking an Antigravity panel" in
+  packages/vscode/README.md.
 - `wim events` takes a `mesh-turn` request: it marks a session on this device as in a mesh turn
   (`busy-mesh`), as `wim hook` does before a wake, so what the agent sends in that turn is marked
   derived. A local UI that starts a turn for what arrived asks it first and starts the turn only

@@ -33,6 +33,9 @@ export const RECEIPT_CAP = 2000;
 /** Timeline rows show the start of a message; the thread shows all of it. */
 export const TEXT_CHARS = 300;
 
+/** Where the store keeps a breaker row: one per receiving session and peer (a row without a session, from an older client, per peer). */
+export const breakerKey = (b: { peer: string; session?: string }): string => `${b.session ?? ""} ${b.peer}`;
+
 /**
  * The key of a held row: each local session holds its own copy of a message, so one message
  * held by two sessions is two rows, and deciding one copy leaves the other.
@@ -167,7 +170,7 @@ export class Store {
         for (const r of ev.rooms) this.rooms.set(r.name, [...r.members]);
         this.replace(this.leases, ev.leases, (l) => l.name);
         this.replace(this.held, ev.held, heldKey);
-        this.replace(this.breakers, ev.breakers, (b) => b.peer);
+        this.replace(this.breakers, ev.breakers, breakerKey);
         this.replace(this.joins, ev.joins, joinKey);
         this.forgotten = [...ev.forgotten];
         break;
@@ -217,9 +220,9 @@ export class Store {
         break;
       case "breaker":
         if (ev.state === "tripped") {
-          this.breakers.set(ev.peer, { peer: ev.peer, at: ev.at, ...(ev.reason === undefined ? {} : { reason: ev.reason }), ...(ev.until === undefined ? {} : { until: ev.until }) });
+          this.breakers.set(breakerKey(ev), { peer: ev.peer, ...(ev.session === undefined ? {} : { session: ev.session }), at: ev.at, ...(ev.reason === undefined ? {} : { reason: ev.reason }), ...(ev.until === undefined ? {} : { until: ev.until }) });
         }
-        else this.breakers.delete(ev.peer);
+        else this.breakers.delete(breakerKey(ev));
         break;
     }
     this.changed(ev);
@@ -282,10 +285,16 @@ export class Store {
     if (gone > 0) this.changed();
   }
 
-  /** The breaker pause on `peer`, unless it has lapsed. */
-  pause(peer: string, now: number): { reason?: BreakerReason; at: number; until?: number } | undefined {
-    const b = this.breakers.get(peer);
-    return b !== undefined && now < (b.until ?? b.at + PAUSE_MS) ? b : undefined;
+  /**
+   * A breaker pause on `peer` that has not lapsed: in the local session `session` when it is given
+   * (the breaker counts per receiving session), else in any. A row from an older client names no
+   * session, and covers every one.
+   */
+  pause(peer: string, now: number, session?: string): { reason?: BreakerReason; at: number; until?: number } | undefined {
+    for (const b of this.breakers.values()) {
+      if (b.peer === peer && (session === undefined || b.session === undefined || b.session === session) && now < (b.until ?? b.at + PAUSE_MS)) return b;
+    }
+    return undefined;
   }
 
   /** Device names for the Mesh tree: the roster, plus any device a session names but the roster lacks. */

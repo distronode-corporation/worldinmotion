@@ -69,8 +69,13 @@ function agyMesh(agy: Partial<SessionRow> = {}) {
 
 const toAgy = (id: string, over: Partial<MessageRow> = {}): MessageRow => message(id, { session: "agy@laptop", peer: "vscode@laptop", device: "dev-laptop", ...over });
 /** A waker over `store`, with the setting, the folders and the clock as `o` holds them (and a test may change). */
-function wakerOf(f: ReturnType<typeof fakeDeps>, store: Store, o: { on: boolean; folders: string[]; now: number } = { on: true, folders: ["/work/app"], now: NOW }) {
-  return new AgyWaker({ ...f.deps, store, on: () => o.on, folders: () => o.folders, now: () => o.now });
+function wakerOf(f: ReturnType<typeof fakeDeps>, store: Store, o: { on: boolean; folders: string[]; now: number; meshTurn?: (session: string) => Promise<unknown> } = { on: true, folders: ["/work/app"], now: NOW }) {
+  // Each mesh-turn request goes in the calls, in order with the commands.
+  const meshTurn = (session: string): Promise<unknown> => {
+    f.calls.push({ id: "mesh-turn", args: [session] });
+    return o.meshTurn?.(session) ?? Promise.resolve({ session });
+  };
+  return new AgyWaker({ ...f.deps, store, on: () => o.on, folders: () => o.folders, now: () => o.now, meshTurn });
 }
 
 describe("the wake line", () => {
@@ -153,6 +158,10 @@ describe("the hold rule", () => {
     expect(whyNotWoken(store, toAgy("m2", { peer: "lead@ci", device: "dev-ci", relayed: true }), target, NOW)).toBe("relayed text never starts a turn");
   });
 
+  it("never wakes for an item the person released while its device was not trusted (quiet)", () => {
+    expect(whyNotWoken(store, toAgy("m1", { quiet: true }), target, NOW)).toBe("released while its device was not trusted: it never starts a turn");
+  });
+
   it("never wakes for what is held, or for a device the person does not trust (an item they approved by hand)", () => {
     const held = agyMesh();
     held.apply({ type: "held", at: NOW, op: "add", item: heldRow("h9", { session: "agy@laptop" }) });
@@ -166,6 +175,15 @@ describe("the hold rule", () => {
     const paused = agyMesh();
     paused.apply({ type: "breaker", at: NOW, peer: "vscode@laptop", state: "tripped", reason: "peer" });
     expect(whyNotWoken(paused, toAgy("m1"), target, NOW)).toBe("the loop breaker paused its sender");
+    // The breaker counts per receiving session: a pause in another local session does not cover
+    // this one, one in this session does, and a row from an older client (no session) covers all.
+    const elsewhere = agyMesh();
+    elsewhere.apply({ type: "breaker", at: NOW, peer: "vscode@laptop", session: "other@laptop", state: "tripped", reason: "peer" });
+    expect(whyNotWoken(elsewhere, toAgy("m1"), target, NOW)).toBeUndefined();
+    elsewhere.apply({ type: "breaker", at: NOW, peer: "vscode@laptop", session: "agy@laptop", state: "tripped", reason: "peer" });
+    expect(whyNotWoken(elsewhere, toAgy("m1"), target, NOW)).toBe("the loop breaker paused its sender");
+    elsewhere.apply({ type: "breaker", at: NOW, peer: "vscode@laptop", session: "agy@laptop", state: "resumed" });
+    expect(whyNotWoken(elsewhere, toAgy("m1"), target, NOW)).toBeUndefined();
     expect(whyNotWoken(store, toAgy("m2", { at: NOW - FRESH_MS - 1 }), target, NOW)).toBe("not a new arrival");
     expect(whyNotWoken(store, toAgy("m3", { dir: "out" }), target, NOW)).toBe("not a message to the agy session");
     expect(whyNotWoken(store, toAgy("m4", { session: "vscode@laptop" }), target, NOW)).toBe("not a message to the agy session");
@@ -260,12 +278,16 @@ describe("the waker", () => {
     w.arrived(toAgy("m1"));
     expect(f.timers.map((t) => t.ms)).toEqual([GATHER_MS]);
     await f.tick();
+    // The turn is marked a mesh turn first, once the commands were found, and only then driven.
     expect(f.ran()).toEqual([
+      { id: "mesh-turn", args: ["agy@laptop"] },
       { id: AGY_NEW_CONVERSATION, args: [] },
       { id: AGY_ADD_CONTEXT, args: [wakeText(2)] },
       { id: AGY_TRIGGER_SEND, args: [] },
     ]);
+    expect(f.calls[0]).toEqual({ id: "getCommands", args: [true] });
     expect(f.logs).toContain("agy wake: waking the panel for 2 messages");
+    expect(f.logs).toContain("agy wake: The turn is marked a mesh turn.");
     expect(f.logs).toContain("agy wake: The prompt was sent.");
     // Errors only, never an info message, for a wake the person did not ask for.
     expect(f.messages).toEqual([]);
@@ -470,9 +492,31 @@ describe("the waker", () => {
     const v = wakerOf(g, agyMesh());
     v.arrived(toAgy("m2"));
     await g.tick();
-    expect(g.ran().map((c) => c.id)).toEqual([AGY_NEW_CONVERSATION, AGY_ADD_CONTEXT]);
+    expect(g.ran().map((c) => c.id)).toEqual(["mesh-turn", AGY_NEW_CONVERSATION, AGY_ADD_CONTEXT]);
     v.arrived(toAgy("m2"));
     expect(g.timers).toEqual([]);
+  });
+
+  it("drives nothing when the turn cannot be marked a mesh turn (an older client, or a failed write), and may wake later", async () => {
+    let refuse: Error | undefined = Object.assign(new Error("unknown op mesh-turn"), { code: "input" });
+    const f = fakeDeps();
+    const w = wakerOf(f, agyMesh(), { on: true, folders: ["/work/app"], now: NOW, meshTurn: () => (refuse === undefined ? Promise.resolve({}) : Promise.reject(refuse)) });
+    w.arrived(toAgy("m1"));
+    await f.tick();
+    expect(f.ran()).toEqual([{ id: "mesh-turn", args: ["agy@laptop"] }]);
+    expect(f.messages).toEqual([{ level: "error", text: "worldinmotion: agy wake: could not mark the turn a mesh turn, so nothing was sent: unknown op mesh-turn" }]);
+    // Nothing was driven, so the message may still wake once the mark succeeds.
+    refuse = undefined;
+    w.arrived(toAgy("m1"));
+    await f.tick();
+    expect(f.ran().map((c) => c.id)).toEqual(["mesh-turn", "mesh-turn", AGY_NEW_CONVERSATION, AGY_ADD_CONTEXT, AGY_TRIGGER_SEND]);
+  });
+
+  it("marks no mesh turn for the test command, which is the person's", async () => {
+    const f = fakeDeps();
+    const w = wakerOf(f, agyMesh());
+    expect(await w.test()).toBe(true);
+    expect(f.ran().map((c) => c.id)).toEqual([AGY_NEW_CONVERSATION, AGY_ADD_CONTEXT, AGY_TRIGGER_SEND]);
   });
 
   it("runs nothing gathered once stopped", async () => {

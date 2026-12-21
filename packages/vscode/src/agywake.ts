@@ -14,7 +14,8 @@
 // event is a line of the session's history, which the client writes only once it delivered the
 // item, never for one it holds (section 7.2). The client's wake rule (wakeKind) is applied on top:
 // relayed text never starts a turn, and neither does an item from a device the person does not
-// trust (one the person approved by hand), or from a peer the loop breaker paused. The trust is
+// trust (one the person approved by hand), from a peer the loop breaker paused in that session,
+// or an item the person released while its device was not trusted (`quiet`). The trust is
 // the client's: the policy its device rows carry. No `vscode` import: the caller hands in the parts of the API it uses.
 //
 // Antigravity's commands are internal (not in its manifest) and an update can rename them, so
@@ -22,9 +23,10 @@
 // hold the person's draft, which `addContext` appends to and `triggerSend` would send; no command
 // reads the draft, so a wake always starts a new conversation first.
 //
-// Unlike a turn `wim hook` asks for, the woken turn is not marked `busy-mesh`: the extension
-// writes no session's state, so what the agent sends in it is not marked derived on that account
-// (the README says so).
+// The woken turn is a mesh turn, as one `wim hook` asks for: once Antigravity's commands are
+// found, the events process marks the session `busy-mesh` (its `mesh-turn` request), and the
+// panel is driven only if that succeeded, so what the agent sends in the turn is marked derived.
+// A client without that request refuses it, so it never wakes the panel.
 
 import { notice, oneLine } from "./display.ts";
 import type { MessageRow, SessionRow } from "./protocol.ts";
@@ -116,11 +118,12 @@ export function whyNotWoken(store: Store, m: MessageRow, target: SessionRow, now
   if (m.dir !== "in" || m.session !== target.address) return "not a message to the agy session";
   // Every kind a message event carries (msg, task, result, file: protocol.ts) is one the wake rule counts.
   if (m.relayed === true) return "relayed text never starts a turn";
+  if (m.quiet === true) return "released while its device was not trusted: it never starts a turn";
   if (now - m.at > FRESH_MS) return "not a new arrival";
   if (store.held.has(heldKey(m))) return "held for the person";
   const device = [...store.devices.values()].find((d) => d.id === m.device);
   if (device === undefined || (device.policy !== "deliver" && device.policy !== "deliver-relayed")) return "its device is not one the person trusts";
-  if (store.pause(m.peer, now) !== undefined) return "the loop breaker paused its sender";
+  if (store.pause(m.peer, now, target.address) !== undefined) return "the loop breaker paused its sender";
   if (target.status === "busy") return "the session is in a turn, whose end wakes it";
   return undefined;
 }
@@ -142,10 +145,11 @@ type Say = (line: string) => void;
 export type WakeRun = "sent" | "none" | "failed";
 
 /**
- * Runs the wake in the panel: checks Antigravity's commands, starts a new conversation, adds
- * `text` and sends it. On a failure, says it as an error and stops.
+ * Runs the wake in the panel: checks Antigravity's commands, then `mark` (a wake's: the turn is a
+ * mesh turn), starts a new conversation, adds `text` and sends it. On a failure, says it as an
+ * error and stops; when `mark` fails, no command runs.
  */
-export async function runWake(deps: AgyWakeDeps, text: string, say: Say): Promise<WakeRun> {
+export async function runWake(deps: AgyWakeDeps, text: string, say: Say, mark?: () => Promise<unknown>): Promise<WakeRun> {
   const failed = <R extends WakeRun>(what: string, run: R): R => {
     deps.log(`agy wake: ${what}`);
     void deps.window.showErrorMessage(notice(`worldinmotion: agy wake: ${what}`));
@@ -159,6 +163,14 @@ export async function runWake(deps: AgyWakeDeps, text: string, say: Say): Promis
   }
   if (missing.length > 0) return failed(`Antigravity's chat commands are not in this window (missing ${missing.join(", ")}), so nothing was sent. This needs Antigravity with its agent panel.`, "none");
   say("Antigravity's chat commands found.");
+  if (mark !== undefined) {
+    try {
+      await mark();
+    } catch (e) {
+      return failed(`could not mark the turn a mesh turn, so nothing was sent: ${oneLine((e as Error).message, 200)}`, "none");
+    }
+    say("The turn is marked a mesh turn.");
+  }
   const steps: [id: string, args: unknown[], done: string][] = [
     [AGY_NEW_CONVERSATION, [], "a new conversation started."],
     [AGY_ADD_CONTEXT, [text], "the prompt was added."],
@@ -175,8 +187,13 @@ export async function runWake(deps: AgyWakeDeps, text: string, say: Say): Promis
   return "sent";
 }
 
-/** What a waker reads each time it decides: the store, the setting, the window's folders and the clock. */
+/**
+ * What a waker reads each time it decides: the store, the setting, the window's folders and the
+ * clock; and `meshTurn`, which asks the events process to mark a session's next turn a mesh turn
+ * (rejects when it did not).
+ */
 export type WakerDeps = AgyWakeDeps & {
+  meshTurn: (session: string) => Promise<unknown>;
   store: Store;
   on: () => boolean;
   folders: () => readonly string[];
@@ -251,8 +268,10 @@ export class AgyWaker {
     for (const m of wake) this.seen.add(heldKey(m));
     while (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value!);
     const n = wake.length;
+    // Every message woken for is to the target (judged against it above).
+    const session = wake[0]!.session;
     this.deps.log(`agy wake: waking the panel for ${n} message${n === 1 ? "" : "s"}`);
-    void this.exclusive(() => runWake(this.deps, wakeText(n), (line) => this.deps.log(`agy wake: ${line}`))).then((run) => {
+    void this.exclusive(() => runWake(this.deps, wakeText(n), (line) => this.deps.log(`agy wake: ${line}`), () => this.deps.meshTurn(session))).then((run) => {
       // A run that called no command woke nothing, so a replay may still wake. Once one ran, a
       // replay would start another conversation, so the ids stay.
       if (run === "none") for (const m of wake) this.seen.delete(heldKey(m));
