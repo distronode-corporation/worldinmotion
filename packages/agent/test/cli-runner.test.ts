@@ -670,16 +670,29 @@ describe("timeouts and starting", () => {
   });
 
   it("stops once when the timeout and the worker's stop both come, and settles once on error then close", async () => {
-    let child: FakeChild | undefined;
-    const t = await setup("codex", { timeoutSeconds: 0.01, killGraceSeconds: 0 }, { act: (r) => void (child = r.child) });
+    // Waits for the spawn and for the timeout's SIGTERM themselves, not a fixed time: a slow runner
+    // may take longer than any fixed wait to spawn the fake child.
+    let spawned!: (child: FakeChild) => void;
+    const started = new Promise<FakeChild>((r) => (spawned = r));
+    let termed!: () => void;
+    const timedOut = new Promise<void>((r) => (termed = r));
+    const t = await setup("codex", { timeoutSeconds: 0.01, killGraceSeconds: 0 }, { act: (r) => spawned(r.child) });
     const ac = new AbortController();
-    const run = t.run(ac.signal);
-    await new Promise((r) => setTimeout(r, 30));
+    const io = t.io(ac.signal);
+    const run = cliRunnerMain(["--cli", "codex", "--config", t.cfgPath], {
+      ...io,
+      killGroup: (pgid, sig) => {
+        io.killGroup!(pgid, sig);
+        if (sig === "SIGTERM") termed();
+      },
+    });
+    const child = await started;
+    await timedOut;
     ac.abort();
     // A broken stdin pipe is quiet: the exit says what happened.
-    child!.stdin.emit("error", new Error("EPIPE"));
-    child!.emit("error", new Error("late"));
-    child!.exit(null);
+    child.stdin.emit("error", new Error("EPIPE"));
+    child.emit("error", new Error("late"));
+    child.exit(null);
     expect(await run).toBe(RUNNER_EXIT.timeout);
     expect(t.kills.filter(([, sig]) => sig === "SIGTERM")).toHaveLength(1);
   });

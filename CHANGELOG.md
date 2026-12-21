@@ -24,6 +24,8 @@ body line with a bracket.
   with `take`).
 - The MCP `inbox` tool names the session's current address in its answer, so an agent whose session
   got a new address does not give peers a stale one.
+- A CLI runner test no longer assumes the fake CLI starts within 30 ms: it waits for the start and
+  for the timeout's stop themselves, so a slow Windows runner no longer fails it (#388).
 
 ## [2.1.0] - 2026-12-21
 
