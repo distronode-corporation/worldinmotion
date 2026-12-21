@@ -150861,8 +150861,13 @@ async function readHead(path2, max) {
   const fh = await fsOpen(path2, "r");
   try {
     const buf2 = Buffer.alloc(max);
-    const { bytesRead } = await fh.read(buf2, 0, max, 0);
-    return buf2.subarray(0, bytesRead).toString("utf8");
+    let got = 0;
+    for (; ; ) {
+      const { bytesRead } = await fh.read(buf2, got, max - got, got);
+      got += bytesRead;
+      if (bytesRead === 0 || got === max) break;
+    }
+    return buf2.subarray(0, got).toString("utf8");
   } finally {
     await fh.close();
   }

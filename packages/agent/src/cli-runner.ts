@@ -487,8 +487,14 @@ export async function readHead(path: string, max: number): Promise<string> {
   const fh = await fsOpen(path, "r");
   try {
     const buf = Buffer.alloc(max);
-    const { bytesRead } = await fh.read(buf, 0, max, 0);
-    return buf.subarray(0, bytesRead).toString("utf8");
+    // A read may return fewer bytes than asked: read on until the end of the file or `max`.
+    let got = 0;
+    for (;;) {
+      const { bytesRead } = await fh.read(buf, got, max - got, got);
+      got += bytesRead;
+      if (bytesRead === 0 || got === max) break;
+    }
+    return buf.subarray(0, got).toString("utf8");
   } finally {
     await fh.close();
   }

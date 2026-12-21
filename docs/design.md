@@ -17,7 +17,7 @@ Packages are written against it; change it here first.
 | `packages/ci` | `wim ci`: watches GitLab and GitHub pipelines and deployments with a read-only token and posts state changes into a room |
 | `packages/a2a` | `wim a2a`: a gateway between the mesh and Agent2Agent (A2A) agents, in both directions |
 | `packages/alerts` | `wim alerts`: receives Alertmanager, Grafana and Sentry alert webhooks on a local port and delivers each alert or alert group to a session or room as a relayed message |
-| `packages/agent` | `wim agent`: a worker that runs one job per allowed message through a runner (a model SDK, or Codex CLI or Antigravity CLI in its sandbox), with a daily cap, a per-device hourly cap and a quota cooldown; `wim agent install --cli` makes it a user service |
+| `packages/agent` | `wim agent`: a worker that runs one job per allowed message through a runner (a model SDK, or Codex CLI or Antigravity CLI in its sandbox), with a daily cap and a per-device hourly cap, and for the two CLI runners a quota cooldown; `wim agent install --cli` makes it a user service |
 | `packages/nightwatch` | `wim night-watch`: polls or receives alerts, sorts them by rules, phones the person (Twilio) for a wake, and hands agent-confirm alerts to a session on the same device through the local `watch` turn-start |
 | `packages/vscode` | the VS Code extension: the mesh, rooms, leases, held messages and live activity, through `wim events` ([events.md](events.md)) |
 | `plugins/claude-code` | the Claude Code plugin: a mod, `.mcp.json` running the client from npm (`npx -y worldinmotion@<version> mcp --kind claude-code`, pinned to the release), a skill |
@@ -98,9 +98,9 @@ $WIM_HOME/
     roster.lock                admin signing lock (H1)
   agents/<name>/         0700  a CLI worker made by `wim agent install --cli` (its service is
                                `wim-agent-<name>` under systemd, `dev.worldinmotion.agent.<name>`
-                               under launchd); written by the install, removed by uninstall only
-                               when the person says so
-    worker.json          0600  the worker's config (senders, acceptDerivedFrom, limits, runner),
+                               under launchd); written by the install; uninstall removes the
+                               service and keeps this directory, which the person removes
+    worker.json          0600  the worker's config (senders, senders.acceptDerivedFrom, limits, runner),
                                read by `wim agent serve`
     runner.json          0600  the runner's config (CLI path, cwd, CLI home, timeouts, cooldown
                                path), read by `wim agent runner --cli` for each job
@@ -120,7 +120,9 @@ the privileged runner checks the signed frame itself and never runs derived text
 refused.
 
 All writes are atomic (write a temp file in the same directory, fsync, rename). Directories are
-0700. A client that finds `device.json` readable by group or others refuses to start.
+0700. The exceptions are a worker's `state/ledger.json` and `state/cooldown.json`: written to a
+temp file and renamed, with no fsync. A power loss can lose the last count (one more job that day)
+or a cooldown (the CLI's next quota error starts it again), and neither is worth an fsync per job. A client that finds `device.json` readable by group or others refuses to start.
 
 **Taking a session back.** A new session reuses an earlier session's sid and resume secret, so
 the relay hands over its name, queue and rooms by proof, in two cases only: the agent names it
