@@ -2,12 +2,19 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { isName } from "@worldinmotion/protocol";
 import { z } from "zod";
 
 const positiveInt = z.number().int().positive();
 
 /** A wim device id as the roster lists it (`wim devices`): never a display or session name. */
 const DeviceId = z.string().regex(/^[A-Za-z0-9_-]{22}$/, "a 22-character device id from `wim devices`, not a name");
+
+/** A session address, `name@device`, as wim writes it (SPEC section 2). */
+const Address = z.string().refine((a) => {
+  const parts = a.split("@");
+  return parts.length === 2 && isName(parts[0]) && isName(parts[1]);
+}, "an address such as coord@laptop (name@device, lower case)");
 
 /** A profile (account) name a message may start with, as `<name>:`. */
 export const PROFILE_NAME = /^[A-Za-z0-9_-]{1,32}$/;
@@ -33,6 +40,14 @@ const ConfigSchema = z
        * each message, so taking trust away stops the worker at once. On by default.
        */
       requireTrusted: z.boolean().default(true),
+      /**
+       * Addresses whose derived text (written while that session handled another agent's message)
+       * may still start a job, for a coordinator session that hands work on. An address is chosen
+       * by its sender, so this never widens who may wake the worker: the item must also be signed
+       * by a device on `devices` (and trusted, with `requireTrusted`). Empty by default: derived
+       * text is refused.
+       */
+      acceptDerivedFrom: z.array(Address).default([]),
     }),
     /** The optional wake code: a shared secret a message must start with. */
     wake: z

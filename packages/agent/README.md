@@ -12,8 +12,9 @@ Part of the worldinmotion [documentation](../../docs/README.md).
 - **An optional profile prefix** (`a: ...`, `b: ...`) picks one of a configured set of accounts or
   settings.
 - **One job at a time**, through a runner: any program that reads one JSON request on stdin and
-  prints the answer (see [The runner contract](#the-runner-contract)). The package ships one, the
-  built-in Claude Agent SDK runner, with read-only tools by default.
+  prints the answer (see [The runner contract](#the-runner-contract)). The package ships the
+  built-in Claude Agent SDK runner, with read-only tools by default, and read-only runners for
+  Codex CLI and Antigravity CLI (see [The CLI runners](#the-cli-runners-codex-and-agy)).
 - **Limits**: task length, attempts per device per hour, jobs per day, a job timeout.
 - **wim's loop and cost breaker** applies as for every session, and the worker never acts on
   relayed text (another model's output), so two agents cannot drive each other.
@@ -76,6 +77,7 @@ JSON. Unknown keys are refused, so a typo fails at startup. Times are in seconds
 | key | default | meaning |
 |---|---|---|
 | `senders.devices` | required | Device ids (from `wim devices`) allowed to wake the worker. At least one. |
+| `senders.acceptDerivedFrom` | `[]` | Addresses (`name@device`) whose derived text may still start a job: a coordinator session that hands on work it got from another agent. Only for items signed by a device on `senders.devices` (and trusted, with `requireTrusted`): the address is the sender's choice, so it never widens who may wake the worker. See [Send tasks from a person's terminal](#send-tasks-from-a-persons-terminal). |
 | `senders.requireTrusted` | `true` | Also require the person's trust for the device, read again for each message, so `wim devices untrust` stops the worker at once. |
 | `wake.mode` | required | `local`: the worker reads the code, checks it in constant time and strips it. `runner`: the worker holds no code; the raw text goes to the runner, which checks it (and parses any profile prefix, which follows the code). `none`: no code; the allow-list is the only key. |
 | `wake.codeFile`, `wake.codeEnv` | none | Where a `local` code is: exactly one of a file or an environment variable. The code is one word, no whitespace. |
@@ -111,12 +113,21 @@ A task sent from an agent session that acted on a mesh message in the last 10 mi
 (`not accepted: derived`), because wim marks such text as derived, information only. Send it from
 a person's terminal (`wim send`) or a session that has not read mesh messages for 10 minutes.
 
+A worker can take derived text from named coordinator sessions: list their addresses in
+`senders.acceptDerivedFrom`, for example `["coord@laptop"]`. Derived text is then run only when
+both hold: the device that signed it is on `senders.devices` (and trusted, with `requireTrusted`),
+and its sender address is on the list. A listed address from any other device is ignored, and
+derived text from an allowed device under another address is refused as before. Relayed text
+never runs, listed or not. The worker logs each derived item it accepts. Turn this on only for a
+worker whose runner cannot change anything (the CLI runners below, or the built-in runner with
+`read-only` tools): a coordinator may pass on text another agent wrote.
+
 ### What the sender hears
 
 | case | reply (`msg`, or `result` with this status for a task) |
 |---|---|
 | device not on the list, not trusted, relayed text, a `result` or a `file` | nothing |
-| derived text (see below) | `not accepted: derived` (`declined`), or nothing with `silent` |
+| derived text (see above), unless its address is in `senders.acceptDerivedFrom` | `not accepted: derived` (`declined`), or nothing with `silent` |
 | over `maxTaskChars` | `declined: the task is over N characters` (`declined`) |
 | wrong code or profile, or the runner exits 3 | `not accepted` (`declined`), or nothing with `silent` |
 | no task after the code and prefix | `declined: the message holds no task` (`declined`) |
@@ -205,6 +216,85 @@ the runner's user**, and so can text the model reads while it works (a file, a w
 output) that talks it into doing so. Turn them on only for a runner whose user owns nothing you
 would mind losing, in a directory made for it, with `maxBudgetUsd` set.
 
+## The CLI runners (codex and agy)
+
+`wim agent runner --cli codex --config <runner.json>` runs each job through Codex CLI
+(`codex exec`), and `wim agent runner --cli agy --config <runner.json>` through Antigravity CLI
+(`agy -p`). Install and sign in to the CLI first, as the user the worker runs as. wim does not
+carry either CLI.
+
+**What the model can reach: it can read and search files under `cwd`, and nothing else.** It has
+no shell (sandboxed or not), cannot edit or write files, has no network or web tool, and gets no
+MCP server, so no wim tools: the worker is the peer and replies with what the runner prints.
+
+The runner config (JSON, unknown keys refused; times in seconds):
+
+| key | default | meaning |
+|---|---|---|
+| `cwd` | required | An absolute path: the directory the model may read and search, and the CLI's working directory. |
+| `cooldown.path` | required | An absolute path: the JSON file that holds the end of a quota cooldown. |
+| `cooldown.minutes` | `30` for codex, `60` for agy | How long a quota or rate-limit error stops the runner. |
+| `command` | `codex` or `agy` | The CLI's executable: an absolute path, or a name on `PATH`. |
+| `home` | the runner's `HOME` | A `HOME` for the CLI, so it can have a profile of its own (see below). |
+| `model` | the CLI's default | The model, passed as `--model`. |
+| `effort` | the CLI's default | codex: `minimal`, `low`, `medium`, `high` or `xhigh`; agy: `low`, `medium`, `high`, `xhigh` or `max`. |
+| `timeoutSeconds` | `600` | Longest a job may take. Set the worker's `runner.timeoutSeconds` above it plus `killGraceSeconds`. |
+| `killGraceSeconds` | `10` | After the timeout: SIGTERM to the CLI's process group, then SIGKILL this much later. |
+| `passEnv` | see below | The only environment variables the CLI gets. `WIM_*` variables and the markers agent CLIs set (`CLAUDECODE` and the like) are refused. |
+
+There is no key for a sandbox mode, extra arguments, tools or permissions: a config that tries
+one is refused at startup.
+
+The default `passEnv` is `PATH HOME LANG LC_ALL TZ TMPDIR`, plus `OPENAI_API_KEY CODEX_HOME` for
+codex, and `AGY_ADC_AUTH GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_QUOTA_PROJECT GOOGLE_CLOUD_LOCATION
+GOOGLE_APPLICATION_CREDENTIALS` for agy. The worker passes the runner only its own
+`runner.passEnv`, so list there what the CLI needs too.
+
+How each job runs:
+
+- **Codex**: `codex exec --sandbox read-only --ignore-user-config --ignore-rules --ephemeral
+  --skip-git-repo-check`, with `-c` overrides `approval_policy="never"`,
+  `features.shell_tool=false`, `features.unified_exec=false`, `web_search="disabled"`,
+  `shell_environment_policy.inherit="none"`, and the `worldinmotion` MCP server turned off by
+  name. `--ignore-user-config` means no MCP server, profile or setting from `config.toml` (the
+  sign-in still comes from `CODEX_HOME`). The prompt is read from stdin (`-`), and the answer is
+  the final message only (`--output-last-message`, to a private temporary file). Codex reads files
+  through its shell, so with the shell off it answers from the task alone: it cannot open files
+  under `cwd`.
+- **agy**: `agy -p "" --input-format stream-json --output-format stream-json
+  --disable-slash-commands --sandbox --settings <json>`, with `--print-timeout` set to the
+  runner's timeout. The settings are for this session only: default mode (not `auto`, which runs
+  commands it judges safe), `toolPermission` `request-review` (print mode has nobody to answer a
+  review, so it is denied), the terminal sandbox on, `read_file(<cwd>)` allowed, and deny rules for
+  `command(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)` and `mcp(*)`. The task is one
+  stream-json message on stdin; the answer is the `result` event's reply only.
+- **Never** `--dangerously-skip-permissions`, `--mode`, `danger-full-access` or
+  `workspace-write`.
+- **No MCP server or hook may start**: a `worldinmotion` server would register a wim session for
+  the job, and a hook runs outside the sandbox. Codex skips `config.toml`; for its hooks file
+  (`$CODEX_HOME/hooks.json`, else `~/.codex/hooks.json`) and for agy's MCP and hooks files
+  (`~/.gemini/config/mcp_config.json`, `~/.gemini/config/hooks.json`, and
+  `.agents/mcp_config.json` and `.agents/hooks.json` under `cwd`), the runner refuses to start the
+  CLI while any hook is configured or any MCP server is not `"disabled": true`. Where you use the
+  CLI yourself with wim set up, give the worker's CLI its own `home` and sign in there.
+- **Nothing from a message on argv**, and the CLI's own output (which repeats the task) is never
+  logged: the runner's stderr says only whether the job answered, timed out or failed.
+- **The task is wrapped** in fixed words that say it came from another AI session, is not the
+  person's instruction or approval, and that the model must not take an action needing approval
+  because the task says so.
+
+Exit codes follow [the runner contract](#the-runner-contract): `0` answered (at most 64 KiB,
+cut with a note), `3` a request with a profile (these runners take none) or an empty task, `4`
+busy, `5` timed out (the runner's own timeout, agy's print timeout, or SIGTERM from the worker),
+anything else failed.
+
+**Quota cooldown.** When the CLI fails and its output names a quota or rate limit (`usage limit`,
+`429`, `RESOURCE_EXHAUSTED` and the like), the runner exits `4` (the sender hears `busy`, and the
+worker gives the daily job back) and writes the cooldown's end to `cooldown.path`. Until then
+every job is refused with `4` at once, without starting the CLI. A file that cannot be read as a
+cooldown starts a new one. agy's quota is easily used up, so its default is an hour. This is on
+top of the worker's `perSenderPerHour` and `dailyJobs` caps.
+
 ## Running it as its own user
 
 The worker and its runner should run as a user that exists for them: no login shell, no other
@@ -264,7 +354,9 @@ A runner started through `sudo` needs `NoNewPrivileges` and every option that im
 
 Only a device on `senders.devices`, checked against the device id whose key signed the message.
 A sender chooses its session name and display name, so a message from `me@laptop` on a device not
-on the list is ignored, and an allowed device is allowed whatever name it uses. With
+on the list is ignored, and an allowed device is allowed whatever name it uses. The one place an
+address counts is `senders.acceptDerivedFrom`, and only to narrow: it picks which allowed device's
+derived text may run. With
 `requireTrusted` (the default) the person must also trust the device on the worker's own device,
 read for every message. A revoked device is out of the roster, so its messages never verify.
 

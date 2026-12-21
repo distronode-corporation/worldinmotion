@@ -199,6 +199,17 @@ describe("wim agent runner", () => {
     expect(t.err.join("\n")).toContain("no API key");
   });
 
+  it("with --cli is the Codex or Antigravity CLI runner, which needs its own config", async () => {
+    const t = wt();
+    feed(t, "{}");
+    expect(await run(t, "agent", "runner", "--cli", "codex")).toBe(1);
+    expect(t.err.join("\n")).toContain("--cli codex needs --config <runner.json>");
+    const u = wt();
+    feed(u, "{}");
+    expect(await run(u, "agent", "runner", "--cli", "agy", "--config", join(dir, "no-such-runner.json"))).toBe(1);
+    expect(u.err.join("\n")).toContain("ENOENT");
+  });
+
   it("hands --config to the runner", async () => {
     const t = wt();
     feed(t, "{}");
