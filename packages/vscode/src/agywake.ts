@@ -21,6 +21,10 @@
 // each run looks them up first and refuses, calling none, when any is missing. Its composer may
 // hold the person's draft, which `addContext` appends to and `triggerSend` would send; no command
 // reads the draft, so a wake always starts a new conversation first.
+//
+// Unlike a turn `wim hook` asks for, the woken turn is not marked `busy-mesh`: the extension
+// writes no session's state, so what the agent sends in it is not marked derived on that account
+// (the README says so).
 
 import { notice, oneLine } from "./display.ts";
 import type { MessageRow, SessionRow } from "./protocol.ts";
@@ -65,13 +69,9 @@ export type Window = {
   showErrorMessage(message: string): Thenable<unknown>;
 };
 
-export type AgyWakeSettings = { enabled: boolean; session: string };
-
-/** The settings as stored; a hand-edited value of the wrong type counts as unset. */
-export function agyWakeSettings(get: (key: string) => unknown): AgyWakeSettings {
-  const enabled = get("experimental.agyWake");
-  const session = get("experimental.agyWakeSession");
-  return { enabled: enabled === true, session: typeof session === "string" ? session.trim() : "" };
+/** Whether `worldinmotion.experimental.agyWake` is on; a hand-edited value of the wrong type counts as off. */
+export function agyWakeOn(get: (key: string) => unknown): boolean {
+  return get("experimental.agyWake") === true;
 }
 
 /** Antigravity's commands that are missing in this window, in run order; empty when all are there. */
@@ -97,17 +97,12 @@ function within(cwd: string, folder: string): boolean {
 }
 
 /**
- * The agy panel's session on this device: the one the setting names (an address, or a name on this
- * device), else the one live Antigravity session whose working directory is in a folder of this
- * window (by its last part when the card names only that, as cards do by default). Undefined when there is none, or more than one could be meant.
+ * The agy panel's session on this device: the one live Antigravity session whose working directory
+ * is in a folder of this window (by its last part when the card names only that, as cards do by
+ * default). Undefined when there is none, or more than one could be meant.
  */
-export function agySession(store: Store, setting: string, folders: readonly string[]): SessionRow | undefined {
-  const local = [...store.sessions.values()].filter((s) => s.local);
-  if (setting !== "") {
-    const address = setting.includes("@") ? setting : `${setting}@${store.hello?.device.name ?? ""}`;
-    return local.find((s) => s.address === address);
-  }
-  const found = local.filter((s) => AGY_KINDS.includes(s.kind) && s.status !== "offline" && s.card?.cwd !== undefined && folders.some((f) => within(s.card!.cwd!, f)));
+export function agySession(store: Store, folders: readonly string[]): SessionRow | undefined {
+  const found = [...store.sessions.values()].filter((s) => s.local && AGY_KINDS.includes(s.kind) && s.status !== "offline" && s.card?.cwd !== undefined && folders.some((f) => within(s.card!.cwd!, f)));
   return found.length === 1 ? found[0] : undefined;
 }
 
@@ -185,13 +180,13 @@ export class AgyWaker {
     this.deps = deps;
   }
 
-  /** An event's message, for the panel's session as `settings` and `folders` find it. */
-  arrived(store: Store, m: MessageRow, settings: AgyWakeSettings, folders: readonly string[], now: number): void {
-    if (!settings.enabled || m.dir !== "in") return;
-    const target = agySession(store, settings.session, folders);
+  /** An event's message, for the panel's session as `folders` find it, while the setting is `on`. */
+  arrived(store: Store, m: MessageRow, on: boolean, folders: readonly string[], now: number): void {
+    if (!on || m.dir !== "in") return;
+    const target = agySession(store, folders);
     if (target === undefined) {
       // Said only for a message to an Antigravity session, so other sessions' traffic logs nothing.
-      if (AGY_KINDS.includes(store.sessions.get(m.session)?.kind ?? "")) this.deps.log(`agy wake: ${m.id} to ${m.session} wakes nothing: ${settings.session === "" ? "not exactly one live Antigravity session in this window's folders" : `the setting names ${settings.session}`}`);
+      if (AGY_KINDS.includes(store.sessions.get(m.session)?.kind ?? "")) this.deps.log(`agy wake: ${m.id} to ${m.session} wakes nothing: not exactly one live Antigravity session in this window's folders`);
       return;
     }
     if (m.session !== target.address) return;

@@ -19,7 +19,7 @@ const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")) as 
   extensionKind: string[];
   activationEvents?: string[];
   contributes: {
-    configuration: { properties: Record<string, { scope: string }> };
+    configuration: { properties: Record<string, { scope: string; default?: unknown }> };
     menus: Record<string, { command: string; when?: string; group?: string }[]>;
     commands: { command: string }[];
     viewsWelcome: { view: string; contents: string; when: string }[];
@@ -80,6 +80,12 @@ describe("manifest", () => {
   it("offers trust, untrust and resume only on a node the person clicked", () => {
     const palette = manifest.contributes.menus.commandPalette!.map((m) => [m.command, m.when]);
     for (const c of ["trust", "trustRelayed", "untrust", "resume"]) expect(palette).toContainEqual([`worldinmotion.${c}`, "false"]);
+  });
+
+  it("offers the agy wake test in the palette only while its experimental setting is on, which is off by default", () => {
+    const palette = manifest.contributes.menus.commandPalette!.map((m) => [m.command, m.when]);
+    expect(palette).toContainEqual(["worldinmotion.testAgyWake", "config.worldinmotion.experimental.agyWake"]);
+    expect(manifest.contributes.configuration.properties["worldinmotion.experimental.agyWake"]!.default).toBe(false);
   });
 
   it("contributes no language model tool, MCP server, URI handler or activation by URI", () => {

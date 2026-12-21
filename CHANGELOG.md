@@ -13,6 +13,18 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Added
+
+- **Experimental: the VS Code extension can wake an idle Antigravity agent panel** (#383), behind
+  `worldinmotion.experimental.agyWake`, off by default. When a message for the panel's session
+  arrives, it starts a new conversation in the panel and sends the fixed line `wim hook` uses (a
+  count and the instruction to read the inbox, never a peer's text), and only for what the hook's
+  rule would let start a turn: never a held message, relayed text, a device the person does not
+  trust or a paused sender. It drives Antigravity's internal chat commands, checked before each
+  run. **worldinmotion: Test Agy Wake (experimental)** checks the panel can be driven. A woken
+  turn is not yet marked as a mesh turn, so what the agent sends in it is not marked derived on
+  that account. See "Experimental: waking an Antigravity panel" in packages/vscode/README.md.
+
 ## [2.1.0] - 2026-12-21
 
 ### Added

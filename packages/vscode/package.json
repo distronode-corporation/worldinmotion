@@ -2,7 +2,7 @@
   "name": "worldinmotion",
   "displayName": "worldinmotion",
   "description": "See and act on your worldinmotion mesh from VS Code: devices, sessions, rooms, leases, held messages and live activity",
-  "version": "2.1.1-dev.agywake.2",
+  "version": "2.1.0",
   "publisher": "distronode",
   "icon": "media/marketplace-icon.png",
   "galleryBanner": {
@@ -637,6 +637,10 @@
       ],
       "commandPalette": [
         {
+          "command": "worldinmotion.testAgyWake",
+          "when": "config.worldinmotion.experimental.agyWake"
+        },
+        {
           "command": "worldinmotion.trust",
           "when": "false"
         },
@@ -770,13 +774,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "description": "Experimental, off by default. In Google Antigravity: when a message the agy panel's wim session takes arrives while the panel is idle, start a new conversation in the panel and send it a fixed line asking it to read its worldinmotion inbox. The line names no sender and holds no text from the message. Never for a held message, relayed text, or a message from a device you do not trust. worldinmotion: Test Agy Wake (experimental) checks that the panel can be driven."
-        },
-        "worldinmotion.experimental.agyWakeSession": {
-          "type": "string",
-          "default": "",
-          "scope": "machine",
-          "description": "The agy panel's wim session for worldinmotion.experimental.agyWake: its address (<name>@<device>) or its name on this device. Empty: the one live Antigravity session (kind antigravity or agy) whose working directory is in a folder of this window; with none, or more than one, nothing is woken."
+          "description": "Experimental, off by default. In Google Antigravity: when a message the agy panel's wim session takes arrives while the panel is idle, start a new conversation in the panel and send it a fixed line asking it to read its worldinmotion inbox. The line names no sender and holds no text from the message. Never for a held message, relayed text, or a message from a device you do not trust. The panel's session is the one live Antigravity session in a folder of this window; with none, or more than one, nothing is woken. worldinmotion: Test Agy Wake (experimental), in the Command Palette while this is on, checks that the panel can be driven."
         },
         "worldinmotion.nightWatch.configPath": {
           "type": "string",

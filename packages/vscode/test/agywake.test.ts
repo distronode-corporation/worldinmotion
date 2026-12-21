@@ -10,7 +10,7 @@ import {
   AGY_NEW_CONVERSATION,
   AGY_TRIGGER_SEND,
   agySession,
-  agyWakeSettings,
+  agyWakeOn,
   AgyWaker,
   FRESH_MS,
   GATHER_MS,
@@ -67,7 +67,7 @@ function agyMesh(agy: Partial<SessionRow> = {}) {
 }
 
 const toAgy = (id: string, over: Partial<MessageRow> = {}): MessageRow => message(id, { session: "agy@laptop", peer: "vscode@laptop", device: "dev-laptop", ...over });
-const ON = { enabled: true, session: "" };
+const ON = true;
 
 describe("the wake line", () => {
   it("is the client's own, and holds nothing a peer wrote", () => {
@@ -77,11 +77,12 @@ describe("the wake line", () => {
 });
 
 describe("the settings", () => {
-  it("are off, and name no session, unless set to values of the right type", () => {
-    const of = (values: Record<string, unknown>) => agyWakeSettings((key) => values[key]);
-    expect(of({})).toEqual({ enabled: false, session: "" });
-    expect(of({ "experimental.agyWake": true, "experimental.agyWakeSession": "  agy@laptop " })).toEqual({ enabled: true, session: "agy@laptop" });
-    expect(of({ "experimental.agyWake": "true", "experimental.agyWakeSession": 3 })).toEqual({ enabled: false, session: "" });
+  it("are off unless the setting is true itself", () => {
+    const of = (values: Record<string, unknown>) => agyWakeOn((key) => values[key]);
+    expect(of({})).toBe(false);
+    expect(of({ "experimental.agyWake": true })).toBe(true);
+    expect(of({ "experimental.agyWake": "true" })).toBe(false);
+    expect(of({ "experimental.agyWake": 1 })).toBe(false);
   });
 
   it("read only the window's folders on this machine's disk", () => {
@@ -105,42 +106,32 @@ describe("detection", () => {
 });
 
 describe("the agy session", () => {
-  it("is the one the setting names, by address or by its name on this device, if it is local", () => {
-    const store = agyMesh();
-    expect(agySession(store, "agy@laptop", [])?.address).toBe("agy@laptop");
-    expect(agySession(store, "agy", [])?.address).toBe("agy@laptop");
-    expect(agySession(store, "coder@buildbox", [])).toBeUndefined();
-    expect(agySession(store, "nobody", [])).toBeUndefined();
-  });
-
-  it("without a setting, is the one live Antigravity session in a folder of this window", () => {
-    expect(agySession(agyMesh(), "", ["/work/app"])?.address).toBe("agy@laptop");
-    expect(agySession(agyMesh({ card: { cwd: "/work/app/sub" } }), "", ["/work/app/"])?.address).toBe("agy@laptop");
-    expect(agySession(agyMesh({ kind: "agy", card: { cwd: "C:\\work\\app\\sub" } }), "", ["C:\\work\\app"])?.address).toBe("agy@laptop");
+  it("is the one live Antigravity session on this device in a folder of this window", () => {
+    expect(agySession(agyMesh(), ["/work/app"])?.address).toBe("agy@laptop");
+    expect(agySession(agyMesh({ card: { cwd: "/work/app/sub" } }), ["/work/app/"])?.address).toBe("agy@laptop");
+    expect(agySession(agyMesh({ kind: "agy", card: { cwd: "C:\\work\\app\\sub" } }), ["C:\\work\\app"])?.address).toBe("agy@laptop");
     // Another folder, a folder whose name only starts the same, no card, offline, or another kind: none.
-    expect(agySession(agyMesh(), "", ["/work/other"])).toBeUndefined();
-    expect(agySession(agyMesh({ card: { cwd: "/work/application" } }), "", ["/work/app"])).toBeUndefined();
-    expect(agySession(agyMesh({ card: {} }), "", ["/work/app"])).toBeUndefined();
+    expect(agySession(agyMesh(), ["/work/other"])).toBeUndefined();
+    expect(agySession(agyMesh({ card: { cwd: "/work/application" } }), ["/work/app"])).toBeUndefined();
+    expect(agySession(agyMesh({ card: {} }), ["/work/app"])).toBeUndefined();
     // A card names only the folder's last part by default (cardFor), as on the iMac test.
-    expect(agySession(agyMesh({ card: { cwd: "app" } }), "", ["/work/other", "/work/app/"])?.address).toBe("agy@laptop");
-    expect(agySession(agyMesh({ card: { cwd: "app" } }), "", ["C:\\work\\app"])?.address).toBe("agy@laptop");
-    expect(agySession(agyMesh({ card: { cwd: "app" } }), "", ["/work/application"])).toBeUndefined();
-    expect(agySession(agyMesh({ card: { cwd: "app" } }), "", ["/work/app/sub"])).toBeUndefined();
-    expect(agySession(agyMesh({ card: { cwd: "" } }), "", ["/"])).toBeUndefined();
-    expect(agySession(agyMesh({ status: "offline" }), "", ["/work/app"])).toBeUndefined();
-    expect(agySession(agyMesh({ kind: "claude-code" }), "", ["/work/app"])).toBeUndefined();
+    expect(agySession(agyMesh({ card: { cwd: "app" } }), ["/work/other", "/work/app/"])?.address).toBe("agy@laptop");
+    expect(agySession(agyMesh({ card: { cwd: "app" } }), ["C:\\work\\app"])?.address).toBe("agy@laptop");
+    expect(agySession(agyMesh({ card: { cwd: "app" } }), ["/work/application"])).toBeUndefined();
+    expect(agySession(agyMesh({ card: { cwd: "app" } }), ["/work/app/sub"])).toBeUndefined();
+    expect(agySession(agyMesh({ card: { cwd: "" } }), ["/"])).toBeUndefined();
+    expect(agySession(agyMesh({ status: "offline" }), ["/work/app"])).toBeUndefined();
+    expect(agySession(agyMesh({ kind: "claude-code" }), ["/work/app"])).toBeUndefined();
   });
 
   it("is none when two could be meant", () => {
     const store = agyMesh();
     store.apply({ type: "peer", at: NOW, session: session("agy-2@laptop", { kind: "antigravity", local: true, card: { cwd: "/work/app" } }) });
-    expect(agySession(store, "", ["/work/app"])).toBeUndefined();
+    expect(agySession(store, ["/work/app"])).toBeUndefined();
   });
 
-  it("is none before the client said which device this is, for a bare name", () => {
-    const store = agyMesh();
-    store.hello = undefined;
-    expect(agySession(store, "agy", [])).toBeUndefined();
+  it("is never another device's session, whatever its card says", () => {
+    expect(agySession(agyMesh({ local: false }), ["/work/app"])).toBeUndefined();
   });
 });
 
@@ -254,7 +245,7 @@ describe("the waker", () => {
   it("does nothing while the setting is off, or for a sent message", async () => {
     const f = fakeDeps();
     const w = new AgyWaker(f.deps);
-    w.arrived(agyMesh(), toAgy("m1"), { enabled: false, session: "" }, folders, NOW);
+    w.arrived(agyMesh(), toAgy("m1"), false, folders, NOW);
     w.arrived(agyMesh(), toAgy("m2", { dir: "out" }), ON, folders, NOW);
     expect(f.timers).toEqual([]);
     expect(f.logs).toEqual([]);
@@ -291,7 +282,7 @@ describe("the waker", () => {
     const w = new AgyWaker(f.deps);
     w.arrived(agyMesh(), toAgy("m1", { relayed: true }), ON, folders, NOW);
     expect(f.logs).toEqual([`agy wake: m1 to agy@laptop does not wake the panel: relayed text never starts a turn`]);
-    // A message the setting's session does not take is not this waker's business.
+    // A message the panel's session does not take is not this waker's business.
     w.arrived(agyMesh(), toAgy("m2", { session: "vscode@laptop" }), ON, folders, NOW);
     expect(f.logs).toHaveLength(1);
     expect(f.timers).toEqual([]);
@@ -301,12 +292,10 @@ describe("the waker", () => {
     const f = fakeDeps();
     const w = new AgyWaker(f.deps);
     w.arrived(agyMesh(), toAgy("m1"), ON, ["/elsewhere"], NOW);
-    w.arrived(agyMesh(), toAgy("m2"), { enabled: true, session: "other@laptop" }, folders, NOW);
     w.arrived(agyMesh(), toAgy("m3", { session: "vscode@laptop" }), ON, ["/elsewhere"], NOW);
     w.arrived(agyMesh(), toAgy("m4", { session: "nobody@laptop" }), ON, ["/elsewhere"], NOW);
     expect(f.logs).toEqual([
       "agy wake: m1 to agy@laptop wakes nothing: not exactly one live Antigravity session in this window's folders",
-      "agy wake: m2 to agy@laptop wakes nothing: the setting names other@laptop",
     ]);
     expect(f.timers).toEqual([]);
   });
