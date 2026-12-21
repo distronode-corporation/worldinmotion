@@ -15,6 +15,26 @@ body line with a bracket.
 
 ### Added
 
+- `wim agent runner --cli codex|agy` runs a worker's jobs through Codex CLI (`codex exec`) or
+  Antigravity CLI (`agy -p`). Neither can change a file, reach the network or use an MCP server.
+  Codex runs commands only in its sandbox, under a permission profile that makes its working
+  directory and the system paths its tools need readable and nothing else (not the rest of the
+  home directory). Antigravity has no shell and can only read and search files under its working
+  directory. A quota or rate-limit error pauses the runner for a cooldown (30 minutes for Codex,
+  an hour for Antigravity), and the runner refuses to start the CLI while an MCP server or hook is
+  configured for it.
+- A worker can run derived text from named coordinator sessions on its allowed devices
+  (`senders.acceptDerivedFrom`); relayed text is still never run.
+- `wim agent install --cli codex|agy` sets up such a worker as a systemd user unit (Linux) or a
+  launchd LaunchAgent (macOS), after the person confirms at their own terminal, and prints how to
+  sign the CLI in, in a home of its own. `wim agent uninstall --cli` removes the service, and
+  `wim agent doctor --cli` checks the configs, the CLI and its version, its home and the service.
+  Install and uninstall change nothing when the service manager does not answer, or when a service
+  is loaded under the worker's name without the file the install writes.
+  See "Headless workers for Codex and Antigravity" in docs/peers.md.
+- `packages/agent/src/bin-live-check.ts` checks a signed-in worker's reach on the machine with
+  real jobs, by side effects and canaries: the model is told to attempt each action, and the
+  network check watches a server on the loopback and a page whose body the model cannot guess.
 - A file upload says its whole size on the first chunk, to a relay that lists the feature
   `blobSize`, so a file that does not fit the day's allowance is refused before it is sent (SPEC
   section 15).

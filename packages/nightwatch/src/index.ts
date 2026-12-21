@@ -23,5 +23,6 @@ export {
 } from "./escalate.ts";
 export { EnvSource, fingerprint, GsmSource, gsmFailure, KeychainSource, resolveSecret, SecretMissing, SourceFailure, type Resolved, type RunProgram, type SecretSource } from "./secrets.ts";
 export { buildTwiml, conferenceName, credentialProblem, escapeXml, TwilioProvider, TWILIO_API, type TwilioCredentials } from "./twilio.ts";
-export { realServiceSystem, SERVICE_MARK, SYSTEMD_UNIT, TASK_NAME, windowsArg, type Launch, type ServiceSystem } from "./service.ts";
+export { argvProblem, LAUNCHCTL, perform, preview, realServiceSystem, SERVICE_MARK, shownWord, StepFailed, SYSTEMCTL, SYSTEMD_UNIT, TASK_NAME, windowsArg, type Command, type Launch, type ServicePlan, type ServiceSystem, type Step } from "./service.ts";
+export { systemdWord } from "./units.ts";
 export { HEARTBEAT_METRIC, HEARTBEAT_SERVICE, HEARTBEAT_TIMEOUT_MS, heartbeatBody, sendHeartbeat } from "./heartbeat.ts";

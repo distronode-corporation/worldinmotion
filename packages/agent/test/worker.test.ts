@@ -127,6 +127,50 @@ describe("who may wake it", () => {
   });
 });
 
+describe("derived text from a listed coordinator", () => {
+  const coord = { senders: { devices: [LAPTOP, DESKTOP], acceptDerivedFrom: ["coord@laptop"] } };
+
+  it("runs derived text from a listed address on an allowed, trusted device, and logs that it did", async () => {
+    const w = await make(coord);
+    await w.send(item({ from: "coord@laptop", derived: true }));
+    expect(w.runs).toHaveLength(1);
+    expect(w.runs[0]!.req.from).toEqual({ device: LAPTOP, address: "coord@laptop" });
+    expect(w.sent.map((s) => s.text)).toEqual(["the answer"]);
+    expect(w.logs.some((l) => l.includes("accepting derived msg") && l.includes("senders.acceptDerivedFrom"))).toBe(true);
+  });
+
+  it("refuses derived text from an allowed device whose address is not listed", async () => {
+    const w = await make(coord);
+    await w.send(item({ from: "coord@desktop", derived: true }));
+    await w.send(item({ from: "worker@laptop", derived: true }));
+    expect(w.runs).toEqual([]);
+    expect(w.sent.map((s) => s.text)).toEqual([NOT_ACCEPTED_DERIVED, NOT_ACCEPTED_DERIVED]);
+  });
+
+  it("ignores a listed address from a device not on senders.devices, or not trusted", async () => {
+    const w = await make(coord);
+    await w.send(item({ from: "coord@laptop", device: STRANGER, derived: true }));
+    await w.send(item({ from: "coord@laptop", device: undefined, derived: true }));
+    await w.send(item({ from: "coord@laptop", trusted: false, derived: true }));
+    expect(w.runs).toEqual([]);
+    expect(w.sent).toEqual([]);
+    expect(w.logs.map((l) => l.split(": ").at(-1))).toEqual(["not_allowed", "no_device", "untrusted"]);
+  });
+
+  it("still never runs relayed text from a listed address", async () => {
+    const w = await make(coord);
+    await w.send(item({ from: "coord@laptop", derived: true, relayed: true }));
+    expect(w.runs).toEqual([]);
+  });
+
+  it("still needs the wake code", async () => {
+    const w = await make({ ...coord, wake: { mode: "local", codeEnv: "WAKE" } }, { code: CODE });
+    await w.send(item({ from: "coord@laptop", derived: true, text: "no code here" }));
+    expect(w.runs).toEqual([]);
+    expect(w.sent.map((s) => s.text)).toEqual([NOT_ACCEPTED]);
+  });
+});
+
 describe("the wake code", () => {
   it("local: checks and strips it, so the runner never sees it", async () => {
     const w = await make({ wake: { mode: "local", codeEnv: "WAKE" } }, { code: CODE });

@@ -242,7 +242,9 @@ wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--
 wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
 wim agent run --once <config> (one runner request, as JSON, on stdin)
 wim agent serve <config> [--as <name>] [--take]
-wim agent runner [--config <runner.json>] | wim agent privileged (the built-in runners; a runner request on stdin)
+wim agent runner [--config <runner.json>] | wim agent runner --cli codex|agy --config <runner.json> | wim agent privileged (the built-in runners; a runner request on stdin)
+wim agent install --cli codex|agy --senders <device id>,... --cwd <dir> [--as <name>] [--accept-derived-from <name@device>,...] [--wim <path>] [--dry-run]
+wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor --cli codex|agy [--as <name>]
 ```
 <!-- /generated:commands -->
 
@@ -251,21 +253,24 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 <!-- generated:flags (WIM_UPDATE_DOCS=1 npx vitest run test/docs.test.ts) -->
 | flag | commands | meaning |
 |---|---|---|
+| `--accept-derived-from` | agent | agent install: session addresses (`name@device`) whose derived text the worker runs when the item is signed by one of its allowed (and trusted) devices, whatever device the address names |
 | `--alerts` | night-watch | night-watch check: a JSON list of sample alerts to classify by the config's rules |
 | `--all` | devices, held, peers, ping | devices: trust or untrust every device; held: decide every held set; peers: include long-offline sessions; ping: every session the relay lists as connected |
 | `--allow` | agent | agent init: the device ids allowed to wake the agent, comma-separated |
 | `--allow-agent-passphrase` | agent, signer | signer: accept a passphrase from an agent's shell (refused by default) |
 | `--allow-secret` | send | send this one message even though it looks like a credential; only for a person at their own terminal |
 | `--any` | wait-idle | end the wait when any one address finishes, not all |
-| `--as` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | run as this session name instead of the command's default (`cli`, `bot`, `ci`, `alerts`, `a2a`, ...) |
+| `--as` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | run as this session name instead of the command's default (`cli`, `bot`, `ci`, `alerts`, `a2a`, ...); agent install, uninstall, doctor --cli: the worker's name (default `codex-worker` or `agy-worker`) |
 | `--ask-gui` | agent, signer | signer: ask for the passphrase in a dialog of its own |
 | `--attempts` | night-watch | night-watch test-call: how many calls to place before the final SMS (default 2, 1 to 60) |
 | `--auth` | agent | agent init: how the privileged runner signs in to Anthropic, `api-key` or `wif` (Workload Identity Federation) |
 | `--auto` | invite | invite: admit the first device that uses the code, with no comparison code (for an unattended machine you control); never trusts it |
 | `--budget` | test | test: a time limit for the whole run, in whole seconds (1 to 86400) |
+| `--cli` | agent | agent runner: run the job through Codex CLI (`codex`) or Antigravity CLI (`agy`), read-only, instead of the Agent SDK; agent install, uninstall, doctor: the worker for that CLI |
 | `--config` | agent | agent runner: the runner's own config file |
+| `--cwd` | agent | agent install: the directory the worker's model may read and search |
 | `--device` | held, peers | held clear: the sending device, by id or name; peers forget: forget every offline session of this device |
-| `--dry-run` | night-watch | night-watch test-call, test-sms: resolve the secrets and print what would be sent; no call, no SMS, no provider request; night-watch run: log each page instead of placing it; night-watch service install, uninstall: print every file and command, change nothing |
+| `--dry-run` | agent, night-watch | night-watch test-call, test-sms: resolve the secrets and print what would be sent; no call, no SMS, no provider request; night-watch run: log each page instead of placing it; night-watch service install, uninstall, agent install, uninstall: print every file and command, change nothing |
 | `--environment` | ci | ci allow: take only notices from jobs in this deployment environment (on GitLab, a protected one) |
 | `--event` | ci | ci allow (GitHub): the events a rule takes, comma-separated; `pull_request_target` and `workflow_run` are refused unless named |
 | `--exp` | invite | invite: how long the code stays valid (default 1h) |
@@ -305,6 +310,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--relayed` | devices | devices trust: also deliver relayed text (from `wim ci`, `wim alerts`, `wim bot`, `wim a2a`) from that device |
 | `--revoke` | recover | recover: devices to revoke while recovering, comma-separated |
 | `--room` | agent | agent init: a room that also gets a copy of each answer (`replies.room`) |
+| `--senders` | agent | agent install: the ids (from `wim devices`) of the devices whose sessions may send the worker tasks |
 | `--sentry-secret-env` | alerts | alerts serve: the variable holding the Sentry integration's client secret; turns on `/sentry` |
 | `--service` | agent | agent doctor: the systemd unit to check (default `wim-agent.service`) |
 | `--session` | history, night-watch | history: only this session's items; night-watch enable (the person's alone) and disable (anyone's, as it only withdraws the grant): the session confirmed, so nothing changes unless the config names it |
@@ -327,7 +333,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--wait` | recovery, send | send: wait this long for the delivery receipt (up to 1h); recovery show: keep the code on screen until Enter |
 | `--wait-idle` | send | send: wait until each recipient finishes its turn |
 | `--wake-file` | agent | agent init: a file holding the wake code a message must start with |
-| `--wim` | night-watch | night-watch service install: the standalone wim the service runs (an absolute path to wim.mjs, or the wim command npm installed); default: this wim, else the wim on PATH |
+| `--wim` | agent, night-watch | night-watch service install, agent install: the standalone wim the service runs (an absolute path to wim.mjs, or the wim command npm installed); default: this wim, else the wim on PATH |
 | `--worker` | agent | agent privileged: the job child the root launcher starts itself (internal) |
 | `--workflow` | ci | ci allow (GitHub): the workflow file a rule takes, such as `ci.yml` |
 | `--yes` | held | held: refused with an explanation; no flag stands in for your typed `y` (SECURITY-MODEL.md section 7.2) |
