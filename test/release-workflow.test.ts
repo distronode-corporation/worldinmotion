@@ -24,7 +24,20 @@ describe("release.yml", () => {
   const publishing = [...release].filter(([, job]) => publishes(job));
 
   it("has the publishing jobs this test is about", () => {
-    expect(publishing.map(([id]) => id).sort()).toEqual(["draft", "image", "marketplace", "notify-github", "notify-gitlab", "npm", "openvsx", "publish", "registry"]);
+    expect(publishing.map(([id]) => id).sort()).toEqual(["attest-image", "draft", "image", "marketplace", "notify-github", "notify-gitlab", "npm", "openvsx", "publish", "registry"]);
+  });
+
+  it("can retry the attestation independently using the digest from the successful build", () => {
+    const image = release.get("image");
+    const attest = release.get("attest-image");
+    expect(attest).toBeDefined();
+    expect(attest).toMatch(/^ {4}needs: \[image\]$/m);
+    expect(image).toContain("digest: ${{ steps.build.outputs.digest }}");
+    expect(image).toContain("Refusing to overwrite it");
+    expect(image).not.toContain("attest-build-provenance");
+    expect(attest).toContain("subject-digest: ${{ needs.image.outputs.digest }}");
+    expect(attest).toContain("push-to-registry: true");
+    expect(attest).not.toMatch(/build-push-action|imagetools inspect/);
   });
 
   it("holds every publish behind the release approval, and nothing but the draft before it", () => {
