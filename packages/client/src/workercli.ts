@@ -6,11 +6,13 @@
 // through a runner command and replies (@worldinmotion/agent). `init` writes a starting config,
 // `doctor` checks an install without changing it, `run --once` sends one runner request from stdin
 // through the configured runner, `serve` is the peer, and `runner` and `privileged` are the two
-// built-in runners (the plain Agent SDK runner, and the one a root launcher starts through sudo).
+// built-in runners (the plain Agent SDK runner, or with `--cli` the Codex CLI and Antigravity CLI
+// runners, and the one a root launcher starts through sudo).
 
 import { allowProblem, initNotes, loadConfig, lookupUser, placeholders, privilegedTemplate, probe, runDoctor, runOnce, runWorker, serviceNoNewPrivs, SUDOERS_PATH, workerTemplate, type AuthMode, type Check, type DoctorDeps, type FileStat, type InitMode, type InitOptions, type PrivilegedView } from "@worldinmotion/agent";
 import { loadPrivilegedConfig, privilegedMain, PRIVILEGED_CONFIG_PATH, PRIVILEGED_RUNNER_PATH, codeProblem, secureRead, sudoersLine, systemDeps } from "@worldinmotion/agent/privileged";
 import { runnerMain } from "@worldinmotion/agent/sdk-runner";
+import { cliRunnerMain } from "@worldinmotion/agent/cli-runner";
 import { copyKit, findKit } from "@worldinmotion/agent/kit";
 import { fileURLToPath } from "node:url";
 import { constants, promises as fs, readFileSync } from "node:fs";
@@ -26,14 +28,18 @@ import { parseJson } from "@worldinmotion/protocol";
 import type { Device } from "./home.ts";
 import { RosterBook, type MeshFiles } from "./mesh.ts";
 import { isTrusted } from "./render.ts";
+import type { ServiceSystem } from "@worldinmotion/nightwatch";
+import { installWorker, uninstallWorker, workerDoctor } from "./workerservice.ts";
 
 export const WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
   wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
   wim agent run --once <config> (one runner request, as JSON, on stdin)
   wim agent serve <config> [--as <name>] [--take]
-  wim agent runner [--config <runner.json>] | wim agent privileged (the built-in runners; a runner request on stdin)`;
+  wim agent runner [--config <runner.json>] | wim agent runner --cli codex|agy --config <runner.json> | wim agent privileged (the built-in runners; a runner request on stdin)
+  wim agent install --cli codex|agy --senders <device id>,... --cwd <dir> [--as <name>] [--accept-derived-from <name@device>,...] [--wim <path>] [--dry-run]
+  wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor --cli codex|agy [--as <name>]`;
 
-export const WORKER_ACTIONS: readonly string[] = ["init", "doctor", "run", "serve", "runner", "privileged"];
+export const WORKER_ACTIONS: readonly string[] = ["init", "doctor", "run", "serve", "runner", "privileged", "install", "uninstall"];
 
 /** The signer's words, which `wim agent` kept for one release after the signer became `wim signer`. */
 export const SIGNER_ACTIONS: readonly string[] = ["start", "serve", "status", "lock", "unlock", "stop", "encrypt", "decrypt", "autostart"];
@@ -86,13 +92,24 @@ export type WorkerCli = {
   kitFrom?: readonly string[];
   /** Replaces the doctor's view of this machine (tests). */
   doctor?: Partial<DoctorDeps>;
+  /** Why this is not a person at their own terminal (cannotConfirm), or undefined when it is. */
+  person: () => string | undefined;
+  /** Asks the person a question and returns the answer line. */
+  prompt: (question: string) => Promise<string>;
+  platform: string;
+  /** The person's home directory. */
+  homedir: string;
+  /** The service manager and files `wim agent install` uses. */
+  service: ServiceSystem;
+  /** The standalone wim a service runs (servicewim.ts), from `--wim` or found; a string says why there is none. */
+  launch: (wim: string | undefined) => Promise<{ node: string; script: string } | string>;
 };
 
-const value = (c: WorkerCli, name: string): string | undefined => {
+export const value = (c: WorkerCli, name: string): string | undefined => {
   const v = c.flags.get(name);
   return typeof v === "string" ? v : undefined;
 };
-const list = (c: WorkerCli, name: string): string[] =>
+export const list = (c: WorkerCli, name: string): string[] =>
   (value(c, name) ?? "")
     .split(",")
     .map((x) => x.trim())
@@ -110,7 +127,11 @@ export async function workerCommand(c: WorkerCli): Promise<number> {
       return kitDir !== undefined && path === undefined ? 0 : init(c, needPath(path));
     }
     case "doctor":
-      return doctor(c, needPath(path));
+      return c.flags.has("cli") ? workerDoctor(c) : doctor(c, needPath(path));
+    case "install":
+      return installWorker(c);
+    case "uninstall":
+      return uninstallWorker(c);
     case "run":
       if (c.flags.get("once") !== true) throw new SetupError("usage: wim agent run --once <config> (one runner request on stdin)");
       return once(c, needPath(path), write);
@@ -119,6 +140,8 @@ export async function workerCommand(c: WorkerCli): Promise<number> {
     case "runner": {
       // The CLI took `--config <path>` as a flag; the runner reads it from its own argv.
       const config = value(c, "config");
+      const cli = value(c, "cli");
+      if (cli !== undefined) return cliRunnerMain(["--cli", cli, ...(config === undefined ? [] : ["--config", config])], { stdin: c.stdin, stdout: write, stderr: c.err, env: c.env, signal: c.signal });
       return runnerMain(config === undefined ? [] : ["--config", config], { stdin: c.stdin, stdout: write, stderr: c.err, env: c.env, cwd: c.cwd, signal: c.signal });
     }
     case "privileged":

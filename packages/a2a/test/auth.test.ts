@@ -12,6 +12,16 @@ describe("readToken", () => {
     expect(readToken({ WIM_A2A_TOKEN: TOKEN }, "WIM_A2A_TOKEN")).toBe(TOKEN);
   });
 
+  it("requires an own environment variable", () => {
+    expect(() => readToken(Object.create({ T: TOKEN }), "T")).toThrow("environment variable T is not set");
+  });
+
+  it.each([" ", "\t", "\n", "\u0000", "\u007f", "é"])("rejects a token containing %j at startup", (character) => {
+    expect(() => readToken({ T: TOKEN + character }, "T")).toThrow(
+      "environment variable T must contain only printable ASCII characters with no spaces",
+    );
+  });
+
   it("refuses a missing or empty variable, naming the variable and not a value", () => {
     expect(() => readToken({}, "WIM_A2A_TOKEN")).toThrow("environment variable WIM_A2A_TOKEN is not set");
     expect(() => readToken({ WIM_A2A_TOKEN: "" }, "WIM_A2A_TOKEN")).toThrow("is not set");

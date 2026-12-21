@@ -24,7 +24,20 @@ describe("release.yml", () => {
   const publishing = [...release].filter(([, job]) => publishes(job));
 
   it("has the publishing jobs this test is about", () => {
-    expect(publishing.map(([id]) => id).sort()).toEqual(["draft", "image", "marketplace", "notify-github", "notify-gitlab", "npm", "openvsx", "publish", "registry"]);
+    expect(publishing.map(([id]) => id).sort()).toEqual(["attest-image", "draft", "image", "marketplace", "notify-github", "notify-gitlab", "npm", "openvsx", "publish", "registry"]);
+  });
+
+  it("can retry the attestation independently using the digest from the successful build", () => {
+    const image = release.get("image");
+    const attest = release.get("attest-image");
+    expect(attest).toBeDefined();
+    expect(attest).toMatch(/^ {4}needs: \[image\]$/m);
+    expect(image).toContain("digest: ${{ steps.build.outputs.digest }}");
+    expect(image).toContain("Refusing to overwrite it");
+    expect(image).not.toContain("attest-build-provenance");
+    expect(attest).toContain("subject-digest: ${{ needs.image.outputs.digest }}");
+    expect(attest).toContain("push-to-registry: true");
+    expect(attest).not.toMatch(/build-push-action|imagetools inspect/);
   });
 
   it("holds every publish behind the release approval, and nothing but the draft before it", () => {
@@ -56,5 +69,20 @@ describe("ci.yml", () => {
     const allowed = [...jobs(read("ci.yml"))].filter(([, job]) => job.includes("continue-on-error"));
     expect(allowed.map(([id]) => id)).toEqual(["test"]);
     expect(allowed[0]![1].match(/continue-on-error: .*/g)).toEqual(["continue-on-error: ${{ matrix.os == 'macos-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}"]);
+  });
+});
+
+describe("audit.yml", () => {
+  it("audits every committed npm lockfile and runs when any of them change", () => {
+    const audit = read("audit.yml");
+    const checks = jobs(audit);
+    for (const directory of [".", ".github/claude-code", ".github/publish"]) {
+      expect(checks.get("npm-audit")).toContain(`- ${JSON.stringify(directory)}`);
+      expect(checks.get("osv-scanner")).toContain(`--lockfile ${directory === "." ? "" : `${directory}/`}package-lock.json`);
+    }
+    expect(checks.get("npm-audit")).toContain("working-directory: ${{ matrix.directory }}");
+    expect(audit.match(/^    paths: .+$/gm)).toEqual(Array(2).fill(
+      "    paths: [package-lock.json, .github/claude-code/package-lock.json, .github/publish/package-lock.json]",
+    ));
   });
 });

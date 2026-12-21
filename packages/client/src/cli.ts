@@ -56,6 +56,7 @@ import type { DoctorDeps } from "@worldinmotion/agent";
 import { RECOVERY_TITLE, runSetup, STORED_PROMPT, type ToolRun } from "./setup.ts";
 import { ACP_AGENTS, acpAgent, findLaunch, onPath, setupAgents, whichPath } from "./agentsetup.ts";
 import { serviceWim } from "./servicewim.ts";
+import { serviceLaunch } from "./workerservice.ts";
 import { delay, runHosted, startAcpAgent, type AgentProcess } from "./run.ts";
 import { npxSetup, type Relaunch } from "./npxsetup.ts";
 import { allRules, loadCiRules, pinRule, readCiRulesFile, signedBase, updateCiRules, writeSignedChange, type CiPins, type CiRule } from "./cirules.ts";
@@ -64,7 +65,7 @@ import { droppedCount, droppedLine, droppedPath, LEGACY_BOXES_FILE, legacyBoxesL
 import { EXPIRED_COUNT_FILE, expiredCounts, expiredStatusLine } from "./expired.ts";
 import { selfTest } from "./selftest.ts";
 
-export const VERSION = "2.0.0";
+export const VERSION = "2.1.0";
 
 /** Everything the CLI touches outside itself, so tests can run every command in-process. */
 export type CliIO = {
@@ -122,6 +123,8 @@ export type CliIO = {
   workerKit?: readonly string[];
   /** Replaces the service manager and files `wim night-watch service` uses (tests). */
   nightWatchService?: ServiceSystem;
+  /** Replaces the service manager and files `wim agent install|uninstall|doctor --cli` use (tests). */
+  workerService?: ServiceSystem;
   /** HTTP for `wim ci`, `wim a2a` and crash reports. */
   fetch: typeof fetch;
   /**
@@ -151,7 +154,7 @@ type Args = { positional: string[]; flags: Map<string, string | true> };
 const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for"]);
+const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -182,7 +185,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   recovery: ["wait"],
   signer: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase"],
   // The worker, and the signer's words under their old name for one release (agentRoute).
-  agent: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "as", "take", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "once", "config", "worker", "kit", "service"],
+  agent: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "as", "take", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "once", "config", "worker", "kit", "service", "cli", "senders", "accept-derived-from", "cwd", "dry-run", "wim"],
   run: ["prompt"],
   mcp: ["kind"],
   "crash-reports": [],
@@ -718,6 +721,12 @@ export async function main(argv: readonly string[], env: Record<string, string |
           home: ctx.home.root,
           untilStopped: () => ctx.untilStopped(),
           ...(io.workerDoctor === undefined ? {} : { doctor: io.workerDoctor }),
+          person: () => cannotConfirm(env, io),
+          prompt: io.prompt,
+          platform: io.platform,
+          homedir: io.homedir,
+          service: io.workerService ?? realServiceSystem(io.platform, io.uid, io.programs?.run ?? NO_PROGRAMS),
+          launch: serviceLaunch({ platform: io.platform, env, running: io.programs?.wim, electron: process.versions.electron !== undefined }),
           ...(io.workerKit === undefined ? {} : { kitFrom: io.workerKit }),
         });
       }

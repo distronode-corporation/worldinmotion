@@ -5,7 +5,7 @@
 name: Audit
 
 # The dependency tree checked against the advisory databases, weekly and whenever the
-# lockfile changes. The weekly run matters because an advisory is published against code
+# lockfiles change. The weekly run matters because an advisory is published against code
 # that did not change: a scan that only runs on a push never sees it.
 #
 # Alerting is the run status. A failed scheduled run sends GitHub's own failure email to
@@ -19,9 +19,9 @@ on:
     - cron: '47 6 * * 1'
   push:
     branches: [main]
-    paths: [package-lock.json]
+    paths: [package-lock.json, .github/claude-code/package-lock.json, .github/publish/package-lock.json]
   pull_request:
-    paths: [package-lock.json]
+    paths: [package-lock.json, .github/claude-code/package-lock.json, .github/publish/package-lock.json]
   workflow_dispatch:
 
 # Read-only. Neither job writes anything back.
@@ -35,6 +35,13 @@ jobs:
   npm-audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        directory:
+          - "."
+          - ".github/claude-code"
+          - ".github/publish"
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -55,6 +62,7 @@ jobs:
       # image are built with dev tooling, so the whole tree is in scope.
       # `--audit-level=high` sets the failure bar; lower findings are still printed.
       - name: npm audit
+        working-directory: ${{ matrix.directory }}
         run: npm audit --audit-level=high
 
   # The OSV database (which aggregates GitHub's, plus others), through OSV-Scanner. The
@@ -88,4 +96,8 @@ jobs:
 
       # Exits non-zero when any vulnerability is found, at any severity.
       - name: osv-scanner
-        run: '"$RUNNER_TEMP/osv-scanner" scan source --lockfile package-lock.json'
+        run: >-
+          "$RUNNER_TEMP/osv-scanner" scan source
+          --lockfile package-lock.json
+          --lockfile .github/claude-code/package-lock.json
+          --lockfile .github/publish/package-lock.json

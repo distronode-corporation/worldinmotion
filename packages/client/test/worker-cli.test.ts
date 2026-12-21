@@ -11,6 +11,7 @@ import type { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { PLACEHOLDER, type DoctorDeps } from "@worldinmotion/agent";
 import { beforeAll, describe, expect, it } from "vitest";
+import type { ServiceSystem } from "@worldinmotion/nightwatch";
 import { kindOf, kitCandidates, sdkFrom, statOf, which } from "../src/workercli.ts";
 import { makeMesh, newDevice, RelayHarness, run, said, scratch, term, type TestDevice } from "./helpers.ts";
 
@@ -20,11 +21,13 @@ let sender: TestDevice;
 let worker: TestDevice;
 let dir: string;
 let stub: string;
+let meshId: string;
 
 beforeAll(async () => {
   relay = new RelayHarness();
   const made = await makeMesh(relay, ["laptop", "worker"]);
   [sender, worker] = made.devices as [TestDevice, TestDevice];
+  meshId = made.mesh;
   dir = await scratch("worker-cli");
   stub = join(dir, "stub.mjs");
   await fs.writeFile(stub, `let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => process.stdout.write("ok " + JSON.parse(s).id));`);
@@ -62,6 +65,15 @@ describe("wim agent", () => {
     expect(said(t)).toContain("wim agent serve <config>");
     const u = wt();
     expect(await run(u, "agent", "doctor", "x", "--relay", "ws://x")).toBe(2);
+  });
+
+  // The rest of `--cli` is tested on Linux and macOS (below); this part runs on every OS.
+  it("install, uninstall and doctor --cli make a service on Linux and macOS only", async () => {
+    for (const action of ["install", "uninstall", "doctor"]) {
+      const t = wt({ platform: "win32" });
+      expect(await run(t, "agent", action, "--cli", "codex")).toBe(1);
+      expect(said(t)).toContain(`wim agent ${action} makes a service on Linux and macOS only`);
+    }
   });
 });
 
@@ -199,6 +211,17 @@ describe("wim agent runner", () => {
     expect(t.err.join("\n")).toContain("no API key");
   });
 
+  it("with --cli is the Codex or Antigravity CLI runner, which needs its own config", async () => {
+    const t = wt();
+    feed(t, "{}");
+    expect(await run(t, "agent", "runner", "--cli", "codex")).toBe(1);
+    expect(t.err.join("\n")).toContain("--cli codex needs --config <runner.json>");
+    const u = wt();
+    feed(u, "{}");
+    expect(await run(u, "agent", "runner", "--cli", "agy", "--config", join(dir, "no-such-runner.json"))).toBe(1);
+    expect(u.err.join("\n")).toContain("ENOENT");
+  });
+
   it("hands --config to the runner", async () => {
     const t = wt();
     feed(t, "{}");
@@ -333,5 +356,296 @@ describe("which, statOf and sdkFrom", () => {
     expect(typeof resolved.query).toBe("function");
     await fs.writeFile(join(sdk, "package.json"), JSON.stringify({ name: "@anthropic-ai/claude-agent-sdk", exports: { ".": { default: "./sdk.mjs" } } }));
     expect(sdkFrom(pathToFileURL(wim).href)).toEqual({ version: "(unknown version)" });
+  });
+});
+
+// `wim agent install|uninstall|doctor --cli`: the unit or plist is rendered into a fake service
+// system that records each systemctl or launchctl call, so nothing is loaded on this machine.
+describe.runIf(POSIX)("wim agent install --cli", () => {
+  type Ran = { cmd: string; args: readonly string[] };
+  let bin: string;
+  let wimMjs: string;
+  let work: string;
+  let unit: string;
+  let plist: string;
+
+  beforeAll(async () => {
+    bin = join(dir, "cli-bin");
+    await fs.mkdir(bin);
+    await fs.writeFile(join(bin, "codex"), "#!/bin/sh\necho codex-cli 0.179.0\n", { mode: 0o755 });
+    await fs.symlink(process.execPath, join(bin, "node"));
+    await fs.mkdir(join(dir, "standalone"));
+    wimMjs = join(dir, "standalone", "wim.mjs");
+    await fs.writeFile(wimMjs, "");
+    // The service runs the resolved path (on macOS the temp directory is under /private/var).
+    wimMjs = await fs.realpath(wimMjs);
+    work = join(dir, "work");
+    await fs.mkdir(work);
+    unit = join(worker.root, ".config", "systemd", "user", "wim-agent-codex-worker.service");
+    plist = join(worker.root, "Library", "LaunchAgents", "dev.worldinmotion.agent.codex-worker.plist");
+  });
+
+  /**
+   * A service system that keeps files in a map and answers like a user manager: the unit shows as
+   * loaded and running once it is restarted (or bootstrapped), not after it is disabled (or booted
+   * out), and the CLI prints its version.
+   */
+  function fakeSys(files: Record<string, string> = {}, fail?: (r: Ran) => Error | { code: number; stdout: string; stderr: string } | undefined) {
+    const map = new Map(Object.entries({ "/usr/bin/systemctl": "", ...files }));
+    const runs: Ran[] = [];
+    let up = false;
+    const sys: ServiceSystem = {
+      platform: "linux",
+      uid: 1000,
+      run: async (cmd, args) => {
+        runs.push({ cmd, args });
+        const f = fail?.({ cmd, args });
+        if (f instanceof Error) throw f;
+        if (f !== undefined) return f;
+        if (args[0] === "--version") return { code: 0, stdout: "codex-cli 0.179.0\n", stderr: "" };
+        if (args.includes("restart") || args[0] === "bootstrap") up = true;
+        if (args.includes("disable") || args[0] === "bootout") up = false;
+        if (args[0] === "print") return up ? { code: 0, stdout: "\tstate = running\n", stderr: "" } : { code: 113, stdout: "", stderr: "" };
+        if (args.includes("show")) return { code: 0, stdout: up ? "LoadState=loaded\nActiveState=active\nSubState=running" : "LoadState=not-found\nActiveState=inactive\nSubState=dead", stderr: "" };
+        return { code: 0, stdout: "", stderr: "" };
+      },
+      exists: async (p) => map.has(p),
+      read: async (p) => map.get(p),
+      write: async (p, t) => void map.set(p, t),
+      writeTask: async () => undefined,
+      remove: async (p) => void map.delete(p),
+    };
+    return { sys, map, runs };
+  }
+
+  const PATH_ENV = () => ({ PATH: bin });
+  const it_ = (s: ReturnType<typeof fakeSys>, extra: Parameters<typeof term>[2] = {}, env: Record<string, string | undefined> = {}) => wt({ workerService: s.sys, platform: "linux", ...extra }, { ...PATH_ENV(), ...env });
+  const install = (t: ReturnType<typeof wt>, ...more: string[]) => run(t, "agent", "install", "--cli", "codex", "--senders", sender.device.id, "--cwd", work, "--wim", wimMjs, ...more);
+  const shown = (r: Ran) => [r.cmd, ...r.args].join(" ");
+
+  it("installs a codex worker as a systemd user unit, after the person says yes", async () => {
+    const s = fakeSys();
+    const t = it_(s);
+    t.answers.push("y");
+    expect(await install(t, "--accept-derived-from", "coord@laptop")).toBe(0);
+    const at = join(worker.root, "agents", "codex-worker");
+    const w = JSON.parse(s.map.get(join(at, "worker.json"))!) as Record<string, Record<string, unknown>>;
+    expect(w["senders"]).toMatchObject({ devices: [sender.device.id], acceptDerivedFrom: ["coord@laptop"] });
+    expect(w["runner"]).toMatchObject({ command: await fs.realpath(process.execPath), args: [wimMjs, "agent", "runner", "--cli", "codex", "--config", join(at, "runner.json")] });
+    const r = JSON.parse(s.map.get(join(at, "runner.json"))!) as Record<string, unknown>;
+    expect(r).toMatchObject({ command: join(bin, "codex"), cwd: work, home: join(at, "cli-home") });
+    const text = s.map.get(unit)!;
+    expect(text).toContain(`ExecStart="${await fs.realpath(process.execPath)}" "${wimMjs}" "agent" "serve" "${join(at, "worker.json")}" "--as" "codex-worker" "--mesh" "${meshId}"`);
+    expect(text).toContain("Restart=on-failure");
+    expect(s.runs.map(shown)).toEqual([
+      "/usr/bin/systemctl --user show wim-agent-codex-worker.service --property=LoadState,ActiveState,SubState",
+      "/usr/bin/systemctl --user daemon-reload",
+      "/usr/bin/systemctl --user enable wim-agent-codex-worker.service",
+      "/usr/bin/systemctl --user restart wim-agent-codex-worker.service",
+      `${join(bin, "codex")} --version`,
+      "/usr/bin/systemctl --user show wim-agent-codex-worker.service --property=LoadState,ActiveState,SubState",
+    ]);
+    const out = said(t);
+    expect(out).toContain("Install this worker? [y/N]");
+    expect(out).toContain(`codex login --device-auth`);
+    expect(out).toContain(`wim devices trust worker --relayed`);
+    expect(out).not.toContain("trust the sender");
+    expect(out).toContain("ok      codex codex-cli 0.179.0");
+    expect(out).toContain("ok      the service is active (running)");
+    expect(out).toContain("No problems found.");
+
+    // doctor --cli reads the same, and changes nothing.
+    const before = s.runs.length;
+    const d = it_(s);
+    expect(await run(d, "agent", "doctor", "--cli", "codex")).toBe(0);
+    expect(said(d)).toContain("No problems found.");
+    expect(s.runs.slice(before).map(shown).every((x) => x.endsWith("--version") || x.includes(" show "))).toBe(true);
+
+    // A second install replaces it, saying what is there now.
+    const again = it_(s);
+    again.answers.push("y");
+    expect(await install(again)).toBe(0);
+    expect(said(again)).toContain("It replaces the one installed now (active (running)).");
+
+    // uninstall: the dry run changes nothing; a no keeps it; a yes removes the unit and keeps the configs.
+    const dry = it_(s, {}, { CLAUDECODE: "1" });
+    expect(await run(dry, "agent", "uninstall", "--cli", "codex", "--dry-run")).toBe(0);
+    expect(said(dry)).toContain("dry run: nothing is removed or changed");
+    expect(s.map.has(unit)).toBe(true);
+    const no = it_(s);
+    no.answers.push("n");
+    expect(await run(no, "agent", "uninstall", "--cli", "codex")).toBe(1);
+    expect(said(no)).toContain("nothing changed");
+    const yes = it_(s);
+    yes.answers.push("y");
+    expect(await run(yes, "agent", "uninstall", "--cli", "codex")).toBe(0);
+    expect(s.map.has(unit)).toBe(false);
+    expect(s.map.has(join(at, "worker.json"))).toBe(true);
+    expect(said(yes)).toContain(`Kept ${at}`);
+    const gone = it_(s);
+    expect(await run(gone, "agent", "uninstall", "--cli", "codex")).toBe(0);
+    expect(said(gone)).toContain("nothing to remove");
+    // The CLI gone from where the runner config says: doctor names it.
+    const runnerJson = join(at, "runner.json");
+    s.map.set(runnerJson, JSON.stringify({ ...JSON.parse(s.map.get(runnerJson)!), command: join(bin, "gone", "codex") }));
+    const doc = it_(s);
+    expect(await run(doc, "agent", "doctor", "--cli", "codex")).toBe(1);
+    expect(said(doc)).toContain(`MISSING the service ${unit}`);
+    expect(said(doc)).toContain(`MISSING the codex CLI at ${join(bin, "gone", "codex")}`);
+  });
+
+  it("macOS: writes a LaunchAgent and bootstraps it in the person's GUI domain", async () => {
+    const s = fakeSys();
+    const t = it_(s, { platform: "darwin", uid: process.getuid!() });
+    t.answers.push("yes");
+    expect(await install(t, "--as", "mac-worker"), said(t)).toBe(0);
+    const p = join(worker.root, "Library", "LaunchAgents", "dev.worldinmotion.agent.mac-worker.plist");
+    expect(s.map.get(p)).toContain("<string>dev.worldinmotion.agent.mac-worker</string>");
+    expect(s.runs.map(shown)).toContain(`/bin/launchctl bootstrap gui/${process.getuid!()} ${p}`);
+    expect(said(t)).toContain("ok      the service is running");
+    expect(plist).not.toBe(p);
+    const u = it_(s, { platform: "darwin", uid: undefined });
+    expect(await install(u)).toBe(1);
+    expect(said(u)).toContain("cannot tell your user id");
+    const n = it_(s, { platform: "darwin", uid: process.getuid!() });
+    n.answers.push("y");
+    expect(await run(n, "agent", "uninstall", "--cli", "codex", "--as", "mac-worker")).toBe(0);
+    expect(s.map.has(p)).toBe(false);
+  });
+
+  it("refuses an agent, a piped terminal, and a platform or machine with no service manager", async () => {
+    const s = fakeSys();
+    const a = it_(s, {}, { CLAUDECODE: "1" });
+    expect(await install(a)).toBe(1);
+    expect(said(a)).toContain("--dry-run shows what it would do");
+    const p = it_(s, { inputIsTTY: false });
+    expect(await install(p)).toBe(1);
+    expect(said(p)).toContain("not an interactive terminal");
+    // A dry run is open to anyone, and writes nothing.
+    const d = it_(s, {}, { CLAUDECODE: "1" });
+    expect(await install(d, "--dry-run")).toBe(0);
+    expect(said(d)).toContain("dry run: nothing is written or changed");
+    expect(s.map.has(unit)).toBe(false);
+    const w = it_(s, { platform: "win32" });
+    expect(await install(w)).toBe(1);
+    expect(said(w)).toContain("on Linux and macOS only");
+    const none = fakeSys();
+    none.map.delete("/usr/bin/systemctl");
+    const l = it_(none);
+    expect(await install(l)).toBe(1);
+    expect(said(l)).toContain("no systemd user manager");
+    expect(s.runs.filter((r) => !r.args.includes("show"))).toEqual([]);
+  });
+
+  it("refuses bad flags before anything changes", async () => {
+    const s = fakeSys();
+    const go = async (env: Record<string, string | undefined>, ...argv: string[]) => {
+      const t = it_(s, {}, env);
+      expect(await run(t, "agent", ...argv)).toBe(1);
+      return said(t);
+    };
+    expect(await go({}, "install")).toContain("usage: wim agent install --cli codex|agy");
+    expect(await go({}, "install", "--cli", "claude")).toContain("usage: wim agent install --cli codex|agy");
+    expect(await go({}, "install", "--cli", "codex")).toContain("--senders <device id>,... is required");
+    expect(await go({}, "install", "--cli", "codex", "--senders", "nosuchdevice")).toContain("not a device of this mesh: nosuchdevice");
+    expect(await go({}, "install", "--cli", "codex", "--senders", sender.device.id)).toContain("--cwd <dir> is required");
+    expect(await go({}, "install", "--cli", "codex", "--senders", sender.device.id, "--cwd", join(work, "missing"))).toContain("is not a directory");
+    expect(await go({ PATH: join(dir, "nothing-here") }, "install", "--cli", "codex", "--senders", sender.device.id, "--cwd", work)).toContain("no codex on PATH: install Codex CLI first");
+    expect(await go({ PATH: join(dir, "nothing-here") }, "install", "--cli", "agy", "--senders", sender.device.id, "--cwd", work)).toContain("no agy on PATH: install Antigravity CLI first");
+    expect(await go({}, "install", "--cli", "codex", "--senders", sender.device.id, "--cwd", work, "--wim", "wim.mjs")).toContain("the service needs a standalone wim: --wim takes an absolute path");
+    expect(await go({}, "install", "--cli", "codex", "--senders", sender.device.id, "--cwd", work, "--wim", wimMjs, "--accept-derived-from", "NOT AN ADDRESS")).toContain("acceptDerivedFrom");
+    const odd = join(dir, "work\tdir");
+    await fs.mkdir(odd);
+    expect(await go({}, "install", "--cli", "codex", "--senders", sender.device.id, "--cwd", odd, "--wim", wimMjs)).toContain("control or invisible character");
+    expect(await go({}, "uninstall")).toContain("usage: wim agent uninstall --cli codex|agy");
+    expect(await go({}, "doctor", "--cli", "x")).toContain("usage: wim agent doctor --cli codex|agy");
+    expect(s.map.size).toBe(1);
+  });
+
+  it("never replaces or removes a unit it did not write, and says when a step fails", async () => {
+    const theirs = fakeSys({ [unit]: "[Unit]\nDescription=someone else's\n" });
+    const t = it_(theirs);
+    expect(await install(t)).toBe(1);
+    expect(said(t)).toContain("was not written by wim agent install");
+    const u = it_(theirs);
+    expect(await run(u, "agent", "uninstall", "--cli", "codex")).toBe(1);
+    expect(said(u)).toContain("was not written by wim agent install: stop and remove it yourself");
+    expect(theirs.map.get(unit)).toContain("someone else's");
+
+    const no = fakeSys();
+    const n = it_(no);
+    n.answers.push("n");
+    expect(await install(n)).toBe(1);
+    expect(said(n)).toContain("nothing changed");
+    expect(no.map.has(unit)).toBe(false);
+
+    const failing = fakeSys({}, (r) => (r.args.includes("enable") ? { code: 1, stdout: "", stderr: "Failed to enable unit" } : undefined));
+    const f = it_(failing);
+    f.answers.push("y");
+    expect(await install(f)).toBe(1);
+    expect(said(f)).toContain("the steps after it were not done; wim agent uninstall --cli codex removes the service");
+    const named = it_(failing);
+    named.answers.push("y");
+    expect(await install(named, "--as", "other-worker")).toBe(1);
+    expect(said(named)).toContain("wim agent uninstall --cli codex --as other-worker removes the service");
+    // Only a step's own failure is explained; anything else is reported as the error it is.
+    const unfailing = fakeSys();
+    unfailing.sys.write = async () => {
+      throw new Error("disk full");
+    };
+    const g = it_(unfailing);
+    g.answers.push("y");
+    expect(await install(g)).toBe(1);
+    expect(said(g)).toContain("disk full");
+    expect(said(g)).not.toContain("the steps after it were not done");
+    const ufail = fakeSys({ [unit]: `# wim-agent-worker-service v1 codex-worker\n` }, (r) => (r.args.includes("disable") ? { code: 1, stdout: "", stderr: "no" } : undefined));
+    const h = it_(ufail);
+    h.answers.push("y");
+    expect(await run(h, "agent", "uninstall", "--cli", "codex")).toBe(1);
+    expect(said(h)).toContain("run it again once the failure is fixed");
+  });
+
+  it("changes nothing when the service manager does not answer, or runs a service with no file", async () => {
+    const show = (r: Ran) => r.args.includes("show");
+    const silent = fakeSys({}, (r) => (show(r) ? { code: 1, stdout: "", stderr: "no bus" } : undefined));
+    const t = it_(silent);
+    t.answers.push("y");
+    expect(await install(t)).toBe(1);
+    expect(said(t)).toContain("cannot tell whether the service is loaded (the user manager did not answer: no bus), so wim agent install changes nothing");
+    const u = it_(silent);
+    u.answers.push("y");
+    expect(await run(u, "agent", "uninstall", "--cli", "codex")).toBe(1);
+    expect(said(u)).toContain("so wim agent uninstall changes nothing");
+    expect(silent.runs.filter((r) => !show(r) && r.args[0] !== "--version")).toEqual([]);
+    expect(silent.map.has(unit)).toBe(false);
+
+    const stray = fakeSys({}, (r) => (show(r) ? { code: 0, stdout: "LoadState=loaded\nActiveState=active\nSubState=running", stderr: "" } : undefined));
+    const i = it_(stray);
+    i.answers.push("y");
+    expect(await install(i)).toBe(1);
+    expect(said(i)).toContain("a service is loaded under this name but");
+    const v = it_(stray);
+    v.answers.push("y");
+    expect(await run(v, "agent", "uninstall", "--cli", "codex")).toBe(1);
+    expect(said(v)).toContain("stop it yourself, then run this again");
+    expect(stray.runs.filter((r) => !show(r) && r.args[0] !== "--version")).toEqual([]);
+    expect(stray.map.has(unit)).toBe(false);
+  });
+
+  it("tells the person to trust a sender this device does not trust yet", async () => {
+    const t0 = wt();
+    t0.answers.push("y");
+    expect(await run(t0, "devices", "untrust", "laptop")).toBe(0);
+    try {
+      const s = fakeSys();
+      const t = it_(s);
+      t.answers.push("y");
+      expect(await install(t)).toBe(0);
+      expect(said(t)).toContain("On this device, trust the sender laptop: wim devices trust laptop");
+    } finally {
+      const t1 = wt();
+      t1.answers.push("y");
+      expect(await run(t1, "devices", "trust", "laptop")).toBe(0);
+    }
   });
 });

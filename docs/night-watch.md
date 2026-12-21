@@ -281,6 +281,14 @@ cleared lists it the same way instead of phoning.
   alert cannot push the page back.
 - **morning**: joins the morning list, sent with the next scheduled prompt and then cleared.
 
+Each morning entry says who closed the incident (`Closed by <who>.`, such as the person, an agent,
+the phone, the source (it cleared there while being paged or held) or the morning policy, or `Closure unknown.` for one no longer kept) and what its source
+says now: `Still firing at source.`, `Cleared at <time>.`, `Source unreachable.` when the source's
+last poll failed, or `Source status unknown.` when the source is no longer configured or the
+incident is gone. Agent acknowledgments still firing at their source are listed first. Only the
+entries a prompt listed leave the morning list; an incident listed again while that prompt waits
+for its receipt keeps its new entry for the next one.
+
 One call runs at a time. An alert that pages while a call is in progress rides on that call. It is
 acknowledged with it only if it joined before the call's last attempt began; one that joins later
 (during the last ring, between the key press and the read of it, or during the final text), or
@@ -312,7 +320,8 @@ within one tick:
   was demoted, listed or acknowledged, and phones again for one already paged; an agent's does not.
   An escalated incident keeps the wake channel whenever it is paged again, after a restart too.
 - `demote` (moves it to the morning list) and `ack` (handled): from an agent, only for an
-  agent-confirm incident no call has started for.
+  agent-confirm incident no call has started for. An agent's `ack` also lists the incident for
+  the morning, so the person sees what an agent closed overnight.
 - `ack` from the person, at a terminal with no agent's variables: closes any other incident, and
   stops the call in progress once nothing else on it still pages. The call checks that each time
   it polls, so an alert that joins it later keeps it ringing. A call stopped this way acknowledges

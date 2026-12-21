@@ -17,6 +17,7 @@ describe("loadConfig", () => {
   it("fills the defaults", () => {
     const c = loadConfig(base);
     expect(c.senders.requireTrusted).toBe(true);
+    expect(c.senders.acceptDerivedFrom).toEqual([]);
     expect(c.runner).toEqual({ command: "/usr/local/bin/runner", args: [], timeoutSeconds: 1800, killGraceSeconds: 15, passEnv: DEFAULT_PASS_ENV, logStderr: true });
     expect(c.limits).toEqual({ ledgerPath: "/var/lib/w/ledger.json", maxTaskChars: 16000, perSenderPerHour: 20, dailyJobs: 50 });
     expect(c.replies).toEqual({ refused: "generic" });
@@ -34,6 +35,16 @@ describe("loadConfig", () => {
   it("refuses names where device ids belong", () => {
     expect(() => loadConfig({ ...base, senders: { devices: ["laptop"] } })).toThrow("senders.devices.0: a 22-character device id");
     expect(() => loadConfig({ ...base, senders: { devices: [] } })).toThrow("senders.devices");
+  });
+
+  it("takes coordinator addresses for derived text, as name@device only", () => {
+    expect(loadConfig({ ...base, senders: { devices: [LAPTOP], acceptDerivedFrom: ["coord@laptop", "coord@desktop"] } }).senders.acceptDerivedFrom).toEqual(["coord@laptop", "coord@desktop"]);
+    // The privileged runner (wake.mode runner) refuses derived text itself: the two do not combine.
+    expect(() => loadConfig({ ...base, wake: { mode: "runner" }, senders: { devices: [LAPTOP], acceptDerivedFrom: ["coord@laptop"] } })).toThrow("senders.acceptDerivedFrom must be empty");
+    expect(loadConfig({ ...base, wake: { mode: "runner" }, senders: { devices: [LAPTOP] } }).senders.acceptDerivedFrom).toEqual([]);
+    for (const bad of ["coord", "*@laptop", "Coord@laptop", "a@b@c", "@laptop", "coord@", LAPTOP]) {
+      expect(() => loadConfig({ ...base, senders: { devices: [LAPTOP], acceptDerivedFrom: [bad] } })).toThrow("senders.acceptDerivedFrom.0: an address such as coord@laptop");
+    }
   });
 
   it("checks profiles", () => {

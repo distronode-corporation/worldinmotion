@@ -22,7 +22,7 @@ export interface WorkerItem {
   text: string;
   /** The sender marked the text as not its own (another model's output, CI logs). */
   relayed: boolean;
-  /** Written while its sender handled another agent's message: information only, never a job. */
+  /** Written while its sender handled another agent's message: never a job, unless `senders.acceptDerivedFrom` lists its address. */
   derived?: boolean;
   /** Whether the person trusts the sender device right now (`wim devices trust`). */
   trusted: boolean;
@@ -74,6 +74,7 @@ export class Worker {
   private readonly o: WorkerOptions;
   private readonly rate: RateLimit;
   private readonly allowed: ReadonlySet<string>;
+  private readonly derivedFrom: ReadonlySet<string>;
   private running = false;
   private readonly inflight = new Set<Promise<void>>();
 
@@ -84,6 +85,7 @@ export class Worker {
     this.o = options;
     this.rate = new RateLimit(options.config.limits.perSenderPerHour, options.now);
     this.allowed = new Set(options.config.senders.devices);
+    this.derivedFrom = new Set(options.config.senders.acceptDerivedFrom);
   }
 
   start(): void {
@@ -117,11 +119,16 @@ export class Worker {
     if (c.senders.requireTrusted && !item.trusted) return this.refused(item, "untrusted");
     // Another model's output must not drive a job, or two agents could drive each other.
     if (item.relayed) return this.refused(item, "relayed");
-    // Nor text a session wrote while it handled another agent's message (information only).
+    // Nor text a session wrote while it handled another agent's message (information only),
+    // unless its address is a coordinator the config names. The device checks above still hold:
+    // the address is the sender's choice, so it only narrows which allowed device's derived text runs.
     if (item.derived === true) {
-      this.refused(item, "derived");
-      if (this.o.config.replies.refused === "generic") await this.reply(item, NOT_ACCEPTED_DERIVED, "declined");
-      return;
+      if (!this.derivedFrom.has(item.from)) {
+        this.refused(item, "derived");
+        if (this.o.config.replies.refused === "generic") await this.reply(item, NOT_ACCEPTED_DERIVED, "declined");
+        return;
+      }
+      this.o.log(`worker: accepting derived ${item.kind} ${item.id} from device ${item.device}: its address is in senders.acceptDerivedFrom`);
     }
 
     // Every attempt counts, accepted or not, so a wake code cannot be guessed at speed.

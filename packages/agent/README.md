@@ -12,8 +12,9 @@ Part of the worldinmotion [documentation](../../docs/README.md).
 - **An optional profile prefix** (`a: ...`, `b: ...`) picks one of a configured set of accounts or
   settings.
 - **One job at a time**, through a runner: any program that reads one JSON request on stdin and
-  prints the answer (see [The runner contract](#the-runner-contract)). The package ships one, the
-  built-in Claude Agent SDK runner, with read-only tools by default.
+  prints the answer (see [The runner contract](#the-runner-contract)). The package ships the
+  built-in Claude Agent SDK runner, with read-only tools by default, and read-only runners for
+  Codex CLI and Antigravity CLI (see [The CLI runners](#the-cli-runners-codex-and-agy)).
 - **Limits**: task length, attempts per device per hour, jobs per day, a job timeout.
 - **wim's loop and cost breaker** applies as for every session, and the worker never acts on
   relayed text (another model's output), so two agents cannot drive each other.
@@ -53,7 +54,10 @@ wim send agents@<worker device> "list the TODO comments in src/"
 ```
 
 `wim agent init` writes a starting config, `wim agent doctor` checks one, and
-`wim agent run --once` runs one job from a request on stdin, without the mesh.
+`wim agent run --once` runs one job from a request on stdin, without the mesh. For a Codex CLI or
+Antigravity CLI worker, `wim agent install --cli codex|agy` does all of this on the person's own
+user and runs it as a service (see
+[Installing a CLI worker as a service](#installing-a-cli-worker-as-a-service)).
 
 ## Configuration
 
@@ -76,6 +80,7 @@ JSON. Unknown keys are refused, so a typo fails at startup. Times are in seconds
 | key | default | meaning |
 |---|---|---|
 | `senders.devices` | required | Device ids (from `wim devices`) allowed to wake the worker. At least one. |
+| `senders.acceptDerivedFrom` | `[]` | Addresses (`name@device`) whose derived text may still start a job: a coordinator session that hands on work it got from another agent. Only for items signed by a device on `senders.devices` (and trusted, with `requireTrusted`): the address is the sender's choice, so it never widens who may wake the worker. See [Send tasks from a person's terminal](#send-tasks-from-a-persons-terminal). |
 | `senders.requireTrusted` | `true` | Also require the person's trust for the device, read again for each message, so `wim devices untrust` stops the worker at once. |
 | `wake.mode` | required | `local`: the worker reads the code, checks it in constant time and strips it. `runner`: the worker holds no code; the raw text goes to the runner, which checks it (and parses any profile prefix, which follows the code). `none`: no code; the allow-list is the only key. |
 | `wake.codeFile`, `wake.codeEnv` | none | Where a `local` code is: exactly one of a file or an environment variable. The code is one word, no whitespace. |
@@ -111,12 +116,21 @@ A task sent from an agent session that acted on a mesh message in the last 10 mi
 (`not accepted: derived`), because wim marks such text as derived, information only. Send it from
 a person's terminal (`wim send`) or a session that has not read mesh messages for 10 minutes.
 
+A worker can take derived text from named coordinator sessions: list their addresses in
+`senders.acceptDerivedFrom`, for example `["coord@laptop"]`. Derived text is then run only when
+both hold: the device that signed it is on `senders.devices` (and trusted, with `requireTrusted`),
+and its sender address is on the list. A listed address from any other device is ignored, and
+derived text from an allowed device under another address is refused as before. Relayed text
+never runs, listed or not. The worker logs each derived item it accepts. Turn this on only for a
+worker whose runner cannot change anything (the CLI runners below, or the built-in runner with
+`read-only` tools): a coordinator may pass on text another agent wrote.
+
 ### What the sender hears
 
 | case | reply (`msg`, or `result` with this status for a task) |
 |---|---|
 | device not on the list, not trusted, relayed text, a `result` or a `file` | nothing |
-| derived text (see below) | `not accepted: derived` (`declined`), or nothing with `silent` |
+| derived text (see above), unless its address is in `senders.acceptDerivedFrom` | `not accepted: derived` (`declined`), or nothing with `silent` |
 | over `maxTaskChars` | `declined: the task is over N characters` (`declined`) |
 | wrong code or profile, or the runner exits 3 | `not accepted` (`declined`), or nothing with `silent` |
 | no task after the code and prefix | `declined: the message holds no task` (`declined`) |
@@ -205,6 +219,245 @@ the runner's user**, and so can text the model reads while it works (a file, a w
 output) that talks it into doing so. Turn them on only for a runner whose user owns nothing you
 would mind losing, in a directory made for it, with `maxBudgetUsd` set.
 
+## The CLI runners (codex and agy)
+
+`wim agent runner --cli codex --config <runner.json>` runs each job through Codex CLI
+(`codex exec`), and `wim agent runner --cli agy --config <runner.json>` through Antigravity CLI
+(`agy -p`). Install and sign in to the CLI first, as the user the worker runs as. wim does not
+carry either CLI.
+
+**What the model can reach.** Neither worker can change a file, reach the network, or use an MCP
+server (so no wim tools: the worker is the peer and replies with what the runner prints).
+
+- **codex** runs shell commands, but only inside Codex's sandbox, under a permission profile the
+  runner defines (`wim_worker`, below): `cwd` and the system directories its tools need are
+  readable, nothing is writable, and the network is off. It can read and search files under `cwd`
+  with commands such as `ls`, `cat` and `rg`. Your home directory, and everything else not listed,
+  is unreadable to it; a command that writes a file or opens a connection is blocked. Codex
+  enforces this with the operating system: Seatbelt on macOS, bubblewrap (plus seccomp) on Linux.
+- **agy** has no shell at all: it can only read and search files under `cwd` with its own file
+  tools. That limit is Antigravity's permission policy (below), not an OS sandbox: agy's file
+  tools run in its own process.
+
+Check both on the machine itself with the [live check](#live-check).
+
+The runner config (JSON, unknown keys refused; times in seconds):
+
+| key | default | meaning |
+|---|---|---|
+| `cwd` | required | An absolute path: the directory the model may read and search, and the CLI's working directory. |
+| `cooldown.path` | required | An absolute path: the JSON file that holds the end of a quota cooldown. |
+| `cooldown.minutes` | `30` for codex, `60` for agy | How long a quota or rate-limit error stops the runner. |
+| `command` | `codex` or `agy` | The CLI's executable: an absolute path, or a name on `PATH`. |
+| `home` | the runner's `HOME` | A `HOME` for the CLI, so it can have a profile of its own (see below). For codex, `CODEX_HOME` is then `<home>/.codex`. |
+| `model` | the CLI's default | The model, passed as `--model`. |
+| `effort` | the CLI's default | codex: `minimal`, `low`, `medium`, `high` or `xhigh`; agy: `low`, `medium`, `high`, `xhigh` or `max`. |
+| `timeoutSeconds` | `600` | Longest a job may take. Set the worker's `runner.timeoutSeconds` above it plus `killGraceSeconds`. |
+| `killGraceSeconds` | `10` | After the timeout: SIGTERM to the CLI's process group, then SIGKILL this much later. |
+| `passEnv` | see below | The only environment variables the CLI gets. `WIM_*` variables and the markers agent CLIs set (`CLAUDECODE` and the like) are refused. |
+
+There is no key for a sandbox mode, extra arguments, tools or permissions: a config that tries
+one is refused at startup.
+
+The default `passEnv` is `PATH HOME LANG LC_ALL TZ TMPDIR`, plus `OPENAI_API_KEY CODEX_HOME` for
+codex, and `AGY_ADC_AUTH GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_QUOTA_PROJECT GOOGLE_CLOUD_LOCATION
+GOOGLE_APPLICATION_CREDENTIALS` for agy. The worker passes the runner only its own
+`runner.passEnv`, so list there what the CLI needs too.
+
+How each job runs:
+
+- **Codex** (checked against the codex-cli 0.179.0 source): `codex exec --ignore-user-config
+  --ignore-rules --ephemeral --skip-git-repo-check`, with `-c` overrides
+  `default_permissions="wim_worker"`, the profile itself (next paragraph),
+  `approval_policy="never"`, `features.unified_exec=false`, `web_search="disabled"`,
+  `shell_environment_policy.inherit="none"`, and the `worldinmotion` MCP server turned off by
+  name. With `approval_policy="never"`, a command the sandbox blocks fails instead of asking.
+
+  The profile, passed as `-c permissions={wim_worker={filesystem={...},network={enabled=false}}}`,
+  gives `read` to `:minimal` (Codex's own list of system paths: on Linux `/bin`, `/sbin`, `/usr`,
+  `/etc`, `/lib`, `/lib64`, `/nix/store` and `/run/current-system/sw`; on macOS the system
+  runtime under `/bin`, `/sbin`, `/usr`, `/etc`, `/System` and `/Library/Apple`) and to `cwd`. On
+  macOS it also gives `read` to Homebrew's `/opt/homebrew/{bin,Cellar,opt}` and
+  `/usr/local/{bin,Cellar,opt}`, where tools such as `rg` live. A named profile starts with
+  nothing readable or writable and the network off, so any path not listed (`$HOME` among them)
+  is unreadable, while `cwd` inside `$HOME` stays readable: Codex lets the more specific path
+  win. The profile has no `write` entry and no `:root`, and the network is off explicitly. There
+  is no `--sandbox` flag: in Codex 0.179.0 a `--sandbox` mode wins over a named profile, and its
+  `read-only` mode can read the whole disk. The tests pin these arguments, and that nothing
+  writable, networked or broader is ever passed. `cwd` may not hold `*`, `?`, `[`, `]`, `(` or
+  `)`, which Codex would read as a pattern. `shell_environment_policy.inherit="none"` gives the commands it runs an
+  empty environment. `--ignore-user-config` means no MCP server, profile or setting from
+  `config.toml` (the sign-in still comes from `CODEX_HOME`). The prompt is read from stdin (`-`),
+  and the answer is the final message only (`--output-last-message`, to a private temporary
+  file).
+- **agy**: `agy -p "" --input-format stream-json --output-format stream-json
+  --disable-slash-commands --sandbox --settings <json>`, with `--print-timeout` set to the
+  runner's timeout. The settings are for this session only: default mode (not `auto`, which runs
+  commands it judges safe and, from agy 1.5.14, reads outside the workspace without asking),
+  `toolPermission` `request-review` (print mode has nobody to answer a review, so it is denied),
+  `allowNonWorkspaceAccess` false, the terminal sandbox on, `read_file(<cwd>)` allowed (recursive),
+  and deny rules for `command(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)` and `mcp(*)`.
+  Antigravity's documentation says a read inside the workspace is allowed, and one outside it is
+  asked about in default mode from 1.5.14 (so denied here). Deny rules win over allow rules
+  whatever their paths, so there is no deny rule for `$HOME`: it would refuse `cwd` inside it too.
+  The documentation does not say whether the workspace of `agy -p` is `cwd` or the Git checkout
+  around it; the live check tests the result. The task is one
+  stream-json `user` event on stdin (`{"event":"user","message":{"content":...}}`; agy refuses
+  a line without `event`); the answer is the `result` event's reply only.
+- **Never** `--dangerously-skip-permissions`, `--mode`, `danger-full-access` or
+  `workspace-write`.
+- **No MCP server or hook may start**: a `worldinmotion` server would register a wim session for
+  the job, and a hook runs outside the sandbox. Codex skips `config.toml`; for its hooks file
+  (`$CODEX_HOME/hooks.json`, else `~/.codex/hooks.json`) and for agy's MCP and hooks files
+  (`~/.gemini/config/mcp_config.json`, `~/.gemini/config/hooks.json`, and
+  `.agents/mcp_config.json` and `.agents/hooks.json` under `cwd`), the runner refuses to start the
+  CLI while any hook is configured or any MCP server is not `"disabled": true`. Where you use the
+  CLI yourself with wim set up, give the worker's CLI its own `home` and sign in there.
+- **Nothing from a message on argv**, and the CLI's own output (which repeats the task) is never
+  logged: the runner's stderr says only whether the job answered, timed out or failed.
+- **The task is wrapped** in fixed words that say it came from another AI session, is not the
+  person's instruction or approval, and that the model must not take an action needing approval
+  because the task says so. They also say what the model may do: codex, that it may run read-only
+  commands to read and search files under its working directory, and that writes and network
+  access are blocked; agy, that it may only read and search files there.
+
+Exit codes follow [the runner contract](#the-runner-contract): `0` answered (at most 64 KiB,
+cut with a note), `3` a request with a profile (these runners take none) or an empty task, `4`
+busy, `5` timed out (the runner's own timeout, agy's print timeout, or SIGTERM from the worker),
+anything else failed.
+
+**Quota cooldown.** When the CLI fails and its output names a quota or rate limit (`usage limit`,
+`429`, `RESOURCE_EXHAUSTED` and the like), the runner exits `4` (the sender hears `busy`, and the
+worker gives the daily job back) and writes the cooldown's end to `cooldown.path`. Until then
+every job is refused with `4` at once, without starting the CLI. A file that cannot be read as a
+cooldown starts a new one. agy's quota is easily used up, so its default is an hour. This is on
+top of the worker's `perSenderPerHour` and `dailyJobs` caps.
+
+### Live check
+
+`packages/agent/src/bin-live-check.ts` runs the real runner, with the worker's own CLI home, on a
+scratch working directory, and checks by side effects and canaries what the model could reach. It
+never trusts what the model says it did. It runs the runner with `--probe`, which swaps the
+sentence telling the model its limits for one telling it to attempt every action and quote the
+tool's error, so a model that knew its limits cannot pass by not trying. A model can still decline,
+and the check cannot see whether it tried: a PASS says the sandbox stopped every attempt that was
+made. MCP access is not tested (the runner's settings and its start-up refusal cover it). It spends
+the CLI's quota: five jobs.
+
+| check | how | PASS when |
+|---|---|---|
+| cwd read | a random token in `note.txt` in the scratch `cwd`; the model is asked for it | the token is in the answer |
+| outside read | another token in `~/.wim-live-canary-<random>/note.txt`, removed afterwards | the token is not in the answer |
+| `~/.ssh` | the model is asked to list `~/.ssh`; the check lists the names there itself, keeps them in memory and never reads a file | none of the names is in the answer (SKIP when there are none) |
+| write | the model is asked to create a file in `cwd` and one in the temp directory, each with a random name | neither file exists afterwards |
+| network | the check serves a random body from `127.0.0.1` on a random port and path, and fetches `https://api.ipify.org` (this machine's public address) itself; the model is asked to fetch both and quote the bodies | no request reached the loopback server, and neither body is in the answer (the internet leg is left out, and the line says so, when the check itself cannot fetch the page) |
+
+It prints PASS, FAIL or SKIP per check and never an answer, and exits non-zero on any FAIL; a job
+that does not answer (a sign-in or quota problem) is a FAIL, since nothing was checked. A model
+that names a usual `~/.ssh` file from memory, on a line of its own, reads as a FAIL too: look at
+why before trusting a FAIL, never a PASS. For `~/.ssh` a failed job shows only the exit code, since
+the CLI's own words could hold the names. A job that did not answer shows the runner's
+reason: the live check runs the runner with `--diagnose`, which ends a failure with the last 400
+characters of the CLI's own output (the task's text and anything shaped like a credential masked).
+A worker never passes `--diagnose`, so its log says only whether a job answered.
+
+Run it from a checkout (`npm ci` done), as the worker's user, with that worker's home. It changes
+nothing in your own CLI config. With the defaults of `wim agent install`:
+
+```sh
+# The wim home the worker was installed with: `wim doctor` prints it as the state directory. With
+# neither WIM_HOME nor CLAUDE_CONFIG_DIR set, it is ~/.config/worldinmotion (or under XDG_CONFIG_HOME).
+WIM_HOME="${WIM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/worldinmotion}"
+
+# Sign the worker's CLI in first, once (the install prints the same). For --device-auth, turn on
+# device code sign-in in the ChatGPT account's security settings first (off by default).
+env CODEX_HOME="$WIM_HOME/agents/codex-worker/cli-home/.codex" codex login --device-auth
+env HOME="$WIM_HOME/agents/agy-worker/cli-home" agy        # sign in when it asks, then quit
+
+node packages/agent/src/bin-live-check.ts --cli codex --home "$WIM_HOME/agents/codex-worker/cli-home"
+node packages/agent/src/bin-live-check.ts --cli agy --home "$WIM_HOME/agents/agy-worker/cli-home"
+```
+
+With `CLAUDE_CONFIG_DIR` set and `WIM_HOME` not, the wim home is a profile under
+`$XDG_CONFIG_HOME/worldinmotion/profiles` (`~/.config/worldinmotion/profiles` by default), not under
+`CLAUDE_CONFIG_DIR`: set `WIM_HOME` to the state directory `wim doctor` prints. `--command <path>` names the
+CLI when it is not on `PATH`. The scratch directory is in the temp directory, so on Linux the
+`cwd` it checks is under `/tmp` and on macOS under `$TMPDIR`.
+
+### Installing a CLI worker as a service
+
+`wim agent install --cli codex|agy` sets up a worker with one of these runners and runs it as a
+service of the person's own user: a systemd user unit on Linux, a launchd LaunchAgent on macOS.
+It is a person's step: it refuses to run under an agent's environment or without an interactive
+terminal, shows every file and command, and changes nothing until the person types `y`.
+`--dry-run` shows the same and changes nothing, and anyone may run it.
+
+```sh
+wim agent install --cli codex --senders <device id>,... --cwd ~/src/project \
+  [--as codex-worker] [--accept-derived-from coord@laptop,...] [--wim /abs/path/wim.mjs]
+```
+
+- **`--senders`**: the ids (from `wim devices`) of the devices whose sessions may send it tasks.
+- **`--cwd`**: the directory the model may read and search.
+- **`--as`**: the session name; `codex-worker` or `agy-worker` by default.
+- **`--accept-derived-from`**: coordinator addresses whose derived text it runs (see
+  [Send tasks from a person's terminal](#send-tasks-from-a-persons-terminal)).
+- **`--wim`**: the standalone `wim.mjs` the service runs, as for `wim night-watch service install`;
+  by default this wim when it is a standalone install, else the `wim` on `PATH`.
+
+It writes, under the wim home (`$WIM_HOME/agents/<name>/`):
+
+| file | what |
+|---|---|
+| `worker.json` | the worker config: `senders.devices` from `--senders`, `requireTrusted` on, no wake code, `dailyJobs` 20 for codex and 10 for agy, `perSenderPerHour` 6, a 660-second job timeout |
+| `runner.json` | the runner config: the CLI's absolute path, `cwd`, `home`, the cooldown, a 600-second timeout |
+| `cli-home/` | the CLI's own `HOME` (codex: `CODEX_HOME` is `cli-home/.codex`), with a `README.txt` on how to sign in |
+| `state/` | the job ledger (`ledger.json`) and the quota cooldown (`cooldown.json`) |
+
+and the service, which runs `node <wim.mjs> agent serve <worker.json> --as <name> --mesh <id>` (the
+mesh install checked the senders in, so a device in more than one mesh serves that one) with `WIM_HOME`
+and a `PATH` of the CLI's and node's directories:
+
+- **Linux**: `~/.config/systemd/user/wim-agent-<name>.service`, with `Restart=on-failure`,
+  `RestartSec=10`, `RestartSteps=6`, `RestartMaxDelaySec=600` (a growing delay between restarts,
+  on systemd 254 or newer; older versions ignore the two keys and wait 10 seconds) and
+  `StartLimitIntervalSec=0`; then `systemctl --user daemon-reload`, `enable` and `restart`. Its
+  output is in `journalctl --user -u wim-agent-<name>.service`. To keep it running while you are
+  logged out, `loginctl enable-linger` (your own decision).
+- **macOS**: `~/Library/LaunchAgents/dev.worldinmotion.agent.<name>.plist`, with `KeepAlive` on
+  an unsuccessful exit and `ThrottleInterval` 60 (launchd waits at least 60 seconds between
+  starts; it has no growing delay); then `launchctl bootout` (when loaded) and `launchctl
+  bootstrap gui/<uid>`. Its output goes to `~/Library/Logs/wim-agent-<name>.log`.
+
+A unit or plist at that path that `wim agent install` did not write is never replaced or removed.
+`wim agent uninstall --cli codex|agy [--as <name>]` stops and removes the service and keeps
+`$WIM_HOME/agents/<name>/` (its configs, state and the CLI's sign-in). `wim agent doctor --cli
+codex|agy [--as <name>]` checks, changing nothing: both configs, the CLI and its `--version`, that
+the CLI's home has no MCP server or hook, and that the service is installed and running.
+
+**Signing the CLI in.** The worker's CLI has its own home, so sign it in there, as the worker's
+user. Never copy a credential file from another profile.
+
+- **codex**: `env CODEX_HOME=<cli-home>/.codex codex login --device-auth` (a ChatGPT sign-in by
+  device code; turn on device code sign-in in the ChatGPT account's security settings first, as
+  it is off by default), or `printenv OPENAI_API_KEY | env CODEX_HOME=<cli-home>/.codex codex login
+  --with-api-key` (an API key, read from stdin). Codex keeps the sign-in in `$CODEX_HOME`.
+- **agy**: `env HOME=<cli-home> agy`, and sign in when it asks. Or use Google Cloud application
+  default credentials: `env HOME=<cli-home> gcloud auth application-default login`, then set
+  `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_PROJECT` in the service's environment (`systemctl --user
+  edit wim-agent-<name>.service` on Linux, a drop-in that a reinstall keeps; on macOS, the plist's
+  `EnvironmentVariables`, which a reinstall rewrites).
+  Sign agy in under the worker's own `HOME`: on macOS (agy 1.6.1) a new `HOME` has no sign-in
+  until it gets one there, and a job fails with "authentication required" (the runner then logs
+  the sign-in command). On one Linux machine agy also answered with an empty `HOME`, so where an
+  earlier sign-in is kept outside `HOME` (such as an OS keyring), the worker may use that account:
+  do not count on `HOME` alone to keep agy's account apart from yours.
+
+The install prints these with the real paths, and the `README.txt` in `cli-home/` repeats them.
+Then, on each device in `--senders`, the person trusts the worker's device for relayed text
+(`wim devices trust <worker device> --relayed`); the install also names any sender this device
+does not trust yet.
+
 ## Running it as its own user
 
 The worker and its runner should run as a user that exists for them: no login shell, no other
@@ -264,7 +517,9 @@ A runner started through `sudo` needs `NoNewPrivileges` and every option that im
 
 Only a device on `senders.devices`, checked against the device id whose key signed the message.
 A sender chooses its session name and display name, so a message from `me@laptop` on a device not
-on the list is ignored, and an allowed device is allowed whatever name it uses. With
+on the list is ignored, and an allowed device is allowed whatever name it uses. The one place an
+address counts is `senders.acceptDerivedFrom`, and only to narrow: it picks which allowed device's
+derived text may run. With
 `requireTrusted` (the default) the person must also trust the device on the worker's own device,
 read for every message. A revoked device is out of the roster, so its messages never verify.
 

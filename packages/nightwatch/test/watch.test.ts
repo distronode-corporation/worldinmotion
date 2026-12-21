@@ -1144,14 +1144,119 @@ describe("Watcher: schedules and health", () => {
     await h.pass();
     expect(h.drops[0]).toMatchObject({ event: "schedule", prompt: "Write the report.", more: 0 });
     expect(h.drops[0]!.entries.map((e) => [e.alertname, e.summary])).toEqual([
-      ["Disk", "80%"],
-      ["Odd_name_", undefined],
+      ["Disk", "Closed by morning policy. Still firing at source. 80%"],
+      ["Odd_name_", "Closed by morning policy. Still firing at source."],
     ]);
     expect(h.w.state.morning).toEqual([]);
     expect(h.w.state.schedules["morning"]).toBe("2027-01-15");
     h.advance(15_000);
     await h.pass();
     expect(h.drops).toHaveLength(1);
+  });
+
+  it("prioritizes still-firing agent acknowledgments and reports closure and current source status", async () => {
+    const h = harness({ config: { schedules: [schedule] } });
+    const warnings = Array.from({ length: 20 }, (_, i) => ({ alertname: `D${i}`, severity: "warning" }));
+    h.advance(-360_000);
+    h.fire([{ alertname: "Api" }, { alertname: "Db" }]);
+    await h.pass();
+    await h.decide({ action: "ack", id: h.incident("Api").id, by: "agent" });
+    await h.decide({ action: "demote", id: h.incident("Db").id, by: "person" });
+    h.fire([{ alertname: "Api" }, ...warnings]);
+    for (let i = 0; i < 3; i++) {
+      h.advance(15_000);
+      await h.pass();
+    }
+    h.advance(315_000);
+    await h.pass();
+    const drop = h.drops.find((d) => d.event === "schedule")!;
+    expect(drop.more).toBe(2);
+    expect(drop.entries[0]).toMatchObject({ alertname: "Api", summary: "Closed by agent. Still firing at source." });
+    expect(h.incident("Api").status).toBe("acked");
+    expect(h.provider.calls).toEqual([]);
+
+    h.advance(86_400_000);
+    await h.pass();
+    expect(h.drops.at(-1)?.entries[0]).toMatchObject({
+      alertname: "Db",
+      summary: `Closed by person. Cleared at ${new Date(h.incident("Db").clearedAt!).toISOString()}.`,
+    });
+  });
+
+  it("reports an unreachable source and a legacy entry with no retained incident", async () => {
+    const h = harness({ config: { schedules: [schedule] } });
+    h.advance(-15_000);
+    h.fire([{ alertname: "Disk", severity: "warning", summary: "80%" }]);
+    await h.pass();
+    h.w.state.morning.unshift({ at: h.clock.t, id: "abcdef1234", name: "Legacy", severity: "warning", source: "other", summary: "previous report" });
+    h.failProm(503);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.drops[0]?.entries.map((e) => e.summary)).toEqual([
+      "Closure unknown. Source status unknown. previous report",
+      "Closed by morning policy. Source unreachable. 80%",
+    ]);
+  });
+
+  it("says a source no longer configured has an unknown status, whatever failures it kept", async () => {
+    const h = harness({ config: { schedules: [schedule] } });
+    h.w.state.sources["gone"] = { failures: 3, firing: 0 };
+    h.w.state.morning.push({ at: h.clock.t, id: "abcdef1234", name: "Old", severity: "warning", source: "gone", summary: "kept" });
+    await h.pass();
+    expect(h.drops[0]?.entries.map((e) => e.summary)).toEqual(["Closure unknown. Source status unknown. kept"]);
+  });
+
+  it("says the status is unknown for an incident no longer kept, from a source still configured", async () => {
+    const h = harness({ config: { schedules: [schedule] } });
+    h.w.state.morning.push({ at: h.clock.t, id: "abcdef1234", name: "Old", severity: "warning", source: "prom", summary: "kept" });
+    await h.pass();
+    expect(h.drops[0]?.entries.map((e) => e.summary)).toEqual(["Closure unknown. Source status unknown. kept"]);
+  });
+
+  it("keeps an entry listed again for the same incident while the prompt awaits its receipt", async () => {
+    const later = deferred();
+    const h = harness({ config: { schedules: [schedule] }, receipts: [later.promise] });
+    h.advance(-15_000);
+    h.fire([{ alertname: "Disk", severity: "warning", summary: "80%" }]);
+    await h.pass();
+    h.advance(15_000);
+    await h.w.tick();
+    expect(h.drops).toHaveLength(1);
+    const again = { ...h.w.state.morning[0]!, at: h.clock.t + 1 };
+    h.w.state.morning.push(again);
+    later.resolve("turn");
+    await h.w.idle();
+    expect(h.w.state.morning).toEqual([again]);
+  });
+
+  it("preserves a known closure when an older saved incident has no usable clear time", async () => {
+    const h = harness({ config: { schedules: [schedule] } });
+    h.advance(-15_000);
+    h.fire([{ alertname: "Disk", severity: "warning", summary: "x".repeat(300) }]);
+    await h.pass();
+    const disk = h.incident("Disk");
+    disk.firing = false;
+    disk.by = "phone";
+    h.fire([]);
+    h.advance(15_000);
+    await h.pass();
+    const summary = h.drops[0]?.entries[0]?.summary;
+    expect(summary).toMatch(/^Closed by phone\. Cleared at source\. x+$/);
+    expect(summary).toHaveLength(300);
+  });
+
+  it("names the source as the closer of an incident that cleared there while it was being paged", async () => {
+    const h = harness({ config: { schedules: [schedule] } });
+    h.advance(-15_000);
+    h.fire([{ alertname: "Disk", severity: "warning" }]);
+    await h.pass();
+    const disk = h.incident("Disk");
+    disk.firing = false;
+    disk.by = "resolved";
+    h.fire([]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.drops[0]?.entries[0]?.summary).toMatch(/^Closed by source\. Cleared at source\./);
   });
 
   it("tries again while the window lasts when the session does not take it, never twice at once", async () => {
