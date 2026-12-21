@@ -297,6 +297,28 @@ describe("agyResult", () => {
     expect(agyResult(lines({ type: "result", status: "ERROR" }))).toEqual({ status: "error", error: "ERROR" });
     expect(agyResult('{"type":"init"}\n')).toEqual({ status: "none" });
   });
+
+  // The shape agy 1.6.1 prints (a real run, ids and timings changed): the reply is under `result`.
+  const AGY_161 = [
+    { event: "init", conversation_id: "c1", init: {} },
+    { event: "step_update", step_update: { text: "reading note.txt" } },
+    { event: "result", result: { conversation_id: "c1", duration_seconds: 3.9, num_turns: 1, response: "first\n", status: "SUCCESS", usage: {} } },
+    { event: "step_update", step_update: {} },
+    { event: "result", result: { conversation_id: "c1", duration_seconds: 7.7, num_turns: 1, response: "tok-1\n", status: "SUCCESS", usage: {} } },
+  ].map((e) => JSON.stringify(e)).join("\n");
+
+  it("reads agy 1.6.1's nested result, and the last of two is the final one", () => {
+    expect(agyResult(AGY_161)).toEqual({ status: "ok", answer: "tok-1\n" });
+    expect(agyResult(`${JSON.stringify({ event: "result", result: { status: "ERROR", error: "Error: authentication required." } })}\n`)).toEqual({ status: "error", error: "Error: authentication required." });
+    // An event named result with no object under it, or an array, is not a result.
+    expect(agyResult('{"event":"result","result":"x"}\n["result"]\n')).toEqual({ status: "none" });
+  });
+
+  it("answers a job when agy exits 0 with a nested result", async () => {
+    const t = await setup("agy", {}, { act: ({ child }) => child.exit(0, `${AGY_161}\n`) });
+    expect(await t.run()).toBe(RUNNER_EXIT.ok);
+    expect(t.out).toEqual(["tok-1\n"]);
+  });
 });
 
 describe("config guards", () => {

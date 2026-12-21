@@ -150763,7 +150763,9 @@ function agyResult(stdout) {
     } catch {
       continue;
     }
-    if (typeof ev === "object" && ev !== null && ev.type === "result") last = ev;
+    if (!isObject4(ev)) continue;
+    if (ev["event"] === "result" && isObject4(ev["result"])) last = ev["result"];
+    else if (ev["type"] === "result") last = ev;
   }
   if (last === void 0) return { status: "none" };
   const error64 = typeof last["error"] === "string" ? last["error"] : "";

@@ -330,7 +330,11 @@ export function agyResult(stdout: string): { status: "ok"; answer: string } | { 
     } catch {
       continue;
     }
-    if (typeof ev === "object" && ev !== null && (ev as { type?: unknown }).type === "result") last = ev as Record<string, unknown>;
+    if (!isObject(ev)) continue;
+    // agy 1.6.1: {"event":"result","result":{"status":"SUCCESS","response":...}}. The flat
+    // {"type":"result","status":...} is still read. The last result is the final one.
+    if (ev["event"] === "result" && isObject(ev["result"])) last = ev["result"];
+    else if (ev["type"] === "result") last = ev;
   }
   if (last === undefined) return { status: "none" };
   const error = typeof last["error"] === "string" ? last["error"] : "";
