@@ -822,6 +822,8 @@ How it fits together:
   held, relayed or quiet items. Each item wakes once, as with `wim hook` (again only if the
   session's wake record lapses, after 7 days unused), and at most 12 wakes start in an hour for
   the session. The hour's count is taken under a lock, and a wake it cannot record starts no turn.
+  A wake whose turn never starts (Codex refuses the resume or the turn, or the waker is stopped
+  or the kill switch appears first) gives back its count and its items, so they wake again.
 - **Codex does the reading.** The woken turn runs `wim inbox` and `wim send` in Codex's own shell,
   so `wim` must be on the PATH that shell gets, and Codex's sandbox must let it reach the relay.
 

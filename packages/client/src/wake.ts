@@ -79,6 +79,15 @@ type Announced = Record<string, { cursor: number; at: number }>;
 /** Why `announce` did not record a wake when every item it would count was announced already. */
 export const NOTHING_NEW = "nothing new since the last announcement";
 
+/** The key one agent session's entry has in the announce record. */
+const entryId = (sessionKey: string): string => b64u.encode(sha256(utf8(sessionKey))).slice(0, 22);
+
+/** The announce record's entries as the file holds them, or undefined when it holds none wim can read. */
+async function announcedEntries(path: string): Promise<Record<string, unknown> | undefined> {
+  const raw = (await readJson(path).catch(() => undefined)) as { v?: number; sessions?: unknown } | undefined;
+  return raw?.v === 1 && typeof raw.sessions === "object" && raw.sessions !== null ? (raw.sessions as Record<string, unknown>) : undefined;
+}
+
 /**
  * Records `newest` as announced for one agent session (`sessionKey`), under a lock, written
  * atomically, and undefined then: a wake may go ahead. An announced item the agent did not read is
@@ -89,11 +98,10 @@ export const NOTHING_NEW = "nothing new since the last announcement";
  */
 export async function announce(files: SessionFiles, sessionKey: string, newest: number, now: number, env: FsEnv): Promise<string | undefined> {
   const path = join(files.dir, ANNOUNCED_FILE);
-  const id = b64u.encode(sha256(utf8(sessionKey))).slice(0, 22);
+  const id = entryId(sessionKey);
   return withLock(`${path}.lock`, async () => {
-    const raw = (await readJson(path).catch(() => undefined)) as { v?: number; sessions?: unknown } | undefined;
     const kept: Announced = {};
-    const rows = raw?.v === 1 && typeof raw.sessions === "object" && raw.sessions !== null ? Object.entries(raw.sessions as Record<string, Partial<{ cursor: number; at: number }>>) : [];
+    const rows = Object.entries((await announcedEntries(path)) ?? {}) as [string, Partial<{ cursor: number; at: number }> | null][];
     for (const [k, e] of rows) if (Number.isSafeInteger(e?.cursor) && Number.isSafeInteger(e?.at) && now - e.at! < ANNOUNCED_TTL_MS) kept[k] = { cursor: e.cursor!, at: e.at! };
     if (newest <= (kept[id]?.cursor ?? 0)) return NOTHING_NEW;
     const unmarked = await writeAtomic(files.presencePath, "busy-mesh", env).then(
@@ -111,6 +119,29 @@ export async function announce(files: SessionFiles, sessionKey: string, newest: 
         return `cannot record the wake: ${(error as Error).message}`;
       },
     );
+  }, env, 2000);
+}
+
+/** What the announce record holds for one agent session (`sessionKey`), or undefined: what `withdraw` puts back. */
+export async function announced(files: SessionFiles, sessionKey: string): Promise<{ cursor: number; at: number } | undefined> {
+  const e = (await announcedEntries(join(files.dir, ANNOUNCED_FILE)))?.[entryId(sessionKey)] as Partial<{ cursor: number; at: number }> | undefined;
+  return Number.isSafeInteger(e?.cursor) && Number.isSafeInteger(e?.at) ? { cursor: e!.cursor!, at: e!.at! } : undefined;
+}
+
+/**
+ * Takes back the announcement of `newest` for a wake that never started, under announce's lock:
+ * the session's entry becomes `before` again (none when undefined), so the same items may wake
+ * once more. An entry that no longer records `newest` (a later announcement) is left as it is.
+ * Rejects when the record cannot be written.
+ */
+export async function withdraw(files: SessionFiles, sessionKey: string, newest: number, before: { cursor: number; at: number } | undefined, env: FsEnv): Promise<void> {
+  const path = join(files.dir, ANNOUNCED_FILE);
+  const id = entryId(sessionKey);
+  await withLock(`${path}.lock`, async () => {
+    const sessions = await announcedEntries(path);
+    if ((sessions?.[id] as { cursor?: unknown } | undefined)?.cursor !== newest) return;
+    const { [id]: _taken, ...rest } = sessions!;
+    await writeJson(path, { v: 1, sessions: before === undefined ? rest : { ...rest, [id]: before } }, env);
   }, env, 2000);
 }
 

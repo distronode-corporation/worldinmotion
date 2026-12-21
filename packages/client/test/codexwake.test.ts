@@ -353,6 +353,33 @@ describe("a check", () => {
     expect(f.methods()).not.toContain("turn/start");
   }, 15_000);
 
+  it("reads the clock inside the ledger's lock, so a wake another waker took meanwhile is counted, not written over", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    f.turns("t");
+    const ledger = join(w.files.dir, WAKES_FILE);
+    const base = Date.now();
+    let t = base;
+    await fs.writeFile(ledger, JSON.stringify({ v: 1, at: Array.from({ length: WAKES_PER_HOUR - 2 }, () => base - 1000) }));
+    await item(w);
+    const sleep = fsOps.sleep;
+    let waiting = false;
+    const spy = vi.spyOn(fsOps, "sleep").mockImplementation((ms) => ((waiting = true), sleep(ms)));
+    await withLock(`${ledger}.lock`, async () => {
+      const checked = check(opts(w, f, { now: () => t }));
+      await until(() => waiting);
+      // Another waker records a wake later than this one's check began, then the clock moves on.
+      await fs.writeFile(ledger, JSON.stringify({ v: 1, at: [...Array.from({ length: WAKES_PER_HOUR - 2 }, () => base - 1000), base + 2] }));
+      t = base + 3;
+      return { checked };
+    }, FS).then(async ({ checked }) => expect(await checked).toMatchObject({ woke: expect.any(String) }));
+    spy.mockRestore();
+    const at = (JSON.parse(await fs.readFile(ledger, "utf8")) as { at: number[] }).at;
+    expect(at).toHaveLength(WAKES_PER_HOUR);
+    expect(at.slice(-2)).toEqual([base + 2, base + 3]);
+  }, 15_000);
+
   it("keeps the mesh-turn mark when the turn mark cannot be written", async () => {
     const w = await world();
     const f = await fake();
@@ -402,38 +429,96 @@ describe("a check", () => {
     f.handlers.set("turn/start", () => (setTimeout(() => stop.abort(), 5), { turn: { id: "t" } }));
     expect(await check(opts(w, f, { signal: stop.signal }))).toEqual({ woke: "woke thread a (3 messages, 0 notices waiting); the turn was left running: the waker stopped, and the session stays marked busy-mesh" });
 
-    await item(w);
-    f.turns("t", false);
-    const stopped = new AbortController();
-    stopped.abort();
-    expect(await check(opts(w, f, { signal: stopped.signal }))).toEqual({ woke: "woke thread a (4 messages, 0 notices waiting); the turn was left running: the waker stopped, and the session stays marked busy-mesh" });
     expect(await presence(w)).toBe("busy-mesh");
   });
 
-  it("ends the mesh turn when the server refuses the turn or the resume, and keeps it when turn/start goes unanswered", async () => {
+  it("starts no turn once the waker is stopped or the kill switch appears, and gives the wake back", async () => {
     const w = await world();
     const f = await fake();
     f.threads([{ id: "a", status: "idle" }]);
+    f.turns("t");
+    const ledger = async (): Promise<number[]> => (JSON.parse(await fs.readFile(join(w.files.dir, WAKES_FILE), "utf8").catch(() => '{"at":[]}')) as { at: number[] }).at;
+    await item(w);
+    // Stopped (Ctrl-C, SIGTERM) or switched off while the session drains: no wake is taken.
+    const early = new AbortController();
+    expect(await check(opts(w, f, { signal: early.signal, drain: async () => (early.abort(), w.files) }))).toEqual({ why: "the waker stopped before the turn started" });
+    expect(await check(opts(w, f, { drain: async () => (await fs.writeFile(join(w.root, KILL_FILE), ""), w.files) }))).toEqual({ why: `${join(w.root, KILL_FILE)} exists (the kill switch)` });
+    await fs.rm(join(w.root, KILL_FILE));
+    expect(f.methods()).not.toContain("thread/resume");
+    expect(await ledger()).toEqual([]);
+    await expect(fs.stat(join(w.files.dir, ANNOUNCED_FILE))).rejects.toThrow();
+    expect(await presence(w)).toBe("(none)");
+
+    // Stopped or switched off while the chat resumes: the wake and the announcement are given back.
+    const late = new AbortController();
+    f.handlers.set("thread/resume", () => (late.abort(), {}));
+    expect(await check(opts(w, f, { signal: late.signal }))).toEqual({ why: "the waker stopped before the turn started" });
+    // Or stopped while the wake is taken, before the resume is asked for.
+    f.handlers.set("thread/resume", () => ({}));
+    const taking = new AbortController();
+    expect(await check(opts(w, f, { signal: taking.signal, now: () => (taking.abort(), Date.now()) }))).toEqual({ why: "the waker stopped before the turn started" });
+    f.handlers.set("thread/resume", async () => (await fs.writeFile(join(w.root, KILL_FILE), ""), {}));
+    expect(await check(opts(w, f))).toEqual({ why: `${join(w.root, KILL_FILE)} exists (the kill switch)` });
+    await fs.rm(join(w.root, KILL_FILE));
+    expect(f.methods()).not.toContain("turn/start");
+    expect(await ledger()).toEqual([]);
+    expect(await presence(w)).toMatch(MARK);
+
+    // The same item, with nothing new, wakes at the next check.
+    f.handlers.set("thread/resume", () => ({}));
+    expect(await check(opts(w, f))).toEqual({ woke: "woke thread a (1 messages, 0 notices waiting); the turn completed" });
+    expect(await ledger()).toHaveLength(1);
+  });
+
+  it("ends the mesh turn and gives the wake back when the server refuses the turn or the resume, and keeps both when turn/start goes unanswered", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    const ledger = async (): Promise<number[]> => (JSON.parse(await fs.readFile(join(w.files.dir, WAKES_FILE), "utf8")) as { at: number[] }).at;
+    const announcedFile = join(w.files.dir, ANNOUNCED_FILE);
+    const record = async (): Promise<Record<string, unknown>> => (JSON.parse(await fs.readFile(announcedFile, "utf8")) as { sessions: Record<string, unknown> }).sessions;
     f.handlers.set("turn/start", () => ({ error: { code: -32000, message: "thread is busy" } }));
     await item(w);
     expect(await check(opts(w, f))).toEqual({ why: "the app-server: thread is busy" });
     expect(await presence(w)).toMatch(MARK);
+    expect(await ledger()).toEqual([]);
+    expect(await record()).toEqual({});
 
+    // The same item, with nothing new, is tried again: a refused resume gives it back too.
     f.handlers.set("thread/resume", () => ({ error: { code: 1 } }));
-    await item(w);
     expect(await check(opts(w, f))).toEqual({ why: "the app-server: an error with no message" });
     expect(await presence(w)).toMatch(MARK);
+    expect(await ledger()).toEqual([]);
 
+    // Then it wakes, and a refusal of the next item puts that wake's announcement back.
     f.handlers.set("thread/resume", () => ({}));
+    f.turns("t");
+    expect(await check(opts(w, f))).toEqual({ woke: "woke thread a (1 messages, 0 notices waiting); the turn completed" });
+    const woken = await record();
+    f.handlers.set("turn/start", () => ({ error: { code: -32000, message: "thread is busy" } }));
+    await item(w);
+    expect(await check(opts(w, f))).toEqual({ why: "the app-server: thread is busy" });
+    expect(await record()).toEqual(woken);
+    expect(await ledger()).toHaveLength(1);
+
+    // A record another wake changed meanwhile is left as it is.
+    const other = { v: 1, sessions: { someone: { cursor: 1, at: 1 } } };
+    f.handlers.set("turn/start", async () => (await fs.writeFile(announcedFile, JSON.stringify(other)), { error: { code: -32000, message: "thread is busy" } }));
+    expect(await check(opts(w, f))).toEqual({ why: "the app-server: thread is busy" });
+    expect(JSON.parse(await fs.readFile(announcedFile, "utf8"))).toEqual(other);
+    expect(await ledger()).toHaveLength(1);
+
     f.handlers.set("turn/start", () => NO_ANSWER);
     await item(w);
     expect(await check(opts(w, f, { connect: (sock) => connectCodex(sock, "v", 50) }))).toEqual({ why: "the app-server: turn/start: no answer within 0.05 seconds" });
     expect(await presence(w)).toBe("busy-mesh");
+    expect(await ledger()).toHaveLength(2);
 
     f.handlers.set("thread/resume", () => NO_ANSWER);
     await item(w);
     expect(await check(opts(w, f, { connect: (sock) => connectCodex(sock, "v", 50) }))).toEqual({ why: "the app-server: thread/resume: no answer within 0.05 seconds" });
     expect(await presence(w)).toMatch(MARK);
+    expect(await ledger()).toHaveLength(2);
   });
 });
 

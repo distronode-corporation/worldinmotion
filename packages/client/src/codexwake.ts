@@ -35,7 +35,7 @@ import { CLOSE } from "@worldinmotion/protocol";
 import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 import { listSessions, SessionFiles } from "./session.ts";
-import { announce, markIdle, waitingIn, waitingLine } from "./wake.ts";
+import { announce, announced, markIdle, waitingIn, waitingLine, withdraw } from "./wake.ts";
 
 /** How often the waker looks. */
 export const POLL_MS = 15_000;
@@ -270,35 +270,58 @@ async function heldNow(mesh: MeshFiles, name: string, env: FsEnv): Promise<boole
   return false;
 }
 
-/** The wakes in the last hour, as kept in the session directory. A file that cannot be read counts as none. */
-async function recentWakes(files: SessionFiles, now: number): Promise<number[]> {
+/** The wakes the ledger in the session directory holds. A file that cannot be read holds none. */
+async function ledger(files: SessionFiles): Promise<number[]> {
   const raw = (await readJson(join(files.dir, WAKES_FILE)).catch(ignore)) as { v?: unknown; at?: unknown } | undefined;
-  const at = raw?.v === 1 && Array.isArray(raw.at) ? raw.at : [];
-  return at.filter((t): t is number => Number.isSafeInteger(t) && t > now - 3_600_000 && t <= now);
+  return (raw?.v === 1 && Array.isArray(raw.at) ? raw.at : []).filter((t): t is number => Number.isSafeInteger(t));
 }
+
+/** The wakes in the last hour before `now`. */
+const recentWakes = async (files: SessionFiles, now: number): Promise<number[]> => (await ledger(files)).filter((t) => t > now - 3_600_000 && t <= now);
+
+/** A wake taken and its items announced: when it was taken, and the announce entry it replaced. */
+type Reservation = { at: number; before: { cursor: number; at: number } | undefined };
 
 /**
  * Takes one of the hour's wakes and announces the items (announce), under the ledger's lock so two
- * wakers cannot both take the last one, and written before the turn is asked for: undefined then,
- * else why not (the cap, a ledger that cannot be written, or announce's refusal, which gives the
- * wake back). The wake is taken first: a full hour, or one another waker filled meanwhile, leaves
- * the items unannounced, so they wake once the hour allows.
+ * wakers cannot both take the last one, and written before the turn is asked for: the reservation
+ * then, else why not (the cap, a ledger that cannot be written, or announce's refusal, which gives
+ * the wake back). The clock is read inside the lock, so a wake another waker recorded just before
+ * is counted, never written over. The wake is taken first: a full hour, or one another waker
+ * filled meanwhile, leaves the items unannounced, so they wake once the hour allows.
  */
-async function reserveWake(files: SessionFiles, sessionKey: string, newest: number, now: number, env: FsEnv): Promise<string | undefined> {
+async function reserveWake(files: SessionFiles, sessionKey: string, newest: number, clock: () => number, env: FsEnv): Promise<string | Reservation> {
   const path = join(files.dir, WAKES_FILE);
   return withLock(`${path}.lock`, async () => {
+    const now = clock();
     const wakes = await recentWakes(files, now);
     if (wakes.length >= WAKES_PER_HOUR) return capped;
     const unrecorded = await writeJson(path, { v: 1, at: [...wakes, now] }, env).then(ignore, (error: unknown) => `cannot record the wake: ${(error as Error).message}`);
     if (unrecorded !== undefined) return unrecorded;
     let why: string | undefined = "not announced";
     try {
-      return (why = await announce(files, sessionKey, newest, now, env));
+      const before = await announced(files, sessionKey);
+      return (why = await announce(files, sessionKey, newest, now, env)) ?? { at: now, before };
     } finally {
       // No turn is asked for: the wake is given back (one that cannot be is only an hour's slot).
       if (why !== undefined) await writeJson(path, { v: 1, at: wakes }, env).catch(ignore);
     }
   }, env, 2000).catch((error: unknown) => `cannot record the wake: ${(error as Error).message}`);
+}
+
+/**
+ * Gives back a reservation whose turn never started (a refused resume or turn, or the waker told
+ * to stop first): the announcement is withdrawn, so the same items may wake again, and the wake
+ * leaves the ledger. Under the ledger's lock, as reserveWake. Best effort.
+ */
+async function release(files: SessionFiles, sessionKey: string, newest: number, r: Reservation, env: FsEnv): Promise<void> {
+  const path = join(files.dir, WAKES_FILE);
+  await withLock(`${path}.lock`, async () => {
+    await withdraw(files, sessionKey, newest, r.before, env);
+    const wakes = await ledger(files);
+    const i = wakes.indexOf(r.at);
+    await writeJson(path, { v: 1, at: wakes.filter((_, j) => j !== i) }, env);
+  }, env, 2000).catch(ignore);
 }
 
 const capped = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
@@ -344,9 +367,23 @@ export async function runPanelWake(o: PanelWakeOptions): Promise<number> {
   }
 }
 
+/** Why the kill switch stops every wake now, or undefined. */
+async function killSwitch(home: string): Promise<string | undefined> {
+  const file = join(home, KILL_FILE);
+  return (await fs.stat(file).then(() => true, () => false)) ? `${file} exists (the kill switch)` : undefined;
+}
+
+/** Why no turn may start now: the waker told to stop (Ctrl-C, SIGTERM), or the kill switch. */
+async function halted(o: PanelWakeOptions): Promise<string | undefined> {
+  return o.signal.aborted ? STOPPED : await killSwitch(o.home);
+}
+
+const STOPPED = "the waker stopped before the turn started";
+
 /** One check: the guards, then the panel, then the session, then at most one turn. Never rejects. */
 export async function check(o: PanelWakeOptions): Promise<Outcome> {
-  if (await fs.stat(join(o.home, KILL_FILE)).then(() => true, () => false)) return { why: `${join(o.home, KILL_FILE)} exists (the kill switch)` };
+  const killed = await killSwitch(o.home);
+  if (killed !== undefined) return { why: killed };
   const privacy = privacyProblems(await fs.readFile(o.codexConfig, "utf8").catch(() => undefined));
   if (privacy.length > 0) return { why: `${o.codexConfig} does not set ${privacy.join(", ")} (docs/peers.md, waking the Codex panel)` };
   let c: CodexConnection;
@@ -370,11 +407,19 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   if (await heldNow(o.mesh, o.name, o.fsEnv)) return { why: `another wim command holds the session ${o.name} now` };
   const files = await o.drain().catch((error: unknown) => `cannot read the session ${o.name}: ${(error as Error).message}`);
   if (typeof files === "string") return { why: files };
-  const now = o.now();
-  const waiting = await waitingIn(o.mesh, files, o.fsEnv, now);
+  // The drain takes a while: a stop or the kill switch meanwhile takes no wake.
+  const halt = await halted(o);
+  if (halt !== undefined) return { why: halt };
+  const waiting = await waitingIn(o.mesh, files, o.fsEnv, o.now());
   if (waiting === undefined) return { why: "nothing waiting that may wake" };
-  const why = await reserveWake(files, `codex-panel\0${o.name}`, waiting.newest, now, o.fsEnv);
-  if (why !== undefined) return { why };
+  const key = `codex-panel\0${o.name}`;
+  const reserved = await reserveWake(files, key, waiting.newest, o.now, o.fsEnv);
+  if (typeof reserved === "string") return { why: reserved };
+  // No turn started: the reservation is given back and the mark ends the mesh turn.
+  const giveBack = async (): Promise<void> => {
+    await release(files, key, waiting.newest, reserved, o.fsEnv);
+    await markIdle(files, o.now(), o.fsEnv).catch(ignore);
+  };
   // The session reads `busy-mesh` from here on, until a turn mark ends the mesh turn.
   let turnId: string | undefined;
   let done!: () => void;
@@ -388,6 +433,12 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   let asked = false;
   try {
     await c.request("thread/resume", { threadId: thread });
+    // Ctrl-C, SIGTERM or the kill switch while resuming: no turn is asked for.
+    const stopped = await halted(o);
+    if (stopped !== undefined) {
+      await giveBack();
+      return { why: stopped };
+    }
     asked = true;
     const started = (await c.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o.name, basename(o.mesh.dir), waiting.messages, waiting.notices) }] })) as { turn?: { id?: unknown } } | null;
     turnId = typeof started?.turn?.id === "string" ? started.turn.id : undefined;
@@ -401,9 +452,10 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     if (how === COMPLETED) await markIdle(files, o.now(), o.fsEnv).catch(ignore);
     return { woke: `woke thread ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error) {
-    // Nothing was asked yet, or the server refused the turn: no turn runs, so the mark ends the
-    // mesh turn. A turn/start with no answer may have started one: `busy-mesh` stays.
-    if (!asked || error instanceof CodexRpcError) await markIdle(files, o.now(), o.fsEnv).catch(ignore);
+    // Nothing was asked yet, or the server refused the turn: no turn runs, so the items may wake
+    // again and the mark ends the mesh turn. A turn/start with no answer may have started one:
+    // the announcement, the wake and `busy-mesh` stay.
+    if (!asked || error instanceof CodexRpcError) await giveBack();
     throw error;
   } finally {
     unsubscribe();

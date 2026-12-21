@@ -1964,9 +1964,10 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   not paused by the breaker, and idle notices this session armed; never held, relayed or quiet
   items, CI notices or notices for the person. The announce record bounds it to once per item (a
   record unused for 7 days lapses, as the hook's does), and at most 12 wakes start in an hour for
-  the session, counted under a lock; a wake it cannot record starts no turn. The breaker counted
-  every item when the client spooled it
-  (section 7.3).
+  the session, counted under a lock; a wake it cannot record starts no turn, and one whose turn
+  never starts (a refused resume or turn, a stop or the kill switch first) is given back. A
+  `turn/start` left unanswered may have started one, so it keeps both. The breaker counted
+  every item when the client spooled it (section 7.3).
 - **The session is the agent's, not the person's.** The waker opens the session for a moment so
   the relay hands over its queue, as `wim inbox` does, but it opens it as one an agent reads: it
   does not say the reader asks before it acts, so a task from another device is held for the person
