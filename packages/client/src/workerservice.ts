@@ -82,6 +82,7 @@ export async function installWorker(c: WorkerCli): Promise<number> {
   const senders = list(c, "senders");
   if (senders.length === 0) throw new SetupError("--senders <device id>,... is required: the devices (ids from wim devices) whose sessions may send this worker tasks");
   const { device, files } = await c.mesh();
+  const config = await files.loadConfig();
   const roster = (await RosterBook.open(files)).current.devices;
   const unknown = senders.filter((id) => !roster.some((d) => d.id === id));
   if (unknown.length > 0) throw new SetupError(`not a device of this mesh: ${unknown.join(", ")}. wim devices lists them, with their ids`);
@@ -93,7 +94,7 @@ export async function installWorker(c: WorkerCli): Promise<number> {
   if (cliPath === undefined) throw new SetupError(`no ${cli} on PATH: install ${cli === "codex" ? "Codex CLI" : "Antigravity CLI"} first`);
   const launch = await c.launch(value(c, "wim"));
   if (typeof launch === "string") throw new SetupError(`the service needs a standalone wim: ${launch}`);
-  const spec: InstallSpec = { cli, name, senders, acceptDerivedFrom: list(c, "accept-derived-from"), cwd, cliPath, launch, wimHome: c.home, platform, userHome: c.homedir, uid: c.uid, systemctl };
+  const spec: InstallSpec = { cli, name, senders, acceptDerivedFrom: list(c, "accept-derived-from"), cwd, cliPath, launch, wimHome: c.home, mesh: config.mesh, platform, userHome: c.homedir, uid: c.uid, systemctl };
   const at = workerLayout(spec.wimHome, name);
   // Both configs are checked now, as serve and the runner will read them, before anything is written.
   try {
@@ -116,7 +117,6 @@ export async function installWorker(c: WorkerCli): Promise<number> {
   await performOrFail(plan, c, `wim agent uninstall --cli ${cli}${name === WORKER_NAMES[cli] ? "" : ` --as ${name}`} removes the service`);
   c.out(`installed: ${plan.where}. Its output: ${plan.log}.`);
   for (const line of signInLines(cli, at.cliHome)) c.out(line);
-  const config = await files.loadConfig();
   const untrusted = senders.filter((id) => !isTrusted(config, id));
   for (const id of untrusted) c.out(`On this device, trust the sender ${roster.find((d) => d.id === id)!.name}: wim devices trust ${roster.find((d) => d.id === id)!.name}`);
   c.out(`The worker's answers are relayed text: on each sending device, the person runs wim devices trust ${device.name} --relayed, or they wait in wim held.`);

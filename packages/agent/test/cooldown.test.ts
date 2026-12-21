@@ -30,6 +30,9 @@ describe("Cooldown", () => {
     const path = join(dir, "cooldown.json");
     await writeFile(path, JSON.stringify({ until: c.now() + 10 * 3_600_000 }));
     expect(await new Cooldown(path, 15, c.now).remaining()).toBe(15 * 60_000);
+    // The shorter end is the one kept: 15 minutes on, the cooldown is over.
+    c.advance(15 * 60_000);
+    expect(await new Cooldown(path, 15, c.now).remaining()).toBe(0);
   });
 
   it("treats a file it cannot read as one as a cooldown starting now", async () => {

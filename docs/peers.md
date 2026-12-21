@@ -838,14 +838,20 @@ as the reply. The full reference, with every flag, file and limit, is
 server (so it has no wim tools of its own: the worker is the peer).
 
 - **Codex** runs shell commands only inside its sandbox, under a permission profile that makes
-  the worker's `--cwd` and the system directories its tools need readable and nothing else: your
-  home directory is not readable, nothing is writable, and the network is off. The operating
-  system enforces it (Seatbelt on macOS, bubblewrap on Linux).
+  the worker's `--cwd` and the system directories its tools need readable and nothing else: the
+  rest of your home directory is not readable, nothing is writable, and the network is off. The
+  operating system enforces it (Seatbelt on macOS, bubblewrap on Linux). Everything under `--cwd`
+  is readable, so a `--cwd` of your home directory itself, or of a directory holding keys or
+  credentials, opens them to the model: point it at the repository the worker answers about.
 - **Antigravity** has no shell at all. It can only read and search files under `--cwd`, by
   Antigravity's own permission rules (its file tools are not in an OS sandbox).
 
-The [live check](../packages/agent/README.md#live-check) runs real jobs on the machine and checks
-each of these by side effects: run it once a worker is signed in.
+The [live check](../packages/agent/README.md#live-check) runs real jobs on the machine: run it
+once a worker is signed in. It checks reads and writes by side effects (canary files, and files
+that must not appear). It does not test MCP access, which the runner's settings and its start-up
+refusal cover, and its network check asks the model to fetch a page and looks for that page's
+title in the answer, so it shows that the model could not quote the page, not that no connection
+was made.
 
 **Setting one up**, in a terminal you opened yourself (an agent cannot run it):
 

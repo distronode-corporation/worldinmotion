@@ -21,11 +21,13 @@ let sender: TestDevice;
 let worker: TestDevice;
 let dir: string;
 let stub: string;
+let meshId: string;
 
 beforeAll(async () => {
   relay = new RelayHarness();
   const made = await makeMesh(relay, ["laptop", "worker"]);
   [sender, worker] = made.devices as [TestDevice, TestDevice];
+  meshId = made.mesh;
   dir = await scratch("worker-cli");
   stub = join(dir, "stub.mjs");
   await fs.writeFile(stub, `let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => process.stdout.write("ok " + JSON.parse(s).id));`);
@@ -431,7 +433,7 @@ describe.runIf(POSIX)("wim agent install --cli", () => {
     const r = JSON.parse(s.map.get(join(at, "runner.json"))!) as Record<string, unknown>;
     expect(r).toMatchObject({ command: join(bin, "codex"), cwd: work, home: join(at, "cli-home") });
     const text = s.map.get(unit)!;
-    expect(text).toContain(`ExecStart="${await fs.realpath(process.execPath)}" "${wimMjs}" "agent" "serve" "${join(at, "worker.json")}" "--as" "codex-worker"`);
+    expect(text).toContain(`ExecStart="${await fs.realpath(process.execPath)}" "${wimMjs}" "agent" "serve" "${join(at, "worker.json")}" "--as" "codex-worker" "--mesh" "${meshId}"`);
     expect(text).toContain("Restart=on-failure");
     expect(s.runs.map(shown)).toEqual([
       "/usr/bin/systemctl --user show wim-agent-codex-worker.service --property=LoadState,ActiveState,SubState",

@@ -45,6 +45,7 @@ function spec(over: Partial<InstallSpec> = {}): InstallSpec {
     cliPath: "/home/p/.npm-global/bin/codex",
     launch: { node: "/usr/local/bin/node", script: "/usr/local/lib/node_modules/worldinmotion/wim.mjs" },
     wimHome: "/home/p/.config/wim",
+    mesh: "MESHID",
     platform: "linux",
     userHome: "/home/p",
     uid: 1000,
@@ -121,7 +122,7 @@ describe("the files a worker install writes", () => {
 
   it("runs serve with the config and name, with the wim home and a PATH that finds the CLI and node", () => {
     const s = spec();
-    expect(serviceArgv(s, workerLayout(s.wimHome, s.name))).toEqual([s.launch.node, s.launch.script, "agent", "serve", "/home/p/.config/wim/agents/codex-worker/worker.json", "--as", "codex-worker"]);
+    expect(serviceArgv(s, workerLayout(s.wimHome, s.name))).toEqual([s.launch.node, s.launch.script, "agent", "serve", "/home/p/.config/wim/agents/codex-worker/worker.json", "--as", "codex-worker", "--mesh", "MESHID"]);
     expect(serviceEnv(s)).toEqual({ WIM_HOME: s.wimHome, PATH: "/home/p/.npm-global/bin:/usr/local/bin:/usr/bin:/bin" });
   });
 
@@ -130,6 +131,10 @@ describe("the files a worker install writes", () => {
     expect(signInLines("codex", "/h").join("\n")).toContain("codex login --with-api-key");
     expect(signInLines("codex", "/h").join("\n")).toContain("Do not copy auth.json");
     expect(signInLines("agy", "/h").join("\n")).toContain("env HOME=/h agy");
+    // A home with a space or a quote is one shell word in each command.
+    expect(signInLines("codex", "/tmp/worker home").join("\n")).toContain("env CODEX_HOME='/tmp/worker home/.codex' codex login --device-auth");
+    expect(signInLines("agy", "/tmp/it's").join("\n")).toContain("env HOME='/tmp/it'\\''s' agy");
+    expect(signInLines("agy", "/tmp/it's").join("\n")).toContain("env HOME='/tmp/it'\\''s' gcloud auth application-default login");
     expect(signInLines("agy", "/h").join("\n")).toContain("gcloud auth application-default login");
     expect(readmeText(spec())).toContain("/home/p/.config/wim/agents/codex-worker/cli-home/.codex");
   });

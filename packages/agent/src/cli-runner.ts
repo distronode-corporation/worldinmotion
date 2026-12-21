@@ -296,6 +296,15 @@ export function agyInput(prompt: string): string {
   return `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`;
 }
 
+/** A CLI's words for a missing or expired sign-in (agy 1.6.1: "authentication required"; codex: "Not logged in"). */
+export const SIGN_IN_PATTERN = /authentication required|not logged in|login required|please (?:log|sign) in/i;
+
+/** How to sign a worker's CLI in, with the home it runs with. */
+export function signInHint(cli: CliName, env: Readonly<Record<string, string | undefined>>): string {
+  const command = cli === "codex" ? `env CODEX_HOME=${env["CODEX_HOME"] ?? "<its CODEX_HOME>"} codex login` : `env HOME=${env["HOME"] ?? "<its HOME>"} agy`;
+  return `${cli} is not signed in for this worker: ${command}, in a terminal, as this user`;
+}
+
 /** How much of a failed CLI's output `--diagnose` shows. */
 const DIAGNOSTIC_TAIL_CHARS = 400;
 
@@ -424,6 +433,11 @@ function runCli(io: CliRunnerIO, command: string, args: readonly string[], cwd: 
   const kill = io.killGroup ?? ((pgid: number, signal: NodeJS.Signals) => void process.kill(pgid, signal));
   const log = (line: string): void => io.stderr(line.replace(/^worker: /, "wim-agent-runner: "));
   return new Promise((resolve) => {
+    // Stopped before the CLI started (the abort listener below would never hear it): start nothing.
+    if (io.signal?.aborted === true) {
+      resolve({ code: null, timedOut: true, stdout: "", stderr: "" });
+      return;
+    }
     let child: ChildProcess;
     try {
       child = spawn(command, [...args], { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
@@ -432,6 +446,9 @@ function runCli(io: CliRunnerIO, command: string, args: readonly string[], cwd: 
       return;
     }
     const out: Buffer[] = [];
+    // Past KEEP_BYTES, the last KEEP_BYTES are kept as well: agy's result event comes last.
+    const outTail: Buffer[] = [];
+    let tailBytes = 0;
     const err: Buffer[] = [];
     let outBytes = 0;
     let errBytes = 0;
@@ -449,6 +466,11 @@ function runCli(io: CliRunnerIO, command: string, args: readonly string[], cwd: 
     io.signal?.addEventListener("abort", stop, { once: true });
     child.stdout!.on("data", (b: Buffer) => {
       if (outBytes < KEEP_BYTES) out.push(b);
+      else {
+        outTail.push(b);
+        tailBytes += b.length;
+        while (tailBytes - outTail[0]!.length >= KEEP_BYTES) tailBytes -= outTail.shift()!.length;
+      }
       outBytes += b.length;
     });
     child.stderr!.on("data", (b: Buffer) => {
@@ -468,7 +490,8 @@ function runCli(io: CliRunnerIO, command: string, args: readonly string[], cwd: 
       resolve(r);
     };
     child.once("error", (e) => finish({ code: null, timedOut, stdout: "", stderr: "", error: e.message }));
-    child.once("close", (code) => finish({ code, timedOut, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
+    // A line cut where the head ends, or where the tail begins, is not JSON: agyResult skips it.
+    child.once("close", (code) => finish({ code, timedOut, stdout: Buffer.concat([...out, ...(outTail.length === 0 ? [] : [Buffer.from("\n"), ...outTail])]).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
   });
 }
 
@@ -593,6 +616,8 @@ export async function cliRunnerMain(argv: readonly string[], io: CliRunnerIO): P
     return RUNNER_EXIT.busy;
   }
   io.stderr(`${name}: job ${req.id}: ${cli} failed (exit ${ran.code})`);
+  // A worker whose CLI has no sign-in fails every job: say how to give it one (no task text here).
+  if (SIGN_IN_PATTERN.test(`${ran.stderr}\n${cli === "agy" ? ran.stdout : ""}`)) io.stderr(`${name}: ${signInHint(cli, env)}`);
   if (argv.includes("--diagnose")) {
     const tail = diagnosticTail(`${ran.stderr}\n${cli === "agy" ? ran.stdout : ""}`, prompt);
     if (tail !== "") io.stderr(`${name}: job ${req.id}: ${cli} said: ${tail}`);

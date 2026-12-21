@@ -43,8 +43,10 @@ export class Cooldown {
       until = undefined;
     }
     if (typeof until !== "number" || !Number.isFinite(until)) return this.start();
-    // Never longer than one cooldown from now, so a shortened setting (or a clock set back) applies.
-    return Math.min(Math.max(0, until - this.now()), this.minutes * MINUTE_MS);
+    // Never longer than one cooldown from now, so a shortened setting (or a clock set back) applies:
+    // the earlier end is written back, so it is the one the next job sees.
+    if (until - this.now() > this.minutes * MINUTE_MS) return this.start();
+    return Math.max(0, until - this.now());
   }
 
   /** Starts (or restarts) the cooldown now and returns its length in milliseconds. */

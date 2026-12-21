@@ -71,6 +71,8 @@ export type InstallSpec = {
   launch: { node: string; script: string };
   /** The wim home the worker uses: this one, named in the service so it never depends on the manager's environment. */
   wimHome: string;
+  /** The mesh the worker serves: the one install checked the senders in, named in the service (`--mesh`) so a device that is in, or later joins, more than one mesh still serves this one. */
+  mesh: string;
   platform: WorkerPlatform;
   /** The person's home directory (for ~/.config/systemd/user and ~/Library). */
   userHome: string;
@@ -106,7 +108,7 @@ export function runnerConfigFor(spec: InstallSpec, at: WorkerLayout): Record<str
 
 /** What the service runs. */
 export function serviceArgv(spec: InstallSpec, at: WorkerLayout): string[] {
-  return [spec.launch.node, spec.launch.script, "agent", "serve", at.worker, "--as", spec.name];
+  return [spec.launch.node, spec.launch.script, "agent", "serve", at.worker, "--as", spec.name, "--mesh", spec.mesh];
 }
 
 /**
@@ -194,9 +196,14 @@ export function serviceWhere(platform: WorkerPlatform, userHome: string, name: s
 }
 
 /** How to sign the CLI in inside the worker's own HOME, without copying a credential. */
-export function signInLines(cli: CliName, cliHome: string): string[] {
+/** A word for a POSIX shell: as it is when it is plain, else in single quotes. */
+export const shellWord = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+
+export function signInLines(cli: CliName, home: string): string[] {
+  // Quoted for pasting: a wim home may hold a space or a quote.
+  const cliHome = shellWord(home);
   if (cli === "codex") {
-    const codexHome = posix.join(cliHome, ".codex");
+    const codexHome = shellWord(posix.join(home, ".codex"));
     return [
       `Sign Codex in for this worker, in your own terminal (the worker runs codex with CODEX_HOME=${codexHome}):`,
       `  env CODEX_HOME=${codexHome} codex login --device-auth      (ChatGPT sign-in by device code; turn it on first in the ChatGPT account's security settings)`,

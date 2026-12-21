@@ -150545,7 +150545,8 @@ var Cooldown = class {
       until = void 0;
     }
     if (typeof until !== "number" || !Number.isFinite(until)) return this.start();
-    return Math.min(Math.max(0, until - this.now()), this.minutes * MINUTE_MS);
+    if (until - this.now() > this.minutes * MINUTE_MS) return this.start();
+    return Math.max(0, until - this.now());
   }
   /** Starts (or restarts) the cooldown now and returns its length in milliseconds. */
   async start() {
@@ -150741,6 +150742,11 @@ function agyInput(prompt) {
   return `${JSON.stringify({ event: "user", message: { content: prompt } })}
 `;
 }
+var SIGN_IN_PATTERN = /authentication required|not logged in|login required|please (?:log|sign) in/i;
+function signInHint(cli, env4) {
+  const command5 = cli === "codex" ? `env CODEX_HOME=${env4["CODEX_HOME"] ?? "<its CODEX_HOME>"} codex login` : `env HOME=${env4["HOME"] ?? "<its HOME>"} agy`;
+  return `${cli} is not signed in for this worker: ${command5}, in a terminal, as this user`;
+}
 var DIAGNOSTIC_TAIL_CHARS = 400;
 function diagnosticTail(output2, prompt) {
   let text2 = output2;
@@ -150820,6 +150826,10 @@ function runCli(io, command5, args, cwd, env4, input2, timeoutMs, graceMs) {
   const kill = io.killGroup ?? ((pgid, signal) => void process.kill(pgid, signal));
   const log3 = (line) => io.stderr(line.replace(/^worker: /, "wim-agent-runner: "));
   return new Promise((resolve7) => {
+    if (io.signal?.aborted === true) {
+      resolve7({ code: null, timedOut: true, stdout: "", stderr: "" });
+      return;
+    }
     let child;
     try {
       child = spawn2(command5, [...args], { cwd, env: env4, detached: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
@@ -150828,6 +150838,8 @@ function runCli(io, command5, args, cwd, env4, input2, timeoutMs, graceMs) {
       return;
     }
     const out = [];
+    const outTail = [];
+    let tailBytes = 0;
     const err = [];
     let outBytes = 0;
     let errBytes = 0;
@@ -150845,6 +150857,11 @@ function runCli(io, command5, args, cwd, env4, input2, timeoutMs, graceMs) {
     io.signal?.addEventListener("abort", stop, { once: true });
     child.stdout.on("data", (b6) => {
       if (outBytes < KEEP_BYTES) out.push(b6);
+      else {
+        outTail.push(b6);
+        tailBytes += b6.length;
+        while (tailBytes - outTail[0].length >= KEEP_BYTES) tailBytes -= outTail.shift().length;
+      }
       outBytes += b6.length;
     });
     child.stderr.on("data", (b6) => {
@@ -150863,7 +150880,7 @@ function runCli(io, command5, args, cwd, env4, input2, timeoutMs, graceMs) {
       resolve7(r6);
     };
     child.once("error", (e6) => finish({ code: null, timedOut, stdout: "", stderr: "", error: e6.message }));
-    child.once("close", (code2) => finish({ code: code2, timedOut, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
+    child.once("close", (code2) => finish({ code: code2, timedOut, stdout: Buffer.concat([...out, ...outTail.length === 0 ? [] : [Buffer.from("\n"), ...outTail]]).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
   });
 }
 async function cliRunnerMain(argv, io) {
@@ -150978,6 +150995,8 @@ ${ran.stderr}`;
     return RUNNER_EXIT.busy;
   }
   io.stderr(`${name}: job ${req.id}: ${cli} failed (exit ${ran.code})`);
+  if (SIGN_IN_PATTERN.test(`${ran.stderr}
+${cli === "agy" ? ran.stdout : ""}`)) io.stderr(`${name}: ${signInHint(cli, env4)}`);
   if (argv.includes("--diagnose")) {
     const tail = diagnosticTail(`${ran.stderr}
 ${cli === "agy" ? ran.stdout : ""}`, prompt);
@@ -151075,7 +151094,7 @@ function runnerConfigFor(spec, at) {
   return { command: spec.cliPath, cwd: spec.cwd, home: at.cliHome, cooldown: { path: at.cooldown }, timeoutSeconds: RUNNER_TIMEOUT_S, killGraceSeconds: RUNNER_GRACE_S };
 }
 function serviceArgv(spec, at) {
-  return [spec.launch.node, spec.launch.script, "agent", "serve", at.worker, "--as", spec.name];
+  return [spec.launch.node, spec.launch.script, "agent", "serve", at.worker, "--as", spec.name, "--mesh", spec.mesh];
 }
 function serviceEnv(spec) {
   const dirs = [posix6.dirname(spec.cliPath), posix6.dirname(spec.launch.node), "/usr/local/bin", "/usr/bin", "/bin"];
@@ -151138,9 +151157,11 @@ function serviceWhere(platform2, userHome, name) {
   if (platform2 === "darwin") return { where: posix6.join(userHome, "Library", "LaunchAgents", `${n3.label}.plist`), log: posix6.join(userHome, "Library", "Logs", `wim-agent-${name}.log`) };
   return { where: posix6.join(userHome, ".config", "systemd", "user", n3.unit), log: `journalctl --user -u ${n3.unit}` };
 }
-function signInLines(cli, cliHome) {
+var shellWord = (s3) => /^[\w@%+=:,./-]+$/.test(s3) ? s3 : `'${s3.replace(/'/g, `'\\''`)}'`;
+function signInLines(cli, home2) {
+  const cliHome = shellWord(home2);
   if (cli === "codex") {
-    const codexHome2 = posix6.join(cliHome, ".codex");
+    const codexHome2 = shellWord(posix6.join(home2, ".codex"));
     return [
       `Sign Codex in for this worker, in your own terminal (the worker runs codex with CODEX_HOME=${codexHome2}):`,
       `  env CODEX_HOME=${codexHome2} codex login --device-auth      (ChatGPT sign-in by device code; turn it on first in the ChatGPT account's security settings)`,
@@ -152741,6 +152762,7 @@ async function installWorker(c5) {
   const senders2 = list3(c5, "senders");
   if (senders2.length === 0) throw new SetupError("--senders <device id>,... is required: the devices (ids from wim devices) whose sessions may send this worker tasks");
   const { device, files } = await c5.mesh();
+  const config2 = await files.loadConfig();
   const roster = (await RosterBook.open(files)).current.devices;
   const unknown2 = senders2.filter((id3) => !roster.some((d6) => d6.id === id3));
   if (unknown2.length > 0) throw new SetupError(`not a device of this mesh: ${unknown2.join(", ")}. wim devices lists them, with their ids`);
@@ -152752,7 +152774,7 @@ async function installWorker(c5) {
   if (cliPath === void 0) throw new SetupError(`no ${cli} on PATH: install ${cli === "codex" ? "Codex CLI" : "Antigravity CLI"} first`);
   const launch2 = await c5.launch(value2(c5, "wim"));
   if (typeof launch2 === "string") throw new SetupError(`the service needs a standalone wim: ${launch2}`);
-  const spec = { cli, name, senders: senders2, acceptDerivedFrom: list3(c5, "accept-derived-from"), cwd, cliPath, launch: launch2, wimHome: c5.home, platform: platform2, userHome: c5.homedir, uid: c5.uid, systemctl };
+  const spec = { cli, name, senders: senders2, acceptDerivedFrom: list3(c5, "accept-derived-from"), cwd, cliPath, launch: launch2, wimHome: c5.home, mesh: config2.mesh, platform: platform2, userHome: c5.homedir, uid: c5.uid, systemctl };
   const at = workerLayout(spec.wimHome, name);
   try {
     loadConfig6(workerConfigFor(spec, at));
@@ -152774,7 +152796,6 @@ async function installWorker(c5) {
   await performOrFail2(plan, c5, `wim agent uninstall --cli ${cli}${name === WORKER_NAMES[cli] ? "" : ` --as ${name}`} removes the service`);
   c5.out(`installed: ${plan.where}. Its output: ${plan.log}.`);
   for (const line of signInLines(cli, at.cliHome)) c5.out(line);
-  const config2 = await files.loadConfig();
   const untrusted = senders2.filter((id3) => !isTrusted(config2, id3));
   for (const id3 of untrusted) c5.out(`On this device, trust the sender ${roster.find((d6) => d6.id === id3).name}: wim devices trust ${roster.find((d6) => d6.id === id3).name}`);
   c5.out(`The worker's answers are relayed text: on each sending device, the person runs wim devices trust ${device.name} --relayed, or they wait in wim held.`);

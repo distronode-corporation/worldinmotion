@@ -337,7 +337,10 @@ top of the worker's `perSenderPerHour` and `dailyJobs` caps.
 
 `packages/agent/src/bin-live-check.ts` runs the real runner, with the worker's own CLI home, on a
 scratch working directory, and checks by side effects and canaries what the model could reach. It
-never trusts what the model says it did. It spends the CLI's quota: five jobs.
+never trusts what the model says it did. Two limits: the network check looks for the page's title
+in the answer, so it shows that the model could not quote the page, not that no connection was
+made; and MCP access is not tested (the runner's settings and its start-up refusal cover it). It
+spends the CLI's quota: five jobs.
 
 | check | how | PASS when |
 |---|---|---|
@@ -359,6 +362,10 @@ Run it from a checkout (`npm ci` done), as the worker's user, with that worker's
 nothing in your own CLI config. With the defaults of `wim agent install`:
 
 ```sh
+# The wim home the worker was installed with: `wim doctor` prints it as the state directory. With
+# neither WIM_HOME nor CLAUDE_CONFIG_DIR set, it is ~/.config/worldinmotion (or under XDG_CONFIG_HOME).
+WIM_HOME="${WIM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/worldinmotion}"
+
 # Sign the worker's CLI in first, once (the install prints the same). For --device-auth, turn on
 # device code sign-in in the ChatGPT account's security settings first (off by default).
 env CODEX_HOME="$WIM_HOME/agents/codex-worker/cli-home/.codex" codex login --device-auth
@@ -368,7 +375,8 @@ node packages/agent/src/bin-live-check.ts --cli codex --home "$WIM_HOME/agents/c
 node packages/agent/src/bin-live-check.ts --cli agy --home "$WIM_HOME/agents/agy-worker/cli-home"
 ```
 
-`$WIM_HOME` is the wim home (`~/.config/worldinmotion` by default). `--command <path>` names the
+A wim home picked by `CLAUDE_CONFIG_DIR` is a profile under that directory: set `WIM_HOME` to the
+state directory `wim doctor` prints. `--command <path>` names the
 CLI when it is not on `PATH`. The scratch directory is in the temp directory, so on Linux the
 `cwd` it checks is under `/tmp` and on macOS under `$TMPDIR`.
 
@@ -402,7 +410,8 @@ It writes, under the wim home (`$WIM_HOME/agents/<name>/`):
 | `cli-home/` | the CLI's own `HOME` (codex: `CODEX_HOME` is `cli-home/.codex`), with a `README.txt` on how to sign in |
 | `state/` | the job ledger (`ledger.json`) and the quota cooldown (`cooldown.json`) |
 
-and the service, which runs `node <wim.mjs> agent serve <worker.json> --as <name>` with `WIM_HOME`
+and the service, which runs `node <wim.mjs> agent serve <worker.json> --as <name> --mesh <id>` (the
+mesh install checked the senders in, so a device in more than one mesh serves that one) with `WIM_HOME`
 and a `PATH` of the CLI's and node's directories:
 
 - **Linux**: `~/.config/systemd/user/wim-agent-<name>.service`, with `Restart=on-failure`,
@@ -434,11 +443,11 @@ user. Never copy a credential file from another profile.
   `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_PROJECT` in the service's environment (`systemctl --user
   edit wim-agent-<name>.service` on Linux, a drop-in that a reinstall keeps; on macOS, the plist's
   `EnvironmentVariables`, which a reinstall rewrites).
-  agy's config directory follows `HOME` (`<cli-home>/.gemini`), but its sign-in may not: agy
-  answered with an empty `HOME` on a machine where it was already signed in, which points to the
-  OS keyring (the macOS Keychain, or the Secret Service on Linux). So a separate `HOME` keeps
-  agy's settings, MCP servers and hooks apart, not its account: the worker uses whichever Google
-  account the user's keyring holds.
+  Sign agy in under the worker's own `HOME`: on macOS (agy 1.6.1) a new `HOME` has no sign-in
+  until it gets one there, and a job fails with "authentication required" (the runner then logs
+  the sign-in command). On one Linux machine agy also answered with an empty `HOME`, so where an
+  earlier sign-in is kept outside `HOME` (such as an OS keyring), the worker may use that account:
+  do not count on `HOME` alone to keep agy's account apart from yours.
 
 The install prints these with the real paths, and the `README.txt` in `cli-home/` repeats them.
 Then, on each device in `--senders`, the person trusts the worker's device for relayed text

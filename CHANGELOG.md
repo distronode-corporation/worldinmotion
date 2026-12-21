@@ -18,8 +18,8 @@ body line with a bracket.
 - `wim agent runner --cli codex|agy` runs a worker's jobs through Codex CLI (`codex exec`) or
   Antigravity CLI (`agy -p`). Neither can change a file, reach the network or use an MCP server.
   Codex runs commands only in its sandbox, under a permission profile that makes its working
-  directory and the system paths its tools need readable and nothing else (not the home
-  directory). Antigravity has no shell and can only read and search files under its working
+  directory and the system paths its tools need readable and nothing else (not the rest of the
+  home directory). Antigravity has no shell and can only read and search files under its working
   directory. A quota or rate-limit error pauses the runner for a cooldown (30 minutes for Codex,
   an hour for Antigravity), and the runner refuses to start the CLI while an MCP server or hook is
   configured for it.

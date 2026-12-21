@@ -7,7 +7,7 @@ import { EventEmitter } from "node:events";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AGENT_MARKERS,
   agyArgs,
@@ -23,6 +23,7 @@ import {
   codexArgs,
   codexPermissions,
   diagnosticTail,
+  signInHint,
   CODEX_PROFILE,
   CODEX_READ_ROOTS,
   DEFAULT_CLI_ENV,
@@ -275,6 +276,15 @@ describe("agyInput and diagnosticTail", () => {
   });
 });
 
+describe("signInHint", () => {
+  it("names the home each CLI runs with, or says which one", () => {
+    expect(signInHint("codex", { CODEX_HOME: "/w/h/.codex" })).toBe("codex is not signed in for this worker: env CODEX_HOME=/w/h/.codex codex login, in a terminal, as this user");
+    expect(signInHint("codex", {})).toContain("env CODEX_HOME=<its CODEX_HOME> codex login");
+    expect(signInHint("agy", { HOME: "/w/h" })).toContain("env HOME=/w/h agy,");
+    expect(signInHint("agy", {})).toContain("env HOME=<its HOME> agy,");
+  });
+});
+
 describe("agyResult", () => {
   it("takes the result event's reply, and says why one is not a reply", () => {
     const lines = (ev: unknown) => `not json\nnull\n{"type":"init"}\n{"type":"step_update","text":"a tool log"}\n${JSON.stringify(ev)}\n`;
@@ -466,6 +476,27 @@ describe("cliRunnerMain with agy", () => {
     expect(t.err.at(-1)).toContain('agy said: {"type":"error","message":"stream input message is missing the \\"event\\" field"}');
   });
 
+  it("finds agy's result after more than 4 MiB of other events", async () => {
+    const chunk = Buffer.from(`${JSON.stringify({ type: "step_update", text: "x".repeat(1024 * 1024) })}\n`);
+    const t = await setup("agy", {}, {
+      act: ({ child }) => {
+        for (let i = 0; i < 12; i++) child.stdout.write(chunk);
+        child.exit(0, `${JSON.stringify({ type: "result", status: "SUCCESS", response: "late answer" })}\n`);
+      },
+    });
+    expect(await t.run()).toBe(RUNNER_EXIT.ok);
+    expect(t.out).toEqual(["late answer"]);
+  });
+
+  it("says how to sign agy in when it has no sign-in, and nothing of the kind otherwise", async () => {
+    const t = await setup("agy", {}, { act: ({ child }) => child.exit(1, `${JSON.stringify({ type: "result", status: "ERROR", error: "Error: authentication required. Run 'agy' to log in, then retry." })}\n`) });
+    expect(await t.run()).toBe(1);
+    expect(t.err.at(-1)).toBe(`wim-agent-runner: agy is not signed in for this worker: env HOME=${t.home} agy, in a terminal, as this user`);
+    const codex = await setup("codex", {}, { act: ({ child }) => child.exit(1, "the answer: authentication required", "") });
+    expect(await codex.run()).toBe(1);
+    expect(codex.err.at(-1)).toBe("wim-agent-runner: job m1: codex failed (exit 1)");
+  });
+
   it("keeps reading past its buffer so a chatty CLI never blocks", async () => {
     const big = Buffer.alloc(4 * 1024 * 1024 + 1, 0x20);
     const t = await setup("agy", {}, {
@@ -486,7 +517,8 @@ describe("timeouts and starting", () => {
     let close: (() => void) | undefined;
     const t = await setup("agy", { timeoutSeconds: 0.01, killGraceSeconds: 0.01 }, { act: ({ child }) => void (close = () => child.exit(null)) });
     const run = t.run();
-    await new Promise((r) => setTimeout(r, 30));
+    // Closes only once both signals went, however slow the start-up is.
+    await vi.waitFor(() => expect(t.kills).toHaveLength(2), { timeout: 5_000, interval: 5 });
     close!();
     expect(await run).toBe(RUNNER_EXIT.timeout);
     expect(t.kills).toEqual([
@@ -501,11 +533,20 @@ describe("timeouts and starting", () => {
     const t = await setup("codex", { killGraceSeconds: 0 }, { act: (r) => void (child = r.child) });
     const ac = new AbortController();
     const run = t.run(ac.signal);
-    await new Promise((r) => setTimeout(r, 20));
+    // Aborts once the CLI has started, however slow the start-up is.
+    await vi.waitFor(() => expect(child).toBeDefined(), { timeout: 5_000, interval: 5 });
     ac.abort();
     child!.exit(null);
     expect(await run).toBe(RUNNER_EXIT.timeout);
     expect(t.kills[0]).toEqual([-4242, "SIGTERM"]);
+  });
+
+  it("starts nothing when the worker stopped the runner before the CLI started", async () => {
+    const t = await setup("codex");
+    const ac = new AbortController();
+    ac.abort();
+    expect(await t.run(ac.signal)).toBe(RUNNER_EXIT.timeout);
+    expect(t.spawns).toEqual([]);
   });
 
   it("logs a group it may not signal, and exits 5 when a CLI with no pid closes after the timeout", async () => {
