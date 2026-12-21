@@ -856,8 +856,9 @@ wim agent install --cli codex --senders <id>,<id> --cwd ~/src/project
 ```
 
 The install shows every file and command, and acts on a typed `y`. It then prints how to sign the
-worker's CLI in, in a home of its own (Codex: `codex login --device-auth`, or an API key with
-`codex login --with-api-key`; Antigravity: sign in at `agy`, or Google Cloud application default
+worker's CLI in, in a home of its own (Codex: `codex login --device-auth`, which first needs
+device code sign-in turned on in the ChatGPT account's security settings, where it is off by
+default; or an API key with `codex login --with-api-key`; Antigravity: sign in at `agy`, or Google Cloud application default
 credentials with `AGY_ADC_AUTH=true`). Never copy a credential file from your own profile.
 `wim agent doctor --cli codex` checks it, and `wim agent uninstall --cli codex` removes the service.
 
