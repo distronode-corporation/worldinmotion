@@ -153308,6 +153308,7 @@ var TURN_MS = 30 * 6e4;
 var WAKES_PER_HOUR = 12;
 var MIN_CODEX = [0, 179, 0, 1];
 var BACKOFF_MAX_MS = 15 * 6e4;
+var BREAKER_REFUSALS = 8;
 var KILL_FILE = "codex-panel-wake.off";
 var WAKES_FILE = "codex-panel-wakes.json";
 var DEFAULT_NAME = "codex-panel";
@@ -153505,8 +153506,11 @@ var Backoff = class {
   until = 0;
   /** The newest item when Codex last refused: anything newer ends the wait. */
   newest = 0;
+  /** The breaker tripped: no try until newer mail. */
+  tripped = false;
 };
 var BACKING_OFF = "Codex refused the last wake: waiting before the next try";
+var TRIPPED = `Codex refused ${BREAKER_REFUSALS} wakes in a row: what waits is not tried again until newer mail for the session arrives or the waker restarts`;
 async function runPanelWake(o3) {
   let last;
   o3.out(`wim codex panel-wake (experimental): wakes the Codex panel on ${o3.sock} for the session ${o3.name}${o3.once ? ", one check" : `, a check every ${POLL_MS2 / 1e3} s`}.`);
@@ -153526,15 +153530,20 @@ function say(o3, line) {
 function refused2(o3, newest) {
   const b6 = o3.backoff;
   b6.refusals++;
+  b6.newest = newest;
+  if (b6.refusals >= BREAKER_REFUSALS) {
+    b6.tripped = true;
+    say(o3, `the breaker for refused wakes trips: ${TRIPPED}`);
+    return;
+  }
   const wait2 = Math.min(POLL_MS2 * 2 ** (b6.refusals - 1), BACKOFF_MAX_MS);
-  if (wait2 > b6.waitMs) say(o3, `Codex refused ${b6.refusals} ${b6.refusals === 1 ? "wake" : "wakes in a row"}: the next try waits ${wait2 / 1e3} s`);
+  say(o3, `Codex refused ${b6.refusals} ${b6.refusals === 1 ? "wake" : "wakes in a row"}: the next try waits ${wait2 / 1e3} s`);
   b6.waitMs = wait2;
   b6.until = o3.now() + wait2;
-  b6.newest = newest;
 }
 function resetBackoff(o3, why) {
+  say(o3, `${o3.backoff.tripped ? "the breaker for refused wakes resets" : "the backoff for refused wakes ends"}: ${why}`);
   Object.assign(o3.backoff, new Backoff());
-  say(o3, `the backoff for refused wakes ends: ${why}`);
 }
 async function killSwitch(home2) {
   const file2 = join32(home2, KILL_FILE);
@@ -153577,6 +153586,7 @@ async function wakeOn(c5, o3) {
   if (waiting3 === void 0) return { why: "nothing waiting that may wake" };
   if (o3.backoff.refusals > 0) {
     if (waiting3.newest > o3.backoff.newest) resetBackoff(o3, "new mail for the session");
+    else if (o3.backoff.tripped) return { why: TRIPPED };
     else if (o3.now() < o3.backoff.until) return { why: BACKING_OFF };
   }
   const key3 = `codex-panel\0${o3.name}`;
