@@ -153346,12 +153346,19 @@ async function recentWakes(files, now) {
   const at = raw?.v === 1 && Array.isArray(raw.at) ? raw.at : [];
   return at.filter((t2) => Number.isSafeInteger(t2) && t2 > now - 36e5 && t2 <= now);
 }
-async function reserveWake(files, now, env4) {
+async function reserveWake(files, sessionKey, newest, now, env4) {
   const path2 = join32(files.dir, WAKES_FILE);
   return withLock(`${path2}.lock`, async () => {
     const wakes = await recentWakes(files, now);
     if (wakes.length >= WAKES_PER_HOUR) return capped2;
-    return writeJson(path2, { v: 1, at: [...wakes, now] }, env4).then(ignore4, (error64) => `cannot record the wake: ${error64.message}`);
+    const unrecorded = await writeJson(path2, { v: 1, at: [...wakes, now] }, env4).then(ignore4, (error64) => `cannot record the wake: ${error64.message}`);
+    if (unrecorded !== void 0) return unrecorded;
+    let why = "not announced";
+    try {
+      return why = await announce(files, sessionKey, newest, now, env4);
+    } finally {
+      if (why !== void 0) await writeJson(path2, { v: 1, at: wakes }, env4).catch(ignore4);
+    }
   }, env4, 2e3).catch((error64) => `cannot record the wake: ${error64.message}`);
 }
 var capped2 = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
@@ -153395,14 +153402,8 @@ async function wakeOn(c5, o3) {
   const now = o3.now();
   const waiting3 = await waitingIn(o3.mesh, files, o3.fsEnv, now);
   if (waiting3 === void 0) return { why: "nothing waiting that may wake" };
-  if ((await recentWakes(files, now)).length >= WAKES_PER_HOUR) return { why: capped2 };
-  const why = await announce(files, `codex-panel\0${o3.name}`, waiting3.newest, now, o3.fsEnv);
+  const why = await reserveWake(files, `codex-panel\0${o3.name}`, waiting3.newest, now, o3.fsEnv);
   if (why !== void 0) return { why };
-  const full = await reserveWake(files, now, o3.fsEnv);
-  if (full !== void 0) {
-    await markIdle(files, o3.now(), o3.fsEnv).catch(ignore4);
-    return { why: full };
-  }
   let turnId;
   let done;
   const completed = new Promise((resolve7) => done = resolve7);
