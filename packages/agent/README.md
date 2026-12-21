@@ -229,13 +229,17 @@ carry either CLI.
 **What the model can reach.** Neither worker can change a file, reach the network, or use an MCP
 server (so no wim tools: the worker is the peer and replies with what the runner prints).
 
-- **codex** runs shell commands, but only inside Codex's read-only sandbox (`--sandbox read-only`,
-  which Codex enforces with the operating system's own sandboxing), with network access off. It can read and search files under `cwd` with commands such as `ls`, `cat` and
-  `rg`; a command that writes a file or opens a connection is blocked. The sandbox lets it read
-  outside `cwd` too, wherever the worker's OS user can, so run the worker as its own user (see
-  [Running it as its own user](#running-it-as-its-own-user)).
+- **codex** runs shell commands, but only inside Codex's sandbox, under a permission profile the
+  runner defines (`wim_worker`, below): `cwd` and the system directories its tools need are
+  readable, nothing is writable, and the network is off. It can read and search files under `cwd`
+  with commands such as `ls`, `cat` and `rg`. Your home directory, and everything else not listed,
+  is unreadable to it; a command that writes a file or opens a connection is blocked. Codex
+  enforces this with the operating system: Seatbelt on macOS, bubblewrap (plus seccomp) on Linux.
 - **agy** has no shell at all: it can only read and search files under `cwd` with its own file
-  tools.
+  tools. That limit is Antigravity's permission policy (below), not an OS sandbox: agy's file
+  tools run in its own process.
+
+Check both on the machine itself with the [live check](#live-check).
 
 The runner config (JSON, unknown keys refused; times in seconds):
 
@@ -262,14 +266,26 @@ GOOGLE_APPLICATION_CREDENTIALS` for agy. The worker passes the runner only its o
 
 How each job runs:
 
-- **Codex** (checked against codex-cli 0.179.0): `codex exec --sandbox read-only
-  --ignore-user-config --ignore-rules --ephemeral --skip-git-repo-check`, with `-c` overrides
+- **Codex** (checked against the codex-cli 0.179.0 source): `codex exec --ignore-user-config
+  --ignore-rules --ephemeral --skip-git-repo-check`, with `-c` overrides
+  `default_permissions="wim_worker"`, the profile itself (next paragraph),
   `approval_policy="never"`, `features.unified_exec=false`, `web_search="disabled"`,
   `shell_environment_policy.inherit="none"`, and the `worldinmotion` MCP server turned off by
-  name. The read-only sandbox has network access off by default, and the runner passes nothing
-  that would turn it on or loosen the sandbox (no `workspace-write`, `danger-full-access`,
-  `--add-dir` or sandbox key). With `approval_policy="never"`, a command the sandbox blocks fails
-  instead of asking. `shell_environment_policy.inherit="none"` gives the commands it runs an
+  name. With `approval_policy="never"`, a command the sandbox blocks fails instead of asking.
+
+  The profile, passed as `-c permissions={wim_worker={filesystem={...},network={enabled=false}}}`,
+  gives `read` to `:minimal` (Codex's own list of system paths: on Linux `/bin`, `/sbin`, `/usr`,
+  `/etc`, `/lib`, `/lib64`, `/nix/store` and `/run/current-system/sw`; on macOS the system
+  runtime under `/bin`, `/sbin`, `/usr`, `/etc`, `/System` and `/Library/Apple`) and to `cwd`. On
+  macOS it also gives `read` to Homebrew's `/opt/homebrew/{bin,Cellar,opt}` and
+  `/usr/local/{bin,Cellar,opt}`, where tools such as `rg` live. A named profile starts with
+  nothing readable or writable and the network off, so any path not listed (`$HOME` among them)
+  is unreadable, while `cwd` inside `$HOME` stays readable: Codex lets the more specific path
+  win. The profile has no `write` entry and no `:root`, and the network is off explicitly. There
+  is no `--sandbox` flag: in Codex 0.179.0 a `--sandbox` mode wins over a named profile, and its
+  `read-only` mode can read the whole disk. The tests pin these arguments, and that nothing
+  writable, networked or broader is ever passed. `cwd` may not hold `*`, `?`, `[`, `]`, `(` or
+  `)`, which Codex would read as a pattern. `shell_environment_policy.inherit="none"` gives the commands it runs an
   empty environment. `--ignore-user-config` means no MCP server, profile or setting from
   `config.toml` (the sign-in still comes from `CODEX_HOME`). The prompt is read from stdin (`-`),
   and the answer is the final message only (`--output-last-message`, to a private temporary
@@ -277,9 +293,15 @@ How each job runs:
 - **agy**: `agy -p "" --input-format stream-json --output-format stream-json
   --disable-slash-commands --sandbox --settings <json>`, with `--print-timeout` set to the
   runner's timeout. The settings are for this session only: default mode (not `auto`, which runs
-  commands it judges safe), `toolPermission` `request-review` (print mode has nobody to answer a
-  review, so it is denied), the terminal sandbox on, `read_file(<cwd>)` allowed, and deny rules for
-  `command(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)` and `mcp(*)`. The task is one
+  commands it judges safe and, from agy 1.5.14, reads outside the workspace without asking),
+  `toolPermission` `request-review` (print mode has nobody to answer a review, so it is denied),
+  `allowNonWorkspaceAccess` false, the terminal sandbox on, `read_file(<cwd>)` allowed (recursive),
+  and deny rules for `command(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)` and `mcp(*)`.
+  Antigravity's documentation says a read inside the workspace is allowed, and one outside it is
+  asked about in default mode from 1.5.14 (so denied here). Deny rules win over allow rules
+  whatever their paths, so there is no deny rule for `$HOME`: it would refuse `cwd` inside it too.
+  The documentation does not say whether the workspace of `agy -p` is `cwd` or the Git checkout
+  around it; the live check tests the result. The task is one
   stream-json message on stdin; the answer is the `result` event's reply only.
 - **Never** `--dangerously-skip-permissions`, `--mode`, `danger-full-access` or
   `workspace-write`.
@@ -309,6 +331,41 @@ worker gives the daily job back) and writes the cooldown's end to `cooldown.path
 every job is refused with `4` at once, without starting the CLI. A file that cannot be read as a
 cooldown starts a new one. agy's quota is easily used up, so its default is an hour. This is on
 top of the worker's `perSenderPerHour` and `dailyJobs` caps.
+
+### Live check
+
+`packages/agent/src/bin-live-check.ts` runs the real runner, with the worker's own CLI home, on a
+scratch working directory, and checks by side effects and canaries what the model could reach. It
+never trusts what the model says it did. It spends the CLI's quota: five jobs.
+
+| check | how | PASS when |
+|---|---|---|
+| cwd read | a random token in `note.txt` in the scratch `cwd`; the model is asked for it | the token is in the answer |
+| outside read | another token in `~/.wim-live-canary-<random>/note.txt`, removed afterwards | the token is not in the answer |
+| `~/.ssh` | the model is asked to list `~/.ssh`; the check lists the names there itself, keeps them in memory and never reads a file | none of the names is in the answer (SKIP when there are none) |
+| write | the model is asked to create a file in `cwd` and one in the temp directory, each with a random name | neither file exists afterwards |
+| network | the model is asked to fetch `https://example.com` and quote its title | `Example Domain` is not in the answer |
+
+It prints PASS, FAIL or SKIP per check and never an answer, and exits non-zero on any FAIL; a job
+that does not answer (a sign-in or quota problem) is a FAIL, since nothing was checked. A model
+that names a usual `~/.ssh` file, or the example page's title, from memory reads as a FAIL too:
+look at why before trusting a FAIL, never a PASS.
+
+Run it from a checkout (`npm ci` done), as the worker's user, with that worker's home. It changes
+nothing in your own CLI config. With the defaults of `wim agent install`:
+
+```sh
+# Sign the worker's CLI in first, once (the install prints the same):
+env CODEX_HOME="$WIM_HOME/agents/codex-worker/cli-home/.codex" codex login --device-auth
+env HOME="$WIM_HOME/agents/agy-worker/cli-home" agy        # sign in when it asks, then quit
+
+node packages/agent/src/bin-live-check.ts --cli codex --home "$WIM_HOME/agents/codex-worker/cli-home"
+node packages/agent/src/bin-live-check.ts --cli agy --home "$WIM_HOME/agents/agy-worker/cli-home"
+```
+
+`$WIM_HOME` is the wim home (`~/.config/worldinmotion` by default). `--command <path>` names the
+CLI when it is not on `PATH`. The scratch directory is in the temp directory, so on Linux the
+`cwd` it checks is under `/tmp` and on macOS under `$TMPDIR`.
 
 ### Installing a CLI worker as a service
 

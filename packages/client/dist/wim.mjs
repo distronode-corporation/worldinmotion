@@ -150594,8 +150594,12 @@ var ArgValue = external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,1
 var CliConfigSchema = external_exports.strictObject({
   /** The CLI's executable: an absolute path, or a name on PATH. Default `codex` or `agy`. */
   command: external_exports.string().min(1).optional(),
-  /** The directory the model may read and search, and the CLI's working directory. */
-  cwd: AbsPath,
+  /**
+   * The directory the model may read and search, and the CLI's working directory. It goes into
+   * Codex's permission profile and agy's permission rules as written, so it may not hold a
+   * character either reads as a pattern or as the end of a rule.
+   */
+  cwd: AbsPath.refine((p4) => !/[*?[\]()]/.test(p4), "a path without * ? [ ] ( or ), which the CLIs read as patterns"),
   /** A HOME for the CLI instead of the runner's own, for a CLI profile kept apart for the worker. */
   home: AbsPath.optional(),
   model: ArgValue.optional(),
@@ -150660,15 +150664,27 @@ function cliEnv(env4, config2, cli) {
   }
   return out;
 }
-function codexArgs(config2, lastMessage) {
+var CODEX_PROFILE = "wim_worker";
+var CODEX_READ_ROOTS = {
+  linux: [":minimal"],
+  darwin: [":minimal", "/opt/homebrew/bin", "/opt/homebrew/Cellar", "/opt/homebrew/opt", "/usr/local/bin", "/usr/local/Cellar", "/usr/local/opt"]
+};
+function codexPermissions(cwd, platform2) {
+  const roots = [...platform2 === "darwin" ? CODEX_READ_ROOTS.darwin : CODEX_READ_ROOTS.linux, cwd];
+  const filesystem = roots.map((r6) => `${JSON.stringify(r6)}="read"`).join(",");
+  return `{${CODEX_PROFILE}={filesystem={${filesystem}},network={enabled=false}}}`;
+}
+function codexArgs(config2, lastMessage, platform2) {
   return [
     "exec",
-    "--sandbox",
-    "read-only",
     "--ignore-user-config",
     "--ignore-rules",
     "--ephemeral",
     "--skip-git-repo-check",
+    "-c",
+    `default_permissions="${CODEX_PROFILE}"`,
+    "-c",
+    `permissions=${codexPermissions(config2.cwd, platform2)}`,
     "-c",
     'approval_policy="never"',
     "-c",
@@ -150692,6 +150708,7 @@ function agySettings(config2) {
   return {
     agentMode: "",
     toolPermission: "request-review",
+    allowNonWorkspaceAccess: false,
     enableTerminalSandbox: true,
     permissions: {
       allow: [`read_file(${config2.cwd})`],
@@ -150915,7 +150932,7 @@ async function cliRunnerMain(argv, io) {
     const dir = await fsMkdtemp(join28(io.tmpdir ?? tmpdir(), "wim-cli-runner-"));
     try {
       const last = join28(dir, "last-message.txt");
-      ran = await runCli(io, config2.command, codexArgs(config2, last), config2.cwd, env4, prompt, timeoutMs, graceMs);
+      ran = await runCli(io, config2.command, codexArgs(config2, last, io.platform ?? process.platform), config2.cwd, env4, prompt, timeoutMs, graceMs);
       answer = ran.code === 0 ? await read(last).catch(() => void 0) : void 0;
     } finally {
       await fsRm(dir, { recursive: true, force: true });
