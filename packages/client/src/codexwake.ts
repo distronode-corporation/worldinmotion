@@ -315,16 +315,19 @@ async function reserveWake(files: SessionFiles, sessionKey: string, newest: numb
 
 /**
  * Gives back a reservation whose turn never started (a refused resume or turn, or the waker told
- * to stop first): the announcement is withdrawn, so the same items may wake again, and the wake
- * leaves the ledger. Under the ledger's lock, as reserveWake. Best effort.
+ * to stop first): the announcement is withdrawn, so the same items may wake again, the wake
+ * leaves the ledger, and a turn mark ends the mesh turn. All under the ledger's lock, as
+ * reserveWake, so another waker's reservation of the same items (and its `busy-mesh`) comes
+ * after the mark, never before it. Best effort: a lock that cannot be taken leaves `busy-mesh`.
  */
-async function release(files: SessionFiles, sessionKey: string, newest: number, r: Reservation, env: FsEnv): Promise<void> {
+async function release(files: SessionFiles, sessionKey: string, newest: number, r: Reservation, clock: () => number, env: FsEnv): Promise<void> {
   const path = join(files.dir, WAKES_FILE);
   await withLock(`${path}.lock`, async () => {
-    await withdraw(files, sessionKey, newest, r.before, env);
+    await withdraw(files, sessionKey, newest, r.before, env).catch(ignore);
     const wakes = await ledger(files);
     const i = wakes.indexOf(r.at);
-    await writeJson(path, { v: 1, at: wakes.filter((_, j) => j !== i) }, env);
+    await writeJson(path, { v: 1, at: wakes.filter((_, j) => j !== i) }, env).catch(ignore);
+    await markIdle(files, clock(), env).catch(ignore);
   }, env, 2000).catch(ignore);
 }
 
@@ -487,10 +490,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   const reserved = await reserveWake(files, key, waiting.newest, o.now, o.fsEnv);
   if (typeof reserved === "string") return { why: reserved };
   // No turn started: the reservation is given back and the mark ends the mesh turn.
-  const giveBack = async (): Promise<void> => {
-    await release(files, key, waiting.newest, reserved, o.fsEnv);
-    await markIdle(files, o.now(), o.fsEnv).catch(ignore);
-  };
+  const giveBack = (): Promise<void> => release(files, key, waiting.newest, reserved, o.now, o.fsEnv);
   // The session reads `busy-mesh` from here on, until a turn mark ends the mesh turn.
   let turnId: string | undefined;
   let done!: () => void;

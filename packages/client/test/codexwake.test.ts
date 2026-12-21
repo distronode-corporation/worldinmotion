@@ -6,7 +6,7 @@
 // the fixed line, the guards, the mesh-turn marks, and the connection's edges; and the bridge,
 // the newest extension's codex and the printed launchd agents.
 
-import { promises as fs } from "node:fs";
+import { existsSync, readFileSync, promises as fs } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { ulid } from "@worldinmotion/protocol";
@@ -502,6 +502,30 @@ describe("a check", () => {
     expect((JSON.parse(await fs.readFile(join(w.files.dir, WAKES_FILE), "utf8")) as { at: number[] }).at).toEqual([]);
     expect(await presence(w)).toMatch(MARK);
     expect(await check(opts(w, f))).toEqual({ woke: "woke thread a (1 messages, 0 notices waiting); the turn completed" });
+  });
+
+  it("writes the turn mark of a wake given back under the ledger's lock, before another waker can reserve the items", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    f.handlers.set("thread/resume", () => ({ error: { code: 1, message: "no such thread" } }));
+    await item(w);
+    const lock = `${join(w.files.dir, WAKES_FILE)}.lock`;
+    const writes: Array<{ presence: string; locked: boolean }> = [];
+    const rename = fsOps.rename;
+    const spy = vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => {
+      if (to === w.files.presencePath) writes.push({ presence: readFileSync(from, "utf8"), locked: existsSync(lock) });
+      return rename(from, to);
+    });
+    try {
+      expect(await check(opts(w, f))).toEqual({ why: "the app-server: no such thread" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(writes).toEqual([
+      { presence: "busy-mesh", locked: true },
+      { presence: expect.stringMatching(MARK), locked: true },
+    ]);
   });
 
   it("ends the mesh turn and gives the wake back when the server refuses the turn or the resume, and keeps both when turn/start goes unanswered", async () => {
