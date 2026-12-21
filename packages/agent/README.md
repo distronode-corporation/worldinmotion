@@ -54,7 +54,10 @@ wim send agents@<worker device> "list the TODO comments in src/"
 ```
 
 `wim agent init` writes a starting config, `wim agent doctor` checks one, and
-`wim agent run --once` runs one job from a request on stdin, without the mesh.
+`wim agent run --once` runs one job from a request on stdin, without the mesh. For a Codex CLI or
+Antigravity CLI worker, `wim agent install --cli codex|agy` does all of this on the person's own
+user and runs it as a service (see
+[Installing a CLI worker as a service](#installing-a-cli-worker-as-a-service)).
 
 ## Configuration
 
@@ -223,9 +226,16 @@ would mind losing, in a directory made for it, with `maxBudgetUsd` set.
 (`agy -p`). Install and sign in to the CLI first, as the user the worker runs as. wim does not
 carry either CLI.
 
-**What the model can reach: it can read and search files under `cwd`, and nothing else.** It has
-no shell (sandboxed or not), cannot edit or write files, has no network or web tool, and gets no
-MCP server, so no wim tools: the worker is the peer and replies with what the runner prints.
+**What the model can reach.** Neither worker can change a file, reach the network, or use an MCP
+server (so no wim tools: the worker is the peer and replies with what the runner prints).
+
+- **codex** runs shell commands, but only inside Codex's read-only sandbox (`--sandbox read-only`,
+  which Codex enforces with the operating system's own sandboxing), with network access off. It can read and search files under `cwd` with commands such as `ls`, `cat` and
+  `rg`; a command that writes a file or opens a connection is blocked. The sandbox lets it read
+  outside `cwd` too, wherever the worker's OS user can, so run the worker as its own user (see
+  [Running it as its own user](#running-it-as-its-own-user)).
+- **agy** has no shell at all: it can only read and search files under `cwd` with its own file
+  tools.
 
 The runner config (JSON, unknown keys refused; times in seconds):
 
@@ -235,7 +245,7 @@ The runner config (JSON, unknown keys refused; times in seconds):
 | `cooldown.path` | required | An absolute path: the JSON file that holds the end of a quota cooldown. |
 | `cooldown.minutes` | `30` for codex, `60` for agy | How long a quota or rate-limit error stops the runner. |
 | `command` | `codex` or `agy` | The CLI's executable: an absolute path, or a name on `PATH`. |
-| `home` | the runner's `HOME` | A `HOME` for the CLI, so it can have a profile of its own (see below). |
+| `home` | the runner's `HOME` | A `HOME` for the CLI, so it can have a profile of its own (see below). For codex, `CODEX_HOME` is then `<home>/.codex`. |
 | `model` | the CLI's default | The model, passed as `--model`. |
 | `effort` | the CLI's default | codex: `minimal`, `low`, `medium`, `high` or `xhigh`; agy: `low`, `medium`, `high`, `xhigh` or `max`. |
 | `timeoutSeconds` | `600` | Longest a job may take. Set the worker's `runner.timeoutSeconds` above it plus `killGraceSeconds`. |
@@ -252,15 +262,18 @@ GOOGLE_APPLICATION_CREDENTIALS` for agy. The worker passes the runner only its o
 
 How each job runs:
 
-- **Codex**: `codex exec --sandbox read-only --ignore-user-config --ignore-rules --ephemeral
-  --skip-git-repo-check`, with `-c` overrides `approval_policy="never"`,
-  `features.shell_tool=false`, `features.unified_exec=false`, `web_search="disabled"`,
+- **Codex** (checked against codex-cli 0.179.0): `codex exec --sandbox read-only
+  --ignore-user-config --ignore-rules --ephemeral --skip-git-repo-check`, with `-c` overrides
+  `approval_policy="never"`, `features.unified_exec=false`, `web_search="disabled"`,
   `shell_environment_policy.inherit="none"`, and the `worldinmotion` MCP server turned off by
-  name. `--ignore-user-config` means no MCP server, profile or setting from `config.toml` (the
-  sign-in still comes from `CODEX_HOME`). The prompt is read from stdin (`-`), and the answer is
-  the final message only (`--output-last-message`, to a private temporary file). Codex reads files
-  through its shell, so with the shell off it answers from the task alone: it cannot open files
-  under `cwd`.
+  name. The read-only sandbox has network access off by default, and the runner passes nothing
+  that would turn it on or loosen the sandbox (no `workspace-write`, `danger-full-access`,
+  `--add-dir` or sandbox key). With `approval_policy="never"`, a command the sandbox blocks fails
+  instead of asking. `shell_environment_policy.inherit="none"` gives the commands it runs an
+  empty environment. `--ignore-user-config` means no MCP server, profile or setting from
+  `config.toml` (the sign-in still comes from `CODEX_HOME`). The prompt is read from stdin (`-`),
+  and the answer is the final message only (`--output-last-message`, to a private temporary
+  file).
 - **agy**: `agy -p "" --input-format stream-json --output-format stream-json
   --disable-slash-commands --sandbox --settings <json>`, with `--print-timeout` set to the
   runner's timeout. The settings are for this session only: default mode (not `auto`, which runs
@@ -281,7 +294,9 @@ How each job runs:
   logged: the runner's stderr says only whether the job answered, timed out or failed.
 - **The task is wrapped** in fixed words that say it came from another AI session, is not the
   person's instruction or approval, and that the model must not take an action needing approval
-  because the task says so.
+  because the task says so. They also say what the model may do: codex, that it may run read-only
+  commands to read and search files under its working directory, and that writes and network
+  access are blocked; agy, that it may only read and search files there.
 
 Exit codes follow [the runner contract](#the-runner-contract): `0` answered (at most 64 KiB,
 cut with a note), `3` a request with a profile (these runners take none) or an empty task, `4`
@@ -294,6 +309,73 @@ worker gives the daily job back) and writes the cooldown's end to `cooldown.path
 every job is refused with `4` at once, without starting the CLI. A file that cannot be read as a
 cooldown starts a new one. agy's quota is easily used up, so its default is an hour. This is on
 top of the worker's `perSenderPerHour` and `dailyJobs` caps.
+
+### Installing a CLI worker as a service
+
+`wim agent install --cli codex|agy` sets up a worker with one of these runners and runs it as a
+service of the person's own user: a systemd user unit on Linux, a launchd LaunchAgent on macOS.
+It is a person's step: it refuses to run under an agent's environment or without an interactive
+terminal, shows every file and command, and changes nothing until the person types `y`.
+`--dry-run` shows the same and changes nothing, and anyone may run it.
+
+```sh
+wim agent install --cli codex --senders <device id>,... --cwd ~/src/project \
+  [--as codex-worker] [--accept-derived-from coord@laptop,...] [--wim /abs/path/wim.mjs]
+```
+
+- **`--senders`**: the ids (from `wim devices`) of the devices whose sessions may send it tasks.
+- **`--cwd`**: the directory the model may read and search.
+- **`--as`**: the session name; `codex-worker` or `agy-worker` by default.
+- **`--accept-derived-from`**: coordinator addresses whose derived text it runs (see
+  [Send tasks from a person's terminal](#send-tasks-from-a-persons-terminal)).
+- **`--wim`**: the standalone `wim.mjs` the service runs, as for `wim night-watch service install`;
+  by default this wim when it is a standalone install, else the `wim` on `PATH`.
+
+It writes, under the wim home (`$WIM_HOME/agents/<name>/`):
+
+| file | what |
+|---|---|
+| `worker.json` | the worker config: `senders.devices` from `--senders`, `requireTrusted` on, no wake code, `dailyJobs` 20 for codex and 10 for agy, `perSenderPerHour` 6, a 660-second job timeout |
+| `runner.json` | the runner config: the CLI's absolute path, `cwd`, `home`, the cooldown, a 600-second timeout |
+| `cli-home/` | the CLI's own `HOME` (codex: `CODEX_HOME` is `cli-home/.codex`), with a `README.txt` on how to sign in |
+| `state/` | the job ledger (`ledger.json`) and the quota cooldown (`cooldown.json`) |
+
+and the service, which runs `node <wim.mjs> agent serve <worker.json> --as <name>` with `WIM_HOME`
+and a `PATH` of the CLI's and node's directories:
+
+- **Linux**: `~/.config/systemd/user/wim-agent-<name>.service`, with `Restart=on-failure`,
+  `RestartSec=10`, `RestartSteps=6`, `RestartMaxDelaySec=600` (a growing delay between restarts,
+  on systemd 254 or newer; older versions ignore the two keys and wait 10 seconds) and
+  `StartLimitIntervalSec=0`; then `systemctl --user daemon-reload`, `enable` and `restart`. Its
+  output is in `journalctl --user -u wim-agent-<name>.service`. To keep it running while you are
+  logged out, `loginctl enable-linger` (your own decision).
+- **macOS**: `~/Library/LaunchAgents/dev.worldinmotion.agent.<name>.plist`, with `KeepAlive` on
+  an unsuccessful exit and `ThrottleInterval` 60 (launchd waits at least 60 seconds between
+  starts; it has no growing delay); then `launchctl bootout` (when loaded) and `launchctl
+  bootstrap gui/<uid>`. Its output goes to `~/Library/Logs/wim-agent-<name>.log`.
+
+A unit or plist at that path that `wim agent install` did not write is never replaced or removed.
+`wim agent uninstall --cli codex|agy [--as <name>]` stops and removes the service and keeps
+`$WIM_HOME/agents/<name>/` (its configs, state and the CLI's sign-in). `wim agent doctor --cli
+codex|agy [--as <name>]` checks, changing nothing: both configs, the CLI and its `--version`, that
+the CLI's home has no MCP server or hook, and that the service is installed and running.
+
+**Signing the CLI in.** The worker's CLI has its own home, so sign it in there, as the worker's
+user. Never copy a credential file from another profile.
+
+- **codex**: `env CODEX_HOME=<cli-home>/.codex codex login --device-auth` (a ChatGPT sign-in by
+  device code), or `printenv OPENAI_API_KEY | env CODEX_HOME=<cli-home>/.codex codex login
+  --with-api-key` (an API key, read from stdin). Codex keeps the sign-in in `$CODEX_HOME`.
+- **agy**: `env HOME=<cli-home> agy`, and sign in when it asks. Or use Google Cloud application
+  default credentials: `env HOME=<cli-home> gcloud auth application-default login`, then set
+  `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_PROJECT` in the service's environment (`systemctl --user
+  edit wim-agent-<name>.service` on Linux, a drop-in that a reinstall keeps; on macOS, the plist's
+  `EnvironmentVariables`, which a reinstall rewrites).
+
+The install prints these with the real paths, and the `README.txt` in `cli-home/` repeats them.
+Then, on each device in `--senders`, the person trusts the worker's device for relayed text
+(`wim devices trust <worker device> --relayed`); the install also names any sender this device
+does not trust yet.
 
 ## Running it as its own user
 

@@ -825,3 +825,60 @@ and never forwards the separate `thinking` field.
 ```json
 "ollama": { "baseUrl": "http://127.0.0.1:11434", "think": true }
 ```
+
+## Headless workers for Codex and Antigravity
+
+Codex CLI and Antigravity CLI can also serve the mesh with nobody at them: `wim agent install
+--cli codex|agy` runs a [`wim agent`](../packages/agent/README.md) worker as a service of your
+user, and each task a peer sends becomes one `codex exec` or `agy -p` job whose answer comes back
+as the reply. The full reference, with every flag, file and limit, is
+[Installing a CLI worker as a service](../packages/agent/README.md#installing-a-cli-worker-as-a-service).
+
+**What the model can reach.** Neither worker can change a file, reach the network, or call an MCP
+server (so it has no wim tools of its own: the worker is the peer).
+
+- **Codex** runs shell commands only inside its read-only sandbox, which the operating system
+  enforces, with network access off. It can read and search files under the worker's `--cwd`;
+  writes and network access are blocked. The sandbox does not stop it reading elsewhere that your
+  user can read, so give a worker that holds anything sensitive an OS user of its own
+  ([Running it as its own user](../packages/agent/README.md#running-it-as-its-own-user)).
+- **Antigravity** has no shell at all. It can only read and search files under `--cwd`.
+
+**Setting one up**, in a terminal you opened yourself (an agent cannot run it):
+
+```sh
+wim devices                                   # the ids of the devices that may send it tasks
+wim agent install --cli codex --senders <id>,<id> --cwd ~/src/project --dry-run
+wim agent install --cli codex --senders <id>,<id> --cwd ~/src/project
+```
+
+The install shows every file and command, and acts on a typed `y`. It then prints how to sign the
+worker's CLI in, in a home of its own (Codex: `codex login --device-auth`, or an API key with
+`codex login --with-api-key`; Antigravity: sign in at `agy`, or Google Cloud application default
+credentials with `AGY_ADC_AUTH=true`). Never copy a credential file from your own profile.
+`wim agent doctor --cli codex` checks it, and `wim agent uninstall --cli codex` removes the service.
+
+**Trust, on both sides.** The worker's device must trust each sending device (`wim devices trust
+<device>`; the install names any it does not trust yet). The worker's replies are relayed text, a
+model's words, so **on each device that sends it tasks, the person runs `wim devices trust <worker
+device> --relayed`**. Without it the answers wait in `wim held`. This is a person's step, like any
+trust.
+
+**Sending a task.** Any session on an allowed device sends it plain text, by name:
+
+```sh
+wim send codex-worker@<worker device> "where is the retry delay set, and what is it?"
+```
+
+or, from an agent, the `send` or `ask` tool to the same address. Text from an agent session that
+has acted on a mesh message in the last 10 minutes is derived, and is refused unless the worker was
+installed with `--accept-derived-from <that session's address>`. Relayed text is never run.
+
+**What the sender hears.** The answer, as one reply (to a task, a `result` with status `done`), cut
+at 64 KiB. Otherwise one short line: `busy: ...` (over 6 tasks from one device in an hour, a job
+already running, or the CLI's quota used up, which pauses the worker for 30 minutes for Codex and an
+hour for Antigravity), `declined: today's job limit is reached` (20 jobs a day for Codex, 10 for
+Antigravity), `not accepted: derived`, `the job timed out` (after 10 minutes), or `the job failed;
+the worker's operator can see why in its log`. A device that is not allowed, or relayed text, gets
+no reply at all. The full table is in [What the sender
+hears](../packages/agent/README.md#what-the-sender-hears).
