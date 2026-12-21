@@ -202,11 +202,11 @@ describe("wim mcp", () => {
     expect(text(noStatus)).toMatch(new RegExp(`a reply to task ${taskFor.id} needs a status for its result: done, failed, declined or timeout`));
     expect(text(await call("inbox"))).toContain("a task");
     // inbox and wait
-    expect(text(await call("inbox"))).toBe("No unread items.");
+    expect(text(await call("inbox"))).toBe("No unread items for writer@one.");
     await peer.send("writer@one", "for you");
     await until(async () => (await server.current!.spool.unread()).length > 0);
     expect(text(await call("inbox", { peek: true }))).toContain("for you");
-    expect(text(await call("inbox"))).toContain("for you");
+    expect(text(await call("inbox"))).toMatch(/^Unread items for writer@one:\n\n[^]*for you/);
     const progress: unknown[] = [];
     const waited = call("wait", { timeout_s: 2 }, (p) => progress.push(p));
     await sleep(50);

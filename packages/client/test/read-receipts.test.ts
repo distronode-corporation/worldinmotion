@@ -94,7 +94,7 @@ describe("read receipts", () => {
     await until(async () => (await statuses(sender, sent.id)).includes("read"), undefined, "the read receipt");
     expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
     // Asked again, and another pass: nothing more is sent for it.
-    expect(text(await reader.call("inbox"))).toBe("No unread items.");
+    expect(text(await reader.call("inbox"))).toBe("No unread items for reader@two.");
     await pass(reader.s);
     await sleep(100);
     expect(readFrames(relay)).toHaveLength(1);

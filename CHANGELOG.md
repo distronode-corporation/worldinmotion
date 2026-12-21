@@ -26,6 +26,18 @@ body line with a bracket.
   agents. wim installs nothing and edits no VS Code or Codex setting (docs/peers.md, waking the
   Codex panel in VS Code; SECURITY-MODEL section 7.8a).
 
+### Fixed
+
+- A reloaded Codex or Antigravity panel takes back the session it had renamed, with its address,
+  queue, rooms and leases, when that is the one offline session of its kind renamed from the
+  folder's default name in that directory, and its first notice says so. Before, it asked for the
+  default name, got a new address, and messages queued to the renamed one were stranded (#381).
+  With two or more such sessions it takes none, and the notice names each with the unread messages
+  already on this device (not mail still queued at the relay) and how to take one back (`rename`
+  with `take`).
+- The MCP `inbox` tool names the session's current address in its answer, so an agent whose session
+  got a new address does not give peers a stale one.
+
 ## [2.1.0] - 2026-12-21
 
 ### Added
