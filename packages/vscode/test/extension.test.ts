@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as actions from "../src/actions.ts";
+import { GATHER_MS } from "../src/agywake.ts";
 import { notice } from "../src/display.ts";
 import { activate, days, deactivate, NOT_MINE_KEY, RECOVERY_LOST, settings, SETUP_HINT, type TestApi } from "../src/extension.ts";
 import { ExtensionMode, fake, FakeTerminal, Position, Selection, TextDocument, Uri } from "./fake-vscode.ts";
@@ -513,11 +514,20 @@ describe("activate", () => {
     for (const id of ["antigravity.startNewConversation", "antigravity.addContext", "antigravity.triggerSend"]) fake.state.commands.set(id, (...args: unknown[]) => void sent.push([id, ...args]));
     fake.state.workspaceFolders = [{ uri: Uri.file(dir), name: "work", index: 0 }];
     vi.stubEnv("WIM_FAKE_SCENARIO", "agy-message");
-    // Off by default: the message arrives and nothing is driven.
+    // Off by default: the message arrives and nothing is driven, even once a gathered wake would
+    // have run. Every gather timer set is run now, with the extension still active.
+    const timers = vi.spyOn(globalThis, "setTimeout");
     const quiet = start();
-    await waitFor(() => expect(quiet.api!.store.messages.some((m) => m.text === "for the agy panel")).toBe(true));
-    stop();
+    try {
+      await waitFor(() => expect(quiet.api!.store.messages.some((m) => m.text === "for the agy panel")).toBe(true));
+      for (const [fn, ms] of timers.mock.calls) if (ms === GATHER_MS) (fn as () => void)();
+      await flush();
+    } finally {
+      timers.mockRestore();
+    }
     expect(sent).toEqual([]);
+    expect(fake.state.output.filter((l) => l.startsWith("agy wake:"))).toEqual([]);
+    stop();
     fake.setConfig("worldinmotion.experimental.agyWake", true);
     start();
     await waitFor(() => expect(sent.map((s) => s[0])).toEqual(["antigravity.startNewConversation", "antigravity.addContext", "antigravity.triggerSend"]));
