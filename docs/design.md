@@ -87,8 +87,16 @@ $WIM_HOME/
                                each turn end that lets the agent stop; or by `wim run` (hosted
                                sessions): "busy" for the person's first turn, "busy-mesh" before
                                a wake, "idle <n>" at each turn end
-      hook-announced.json      the newest item each wake announced, per agent session (`wim hook`
-                               and `wim run`), so an unread item is not announced twice
+      hook-announced.json      the newest item each wake announced, per agent session (`wim hook`,
+                               `wim run` and `wim codex panel-wake`), so an unread item is not
+                               announced twice; locked writes, an entry unused for 7 days lapses.
+                               When a panel wake's turn never starts (Codex refuses the resume or
+                               the turn, or the waker stops first), its entry is given back: put
+                               back as it was before that wake, or removed when there was none,
+                               unless a later announcement already replaced it
+      codex-panel-wakes.json   the times of the panel wakes started in the last hour (`wim codex
+                               panel-wake`, at most 12), locked writes; a wake whose turn never
+                               starts is taken out again
       held/                    messages held for the person's approval (and approve/refuse marks)
       dismiss/                 dismiss marks for relayed items
       files/                   received files (safe names)
