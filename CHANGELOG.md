@@ -13,6 +13,8 @@ body line with a bracket.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-21
+
 ### Added
 
 - `wim agent runner --cli codex|agy` runs a worker's jobs through Codex CLI (`codex exec`) or
@@ -63,6 +65,14 @@ body line with a bracket.
   after 72 hours. The relay keeps the latest 256 per device.
 - A file name with invisible or direction-changing characters is refused, and the path a file was
   saved to is printed without a period after it.
+- The Claude Code plugin retries its first connect to the MCP server once when it times out (as
+  after an IDE reload) before it shows the session as not running. A refused name says how to
+  recover it: reopen the session of the kind that holds it, or pick another name with `--as`.
+- `wim a2a` refuses a bearer token with spaces or non-printable characters at startup. Errors name
+  the variable, never its value.
+- `wim ci` reads every page of GitLab pipelines and deployments after its cursor, so more than 100
+  changes are no longer cut at one page.
+- The night watch morning report shows who closed each incident, and the source status.
 
 ## [2.0.0] - 2026-12-16
 
@@ -2258,7 +2268,8 @@ The first pre-release. The wire format and the commands may still change before 
   MCP clients (`docs/peers.md`), the threat model (`SECURITY-MODEL.md`), and the hosted relay's
   terms (`docs/hosted-relay.md`).
 
-[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.1.0
 [2.0.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.0.0
 [1.2.1]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.2.1
 [1.2.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.2.0

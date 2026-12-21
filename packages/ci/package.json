@@ -1,6 +1,6 @@
 {
   "name": "@worldinmotion/ci",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "wim ci: a worldinmotion mesh peer that watches GitLab and GitHub pipelines and deployments with a read-only token and posts state changes into a room",
   "license": "Apache-2.0",
