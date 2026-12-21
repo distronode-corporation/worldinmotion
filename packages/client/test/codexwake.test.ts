@@ -478,6 +478,32 @@ describe("a check", () => {
     expect(await ledger()).toHaveLength(1);
   });
 
+  it("takes a stop that comes while the kill switch is looked for, the last look before turn/start", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    f.turns("t");
+    await item(w);
+    const stop = new AbortController();
+    let resumed = false;
+    f.handlers.set("thread/resume", () => ((resumed = true), {}));
+    const stat = fs.stat.bind(fs);
+    const spy = vi.spyOn(fs, "stat").mockImplementation(async (path, ...rest) => {
+      // The kill switch is not there, and the stop arrives while the waker looks for it.
+      if (resumed && String(path) === join(w.root, KILL_FILE)) stop.abort();
+      return stat(path, ...(rest as []));
+    });
+    try {
+      expect(await check(opts(w, f, { signal: stop.signal }))).toEqual({ why: "the waker stopped before the turn started" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(f.methods()).not.toContain("turn/start");
+    expect((JSON.parse(await fs.readFile(join(w.files.dir, WAKES_FILE), "utf8")) as { at: number[] }).at).toEqual([]);
+    expect(await presence(w)).toMatch(MARK);
+    expect(await check(opts(w, f))).toEqual({ woke: "woke thread a (1 messages, 0 notices waiting); the turn completed" });
+  });
+
   it("ends the mesh turn and gives the wake back when the server refuses the turn or the resume, and keeps both when turn/start goes unanswered", async () => {
     const w = await world();
     const f = await fake();

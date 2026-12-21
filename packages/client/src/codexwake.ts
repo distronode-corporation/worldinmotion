@@ -435,7 +435,10 @@ async function killSwitch(home: string): Promise<string | undefined> {
 
 /** Why no turn may start now: the waker told to stop (Ctrl-C, SIGTERM), or the kill switch. */
 async function halted(o: PanelWakeOptions): Promise<string | undefined> {
-  return o.signal.aborted ? STOPPED : await killSwitch(o.home);
+  if (o.signal.aborted) return STOPPED;
+  const killed = await killSwitch(o.home);
+  // A stop that came while the file was looked for counts too.
+  return killed ?? (o.signal.aborted ? STOPPED : undefined);
 }
 
 const STOPPED = "the waker stopped before the turn started";
@@ -501,7 +504,8 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   let asked = false;
   try {
     await c.request("thread/resume", { threadId: thread });
-    // Ctrl-C, SIGTERM or the kill switch while resuming: no turn is asked for.
+    // The last look before the turn, with nothing awaited between it and turn/start: Ctrl-C,
+    // SIGTERM or the kill switch while resuming asks for no turn.
     const stopped = await halted(o);
     if (stopped !== undefined) {
       await giveBack();
