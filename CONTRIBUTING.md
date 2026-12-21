@@ -5,6 +5,17 @@ runs, and the few rules that are not negotiable because the project is a securit
 boundary between agents.
 
 New here? Issues labelled [good first issue](https://github.com/distronode-corporation/worldinmotion/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) are small, well scoped and need no access beyond this repository.
+Issues labelled [help wanted](https://github.com/distronode-corporation/worldinmotion/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22)
+are bigger but well defined. Comment on an issue before you start, so two people do not do the
+same work; a maintainer will assign it to you.
+
+## What to expect
+
+A maintainer gives a first reply to a new issue or pull request within 5 calendar days, and
+reviews a pull request again within 5 calendar days of each push that answers the review. Our
+target for both is 2 business days. If you have heard nothing after 5 days, a comment on the
+thread is welcome. Security reports follow the separate times in [SECURITY.md](SECURITY.md).
+
 
 ## Layout
 
