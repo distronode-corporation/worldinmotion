@@ -141328,14 +141328,22 @@ var GitLabWatcher = class {
     const url2 = `${this.api}${path2}?${new URLSearchParams(query).toString()}`;
     return parseBody2(schema, await this.http.getJson(url2), url2);
   }
-  query(cursor2) {
-    const q3 = { order_by: "updated_at", sort: "desc", per_page: "100" };
-    if (cursor2 !== void 0) q3.updated_after = new Date(Date.parse(cursor2) - OVERLAP_MS).toISOString();
-    return q3;
+  async pages(item, path2, cursor2) {
+    const size = 100;
+    const query = { order_by: "updated_at", sort: "desc", per_page: String(size) };
+    if (cursor2 !== void 0) query.updated_after = new Date(Date.parse(cursor2) - OVERLAP_MS).toISOString();
+    const schema = external_exports.array(item);
+    const entries = [];
+    for (let page = 1; ; page++) {
+      if (page > 1) query.page = String(page);
+      const batch = await this.get(schema, path2, query);
+      entries.push(...batch);
+      if (batch.length < size || tooOld(this.ctx, batch[size - 1].updated_at)) return entries;
+    }
   }
   async pipelines(prefix) {
     const st = this.ctx.state;
-    const list4 = await this.get(external_exports.array(Pipeline2), "/pipelines", this.query(st.cursors.pipelines));
+    const list4 = await this.pages(Pipeline2, "/pipelines", st.cursors.pipelines);
     const listed3 = /* @__PURE__ */ new Set();
     for (const p4 of list4) {
       if (p4.source === "parent_pipeline") continue;
@@ -141435,7 +141443,7 @@ var GitLabWatcher = class {
   }
   async deployments(prefix, webUrl) {
     const st = this.ctx.state;
-    const list4 = await this.get(external_exports.array(Deployment2), "/deployments", this.query(st.cursors.deployments));
+    const list4 = await this.pages(Deployment2, "/deployments", st.cursors.deployments);
     for (const d6 of list4) {
       if (!refAllowed(d6.ref, this.source.refs) || tooOld(this.ctx, d6.updated_at)) continue;
       const key3 = String(d6.id);

@@ -76,6 +76,48 @@ describe("gitlabPhase", () => {
 });
 
 describe("GitLabWatcher", () => {
+  it("reads later pages of pipelines and deployments before advancing their cursors", async () => {
+    const { server, rec, state, watcher } = await setup({ refs: ["main"] });
+    const previous = "2026-10-24T11:55:00.000Z";
+    const newest = "2026-10-24T11:59:00.000Z";
+    const older = "2026-10-24T11:58:00.000Z";
+    state.cursors = { pipelines: previous, deployments: previous };
+    const firstPipelines = Array.from({ length: 100 }, (_, i) => glPipeline(i + 1, "running", newest, { source: "parent_pipeline" }));
+    const firstDeployments = Array.from({ length: 100 }, (_, i) => ({ ...glDeployment(i + 1, "running", newest), ref: "other" }));
+    const page = (req: IncomingMessage) => new URL(req.url ?? "/", "http://local").searchParams.get("page");
+    server.set(`${GL}/pipelines`, (req) => ({ body: page(req) === "2" ? [glPipeline(901, "running", older)] : firstPipelines }));
+    server.set(`${GL}/deployments`, (req) => ({ body: page(req) === "2" ? [glDeployment(101, "running", older)] : firstDeployments }));
+    server.json(`${GL}/pipelines/901/bridges`, []);
+
+    await watcher.poll();
+    expect(rec.texts()).toEqual([
+      expect.stringContaining("#901 main"),
+      expect.stringContaining("#61 main"),
+    ]);
+    expect(state.cursors).toEqual({ pipelines: newest, deployments: newest });
+  });
+
+  it("keeps the current pipeline cursor when a later page fails", async () => {
+    const { server, state, watcher } = await setup();
+    const previous = "2026-10-24T11:55:00.000Z";
+    state.cursors.pipelines = previous;
+    const pipelines = Array.from({ length: 100 }, (_, i) => glPipeline(i + 1, "running", "2026-10-24T11:59:00.000Z", { source: "parent_pipeline" }));
+    server.set(`${GL}/pipelines`, (req) => req.url?.includes("page=2") ? { status: 500, body: {} } : { body: pipelines });
+
+    await expect(watcher.poll()).rejects.toThrow("500");
+    expect(state.cursors.pipelines).toBe(previous);
+  });
+
+  it("stops paging when the full page ends outside the retention window", async () => {
+    const { server, state, watcher, paths } = await setup({ seeded: false });
+    const old = "2026-10-01T11:55:00.000Z";
+    server.json(`${GL}/pipelines`, Array.from({ length: 100 }, (_, i) => glPipeline(i + 1, "completed", old)));
+
+    await watcher.poll();
+    expect(paths()).toEqual([`${GL}/pipelines`, `${GL}/deployments`]);
+    expect(state.cursors.pipelines).toBe(old);
+  });
+
   it("seeds silently, then reports a transition with its duration", async () => {
     const { server, rec, state, watcher, paths } = await setup({ seeded: false });
     server.json(`${GL}/pipelines`, [

@@ -146,15 +146,24 @@ export class GitLabWatcher implements Watcher {
     return parseBody(schema, await this.http.getJson(url), url);
   }
 
-  private query(cursor: string | undefined): Record<string, string> {
-    const q: Record<string, string> = { order_by: "updated_at", sort: "desc", per_page: "100" };
-    if (cursor !== undefined) q.updated_after = new Date(Date.parse(cursor) - OVERLAP_MS).toISOString();
-    return q;
+  private async pages<T extends { updated_at: string }>(item: z.ZodType<T>, path: string, cursor: string | undefined): Promise<T[]> {
+    const size = 100;
+    const query: Record<string, string> = { order_by: "updated_at", sort: "desc", per_page: String(size) };
+    if (cursor !== undefined) query.updated_after = new Date(Date.parse(cursor) - OVERLAP_MS).toISOString();
+    const schema = z.array(item);
+    const entries: T[] = [];
+    // Fetch all pages before processing, so a failed page leaves the cursor and notices alone.
+    for (let page = 1; ; page++) {
+      if (page > 1) query.page = String(page);
+      const batch = await this.get(schema, path, query);
+      entries.push(...batch);
+      if (batch.length < size || tooOld(this.ctx, batch[size - 1]!.updated_at)) return entries;
+    }
   }
 
   private async pipelines(prefix: string): Promise<void> {
     const st = this.ctx.state;
-    const list = await this.get(z.array(Pipeline), "/pipelines", this.query(st.cursors.pipelines));
+    const list = await this.pages(Pipeline, "/pipelines", st.cursors.pipelines);
     const listed = new Set<string>();
     for (const p of list) {
       // Child pipelines are reported through their parent's bridges.
@@ -265,7 +274,7 @@ export class GitLabWatcher implements Watcher {
 
   private async deployments(prefix: string, webUrl: string): Promise<void> {
     const st = this.ctx.state;
-    const list = await this.get(z.array(Deployment), "/deployments", this.query(st.cursors.deployments));
+    const list = await this.pages(Deployment, "/deployments", st.cursors.deployments);
     for (const d of list) {
       if (!refAllowed(d.ref, this.source.refs) || tooOld(this.ctx, d.updated_at)) continue;
       const key = String(d.id);
