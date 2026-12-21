@@ -143744,9 +143744,13 @@ async function runEvents(d6) {
         for (const sid of await listSessions(d6.mesh)) {
           const files = new SessionFiles(d6.mesh, sid, d6.env);
           if (sid === s3.sid || !(await files.isLiveElsewhere() || await files.holds())) continue;
-          if ((await files.load())?.address === session) found2.push(files);
+          if ((await files.load().catch(() => void 0))?.address === session) found2.push(files);
         }
         if (found2.length === 0) throw new RequestError("not_found", `no running session on this device has the address ${sanitizeForDisplay(session)}`);
+        for (const files of found2) {
+          const now = (await readText(files.presencePath).catch(() => void 0))?.trim();
+          if (now === "busy" || now === "busy-mesh") throw new RequestError("busy", `${sanitizeForDisplay(session)} is in a turn`);
+        }
         for (const files of found2) await writeAtomic2(files.presencePath, "busy-mesh", d6.env);
         return { session };
       }

@@ -15,7 +15,7 @@ import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { admitPending, createMesh, issueInvite, joinMesh } from "./admin.ts";
 import { ClientError, MeshSession, type PeerRow } from "./client.ts";
-import { noFollow, openNoFollow, writeAtomic, type FsEnv } from "./fsx.ts";
+import { noFollow, openNoFollow, readText, writeAtomic, type FsEnv } from "./fsx.ts";
 import { History, parseEntry, type HistoryEntry } from "./history.ts";
 import type { Device, Home } from "./home.ts";
 import { Invites, PendingJoins } from "./joins.ts";
@@ -806,10 +806,16 @@ export async function runEvents(d: EventsDeps): Promise<void> {
           const files = new SessionFiles(d.mesh, sid, d.env);
           // Running in another process, or in this one beside the events session (as in an embedding host).
           if (sid === s.sid || !((await files.isLiveElsewhere()) || (await files.holds()))) continue;
-          // One the relay has not given an address yet is not a session a UI can name.
-          if ((await files.load())?.address === session) found.push(files);
+          // One the relay has not given an address yet, or whose state cannot be read, is not a session a UI can name.
+          if ((await files.load().catch(() => undefined))?.address === session) found.push(files);
         }
         if (found.length === 0) throw new RequestError("not_found", `no running session on this device has the address ${sanitizeForDisplay(session)}`);
+        // A session already in a turn (its own, or a mesh turn) is not given another: the UI waits
+        // for its turn end. A turn its agent gives no turn-start hook for cannot be seen here.
+        for (const files of found) {
+          const now = (await readText(files.presencePath).catch(() => undefined))?.trim();
+          if (now === "busy" || now === "busy-mesh") throw new RequestError("busy", `${sanitizeForDisplay(session)} is in a turn`);
+        }
         for (const files of found) await writeAtomic(files.presencePath, "busy-mesh", d.env);
         return { session };
       }

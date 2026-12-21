@@ -301,7 +301,9 @@ function handle(line) {
     }
     case "mesh-turn":
       // The client marks the session `busy-mesh`; here it is only answered.
-      return typeof args.session === "string" ? respond(id, { session: args.session }) : fail(id, "input", "mesh-turn needs session");
+      if (typeof args.session !== "string") return fail(id, "input", "mesh-turn needs session");
+      if (args.session === self) return fail(id, "self", "this events process's own session takes no turns");
+      return sessions.some((s) => s.address === args.session && s.local && s.status !== "offline") ? respond(id, { session: args.session }) : fail(id, "not_found", `no running session on this device has the address ${args.session}`);
     default:
       return fail(id, "input", `unknown op ${op}`);
   }
