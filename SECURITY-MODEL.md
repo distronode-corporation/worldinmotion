@@ -1196,6 +1196,15 @@ what arrived marks it the same way first, through the `wim events` request `mesh
 (docs/events.md), and starts the turn only once that write succeeded; a client without the request
 refuses it, so no turn starts.
 
+The VS Code extension can also start a turn in an idle Antigravity agent panel, behind an
+experimental setting that is off by default (`worldinmotion.experimental.agyWake`,
+packages/vscode/README.md). It sends the same fixed line, only for a message the client delivered
+to that panel's session and that the hook's rule would count (never held or relayed items, an
+untrusted device's, or a paused sender's), in a new conversation, so nothing in the composer goes
+with it. Unlike the hook, it does not mark that turn `busy-mesh`: the extension writes no session
+state, so what the agent sends in a turn it starts is derived only when the agent read something
+that only informs.
+
 The plugin's internal tool (`_internal`: handshake, permission mode, peer rows, routing, the held
 queue, a question to the person, leases) is refused to the model by the plugin's hooks, and by the
 client for any call Claude Code marks as the model's; each call must also carry a random

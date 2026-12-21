@@ -18,7 +18,9 @@
 //                      (that device is already in the snapshot, as when it joined while VS Code
 //                      was closed, beside a trusted one buildbox added); "adder-later" (its row
 //                      comes first without its adder, then with it, then once more unchanged);
-//                      "untrust-later" (as third-snapshot, then the trusted one is untrusted)
+//                      "untrust-later" (as third-snapshot, then the trusted one is untrusted);
+//                      "agy-message" (an Antigravity session in this client's folder joins, and
+//                      a session on this device sends it a message)
 //   WIM_FAKE_TEST      for `test --json` (the self-test): see below
 //   WIM_FAKE_AGENT     an agent variable's name: hello names it, and every decision of the
 //                      person's (approve, refuse, trust, untrust, resume, ci-*) is refused, as the
@@ -374,6 +376,14 @@ function inMesh() {
     const desk = { name: "desk", id: "dev-desk", role: "member", policy: "hold", self: false, added_by: "buildbox", added_by_id: "dev-buildbox" };
     devices.set(desk.name, desk);
     emit("device", desk);
+  }
+  if (scenario === "agy-message") {
+    // An Antigravity panel's session in the same folder as this client, then a message to it from
+    // a session on this device.
+    const agy = { address: "agy@laptop", sid: "s-agy", kind: "antigravity", status: "idle", since: Date.now(), rooms: [], card: { cwd: process.cwd() }, local: true };
+    sessions.push(agy);
+    emit("peer", agy);
+    record({ id: messageId(), dir: "in", session: "agy@laptop", peer: "reviewer@laptop", device: "dev-laptop", kind: "msg", text: "for the agy panel", at: Date.now() });
   }
   if (scenario === "tab-message") record({ id: messageId(), dir: "in", session: "reviewer@laptop", peer: "coder@buildbox", device: "dev-buildbox", kind: "msg", text: "for the tab", at: Date.now() });
 
