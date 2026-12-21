@@ -40,6 +40,11 @@ export type HistoryEntry = {
   /** Written while its sender handled another agent's message (revision 8): information only. */
   derived?: true;
   /**
+   * For `in`: released by the person while its device was not trusted, so it may never start a
+   * turn (releasedFrame, wakeKind). A UI that wakes a session reads it here, as the spool does.
+   */
+  quiet?: true;
+  /**
    * For `in`: addressed to this session by name, not only through a room or `*`. Only such an
    * item gets a `read` receipt (SPEC section 7).
    */

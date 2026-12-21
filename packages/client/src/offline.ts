@@ -93,7 +93,8 @@ class OfflineSession {
     await spool.write({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...(item.ci === undefined ? directOf(item.entry) : {}) });
     this.wrote = true;
     await this.box.markDelivered(item.id);
-    await new History(this.files.historyPath, this.now).append(item.entry);
+    // A quiet item's entry says so, as a live session's does (MeshSession.release).
+    await new History(this.files.historyPath, this.now).append("quiet" in framed && framed.quiet === true ? { ...item.entry, quiet: true } : item.entry);
     await this.box.settle(item.id);
   }
 

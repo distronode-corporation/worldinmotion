@@ -13,8 +13,20 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Added
+
+- `wim events` takes a `mesh-turn` request: it marks a session on this device as in a mesh turn
+  (`busy-mesh`), as `wim hook` does before a wake, so what the agent sends in that turn is marked
+  derived. A local UI that starts a turn for what arrived asks it first and starts the turn only
+  when it succeeded; an older client answers `input`, so no turn starts (#386).
+
 ### Fixed
 
+- A held message the person released while its device was not trusted keeps its `quiet` mark in
+  the session's history and in the `wim events` message event, so a UI that wakes a session never
+  wakes it for one. Breaker rows and events in `wim events` name the receiving session
+  (`session`), and a resume reports each local session it lifted the pause in, so a UI checks a
+  pause only for the session it covers (#387).
 - A reloaded Codex or Antigravity panel takes back the session it had renamed, with its address,
   queue, rooms and leases, when that is the one offline session of its kind renamed from the
   folder's default name in that directory, and its first notice says so. Before, it asked for the
