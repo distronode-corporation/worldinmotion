@@ -827,6 +827,9 @@ How it fits together:
   After each refusal in a row the waker waits twice as long before it tries again (15 seconds,
   30, 60, and so on, at most 15 minutes), and says so in its log once each time the wait grows.
   A turn that starts or new mail for the session ends the wait; a restarted waker starts afresh.
+  The eighth refusal in a row, once the wait reached 15 minutes, trips a breaker: what waits then
+  is not tried again until newer mail arrives for the session or the waker restarts. The log
+  says when it trips and when it resets.
 - **Codex does the reading.** The woken turn runs `wim inbox` and `wim send` in Codex's own shell,
   so `wim` must be on the PATH that shell gets, and Codex's sandbox must let it reach the relay.
 

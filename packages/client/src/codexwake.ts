@@ -52,6 +52,8 @@ export const WAKES_PER_HOUR = 12;
 export const MIN_CODEX: readonly [number, number, number, number] = [0, 179, 0, 1];
 /** The longest a refused wake waits before the next try. */
 export const BACKOFF_MAX_MS = 15 * 60_000;
+/** Refusals in a row after which the items waiting then are not tried again (the eighth, the first after the wait reached BACKOFF_MAX_MS). */
+export const BREAKER_REFUSALS = 8;
 /** In the wim home: while this file exists, nothing is woken. */
 export const KILL_FILE = "codex-panel-wake.off";
 /** In the session directory: the wakes of the last hour. */
@@ -333,7 +335,8 @@ const capped = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
  * memory only, so a restarted waker starts fresh. Each refusal doubles the wait before the next
  * try: POLL_MS, twice that, and so on up to BACKOFF_MAX_MS. A turn that starts, or newer mail
  * for the session, ends it. A wake given back is otherwise tried at every check, and each try
- * marks the session busy-mesh and idle again.
+ * marks the session busy-mesh and idle again. After BREAKER_REFUSALS the breaker trips: what
+ * waits then is not tried again, only newer mail (or a restart) brings another try.
  */
 export class Backoff {
   /** Refusals in a row. */
@@ -344,10 +347,14 @@ export class Backoff {
   until = 0;
   /** The newest item when Codex last refused: anything newer ends the wait. */
   newest = 0;
+  /** The breaker tripped: no try until newer mail. */
+  tripped = false;
 }
 
 /** Why a check does not try while the backoff waits: the same line each time, so it is said once. */
 export const BACKING_OFF = "Codex refused the last wake: waiting before the next try";
+/** Why a check does not try once the breaker tripped. */
+export const TRIPPED = `Codex refused ${BREAKER_REFUSALS} wakes in a row: what waits is not tried again until newer mail for the session arrives or the waker restarts`;
 
 export type PanelWakeOptions = {
   /** The CLI session the panel reads as. */
@@ -397,21 +404,27 @@ function say(o: PanelWakeOptions, line: string): void {
   o.out(`${new Date(o.now()).toISOString()} ${line}`);
 }
 
-/** Codex refused the wake for `newest`: the wait doubles, and a longer one is said. */
+/** Codex refused the wake for `newest`: the wait doubles and is said, or the breaker trips. */
 function refused(o: PanelWakeOptions, newest: number): void {
   const b = o.backoff;
   b.refusals++;
+  b.newest = newest;
+  if (b.refusals >= BREAKER_REFUSALS) {
+    b.tripped = true;
+    say(o, `the breaker for refused wakes trips: ${TRIPPED}`);
+    return;
+  }
   const wait = Math.min(POLL_MS * 2 ** (b.refusals - 1), BACKOFF_MAX_MS);
-  if (wait > b.waitMs) say(o, `Codex refused ${b.refusals} ${b.refusals === 1 ? "wake" : "wakes in a row"}: the next try waits ${wait / 1000} s`);
+  // Every refusal before the breaker's lengthens the wait: the seventh is the first at the cap.
+  say(o, `Codex refused ${b.refusals} ${b.refusals === 1 ? "wake" : "wakes in a row"}: the next try waits ${wait / 1000} s`);
   b.waitMs = wait;
   b.until = o.now() + wait;
-  b.newest = newest;
 }
 
 /** Ends the backoff, and says why. */
 function resetBackoff(o: PanelWakeOptions, why: string): void {
+  say(o, `${o.backoff.tripped ? "the breaker for refused wakes resets" : "the backoff for refused wakes ends"}: ${why}`);
   Object.assign(o.backoff, new Backoff());
-  say(o, `the backoff for refused wakes ends: ${why}`);
 }
 
 /** Why the kill switch stops every wake now, or undefined. */
@@ -464,6 +477,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   if (waiting === undefined) return { why: "nothing waiting that may wake" };
   if (o.backoff.refusals > 0) {
     if (waiting.newest > o.backoff.newest) resetBackoff(o, "new mail for the session");
+    else if (o.backoff.tripped) return { why: TRIPPED };
     else if (o.now() < o.backoff.until) return { why: BACKING_OFF };
   }
   const key = `codex-panel\0${o.name}`;

@@ -16,6 +16,7 @@ import {
   Backoff,
   BACKING_OFF,
   BACKOFF_MAX_MS,
+  BREAKER_REFUSALS,
   check,
   CodexConnection,
   CodexRpcError,
@@ -37,6 +38,7 @@ import {
   privacyProblems,
   runPanelWake,
   threadRows,
+  TRIPPED,
   TURN_MS,
   WAKES_FILE,
   WAKES_PER_HOUR,
@@ -540,7 +542,7 @@ describe("the backoff for refused wakes", () => {
     const said = (): string[] => o.lines.splice(0).map((l) => l.replace(/^\S+ /, ""));
     const starts = (): number => f.methods().filter((m) => m === "turn/start").length;
     const waits: number[] = [];
-    for (let n = 1; n <= 9; n++) {
+    for (let n = 1; n < BREAKER_REFUSALS; n++) {
       expect(await check(o)).toEqual({ why: "the app-server: thread is busy" });
       expect(starts()).toBe(n);
       waits.push(o.backoff.waitMs);
@@ -552,7 +554,7 @@ describe("the backoff for refused wakes", () => {
       expect(await presence(w)).toMatch(MARK);
       t += 1;
     }
-    expect(waits).toEqual([15, 30, 60, 120, 240, 480, 900, 900, 900].map((s) => s * 1000));
+    expect(waits).toEqual([15, 30, 60, 120, 240, 480, 900].map((s) => s * 1000));
     expect(BACKOFF_MAX_MS).toBe(900_000);
     expect(said()).toEqual([
       "Codex refused 1 wake: the next try waits 15 s",
@@ -565,6 +567,24 @@ describe("the backoff for refused wakes", () => {
     ]);
     // The items were given back each time: the ledger holds no wake.
     expect((JSON.parse(await fs.readFile(join(w.files.dir, WAKES_FILE), "utf8")) as { at: number[] }).at).toEqual([]);
+
+    // The eighth refusal, at the cap, trips the breaker: what waits now is never tried again.
+    expect(BREAKER_REFUSALS).toBe(8);
+    expect(await check(o)).toEqual({ why: "the app-server: thread is busy" });
+    expect(said()).toEqual([`the breaker for refused wakes trips: ${TRIPPED}`]);
+    expect(TRIPPED).toBe("Codex refused 8 wakes in a row: what waits is not tried again until newer mail for the session arrives or the waker restarts");
+    t += 30 * 24 * 3600 * 1000;
+    expect(await check(o)).toEqual({ why: TRIPPED });
+    expect(await check(o)).toEqual({ why: TRIPPED });
+    expect(starts()).toBe(BREAKER_REFUSALS);
+    expect(said()).toEqual([]);
+
+    // Newer mail resets it and is tried; a new waker (a restart) would start with none.
+    await item(w);
+    f.turns("t");
+    expect(await check(o)).toMatchObject({ woke: "woke thread a (2 messages, 0 notices waiting); the turn completed" });
+    expect(said()).toEqual(["the breaker for refused wakes resets: new mail for the session"]);
+    expect(o.backoff).toEqual(new Backoff());
   });
 
   it("ends on new mail for the session and on a turn that starts, and a refused resume counts too", async () => {

@@ -1970,7 +1970,8 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   `turn/start` left unanswered may have started one, so it keeps both. Refusals in a row double
   the wait before the next try, from the 15-second check up to 15 minutes, so a Codex that keeps
   refusing is not asked every check; a started turn or newer mail ends the wait, which is kept
-  in memory only. The breaker counted
+  in memory only. The eighth refusal in a row trips a breaker: the items waiting then are not
+  tried again until newer mail arrives or the waker restarts. The breaker counted
   every item when the client spooled it (section 7.3).
 - **The session is the agent's, not the person's.** The waker opens the session for a moment so
   the relay hands over its queue, as `wim inbox` does, but it opens it as one an agent reads: it
