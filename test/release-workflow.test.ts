@@ -40,6 +40,18 @@ describe("release.yml", () => {
     expect(attest).not.toMatch(/build-push-action|imagetools inspect/);
   });
 
+  // v2.1.0 shipped with an empty body: the notes went to `draft` as a job output, which the runner
+  // dropped as possibly holding a secret, while `have_notes` still said true.
+  it("hands the release notes to the draft as an artifact, and refuses an empty body", () => {
+    const guard = release.get("guard")!;
+    const draft = release.get("draft")!;
+    expect(read("release.yml")).not.toMatch(/outputs\.body\b/);
+    expect(guard).toMatch(/upload-artifact@[0-9a-f]{40} # v[\d.]+\n {8}with:\n {10}name: release-notes\n {10}path: notes\/\n {10}if-no-files-found: error/);
+    expect(draft).toMatch(/download-artifact@[0-9a-f]{40} # v[\d.]+\n {8}with:\n {10}name: release-notes\n {10}path: notes\n/);
+    expect(draft).toContain("--notes-file notes/release-notes.md");
+    expect(draft).toContain("Refusing to draft a release with an empty body.");
+  });
+
   it("holds every publish behind the release approval, and nothing but the draft before it", () => {
     // A job's direct needs; `guard` has none.
     const needs = (id: string): string[] => /^ {4}needs: \[?([a-z, -]+?)\]?$/m.exec(release.get(id)!)?.[1]!.split(/, */) ?? [];
