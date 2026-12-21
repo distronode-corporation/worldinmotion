@@ -153487,13 +153487,14 @@ async function reserveWake(files, sessionKey, newest, clock2, env4) {
     }
   }, env4, 2e3).catch((error64) => `cannot record the wake: ${error64.message}`);
 }
-async function release2(files, sessionKey, newest, r6, env4) {
+async function release2(files, sessionKey, newest, r6, clock2, env4) {
   const path2 = join32(files.dir, WAKES_FILE);
   await withLock(`${path2}.lock`, async () => {
-    await withdraw(files, sessionKey, newest, r6.before, env4);
+    await withdraw(files, sessionKey, newest, r6.before, env4).catch(ignore4);
     const wakes = await ledger(files);
     const i6 = wakes.indexOf(r6.at);
-    await writeJson(path2, { v: 1, at: wakes.filter((_, j5) => j5 !== i6) }, env4);
+    await writeJson(path2, { v: 1, at: wakes.filter((_, j5) => j5 !== i6) }, env4).catch(ignore4);
+    await markIdle(files, clock2(), env4).catch(ignore4);
   }, env4, 2e3).catch(ignore4);
 }
 var capped2 = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
@@ -153550,7 +153551,9 @@ async function killSwitch(home2) {
   return await fs22.stat(file2).then(() => true, () => false) ? `${file2} exists (the kill switch)` : void 0;
 }
 async function halted(o3) {
-  return o3.signal.aborted ? STOPPED2 : await killSwitch(o3.home);
+  if (o3.signal.aborted) return STOPPED2;
+  const killed = await killSwitch(o3.home);
+  return killed ?? (o3.signal.aborted ? STOPPED2 : void 0);
 }
 var STOPPED2 = "the waker stopped before the turn started";
 async function check4(o3) {
@@ -153592,10 +153595,7 @@ async function wakeOn(c5, o3) {
   const key3 = `codex-panel\0${o3.name}`;
   const reserved = await reserveWake(files, key3, waiting3.newest, o3.now, o3.fsEnv);
   if (typeof reserved === "string") return { why: reserved };
-  const giveBack = async () => {
-    await release2(files, key3, waiting3.newest, reserved, o3.fsEnv);
-    await markIdle(files, o3.now(), o3.fsEnv).catch(ignore4);
-  };
+  const giveBack = () => release2(files, key3, waiting3.newest, reserved, o3.now, o3.fsEnv);
   let turnId;
   let done;
   const completed = new Promise((resolve7) => done = resolve7);
