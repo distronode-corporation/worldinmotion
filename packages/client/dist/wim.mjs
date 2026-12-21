@@ -36593,20 +36593,20 @@ var require_ms = __commonJS({
     function fmtLong(ms) {
       var msAbs = Math.abs(ms);
       if (msAbs >= d6) {
-        return plural4(ms, msAbs, d6, "day");
+        return plural5(ms, msAbs, d6, "day");
       }
       if (msAbs >= h6) {
-        return plural4(ms, msAbs, h6, "hour");
+        return plural5(ms, msAbs, h6, "hour");
       }
       if (msAbs >= m5) {
-        return plural4(ms, msAbs, m5, "minute");
+        return plural5(ms, msAbs, m5, "minute");
       }
       if (msAbs >= s3) {
-        return plural4(ms, msAbs, s3, "second");
+        return plural5(ms, msAbs, s3, "second");
       }
       return ms + " ms";
     }
-    function plural4(ms, msAbs, n3, name) {
+    function plural5(ms, msAbs, n3, name) {
       var isPlural = msAbs >= n3 * 1.5;
       return Math.round(ms / n3) + " " + name + (isPlural ? "s" : "");
     }
@@ -82536,8 +82536,8 @@ var error43 = () => {
       case "not_multiple_of":
         return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
       case "unrecognized_keys": {
-        const plural4 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural4} inv\xE1lida${plural4}: ${joinValues(issue2.keys, ", ")}`;
+        const plural5 = issue2.keys.length > 1 ? "s" : "";
+        return `Chave${plural5} inv\xE1lida${plural5}: ${joinValues(issue2.keys, ", ")}`;
       }
       case "invalid_key":
         return `Entrada inv\xE1lida n${translateOriginWithArticle(issue2.origin, "definite")}`;
@@ -82681,8 +82681,8 @@ var error44 = () => {
       case "not_multiple_of":
         return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
       case "unrecognized_keys": {
-        const plural4 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural4} inv\xE1lida${plural4}: ${joinValues(issue2.keys, ", ")}`;
+        const plural5 = issue2.keys.length > 1 ? "s" : "";
+        return `Chave${plural5} inv\xE1lida${plural5}: ${joinValues(issue2.keys, ", ")}`;
       }
       case "invalid_key":
         return `Entrada inv\xE1lida n${translateOriginWithArticle(issue2.origin, "definite")}`;
@@ -104860,9 +104860,9 @@ var Breaker = class {
    * reads its peer's messages and the ping-pong rule; a notice wake (`wake`) its peer's wakes only.
    */
   trips(peer, limits, now, wake = false) {
-    const counted = wake ? this.wakes : this.deliveries;
+    const counted2 = wake ? this.wakes : this.deliveries;
     const since = now - HOUR2;
-    const mine = this.recent(counted.get(peer), since).length;
+    const mine = this.recent(counted2.get(peer), since).length;
     if (mine >= limits.perPeerPerHour) return { rule: "peer", count: mine + 1, limit: limits.perPeerPerHour, minutes: 60 };
     const total = this.total(since);
     if (total >= limits.totalPerHour) return { rule: "total", count: total + 1, limit: limits.totalPerHour, minutes: 60 };
@@ -105701,7 +105701,7 @@ function withoutUnsigned(file2, o3, id3) {
   const unsigned = (f7.unsigned ?? []).filter((r6) => r6.id !== id3);
   return { v: 2, rules: f7.rules.filter((r6) => r6.id !== id3), signed: f7.signed, ...unsigned.length === 0 ? {} : { unsigned } };
 }
-var rulesAfterAllow = (counted, others, rule) => counted.length + 1 + others.filter((r6) => ruleKey(r6) !== ruleKey(rule)).length;
+var rulesAfterAllow = (counted2, others, rule) => counted2.length + 1 + others.filter((r6) => ruleKey(r6) !== ruleKey(rule)).length;
 var ruleKey = (r6) => JSON.stringify({ ...r6, id: "", pins: void 0, ...r6.via === "github" && r6.events !== void 0 ? { events: [...new Set(r6.events)].sort() } : {} });
 function ruleRef(flag3, name) {
   if (flag3 === "tag") return `refs/tags/${name}`;
@@ -107146,6 +107146,10 @@ var MeshFiles = class {
   get rosterLock() {
     return join10(this.dir, "roster.lock");
   }
+  /** Serializes the same-project rule's scan for a renamed session (MeshSession.renamedHere). */
+  get renamedLock() {
+    return join10(this.dir, "renamed.lock");
+  }
   sessionDir(sid) {
     return join10(this.sessionsDir, sid);
   }
@@ -107368,6 +107372,7 @@ function parseSessionState(raw) {
     ...typeof s3.leaseUntil === "object" && s3.leaseUntil !== null ? { leaseUntil: s3.leaseUntil } : {},
     ...typeof s3.address === "string" ? { address: s3.address } : {},
     ...isName(s3.asked) ? { asked: s3.asked } : {},
+    ...isName(s3.origin) ? { origin: s3.origin } : {},
     ...Array.isArray(s3.claims) ? { claims: parseClaims(s3.claims) } : {},
     ...typeof s3.cwd === "string" ? { cwd: s3.cwd } : {},
     ...s3.ended === true ? { ended: true } : {}
@@ -109240,8 +109245,20 @@ function reclaimedLine(was, now) {
   return `this session's address is ${now} again, not ${was}: the name it asked for is free now. Give peers ${now}; messages sent to ${was} do not reach this session.`;
 }
 function claimLine2(address, c5) {
-  const n3 = (k5, one2, many) => `${k5} ${k5 === 1 ? one2 : many}`;
-  return `this session took over ${address}, an offline session on this device, with its queue, rooms, history and leases. With it came ${n3(c5.unread, "unread message", "unread messages")}, ${n3(c5.held, "held item", "held items")} and ${n3(c5.leases, "lease", "leases")}. Held items wait for the person on this device to approve or refuse (/wim, the Held view, or wim held list); a claim does not decide them.`;
+  return `this session took over ${address}, an offline session on this device, with its queue, rooms, history and leases. With it came ${counted(c5)}. Held items wait for the person on this device to approve or refuse (/wim, the Held view, or wim held list); a claim does not decide them.`;
+}
+function plural3(k5, one2, many) {
+  return `${k5} ${k5 === 1 ? one2 : many}`;
+}
+function counted(c5) {
+  return `${plural3(c5.unread, "unread message", "unread messages")}, ${plural3(c5.held, "held item", "held items")} and ${plural3(c5.leases, "lease", "leases")}`;
+}
+function resumedLine(address, from, c5) {
+  return `this session's address is ${address}: it asked for ${from} and resumed ${address}, the offline session from this working directory that was renamed from ${from}, with its queue, rooms, history and leases. With it came ${counted(c5)}. Give peers ${address}. Held items wait for the person on this device to approve or refuse (/wim, the Held view, or wim held list).`;
+}
+function strandedLine(address, from, left) {
+  const each = left.map((l4) => `${l4.address} (${plural3(l4.unread, "unread message", "unread messages")} here)`).join(", ");
+  return `this session's address is ${address}, a new session. It asked for ${from}, and ${left.length} offline sessions from this working directory were renamed from ${from}, so it resumed none of them: ${each}. Messages sent to those addresses wait there and do not reach this session. If the person says this session is one of them, call rename with that name and take: true; the person is asked to confirm.`;
 }
 function leaseAnswer(key3) {
   return (f7) => f7.t === "lease" && f7.key === key3 && !(f7.status === "expired" && f7.token !== void 0);
@@ -109488,10 +109505,20 @@ var MeshSession = class _MeshSession extends EventEmitter {
   push;
   /** Whether this session was opened by a claim (`take`): it took over an offline session's address. */
   takenOver = false;
+  /**
+   * The name this session asked for when the same-project rule gave it back a session renamed
+   * from that name (issue #381): it gets the claim notice's counts in resumedLine. Not a claim:
+   * `takenOver` stays false, so the plugin's handshake may still swap in its keyed session.
+   */
+  resumedFrom;
+  /** Offline sessions renamed from the name asked for that the same-project rule left alone, told once (strandedLine). */
+  stranded = [];
   /** Whether the claim notice is written or under way (claimNotice): once, retried at the next `ready` if it failed. */
   claimTold = false;
   /** The claim notice under way, which `stop` waits for, so a one-off command does not exit before it. */
   claimNoticing = Promise.resolve();
+  /** The stranded notice under way (strandedNotice), which `stop` waits for, as for the claim notice. */
+  strandedNoticing = Promise.resolve();
   /** Whether this session was taken over by the same-project rule; its inherited leases are told once (checkLeases). */
   projectTaken = false;
   /** The lease check of the last `ready` (checkLeases), which `stop` waits for. */
@@ -109561,7 +109588,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       }
     }
     const project = state2 === void 0 ? await _MeshSession.sameProject(o3) : void 0;
-    state2 ??= project;
+    state2 ??= project?.state;
     state2 ??= newSessionState(o3.name, o3.kind);
     if (o3.cwd !== void 0) state2 = { ...state2, cwd: o3.cwd };
     const files = new SessionFiles(o3.mesh, state2.sid, o3.env);
@@ -109573,7 +109600,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (o3.sessionKey !== void 0) await keys.remember(o3.sessionKey, state2.sid, state2.resume);
     const session = new _MeshSession(o3, files, state2);
     session.takenOver = claimed !== void 0;
-    session.projectTaken = project !== void 0;
+    session.projectTaken = project?.state !== void 0 && project.renamedFrom === void 0;
+    session.resumedFrom = project?.renamedFrom;
+    session.stranded = project?.stranded ?? [];
     await session.load();
     await session.migrateReplay();
     await session.settleDelivered();
@@ -109586,6 +109615,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * taken back with its sid and resume secret, so the relay hands over its name, queue and rooms
    * by proof. One that holds the name itself comes first; one the relay gave `name-N` asks for
    * `name` again. Sessions from another directory keep their name; this one then gets `name-N`.
+   * Failing that, a session renamed from `name` here may be taken back (renamedHere).
    */
   static async sameProject(o3) {
     if (o3.cwd === void 0) return void 0;
@@ -109597,8 +109627,58 @@ var MeshSession = class _MeshSession extends EventEmitter {
       found2.push({ files, saved });
     }
     found2.sort((a5, b6) => Number(b6.saved.name === o3.name) - Number(a5.saved.name === o3.name));
-    for (const { files, saved } of found2) if (await files.claim()) return { ...saved, name: o3.name, kind: o3.kind };
-    return void 0;
+    for (const { files, saved } of found2) if (await files.claim()) return { state: { ...saved, name: o3.name, kind: o3.kind } };
+    return o3.sessionKey === void 0 ? _MeshSession.renamedHere(o3) : void 0;
+  }
+  /**
+   * A client with no session key (a Codex or Antigravity panel) asks for the folder's default name
+   * again after a reload, so a session it renamed matched nothing and its queue was stranded (issue
+   * #381). Taken back here, keeping its renamed address: an offline session of this kind from this
+   * directory, not ended, whose first name before a rename (`origin`) is the one asked for, if it
+   * is the only one. Any session whose name or `asked` is that name was the first pass's to take.
+   * With two or more, which one this process was is not known: none is taken, and the agent is told
+   * of each (strandedLine). A live session is never a candidate: its lock is not free.
+   *
+   * The scan runs under one lock per mesh: the locks it takes to count candidates look live to a
+   * concurrent scan, so two panels reloading at once would each see one of a pair as the only one.
+   */
+  static async renamedHere(o3) {
+    const matches2 = (s3) => s3?.origin === o3.name && s3.cwd === o3.cwd && s3.kind === o3.kind && s3.ended !== true;
+    return withLock(
+      o3.mesh.renamedLock,
+      async () => {
+        const offline = [];
+        let kept = false;
+        try {
+          for (const sid of (await listSessions(o3.mesh)).reverse()) {
+            const files = new SessionFiles(o3.mesh, sid, o3.env);
+            if (!matches2(await files.load())) continue;
+            if (await files.holds() || !await files.claim()) continue;
+            const saved = await files.load().catch(async (e6) => {
+              await files.release();
+              throw e6;
+            });
+            if (matches2(saved)) offline.push({ files, saved });
+            else await files.release();
+          }
+          if (offline.length === 1) {
+            kept = true;
+            return { state: offline[0].saved, renamedFrom: o3.name };
+          }
+        } finally {
+          if (!kept) for (const f7 of offline) await f7.files.release();
+        }
+        if (offline.length === 0) return void 0;
+        const stranded = [];
+        for (const { files, saved } of offline) {
+          const spool = await Spool.open(files.spoolDir, o3.env, saved.spool);
+          const unread = (await spool.unread()).filter((i6) => i6.kind !== "notice").length;
+          stranded.push({ address: saved.address ?? `${saved.name}@${o3.device.name}`, unread });
+        }
+        return { stranded };
+      },
+      o3.env
+    );
   }
   /**
    * A claim (`--take`, `WIM_TAKE=1`, the `rename` tool's `take`): the session on this device whose
@@ -109778,6 +109858,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.stopped = true;
     await this.readying.catch(ignore);
     await this.claimNoticing;
+    await this.strandedNoticing;
     await this.leaseChecking;
     await this.carding;
     clearInterval(this.ticker);
@@ -109821,8 +109902,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const was = this.state.address ?? `${this.state.name}@${this.device.name}`;
     const asked = this.state.asked ?? this.state.name;
     await this.save({ name: ready.name, asked, address, cursor: Math.max(this.state.cursor, ready.cursor) });
+    if (this.stranded.length > 0) this.strandedNotice();
     if (address !== was) this.noticeLater(this.address, ready.name === asked ? reclaimedLine(was, address) : renamedLine(was, address));
-    if (this.takenOver && !this.claimTold) this.claimNotice(link3);
+    if ((this.takenOver || this.resumedFrom !== void 0) && !this.claimTold) this.claimNotice(link3);
     this.checkLeases(link3);
     this.peers.clear();
     for (const p4 of ready.peers) this.peers.set(p4.address, p4);
@@ -109867,8 +109949,22 @@ var MeshSession = class _MeshSession extends EventEmitter {
     }
   }
   /**
-   * Writes the claim notice once (claimLine). The relay sends what it queued for the session right
-   * after `ready` and answers a later request only after that, so once the lease list is in, every
+   * Writes the stranded notice once (strandedLine); one not in the spool is tried again at the next
+   * `ready`. One the spool took is not, whatever failed after it, or a reconnect told it twice.
+   */
+  strandedNotice() {
+    const left = this.stranded;
+    this.stranded = [];
+    let written2 = false;
+    const wrote = async () => void (written2 = true);
+    this.strandedNoticing = this.notice(this.address, strandedLine(this.address, this.o.name, left), void 0, void 0, false, wrote).catch((e6) => {
+      if (!written2) this.stranded = left;
+      this.log(`wim: notice: ${e6.message}`);
+    });
+  }
+  /**
+   * Writes the claim notice once (claimLine, or resumedLine for a renamed session taken back). The
+   * relay sends what it queued for the session right after `ready` and answers a later request only after that, so once the lease list is in, every
    * queued message is on the inbound queue; the count is taken when those are spooled.
    */
   claimNotice(link3) {
@@ -109878,7 +109974,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
       const unread = (await this.spool.unread()).filter((i6) => i6.kind !== "notice").length;
       const held2 = await this.held.count();
       const leases = f7.leases.filter((l4) => l4.holder === this.address).length;
-      await this.notice(this.address, claimLine2(this.address, { unread, held: held2, leases }));
+      const c5 = { unread, held: held2, leases };
+      await this.notice(this.address, this.resumedFrom === void 0 ? claimLine2(this.address, c5) : resumedLine(this.address, this.resumedFrom, c5));
     }).catch((e6) => {
       this.claimTold = false;
       this.log(`wim: claim notice not written: ${e6.message}`);
@@ -110840,13 +110937,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /**
    * A notice for the agent or the person, written to the spool like any item. `forPerson`: only
-   * the person can act on it (restart this session).
+   * the person can act on it (restart this session). `afterWrite`: as for deliver.
    */
-  async notice(from, line, held2, heldBy, forPerson = false) {
+  async notice(from, line, held2, heldBy, forPerson = false, afterWrite) {
     const item = { kind: "notice", from, device: "", id: ulid3(this.now()), at: this.now(), rendered: noticeText(line), quiet: true };
     await this.deliver(
       { ...item, ...held2 === void 0 ? {} : { held: held2 }, ...heldBy === void 0 ? {} : { heldBy }, ...forPerson ? { forPerson: true } : {} },
-      void 0
+      void 0,
+      afterWrite
     );
   }
   /**
@@ -111964,7 +112062,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const want = `${name}@${me.name}`;
     const answer = await link3.request({ t: "rename", name }, (f7) => f7.t === "peer" && f7.peer.address === want || errorFor("rename")(f7), this.answerMs);
     if (answer.t === "error") throw relayRefusal("rename refused", answer);
-    await this.save({ name, asked: name, address: want });
+    await this.save({ name, asked: name, address: want, origin: this.state.origin ?? this.state.asked });
     return want;
   }
   /**
@@ -145792,10 +145890,10 @@ function wakeKind(i6, config2, paused) {
   if (typeof device !== "string" || device === "" || !isTrusted(config2, device) || paused.has(device)) return void 0;
   return i6.kind === "notice" ? "notice" : "message";
 }
-var plural3 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
+var plural4 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
 function wakeText(messages, notices = 0) {
-  const m5 = plural3(messages, "message from another AI session", "messages from other AI sessions");
-  const n3 = plural3(notices, "notice this session asked for", "notices this session asked for");
+  const m5 = plural4(messages, "message from another AI session", "messages from other AI sessions");
+  const n3 = plural4(notices, "notice this session asked for", "notices this session asked for");
   const what = notices === 0 ? m5 : messages === 0 ? n3 : `${m5} and ${n3}`;
   const one2 = messages + notices === 1;
   return `${what} ${one2 ? "is" : "are"} waiting in worldinmotion. Call the worldinmotion inbox tool to read ${one2 ? "it" : "them"}.`;
@@ -146489,7 +146587,8 @@ var WimMcp = class {
       case "inbox": {
         const items = await s3.inbox(a5.peek === true);
         s3.readByAgent(items.filter((i6) => i6.direct === true).map((i6) => i6.id));
-        return text(items.length === 0 ? "No unread items." : items.map(itemText).join("\n\n"));
+        const self2 = s3.state.address === void 0 ? `${s3.address} (not confirmed: this session has not reached the relay yet, which may give it another name)` : s3.address;
+        return text(items.length === 0 ? `No unread items for ${self2}.` : [`Unread items for ${self2}:`, ...items.map(itemText)].join("\n\n"));
       }
       case "wait": {
         const seconds3 = a5.timeout_s ?? WAIT_DEFAULT_S;
@@ -149625,7 +149724,7 @@ async function readBody3(req, max) {
   }
   return size > max ? void 0 : Buffer.concat(chunks).toString("utf8");
 }
-function checkBody(body2, o3, counted) {
+function checkBody(body2, o3, counted2) {
   let parsed2;
   try {
     parsed2 = JSON.parse(body2);
@@ -149634,7 +149733,7 @@ function checkBody(body2, o3, counted) {
   }
   const b6 = parsed2;
   if (typeof b6 !== "object" || b6 === null || typeof b6.model !== "string" || !o3.models.includes(b6.model)) return "this job may not use that model";
-  if (counted && (typeof b6.max_tokens !== "number" || b6.max_tokens > o3.maxTokens)) return `max_tokens must be at most ${o3.maxTokens}`;
+  if (counted2 && (typeof b6.max_tokens !== "number" || b6.max_tokens > o3.maxTokens)) return `max_tokens must be at most ${o3.maxTokens}`;
   return void 0;
 }
 async function startProxy(o3) {
