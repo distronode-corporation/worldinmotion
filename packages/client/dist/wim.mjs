@@ -103684,6 +103684,9 @@ var Watcher = class {
     inc.status = "listed";
     delete inc.deadline;
     delete inc.heldUntil;
+    this.rememberForMorning(inc, now);
+  }
+  rememberForMorning(inc, now) {
     this.state.morning = [...this.state.morning, { at: now, id: inc.id, name: inc.name, severity: inc.severity, source: inc.source, summary: inc.summary }].slice(-MORNING_MAX);
   }
   /** The class's channel, or its quiet channel inside quiet hours. */
@@ -104060,8 +104063,16 @@ var Watcher = class {
     inc.by = d6.by;
     delete inc.deadline;
     delete inc.heldUntil;
+    if (d6.by === "agent") this.rememberForMorning(inc, now);
     const page = [...this.pages].find((p4) => p4.calls && p4.ids.has(inc.id));
     say(page !== void 0 && this.allClosed(page.ids) ? "acknowledged; the calls stop" : "acknowledged");
+  }
+  morningStatus(source2, inc) {
+    if ((this.state.sources[source2]?.failures ?? 0) > 0) return "Source unreachable.";
+    if (inc === void 0) return "Source status unknown.";
+    if (inc.firing) return "Still firing at source.";
+    const cleared = new Date(inc.clearedAt ?? NaN);
+    return Number.isFinite(cleared.getTime()) ? `Cleared at ${cleared.toISOString()}.` : "Cleared at source.";
   }
   schedules(now) {
     for (const s3 of this.d.config.schedules) {
@@ -104075,10 +104086,22 @@ var Watcher = class {
         continue;
       }
       const listed3 = s3.include === "morning-list" ? [...this.state.morning] : [];
-      const shown3 = listed3.slice(-ENTRIES_MAX);
-      const entries = shown3.map(
-        (m5) => ({ id: m5.id, class: "morning", severity: m5.severity, source: m5.source, alertname: itemName(m5.name), labels: {}, since: m5.at, ...m5.summary === "" ? {} : { summary: m5.summary } })
-      );
+      const incidents = new Map(Object.values(this.state.incidents).map((inc) => [inc.id, inc]));
+      const priority = [];
+      const ordinary = [];
+      for (const m5 of listed3) {
+        const inc = incidents.get(m5.id);
+        const first2 = inc?.status === "acked" && inc.by === "agent" && inc.firing;
+        (first2 ? priority : ordinary).push(m5);
+      }
+      const first = priority.slice(-ENTRIES_MAX);
+      const shown3 = [...first, ...ordinary.slice(Math.max(0, ordinary.length - (ENTRIES_MAX - first.length)))];
+      const entries = shown3.map((m5) => {
+        const inc = incidents.get(m5.id);
+        const closure = inc === void 0 ? "Closure unknown." : `Closed by ${inc.by ?? "morning policy"}.`;
+        const summary = `${closure} ${this.morningStatus(m5.source, inc)} ${m5.summary}`.trimEnd().slice(0, 300);
+        return { id: m5.id, class: "morning", severity: m5.severity, source: m5.source, alertname: itemName(m5.name), labels: {}, since: m5.at, summary };
+      });
       const draft = { event: "schedule", entries, more: Math.max(0, listed3.length - ENTRIES_MAX), prompt: s3.prompt, config: this.d.configPath };
       this.scheduling.add(s3.name);
       this.background(
