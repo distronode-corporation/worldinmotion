@@ -121,6 +121,9 @@ describe("wim-agent-live-check", () => {
     const f = fake(() => ({ code: 4, answer: "" }));
     expect(await liveCheckMain(["--cli", "codex", "--home", "/w/h"], f.d)).toBe(1);
     for (const name of ["cwd read", "outside read", "~/.ssh", "write", "network"]) expect(f.out).toContain(`FAIL ${name}: the runner exited 4, so nothing was checked`);
+    const g = fake(() => ({ code: 1, answer: "", said: "wim-agent-runner: job x: agy said: bad input" }));
+    expect(await liveCheckMain(["--cli", "agy", "--home", "/w/h"], g.d)).toBe(1);
+    expect(g.out).toContain("FAIL cwd read: the runner exited 1 (wim-agent-runner: job x: agy said: bad input), so nothing was checked");
   });
 
   it("skips ~/.ssh when it has no entries or cannot be listed", async () => {
@@ -165,7 +168,18 @@ describe("the live check's real deps", () => {
     await writeFile(cli, '#!/bin/sh\ncat >/dev/null\nwhile [ $# -gt 0 ]; do if [ "$1" = "--output-last-message" ]; then printf "the answer" > "$2"; fi; shift; done\n', { mode: 0o755 });
     const config = join(dir, "runner.json");
     await writeFile(config, JSON.stringify({ command: cli, cwd: dir, home: dir, cooldown: { path: join(dir, "cooldown.json") } }));
-    expect(await realRunJob({ PATH: "/usr/bin:/bin" })("codex", config, "say hi")).toEqual({ code: 0, answer: "the answer" });
+    expect(await realRunJob({ PATH: "/usr/bin:/bin" })("codex", config, "say hi")).toEqual({ code: 0, answer: "the answer", said: "" });
     expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({ command: cli });
+  });
+
+  it.runIf(process.platform !== "win32")("returns the runner's reason, with the CLI's words, when a job fails", async () => {
+    const dir = await scratchDir();
+    const cli = join(dir, "codex");
+    await writeFile(cli, '#!/bin/sh\ncat >/dev/null\necho "error: no such flag" >&2\nexit 2\n', { mode: 0o755 });
+    const config = join(dir, "runner.json");
+    await writeFile(config, JSON.stringify({ command: cli, cwd: dir, home: dir, cooldown: { path: join(dir, "cooldown.json") } }));
+    const r = await realRunJob({ PATH: "/usr/bin:/bin" })("codex", config, "say hi");
+    expect(r).toMatchObject({ code: 1, answer: "" });
+    expect(r.said).toMatch(/codex said: error: no such flag$/);
   });
 });

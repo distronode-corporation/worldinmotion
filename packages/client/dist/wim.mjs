@@ -150511,7 +150511,7 @@ async function runnerMain(argv, io) {
 import { spawn as nodeSpawn6 } from "node:child_process";
 import { readFile as fsReadFile4, mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute as isAbsolute6, join as join28 } from "node:path";
+import { isAbsolute as isAbsolute6, posix as posix5 } from "node:path";
 
 // ../agent/src/cooldown.ts
 import { mkdir as mkdir5, readFile as readFile9, rename as rename5, writeFile as writeFile6 } from "node:fs/promises";
@@ -150560,6 +150560,7 @@ var Cooldown = class {
 };
 
 // ../agent/src/cli-runner.ts
+var { join: join28 } = posix5;
 var CLI_NAMES = ["codex", "agy"];
 var WORLDINMOTION_MCP_SERVER = "worldinmotion";
 var AGENT_MARKERS = [
@@ -150736,6 +150737,17 @@ function agyArgs(config2) {
   ];
 }
 var QUOTA_PATTERN = /quota|rate[ _-]?limit|usage limit|too many requests|resource[ _]?exhausted|\b429\b|credits? (?:exhausted|depleted|exceeded)|insufficient[ _]credits/i;
+function agyInput(prompt) {
+  return `${JSON.stringify({ event: "user", message: { content: prompt } })}
+`;
+}
+var DIAGNOSTIC_TAIL_CHARS = 400;
+function diagnosticTail(output2, prompt) {
+  let text2 = output2;
+  if (prompt !== "") text2 = text2.split(prompt).join("[task]");
+  text2 = text2.replace(/[A-Za-z0-9_\-+/=.]{20,}/g, "[redacted]").replace(/\s+/g, " ").trim();
+  return text2.length > DIAGNOSTIC_TAIL_CHARS ? `...${text2.slice(-DIAGNOSTIC_TAIL_CHARS)}` : text2;
+}
 function agyResult(stdout) {
   let last;
   for (const line of stdout.split("\n")) {
@@ -150940,8 +150952,7 @@ async function cliRunnerMain(argv, io) {
     quotaText = `${ran.stderr}
 ${ran.stdout}`;
   } else {
-    ran = await runCli(io, config2.command, agyArgs(config2), config2.cwd, env4, `${JSON.stringify({ prompt })}
-`, timeoutMs, graceMs);
+    ran = await runCli(io, config2.command, agyArgs(config2), config2.cwd, env4, agyInput(prompt), timeoutMs, graceMs);
     const result = agyResult(ran.stdout);
     answer = ran.code === 0 && result.status === "ok" ? result.answer : void 0;
     quotaText = `${result.status === "error" ? result.error : ""}
@@ -150967,6 +150978,11 @@ ${ran.stderr}`;
     return RUNNER_EXIT.busy;
   }
   io.stderr(`${name}: job ${req.id}: ${cli} failed (exit ${ran.code})`);
+  if (argv.includes("--diagnose")) {
+    const tail = diagnosticTail(`${ran.stderr}
+${cli === "agy" ? ran.stdout : ""}`, prompt);
+    if (tail !== "") io.stderr(`${name}: job ${req.id}: ${cli} said: ${tail}`);
+  }
   return 1;
 }
 
@@ -151010,7 +151026,7 @@ import { userInfo } from "node:os";
 import { delimiter, dirname as dirname18, isAbsolute as isAbsolute7, join as join30, resolve as resolve4 } from "node:path";
 
 // src/agentinstall.ts
-import { posix as posix5 } from "node:path";
+import { posix as posix6 } from "node:path";
 var WORKER_NAMES = { codex: "codex-worker", agy: "agy-worker" };
 var WORKER_DAILY_JOBS = { codex: 20, agy: 10 };
 var WORKER_PER_SENDER_PER_HOUR = 6;
@@ -151019,16 +151035,16 @@ var RUNNER_GRACE_S = 10;
 var WORKER_TIMEOUT_S = RUNNER_TIMEOUT_S + RUNNER_GRACE_S + 50;
 var WORKER_SERVICE_MARK = "wim-agent-worker-service v1";
 function workerLayout(wimHome, name) {
-  const dir = posix5.join(wimHome, "agents", name);
-  const cliHome = posix5.join(dir, "cli-home");
+  const dir = posix6.join(wimHome, "agents", name);
+  const cliHome = posix6.join(dir, "cli-home");
   return {
     dir,
-    worker: posix5.join(dir, "worker.json"),
-    runner: posix5.join(dir, "runner.json"),
+    worker: posix6.join(dir, "worker.json"),
+    runner: posix6.join(dir, "runner.json"),
     cliHome,
-    readme: posix5.join(cliHome, "README.txt"),
-    ledger: posix5.join(dir, "state", "ledger.json"),
-    cooldown: posix5.join(dir, "state", "cooldown.json")
+    readme: posix6.join(cliHome, "README.txt"),
+    ledger: posix6.join(dir, "state", "ledger.json"),
+    cooldown: posix6.join(dir, "state", "cooldown.json")
   };
 }
 function serviceNames(name) {
@@ -151058,7 +151074,7 @@ function serviceArgv(spec, at) {
   return [spec.launch.node, spec.launch.script, "agent", "serve", at.worker, "--as", spec.name];
 }
 function serviceEnv(spec) {
-  const dirs = [posix5.dirname(spec.cliPath), posix5.dirname(spec.launch.node), "/usr/local/bin", "/usr/bin", "/bin"];
+  const dirs = [posix6.dirname(spec.cliPath), posix6.dirname(spec.launch.node), "/usr/local/bin", "/usr/bin", "/bin"];
   return { WIM_HOME: spec.wimHome, PATH: [...new Set(dirs)].join(":") };
 }
 var xml4 = (s3) => s3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -151115,12 +151131,12 @@ function workerPlist(spec, argv, env4, log3) {
 }
 function serviceWhere(platform2, userHome, name) {
   const n3 = serviceNames(name);
-  if (platform2 === "darwin") return { where: posix5.join(userHome, "Library", "LaunchAgents", `${n3.label}.plist`), log: posix5.join(userHome, "Library", "Logs", `wim-agent-${name}.log`) };
-  return { where: posix5.join(userHome, ".config", "systemd", "user", n3.unit), log: `journalctl --user -u ${n3.unit}` };
+  if (platform2 === "darwin") return { where: posix6.join(userHome, "Library", "LaunchAgents", `${n3.label}.plist`), log: posix6.join(userHome, "Library", "Logs", `wim-agent-${name}.log`) };
+  return { where: posix6.join(userHome, ".config", "systemd", "user", n3.unit), log: `journalctl --user -u ${n3.unit}` };
 }
 function signInLines(cli, cliHome) {
   if (cli === "codex") {
-    const codexHome2 = posix5.join(cliHome, ".codex");
+    const codexHome2 = posix6.join(cliHome, ".codex");
     return [
       `Sign Codex in for this worker, in your own terminal (the worker runs codex with CODEX_HOME=${codexHome2}):`,
       `  env CODEX_HOME=${codexHome2} codex login --device-auth      (ChatGPT sign-in by device code; turn it on first in the ChatGPT account's security settings)`,
@@ -151249,7 +151265,7 @@ async function workerChecks(cli, name, wimHome, platform2, userHome, uid, system
       out.push(v.code === 0 && version2 !== "" ? { ok: true, line: `ok      ${cli} ${version2} (${runner.command})` } : { ok: false, line: `PROBLEM ${runner.command} --version: ${said2(v)}` });
     }
     const home2 = runner.home ?? userHome;
-    const env4 = cli === "codex" ? { HOME: home2, CODEX_HOME: posix5.join(home2, ".codex") } : { HOME: home2 };
+    const env4 = cli === "codex" ? { HOME: home2, CODEX_HOME: posix6.join(home2, ".codex") } : { HOME: home2 };
     let clean3 = true;
     for (const g5 of guards(cli, runner, env4)) {
       const text2 = await deps.sys.read(g5.path).catch((error64) => `\0${error64.code ?? "error"}`);
@@ -151265,7 +151281,7 @@ async function workerChecks(cli, name, wimHome, platform2, userHome, uid, system
         out.push({ ok: false, line: `PROBLEM ${g5.path}: ${problem2}; the runner will not start ${cli} until it is gone` });
       }
     }
-    if (clean3) out.push({ ok: true, line: `ok      no MCP server or hook for ${cli} in ${home2}${cli === "agy" ? ` or ${posix5.join(runner.cwd, ".agents")}` : ""}` });
+    if (clean3) out.push({ ok: true, line: `ok      no MCP server or hook for ${cli} in ${home2}${cli === "agy" ? ` or ${posix6.join(runner.cwd, ".agents")}` : ""}` });
   }
   const found2 = await inspectWorker(platform2, userHome, name, uid, systemctl, deps.sys);
   const { where } = serviceWhere(platform2, userHome, name);

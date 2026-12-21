@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_MARKERS,
   agyArgs,
+  agyInput,
   agyResult,
   agySettings,
   anyHooks,
@@ -21,6 +22,7 @@ import {
   cliRunnerMain,
   codexArgs,
   codexPermissions,
+  diagnosticTail,
   CODEX_PROFILE,
   CODEX_READ_ROOTS,
   DEFAULT_CLI_ENV,
@@ -106,7 +108,7 @@ async function setup(cli: CliName, over: Record<string, unknown> = {}, opts: { a
       return child as unknown as ChildProcess;
     },
   });
-  const run = (signal?: AbortSignal) => cliRunnerMain(["--cli", cli, "--config", cfgPath], io(signal));
+  const run = (signal?: AbortSignal, extra: string[] = []) => cliRunnerMain(["--cli", cli, "--config", cfgPath, ...extra], io(signal));
   return { dir, home, cwd, cfgPath, out, err, spawns, kills, run, io, clock: c };
 }
 
@@ -260,6 +262,19 @@ describe("what each CLI is started with", () => {
   });
 });
 
+describe("agyInput and diagnosticTail", () => {
+  it("sends agy one user event per line", () => {
+    expect(agyInput("hi")).toBe('{"event":"user","message":{"content":"hi"}}\n');
+  });
+
+  it("keeps the last 400 characters, and masks nothing for an empty task", () => {
+    const tail = diagnosticTail(`${"word ".repeat(200)}end`, "");
+    expect(tail.startsWith("...")).toBe(true);
+    expect(tail.length).toBe(403);
+    expect(tail.endsWith("word end")).toBe(true);
+  });
+});
+
 describe("agyResult", () => {
   it("takes the result event's reply, and says why one is not a reply", () => {
     const lines = (ev: unknown) => `not json\nnull\n{"type":"init"}\n{"type":"step_update","text":"a tool log"}\n${JSON.stringify(ev)}\n`;
@@ -328,6 +343,19 @@ describe("cliRunnerMain with codex", () => {
     expect(u.err.at(-1)).toBe("wim-agent-runner: job m1: codex failed (exit 2)");
   });
 
+  it("with --diagnose, ends a failure with the CLI's stderr, the task and credentials masked", async () => {
+    let task = "";
+    const t = await setup("codex", {}, { act: ({ input, child }) => void ((task = input), child.exit(2, "", `error: bad flag; task was ${input}; key sk-abcdefghijklmnopqrstuvwxyz0123`)) });
+    expect(await t.run(undefined, ["--diagnose"])).toBe(1);
+    expect(t.err.at(-2)).toBe("wim-agent-runner: job m1: codex failed (exit 2)");
+    expect(t.err.at(-1)).toBe("wim-agent-runner: job m1: codex said: error: bad flag; task was [task]; key [redacted]");
+    expect(t.err.join("\n")).not.toContain(task.trim());
+    // Nothing said, nothing added.
+    const quiet = await setup("codex", {}, { act: ({ child }) => child.exit(2) });
+    expect(await quiet.run(undefined, ["--diagnose"])).toBe(1);
+    expect(quiet.err.at(-1)).toBe("wim-agent-runner: job m1: codex failed (exit 2)");
+  });
+
   it("on a quota error exits busy and starts a cooldown; the next job is refused without starting codex", async () => {
     const t = await setup("codex", { cooldown: { minutes: 20 } }, { act: ({ child }) => child.exit(1, "", "ERROR: You've hit your usage limit. Try again later.") });
     expect(await t.run()).toBe(RUNNER_EXIT.busy);
@@ -388,7 +416,7 @@ describe("cliRunnerMain with agy", () => {
     expect(await t.run()).toBe(RUNNER_EXIT.ok);
     expect(t.out).toEqual(["the answer"]);
     const s = t.spawns[0]!;
-    expect(JSON.parse(s.input)).toEqual({ prompt: cliPrompt("agy", req) });
+    expect(JSON.parse(s.input)).toEqual({ event: "user", message: { content: cliPrompt("agy", req) } });
     expect(s.input.endsWith("\n")).toBe(true);
     expect(s.args).toEqual(agyArgs(loadCliConfig("agy", { cwd: t.cwd, cooldown: { path: "/x" } })));
     expect(s.options.env).toEqual({ PATH: "/bin", HOME: "/nonexistent-home", GOOGLE_CLOUD_PROJECT: "p" });
@@ -430,6 +458,12 @@ describe("cliRunnerMain with agy", () => {
     expect(quota.err.at(-1)).toContain("agy is cooling down after a quota or rate limit, 60 min left");
     const stderrQuota = await setup("agy", {}, { act: ({ child }) => child.exit(1, "", "429 Too Many Requests") });
     expect(await stderrQuota.run()).toBe(RUNNER_EXIT.busy);
+  });
+
+  it("with --diagnose, a failure shows agy's stdout too, where its input errors go", async () => {
+    const t = await setup("agy", {}, { act: ({ child }) => child.exit(1, `${JSON.stringify({ type: "error", message: 'stream input message is missing the "event" field' })}\n`) });
+    expect(await t.run(undefined, ["--diagnose"])).toBe(1);
+    expect(t.err.at(-1)).toContain('agy said: {"type":"error","message":"stream input message is missing the \\"event\\" field"}');
   });
 
   it("keeps reading past its buffer so a chatty CLI never blocks", async () => {
@@ -567,7 +601,8 @@ describe("arguments, config and request", () => {
 });
 
 describe("with the real process layer", () => {
-  it("runs a local stub as codex through the default spawn, files and clock", async () => {
+  // A shebang stub and a process-group kill: POSIX only, like the runner (see vitest.config.ts).
+  it.runIf(process.platform !== "win32")("runs a local stub as codex through the default spawn, files and clock", async () => {
     const dir = await scratchDir();
     const stub = join(dir, "codex-stub.mjs");
     // Writes its stdin, reversed, as the last message: no network, no model.
