@@ -12,10 +12,13 @@ export const MIN_TOKEN_LENGTH = 16;
  * never logged or echoed: errors name the variable, not its value.
  */
 export function readToken(env: Record<string, string | undefined>, name: string): string {
-  const value = env[name];
+  const value = Object.hasOwn(env, name) ? env[name] : undefined;
   if (value === undefined || value === "") throw new Error(`environment variable ${name} is not set`);
   if (value.length < MIN_TOKEN_LENGTH) {
     throw new Error(`environment variable ${name} must hold at least ${MIN_TOKEN_LENGTH} characters`);
+  }
+  if (/[^\x21-\x7e]/.test(value)) {
+    throw new Error(`environment variable ${name} must contain only printable ASCII characters with no spaces`);
   }
   return value;
 }

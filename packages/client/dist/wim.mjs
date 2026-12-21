@@ -93344,10 +93344,13 @@ function textOf(parts) {
 import { createHash, timingSafeEqual } from "node:crypto";
 var MIN_TOKEN_LENGTH = 16;
 function readToken(env4, name) {
-  const value3 = env4[name];
+  const value3 = Object.hasOwn(env4, name) ? env4[name] : void 0;
   if (value3 === void 0 || value3 === "") throw new Error(`environment variable ${name} is not set`);
   if (value3.length < MIN_TOKEN_LENGTH) {
     throw new Error(`environment variable ${name} must hold at least ${MIN_TOKEN_LENGTH} characters`);
+  }
+  if (/[^\x21-\x7e]/.test(value3)) {
+    throw new Error(`environment variable ${name} must contain only printable ASCII characters with no spaces`);
   }
   return value3;
 }
