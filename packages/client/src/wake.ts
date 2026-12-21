@@ -101,7 +101,7 @@ export async function announce(files: SessionFiles, sessionKey: string, newest: 
   const id = entryId(sessionKey);
   return withLock(`${path}.lock`, async () => {
     const kept: Announced = {};
-    const rows = Object.entries((await announcedEntries(path)) ?? {}) as [string, Partial<{ cursor: number; at: number }> | null][];
+    const rows = Object.entries((await announcedEntries(path)) ?? {}) as [string, Partial<{ cursor: number; at: number }>][];
     for (const [k, e] of rows) if (Number.isSafeInteger(e?.cursor) && Number.isSafeInteger(e?.at) && now - e.at! < ANNOUNCED_TTL_MS) kept[k] = { cursor: e.cursor!, at: e.at! };
     if (newest <= (kept[id]?.cursor ?? 0)) return NOTHING_NEW;
     const unmarked = await writeAtomic(files.presencePath, "busy-mesh", env).then(
