@@ -11,7 +11,8 @@ Part of the worldinmotion [documentation](../../docs/README.md).
   itself, or leave it to the runner so the worker's OS user never holds it.
 - **An optional profile prefix** (`a: ...`, `b: ...`) picks one of a configured set of accounts or
   settings.
-- **One job at a time**, through a runner: any program that reads one JSON request on stdin and
+- **One job at a time**, with one waiting task per allowed device (in memory: a worker that stops
+  tells each waiting sender so), through a runner: any program that reads one JSON request on stdin and
   prints the answer (see [The runner contract](#the-runner-contract)). The package ships the
   built-in Claude Agent SDK runner, with read-only tools by default, and read-only runners for
   Codex CLI and Antigravity CLI (see [The CLI runners](#the-cli-runners-codex-and-agy)).
@@ -134,7 +135,11 @@ worker whose runner cannot change anything (the CLI runners below, or the built-
 | over `maxTaskChars` | `declined: the task is over N characters` (`declined`) |
 | wrong code or profile, or the runner exits 3 | `not accepted` (`declined`), or nothing with `silent` |
 | no task after the code and prefix | `declined: the message holds no task` (`declined`) |
-| over the hourly limit, another job running, or the runner exits 4 | `busy: ...` (`declined`) |
+| another job is running | nothing yet: the task waits and starts when that job ends, one waiting task per device |
+| another job is running and a task from this device already waits | `busy: a job is running and another task from this device already waits ...` (`declined`) |
+| over the hourly limit | `busy: this device sent too many messages this hour; send this again in N min` (`declined`) |
+| the runner exits 4: a job from elsewhere, or its CLI's usage limit | `busy: the runner took no job ...` (`declined`) |
+| the worker stops while the task waits | `declined: the worker stopped before this job started ...` (`declined`) |
 | the daily cap reached | `declined: today's job limit is reached` (`declined`) |
 | the answer | the runner's stdout (`done`), cut at 64 KiB with a note |
 | timeout, or the runner exits 5 | `the job timed out` (`timeout`) |

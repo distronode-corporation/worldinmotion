@@ -64,11 +64,13 @@ export function botIO(s: MeshSession): BotIO {
  */
 export function workerIO(s: MeshSession, trusted: (device: string) => Promise<boolean>): WorkerIO {
   const joined = new Set<string>();
+  const trustedNow = (device: string): Promise<boolean> => trusted(device).catch(() => false);
   return {
+    trusted: trustedNow,
     onItem(cb: (item: WorkerItem) => void): void {
       onInbound(s, (m) => {
         void (async () => {
-          const ok = m.device === undefined ? false : await trusted(m.device).catch(() => false);
+          const ok = m.device === undefined ? false : await trustedNow(m.device);
           cb({
             kind: m.kind,
             id: m.id,

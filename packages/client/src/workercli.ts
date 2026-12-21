@@ -268,9 +268,10 @@ async function serve(c: WorkerCli, path: string): Promise<number> {
   s.start();
   try {
     await s.ready(15_000);
-    await runWorker(config, workerIO(s, async (device) => isTrusted(await files.loadConfig(), device)), { log: c.err, now: c.now, env: c.env });
+    const worker = await runWorker(config, workerIO(s, async (device) => isTrusted(await files.loadConfig(), device)), { log: c.err, now: c.now, env: c.env });
     c.out(`worker running as ${s.address} (Ctrl-C to stop).`);
     await c.untilStopped();
+    await worker.stop();
     return 0;
   } finally {
     await s.stop();

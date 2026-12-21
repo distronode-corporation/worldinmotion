@@ -35,6 +35,11 @@ export class RateLimit {
     this.seen.set(key, times);
     return true;
   }
+
+  /** Milliseconds until a key `take` just refused has an attempt again. */
+  retryIn(key: string): number {
+    return this.seen.get(key)![0]! + HOUR_MS - this.now();
+  }
 }
 
 /** `YYYY-MM-DD` in UTC. */

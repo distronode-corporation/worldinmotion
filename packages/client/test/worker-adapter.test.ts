@@ -64,6 +64,11 @@ describe("workerIO", () => {
     ]);
   });
 
+  it("answers whether a device is trusted now; a lookup that fails says no", async () => {
+    const io = workerIO(fakeSession().s, async (d) => (d === "broken" ? Promise.reject(new Error("mesh.json unreadable")) : d === "dev-ok"));
+    expect([await io.trusted("dev-ok"), await io.trusted("dev-other"), await io.trusted("broken")]).toEqual([true, false, false]);
+  });
+
   it("replies and room copies are always relayed; the room is joined once", async () => {
     const f = fakeSession();
     const io = workerIO(f.s, async () => true);

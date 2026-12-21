@@ -1005,10 +1005,11 @@ has acted on a mesh message in the last 10 minutes is derived, and is refused un
 installed with `--accept-derived-from <that session's address>`. Relayed text is never run.
 
 **What the sender hears.** The answer, as one reply (to a task, a `result` with status `done`), cut
-at 64 KiB. Otherwise one short line: `busy: ...` (over 6 attempts from one device in an hour,
-counting refused ones, a job
-already running, or the CLI's quota used up, which pauses the worker for 30 minutes for Codex and an
-hour for Antigravity), `declined: today's job limit is reached` (20 jobs a day for Codex, 10 for
+at 64 KiB. A task that finds a job running waits and starts when that job ends, one waiting
+task per device. Otherwise one short line: `busy: ...`, which says which case it is (another task
+from the device already waits; over 6 attempts from the device in an hour, counting refused ones,
+with the minutes until the next; or the CLI's quota used up, which pauses the worker for 30 minutes
+for Codex and an hour for Antigravity), `declined: today's job limit is reached` (20 jobs a day for Codex, 10 for
 Antigravity), `not accepted: derived`, `the job timed out` (after 10 minutes), or `the job failed;
 the worker's operator can see why in its log`. A device that is not allowed, or relayed text, gets
 no reply at all. The full table is in [What the sender

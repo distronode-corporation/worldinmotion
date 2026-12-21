@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DailyLedger } from "../src/limits.ts";
 import type { RunnerOutcome, RunnerRequest, RunnerSpec } from "../src/runner.ts";
-import { BUSY, DAILY_CAP, FAILED, NO_TASK, NOT_ACCEPTED, NOT_ACCEPTED_DERIVED, readCode, runWorker, TIMED_OUT, TRUNCATED_NOTE, Worker, type WorkerItem, type WorkerIO } from "../src/worker.ts";
+import { BUSY, DAILY_CAP, FAILED, NO_TASK, NOT_ACCEPTED, NOT_ACCEPTED_DERIVED, rateLimited, readCode, runWorker, STOPPING, TIMED_OUT, TRUNCATED_NOTE, WAITING, Worker, type WorkerItem, type WorkerIO } from "../src/worker.ts";
 import { clock, config, DESKTOP, LAPTOP, scratchDir, STRANGER } from "./helpers.ts";
 
 const CODE = "Zq7-wake-91";
@@ -17,6 +17,8 @@ type Sent = { to: string; text: string; opts: { reply_to: string; kind: string; 
 function fakeIO(failSend = false) {
   const sent: Sent[] = [];
   const posts: Array<{ room: string; text: string }> = [];
+  /** Devices the person stopped trusting after their item came in. */
+  const distrusted = new Set<string>();
   let cb: ((item: WorkerItem) => void) | undefined;
   const io: WorkerIO = {
     onItem: (f) => void (cb = f),
@@ -25,8 +27,9 @@ function fakeIO(failSend = false) {
       sent.push({ to, text, opts });
     },
     post: async (room, text) => void posts.push({ room, text }),
+    trusted: async (device) => !distrusted.has(device),
   };
-  return { io, sent, posts, deliver: (i: WorkerItem) => cb!(i) };
+  return { io, sent, posts, distrusted, deliver: (i: WorkerItem) => cb!(i) };
 }
 
 let n = 0;
@@ -42,7 +45,7 @@ async function make(extra: Record<string, unknown> = {}, opts: { outcome?: Runne
   const runs: Array<{ spec: RunnerSpec; req: RunnerRequest }> = [];
   const { limits, ...rest } = extra as { limits?: Record<string, unknown> };
   const cfg = config({ ...rest, limits: { ledgerPath: join(dir, "ledger.json"), dailyJobs: opts.cap ?? 20, ...limits } });
-  const { io, sent, posts, deliver } = fakeIO(opts.failSend);
+  const { io, sent, posts, distrusted, deliver } = fakeIO(opts.failSend);
   const outcome = opts.outcome ?? { kind: "answered", answer: "the answer", truncated: false };
   const worker = new Worker({
     config: cfg,
@@ -63,7 +66,7 @@ async function make(extra: Record<string, unknown> = {}, opts: { outcome?: Runne
     deliver(i);
     await worker.idle();
   };
-  return { worker, sent, posts, logs, runs, send, clock: c, dir };
+  return { worker, sent, posts, distrusted, logs, runs, send, clock: c, dir };
 }
 
 describe("who may wake it", () => {
@@ -251,7 +254,8 @@ describe("limits", () => {
     await w.send(item({ text: "guess2 x" }));
     await w.send(item({ text: `${CODE} x` }));
     expect(w.runs).toEqual([]);
-    expect(w.sent.map((s) => s.text)).toEqual([NOT_ACCEPTED, NOT_ACCEPTED, BUSY]);
+    expect(w.sent.map((s) => s.text)).toEqual([NOT_ACCEPTED, NOT_ACCEPTED, rateLimited(3_600_000)]);
+    expect(w.sent.at(-1)!.text).toBe("busy: this device sent too many messages this hour; send this again in 60 min");
     // Another device has its own allowance; an hour later this one has its back.
     await w.send(item({ device: DESKTOP, text: `${CODE} x` }));
     w.clock.advance(3_600_000);
@@ -276,23 +280,6 @@ describe("limits", () => {
     expect(JSON.parse(await readFile(join(w.dir, "ledger.json"), "utf8"))).toMatchObject({ jobs: 1 });
   });
 
-  it("runs one job at a time and tells the second sender it is busy", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    const w = await make({}, { outcome: async () => (await gate, { kind: "answered", answer: "done", truncated: false }) });
-    w.worker.handle(item());
-    const second = w.worker.handle(item({ device: DESKTOP }));
-    await second;
-    expect(w.sent.map((s) => s.text)).toEqual([BUSY]);
-    release();
-    await w.worker.idle();
-    expect(w.runs).toHaveLength(1);
-    expect(w.sent.map((s) => s.text)).toEqual([BUSY, "done"]);
-    // Free again once the first job ended.
-    await w.send(item());
-    expect(w.runs).toHaveLength(2);
-  });
-
   it("uses the runner timeout and spec from the config, and only passEnv", async () => {
     const w = await make({ runner: { command: "/opt/r", args: ["--x"], timeoutSeconds: 30, killGraceSeconds: 2, passEnv: ["PATH", "NOPE"] } });
     await w.send(item());
@@ -308,6 +295,129 @@ describe("limits", () => {
     await w.send(item({ kind: "task", deadline: w.clock.now() }));
     expect(w.runs).toHaveLength(2);
     expect(w.sent.at(-1)).toMatchObject({ text: "deadline passed before the job started", opts: { kind: "result", status: "timeout" } });
+  });
+});
+
+describe("a task that finds a job running (#373)", () => {
+  /** A worker whose jobs each end only when the test says so. */
+  async function gated(extra: Record<string, unknown> = {}, opts: { cap?: number; failSend?: boolean } = {}) {
+    const ends: Array<() => void> = [];
+    const w = await make(extra, {
+      ...opts,
+      outcome: async (req) => {
+        await new Promise<void>((r) => ends.push(r));
+        return { kind: "answered", answer: `did ${req.text}`, truncated: false };
+      },
+    });
+    const running = (n: number) => expect.poll(() => ends.length).toBe(n);
+    return { ...w, ends, running, texts: () => w.sent.map((s) => s.text) };
+  }
+
+  it("waits, then runs in the order it came, one job at a time and one waiting task per device", async () => {
+    const w = await gated();
+    void w.worker.handle(item({ text: "one" }));
+    await w.running(1);
+    void w.worker.handle(item({ device: DESKTOP, text: "two" }));
+    void w.worker.handle(item({ text: "three" }));
+    // A second waiting task from a device that has one is told so, not dropped in silence.
+    await w.worker.handle(item({ text: "four" }));
+    expect(w.texts()).toEqual([WAITING]);
+    expect(w.runs).toHaveLength(1);
+    w.ends[0]!();
+    await w.running(2);
+    // The device whose task just started has its waiting place back.
+    void w.worker.handle(item({ device: DESKTOP, text: "five" }));
+    w.ends[1]!();
+    await w.running(3);
+    w.ends[2]!();
+    await w.running(4);
+    w.ends[3]!();
+    await w.worker.idle();
+    expect(w.runs.map((r) => r.req.text)).toEqual(["one", "two", "three", "five"]);
+    expect(w.texts()).toEqual([WAITING, "did one", "did two", "did three", "did five"]);
+    // Free again once the last one ended.
+    void w.worker.handle(item({ text: "six" }));
+    await w.running(5);
+    w.ends[4]!();
+    await w.worker.idle();
+  });
+
+  it("runs the next task when the job before it failed unexpectedly", async () => {
+    let first = true;
+    let fail!: () => void;
+    const w = await make({}, {
+      outcome: async () => {
+        if (!first) return { kind: "answered", answer: "ok", truncated: false };
+        first = false;
+        await new Promise<void>((r) => (fail = r));
+        throw new Error("boom");
+      },
+    });
+    void w.worker.handle(item());
+    await expect.poll(() => w.runs.length).toBe(1);
+    void w.worker.handle(item({ device: DESKTOP }));
+    fail();
+    await w.worker.idle();
+    expect(w.sent.map((s) => s.text)).toEqual(["ok"]);
+  });
+
+  it("checks trust, the deadline and the daily cap again when its turn comes", async () => {
+    const w = await gated({}, { cap: 1 });
+    void w.worker.handle(item({ text: "one" }));
+    await w.running(1);
+    void w.worker.handle(item({ device: DESKTOP, text: "two" }));
+    void w.worker.handle(item({ kind: "task", text: "three", deadline: w.clock.now() + 1000 }));
+    w.distrusted.add(DESKTOP);
+    w.clock.advance(1000);
+    w.ends[0]!();
+    await w.worker.idle();
+    expect(w.runs).toHaveLength(1);
+    // The device that lost the person's trust hears nothing, like any untrusted one.
+    expect(w.texts()).toEqual(["did one", "deadline passed before the job started"]);
+    expect(w.logs.some((l) => l.endsWith(`from device ${DESKTOP}: untrusted`))).toBe(true);
+    await w.send(item());
+    expect(w.texts().at(-1)).toBe(DAILY_CAP);
+  });
+
+  it("does not ask about trust when the config does not need it", async () => {
+    const w = await gated({ senders: { devices: [LAPTOP, DESKTOP], requireTrusted: false } });
+    void w.worker.handle(item());
+    await w.running(1);
+    void w.worker.handle(item({ device: DESKTOP, trusted: false }));
+    w.distrusted.add(DESKTOP);
+    w.ends[0]!();
+    await w.running(2);
+    w.ends[1]!();
+    await w.worker.idle();
+    expect(w.runs).toHaveLength(2);
+  });
+
+  it("counts a waiting task in the hourly limit", async () => {
+    const w = await gated({ limits: { perSenderPerHour: 2 } });
+    void w.worker.handle(item());
+    await w.running(1);
+    void w.worker.handle(item());
+    w.clock.advance(60_000);
+    await w.worker.handle(item());
+    expect(w.texts()).toEqual([rateLimited(3_540_000)]);
+    w.ends[0]!();
+    await w.running(2);
+    w.ends[1]!();
+    await w.worker.idle();
+  });
+
+  it("tells each waiting sender when the worker stops, and starts nothing after that", async () => {
+    const w = await gated();
+    void w.worker.handle(item({ text: "one" }));
+    await w.running(1);
+    void w.worker.handle(item({ device: DESKTOP, kind: "task" }));
+    await w.worker.stop();
+    expect(w.sent).toEqual([{ to: "me@laptop", text: STOPPING, opts: { reply_to: `id${n}`, kind: "result", status: "declined" } }]);
+    await w.worker.handle(item());
+    w.ends[0]!();
+    await w.worker.idle();
+    expect(w.runs).toHaveLength(1);
+    expect(w.texts()).toEqual([STOPPING, STOPPING, "did one"]);
   });
 });
 
