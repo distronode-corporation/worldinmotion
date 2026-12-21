@@ -465,14 +465,21 @@ describe("the connection", () => {
     await expect(c.request("y", {})).rejects.toThrow("the app-server closed the connection");
   });
 
-  it("lists at most 100 loaded threads, and errors are CodexRpcError", async () => {
+  it("describes every loaded thread, 100 ids at a time, and errors are CodexRpcError", async () => {
     const f = await fake();
-    const ids = Array.from({ length: 120 }, (_, i) => `t${i}`);
+    const ids = Array.from({ length: 250 }, (_, i) => `t${i}`);
     f.handlers.set("thread/loaded/list", () => ({ data: ids }));
-    f.handlers.set("thread/list", (p) => ({ data: (p["includedThreadIds"] as string[]).map((id) => ({ id, status: { type: "idle" } })) }));
+    // The 101st thread runs a turn.
+    f.handlers.set("thread/list", (p) => ({ data: (p["includedThreadIds"] as string[]).map((id) => ({ id, status: { type: id === "t100" ? "active" : "idle" } })) }));
     const c = await connectCodex(f.path, "v");
-    expect(await loadedRows(c)).toHaveLength(100);
-    expect(f.calls.find((x) => x.method === "thread/list")!.params).toMatchObject({ sortKey: "updated_at", sortDirection: "desc", limit: 100 });
+    const rows = await loadedRows(c);
+    expect(rows.map((r) => r.id)).toEqual(ids);
+    expect(pickThread(rows)).toEqual({ why: "a turn is running in Codex" });
+    expect(f.calls.find((x) => x.method === "thread/loaded/list")!.params).toEqual({});
+    const lists = f.calls.filter((x) => x.method === "thread/list").map((x) => x.params);
+    expect(lists.map((p) => (p["includedThreadIds"] as string[]).length)).toEqual([100, 100, 50]);
+    expect(lists.map((p) => p["limit"])).toEqual([100, 100, 50]);
+    expect(lists[0]).toMatchObject({ sortKey: "updated_at", sortDirection: "desc" });
     await expect(c.request("no/such", {})).rejects.toBeInstanceOf(CodexRpcError);
     c.close();
   });

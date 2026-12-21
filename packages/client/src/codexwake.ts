@@ -240,12 +240,22 @@ export async function connectCodex(sock: string, version: string, requestMs = RE
   }
 }
 
-/** The loaded threads, described, newest first. At most 100: the panel has a handful. */
+/** The most thread ids one `thread/list` takes (codex-rs THREAD_LIST_MAX_FILTER_IDS, and its largest limit). */
+export const LIST_IDS = 100;
+
+/**
+ * Every loaded thread, described: `thread/loaded/list` with no limit gives every id, and they are
+ * described LIST_IDS at a time, so a running turn on any of them holds the wake.
+ */
 export async function loadedRows(c: CodexConnection): Promise<ThreadRow[]> {
   const loaded = (await c.request("thread/loaded/list", {})) as { data?: unknown } | null;
-  const ids = Array.isArray(loaded?.data) ? loaded.data.filter((x): x is string => typeof x === "string").slice(0, 100) : [];
-  if (ids.length === 0) return [];
-  return threadRows(await c.request("thread/list", { includedThreadIds: ids, sortKey: "updated_at", sortDirection: "desc", limit: ids.length }));
+  const ids = Array.isArray(loaded?.data) ? loaded.data.filter((x): x is string => typeof x === "string") : [];
+  const rows: ThreadRow[] = [];
+  for (let i = 0; i < ids.length; i += LIST_IDS) {
+    const some = ids.slice(i, i + LIST_IDS);
+    rows.push(...threadRows(await c.request("thread/list", { includedThreadIds: some, sortKey: "updated_at", sortDirection: "desc", limit: some.length })));
+  }
+  return rows;
 }
 
 /** Whether a live process (a `wim inbox` Codex runs, say) holds the CLI session `name` now. */
