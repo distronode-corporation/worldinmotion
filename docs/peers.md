@@ -855,6 +855,7 @@ metrics_exporter = "none"
    `server` or `wake` it prints just that one, ready to save:
 
    ```sh
+   mkdir -p ~/Library/LaunchAgents
    wim codex panel-wake units --launchd server > ~/Library/LaunchAgents/dev.worldinmotion.codex-panel-appserver.plist
    wim codex panel-wake units --launchd wake > ~/Library/LaunchAgents/dev.worldinmotion.codex-panel-wake.plist
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.worldinmotion.codex-panel-appserver.plist
