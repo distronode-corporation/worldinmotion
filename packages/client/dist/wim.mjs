@@ -104031,33 +104031,33 @@ var Watcher = class {
   /** Acts on decision `d`, read from the decision file named `file`. */
   decide(d6, now, file2) {
     const inc = Object.values(this.state.incidents).find((i6) => i6.id === d6.id);
-    const say = (msg) => this.d.log(`decision ${d6.action} ${d6.id} by ${d6.by}: ${msg}`);
-    if (inc === void 0) return say("no such incident");
-    if (inc.class === "wake") return say("ignored: a wake stops only by the key press on the call");
-    if (d6.action === "escalate" && inc.escalation === file2) return say("already acted on");
+    const say2 = (msg) => this.d.log(`decision ${d6.action} ${d6.id} by ${d6.by}: ${msg}`);
+    if (inc === void 0) return say2("no such incident");
+    if (inc.class === "wake") return say2("ignored: a wake stops only by the key press on the call");
+    if (d6.action === "escalate" && inc.escalation === file2) return say2("already acted on");
     if (d6.action === "escalate" && d6.by === "person" && (CLOSED.has(inc.status) || inc.status === "paged")) {
-      say(`was ${inc.status}; paging now`);
+      say2(`was ${inc.status}; paging now`);
       inc.escalated = true;
       inc.escalation = file2;
       return this.page(this.channel("wake", now), [inc], now);
     }
-    if (CLOSED.has(inc.status)) return say(`already ${inc.status}`);
+    if (CLOSED.has(inc.status)) return say2(`already ${inc.status}`);
     if (d6.action === "escalate") {
-      if (inc.status === "paging" || inc.status === "paged") return say("already paged");
-      say("paging now");
+      if (inc.status === "paging" || inc.status === "paged") return say2("already paged");
+      say2("paging now");
       inc.escalated = true;
       inc.escalation = file2;
       return this.page(this.channel("wake", now), [inc], now);
     }
     if (d6.by === "agent") {
-      if (inc.class !== "agent-confirm" || inc.status !== "confirming" && inc.status !== "waiting") return say("refused: an agent may only ack or demote an agent-confirm alert before a call starts");
+      if (inc.class !== "agent-confirm" || inc.status !== "confirming" && inc.status !== "waiting") return say2("refused: an agent may only ack or demote an agent-confirm alert before a call starts");
     }
     if (d6.action === "demote") {
-      if (inc.status === "paging" || inc.status === "paged") return say("refused: a call has started; ack it instead");
+      if (inc.status === "paging" || inc.status === "paged") return say2("refused: a call has started; ack it instead");
       this.list(inc, now);
       inc.status = "demoted";
       inc.by = d6.by;
-      return say("moved to the morning list");
+      return say2("moved to the morning list");
     }
     inc.status = "acked";
     inc.by = d6.by;
@@ -104065,7 +104065,7 @@ var Watcher = class {
     delete inc.heldUntil;
     if (d6.by === "agent") this.rememberForMorning(inc, now);
     const page = [...this.pages].find((p4) => p4.calls && p4.ids.has(inc.id));
-    say(page !== void 0 && this.allClosed(page.ids) ? "acknowledged; the calls stop" : "acknowledged");
+    say2(page !== void 0 && this.allClosed(page.ids) ? "acknowledged; the calls stop" : "acknowledged");
   }
   morningStatus(source2, inc) {
     if (!this.d.config.sources.some((s3) => s3.name === source2)) return "Source status unknown.";
@@ -108712,19 +108712,19 @@ var Watches = class {
       if (damaged) throw new Error(`${this.path} is damaged; it is left as it is (remove it to arm again)`);
       const at = this.now();
       const watching = [];
-      const refused2 = [];
+      const refused3 = [];
       for (const { of, sid } of arms) {
         const same = (w) => w.of === of || sid !== void 0 && w.sid === sid;
         const renews = watches.some((w) => same(w) && w.until > at);
         if (!renews && watches.filter((w) => w.until > at).length >= LIMITS.notifyIdlePerSession) {
-          refused2.push(of);
+          refused3.push(of);
           continue;
         }
         const watch2 = { of, ...sid === void 0 ? {} : { sid }, at, until: at + LIMITS.idleNoticeLifetimeMs };
         watches = [...watches.filter((w) => !same(w)), watch2];
         watching.push(watch2);
       }
-      return { watches: watching.length === 0 ? void 0 : watches.slice(-WATCHES_KEPT), out: { watching, refused: refused2 } };
+      return { watches: watching.length === 0 ? void 0 : watches.slice(-WATCHES_KEPT), out: { watching, refused: refused3 } };
     });
   }
   /**
@@ -142159,14 +142159,14 @@ async function issueInvite(session, o3) {
   const own2 = o3.own === true && !o3.auto;
   await invites.put({ v: 1, id: invite2.inviteId, exp: invite2.exp, auto: o3.auto, ...own2 ? { own: own2 } : {}, used: false, created: now, secret: b64u.encode(invite2.secret) });
   const link3 = await session.ready();
-  const refused2 = await link3.request(
+  const refused3 = await link3.request(
     { t: "invite.create", invite: invite2.inviteId, exp: invite2.exp },
     (f7) => f7.t === "invite.created" && f7.invite === invite2.inviteId || errorFor("invite.create")(f7),
     1e4
   );
-  if (refused2.t === "error") {
+  if (refused3.t === "error") {
     await invites.remove(invite2.inviteId);
-    throw relayRefusal("the relay refused the invite", refused2);
+    throw relayRefusal("the relay refused the invite", refused3);
   }
   const made = { code: invite2.code, inviteId: invite2.inviteId, exp: invite2.exp };
   if (o3.short !== true) return made;
@@ -142895,21 +142895,21 @@ async function rulesNow(files, device) {
   const base2 = signedBase(file2, { signPub: device.keyring.signPub, device: device.id, mesh });
   return { all: allRules(file2), ...base2 };
 }
-async function addRule(files, signer, added, say, code2 = decisionCode()) {
+async function addRule(files, signer, added, say2, code2 = decisionCode()) {
   if (signer === void 0) {
     await updateCiRules(files.ciRulesPath, files.env, (rules) => (roomFor(rules, added), [...rules, added]));
     return void 0;
   }
-  return await signedRuleChange(files, signer, { mesh: (await files.loadConfig()).mesh, verdict: "ci-allow", rule: added, code: code2 }, say);
+  return await signedRuleChange(files, signer, { mesh: (await files.loadConfig()).mesh, verdict: "ci-allow", rule: added, code: code2 }, say2);
 }
 function keptLine(kept, path2) {
   return `The CI rules file is now in the 2.0 format, which 1.x cannot read. A copy of the 1.x file is kept at ${kept}; no client reads it. To go back to 1.x, move it to ${path2}: rules allowed since are not in it, and rules removed since are back in it.`;
 }
-async function removeRule(files, device, signer, rule, say, code2 = decisionCode()) {
+async function removeRule(files, device, signer, rule, say2, code2 = decisionCode()) {
   const { mesh } = await files.loadConfig();
   const o3 = { signPub: device.keyring.signPub, device: device.id, mesh };
   if (signer !== void 0 && (await rulesNow(files, device)).signed.some((r6) => r6.id === rule.id)) {
-    await signedRuleChange(files, signer, { mesh, verdict: "ci-remove", ruleId: rule.id, code: code2 }, say);
+    await signedRuleChange(files, signer, { mesh, verdict: "ci-remove", ruleId: rule.id, code: code2 }, say2);
     return;
   }
   await updateCiRulesFile(files.ciRulesPath, files.env, (file2) => {
@@ -142917,12 +142917,12 @@ async function removeRule(files, device, signer, rule, say, code2 = decisionCode
     return signer === void 0 ? { v: 1, rules: allRules(file2).filter((r6) => r6.id !== rule.id) } : withoutUnsigned(file2, o3, rule.id);
   });
 }
-async function signedRuleChange(files, signer, req, say) {
-  say("Confirm it in the signer too: its dialog, or the terminal it runs in.");
-  say(`The signer shows the code ${req.code}: confirm only if it does.`);
+async function signedRuleChange(files, signer, req, say2) {
+  say2("Confirm it in the signer too: its dialog, or the terminal it runs in.");
+  say2(`The signer shows the code ${req.code}: confirm only if it does.`);
   const change = await signer(req);
   const kept = await writeSignedChange(files.ciRulesPath, files.env, change);
-  if (kept !== void 0) say(keptLine(kept, files.ciRulesPath));
+  if (kept !== void 0) say2(keptLine(kept, files.ciRulesPath));
   return kept;
 }
 async function allow(c5) {
@@ -148947,21 +148947,21 @@ function placeholders(value3, at = "") {
 var PLACEHOLDER2 = "REPLACE-ME";
 async function runDoctor(input2, deps, emit) {
   let problems = 0;
-  const say = (c5) => {
+  const say2 = (c5) => {
     if (c5.level === "problem") problems++;
     emit(c5);
   };
-  say(nodeSupported(deps.nodeVersion) ? ok2(`Node ${deps.nodeVersion} is supported (needs ${MIN_NODE.join(".")} or later)`) : problem(`Node ${deps.nodeVersion} is too old: the worker needs ${MIN_NODE.join(".")} or later`));
-  const config2 = readConfig(input2, deps, say);
+  say2(nodeSupported(deps.nodeVersion) ? ok2(`Node ${deps.nodeVersion} is supported (needs ${MIN_NODE.join(".")} or later)`) : problem(`Node ${deps.nodeVersion} is too old: the worker needs ${MIN_NODE.join(".")} or later`));
+  const config2 = readConfig(input2, deps, say2);
   if (config2 === void 0) return problems;
-  senders(config2, input2, say);
+  senders(config2, input2, say2);
   const l4 = config2.limits;
-  say(info(`limits: tasks up to ${l4.maxTaskChars} characters, ${l4.perSenderPerHour} attempts per device per hour, ${l4.dailyJobs} jobs a day, ${config2.runner.timeoutSeconds} s a job, one job at a time`));
+  say2(info(`limits: tasks up to ${l4.maxTaskChars} characters, ${l4.perSenderPerHour} attempts per device per hour, ${l4.dailyJobs} jobs a day, ${config2.runner.timeoutSeconds} s a job, one job at a time`));
   const peerName = input2.peerUser ?? deps.userName;
   const peer = await deps.lookupUser(peerName);
-  if (peer === void 0) say(problem(`peer user ${peerName}: no such user`));
-  else if (peer.uid === 0) say(problem(`peer user ${peerName} is root: run the worker as its own unprivileged user (README, "Running it as its own user")`));
-  else say(ok2(`peer user ${peerName} is not root (uid ${peer.uid})`));
+  if (peer === void 0) say2(problem(`peer user ${peerName}: no such user`));
+  else if (peer.uid === 0) say2(problem(`peer user ${peerName} is root: run the worker as its own unprivileged user (README, "Running it as its own user")`));
+  else say2(ok2(`peer user ${peerName} is not root (uid ${peer.uid})`));
   const as2 = async (user, op2) => {
     if (deps.uid === 0) return deps.probe(user, op2);
     if (user.uid === deps.uid) return deps.probe(void 0, op2);
@@ -148972,233 +148972,233 @@ async function runDoctor(input2, deps, emit) {
     for (const m5 of METADATA_ADDRESSES) {
       const a5 = await as2(user, { op: "connect", host: m5.host, port: m5.port, timeoutMs: 2e3 });
       const where = `${m5.host.includes(":") ? `[${m5.host}]` : m5.host}:${m5.port}`;
-      if (a5 === "skip") say(skip(`${role} ${user.name} reaching the metadata endpoint ${where}: ${asRoot}`));
-      else if (a5 === "yes") say(problem(`${role} ${user.name} can reach the cloud metadata endpoint ${where}: block it for this user (README, "Running it as its own user")`));
-      else if (a5 === "no") say(ok2(`${role} ${user.name} cannot reach the metadata endpoint ${where}`));
-      else say(problem(`${role} ${user.name}: the metadata probe of ${where} failed to run`));
+      if (a5 === "skip") say2(skip(`${role} ${user.name} reaching the metadata endpoint ${where}: ${asRoot}`));
+      else if (a5 === "yes") say2(problem(`${role} ${user.name} can reach the cloud metadata endpoint ${where}: block it for this user (README, "Running it as its own user")`));
+      else if (a5 === "no") say2(ok2(`${role} ${user.name} cannot reach the metadata endpoint ${where}`));
+      else say2(problem(`${role} ${user.name}: the metadata probe of ${where} failed to run`));
     }
   };
   if (privilegedRunner(config2, input2.launcherPath)) {
-    await privileged(config2, input2, deps, peer, as2, noMetadata, asRoot, say);
+    await privileged(config2, input2, deps, peer, as2, noMetadata, asRoot, say2);
   } else {
-    await direct(config2, deps, peer, as2, noMetadata, asRoot, say);
+    await direct(config2, deps, peer, as2, noMetadata, asRoot, say2);
   }
-  if (builtInRunner(config2, input2.launcherPath)) sdk(deps, say);
-  else say(info(`runner ${config2.runner.command} is your own: the Agent SDK check is skipped`));
+  if (builtInRunner(config2, input2.launcherPath)) sdk(deps, say2);
+  else say2(info(`runner ${config2.runner.command} is your own: the Agent SDK check is skipped`));
   return problems;
 }
-function readConfig(input2, deps, say) {
+function readConfig(input2, deps, say2) {
   if (input2.configText === void 0) {
-    say(problem(`${input2.configPath}: cannot be read (${input2.readError ?? "unknown"}); \`wim agent init ${input2.configPath}\` writes one`));
+    say2(problem(`${input2.configPath}: cannot be read (${input2.readError ?? "unknown"}); \`wim agent init ${input2.configPath}\` writes one`));
     return void 0;
   }
   let raw;
   try {
     raw = JSON.parse(input2.configText);
   } catch (err) {
-    say(problem(`${input2.configPath}: not valid JSON (${err.message})`));
+    say2(problem(`${input2.configPath}: not valid JSON (${err.message})`));
     return void 0;
   }
   const left = placeholders(raw);
   if (left.length > 0) {
-    say(problem(`${input2.configPath}: still to fill in: ${left.join(", ")}`));
+    say2(problem(`${input2.configPath}: still to fill in: ${left.join(", ")}`));
     return void 0;
   }
   try {
     const config2 = deps.loadConfig(raw);
-    say(ok2(`${input2.configPath} is a valid worker config`));
+    say2(ok2(`${input2.configPath} is a valid worker config`));
     return config2;
   } catch (err) {
-    for (const line of err.message.split("\n").slice(1)) say(problem(`${input2.configPath}: ${line}`));
+    for (const line of err.message.split("\n").slice(1)) say2(problem(`${input2.configPath}: ${line}`));
     return void 0;
   }
 }
-function senders(config2, input2, say) {
+function senders(config2, input2, say2) {
   if ("error" in input2.mesh) {
-    say(skip(`allowed senders against the roster: ${input2.mesh.error}`));
+    say2(skip(`allowed senders against the roster: ${input2.mesh.error}`));
     return;
   }
   const { self: self2, devices: devices2, trusted: trusted2 } = input2.mesh;
   for (const id3 of config2.senders.devices) {
     const d6 = devices2.find((x2) => x2.id === id3);
-    if (d6 === void 0) say(problem(`allowed sender ${id3} is not in this mesh's roster (\`wim devices\` lists the ids)`));
-    else if (id3 === self2.id) say(problem(`allowed sender ${id3} is this worker's own device: list the devices that send it work`));
-    else if (config2.senders.requireTrusted && !trusted2(id3)) say(problem(`allowed sender ${d6.name} (${id3}) is not trusted here, and senders.requireTrusted is on: \`wim devices trust ${d6.name}\``));
-    else say(ok2(`allowed sender ${d6.name} (${id3}) is in the roster${config2.senders.requireTrusted ? " and trusted here" : ""}`));
+    if (d6 === void 0) say2(problem(`allowed sender ${id3} is not in this mesh's roster (\`wim devices\` lists the ids)`));
+    else if (id3 === self2.id) say2(problem(`allowed sender ${id3} is this worker's own device: list the devices that send it work`));
+    else if (config2.senders.requireTrusted && !trusted2(id3)) say2(problem(`allowed sender ${d6.name} (${id3}) is not trusted here, and senders.requireTrusted is on: \`wim devices trust ${d6.name}\``));
+    else say2(ok2(`allowed sender ${d6.name} (${id3}) is in the roster${config2.senders.requireTrusted ? " and trusted here" : ""}`));
   }
-  say(info(`on each sender device, \`wim devices trust ${self2.name} --relayed\` lets this worker's answers (marked relayed) through; without it they wait in \`wim held\``));
+  say2(info(`on each sender device, \`wim devices trust ${self2.name} --relayed\` lets this worker's answers (marked relayed) through; without it they wait in \`wim held\``));
 }
-async function direct(config2, deps, peer, as2, noMetadata, asRoot, say) {
+async function direct(config2, deps, peer, as2, noMetadata, asRoot, say2) {
   const { command: command5 } = config2.runner;
   const found2 = await deps.which(command5);
-  say(found2 === void 0 ? problem(`runner ${command5} is not found (an absolute path, or a command on PATH)`) : ok2(`runner ${command5} is ${found2}`));
-  say(info('the runner runs as the peer user, so the job user is the peer user; a sudo runner with its own job user keeps credentials further away (README, "Security model")'));
+  say2(found2 === void 0 ? problem(`runner ${command5} is not found (an absolute path, or a command on PATH)`) : ok2(`runner ${command5} is ${found2}`));
+  say2(info('the runner runs as the peer user, so the job user is the peer user; a sudo runner with its own job user keeps credentials further away (README, "Security model")'));
   if (peer !== void 0) await noMetadata("job user", peer);
-  if (config2.wake.mode === "local" && config2.wake.codeFile !== void 0) await peerSecret("wake code file", config2.wake.codeFile, deps, peer, as2, asRoot, say);
-  await directProfiles(config2, deps, peer, as2, asRoot, say);
-  say(deps.env["ANTHROPIC_API_KEY"] ? ok2("ANTHROPIC_API_KEY is set (not shown)") : info("ANTHROPIC_API_KEY is not set here: the built-in runner needs it in the service's environment"));
-  if (!config2.runner.passEnv.includes("ANTHROPIC_API_KEY")) say(info("runner.passEnv does not pass ANTHROPIC_API_KEY: the runner must find its key another way"));
+  if (config2.wake.mode === "local" && config2.wake.codeFile !== void 0) await peerSecret("wake code file", config2.wake.codeFile, deps, peer, as2, asRoot, say2);
+  await directProfiles(config2, deps, peer, as2, asRoot, say2);
+  say2(deps.env["ANTHROPIC_API_KEY"] ? ok2("ANTHROPIC_API_KEY is set (not shown)") : info("ANTHROPIC_API_KEY is not set here: the built-in runner needs it in the service's environment"));
+  if (!config2.runner.passEnv.includes("ANTHROPIC_API_KEY")) say2(info("runner.passEnv does not pass ANTHROPIC_API_KEY: the runner must find its key another way"));
 }
-async function directProfiles(config2, deps, peer, as2, asRoot, say) {
+async function directProfiles(config2, deps, peer, as2, asRoot, say2) {
   if (!builtInRunner(config2, "")) {
-    if (config2.profiles !== void 0) say(info(`profiles ${config2.profiles.allowed.join(", ")} go to your runner as \`profile\`; it decides what each means`));
+    if (config2.profiles !== void 0) say2(info(`profiles ${config2.profiles.allowed.join(", ")} go to your runner as \`profile\`; it decides what each means`));
     return;
   }
   const args = config2.runner.args;
   const at = args.indexOf("--config");
   const path2 = at === -1 ? void 0 : args[at + 1];
   if (path2 === void 0) {
-    if (config2.profiles !== void 0) say(problem(`the built-in runner refuses a profile its config does not list: give it \`--config <runner.json>\` listing ${config2.profiles.allowed.join(", ")}`));
+    if (config2.profiles !== void 0) say2(problem(`the built-in runner refuses a profile its config does not list: give it \`--config <runner.json>\` listing ${config2.profiles.allowed.join(", ")}`));
     return;
   }
   let rc;
   try {
     rc = JSON.parse(await deps.readText(path2));
   } catch (err) {
-    say(problem(`runner config ${path2}: ${codeOf(err)}`));
+    say2(problem(`runner config ${path2}: ${codeOf(err)}`));
     return;
   }
   const listed3 = rc.profiles ?? {};
   for (const name of config2.profiles?.allowed ?? []) {
-    say(Object.hasOwn(listed3, name) ? ok2(`profile ${name} is in the runner config ${path2}`) : problem(`profile ${name}: the worker accepts it, but the runner config ${path2} does not list it`));
+    say2(Object.hasOwn(listed3, name) ? ok2(`profile ${name} is in the runner config ${path2}`) : problem(`profile ${name}: the worker accepts it, but the runner config ${path2} does not list it`));
   }
   const keys = [rc.keyFile, ...Object.values(listed3).map((p4) => p4.keyFile)].filter((k5) => typeof k5 === "string");
-  for (const file2 of keys) await peerSecret("key file", file2, deps, peer, as2, asRoot, say);
+  for (const file2 of keys) await peerSecret("key file", file2, deps, peer, as2, asRoot, say2);
 }
-async function peerSecret(what, file2, deps, peer, as2, asRoot, say) {
+async function peerSecret(what, file2, deps, peer, as2, asRoot, say2) {
   let st;
   try {
     st = await deps.stat(file2);
   } catch (err) {
-    say(problem(`${what} ${file2}: ${codeOf(err)}`));
+    say2(problem(`${what} ${file2}: ${codeOf(err)}`));
     return;
   }
   if ((st.mode & 23) !== 0) {
-    say(problem(`${what} ${file2} is open to others or writable by its group (mode ${(st.mode & 511).toString(8)}): chmod 600, or 640 with the peer user's group`));
+    say2(problem(`${what} ${file2} is open to others or writable by its group (mode ${(st.mode & 511).toString(8)}): chmod 600, or 640 with the peer user's group`));
     return;
   }
   if (peer === void 0) {
-    say(ok2(`${what} ${file2} is closed to others (not shown)`));
+    say2(ok2(`${what} ${file2} is closed to others (not shown)`));
     return;
   }
   const a5 = await as2(peer, { op: "read", path: file2 });
-  if (a5 === "yes") say(ok2(`${what} ${file2} is closed to others and readable by the peer user ${peer.name} (not shown)`));
-  else if (a5 === "skip") say(skip(`${what} ${file2} readable by ${peer.name}: ${asRoot}`));
-  else say(problem(`${what} ${file2}: the peer user ${peer.name} cannot read it, and the worker needs to`));
+  if (a5 === "yes") say2(ok2(`${what} ${file2} is closed to others and readable by the peer user ${peer.name} (not shown)`));
+  else if (a5 === "skip") say2(skip(`${what} ${file2} readable by ${peer.name}: ${asRoot}`));
+  else say2(problem(`${what} ${file2}: the peer user ${peer.name} cannot read it, and the worker needs to`));
 }
-async function privileged(config2, input2, deps, peer, as2, noMetadata, asRoot, say) {
+async function privileged(config2, input2, deps, peer, as2, noMetadata, asRoot, say2) {
   const peerName = input2.peerUser ?? deps.userName;
-  await rootFile(input2.launcherPath, "privileged runner", deps, say);
-  if (deps.uid !== 0) say(skip(`sudoers line in ${input2.sudoersPath}: ${asRoot}`));
+  await rootFile(input2.launcherPath, "privileged runner", deps, say2);
+  if (deps.uid !== 0) say2(skip(`sudoers line in ${input2.sudoersPath}: ${asRoot}`));
   else {
     try {
       const want = deps.sudoersLine(peerName);
       const lines = (await deps.readText(input2.sudoersPath)).split("\n").map((l4) => l4.trim()).filter((l4) => l4 !== "" && !l4.startsWith("#"));
-      if (lines.length === 1 && lines[0] === want) say(ok2(`${input2.sudoersPath} holds exactly: ${want}`));
-      else say(problem(`${input2.sudoersPath} must hold exactly one rule, \`${want}\` (found ${lines.length} rule line(s) that differ)`));
+      if (lines.length === 1 && lines[0] === want) say2(ok2(`${input2.sudoersPath} holds exactly: ${want}`));
+      else say2(problem(`${input2.sudoersPath} must hold exactly one rule, \`${want}\` (found ${lines.length} rule line(s) that differ)`));
     } catch (err) {
-      say(problem(`${input2.sudoersPath}: ${codeOf(err)}`));
+      say2(problem(`${input2.sudoersPath}: ${codeOf(err)}`));
     }
   }
   const nnp = await deps.noNewPrivs(input2.service);
-  if ("skip" in nnp) say(skip(`NoNewPrivs of ${input2.service}: ${nnp.skip}`));
-  else if (nnp.value === "1") say(problem(`${input2.service} (pid ${nnp.pid}) runs with NoNewPrivs, so its sudo cannot start the privileged runner: drop NoNewPrivileges= and the settings that imply it for a User= unit (LockPersonality=, RestrictRealtime=, ProtectKernelTunables=, ...)`));
-  else say(ok2(`${input2.service} (pid ${nnp.pid}) may use sudo (NoNewPrivs 0)`));
-  if (config2.wake.mode !== "runner") say(problem(`wake.mode is ${config2.wake.mode}, but the privileged runner checks the task against the signed message: set wake.mode to "runner" and leave the code and any profile prefix to the runner`));
-  else say(ok2("the worker hands the privileged runner the signed text untouched (wake.mode runner)"));
+  if ("skip" in nnp) say2(skip(`NoNewPrivs of ${input2.service}: ${nnp.skip}`));
+  else if (nnp.value === "1") say2(problem(`${input2.service} (pid ${nnp.pid}) runs with NoNewPrivs, so its sudo cannot start the privileged runner: drop NoNewPrivileges= and the settings that imply it for a User= unit (LockPersonality=, RestrictRealtime=, ProtectKernelTunables=, ...)`));
+  else say2(ok2(`${input2.service} (pid ${nnp.pid}) may use sudo (NoNewPrivs 0)`));
+  if (config2.wake.mode !== "runner") say2(problem(`wake.mode is ${config2.wake.mode}, but the privileged runner checks the task against the signed message: set wake.mode to "runner" and leave the code and any profile prefix to the runner`));
+  else say2(ok2("the worker hands the privileged runner the signed text untouched (wake.mode runner)"));
   let p4;
   try {
     p4 = await deps.loadPrivileged(input2.privilegedPath);
-    say(ok2(`${input2.privilegedPath} is a valid privileged runner config`));
+    say2(ok2(`${input2.privilegedPath} is a valid privileged runner config`));
   } catch (err) {
     const c5 = codeOf(err);
-    if (c5 === "EACCES") say(skip(`${input2.privilegedPath}: ${asRoot}`));
-    else say(problem(`${input2.privilegedPath}: ${err.message}`));
+    if (c5 === "EACCES") say2(skip(`${input2.privilegedPath}: ${asRoot}`));
+    else say2(problem(`${input2.privilegedPath}: ${err.message}`));
     return;
   }
   const needs = p4.lock.waitSeconds + p4.timeoutSeconds + p4.killGraceSeconds;
-  if (config2.runner.timeoutSeconds <= needs) say(problem(`runner.timeoutSeconds is ${config2.runner.timeoutSeconds}, but the privileged runner may take ${needs} s (lock wait ${p4.lock.waitSeconds} + job ${p4.timeoutSeconds} + kill grace ${p4.killGraceSeconds}): set it above ${needs}`));
-  else say(ok2(`runner.timeoutSeconds ${config2.runner.timeoutSeconds} s covers the privileged runner's lock wait, job and kill grace (${needs} s)`));
+  if (config2.runner.timeoutSeconds <= needs) say2(problem(`runner.timeoutSeconds is ${config2.runner.timeoutSeconds}, but the privileged runner may take ${needs} s (lock wait ${p4.lock.waitSeconds} + job ${p4.timeoutSeconds} + kill grace ${p4.killGraceSeconds}): set it above ${needs}`));
+  else say2(ok2(`runner.timeoutSeconds ${config2.runner.timeoutSeconds} s covers the privileged runner's lock wait, job and kill grace (${needs} s)`));
   const named = config2.profiles?.allowed ?? Object.keys(p4.profiles);
   for (const name of named) {
     const prof = p4.profiles[name];
     if (prof === void 0) {
-      say(problem(`profile ${name}: the worker accepts it but ${input2.privilegedPath} has no such profile`));
+      say2(problem(`profile ${name}: the worker accepts it but ${input2.privilegedPath} has no such profile`));
       continue;
     }
     if (prof.auth.type === "wif") {
-      say(ok2(`profile ${name}: keyless (workload identity, ${prof.auth.identity.type})`));
+      say2(ok2(`profile ${name}: keyless (workload identity, ${prof.auth.identity.type})`));
       continue;
     }
     const file2 = prof.auth.keyFile;
     try {
       const st = await deps.stat(file2);
-      if (st.uid !== 0 || (st.mode & 63) !== 0) say(problem(`profile ${name}: key file ${file2} must be owned by root with mode 600`));
-      else say(ok2(`profile ${name}: key file ${file2} is root's alone (not shown)`));
+      if (st.uid !== 0 || (st.mode & 63) !== 0) say2(problem(`profile ${name}: key file ${file2} must be owned by root with mode 600`));
+      else say2(ok2(`profile ${name}: key file ${file2} is root's alone (not shown)`));
     } catch (err) {
       const c5 = codeOf(err);
-      say(c5 === "EACCES" ? skip(`profile ${name}: key file ${file2}: ${asRoot}`) : problem(`profile ${name}: key file ${file2}: ${c5}`));
+      say2(c5 === "EACCES" ? skip(`profile ${name}: key file ${file2}: ${asRoot}`) : problem(`profile ${name}: key file ${file2}: ${c5}`));
     }
   }
-  if (config2.wake.mode === "local") say(problem(`wake.mode is local, but the privileged runner keeps the code from the peer user: use wake.mode runner`));
-  if (p4.wakeCode === void 0) say(info("the privileged runner checks no wake code: the device allow-list is the only key"));
-  else if ("env" in p4.wakeCode) say(info(`the wake code comes from the runner's ${p4.wakeCode.env}; sudo resets the environment, so a file is the form that works under sudo`));
+  if (config2.wake.mode === "local") say2(problem(`wake.mode is local, but the privileged runner keeps the code from the peer user: use wake.mode runner`));
+  if (p4.wakeCode === void 0) say2(info("the privileged runner checks no wake code: the device allow-list is the only key"));
+  else if ("env" in p4.wakeCode) say2(info(`the wake code comes from the runner's ${p4.wakeCode.env}; sudo resets the environment, so a file is the form that works under sudo`));
   else if (peer !== void 0) {
     const file2 = p4.wakeCode.file;
     const a5 = await as2(peer, { op: "read", path: file2 });
-    if (a5 === "skip") say(skip(`wake code ${file2} unreadable by ${peer.name}: ${asRoot}`));
-    else if (a5 === "no") say(ok2(`wake code ${file2} is unreadable by the peer user ${peer.name}`));
-    else if (a5 === "yes") say(problem(`the peer user ${peer.name} can read the wake code ${file2}: chown root:root and chmod 600`));
-    else if (a5 === "missing") say(problem(`wake code ${file2} does not exist`));
-    else say(problem(`wake code ${file2}: the read probe failed to run`));
+    if (a5 === "skip") say2(skip(`wake code ${file2} unreadable by ${peer.name}: ${asRoot}`));
+    else if (a5 === "no") say2(ok2(`wake code ${file2} is unreadable by the peer user ${peer.name}`));
+    else if (a5 === "yes") say2(problem(`the peer user ${peer.name} can read the wake code ${file2}: chown root:root and chmod 600`));
+    else if (a5 === "missing") say2(problem(`wake code ${file2} does not exist`));
+    else say2(problem(`wake code ${file2}: the read probe failed to run`));
   }
   const job = await deps.lookupUser(p4.worker.user);
-  if (job === void 0) say(problem(`job user ${p4.worker.user}: no such user`));
-  else if (job.uid === 0) say(problem(`job user ${p4.worker.user} is root`));
-  else if (peer !== void 0 && job.uid === peer.uid) say(problem(`job user ${p4.worker.user} is the peer user: give jobs their own user`));
+  if (job === void 0) say2(problem(`job user ${p4.worker.user}: no such user`));
+  else if (job.uid === 0) say2(problem(`job user ${p4.worker.user} is root`));
+  else if (peer !== void 0 && job.uid === peer.uid) say2(problem(`job user ${p4.worker.user} is the peer user: give jobs their own user`));
   else await noMetadata("job user", job);
   if (peer !== void 0) await noMetadata("peer user", peer);
   const code2 = await deps.codeProblem().catch((err) => `it could not be checked (${codeOf(err)})`);
-  say(code2 === void 0 ? ok2("node and this wim, and every directory above them, are root's alone") : problem(`the privileged runner refuses code others can change: ${code2}`));
-  await rootDir(posix4.dirname(p4.statePath), "the runner's state directory", deps, say);
-  if (p4.recipient !== void 0) await recipientFiles(p4.recipient, deps, say);
+  say2(code2 === void 0 ? ok2("node and this wim, and every directory above them, are root's alone") : problem(`the privileged runner refuses code others can change: ${code2}`));
+  await rootDir(posix4.dirname(p4.statePath), "the runner's state directory", deps, say2);
+  if (p4.recipient !== void 0) await recipientFiles(p4.recipient, deps, say2);
   try {
     const st = await deps.stat(p4.runDir);
-    if (st.kind !== "dir" || st.uid !== 0 || (st.mode & 18) !== 0) say(problem(`${p4.runDir} must be a directory owned by root, not group or other writable`));
-    else say(ok2(`${p4.runDir} (the lock ${p4.lock.path}) is root's to write`));
+    if (st.kind !== "dir" || st.uid !== 0 || (st.mode & 18) !== 0) say2(problem(`${p4.runDir} must be a directory owned by root, not group or other writable`));
+    else say2(ok2(`${p4.runDir} (the lock ${p4.lock.path}) is root's to write`));
   } catch (err) {
-    say(problem(`${p4.runDir}: ${codeOf(err)} (the privileged runner creates it, or the deployment guide's tmpfiles line does)`));
+    say2(problem(`${p4.runDir}: ${codeOf(err)} (the privileged runner creates it, or the deployment guide's tmpfiles line does)`));
   }
   for (const [role, user] of [["peer user", peer], ["job user", job]]) {
     if (user === void 0 || user.uid === 0) continue;
     const a5 = await as2(user, { op: "write", path: p4.runDir });
-    if (a5 === "skip") say(skip(`${role} ${user.name} writing ${p4.runDir}: ${asRoot}`));
-    else if (a5 === "yes") say(problem(`${role} ${user.name} can write ${p4.runDir}, where the runner keeps its lock`));
-    else if (a5 === "no" || a5 === "missing") say(ok2(`${role} ${user.name} cannot write ${p4.runDir}`));
-    else say(problem(`${role} ${user.name}: the write probe of ${p4.runDir} failed to run`));
+    if (a5 === "skip") say2(skip(`${role} ${user.name} writing ${p4.runDir}: ${asRoot}`));
+    else if (a5 === "yes") say2(problem(`${role} ${user.name} can write ${p4.runDir}, where the runner keeps its lock`));
+    else if (a5 === "no" || a5 === "missing") say2(ok2(`${role} ${user.name} cannot write ${p4.runDir}`));
+    else say2(problem(`${role} ${user.name}: the write probe of ${p4.runDir} failed to run`));
   }
   if (peer !== void 0 && peer.uid !== 0) {
     const a5 = await as2(peer, { op: "read", path: p4.runDir });
-    if (a5 === "skip") say(skip(`peer user ${peer.name} reading ${p4.runDir}: ${asRoot}`));
-    else if (a5 === "yes") say(problem(`peer user ${peer.name} can read ${p4.runDir}, where the job's credentials are: keep it out of the directory's group`));
-    else if (a5 === "no" || a5 === "missing") say(ok2(`peer user ${peer.name} cannot read ${p4.runDir}`));
-    else say(problem(`peer user ${peer.name}: the read probe of ${p4.runDir} failed to run`));
+    if (a5 === "skip") say2(skip(`peer user ${peer.name} reading ${p4.runDir}: ${asRoot}`));
+    else if (a5 === "yes") say2(problem(`peer user ${peer.name} can read ${p4.runDir}, where the job's credentials are: keep it out of the directory's group`));
+    else if (a5 === "no" || a5 === "missing") say2(ok2(`peer user ${peer.name} cannot read ${p4.runDir}`));
+    else say2(problem(`peer user ${peer.name}: the read probe of ${p4.runDir} failed to run`));
   }
 }
-async function rootDir(path2, what, deps, say) {
+async function rootDir(path2, what, deps, say2) {
   try {
     const st = await deps.stat(path2);
-    if (st.kind !== "dir" || st.uid !== 0 || (st.mode & 63) !== 0) say(problem(`${what} ${path2} must be a directory of root's alone (mode 700)`));
-    else say(ok2(`${what} ${path2} is root's alone`));
+    if (st.kind !== "dir" || st.uid !== 0 || (st.mode & 63) !== 0) say2(problem(`${what} ${path2} must be a directory of root's alone (mode 700)`));
+    else say2(ok2(`${what} ${path2} is root's alone`));
   } catch (err) {
     const c5 = codeOf(err);
-    say(c5 === "ENOENT" ? info(`${what} ${path2} does not exist yet: the runner creates it`) : problem(`${what} ${path2}: ${c5}`));
+    say2(c5 === "ENOENT" ? info(`${what} ${path2} does not exist yet: the runner creates it`) : problem(`${what} ${path2}: ${c5}`));
   }
 }
-async function recipientFiles(r6, deps, say) {
+async function recipientFiles(r6, deps, say2) {
   const owner = await deps.lookupUser(r6.user);
   if (owner === void 0) {
-    say(problem(`recipient.user ${r6.user}: no such user`));
+    say2(problem(`recipient.user ${r6.user}: no such user`));
     return;
   }
   for (const [file2, optional2] of [[posix4.join(r6.home, "device.json"), false], [posix4.join(r6.home, "meshes", r6.mesh, "prekeys.json"), true]]) {
@@ -149207,15 +149207,15 @@ async function recipientFiles(r6, deps, say) {
       st = await deps.stat(file2);
     } catch (err) {
       const c5 = codeOf(err);
-      say(c5 === "ENOENT" && optional2 ? info(`${file2} does not exist yet: the session writes it when it first connects`) : problem(`${file2}: ${c5}`));
+      say2(c5 === "ENOENT" && optional2 ? info(`${file2} does not exist yet: the session writes it when it first connects`) : problem(`${file2}: ${c5}`));
       continue;
     }
     if (st.kind !== "file" || st.uid !== owner.uid || (st.mode & 63) !== 0) {
-      say(problem(`${file2} must be a file of ${r6.user}'s alone (mode 600)`));
+      say2(problem(`${file2} must be a file of ${r6.user}'s alone (mode 600)`));
       continue;
     }
     if (optional2) {
-      say(ok2(`${file2} is ${r6.user}'s alone`));
+      say2(ok2(`${file2} is ${r6.user}'s alone`));
       continue;
     }
     const text2 = await deps.readText(file2).catch(() => void 0);
@@ -149225,24 +149225,24 @@ async function recipientFiles(r6, deps, say) {
     } catch {
       v = "not JSON";
     }
-    if (text2 === void 0) say(skip(`${file2}: run \`sudo wim agent doctor\` to check it is in the clear`));
-    else if (v === 1) say(ok2(`${file2} is ${r6.user}'s alone, and in the clear as the runner needs`));
-    else if (v === "not JSON") say(problem(`${file2} is not valid JSON`));
-    else say(problem(`${file2} is encrypted (wim signer encrypt), so the runner cannot open frames: the worker's device keeps a plaintext key file (\`wim signer decrypt\`)`));
+    if (text2 === void 0) say2(skip(`${file2}: run \`sudo wim agent doctor\` to check it is in the clear`));
+    else if (v === 1) say2(ok2(`${file2} is ${r6.user}'s alone, and in the clear as the runner needs`));
+    else if (v === "not JSON") say2(problem(`${file2} is not valid JSON`));
+    else say2(problem(`${file2} is encrypted (wim signer encrypt), so the runner cannot open frames: the worker's device keeps a plaintext key file (\`wim signer decrypt\`)`));
   }
 }
-async function rootFile(path2, what, deps, say) {
+async function rootFile(path2, what, deps, say2) {
   try {
     const st = await deps.stat(path2);
-    if (st.uid !== 0 || (st.mode & 18) !== 0) say(problem(`${what} ${path2} must be owned by root and not group or other writable`));
-    else say(ok2(`${what} ${path2} is root's`));
+    if (st.uid !== 0 || (st.mode & 18) !== 0) say2(problem(`${what} ${path2} must be owned by root and not group or other writable`));
+    else say2(ok2(`${what} ${path2} is root's`));
   } catch (err) {
-    say(problem(`${what} ${path2}: ${codeOf(err)}`));
+    say2(problem(`${what} ${path2}: ${codeOf(err)}`));
   }
 }
-function sdk(deps, say) {
+function sdk(deps, say2) {
   const found2 = deps.sdk();
-  say(found2 === void 0 ? problem("the Claude Agent SDK is not installed where this wim can load it: `npm i -g @anthropic-ai/claude-agent-sdk` (or next to wim)") : ok2(`Claude Agent SDK ${found2.version} is installed`));
+  say2(found2 === void 0 ? problem("the Claude Agent SDK is not installed where this wim can load it: `npm i -g @anthropic-ai/claude-agent-sdk` (or next to wim)") : ok2(`Claude Agent SDK ${found2.version} is installed`));
 }
 
 // ../agent/src/init.ts
@@ -149969,10 +149969,10 @@ async function recipientKeys(cfg, deps) {
 }
 async function authenticate(req, cfg, env4, deps) {
   if (req.from.device === LOCAL_DEVICE) {
-    const refused2 = new Refusal(EXIT.refused, "a local job needs allowLocal and a root caller outside sudo");
-    if (!(cfg.allowLocal && deps.uid === 0 && deps.euid === 0 && env4["SUDO_UID"] === void 0 && req.frame === void 0)) throw refused2;
+    const refused3 = new Refusal(EXIT.refused, "a local job needs allowLocal and a root caller outside sudo");
+    if (!(cfg.allowLocal && deps.uid === 0 && deps.euid === 0 && env4["SUDO_UID"] === void 0 && req.frame === void 0)) throw refused3;
     const allRoot = await deps.ancestorsAllRoot();
-    if (!allRoot) throw refused2;
+    if (!allRoot) throw refused3;
     return { local: true, text: req.text };
   }
   if (cfg.senders === void 0) throw new Refusal(EXIT.refused, "no senders are pinned");
@@ -153307,6 +153307,7 @@ var REQUEST_MS = 1e4;
 var TURN_MS = 30 * 6e4;
 var WAKES_PER_HOUR = 12;
 var MIN_CODEX = [0, 179, 0, 1];
+var BACKOFF_MAX_MS = 15 * 6e4;
 var KILL_FILE = "codex-panel-wake.off";
 var WAKES_FILE = "codex-panel-wakes.json";
 var DEFAULT_NAME = "codex-panel";
@@ -153495,18 +153496,45 @@ async function release2(files, sessionKey, newest, r6, env4) {
   }, env4, 2e3).catch(ignore4);
 }
 var capped2 = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
+var Backoff = class {
+  /** Refusals in a row. */
+  refusals = 0;
+  /** The wait the last refusal set. */
+  waitMs = 0;
+  /** No try before this time. */
+  until = 0;
+  /** The newest item when Codex last refused: anything newer ends the wait. */
+  newest = 0;
+};
+var BACKING_OFF = "Codex refused the last wake: waiting before the next try";
 async function runPanelWake(o3) {
   let last;
   o3.out(`wim codex panel-wake (experimental): wakes the Codex panel on ${o3.sock} for the session ${o3.name}${o3.once ? ", one check" : `, a check every ${POLL_MS2 / 1e3} s`}.`);
   for (; ; ) {
     const r6 = await check4(o3);
     const line = "woke" in r6 ? r6.woke : `no wake: ${r6.why}`;
-    if (o3.once || o3.debug || "woke" in r6 || line !== last) o3.out(`${new Date(o3.now()).toISOString()} ${line}`);
+    if (o3.once || o3.debug || "woke" in r6 || line !== last) say(o3, line);
     last = line;
     if (o3.once || o3.signal.aborted) return 0;
     await o3.delay(POLL_MS2);
     if (o3.signal.aborted) return 0;
   }
+}
+function say(o3, line) {
+  o3.out(`${new Date(o3.now()).toISOString()} ${line}`);
+}
+function refused2(o3, newest) {
+  const b6 = o3.backoff;
+  b6.refusals++;
+  const wait2 = Math.min(POLL_MS2 * 2 ** (b6.refusals - 1), BACKOFF_MAX_MS);
+  if (wait2 > b6.waitMs) say(o3, `Codex refused ${b6.refusals} ${b6.refusals === 1 ? "wake" : "wakes in a row"}: the next try waits ${wait2 / 1e3} s`);
+  b6.waitMs = wait2;
+  b6.until = o3.now() + wait2;
+  b6.newest = newest;
+}
+function resetBackoff(o3, why) {
+  Object.assign(o3.backoff, new Backoff());
+  say(o3, `the backoff for refused wakes ends: ${why}`);
 }
 async function killSwitch(home2) {
   const file2 = join32(home2, KILL_FILE);
@@ -153521,6 +153549,8 @@ async function check4(o3) {
   if (killed !== void 0) return { why: killed };
   const privacy = privacyProblems(await fs22.readFile(o3.codexConfig, "utf8").catch(() => void 0));
   if (privacy.length > 0) return { why: `${o3.codexConfig} does not set ${privacy.join(", ")} (docs/peers.md, waking the Codex panel)` };
+  const meshId = basename9(o3.mesh.dir);
+  if (!isMeshId(meshId)) return { why: `the mesh directory ${JSON.stringify(meshId)} is not named by a mesh id` };
   let c5;
   try {
     c5 = await o3.connect(o3.sock);
@@ -153545,6 +153575,10 @@ async function wakeOn(c5, o3) {
   if (halt2 !== void 0) return { why: halt2 };
   const waiting3 = await waitingIn(o3.mesh, files, o3.fsEnv, o3.now());
   if (waiting3 === void 0) return { why: "nothing waiting that may wake" };
+  if (o3.backoff.refusals > 0) {
+    if (waiting3.newest > o3.backoff.newest) resetBackoff(o3, "new mail for the session");
+    else if (o3.now() < o3.backoff.until) return { why: BACKING_OFF };
+  }
   const key3 = `codex-panel\0${o3.name}`;
   const reserved = await reserveWake(files, key3, waiting3.newest, o3.now, o3.fsEnv);
   if (typeof reserved === "string") return { why: reserved };
@@ -153571,6 +153605,7 @@ async function wakeOn(c5, o3) {
     asked = true;
     const started2 = await c5.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o3.name, basename9(o3.mesh.dir), waiting3.messages, waiting3.notices) }] });
     turnId = typeof started2?.turn?.id === "string" ? started2.turn.id : void 0;
+    if (o3.backoff.refusals > 0) resetBackoff(o3, "a turn started");
     const how = await Promise.race([
       completed.then(() => COMPLETED),
       c5.closed.then(() => "was lost: the connection closed first"),
@@ -153580,7 +153615,10 @@ async function wakeOn(c5, o3) {
     if (how === COMPLETED) await markIdle(files, o3.now(), o3.fsEnv).catch(ignore4);
     return { woke: `woke thread ${thread} (${waiting3.messages} messages, ${waiting3.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error64) {
-    if (!asked || error64 instanceof CodexRpcError) await giveBack();
+    if (!asked || error64 instanceof CodexRpcError) {
+      await giveBack();
+      refused2(o3, waiting3.newest);
+    }
     throw error64;
   } finally {
     unsubscribe();
@@ -153742,6 +153780,7 @@ async function codexCommand(d6) {
   const mesh = await d6.mesh();
   return runPanelWake({
     name,
+    backoff: new Backoff(),
     sock,
     mesh,
     fsEnv: d6.fsEnv,
@@ -161587,9 +161626,9 @@ function refusal2(o3) {
   return why === void 0 ? void 0 : `--person needs a person at their own interactive terminal: ${why}`;
 }
 async function selfTest(o3) {
-  const refused2 = refusal2(o3);
-  if (refused2 !== void 0) {
-    o3.io.err(`wim: ${refused2}`);
+  const refused3 = refusal2(o3);
+  if (refused3 !== void 0) {
+    o3.io.err(`wim: ${refused3}`);
     return 2;
   }
   const t0 = Date.now();
@@ -162516,9 +162555,9 @@ async function invite(ctx) {
       }
       ctx.io.err(`wim: refused the join: ${decision.reason}.`);
       if (decision.reason === "the person did not confirm") {
-        const refused2 = body2;
+        const refused3 = body2;
         await s3.settled();
-        await new PendingJoins(s3.mesh, ctx.fsEnv).remove(refused2.invite, refused2.device.id);
+        await new PendingJoins(s3.mesh, ctx.fsEnv).remove(refused3.invite, refused3.device.id);
         ctx.io.err("wim: if the new device showed another code, someone else used the invite: make a new one.");
         return 1;
       }
@@ -162884,8 +162923,8 @@ async function send2(ctx) {
   const s3 = watcher === void 0 ? await ctx.session(name) : void 0;
   const waiter = idle === void 0 ? void 0 : new IdleWait(ctx, s3, idle);
   try {
-    const refused2 = await waiter?.arm();
-    if (refused2 !== void 0) return refused2;
+    const refused3 = await waiter?.arm();
+    if (refused3 !== void 0) return refused3;
     let out;
     let receipts;
     if (watcher !== void 0) {
