@@ -10,7 +10,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { ulid } from "@worldinmotion/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   atLeast,
   check,
@@ -46,7 +46,7 @@ import { SessionFiles } from "../src/session.ts";
 import { itemName, type SpoolItem } from "../src/spool.ts";
 import { ANNOUNCED_FILE } from "../src/wake.ts";
 import { FakeCodex, NO_ANSWER, socketPath } from "./codex-fake.ts";
-import { withLock } from "../src/fsx.ts";
+import { fsOps, withLock } from "../src/fsx.ts";
 import { FS, LIVE_PID, scratch, until } from "./helpers.ts";
 
 const SELF = "dev-self";
@@ -200,9 +200,10 @@ describe("a check", () => {
     const wakes = JSON.parse(await fs.readFile(join(w.files.dir, WAKES_FILE), "utf8")) as { v: number; at: number[] };
     expect(wakes.v).toBe(1);
     expect(wakes.at).toHaveLength(1);
-    // The same item never wakes again.
+    // The same item never wakes again, and the wake that refusal took is given back.
     expect(await check(o)).toEqual({ why: "nothing new since the last announcement" });
     expect(f.methods().filter((m) => m === "turn/start")).toHaveLength(1);
+    expect((JSON.parse(await fs.readFile(join(w.files.dir, WAKES_FILE), "utf8")) as { at: number[] }).at).toHaveLength(1);
   });
 
   it("never wakes for what wim's rule refuses: relayed, quiet, held devices, notices nobody armed", async () => {
@@ -300,7 +301,7 @@ describe("a check", () => {
     expect(await check(opts(w, f))).toMatchObject({ woke: expect.any(String) });
   });
 
-  it("starts no turn when the hour's ledger cannot be written, and ends the mesh turn", async () => {
+  it("starts no turn when the hour's ledger cannot be written, and announces nothing", async () => {
     const w = await world();
     const f = await fake();
     f.threads([{ id: "a", status: "idle" }]);
@@ -309,7 +310,8 @@ describe("a check", () => {
     await item(w);
     expect(await check(opts(w, f))).toMatchObject({ why: expect.stringMatching(/^cannot record the wake: /) });
     expect(f.methods()).not.toContain("turn/start");
-    expect(await presence(w)).toMatch(MARK);
+    expect(await presence(w)).toBe("(none)");
+    await expect(fs.stat(join(w.files.dir, ANNOUNCED_FILE))).rejects.toThrow();
   });
 
   it("takes the hour's last wake under a lock: a waker that finds it taken meanwhile, or the lock held, starts no turn", async () => {
@@ -321,16 +323,25 @@ describe("a check", () => {
     const now = Date.now();
     await fs.writeFile(ledger, JSON.stringify({ v: 1, at: Array.from({ length: WAKES_PER_HOUR - 1 }, () => now - 1000) }));
     await item(w);
-    // Another waker holds the ledger's lock: this one gets past the first read and announces, then
-    // finds the hour full once the lock is free.
+    // Another waker holds the ledger's lock and takes the last wake: this one reads the hour under
+    // the lock, finds it full, and announces nothing, so the items wake once the hour allows.
+    // It is waiting for the lock (fsx's only sleep) before the last wake goes.
+    const sleep = fsOps.sleep;
+    let waiting = false;
+    const spy = vi.spyOn(fsOps, "sleep").mockImplementation((ms) => ((waiting = true), sleep(ms)));
     await withLock(`${ledger}.lock`, async () => {
       const checked = check(opts(w, f, { now: () => now }));
-      await until(async () => (await presence(w)) === "busy-mesh");
+      await until(() => waiting);
       await fs.writeFile(ledger, JSON.stringify({ v: 1, at: Array.from({ length: WAKES_PER_HOUR }, () => now - 1000) }));
       return { checked };
     }, FS).then(async ({ checked }) => expect(await checked).toEqual({ why: `${WAKES_PER_HOUR} wakes in the last hour, the most it starts` }));
     expect(f.methods()).not.toContain("turn/start");
-    expect(await presence(w)).toMatch(MARK);
+    expect(await presence(w)).toBe("(none)");
+    await expect(fs.stat(join(w.files.dir, ANNOUNCED_FILE))).rejects.toThrow();
+    spy.mockRestore();
+    await fs.writeFile(ledger, JSON.stringify({ v: 1, at: Array.from({ length: WAKES_PER_HOUR - 1 }, () => now - 1000) }));
+    expect(await check(opts(w, f, { now: () => now }))).toMatchObject({ woke: expect.any(String) });
+    f.calls.splice(0);
 
     // A lock held past its wait (2 s): no wake either.
     await fs.writeFile(ledger, JSON.stringify({ v: 1, at: [] }));
