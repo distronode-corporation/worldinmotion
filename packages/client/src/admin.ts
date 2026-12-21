@@ -235,8 +235,20 @@ export async function deleteMesh(session: MeshSession): Promise<void> {
   if (me?.role !== "admin") throw new ClientError("only an admin device can delete the mesh", "not_admin");
   const mesh = session.config.mesh;
   const link = await session.ready();
-  const answer = await link.request({ t: "mesh.delete", mesh }, (f) => (f.t === "mesh.deleted" && f.mesh === mesh) || errorFor("mesh.delete")(f), 15_000);
-  if (answer.t !== "error") return;
+  session.deletingMesh = true;
+  let answer: RelayFrame | undefined;
+  try {
+    answer = await link.request({ t: "mesh.delete", mesh }, (f) => (f.t === "mesh.deleted" && f.mesh === mesh) || errorFor("mesh.delete")(f), 15_000);
+  } catch (error) {
+    // A relay closes every connection on a mesh it deletes, this one too: a `deleted` close that
+    // came before the answer says the same.
+    if (link.isOpen || (await link.closed).code !== CLOSE.deleted) {
+      session.deletingMesh = false;
+      throw error;
+    }
+  }
+  if (answer?.t !== "error") return;
+  session.deletingMesh = false;
   if (answer.code === "unknown_type" || answer.code === "unsupported") {
     throw new ClientError("this relay cannot delete meshes (it runs a version older than wim 0.1.9, or its host does not support it); nothing was deleted. An unused mesh is removed after the time the relay publishes (`wim status` shows it)", "unsupported");
   }

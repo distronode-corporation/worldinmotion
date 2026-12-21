@@ -12,7 +12,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLOSE } from "@worldinmotion/protocol";
 import { createMesh, deleteMesh, forgetMesh } from "../src/admin.ts";
 import { commandUsage } from "../src/cli.ts";
@@ -191,6 +191,61 @@ describe("wim mesh delete", () => {
     expect(await exists(devices[1]!.home.meshDir(mesh))).toBe(false);
     expect(await run(b, "status")).toBe(0);
     expect(said(b)).toContain("It is in no mesh yet");
+  }, 30_000);
+
+  it("prints nothing about its own close when that comes while the session is still stopping (#392)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    // The session's first card stays unsealed until the relay's close has reached this device, as
+    // on a slow machine: `stop` waits for that card before it closes the connection.
+    let closed!: () => void;
+    const seal = new Promise<void>((resolve) => (closed = resolve));
+    vi.spyOn(MeshSession.prototype as unknown as { sendCard: () => Promise<void> }, "sendCard").mockImplementation(() => seal);
+    const dialer = relay.dialer;
+    const t = term(devices[0]!.root, relay, {
+      dialer: async (url, opts) => {
+        const socket = await dialer(url, opts);
+        return { ...socket, onClose: (cb) => socket.onClose((code, reason) => (cb(code, reason), void setImmediate(closed))) };
+      },
+    });
+    cleanup.push(async () => void vi.restoreAllMocks());
+    t.answers.push("yes");
+    expect(await run(t, "mesh", "delete"), t.err.join("\n")).toBe(0);
+    expect(t.err).toEqual([]);
+    expect(await meshLives(relay, mesh)).toBe(false);
+  }, 30_000);
+
+  it("takes the relay's deleted close for the answer when it comes first (#392)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    relay.toClient = (text) => (text.includes('"mesh.deleted"') ? undefined : text);
+    const t = term(devices[0]!.root, relay);
+    t.answers.push("yes");
+    expect(await run(t, "mesh", "delete"), t.err.join("\n")).toBe(0);
+    expect(t.err).toEqual([]);
+    expect(t.out.at(-1)).toContain(`Deleted mesh ${mesh} at the relay`);
+    expect(await exists(devices[0]!.home.meshDir(mesh))).toBe(false);
+  }, 30_000);
+
+  it("is not done when the connection drops, or no answer comes, and then reports a later delete as any session does", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const s = await openSession(devices[0]!, mesh, relay, { name: "m" });
+    cleanup.push(() => s.stop());
+    relay.toRelay = (text) => (text.includes('"mesh.delete"') ? void relay.dropAll() : text);
+    await expect(deleteMesh(s)).rejects.toMatchObject({ code: "closed" });
+    await s.ready();
+    relay.toRelay = (text) => (text.includes('"mesh.delete"') ? undefined : text);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    cleanup.push(async () => void vi.useRealTimers());
+    const unanswered = expect(deleteMesh(s)).rejects.toMatchObject({ code: "timeout" });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await unanswered;
+    vi.useRealTimers();
+    expect(await meshLives(relay, mesh)).toBe(true);
+    const fatal = new Promise<string>((resolve) => s.once("fatal", resolve));
+    relay.dropAll(CLOSE.deleted);
+    expect(await fatal).toContain(FATAL_CLOSE.get(CLOSE.deleted)!);
   }, 30_000);
 
   it("is refused to every non-person before anything is read, shown or asked, and the mesh stays", async () => {

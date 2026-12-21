@@ -777,6 +777,8 @@ export class MeshSession extends EventEmitter {
    * card before it and closed the link under it, and the device's prekey never reached the relay.
    */
   private readying: Promise<void> = Promise.resolve();
+  /** Set by `deleteMesh` (admin.ts) from its request on: the relay's `deleted` close is then expected. */
+  deletingMesh = false;
   /** The relay's clock minus this one, from the last `hello` (lease `until` is the relay's time). */
   private relayOffset = 0;
 
@@ -1090,7 +1092,10 @@ export class MeshSession extends EventEmitter {
         ),
       onReady: (ready, link, hello) => (this.readying = this.onReady(ready, link, hello.at)),
       onFrame: (f) => this.onFrame(f),
-      onFatal: (reason) => {
+      onFatal: (reason, code) => {
+        // The relay closes the session that asked for the delete too, and that close can arrive
+        // before `stop` has closed the connection: it is the answer, not news (issue #392).
+        if (this.deletingMesh && code === CLOSE.deleted) return;
         this.log(`wim: ${reason}`);
         this.emit("fatal", reason);
       },
