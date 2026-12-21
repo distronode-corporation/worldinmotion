@@ -350,9 +350,43 @@ export function reclaimedLine(was: string, now: string): string {
  * The one notice after a claim (`--take`, the `rename` tool's `take`): the address taken over, and
  * what came with it. Held items stay the person's to decide.
  */
-export function claimLine(address: string, c: { unread: number; held: number; leases: number }): string {
-  const n = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
-  return `this session took over ${address}, an offline session on this device, with its queue, rooms, history and leases. With it came ${n(c.unread, "unread message", "unread messages")}, ${n(c.held, "held item", "held items")} and ${n(c.leases, "lease", "leases")}. Held items wait for the person on this device to approve or refuse (/wim, the Held view, or wim held list); a claim does not decide them.`;
+export function claimLine(address: string, c: TakenCounts): string {
+  return `this session took over ${address}, an offline session on this device, with its queue, rooms, history and leases. With it came ${counted(c)}. Held items wait for the person on this device to approve or refuse (/wim, the Held view, or wim held list); a claim does not decide them.`;
+}
+
+/** What came with a session taken over or resumed, as claimLine and resumedLine count it. */
+export type TakenCounts = { unread: number; held: number; leases: number };
+
+function plural(k: number, one: string, many: string): string {
+  return `${k} ${k === 1 ? one : many}`;
+}
+
+function counted(c: TakenCounts): string {
+  return `${plural(c.unread, "unread message", "unread messages")}, ${plural(c.held, "held item", "held items")} and ${plural(c.leases, "lease", "leases")}`;
+}
+
+/**
+ * The one notice after the same-project rule took back a renamed session (issue #381): this
+ * process asked for `from`, the name that session had before its rename, and got `address` back.
+ */
+export function resumedLine(address: string, from: string, c: TakenCounts): string {
+  return `this session's address is ${address}: it asked for ${from} and resumed ${address}, the offline session from this working directory that was renamed from ${from}, with its queue, rooms, history and leases. With it came ${counted(c)}. Give peers ${address}. Held items wait for the person on this device to approve or refuse (/wim, the Held view, or wim held list).`;
+}
+
+/** An offline session the same-project rule left alone (strandedLine): its address and unread messages on this device. */
+export type Stranded = { address: string; unread: number };
+
+/** What the same-project rule found: a session to take back (`renamedFrom` when it was renamed from the name asked for), or ones it left. */
+type ProjectFind = { state: SessionState; renamedFrom?: string; stranded?: undefined } | { state?: undefined; renamedFrom?: undefined; stranded: Stranded[] };
+
+/**
+ * The notice for a new session when more than one offline session from this working directory was
+ * renamed from the name it asked for (issue #381): which one it was is not known, so none is
+ * resumed, and the agent is told how to take one back.
+ */
+export function strandedLine(address: string, from: string, left: readonly Stranded[]): string {
+  const each = left.map((l) => `${l.address} (${plural(l.unread, "unread message", "unread messages")} here)`).join(", ");
+  return `this session's address is ${address}, a new session. It asked for ${from}, and ${left.length} offline sessions from this working directory were renamed from ${from}, so it resumed none of them: ${each}. Messages sent to those addresses wait there and do not reach this session. If the person says this session is one of them, call rename with that name and take: true; the person is asked to confirm.`;
 }
 
 /**
@@ -713,6 +747,14 @@ export class MeshSession extends EventEmitter {
   push: ((item: SpoolItem) => Promise<void>) | undefined;
   /** Whether this session was opened by a claim (`take`): it took over an offline session's address. */
   takenOver = false;
+  /**
+   * The name this session asked for when the same-project rule gave it back a session renamed
+   * from that name (issue #381): it gets the claim notice's counts in resumedLine. Not a claim:
+   * `takenOver` stays false, so the plugin's handshake may still swap in its keyed session.
+   */
+  resumedFrom: string | undefined;
+  /** Offline sessions renamed from the name asked for that the same-project rule left alone, told once (strandedLine). */
+  private stranded: Stranded[] = [];
   /** Whether the claim notice is written or under way (claimNotice): once, retried at the next `ready` if it failed. */
   private claimTold = false;
   /** The claim notice under way, which `stop` waits for, so a one-off command does not exit before it. */
@@ -793,7 +835,7 @@ export class MeshSession extends EventEmitter {
       }
     }
     const project = state === undefined ? await MeshSession.sameProject(o) : undefined;
-    state ??= project;
+    state ??= project?.state;
     state ??= newSessionState(o.name, o.kind);
     if (o.cwd !== undefined) state = { ...state, cwd: o.cwd };
     const files = new SessionFiles(o.mesh, state.sid, o.env);
@@ -809,7 +851,10 @@ export class MeshSession extends EventEmitter {
     if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
     const session = new MeshSession(o, files, state);
     session.takenOver = claimed !== undefined;
-    session.projectTaken = project !== undefined;
+    // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
+    session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
+    session.resumedFrom = project?.renamedFrom;
+    session.stranded = project?.stranded ?? [];
     await session.load();
     await session.migrateReplay();
     await session.settleDelivered();
@@ -823,8 +868,9 @@ export class MeshSession extends EventEmitter {
    * taken back with its sid and resume secret, so the relay hands over its name, queue and rooms
    * by proof. One that holds the name itself comes first; one the relay gave `name-N` asks for
    * `name` again. Sessions from another directory keep their name; this one then gets `name-N`.
+   * Failing that, a session renamed from `name` here may be taken back (renamedHere).
    */
-  private static async sameProject(o: SessionOptions): Promise<SessionState | undefined> {
+  private static async sameProject(o: SessionOptions): Promise<ProjectFind | undefined> {
     if (o.cwd === undefined) return undefined;
     const found: Array<{ files: SessionFiles; saved: SessionState }> = [];
     for (const sid of (await listSessions(o.mesh)).reverse()) {
@@ -835,8 +881,39 @@ export class MeshSession extends EventEmitter {
     }
     // Stable: newest first within each group.
     found.sort((a, b) => Number(b.saved.name === o.name) - Number(a.saved.name === o.name));
-    for (const { files, saved } of found) if (await files.claim()) return { ...saved, name: o.name, kind: o.kind };
-    return undefined;
+    for (const { files, saved } of found) if (await files.claim()) return { state: { ...saved, name: o.name, kind: o.kind } };
+    return MeshSession.renamedHere(o);
+  }
+
+  /**
+   * A client with no session key (a Codex or Antigravity panel) asks for the folder's default name
+   * again after a reload, so a session it renamed matched nothing and its queue was stranded (issue
+   * #381). Taken back here, keeping its renamed address: an offline session of this kind from this
+   * directory, not ended, whose first name before a rename (`origin`) is the one asked for, if it
+   * is the only one. Any session whose name or `asked` is that name was the first pass's to take.
+   * With two or more, which one this process was is not known: none is taken, and the agent is told
+   * of each (strandedLine). A live session is never a candidate: its lock is not free.
+   */
+  private static async renamedHere(o: SessionOptions): Promise<ProjectFind | undefined> {
+    const offline: Array<{ files: SessionFiles; saved: SessionState }> = [];
+    for (const sid of (await listSessions(o.mesh)).reverse()) {
+      const files = new SessionFiles(o.mesh, sid, o.env);
+      const saved = await files.load();
+      if (saved?.origin !== o.name || saved.cwd !== o.cwd || saved.kind !== o.kind || saved.ended === true) continue;
+      // One this process runs reads as its own lock, which a claim would take: it is live.
+      if (!(await files.holds()) && (await files.claim())) offline.push({ files, saved });
+    }
+    if (offline.length === 1) return { state: offline[0]!.saved, renamedFrom: o.name };
+    // The locks taken to count the offline ones are given back.
+    for (const f of offline) await f.files.release();
+    if (offline.length === 0) return undefined;
+    const stranded: Stranded[] = [];
+    for (const { files, saved } of offline) {
+      const spool = await Spool.open(files.spoolDir, o.env, saved.spool);
+      const unread = (await spool.unread()).filter((i) => i.kind !== "notice").length;
+      stranded.push({ address: saved.address ?? `${saved.name}@${o.device.name}`, unread });
+    }
+    return { stranded };
   }
 
   /**
@@ -1100,7 +1177,11 @@ export class MeshSession extends EventEmitter {
     // The relay gave another name (another session on this device holds the one asked for): the
     // agent must learn its own address, or it gives peers one that does not reach it (issue #36).
     if (address !== was) this.noticeLater(this.address, ready.name === asked ? reclaimedLine(was, address) : renamedLine(was, address));
-    if (this.takenOver && !this.claimTold) this.claimNotice(link);
+    if ((this.takenOver || this.resumedFrom !== undefined) && !this.claimTold) this.claimNotice(link);
+    if (this.stranded.length > 0) {
+      this.noticeLater(this.address, strandedLine(this.address, this.o.name, this.stranded));
+      this.stranded = [];
+    }
     this.checkLeases(link);
     this.peers.clear();
     for (const p of ready.peers) this.peers.set(p.address, p);
@@ -1154,8 +1235,8 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * Writes the claim notice once (claimLine). The relay sends what it queued for the session right
-   * after `ready` and answers a later request only after that, so once the lease list is in, every
+   * Writes the claim notice once (claimLine, or resumedLine for a renamed session taken back). The
+   * relay sends what it queued for the session right after `ready` and answers a later request only after that, so once the lease list is in, every
    * queued message is on the inbound queue; the count is taken when those are spooled.
    */
   private claimNotice(link: Link): void {
@@ -1167,7 +1248,8 @@ export class MeshSession extends EventEmitter {
         const unread = (await this.spool.unread()).filter((i) => i.kind !== "notice").length;
         const held = await this.held.count();
         const leases = (f as LeasesFrame).leases.filter((l) => l.holder === this.address).length;
-        await this.notice(this.address, claimLine(this.address, { unread, held, leases }));
+        const c = { unread, held, leases };
+        await this.notice(this.address, this.resumedFrom === undefined ? claimLine(this.address, c) : resumedLine(this.address, this.resumedFrom, c));
       })
       .catch((e: unknown) => {
         // The next `ready` tries again.
@@ -3621,7 +3703,9 @@ export class MeshSession extends EventEmitter {
     const want = `${name}@${me.name}`;
     const answer = (await link.request({ t: "rename", name }, (f) => (f.t === "peer" && f.peer.address === want) || errorFor("rename")(f), this.answerMs)) as RelayFrame;
     if (answer.t === "error") throw relayRefusal("rename refused", answer);
-    await this.save({ name, asked: name, address: want });
+    // The first name is kept across renames, so a restart that asks for it again finds this session
+    // (renamedHere). `asked` is saved at every ready, which this waited for.
+    await this.save({ name, asked: name, address: want, origin: this.state.origin ?? this.state.asked! });
     return want;
   }
 

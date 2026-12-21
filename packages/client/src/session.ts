@@ -38,6 +38,12 @@ export type SessionState = {
    * `name-N` is still taken back under `name` (design.md, taking a session back).
    */
   asked?: string;
+  /**
+   * The name this session asked for before its first rename (the folder default a client without
+   * a session key asks for again when it restarts), so the same-project rule can take a renamed
+   * session back (issue #381). Absent for a session never renamed, or renamed before this was kept.
+   */
+  origin?: string;
   /** Claims that took this session over (`--take`, `WIM_TAKE=1`, `rename` with `take`), for `wim status`. */
   claims?: ClaimRecord[];
   /** The working directory of the process that ran it, for same-project takeover. */
@@ -131,6 +137,7 @@ export function parseSessionState(raw: unknown): SessionState | undefined {
     ...(typeof s.leaseUntil === "object" && s.leaseUntil !== null ? { leaseUntil: s.leaseUntil } : {}),
     ...(typeof s.address === "string" ? { address: s.address } : {}),
     ...(isName(s.asked) ? { asked: s.asked } : {}),
+    ...(isName(s.origin) ? { origin: s.origin } : {}),
     ...(Array.isArray(s.claims) ? { claims: parseClaims(s.claims) } : {}),
     ...(typeof s.cwd === "string" ? { cwd: s.cwd } : {}),
     ...(s.ended === true ? { ended: true as const } : {}),

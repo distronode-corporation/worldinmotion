@@ -671,7 +671,8 @@ export class WimMcp {
         const items = await s.inbox((a as { peek?: boolean }).peek === true);
         // Returned to the model, peeked or not: a read (SPEC section 7).
         s.readByAgent(items.filter((i) => i.direct === true).map((i) => i.id));
-        return text(items.length === 0 ? "No unread items." : items.map(itemText).join("\n\n"));
+        // Named each time: an agent whose session got a new address learns it here (issue #381).
+        return text(items.length === 0 ? `No unread items for ${s.address}.` : [`Unread items for ${s.address}:`, ...items.map(itemText)].join("\n\n"));
       }
       case "wait": {
         const seconds = (a as { timeout_s?: number }).timeout_s ?? WAIT_DEFAULT_S;

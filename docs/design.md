@@ -133,7 +133,15 @@ process holds its liveness lock. A session from another directory keeps its name
 gets `name-N`. The client saves the name a session asked for (`asked` in `session.json`) beside the
 one the relay assigned, so the same-project rule also takes back a session that got `name-N` and
 asks for `name` again; an offline session that holds `name` itself is preferred, since the relay
-would give the other one `name-N` again while it holds the name.
+would give the other one `name-N` again while it holds the name. A rename also saves the name the
+session had before its first rename (`origin`), because a client with no stable key (a Codex or
+Antigravity panel) asks for the folder's default name again after a reload. When nothing matches
+by name, the rule takes back the one offline session of the same kind, from the same directory and
+not ended, whose `origin` is the name asked for, keeping its renamed address, and the agent gets one
+notice that names that address and counts the unread messages, held items and leases that came with
+it. With two or more such sessions it takes none, and the new session's first notice names each
+with its unread count on this device and points at `rename` with `take`. A live session is never
+taken this way.
 
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside
 `--as <name>`, `WIM_TAKE=1` beside `WIM_NAME` (for `wim mcp`, too), or the MCP `rename` tool's
