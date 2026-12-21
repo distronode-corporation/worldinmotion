@@ -48,7 +48,7 @@ jobs:
       pull-requests: write # reviews, review comments and commits; the one comment on a pull request
       discussions: write # read a discussion; keep the one comment on it
       security-events: write # the zizmor job's SARIF upload to code scanning
-    uses: distronode-corporation/.github/.github/workflows/public-hygiene.yml@adc6b8571f6c6b75caf38599c7c0e2f9da3875d9 # v1.5.2
+    uses: distronode-corporation/.github/.github/workflows/public-hygiene.yml@6533e356c71e4fbabb2e08de2809741db5746785 # v1.5.5
     # The one secret the check uses, mapped by name (never `inherit`). Empty on a fork's
     # pull request; the check then skips only its `internal-name` rule.
     secrets:
