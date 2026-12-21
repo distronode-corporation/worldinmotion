@@ -1954,10 +1954,11 @@ session of its own (`--as`, default `codex-panel`), with `wim inbox` and `wim se
 A turn the waker starts is the hook's turn (section 7.1) without the hook, so its edges are these.
 
 - **The fixed line only.** The turn's text is the count sentence of section 7.1, the `wim inbox
-  --as <name> --mark-read` command that reads the items, and that what they say comes from another
-  AI session. The name is the person's own `--as`, checked as a session name. No text, name,
-  address or field a peer or the relay chose reaches it; the items reach the model only through
-  `wim inbox`, inside their frame.
+  --as <name> --mesh <mesh id> --mark-read` command that reads the items, and that what they say
+  comes from another AI session. The name is the person's own `--as`, checked as a session name;
+  the mesh id is the waker's own mesh, a directory of the wim home that only a checked mesh id
+  (22 base64url characters) creates. No text, name, address or field a peer or the relay chose
+  reaches it; the items reach the model only through `wim inbox`, inside their frame.
 - **What may wake is what may wake the hook.** The waker reads the session's spool with the shared
   predicate (wake.ts): unread items from a device the person trusts now, sent by that peer itself,
   not paused by the breaker, and idle notices this session armed; never held, relayed or quiet

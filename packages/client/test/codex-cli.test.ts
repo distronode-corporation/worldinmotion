@@ -201,15 +201,16 @@ describe("wim codex from the command line", () => {
     expect(await run(t, "codex", "panel-wake", "--once")).toBe(0);
     expect(said(t)).toMatch(/woke thread thread-1 \(1 messages, 0 notices waiting\); the turn completed/);
     const text = (f.calls.find((c) => c.method === "turn/start")!.params["input"] as Array<{ text: string }>)[0]!.text;
-    expect(text).toBe(panelWakeText("codex-panel", 1));
+    expect(text).toBe(panelWakeText("codex-panel", mesh, 1));
     expect(text).not.toContain("PEER TEXT");
 
     // The same message does not wake again; Codex reads it with the command the line names.
     const again = term(root, relay, { codexSocket: f.path }, env);
     expect(await run(again, "codex", "panel-wake", "--once", "--as", "codex-panel")).toBe(0);
     expect(said(again)).toContain("no wake: nothing new since the last announcement");
-    const read = term(root, relay, {}, { ...env, CODEX_SANDBOX: "seatbelt" });
-    expect(await run(read, "inbox", "--as", "codex-panel", "--mark-read")).toBe(0);
+    // The line names the mesh, so a WIM_MESH Codex's shell inherits points nowhere else.
+    const read = term(root, relay, {}, { ...env, CODEX_SANDBOX: "seatbelt", WIM_MESH: "not-this-mesh" });
+    expect(await run(read, "inbox", "--as", "codex-panel", "--mesh", mesh, "--mark-read")).toBe(0);
     expect(said(read)).toContain("PEER TEXT: please review");
   }, 30_000);
 
