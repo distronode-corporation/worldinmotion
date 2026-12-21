@@ -74,7 +74,9 @@ name: Release
 # Jobs, in order. Each needs the one before it, so nothing leaves the run until everything
 # before it has passed:
 #   guard    refuses a tag that should not be built (not on main, a version string that
-#            disagrees with the tag) and extracts the release notes once.
+#            disagrees with the tag) and extracts the release notes once, as the artifact
+#            `release-notes` (never a job output: the runner drops an output it thinks may hold
+#            a secret, which left the v2.1.0 release with an empty body).
 #   test     ci.yml itself, called as a reusable workflow on the tagged commit, with no
 #            npm cache.
 #   client   builds wim.mjs (carrying the committed crash-report address) and
@@ -132,7 +134,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
-      body: ${{ steps.notes.outputs.body }}
       have_notes: ${{ steps.notes.outputs.have_notes }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -175,7 +176,9 @@ jobs:
           echo "version=$want" >> "$GITHUB_OUTPUT"
 
       # The matching section of CHANGELOG.md becomes the release body, so the two cannot
-      # drift. Falls back to GitHub's generated notes when the tag has no entry.
+      # drift. Falls back to GitHub's generated notes when the tag has no entry. The notes go
+      # to `draft` as an artifact, not a job output: the runner silently drops a job output
+      # that it thinks may hold a secret (it did for 2.1.0), and only `have_notes` said so.
       - name: Extract release notes from CHANGELOG
         id: notes
         run: |
@@ -187,18 +190,20 @@ jobs:
             substr($0,1,1)=="[" && cap==1 {exit}
             cap {print}
           ' CHANGELOG.md > release-notes.md
-          if [ -s release-notes.md ]; then
+          # An entry with nothing but blank lines counts as none.
+          if grep -q '[^[:space:]]' release-notes.md; then
             echo "have_notes=true" >> "$GITHUB_OUTPUT"
           else
             echo "have_notes=false" >> "$GITHUB_OUTPUT"
           fi
-          # Random delimiter, so a CHANGELOG line cannot end the heredoc early.
-          delim="body_$(openssl rand -hex 16)"
-          {
-            echo "body<<${delim}"
-            cat release-notes.md
-            echo "${delim}"
-          } >> "$GITHUB_OUTPUT"
+          mkdir -p notes
+          cp release-notes.md notes/release-notes.md
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: notes/
+          if-no-files-found: error
 
   # The whole CI gate (every platform, the engines floor, workerd, the VS Code smoke test,
   # the plugin tests, the image build, the bundle and version checks), not a copy of it.
@@ -293,6 +298,10 @@ jobs:
         with:
           name: client
           path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
 
       - name: The release assets are exactly what was expected
         run: |
@@ -326,7 +335,6 @@ jobs:
       # Draft first, so nothing is visible until the release is approved.
       - name: Create the draft release
         env:
-          NOTES: ${{ needs.guard.outputs.body }}
           HAVE_NOTES: ${{ needs.guard.outputs.have_notes }}
         run: |
           set -euo pipefail
@@ -345,9 +353,13 @@ jobs:
             v0.*) prerelease=(--prerelease) ;;
           esac
           if [ "$HAVE_NOTES" = "true" ]; then
-            printf '%s\n' "$NOTES" > release-notes.md
+            # The CHANGELOG has an entry, so an empty body here is a fault, never a release.
+            if ! grep -q '[^[:space:]]' notes/release-notes.md; then
+              echo "::error::CHANGELOG.md has notes for $TAG, but the release-notes artifact is empty. Refusing to draft a release with an empty body."
+              exit 1
+            fi
             gh release create "$TAG" --draft "${prerelease[@]}" --title "worldinmotion $TAG" \
-              --notes-file release-notes.md assets/*
+              --notes-file notes/release-notes.md assets/*
           else
             gh release create "$TAG" --draft "${prerelease[@]}" --title "worldinmotion $TAG" \
               --generate-notes assets/*

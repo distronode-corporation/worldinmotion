@@ -235,6 +235,10 @@ export class MeshFiles {
   get rosterLock(): string {
     return join(this.dir, "roster.lock");
   }
+  /** Serializes the same-project rule's scan for a renamed session (MeshSession.renamedHere). */
+  get renamedLock(): string {
+    return join(this.dir, "renamed.lock");
+  }
   sessionDir(sid: string): string {
     return join(this.sessionsDir, sid);
   }

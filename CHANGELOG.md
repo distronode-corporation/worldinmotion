@@ -26,6 +26,18 @@ body line with a bracket.
   then starts a new conversation anyway; and a woken turn is not yet marked as a mesh turn (#386), so what the agent sends in it
   is not marked derived on that account. See "Experimental: waking an Antigravity panel" in packages/vscode/README.md.
 
+### Fixed
+
+- A reloaded Codex or Antigravity panel takes back the session it had renamed, with its address,
+  queue, rooms and leases, when that is the one offline session of its kind renamed from the
+  folder's default name in that directory, and its first notice says so. Before, it asked for the
+  default name, got a new address, and messages queued to the renamed one were stranded (#381).
+  With two or more such sessions it takes none, and the notice names each with the unread messages
+  already on this device (not mail still queued at the relay) and how to take one back (`rename`
+  with `take`).
+- The MCP `inbox` tool names the session's current address in its answer, so an agent whose session
+  got a new address does not give peers a stale one.
+
 ## [2.1.0] - 2026-12-21
 
 ### Added
