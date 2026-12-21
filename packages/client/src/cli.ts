@@ -56,6 +56,7 @@ import type { DoctorDeps } from "@worldinmotion/agent";
 import { RECOVERY_TITLE, runSetup, STORED_PROMPT, type ToolRun } from "./setup.ts";
 import { ACP_AGENTS, acpAgent, findLaunch, onPath, setupAgents, whichPath } from "./agentsetup.ts";
 import { serviceWim } from "./servicewim.ts";
+import { serviceLaunch } from "./workerservice.ts";
 import { delay, runHosted, startAcpAgent, type AgentProcess } from "./run.ts";
 import { npxSetup, type Relaunch } from "./npxsetup.ts";
 import { allRules, loadCiRules, pinRule, readCiRulesFile, signedBase, updateCiRules, writeSignedChange, type CiPins, type CiRule } from "./cirules.ts";
@@ -725,8 +726,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
           platform: io.platform,
           homedir: io.homedir,
           service: io.workerService ?? realServiceSystem(io.platform, io.uid, io.programs?.run ?? NO_PROGRAMS),
-          // A service runs a standalone wim, never VS Code's runtime or npx's cache (servicewim.ts).
-          launch: (w) => serviceWim(w, { platform: io.platform, env, running: io.programs?.wim, electron: process.versions.electron !== undefined }),
+          launch: serviceLaunch({ platform: io.platform, env, running: io.programs?.wim, electron: process.versions.electron !== undefined }),
           ...(io.workerKit === undefined ? {} : { kitFrom: io.workerKit }),
         });
       }

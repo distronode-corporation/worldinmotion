@@ -64,6 +64,15 @@ describe("wim agent", () => {
     const u = wt();
     expect(await run(u, "agent", "doctor", "x", "--relay", "ws://x")).toBe(2);
   });
+
+  // The rest of `--cli` is tested on Linux and macOS (below); this part runs on every OS.
+  it("install, uninstall and doctor --cli make a service on Linux and macOS only", async () => {
+    for (const action of ["install", "uninstall", "doctor"]) {
+      const t = wt({ platform: "win32" });
+      expect(await run(t, "agent", action, "--cli", "codex")).toBe(1);
+      expect(said(t)).toContain(`wim agent ${action} makes a service on Linux and macOS only`);
+    }
+  });
 });
 
 describe("wim agent init", () => {
@@ -366,6 +375,8 @@ describe.runIf(POSIX)("wim agent install --cli", () => {
     await fs.mkdir(join(dir, "standalone"));
     wimMjs = join(dir, "standalone", "wim.mjs");
     await fs.writeFile(wimMjs, "");
+    // The service runs the resolved path (on macOS the temp directory is under /private/var).
+    wimMjs = await fs.realpath(wimMjs);
     work = join(dir, "work");
     await fs.mkdir(work);
     unit = join(worker.root, ".config", "systemd", "user", "wim-agent-codex-worker.service");

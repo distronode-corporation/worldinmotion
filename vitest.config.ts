@@ -37,7 +37,8 @@ export default defineConfig({
         // The CLI runner and its live check start a CLI in its own process group and stop it with
         // POSIX signals; `wim agent install` refuses Windows. Their real process layer is tested,
         // and held to 100%, on Linux and macOS; their logic is tested on Windows too.
-        ...(process.platform === "win32" ? ["packages/agent/src/cli-runner.ts", "packages/agent/src/live-check.ts"] : []),
+        // `wim agent install --cli` makes a service on Linux and macOS only (workerservice.ts).
+        ...(process.platform === "win32" ? ["packages/agent/src/cli-runner.ts", "packages/agent/src/live-check.ts", "packages/client/src/workerservice.ts"] : []),
       ],
       reporter: ["text", "json-summary"],
       // Every package is held to 100% on all four metrics, per file: each line and branch is
