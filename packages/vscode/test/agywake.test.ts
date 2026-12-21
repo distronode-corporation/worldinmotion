@@ -121,6 +121,12 @@ describe("the agy session", () => {
     expect(agySession(agyMesh(), "", ["/work/other"])).toBeUndefined();
     expect(agySession(agyMesh({ card: { cwd: "/work/application" } }), "", ["/work/app"])).toBeUndefined();
     expect(agySession(agyMesh({ card: {} }), "", ["/work/app"])).toBeUndefined();
+    // A card names only the folder's last part by default (cardFor), as on the iMac test.
+    expect(agySession(agyMesh({ card: { cwd: "app" } }), "", ["/work/other", "/work/app/"])?.address).toBe("agy@laptop");
+    expect(agySession(agyMesh({ card: { cwd: "app" } }), "", ["C:\\work\\app"])?.address).toBe("agy@laptop");
+    expect(agySession(agyMesh({ card: { cwd: "app" } }), "", ["/work/application"])).toBeUndefined();
+    expect(agySession(agyMesh({ card: { cwd: "app" } }), "", ["/work/app/sub"])).toBeUndefined();
+    expect(agySession(agyMesh({ card: { cwd: "" } }), "", ["/"])).toBeUndefined();
     expect(agySession(agyMesh({ status: "offline" }), "", ["/work/app"])).toBeUndefined();
     expect(agySession(agyMesh({ kind: "claude-code" }), "", ["/work/app"])).toBeUndefined();
   });

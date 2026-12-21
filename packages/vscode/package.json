@@ -2,7 +2,7 @@
   "name": "worldinmotion",
   "displayName": "worldinmotion",
   "description": "See and act on your worldinmotion mesh from VS Code: devices, sessions, rooms, leases, held messages and live activity",
-  "version": "2.1.1-dev.agywake.1",
+  "version": "2.1.1-dev.agywake.2",
   "publisher": "distronode",
   "icon": "media/marketplace-icon.png",
   "galleryBanner": {

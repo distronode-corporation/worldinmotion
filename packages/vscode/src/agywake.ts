@@ -85,16 +85,21 @@ export function localFolders(folders: readonly { uri: { scheme: string; fsPath: 
   return (folders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath);
 }
 
-/** Whether `cwd` is `folder` or inside it. */
+/**
+ * Whether a card's `cwd` is `folder` or inside it. A card names only the folder's last part unless
+ * its session shares full paths (cardFor in packages/client/src/cards.ts), so a bare name matches
+ * the last part of `folder`; a full path must be `folder` or under it.
+ */
 function within(cwd: string, folder: string): boolean {
   const base = folder.replace(/[\\/]+$/, "");
+  if (!/[\\/]/.test(cwd)) return cwd !== "" && cwd === base.slice(Math.max(base.lastIndexOf("/"), base.lastIndexOf("\\")) + 1);
   return cwd === base || cwd.startsWith(`${base}/`) || cwd.startsWith(`${base}\\`);
 }
 
 /**
  * The agy panel's session on this device: the one the setting names (an address, or a name on this
  * device), else the one live Antigravity session whose working directory is in a folder of this
- * window. Undefined when there is none, or more than one could be meant.
+ * window (by its last part when the card names only that, as cards do by default). Undefined when there is none, or more than one could be meant.
  */
 export function agySession(store: Store, setting: string, folders: readonly string[]): SessionRow | undefined {
   const local = [...store.sessions.values()].filter((s) => s.local);
