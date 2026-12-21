@@ -143653,7 +143653,9 @@ async function runEvents(d6) {
           released += await s3.resumePeer(peer, decision) + await resumeEverywhere(d6.mesh, peer, d6.env, d6.now, s3.sid, decision);
           upTo = Math.max(upTo, decision?.at ?? Number.POSITIVE_INFINITY);
         }
-        for (const row2 of [...paused.values()]) if (row2["peer"] === peer && row2["at"] <= upTo) breaker2({ peer, session: row2["session"], state: "resumed" });
+        for (const row2 of [...paused.values()]) {
+          if (row2["peer"].split("@")[1] === device && row2["at"] <= upTo) breaker2({ peer: row2["peer"], session: row2["session"], state: "resumed" });
+        }
         return { released };
       }
       case "ci-list": {
@@ -143738,10 +143740,14 @@ async function runEvents(d6) {
       case "mesh-turn": {
         const { session } = a5;
         if (session === s3.address) throw new RequestError("self", "this events process's own session takes no turns");
-        const sids = [];
-        for (const sid of await listSessions(d6.mesh)) if (sid !== s3.sid && await addressOf(sid) === session) sids.push(sid);
-        if (sids.length === 0) throw new RequestError("not_found", `no session on this device has the address ${sanitizeForDisplay(session)}`);
-        for (const sid of sids) await writeAtomic2(new SessionFiles(d6.mesh, sid, d6.env).presencePath, "busy-mesh", d6.env);
+        const found2 = [];
+        for (const sid of await listSessions(d6.mesh)) {
+          const files = new SessionFiles(d6.mesh, sid, d6.env);
+          if (sid === s3.sid || !(await files.isLiveElsewhere() || await files.holds())) continue;
+          if ((await files.load())?.address === session) found2.push(files);
+        }
+        if (found2.length === 0) throw new RequestError("not_found", `no running session on this device has the address ${sanitizeForDisplay(session)}`);
+        for (const files of found2) await writeAtomic2(files.presencePath, "busy-mesh", d6.env);
         return { session };
       }
       case "admit": {

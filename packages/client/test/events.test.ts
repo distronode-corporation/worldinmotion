@@ -284,10 +284,23 @@ describe("wim events --json", () => {
     const sent = await panel.send("peer@two", "an answer in the woken turn");
     await until(async () => (await new History(peer.files.historyPath, Date.now).query({})).some((m) => m.id === sent.id));
     expect((await new History(peer.files.historyPath, Date.now).query({})).find((m) => m.id === sent.id)).toMatchObject({ derived: true });
+    // Renamed after its history was followed: the address in its state now is the one that counts.
+    await until(() => e.of("message").some((m) => m["id"] === sent.id && m["session"] === "panel@one"));
+    expect(await panel.rename("panel2")).toBe("panel2@one");
+    expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: true, result: { session: "panel2@one" } });
     // A presence file that cannot be written fails the request: the UI then starts no turn.
     await fs.rm(panel.files.presencePath);
     await fs.mkdir(panel.files.presencePath);
-    expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: false });
+    expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "error" } });
+    // A running session whose state cannot be read is none a UI can name.
+    const state = await fs.readFile(panel.files.statePath, "utf8");
+    await fs.writeFile(panel.files.statePath, "{}");
+    expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    await fs.writeFile(panel.files.statePath, state);
+    // A session no process runs takes no turn.
+    await panel.stop();
+    expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 
   it("refuses bad requests and secrets, checks file paths, and ends when stdin closes", async () => {

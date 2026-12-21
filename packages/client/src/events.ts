@@ -699,9 +699,12 @@ export async function runEvents(d: EventsDeps): Promise<void> {
           released += (await s.resumePeer(peer, decision)) + (await resumeEverywhere(d.mesh, peer, d.env, d.now, s.sid, decision));
           upTo = Math.max(upTo, decision?.at ?? Number.POSITIVE_INFINITY);
         }
-        // The resume lifts the pause in the other local sessions too, so their rows go as well (this
-        // session's own breaker reported its own, and its row is gone already).
-        for (const row of [...paused.values()]) if (row["peer"] === peer && (row["at"] as number) <= upTo) breaker({ peer, session: row["session"], state: "resumed" });
+        // The resume lifts the device's pauses in every local session (the breaker counts per sender
+        // device), so every row for a session of that device goes, whichever address it names. A
+        // session another process runs lifts its own at its next pass; its row goes now.
+        for (const row of [...paused.values()]) {
+          if ((row["peer"] as string).split("@")[1] === device && (row["at"] as number) <= upTo) breaker({ peer: row["peer"], session: row["session"], state: "resumed" });
+        }
         return { released };
       }
       case "ci-list": {
@@ -796,11 +799,18 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         // ends it.
         const { session } = a as z.infer<(typeof Args)["mesh-turn"]>;
         if (session === s.address) throw new RequestError("self", "this events process's own session takes no turns");
-        const sids: string[] = [];
-        for (const sid of await listSessions(d.mesh)) if (sid !== s.sid && (await addressOf(sid)) === session) sids.push(sid);
-        if (sids.length === 0) throw new RequestError("not_found", `no session on this device has the address ${sanitizeForDisplay(session)}`);
-        // Every directory with that address: an ended session's only marks more of what it sends as derived.
-        for (const sid of sids) await writeAtomic(new SessionFiles(d.mesh, sid, d.env).presencePath, "busy-mesh", d.env);
+        // Only a running session, by the address in its state now (not addressOf's, which a rename
+        // since leaves behind). The relay gives an address to one live session at a time.
+        const found: SessionFiles[] = [];
+        for (const sid of await listSessions(d.mesh)) {
+          const files = new SessionFiles(d.mesh, sid, d.env);
+          // Running in another process, or in this one beside the events session (as in an embedding host).
+          if (sid === s.sid || !((await files.isLiveElsewhere()) || (await files.holds()))) continue;
+          // One the relay has not given an address yet is not a session a UI can name.
+          if ((await files.load())?.address === session) found.push(files);
+        }
+        if (found.length === 0) throw new RequestError("not_found", `no running session on this device has the address ${sanitizeForDisplay(session)}`);
+        for (const files of found) await writeAtomic(files.presencePath, "busy-mesh", d.env);
         return { session };
       }
       case "admit": {

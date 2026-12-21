@@ -86,7 +86,8 @@ $WIM_HOME/
                                "busy-mesh" before a wake, and "idle <n>" (a new turn mark) at
                                each turn end that lets the agent stop; or by `wim run` (hosted
                                sessions): "busy" for the person's first turn, "busy-mesh" before
-                               a wake, "idle <n>" at each turn end
+                               a wake, "idle <n>" at each turn end; or by `wim events` for a
+                               local UI (`mesh-turn`): "busy-mesh" before the UI starts a turn
       hook-announced.json      the newest item each wake announced, per agent session (`wim hook`
                                and `wim run`), so an unread item is not announced twice
       held/                    messages held for the person's approval (and approve/refuse marks)
