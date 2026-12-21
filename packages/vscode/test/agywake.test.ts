@@ -356,6 +356,21 @@ describe("the waker", () => {
     expect(store.synced).toBe(false);
   });
 
+  it("says why what it kept wakes nothing once the snapshot names no panel, only for a message to an Antigravity session", async () => {
+    const store = new Store();
+    const f = fakeDeps();
+    const w = wakerOf(f, store, { on: true, folders: ["/elsewhere"], now: NOW });
+    w.arrived(toAgy("m1"));
+    w.arrived(toAgy("m2", { session: "vscode@laptop" }));
+    w.arrived(toAgy("m3", { session: "nobody@laptop" }));
+    const synced = agyMesh();
+    store.apply({ type: "snapshot", at: NOW, devices: [...synced.devices.values()], sessions: [...synced.sessions.values()], rooms: [], leases: [], held: [], breakers: [], joins: [], forgotten: [] });
+    await f.tick();
+    expect(f.calls).toEqual([]);
+    expect(f.logs).toEqual(["agy wake: m1 to agy@laptop does not wake the panel: not exactly one live Antigravity session in this window's folders"]);
+    expect(f.timers).toEqual([]);
+  });
+
   it("stops waiting for a snapshot once what it kept is no longer new", async () => {
     const o = { on: true, folders: ["/work/app"], now: NOW };
     const f = fakeDeps();
