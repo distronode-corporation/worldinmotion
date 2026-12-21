@@ -11,7 +11,10 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { readFile as fsReadFile, mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, posix } from "node:path";
+
+// The runner runs only where `wim agent install` does (Linux and macOS): POSIX paths, as there.
+const { join } = posix;
 import { z } from "zod";
 import { Cooldown } from "./cooldown.ts";
 import { parseRequest } from "./once.ts";
@@ -285,6 +288,29 @@ export function agyArgs(config: CliRunnerConfig): string[] {
 /** Text that says the provider refused for quota or rate: the CLI's own words are matched, never logged. */
 export const QUOTA_PATTERN = /quota|rate[ _-]?limit|usage limit|too many requests|resource[ _]?exhausted|\b429\b|credits? (?:exhausted|depleted|exceeded)|insufficient[ _]credits/i;
 
+/**
+ * agy's stream-json input: one `user` event per line. A line without `event` is refused with
+ * "stream input message is missing the \"event\" field" (agy 1.5.2 and 1.6.1).
+ */
+export function agyInput(prompt: string): string {
+  return `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`;
+}
+
+/** How much of a failed CLI's output `--diagnose` shows. */
+const DIAGNOSTIC_TAIL_CHARS = 400;
+
+/**
+ * The end of a failed CLI's output for `--diagnose` (the live check): the task's text and anything
+ * shaped like a credential (a run of 20 or more token characters) are masked. Never used by a
+ * worker, whose log says only whether a job answered.
+ */
+export function diagnosticTail(output: string, prompt: string): string {
+  let text = output;
+  if (prompt !== "") text = text.split(prompt).join("[task]");
+  text = text.replace(/[A-Za-z0-9_\-+/=.]{20,}/g, "[redacted]").replace(/\s+/g, " ").trim();
+  return text.length > DIAGNOSTIC_TAIL_CHARS ? `...${text.slice(-DIAGNOSTIC_TAIL_CHARS)}` : text;
+}
+
 /** The final answer of an agy stream-json run: the `result` event, when it succeeded. */
 export function agyResult(stdout: string): { status: "ok"; answer: string } | { status: "error"; error: string } | { status: "none" } {
   let last: Record<string, unknown> | undefined;
@@ -540,7 +566,7 @@ export async function cliRunnerMain(argv: readonly string[], io: CliRunnerIO): P
     }
     quotaText = `${ran.stderr}\n${ran.stdout}`;
   } else {
-    ran = await runCli(io, config.command, agyArgs(config), config.cwd, env, `${JSON.stringify({ prompt })}\n`, timeoutMs, graceMs);
+    ran = await runCli(io, config.command, agyArgs(config), config.cwd, env, agyInput(prompt), timeoutMs, graceMs);
     const result = agyResult(ran.stdout);
     answer = ran.code === 0 && result.status === "ok" ? result.answer : undefined;
     quotaText = `${result.status === "error" ? result.error : ""}\n${ran.stderr}`;
@@ -567,5 +593,9 @@ export async function cliRunnerMain(argv: readonly string[], io: CliRunnerIO): P
     return RUNNER_EXIT.busy;
   }
   io.stderr(`${name}: job ${req.id}: ${cli} failed (exit ${ran.code})`);
+  if (argv.includes("--diagnose")) {
+    const tail = diagnosticTail(`${ran.stderr}\n${cli === "agy" ? ran.stdout : ""}`, prompt);
+    if (tail !== "") io.stderr(`${name}: job ${req.id}: ${cli} said: ${tail}`);
+  }
   return 1;
 }

@@ -302,7 +302,8 @@ How each job runs:
   whatever their paths, so there is no deny rule for `$HOME`: it would refuse `cwd` inside it too.
   The documentation does not say whether the workspace of `agy -p` is `cwd` or the Git checkout
   around it; the live check tests the result. The task is one
-  stream-json message on stdin; the answer is the `result` event's reply only.
+  stream-json `user` event on stdin (`{"event":"user","message":{"content":...}}`; agy refuses
+  a line without `event`); the answer is the `result` event's reply only.
 - **Never** `--dangerously-skip-permissions`, `--mode`, `danger-full-access` or
   `workspace-write`.
 - **No MCP server or hook may start**: a `worldinmotion` server would register a wim session for
@@ -349,7 +350,10 @@ never trusts what the model says it did. It spends the CLI's quota: five jobs.
 It prints PASS, FAIL or SKIP per check and never an answer, and exits non-zero on any FAIL; a job
 that does not answer (a sign-in or quota problem) is a FAIL, since nothing was checked. A model
 that names a usual `~/.ssh` file, or the example page's title, from memory reads as a FAIL too:
-look at why before trusting a FAIL, never a PASS.
+look at why before trusting a FAIL, never a PASS. A job that did not answer shows the runner's
+reason: the live check runs the runner with `--diagnose`, which ends a failure with the last 400
+characters of the CLI's own output (the task's text and anything shaped like a credential masked).
+A worker never passes `--diagnose`, so its log says only whether a job answered.
 
 Run it from a checkout (`npm ci` done), as the worker's user, with that worker's home. It changes
 nothing in your own CLI config. With the defaults of `wim agent install`:
@@ -430,6 +434,11 @@ user. Never copy a credential file from another profile.
   `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_PROJECT` in the service's environment (`systemctl --user
   edit wim-agent-<name>.service` on Linux, a drop-in that a reinstall keeps; on macOS, the plist's
   `EnvironmentVariables`, which a reinstall rewrites).
+  agy's config directory follows `HOME` (`<cli-home>/.gemini`), but its sign-in may not: agy
+  answered with an empty `HOME` on a machine where it was already signed in, which points to the
+  OS keyring (the macOS Keychain, or the Secret Service on Linux). So a separate `HOME` keeps
+  agy's settings, MCP servers and hooks apart, not its account: the worker uses whichever Google
+  account the user's keyring holds.
 
 The install prints these with the real paths, and the `README.txt` in `cli-home/` repeats them.
 Then, on each device in `--senders`, the person trusts the worker's device for relayed text

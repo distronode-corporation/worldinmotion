@@ -404,7 +404,7 @@ describe.runIf(POSIX)("wim agent install --cli", () => {
   }
 
   const PATH_ENV = () => ({ PATH: bin });
-  const it_ = (s: ReturnType<typeof fakeSys>, extra: Parameters<typeof term>[2] = {}, env: Record<string, string | undefined> = {}) => wt({ workerService: s.sys, ...extra }, { ...PATH_ENV(), ...env });
+  const it_ = (s: ReturnType<typeof fakeSys>, extra: Parameters<typeof term>[2] = {}, env: Record<string, string | undefined> = {}) => wt({ workerService: s.sys, platform: "linux", ...extra }, { ...PATH_ENV(), ...env });
   const install = (t: ReturnType<typeof wt>, ...more: string[]) => run(t, "agent", "install", "--cli", "codex", "--senders", sender.device.id, "--cwd", work, "--wim", wimMjs, ...more);
   const shown = (r: Ran) => [r.cmd, ...r.args].join(" ");
 
