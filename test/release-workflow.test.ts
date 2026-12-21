@@ -40,6 +40,22 @@ describe("release.yml", () => {
     expect(attest).not.toMatch(/build-push-action|imagetools inspect/);
   });
 
+  // v2.1.0 shipped with an empty body: the notes went to `draft` as a job output, which the runner
+  // dropped as possibly holding a secret, while `have_notes` still said true.
+  it("hands the release notes to the draft as an artifact, and refuses an empty body", () => {
+    const guard = release.get("guard")!;
+    const draft = release.get("draft")!;
+    expect(read("release.yml")).not.toMatch(/outputs\.body\b/);
+    expect(guard).toMatch(/upload-artifact@[0-9a-f]{40} # v[\d.]+\n {8}with:\n {10}name: release-notes\n {10}path: notes\/\n {10}if-no-files-found: error/);
+    expect(draft).toMatch(/download-artifact@[0-9a-f]{40} # v[\d.]+\n {8}with:\n {10}name: release-notes\n {10}path: notes\n/);
+    expect(draft).toContain("--notes-file notes/release-notes.md");
+    // The refusal is guarded by the emptiness check and ends the step, before any `gh release create`.
+    expect(draft).toMatch(
+      /if \[ "\$HAVE_NOTES" = "true" \]; then\n(?: *#.*\n)* *if ! grep -q '\[\^\[:space:\]\]' notes\/release-notes\.md; then\n *echo "::error::[^\n]*Refusing to draft a release with an empty body\."\n *exit 1\n *fi\n *gh release create /,
+    );
+    expect(guard).toContain("if grep -q '[^[:space:]]' release-notes.md; then");
+  });
+
   it("holds every publish behind the release approval, and nothing but the draft before it", () => {
     // A job's direct needs; `guard` has none.
     const needs = (id: string): string[] => /^ {4}needs: \[?([a-z, -]+?)\]?$/m.exec(release.get(id)!)?.[1]!.split(/, */) ?? [];
