@@ -837,12 +837,15 @@ as the reply. The full reference, with every flag, file and limit, is
 **What the model can reach.** Neither worker can change a file, reach the network, or call an MCP
 server (so it has no wim tools of its own: the worker is the peer).
 
-- **Codex** runs shell commands only inside its read-only sandbox, which the operating system
-  enforces, with network access off. It can read and search files under the worker's `--cwd`;
-  writes and network access are blocked. The sandbox does not stop it reading elsewhere that your
-  user can read, so give a worker that holds anything sensitive an OS user of its own
-  ([Running it as its own user](../packages/agent/README.md#running-it-as-its-own-user)).
-- **Antigravity** has no shell at all. It can only read and search files under `--cwd`.
+- **Codex** runs shell commands only inside its sandbox, under a permission profile that makes
+  the worker's `--cwd` and the system directories its tools need readable and nothing else: your
+  home directory is not readable, nothing is writable, and the network is off. The operating
+  system enforces it (Seatbelt on macOS, bubblewrap on Linux).
+- **Antigravity** has no shell at all. It can only read and search files under `--cwd`, by
+  Antigravity's own permission rules (its file tools are not in an OS sandbox).
+
+The [live check](../packages/agent/README.md#live-check) runs real jobs on the machine and checks
+each of these by side effects: run it once a worker is signed in.
 
 **Setting one up**, in a terminal you opened yourself (an agent cannot run it):
 

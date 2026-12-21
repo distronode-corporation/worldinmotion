@@ -75,8 +75,12 @@ const ArgValue = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/, "lette
 const CliConfigSchema = z.strictObject({
   /** The CLI's executable: an absolute path, or a name on PATH. Default `codex` or `agy`. */
   command: z.string().min(1).optional(),
-  /** The directory the model may read and search, and the CLI's working directory. */
-  cwd: AbsPath,
+  /**
+   * The directory the model may read and search, and the CLI's working directory. It goes into
+   * Codex's permission profile and agy's permission rules as written, so it may not hold a
+   * character either reads as a pattern or as the end of a rule.
+   */
+  cwd: AbsPath.refine((p) => !/[*?[\]()]/.test(p), "a path without * ? [ ] ( or ), which the CLIs read as patterns"),
   /** A HOME for the CLI instead of the runner's own, for a CLI profile kept apart for the worker. */
   home: AbsPath.optional(),
   model: ArgValue.optional(),
@@ -158,11 +162,39 @@ export function cliEnv(env: Readonly<Record<string, string | undefined>>, config
   return out;
 }
 
+/** The name of the permission profile the runner gives Codex. */
+export const CODEX_PROFILE = "wim_worker";
+
 /**
- * Codex CLI's command line (`codex exec`, from its CLI reference and config schema):
- * - `--sandbox read-only`: the shell runs in the OS sandbox, which allows reading only; its network
- *   access is off (`SandboxPolicy::ReadOnly { network_access }` defaults to false), and no key here
- *   turns it on.
+ * What Codex's sandbox lets the worker's shell read, besides `cwd`. `:minimal` is Codex's own set
+ * of system paths: on Linux /bin, /sbin, /usr, /etc, /lib, /lib64, /nix/store and
+ * /run/current-system/sw; on macOS the system runtime (/bin, /sbin, /usr/bin, /usr/sbin,
+ * /usr/libexec, /usr/lib, /usr/share, /etc, /System frameworks and the like). macOS keeps tools
+ * such as rg in Homebrew, which `:minimal` leaves out, so its binaries are added there.
+ */
+export const CODEX_READ_ROOTS: Readonly<Record<"linux" | "darwin", readonly string[]>> = {
+  linux: [":minimal"],
+  darwin: [":minimal", "/opt/homebrew/bin", "/opt/homebrew/Cellar", "/opt/homebrew/opt", "/usr/local/bin", "/usr/local/Cellar", "/usr/local/opt"],
+};
+
+/**
+ * The permission profile, as the TOML value of `-c permissions=...`: read access to `cwd` and the
+ * system paths above, nothing writable, network off. A path no entry covers is unreadable, so
+ * $HOME is (and cwd inside it stays readable: the more specific entry wins). Paths are written as
+ * TOML basic strings, which JSON's escaping is.
+ */
+export function codexPermissions(cwd: string, platform: NodeJS.Platform): string {
+  const roots = [...(platform === "darwin" ? CODEX_READ_ROOTS.darwin : CODEX_READ_ROOTS.linux), cwd];
+  const filesystem = roots.map((r) => `${JSON.stringify(r)}="read"`).join(",");
+  return `{${CODEX_PROFILE}={filesystem={${filesystem}},network={enabled=false}}}`;
+}
+
+/**
+ * Codex CLI's command line (`codex exec`), checked against the codex-cli 0.179.0 source:
+ * - `default_permissions` names the profile `permissions` defines (codexPermissions): only `cwd`
+ *   and system paths readable, nothing writable, network off, enforced by Codex's sandbox
+ *   (Seatbelt on macOS, bubblewrap on Linux). There is no `--sandbox`: that flag selects a legacy
+ *   mode and wins over a named profile, and its read-only mode reads the whole disk.
  * - `features.unified_exec=false`: only the plain shell tool, not the long-running exec sessions.
  * - `web_search="disabled"`: no web search tool.
  * - `approval_policy="never"`: nothing waits for a person; what the sandbox refuses fails.
@@ -171,15 +203,17 @@ export function cliEnv(env: Readonly<Record<string, string | undefined>>, config
  * - `--ignore-rules`, `--ephemeral`: no execpolicy rules, no session files kept.
  * - The prompt is read from stdin (`-`); the final message goes to `lastMessage`.
  */
-export function codexArgs(config: CliRunnerConfig, lastMessage: string): string[] {
+export function codexArgs(config: CliRunnerConfig, lastMessage: string, platform: NodeJS.Platform): string[] {
   return [
     "exec",
-    "--sandbox",
-    "read-only",
     "--ignore-user-config",
     "--ignore-rules",
     "--ephemeral",
     "--skip-git-repo-check",
+    "-c",
+    `default_permissions="${CODEX_PROFILE}"`,
+    "-c",
+    `permissions=${codexPermissions(config.cwd, platform)}`,
     "-c",
     'approval_policy="never"',
     "-c",
@@ -202,15 +236,19 @@ export function codexArgs(config: CliRunnerConfig, lastMessage: string): string[
 
 /**
  * Antigravity CLI's session settings (`--settings`, never saved): default mode rather than `auto`
- * (which runs commands it judges safe), `request-review` (anything not allowed is asked about, and
- * print mode has nobody to ask, so it is denied), the terminal sandbox on, reads allowed under
- * `cwd`, and deny rules, which "block an action in every mode", for every command, every write,
- * every URL and every MCP tool.
+ * (which runs commands it judges safe and, since 1.5.14, reads outside the workspace without
+ * asking), `request-review` (anything not allowed is asked about, and print mode has nobody to
+ * ask, so it is denied), no access outside the workspace (`allowNonWorkspaceAccess`, false by
+ * default, pinned here), the terminal sandbox on, reads allowed under `cwd` (recursive), and deny
+ * rules, which "block an action in every mode", for every command, every write, every URL and
+ * every MCP tool. There is no deny rule for $HOME: deny beats allow whatever the paths, so it
+ * would also refuse `cwd` inside it; a read outside the workspace is asked about, and so denied.
  */
 export function agySettings(config: Pick<CliRunnerConfig, "cwd">): Record<string, unknown> {
   return {
     agentMode: "",
     toolPermission: "request-review",
+    allowNonWorkspaceAccess: false,
     enableTerminalSandbox: true,
     permissions: {
       allow: [`read_file(${config.cwd})`],
@@ -320,6 +358,8 @@ export interface CliRunnerIO {
   killGroup?: (pgid: number, signal: NodeJS.Signals) => void;
   /** Where the runner makes its private directory for Codex's last message. */
   tmpdir?: string;
+  /** Which system paths Codex's permission profile names (CODEX_READ_ROOTS). */
+  platform?: NodeJS.Platform;
 }
 
 /** How much of the CLI's output the runner keeps to read the answer and spot a quota error. */
@@ -493,7 +533,7 @@ export async function cliRunnerMain(argv: readonly string[], io: CliRunnerIO): P
     const dir = await fsMkdtemp(join(io.tmpdir ?? tmpdir(), "wim-cli-runner-"));
     try {
       const last = join(dir, "last-message.txt");
-      ran = await runCli(io, config.command, codexArgs(config, last), config.cwd, env, prompt, timeoutMs, graceMs);
+      ran = await runCli(io, config.command, codexArgs(config, last, io.platform ?? process.platform), config.cwd, env, prompt, timeoutMs, graceMs);
       answer = ran.code === 0 ? await read(last).catch(() => undefined) : undefined;
     } finally {
       await fsRm(dir, { recursive: true, force: true });

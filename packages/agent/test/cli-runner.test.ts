@@ -20,6 +20,9 @@ import {
   cliPrompt,
   cliRunnerMain,
   codexArgs,
+  codexPermissions,
+  CODEX_PROFILE,
+  CODEX_READ_ROOTS,
   DEFAULT_CLI_ENV,
   enabledMcpServers,
   loadCliConfig,
@@ -145,6 +148,7 @@ describe("loadCliConfig", () => {
     expect(() => loadCliConfig("agy", { ...base, passEnv: ["CLAUDECODE"] })).toThrow("passEnv.0: never passed");
     expect(() => loadCliConfig("agy", { ...base, passEnv: ["1BAD"] })).toThrow("an environment variable name");
     expect(() => loadCliConfig("codex", { ...base, cwd: "repo" })).toThrow("cwd: an absolute path");
+    for (const cwd of ["/srv/*", "/srv/a?", "/srv/[x]", "/srv/a)", "/srv/(a"]) expect(() => loadCliConfig("agy", { ...base, cwd })).toThrow("cwd: a path without * ? [ ] ( or )");
     expect(() => loadCliConfig("codex", { ...base, home: "~/agent" })).toThrow("home: an absolute path");
     expect(() => loadCliConfig("codex", { cwd: "/srv" })).toThrow("cooldown");
     expect(() => loadCliConfig("codex", null)).toThrow("config:");
@@ -154,16 +158,18 @@ describe("loadCliConfig", () => {
 describe("what each CLI is started with", () => {
   const config = loadCliConfig("codex", { cwd: "/srv/repo", cooldown: { path: "/c.json" }, model: "gpt-5.5-codex", effort: "high" });
 
-  it("codex: its shell only in the read-only sandbox, no web search, no user config or MCP, prompt on stdin", () => {
-    const args = codexArgs(config, "/tmp/x/last-message.txt");
+  it("codex: its shell only in a profile that reads cwd and system paths, no web search, no user config or MCP, prompt on stdin", () => {
+    const args = codexArgs(config, "/tmp/x/last-message.txt", "linux");
     expect(args).toEqual([
       "exec",
-      "--sandbox",
-      "read-only",
       "--ignore-user-config",
       "--ignore-rules",
       "--ephemeral",
       "--skip-git-repo-check",
+      "-c",
+      'default_permissions="wim_worker"',
+      "-c",
+      'permissions={wim_worker={filesystem={":minimal"="read","/srv/repo"="read"},network={enabled=false}}}',
       "-c",
       'approval_policy="never"',
       "-c",
@@ -184,11 +190,35 @@ describe("what each CLI is started with", () => {
       "/tmp/x/last-message.txt",
       "-",
     ]);
-    // Never a mode that writes or reaches the network, never a bypass, never a sandbox key of its own.
-    expect(args.join(" ")).not.toMatch(/workspace-write|danger-full-access|dangerously|bypass|--full-auto|--yolo|network|sandbox_mode|sandbox_workspace_write|sandbox_permissions|--add-dir/);
-    expect(args.filter((a) => a === "--sandbox")).toHaveLength(1);
-    expect(args[args.indexOf("--sandbox") + 1]).toBe("read-only");
-    expect(codexArgs({ ...config, model: undefined, effort: undefined } as typeof config, "/o")).not.toContain("--model");
+    // Never a mode that writes or reaches the network, never a bypass, never a legacy sandbox mode
+    // (which would win over the profile and read the whole disk), never a profile of another name.
+    for (const platform of ["linux", "darwin"] as const) {
+      const a = codexArgs(config, "/o", platform).join(" ");
+      expect(a).not.toMatch(/--sandbox|-s |workspace|danger|dangerously|bypass|--full-auto|--yolo|sandbox_mode|sandbox_workspace_write|sandbox_permissions|--add-dir|"write"|"deny"|enabled=true|":root"|":tmpdir"|":slash_tmp"|extends|use_legacy_landlock|--profile|-p /);
+      expect(a.match(/default_permissions=/g)).toHaveLength(1);
+      expect(a.match(/ permissions=/g)).toHaveLength(1);
+    }
+    expect(codexArgs({ ...config, model: undefined, effort: undefined } as typeof config, "/o", "linux")).not.toContain("--model");
+  });
+
+  it("codex: its permission profile names only cwd and the system paths each OS needs", () => {
+    expect(CODEX_PROFILE).toBe("wim_worker");
+    expect(codexPermissions("/srv/repo", "linux")).toBe('{wim_worker={filesystem={":minimal"="read","/srv/repo"="read"},network={enabled=false}}}');
+    expect(codexPermissions("/Users/p/src", "darwin")).toBe(
+      '{wim_worker={filesystem={":minimal"="read","/opt/homebrew/bin"="read","/opt/homebrew/Cellar"="read","/opt/homebrew/opt"="read","/usr/local/bin"="read","/usr/local/Cellar"="read","/usr/local/opt"="read","/Users/p/src"="read"},network={enabled=false}}}',
+    );
+    // A path is a TOML basic string, quotes and backslashes escaped; nothing in it can close the table.
+    expect(codexPermissions('/srv/a "b"\\c', "linux")).toContain('"/srv/a \\"b\\"\\\\c"="read"');
+    // No read root is the home directory or anything in it.
+    for (const roots of Object.values(CODEX_READ_ROOTS)) for (const r of roots) expect(r).toMatch(/^(:minimal|\/opt\/homebrew\/|\/usr\/local\/)/);
+  });
+
+  it("runs codex with the profile for the platform it runs on", async () => {
+    const r = await setup("codex");
+    expect(await r.run()).toBe(0);
+    expect(r.spawns[0]!.args.join(" ")).toContain(`permissions=${codexPermissions(r.cwd, process.platform)}`);
+    expect(await cliRunnerMain(["--cli", "codex", "--config", r.cfgPath], { ...r.io(), platform: "darwin" })).toBe(0);
+    expect(r.spawns[1]!.args.join(" ")).toContain(`permissions=${codexPermissions(r.cwd, "darwin")}`);
   });
 
   it("agy: sandbox on, default mode, every command, write, URL and MCP tool denied, reads under cwd only", () => {
@@ -198,6 +228,7 @@ describe("what each CLI is started with", () => {
     expect(agySettings(agy)).toEqual({
       agentMode: "",
       toolPermission: "request-review",
+      allowNonWorkspaceAccess: false,
       enableTerminalSandbox: true,
       permissions: { allow: ["read_file(/srv/repo)"], deny: ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"], ask: [] },
     });
