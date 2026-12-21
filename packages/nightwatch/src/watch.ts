@@ -923,7 +923,9 @@ export class Watcher {
   }
 
   private morningStatus(source: string, inc: Incident | undefined): string {
-    if ((this.state.sources[source]?.failures ?? 0) > 0) return "Source unreachable.";
+    // A source no longer configured keeps its last failure count in the state; it says nothing now.
+    if (!this.d.config.sources.some((s) => s.name === source)) return "Source status unknown.";
+    if (this.sourceState(source).failures > 0) return "Source unreachable.";
     if (inc === undefined) return "Source status unknown.";
     if (inc.firing) return "Still firing at source.";
     const cleared = new Date(inc.clearedAt ?? NaN);
@@ -971,8 +973,11 @@ export class Watcher {
                 this.d.log(`schedule ${s.name}: the session did not take the prompt; trying again`);
                 return;
               }
-              const sent = new Set(shown.map((m) => m.id));
-              this.state.morning = this.state.morning.filter((m) => !sent.has(m.id));
+              // By incident and time, not incident alone: the same incident listed again while this
+              // prompt awaited its receipt is a new entry, kept for the next prompt.
+              const key = (m: MorningEntry): string => `${m.id} ${m.at}`;
+              const sent = new Set(shown.map(key));
+              this.state.morning = this.state.morning.filter((m) => !sent.has(key(m)));
               this.d.log(`schedule ${s.name}: sent for ${date} with ${shown.length} morning item(s)${listed.length > shown.length ? `, ${listed.length - shown.length} kept for the next` : ""} (receipt ${receipt})`);
             },
             (error: unknown) => {

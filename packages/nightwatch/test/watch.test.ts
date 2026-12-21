@@ -1198,6 +1198,37 @@ describe("Watcher: schedules and health", () => {
     ]);
   });
 
+  it("says a source no longer configured has an unknown status, whatever failures it kept", async () => {
+    const h = harness({ config: { schedules: [schedule] } });
+    h.w.state.sources["gone"] = { failures: 3, firing: 0 };
+    h.w.state.morning.push({ at: h.clock.t, id: "abcdef1234", name: "Old", severity: "warning", source: "gone", summary: "kept" });
+    await h.pass();
+    expect(h.drops[0]?.entries.map((e) => e.summary)).toEqual(["Closure unknown. Source status unknown. kept"]);
+  });
+
+  it("says the status is unknown for an incident no longer kept, from a source still configured", async () => {
+    const h = harness({ config: { schedules: [schedule] } });
+    h.w.state.morning.push({ at: h.clock.t, id: "abcdef1234", name: "Old", severity: "warning", source: "prom", summary: "kept" });
+    await h.pass();
+    expect(h.drops[0]?.entries.map((e) => e.summary)).toEqual(["Closure unknown. Source status unknown. kept"]);
+  });
+
+  it("keeps an entry listed again for the same incident while the prompt awaits its receipt", async () => {
+    const later = deferred();
+    const h = harness({ config: { schedules: [schedule] }, receipts: [later.promise] });
+    h.advance(-15_000);
+    h.fire([{ alertname: "Disk", severity: "warning", summary: "80%" }]);
+    await h.pass();
+    h.advance(15_000);
+    await h.w.tick();
+    expect(h.drops).toHaveLength(1);
+    const again = { ...h.w.state.morning[0]!, at: h.clock.t + 1 };
+    h.w.state.morning.push(again);
+    later.resolve("turn");
+    await h.w.idle();
+    expect(h.w.state.morning).toEqual([again]);
+  });
+
   it("preserves a known closure when an older saved incident has no usable clear time", async () => {
     const h = harness({ config: { schedules: [schedule] } });
     h.advance(-15_000);

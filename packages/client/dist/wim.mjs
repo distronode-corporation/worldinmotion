@@ -104068,7 +104068,8 @@ var Watcher = class {
     say(page !== void 0 && this.allClosed(page.ids) ? "acknowledged; the calls stop" : "acknowledged");
   }
   morningStatus(source2, inc) {
-    if ((this.state.sources[source2]?.failures ?? 0) > 0) return "Source unreachable.";
+    if (!this.d.config.sources.some((s3) => s3.name === source2)) return "Source status unknown.";
+    if (this.sourceState(source2).failures > 0) return "Source unreachable.";
     if (inc === void 0) return "Source status unknown.";
     if (inc.firing) return "Still firing at source.";
     const cleared = new Date(inc.clearedAt ?? NaN);
@@ -104112,8 +104113,9 @@ var Watcher = class {
               this.d.log(`schedule ${s3.name}: the session did not take the prompt; trying again`);
               return;
             }
-            const sent2 = new Set(shown3.map((m5) => m5.id));
-            this.state.morning = this.state.morning.filter((m5) => !sent2.has(m5.id));
+            const key3 = (m5) => `${m5.id} ${m5.at}`;
+            const sent2 = new Set(shown3.map(key3));
+            this.state.morning = this.state.morning.filter((m5) => !sent2.has(key3(m5)));
             this.d.log(`schedule ${s3.name}: sent for ${date6} with ${shown3.length} morning item(s)${listed3.length > shown3.length ? `, ${listed3.length - shown3.length} kept for the next` : ""} (receipt ${receipt})`);
           },
           (error64) => {

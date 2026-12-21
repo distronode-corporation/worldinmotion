@@ -185,9 +185,8 @@ Every dependency is a piece of code that runs next to private keys, so:
   with Apache-2.0.
 
 Dependabot proposes npm, Docker and GitHub Actions updates weekly, and `audit.yml` runs `npm audit`
-and OSV-Scanner on the root `package-lock.json`. The two CI tools with their own lockfiles
-(`.github/claude-code/` and `.github/publish/`) are covered by Dependabot's updates and security
-alerts and by the dependency review, not by `audit.yml`; `supply-chain.yml` runs GitHub's
+and OSV-Scanner on every committed npm lockfile: the root `package-lock.json` and the two CI
+tools' own (`.github/claude-code/` and `.github/publish/`). `supply-chain.yml` runs GitHub's
 dependency review on pull requests. Choosing, pinning and tracking a dependency follows the
 organization's
 [dependency policy](https://github.com/distronode-corporation/.github/blob/main/GOVERNANCE.md#dependencies).
