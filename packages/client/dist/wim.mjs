@@ -93344,10 +93344,13 @@ function textOf(parts) {
 import { createHash, timingSafeEqual } from "node:crypto";
 var MIN_TOKEN_LENGTH = 16;
 function readToken(env4, name) {
-  const value3 = env4[name];
+  const value3 = Object.hasOwn(env4, name) ? env4[name] : void 0;
   if (value3 === void 0 || value3 === "") throw new Error(`environment variable ${name} is not set`);
   if (value3.length < MIN_TOKEN_LENGTH) {
     throw new Error(`environment variable ${name} must hold at least ${MIN_TOKEN_LENGTH} characters`);
+  }
+  if (/[^\x21-\x7e]/.test(value3)) {
+    throw new Error(`environment variable ${name} must contain only printable ASCII characters with no spaces`);
   }
   return value3;
 }
@@ -103681,6 +103684,9 @@ var Watcher = class {
     inc.status = "listed";
     delete inc.deadline;
     delete inc.heldUntil;
+    this.rememberForMorning(inc, now);
+  }
+  rememberForMorning(inc, now) {
     this.state.morning = [...this.state.morning, { at: now, id: inc.id, name: inc.name, severity: inc.severity, source: inc.source, summary: inc.summary }].slice(-MORNING_MAX);
   }
   /** The class's channel, or its quiet channel inside quiet hours. */
@@ -104057,8 +104063,17 @@ var Watcher = class {
     inc.by = d6.by;
     delete inc.deadline;
     delete inc.heldUntil;
+    if (d6.by === "agent") this.rememberForMorning(inc, now);
     const page = [...this.pages].find((p4) => p4.calls && p4.ids.has(inc.id));
     say(page !== void 0 && this.allClosed(page.ids) ? "acknowledged; the calls stop" : "acknowledged");
+  }
+  morningStatus(source2, inc) {
+    if (!this.d.config.sources.some((s3) => s3.name === source2)) return "Source status unknown.";
+    if (this.sourceState(source2).failures > 0) return "Source unreachable.";
+    if (inc === void 0) return "Source status unknown.";
+    if (inc.firing) return "Still firing at source.";
+    const cleared = new Date(inc.clearedAt ?? NaN);
+    return Number.isFinite(cleared.getTime()) ? `Cleared at ${cleared.toISOString()}.` : "Cleared at source.";
   }
   schedules(now) {
     for (const s3 of this.d.config.schedules) {
@@ -104072,10 +104087,22 @@ var Watcher = class {
         continue;
       }
       const listed3 = s3.include === "morning-list" ? [...this.state.morning] : [];
-      const shown3 = listed3.slice(-ENTRIES_MAX);
-      const entries = shown3.map(
-        (m5) => ({ id: m5.id, class: "morning", severity: m5.severity, source: m5.source, alertname: itemName(m5.name), labels: {}, since: m5.at, ...m5.summary === "" ? {} : { summary: m5.summary } })
-      );
+      const incidents = new Map(Object.values(this.state.incidents).map((inc) => [inc.id, inc]));
+      const priority = [];
+      const ordinary = [];
+      for (const m5 of listed3) {
+        const inc = incidents.get(m5.id);
+        const first2 = inc?.status === "acked" && inc.by === "agent" && inc.firing;
+        (first2 ? priority : ordinary).push(m5);
+      }
+      const first = priority.slice(-ENTRIES_MAX);
+      const shown3 = [...first, ...ordinary.slice(Math.max(0, ordinary.length - (ENTRIES_MAX - first.length)))];
+      const entries = shown3.map((m5) => {
+        const inc = incidents.get(m5.id);
+        const closure = inc === void 0 ? "Closure unknown." : `Closed by ${inc.by === "resolved" ? "source" : inc.by ?? "morning policy"}.`;
+        const summary = `${closure} ${this.morningStatus(m5.source, inc)} ${m5.summary}`.trimEnd().slice(0, 300);
+        return { id: m5.id, class: "morning", severity: m5.severity, source: m5.source, alertname: itemName(m5.name), labels: {}, since: m5.at, summary };
+      });
       const draft = { event: "schedule", entries, more: Math.max(0, listed3.length - ENTRIES_MAX), prompt: s3.prompt, config: this.d.configPath };
       this.scheduling.add(s3.name);
       this.background(
@@ -104086,8 +104113,9 @@ var Watcher = class {
               this.d.log(`schedule ${s3.name}: the session did not take the prompt; trying again`);
               return;
             }
-            const sent2 = new Set(shown3.map((m5) => m5.id));
-            this.state.morning = this.state.morning.filter((m5) => !sent2.has(m5.id));
+            const key3 = (m5) => `${m5.id} ${m5.at}`;
+            const sent2 = new Set(shown3.map(key3));
+            this.state.morning = this.state.morning.filter((m5) => !sent2.has(key3(m5)));
             this.d.log(`schedule ${s3.name}: sent for ${date6} with ${shown3.length} morning item(s)${listed3.length > shown3.length ? `, ${listed3.length - shown3.length} kept for the next` : ""} (receipt ${receipt})`);
           },
           (error64) => {
@@ -141325,14 +141353,22 @@ var GitLabWatcher = class {
     const url2 = `${this.api}${path2}?${new URLSearchParams(query).toString()}`;
     return parseBody2(schema, await this.http.getJson(url2), url2);
   }
-  query(cursor2) {
-    const q3 = { order_by: "updated_at", sort: "desc", per_page: "100" };
-    if (cursor2 !== void 0) q3.updated_after = new Date(Date.parse(cursor2) - OVERLAP_MS).toISOString();
-    return q3;
+  async pages(item, path2, cursor2) {
+    const size = 100;
+    const query = { order_by: "updated_at", sort: "desc", per_page: String(size) };
+    if (cursor2 !== void 0) query.updated_after = new Date(Date.parse(cursor2) - OVERLAP_MS).toISOString();
+    const schema = external_exports.array(item);
+    const entries = [];
+    for (let page = 1; ; page++) {
+      if (page > 1) query.page = String(page);
+      const batch = await this.get(schema, path2, query);
+      entries.push(...batch);
+      if (batch.length < size || tooOld(this.ctx, batch[size - 1].updated_at)) return entries;
+    }
   }
   async pipelines(prefix) {
     const st = this.ctx.state;
-    const list4 = await this.get(external_exports.array(Pipeline2), "/pipelines", this.query(st.cursors.pipelines));
+    const list4 = await this.pages(Pipeline2, "/pipelines", st.cursors.pipelines);
     const listed3 = /* @__PURE__ */ new Set();
     for (const p4 of list4) {
       if (p4.source === "parent_pipeline") continue;
@@ -141432,7 +141468,7 @@ var GitLabWatcher = class {
   }
   async deployments(prefix, webUrl) {
     const st = this.ctx.state;
-    const list4 = await this.get(external_exports.array(Deployment2), "/deployments", this.query(st.cursors.deployments));
+    const list4 = await this.pages(Deployment2, "/deployments", st.cursors.deployments);
     for (const d6 of list4) {
       if (!refAllowed(d6.ref, this.source.refs) || tooOld(this.ctx, d6.updated_at)) continue;
       const key3 = String(d6.id);

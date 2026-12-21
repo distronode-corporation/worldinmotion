@@ -21,7 +21,7 @@ import { sendHeartbeat } from "./heartbeat.ts";
 import { ENTRIES_MAX, type Receipt, type WatchDraft, type WatchEntry, type WatchEvent } from "./local.ts";
 import { classify, type Alert, type AlertClass, type Rule } from "./matchers.ts";
 import { alertName, MAX_SOURCE_ALERTS, normalize, pollHttpJson, pollPrometheus, SOURCE_OVER_CAPACITY, SourceError, type WebhookSet } from "./sources.ts";
-import { FORGET_MS, MORNING_MAX, readDecisions, removeDecisions, writeState, type Decision, type Incident, type State } from "./state.ts";
+import { FORGET_MS, MORNING_MAX, readDecisions, removeDecisions, writeState, type Decision, type Incident, type MorningEntry, type State } from "./state.ts";
 
 /** The alert name of the alert a source that keeps failing becomes. */
 export const SOURCE_DOWN = "NightWatchSourceDown";
@@ -473,6 +473,10 @@ export class Watcher {
     inc.status = "listed";
     delete inc.deadline;
     delete inc.heldUntil;
+    this.rememberForMorning(inc, now);
+  }
+
+  private rememberForMorning(inc: Incident, now: number): void {
     this.state.morning = [...this.state.morning, { at: now, id: inc.id, name: inc.name, severity: inc.severity, source: inc.source, summary: inc.summary }].slice(-MORNING_MAX);
   }
 
@@ -911,10 +915,21 @@ export class Watcher {
     inc.by = d.by;
     delete inc.deadline;
     delete inc.heldUntil;
+    if (d.by === "agent") this.rememberForMorning(inc, now);
     // The calls stop only when nothing else on the page still needs them (a wake riding on it, say).
     // The calls read allClosed live, so a wake that joins the page later keeps them up.
     const page = [...this.pages].find((p) => p.calls && p.ids.has(inc.id));
     say(page !== undefined && this.allClosed(page.ids) ? "acknowledged; the calls stop" : "acknowledged");
+  }
+
+  private morningStatus(source: string, inc: Incident | undefined): string {
+    // A source no longer configured keeps its last failure count in the state; it says nothing now.
+    if (!this.d.config.sources.some((s) => s.name === source)) return "Source status unknown.";
+    if (this.sourceState(source).failures > 0) return "Source unreachable.";
+    if (inc === undefined) return "Source status unknown.";
+    if (inc.firing) return "Still firing at source.";
+    const cleared = new Date(inc.clearedAt ?? NaN);
+    return Number.isFinite(cleared.getTime()) ? `Cleared at ${cleared.toISOString()}.` : "Cleared at source.";
   }
 
   private schedules(now: number): void {
@@ -929,11 +944,23 @@ export class Watcher {
         continue;
       }
       const listed = s.include === "morning-list" ? [...this.state.morning] : [];
+      const incidents = new Map(Object.values(this.state.incidents).map((inc) => [inc.id, inc]));
+      const priority: MorningEntry[] = [];
+      const ordinary: MorningEntry[] = [];
+      for (const m of listed) {
+        const inc = incidents.get(m.id);
+        const first = inc?.status === "acked" && inc.by === "agent" && inc.firing;
+        (first ? priority : ordinary).push(m);
+      }
       // Only the items the prompt lists leave the morning list; the rest wait for the next one.
-      const shown = listed.slice(-ENTRIES_MAX);
-      const entries = shown.map(
-        (m): WatchEntry => ({ id: m.id, class: "morning", severity: m.severity, source: m.source, alertname: itemName(m.name), labels: {}, since: m.at, ...(m.summary === "" ? {} : { summary: m.summary }) }),
-      );
+      const first = priority.slice(-ENTRIES_MAX);
+      const shown = [...first, ...ordinary.slice(Math.max(0, ordinary.length - (ENTRIES_MAX - first.length)))];
+      const entries = shown.map((m): WatchEntry => {
+        const inc = incidents.get(m.id);
+        const closure = inc === undefined ? "Closure unknown." : `Closed by ${inc.by === "resolved" ? "source" : (inc.by ?? "morning policy")}.`;
+        const summary = `${closure} ${this.morningStatus(m.source, inc)} ${m.summary}`.trimEnd().slice(0, 300);
+        return { id: m.id, class: "morning", severity: m.severity, source: m.source, alertname: itemName(m.name), labels: {}, since: m.at, summary };
+      });
       const draft: WatchDraft = { event: "schedule", entries, more: Math.max(0, listed.length - ENTRIES_MAX), prompt: s.prompt, config: this.d.configPath };
       this.scheduling.add(s.name);
       this.background(
@@ -946,8 +973,11 @@ export class Watcher {
                 this.d.log(`schedule ${s.name}: the session did not take the prompt; trying again`);
                 return;
               }
-              const sent = new Set(shown.map((m) => m.id));
-              this.state.morning = this.state.morning.filter((m) => !sent.has(m.id));
+              // By incident and time, not incident alone: the same incident listed again while this
+              // prompt awaited its receipt is a new entry, kept for the next prompt.
+              const key = (m: MorningEntry): string => `${m.id} ${m.at}`;
+              const sent = new Set(shown.map(key));
+              this.state.morning = this.state.morning.filter((m) => !sent.has(key(m)));
               this.d.log(`schedule ${s.name}: sent for ${date} with ${shown.length} morning item(s)${listed.length > shown.length ? `, ${listed.length - shown.length} kept for the next` : ""} (receipt ${receipt})`);
             },
             (error: unknown) => {
