@@ -1245,6 +1245,20 @@ describe("Watcher: schedules and health", () => {
     expect(summary).toHaveLength(300);
   });
 
+  it("names the source as the closer of an incident that cleared there while it was being paged", async () => {
+    const h = harness({ config: { schedules: [schedule] } });
+    h.advance(-15_000);
+    h.fire([{ alertname: "Disk", severity: "warning" }]);
+    await h.pass();
+    const disk = h.incident("Disk");
+    disk.firing = false;
+    disk.by = "resolved";
+    h.fire([]);
+    h.advance(15_000);
+    await h.pass();
+    expect(h.drops[0]?.entries[0]?.summary).toMatch(/^Closed by source\. Cleared at source\./);
+  });
+
   it("tries again while the window lasts when the session does not take it, never twice at once", async () => {
     const later = deferred();
     const h = harness({ config: { schedules: [{ ...schedule, include: "none" }] }, receipts: [later.promise, "quiet"] });

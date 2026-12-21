@@ -282,7 +282,7 @@ cleared lists it the same way instead of phoning.
 - **morning**: joins the morning list, sent with the next scheduled prompt and then cleared.
 
 Each morning entry says who closed the incident (`Closed by <who>.`, such as the person, an agent,
-the phone or the morning policy, or `Closure unknown.` for one no longer kept) and what its source
+the phone, the source (it cleared there while being paged or held) or the morning policy, or `Closure unknown.` for one no longer kept) and what its source
 says now: `Still firing at source.`, `Cleared at <time>.`, `Source unreachable.` when the source's
 last poll failed, or `Source status unknown.` when the source is no longer configured or the
 incident is gone. Agent acknowledgments still firing at their source are listed first. Only the

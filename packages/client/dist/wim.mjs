@@ -104099,7 +104099,7 @@ var Watcher = class {
       const shown3 = [...first, ...ordinary.slice(Math.max(0, ordinary.length - (ENTRIES_MAX - first.length)))];
       const entries = shown3.map((m5) => {
         const inc = incidents.get(m5.id);
-        const closure = inc === void 0 ? "Closure unknown." : `Closed by ${inc.by ?? "morning policy"}.`;
+        const closure = inc === void 0 ? "Closure unknown." : `Closed by ${inc.by === "resolved" ? "source" : inc.by ?? "morning policy"}.`;
         const summary = `${closure} ${this.morningStatus(m5.source, inc)} ${m5.summary}`.trimEnd().slice(0, 300);
         return { id: m5.id, class: "morning", severity: m5.severity, source: m5.source, alertname: itemName(m5.name), labels: {}, since: m5.at, summary };
       });

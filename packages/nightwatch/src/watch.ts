@@ -957,7 +957,7 @@ export class Watcher {
       const shown = [...first, ...ordinary.slice(Math.max(0, ordinary.length - (ENTRIES_MAX - first.length)))];
       const entries = shown.map((m): WatchEntry => {
         const inc = incidents.get(m.id);
-        const closure = inc === undefined ? "Closure unknown." : `Closed by ${inc.by ?? "morning policy"}.`;
+        const closure = inc === undefined ? "Closure unknown." : `Closed by ${inc.by === "resolved" ? "source" : (inc.by ?? "morning policy")}.`;
         const summary = `${closure} ${this.morningStatus(m.source, inc)} ${m.summary}`.trimEnd().slice(0, 300);
         return { id: m.id, class: "morning", severity: m.severity, source: m.source, alertname: itemName(m.name), labels: {}, since: m.at, summary };
       });
