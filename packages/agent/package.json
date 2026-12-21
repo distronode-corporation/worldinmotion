@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./sdk-runner": "./src/sdk-runner.ts",
+    "./cli-runner": "./src/cli-runner.ts",
     "./privileged": "./src/privileged.ts",
     "./kit": "./src/kit.ts"
   },

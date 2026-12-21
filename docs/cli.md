@@ -242,7 +242,7 @@ wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--
 wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
 wim agent run --once <config> (one runner request, as JSON, on stdin)
 wim agent serve <config> [--as <name>] [--take]
-wim agent runner [--config <runner.json>] | wim agent privileged (the built-in runners; a runner request on stdin)
+wim agent runner [--config <runner.json>] | wim agent runner --cli codex|agy --config <runner.json> | wim agent privileged (the built-in runners; a runner request on stdin)
 ```
 <!-- /generated:commands -->
 
@@ -263,6 +263,7 @@ wim agent runner [--config <runner.json>] | wim agent privileged (the built-in r
 | `--auth` | agent | agent init: how the privileged runner signs in to Anthropic, `api-key` or `wif` (Workload Identity Federation) |
 | `--auto` | invite | invite: admit the first device that uses the code, with no comparison code (for an unattended machine you control); never trusts it |
 | `--budget` | test | test: a time limit for the whole run, in whole seconds (1 to 86400) |
+| `--cli` | agent | agent runner: run the job through Codex CLI (`codex`) or Antigravity CLI (`agy`), read-only, instead of the Agent SDK |
 | `--config` | agent | agent runner: the runner's own config file |
 | `--device` | held, peers | held clear: the sending device, by id or name; peers forget: forget every offline session of this device |
 | `--dry-run` | night-watch | night-watch test-call, test-sms: resolve the secrets and print what would be sent; no call, no SMS, no provider request; night-watch run: log each page instead of placing it; night-watch service install, uninstall: print every file and command, change nothing |

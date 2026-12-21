@@ -6,11 +6,13 @@
 // through a runner command and replies (@worldinmotion/agent). `init` writes a starting config,
 // `doctor` checks an install without changing it, `run --once` sends one runner request from stdin
 // through the configured runner, `serve` is the peer, and `runner` and `privileged` are the two
-// built-in runners (the plain Agent SDK runner, and the one a root launcher starts through sudo).
+// built-in runners (the plain Agent SDK runner, or with `--cli` the Codex CLI and Antigravity CLI
+// runners, and the one a root launcher starts through sudo).
 
 import { allowProblem, initNotes, loadConfig, lookupUser, placeholders, privilegedTemplate, probe, runDoctor, runOnce, runWorker, serviceNoNewPrivs, SUDOERS_PATH, workerTemplate, type AuthMode, type Check, type DoctorDeps, type FileStat, type InitMode, type InitOptions, type PrivilegedView } from "@worldinmotion/agent";
 import { loadPrivilegedConfig, privilegedMain, PRIVILEGED_CONFIG_PATH, PRIVILEGED_RUNNER_PATH, codeProblem, secureRead, sudoersLine, systemDeps } from "@worldinmotion/agent/privileged";
 import { runnerMain } from "@worldinmotion/agent/sdk-runner";
+import { cliRunnerMain } from "@worldinmotion/agent/cli-runner";
 import { copyKit, findKit } from "@worldinmotion/agent/kit";
 import { fileURLToPath } from "node:url";
 import { constants, promises as fs, readFileSync } from "node:fs";
@@ -31,7 +33,7 @@ export const WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] 
   wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
   wim agent run --once <config> (one runner request, as JSON, on stdin)
   wim agent serve <config> [--as <name>] [--take]
-  wim agent runner [--config <runner.json>] | wim agent privileged (the built-in runners; a runner request on stdin)`;
+  wim agent runner [--config <runner.json>] | wim agent runner --cli codex|agy --config <runner.json> | wim agent privileged (the built-in runners; a runner request on stdin)`;
 
 export const WORKER_ACTIONS: readonly string[] = ["init", "doctor", "run", "serve", "runner", "privileged"];
 
@@ -119,6 +121,8 @@ export async function workerCommand(c: WorkerCli): Promise<number> {
     case "runner": {
       // The CLI took `--config <path>` as a flag; the runner reads it from its own argv.
       const config = value(c, "config");
+      const cli = value(c, "cli");
+      if (cli !== undefined) return cliRunnerMain(["--cli", cli, ...(config === undefined ? [] : ["--config", config])], { stdin: c.stdin, stdout: write, stderr: c.err, env: c.env, signal: c.signal });
       return runnerMain(config === undefined ? [] : ["--config", config], { stdin: c.stdin, stdout: write, stderr: c.err, env: c.env, cwd: c.cwd, signal: c.signal });
     }
     case "privileged":
