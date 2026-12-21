@@ -150742,9 +150742,10 @@ function agyInput(prompt) {
   return `${JSON.stringify({ event: "user", message: { content: prompt } })}
 `;
 }
-var SIGN_IN_PATTERN = /authentication required|not logged in|login required|please (?:log|sign) in/i;
+var SIGN_IN_PATTERN = /authentication required|not logged in|login required|please (?:log|sign) in|CODEX_HOME points to /i;
 function signInHint(cli, env4) {
-  const command5 = cli === "codex" ? `env CODEX_HOME=${env4["CODEX_HOME"] ?? "<its CODEX_HOME>"} codex login` : `env HOME=${env4["HOME"] ?? "<its HOME>"} agy`;
+  const codexHome2 = env4["CODEX_HOME"] ?? "<its CODEX_HOME>";
+  const command5 = cli === "codex" ? `mkdir -p ${codexHome2} && env CODEX_HOME=${codexHome2} codex login --device-auth` : `env HOME=${env4["HOME"] ?? "<its HOME>"} agy`;
   return `${cli} is not signed in for this worker: ${command5}, in a terminal, as this user`;
 }
 var DIAGNOSTIC_TAIL_CHARS = 400;
@@ -151192,7 +151193,10 @@ function installPlan2(spec) {
 ` },
     { write: at.worker, text: `${JSON.stringify(workerConfigFor(spec, at), null, 2)}
 ` },
-    { write: at.readme, text: readmeText(spec) }
+    { write: at.readme, text: readmeText(spec) },
+    // Codex refuses a CODEX_HOME that does not exist, even to sign in: this note makes the directory.
+    ...spec.cli === "codex" ? [{ write: posix6.join(at.cliHome, ".codex", "README.txt"), text: `This is CODEX_HOME for the wim agent worker ${spec.name}: its Codex sign-in goes here.
+` }] : []
   ];
   const n3 = serviceNames(spec.name);
   if (spec.platform === "darwin") {

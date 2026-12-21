@@ -235,6 +235,8 @@ export function installPlan(spec: InstallSpec): ServicePlan {
     { write: at.runner, text: `${JSON.stringify(runnerConfigFor(spec, at), null, 2)}\n` },
     { write: at.worker, text: `${JSON.stringify(workerConfigFor(spec, at), null, 2)}\n` },
     { write: at.readme, text: readmeText(spec) },
+    // Codex refuses a CODEX_HOME that does not exist, even to sign in: this note makes the directory.
+    ...(spec.cli === "codex" ? [{ write: posix.join(at.cliHome, ".codex", "README.txt"), text: `This is CODEX_HOME for the wim agent worker ${spec.name}: its Codex sign-in goes here.\n` }] : []),
   ];
   const n = serviceNames(spec.name);
   if (spec.platform === "darwin") {

@@ -182,11 +182,15 @@ describe("the plans", () => {
       "write /home/p/.config/wim/agents/codex-worker/runner.json",
       "write /home/p/.config/wim/agents/codex-worker/worker.json",
       "write /home/p/.config/wim/agents/codex-worker/cli-home/README.txt",
+      // Makes CODEX_HOME, which codex refuses to sign in to when it does not exist.
+      "write /home/p/.config/wim/agents/codex-worker/cli-home/.codex/README.txt",
       "write /home/p/.config/systemd/user/wim-agent-codex-worker.service",
       "run /usr/bin/systemctl --user daemon-reload",
       "run /usr/bin/systemctl --user enable wim-agent-codex-worker.service",
       "run /usr/bin/systemctl --user restart wim-agent-codex-worker.service",
     ]);
+    // agy's home is the cli-home itself: no .codex.
+    expect(installPlan(spec({ cli: "agy", name: "agy-worker" })).steps.some((st) => "write" in st && st.write.includes(".codex"))).toBe(false);
     expect(uninstallPlan("linux", "/home/p", "codex-worker", 1000, "/bin/systemctl", true).steps).toEqual([
       { run: { cmd: "/bin/systemctl", args: ["--user", "disable", "--now", "wim-agent-codex-worker.service"] } },
       { remove: "/home/p/.config/systemd/user/wim-agent-codex-worker.service" },
@@ -197,7 +201,7 @@ describe("the plans", () => {
   it("macOS: the files, then bootout (a failure is fine) and bootstrap into the GUI domain", () => {
     const plan = installPlan(spec({ platform: "darwin", userHome: "/Users/p", uid: 501 }));
     expect(plan.kind).toBe("launchd");
-    expect(plan.steps.slice(4)).toEqual([
+    expect(plan.steps.slice(5)).toEqual([
       { run: { cmd: "/bin/launchctl", args: ["bootout", "gui/501/dev.worldinmotion.agent.codex-worker"], tolerate: "it fails when no earlier copy is loaded" } },
       { run: { cmd: "/bin/launchctl", args: ["bootstrap", "gui/501", "/Users/p/Library/LaunchAgents/dev.worldinmotion.agent.codex-worker.plist"] } },
     ]);

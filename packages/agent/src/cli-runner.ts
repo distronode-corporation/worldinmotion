@@ -296,12 +296,18 @@ export function agyInput(prompt: string): string {
   return `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`;
 }
 
-/** A CLI's words for a missing or expired sign-in (agy 1.6.1: "authentication required"; codex: "Not logged in"). */
-export const SIGN_IN_PATTERN = /authentication required|not logged in|login required|please (?:log|sign) in/i;
+/**
+ * A CLI's words for a missing sign-in: agy 1.6.1 "authentication required"; codex 0.179.0
+ * "Not logged in. Run `codex login` ...", and "CODEX_HOME points to ..., but that path does not
+ * exist" (or "is not a directory") when its home was never made.
+ */
+export const SIGN_IN_PATTERN = /authentication required|not logged in|login required|please (?:log|sign) in|CODEX_HOME points to /i;
 
 /** How to sign a worker's CLI in, with the home it runs with. */
 export function signInHint(cli: CliName, env: Readonly<Record<string, string | undefined>>): string {
-  const command = cli === "codex" ? `env CODEX_HOME=${env["CODEX_HOME"] ?? "<its CODEX_HOME>"} codex login` : `env HOME=${env["HOME"] ?? "<its HOME>"} agy`;
+  const codexHome = env["CODEX_HOME"] ?? "<its CODEX_HOME>";
+  // mkdir -p first: codex refuses a CODEX_HOME that does not exist, even to sign in.
+  const command = cli === "codex" ? `mkdir -p ${codexHome} && env CODEX_HOME=${codexHome} codex login --device-auth` : `env HOME=${env["HOME"] ?? "<its HOME>"} agy`;
   return `${cli} is not signed in for this worker: ${command}, in a terminal, as this user`;
 }
 

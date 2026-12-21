@@ -278,7 +278,7 @@ describe("agyInput and diagnosticTail", () => {
 
 describe("signInHint", () => {
   it("names the home each CLI runs with, or says which one", () => {
-    expect(signInHint("codex", { CODEX_HOME: "/w/h/.codex" })).toBe("codex is not signed in for this worker: env CODEX_HOME=/w/h/.codex codex login, in a terminal, as this user");
+    expect(signInHint("codex", { CODEX_HOME: "/w/h/.codex" })).toBe("codex is not signed in for this worker: mkdir -p /w/h/.codex && env CODEX_HOME=/w/h/.codex codex login --device-auth, in a terminal, as this user");
     expect(signInHint("codex", {})).toContain("env CODEX_HOME=<its CODEX_HOME> codex login");
     expect(signInHint("agy", { HOME: "/w/h" })).toContain("env HOME=/w/h agy,");
     expect(signInHint("agy", {})).toContain("env HOME=<its HOME> agy,");
@@ -514,6 +514,12 @@ describe("cliRunnerMain with agy", () => {
     const t = await setup("agy", {}, { act: ({ child }) => child.exit(1, `${JSON.stringify({ type: "result", status: "ERROR", error: "Error: authentication required. Run 'agy' to log in, then retry." })}\n`) });
     expect(await t.run()).toBe(1);
     expect(t.err.at(-1)).toBe(`wim-agent-runner: agy is not signed in for this worker: env HOME=${t.home} agy, in a terminal, as this user`);
+    // codex 0.179.0's own words, on stderr, for no sign-in and for a CODEX_HOME never made.
+    for (const said of ["Not logged in. Run `codex login` or set CODEX_API_KEY.", 'Error: CODEX_HOME points to "/w/h/.codex", but that path does not exist']) {
+      const c = await setup("codex", {}, { act: ({ child }) => child.exit(1, "", said) });
+      expect(await c.run()).toBe(1);
+      expect(c.err.at(-1)).toContain("codex is not signed in for this worker: mkdir -p ");
+    }
     const codex = await setup("codex", {}, { act: ({ child }) => child.exit(1, "the answer: authentication required", "") });
     expect(await codex.run()).toBe(1);
     expect(codex.err.at(-1)).toBe("wim-agent-runner: job m1: codex failed (exit 1)");
