@@ -21,9 +21,10 @@ body line with a bracket.
   count and the instruction to read the inbox, never a peer's text), and only for what the hook's
   rule would let start a turn: never a held message, relayed text, a device the person does not
   trust or a paused sender. It drives Antigravity's internal chat commands, checked before each
-  run. **worldinmotion: Test Agy Wake (experimental)** checks the panel can be driven. A woken
-  turn is not yet marked as a mesh turn, so what the agent sends in it is not marked derived on
-  that account. See "Experimental: waking an Antigravity panel" in packages/vscode/README.md.
+  run. **worldinmotion: Test Agy Wake (experimental)** checks the panel can be driven. Two limits:
+  a turn the person started in the panel is not seen, so a message then starts a new conversation
+  anyway; and a woken turn is not yet marked as a mesh turn (#386), so what the agent sends in it
+  is not marked derived on that account. See "Experimental: waking an Antigravity panel" in packages/vscode/README.md.
 
 ## [2.1.0] - 2026-12-21
 

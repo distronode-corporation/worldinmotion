@@ -23,6 +23,7 @@ import {
   type AgyWakeDeps,
 } from "../src/agywake.ts";
 import type { MessageRow, SessionRow } from "../src/protocol.ts";
+import { Store } from "../src/state.ts";
 import { device, flush, heldRow, mesh, message, NOW, session } from "./helpers.ts";
 
 /** A fake of the commands Antigravity registers: which exist, which fail, and every call in order. */
@@ -67,7 +68,10 @@ function agyMesh(agy: Partial<SessionRow> = {}) {
 }
 
 const toAgy = (id: string, over: Partial<MessageRow> = {}): MessageRow => message(id, { session: "agy@laptop", peer: "vscode@laptop", device: "dev-laptop", ...over });
-const ON = true;
+/** A waker over `store`, with the setting, the folders and the clock as `o` holds them (and a test may change). */
+function wakerOf(f: ReturnType<typeof fakeDeps>, store: Store, o: { on: boolean; folders: string[]; now: number } = { on: true, folders: ["/work/app"], now: NOW }) {
+  return new AgyWaker({ ...f.deps, store, on: () => o.on, folders: () => o.folders, now: () => o.now });
+}
 
 describe("the wake line", () => {
   it("is the client's own, and holds nothing a peer wrote", () => {
@@ -216,7 +220,7 @@ describe("a run", () => {
 describe("the test command", () => {
   it("sends the fixed prompt, with a message at each step, whatever the hold rule would say", async () => {
     const f = fakeDeps();
-    expect(await new AgyWaker(f.deps).test()).toBe(true);
+    expect(await wakerOf(f, agyMesh(), { on: false, folders: [], now: NOW }).test()).toBe(true);
     expect(f.ran()).toEqual([
       { id: AGY_NEW_CONVERSATION, args: [] },
       { id: AGY_ADD_CONTEXT, args: [TEST_PROMPT] },
@@ -233,31 +237,27 @@ describe("the test command", () => {
 
   it("shows an error and sends nothing when the commands are missing", async () => {
     const f = fakeDeps({ have: [] });
-    expect(await new AgyWaker(f.deps).test()).toBe(false);
+    expect(await wakerOf(f, agyMesh()).test()).toBe(false);
     expect(f.ran()).toEqual([]);
     expect(f.messages.map((m) => m.level)).toEqual(["error"]);
   });
 });
 
 describe("the waker", () => {
-  const folders = ["/work/app"];
-
   it("does nothing while the setting is off, or for a sent message", async () => {
     const f = fakeDeps();
-    const w = new AgyWaker(f.deps);
-    w.arrived(agyMesh(), toAgy("m1"), false, folders, NOW);
-    w.arrived(agyMesh(), toAgy("m2", { dir: "out" }), ON, folders, NOW);
+    wakerOf(f, agyMesh(), { on: false, folders: ["/work/app"], now: NOW }).arrived(toAgy("m1"));
+    wakerOf(f, agyMesh()).arrived(toAgy("m2", { dir: "out" }));
     expect(f.timers).toEqual([]);
     expect(f.logs).toEqual([]);
   });
 
   it("wakes once for messages that arrive together, with the client's line, and never twice for one message", async () => {
     const f = fakeDeps();
-    const w = new AgyWaker(f.deps);
-    const store = agyMesh();
-    w.arrived(store, toAgy("m1"), ON, folders, NOW);
-    w.arrived(store, toAgy("m2"), ON, folders, NOW);
-    w.arrived(store, toAgy("m1"), ON, folders, NOW);
+    const w = wakerOf(f, agyMesh());
+    w.arrived(toAgy("m1"));
+    w.arrived(toAgy("m2"));
+    w.arrived(toAgy("m1"));
     expect(f.timers.map((t) => t.ms)).toEqual([GATHER_MS]);
     await f.tick();
     expect(f.ran()).toEqual([
@@ -269,9 +269,9 @@ describe("the waker", () => {
     expect(f.logs).toContain("agy wake: The prompt was sent.");
     // Errors only, never an info message, for a wake the person did not ask for.
     expect(f.messages).toEqual([]);
-    w.arrived(store, toAgy("m1"), ON, folders, NOW);
+    w.arrived(toAgy("m1"));
     expect(f.timers).toEqual([]);
-    w.arrived(store, toAgy("m3"), ON, folders, NOW);
+    w.arrived(toAgy("m3"));
     await f.tick();
     expect(f.ran().filter((c) => c.id === AGY_ADD_CONTEXT).map((c) => c.args)).toEqual([[wakeText(2)], [wakeText(1)]]);
     expect(f.logs).toContain("agy wake: waking the panel for 1 message");
@@ -279,25 +279,92 @@ describe("the waker", () => {
 
   it("logs why a message to the agy session does not wake it, and wakes nothing", async () => {
     const f = fakeDeps();
-    const w = new AgyWaker(f.deps);
-    w.arrived(agyMesh(), toAgy("m1", { relayed: true }), ON, folders, NOW);
+    const w = wakerOf(f, agyMesh());
+    w.arrived(toAgy("m1", { relayed: true }));
     expect(f.logs).toEqual([`agy wake: m1 to agy@laptop does not wake the panel: relayed text never starts a turn`]);
     // A message the panel's session does not take is not this waker's business.
-    w.arrived(agyMesh(), toAgy("m2", { session: "vscode@laptop" }), ON, folders, NOW);
+    w.arrived(toAgy("m2", { session: "vscode@laptop" }));
     expect(f.logs).toHaveLength(1);
     expect(f.timers).toEqual([]);
   });
 
   it("says when no session is the agy panel's, only for a message to an Antigravity session", async () => {
     const f = fakeDeps();
-    const w = new AgyWaker(f.deps);
-    w.arrived(agyMesh(), toAgy("m1"), ON, ["/elsewhere"], NOW);
-    w.arrived(agyMesh(), toAgy("m3", { session: "vscode@laptop" }), ON, ["/elsewhere"], NOW);
-    w.arrived(agyMesh(), toAgy("m4", { session: "nobody@laptop" }), ON, ["/elsewhere"], NOW);
-    expect(f.logs).toEqual([
-      "agy wake: m1 to agy@laptop wakes nothing: not exactly one live Antigravity session in this window's folders",
-    ]);
+    const w = wakerOf(f, agyMesh(), { on: true, folders: ["/elsewhere"], now: NOW });
+    w.arrived(toAgy("m1"));
+    w.arrived(toAgy("m3", { session: "vscode@laptop" }));
+    w.arrived(toAgy("m4", { session: "nobody@laptop" }));
+    expect(f.logs).toEqual(["agy wake: m1 to agy@laptop wakes nothing: not exactly one live Antigravity session in this window's folders"]);
     expect(f.timers).toEqual([]);
+  });
+
+  it("judges each message again just before the run: a change while it waits cancels the wake", async () => {
+    const store = agyMesh();
+    const o = { on: true, folders: ["/work/app"], now: NOW };
+    const f = fakeDeps();
+    const w = wakerOf(f, store, o);
+    // The setting is turned off while the message waits.
+    w.arrived(toAgy("m1"));
+    o.on = false;
+    await f.tick();
+    o.on = true;
+    // The panel's session starts a turn.
+    w.arrived(toAgy("m2"));
+    store.apply({ type: "peer", at: NOW, session: { ...store.sessions.get("agy@laptop")!, status: "busy" } });
+    await f.tick();
+    store.apply({ type: "peer", at: NOW, session: { ...store.sessions.get("agy@laptop")!, status: "idle" } });
+    // The sender's device is untrusted.
+    w.arrived(toAgy("m3", { peer: "lead@ci", device: "dev-ci" }));
+    store.apply({ type: "device", at: NOW, device: device("ci") });
+    await f.tick();
+    // The window's folder is closed.
+    w.arrived(toAgy("m4"));
+    o.folders = [];
+    await f.tick();
+    expect(f.ran()).toEqual([]);
+    expect(f.logs).toEqual([
+      "agy wake: m1 to agy@laptop does not wake the panel: the setting was turned off",
+      "agy wake: m2 to agy@laptop does not wake the panel: the session is in a turn, whose end wakes it",
+      "agy wake: m3 to agy@laptop does not wake the panel: its device is not one the person trusts",
+      "agy wake: m4 to agy@laptop does not wake the panel: not exactly one live Antigravity session in this window's folders",
+    ]);
+    // Not woken, so not remembered: once it may wake, a replay of it does.
+    o.folders = ["/work/app"];
+    w.arrived(toAgy("m4"));
+    await f.tick();
+    expect(f.ran().filter((c) => c.id === AGY_ADD_CONTEXT).map((c) => c.args)).toEqual([[wakeText(1)]]);
+  });
+
+  it("keeps what arrives before the first snapshot, and judges it once one came", async () => {
+    const store = new Store();
+    const o = { on: true, folders: ["/work/app"], now: NOW };
+    const f = fakeDeps();
+    const w = wakerOf(f, store, o);
+    w.arrived(toAgy("m1"));
+    w.arrived(toAgy("m2", { session: "vscode@laptop" }));
+    await f.tick();
+    // No snapshot yet: nothing ran, nothing was said, and the next pass is set.
+    expect(f.calls).toEqual([]);
+    expect(f.logs).toEqual([]);
+    expect(f.timers.map((t) => t.ms)).toEqual([GATHER_MS]);
+    const synced = agyMesh();
+    store.apply({ type: "snapshot", at: NOW, devices: [...synced.devices.values()], sessions: [...synced.sessions.values()], rooms: [], leases: [], held: [], breakers: [], joins: [], forgotten: [] });
+    await f.tick();
+    expect(f.ran().filter((c) => c.id === AGY_ADD_CONTEXT).map((c) => c.args)).toEqual([[wakeText(1)]]);
+    // A restarted events process has sent no snapshot yet.
+    store.reset();
+    expect(store.synced).toBe(false);
+  });
+
+  it("stops waiting for a snapshot once what it kept is no longer new", async () => {
+    const o = { on: true, folders: ["/work/app"], now: NOW };
+    const f = fakeDeps();
+    const w = wakerOf(f, new Store(), o);
+    w.arrived(toAgy("m1"));
+    o.now = NOW + FRESH_MS + 1;
+    await f.tick();
+    expect(f.timers).toEqual([]);
+    expect(f.calls).toEqual([]);
   });
 
   it("runs one wake at a time: what arrives during one waits for the next", async () => {
@@ -307,11 +374,10 @@ describe("the waker", () => {
     const direct = f.deps.commands.executeCommand;
     // The first send waits for the gate; once it is open, every send goes through.
     f.deps.commands.executeCommand = (id, ...args) => (id === AGY_TRIGGER_SEND ? gate.then(() => direct(id, ...args)) : direct(id, ...args));
-    const w = new AgyWaker(f.deps);
-    const store = agyMesh();
-    w.arrived(store, toAgy("m1"), ON, folders, NOW);
+    const w = wakerOf(f, agyMesh());
+    w.arrived(toAgy("m1"));
     await f.tick();
-    w.arrived(store, toAgy("m2"), ON, folders, NOW);
+    w.arrived(toAgy("m2"));
     await f.tick();
     // The first is still sending: the second's timer was set again, and nothing more ran.
     expect(f.ran().filter((c) => c.id === AGY_NEW_CONVERSATION)).toHaveLength(1);
@@ -324,8 +390,8 @@ describe("the waker", () => {
 
   it("runs nothing gathered once stopped", async () => {
     const f = fakeDeps();
-    const w = new AgyWaker(f.deps);
-    w.arrived(agyMesh(), toAgy("m1"), ON, folders, NOW);
+    const w = wakerOf(f, agyMesh());
+    w.arrived(toAgy("m1"));
     w.stop();
     await f.tick();
     expect(f.calls).toEqual([]);
@@ -333,14 +399,13 @@ describe("the waker", () => {
 
   it("remembers a bounded number of woken messages", async () => {
     const f = fakeDeps();
-    const w = new AgyWaker(f.deps);
-    const store = agyMesh();
-    for (let i = 0; i <= 500; i += 1) w.arrived(store, toAgy(`m${i}`), ON, folders, NOW);
+    const w = wakerOf(f, agyMesh());
+    for (let i = 0; i <= 500; i += 1) w.arrived(toAgy(`m${i}`));
     await f.tick();
     // The oldest was forgotten, so a replay of it would wake again; the newest is remembered.
-    w.arrived(store, toAgy("m500"), ON, folders, NOW);
+    w.arrived(toAgy("m500"));
     expect(f.timers).toEqual([]);
-    w.arrived(store, toAgy("m0"), ON, folders, NOW);
+    w.arrived(toAgy("m0"));
     expect(f.timers).toHaveLength(1);
   });
 });

@@ -82,6 +82,8 @@ export class Store {
    * was sent is dropped when it arrives after one.
    */
   epoch = 0;
+  /** Whether a snapshot came since the events process started: until then its rows are not the mesh's. */
+  synced = false;
   /** The device's CI rules as the last `ci-list` gave them; undefined before one answered (or when it was refused, with why). */
   ci: CiList | { refused: string } | undefined;
   /**
@@ -126,6 +128,7 @@ export class Store {
     this.epoch += 1;
     this.hello = undefined;
     this.setup = undefined;
+    this.synced = false;
     this.connection = { state: "starting" };
     for (const m of [this.devices, this.sessions, this.rooms, this.leases, this.held, this.breakers, this.receipts, this.joins]) m.clear();
     this.messages = [];
@@ -157,6 +160,7 @@ export class Store {
         this.connection = ev.detail === undefined ? { state: ev.state } : { state: ev.state, detail: ev.detail };
         break;
       case "snapshot":
+        this.synced = true;
         this.replace(this.devices, ev.devices, (d) => d.name);
         this.replace(this.sessions, ev.sessions, (s) => s.address);
         this.rooms.clear();

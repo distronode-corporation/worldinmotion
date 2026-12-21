@@ -48,6 +48,8 @@ export const TEST_PROMPT = "Reply with the word WAKE-OK and nothing else.";
 export const FRESH_MS = 2 * 60_000;
 /** Messages that arrive this close together are woken for once. */
 export const GATHER_MS = 1500;
+/** Why a message wakes nothing when no session is the panel's. */
+const NO_TARGET = "not exactly one live Antigravity session in this window's folders";
 /** How many woken message ids are remembered, so a replayed event never wakes twice. */
 const SEEN_MAX = 500;
 
@@ -167,36 +169,50 @@ export async function runWake(deps: AgyWakeDeps, text: string, say: Say): Promis
   return true;
 }
 
-/** Wakes the panel for what arrives: gathered, one run at a time, each message at most once. */
+/** What a waker reads each time it decides: the store, the setting, the window's folders and the clock. */
+export type WakerDeps = AgyWakeDeps & {
+  store: Store;
+  on: () => boolean;
+  folders: () => readonly string[];
+  now: () => number;
+};
+
+/**
+ * Wakes the panel for what arrives: gathered, one run at a time, each message at most once. Each
+ * message is judged when it arrives, to log why one does not wake, and again just before the run,
+ * since the setting, the folders, the device's trust, a pause or the session's turn can change
+ * while it waits. Before the events process's first snapshot the store holds no sessions or
+ * devices, so a message then is only kept, and judged once one came.
+ */
 export class AgyWaker {
-  private readonly deps: AgyWakeDeps;
+  private readonly deps: WakerDeps;
   private readonly seen = new Set<string>();
-  private pending = 0;
+  private pending: MessageRow[] = [];
   private timer: unknown;
   private running = false;
   private stopped = false;
 
-  constructor(deps: AgyWakeDeps) {
+  constructor(deps: WakerDeps) {
     this.deps = deps;
   }
 
-  /** An event's message, for the panel's session as `folders` find it, while the setting is `on`. */
-  arrived(store: Store, m: MessageRow, on: boolean, folders: readonly string[], now: number): void {
-    if (!on || m.dir !== "in") return;
-    const target = agySession(store, folders);
-    if (target === undefined) {
-      // Said only for a message to an Antigravity session, so other sessions' traffic logs nothing.
-      if (AGY_KINDS.includes(store.sessions.get(m.session)?.kind ?? "")) this.deps.log(`agy wake: ${m.id} to ${m.session} wakes nothing: not exactly one live Antigravity session in this window's folders`);
-      return;
-    }
-    if (m.session !== target.address) return;
+  /** An event's message. */
+  arrived(m: MessageRow): void {
+    if (!this.deps.on() || m.dir !== "in") return;
     const key = heldKey(m);
-    if (this.seen.has(key)) return;
-    const why = whyNotWoken(store, m, target, now);
-    if (why !== undefined) return this.deps.log(`agy wake: ${m.id} to ${target.address} does not wake the panel: ${why}`);
-    this.seen.add(key);
-    if (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value!);
-    this.pending += 1;
+    if (this.seen.has(key) || this.pending.some((p) => heldKey(p) === key)) return;
+    if (this.deps.store.synced) {
+      const target = agySession(this.deps.store, this.deps.folders());
+      // Said only for a message to an Antigravity session, so other sessions' traffic logs nothing.
+      if (target === undefined) {
+        if (AGY_KINDS.includes(this.deps.store.sessions.get(m.session)?.kind ?? "")) this.deps.log(`agy wake: ${m.id} to ${m.session} wakes nothing: ${NO_TARGET}`);
+        return;
+      }
+      if (m.session !== target.address) return;
+      const why = whyNotWoken(this.deps.store, m, target, this.deps.now());
+      if (why !== undefined) return this.deps.log(`agy wake: ${m.id} to ${target.address} does not wake the panel: ${why}`);
+    }
+    this.pending.push(m);
     this.timer ??= this.deps.setTimeout(() => this.flush(), GATHER_MS);
   }
 
@@ -208,10 +224,23 @@ export class AgyWaker {
   private flush(): void {
     this.timer = undefined;
     if (this.stopped) return;
-    // One run at a time: what arrives meanwhile is gathered for the next one.
-    if (this.running) return void (this.timer = this.deps.setTimeout(() => this.flush(), GATHER_MS));
-    const n = this.pending;
-    this.pending = 0;
+    // One run at a time, and none before the first snapshot: what is gathered waits for the next pass.
+    if (this.running || (!this.deps.store.synced && this.pending.some((m) => this.deps.now() - m.at <= FRESH_MS))) return void (this.timer = this.deps.setTimeout(() => this.flush(), GATHER_MS));
+    const { store } = this.deps;
+    const on = this.deps.on();
+    const target = on ? agySession(store, this.deps.folders()) : undefined;
+    const wake: MessageRow[] = [];
+    for (const m of this.pending.splice(0)) {
+      // Kept before the snapshot, a message to another session is not this waker's business.
+      if (target !== undefined && m.session !== target.address) continue;
+      const why = !on ? "the setting was turned off" : target === undefined ? NO_TARGET : whyNotWoken(store, m, target, this.deps.now());
+      if (why === undefined) wake.push(m);
+      else if (AGY_KINDS.includes(store.sessions.get(m.session)?.kind ?? "")) this.deps.log(`agy wake: ${m.id} to ${m.session} does not wake the panel: ${why}`);
+    }
+    if (wake.length === 0) return;
+    for (const m of wake) this.seen.add(heldKey(m));
+    while (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value!);
+    const n = wake.length;
     this.running = true;
     this.deps.log(`agy wake: waking the panel for ${n} message${n === 1 ? "" : "s"}`);
     void runWake(this.deps, wakeText(n), (line) => this.deps.log(`agy wake: ${line}`)).finally(() => {

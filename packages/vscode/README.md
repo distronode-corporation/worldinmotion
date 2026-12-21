@@ -330,22 +330,31 @@ wakes the panel instead:
    worldinmotion. Call the worldinmotion inbox tool to read it.", and sends it. The agent reads
    the message itself through its inbox tool, framed like any message from a peer.
 
-Messages that arrive within 1.5 seconds of each other share one wake, one wake runs at a time,
-and a message wakes the panel at most once.
+Messages that arrive within 1.5 seconds of each other share one wake, and one wake runs at a
+time. Each message is checked again just before its wake runs, so turning the setting off, closing
+the folder, untrusting the device or a pause in the meantime cancels it. A message wakes the panel
+once: the extension remembers the last 500 it woke for, and a replayed event older than two
+minutes never wakes. A message that arrives before the client's first snapshot waits for it.
 
 **The hold rule.** The line is the one `wim hook` gives an agent at a turn's end: a count, never
 the sender, the text or anything else a peer chose. And a message wakes the panel only when the
 hook's rule would let it start a turn: the client delivered it to the session (never one held for
 you), it comes from a device you trust now, it is the sender's own text (relayed text never wakes,
 even from a device trusted with relayed text), and the loop breaker has not paused its sender. A
-message more than two minutes old when the extension sees it is history, not an arrival, and a
-message to a session already in a turn waits for that turn's end.
+message more than two minutes old when the extension sees it is history, not an arrival.
+
+**A turn you started is not seen.** A wake waits while the session is marked in a turn, but only
+a turn worldinmotion started (by a wake or `wim hook`) is marked: Antigravity gives `wim hook` no
+turn-start entry (docs/peers.md), and no Antigravity command says whether the panel is answering.
+So a message that arrives while the panel is answering a prompt you typed starts a new
+conversation anyway. This is the main reason the setting is experimental and off by default.
 
 **Not yet marked derived.** A turn that `wim hook` asks for is marked as a mesh turn, so what the
 agent sends in it is marked derived (SPEC section 6a). A turn this wake starts is not marked, so
 what the agent sends in it is marked derived only when something it read there only informs (such
 as relayed or derived text). Leave the setting off where a peer that receives the panel's replies
-relies on that mark.
+relies on that mark. Marking it is
+[#386](https://github.com/distronode-corporation/worldinmotion/issues/386).
 
 **Test Agy Wake.** While the setting is on, **worldinmotion: Test Agy Wake (experimental)** is in
 the Command Palette. It runs the same steps with a fixed prompt ("Reply with the word WAKE-OK and

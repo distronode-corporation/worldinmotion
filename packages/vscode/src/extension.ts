@@ -187,11 +187,19 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   };
 
   /** Experimental: wakes an Antigravity chat panel for what its session takes (agywake.ts). */
-  const agy = new AgyWaker({ commands: vscode.commands, window: vscode.window, log, setTimeout: (fn, ms) => setTimeout(fn, ms) });
-  const agyArrived = (m: MessageRow): void => {
-    const c = vscode.workspace.getConfiguration("worldinmotion");
-    agy.arrived(store, m, agyWakeOn((key) => c.get<unknown>(key)), localFolders(vscode.workspace.workspaceFolders), now());
-  };
+  const agy = new AgyWaker({
+    commands: vscode.commands,
+    window: vscode.window,
+    log,
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    store,
+    on: () => {
+      const c = vscode.workspace.getConfiguration("worldinmotion");
+      return agyWakeOn((key) => c.get<unknown>(key));
+    },
+    folders: () => localFolders(vscode.workspace.workspaceFolders),
+    now,
+  });
 
   const loadHistory = (): void => {
     client
@@ -250,7 +258,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       if (ev.type === "message") {
         threads.messageArrived(ev.message);
         seenOnArrival(ev.message);
-        agyArrived(ev.message);
+        agy.arrived(ev.message);
       }
       const s = settings();
       const m = toNotify(store, ev, s.notifyForClaudeTabs);
