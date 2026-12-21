@@ -119,6 +119,11 @@ const ConfigSchema = z
   })
   .refine((c) => c.wake.codeEnv === undefined || !c.runner.passEnv.includes(c.wake.codeEnv), {
     message: "runner.passEnv must not pass the wake code's variable to the runner",
+  })
+  // The privileged runner checks the signed frame itself and never runs derived text, so a worker
+  // that accepted it would only turn it away later: the two do not combine.
+  .refine((c) => c.senders.acceptDerivedFrom.length === 0 || c.wake.mode !== "runner", {
+    message: "with wake.mode runner the privileged runner refuses derived text, so senders.acceptDerivedFrom must be empty",
   });
 
 export type WorkerConfig = z.infer<typeof ConfigSchema>;

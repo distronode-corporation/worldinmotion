@@ -217,12 +217,12 @@ describe("inspectWorker", () => {
   it("Linux: reads the unit and what the user manager says", async () => {
     const show = "LoadState=loaded\nActiveState=active\nSubState=running";
     const ours = fakeSys({ [unit]: `# ${WORKER_SERVICE_MARK} codex-worker\n` }, () => ({ code: 0, stdout: show, stderr: "" }));
-    expect(await inspectWorker("linux", "/home/p", "codex-worker", 1000, "/usr/bin/systemctl", ours.sys)).toEqual({ text: `# ${WORKER_SERVICE_MARK} codex-worker\n`, ours: true, loaded: true, state: "active (running)" });
+    expect(await inspectWorker("linux", "/home/p", "codex-worker", 1000, "/usr/bin/systemctl", ours.sys)).toEqual({ text: `# ${WORKER_SERVICE_MARK} codex-worker\n`, ours: true, loaded: true, known: true, state: "active (running)" });
     expect(ours.runs).toEqual([{ cmd: "/usr/bin/systemctl", args: ["--user", "show", "wim-agent-codex-worker.service", "--property=LoadState,ActiveState,SubState"] }]);
     const other = fakeSys({ [unit]: "[Unit]\n" }, () => ({ code: 0, stdout: "LoadState=not-found", stderr: "" }));
-    expect(await inspectWorker("linux", "/home/p", "codex-worker", 1000, "/usr/bin/systemctl", other.sys)).toEqual({ text: "[Unit]\n", ours: false, loaded: false, state: "not-found" });
+    expect(await inspectWorker("linux", "/home/p", "codex-worker", 1000, "/usr/bin/systemctl", other.sys)).toEqual({ text: "[Unit]\n", ours: false, loaded: false, known: true, state: "not-found" });
     const down = fakeSys({}, () => new Error("no bus"));
-    expect(await inspectWorker("linux", "/home/p", "codex-worker", 1000, "/usr/bin/systemctl", down.sys)).toEqual({ text: undefined, ours: false, loaded: false, state: "the user manager did not answer: no bus" });
+    expect(await inspectWorker("linux", "/home/p", "codex-worker", 1000, "/usr/bin/systemctl", down.sys)).toEqual({ text: undefined, ours: false, loaded: false, known: false, state: "the user manager did not answer: no bus" });
     const odd = fakeSys({}, () => ({ code: 0, stdout: "", stderr: "" }));
     expect((await inspectWorker("linux", "/home/p", "codex-worker", 1000, "/usr/bin/systemctl", odd.sys)).state).toBe("the user manager did not answer: exit code 0");
   });
@@ -231,8 +231,8 @@ describe("inspectWorker", () => {
     const run = (code: number, stdout = "") => fakeSys({ [plist]: `<!-- ${WORKER_SERVICE_MARK} codex-worker -->` }, () => ({ code, stdout, stderr: "" })).sys;
     expect(await inspectWorker("darwin", "/Users/p", "codex-worker", 501, "", run(0, "\tstate = running\n"))).toMatchObject({ ours: true, loaded: true, state: "running" });
     expect(await inspectWorker("darwin", "/Users/p", "codex-worker", 501, "", run(0, "nothing"))).toMatchObject({ loaded: true, state: "loaded" });
-    expect(await inspectWorker("darwin", "/Users/p", "codex-worker", 501, "", run(113))).toMatchObject({ loaded: false, state: "not loaded" });
-    expect(await inspectWorker("darwin", "/Users/p", "codex-worker", 501, "", run(5, "odd"))).toMatchObject({ loaded: false, state: "launchctl did not say: odd" });
+    expect(await inspectWorker("darwin", "/Users/p", "codex-worker", 501, "", run(113))).toMatchObject({ loaded: false, known: true, state: "not loaded" });
+    expect(await inspectWorker("darwin", "/Users/p", "codex-worker", 501, "", run(5, "odd"))).toMatchObject({ loaded: false, known: false, state: "launchctl did not say: odd" });
   });
 });
 

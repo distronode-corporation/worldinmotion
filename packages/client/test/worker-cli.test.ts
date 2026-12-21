@@ -387,7 +387,8 @@ describe.runIf(POSIX)("wim agent install --cli", () => {
 
   /**
    * A service system that keeps files in a map and answers like a user manager: the unit shows as
-   * loaded and running once it is restarted (or bootstrapped), and the CLI prints its version.
+   * loaded and running once it is restarted (or bootstrapped), not after it is disabled (or booted
+   * out), and the CLI prints its version.
    */
   function fakeSys(files: Record<string, string> = {}, fail?: (r: Ran) => Error | { code: number; stdout: string; stderr: string } | undefined) {
     const map = new Map(Object.entries({ "/usr/bin/systemctl": "", ...files }));
@@ -403,6 +404,7 @@ describe.runIf(POSIX)("wim agent install --cli", () => {
         if (f !== undefined) return f;
         if (args[0] === "--version") return { code: 0, stdout: "codex-cli 0.179.0\n", stderr: "" };
         if (args.includes("restart") || args[0] === "bootstrap") up = true;
+        if (args.includes("disable") || args[0] === "bootout") up = false;
         if (args[0] === "print") return up ? { code: 0, stdout: "\tstate = running\n", stderr: "" } : { code: 113, stdout: "", stderr: "" };
         if (args.includes("show")) return { code: 0, stdout: up ? "LoadState=loaded\nActiveState=active\nSubState=running" : "LoadState=not-found\nActiveState=inactive\nSubState=dead", stderr: "" };
         return { code: 0, stdout: "", stderr: "" };
@@ -601,6 +603,33 @@ describe.runIf(POSIX)("wim agent install --cli", () => {
     h.answers.push("y");
     expect(await run(h, "agent", "uninstall", "--cli", "codex")).toBe(1);
     expect(said(h)).toContain("run it again once the failure is fixed");
+  });
+
+  it("changes nothing when the service manager does not answer, or runs a service with no file", async () => {
+    const show = (r: Ran) => r.args.includes("show");
+    const silent = fakeSys({}, (r) => (show(r) ? { code: 1, stdout: "", stderr: "no bus" } : undefined));
+    const t = it_(silent);
+    t.answers.push("y");
+    expect(await install(t)).toBe(1);
+    expect(said(t)).toContain("cannot tell whether the service is loaded (the user manager did not answer: no bus), so wim agent install changes nothing");
+    const u = it_(silent);
+    u.answers.push("y");
+    expect(await run(u, "agent", "uninstall", "--cli", "codex")).toBe(1);
+    expect(said(u)).toContain("so wim agent uninstall changes nothing");
+    expect(silent.runs.filter((r) => !show(r) && r.args[0] !== "--version")).toEqual([]);
+    expect(silent.map.has(unit)).toBe(false);
+
+    const stray = fakeSys({}, (r) => (show(r) ? { code: 0, stdout: "LoadState=loaded\nActiveState=active\nSubState=running", stderr: "" } : undefined));
+    const i = it_(stray);
+    i.answers.push("y");
+    expect(await install(i)).toBe(1);
+    expect(said(i)).toContain("a service is loaded under this name but");
+    const v = it_(stray);
+    v.answers.push("y");
+    expect(await run(v, "agent", "uninstall", "--cli", "codex")).toBe(1);
+    expect(said(v)).toContain("stop it yourself, then run this again");
+    expect(stray.runs.filter((r) => !show(r) && r.args[0] !== "--version")).toEqual([]);
+    expect(stray.map.has(unit)).toBe(false);
   });
 
   it("tells the person to trust a sender this device does not trust yet", async () => {

@@ -287,7 +287,11 @@ export function uninstallPlan(platform: WorkerPlatform, userHome: string, name: 
 }
 
 /** What is installed now: the service file's text (undefined: none), and whether its manager has it loaded, and how. */
-export type WorkerFound = { text: string | undefined; ours: boolean; loaded: boolean; state: string };
+/**
+ * What is installed under a worker's name. `known`: the service manager answered. When it did not,
+ * `loaded` is false only for want of an answer, so install and uninstall refuse rather than act on it.
+ */
+export type WorkerFound = { text: string | undefined; ours: boolean; loaded: boolean; known: boolean; state: string };
 
 const said = (r: { code: number | null; stdout: string; stderr: string }): string => sanitizeForDisplay((r.stderr.trim() || r.stdout.trim() || `exit code ${String(r.code)}`).slice(0, 300));
 
@@ -303,16 +307,16 @@ export async function inspectWorker(platform: WorkerPlatform, userHome: string, 
   const n = serviceNames(name);
   if (platform === "darwin") {
     const r = await ran(LAUNCHCTL, ["print", `gui/${uid}/${n.label}`]);
-    if (r.code === LAUNCHCTL_NOT_FOUND) return { text, ours, loaded: false, state: "not loaded" };
-    if (r.code !== 0) return { text, ours, loaded: false, state: `launchctl did not say: ${said(r)}` };
+    if (r.code === LAUNCHCTL_NOT_FOUND) return { text, ours, loaded: false, known: true, state: "not loaded" };
+    if (r.code !== 0) return { text, ours, loaded: false, known: false, state: `launchctl did not say: ${said(r)}` };
     const state = /^\s*state = (.+)$/m.exec(r.stdout)?.[1]?.trim() ?? "loaded";
-    return { text, ours, loaded: true, state };
+    return { text, ours, loaded: true, known: true, state };
   }
   const r = await ran(systemctl, ["--user", "show", n.unit, "--property=LoadState,ActiveState,SubState"]);
   const p = Object.fromEntries(r.stdout.split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-  if (r.code !== 0 || p["LoadState"] === undefined) return { text, ours, loaded: false, state: `the user manager did not answer: ${said(r)}` };
+  if (r.code !== 0 || p["LoadState"] === undefined) return { text, ours, loaded: false, known: false, state: `the user manager did not answer: ${said(r)}` };
   const loaded = p["LoadState"] === "loaded";
-  return { text, ours, loaded, state: loaded ? `${p["ActiveState"]} (${p["SubState"]})` : p["LoadState"] };
+  return { text, ours, loaded, known: true, state: loaded ? `${p["ActiveState"]} (${p["SubState"]})` : p["LoadState"] };
 }
 
 /** One check's outcome, as `wim agent doctor --cli` prints it. */

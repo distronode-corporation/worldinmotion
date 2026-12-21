@@ -11,7 +11,7 @@ import { resolve } from "node:path";
 import { loadConfig } from "@worldinmotion/agent";
 import { CLI_NAMES, loadCliConfig, type CliName } from "@worldinmotion/agent/cli-runner";
 import { argvProblem, perform, preview, StepFailed, SYSTEMCTL } from "@worldinmotion/nightwatch";
-import { installPlan, inspectWorker, runnerConfigFor, serviceArgv, serviceEnv, signInLines, uninstallPlan, WORKER_NAMES, workerChecks, workerConfigFor, workerLayout, type InstallSpec, type WorkerPlatform } from "./agentinstall.ts";
+import { installPlan, inspectWorker, runnerConfigFor, serviceArgv, serviceEnv, signInLines, uninstallPlan, WORKER_NAMES, workerChecks, workerConfigFor, workerLayout, type InstallSpec, type WorkerFound, type WorkerPlatform } from "./agentinstall.ts";
 import { SetupError } from "./errors.ts";
 import { RosterBook } from "./mesh.ts";
 import { isTrusted } from "./render.ts";
@@ -74,6 +74,16 @@ async function performOrFail(plan: Parameters<typeof perform>[0], c: WorkerCli, 
   }
 }
 
+/**
+ * Install and uninstall act only on what they can see: a service manager that did not answer
+ * could be running a worker, and a service loaded with no file at its place was not written by
+ * wim agent install (or its file was removed under it). Either way, nothing is changed.
+ */
+function refuseUnseen(found: WorkerFound, where: string, action: string): void {
+  if (!found.known) throw new SetupError(`cannot tell whether the service is loaded (${found.state}), so wim agent ${action} changes nothing: run it again once the service manager answers`);
+  if (found.loaded && found.text === undefined) throw new SetupError(`a service is loaded under this name but ${where} is not there, so wim agent install did not write it, or its file was removed: stop it yourself, then run this again`);
+}
+
 export async function installWorker(c: WorkerCli): Promise<number> {
   const cli = cliOf(c, "install");
   const name = workerName(c, cli);
@@ -109,6 +119,7 @@ export async function installWorker(c: WorkerCli): Promise<number> {
   if (problem !== undefined) throw new SetupError(problem);
   const found = await inspectWorker(platform, c.homedir, name, c.uid, systemctl, c.service);
   if (found.text !== undefined && !found.ours) throw new SetupError(`${plan.where} is there but was not written by wim agent install: stop and remove it yourself, then run this again`);
+  refuseUnseen(found, plan.where, "install");
   c.out(`wim agent install --cli ${cli} as ${name}@${device.name}${dry ? " (dry run: nothing is written or changed)" : ""}`);
   if (found.text !== undefined) c.out(`It replaces the one installed now (${found.state}).`);
   for (const line of preview(plan, "install")) c.out(line);
@@ -130,6 +141,7 @@ export async function uninstallWorker(c: WorkerCli): Promise<number> {
   const { platform, systemctl } = await servicePlace(c, "uninstall");
   const found = await inspectWorker(platform, c.homedir, name, c.uid, systemctl, c.service);
   const plan = uninstallPlan(platform, c.homedir, name, c.uid, systemctl, found.loaded);
+  refuseUnseen(found, plan.where, "uninstall");
   if (found.text === undefined) {
     c.out(`no worker service is installed at ${plan.where} (${found.state}); nothing to remove`);
     return 0;

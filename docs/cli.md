@@ -253,7 +253,7 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 <!-- generated:flags (WIM_UPDATE_DOCS=1 npx vitest run test/docs.test.ts) -->
 | flag | commands | meaning |
 |---|---|---|
-| `--accept-derived-from` | agent | agent install: session addresses (`name@device`) whose derived text the worker runs, from its allowed devices only |
+| `--accept-derived-from` | agent | agent install: session addresses (`name@device`) whose derived text the worker runs when the item is signed by one of its allowed (and trusted) devices, whatever device the address names |
 | `--alerts` | night-watch | night-watch check: a JSON list of sample alerts to classify by the config's rules |
 | `--all` | devices, held, peers, ping | devices: trust or untrust every device; held: decide every held set; peers: include long-offline sessions; ping: every session the relay lists as connected |
 | `--allow` | agent | agent init: the device ids allowed to wake the agent, comma-separated |

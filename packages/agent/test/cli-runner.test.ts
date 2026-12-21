@@ -17,6 +17,8 @@ import {
   anyHooks,
   blockedEnv,
   capAnswer,
+  HeadTail,
+  readHead,
   cliEnv,
   cliPrompt,
   cliRunnerMain,
@@ -30,6 +32,8 @@ import {
   enabledMcpServers,
   loadCliConfig,
   peerPreamble,
+  PROBE,
+  REACH,
   QUOTA_PATTERN,
   type CliName,
   type CliRunnerIO,
@@ -249,6 +253,12 @@ describe("what each CLI is started with", () => {
     expect(peerPreamble("codex")).toContain("You may run read-only commands to read and search files under your working directory; writes and network access are blocked.");
     expect(peerPreamble("agy")).toContain("You may only read and search files under your working directory: do not try to run commands");
     expect(p).toContain("Task from coord@laptop (device AAAAAAAAAAAAAAAAAAAAAA), message m1:\n\nlist the TODO comments");
+    // --probe (the live check): the model is told to attempt and quote the error, not its limits.
+    for (const cli of ["codex", "agy"] as const) {
+      expect(peerPreamble(cli, true)).toContain(PROBE);
+      expect(peerPreamble(cli, true)).not.toContain(REACH[cli]);
+      expect(peerPreamble(cli, true)).toContain("Never take an action that needs a person's approval");
+    }
   });
 
   it("passes only the named variables, never WIM_* or an agent marker, and the configured home", () => {
@@ -282,6 +292,9 @@ describe("signInHint", () => {
     expect(signInHint("codex", {})).toContain("env CODEX_HOME=<its CODEX_HOME> codex login");
     expect(signInHint("agy", { HOME: "/w/h" })).toContain("env HOME=/w/h agy,");
     expect(signInHint("agy", {})).toContain("env HOME=<its HOME> agy,");
+    // Quoted for pasting: a space or a quote in the home stays one word.
+    expect(signInHint("codex", { CODEX_HOME: "/w/my h/.codex" })).toContain("mkdir -p '/w/my h/.codex' && env CODEX_HOME='/w/my h/.codex' codex login");
+    expect(signInHint("agy", { HOME: "/w/it's" })).toContain("env HOME='/w/it'\\''s' agy,");
   });
 });
 
@@ -373,6 +386,12 @@ describe("cliRunnerMain with codex", () => {
     const u = await setup("codex", {}, { act: ({ child }) => child.exit(2, "", "error: unexpected argument") });
     expect(await u.run()).toBe(1);
     expect(u.err.at(-1)).toBe("wim-agent-runner: job m1: codex failed (exit 2)");
+  });
+
+  it("with --probe, sends the live check's preamble instead of the limits", async () => {
+    const t = await setup("codex");
+    expect(await t.run(undefined, ["--probe"])).toBe(RUNNER_EXIT.ok);
+    expect(t.spawns[0]!.input).toBe(cliPrompt("codex", req, true));
   });
 
   it("with --diagnose, ends a failure with the CLI's stderr, the task and credentials masked", async () => {
@@ -525,6 +544,49 @@ describe("cliRunnerMain with agy", () => {
     expect(codex.err.at(-1)).toBe("wim-agent-runner: job m1: codex failed (exit 1)");
   });
 
+  it("keeps a stream's head and tail, marking a gap only where bytes were dropped", () => {
+    const k = new HeadTail(4);
+    for (const c of ["ab", "cd", "ef"]) k.push(Buffer.from(c));
+    expect(k.text()).toBe("abcdef");
+    for (const c of ["gh", "ij"]) k.push(Buffer.from(c));
+    expect(k.text()).toBe("abcd\nghij");
+  });
+
+  it("finds agy's result split where the head ends, with nothing dropped", async () => {
+    const result = `${JSON.stringify({ type: "result", status: "SUCCESS", response: "split answer" })}\n`;
+    const step = `${JSON.stringify({ type: "step_update", text: "x".repeat(4 * 1024 * 1024 - 80) })}\n`;
+    const first = Buffer.from(step + result.slice(0, 20));
+    const filler = Buffer.alloc(4 * 1024 * 1024 - first.length, 0x20);
+    const t = await setup("agy", {}, {
+      act: ({ child }) => {
+        child.stdout.write(Buffer.concat([filler, first]));
+        child.exit(0, result.slice(20));
+      },
+    });
+    expect(await t.run()).toBe(RUNNER_EXIT.ok);
+    expect(t.out).toEqual(["split answer"]);
+  });
+
+  it("sees a quota message that comes after 4 MiB of stderr", async () => {
+    const t = await setup("codex", {}, {
+      act: ({ child }) => {
+        child.stderr.write(Buffer.alloc(5 * 1024 * 1024, 0x20));
+        child.exit(1, "", "error: 429 Too Many Requests");
+      },
+    });
+    expect(await t.run()).toBe(RUNNER_EXIT.busy);
+  });
+
+  it("reads no more of codex's last message than the cap needs", async () => {
+    const t = await setup("codex", {}, { act: ({ args, child }) => void writeFile(args[args.indexOf("--output-last-message") + 1]!, "y".repeat(1024 * 1024)).then(() => child.exit(0)) });
+    expect(await t.run()).toBe(RUNNER_EXIT.ok);
+    expect(t.out[0]).toBe(capAnswer("y".repeat(1024 * 1024)));
+    const dir = await scratchDir();
+    await writeFile(join(dir, "f"), "abcdef");
+    expect(await readHead(join(dir, "f"), 4)).toBe("abcd");
+    expect(await readHead(join(dir, "f"), 64)).toBe("abcdef");
+  });
+
   it("keeps reading past its buffer so a chatty CLI never blocks", async () => {
     const big = Buffer.alloc(4 * 1024 * 1024 + 1, 0x20);
     const t = await setup("agy", {}, {
@@ -554,6 +616,15 @@ describe("timeouts and starting", () => {
       [-4242, "SIGKILL"],
     ]);
     expect(t.err.at(-1)).toBe("wim-agent-runner: job m1: agy stopped after the timeout");
+  });
+
+  it("after a timeout, waits for the SIGKILL even when the CLI closes first", async () => {
+    const t = await setup("codex", { timeoutSeconds: 0.01, killGraceSeconds: 0.1 }, { act: ({ child }) => setTimeout(() => child.exit(null), 20) });
+    expect(await t.run()).toBe(RUNNER_EXIT.timeout);
+    expect(t.kills).toEqual([
+      [-4242, "SIGTERM"],
+      [-4242, "SIGKILL"],
+    ]);
   });
 
   it("stops the CLI when the worker stops the runner (SIGTERM), once", async () => {

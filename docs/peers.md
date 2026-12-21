@@ -865,7 +865,9 @@ The install shows every file and command, and acts on a typed `y`. It then print
 worker's CLI in, in a home of its own (Codex: `codex login --device-auth`, which first needs
 device code sign-in turned on in the ChatGPT account's security settings, where it is off by
 default; or an API key with `codex login --with-api-key`; Antigravity: sign in at `agy`, or Google Cloud application default
-credentials with `AGY_ADC_AUTH=true`). Never copy a credential file from your own profile.
+credentials: run `gcloud auth application-default login` with `HOME` set to the worker's CLI
+home, and put `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_PROJECT=<project>` in the service environment).
+Never copy a credential file from your own profile.
 `wim agent doctor --cli codex` checks it, and `wim agent uninstall --cli codex` removes the service.
 
 **Trust, on both sides.** The worker's device must trust each sending device (`wim devices trust
@@ -885,7 +887,8 @@ has acted on a mesh message in the last 10 minutes is derived, and is refused un
 installed with `--accept-derived-from <that session's address>`. Relayed text is never run.
 
 **What the sender hears.** The answer, as one reply (to a task, a `result` with status `done`), cut
-at 64 KiB. Otherwise one short line: `busy: ...` (over 6 tasks from one device in an hour, a job
+at 64 KiB. Otherwise one short line: `busy: ...` (over 6 attempts from one device in an hour,
+counting refused ones, a job
 already running, or the CLI's quota used up, which pauses the worker for 30 minutes for Codex and an
 hour for Antigravity), `declined: today's job limit is reached` (20 jobs a day for Codex, 10 for
 Antigravity), `not accepted: derived`, `the job timed out` (after 10 minutes), or `the job failed;
