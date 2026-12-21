@@ -71,3 +71,18 @@ describe("ci.yml", () => {
     expect(allowed[0]![1].match(/continue-on-error: .*/g)).toEqual(["continue-on-error: ${{ matrix.os == 'macos-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}"]);
   });
 });
+
+describe("audit.yml", () => {
+  it("audits every committed npm lockfile and runs when any of them change", () => {
+    const audit = read("audit.yml");
+    const checks = jobs(audit);
+    for (const directory of [".", ".github/claude-code", ".github/publish"]) {
+      expect(checks.get("npm-audit")).toContain(`- ${JSON.stringify(directory)}`);
+      expect(checks.get("osv-scanner")).toContain(`--lockfile ${directory === "." ? "" : `${directory}/`}package-lock.json`);
+    }
+    expect(checks.get("npm-audit")).toContain("working-directory: ${{ matrix.directory }}");
+    expect(audit.match(/^    paths: .+$/gm)).toEqual(Array(2).fill(
+      "    paths: [package-lock.json, .github/claude-code/package-lock.json, .github/publish/package-lock.json]",
+    ));
+  });
+});
