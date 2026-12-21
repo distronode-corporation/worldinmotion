@@ -357,7 +357,9 @@ experimental and off by default.
 what the agent sends in it is marked derived (SPEC section 6a): once Antigravity's commands are
 found, the extension asks `wim events` to mark the session (its `mesh-turn` request), and drives
 the panel only if that succeeded. A `wim` too old for the request refuses it, so the panel is not
-woken, and the log says why.
+woken, and the log says why. When a step fails after the mark (a command that failed, a turn
+that never ran), the session stays marked until its next turn ends, so no wake runs until then:
+a turn you start in the panel clears it.
 
 **Test Agy Wake.** While the setting is on, **worldinmotion: Test Agy Wake (experimental)** is in
 the Command Palette. It runs the same steps with a fixed prompt ("Reply with the word WAKE-OK and

@@ -143315,13 +143315,21 @@ async function runEvents(d6) {
   const followed = /* @__PURE__ */ new Map();
   let synced = false;
   const paused = /* @__PURE__ */ new Map();
-  const breaker2 = (b6) => {
+  const pauseStarts = /* @__PURE__ */ new Map();
+  const breaker2 = (b6, started2 = d6.now()) => {
     const { state: _state, ...row2 } = b6;
     const key3 = pauseKey(b6);
-    if (b6["state"] === "tripped" && !paused.has(key3)) paused.set(key3, { ...row2, at: d6.now() });
-    if (b6["state"] === "resumed") paused.delete(key3);
+    if (b6["state"] === "tripped" && !paused.has(key3)) {
+      paused.set(key3, { ...row2, at: d6.now() });
+      pauseStarts.set(key3, started2);
+    }
+    if (b6["state"] === "resumed") {
+      paused.delete(key3);
+      pauseStarts.delete(key3);
+    }
     emit("breaker", b6);
   };
+  const holdStart = (row2) => row2["pause"]?.at ?? row2["at"];
   const addresses = /* @__PURE__ */ new Map();
   const hideList = new ForgottenList(d6.mesh.forgottenPath, d6.env, d6.now);
   let forgotten = [];
@@ -143446,11 +143454,17 @@ async function runEvents(d6) {
     leases = remember2(leaseRows, (l4) => l4.name);
     for (const p4 of await listAllPauses(d6.mesh, d6.env, d6.now())) {
       const row2 = { peer: p4.from, session: await addressOf(p4.sid), at: p4.at, reason: p4.rule, until: p4.until, auto: p4.auto };
-      if (!paused.has(pauseKey(row2))) paused.set(pauseKey(row2), row2);
+      if (!paused.has(pauseKey(row2))) {
+        paused.set(pauseKey(row2), row2);
+        pauseStarts.set(pauseKey(row2), p4.at);
+      }
     }
     for (const h6 of held2.values()) {
       const row2 = pausedFromHold(h6.row);
-      if (h6.row["reason"] === "breaker" && !paused.has(pauseKey(row2))) paused.set(pauseKey(row2), row2);
+      if (h6.row["reason"] === "breaker" && !paused.has(pauseKey(row2))) {
+        paused.set(pauseKey(row2), row2);
+        pauseStarts.set(pauseKey(row2), holdStart(h6.row));
+      }
     }
     forgotten = await hideList.read();
     forgottenJson = JSON.stringify(forgotten);
@@ -143559,7 +143573,7 @@ async function runEvents(d6) {
       if (h6.row["reason"] === "breaker" && h6.sid !== s3.sid && !pausedIn.has(pair)) {
         pausedIn.add(pair);
         const { at: _at2, ...row2 } = pausedFromHold(h6.row);
-        breaker2({ ...row2, state: "tripped" });
+        breaker2({ ...row2, state: "tripped" }, holdStart(h6.row));
       }
     }
     for (const [k5, h6] of held2) if (!next.has(k5)) emit("held", { op: "remove", item: h6.row });
@@ -143653,8 +143667,8 @@ async function runEvents(d6) {
           released += await s3.resumePeer(peer, decision) + await resumeEverywhere(d6.mesh, peer, d6.env, d6.now, s3.sid, decision);
           upTo = Math.max(upTo, decision?.at ?? Number.POSITIVE_INFINITY);
         }
-        for (const row2 of [...paused.values()]) {
-          if (row2["peer"].split("@")[1] === device && row2["at"] <= upTo) breaker2({ peer: row2["peer"], session: row2["session"], state: "resumed" });
+        for (const [key3, row2] of [...paused]) {
+          if (row2["peer"].split("@")[1] === device && pauseStarts.get(key3) <= upTo) breaker2({ peer: row2["peer"], session: row2["session"], state: "resumed" });
         }
         return { released };
       }

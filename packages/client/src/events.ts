@@ -259,13 +259,26 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   let synced = false;
   /** Peers paused and not yet resumed, per receiving session (pauseKey), as the `breaker` events reported them. */
   const paused = new Map<string, Row>();
-  const breaker = (b: Row): void => {
+  /**
+   * When each paused row's pause started, by pauseKey, for a signed resume's cutoff: a row's `at`
+   * is when this process saw it. A hold that recorded no pause gives its own time.
+   */
+  const pauseStarts = new Map<string, number>();
+  const breaker = (b: Row, started = d.now()): void => {
     const { state: _state, ...row } = b;
     const key = pauseKey(b);
-    if (b["state"] === "tripped" && !paused.has(key)) paused.set(key, { ...row, at: d.now() });
-    if (b["state"] === "resumed") paused.delete(key);
+    if (b["state"] === "tripped" && !paused.has(key)) {
+      paused.set(key, { ...row, at: d.now() });
+      pauseStarts.set(key, started);
+    }
+    if (b["state"] === "resumed") {
+      paused.delete(key);
+      pauseStarts.delete(key);
+    }
     emit("breaker", b);
   };
+  /** The pause start of a hold's row: the pause it recorded, else the hold's own time. */
+  const holdStart = (row: Row): number => (row["pause"] as { at: number } | undefined)?.at ?? (row["at"] as number);
   const addresses = new Map<string, string>();
   /** The person's hide-list (forgotten.ts) as last read, and its JSON, to tell a change. */
   const hideList = new ForgottenList(d.mesh.forgottenPath, d.env, d.now);
@@ -441,11 +454,17 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     // another session), and so do breaker holds an older client wrote without a pause file.
     for (const p of await listAllPauses(d.mesh, d.env, d.now())) {
       const row = { peer: p.from, session: await addressOf(p.sid), at: p.at, reason: p.rule, until: p.until, auto: p.auto };
-      if (!paused.has(pauseKey(row))) paused.set(pauseKey(row), row);
+      if (!paused.has(pauseKey(row))) {
+        paused.set(pauseKey(row), row);
+        pauseStarts.set(pauseKey(row), p.at);
+      }
     }
     for (const h of held.values()) {
       const row = pausedFromHold(h.row);
-      if (h.row["reason"] === "breaker" && !paused.has(pauseKey(row))) paused.set(pauseKey(row), row);
+      if (h.row["reason"] === "breaker" && !paused.has(pauseKey(row))) {
+        paused.set(pauseKey(row), row);
+        pauseStarts.set(pauseKey(row), holdStart(h.row));
+      }
     }
     // The hide-list is read last, and the rows filtered with it in the same turn as the emit, so a
     // forget another process made meanwhile is never published with rows from before it.
@@ -593,7 +612,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
       if (h.row["reason"] === "breaker" && h.sid !== s.sid && !pausedIn.has(pair)) {
         pausedIn.add(pair);
         const { at: _at, ...row } = pausedFromHold(h.row);
-        breaker({ ...row, state: "tripped" });
+        breaker({ ...row, state: "tripped" }, holdStart(h.row));
       }
     }
     for (const [k, h] of held) if (!next.has(k)) emit("held", { op: "remove", item: h.row });
@@ -702,8 +721,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         // The resume lifts the device's pauses in every local session (the breaker counts per sender
         // device), so every row for a session of that device goes, whichever address it names. A
         // session another process runs lifts its own at its next pass; its row goes now.
-        for (const row of [...paused.values()]) {
-          if ((row["peer"] as string).split("@")[1] === device && (row["at"] as number) <= upTo) breaker({ peer: row["peer"], session: row["session"], state: "resumed" });
+        for (const [key, row] of [...paused]) {
+          if ((row["peer"] as string).split("@")[1] === device && pauseStarts.get(key)! <= upTo) breaker({ peer: row["peer"], session: row["session"], state: "resumed" });
         }
         return { released };
       }
