@@ -16,7 +16,7 @@ import { AgentServer, PERMIT_QUEUE, Signer, type Desk, type PermitChoice } from 
 import { encryptDevice } from "../src/agentcli.ts";
 import { agentEndpoint, endpointFiles } from "../src/agentpath.ts";
 import { approvalsCommand, ApprovalsServer } from "../src/approvalscli.ts";
-import type { MeshSession, PermitMessage } from "../src/client.ts";
+import { MeshSession, type PermitMessage } from "../src/client.ts";
 import type { CliIO } from "../src/cli.ts";
 import { requestPermit } from "../src/decisions.ts";
 import { WimMcp, type McpOptions } from "../src/mcp.ts";
@@ -87,8 +87,8 @@ async function estate(o: { enrol?: boolean } = {}) {
     }
     for (const m of [one, two, three]) m.person.confirmed.length = 0;
   }
-  const session = async (m: Machine, name = "app"): Promise<MeshSession> => {
-    const s = await openSession(m.d, mesh, relay, { name, device: m.device, kind: "claude-code" });
+  const session = async (m: Machine, name = "app", kind = name === "approvals" ? "approvals" : "claude-code"): Promise<MeshSession> => {
+    const s = await openSession(m.d, mesh, relay, { name, device: m.device, kind });
     cleanup.push(() => s.stop().catch(() => undefined));
     return s;
   };
@@ -686,7 +686,7 @@ describe("wim approvals", () => {
 
   it("serve ends when its session cannot open or the mesh is gone, and looks again for its signer until it is stopped", async () => {
     const e = await estate();
-    const base = { env: {}, positional: ["serve"], root: e.three.d.root, fsEnv: FS, files: async () => e.files(e.three), signer: async () => e.three.ref, sync: async () => undefined, ping: async () => undefined };
+    const base = { env: {}, positional: ["serve"], root: e.three.d.root, fsEnv: FS, files: async () => e.files(e.three), signer: async () => e.three.ref, sync: async () => undefined, ping: async () => ({}) };
     const io = (signal: AbortSignal) => ({ out: () => undefined, err: () => undefined, isTTY: true, inputIsTTY: true, now: Date.now, signal, homedir: "/nowhere" });
     await expect(approvalsCommand({ ...base, io: io(never()), options: async () => Promise.reject(new Error("disk full")) })).rejects.toThrow("disk full");
     // Choosing needs no relay: offline, the roster this device has is the one used.
@@ -708,6 +708,28 @@ describe("wim approvals", () => {
     expect(await run(admin, "mesh", "delete"), said(admin)).toBe(0);
     expect(await s.done).toBe(1);
     expect(said(s.at)).toContain("wim: an admin deleted this mesh at the relay");
+  });
+
+  it("its session's name is for it alone: no other session takes it, by its folder's name or a rename", async () => {
+    const e = await estate();
+    const s = await e.session(e.three, "approvals", "claude-code");
+    expect(s.address).toBe("approvals-1@three");
+    await expect(s.rename("approvals")).rejects.toThrow("the name approvals is kept for `wim approvals serve`");
+    expect(await s.rename("other")).toBe("other@three");
+    // A client that does not know this has the name all the same: status says it is not the one asked.
+    const old = await MeshSession.open(sessionOpts(e.three.d, e.mesh, e.relay, { name: "old", kind: "claude-code", device: e.three.device, sessionKey: "k" }));
+    (old as unknown as { state: { name: string } }).state.name = "approvals";
+    old.start();
+    cleanup.push(() => old.stop());
+    await until(() => old.address === "approvals@three", "taken");
+    expect(await e.wim(e.one, "approvals", "status")).toContain("where another session (claude-code) has the name approvals: requests are not shown there until it is closed or renamed");
+    await old.stop();
+    // Opened again by a client that knows, the saved session gives the name back.
+    const now = await MeshSession.open(sessionOpts(e.three.d, e.mesh, e.relay, { name: "old", kind: "claude-code", device: e.three.device, sessionKey: "k" }));
+    cleanup.push(() => now.stop());
+    now.start();
+    await until(() => now.link?.isOpen === true && now.address !== "approvals@three", "open");
+    expect([now.address, now.sid]).toEqual(["approvals-1@three", old.sid]);
   });
 
   it("serve ends when another session on the device has its name", async () => {

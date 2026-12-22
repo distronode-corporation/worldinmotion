@@ -11,7 +11,7 @@
 // shows it and signs the person's answer, and sends that back. It decides nothing.
 
 import { deviceIdFromSignPub, type PermitDecision, type PermitRequest } from "@worldinmotion/protocol";
-import { approvalsIn, approverOf, askersOf, changeApprovals, type ApprovalOwner, type ApprovalRecord, type ApprovalRole } from "./approvals.ts";
+import { APPROVALS_SESSION, approvalsIn, approverOf, askersOf, changeApprovals, type ApprovalOwner, type ApprovalRecord, type ApprovalRole } from "./approvals.ts";
 import { autostartStatus, disableAutostart, enableAutostart, type AutostartOptions, type Programs } from "./autostart.ts";
 import type { SignerRef } from "./cicli.ts";
 import { MeshSession, type PermitMessage, type SessionOptions } from "./client.ts";
@@ -19,7 +19,6 @@ import { decisionCode, requestApproval, requestPermit } from "./decisions.ts";
 import { NotReadyYet, SetupError } from "./errors.ts";
 import { readText, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
-import { APPROVALS_SESSION } from "./permitask.ts";
 import { agentEnv, requirePerson } from "./secretout.ts";
 import { listSessions, SessionFiles } from "./session.ts";
 
@@ -56,8 +55,8 @@ export type ApprovalsCli = {
   options: () => Promise<Omit<SessionOptions, "sessionKey">>;
   /** Connects a throwaway session for a moment, which brings this device's roster up to date. */
   sync: () => Promise<void>;
-  /** Pings one session from a throwaway one of this command: its row's round trip, or undefined. */
-  ping: (address: string) => Promise<number | undefined>;
+  /** Pings one session from a throwaway one of this command: its kind, and its round trip or undefined. */
+  ping: (address: string) => Promise<{ kind?: string | undefined; ms?: number | undefined }>;
 };
 
 /** Runs `wim approvals <action>`. */
@@ -136,8 +135,15 @@ async function status(c: ApprovalsCli): Promise<number> {
   if (to === undefined) c.io.out("Asks: no other device. `wim approvals use <device>` chooses one.");
   else {
     // A device that was never seen, or not for long, cannot be sent anything: it does not answer either.
-    const ms = await c.ping(`${APPROVALS_SESSION}@${to.peer.name}`).catch(() => undefined);
-    c.io.out(`Asks: ${to.peer.name} (device id ${to.peer.id}), ${ms === undefined ? "which does not answer now: only the prompts here are shown (is `wim approvals serve` running there?)" : `which answers (${ms} ms)`}.`);
+    const { kind, ms } = await c.ping(`${APPROVALS_SESSION}@${to.peer.name}`).catch(() => ({ kind: undefined, ms: undefined }));
+    // The name alone proves nothing: a session of an older client, or a program's own, can have it.
+    const how =
+      kind !== undefined && kind !== APPROVALS_SESSION
+        ? `where another session (${kind}) has the name ${APPROVALS_SESSION}: requests are not shown there until it is closed or renamed and \`wim approvals serve\` runs`
+        : ms === undefined
+          ? "which does not answer now: only the prompts here are shown (is `wim approvals serve` running there?)"
+          : `which answers (${ms} ms)`;
+    c.io.out(`Asks: ${to.peer.name} (device id ${to.peer.id}), ${how}.`);
   }
   if (askers.length === 0) c.io.out("Answers: for no other device. `wim approvals accept <device>` accepts one.");
   else {

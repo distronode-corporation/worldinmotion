@@ -14,6 +14,17 @@ import { z } from "zod";
 import { ed25519Public } from "./channel.ts";
 import { readText, withLock, writeJson, type FsEnv } from "./fsx.ts";
 
+/**
+ * The name and the kind of the session that shows requests at the approving device (`wim approvals
+ * serve`). Requests are sent to that name, so no session of another kind on a device takes it.
+ */
+export const APPROVALS_SESSION = "approvals";
+
+/** The name a session of `kind` that asks for `name` gets: the kept one is not for others, a folder's name included. */
+export function sessionName(name: string, kind: string): string {
+  return name === APPROVALS_SESSION && kind !== APPROVALS_SESSION ? `${APPROVALS_SESSION}-1` : name;
+}
+
 /** `approver`: the peer is the one device this one asks. `asker`: the peer may ask this one. */
 export type ApprovalRole = "approver" | "asker";
 

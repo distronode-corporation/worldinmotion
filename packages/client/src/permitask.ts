@@ -16,13 +16,10 @@ import { b64u, isPermitInput, permitVerdict, PERMIT_CWD_MAX, PERMIT_INPUT_MAX, u
 import { promises as fs } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { approvalsIn, approverOf } from "./approvals.ts";
+import { APPROVALS_SESSION, approvalsIn, approverOf } from "./approvals.ts";
 import type { MeshSession, PermitMessage } from "./client.ts";
 import { readText } from "./fsx.ts";
 import { permitRefusal, permitView } from "./permits.ts";
-
-/** The name of the session that shows requests at the approving device (`wim approvals serve`). */
-export const APPROVALS_SESSION = "approvals";
 
 /** How long a request stays open. The plugin's hook waits a little longer (hooks.json). */
 export const PERMIT_OPEN_MS = 30 * 60_000;

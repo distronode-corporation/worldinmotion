@@ -688,7 +688,8 @@ export async function main(argv: readonly string[], env: Record<string, string |
           ping: async (address) => {
             const s = await ctx.session(nameFor(ctx, "cli"), { keyed: false });
             try {
-              return (await s.ping(address, PING.waitMs))[0]!.ms;
+              const kind = (await s.listPeers()).find((p) => p.address === address)?.kind;
+              return { kind, ms: (await s.ping(address, PING.waitMs))[0]!.ms };
             } finally {
               await s.stop({ ended: true });
             }

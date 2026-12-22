@@ -64,6 +64,7 @@ import { EventEmitter } from "node:events";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { sessionName } from "./approvals.ts";
 import { Breaker, pauseNotice, pauseNoticeForAgent, pauseRule, releasedNotice, clock, type Pause } from "./breaker.ts";
 import { cardFor, sameCard } from "./cards.ts";
 import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciLabel, CiParked, ciPauseNotices, fetchJwks, jtiKey, noticeId } from "./cireceive.ts";
@@ -836,6 +837,7 @@ export class MeshSession extends EventEmitter {
    * directory (sameProject); else a new one. Claims the session's liveness lock.
    */
   static async open(o: SessionOptions): Promise<MeshSession> {
+    o = { ...o, name: sessionName(o.name, o.kind) };
     // An explicit claim comes first: the person asked for this name, not for the key's session.
     return MeshSession.opened(o, o.take === true ? await MeshSession.claimState(o) : undefined);
   }
@@ -868,7 +870,8 @@ export class MeshSession extends EventEmitter {
     state ??= project?.state;
     const made = state === undefined;
     state ??= newSessionState(o.name, o.kind);
-    if (o.cwd !== undefined) state = { ...state, cwd: o.cwd };
+    // A saved session may have the kept name from before it was kept.
+    state = { ...state, name: sessionName(state.name, o.kind), ...(o.cwd === undefined ? {} : { cwd: o.cwd }) };
     const files = new SessionFiles(o.mesh, state.sid, o.env);
     // A new session's directory is new, so this claim cannot find another holder.
     await files.claim();
@@ -3862,6 +3865,7 @@ export class MeshSession extends EventEmitter {
   }
 
   async rename(name: string): Promise<string> {
+    if (sessionName(name, this.state.kind) !== name) throw new ClientError(`the name ${name} is kept for \`wim approvals serve\`, which shows other devices' permission requests: choose another one`, "name_kind");
     const link = await this.ready();
     const me = this.roster.devices.find((d) => d.id === this.device.id)!;
     const want = `${name}@${me.name}`;
