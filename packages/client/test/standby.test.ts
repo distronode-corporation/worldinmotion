@@ -5,9 +5,9 @@
 // Standby (standby.ts, SPEC section 17): a session that connects for a moment at a regular interval
 // says so in its card, and each viewer works out by its own clock whether it still checks in.
 
-import { promises as fs } from "node:fs";
+import { promises as fs, type PathLike } from "node:fs";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ulid, type Poll } from "@worldinmotion/protocol";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { runEvents } from "../src/events.ts";
@@ -335,6 +335,16 @@ describe("a command that needs the session while a check holds it", () => {
     expect(done).toBe(false);
     await releaseLock(files.liveLock, waker);
     expect(await reading).toBe(0);
+
+    // A check that ends just as the command asks whether it is one.
+    expect(await claimLock(files.liveLock, waker)).toBe(true);
+    const read = fs.readFile;
+    const spy = vi.spyOn(fs, "readFile").mockImplementation((async (path: PathLike, ...rest: unknown[]) => {
+      if (path === files.pollPath) await releaseLock(files.liveLock, waker);
+      return (read as (path: PathLike, ...rest: unknown[]) => Promise<unknown>).call(fs, path, ...rest);
+    }) as typeof fs.readFile);
+    expect(await run(t, "inbox", "--as", "codex-panel")).toBe(0);
+    spy.mockRestore();
 
     // One that never ends, and a `wim watch`-like holder that checks in no more: busy, as ever.
     expect(await claimLock(files.liveLock, waker)).toBe(true);

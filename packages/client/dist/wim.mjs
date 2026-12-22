@@ -163989,7 +163989,8 @@ async function busyHolder(mesh, name, env4) {
   const until = Date.now() + CHECK_WAIT_MS;
   for (; ; ) {
     const holder = await liveHolder(mesh, name, env4);
-    if (holder === void 0 || Date.now() > until || !await checkingIn(holder, env4)) return holder;
+    if (holder === void 0 || Date.now() > until) return holder;
+    if (!await checkingIn(holder, env4)) return liveHolder(mesh, name, env4);
     await new Promise((r6) => setTimeout(r6, 50));
   }
 }

@@ -533,7 +533,9 @@ async function busyHolder(mesh: MeshFiles, name: string, env: FsEnv): Promise<Se
   const until = Date.now() + CHECK_WAIT_MS;
   for (;;) {
     const holder = await liveHolder(mesh, name, env);
-    if (holder === undefined || Date.now() > until || !(await checkingIn(holder, env))) return holder;
+    if (holder === undefined || Date.now() > until) return holder;
+    // Not a check, or one that ended since the look above: looking again tells which.
+    if (!(await checkingIn(holder, env))) return liveHolder(mesh, name, env);
     await new Promise((r) => setTimeout(r, 50));
   }
 }
