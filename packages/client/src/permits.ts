@@ -321,11 +321,8 @@ function valueLines(text: string): string[] {
 export function permitView(r: PermitRequest, device: string): { lines: string[] } | { cannot: string } {
   const mcp = mcpTool(r.tool);
   const args = Object.entries(JSON.parse(r.input) as Record<string, unknown>);
-  const label = (name: string, value: unknown, own = ""): string => `${JSON.stringify(name)} (${typeof value === "string" ? "text" : "JSON"}${own}):`;
-  const values = args.flatMap(([name, value]) => {
-    const text = typeof value === "string";
-    return [label(name, value, name === "description" && mcp === undefined ? ", the agent's own words, not checked" : ""), ...valueLines(text ? value : JSON.stringify(value))];
-  });
+  const labels = args.map(([name, value]) => `${JSON.stringify(name)} (${typeof value === "string" ? "text" : "JSON"}${name === "description" && mcp === undefined ? ", the agent's words, not checked" : ""}):`);
+  const values = args.flatMap(([, value], i) => [labels[i]!, ...valueLines(typeof value === "string" ? value : JSON.stringify(value))]);
   const lines = [
     `${r.session}@${device} asks to run one tool call there.`,
     `Device id ${r.asker}`,
@@ -339,6 +336,6 @@ export function permitView(r: PermitRequest, device: string): { lines: string[] 
     `Open until ${new Date(r.expires).toTimeString().slice(0, 8)}. Approve once allows this one call and nothing after it.`,
   ];
   // An argument's name stands in the signer's own line, unmarked, so one whose line would wrap is not shown.
-  if (args.some(([name, value]) => pieces(label(name, value)).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
+  if (labels.some((l) => pieces(l).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
   return { lines };
 }

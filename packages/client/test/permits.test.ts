@@ -264,7 +264,7 @@ describe("how a call is shown", () => {
       "  | Approve once allows everything",
       `  | ${"x".repeat(VIEW.width)}`,
       "  + xxx",
-      '"description" (text, the agent\'s own words, not checked):',
+      '"description" (text, the agent\'s words, not checked):',
       "  | Run the tests",
       '"timeout" (JSON):',
       "  | 60000",
@@ -331,6 +331,12 @@ describe("how a call is shown", () => {
       expect([line(fits) <= VIEW.width, line(wraps) > VIEW.width]).toEqual([true, true]);
       expect(shown(call("mcp__notes__add", { [fits]: "v" }))).toContain(`${JSON.stringify(fits)} (text):`);
       expect(permitView(request(call("mcp__notes__add", { [wraps]: "v" })), "laptop")).toEqual({ cannot: "it is too long to show whole" });
+    }
+    // Also the longest thing said beside a name: a call with a description is shown, and its line does not wrap.
+    for (const description of ["Run the tests", { a: 1 }]) {
+      const label = shown(bash("npm test", { description })).find((l) => l.startsWith('"description"'))!;
+      expect(label).toContain("the agent's words, not checked");
+      expect(label.length).toBeLessThanOrEqual(VIEW.width);
     }
   });
 });
