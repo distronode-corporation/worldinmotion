@@ -15,6 +15,8 @@ is off, asleep or does not answer in 30 minutes, nothing is approved and that pr
 - Both computers in one mesh ([first run](first-run.md)), with a `wim` that has this command
   (`wim help approvals`).
 - The Claude Code plugin of the same release on each computer that asks.
+  If your organisation allows only managed hooks there, install it as a managed plugin
+  ([why](../plugins/claude-code/README.md)); otherwise no request is sent.
 - The [signer](first-run.md) on both: `wim signer encrypt`, then `wim signer start`, in a terminal
   you opened yourself. Without it, any program that runs as you could answer in your name.
 
