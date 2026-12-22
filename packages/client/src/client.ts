@@ -33,6 +33,7 @@ import {
   type ErrorFrame,
   type ExpiredNoticeFrame,
   type Card,
+  type Poll,
   type CiClaims,
   type CiNotice,
   type FileInfo,
@@ -86,6 +87,7 @@ import { PeerPrekeys, PrekeyStore } from "./prekeys.ts";
 import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
 import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
+import { checkIn, readPoll, writePoll, type CheckIn } from "./standby.ts";
 import { NeedsSigner } from "./keyring.ts";
 import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
 import { Invites, PendingJoins, screenJoin } from "./joins.ts";
@@ -194,6 +196,8 @@ export type SessionOptions = {
   random?: () => number;
   /** The working directory shown in this session's peer card. */
   cwd?: string;
+  /** This process opens the session for a moment at this interval: its card says so (standby.ts). */
+  poll?: Poll;
   /** The user's home, for the credential paths `send_file` refuses. */
   userHome?: string;
   /** The environment that names more of them (`%APPDATA%`, `CLOUDSDK_CONFIG`, `GH_CONFIG_DIR`); this process's by default. */
@@ -237,7 +241,8 @@ export type SessionOptions = {
   withFrame?: boolean;
 };
 
-export type PeerRow = Peer & { card?: Card };
+/** A peer row with its card's labels and, for a session that checks in, what that makes of it (standby.ts). */
+export type PeerRow = Peer & { card?: Card; checkIn?: CheckIn };
 
 /** A delivered item's verified fields, for in-process consumers. */
 export type Inbound = HistoryEntry & {
@@ -286,7 +291,10 @@ export type SendOptions = {
  * device is refused instead, and a broadcast or room send skips it: `no_prekey` then names the
  * devices skipped, and `unprotected` is absent.
  */
-export type SendOutcome = { id: string; results: SendRow[]; unprotected?: string[]; no_prekey?: string[] };
+export type SendOutcome = { id: string; results: SendRow[]; unprotected?: string[]; no_prekey?: string[]; standby?: Standby[] };
+
+/** A recipient whose message was queued although it checks in, and how often: it takes it at its next check. */
+export type Standby = { to: string; every: number };
 
 /**
  * One recipient's status for a send: the relay's, or `held` when the relay routed or queued it but
@@ -622,6 +630,12 @@ export class MeshSession extends EventEmitter {
   readonly peers = new Map<string, PeerRow>();
   readonly receipts = new Map<string, Array<{ to: string; status: string }>>();
   private readonly cards = new Map<string, Card>();
+  /** How the sessions that say so check in, by the same key as `cards`. */
+  private readonly polls = new Map<string, Poll>();
+  /** By address, the relay's `since` of a peer row and when that was by this device's clock (rowsFrom). */
+  private changed = new Map<string, { since: number; at: number }>();
+  /** This session's own card as the relay stores it, read back after `ready` (keptCard). */
+  private echoed: { link: Link | undefined; card: Card; pk: string | undefined; keyed: Set<string> } | undefined;
   private readonly seen: SeenStore;
   private readonly seqs: SeqStore;
   private readonly o: SessionOptions;
@@ -882,6 +896,7 @@ export class MeshSession extends EventEmitter {
     await ensureDir(files.heldDir);
     await ensureDir(files.dismissDir);
     await files.save(state);
+    if (o.poll !== undefined) await writePoll(files, o.poll, now(), o.env);
     if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
     const session = new MeshSession(o, files, state);
     session.takenOver = claimed !== undefined;
@@ -1187,9 +1202,33 @@ export class MeshSession extends EventEmitter {
   /** Peer rows as this session knows them now (no relay round trip), cards attached as `listPeers` would. */
   knownPeers(): PeerRow[] {
     return [...this.peers.values()].map((p) => {
-      const card = this.cards.get(`${this.pairOf(p.address).split("/")[0]!}/${p.sid}`);
-      return card === undefined ? p : { ...p, card };
+      const card = this.cards.get(this.cardKey(p));
+      return { ...p, ...(card === undefined ? {} : { card }), ...this.checksIn(p) };
     });
+  }
+
+  /** Where a peer row's card is kept: its device id and sid. */
+  private cardKey(p: Peer): string {
+    return `${this.pairOf(p.address).split("/")[0]!}/${p.sid}`;
+  }
+
+  /** A row's `checkIn` field, for a session that says it checks in and still does. */
+  private checksIn(p: Peer): { checkIn?: CheckIn } {
+    const seen = checkIn(p.status, this.polls.get(this.cardKey(p)), this.changed.get(p.address)?.at ?? -Infinity, this.now());
+    return seen === undefined ? {} : { checkIn: seen };
+  }
+
+  /**
+   * Notes when each listed row last changed, by this device's clock: `since` is the relay's, and
+   * the last `hello` said how far apart the two are. A row whose `since` is known keeps its time.
+   */
+  private rowsFrom(rows: readonly Peer[]): void {
+    this.changed = new Map(rows.map((p) => [p.address, this.changed.get(p.address)?.since === p.since ? this.changed.get(p.address)! : { since: p.since, at: p.since - this.relayOffset }]));
+  }
+
+  /** The same for one row the relay pushed as it changed: that is now, whatever either clock says. */
+  private rowChanged(p: Peer): void {
+    if (this.changed.get(p.address)?.since !== p.since) this.changed.set(p.address, { since: p.since, at: this.now() });
   }
 
   /** Resolves once every frame received so far has been processed. */
@@ -1307,6 +1346,9 @@ export class MeshSession extends EventEmitter {
     this.checkLeases(link);
     this.peers.clear();
     for (const p of ready.peers) this.peers.set(p.address, p);
+    // Every row anew: this device's clock may have been set, or the device asleep, since the last one.
+    this.changed.clear();
+    this.rowsFrom(ready.peers);
     this.emit("peers");
     // A relay that does not list `read` refuses the status as malformed: none goes to it.
     this.readLink = ready.features?.includes("read") === true ? link : undefined;
@@ -1460,10 +1502,12 @@ export class MeshSession extends EventEmitter {
       case "peers":
         this.peers.clear();
         for (const p of f.peers) this.peers.set(p.address, p);
+        this.rowsFrom(f.peers);
         this.emit("peers");
         return;
       case "peer":
         if (f.peer.address !== this.address) this.peers.set(f.peer.address, f.peer);
+        this.rowChanged(f.peer);
         this.emit("peers");
         return;
       case "receipt":
@@ -1553,20 +1597,29 @@ export class MeshSession extends EventEmitter {
    */
   private takeCard(frame: SendFrame): void {
     this.learn(frame.pk);
+    const link = this.link;
     this.cardsOpened = this.cardsOpened
       .then(() => this.openFresh(frame, true))
-      .then((opened) => this.annotate(opened))
+      .then((opened) => this.annotate(opened, frame, link))
       .catch((e: unknown) => this.log(`wim: peer card not read: ${(e as Error).message}`));
   }
 
-  private annotate(opened: Result<Plaintext>): void {
+  private annotate(opened: Result<Plaintext>, frame: SendFrame, link: Link | undefined): void {
     if (!opened.ok || opened.value.kind !== "card") return;
     // A card belongs to its sending session: device id and sid, never the relay's name label.
     const from = opened.value.from;
     const key = `${from.device}/${from.sid}`;
+    // Kept apart from the labels: a card with only a `poll` still names nothing (isStalePeer).
+    const { poll, ...labels } = opened.value.card;
+    if (poll === undefined) this.polls.delete(key);
+    else this.polls.set(key, poll);
     // A card with no labels only carried its prekey (cards off, or no working directory).
-    if (Object.keys(opened.value.card).length === 0) this.cards.delete(key);
-    else this.cards.set(key, opened.value.card);
+    if (Object.keys(labels).length === 0) this.cards.delete(key);
+    else this.cards.set(key, labels);
+    if (key === `${this.device.id}/${this.state.sid}`) {
+      const keyed = Object.entries(frame.boxes).filter(([, box]) => "s" in box).map(([id]) => id);
+      this.echoed = { link, card: opened.value.card, pk: frame.pk?.id, keyed: new Set(keyed) };
+    }
     this.emit("peers");
   }
 
@@ -2788,7 +2841,10 @@ export class MeshSession extends EventEmitter {
    * peers learn the device's prekey (SPEC section 6b). It carries the prekey even in a mesh with
    * v0.1 devices, which drop it (see keysFor).
    */
-  private async sendCard(link: Link, force: boolean): Promise<void> {
+  private async sendCard(link: Link, forced: boolean): Promise<void> {
+    const shared = this.config.share_cards;
+    const poll = shared !== false ? await readPoll(this.files, this.now()) : undefined;
+    const force = forced && !(poll !== undefined && (await this.keptCard(link)));
     const pk = this.prekeys.current()?.id;
     const before = { pk: this.cardPk, keyed: this.cardKeyed };
     const rotated = pk !== before.pk;
@@ -2801,8 +2857,32 @@ export class MeshSession extends EventEmitter {
     const keyed = Object.keys(this.keysFor(this.roster.devices.map((d) => d.id), true).keys.prekeys);
     const widened = keyed.some((id) => !before.keyed.has(id));
     this.cardKeyed = new Set(keyed);
-    const card = this.o.cwd === undefined || !this.config.share_cards ? {} : await cardFor(this.o.cwd, this.config.share_cards === "full", this.o.userHome ?? homedir());
+    const labels = this.o.cwd === undefined || shared === false ? {} : await cardFor(this.o.cwd, shared === "full", this.o.userHome ?? homedir());
+    const card: Card = { ...labels, ...(poll === undefined ? {} : { poll }) };
     this.publishCard(link, card, await this.cardFrame(force || rotated || widened, card, await this.refusesLegacy()), before);
+  }
+
+  /**
+   * Whether the relay sent back this session's own card, which then counts as the last one sent. A
+   * session that checks in opens every few seconds, and the relay takes two cards at once and then
+   * one a minute: one sent at every `ready` would leave none for the card that says a turn started.
+   * Bounded, since `stop` waits for the card and the page may never come.
+   */
+  private async keptCard(link: Link): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([this.cardsIn.then(() => this.cardsOpened), link.closed, new Promise<void>((resolve) => (timer = setTimeout(resolve, this.answerMs)))]);
+    clearTimeout(timer);
+    return this.takeEchoed(link);
+  }
+
+  /** The part of keptCard after its await, kept synchronous (see publishCard). */
+  private takeEchoed(link: Link): boolean {
+    const s = this.echoed;
+    if (s === undefined || s.link !== link) return false;
+    this.myCard = s.card;
+    this.cardPk = s.pk;
+    this.cardKeyed = s.keyed;
+    return true;
   }
 
   /**
@@ -3550,7 +3630,10 @@ export class MeshSession extends EventEmitter {
       if (e === undefined) return r;
       return { to: r.to, status: "held", relay: r.status as "routed" | "queued", breaker: breakerOf(e) };
     });
-    return { ...outcome, results };
+    await this.cardsOpened;
+    const rows = new Map(this.knownPeers().map((p) => [p.address, p.checkIn]));
+    const standby = results.flatMap((r) => (r.status === "queued" && rows.get(r.to) !== undefined ? [{ to: r.to, every: rows.get(r.to)!.every }] : []));
+    return { ...outcome, results, ...(standby.length === 0 ? {} : { standby }) };
   }
 
   /**
@@ -3885,12 +3968,16 @@ export class MeshSession extends EventEmitter {
     const link = await this.ready();
     const answer = (await link.request({ t: "peers" }, (f) => f.t === "peers", this.answerMs)) as RelayFrame & { t: "peers" };
     this.config = await this.o.mesh.loadConfig();
+    // The cards that came before this answer are read: a command that lists once has no later look.
+    await this.cardsOpened;
     return answer.peers.map((p) => {
       const device = this.pairOf(p.address).split("/")[0]!;
       const card = this.cards.get(`${device}/${p.sid}`);
-      if (card === undefined) return p;
+      // Whether it checks in is this client's own reading of two numbers, so every row says it.
+      const row = { ...p, ...this.checksIn(p) };
+      if (card === undefined) return row;
       const level = policyLevel(this.config, device);
-      return opts.forPane === true || level === "deliver" || level === "deliver-relayed" ? { ...p, card } : p;
+      return opts.forPane === true || level === "deliver" || level === "deliver-relayed" ? { ...row, card } : row;
     });
   }
 

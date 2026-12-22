@@ -244,6 +244,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     since: p.since,
     rooms: p.rooms,
     ...(p.card === undefined ? {} : { card: p.card }),
+    // Beside `status`, which stays the relay's: withdrawn once the session is overdue (overduePass).
+    ...(p.checkIn === undefined ? {} : { check_in: p.checkIn }),
     local: p.address.endsWith(`@${d.device.name}`),
   });
   const roomsOf = (rows: PeerRow[]): Row[] => {
@@ -511,6 +513,20 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     }
   }
 
+  /**
+   * Reports each session that stopped checking in (standby.ts). Nothing arrives then, so only this
+   * process's own clock says it, connected or not: a row the UI holds never stays on standby.
+   */
+  function overduePass(): void {
+    for (const p of shownRows(s.knownPeers())) {
+      const was = peers.get(p.address);
+      if (was === undefined || p.checkIn !== undefined || (JSON.parse(was) as Row)["check_in"] === undefined) continue;
+      const row = sessionRow(p);
+      peers.set(p.address, JSON.stringify(row));
+      emit("peer", row);
+    }
+  }
+
   /** Emits rows that are new or changed since the last look, and `removed` for rows now gone. */
   function diff(kind: string, rows: Row[], key: (r: Row) => string, last: Map<string, string>, gone: (old: Row) => Row): Map<string, string> {
     const next = new Map<string, string>();
@@ -627,6 +643,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   }
 
   async function poll(): Promise<void> {
+    overduePass();
     await follow(false);
     await forgottenPass();
     await heldPass();

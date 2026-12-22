@@ -21,6 +21,7 @@ import type { HeldItem } from "./held.ts";
 import { ASSIGNMENT_WHERE } from "./offline.ts";
 import { asksFirst, isStalePeer, peerLine } from "./render.ts";
 import { ForgottenList, isForgotten } from "./forgotten.ts";
+import { presenceOf, standbyNote } from "./standby.ts";
 import { POINTER_LEVELS, type Ancestor } from "./ancestry.ts";
 import { ensureDir, tryRemove, writeAtomic, writeJson } from "./fsx.ts";
 import { removePointer, writePointer } from "./hook.ts";
@@ -221,10 +222,12 @@ const watchFields = (w: Watched | undefined): Record<string, unknown> =>
 const sent = (o: SendOutcome, watched?: Watched): CallToolResult => {
   const held = o.results.flatMap((r) => (r.status === "held" ? [heldSendLine(r.to, r.breaker)] : []));
   const note = prekeyNote(o);
+  const { standby = [], ...out } = o;
   return json({
-    ...o,
+    ...out,
     ...(note === undefined ? {} : { note }),
     ...(held.length === 0 ? {} : { held_note: held.join(" ") }),
+    ...(standby.length === 0 ? {} : { standby_note: standby.map((r) => standbyNote(r.to, r.every)).join(" ") }),
     ...watchFields(watched),
   });
 };
@@ -272,7 +275,8 @@ function peerJson(p: PeerRow): Record<string, unknown> {
   return {
     address: p.address,
     kind: p.kind,
-    status: p.status,
+    // For display only, so a session between two checks says `standby` here too.
+    status: presenceOf(p),
     rooms: p.rooms,
     ...(p.card?.cwd === undefined ? {} : { cwd: sanitizeForDisplay(p.card.cwd) }),
     ...(p.card?.branch === undefined ? {} : { branch: sanitizeForDisplay(p.card.branch) }),

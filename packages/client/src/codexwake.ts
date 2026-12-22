@@ -31,10 +31,11 @@ import { basename, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { parse as parseToml } from "smol-toml";
 import WebSocket from "ws";
-import { CLOSE, isMeshId } from "@worldinmotion/protocol";
+import { CLOSE, isMeshId, type Poll } from "@worldinmotion/protocol";
 import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 import { listSessions, SessionFiles } from "./session.ts";
+import { writePoll } from "./standby.ts";
 import { announce, announced, markIdle, releaseMark, waitingIn, waitingLine, withdraw, type MeshMark } from "./wake.ts";
 
 /** How often the waker looks. */
@@ -373,11 +374,15 @@ export type PanelWakeOptions = {
   home: string;
   /** Codex's config.toml, read at every check. */
   codexConfig: string;
-  /** Opens the CLI session, lets the relay hand over its queue, closes it, and gives its files. */
-  drain: () => Promise<SessionFiles>;
+  /**
+   * Opens the CLI session, lets the relay hand over its queue, closes it, and gives its files. Its
+   * card says `poll`: how often this waker checks in, and that a woken turn runs (standby.ts).
+   */
+  drain: (poll?: Poll) => Promise<SessionFiles>;
   connect: (sock: string) => Promise<CodexConnection>;
   now: () => number;
-  delay: (ms: number) => Promise<void>;
+  /** Waits `ms`, or until `until` aborts or the waker is told to stop. */
+  delay: (ms: number, until?: AbortSignal) => Promise<void>;
   signal: AbortSignal;
   out: (line: string) => void;
   /** `WIM_DEBUG=1`: every check's outcome, not only a changed one. */
@@ -476,7 +481,8 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   const thread = pickThread(await loadedRows(c));
   if (typeof thread !== "string") return thread;
   if (await heldNow(o.mesh, o.name, o.fsEnv)) return { why: `another wim command holds the session ${o.name} now` };
-  const files = await o.drain().catch((error: unknown) => `cannot read the session ${o.name}: ${(error as Error).message}`);
+  // One check alone promises no other, so its card says nothing.
+  const files = await o.drain(o.once ? undefined : POLL).catch((error: unknown) => `cannot read the session ${o.name}: ${(error as Error).message}`);
   if (typeof files === "string") return { why: files };
   // The drain takes a while: a stop or the kill switch meanwhile takes no wake.
   const halt = await halted(o);
@@ -503,6 +509,8 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     if (method === "turn/completed" && p?.threadId === thread && (turnId === undefined || p.turn?.id === turnId)) done();
   });
   const stop = aborted(o.signal);
+  const over = new AbortController();
+  let staying: Promise<void> | undefined;
   let asked = false;
   try {
     await c.request("thread/resume", { threadId: thread });
@@ -517,14 +525,19 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     const started = (await c.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o.name, basename(o.mesh.dir), waiting.messages, waiting.notices) }] })) as { turn?: { id?: unknown } } | null;
     turnId = typeof started?.turn?.id === "string" ? started.turn.id : undefined;
     if (o.backoff.refusals > 0) resetBackoff(o, "a turn started");
+    if (!o.once) staying = stayBusy(o, over.signal);
     const how = await Promise.race([
       completed.then(() => COMPLETED),
       c.closed.then(() => "was lost: the connection closed first"),
-      o.delay(TURN_MS).then(() => `did not complete within ${TURN_MS / 60_000} minutes`),
+      o.delay(TURN_MS, over.signal).then(() => `did not complete within ${TURN_MS / 60_000} minutes`),
       stop.promise.then(() => "was left running: the waker stopped"),
     ]);
+    over.abort();
     // A turn that may still run keeps `busy-mesh`: that only marks more of what it sends as derived.
     if (how === COMPLETED) await markIdle(files, o.now(), o.fsEnv).catch(ignore);
+    await staying;
+    // What opens the session from here on says it is not busy; the next check tells the relay.
+    if (staying !== undefined) await writePoll(files, POLL, o.now(), o.fsEnv).catch(ignore);
     return { woke: `woke thread ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error) {
     // Nothing was asked yet, or the server refused the turn: no turn runs, so the items may wake
@@ -536,12 +549,30 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     }
     throw error;
   } finally {
+    over.abort();
     unsubscribe();
     stop.off();
   }
 }
 
 const COMPLETED = "completed";
+
+/** What the panel session's card says: how often it checks in. */
+const POLL: Poll = { every: POLL_MS };
+
+/**
+ * Checks in while a woken turn runs, as often as between turns, with a card that says `busy`: the
+ * session stays listed as busy, and a waker killed meanwhile reads offline as soon as at any other
+ * time. It only lets the relay hand over its queue: what came wakes once the turn is over. Skipped
+ * while another command holds the session (the turn's own `wim inbox`, whose card says the same),
+ * and with the kill switch. Best effort: one that fails is tried again at the next.
+ */
+async function stayBusy(o: PanelWakeOptions, over: AbortSignal): Promise<void> {
+  while (!over.aborted && !o.signal.aborted) {
+    if ((await killSwitch(o.home)) === undefined && !(await heldNow(o.mesh, o.name, o.fsEnv))) await o.drain({ ...POLL, busy: true }).catch(ignore);
+    await o.delay(POLL_MS, over);
+  }
+}
 
 /** A promise that resolves once `signal` aborts, and `off` to stop listening (the waker's signal lives for days). */
 function aborted(signal: AbortSignal): { promise: Promise<void>; off: () => void } {

@@ -13,7 +13,7 @@ import { loadConfig as loadBotConfig, runBot } from "@worldinmotion/bot";
 import { checkEnvName, checkTestUrl, DEFAULT_LISTEN, parseListen, parseSeverity, readSecret, readTls, requireTlsBeyondLoopback, sendTestPair, startAlerts, type AlertsConfig } from "@worldinmotion/alerts";
 import { abortableSleep, nightWatch, NIGHT_WATCH_USAGE, realServiceSystem, watchDir, type LocalSession, type RunProgram, type ServiceSystem } from "@worldinmotion/nightwatch";
 import { loadConfig as loadCiConfig, runCi } from "@worldinmotion/ci";
-import { b64u, deviceIdFromSignPub, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Roster } from "@worldinmotion/protocol";
+import { b64u, deviceIdFromSignPub, isName, isRecoveryName, isRoom, isUlid, parseJson, sanitizeForDisplay, sessionAddressSchema, ulid, type Poll, type Roster } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { basename, join as pathJoin, resolve as pathResolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -21,7 +21,7 @@ import { admitPending, createMesh, decideJoin, deleteMesh, forgetMesh, issueInvi
 import { Invites, PendingJoins, sameCode } from "./joins.ts";
 import { alertsIO, botIO, ciIO } from "./adapters.ts";
 import { ciTrustLines, relayTrustLines } from "./ciwarn.ts";
-import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type WatchEnd } from "./client.ts";
+import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type Standby, type WatchEnd } from "./client.ts";
 import { readJson, readText, tryRemove, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
 import { History, renderForPerson } from "./history.ts";
@@ -39,6 +39,7 @@ import { pauseEnd, pauseRule } from "./breaker.ts";
 import { listAllPauses, PausedBy } from "./pauses.ts";
 import { homeChoice, type Platform } from "./platform.ts";
 import { asksFirst, isStalePeer, peerLine, policyLevel } from "./render.ts";
+import { checkingIn, standbyNote } from "./standby.ts";
 import { deviceForgotLines, deviceToForget, ForgottenList, isForgotten, sessionForgotLines, sessionToForget } from "./forgotten.ts";
 import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys } from "./session.ts";
@@ -427,13 +428,13 @@ class Ctx {
    * command with that name (or one taking over an earlier one's name) reads what arrived. Only
    * `wim watch` publishes a card and takes handed-over sends.
    */
-  async session(name: string, opts: { keyed?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean } = {}): Promise<MeshSession> {
+  async session(name: string, opts: { keyed?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll } = {}): Promise<MeshSession> {
     const base = await this.sessionOptions(name, "cli", false, opts.mesh);
     // `agent`: an agent reads this session (the Codex panel's), so it is not the person's own.
     if (opts.agent === true) delete base.asks;
     // While another live command holds this name (a `wim watch`), a short command takes a
     // throwaway session instead of a `cli-N` that would linger: it ends for good when done.
-    const ephemeral = opts.keyed !== false && (await liveHolder(base.mesh, name, this.fsEnv)) !== undefined;
+    const ephemeral = opts.keyed !== false && (await busyHolder(base.mesh, name, this.fsEnv)) !== undefined;
     const keyed = opts.keyed !== false && !ephemeral;
     if (keyed) await adoptByName(base.mesh, name, this.fsEnv, this.io.now);
     let last: string | undefined;
@@ -441,6 +442,8 @@ class Ctx {
       ...base,
       ...(opts.card === true ? {} : { cwd: undefined }),
       ...(opts.handover === true ? { handover: true } : {}),
+      // A throwaway session is not the one that checks in.
+      ...(opts.poll === undefined || ephemeral ? {} : { poll: opts.poll }),
       log: (line) => {
         if (/^wim: (connection|not reconnecting|connecting)/.test(line)) last = line.slice(5);
         base.log!(line);
@@ -516,6 +519,23 @@ async function liveHolder(mesh: MeshFiles, name: string, env: FsEnv, watch = fal
     if (state?.name === name && state.kind === "cli" && (await (watch ? files.takesHandoverElsewhere() : files.isLiveElsewhere()))) return files;
   }
   return undefined;
+}
+
+/** How long a command waits for the panel waker's check to end before it calls the name busy. */
+const CHECK_WAIT_MS = 5000;
+
+/**
+ * `liveHolder`, once a check of the panel waker (`wim codex panel-wake`) that holds the name is
+ * over: it lasts about a second and comes while a woken turn runs too, whose own `wim inbox` and
+ * `wim send` need the name.
+ */
+async function busyHolder(mesh: MeshFiles, name: string, env: FsEnv): Promise<SessionFiles | undefined> {
+  const until = Date.now() + CHECK_WAIT_MS;
+  for (;;) {
+    const holder = await liveHolder(mesh, name, env);
+    if (holder === undefined || Date.now() > until || !(await checkingIn(holder, env))) return holder;
+    await new Promise((r) => setTimeout(r, 50));
+  }
 }
 
 /**
@@ -711,8 +731,8 @@ export async function main(argv: readonly string[], env: Record<string, string |
           flags: args.flags,
           name: () => nameFor(ctx, DEFAULT_NAME),
           mesh: async () => (await ctx.mesh()).files,
-          drain: async (name) => {
-            const s = await ctx.session(name, { agent: true });
+          drain: async (name, poll) => {
+            const s = await ctx.session(name, { agent: true, ...(poll === undefined ? {} : { poll }) });
             try {
               await s.listPeers();
               await s.settled();
@@ -1779,6 +1799,8 @@ async function send(ctx: Ctx): Promise<number> {
       const meaning = SENT_MEANING[r.status];
       ctx.io.out(`${r.to}: ${r.status}${meaning === undefined ? "" : ` (${meaning})`}${hint === undefined ? "" : ` (did you mean ${hint}?)`}`);
       if (r.status === "held") ctx.io.out(`  ${heldSendLine(r.to, r.breaker)}`);
+      const checks = out.standby?.find((x) => x.to === r.to);
+      if (checks !== undefined) ctx.io.out(`  ${standbyNote(checks.to, checks.every)}`);
       // Queued for a terminal inbox (cli@X) that nobody reads now, while a Claude tab on X is live:
       // the person most likely meant the tab, whose address is <folder>@X.
       if (r.status === "queued") {
@@ -2021,7 +2043,7 @@ async function ping(ctx: Ctx): Promise<number> {
 }
 
 /** What a send reports: `live` addresses suggest one for an unknown address; `claude` are the live Claude Code tabs. */
-type SendAnswer = { id: string; results: SendRow[]; live: string[]; claude?: string[]; unprotected?: string[]; no_prekey?: string[] };
+type SendAnswer = { id: string; results: SendRow[]; live: string[]; claude?: string[]; unprotected?: string[]; no_prekey?: string[]; standby?: Standby[] };
 
 /**
  * Hands a send to the live watcher through its control directory and waits for its answer.
@@ -2138,7 +2160,7 @@ async function inbox(ctx: Ctx): Promise<number> {
     ctx.io.out(`A \`wim watch\` is reading as ${name} on this device: its output shows what arrives.`);
     return 0;
   }
-  if ((await liveHolder(files, name, ctx.fsEnv)) !== undefined) {
+  if ((await busyHolder(files, name, ctx.fsEnv)) !== undefined) {
     ctx.io.out(`${busyName(name)}.`);
     return 3;
   }

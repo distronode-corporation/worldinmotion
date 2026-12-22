@@ -5,6 +5,8 @@
 // `wim ping` (SPEC section 12): a ping is answered by the receiving client itself with a pong,
 // never by an agent. This module holds the answering side's budget and the asking side's report.
 
+import { everyText, type CheckIn } from "./standby.ts";
+
 /** The limits on answering pings (SPEC section 9). */
 export const PING = {
   /** A ping older than this is not answered: one that waited in an offline session's queue is stale. */
@@ -64,12 +66,12 @@ export type ProbeState = "answered" | "silent" | "unknown";
 /** One row of a roll call. */
 export type ProbeRow = { address: string; kind?: string; state: ProbeState; rtt_ms?: number; why?: string; connected: boolean; since?: number };
 
-/** A session to probe: whether the relay lists it as connected, and since when it is not. */
-export type ProbeTarget = { address: string; kind?: string; connected: boolean; since?: number };
+/** A session to probe: whether the relay lists it as connected, since when it is not, and how often it checks in when it does (standby.ts). */
+export type ProbeTarget = { address: string; kind?: string; connected: boolean; since?: number; checksEvery?: number };
 
 /** The probe targets for peer rows: connected unless the relay lists the session as not, since then. */
-export function probeTargets(peers: ReadonlyArray<{ address: string; kind: string; status: string; since: number }>): ProbeTarget[] {
-  return peers.map((p) => (p.status === "offline" ? { address: p.address, kind: p.kind, connected: false, since: p.since } : { address: p.address, kind: p.kind, connected: true }));
+export function probeTargets(peers: ReadonlyArray<{ address: string; kind: string; status: string; since: number; checkIn?: CheckIn }>): ProbeTarget[] {
+  return peers.map((p) => (p.status === "offline" ? { address: p.address, kind: p.kind, connected: false, since: p.since, ...(p.checkIn === undefined ? {} : { checksEvery: p.checkIn.every }) } : { address: p.address, kind: p.kind, connected: true }));
 }
 
 /** The latest time a Date can hold (ECMA-262), in ms since the epoch. */
@@ -110,6 +112,7 @@ export function probeRows(targets: readonly ProbeTarget[], asked: readonly PingR
   return targets.map((t): ProbeRow => {
     const base = { address: t.address, ...(t.kind === undefined ? {} : { kind: t.kind }), connected: t.connected, ...(t.since === undefined ? {} : { since: t.since }) };
     if (t.address === self) return { ...base, state: "unknown", why: "this session" };
+    if (t.checksEvery !== undefined) return { ...base, state: "unknown", why: `checks in ${everyText(t.checksEvery)}, not connected now (not asked)` };
     if (!t.connected) return { ...base, state: "unknown", why: `not connected to the relay${t.since === undefined ? "" : when(t.since)} (not asked)` };
     if (unkeyed.has(t.address)) return { ...base, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" };
     // Every other target was in the one send, so it has a row.

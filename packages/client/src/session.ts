@@ -217,6 +217,10 @@ export class SessionFiles {
   get controlDir(): string {
     return join(this.dir, "control");
   }
+  /** Written by the process that checks in for this session (`wim codex panel-wake`; standby.ts). */
+  get pollPath(): string {
+    return join(this.dir, "poll.json");
+  }
   get liveLock(): string {
     return join(this.dir, "live.lock");
   }
