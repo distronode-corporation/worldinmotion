@@ -11,8 +11,8 @@
         "source": "git-subdir",
         "url": "https://github.com/distronode-corporation/worldinmotion.git",
         "path": "plugins/claude-code",
-        "ref": "v2.1.0",
-        "sha": "859e80a56edbb2885a94e41eae977e9161e38575"
+        "ref": "v2.2.0",
+        "sha": "24456ad2deb89c128d04f14546ff5479abfc7366"
       },
       "description": "End-to-end encrypted messages between AI agent sessions across machines and accounts."
     }
