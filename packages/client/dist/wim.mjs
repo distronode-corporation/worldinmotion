@@ -22727,7 +22727,7 @@ var require_dist_cjs9 = __commonJS({
     var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2 } = (init_config2(), __toCommonJS(config_exports));
     var { NodeHttpHandler } = require_dist_cjs8();
-    var fs27 = __require("node:fs/promises");
+    var fs28 = __require("node:fs/promises");
     var { HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var { sdkStreamMixin: sdkStreamMixin3, parseRfc3339DateTime: parseRfc3339DateTime2 } = (init_serde(), __toCommonJS(serde_exports));
     var ECS_CONTAINER_HOST = "169.254.170.2";
@@ -22854,7 +22854,7 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
       const provider = retryWrapper(async () => {
         const request2 = createGetRequest(url2);
         if (tokenFile) {
-          request2.headers.Authorization = validateToken((await fs27.readFile(tokenFile)).toString());
+          request2.headers.Authorization = validateToken((await fs28.readFile(tokenFile)).toString());
         } else if (token) {
           request2.headers.Authorization = validateToken(token);
         }
@@ -42419,7 +42419,7 @@ var require_node_domexception = __commonJS({
 });
 
 // ../../node_modules/fetch-blob/from.js
-import { statSync, createReadStream as createReadStream2, promises as fs7 } from "node:fs";
+import { statSync, createReadStream as createReadStream2, promises as fs8 } from "node:fs";
 import { basename as basename7 } from "node:path";
 var import_node_domexception, stat3, blobFromSync, blobFrom, fileFrom, fileFromSync, fromBlob, fromFile, BlobDataItem;
 var init_from = __esm({
@@ -42427,7 +42427,7 @@ var init_from = __esm({
     import_node_domexception = __toESM(require_node_domexception(), 1);
     init_file();
     init_fetch_blob();
-    ({ stat: stat3 } = fs7);
+    ({ stat: stat3 } = fs8);
     blobFromSync = (path2, type) => fromBlob(statSync(path2), path2, type);
     blobFrom = (path2, type) => stat3(path2).then((stat5) => fromBlob(stat5, path2, type));
     fileFrom = (path2, type) => stat3(path2).then((stat5) => fromFile(stat5, path2, type));
@@ -47622,7 +47622,7 @@ var require_util2 = __commonJS({
     exports.removeUndefinedValuesInObject = removeUndefinedValuesInObject;
     exports.isValidFile = isValidFile;
     exports.getWellKnownCertificateConfigFileLocation = getWellKnownCertificateConfigFileLocation;
-    var fs27 = __require("fs");
+    var fs28 = __require("fs");
     var os = __require("os");
     var path2 = __require("path");
     var WELL_KNOWN_CERTIFICATE_CONFIG_FILE = "certificate_config.json";
@@ -47710,7 +47710,7 @@ var require_util2 = __commonJS({
     }
     async function isValidFile(filePath) {
       try {
-        const stats = await fs27.promises.lstat(filePath);
+        const stats = await fs28.promises.lstat(filePath);
         return stats.isFile();
       } catch (e6) {
         return false;
@@ -49665,10 +49665,10 @@ var require_getCredentials = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.getCredentials = getCredentials;
     var path2 = __require("path");
-    var fs27 = __require("fs");
+    var fs28 = __require("fs");
     var util_1 = __require("util");
     var errorWithCode_1 = require_errorWithCode();
-    var readFile10 = fs27.readFile ? (0, util_1.promisify)(fs27.readFile) : async () => {
+    var readFile10 = fs28.readFile ? (0, util_1.promisify)(fs28.readFile) : async () => {
       throw new errorWithCode_1.ErrorWithCode("use key rather than keyFile.", "MISSING_CREDENTIALS");
     };
     var ExtensionFiles;
@@ -51345,12 +51345,12 @@ var require_filesubjecttokensupplier = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.FileSubjectTokenSupplier = void 0;
     var util_1 = __require("util");
-    var fs27 = __require("fs");
-    var readFile10 = (0, util_1.promisify)(fs27.readFile ?? (() => {
+    var fs28 = __require("fs");
+    var readFile10 = (0, util_1.promisify)(fs28.readFile ?? (() => {
     }));
-    var realpath = (0, util_1.promisify)(fs27.realpath ?? (() => {
+    var realpath = (0, util_1.promisify)(fs28.realpath ?? (() => {
     }));
-    var lstat3 = (0, util_1.promisify)(fs27.lstat ?? (() => {
+    var lstat3 = (0, util_1.promisify)(fs28.lstat ?? (() => {
     }));
     var FileSubjectTokenSupplier = class {
       filePath;
@@ -51468,7 +51468,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.CertificateSubjectTokenSupplier = exports.InvalidConfigurationError = exports.CertificateSourceUnavailableError = exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE = void 0;
     var util_1 = require_util2();
-    var fs27 = __require("fs");
+    var fs28 = __require("fs");
     var crypto_1 = __require("crypto");
     var https2 = __require("https");
     exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE = "GOOGLE_API_CERTIFICATE_CONFIG";
@@ -51562,7 +51562,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
         const configPath2 = this.certificateConfigPath;
         let fileContents;
         try {
-          fileContents = await fs27.promises.readFile(configPath2, "utf8");
+          fileContents = await fs28.promises.readFile(configPath2, "utf8");
         } catch (err) {
           throw new CertificateSourceUnavailableError(`Failed to read certificate config file at: ${configPath2}`);
         }
@@ -51587,14 +51587,14 @@ var require_certificatesubjecttokensupplier = __commonJS({
       async #getKeyAndCert(certPath, keyPath) {
         let cert, key3;
         try {
-          cert = await fs27.promises.readFile(certPath);
+          cert = await fs28.promises.readFile(certPath);
           new crypto_1.X509Certificate(cert);
         } catch (err) {
           const message4 = err instanceof Error ? err.message : String(err);
           throw new CertificateSourceUnavailableError(`Failed to read certificate file at ${certPath}: ${message4}`);
         }
         try {
-          key3 = await fs27.promises.readFile(keyPath);
+          key3 = await fs28.promises.readFile(keyPath);
           (0, crypto_1.createPrivateKey)(key3);
         } catch (err) {
           const message4 = err instanceof Error ? err.message : String(err);
@@ -51613,7 +51613,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
           return JSON.stringify([leafCert.raw.toString("base64")]);
         }
         try {
-          const chainPems = await fs27.promises.readFile(this.trustChainPath, "utf8");
+          const chainPems = await fs28.promises.readFile(this.trustChainPath, "utf8");
           const pemBlocks = chainPems.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g) ?? [];
           const chainCerts = pemBlocks.map((pem, index) => {
             try {
@@ -52315,7 +52315,7 @@ var require_pluggable_auth_handler = __commonJS({
     exports.PluggableAuthHandler = exports.ExecutableError = void 0;
     var executable_response_1 = require_executable_response();
     var childProcess = __require("child_process");
-    var fs27 = __require("fs");
+    var fs28 = __require("fs");
     var ExecutableError = class extends Error {
       /**
        * The exit code returned by the executable.
@@ -52400,14 +52400,14 @@ var require_pluggable_auth_handler = __commonJS({
         }
         let filePath;
         try {
-          filePath = await fs27.promises.realpath(this.outputFile);
+          filePath = await fs28.promises.realpath(this.outputFile);
         } catch {
           return void 0;
         }
-        if (!(await fs27.promises.lstat(filePath)).isFile()) {
+        if (!(await fs28.promises.lstat(filePath)).isFile()) {
           return void 0;
         }
-        const responseString = await fs27.promises.readFile(filePath, {
+        const responseString = await fs28.promises.readFile(filePath, {
           encoding: "utf8"
         });
         if (responseString === "") {
@@ -52818,7 +52818,7 @@ var require_gdchclient = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GdchClient = exports.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
     var crypto2 = __require("crypto");
-    var fs27 = __require("fs");
+    var fs28 = __require("fs");
     var https2 = __require("https");
     var oauth2client_1 = require_oauth2client();
     var DEFAULT_LIFETIME_IN_SECONDS = 3600;
@@ -53041,7 +53041,7 @@ var require_gdchclient = __commonJS({
         const currentPath = this.caCertPath;
         this.caAgentPromise = (async () => {
           try {
-            const ca = await fs27.promises.readFile(currentPath);
+            const ca = await fs28.promises.readFile(currentPath);
             return new https2.Agent({ ca });
           } catch (err) {
             if (this.cachedCaCertPath === currentPath) {
@@ -53101,7 +53101,7 @@ var require_googleauth = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GoogleAuth = exports.GoogleAuthExceptionMessages = void 0;
     var child_process_1 = __require("child_process");
-    var fs27 = __require("fs");
+    var fs28 = __require("fs");
     var gaxios_1 = require_src2();
     var gcpMetadata = require_src4();
     var os = __require("os");
@@ -53403,7 +53403,7 @@ var require_googleauth = __commonJS({
           return null;
         }
         const location = path2.join(configDir, "application_default_credentials.json");
-        if (!fs27.existsSync(location)) {
+        if (!fs28.existsSync(location)) {
           return null;
         }
         const client = await this._getApplicationCredentialsFromFilePath(location, options);
@@ -53420,8 +53420,8 @@ var require_googleauth = __commonJS({
           throw new Error("The file path is invalid.");
         }
         try {
-          filePath = fs27.realpathSync(filePath);
-          if (!fs27.lstatSync(filePath).isFile()) {
+          filePath = fs28.realpathSync(filePath);
+          if (!fs28.lstatSync(filePath).isFile()) {
             throw new Error();
           }
         } catch (err) {
@@ -53430,7 +53430,7 @@ var require_googleauth = __commonJS({
           }
           throw err;
         }
-        const readStream = fs27.createReadStream(filePath);
+        const readStream = fs28.createReadStream(filePath);
         return this.fromStream(readStream, options);
       }
       /**
@@ -53758,7 +53758,7 @@ var require_googleauth = __commonJS({
           return this._cacheClientFromJSON(this.jsonContent, this.clientOptions);
         } else if (this.keyFilename) {
           const filePath = path2.resolve(this.keyFilename);
-          const stream = fs27.createReadStream(filePath);
+          const stream = fs28.createReadStream(filePath);
           return await this.fromStreamAsync(stream, this.clientOptions);
         } else if (this.apiKey) {
           const client = await this.fromAPIKey(this.apiKey, this.clientOptions);
@@ -65258,12 +65258,12 @@ var require_dist3 = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f7;
     };
-    function addFormats(ajv, list4, fs27, exportName) {
+    function addFormats(ajv, list4, fs28, exportName) {
       var _a5;
       var _b;
       (_a5 = (_b = ajv.opts.code).formats) !== null && _a5 !== void 0 ? _a5 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f7 of list4)
-        ajv.addFormat(f7, fs27[f7]);
+        ajv.addFormat(f7, fs28[f7]);
     }
     module2.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -103212,14 +103212,14 @@ function taskXml(argv, user) {
     ""
   ].join("\r\n");
 }
-function argvProblem(words, paths, platform2) {
-  if (words.some((a5) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a5) || sanitizeForDisplay(a5) !== a5)) {
+function argvProblem(words2, paths, platform2) {
+  if (words2.some((a5) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a5) || sanitizeForDisplay(a5) !== a5)) {
     return "a service argument (the config path, the wim command or the home directory) has a control or invisible character; use a path without one";
   }
   const abs = platform2 === "win32" ? win32.isAbsolute : posix.isAbsolute;
   const relative5 = paths.find((p4) => !abs(p4));
   if (relative5 !== void 0) return `the service needs absolute paths, not ${JSON.stringify(relative5)}`;
-  if (platform2 === "win32" && words.some((a5) => a5.includes("%"))) return "a scheduled task expands %NAME% in its command and arguments, with no way to escape it: use paths without a % sign";
+  if (platform2 === "win32" && words2.some((a5) => a5.includes("%"))) return "a scheduled task expands %NAME% in its command and arguments, with no way to escape it: use paths without a % sign";
   return void 0;
 }
 function windowsRoot(systemRoot) {
@@ -104874,7 +104874,7 @@ async function serviceStatus(where, sys, flags, deps) {
 
 // src/client.ts
 import { EventEmitter } from "node:events";
-import { constants as fsConstants, promises as fs6 } from "node:fs";
+import { constants as fsConstants, promises as fs7 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { basename as basename6, dirname as dirname10, join as join16, resolve as resolve3 } from "node:path";
 
@@ -105338,6 +105338,7 @@ var recordSchema = external_exports.strictObject({
   role: external_exports.enum(["approver", "asker"]),
   on: external_exports.boolean(),
   peer: external_exports.strictObject({ id: external_exports.string().refine(isId22), name: external_exports.string().min(1).max(64) }),
+  roster: external_exports.strictObject({ seq: external_exports.int().min(1), hash: external_exports.string().max(64) }),
   at: external_exports.int().min(0),
   n: external_exports.string().refine(isUlid),
   sig: external_exports.string().max(200)
@@ -107206,6 +107207,7 @@ function isAssignment(config2, own2, item) {
 }
 
 // src/mesh.ts
+import { promises as fs5 } from "node:fs";
 import { join as join10 } from "node:path";
 var COOLDOWN_MAX_MINUTES = 60;
 var DEFAULT_BREAKER = { perPeerPerHour: 120, totalPerHour: 300, pingPong: true, pingPongExchanges: 32, cooldownMinutes: 10 };
@@ -107352,6 +107354,7 @@ var MeshFiles = class {
     return parseMeshConfig(raw, this.configPath);
   }
   async createConfig(config2, genesis) {
+    if (await readJson(this.configPath) === void 0) await fs5.rm(this.rostersDir, { recursive: true, force: true });
     for (const r6 of genesis) await this.saveRoster(r6);
     await writeJson(this.configPath, config2, this.env);
   }
@@ -107481,22 +107484,27 @@ var VerifiedRosters = class {
   files;
   device;
   newest = /* @__PURE__ */ new Map();
+  /** The hash of each roster verified, by mesh and number. */
+  hashes = /* @__PURE__ */ new Map();
   constructor(files, device) {
     this.files = files;
     this.device = device;
   }
-  /** The mesh's newest roster on disk, verified; throws why it is not. */
-  async current(mesh) {
+  /** The mesh's newest roster on disk, verified, and following from `since` where one is given; throws why it is not. */
+  async current(mesh, since) {
     const files = this.files(mesh);
     const { pin } = await files.loadConfig();
     let at = this.newest.get(mesh) ?? await this.first(files, pin.seq);
+    this.hashes.set(`${mesh} ${at.seq}`, hash2(at));
     for (let seq2 = at.seq + 1; seq2 <= pin.seq; seq2++) {
       const step = verifyNextRoster(at, await files.loadRoster(seq2));
       if (!step.ok) throw new Error(`roster ${seq2}: ${step.reason}`);
       at = step.value;
+      this.hashes.set(`${mesh} ${seq2}`, hash2(at));
     }
     if (at.mesh !== mesh || at.seq !== pin.seq || hash2(at) !== pin.hash) throw new Error(`mesh.json names roster ${pin.seq}, which is not the newest one verified here`);
     this.newest.set(mesh, at);
+    if (since !== void 0 && this.hashes.get(`${mesh} ${since.seq}`) !== since.hash) throw new Error(`it does not follow from roster ${since.seq}, with which you made your choice`);
     return at;
   }
   /** The earliest roster stored without a gap up to `seq`. */
@@ -107508,6 +107516,8 @@ var VerifiedRosters = class {
       first = r6;
     }
     if (first === void 0) throw new Error(`roster ${seq2} is missing`);
+    const older = (await listDir(files.rostersDir)).some((name) => /^\d+\.json$/.test(name) && Number.parseInt(name, 10) < first.seq);
+    if (older) throw new Error(`roster ${first.seq - 1} is missing`);
     if (first.seq > 1 && !first.devices.some((d6) => d6.id === this.device)) return first;
     const own2 = verifyGenesisRoster(first);
     if (!own2.ok) throw new Error(`roster ${first.seq}: ${own2.reason}`);
@@ -108247,7 +108257,7 @@ async function unsignedMarks(mesh, env4) {
 }
 
 // src/legacyboxes.ts
-import { promises as fs5 } from "node:fs";
+import { promises as fs6 } from "node:fs";
 import { dirname as dirname9, join as join14 } from "node:path";
 var LEGACY_BOXES_FILE = "legacy-boxes";
 var LEGACY_DROPPED_FILE = "legacy-boxes-dropped";
@@ -108255,7 +108265,7 @@ var MAX_BYTES = 16;
 async function refusesLegacy(path2) {
   let text2;
   try {
-    text2 = await fs5.readFile(path2, "utf8");
+    text2 = await fs6.readFile(path2, "utf8");
   } catch (error64) {
     if (error64.code === "ENOENT") return { refuse: true };
     return { refuse: true, problem: unreadable(path2, `it cannot be read: ${error64.code ?? "error"}`) };
@@ -112604,13 +112614,13 @@ ${frameEntry(entry)}`);
   // ---- files ----
   /** Uploads a file's encrypted chunks, then sends the `file` message that carries its key. */
   async sendFile(toInput, path2, caption) {
-    const full = await fs6.realpath(resolve3(path2)).catch(() => void 0);
+    const full = await fs7.realpath(resolve3(path2)).catch(() => void 0);
     if (full === void 0) throw new ClientError(`not a regular file: ${path2}`, "not_found");
     const wimHome = resolve3(this.o.mesh.dir, "..", "..");
     const userHome = this.o.userHome ?? homedir2();
     const named = [...homeCredentialDirs(userHome), ...credentialDirsFrom(this.o.vars ?? process.env)];
-    const envDirs = await Promise.all(named.map(async (d6) => ({ ...d6, dir: await fs6.realpath(d6.dir).catch(() => resolve3(d6.dir)) })));
-    const why = unsendable(full, await fs6.realpath(wimHome), await fs6.realpath(userHome).catch(() => resolve3(userHome)), envDirs);
+    const envDirs = await Promise.all(named.map(async (d6) => ({ ...d6, dir: await fs7.realpath(d6.dir).catch(() => resolve3(d6.dir)) })));
+    const why = unsendable(full, await fs7.realpath(wimHome), await fs7.realpath(userHome).catch(() => resolve3(userHome)), envDirs);
     if (why !== void 0) throw new ClientError(`refusing to send ${path2}: ${why}`, "forbidden");
     const flags = fsConstants.O_RDONLY | noFollow(fsConstants) | fsConstants.O_NONBLOCK;
     const handle = await openNoFollow(full, flags);
@@ -112942,7 +112952,7 @@ function beforeBilling(err) {
 var import_p_retry = __toESM(require_p_retry(), 1);
 var import_google_auth_library = __toESM(require_src5(), 1);
 import { createWriteStream } from "fs";
-import * as fs8 from "fs/promises";
+import * as fs9 from "fs/promises";
 import { writeFile as writeFile2 } from "fs/promises";
 import { Readable as Readable7 } from "node:stream";
 import { finished } from "node:stream/promises";
@@ -122211,7 +122221,7 @@ function encodeChars(v, charEncoding, reservedEscapes = queryReservedEscapes) {
       return v;
   }
 }
-function formEncoder(sep3) {
+function formEncoder(sep4) {
   return (key3, value3, options) => {
     let out = "";
     const pairs = (options === null || options === void 0 ? void 0 : options.explode) ? explode(key3, value3) : [[key3, value3]];
@@ -122222,7 +122232,7 @@ function formEncoder(sep3) {
       return encodeChars(v, options === null || options === void 0 ? void 0 : options.charEncoding);
     };
     const encodeValue = (v) => encodeString(serializeValue(v));
-    const encodedSep = encodeString(sep3);
+    const encodedSep = encodeString(sep4);
     pairs.forEach(([pk, pv]) => {
       var _a5, _b;
       let tmp = "";
@@ -127985,8 +127995,8 @@ var GeminiNextGenEnvironmentFiles = class {
       try {
         const req = globalThis.require;
         if (req) {
-          const fs27 = req("fs");
-          buffer = fs27.readFileSync(params.file);
+          const fs28 = req("fs");
+          buffer = fs28.readFileSync(params.file);
         }
       } catch (_j) {
       }
@@ -127994,8 +128004,8 @@ var GeminiNextGenEnvironmentFiles = class {
         try {
           const mod2 = (_b = (_a5 = globalThis.process.mainModule) === null || _a5 === void 0 ? void 0 : _a5.require) !== null && _b !== void 0 ? _b : globalThis.require;
           if (mod2) {
-            const fs27 = mod2("fs");
-            buffer = fs27.readFileSync(params.file);
+            const fs28 = mod2("fs");
+            buffer = fs28.readFileSync(params.file);
           }
         } catch (_k) {
         }
@@ -140154,7 +140164,7 @@ var NodeUploader = class {
   async stat(file2) {
     const fileStat = { size: 0, type: void 0 };
     if (typeof file2 === "string") {
-      const originalStat = await fs8.stat(file2);
+      const originalStat = await fs9.stat(file2);
       fileStat.size = originalStat.size;
       fileStat.type = this.inferMimeType(file2);
       return fileStat;
@@ -140302,7 +140312,7 @@ var NodeUploader = class {
     let fileHandle;
     const fileName = path.basename(file2);
     try {
-      fileHandle = await fs8.open(file2, "r");
+      fileHandle = await fs9.open(file2, "r");
       if (!fileHandle) {
         throw new Error(`Failed to open file`);
       }
@@ -141991,8 +142001,8 @@ var GitHubWatcher = class {
   }
   async runs() {
     const st = this.ctx.state;
-    const { workflow_runs: runs2 } = await this.get(Runs, "/actions/runs?per_page=50");
-    for (const r6 of runs2) {
+    const { workflow_runs: runs3 } = await this.get(Runs, "/actions/runs?per_page=50");
+    for (const r6 of runs3) {
       const branch = r6.head_branch ?? "";
       if (!refAllowed(branch, this.source.refs) || tooOld(this.ctx, r6.updated_at)) continue;
       const key3 = String(r6.id);
@@ -142155,14 +142165,14 @@ async function runCi(config2, io, deps = {}) {
 }
 
 // src/cli.ts
-import { promises as fs26 } from "node:fs";
+import { promises as fs27 } from "node:fs";
 import { basename as basename11, join as pathJoin, resolve as pathResolve } from "node:path";
 
 // src/admin.ts
 import { rm as rm2 } from "node:fs/promises";
 
 // src/home.ts
-import { promises as fs9 } from "node:fs";
+import { promises as fs10 } from "node:fs";
 import { join as join21 } from "node:path";
 
 // src/vault.ts
@@ -142267,7 +142277,7 @@ async function deviceDirs(base2) {
   const candidates = [base2, ...(await listDir(join21(base2, "profiles"))).sort().map((p4) => join21(base2, "profiles", p4))];
   const found2 = [];
   for (const dir of candidates) {
-    if (await fs9.lstat(join21(dir, "device.json")).then(() => true, () => false)) found2.push(dir);
+    if (await fs10.lstat(join21(dir, "device.json")).then(() => true, () => false)) found2.push(dir);
   }
   return found2;
 }
@@ -142294,7 +142304,7 @@ var Home = class {
   async readKeyFile() {
     let facts;
     try {
-      facts = await fs9.lstat(this.devicePath);
+      facts = await fs10.lstat(this.devicePath);
     } catch (error64) {
       if (error64.code === "ENOENT") return void 0;
       throw error64;
@@ -142372,7 +142382,7 @@ var Home = class {
   async rootProblem() {
     let mode;
     try {
-      mode = (await fs9.stat(this.root)).mode;
+      mode = (await fs10.stat(this.root)).mode;
     } catch (error64) {
       return error64.code === "ENOENT" ? null : `cannot be read: ${error64.message}`;
     }
@@ -142755,7 +142765,7 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
 }
 
 // src/events.ts
-import { constants as constants3, promises as fs11 } from "node:fs";
+import { constants as constants3, promises as fs12 } from "node:fs";
 import { createInterface } from "node:readline";
 import { isAbsolute as isAbsolute5, join as join23 } from "node:path";
 
@@ -142942,7 +142952,7 @@ function describeInfo(info2) {
 
 // src/secretout.ts
 import { timingSafeEqual as timingSafeEqual5 } from "node:crypto";
-import { promises as fs10 } from "node:fs";
+import { promises as fs11 } from "node:fs";
 import { createConnection as createConnection2, createServer as createServer3 } from "node:net";
 var AGENT_ENV_VARS = [
   "CLAUDECODE",
@@ -143018,10 +143028,10 @@ function ignore2() {
 }
 var absent = () => void 0;
 async function removeOwnProof(path2, proof) {
-  if (await fs10.readFile(path2, "utf8").catch(absent) === proof) await fs10.rm(path2, { force: true });
+  if (await fs11.readFile(path2, "utf8").catch(absent) === proof) await fs11.rm(path2, { force: true });
 }
 async function holdForShow(paths, code2, o3) {
-  if (o3.platform !== "win32") await fs10.rm(paths.socket, { force: true });
+  if (o3.platform !== "win32") await fs11.rm(paths.socket, { force: true });
   const proof = b64u.encode(randomBytes2(32));
   const expected = sha2562(utf8(proof));
   const sockets = /* @__PURE__ */ new Set();
@@ -143049,12 +143059,12 @@ async function holdForShow(paths, code2, o3) {
   });
   const partial2 = `${paths.proof}.${b64u.encode(randomBytes2(6))}.tmp`;
   try {
-    await fs10.rm(paths.proof, { force: true });
-    await fs10.writeFile(partial2, proof, { mode: 384, flag: "wx" });
-    await fs10.rename(partial2, paths.proof);
+    await fs11.rm(paths.proof, { force: true });
+    await fs11.writeFile(partial2, proof, { mode: 384, flag: "wx" });
+    await fs11.rename(partial2, paths.proof);
   } catch (error64) {
     await new Promise((r6) => server.close(r6));
-    await fs10.rm(partial2, { force: true }).catch(() => void 0);
+    await fs11.rm(partial2, { force: true }).catch(() => void 0);
     throw error64;
   }
   return new Promise((resolve8) => {
@@ -143081,7 +143091,7 @@ async function holdForShow(paths, code2, o3) {
 }
 async function fetchHeldCode(paths) {
   const none = `no ${paths.what} is waiting (it is offered for at most ${SHOW_WINDOW_MINUTES} minutes after it is made)`;
-  const proof = await fs10.readFile(paths.proof, "utf8").catch(absent);
+  const proof = await fs11.readFile(paths.proof, "utf8").catch(absent);
   if (proof === void 0 || proof.length < PROOF_LEN) throw new Error(none);
   return new Promise((resolve8, reject) => {
     let text2 = "";
@@ -143969,7 +143979,7 @@ async function runEvents(d6) {
     return start3 + end3;
   }
   async function drainRotated(files, was, sid) {
-    for (const name of await fs11.readdir(files.dir)) {
+    for (const name of await fs12.readdir(files.dir)) {
       if (!/^history-[0-9A-Z]{26}\.jsonl$/.test(name)) continue;
       const handle2 = await openHistory(join23(files.dir, name));
       if (handle2 === void 0) continue;
@@ -146259,7 +146269,7 @@ import { join as join26 } from "node:path";
 
 // src/ancestry.ts
 import { execFile } from "node:child_process";
-import { promises as fs12 } from "node:fs";
+import { promises as fs13 } from "node:fs";
 var POINTER_LEVELS = 8;
 function procStat(text2) {
   const close2 = text2.lastIndexOf(")");
@@ -146303,7 +146313,7 @@ function realAncestryDeps(platform2) {
     platform: platform2,
     pid: process.pid,
     ppid: process.ppid,
-    readFile: (path2) => fs12.readFile(path2, "utf8"),
+    readFile: (path2) => fs13.readFile(path2, "utf8"),
     execFile: (file2, args, env4) => new Promise((resolve8, reject) => {
       execFile(file2, [...args], { env: env4, timeout: 3e3, maxBuffer: 8 << 20, windowsHide: true }, (error64, stdout) => error64 === null ? resolve8(stdout) : reject(error64));
     })
@@ -146335,11 +146345,11 @@ async function processFacts(d6, pid) {
   }
   if (d6.platform !== "darwin") return void 0;
   const ps = async (...flags) => (await d6.execFile("/bin/ps", [...flags, "-ww", "-o", "command=", "-p", String(pid)], { LC_ALL: "C" }).catch(() => "")).replace(/\n$/, "");
-  const words = (text2) => text2.split(/\s+/).filter((w) => w !== "");
+  const words2 = (text2) => text2.split(/\s+/).filter((w) => w !== "");
   const [line, all] = await Promise.all([ps(), ps("-E")]);
-  if (line !== "" && `${all} `.startsWith(`${line} `)) return { argv: words(line), env: envOf(words(all.slice(line.length))) };
+  if (line !== "" && `${all} `.startsWith(`${line} `)) return { argv: words2(line), env: envOf(words2(all.slice(line.length))) };
   if (line === "" && all === "") return void 0;
-  return { argv: line === "" ? words(all).filter((w) => !w.includes("=")) : words(line), env: envOf(words(all)), unsure: true };
+  return { argv: line === "" ? words2(all).filter((w) => !w.includes("=")) : words2(line), env: envOf(words2(all)), unsure: true };
 }
 function programName(path2) {
   return path2.slice(Math.max(path2.lastIndexOf("/"), path2.lastIndexOf("\\")) + 1).replace(/\.(exe|cmd|js|mjs|cjs)$/i, "");
@@ -146347,10 +146357,10 @@ function programName(path2) {
 var INTERPRETERS = /^(node|bun|deno|python[0-9.]*)$/;
 var INTERPRETER_TAKES = /^(-[rCmWX]|--(require|import|loader|experimental-loader|conditions|env-file|env-file-if-exists))$/;
 function agentAt(argv) {
-  const runs2 = INTERPRETERS.test(programName(argv[0] ?? ""));
+  const runs3 = INTERPRETERS.test(programName(argv[0] ?? ""));
   for (const [i6, word] of argv.entries()) {
     if (AGENT_PROGRAMS.includes(programName(word))) return i6;
-    if (i6 > 0 && !(runs2 && (word.startsWith("-") || INTERPRETER_TAKES.test(argv[i6 - 1])))) return -1;
+    if (i6 > 0 && !(runs3 && (word.startsWith("-") || INTERPRETER_TAKES.test(argv[i6 - 1])))) return -1;
   }
   return -1;
 }
@@ -146386,8 +146396,8 @@ var ONE_SHOT_LEVELS = 4;
 function oneShotLine(argv) {
   const at = agentAt(argv);
   if (at < 0) return void 0;
-  const words = ONE_SHOT[programName(argv[at])];
-  if (words === void 0) return false;
+  const words2 = ONE_SHOT[programName(argv[at])];
+  if (words2 === void 0) return false;
   let one2 = false;
   let value3 = false;
   const rest = argv.slice(at + 1);
@@ -146396,10 +146406,10 @@ function oneShotLine(argv) {
       value3 = false;
       continue;
     }
-    if (words.resumes.test(word)) return false;
-    if (words.once.test(word)) one2 = true;
-    else if (!word.startsWith("-")) return one2 && !rest.slice(i6).some((w) => w.startsWith("-") && words.resumes.test(w));
-    value3 = words.takes.test(word);
+    if (words2.resumes.test(word)) return false;
+    if (words2.once.test(word)) one2 = true;
+    else if (!word.startsWith("-")) return one2 && !rest.slice(i6).some((w) => w.startsWith("-") && words2.resumes.test(w));
+    value3 = words2.takes.test(word);
   }
   return one2;
 }
@@ -146615,8 +146625,8 @@ function readInput(stream, max = HOOK_INPUT_MAX, ms = HOOK_INPUT_MS) {
 }
 
 // src/permitask.ts
-import { promises as fs13 } from "node:fs";
-import { basename as basename9, dirname as dirname13, isAbsolute as isAbsolute6, join as join25, relative as relative3, resolve as resolve4 } from "node:path";
+import { promises as fs14 } from "node:fs";
+import { basename as basename9, dirname as dirname13, isAbsolute as isAbsolute6, join as join25, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // src/permits.ts
@@ -146729,33 +146739,34 @@ function withoutEnd(path2) {
 }
 function removesTooMuch(command5) {
   return command5.split(/[;&|()\n`]+/).some((part) => {
-    const words = part.trim().split(/\s+/).map((w) => w.replace(/["']/g, "").replaceAll("\\", "/").toLowerCase());
-    const at = words.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1)));
+    const words2 = part.trim().split(/\s+/).map((w) => w.replace(/["']/g, "").replaceAll("\\", "/").toLowerCase());
+    const at = words2.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1)));
     if (at === -1) return false;
-    return words.slice(at + 1).some((w) => {
+    return words2.slice(at + 1).some((w) => {
       const target = withoutEnd(w);
       return !w.startsWith("-") && (/^(?:|~|\$home|\$\{home\}|\$env:userprofile|%userprofile%|\.|\.\.|\*|[a-z]:)$/.test(target) || /^(?:[a-z]:)?\/[^/]+$/.test(target) || /^(?:[a-z]:)?\/(?:home|users)\/[^/]+$/.test(target));
     });
   });
 }
-function permitRefusal(call, paths = [], roots = []) {
+var runs2 = (tool2) => mcpTool(tool2) !== void 0 || tool2 === "Bash" || tool2 === "PowerShell";
+function permitRefusal(call, paths = [], roots = [], spoken = []) {
   const mcp2 = mcpTool(call.tool);
   if (mcp2 === void 0 && !PERMIT_TOOLS.has(call.tool)) return `${call.tool} is not a tool another device is asked about`;
   if (mcp2 !== void 0 && /worldinmotion|(?:^|_)wim(?:_|$)/i.test(mcp2.server)) return "it is one of worldinmotion's own tools";
   const parts = [...strings(JSON.parse(call.input)), { name: "", text: call.cwd }];
   if (parts.some((p4) => new RegExp("\\p{Surrogate}", "u").test(p4.text) || sanitizeForDisplay(p4.text) !== p4.text)) return "it holds hidden or control characters";
   if (holdsSecret(parts)) return "it looks like it holds a secret";
-  const runs2 = mcp2 !== void 0 || call.tool === "Bash" || call.tool === "PowerShell";
-  if (runs2 && parts.some((p4) => p4.name === "" && p4.text.toLowerCase() === "dangerouslydisablesandbox")) return "it asks to leave the sandbox";
-  if ([...parts.filter((p4) => runs2 || /path$/.test(p4.name)).map((p4) => p4.text), ...paths].some((t2) => ENV_FILE.test(plain(t2)))) return "it touches an environment file, which may hold secrets";
-  for (const text2 of [...parts.map((p4) => p4.text), ...paths]) {
+  const run2 = runs2(call.tool);
+  if (run2 && parts.some((p4) => p4.name === "" && p4.text.toLowerCase() === "dangerouslydisablesandbox")) return "it asks to leave the sandbox";
+  if ([...parts.filter((p4) => run2 || /path$/.test(p4.name)).map((p4) => p4.text), ...paths].some((t2) => ENV_FILE.test(plain(t2)))) return "it touches an environment file, which may hold secrets";
+  for (const text2 of [...parts.map((p4) => p4.text), ...paths, ...spoken]) {
     for (const t2 of [plain(text2), text2.replace(/["'\\]/g, "").toLowerCase()]) {
       if (names2(t2, roots)) return "it touches the directory Claude Code or worldinmotion keeps its state in";
-      const guard = GUARDS.find((g5) => g5.re.test(t2)) ?? (runs2 ? COMMANDS.map(([what, re]) => ({ what, re })).find((c5) => c5.re.test(t2)) : void 0);
+      const guard = GUARDS.find((g5) => g5.re.test(t2)) ?? (run2 ? COMMANDS.map(([what, re]) => ({ what, re })).find((c5) => c5.re.test(t2)) : void 0);
       if (guard !== void 0) return `it touches ${guard.what}`;
-      if (runs2 && gitConfig(t2)) return "it touches Git's settings or hooks";
+      if (run2 && gitConfig(t2)) return "it touches Git's settings or hooks";
     }
-    if (runs2 && removesTooMuch(text2)) return "it removes a whole directory tree at the top of a disk or a home";
+    if (run2 && removesTooMuch(text2)) return "it removes a whole directory tree at the top of a disk or a home";
   }
   return void 0;
 }
@@ -146768,7 +146779,11 @@ function columns(c5) {
 function breadth(c5) {
   if (/[WMm@%]/.test(c5)) return 1.9;
   if (/[A-HJ-Zw&+<=>~#^]/.test(c5)) return 1.5;
-  return /[ ijlI.,:;'!()[\]/\\ft-]/.test(c5) ? 0.65 : columns(c5);
+  if (/[ ijlI.,:;'!()[\]/\\ft-]/.test(c5)) return 0.65;
+  if (c5 === TAB[0]) return 2;
+  if (/[\x20-\x7e\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60]/.test(c5)) return columns(c5);
+  const most = /[\u00a0-\u058f\u1e00-\u1fff]/.test(c5) ? 2.6 : /[\u2000-\u2bff\u{1f000}-\u{1faff}]/u.test(c5) ? 3.2 : 5;
+  return Math.max(most, columns(c5));
 }
 function pieces(text2) {
   const out = [""];
@@ -146816,21 +146831,41 @@ function permitView(r6, device) {
 // src/permitask.ts
 var PERMIT_OPEN_MS = 30 * 6e4;
 var PERMIT_OPEN_MAX = 8;
-async function resolved(path2, realpath = fs13.realpath) {
+var LINKS_MAX = 40;
+async function resolved(path2, realpath = fs14.realpath, links = LINKS_MAX) {
   const real = await realpath(path2).catch(() => void 0);
   if (real !== void 0) return real;
-  return dirname13(path2) === path2 ? path2 : join25(await resolved(dirname13(path2), realpath), basename9(path2));
+  const to = links === 0 ? void 0 : await fs14.readlink(path2).catch(() => void 0);
+  if (to !== void 0) return resolved(isAbsolute6(to) ? to : `${dirname13(path2)}${sep2}${to}`, realpath, links - 1);
+  return dirname13(path2) === path2 ? path2 : join25(await resolved(dirname13(path2), realpath, links), basename9(path2));
 }
-async function pathsOf(call) {
-  const input2 = JSON.parse(call.input);
-  const named = ["file_path", "notebook_path", "path"].flatMap((k5) => typeof input2[k5] === "string" ? [input2[k5]] : []);
-  return Promise.all([...named.map((p4) => resolved(resolve4(call.cwd, p4))), resolved(call.cwd)]);
+var onShare = (path2) => /^[\\/]{2}[^\\/]+[\\/]+[^\\/]/.test(path2);
+function words(text2) {
+  const t2 = text2.replaceAll("${HOME}", "$HOME").replaceAll("${PWD}", "$PWD");
+  const cut = [
+    ...t2.split("\n"),
+    ...t2.replace(/["']/g, "").split(/[\s=;&|<>()`,[\]{}]+/),
+    // As a shell reads it: what is in quotes or after a backslash belongs to the word.
+    ...[...t2.matchAll(/(?:\\.|"[^"]*"|'[^']*'|[^\s=;&|<>()`,"'\\])+/gs)].map(([w]) => w.replace(/["']/g, "").replace(/\\(.)/gs, "$1"))
+  ];
+  return cut.flatMap((w) => [w, ...w.includes("/") ? [w.slice(w.indexOf("/")).replace(/^\/+/, "/")] : [], .../^-[^-]/.test(w) ? [w.slice(2)] : [], ...w.split(/[:@]/).map((part) => part.replace(/^\/+/, "/"))]);
 }
-async function climbing(call, home2) {
-  const words = strings(JSON.parse(call.input)).flatMap(({ text: text2 }) => text2.replace(/["']/g, "").split(/[\s=;&|<>()`,]+/).filter((w) => w.includes("..")));
-  if (words.length === 0) return [];
-  const bases = [.../* @__PURE__ */ new Set([call.cwd, await resolved(call.cwd)])];
-  return [...new Set(words.flatMap((w) => bases.map((base2) => resolve4(base2, w.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/, () => home2)))))];
+async function reached(texts, cwd, home2, shares = sep2 === "\\") {
+  const all = /* @__PURE__ */ new Set();
+  for (const word of new Set(texts.flatMap(words))) {
+    const w = word.replace(/^(?:~(?=[\\/]|$)|(?:\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?![a-z0-9_]))/i, () => home2).replace(/^\$PWD(?!\w)/, () => cwd);
+    if (w !== "") all.add(w);
+  }
+  if (shares && [...all].some(onShare)) return void 0;
+  const written2 = [...all].map((w) => resolve4(cwd, w));
+  const walked = [...all].map((w) => isAbsolute6(w) ? w : `${cwd}${sep2}${w}`);
+  return [.../* @__PURE__ */ new Set([...written2, ...await Promise.all([.../* @__PURE__ */ new Set([...written2, ...walked, cwd])].map((p4) => resolved(p4)))])];
+}
+async function placesOf(call, home2, shares) {
+  const parts = strings(JSON.parse(call.input));
+  const named = parts.filter((p4) => runs2(call.tool) || /path$/.test(p4.name));
+  const [paths, spoken] = await Promise.all([named, parts.filter((p4) => !named.includes(p4))].map((some) => reached(some.map((p4) => p4.text), call.cwd, home2, shares)));
+  return paths === void 0 || spoken === void 0 ? void 0 : { paths, spoken };
 }
 async function spellings(dirs, home2, cwd) {
   const all = [...new Set((await Promise.all(dirs.map(async (d6) => [resolve4(d6), await resolved(resolve4(d6))]))).flat())];
@@ -146869,7 +146904,6 @@ var PermitAsker = class {
   now;
   openMs;
   guarded;
-  /** `guarded`: where this Claude Code and this client really keep their state, and the person's home. A call that names one stays here. */
   constructor(o3 = {}) {
     this.guarded = o3.guarded ?? { dirs: [], home: "/" };
     this.now = o3.now ?? Date.now;
@@ -146889,8 +146923,8 @@ var PermitAsker = class {
     const [session] = s3.address.split("@");
     const request2 = { mesh: s3.config.mesh, id: ulid3(at), asker: s3.device.id, session, sid: s3.sid, approver: to.id, ...exact, expires: at + this.openMs };
     if ("cannot" in permitView(request2, s3.device.name)) return void 0;
-    const paths = [...await pathsOf(exact), ...await climbing(exact, this.guarded.home)];
-    if (permitRefusal(exact, paths, await spellings(this.guarded.dirs, this.guarded.home, call.cwd)) !== void 0) return void 0;
+    const places = await placesOf(exact, this.guarded.home, this.guarded.shares);
+    if (places === void 0 || permitRefusal(exact, places.paths, await spellings(this.guarded.dirs, this.guarded.home, call.cwd), places.spoken) !== void 0) return void 0;
     if (this.open.size >= PERMIT_OPEN_MAX || signal2.aborted) return void 0;
     return this.wait(s3, `${APPROVALS_SESSION}@${to.name}`, request2, signal2);
   }
@@ -147664,7 +147698,7 @@ import { join as join28 } from "node:path";
 
 // src/agent.ts
 import { createPrivateKey, sign as edSign4 } from "node:crypto";
-import { promises as fs14 } from "node:fs";
+import { promises as fs15 } from "node:fs";
 import { createConnection as createConnection3, createServer as createServer4 } from "node:net";
 var AgentError = class extends Error {
   code;
@@ -147707,9 +147741,9 @@ var AgentLog = class {
   }
   write(entry) {
     this.chain = this.chain.then(async () => {
-      await fs14.appendFile(this.path, `${JSON.stringify(entry)}
+      await fs15.appendFile(this.path, `${JSON.stringify(entry)}
 `, { mode: 384 });
-      if ((await fs14.stat(this.path)).size > this.maxBytes) await fs14.rename(this.path, `${this.path}.1`);
+      if ((await fs15.stat(this.path)).size > this.maxBytes) await fs15.rename(this.path, `${this.path}.1`);
     }).catch(() => void 0);
   }
   /** Resolves once every write so far is on disk (or failed). */
@@ -148126,6 +148160,7 @@ var Signer = class {
   async enrol(req, role, desk2, gone) {
     if (req.peer === void 0) throw new AgentError("bad_request", `decide: an ${role} names its device`);
     const id3 = await desk2.device(req.mesh, req.peer);
+    const roster = await desk2.roster(req.mesh);
     const name = sanitizeForDisplay(req.peer);
     if (id3 === void 0) throw new AgentError("refused", `no device named ${name} is in this mesh's roster: nothing was signed`);
     if (id3 === this.file.id) throw new AgentError("refused", "a device does not approve its own tool calls through the mesh: name another one");
@@ -148137,7 +148172,7 @@ var Signer = class {
       `mesh ${req.mesh}`
     ];
     const signKey = await this.ask(desk2, lines, gone, "setting");
-    return { approval: await this.signChoice(desk2, { mesh: req.mesh, role, on: true, peer: { id: id3, name: req.peer } }, signKey) };
+    return { approval: await this.signChoice(desk2, { mesh: req.mesh, role, on: true, peer: { id: id3, name: req.peer }, roster }, signKey) };
   }
   /**
    * The choices of `mesh` that count: what `approvals.json` holds under this device's signature,
@@ -148184,7 +148219,7 @@ var Signer = class {
     const was = desk2 === void 0 ? void 0 : (await this.choices(desk2, req.mesh)).find((r6) => r6.on && r6.role === req.role && r6.peer.id === req.id);
     const signKey = this.signKey;
     if (desk2 === void 0 || was === void 0 || signKey === void 0) throw new AgentError("refused", "no such choice counts here: nothing was signed");
-    return { approval: await this.signChoice(desk2, { mesh: req.mesh, role: req.role, on: false, peer: was.peer }, signKey) };
+    return { approval: await this.signChoice(desk2, { mesh: req.mesh, role: req.role, on: false, peer: was.peer, roster: was.roster }, signKey) };
   }
   /**
    * Why the signer does not put `r` to the person or sign their answer (checked when it comes, at
@@ -148195,7 +148230,7 @@ var Signer = class {
     if (r6.expires <= this.o.now()) throw new AgentError("refused", "the request expired: nothing was signed");
     const asker = askersOf(await this.choices(desk2, r6.mesh)).find((a5) => a5.peer.id === r6.asker);
     if (asker === void 0) throw new AgentError("refused", "you have not accepted tool calls from that device here (`wim approvals accept`)");
-    const name = await permits.member(r6.mesh, r6.asker);
+    const name = await permits.member(r6.mesh, r6.asker, asker.roster);
     if (name === void 0) throw new AgentError("refused", "the asking device is not in this mesh's roster");
     if (name !== asker.peer.name) {
       throw new AgentError("refused", `the device you accepted as ${asker.peer.name} is called ${sanitizeForDisplay(name)} in this computer's copy of the roster, so that copy or your choice is wrong: if you know the new name, accept it (\`wim approvals accept ${sanitizeForDisplay(name)}\`)`);
@@ -148669,9 +148704,9 @@ var AgentServer = class {
 
 // src/autostart.ts
 import { spawn as nodeSpawn } from "node:child_process";
-import { promises as fs15 } from "node:fs";
+import { promises as fs16 } from "node:fs";
 import { dirname as dirname14 } from "node:path";
-function realToolTrust(platform2, stat5 = fs15.stat) {
+function realToolTrust(platform2, stat5 = fs16.stat) {
   return async (path2) => {
     if (platform2 === "win32") return "ok";
     for (const p4 of [path2, dirname14(path2)]) {
@@ -149074,7 +149109,7 @@ async function enableAutostart(o3, source2) {
   }
   const file2 = here.join(o3.root, "agent", `${o3.job === "approvals" ? "approvals" : "autostart"}-task.xml`);
   await ensureDir(here.dirname(file2));
-  await fs15.writeFile(file2, Buffer.concat([Buffer.from([255, 254]), Buffer.from(item.text, "utf16le")]), { mode: 384 });
+  await fs16.writeFile(file2, Buffer.concat([Buffer.from([255, 254]), Buffer.from(item.text, "utf16le")]), { mode: 384 });
   try {
     created(await o3.programs.run(systemProgram("schtasks", windowsRoot2(o3.env["SystemRoot"])), ["/Create", "/TN", item.where, "/XML", file2, "/F"]));
   } finally {
@@ -149275,7 +149310,7 @@ async function runSigner(ctx, passphrase2, ready) {
   const log3 = new AgentLog(agentLogPath(root5));
   const mine3 = desk(ctx, file2.id);
   const signer = new Signer({ file: file2, unlocked, now: ctx.io.now, pid: ctx.io.pid, log: (e6) => log3.write(e6), desk: mine3 });
-  void Promise.allSettled([(async () => Promise.allSettled((await ctx.home.meshIds()).map((mesh) => mine3.device(mesh, file2.name))))()]);
+  await Promise.allSettled([(async () => Promise.allSettled((await ctx.home.meshIds()).map((mesh) => mine3.device(mesh, file2.name))))()]);
   let bound2;
   try {
     await ensureDir(agentDir(root5));
@@ -149319,17 +149354,18 @@ function desk(ctx, id3) {
   };
   const rules = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).ciRulesPath);
   const rosters = new VerifiedRosters((mesh) => new MeshFiles(ctx.home.meshDir(mesh), fsEnv), id3);
-  const devices2 = async (mesh) => {
+  const newest = async (mesh, since) => {
     try {
-      return (await rosters.current(mesh)).devices;
+      return await rosters.current(mesh, since);
     } catch (error64) {
       throw new AgentError("refused", `this computer's copy of the mesh's roster cannot be trusted (${sanitizeForDisplay(error64.message)}): nothing was signed`);
     }
   };
-  const device = async (mesh, name) => (await devices2(mesh)).find((d6) => d6.name === name)?.id;
+  const device = async (mesh, name) => (await newest(mesh)).devices.find((d6) => d6.name === name)?.id;
+  const roster = async (mesh) => rosterRef(await newest(mesh));
   const approvals = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).approvalsPath);
   const permits = {
-    member: async (mesh, id4) => (await devices2(mesh)).find((d6) => d6.id === id4)?.name
+    member: async (mesh, id4, since) => (await newest(mesh, since)).devices.find((d6) => d6.id === id4)?.name
   };
   const save = async (next, was) => {
     const now = await ctx.home.readKeyFile();
@@ -149345,6 +149381,7 @@ function desk(ctx, id3) {
       read,
       rules,
       device,
+      roster,
       approvals,
       confirm: {
         cannot: `${agent} was set where this signer started, so it runs in an agent's environment and cannot tell you from the agent: a decision on held messages needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`
@@ -149379,6 +149416,7 @@ function desk(ctx, id3) {
       read,
       rules,
       device,
+      roster,
       approvals,
       confirm: async (lines, gone) => {
         const text2 = await typed(lines, question, CONFIRM_SECONDS * 1e3, gone);
@@ -149407,11 +149445,12 @@ function desk(ctx, id3) {
     };
   }
   const p4 = ctx.io.programs;
-  if (p4 === void 0) return { read, rules, device, approvals, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
+  if (p4 === void 0) return { read, rules, device, roster, approvals, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
   return {
     read,
     rules,
     device,
+    roster,
     approvals,
     confirm: async (lines, gone, what) => {
       await guard(false);
@@ -151842,7 +151881,7 @@ async function privilegedMain(argv, env4, self2, deps) {
 // ../agent/src/privileged/system.ts
 import { execFile as execFile4, spawn } from "node:child_process";
 import { randomBytes as randomBytes11 } from "node:crypto";
-import { constants as constants4, promises as fs16 } from "node:fs";
+import { constants as constants4, promises as fs17 } from "node:fs";
 import { dirname as dirname16 } from "node:path";
 
 // ../agent/src/privileged/jobscope.ts
@@ -151969,7 +152008,7 @@ function lookupUser2(name, run2 = execFile4) {
   return Promise.all([one2("-u"), one2("-g")]).then(([uid, gid]) => ({ uid, gid }));
 }
 async function acquireLock(path2, waitSeconds, flock = "flock") {
-  const file2 = await fs16.open(path2, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_APPEND | constants4.O_NOFOLLOW, 416);
+  const file2 = await fs17.open(path2, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_APPEND | constants4.O_NOFOLLOW, 416);
   const code2 = await new Promise((resolve8, reject) => {
     const child = spawn(flock, ["-w", String(waitSeconds), "-E", String(FLOCK_BUSY), "3"], { stdio: ["ignore", "ignore", "ignore", file2.fd] });
     child.once("error", reject);
@@ -151986,14 +152025,14 @@ async function acquireLock(path2, waitSeconds, flock = "flock") {
   return { release: () => file2.close() };
 }
 async function memAvailableMb(path2 = "/proc/meminfo") {
-  const text2 = await fs16.readFile(path2, "utf8").catch(() => "");
+  const text2 = await fs17.readFile(path2, "utf8").catch(() => "");
   const m5 = /^MemAvailable:\s+(\d+) kB$/m.exec(text2);
   return m5 === null ? void 0 : Math.floor(Number(m5[1]) / 1024);
 }
 async function ancestorsAllRoot(pid, proc = "/proc") {
   let at = pid;
   for (let hops = 0; hops < 64; hops++) {
-    const status5 = await fs16.readFile(`${proc}/${at}/status`, "utf8").catch(() => "");
+    const status5 = await fs17.readFile(`${proc}/${at}/status`, "utf8").catch(() => "");
     const ppid = /^PPid:\s+(\d+)$/m.exec(status5);
     const uid = /^Uid:\s+(\d+)\s/m.exec(status5);
     if (ppid === null || uid === null) return false;
@@ -152017,7 +152056,7 @@ function readAll(stream, max) {
   });
 }
 async function secureRead(path2, rule) {
-  const file2 = await fs16.open(path2, constants4.O_RDONLY | constants4.O_NOFOLLOW);
+  const file2 = await fs17.open(path2, constants4.O_RDONLY | constants4.O_NOFOLLOW);
   try {
     const st = await file2.stat();
     const problem2 = ownerProblem({ uid: st.uid, mode: st.mode, isFile: st.isFile() }, rule);
@@ -152029,7 +152068,7 @@ async function secureRead(path2, rule) {
 }
 async function secureWrite(path2, data, mode, owner) {
   const tmp = `${path2}.${randomBytes11(6).toString("hex")}.new`;
-  const file2 = await fs16.open(tmp, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_EXCL | constants4.O_NOFOLLOW, mode);
+  const file2 = await fs17.open(tmp, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_EXCL | constants4.O_NOFOLLOW, mode);
   try {
     if (owner !== void 0) await file2.chown(owner.uid, owner.gid);
     await file2.chmod(mode);
@@ -152037,20 +152076,20 @@ async function secureWrite(path2, data, mode, owner) {
     await file2.sync();
   } catch (error64) {
     await file2.close();
-    await fs16.rm(tmp, { force: true });
+    await fs17.rm(tmp, { force: true });
     throw error64;
   }
   await file2.close();
-  await fs16.rename(tmp, path2);
+  await fs17.rename(tmp, path2);
 }
 async function secureDir(path2, mode, owner, adopt = true) {
-  await fs16.mkdir(path2, { recursive: true, mode });
-  const st = await fs16.lstat(path2);
+  await fs17.mkdir(path2, { recursive: true, mode });
+  const st = await fs17.lstat(path2);
   if (!st.isDirectory()) throw Object.assign(new Error(`refusing ${path2}: it is not a directory`), { code: "EUNSAFE" });
   if (owner === void 0) return;
   if (st.uid !== owner.uid || (st.mode & 18) !== 0) throw Object.assign(new Error(`refusing ${path2}: it is not its owner's alone`), { code: "EUNSAFE" });
   if (!adopt) return;
-  const dir = await fs16.open(path2, constants4.O_RDONLY | constants4.O_DIRECTORY | constants4.O_NOFOLLOW);
+  const dir = await fs17.open(path2, constants4.O_RDONLY | constants4.O_DIRECTORY | constants4.O_NOFOLLOW);
   try {
     await dir.chown(owner.uid, owner.gid);
     await dir.chmod(mode);
@@ -152060,9 +152099,9 @@ async function secureDir(path2, mode, owner, adopt = true) {
 }
 async function codeProblem(paths) {
   for (const p4 of paths) {
-    let at = await fs16.realpath(p4);
+    let at = await fs17.realpath(p4);
     for (; ; ) {
-      const st = await fs16.lstat(at);
+      const st = await fs17.lstat(at);
       if (st.uid !== 0 || (st.mode & 18) !== 0) return `${at} is not root's alone`;
       const up = dirname16(at);
       if (up === at) break;
@@ -152088,7 +152127,7 @@ function systemDeps(euid = process.geteuid()) {
     identity: {
       awsWebIdentityToken,
       fetch: (url2, init3) => fetch(url2, init3),
-      readFile: (p4) => fs16.readFile(p4, "utf8")
+      readFile: (p4) => fs17.readFile(p4, "utf8")
     },
     credentials: loadAnthropicCredentials,
     fetch: (url2, init3) => fetch(url2, init3),
@@ -152841,31 +152880,31 @@ ${cli === "agy" ? ran.stdout : ""}`, prompt);
 }
 
 // ../agent/src/kit.ts
-import { constants as constants5, promises as fs17 } from "node:fs";
+import { constants as constants5, promises as fs18 } from "node:fs";
 import { dirname as dirname18, join as join30 } from "node:path";
 var KIT_ENTRIES = ["deploy", "docs/deploy.md", "docs/privileged-runner.md"];
 async function findKit(candidates) {
   for (const root5 of candidates) {
-    const all = await Promise.all(KIT_ENTRIES.map((e6) => fs17.access(join30(root5, e6)).then(() => true, () => false)));
+    const all = await Promise.all(KIT_ENTRIES.map((e6) => fs18.access(join30(root5, e6)).then(() => true, () => false)));
     if (all.every(Boolean)) return root5;
   }
   return void 0;
 }
 async function copyKit(from, to) {
-  const there = await fs17.readdir(to).catch(() => void 0);
+  const there = await fs18.readdir(to).catch(() => void 0);
   if (there !== void 0 && there.length > 0) throw new Error(`${to} is not empty: the kit is written only into a new or empty directory`);
   const written2 = [];
   const copy = async (rel) => {
     const src = join30(from, rel);
-    const st = await fs17.stat(src);
+    const st = await fs18.stat(src);
     if (st.isDirectory()) {
-      for (const name of (await fs17.readdir(src)).sort()) await copy(`${rel}/${name}`);
+      for (const name of (await fs18.readdir(src)).sort()) await copy(`${rel}/${name}`);
       return;
     }
     const dst = join30(to, rel);
-    await fs17.mkdir(dirname18(dst), { recursive: true });
-    await fs17.copyFile(src, dst, constants5.COPYFILE_EXCL);
-    await fs17.chmod(dst, st.mode & 511);
+    await fs18.mkdir(dirname18(dst), { recursive: true });
+    await fs18.copyFile(src, dst, constants5.COPYFILE_EXCL);
+    await fs18.chmod(dst, st.mode & 511);
     written2.push(rel);
   };
   for (const e6 of KIT_ENTRIES) await copy(e6);
@@ -152874,13 +152913,13 @@ async function copyKit(from, to) {
 
 // src/workercli.ts
 import { fileURLToPath } from "node:url";
-import { constants as constants9, promises as fs22, readFileSync as readFileSync2 } from "node:fs";
+import { constants as constants9, promises as fs23, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
 import { delimiter, dirname as dirname19, isAbsolute as isAbsolute8, join as join32, resolve as resolve6 } from "node:path";
 
 // src/workerservice.ts
-import { constants as constants8, promises as fs21 } from "node:fs";
+import { constants as constants8, promises as fs22 } from "node:fs";
 import { resolve as resolve5 } from "node:path";
 
 // src/agentinstall.ts
@@ -153156,11 +153195,11 @@ async function workerChecks(cli, name, wimHome, platform2, userHome, uid, system
 }
 
 // src/servicewim.ts
-import { promises as fs20 } from "node:fs";
+import { promises as fs21 } from "node:fs";
 
 // src/npxsetup.ts
 import { spawn as nodeSpawn7 } from "node:child_process";
-import { constants as constants6, promises as fs18 } from "node:fs";
+import { constants as constants6, promises as fs19 } from "node:fs";
 var STOPPED = 130;
 var USER_PREFIX = ".npm-global";
 function inNpxCache(path2) {
@@ -153170,7 +153209,7 @@ function npmLayout(prefix, platform2) {
   const path2 = pathFor(platform2);
   return platform2 === "win32" ? { modules: path2.join(prefix, "node_modules"), bin: prefix } : { modules: path2.join(prefix, "lib", "node_modules"), bin: path2.join(prefix, "bin") };
 }
-async function writable(dir, platform2, access = (p4, m5) => fs18.access(p4, m5)) {
+async function writable(dir, platform2, access = (p4, m5) => fs19.access(p4, m5)) {
   const path2 = pathFor(platform2);
   for (let at = dir; ; at = path2.dirname(at)) {
     try {
@@ -153222,7 +153261,7 @@ async function globalPrefix(run2, env4) {
 async function npxSetup(d6) {
   if (d6.wim === void 0 || d6.wim.length < 2) return void 0;
   const ran = d6.wim.at(-1);
-  const realpath = d6.realpath ?? ((path2) => fs18.realpath(path2));
+  const realpath = d6.realpath ?? ((path2) => fs19.realpath(path2));
   const script = await realpath(ran).catch(() => ran);
   if (!inNpxCache(script)) return void 0;
   const { io } = d6;
@@ -153287,7 +153326,7 @@ async function npxSetup(d6) {
 }
 
 // src/agentsetup.ts
-import { constants as constants7, promises as fs19 } from "node:fs";
+import { constants as constants7, promises as fs20 } from "node:fs";
 import { join as join31 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 
@@ -154248,7 +154287,7 @@ function editHook(doc, plan) {
   }
   return changed ? `updates the ${plan.event} hook` : void 0;
 }
-var configOps = { lstat: (path2) => fs19.lstat(path2), open: openNoFollow, writeNew, writeAtomic: writeAtomic2 };
+var configOps = { lstat: (path2) => fs20.lstat(path2), open: openNoFollow, writeNew, writeAtomic: writeAtomic2 };
 async function readConfig2(path2) {
   const facts = await configOps.lstat(path2).catch((error64) => {
     if (error64.code === "ENOENT") return void 0;
@@ -154392,7 +154431,7 @@ async function write(path2, text2, read, backup) {
     }
     await configOps.writeAtomic(path2, text2, realFsEnv, read.mode);
   } catch (error64) {
-    if (copied) await fs19.rm(backup, { force: true });
+    if (copied) await fs20.rm(backup, { force: true });
     throw new Refused3(`it could not be written (${error64.code ?? error64.message})`);
   }
 }
@@ -154422,7 +154461,7 @@ async function oneFile(c5, title, plan) {
     return "refused";
   }
 }
-var present = (path2) => fs19.lstat(path2).then(() => true, () => false);
+var present = (path2) => fs20.lstat(path2).then(() => true, () => false);
 async function found(c5, agent) {
   for (const command5 of agent.commands) if (await c5.onPath(command5)) return true;
   for (const marker of agent.markers(c5)) if (await present(marker)) return true;
@@ -154461,7 +154500,7 @@ async function setupAgents(d6) {
 }
 async function findLaunch(wim) {
   if (wim === void 0 || wim.length < 2) return "this wim cannot tell where it runs from";
-  const script = await fs19.realpath(wim.at(-1)).catch(() => void 0);
+  const script = await fs20.realpath(wim.at(-1)).catch(() => void 0);
   if (script === void 0) return `${wim.at(-1)} cannot be found`;
   if (!/[\\/]wim\.mjs$/.test(script)) return `it runs from ${script}, not from wim.mjs (a source checkout?)`;
   if (inNpxCache(script)) return `it runs from npx's cache (${script}), which npx prunes: install it with \`npm install --global worldinmotion\` and run \`wim setup\` again`;
@@ -154471,9 +154510,9 @@ var CELLAR = /^(.+)([\\/])Cellar\2([^\\/]+)\2[^\\/]+\2(.+)$/;
 async function stableBrewPath(path2) {
   const m5 = CELLAR.exec(path2);
   if (m5 === null) return path2;
-  const [, prefix, sep3, formula, rest] = m5;
-  const opt = [prefix, "opt", formula, rest].join(sep3);
-  const [here, there] = await Promise.all([fs19.realpath(path2).catch(() => void 0), fs19.realpath(opt).catch(() => void 0)]);
+  const [, prefix, sep4, formula, rest] = m5;
+  const opt = [prefix, "opt", formula, rest].join(sep4);
+  const [here, there] = await Promise.all([fs20.realpath(path2).catch(() => void 0), fs20.realpath(opt).catch(() => void 0)]);
   return here !== void 0 && here === there ? opt : path2;
 }
 function runnable(mode, platform2) {
@@ -154489,7 +154528,7 @@ async function whichPath(command5, env4, platform2) {
     if (dir === "") continue;
     for (const ext of exts) {
       const path2 = join31(dir, command5 + ext);
-      const facts = await fs19.stat(path2).catch(() => void 0);
+      const facts = await fs20.stat(path2).catch(() => void 0);
       if (facts?.isFile() === true && runnable(facts.mode, platform2)) return path2;
     }
   }
@@ -154501,7 +154540,7 @@ function acpAgent(name) {
 }
 
 // src/servicewim.ts
-var fileThere = (path2) => fs20.stat(path2).then((s3) => s3.isFile(), () => false);
+var fileThere = (path2) => fs21.stat(path2).then((s3) => s3.isFile(), () => false);
 var EXTENSION_DIR = /[\\/]distronode\.worldinmotion-\d[^\\/]*[\\/]/i;
 var INSTALL_HINT = "install wim with npm install --global worldinmotion (Node.js 22.18 or newer), or pass --wim with the absolute path of a wim.mjs that stays where it is";
 function unstable(script) {
@@ -154522,7 +154561,7 @@ async function serviceWim(wim, deps) {
   const d6 = {
     platform: deps.platform,
     env: deps.env,
-    realpath: deps.realpath ?? fs20.realpath,
+    realpath: deps.realpath ?? fs21.realpath,
     exists: deps.exists ?? fileThere,
     which: deps.which ?? ((c5) => whichPath(c5, deps.env, deps.platform)),
     stable: deps.stable ?? stableBrewPath
@@ -154611,7 +154650,7 @@ async function installWorker(c5) {
   const cwdFlag = value2(c5, "cwd");
   if (cwdFlag === void 0) throw new SetupError("--cwd <dir> is required: the directory the model may read and search");
   const cwd = resolve5(c5.cwd, cwdFlag);
-  if (!await fs21.stat(cwd).then((st) => st.isDirectory(), () => false)) throw new SetupError(`--cwd ${cwd} is not a directory`);
+  if (!await fs22.stat(cwd).then((st) => st.isDirectory(), () => false)) throw new SetupError(`--cwd ${cwd} is not a directory`);
   const cliPath = await which(cli, c5.env["PATH"]);
   if (cliPath === void 0) throw new SetupError(`no ${cli} on PATH: install ${cli === "codex" ? "Codex CLI" : "Antigravity CLI"} first`);
   const launch2 = await c5.launch(value2(c5, "wim"));
@@ -154672,7 +154711,7 @@ async function workerDoctor(c5) {
   return reportChecks(c5, cli, name, platform2, systemctl);
 }
 async function reportChecks(c5, cli, name, platform2, systemctl) {
-  const executable = (p4) => fs21.access(p4, constants8.X_OK).then(() => true, () => false);
+  const executable = (p4) => fs22.access(p4, constants8.X_OK).then(() => true, () => false);
   const checks = await workerChecks(cli, name, c5.home, platform2, c5.homedir, c5.uid, systemctl, { sys: c5.service, executable });
   for (const check5 of checks) c5.out(check5.line);
   const bad = checks.filter((x2) => !x2.ok).length;
@@ -154745,7 +154784,7 @@ function needPath(path2) {
   return path2;
 }
 async function readConfigFile2(path2) {
-  const parsed2 = parseJson(await fs22.readFile(path2, "utf8"));
+  const parsed2 = parseJson(await fs23.readFile(path2, "utf8"));
   if (!parsed2.ok) throw new SetupError(`${path2}: not valid JSON (${parsed2.reason})`);
   const left = placeholders(parsed2.value);
   if (left.length > 0) throw new SetupError(`${path2}: still to fill in: ${left.join(", ")}`);
@@ -154757,7 +154796,7 @@ async function readAll2(stdin) {
   return Buffer.concat(chunks).toString("utf8");
 }
 async function exists(path2) {
-  return fs22.lstat(path2).then(
+  return fs23.lstat(path2).then(
     () => true,
     () => false
   );
@@ -154848,14 +154887,14 @@ async function serve3(c5, path2) {
   }
 }
 async function statOf(path2) {
-  const st = await fs22.stat(path2);
+  const st = await fs23.stat(path2);
   return { uid: st.uid, gid: st.gid, mode: st.mode, kind: kindOf(st) };
 }
 function kindOf(st) {
   return st.isFile() ? "file" : st.isDirectory() ? "dir" : st.isSocket() ? "socket" : "other";
 }
 async function which(command5, path2) {
-  const exec = (p4) => fs22.access(p4, constants9.X_OK).then(
+  const exec = (p4) => fs23.access(p4, constants9.X_OK).then(
     () => p4,
     () => void 0
   );
@@ -154880,7 +154919,7 @@ async function doctor(c5, path2) {
   let text2;
   let readError;
   try {
-    text2 = await fs22.readFile(path2, "utf8");
+    text2 = await fs23.readFile(path2, "utf8");
   } catch (err) {
     readError = err.code;
   }
@@ -154902,7 +154941,7 @@ async function doctor(c5, path2) {
     env: c5.env,
     loadConfig: loadConfig6,
     stat: statOf,
-    readText: (p4) => fs22.readFile(p4, "utf8"),
+    readText: (p4) => fs23.readFile(p4, "utf8"),
     lookupUser: (name) => lookupUser(name),
     probe,
     which: (command5) => which(command5, c5.env["PATH"]),
@@ -154936,7 +154975,7 @@ import { dirname as dirname20, join as join34 } from "node:path";
 
 // src/codexwake.ts
 import { createConnection as createConnection4 } from "node:net";
-import { promises as fs23 } from "node:fs";
+import { promises as fs24 } from "node:fs";
 import { basename as basename10, join as join33 } from "node:path";
 var POLL_MS2 = 15e3;
 var REQUEST_MS = 1e4;
@@ -155185,7 +155224,7 @@ function resetBackoff(o3, why) {
 }
 async function killSwitch(home2) {
   const file2 = join33(home2, KILL_FILE);
-  return await fs23.stat(file2).then(() => true, () => false) ? `${file2} exists (the kill switch)` : void 0;
+  return await fs24.stat(file2).then(() => true, () => false) ? `${file2} exists (the kill switch)` : void 0;
 }
 async function halted(o3) {
   if (o3.signal.aborted) return STOPPED2;
@@ -155196,7 +155235,7 @@ var STOPPED2 = "the waker stopped before the turn started";
 async function check4(o3) {
   const killed = await killSwitch(o3.home);
   if (killed !== void 0) return { why: killed };
-  const privacy = privacyProblems(await fs23.readFile(o3.codexConfig, "utf8").catch(() => void 0));
+  const privacy = privacyProblems(await fs24.readFile(o3.codexConfig, "utf8").catch(() => void 0));
   if (privacy.length > 0) return { why: `${o3.codexConfig} does not set ${privacy.join(", ")} (docs/peers.md, waking the Codex panel)` };
   const meshId = basename10(o3.mesh.dir);
   if (!isMeshId(meshId)) return { why: `the mesh directory ${JSON.stringify(meshId)} is not named by a mesh id` };
@@ -155284,27 +155323,27 @@ function aborted3(signal2) {
 var VALUE_OPTIONS = /* @__PURE__ */ new Set(["-c", "--config", "-p", "--profile", "-C", "--cd", "-m", "--model", "--listen"]);
 var NOT_SERVER = /* @__PURE__ */ new Set(["daemon", "proxy", "generate-ts", "generate-json-schema", "generate-internal-json-schema", "help"]);
 function isStdioServer(args) {
-  const words = [];
+  const words2 = [];
   let listen = false;
   for (let i6 = 0; i6 < args.length; i6++) {
     const a5 = args[i6];
     const flagName2 = a5.split("=")[0];
     if (flagName2 === "--listen") listen = true;
     if (VALUE_OPTIONS.has(a5)) i6++;
-    else if (!a5.startsWith("-")) words.push(a5);
+    else if (!a5.startsWith("-")) words2.push(a5);
   }
-  return !listen && words[0] === "app-server" && !NOT_SERVER.has(words[1] ?? "");
+  return !listen && words2[0] === "app-server" && !NOT_SERVER.has(words2[1] ?? "");
 }
 function extensionVersion(dir) {
   return /^openai\.chatgpt-(\d+(?:\.\d+)*)(?:-|$)/.exec(dir)?.[1];
 }
 async function newestCodex(extensions, exe = "codex") {
-  const dirs = (await fs23.readdir(extensions).catch(() => [])).map((d6) => ({ d: d6, v: extensionVersion(d6) })).filter((x2) => x2.v !== void 0).sort((a5, b6) => b6.v.localeCompare(a5.v, "en", { numeric: true }));
+  const dirs = (await fs24.readdir(extensions).catch(() => [])).map((d6) => ({ d: d6, v: extensionVersion(d6) })).filter((x2) => x2.v !== void 0).sort((a5, b6) => b6.v.localeCompare(a5.v, "en", { numeric: true }));
   for (const { d: d6 } of dirs) {
     const bin = join33(extensions, d6, "bin");
-    for (const plat of (await fs23.readdir(bin).catch(() => [])).sort()) {
+    for (const plat of (await fs24.readdir(bin).catch(() => [])).sort()) {
       const file2 = join33(bin, plat, exe);
-      if (await fs23.stat(file2).then((s3) => s3.isFile(), () => false)) return file2;
+      if (await fs24.stat(file2).then((s3) => s3.isFile(), () => false)) return file2;
     }
   }
   return void 0;
@@ -156240,7 +156279,7 @@ var Hosted = class {
 };
 
 // src/crash.ts
-import { promises as fs24 } from "node:fs";
+import { promises as fs25 } from "node:fs";
 
 // ../../node_modules/@sentry/conventions/dist/attributes.mjs
 var yb = "sentry.exclusive_time";
@@ -159606,7 +159645,7 @@ var REPORT_TIMEOUT_MS = 3e3;
 async function readConsent(path2) {
   let text2;
   try {
-    const handle = await fs24.open(path2, "r");
+    const handle = await fs25.open(path2, "r");
     try {
       const buf2 = Buffer.alloc(CONSENT_MAX_BYTES + 1);
       const { bytesRead } = await handle.read(buf2, 0, buf2.length, 0);
@@ -161249,10 +161288,10 @@ function ipv6Words(text2) {
   if (halves.length > 2) return void 0;
   const groups = halves.map((h6) => h6 === "" ? [] : h6.split(":"));
   if (!groups.every((g5) => g5.every((x2) => HEXTET.test(x2)))) return void 0;
-  const words = groups.map((g5) => g5.map((x2) => parseInt(x2, 16)));
-  if (words.length === 1) return words[0].length === 8 ? words[0] : void 0;
-  const missing = 8 - words[0].length - words[1].length;
-  return missing < 1 ? void 0 : [...words[0], ...Array(missing).fill(0), ...words[1]];
+  const words2 = groups.map((g5) => g5.map((x2) => parseInt(x2, 16)));
+  if (words2.length === 1) return words2[0].length === 8 ? words2[0] : void 0;
+  const missing = 8 - words2[0].length - words2[1].length;
+  return missing < 1 ? void 0 : [...words2[0], ...Array(missing).fill(0), ...words2[1]];
 }
 function sourceBucket(address) {
   const bare = address.toLowerCase().replace(/^\[(.*)\]$/, "$1");
@@ -162520,9 +162559,9 @@ TLS pin (SPKI SHA-256, for the invite): ${tls3.pin}`);
 }
 
 // src/selftest.ts
-import { promises as fs25 } from "node:fs";
+import { promises as fs26 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { isAbsolute as isAbsolute9, join as join35, relative as relative4, resolve as resolve7, sep as sep2 } from "node:path";
+import { isAbsolute as isAbsolute9, join as join35, relative as relative4, resolve as resolve7, sep as sep3 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 import { PassThrough as PassThrough4 } from "node:stream";
 var SandboxError = class extends Error {
@@ -162562,7 +162601,7 @@ function scriptedTerm(spec) {
 var said3 = (t2) => [...t2.out, ...t2.err].join("\n");
 function inside2(root5, path2) {
   const rel = relative4(root5, path2);
-  return rel !== ".." && !rel.startsWith(`..${sep2}`) && !isAbsolute9(rel);
+  return rel !== ".." && !rel.startsWith(`..${sep3}`) && !isAbsolute9(rel);
 }
 function onLoopback(url2) {
   let u;
@@ -162574,12 +162613,12 @@ function onLoopback(url2) {
   return u.protocol === "ws:" && u.hostname === "127.0.0.1";
 }
 async function noLinks(root5, path2) {
-  if (await fs25.realpath(root5) !== root5) throw new SandboxError(`the sandbox ${root5} is reached through a symbolic link`);
+  if (await fs26.realpath(root5) !== root5) throw new SandboxError(`the sandbox ${root5} is reached through a symbolic link`);
   if (!inside2(root5, path2)) throw new SandboxError(`${path2} is outside the sandbox ${root5}`);
   let at = root5;
-  for (const part of relative4(root5, path2).split(sep2).filter((p4) => p4 !== "")) {
+  for (const part of relative4(root5, path2).split(sep3).filter((p4) => p4 !== "")) {
     at = join35(at, part);
-    const st = await fs25.lstat(at).catch(() => void 0);
+    const st = await fs26.lstat(at).catch(() => void 0);
     if (st === void 0) return;
     if (st.isSymbolicLink()) throw new SandboxError(`${at} is a symbolic link`);
   }
@@ -162598,10 +162637,10 @@ function sandboxFetch(base2, real) {
 }
 var SANDBOX_MARK = ".wim-test-sandbox";
 var STALE_MS = 24 * 36e5;
-var SWEEP_OPS = { lstat: fs25.lstat, rm: fs25.rm, uid: process.getuid?.() };
+var SWEEP_OPS = { lstat: fs26.lstat, rm: fs26.rm, uid: process.getuid?.() };
 async function sweepStale(base2, now, ops = SWEEP_OPS) {
   const removed = [];
-  for (const name of await fs25.readdir(base2).catch(() => [])) {
+  for (const name of await fs26.readdir(base2).catch(() => [])) {
     if (!name.startsWith("wim-test-")) continue;
     const dir = join35(base2, name);
     const st = await ops.lstat(dir).catch(() => void 0);
@@ -162616,7 +162655,7 @@ var SIGNER_DEVICE = "sig";
 var SHORT_TMP = "/tmp";
 async function runBase(base2, platform2, fallback2 = SHORT_TMP) {
   const fits = async (dir) => {
-    const sock = agentEndpointFor(agentDir(join35(await fs25.realpath(dir), "wim-test-XXXXXX", SIGNER_DEVICE)), platform2, "");
+    const sock = agentEndpointFor(agentDir(join35(await fs26.realpath(dir), "wim-test-XXXXXX", SIGNER_DEVICE)), platform2, "");
     return endpointProblem(sock, platform2) === void 0;
   };
   if (await fits(base2)) return base2;
@@ -162637,15 +162676,15 @@ var Sandbox = class _Sandbox {
    * writes there.
    */
   static async open(base2, real) {
-    const at = await fs25.realpath(base2);
+    const at = await fs26.realpath(base2);
     for (const r6 of real) {
-      const resolved2 = await fs25.realpath(r6).catch(() => resolve7(r6));
+      const resolved2 = await fs26.realpath(r6).catch(() => resolve7(r6));
       if (inside2(resolved2, at)) throw new SandboxError(`the temporary directory ${at} is inside this device's state ${resolved2}: set TMPDIR to another directory`);
     }
     await sweepStale(at, Date.now());
-    const root5 = await fs25.mkdtemp(join35(at, "wim-test-"));
-    await fs25.writeFile(join35(root5, SANDBOX_MARK), "", { flag: "wx", mode: 384 }).catch(async (error64) => {
-      await fs25.rm(root5, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    const root5 = await fs26.mkdtemp(join35(at, "wim-test-"));
+    await fs26.writeFile(join35(root5, SANDBOX_MARK), "", { flag: "wx", mode: 384 }).catch(async (error64) => {
+      await fs26.rm(root5, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       throw error64;
     });
     return new _Sandbox(root5);
@@ -162667,7 +162706,7 @@ var Sandbox = class _Sandbox {
   async device(name) {
     const dir = join35(this.root, name);
     await noLinks(this.root, dir);
-    await fs25.mkdir(dir, { mode: 448 }).catch((error64) => {
+    await fs26.mkdir(dir, { mode: 448 }).catch((error64) => {
       throw new SandboxError(`refusing the state directory ${dir}: ${error64.message}`);
     });
     this.dirs.set(name, dir);
@@ -162676,7 +162715,7 @@ var Sandbox = class _Sandbox {
   /** A device's state directory that the run never makes (a device not set up). Refused when anything is there. */
   async absent(name) {
     const dir = join35(this.root, name);
-    if (await fs25.lstat(dir).then(() => true, () => false)) throw new SandboxError(`refusing the state directory ${dir}: it already exists`);
+    if (await fs26.lstat(dir).then(() => true, () => false)) throw new SandboxError(`refusing the state directory ${dir}: it already exists`);
     this.dirs.set(name, dir);
     return dir;
   }
@@ -162687,7 +162726,7 @@ var Sandbox = class _Sandbox {
   }
   /** Removes everything the run made. */
   async remove() {
-    await fs25.rm(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await fs26.rm(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 };
 var NotOffered = class extends Error {
@@ -163190,11 +163229,11 @@ function sandboxSteps(run2) {
         await a5.send("#qa", "to the room");
         await arrived(b6, "to the room");
         const dir = join35(run2.box.root, "files");
-        await fs25.mkdir(dir);
-        await fs25.writeFile(join35(dir, "hello.txt"), "a small file");
+        await fs26.mkdir(dir);
+        await fs26.writeFile(join35(dir, "hello.txt"), "a small file");
         await a5.sendFile("qa-b@test-b", join35(dir, "hello.txt"));
         const saved = grab((await arrived(b6, "hello.txt")).rendered, /saved to (\S+)/, "saved file");
-        need(inside2(run2.box.root, saved) && await fs25.readFile(saved, "utf8") === "a small file", "the file did not arrive intact in the sandbox");
+        need(inside2(run2.box.root, saved) && await fs26.readFile(saved, "utf8") === "a small file", "the file did not arrive intact in the sandbox");
         need((await a5.acquireLease("qa", 6e4, false)).status === "granted", "the lease was not granted");
         need((await b6.acquireLease("qa", 6e4, false)).status === "held", "a held lease was granted twice");
         await a5.releaseLease("qa");
@@ -164568,10 +164607,10 @@ function waitedEnough(got, wanted, until, signal2) {
   return wanted.every((to) => isFinal(got.get(to))) || Date.now() > until || signal2.aborted;
 }
 async function send2(ctx) {
-  const [to, ...words] = ctx.args.positional;
-  if (to === void 0 || words.length === 0) throw new SetupError("usage: wim send <to> <text...>");
+  const [to, ...words2] = ctx.args.positional;
+  if (to === void 0 || words2.length === 0) throw new SetupError("usage: wim send <to> <text...>");
   const name = nameFor(ctx, "cli");
-  const text2 = words.join(" ");
+  const text2 = words2.join(" ");
   if (ctx.args.flags.get("wait") === true) throw new SetupError("--wait needs a value: a duration such as 30s");
   const waitText = flag2(ctx.args, "wait");
   const waitMs = waitText === void 0 ? void 0 : parseDuration2(waitText);
@@ -165334,7 +165373,7 @@ async function hosted(ctx) {
 }
 async function readConfig3(path2) {
   if (path2 === void 0) throw new SetupError("a config file path is required");
-  const parsed2 = parseJson(await fs26.readFile(path2, "utf8"));
+  const parsed2 = parseJson(await fs27.readFile(path2, "utf8"));
   if (!parsed2.ok) throw new SetupError(`${path2}: not valid JSON (${parsed2.reason})`);
   return parsed2.value;
 }
@@ -165479,7 +165518,7 @@ async function nightWatchCommand(ctx) {
       now: ctx.io.now,
       sleep: abortableSleep(ctx.io.signal),
       run: ctx.io.programs?.run ?? NO_PROGRAMS,
-      readFile: (path2) => fs26.readFile(pathResolve(ctx.io.cwd, path2), "utf8"),
+      readFile: (path2) => fs27.readFile(pathResolve(ctx.io.cwd, path2), "utf8"),
       signal: ctx.io.signal,
       absolute: (path2) => pathResolve(ctx.io.cwd, path2),
       notPerson: () => cannotConfirm(ctx.env, ctx.io),
