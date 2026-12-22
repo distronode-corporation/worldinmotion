@@ -61,7 +61,7 @@ const Status = z.enum(RESULT_STATUSES);
 const PUBLIC = {
   peers: {
     description:
-      "List the other mesh sessions: address, kind, status, rooms, one per line. The first line names this session, which the list leaves out. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
+      "List the other mesh sessions: address, kind, status, rooms, one per line. The first line names this session, which the list leaves out. Status standby: it connects every few seconds, so a message is queued and taken at its next check. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
     input: z.object({ all: z.boolean().optional(), probe: z.boolean().optional(), timeout_s: z.number().int().min(PROBE.minS).max(PROBE.mcpMaxS).optional() }),
   },
   send: {

@@ -845,6 +845,15 @@ How it fits together:
   The eighth refusal in a row, once the wait reached 15 minutes, trips a breaker: what waits then
   is not tried again until newer mail arrives for the session or the waker restarts. The log
   says when it trips and when it resets.
+- **Peers see it on standby.** The session is connected for about a second in every 15, so the relay
+  says `offline` nearly always. Its peer card says that it checks in every 15 seconds, and
+  `wim peers`, the `peers` tool and VS Code then list it as `standby` between checks (a blue dot in
+  VS Code, green while it is connected). While a turn the waker started runs, it is `busy`. A
+  message sent to it meanwhile is `queued`, with a note that it is taken at the next check. When the
+  checks stop (the waker is stopped or killed, the kill switch is on, no chat is idle, the panel is
+  closed, or the computer sleeps), it is listed as offline within 45 seconds. A peer needs this
+  version of wim to see it, and an older one lists it as offline between checks, as before. With `share_cards` set to
+  `false` the card says nothing, so the session is never on standby.
 - **Codex does the reading.** The woken turn runs `wim inbox` and `wim send` in Codex's own shell,
   so `wim` must be on the PATH that shell gets, and Codex's sandbox must let it reach the relay.
 
@@ -904,7 +913,8 @@ service manager of your own.
 
 - **Pause every wake:** `touch "<wim state directory>/codex-panel-wake.off"` (the state directory
   `wim doctor` names first); remove the file to resume. The waker looks for it last just before
-  it asks Codex for a turn, so a turn already asked for when the file appears still runs.
+  it asks Codex for a turn, so a turn already asked for when the file appears still runs. It opens
+  the session no more either, so peers list it as offline within 45 seconds.
 - **Remove it:** delete the `chatgpt.cliExecutable` line and reload the window (the panel starts
   its own app-server again); then `launchctl bootout gui/$(id -u)/dev.worldinmotion.codex-panel-wake`
   and the same for `dev.worldinmotion.codex-panel-appserver`, and delete both plists and the
@@ -915,8 +925,12 @@ service manager of your own.
 - While the setting is on, every window of that profile shares one app-server, which keeps
   running when VS Code quits.
 - A woken turn runs with the panel's own permissions and sandbox, like a turn you start.
-- A check opens the session for a moment. A `wim inbox` that Codex runs in that moment says the
-  session is busy (exit 3); running it again works.
+- A check opens the session for a moment, also while a turn the waker started runs. A `wim inbox`
+  that Codex runs in that moment waits for it to end, at most 5 seconds; one that takes longer says
+  the session is busy (exit 3), and running it again works.
+- While a turn that you started runs in Codex, the waker does not check in: after 45 seconds the
+  session is listed as offline until the turn ends.
+- After a woken turn, peers can see the session busy until the next check, up to 15 seconds later.
 - What Codex sends in a woken turn is marked derived (SPEC 6a). A woken turn that did not complete
   while the waker watched leaves the session marked so until the next woken turn completes.
 - The panel's session connects only at a check, so a `notify_when_idle` notice about it can come a

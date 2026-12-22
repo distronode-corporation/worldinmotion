@@ -489,7 +489,8 @@ Forgetting is a hide-list on this device, in `meshes/<mesh>/forgotten.json`:
   than the entry's: the one offline period it was
   forgotten in. A session that reconnects is listed at once, and when it goes offline again it has
   a newer `since`, so it stays listed until the person forgets it again. No clock of this device is
-  compared with the relay's.
+  compared with the relay's. A session on standby (SPEC section 17) counts as online here: it would
+  be listed again at its next check, so forgetting it is refused.
 - **Forgetting a device** forgets each of its sessions the relay lists as offline now (those
   entries carry `device: true`), and works for a device no longer in the roster whose sessions the
   relay still lists. Its online sessions stay listed, and the answer names them. A device in the

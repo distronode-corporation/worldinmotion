@@ -25,7 +25,9 @@ Release Version** on the extension's page in VS Code to follow releases.
 An activity bar container, **worldinmotion**, with five views:
 
 - **Mesh:** each device (this one first, with its inbound policy), then its sessions. A
-  session's icon shows its presence (idle, busy, offline, or paused by the breaker). Its
+  session's icon shows its presence (idle, busy, standby, offline, or paused by the breaker).
+  **Standby** (blue) is a session that connects for a moment every few seconds, such as a Codex
+  panel with the wake: it stays in place between its checks, and takes a message at the next one. Its
   description shows the working directory and branch from its card. Click a session to open
   the thread with it. A device's offline sessions sit under one collapsed **Offline (n)** row,
   and an offline session not seen for more than `worldinmotion.hideOfflineAfterDays` days (7 by

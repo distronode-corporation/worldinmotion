@@ -46,7 +46,8 @@ Tool: `send` with `to` and `text` (and optionally `reply_to`, the id of the mess
 Each recipient gets a status:
 
 - `routed`: handed to a live session; that alone does not confirm it was taken;
-- `queued`: that session is offline, and the relay keeps the message, sealed, for up to 24 hours;
+- `queued`: that session is offline, and the relay keeps the message, sealed, for up to 24 hours
+  (one on `standby` takes it at its next check, and the send says so);
 - `held`: the recipient's loop breaker holds this device's messages for now, or its person has
   not trusted this device yet.
 

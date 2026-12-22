@@ -98679,10 +98679,12 @@ function permitVerdict(d6, r6, approverSignPub, now) {
 
 // ../protocol/src/message.ts
 var textSchema = external_exports.string().refine((s3) => fitsUtf8(s3, LIMITS.textBytes), { message: "text is over 256 KiB" });
+var pollSchema = external_exports.strictObject({ every: external_exports.int().min(1), busy: external_exports.literal(true).optional() });
 var cardSchema = external_exports.strictObject({
   cwd: external_exports.string().max(512).optional(),
   branch: external_exports.string().max(255).optional(),
-  title: external_exports.string().max(120).optional()
+  title: external_exports.string().max(120).optional(),
+  poll: pollSchema.optional()
 });
 var RESULT_STATUSES = ["done", "failed", "declined", "timeout"];
 var PAUSE_RULES = ["peer", "total", "pingpong"];
@@ -98811,7 +98813,7 @@ function planSeal(opts, signPub) {
     throw new RangeError(`sealMessage: text must be a string of at most ${LIMITS.textBytes} UTF-8 bytes`);
   }
   const asked = opts.permit?.state === "ask" ? [opts.permit.input, opts.permit.cwd] : [];
-  const scanned = [opts.text ?? "", ...Object.values(opts.card ?? {}), ...asked].join("\n");
+  const scanned = [opts.text ?? "", ...Object.values(opts.card ?? {}).filter((v) => typeof v === "string"), ...asked].join("\n");
   const secrets = opts.allowSecrets === true && asked.length === 0 ? [] : findSecrets(scanned);
   if (secrets.length > 0) throw new TypeError(`sealMessage: text appears to contain a secret (${secrets.join(", ")})`);
   if (!Array.isArray(opts.recipients) || opts.recipients.length === 0) {
@@ -105692,7 +105694,7 @@ async function cardFor(cwd, full, home2) {
   return { ...resolve2(cwd) === resolve2(home2) ? {} : { cwd: shown3.slice(0, CARD_LIMITS.cwd) }, ...branch === void 0 ? {} : { branch } };
 }
 function sameCard(a5, b6) {
-  return a5 !== void 0 && a5.cwd === b6.cwd && a5.branch === b6.branch && a5.title === b6.title;
+  return a5 !== void 0 && a5.cwd === b6.cwd && a5.branch === b6.branch && a5.title === b6.title && a5.poll?.every === b6.poll?.every && a5.poll?.busy === b6.poll?.busy;
 }
 function cardLabel(card) {
   if (card === void 0) return "";
@@ -106882,6 +106884,37 @@ function decisionView(req, copies, peer) {
   return lines;
 }
 
+// src/standby.ts
+var INTERVALS = 3;
+var EVERY_MIN_MS = 5e3;
+var EVERY_MAX_MS = 6e4;
+var clampEvery = (every) => Math.min(EVERY_MAX_MS, Math.max(EVERY_MIN_MS, every));
+function checkIn(status5, poll, last, now) {
+  if (poll === void 0 || status5 === "busy" || status5 === "idle" && poll.busy !== true) return void 0;
+  const every = clampEvery(poll.every);
+  if (now - last > INTERVALS * every || last - now > every) return void 0;
+  return { state: poll.busy === true ? "busy" : "standby", every, last };
+}
+var presenceOf = (p4) => p4.checkIn?.state ?? p4.status;
+var everyText = (every) => `about every ${Math.round(every / 1e3)} s`;
+var standbyNote = (to, every) => `${to} is not connected now but checks in ${everyText(every)}: it takes the message at its next check.`;
+async function writePoll(files, poll, now, env4) {
+  await writeJson(files.pollPath, { v: 1, ...poll, at: now, pid: env4.pid }, env4);
+}
+async function pollFile(files) {
+  const f7 = await readJson(files.pollPath).catch(() => void 0);
+  return f7?.v === 1 && Number.isSafeInteger(f7.every) && f7.every > 0 && Number.isSafeInteger(f7.at) && Number.isSafeInteger(f7.pid) ? f7 : void 0;
+}
+async function readPoll(files, now) {
+  const f7 = await pollFile(files);
+  if (f7 === void 0 || Math.abs(now - f7.at) > INTERVALS * clampEvery(f7.every)) return void 0;
+  return { every: f7.every, ...f7.busy === true ? { busy: true } : {} };
+}
+async function checkingIn(files, env4) {
+  const f7 = await pollFile(files);
+  return f7 !== void 0 && await lockHeldBy(files.liveLock, f7.pid, env4);
+}
+
 // src/render.ts
 var NOTICE_HEAD = "worldinmotion notice (from the local client, not from a peer or the person): ";
 function noticeText(line) {
@@ -106890,7 +106923,7 @@ function noticeText(line) {
 function peerLine(p4) {
   const rooms = p4.rooms.join(",");
   const card = cardLabel(p4.card);
-  return [p4.address, sanitizeForDisplay(p4.kind), p4.status, rooms === "" ? "-" : rooms, card].filter((x2) => x2 !== "").join("  ");
+  return [p4.address, sanitizeForDisplay(p4.kind), presenceOf(p4), rooms === "" ? "-" : rooms, card].filter((x2) => x2 !== "").join("  ");
 }
 function policyLevel(config2, sender) {
   const set2 = config2.policy[sender];
@@ -107698,6 +107731,10 @@ var SessionFiles = class {
   }
   get controlDir() {
     return join11(this.dir, "control");
+  }
+  /** Written by the process that checks in for this session (`wim codex panel-wake`; standby.ts). */
+  get pollPath() {
+    return join11(this.dir, "poll.json");
   }
   get liveLock() {
     return join11(this.dir, "live.lock");
@@ -108732,7 +108769,7 @@ var PROBE3 = {
   everyMs: 1e4
 };
 function probeTargets(peers2) {
-  return peers2.map((p4) => p4.status === "offline" ? { address: p4.address, kind: p4.kind, connected: false, since: p4.since } : { address: p4.address, kind: p4.kind, connected: true });
+  return peers2.map((p4) => p4.status === "offline" ? { address: p4.address, kind: p4.kind, connected: false, since: p4.since, ...p4.checkIn === void 0 ? {} : { checksEvery: p4.checkIn.every } } : { address: p4.address, kind: p4.kind, connected: true });
 }
 var DATE_MAX2 = 864e13;
 var when = (t2) => t2 <= DATE_MAX2 ? ` since ${new Date(t2).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
@@ -108760,6 +108797,7 @@ function probeRows(targets, asked, self2, waitMs, unkeyed = /* @__PURE__ */ new 
   return targets.map((t2) => {
     const base2 = { address: t2.address, ...t2.kind === void 0 ? {} : { kind: t2.kind }, connected: t2.connected, ...t2.since === void 0 ? {} : { since: t2.since } };
     if (t2.address === self2) return { ...base2, state: "unknown", why: "this session" };
+    if (t2.checksEvery !== void 0) return { ...base2, state: "unknown", why: `checks in ${everyText(t2.checksEvery)}, not connected now (not asked)` };
     if (!t2.connected) return { ...base2, state: "unknown", why: `not connected to the relay${t2.since === void 0 ? "" : when(t2.since)} (not asked)` };
     if (unkeyed.has(t2.address)) return { ...base2, state: "unknown", why: "its device has no current prekey and this device refuses v0.1 boxes (not asked)" };
     const r6 = asked.find((x2) => x2.to === t2.address);
@@ -109625,6 +109663,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
   peers = /* @__PURE__ */ new Map();
   receipts = /* @__PURE__ */ new Map();
   cards = /* @__PURE__ */ new Map();
+  /** How the sessions that say so check in, by the same key as `cards`. */
+  polls = /* @__PURE__ */ new Map();
+  /** By address, the relay's `since` of a peer row and when that was by this device's clock (rowsFrom). */
+  changed = /* @__PURE__ */ new Map();
+  /** This session's own card as the relay stores it, read back after `ready` (keptCard). */
+  echoed;
   seen;
   seqs;
   o;
@@ -109873,6 +109917,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await ensureDir(files.heldDir);
     await ensureDir(files.dismissDir);
     await files.save(state2);
+    if (o3.poll !== void 0) await writePoll(files, o3.poll, now(), o3.env);
     if (o3.sessionKey !== void 0) await keys.remember(o3.sessionKey, state2.sid, state2.resume);
     const session = new _MeshSession(o3, files, state2);
     session.takenOver = claimed !== void 0;
@@ -110137,9 +110182,29 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** Peer rows as this session knows them now (no relay round trip), cards attached as `listPeers` would. */
   knownPeers() {
     return [...this.peers.values()].map((p4) => {
-      const card = this.cards.get(`${this.pairOf(p4.address).split("/")[0]}/${p4.sid}`);
-      return card === void 0 ? p4 : { ...p4, card };
+      const card = this.cards.get(this.cardKey(p4));
+      return { ...p4, ...card === void 0 ? {} : { card }, ...this.checksIn(p4) };
     });
+  }
+  /** Where a peer row's card is kept: its device id and sid. */
+  cardKey(p4) {
+    return `${this.pairOf(p4.address).split("/")[0]}/${p4.sid}`;
+  }
+  /** A row's `checkIn` field, for a session that says it checks in and still does. */
+  checksIn(p4) {
+    const seen = checkIn(p4.status, this.polls.get(this.cardKey(p4)), this.changed.get(p4.address)?.at ?? -Infinity, this.now());
+    return seen === void 0 ? {} : { checkIn: seen };
+  }
+  /**
+   * Notes when each listed row last changed, by this device's clock: `since` is the relay's, and
+   * the last `hello` said how far apart the two are. A row whose `since` is known keeps its time.
+   */
+  rowsFrom(rows) {
+    this.changed = new Map(rows.map((p4) => [p4.address, this.changed.get(p4.address)?.since === p4.since ? this.changed.get(p4.address) : { since: p4.since, at: p4.since - this.relayOffset }]));
+  }
+  /** The same for one row the relay pushed as it changed: that is now, whatever either clock says. */
+  rowChanged(p4) {
+    if (this.changed.get(p4.address)?.since !== p4.since) this.changed.set(p4.address, { since: p4.since, at: this.now() });
   }
   /** Resolves once every frame received so far has been processed. */
   settled() {
@@ -110232,6 +110297,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.checkLeases(link3);
     this.peers.clear();
     for (const p4 of ready.peers) this.peers.set(p4.address, p4);
+    this.changed.clear();
+    this.rowsFrom(ready.peers);
     this.emit("peers");
     this.readLink = ready.features?.includes("read") === true ? link3 : void 0;
     this.sizeLink = ready.features?.includes("blobSize") === true ? link3 : void 0;
@@ -110362,10 +110429,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
       case "peers":
         this.peers.clear();
         for (const p4 of f7.peers) this.peers.set(p4.address, p4);
+        this.rowsFrom(f7.peers);
         this.emit("peers");
         return;
       case "peer":
         if (f7.peer.address !== this.address) this.peers.set(f7.peer.address, f7.peer);
+        this.rowChanged(f7.peer);
         this.emit("peers");
         return;
       case "receipt":
@@ -110436,14 +110505,22 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   takeCard(frame) {
     this.learn(frame.pk);
-    this.cardsOpened = this.cardsOpened.then(() => this.openFresh(frame, true)).then((opened2) => this.annotate(opened2)).catch((e6) => this.log(`wim: peer card not read: ${e6.message}`));
+    const link3 = this.link;
+    this.cardsOpened = this.cardsOpened.then(() => this.openFresh(frame, true)).then((opened2) => this.annotate(opened2, frame, link3)).catch((e6) => this.log(`wim: peer card not read: ${e6.message}`));
   }
-  annotate(opened2) {
+  annotate(opened2, frame, link3) {
     if (!opened2.ok || opened2.value.kind !== "card") return;
     const from = opened2.value.from;
     const key3 = `${from.device}/${from.sid}`;
-    if (Object.keys(opened2.value.card).length === 0) this.cards.delete(key3);
-    else this.cards.set(key3, opened2.value.card);
+    const { poll, ...labels } = opened2.value.card;
+    if (poll === void 0) this.polls.delete(key3);
+    else this.polls.set(key3, poll);
+    if (Object.keys(labels).length === 0) this.cards.delete(key3);
+    else this.cards.set(key3, labels);
+    if (key3 === `${this.device.id}/${this.state.sid}`) {
+      const keyed = Object.entries(frame.boxes).filter(([, box]) => "s" in box).map(([id3]) => id3);
+      this.echoed = { link: link3, card: opened2.value.card, pk: frame.pk?.id, keyed: new Set(keyed) };
+    }
     this.emit("peers");
   }
   async onRosterPush(chain2) {
@@ -111476,7 +111553,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * peers learn the device's prekey (SPEC section 6b). It carries the prekey even in a mesh with
    * v0.1 devices, which drop it (see keysFor).
    */
-  async sendCard(link3, force) {
+  async sendCard(link3, forced) {
+    const shared = this.config.share_cards;
+    const poll = shared !== false ? await readPoll(this.files, this.now()) : void 0;
+    const force = forced && !(poll !== void 0 && await this.keptCard(link3));
     const pk = this.prekeys.current()?.id;
     const before = { pk: this.cardPk, keyed: this.cardKeyed };
     const rotated = pk !== before.pk;
@@ -111485,8 +111565,30 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const keyed = Object.keys(this.keysFor(this.roster.devices.map((d6) => d6.id), true).keys.prekeys);
     const widened = keyed.some((id3) => !before.keyed.has(id3));
     this.cardKeyed = new Set(keyed);
-    const card = this.o.cwd === void 0 || !this.config.share_cards ? {} : await cardFor(this.o.cwd, this.config.share_cards === "full", this.o.userHome ?? homedir2());
+    const labels = this.o.cwd === void 0 || shared === false ? {} : await cardFor(this.o.cwd, shared === "full", this.o.userHome ?? homedir2());
+    const card = { ...labels, ...poll === void 0 ? {} : { poll } };
     this.publishCard(link3, card, await this.cardFrame(force || rotated || widened, card, await this.refusesLegacy()), before);
+  }
+  /**
+   * Whether the relay sent back this session's own card, which then counts as the last one sent. A
+   * session that checks in opens every few seconds, and the relay takes two cards at once and then
+   * one a minute: one sent at every `ready` would leave none for the card that says a turn started.
+   * Bounded, since `stop` waits for the card and the page may never come.
+   */
+  async keptCard(link3) {
+    let timer2;
+    await Promise.race([this.cardsIn.then(() => this.cardsOpened), link3.closed, new Promise((resolve8) => timer2 = setTimeout(resolve8, this.answerMs))]);
+    clearTimeout(timer2);
+    return this.takeEchoed(link3);
+  }
+  /** The part of keptCard after its await, kept synchronous (see publishCard). */
+  takeEchoed(link3) {
+    const s3 = this.echoed;
+    if (s3 === void 0 || s3.link !== link3) return false;
+    this.myCard = s3.card;
+    this.cardPk = s3.pk;
+    this.cardKeyed = s3.keyed;
+    return true;
   }
   /**
    * The card frame to send, or undefined when the card is unchanged and nothing forces it. Not
@@ -112136,7 +112238,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
       if (e6 === void 0) return r6;
       return { to: r6.to, status: "held", relay: r6.status, breaker: breakerOf(e6) };
     });
-    return { ...outcome, results };
+    await this.cardsOpened;
+    const rows = new Map(this.knownPeers().map((p4) => [p4.address, p4.checkIn]));
+    const standby = results.flatMap((r6) => r6.status === "queued" && rows.get(r6.to) !== void 0 ? [{ to: r6.to, every: rows.get(r6.to).every }] : []);
+    return { ...outcome, results, ...standby.length === 0 ? {} : { standby } };
   }
   /**
    * Seals one frame, puts it on the wire and waits for the relay's `sent`. `local` holds the
@@ -112422,12 +112527,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const link3 = await this.ready();
     const answer = await link3.request({ t: "peers" }, (f7) => f7.t === "peers", this.answerMs);
     this.config = await this.o.mesh.loadConfig();
+    await this.cardsOpened;
     return answer.peers.map((p4) => {
       const device = this.pairOf(p4.address).split("/")[0];
       const card = this.cards.get(`${device}/${p4.sid}`);
-      if (card === void 0) return p4;
+      const row2 = { ...p4, ...this.checksIn(p4) };
+      if (card === void 0) return row2;
       const level = policyLevel(this.config, device);
-      return opts.forPane === true || level === "deliver" || level === "deliver-relayed" ? { ...p4, card } : p4;
+      return opts.forPane === true || level === "deliver" || level === "deliver-relayed" ? { ...row2, card } : row2;
     });
   }
   /** How a SendMessage target would be treated (the plugin's `_internal` op `route`). */
@@ -143553,6 +143660,7 @@ function sessionToForget(rows, address, self2) {
   if (address === self2) throw new ClientError(`${shown3} is this session; it cannot forget itself`, "self");
   const row2 = rows.find((p4) => p4.address === address);
   if (row2 === void 0) throw new ClientError(`no session ${shown3} is listed on the mesh`, "not_found");
+  if (row2.checkIn !== void 0) throw new ClientError(`${shown3} checks in ${everyText(row2.checkIn.every)}, so it would be listed again at once; only an offline session can be forgotten`, "online");
   if (row2.status !== "offline") throw new ClientError(`${shown3} is online; only an offline session can be forgotten`, "online");
   return row2;
 }
@@ -143561,7 +143669,8 @@ function deviceToForget(rows, name, roster, self2) {
   const mine3 = rows.filter((p4) => deviceOf3(p4.address) === name);
   const inRoster = roster.includes(name);
   if (!inRoster && mine3.length === 0) throw new ClientError(`no device named ${sanitizeForDisplay(name)} in the roster or among the listed sessions`, "not_found");
-  return { offline: mine3.filter((p4) => p4.status === "offline"), online: mine3.filter((p4) => p4.status !== "offline").map((p4) => p4.address).sort(), inRoster };
+  const offline = (p4) => presenceOf(p4) === "offline";
+  return { offline: mine3.filter(offline), online: mine3.filter((p4) => !offline(p4)).map((p4) => p4.address).sort(), inRoster };
 }
 var FORGET_IS_LOCAL = "This device only: nothing is revoked, and the relay, the roster and other devices see no change.";
 function sessionForgotLines(address) {
@@ -143767,6 +143876,8 @@ async function runEvents(d6) {
     since: p4.since,
     rooms: p4.rooms,
     ...p4.card === void 0 ? {} : { card: p4.card },
+    // Beside `status`, which stays the relay's: withdrawn once the session is overdue (overduePass).
+    ...p4.checkIn === void 0 ? {} : { check_in: p4.checkIn },
     local: p4.address.endsWith(`@${d6.device.name}`)
   });
   const roomsOf = (rows) => {
@@ -143960,6 +144071,15 @@ async function runEvents(d6) {
       }
     }
   }
+  function overduePass() {
+    for (const p4 of shownRows(s3.knownPeers())) {
+      const was = peers2.get(p4.address);
+      if (was === void 0 || p4.checkIn !== void 0 || JSON.parse(was)["check_in"] === void 0) continue;
+      const row2 = sessionRow(p4);
+      peers2.set(p4.address, JSON.stringify(row2));
+      emit("peer", row2);
+    }
+  }
   function diff(kind, rows, key3, last, gone) {
     const next = /* @__PURE__ */ new Map();
     for (const r6 of rows) {
@@ -144048,6 +144168,7 @@ async function runEvents(d6) {
     held2 = next;
   }
   async function poll() {
+    overduePass();
     await follow(false);
     await forgottenPass();
     await heldPass();
@@ -147097,7 +147218,7 @@ var waiting2 = `(default ${WAIT_DEFAULT_S} s, max ${WAIT_MAX_S})`;
 var Status3 = external_exports.enum(RESULT_STATUSES);
 var PUBLIC = {
   peers: {
-    description: "List the other mesh sessions: address, kind, status, rooms, one per line. The first line names this session, which the list leaves out. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
+    description: "List the other mesh sessions: address, kind, status, rooms, one per line. The first line names this session, which the list leaves out. Status standby: it connects every few seconds, so a message is queued and taken at its next check. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
     input: external_exports.object({ all: external_exports.boolean().optional(), probe: external_exports.boolean().optional(), timeout_s: external_exports.number().int().min(PROBE3.minS).max(PROBE3.mcpMaxS).optional() })
   },
   send: {
@@ -147195,10 +147316,12 @@ var watchFields = (w) => w === void 0 ? {} : { watching: w.watching.map((x2) => 
 var sent = (o3, watched) => {
   const held2 = o3.results.flatMap((r6) => r6.status === "held" ? [heldSendLine(r6.to, r6.breaker)] : []);
   const note = prekeyNote(o3);
+  const { standby = [], ...out } = o3;
   return json3({
-    ...o3,
+    ...out,
     ...note === void 0 ? {} : { note },
     ...held2.length === 0 ? {} : { held_note: held2.join(" ") },
+    ...standby.length === 0 ? {} : { standby_note: standby.map((r6) => standbyNote(r6.to, r6.every)).join(" ") },
     ...watchFields(watched)
   });
 };
@@ -147228,7 +147351,8 @@ function peerJson(p4) {
   return {
     address: p4.address,
     kind: p4.kind,
-    status: p4.status,
+    // For display only, so a session between two checks says `standby` here too.
+    status: presenceOf(p4),
     rooms: p4.rooms,
     ...p4.card?.cwd === void 0 ? {} : { cwd: sanitizeForDisplay(p4.card.cwd) },
     ...p4.card?.branch === void 0 ? {} : { branch: sanitizeForDisplay(p4.card.branch) }
@@ -155450,7 +155574,7 @@ async function wakeOn(c5, o3) {
   const thread = pickThread(await loadedRows(c5));
   if (typeof thread !== "string") return thread;
   if (await heldNow(o3.mesh, o3.name, o3.fsEnv)) return { why: `another wim command holds the session ${o3.name} now` };
-  const files = await o3.drain().catch((error64) => `cannot read the session ${o3.name}: ${error64.message}`);
+  const files = await o3.drain(o3.once ? void 0 : POLL).catch((error64) => `cannot read the session ${o3.name}: ${error64.message}`);
   if (typeof files === "string") return { why: files };
   const halt2 = await halted(o3);
   if (halt2 !== void 0) return { why: halt2 };
@@ -155473,6 +155597,8 @@ async function wakeOn(c5, o3) {
     if (method === "turn/completed" && p4?.threadId === thread && (turnId === void 0 || p4.turn?.id === turnId)) done();
   });
   const stop = aborted3(o3.signal);
+  const over = new AbortController();
+  let staying;
   let asked = false;
   try {
     await c5.request("thread/resume", { threadId: thread });
@@ -155485,13 +155611,17 @@ async function wakeOn(c5, o3) {
     const started2 = await c5.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o3.name, basename10(o3.mesh.dir), waiting3.messages, waiting3.notices) }] });
     turnId = typeof started2?.turn?.id === "string" ? started2.turn.id : void 0;
     if (o3.backoff.refusals > 0) resetBackoff(o3, "a turn started");
+    if (!o3.once) staying = stayBusy(o3, over.signal);
     const how = await Promise.race([
       completed.then(() => COMPLETED),
       c5.closed.then(() => "was lost: the connection closed first"),
-      o3.delay(TURN_MS).then(() => `did not complete within ${TURN_MS / 6e4} minutes`),
+      o3.delay(TURN_MS, over.signal).then(() => `did not complete within ${TURN_MS / 6e4} minutes`),
       stop.promise.then(() => "was left running: the waker stopped")
     ]);
+    over.abort();
     if (how === COMPLETED) await markIdle(files, o3.now(), o3.fsEnv).catch(ignore4);
+    await staying;
+    if (staying !== void 0) await writePoll(files, POLL, o3.now(), o3.fsEnv).catch(ignore4);
     return { woke: `woke thread ${thread} (${waiting3.messages} messages, ${waiting3.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error64) {
     if (!asked || error64 instanceof CodexRpcError) {
@@ -155500,11 +155630,19 @@ async function wakeOn(c5, o3) {
     }
     throw error64;
   } finally {
+    over.abort();
     unsubscribe();
     stop.off();
   }
 }
 var COMPLETED = "completed";
+var POLL = { every: POLL_MS2 };
+async function stayBusy(o3, over) {
+  while (!over.aborted && !o3.signal.aborted) {
+    if (await killSwitch(o3.home) === void 0 && !await heldNow(o3.mesh, o3.name, o3.fsEnv)) await o3.drain({ ...POLL, busy: true }).catch(ignore4);
+    await o3.delay(POLL_MS2, over);
+  }
+}
 function aborted3(signal2) {
   let resolve8;
   const promise2 = new Promise((r6) => resolve8 = r6);
@@ -155665,10 +155803,10 @@ async function codexCommand(d6) {
     fsEnv: d6.fsEnv,
     home: d6.wimHome,
     codexConfig: join35(codexHome2(d6), "config.toml"),
-    drain: () => d6.drain(name),
+    drain: (poll) => d6.drain(name, poll),
     connect: d6.connect ?? ((s3) => connectCodex(s3, d6.version)),
     now: d6.now,
-    delay: (ms) => wait(ms, d6.signal),
+    delay: (ms, until) => wait(ms, until === void 0 ? d6.signal : AbortSignal.any([d6.signal, until])),
     signal: d6.signal,
     out: d6.out,
     debug: d6.env["WIM_DEBUG"] === "1",
@@ -163774,7 +163912,7 @@ var Ctx = class {
   async session(name, opts = {}) {
     const base2 = await this.sessionOptions(name, "cli", false, opts.mesh);
     if (opts.agent === true) delete base2.asks;
-    const ephemeral2 = opts.keyed !== false && await liveHolder(base2.mesh, name, this.fsEnv) !== void 0;
+    const ephemeral2 = opts.keyed !== false && await busyHolder(base2.mesh, name, this.fsEnv) !== void 0;
     const keyed = opts.keyed !== false && !ephemeral2;
     if (keyed) await adoptByName(base2.mesh, name, this.fsEnv, this.io.now);
     let last;
@@ -163782,6 +163920,8 @@ var Ctx = class {
       ...base2,
       ...opts.card === true ? {} : { cwd: void 0 },
       ...opts.handover === true ? { handover: true } : {},
+      // A throwaway session is not the one that checks in.
+      ...opts.poll === void 0 || ephemeral2 ? {} : { poll: opts.poll },
       log: (line) => {
         if (/^wim: (connection|not reconnecting|connecting)/.test(line)) last = line.slice(5);
         base2.log(line);
@@ -163837,6 +163977,15 @@ async function liveHolder(mesh, name, env4, watch2 = false) {
     if (state2?.name === name && state2.kind === "cli" && await (watch2 ? files.takesHandoverElsewhere() : files.isLiveElsewhere())) return files;
   }
   return void 0;
+}
+var CHECK_WAIT_MS = 5e3;
+async function busyHolder(mesh, name, env4) {
+  const until = Date.now() + CHECK_WAIT_MS;
+  for (; ; ) {
+    const holder = await liveHolder(mesh, name, env4);
+    if (holder === void 0 || Date.now() > until || !await checkingIn(holder, env4)) return holder;
+    await new Promise((r6) => setTimeout(r6, 50));
+  }
 }
 async function refuseHeldName(s3, name) {
   const wanted = `${name}@${s3.address.slice(s3.address.indexOf("@") + 1)}`;
@@ -164013,8 +164162,8 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
           flags: args.flags,
           name: () => nameFor(ctx, DEFAULT_NAME),
           mesh: async () => (await ctx.mesh()).files,
-          drain: async (name) => {
-            const s3 = await ctx.session(name, { agent: true });
+          drain: async (name, poll) => {
+            const s3 = await ctx.session(name, { agent: true, ...poll === void 0 ? {} : { poll } });
             try {
               await s3.listPeers();
               await s3.settled();
@@ -164850,6 +164999,8 @@ async function send2(ctx) {
       const meaning = SENT_MEANING[r6.status];
       ctx.io.out(`${r6.to}: ${r6.status}${meaning === void 0 ? "" : ` (${meaning})`}${hint === void 0 ? "" : ` (did you mean ${hint}?)`}`);
       if (r6.status === "held") ctx.io.out(`  ${heldSendLine(r6.to, r6.breaker)}`);
+      const checks = out.standby?.find((x2) => x2.to === r6.to);
+      if (checks !== void 0) ctx.io.out(`  ${standbyNote(checks.to, checks.every)}`);
       if (r6.status === "queued") {
         const device = r6.to.slice(r6.to.indexOf("@") + 1);
         const tabs = (out.claude ?? []).filter((a5) => a5 !== r6.to && a5.endsWith(`@${device}`));
@@ -165115,7 +165266,7 @@ async function inbox(ctx) {
     ctx.io.out(`A \`wim watch\` is reading as ${name} on this device: its output shows what arrives.`);
     return 0;
   }
-  if (await liveHolder(files, name, ctx.fsEnv) !== void 0) {
+  if (await busyHolder(files, name, ctx.fsEnv) !== void 0) {
     ctx.io.out(`${busyName(name)}.`);
     return 3;
   }

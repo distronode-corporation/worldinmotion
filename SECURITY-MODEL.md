@@ -1995,7 +1995,15 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   the relay hands over its queue, as `wim inbox` does, but it opens it as one an agent reads: it
   does not say the reader asks before it acts, so a task from another device is held for the person
   (section 7.2), as it is when Codex's own `wim inbox` takes it. It opens nothing while another
-  process holds the session, while no chat is idle, or while a turn runs in Codex.
+  process holds the session, while no chat is idle, or while a turn runs in Codex that it did not
+  start. While a turn it started runs, it opens the session every 15 seconds in the same way and
+  starts nothing: this only keeps the session listed as busy, and what arrives waits for the turn's
+  end. The kill switch stops these checks too.
+- **Standby is a label.** The session's card says that it checks in every 15 seconds, and whether a
+  turn runs (SPEC section 17). A mesh member can put any interval in its own card, so a client holds
+  it to between 5 and 60 seconds: a false claim keeps a session listed as reachable for 3 minutes at
+  most after it went, and changes no delivery, policy or permission. A relay can already lie about
+  who is connected (presence), and gains nothing here: it cannot read or write the card.
 - **Every woken turn is a mesh turn.** The session's presence is written `busy-mesh` before the
   turn is asked for (announce), so what Codex sends with `wim send --as <name>` in it is derived
   (SPEC 6a). The waker writes the turn mark when the turn completes, or when the server refused it.
