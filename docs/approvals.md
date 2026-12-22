@@ -150,7 +150,9 @@ again. If a computer is lost or you no longer trust it, take it out of the mesh:
 - `agent/approvals.log` says the device "is called" something else: the list of devices on that
   computer was changed. If you know the new name, `wim approvals accept` it.
 - "this computer's copy of the mesh's roster cannot be trusted": a file under `rosters` or `mesh.json`
-  in the state directory was changed or removed. Put both back as they were, from a backup.
+  in the state directory was changed or removed. Put both back as they were, from a backup. When it
+  says "does not follow from roster", they are older than your choice, or not the ones you made it with: once
+  `wim devices` shows the devices you know, `wim approvals accept` (or `use`) the device again.
 - The login item writes what goes wrong to `agent/approvals.log` in the state directory.
 - "could not ask for the passphrase" in that file: `wim approvals passphrase` is on, and no window for
   it can open. The prompt at the other computer is still there.

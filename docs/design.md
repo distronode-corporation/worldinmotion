@@ -74,7 +74,8 @@ $WIM_HOME/
                                key file's data key (`sealed`), which only the signer opens
     approvals.json             who answers this device's Claude Code permission prompts and whose it
                                answers (`wim approvals`): `{ v: 1, records: [{ v: 1, device, mesh, role:
-                               "approver" | "asker", on, peer: { id, name }, at, n, sig }] }`, each record
+                               "approver" | "asker", on, peer: { id, name }, roster: { seq, hash }, at, n,
+                               sig }] }` (`roster`: the one the choice was made with), each record
                                signed by this device's key over `wim-agent/2 approvals\n` and its
                                canonical JSON; the newest record about a device counts, `on: false`
                                ends its choice, and one that does not verify counts for nothing

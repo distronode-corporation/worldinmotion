@@ -8,7 +8,7 @@
 // or CI), a native dialog (--ask-gui) or the OS keyring (--keyring); none of those three is taken
 // from a command an agent runs unless the person says so (--allow-agent-passphrase).
 
-import { b64u, encodeKeys, prekeySchema, randomBytes, sanitizeForDisplay, type DeviceRecord, type Prekey } from "@worldinmotion/protocol";
+import { b64u, encodeKeys, prekeySchema, randomBytes, rosterRef, sanitizeForDisplay, type Prekey, type Roster, type RosterRef } from "@worldinmotion/protocol";
 import { spawn as nodeSpawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { join } from "node:path";
@@ -230,8 +230,8 @@ async function runSigner(ctx: AgentCtx, passphrase: string, ready: (line: string
   const log = new AgentLog(agentLogPath(root));
   const mine = desk(ctx, file.id);
   const signer = new Signer({ file, unlocked, now: ctx.io.now, pid: ctx.io.pid, log: (e) => log.write(e), desk: mine });
-  // The rosters as they are now, before any program changes them behind this signer's back.
-  void Promise.allSettled([(async () => Promise.allSettled((await ctx.home.meshIds()).map((mesh) => mine.device(mesh, file.name))))()]);
+  // The rosters as they are now, before it says it runs: what a program changes after that is noticed.
+  await Promise.allSettled([(async () => Promise.allSettled((await ctx.home.meshIds()).map((mesh) => mine.device(mesh, file.name))))()]);
   let bound: { server: AgentServer; at: string };
   try {
     await ensureDir(agentDir(root));
@@ -289,17 +289,18 @@ export function desk(ctx: AgentCtx, id: string): Desk {
   };
   const rules: Desk["rules"] = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).ciRulesPath);
   const rosters = new VerifiedRosters((mesh) => new MeshFiles(ctx.home.meshDir(mesh), fsEnv), id);
-  const devices = async (mesh: string): Promise<DeviceRecord[]> => {
+  const newest = async (mesh: string, since?: RosterRef): Promise<Roster> => {
     try {
-      return (await rosters.current(mesh)).devices;
+      return await rosters.current(mesh, since);
     } catch (error) {
       throw new AgentError("refused", `this computer's copy of the mesh's roster cannot be trusted (${sanitizeForDisplay((error as Error).message)}): nothing was signed`);
     }
   };
-  const device: Desk["device"] = async (mesh, name) => (await devices(mesh)).find((d) => d.name === name)?.id;
+  const device: Desk["device"] = async (mesh, name) => (await newest(mesh)).devices.find((d) => d.name === name)?.id;
+  const roster: Desk["roster"] = async (mesh) => rosterRef(await newest(mesh));
   const approvals: Desk["approvals"] = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).approvalsPath);
   const permits: Omit<PermitDesk, "choose"> = {
-    member: async (mesh, id) => (await devices(mesh)).find((d) => d.id === id)?.name,
+    member: async (mesh, id, since) => (await newest(mesh, since)).devices.find((d) => d.id === id)?.name,
   };
   // The signer writes its key file anew only over the very one it opened.
   const save = async (next: SealedKeyFile, was: SealedKeyFile): Promise<void> => {
@@ -315,6 +316,7 @@ export function desk(ctx: AgentCtx, id: string): Desk {
       read,
       rules,
       device,
+      roster,
       approvals,
       confirm: {
         cannot: `${agent} was set where this signer started, so it runs in an agent's environment and cannot tell you from the agent: a decision on held messages needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`,
@@ -354,6 +356,7 @@ export function desk(ctx: AgentCtx, id: string): Desk {
       read,
       rules,
       device,
+      roster,
       approvals,
       confirm: async (lines, gone) => {
         const text = await typed(lines, question, CONFIRM_SECONDS * 1000, gone);
@@ -384,11 +387,12 @@ export function desk(ctx: AgentCtx, id: string): Desk {
     };
   }
   const p = ctx.io.programs;
-  if (p === undefined) return { read, rules, device, approvals, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
+  if (p === undefined) return { read, rules, device, roster, approvals, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
   return {
     read,
     rules,
     device,
+    roster,
     approvals,
     confirm: async (lines, gone, what) => {
       await guard(false);

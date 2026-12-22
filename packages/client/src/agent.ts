@@ -31,6 +31,7 @@ import {
   type Opened,
   type PermitRequest,
   type Prekey,
+  type RosterRef,
   type SignType,
 } from "@worldinmotion/protocol";
 import { createPrivateKey, sign as edSign, type KeyObject } from "node:crypto";
@@ -212,6 +213,8 @@ export type Desk = {
   rules: (mesh: string) => Promise<string | undefined>;
   /** The id of the roster's device named `name` in `mesh`, or undefined when there is none. */
   device: (mesh: string, name: string) => Promise<string | undefined>;
+  /** The roster `device` looks in: the newest of `mesh` this signer verified. */
+  roster: (mesh: string) => Promise<RosterRef>;
   /** The text of the mesh's `approvals.json`, undefined when there is none. */
   approvals: (mesh: string) => Promise<string | undefined>;
   /** `what`: a `setting` (who approves) says so in its title, a decision on held messages has none of its own. */
@@ -222,8 +225,8 @@ export type Desk = {
 
 /** How the signer takes other devices' tool calls: the roster, read by the signer itself, and the dialog. */
 export type PermitDesk = {
-  /** The name of the roster's device `id` in `mesh`, or undefined when it is not (or no longer) one. */
-  member: (mesh: string, id: string) => Promise<string | undefined>;
+  /** The name of the roster's device `id` in `mesh`, or undefined when it is not (or no longer) one. Throws when that roster does not follow from `since`. */
+  member: (mesh: string, id: string, since: RosterRef) => Promise<string | undefined>;
   /** Puts one tool call to the person for at most `ms`; anything but a clear yes or no is `later`. */
   choose: (lines: string[], ms: number, gone?: AbortSignal) => Promise<PermitChoice>;
   /** Without it, the passphrase cannot be asked for here, and nothing that needs it is done. */
@@ -676,6 +679,7 @@ export class Signer {
   private async enrol(req: z.infer<typeof ARGS.decide>, role: ApprovalRole, desk: Desk, gone: AbortSignal | undefined): Promise<Record<string, unknown>> {
     if (req.peer === undefined) throw new AgentError("bad_request", `decide: an ${role} names its device`);
     const id = await desk.device(req.mesh, req.peer);
+    const roster = await desk.roster(req.mesh);
     const name = sanitizeForDisplay(req.peer);
     if (id === undefined) throw new AgentError("refused", `no device named ${name} is in this mesh's roster: nothing was signed`);
     if (id === this.file.id) throw new AgentError("refused", "a device does not approve its own tool calls through the mesh: name another one");
@@ -689,7 +693,7 @@ export class Signer {
       `mesh ${req.mesh}`,
     ];
     const signKey = await this.ask(desk, lines, gone, "setting");
-    return { approval: await this.signChoice(desk, { mesh: req.mesh, role, on: true, peer: { id, name: req.peer } }, signKey) };
+    return { approval: await this.signChoice(desk, { mesh: req.mesh, role, on: true, peer: { id, name: req.peer }, roster }, signKey) };
   }
 
   /**
@@ -710,7 +714,7 @@ export class Signer {
   }
 
   /** Signs one line of `approvals.json`, later than every line about the same slot, whatever the clock says. */
-  private async signChoice(desk: Desk, c: Pick<ApprovalRecord, "mesh" | "role" | "on" | "peer">, signKey: KeyObject): Promise<ApprovalRecord> {
+  private async signChoice(desk: Desk, c: Pick<ApprovalRecord, "mesh" | "role" | "on" | "peer" | "roster">, signKey: KeyObject): Promise<ApprovalRecord> {
     await this.choices(desk, c.mesh);
     if (this.locked) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
     const slot = `${c.mesh} ${slotOf(c)}`;
@@ -740,7 +744,7 @@ export class Signer {
     const was = desk === undefined ? undefined : (await this.choices(desk, req.mesh)).find((r) => r.on && r.role === req.role && r.peer.id === req.id);
     const signKey = this.signKey;
     if (desk === undefined || was === undefined || signKey === undefined) throw new AgentError("refused", "no such choice counts here: nothing was signed");
-    return { approval: await this.signChoice(desk, { mesh: req.mesh, role: req.role, on: false, peer: was.peer }, signKey) };
+    return { approval: await this.signChoice(desk, { mesh: req.mesh, role: req.role, on: false, peer: was.peer, roster: was.roster }, signKey) };
   }
 
   /**
@@ -752,7 +756,7 @@ export class Signer {
     if (r.expires <= this.o.now()) throw new AgentError("refused", "the request expired: nothing was signed");
     const asker = askersOf(await this.choices(desk, r.mesh)).find((a) => a.peer.id === r.asker);
     if (asker === undefined) throw new AgentError("refused", "you have not accepted tool calls from that device here (`wim approvals accept`)");
-    const name = await permits.member(r.mesh, r.asker);
+    const name = await permits.member(r.mesh, r.asker, asker.roster);
     if (name === undefined) throw new AgentError("refused", "the asking device is not in this mesh's roster");
     // No device is ever renamed (SPEC section 4), so a program changed the roster on this computer.
     if (name !== asker.peer.name) {

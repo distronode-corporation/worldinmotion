@@ -262,6 +262,15 @@ describe("how a call is shown", () => {
     expect(shown(bash("a", { n: ["\t"] })).join("\n")).not.toContain("stands for a tab");
   });
 
+  it("counts letters of other scripts by the widest of them, so a line of those does not wrap either", () => {
+    // Measured in digits: a letter of each kind of script at its widest in a common font.
+    for (const [c, digits] of [["\u4e00", 1.88], ["\u304b", 1.8], ["\uac00", 1.8], ["\u01c4", 2.56], ["\u052a", 2.52], ["\u1faa", 2.41], ["\u2031", 3.12], ["\u20e2", 3.17], ["\u{1f634}", 2.88], ["\u3299", 2.24], ["\u0bf5", 4], ["\u0d78", 3.92], ["\u102a", 4.41], ["\ufd6e", 4.18], ["\u{11310}", 4.98]] as const) {
+      const lines = shown(bash(c.repeat(40))).filter((l) => l.includes(c));
+      expect(lines.length, c).toBeGreaterThan(1);
+      for (const l of lines) expect([...l.slice(4)].length * digits, c).toBeLessThanOrEqual(VIEW.width);
+    }
+  });
+
   it("counts the widest letters of a dialog's font, so a line of them does not wrap, and leaves ordinary commands as they are", () => {
     const wide = shown(bash("W".repeat(VIEW.width)));
     const first = wide.find((l) => /^ {2}\| W/.test(l))!;
@@ -292,7 +301,7 @@ describe("the signed choices (approvals.json)", () => {
   const keyOf = (k: typeof keys) => createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(k.signSec)]), format: "der", type: "pkcs8" });
   const mesh = "m".repeat(22);
   const owner = { signPub: keys.signPub, device, mesh };
-  const record = (role: "approver" | "asker", id: string, at: number, over: Partial<ApprovalRecord> = {}, k = keys): ApprovalRecord => signApproval({ v: 1, device, mesh, role, on: true, peer: { id, name: "peer" }, at, n: ulid(at), ...over }, keyOf(k));
+  const record = (role: "approver" | "asker", id: string, at: number, over: Partial<ApprovalRecord> = {}, k = keys): ApprovalRecord => signApproval({ v: 1, device, mesh, role, on: true, peer: { id, name: "peer" }, roster: { seq: 1, hash: "h" }, at, n: ulid(at), ...over }, keyOf(k));
   const [a, b] = ["A".repeat(22), "B".repeat(22)] as const;
   const text = (...records: unknown[]) => JSON.stringify({ v: 1, records });
 
@@ -302,6 +311,8 @@ describe("the signed choices (approvals.json)", () => {
     for (const bad of [
       { ...good, peer: { id: b, name: "peer" } },
       { ...good, role: "approver" },
+      { ...good, roster: { seq: 2, hash: "h" } },
+      (({ roster: _roster, ...rest }) => rest)(good),
       { ...good, sig: "not b64u!" },
       record("asker", a, T, {}, other),
       record("asker", a, T, { device: b }),

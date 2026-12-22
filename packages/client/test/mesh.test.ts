@@ -315,7 +315,46 @@ describe("VerifiedRosters", () => {
     expect(await why(await kept([swapped(rosters[1]!)]))).toBe("roster 2: genesis_not_first");
     expect(await why(await kept([{ ...rosters[0]!, at: 1 }]))).toBe("roster 1: roster_bad_signature");
     expect(await why(await kept([rosters[0]!, rosters[1]!], rosters[2]!))).toBe("roster 3 is missing");
-    expect(await why(await kept([rosters[0]!, rosters[2]!]))).toBe("roster 3: genesis_not_first");
+  });
+
+  it("takes no gap in the rosters it keeps, which no change made while the device was offline leaves", async () => {
+    const { rosters } = chain(7);
+    const mesh = rosters[0]!.mesh;
+    const joined = rosters[2]!.devices.at(-1)!.id;
+    const newest = async (f: MeshFiles) => new VerifiedRosters(() => f, joined).current(mesh).then((r) => r.seq, (e: Error) => e.message);
+    const f = await kept(rosters.slice(1, 3));
+    expect(await newest(f)).toBe(3);
+    // Offline through four changes: the relay's page brings each of them, and all are kept.
+    const book = await RosterBook.open(f);
+    expect(await book.accept(rosters.slice(2))).toEqual({ ok: true, advanced: true });
+    expect(await newest(f)).toBe(7);
+    // One taken out leaves older ones beside a first that proves nothing.
+    await fs.rm(join(f.rostersDir, "4.json"));
+    expect(await newest(f)).toBe("roster 4 is missing");
+    expect(await newest(await kept([rosters[0]!, rosters[2]!]))).toBe("roster 2 is missing");
+    // A join that was cut short left some and no mesh.json: joining again starts clean, and anything else beside them is no roster.
+    const again = await files();
+    await again.saveRoster(rosters[0]!);
+    await again.createConfig(config(rosters[3]!), rosters.slice(1, 4));
+    await fs.writeFile(join(again.rostersDir, "fork-1.json"), "{}");
+    expect(await newest(again)).toBe(4);
+    // The rosters of a mesh this device is in are left alone.
+    await again.createConfig(config(rosters[3]!), [rosters[3]!]);
+    expect(await newest(again)).toBe(4);
+  });
+
+  it("takes only a roster that follows from the one a choice was made with", async () => {
+    const { rosters } = chain(4);
+    const mesh = rosters[0]!.mesh;
+    const f = await kept(rosters);
+    const v = new VerifiedRosters(() => f, ME);
+    for (const r of rosters) expect(await v.current(mesh, rosterRef(r))).toEqual(rosters[3]);
+    for (const since of [{ seq: 2, hash: hash(rosters[2]!) }, { seq: 9, hash: hash(rosters[3]!) }]) {
+      await expect(v.current(mesh, since)).rejects.toThrow(`it does not follow from roster ${since.seq}, with which you made your choice`);
+    }
+    // Older ones put back from before the choice, seen by a new signer.
+    const back = await kept(rosters.slice(0, 2));
+    await expect(new VerifiedRosters(() => back, ME).current(mesh, rosterRef(rosters[2]!))).rejects.toThrow("it does not follow from roster 3");
   });
 });
 

@@ -2326,8 +2326,8 @@ for the passphrase, every time.
 There is no code to compare on these dialogs, since the person did not start them. Every part of the
 call is shown on lines marked `|` (`+` where a long line continues), so nothing in it can pass for
 the signer's own words. Lines are cut before the dialog would wrap them, counted for the widths of
-common dialog fonts, where a `W` is as wide as three `l`; a font with other proportions could still
-wrap one without a mark. The button Return presses is "Not now", which signs nothing, because the
+common dialog fonts, where a `W` is as wide as three `l` and a letter of some scripts as eight; a font
+with other proportions could still wrap one without a mark. The button Return presses is "Not now", which signs nothing, because the
 dialog can open while the person is typing. A signer that an agent started, or that cannot tell
 whether one did, refuses these as it refuses every decision (section 5.8).
 
@@ -2390,10 +2390,13 @@ change the mode or carry text to the model.
   a `PermissionRequest` hook may answer yes by itself, without asking anybody.
 - The names in these dialogs come from the mesh's roster as this computer keeps it. The signer checks
   that chain itself: each roster is signed by an admin of the one before, and the newest one it
-  verified since it started is kept in memory, so a changed name or a roster put back is refused. It
-  has nothing to check the first one against (the mesh's own, or the one the invite named), since
-  no key of this device signed it. A process of the user that replaces the whole chain with one it signed
-  itself, before the signer is started, is not noticed. The dialog for `use` and `accept` also shows the device's id.
+  verified since it started is kept in memory, so a changed name or a roster put back is refused, and
+  so is a gap in the rosters. Each choice (`use`, `accept`) is signed together with the roster it was
+  made with, and counts only while the newest one follows from that. But the signer has nothing to
+  check the first roster against (the mesh's own, or the one the invite named), since no key of this
+  device signed it: a process of the user that can write those files before the signer is started can
+  have it begin from a roster that is not the mesh's, when no choice was made yet. So the dialog for
+  `use` and `accept` also shows the device's id: compare it with `wim devices` on that device.
 - On Windows, a process that can read the signer's memory can sign a yes itself (section 5.8).
 - If the asking client is killed, its close is lost, and the dialog stays until the request runs
   out. A yes there then does nothing.

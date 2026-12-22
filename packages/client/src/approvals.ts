@@ -10,7 +10,7 @@
 // newest line about a device is the one that counts: the signer keeps the newest it has seen while
 // it runs, so putting back an older copy of the file brings nothing back (agent.ts, `choices`).
 
-import { b64u, canonBytes, isId22, isUlid, utf8 } from "@worldinmotion/protocol";
+import { b64u, canonBytes, isId22, isUlid, utf8, type RosterRef } from "@worldinmotion/protocol";
 import { sign as edSign, verify, type KeyObject } from "node:crypto";
 import { z } from "zod";
 import { ed25519Public } from "./channel.ts";
@@ -30,8 +30,8 @@ export function sessionName(name: string, kind: string): string {
 /** `approver`: the peer is the one device this one asks. `asker`: the peer may ask this one. */
 export type ApprovalRole = "approver" | "asker";
 
-/** One choice (`on`), or its end, as this device's signer signed it. */
-export type ApprovalRecord = { v: 1; device: string; mesh: string; role: ApprovalRole; on: boolean; peer: { id: string; name: string }; at: number; n: string; sig: string };
+/** One choice (`on`), or its end, as this device's signer signed it. `roster`: the mesh's roster it was made with, which every later one has to follow. */
+export type ApprovalRecord = { v: 1; device: string; mesh: string; role: ApprovalRole; on: boolean; peer: { id: string; name: string }; roster: RosterRef; at: number; n: string; sig: string };
 
 /** The signed bytes' label: no other signature of the device's key uses it. */
 const LABEL = "wim-agent/2 approvals\n";
@@ -43,6 +43,7 @@ const recordSchema = z.strictObject({
   role: z.enum(["approver", "asker"]),
   on: z.boolean(),
   peer: z.strictObject({ id: z.string().refine(isId22), name: z.string().min(1).max(64) }),
+  roster: z.strictObject({ seq: z.int().min(1), hash: z.string().max(64) }),
   at: z.int().min(0),
   n: z.string().refine(isUlid),
   sig: z.string().max(200),

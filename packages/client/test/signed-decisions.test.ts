@@ -32,6 +32,7 @@ import { openKeyFile } from "../src/vault.ts";
 import { FS, keysOf, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, term, until as untilEvent, type TestDevice, OFFLINE } from "./helpers.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
+const ROSTER = { seq: 1, hash: "h".repeat(43) };
 const until = (check: () => boolean | Promise<boolean>, what?: string): Promise<void> => untilEvent(check, 30_000, what);
 
 const KDF = { N: 1024, r: 8, p: 1 };
@@ -63,6 +64,7 @@ type Answers = { said: string[][]; next: Array<boolean | Promise<boolean>> };
 function scriptedDesk(d: TestDevice, answers: Answers): Desk {
   return {
     device: async (mesh, name) => (await RosterBook.open(new MeshFiles(d.home.meshDir(mesh), FS))).current.devices.find((x) => x.name === name)?.id,
+    roster: async (mesh) => (await RosterBook.open(new MeshFiles(d.home.meshDir(mesh), FS))).ref,
     read: async (mesh, ids) => {
       const rows = await listAllHeld(new MeshFiles(d.home.meshDir(mesh), FS), FS);
       return rows.filter((r) => ids.includes(r.id)).map(({ sid: _s, session, ...i }) => ({ item: i, session }));
@@ -186,8 +188,8 @@ describe("a signed decision", () => {
 describe("the signer's decide", () => {
   /** The roster's device id for a resume's peer in these tests. */
   const DEV = "D".repeat(22);
-  async function bare(given?: Omit<Desk, "device" | "rules" | "approvals"> & Partial<Pick<Desk, "device" | "rules" | "approvals">>, backoff?: { firstMs: number; maxMs: number } | "default") {
-    const desk: Desk | undefined = given === undefined ? undefined : { device: async (_m, name) => (name === "one" ? DEV : undefined), rules: async () => undefined, approvals: async () => undefined, ...given };
+  async function bare(given?: Omit<Desk, "device" | "roster" | "rules" | "approvals"> & Partial<Pick<Desk, "device" | "roster" | "rules" | "approvals">>, backoff?: { firstMs: number; maxMs: number } | "default") {
+    const desk: Desk | undefined = given === undefined ? undefined : { device: async (_m, name) => (name === "one" ? DEV : undefined), roster: async () => ROSTER, rules: async () => undefined, approvals: async () => undefined, ...given };
     const { generateDeviceKeys } = await import("@worldinmotion/protocol");
     const { sealKeyFile } = await import("../src/vault.ts");
     const keys = generateDeviceKeys();
@@ -587,9 +589,12 @@ describe("the signer's own desk (wim signer)", () => {
     expect(await at.approvals(w.mesh)).toBeUndefined();
     await fs.writeFile(w.files.approvalsPath, "text");
     expect(await at.approvals(w.mesh)).toBe("text");
-    expect(await p.member(w.mesh, w.devices[0]!.device.id)).toBe("one");
-    expect(await p.member(w.mesh, "Z".repeat(22))).toBeUndefined();
-    await expect(p.member(b64u.encode(randomBytes(16)), w.devices[0]!.device.id)).rejects.toThrow("this computer's copy of the mesh's roster cannot be trusted");
+    const now = await at.roster(w.mesh);
+    expect(now).toEqual((await RosterBook.open(w.files)).ref);
+    expect(await p.member(w.mesh, w.devices[0]!.device.id, now)).toBe("one");
+    expect(await p.member(w.mesh, "Z".repeat(22), now)).toBeUndefined();
+    await expect(p.member(w.mesh, w.devices[0]!.device.id, { ...now, hash: "another" })).rejects.toThrow(`cannot be trusted (it does not follow from roster ${now.seq}, with which you made your choice)`);
+    await expect(p.member(b64u.encode(randomBytes(16)), w.devices[0]!.device.id, now)).rejects.toThrow("this computer's copy of the mesh's roster cannot be trusted");
   });
 
   it("shows a tool call in a dialog per platform, whose stray Return is Not now, and takes only its exact buttons", async () => {
@@ -1232,7 +1237,7 @@ describe("decisions of any size, and a request queue that keeps answering", () =
     const keys = generateDeviceKeys();
     const data = randomBytes(32);
     const file = await sealKeyFile({ name: "laptop", keys, passphrase: PASS, data, kdf: KDF });
-    const signer = new Signer({ file, unlocked: { keys: { ...keys, signSec: keys.signSec.slice(), boxSec: keys.boxSec.slice() }, data }, now: () => T, pid: 1, log: () => undefined, desk: { device: async () => undefined, read: async () => [], rules: async () => undefined, approvals: async () => undefined, confirm: async () => true } });
+    const signer = new Signer({ file, unlocked: { keys: { ...keys, signSec: keys.signSec.slice(), boxSec: keys.boxSec.slice() }, data }, now: () => T, pid: 1, log: () => undefined, desk: { device: async () => undefined, roster: async () => ROSTER, read: async () => [], rules: async () => undefined, approvals: async () => undefined, confirm: async () => true } });
     const mesh = b64u.encode(randomBytes(16));
     const code = (p: Promise<unknown>) => p.then(() => "ok", (e: AgentError) => e.code);
     // At the limit the request is taken (and finds nothing held); one more is refused as malformed.
