@@ -407,6 +407,58 @@ export class RosterBook {
 }
 
 /**
+ * The roster of each mesh for the signer, which takes no other program's word for it: `mesh.json`
+ * and its pin are unsigned, so `RosterBook.open` alone would show the person whatever a program
+ * wrote there. Every roster this device keeps is checked against the one before it, from the first
+ * on, and the newest one found good is kept in memory: a later look goes on from there and never
+ * back or to another branch.
+ *
+ * The first is a mesh's own (it signs itself), or the one the invite named, from before this device
+ * was in the mesh; nothing here signs that one (SECURITY-MODEL section 7.11). A first roster that
+ * lists this device already is neither: the ones that would prove it were taken away.
+ */
+export class VerifiedRosters {
+  private readonly files: (mesh: string) => MeshFiles;
+  private readonly device: string;
+  private readonly newest = new Map<string, Roster>();
+
+  constructor(files: (mesh: string) => MeshFiles, device: string) {
+    this.files = files;
+    this.device = device;
+  }
+
+  /** The mesh's newest roster on disk, verified; throws why it is not. */
+  async current(mesh: string): Promise<Roster> {
+    const files = this.files(mesh);
+    const { pin } = await files.loadConfig();
+    let at = this.newest.get(mesh) ?? (await this.first(files, pin.seq));
+    for (let seq = at.seq + 1; seq <= pin.seq; seq++) {
+      const step = verifyNextRoster(at, await files.loadRoster(seq));
+      if (!step.ok) throw new Error(`roster ${seq}: ${step.reason}`);
+      at = step.value;
+    }
+    if (at.mesh !== mesh || at.seq !== pin.seq || hash(at) !== pin.hash) throw new Error(`mesh.json names roster ${pin.seq}, which is not the newest one verified here`);
+    this.newest.set(mesh, at);
+    return at;
+  }
+
+  /** The earliest roster stored without a gap up to `seq`. */
+  private async first(files: MeshFiles, seq: number): Promise<Roster> {
+    let first: Roster | undefined;
+    for (let at = seq; at >= 1; at--) {
+      const r = await files.loadRoster(at);
+      if (r === undefined) break;
+      first = r;
+    }
+    if (first === undefined) throw new Error(`roster ${seq} is missing`);
+    if (first.seq > 1 && !first.devices.some((d) => d.id === this.device)) return first;
+    const own = verifyGenesisRoster(first);
+    if (!own.ok) throw new Error(`roster ${first.seq}: ${own.reason}`);
+    return own.value;
+  }
+}
+
+/**
  * Sets a device's inbound policy (`wim devices trust|untrust`, the UI's trust actions). Policy
  * keys on the device id, never the name (SPEC section 1). Returns the level set.
  */
