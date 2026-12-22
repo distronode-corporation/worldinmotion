@@ -198,6 +198,12 @@ describe("a command line read from ps on macOS", () => {
   it("still names an agent's program an interpreter runs past an option with a value", async () => {
     expect(await agentAncestor(macWith("node --max-old-space-size=4096 /opt/claude.js", "TERM=xterm"))).toMatch(/ runs claude$/);
     expect(await agentAncestor(macWith("/opt/a=b/claude", "TERM=xterm"))).toMatch(/ runs claude$/);
+    for (const [line, name] of [["node --import ./b.js /opt/claude.js", "claude"], ["node --inspect -r ./a.js /opt/codex.js", "codex"], ["python3 -m aider", "aider"]] as const) {
+      expect(await agentAncestor(macWith(line, "TERM=xterm")), line).toMatch(new RegExp(` runs ${name}$`));
+    }
+    // A word after the program, or after another program's option, is none.
+    for (const line of ["node --inspect app.js claude", "node --inspect", "bash -c claude", "make MODE=dev claude"]) expect(await agentAncestor(macWith(line, "TERM=xterm")), line).toBeUndefined();
+    expect(oneShotLine(["node", "--max-old-space-size=4096", "/opt/claude.js", "-p", "hi"])).toBe(true);
   });
 });
 

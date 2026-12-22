@@ -109922,13 +109922,15 @@ var MeshSession = class _MeshSession extends EventEmitter {
     clearTimeout(this.retryTimer);
     let ended3 = opts.ended === true;
     if (typeof opts.ended === "function") {
+      const question = opts.ended;
+      const ask3 = () => Promise.resolve().then(question).catch(() => false);
       const link3 = this.link;
       this.deaf = true;
       await this.inbound;
-      ended3 = await Promise.resolve().then(opts.ended).catch(() => false);
+      ended3 = await ask3();
       await this.readied();
       const now = this.link;
-      if (ended3 && link3 === void 0 && now !== void 0) ended3 = await caughtUp(now);
+      if (ended3 && link3 === void 0 && now !== void 0) ended3 = await caughtUp(now) && await ask3();
       ended3 = ended3 && this.link === (link3 ?? now) && this.link?.isOpen !== false && !this.leftWithRelay();
     }
     this.conn?.stop({ ended: ended3 });
@@ -143223,7 +143225,7 @@ async function announce(files, sessionKey, newest, now, env4, turnEnded) {
     return writeJson(path2, { v: 1, sessions: Object.fromEntries(newestFirst) }, env4).then(
       () => mark,
       async (error64) => {
-        await (turnEnded ? markIdle(files, now, env4) : releaseMark(files, mark, env4));
+        await (turnEnded ? markIdle(files, now, env4) : releaseMark(files, mark, now, env4));
         return `cannot record the wake: ${error64.message}`;
       }
     );
@@ -143254,15 +143256,16 @@ async function markMeshTurn(files, env4) {
   await writeAtomic2(files.presencePath, "busy-mesh", env4, 384, async (tmp) => {
     mark.id = await writeId(tmp);
     const now = (await readText(files.presencePath).catch(() => void 0))?.trim() ?? "";
-    if (/^busy(-mesh)?$/.test(now) || IDLE_MARK.test(now)) mark.before = now;
+    if (IDLE_MARK.test(now)) mark.before = now;
+    else if (now.startsWith("busy")) mark.before = void 0;
   });
   return mark;
 }
 async function keepMeshTurn(files, env4) {
   await markMeshTurn(files, env4).catch(() => fsOps.utimes(files.presencePath, /* @__PURE__ */ new Date())).catch(() => void 0);
 }
-async function releaseMark(files, mark, env4) {
-  return overwrite(files.presencePath, mark.id, mark.before.padEnd("busy-mesh".length), env4);
+async function releaseMark(files, mark, now, env4) {
+  return overwrite(files.presencePath, mark.id, (mark.before ?? `idle ${now}`).padEnd("busy-mesh".length), env4);
 }
 
 // src/forgotten.ts
@@ -143981,7 +143984,7 @@ async function runEvents(d6) {
         const marks = turnMarks.get(token) ?? [];
         turnMarks.delete(token);
         let released = false;
-        for (const { files, mark } of marks) if (await releaseMark(files, mark, d6.env)) released = true;
+        for (const { files, mark } of marks) if (await releaseMark(files, mark, d6.now(), d6.env)) released = true;
         return { released };
       }
       case "admit": {
@@ -146108,15 +146111,25 @@ async function processFacts(d6, pid) {
 function programName(path2) {
   return path2.slice(Math.max(path2.lastIndexOf("/"), path2.lastIndexOf("\\")) + 1).replace(/\.(exe|cmd|js|mjs|cjs)$/i, "");
 }
+var INTERPRETERS = /^(node|bun|deno|python[0-9.]*)$/;
+var INTERPRETER_TAKES = /^(-[rCmWX]|--(require|import|loader|experimental-loader|conditions|env-file|env-file-if-exists))$/;
+function agentAt(argv) {
+  const runs2 = INTERPRETERS.test(programName(argv[0] ?? ""));
+  for (const [i6, word] of argv.entries()) {
+    if (AGENT_PROGRAMS.includes(programName(word))) return i6;
+    if (i6 > 0 && !(runs2 && (word.startsWith("-") || INTERPRETER_TAKES.test(argv[i6 - 1])))) return -1;
+  }
+  return -1;
+}
 async function agentAncestor(d6, levels = 32) {
   for (const a5 of await ancestry(d6, levels)) {
     const f7 = await processFacts(d6, a5.pid);
     if (f7 === void 0) continue;
     const variable = agentEnv(f7.env);
-    const program = [...f7.argv.slice(0, 2), ...f7.argv.filter((w) => !w.includes("=")).slice(0, 2)].map(programName).find((n3) => AGENT_PROGRAMS.includes(n3));
-    if (variable === void 0 && program === void 0) continue;
-    const line = f7.argv.join(" ").replace(/\s+/g, " ").slice(0, 80);
-    return `process ${a5.pid} above this signer (${line}) ${variable === void 0 ? `runs ${program}` : `has ${variable} set`}`;
+    const at = agentAt(f7.argv);
+    if (variable === void 0 && at < 0) continue;
+    const line = f7.argv.filter((w) => !w.includes("=")).join(" ").replace(/\s+/g, " ").slice(0, 80);
+    return `process ${a5.pid} above this signer (${line}) ${variable === void 0 ? `runs ${programName(f7.argv[at])}` : `has ${variable} set`}`;
   }
   return void 0;
 }
@@ -146138,7 +146151,7 @@ var ONE_SHOT = {
 };
 var ONE_SHOT_LEVELS = 4;
 function oneShotLine(argv) {
-  const at = argv.slice(0, 2).findIndex((w) => Object.hasOwn(ONE_SHOT, programName(w)) || AGENT_PROGRAMS.includes(programName(w)));
+  const at = agentAt(argv);
   if (at < 0) return void 0;
   const words = ONE_SHOT[programName(argv[at])];
   if (words === void 0) return false;
@@ -153789,8 +153802,7 @@ async function release2(files, sessionKey, newest, r6, clock2, env4) {
     const wakes = await ledger(files);
     const i6 = wakes.indexOf(r6.at);
     await writeJson(path2, { v: 1, at: wakes.filter((_, j5) => j5 !== i6) }, env4).catch(ignore4);
-    const before = r6.mark.before.startsWith("busy") ? `idle ${clock2()}` : r6.mark.before;
-    await releaseMark(files, { id: r6.mark.id, before }, env4).catch(ignore4);
+    await releaseMark(files, r6.mark, clock2(), env4).catch(ignore4);
   }, env4, 2e3).catch(ignore4);
 }
 var capped2 = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;

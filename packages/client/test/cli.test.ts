@@ -354,6 +354,11 @@ describe("using a mesh", () => {
     await stopWhileUp(given);
     expect(given.state.ended).toBe(true);
     await until(async () => !(await peer.listPeers()).some((p) => p.address === "given@one"), 5000, "no card");
+    // What it learns with the connection counts: it is asked again.
+    const learned = await connecting({ name: "learned" });
+    let asked = 0;
+    await learned.stop({ ended: async () => (await connected(learned), ++asked === 1) });
+    expect([asked, learned.state.ended]).toEqual([2, undefined]);
     // A run's own question is asked before there is a connection: it stays.
     const run1 = await connecting({ name: "run" });
     await run1.stop({ ended: () => run1.doneWithRun() });

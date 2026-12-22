@@ -159,6 +159,23 @@ function programName(path: string): string {
   return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1).replace(/\.(exe|cmd|js|mjs|cjs)$/i, "");
 }
 
+/** Programs that run another one named in their arguments, and their options whose value is the next word. */
+const INTERPRETERS = /^(node|bun|deno|python[0-9.]*)$/;
+const INTERPRETER_TAKES = /^(-[rCmWX]|--(require|import|loader|experimental-loader|conditions|env-file|env-file-if-exists))$/;
+
+/**
+ * Where a command line names an agent's program: its first or second word, or the program an
+ * interpreter runs, after the interpreter's own options. -1 where it names none.
+ */
+function agentAt(argv: readonly string[]): number {
+  const runs = INTERPRETERS.test(programName(argv[0] ?? ""));
+  for (const [i, word] of argv.entries()) {
+    if (AGENT_PROGRAMS.includes(programName(word))) return i;
+    if (i > 0 && !(runs && (word.startsWith("-") || INTERPRETER_TAKES.test(argv[i - 1]!)))) return -1;
+  }
+  return -1;
+}
+
 /**
  * Why an AI agent is among the processes above this one (at most `levels`): one started with an
  * agent's variables, or one running an agent's program. Undefined when none is, or where the
@@ -170,11 +187,11 @@ export async function agentAncestor(d: AncestryDeps, levels = 32): Promise<strin
     const f = await processFacts(d, a.pid);
     if (f === undefined) continue;
     const variable = agentEnv(f.env);
-    // The program, or what an interpreter runs: past an option of its own that holds its value.
-    const program = [...f.argv.slice(0, 2), ...f.argv.filter((w) => !w.includes("=")).slice(0, 2)].map(programName).find((n) => AGENT_PROGRAMS.includes(n));
-    if (variable === undefined && program === undefined) continue;
-    const line = f.argv.join(" ").replace(/\s+/g, " ").slice(0, 80);
-    return `process ${a.pid} above this signer (${line}) ${variable === undefined ? `runs ${program}` : `has ${variable} set`}`;
+    const at = agentAt(f.argv);
+    if (variable === undefined && at < 0) continue;
+    // Words with `=` may hold a value nobody needs to read here.
+    const line = f.argv.filter((w) => !w.includes("=")).join(" ").replace(/\s+/g, " ").slice(0, 80);
+    return `process ${a.pid} above this signer (${line}) ${variable === undefined ? `runs ${programName(f.argv[at]!)}` : `has ${variable} set`}`;
   }
   return undefined;
 }
@@ -217,7 +234,7 @@ const ONE_SHOT_LEVELS = 4;
  * conversation, or a word of the prompt that looks like one. An agent with no print mode known here is never one-shot.
  */
 export function oneShotLine(argv: readonly string[]): boolean | undefined {
-  const at = argv.slice(0, 2).findIndex((w) => Object.hasOwn(ONE_SHOT, programName(w)) || AGENT_PROGRAMS.includes(programName(w)));
+  const at = agentAt(argv);
   if (at < 0) return undefined;
   const words = ONE_SHOT[programName(argv[at]!)];
   if (words === undefined) return false;

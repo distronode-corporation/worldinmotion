@@ -94,7 +94,8 @@ $WIM_HOME/
                                a wake, "idle <n>" at each turn end; or by `wim codex panel-wake`:
                                "busy-mesh" before a wake, and "idle <n>" when the turn it started
                                completes (a turn that may still run keeps "busy-mesh"), or what
-                               it read before when a wake is given back; or by
+                               it read before when a wake is given back (over a busy one, a new
+                               "idle <n>"); or by
                                `wim events` for a local UI (`mesh-turn`):
                                "busy-mesh" before the UI starts a turn, and what it read before
                                when that turn could not be started

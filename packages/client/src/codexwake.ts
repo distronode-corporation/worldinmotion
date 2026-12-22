@@ -329,8 +329,7 @@ async function release(files: SessionFiles, sessionKey: string, newest: number, 
     const wakes = await ledger(files);
     const i = wakes.indexOf(r.at);
     await writeJson(path, { v: 1, at: wakes.filter((_, j) => j !== i) }, env).catch(ignore);
-    const before = r.mark.before.startsWith("busy") ? `idle ${clock()}` : r.mark.before;
-    await releaseMark(files, { id: r.mark.id, before }, env).catch(ignore);
+    await releaseMark(files, r.mark, clock(), env).catch(ignore);
   }, env, 2000).catch(ignore);
 }
 

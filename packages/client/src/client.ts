@@ -1199,17 +1199,20 @@ export class MeshSession extends EventEmitter {
     clearTimeout(this.retryTimer);
     let ended = opts.ended === true;
     if (typeof opts.ended === "function") {
+      const question = opts.ended;
+      const ask = (): Promise<boolean> => Promise.resolve().then(question).catch(() => false);
       const link = this.link;
       this.deaf = true;
       await this.inbound;
       // One that cannot tell keeps the session, and the stop goes on. So does a connection that went
       // meanwhile: the relay would not hear of the end, or has more to deliver on the next one.
-      ended = await Promise.resolve().then(opts.ended).catch(() => false);
+      ended = await ask();
       // One that came meanwhile, for a stop during the connect, is no reason to stay. What the relay
-      // queued for this session follows its `ready` at once, so any answer comes after it.
+      // queued for this session follows its `ready` at once, so any answer comes after it. Asked again
+      // then: the session may have learned of a lease it holds.
       await this.readied();
       const now = this.link;
-      if (ended && link === undefined && now !== undefined) ended = await caughtUp(now);
+      if (ended && link === undefined && now !== undefined) ended = (await caughtUp(now)) && (await ask());
       ended = ended && this.link === (link ?? now) && this.link?.isOpen !== false && !this.leftWithRelay();
     }
     this.conn?.stop({ ended });

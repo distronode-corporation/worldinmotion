@@ -519,6 +519,11 @@ describe("a check", () => {
     }
     expect(await presence(w)).toBe("idle 7");
     expect(f.methods()).not.toContain("turn/start");
+    // Over the busy-mesh of an earlier turn, which is over: a turn end.
+    await fs.writeFile(w.files.presencePath, "busy-mesh");
+    const again = vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => (to === join(w.files.dir, ANNOUNCED_FILE) ? Promise.reject(new Error("no space")) : rename(from, to)));
+    expect(await check(opts(w, f)).finally(() => again.mockRestore())).toEqual({ why: "cannot record the wake: no space" });
+    expect(await presence(w)).toMatch(MARK);
   });
 
   it("takes back the mark of a wake given back under the ledger's lock, before another waker can reserve the items", async () => {

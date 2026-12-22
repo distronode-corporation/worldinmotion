@@ -29,9 +29,9 @@ describe("releaseMark", () => {
     await fs.writeFile(s.path, "idle 1700000000000\n");
     const id = await markMeshTurn(s.files, FS);
     expect(await s.presence()).toBe("busy-mesh");
-    expect(await releaseMark(s.files, id, FS)).toBe(true);
+    expect(await releaseMark(s.files, id, 5, FS)).toBe(true);
     expect(await s.presence()).toBe("idle 1700000000000");
-    expect(await releaseMark(s.files, id, FS)).toBe(false);
+    expect(await releaseMark(s.files, id, 5, FS)).toBe(false);
     expect(await s.presence()).toBe("idle 1700000000000");
     expect(await fs.readdir(dirname(s.path))).toEqual(["presence"]);
   });
@@ -42,15 +42,15 @@ describe("releaseMark", () => {
     await fs.writeFile(s.path, "idle 7");
     const flush = durability.flush;
     durability.flush = true;
-    await releaseMark(s.files, await markMeshTurn(s.files, FS), FS).finally(() => (durability.flush = flush));
+    await releaseMark(s.files, await markMeshTurn(s.files, FS), 5, FS).finally(() => (durability.flush = flush));
     expect((await s.presence()).trim()).toBe("idle 7");
   });
 
-  it("gives back a turn that started meanwhile, and idle for no presence or one no client reads", async () => {
+  it("writes a new turn mark over a busy presence, and idle over none or one no client reads", async () => {
     const s = await session();
-    for (const [before, after] of [[undefined, "idle"], ["busy", "busy"], ["busy-mesh", "busy-mesh"], ["away", "idle"]] as const) {
+    for (const [before, after] of [[undefined, "idle"], ["busy", "idle 5"], ["busy-mesh", "idle 5"], ["away", "idle"]] as const) {
       if (before !== undefined) await fs.writeFile(s.path, before);
-      expect(await releaseMark(s.files, await markMeshTurn(s.files, FS), FS)).toBe(true);
+      expect(await releaseMark(s.files, await markMeshTurn(s.files, FS), 5, FS)).toBe(true);
       expect((await s.presence()).trim(), before).toBe(after);
     }
   });
@@ -64,9 +64,9 @@ describe("releaseMark", () => {
       other = await markMeshTurn(s.files, FS);
       return real.openWritten(path);
     };
-    expect(await releaseMark(s.files, id, FS)).toBe(false);
+    expect(await releaseMark(s.files, id, 5, FS)).toBe(false);
     expect(await s.presence()).toBe("busy-mesh");
-    expect(await releaseMark(s.files, other, FS)).toBe(true);
+    expect(await releaseMark(s.files, other, 5, FS)).toBe(true);
   });
 
   // Windows may refuse to replace a file that is open: there the other writer waits.
@@ -85,7 +85,7 @@ describe("releaseMark", () => {
       }) as never;
       return handle;
     };
-    expect(await releaseMark(s.files, id, FS)).toBe(false);
+    expect(await releaseMark(s.files, id, 5, FS)).toBe(false);
     expect(await s.presence()).toBe("busy-mesh");
     expect(await writeId(s.path)).toBe(other.id);
   });
@@ -103,12 +103,12 @@ describe("releaseMark", () => {
       }) as never;
       return handle;
     };
-    expect(await releaseMark(s.files, id, FS)).toBe(false);
+    expect(await releaseMark(s.files, id, 5, FS)).toBe(false);
     fsOps.openWritten = real.openWritten;
-    expect(await releaseMark(s.files, id, FS)).toBe(false);
+    expect(await releaseMark(s.files, id, 5, FS)).toBe(false);
     // A name no system takes.
     const bad = { presencePath: join(dirname(s.path), "a\0b") } as SessionFiles;
-    await expect(releaseMark(bad, id, FS)).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
+    await expect(releaseMark(bad, id, 5, FS)).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
     expect(await writeId(s.path)).toBeUndefined();
     await expect(writeId(bad.presencePath)).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
   });

@@ -890,8 +890,8 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   session's model: a tool result returned it to the model, or the agent's host took it into a turn
   (in the reference client: the `inbox` tool, with or without `peek`, the `wait` tool, or the
   Claude Code plugin's submitted or appended turn). A headless worker (`wim agent`) sends it when it
-  starts the job for a task, so a task that waits, or that the worker itself refuses, stays at
-  `delivered`. Being stored, spooled, counted by a hook,
+  starts the job for a message or task sent to it, so one that waits, or that the worker itself
+  refuses, stays at `delivered`. Being stored, spooled, counted by a hook,
   shown in a UI or printed to a person (`wim inbox`) is not a read, and nor is an MCP channel
   notification, which the host does not acknowledge. A client sends `read` at most
   once per message id, only after it sent `delivered` for it, and only for a message whose `to`

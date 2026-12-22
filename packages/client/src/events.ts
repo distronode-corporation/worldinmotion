@@ -856,7 +856,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         const marks = turnMarks.get(token) ?? [];
         turnMarks.delete(token);
         let released = false;
-        for (const { files, mark } of marks) if (await releaseMark(files, mark, d.env)) released = true;
+        for (const { files, mark } of marks) if (await releaseMark(files, mark, d.now(), d.env)) released = true;
         return { released };
       }
       case "admit": {
