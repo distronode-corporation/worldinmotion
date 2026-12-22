@@ -7,7 +7,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { addersOf, DEFAULT_BREAKER, MeshFiles, parseMeshConfig, RosterBook, VerifiedRosters, type MeshConfig } from "../src/mesh.ts";
-import { FS, RELAY, scratch, rosterSeqs, sleep } from "./helpers.ts";
+import { FS, RELAY, scratch, rosterSeqs } from "./helpers.ts";
 
 const T = 1_760_000_000_000;
 
@@ -375,21 +375,25 @@ describe("VerifiedRosters", () => {
     const { rosters } = chain(4);
     const mesh = rosters[0]!.mesh;
     const f = await kept(rosters.slice(0, 2));
-    let slow: Promise<unknown> | undefined;
+    // `looks` counts those that began; the first is held up in its first read of a roster.
+    let looks = 0;
+    let entered!: () => void;
+    let release!: () => void;
+    const inside = new Promise<void>((r) => (entered = r));
+    const held = new Promise<void>((r) => (release = r));
     const load = f.loadRoster.bind(f);
-    f.loadRoster = async (seq) => (await slow, load(seq));
-    const v = new VerifiedRosters(() => f, ME);
-    // The first reads roster 2 as the newest and is held up; the second finds two more.
-    let go!: () => void;
-    slow = new Promise<void>((r) => (go = r));
+    f.loadRoster = async (seq) => (entered(), await held, load(seq));
+    const v = new VerifiedRosters(() => (looks++, f), ME);
     const first = v.current(mesh);
-    await sleep(30);
-    slow = undefined;
+    await inside;
+    // It read roster 2 as the newest; the second would find two more.
     for (const r of rosters.slice(2)) await f.saveRoster(r);
     await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[3]!) }));
     const second = v.current(mesh);
-    await sleep(30);
-    go();
+    // Past every callback that is due: a look that did not wait for the first would have begun.
+    await new Promise((r) => setImmediate(r));
+    expect(looks).toBe(1);
+    release();
     expect([(await first).seq, (await second).seq]).toEqual([2, 4]);
     // Not back to the one the slower look found.
     await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[1]!) }));
