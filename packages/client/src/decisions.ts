@@ -219,8 +219,8 @@ export async function requestApproval(o: { root: string; env: AgentEnv; signPub:
   return (await requestSigned(o, { ...req, ids: [] }, stop, APPROVALS_NEED_SIGNER))["approval"] as ApprovalRecord;
 }
 
-/** What `requestStanding` gives. `uncounted`: choices that name nobody while the mesh's roster does not follow from theirs, and why. */
-export type Standing = { approver?: ApprovalRecord; askers: ApprovalRecord[]; uncounted?: { choice: ApprovalRecord; why: string }[]; passphrase: boolean };
+/** What `requestStanding` gives. `uncounted`: choices that name nobody while the mesh's roster does not follow from theirs, and why. `failed`: when and why the last tool call could not be put to the person here. */
+export type Standing = { approver?: ApprovalRecord; askers: ApprovalRecord[]; uncounted?: { choice: ApprovalRecord; why: string }[]; failed?: { at: number; why: string }; passphrase: boolean };
 
 /** Who approves this device's tool calls and whose it may be asked to, as its signer counts them, and whether a yes here takes the passphrase. */
 export async function requestStanding(o: { root: string; env: AgentEnv; signPub: Uint8Array }, mesh: string): Promise<Standing> {
@@ -272,7 +272,7 @@ async function atSigner(o: { root: string; env: AgentEnv; signPub: Uint8Array },
     stop?.throwIfAborted();
     return await client.call(op, args, waitMs);
   } catch (error) {
-    throw new SetupError(`${needs}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : (error as Error).message}`);
+    throw new SetupError(`${needs}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : (error as Error).message}`, { cause: error });
   } finally {
     stop?.removeEventListener("abort", onStop);
     client.close();

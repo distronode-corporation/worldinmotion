@@ -14,7 +14,7 @@ import { promises as fs } from "node:fs";
 import { basename, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentServer, DECIDE_PAUSE_MS, PASSPHRASE_BACKOFF, PERMIT_LATER, PERMIT_PER_MINUTE, PERMIT_QUEUE, PERMIT_READ_MS, Signer, type Desk, type PermitChoice } from "../src/agent.ts";
+import { AgentError, AgentServer, DECIDE_PAUSE_MS, PASSPHRASE_BACKOFF, PERMIT_LATER, PERMIT_PER_MINUTE, PERMIT_QUEUE, PERMIT_READ_MS, Signer, type Desk, type LogEntry, type PermitChoice } from "../src/agent.ts";
 import { desk as signerDesk, encryptDevice } from "../src/agentcli.ts";
 import { agentEndpoint, endpointFiles } from "../src/agentpath.ts";
 import { keepApproval, signApproval, type ApprovalRecord } from "../src/approvals.ts";
@@ -22,6 +22,7 @@ import { approvalsCommand, ApprovalsServer, ASKS } from "../src/approvalscli.ts"
 import { MeshSession, type PermitMessage } from "../src/client.ts";
 import { main, type CliIO } from "../src/cli.ts";
 import { requestPermit } from "../src/decisions.ts";
+import { chooseGui } from "../src/autostart.ts";
 import { localDeviceKeyring } from "../src/keyring.ts";
 import { WimMcp, type McpOptions } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
@@ -41,7 +42,7 @@ afterEach(async () => {
 
 /** What a scripted person does at one signer: `yes` to choices of device, `choices` to tool calls and `typed` as passphrases, in order. */
 type Person = { yes: boolean; confirmed: string[][]; shown: string[][]; choices: Array<PermitChoice | Promise<PermitChoice> | (() => PermitChoice)>; asked: string[][]; typed: Array<string | undefined | Promise<string | undefined>> };
-type Machine = { d: TestDevice; device: Device; keys: DeviceKeys; signer: Signer; server: AgentServer; person: Person; ref: { root: string; env: TestDevice["home"]["env"]; signPub: Uint8Array } };
+type Machine = { d: TestDevice; device: Device; keys: DeviceKeys; signer: Signer; server: AgentServer; person: Person; log: LogEntry[]; ref: { root: string; env: TestDevice["home"]["env"]; signPub: Uint8Array } };
 
 async function machine(d: TestDevice): Promise<Machine> {
   const keys = keysOf(d.device);
@@ -69,11 +70,12 @@ async function machine(d: TestDevice): Promise<Machine> {
       passphrase: { ask: async (lines) => (person.asked.push(lines), person.typed.shift()), save: real.permits!.passphrase!.save },
     },
   };
-  const signer = new Signer({ file: file.sealed, unlocked: await openKeyFile(file.sealed, "pass phrase"), now: Date.now, pid: process.pid, log: () => undefined, desk, backoff: { firstMs: 0, maxMs: 0 }, readMs: 0, pauseMs: 0 });
+  const log: LogEntry[] = [];
+  const signer = new Signer({ file: file.sealed, unlocked: await openKeyFile(file.sealed, "pass phrase"), now: Date.now, pid: process.pid, log: (l) => void log.push(l), desk, backoff: { firstMs: 0, maxMs: 0 }, readMs: 0, pauseMs: 0 });
   const server = new AgentServer({ signer, endpoint: (await agentEndpoint(d.home.root, d.home.env, true))!, files: endpointFiles(process.platform) });
   await server.listen();
   cleanup.push(() => server.close());
-  return { d, device: (await d.home.loadDevice())!, keys, signer, server, person, ref: { root: d.home.root, env: d.home.env, signPub: keys.signPub } };
+  return { d, device: (await d.home.loadDevice())!, keys, signer, server, person, log, ref: { root: d.home.root, env: d.home.env, signPub: keys.signPub } };
 }
 
 /** Two devices that ask (one, two) and one that answers (three), each with its own signer; none trusts another. */
@@ -1398,6 +1400,68 @@ describe("wim approvals", () => {
     await sleep(50);
     expect([permits(), sent.length]).toEqual([ASKS.open, refused]);
     handled.mockRestore();
+    await server.stop();
+  });
+
+  it("says a dialog that cannot be shown or read at all three places, with when and what to do, until one is again", async () => {
+    const e = await estate();
+    const s = await e.serve();
+    const a = await e.session(e.one);
+    await until(async () => (await a.ping("approvals@three", 1_000))[0]!.ms !== undefined, "serving");
+    const status = () => e.wim(e.three, "approvals", "status");
+    expect(await status()).not.toContain("Last failure");
+    // The real chooser over a program that ran and gave no answer; what it printed holds the call.
+    const broken = () => chooseGui("darwin", async () => ({ code: 1, stdout: "npm test", stderr: "execution error: npm test: The variable result is not defined. (-2753)\n" }), ["npm test"], 1_000, async () => "ok");
+    const failing = broken();
+    failing.catch(() => undefined);
+    e.three.person.choices.push(failing);
+    expect(await new PermitAsker().ask(a, CALL, never())).toBeUndefined();
+    const why = "the signer could not show its dialog or read its answer: /usr/bin/osascript: exit 1, error -2753";
+    const time = "[A-Z][a-z]{2} [A-Z][a-z]{2} \\d\\d \\d{4} \\d\\d:\\d\\d:\\d\\d";
+    const todo = "If a window was shown, a click in it did nothing. The prompt at the other computer is still open: answer it there. To answer in a terminal here instead: `wim signer stop`, then `wim signer start --foreground`.";
+    const kept = await fs.readFile(join(e.three.d.home.root, "agent", "approvals.log"), "utf8");
+    const printed = said(s.at).split("\n").filter((l) => l.startsWith("wim: "));
+    expect(kept).toBe(`${printed.join("\n")}\n`);
+    expect(printed).toEqual([expect.stringMatching(new RegExp(`^wim: ${time}, a request of app@one was not answered: `))]);
+    expect(printed[0]).toContain(`${why}. ${todo}`);
+    const line = (await status()).split("\n").find((l) => l.startsWith("Last failure: "));
+    expect(line).toMatch(new RegExp(`^Last failure: ${time}, a request was not answered here\\. `));
+    expect(line).toContain(`${why}. ${todo}`);
+    expect(e.three.log.filter((l) => l.op === "permit").map((l) => l.code)).toEqual(["no_dialog"]);
+    for (const text of [kept, line, JSON.stringify(e.three.log)]) expect(text).not.toMatch(/npm test|not defined/);
+    // Shown and answered again: nothing is wrong now.
+    e.three.person.choices.push("deny");
+    expect(await new PermitAsker().ask(a, CALL, never())).toBe("deny");
+    expect(await status()).not.toContain("Last failure");
+    await s.stop();
+  });
+
+  it("as a login item, serve writes a failure once: its errors go to the log by themselves", async () => {
+    const e = await estate();
+    const at = e.t(e.three, { pid: LIVE_PID, isTTY: false });
+    const done = run(at, "approvals", "serve");
+    cleanup.push(async () => (at.stop.abort(), done));
+    const a = await e.session(e.one);
+    await until(async () => (await a.ping("approvals@three", 1_000))[0]!.ms !== undefined, "serving");
+    // Whatever the signer's error is, one of its own is passed on as it is.
+    const refused = Promise.reject(new AgentError("refused", "an agent is above"));
+    refused.catch(() => undefined);
+    e.three.person.choices.push(refused);
+    expect(await new PermitAsker().ask(a, CALL, never())).toBeUndefined();
+    expect(said(at)).toMatch(/was not answered: .*an agent is above$/m);
+    await expect(fs.readFile(join(e.three.d.home.root, "agent", "approvals.log"))).rejects.toThrow("ENOENT");
+    // A log that cannot be written stops nothing.
+    const err: string[] = [];
+    const s = new EventEmitter() as EventEmitter & { permit: MeshSession["permit"] };
+    s.permit = async () => "routed";
+    const signer = { root: e.three.ref.root, env: e.three.ref.env, signPub: e.three.ref.signPub };
+    const server = new ApprovalsServer(s as never, { path: e.files(e.three).approvalsPath, owner: { signPub: signer.signPub, device: e.three.device.id, mesh: e.mesh }, signer }, { err: (l) => void err.push(l), now: Date.now }, async () => Promise.reject(new Error("disk full")));
+    const again = Promise.reject(new Error("no window"));
+    again.catch(() => undefined);
+    e.three.person.choices.push(again);
+    s.emit("permit", { kind: "permit", id: ulid(), from: { device: e.one.device.id, session: "app", sid: ulid() }, permit: { state: "ask", ...CALL, expires: Date.now() + 60_000 } }, "app@one");
+    await until(() => err.length === 1, "said");
+    expect(err[0]).toContain("no window. If a window was shown");
     await server.stop();
   });
 

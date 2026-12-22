@@ -553,7 +553,9 @@ describe("the signer's own desk (wim signer)", () => {
     expect(seen).toEqual(["/usr/bin/zenity", "/usr/bin/kdialog", "/usr/bin/zenity", "/usr/bin/kdialog"]);
     // Why it failed never holds what it printed.
     await expect(ask("linux", r(1, "", "cannot open display"), r(254, "typed"))).rejects.toThrow(/^the signer could not ask for the passphrase: \/usr\/bin\/kdialog: exit 254$/);
-    await expect(ask("darwin", r(1, "", "not allowed (-1743)"))).rejects.toThrow("/usr/bin/osascript: not allowed (-1743)");
+    await expect(ask("darwin", r(1, "", "not allowed (-1743)"))).rejects.toThrow(/passphrase: \/usr\/bin\/osascript: exit 1, error -1743$/);
+    // An error whose text only speaks of a cancel's number is none.
+    await expect(ask("darwin", r(1, "", "execution error: -128 is not defined. (-2753)"))).rejects.toThrow("exit 1, error -2753");
     await expect(passphraseGui("linux", answers(), ["x"], 1_000, async () => "missing")).rejects.toThrow("it has none (on Linux it needs zenity or kdialog in a desktop session)");
   });
 
@@ -641,8 +643,11 @@ describe("the signer's own desk (wim signer)", () => {
     const stop = new AbortController().signal;
     expect(await chooseGui("linux", answers({ code: 0, stdout: "", stderr: "", stopped: true }), ["x"], 1_000, OK, stop)).toBe("later");
     expect(seen.at(-1)![1]).toEqual({ timeoutMs: 1_000, signal: stop });
-    await expect(chooseGui("linux", answers(none, { code: 254, stdout: "", stderr: "" }), ["x"], 1_000, OK)).rejects.toThrow("the signer could not show its dialog: /usr/bin/kdialog: exit 254");
-    await expect(chooseGui("darwin", answers({ code: 1, stdout: "", stderr: "not allowed\n" }), ["x"], 1_000, OK)).rejects.toThrow("/usr/bin/osascript: not allowed");
+    await expect(chooseGui("linux", answers(none, { code: 254, stdout: "", stderr: "" }), ["x"], 1_000, OK)).rejects.toThrow("the signer could not show its dialog or read its answer: /usr/bin/kdialog: exit 254");
+    await expect(chooseGui("linux", answers(none, { code: 1, stdout: "", stderr: "qt.qpa.xcb: could not connect to display :9" }), ["x"], 1_000, OK)).rejects.toThrow("/usr/bin/kdialog: it reached no display");
+    // Never what it printed: that can hold the call.
+    await expect(chooseGui("darwin", answers({ code: 0, stdout: "rm x", stderr: "" }), ["rm x"], 1_000, OK)).rejects.toThrow(/answer: \/usr\/bin\/osascript: exit 0, with no answer that can be read$/);
+    await expect(chooseGui("darwin", answers({ code: 1, stdout: "", stderr: "execution error: rm x (-2753)\n" }), ["x"], 1_000, OK)).rejects.toThrow(/answer: \/usr\/bin\/osascript: exit 1, error -2753$/);
     await expect(chooseGui("linux", answers(), ["x"], 1_000, async () => "missing")).rejects.toThrow("it has none (on Linux it needs zenity or kdialog in a desktop session)");
   });
 
@@ -672,6 +677,11 @@ describe("the signer's own desk (wim signer)", () => {
     expect(await confirmGui("linux", answers({ code: 0 }), ["x"], OK)).toBe(true);
     for (const code of [1, 2, 5]) expect(await confirmGui("linux", answers({ code }), ["x"], OK)).toBe(false);
     expect(await confirmGui("linux", answers("missing", { code: 0 }), ["x"], OK)).toBe(true);
+    // A script that failed is no No.
+    expect(await confirmGui("win32", answers({ code: 2 }), ["x"], OK)).toBe(false);
+    await expect(confirmGui("win32", answers({ code: 1 }), ["x"], OK)).rejects.toThrow("powershell.exe: exit 1");
+    expect(await confirmGui("darwin", answers({ code: 1, stderr: "execution error: User canceled. (-128)" }), ["x"], OK)).toBe(false);
+    await expect(confirmGui("darwin", answers({ code: 1, stderr: "execution error: x (-2753)" }), ["x"], OK)).rejects.toThrow("(-2753)");
     // zenity refusing its arguments (a locale that is not UTF-8), then kdialog: asked there.
     expect(await confirmGui("linux", answers({ code: 255, stderr: "This option is not available." }, { code: 0 }), ["x"], OK)).toBe(true);
     await expect(confirmGui("linux", answers({ code: 1, stderr: "Gtk: cannot open display :9" }, { code: null }), ["x"], OK)).rejects.toThrow(/could not show its dialog \(\/usr\/bin\/kdialog: exit null\)/);

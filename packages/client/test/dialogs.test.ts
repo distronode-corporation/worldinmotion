@@ -58,6 +58,12 @@ describe("the dialog scripts", () => {
     expect(await typed('set r to {button returned:"OK", text returned:" a b\u00e9 "}')).toBe(" a b\u00e9 ");
     expect(await typed('set r to {button returned:"OK", text returned:""}')).toBe("");
     expect(await typed("error number -128")).toBeUndefined();
+
+    // Any other error of a script is said, and is no answer.
+    await expect(choose("Approve")).rejects.toThrow("exit 0, with no answer that can be read");
+    await expect(chooseGui("darwin", mac('error "x" number -2753'), [TEXT], 30_000, OK)).rejects.toThrow("exit 1, error -2753");
+    await expect(confirm('error "x" number -2753')).rejects.toThrow("(-2753)");
+    await expect(typed('error "x" number -2753')).rejects.toThrow("exit 1, error -2753");
   });
 
   it.runIf(process.platform === "win32")("Windows only (skipped elsewhere): the real Windows PowerShell reads each button", { timeout: 120_000 }, async () => {
@@ -74,6 +80,10 @@ describe("the dialog scripts", () => {
     const typed = (by: string) => passphraseGui("win32", windows(/Get-Credential -UserName '[^']*' -Message '(?:[^']|'')*'/, by), [TEXT], 60_000, OK);
     expect(await typed("New-Object System.Net.NetworkCredential('x', ' a b\u00e9 ') | Add-Member ScriptMethod GetNetworkCredential { $this } -PassThru")).toBe(" a b\u00e9 ");
     expect(await typed("$null")).toBeUndefined();
+
+    // A dialog that fails is no answer, and no No.
+    await expect(chooseGui("win32", windows(shown, "$(throw 'x')"), [TEXT], 60_000, OK)).rejects.toThrow("exit 1");
+    await expect(confirmGui("win32", windows(shown, "$(throw 'x')"), [TEXT], OK)).rejects.toThrow("could not show its dialog");
   });
 
   it("finds the one dialog to replace in each Windows script", () => {

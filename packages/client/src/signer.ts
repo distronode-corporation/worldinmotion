@@ -22,7 +22,7 @@ import { openWithClearPrekey, type DeviceKeyring, type PrekeyEntry } from "./key
 export const MAX_LINE = 4 * 1024 * 1024;
 
 /** Why the signer could not do what was asked. `unavailable`: no signer answers at the endpoint. */
-export type SignerCode = "unavailable" | "locked" | "rate_limited" | "refused" | "bad_request" | "bad_passphrase" | "timeout" | "mismatch";
+export type SignerCode = "unavailable" | "locked" | "rate_limited" | "refused" | "bad_request" | "bad_passphrase" | "no_dialog" | "timeout" | "mismatch";
 
 export class SignerError extends Error {
   override readonly name = "SignerError";

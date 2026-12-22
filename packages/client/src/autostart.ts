@@ -118,6 +118,19 @@ export function runProgram(cmd: string, args: readonly string[], input = "", opt
   });
 }
 
+const NO_DISPLAY = /(cannot|failed to) open display|could not connect to display/i;
+
+/** Whether a dialog that gave no answer was cancelled. osascript ends any error of the script's own with 1 too, but names a cancel by its number. */
+function cancelled(platform: Platform, r: RunResult): boolean {
+  return platform === "darwin" ? r.code === 1 && r.stderr.includes("(-128)") : r.code === 1 && !NO_DISPLAY.test(r.stderr);
+}
+
+/** Why a dialog could not be shown or read, for a log: never what it printed, which can hold the text it was to show or what was typed. */
+function howItEnded(cmd: string, r: RunResult): string {
+  const error = /\((-\d{1,6})\)\s*$/.exec(r.stderr)?.[1];
+  return `${cmd}: ${NO_DISPLAY.test(r.stderr) ? "it reached no display" : `exit ${String(r.code)}${error === undefined ? "" : `, error ${error}`}${r.code === 0 ? ", with no answer that can be read" : ""}`}`;
+}
+
 /** A program that is not installed gives undefined; any other failure to start is thrown. */
 function unlessMissing(error: unknown): undefined {
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -192,7 +205,7 @@ export async function askGui(platform: Platform, run: Run, text: string, trust: 
   let failure: string | undefined;
   for (const [i, p] of prompts.entries()) {
     if (!(await trusted(trust, p.cmd))) continue;
-    const got = answered(await run(p.cmd, p.args).catch(unlessMissing), p.cmd, i === prompts.length - 1);
+    const got = answered(platform, await run(p.cmd, p.args).catch(unlessMissing), p.cmd, i === prompts.length - 1);
     if (typeof got === "string") return got;
     failure = got?.failed ?? failure;
   }
@@ -204,10 +217,10 @@ export async function askGui(platform: Platform, run: Run, text: string, trust: 
 }
 
 /** What one prompt gave: the passphrase, why it could not start ({ failed }), or undefined when it is not installed. */
-function answered(r: RunResult | undefined, cmd: string, last: boolean): string | { failed: string } | undefined {
+function answered(platform: Platform, r: RunResult | undefined, cmd: string, last: boolean): string | { failed: string } | undefined {
   if (r === undefined) return undefined;
   if (r.code === 0) return r.stdout.replace(/\r?\n$/, "");
-  if (last || !/(cannot|failed to) open display/i.test(r.stderr)) throw new SetupError("the passphrase prompt was cancelled");
+  if (platform === "darwin" ? cancelled(platform, r) : last || !NO_DISPLAY.test(r.stderr)) throw new SetupError("the passphrase prompt was cancelled");
   return { failed: `${cmd}: ${r.stderr.trim().slice(0, 300)}` };
 }
 
@@ -239,10 +252,12 @@ export function confirmPrompts(platform: Platform, text: string, title = GUI_TIT
     return [appleDialog([], dialog, ["if gave up of r then error number -128"], text)];
   }
   if (platform === "win32") {
+    // A script that fails ends with 1 (Stop), a No with 2: the one is not taken for the other.
     const script = [
+      "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.Windows.Forms",
       `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text)}, ${psQuote(title)}, 'YesNo', 'Warning', 'Button2')`,
-      "if ($r -eq 'Yes') { exit 0 } else { exit 1 }",
+      "if ($r -eq 'Yes') { exit 0 } else { exit 2 }",
     ].join("; ");
     return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
   }
@@ -268,9 +283,10 @@ export async function confirmGui(platform: Platform, run: Run, lines: readonly s
     if (r === undefined) continue;
     if (r.stopped === true) return false;
     if (r.code === 0) return true;
-    // Cancel or No (1, kdialog's 2), or the dialog's time ran out (zenity's 5). Anything else (no
-    // display, a refused argument: zenity in a locale that is not UTF-8) passes to the next tool.
-    if ([1, 2, 5].includes(r.code ?? -1) && !/(cannot|failed to) open display/i.test(r.stderr)) return false;
+    // Cancel or No (1, kdialog's and the Windows script's 2), or the dialog's time ran out (zenity's
+    // 5). Anything else (no display, a script that failed, a refused argument: zenity in a locale
+    // that is not UTF-8) passes to the next tool.
+    if (r.code === 2 || r.code === 5 || (platform !== "win32" && cancelled(platform, r))) return false;
     failure = `${p.cmd}: ${r.stderr.trim().slice(0, 300) || `exit ${String(r.code)}`}`;
   }
   throw new SetupError(
@@ -308,6 +324,7 @@ export function choosePrompts(platform: Platform, text: string, seconds: number)
   }
   if (platform === "win32") {
     const script = [
+      "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.Windows.Forms",
       "$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }",
       `$r = [System.Windows.Forms.MessageBox]::Show($o, ${psQuote(`${text}\n\nYes: approve once. No: reject. Cancel: not now.`)}, ${psQuote(PERMIT_TITLE)}, 'YesNoCancel', 'Warning', 'Button3')`,
@@ -323,14 +340,14 @@ export function choosePrompts(platform: Platform, text: string, seconds: number)
       read: (r) => {
         if (r.code === 0) return "allow";
         if (r.code === 1 && r.stdout.trim() === REJECT) return "deny";
-        return r.code === 5 || (r.code === 1 && !/(cannot|failed to) open display/i.test(r.stderr)) ? "later" : undefined;
+        return r.code === 5 || cancelled(platform, r) ? "later" : undefined;
       },
     },
     {
       // A list, since kdialog's Yes is always what Return presses: here it is Not now.
       cmd: dialogProgram("kdialog"),
       args: ["--title", PERMIT_TITLE, "--menu", kdialogRich(text), NOT_NOW, NOT_NOW, REJECT, REJECT, APPROVE, APPROVE, "--default", NOT_NOW],
-      read: (r) => (r.code === 1 ? "later" : named(r)),
+      read: (r) => (cancelled(platform, r) ? "later" : named(r)),
     },
   ];
 }
@@ -344,9 +361,9 @@ export async function chooseGui(platform: Platform, run: Run, lines: readonly st
     if (r === undefined) continue;
     const choice = r.stopped === true ? "later" : p.read(r);
     if (choice !== undefined) return choice;
-    failure = `${p.cmd}: ${r.stderr.trim().slice(0, 300) || `exit ${String(r.code)}`}`;
+    failure = howItEnded(p.cmd, r);
   }
-  throw new SetupError(`the signer could not show its dialog: ${failure}`);
+  throw new SetupError(`the signer could not show its dialog or read its answer: ${failure}`);
 }
 
 /**
@@ -363,10 +380,8 @@ export async function passphraseGui(platform: Platform, run: Run, lines: readonl
     if (r === undefined) continue;
     if (r.stopped === true) return undefined;
     if (r.code === 0) return r.stdout.replace(/\r?\n$/, "");
-    // Every tool ends a cancel with 1; osascript any error too, but it names a cancel by its number.
-    if (r.code === 1 && !/(cannot|failed to) open display/i.test(r.stderr) && (platform !== "darwin" || r.stderr.includes("-128"))) return undefined;
-    // Never stdout here: it could hold what was typed.
-    failure = `${p.cmd}: ${r.stderr.trim().slice(0, 300) || `exit ${String(r.code)}`}`;
+    if (cancelled(platform, r)) return undefined;
+    failure = howItEnded(p.cmd, r);
   }
   throw new SetupError(`the signer could not ask for the passphrase: ${failure}`);
 }

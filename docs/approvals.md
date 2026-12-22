@@ -158,8 +158,12 @@ again. If a computer is lost or you no longer trust it, take it out of the mesh:
 - `status` says "Does not count": that choice was made with a list of devices this computer no longer
   has, so it names nobody. Once `wim devices` shows the devices you know, choose the device again.
 - The login item writes what goes wrong to `agent/approvals.log` in the state directory.
-- "could not ask for the passphrase" in that file: `wim approvals passphrase` is on, and no window for
-  it can open. The prompt at the other computer is still there.
+- A click did nothing, or no window came: `wim approvals status` on the computer that answers then has
+  a "Last failure" line, with when and why, until the next request is answered there. The same is in
+  what `wim approvals serve` prints and in `agent/approvals.log`; the signer's own log has it as
+  `no_dialog`.
+  Nothing was approved, and the prompt at the other computer is still open. "could not ask for the
+  passphrase" is the same for the window of `wim approvals passphrase on`.
 - On Linux the window needs `zenity` or `kdialog` and a desktop session. A signer started with
   `wim signer start --foreground` asks in its terminal.
 

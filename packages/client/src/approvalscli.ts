@@ -11,7 +11,10 @@
 // shows it and signs the person's answer, and sends that back. It decides nothing.
 
 import { deviceIdFromSignPub, type PermitDecision, type PermitRequest } from "@worldinmotion/protocol";
+import { promises as fs } from "node:fs";
+import { join } from "node:path";
 import { TokenBucket } from "./agent.ts";
+import { agentDir } from "./agentpath.ts";
 import { APPROVALS_SESSION, approvalsIn, approverOf, askersOf, changeApprovals, keepApproval, slotOf, type ApprovalOwner, type ApprovalRecord, type ApprovalRole } from "./approvals.ts";
 import { autostartStatus, disableAutostart, enableAutostart, type AutostartOptions, type Programs } from "./autostart.ts";
 import type { SignerRef } from "./cicli.ts";
@@ -22,6 +25,7 @@ import { readText, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 import { agentEnv, requirePerson } from "./secretout.ts";
 import { listSessions, SessionFiles } from "./session.ts";
+import type { SignerError } from "./signer.ts";
 
 export const APPROVALS_USAGE = `wim approvals use <device> | wim approvals off (where Claude Code asks)
   wim approvals accept <device> | wim approvals remove <device> | wim approvals serve (where you answer)
@@ -90,7 +94,7 @@ async function mine(c: ApprovalsCli): Promise<Mine> {
 }
 
 /** The choices that count, as the signer says; when it does not run or is locked (`live` false), as the file does. */
-async function standing(m: Mine): Promise<{ approver?: ApprovalRecord | undefined; askers: ApprovalRecord[]; uncounted?: Standing["uncounted"]; passphrase?: boolean; live: boolean }> {
+async function standing(m: Mine): Promise<{ approver?: ApprovalRecord | undefined; askers: ApprovalRecord[]; uncounted?: Standing["uncounted"]; failed?: Standing["failed"]; passphrase?: boolean; live: boolean }> {
   try {
     return { ...(await requestStanding(m.signer, m.owner.mesh)), live: true };
   } catch {
@@ -177,7 +181,7 @@ function yesTakes(passphrase: boolean): string {
 
 async function status(c: ApprovalsCli): Promise<number> {
   const m = await mine(c);
-  const { approver: to, askers, uncounted = [], passphrase: asks, live } = await standing(m);
+  const { approver: to, askers, uncounted = [], failed, passphrase: asks, live } = await standing(m);
   if (!live) c.io.out("The signer here does not run or is locked, so nothing is asked or answered now (`wim signer start`). What was chosen:");
   if (to === undefined) c.io.out("Asks: no other device. `wim approvals use <device>` chooses one.");
   else {
@@ -200,9 +204,19 @@ async function status(c: ApprovalsCli): Promise<number> {
   for (const { choice, why } of uncounted) {
     c.io.out(`Does not count: ${choice.role === "approver" ? "asking" : "answering for"} ${choice.peer.name} (device id ${choice.peer.id}). ${why}. If you know the reason, choose it again; \`wim approvals ${choice.role === "approver" ? "off" : `remove ${choice.peer.name}`}\` ends it.`);
   }
+  if (failed !== undefined) c.io.out(`Last failure: ${when(failed.at)}, a request was not answered here. ${failed.why}. ${NO_DIALOG_HELP}`);
   // Only the signer knows: the choice is sealed with its keys.
   if (asks !== undefined && (asks || askers.length > 0)) c.io.out(yesTakes(asks));
   return 0;
+}
+
+/** What to do about a request whose dialog failed. */
+const NO_DIALOG_HELP = "If a window was shown, a click in it did nothing. The prompt at the other computer is still open: answer it there. To answer in a terminal here instead: `wim signer stop`, then `wim signer start --foreground`.";
+
+/** A time as the person reads one. */
+function when(at: number): string {
+  const d = new Date(at);
+  return `${d.toDateString()} ${d.toTimeString().slice(0, 8)}`;
 }
 
 /** Whether a `wim approvals serve` runs on this device. */
@@ -286,7 +300,9 @@ async function serve(c: ApprovalsCli): Promise<number> {
   // Its card says nothing of where it runs.
   delete options.cwd;
   const s = await MeshSession.open({ ...options, name: APPROVALS_SESSION, kind: APPROVALS_SESSION, sessionKey: "approvals:serve" });
-  const server = new ApprovalsServer(s, m, c.io);
+  // As a login item its errors go to that file by themselves.
+  const log = join(agentDir(c.root), "approvals.log");
+  const server = new ApprovalsServer(s, m, c.io, c.io.isTTY ? (line) => fs.appendFile(log, line, { mode: 0o600 }) : undefined);
   let ended: string | undefined;
   const over = new Promise<void>((resolve) => {
     const end = (why?: string): void => {
@@ -315,12 +331,15 @@ export class ApprovalsServer {
   private readonly s: MeshSession;
   private readonly m: Mine;
   private readonly io: { err: (line: string) => void; now: () => number };
+  private readonly log: ((line: string) => Promise<void>) | undefined;
   /** Each request at the signer now, by its device and id: what its asker closes is aborted there. */
   private readonly open = new Map<string, { stop: AbortController; done: Promise<void> }>();
   /** How many requests each device may still send (ASKS), and whether it was said that one is not accepted. */
   private readonly asks = new Map<string, { left: TokenBucket; told: boolean }>();
 
-  constructor(s: MeshSession, m: Mine, io: { err: (line: string) => void; now: () => number }) {
+  /** `log`: where a request that was not answered is said besides `io.err`, when that is a terminal. */
+  constructor(s: MeshSession, m: Mine, io: { err: (line: string) => void; now: () => number }, log?: (line: string) => Promise<void>) {
+    this.log = log;
     this.s = s;
     this.m = m;
     this.io = io;
@@ -343,13 +362,18 @@ export class ApprovalsServer {
     this.open.set(key, { stop, done: this.put(request, from, stop.signal).finally(() => this.open.delete(key)) });
   }
 
+  private async say(line: string): Promise<void> {
+    this.io.err(line);
+    await this.log?.(`${line}\n`).catch(() => undefined);
+  }
+
   /** Puts one request to the signer and sends back what it signed, or that no answer comes. */
   private async put(request: PermitRequest, from: string, stop: AbortSignal): Promise<void> {
     let decision: PermitDecision | undefined;
     try {
       if (await this.accepted(request.asker, from)) decision = await requestPermit(this.m.signer, request, request.expires - this.io.now(), stop);
     } catch (error) {
-      if (!stop.aborted) this.io.err(`wim: a request of ${from} was not answered: ${(error as Error).message}`);
+      if (!stop.aborted) await this.say(`wim: ${when(this.io.now())}, a request of ${from} was not answered: ${(error as Error).message}${((error as Error).cause as SignerError | undefined)?.code === "no_dialog" ? `. ${NO_DIALOG_HELP}` : ""}`);
     }
     // Closed by its asker: there is nobody to answer.
     if (stop.aborted) return;

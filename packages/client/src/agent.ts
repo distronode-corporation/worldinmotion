@@ -359,6 +359,8 @@ export class Signer {
   private wrong = { until: 0, ms: 0 };
   /** A yes to a tool call takes the passphrase too (`wim approvals passphrase on`), as the opened key file says. */
   private asksPassphrase: boolean;
+  /** The last dialog about a tool call that could not be shown or read, until one is again. */
+  private noDialog: { at: number; why: string } | undefined;
   /** Tool calls waiting for the person, in the order they came. */
   private readonly waiting: PermitRequest[] = [];
   /** How often each asking device's calls may be shown, by its id. */
@@ -603,7 +605,7 @@ export class Signer {
   private async unproved(by: NonNullable<PermitDesk["passphrase"]>, r: PermitRequest, name: string, gone: AbortSignal | undefined): Promise<string | undefined> {
     const wait = this.wrong.until - this.o.now();
     if (wait > 0) return `NOT approved: a wrong passphrase was typed. "Approve once" works again in ${Math.ceil(wait / 1000)} s; the other buttons work now.`;
-    const typed = await by.ask([`Passphrase of this device, to approve the one call you were just shown: ${sanitizeForDisplay(r.tool)}, from ${r.session}@${name}.`], r.expires - this.o.now(), gone, "call");
+    const typed = await this.dialog(by.ask([`Passphrase of this device, to approve the one call you were just shown: ${sanitizeForDisplay(r.tool)}, from ${r.session}@${name}.`], r.expires - this.o.now(), gone, "call"));
     if (typed === undefined) return "NOT approved: no passphrase was given.";
     const opened = await this.opens(typed);
     if (opened !== undefined) return void wipe(opened);
@@ -728,6 +730,7 @@ export class Signer {
    * Who approves this device's tool calls, and whose this one may be asked to approve, as the signer
    * counts them: only while the mesh's newest roster follows from the one the choice was made with.
    * `uncounted`: the choices it does not follow from, with why. They name nobody, and can be ended.
+   * `failed`: the last dialog about a tool call that could not be shown or read, until one is again.
    */
   private async standing(mesh: string, entry: LogEntry): Promise<Record<string, unknown>> {
     entry.mesh = mesh;
@@ -742,7 +745,7 @@ export class Signer {
       else uncounted.push({ choice, why });
     }
     const approver = approverOf(all);
-    return { ...(approver === undefined ? {} : { approver }), askers: askersOf(all), ...(uncounted.length === 0 ? {} : { uncounted }), passphrase: this.asksPassphrase };
+    return { ...(approver === undefined ? {} : { approver }), askers: askersOf(all), ...(uncounted.length === 0 ? {} : { uncounted }), ...(this.noDialog === undefined ? {} : { failed: this.noDialog }), passphrase: this.asksPassphrase };
   }
 
   /**
@@ -824,6 +827,17 @@ export class Signer {
     }
   }
 
+  /** Waits for a dialog about a tool call. One that cannot be shown or read is an error of its own, kept for `wim approvals status`: to the person it is a click that did nothing. */
+  private async dialog<T>(answer: Promise<T>): Promise<T> {
+    try {
+      return await answer;
+    } catch (error) {
+      const why = (error as Error).message;
+      this.noDialog = { at: this.o.now(), why };
+      throw error instanceof AgentError ? error : new AgentError("no_dialog", why);
+    }
+  }
+
   /** The turn of one waiting tool call: checked again, shown, and signed on a yes or a no. */
   private async choose(desk: Desk, permits: PermitDesk, r: PermitRequest, lines: string[], entry: LogEntry, gone: AbortSignal | undefined): Promise<Record<string, unknown>> {
     const left = (): void => {
@@ -847,7 +861,7 @@ export class Signer {
       const after = by === undefined ? [] : ['"Approve once" then asks for the passphrase of this device.'];
       for (;;) {
         const shown = performance.now();
-        verdict = await permits.choose([...lines, ...after, ...again], r.expires - this.o.now(), gone);
+        verdict = await this.dialog(permits.choose([...lines, ...after, ...again], r.expires - this.o.now(), gone));
         left();
         // Too soon to have been read: asked again. "Not now" signs nothing, so it always counts.
         if (verdict !== "later" && performance.now() - shown < (this.o.readMs ?? PERMIT_READ_MS)) {
@@ -865,6 +879,7 @@ export class Signer {
         again = [missing];
       }
       this.paced(pace, verdict);
+      this.noDialog = undefined;
       entry.type = `${r.tool} ${verdict}`;
       if (verdict === "later") return { verdict };
       // The person may have taken the device back while its question was open: then nothing is signed.
