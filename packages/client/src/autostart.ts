@@ -159,10 +159,11 @@ export function psEncoded(script: string): string {
 /**
  * A macOS dialog: `dialog` (a `display dialog ...`) is kept in `r`, and `after` reads it there.
  * Never `result`: AppleScript sets that anew with each statement, and an `if` whose branch does not
- * run leaves it undefined, an error of its own. The text is the script's argument, never part of it.
+ * run leaves it undefined, an error of its own. The text is the script's argument, never part of it,
+ * and after `--`: osascript would take one that starts with `-` as an option of its own.
  */
 function appleDialog(before: readonly string[], dialog: string, after: readonly string[], text: string): { cmd: string; args: string[] } {
-  return { cmd: dialogProgram("osascript"), args: [...["on run argv", ...before, `set r to ${dialog}`, ...after, "end run"].flatMap((line) => ["-e", line]), text] };
+  return { cmd: dialogProgram("osascript"), args: [...["on run argv", ...before, `set r to ${dialog}`, ...after, "end run"].flatMap((line) => ["-e", line]), "--", text] };
 }
 
 /**
@@ -221,7 +222,7 @@ function answered(platform: Platform, r: RunResult | undefined, cmd: string, las
   if (r === undefined) return undefined;
   if (r.code === 0) return r.stdout.replace(/\r?\n$/, "");
   if (platform === "darwin" ? cancelled(platform, r) : last || !NO_DISPLAY.test(r.stderr)) throw new SetupError("the passphrase prompt was cancelled");
-  return { failed: `${cmd}: ${r.stderr.trim().slice(0, 300)}` };
+  return { failed: howItEnded(cmd, r) };
 }
 
 // ---- the signer's confirmation of a decision on held messages ----
@@ -240,16 +241,19 @@ export function kdialogRich(text: string, wraps = false): string {
   return `<qt>${html.replace(/\n/g, "<br>")}</qt>`;
 }
 
+const SIGN = "Sign";
+
 /**
- * The confirmation dialogs to try, in order, each exiting 0 only on the person's Sign. The text is
+ * The confirmation dialogs to try, in order, each exiting 0 only on the person's Sign; the scripts
+ * print that word too, since a script can also end with 0 for a reason of its own. The text is
  * never part of a script's code: osascript takes it as an argument, PowerShell as a quoted literal
  * (psQuote) in an encoded command, zenity with markup off, kdialog with every character of it escaped. Cancel is the default button where the tool
  * lets it be.
  */
 export function confirmPrompts(platform: Platform, text: string, title = GUI_TITLE): Array<{ cmd: string; args: string[] }> {
   if (platform === "darwin") {
-    const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "Sign"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
-    return [appleDialog([], dialog, ["if gave up of r then error number -128"], text)];
+    const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "${SIGN}"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
+    return [appleDialog([], dialog, ["if gave up of r then error number -128", "return button returned of r"], text)];
   }
   if (platform === "win32") {
     // A script that fails ends with 1 (Stop), a No with 2: the one is not taken for the other.
@@ -257,12 +261,12 @@ export function confirmPrompts(platform: Platform, text: string, title = GUI_TIT
       "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.Windows.Forms",
       `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text)}, ${psQuote(title)}, 'YesNo', 'Warning', 'Button2')`,
-      "if ($r -eq 'Yes') { exit 0 } else { exit 2 }",
+      `if ($r -eq 'Yes') { '${SIGN}' } else { exit 2 }`,
     ].join("; ");
     return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
   }
   return [
-    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, "--ok-label=Sign", "--cancel-label=Cancel", `--title=${title}`, `--text=${text}`] },
+    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, `--ok-label=${SIGN}`, "--cancel-label=Cancel", `--title=${title}`, `--text=${text}`] },
     { cmd: dialogProgram("kdialog"), args: ["--title", title, "--yesno", kdialogRich(text, true)] },
   ];
 }
@@ -282,12 +286,13 @@ export async function confirmGui(platform: Platform, run: Run, lines: readonly s
     const r = await run(p.cmd, p.args, "", { timeoutMs: CONFIRM_SECONDS * 1000, ...(signal === undefined ? {} : { signal }) }).catch(unlessMissing);
     if (r === undefined) continue;
     if (r.stopped === true) return false;
-    if (r.code === 0) return true;
+    // zenity and kdialog have no word to print: there 0 is the yes button's alone.
+    if (r.code === 0 && ((platform !== "darwin" && platform !== "win32") || r.stdout.trim() === SIGN)) return true;
     // Cancel or No (1, kdialog's and the Windows script's 2), or the dialog's time ran out (zenity's
     // 5). Anything else (no display, a script that failed, a refused argument: zenity in a locale
     // that is not UTF-8) passes to the next tool.
     if (r.code === 2 || r.code === 5 || (platform !== "win32" && cancelled(platform, r))) return false;
-    failure = `${p.cmd}: ${r.stderr.trim().slice(0, 300) || `exit ${String(r.code)}`}`;
+    failure = howItEnded(p.cmd, r);
   }
   throw new SetupError(
     failure === undefined

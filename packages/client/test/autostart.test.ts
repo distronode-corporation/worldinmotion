@@ -197,7 +197,7 @@ describe("the native passphrase prompt", () => {
     expect(await askGui("linux", next.run, GUI_ASK, OK)).toBe("p");
     expect(next.calls.map((c) => c.cmd)).toEqual(["/usr/bin/zenity", "/usr/bin/kdialog"]);
     const alone = programs((cmd) => (cmd.endsWith("/zenity") ? noDisplay : missing()));
-    await expect(askGui("linux", alone.run, GUI_ASK, OK)).rejects.toThrow("no passphrase prompt could be shown (/usr/bin/zenity: (zenity:4242): Gtk-WARNING **: cannot open display:): start the signer");
+    await expect(askGui("linux", alone.run, GUI_ASK, OK)).rejects.toThrow("no passphrase prompt could be shown (/usr/bin/zenity: it reached no display): start the signer");
     // The last tool's failure is taken as a cancel, as is macOS's own (osascript says so on stderr).
     const both = programs(() => noDisplay);
     await expect(askGui("linux", both.run, GUI_ASK, OK)).rejects.toThrow("the passphrase prompt was cancelled");

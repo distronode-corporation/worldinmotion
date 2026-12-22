@@ -2362,8 +2362,10 @@ macOS, is refused as the directory is. It then compares files, not names: what t
 every directory above it, with the guarded ones, by device and inode number. So a second name that is
 no link counts too (a bind mount, a firmlink such as `/System/Volumes/Data`, a hard link to a guarded
 file or to one right in a guarded folder, such as `~/.claude/settings.json`), and so does the file a
-guarded name is a link to (`~/dotfiles/zshrc`). A hard link to a file deeper in such a folder is not
-known. What a command removes is followed the same way. `~+` and `~` with the person's own name are
+guarded name is a link to (`~/dotfiles/zshrc`). The guarded folders are the home's and those of the
+folder the call runs in and of every folder above it (`.claude`, `.mcp.json`, `.git/hooks`). A hard link
+to a file deeper in a guarded folder, or to one of a project elsewhere (a folder below, or the main
+clone of a Git worktree), is not known. What a command removes is followed the same way. `~+` and `~` with the person's own name are
 read as a shell reads them; a call with another `~name/`, `~-` or `~1` stays local, since only the
 shell knows where that is.
 

@@ -61,9 +61,10 @@ const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const named = (name: string, before: string): string => `${name.startsWith("/") ? "" : `(?<![${before}])`}${escaped(name)}(?![a-z0-9_-])`;
 const GUARDS = GUARDED.map(([what, names]) => ({ what, re: new RegExp(names.map((n) => named(n, "a-z0-9_-")).join("|")) }));
 
-/** Where the guarded names are for the person whose home is `home`, or for a project's folder, for a caller that looks which file each is. Not all are there. */
+/** Where the guarded names are for the person whose home is `home`, or for a folder that may be a project's, for a caller that looks which file each is. Not all are there. */
 export function guardedPlaces(home: string): string[] {
-  return GUARDED.flatMap(([, names]) => names.map((n) => (n.startsWith("/") ? n : `${home}/${n}`)));
+  // At the root nothing is added: two slashes at the start are another computer on Windows.
+  return GUARDED.flatMap(([, names]) => names.map((n) => (n.startsWith("/") ? n : `${home.replace(/[\\/]$/, "")}/${n}`)));
 }
 
 /** Commands and flags that change the same things without naming a file. Looked for only where text runs: a shell's or an MCP tool's. */

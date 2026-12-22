@@ -427,8 +427,9 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     const top = await fs.realpath(await scratch("inside"));
     const [home, proj] = [join(top, "me"), join(top, "proj")];
     const [claude, ssh, hooks] = [join(home, ".claude"), join(home, ".ssh"), join(proj, ".git", "hooks")];
-    for (const d of [join(claude, "deep"), ssh, hooks, join(home, "dotfiles")]) await fs.mkdir(d, { recursive: true });
-    for (const [file, second] of [[join(claude, "settings.local.json"), "set"], [join(ssh, "authorized_keys"), "keys"], [join(hooks, "pre-push"), "push"], [join(proj, ".git", "config"), "conf"], [join(claude, "deep", "x"), "deeper"]] as const) {
+    const sub = join(proj, "sub", "x");
+    for (const d of [join(claude, "deep"), ssh, hooks, join(home, "dotfiles"), join(proj, ".claude"), sub]) await fs.mkdir(d, { recursive: true });
+    for (const [file, second] of [[join(claude, "settings.local.json"), "set"], [join(ssh, "authorized_keys"), "keys"], [join(hooks, "pre-push"), "push"], [join(proj, ".git", "config"), "conf"], [join(proj, ".claude", "settings.json"), "own"], [join(proj, ".mcp.json"), "servers"], [join(claude, "deep", "x"), "deeper"]] as const) {
       await fs.writeFile(file, "");
       await fs.link(file, join(proj, second));
     }
@@ -438,14 +439,16 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
       await fs.symlink(join(home, "dotfiles", second), join(claude, file));
     }
     await fs.writeFile(join(proj, "beside"), "");
+    // The same folder by a link: what is above it is above where it leads.
+    await fs.symlink(sub, join(top, "way"));
     const e = await estate();
     const hand = await byHand(e);
     const s = await e.session(e.one);
     const asker = new PermitAsker({ guarded: { dirs: [claude], home } });
-    const leaves = async (command: string): Promise<boolean> => {
+    const leaves = async (command: string, cwd = proj): Promise<boolean> => {
       const before = hand.asks().length;
       const [stop, end] = [new AbortController(), { over: false }];
-      const asked = asker.ask(s, { tool: "Bash", input: JSON.stringify({ command }), cwd: proj }, stop.signal).then(() => (end.over = true));
+      const asked = asker.ask(s, { tool: "Bash", input: JSON.stringify({ command }), cwd }, stop.signal).then(() => (end.over = true));
       await until(() => end.over || hand.asks().length > before, "decided");
       stop.abort();
       await asked;
@@ -453,6 +456,9 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     };
     for (const c of ["tee set", "tee keys", "tee push", "tee conf", "tee ~/dotfiles/claude.json"]) expect(await leaves(c), c).toBe(false);
     for (const c of ["tee beside", "tee ~/dotfiles/claude.md", "tee deeper"]) expect(await leaves(c), c).toBe(true);
+    // Run further down, the project's are still known, and a neighbour is still asked.
+    for (const c of ["own", "servers", "push", "conf"]) for (const cwd of [sub, join(top, "way")]) expect(await leaves(`tee ${join(proj, c)}`, cwd), c).toBe(false);
+    for (const cwd of [sub, join(top, "way")]) expect(await leaves(`tee ${join(proj, "beside")}`, cwd)).toBe(true);
   });
 
   it("a call the rules keep here, one too large, and one more than the most open at once are never sent", async () => {

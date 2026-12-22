@@ -7,7 +7,7 @@
 // with the one statement that opens a window replaced by what a click would have given.
 
 import { describe, expect, it } from "vitest";
-import { chooseGui, choosePrompts, confirmGui, confirmPrompts, dialogProgram, guiPrompts, passphraseGui, psEncoded, runProgram, type Run } from "../src/autostart.ts";
+import { askGui, chooseGui, choosePrompts, confirmGui, confirmPrompts, dialogProgram, guiPrompts, passphraseGui, psEncoded, runProgram, type Run } from "../src/autostart.ts";
 
 const TEXT = 'a "call" \\ $x\n| \u00e9 line';
 const OK = async () => "ok" as const;
@@ -33,10 +33,10 @@ describe("the dialog scripts", () => {
   it("every macOS script keeps its dialog's answer in a variable and never reads `result`", () => {
     for (const p of [...guiPrompts("darwin", TEXT), ...confirmPrompts("darwin", TEXT), ...choosePrompts("darwin", TEXT, 60)]) {
       expect(p.cmd).toBe("/usr/bin/osascript");
-      const lines = p.args.slice(0, -1).filter((a) => a !== "-e");
+      const lines = p.args.slice(0, -2).filter((a) => a !== "-e");
       expect(lines.filter((l) => l.includes("display dialog"))).toEqual([expect.stringMatching(/^set r to display dialog \(item 1 of argv\) /)]);
       expect(lines.join("\n")).not.toMatch(/\bresult\b/);
-      expect(p.args.at(-1)).toBe(TEXT);
+      expect(p.args.slice(-2)).toEqual(["--", TEXT]);
     }
   });
 
@@ -53,6 +53,8 @@ describe("the dialog scripts", () => {
     expect(await confirm('set r to {button returned:"Sign", gave up:false}')).toBe(true);
     expect(await confirm('set r to {button returned:"", gave up:true}')).toBe(false);
     expect(await confirm("error number -128")).toBe(false);
+    // Only that button's own name is a yes.
+    for (const other of ["OK", "", "Sign it"]) await expect(confirm(`set r to {button returned:"${other}", gave up:false}`)).rejects.toThrow("exit 0, with no answer that can be read");
 
     const typed = (line: string) => passphraseGui("darwin", mac(line), [TEXT], 30_000, OK);
     expect(await typed('set r to {button returned:"OK", text returned:" a b\u00e9 "}')).toBe(" a b\u00e9 ");
@@ -64,6 +66,26 @@ describe("the dialog scripts", () => {
     await expect(chooseGui("darwin", mac('error "x" number -2753'), [TEXT], 30_000, OK)).rejects.toThrow("exit 1, error -2753");
     await expect(confirm('error "x" number -2753')).rejects.toThrow("(-2753)");
     await expect(typed('error "x" number -2753')).rejects.toThrow("exit 1, error -2753");
+
+    // osascript says a record it cannot read whole, what is in it too: none of that comes back.
+    const record = 'set r to {other:"made-up-value"}';
+    for (const failing of [() => askGui("darwin", mac(record), TEXT, OK), () => typed(record), () => confirm(record), () => chooseGui("darwin", mac(record), [TEXT], 30_000, OK)]) {
+      const error = (await failing().catch((e: unknown) => e)) as Error;
+      expect(error.message).toMatch(/\/usr\/bin\/osascript: exit 1, error -\d+/);
+      expect(error.message).not.toContain("made-up-value");
+    }
+    expect(await askGui("darwin", mac('set r to {button returned:"OK", text returned:"p q"}'), TEXT, OK)).toBe("p q");
+  });
+
+  it.runIf(process.platform === "darwin")("macOS only (skipped elsewhere): the real osascript hands each script its text unchanged, as the only argument", { timeout: 60_000 }, async () => {
+    for (const text of [TEXT, "-e", '-x "q"', "--", "plain"]) {
+      for (const p of [guiPrompts("darwin", text)[0]!, confirmPrompts("darwin", text)[0]!, choosePrompts("darwin", text, 60)[0]!]) {
+        // The dialog gives back what it was to show; the script then prints that as its answer.
+        const shown = "set r to {button returned:((count of argv) as text) & \" \" & (item 1 of argv), text returned:((count of argv) as text) & \" \" & (item 1 of argv), gave up:false}";
+        const r = await mac(shown)(p.cmd, p.args, "", { timeoutMs: 30_000 });
+        expect([r.code, r.stdout, r.stderr], text).toEqual([0, `1 ${text}\n`, ""]);
+      }
+    }
   });
 
   it.runIf(process.platform === "win32")("Windows only (skipped elsewhere): the real Windows PowerShell reads each button", { timeout: 120_000 }, async () => {
@@ -76,6 +98,7 @@ describe("the dialog scripts", () => {
     const confirm = (button: string) => confirmGui("win32", windows(shown, `[System.Windows.Forms.DialogResult]::${button}`), [TEXT], OK);
     expect(await confirm("Yes")).toBe(true);
     expect(await confirm("No")).toBe(false);
+    expect(await confirm("None")).toBe(false);
 
     const typed = (by: string) => passphraseGui("win32", windows(/Get-Credential -UserName '[^']*' -Message '(?:[^']|'')*'/, by), [TEXT], 60_000, OK);
     expect(await typed("New-Object System.Net.NetworkCredential('x', ' a b\u00e9 ') | Add-Member ScriptMethod GetNetworkCredential { $this } -PassThru")).toBe(" a b\u00e9 ");

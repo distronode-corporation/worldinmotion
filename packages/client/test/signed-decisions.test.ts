@@ -666,12 +666,12 @@ describe("the signer's own desk (wim signer)", () => {
     // Exactly as it is, a backslash too, and a long line may still break at a space.
     expect(confirmPrompts("linux", 'C:\\new  <b> &amp; x')[1]!.args.at(-1)).toBe("<qt>C:&#92;new&nbsp; &lt;b&gt; &amp;amp; x</qt>");
 
-    const answers = (...rs: Array<{ code: number | null; stderr?: string } | "missing">): Run => {
+    const answers = (...rs: Array<{ code: number | null; stdout?: string; stderr?: string } | "missing">): Run => {
       const queue = [...rs];
       return async () => {
         const r = queue.shift()!;
         if (r === "missing") throw Object.assign(new Error("spawn"), { code: "ENOENT" });
-        return { code: r.code, stdout: "", stderr: r.stderr ?? "" };
+        return { code: r.code, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
       };
     };
     expect(await confirmGui("linux", answers({ code: 0 }), ["x"], OK)).toBe(true);
@@ -681,11 +681,16 @@ describe("the signer's own desk (wim signer)", () => {
     expect(await confirmGui("win32", answers({ code: 2 }), ["x"], OK)).toBe(false);
     await expect(confirmGui("win32", answers({ code: 1 }), ["x"], OK)).rejects.toThrow("powershell.exe: exit 1");
     expect(await confirmGui("darwin", answers({ code: 1, stderr: "execution error: User canceled. (-128)" }), ["x"], OK)).toBe(false);
-    await expect(confirmGui("darwin", answers({ code: 1, stderr: "execution error: x (-2753)" }), ["x"], OK)).rejects.toThrow("(-2753)");
+    await expect(confirmGui("darwin", answers({ code: 1, stderr: "execution error: x (-2753)" }), ["x"], OK)).rejects.toThrow("(/usr/bin/osascript: exit 1, error -2753)");
+    // Where a script prints its button, only that word is a yes, never an exit of 0 alone.
+    for (const platform of ["darwin", "win32"] as const) {
+      expect(await confirmGui(platform, answers({ code: 0, stdout: "Sign\r\n" }), ["x"], OK)).toBe(true);
+      for (const stdout of ["", "Cancel\n", "Sign it\n"]) await expect(confirmGui(platform, answers({ code: 0, stdout }), ["x"], OK)).rejects.toThrow("exit 0, with no answer that can be read)");
+    }
     // zenity refusing its arguments (a locale that is not UTF-8), then kdialog: asked there.
     expect(await confirmGui("linux", answers({ code: 255, stderr: "This option is not available." }, { code: 0 }), ["x"], OK)).toBe(true);
     await expect(confirmGui("linux", answers({ code: 1, stderr: "Gtk: cannot open display :9" }, { code: null }), ["x"], OK)).rejects.toThrow(/could not show its dialog \(\/usr\/bin\/kdialog: exit null\)/);
-    await expect(confirmGui("linux", answers({ code: 1, stderr: "Gtk: cannot open display :9" }, { code: 1, stderr: "kdialog: cannot open display" }), ["x"], OK)).rejects.toThrow(/could not show its dialog \(\/usr\/bin\/kdialog: kdialog: cannot open display\)/);
+    await expect(confirmGui("linux", answers({ code: 1, stderr: "Gtk: cannot open display :9" }, { code: 1, stderr: "kdialog: cannot open display" }), ["x"], OK)).rejects.toThrow(/could not show its dialog \(\/usr\/bin\/kdialog: it reached no display\)/);
     await expect(confirmGui("linux", answers("missing", "missing"), ["x"], OK)).rejects.toThrow(/has no dialog to ask you in/);
     await expect(confirmGui("darwin", async () => Promise.reject(new Error("EPERM")), ["x"], OK)).rejects.toThrow("EPERM");
   });

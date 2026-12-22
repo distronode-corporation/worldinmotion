@@ -135,7 +135,8 @@ async function filesIn(dir: string): Promise<string[]> {
  * guarded directory (not deeper: nothing on a file says which directories hold it).
  */
 export async function isIn(paths: readonly string[], places: readonly string[], id: FileId = fileId): Promise<boolean> {
-  const guarded = await idsOf([...places, ...(await Promise.all(places.map(filesIn))).flat()], id);
+  const all = [...new Set(places)];
+  const guarded = await idsOf([...all, ...(await Promise.all(all.map(filesIn))).flat()], id);
   return guarded.size > 0 && [...(await idsOf(paths.flatMap(upFrom), id))].some((i) => guarded.has(i));
 }
 
@@ -232,7 +233,9 @@ export class PermitAsker {
     const { dirs, home, shares } = this.guarded;
     const places = await placesOf(exact, home, shares);
     if (places === undefined || permitRefusal(exact, places.paths, await spellings(dirs, home, call.cwd), places.spoken) !== undefined) return undefined;
-    if (await isIn([...places.paths, ...places.spoken], [...dirs, ...guardedPlaces(home), ...guardedPlaces(call.cwd)])) return undefined;
+    // The project may start in any folder above the one the call runs in.
+    const above = (await led([call.cwd], call.cwd)).flatMap(upFrom);
+    if (await isIn([...places.paths, ...places.spoken], [...dirs, ...[home, ...above].flatMap(guardedPlaces)])) return undefined;
     if (runs(call.tool) && (await removesTop(strings(JSON.parse(input)).map((p) => p.text), call.cwd, home))) return undefined;
     if (this.open.size >= PERMIT_OPEN_MAX || signal.aborted) return undefined;
     return this.wait(s, `${APPROVALS_SESSION}@${to.name}`, request, signal);
