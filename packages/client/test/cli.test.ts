@@ -431,6 +431,19 @@ describe("using a mesh", () => {
     const back = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
     cleanup.push(() => back.stop());
     await until(async () => (await back.spool.unread()).length === 1, 5000, "the late message");
+    // Nor when the connection goes while what was taken in is still being written.
+    const late = await openSession(devices[0]!, mesh, relay, { name: "late" });
+    const busy = late as unknown as { inbound: Promise<void>; deaf: boolean };
+    let written!: () => void;
+    busy.inbound = new Promise((r) => (written = r));
+    const stopping = late.stop({ ended: async () => true });
+    await until(async () => busy.deaf, 5000, "the stop to wait");
+    const link = late.link;
+    relay.dropAll();
+    await until(async () => late.link !== link, 5000, "the drop");
+    written();
+    await stopping;
+    expect(late.state.ended).not.toBe(true);
     const gone = await openSession(devices[0]!, mesh, relay, { name: "gone" });
     cleanup.push(() => gone.stop());
     expect(await gone.doneWithRun()).toBe(true);

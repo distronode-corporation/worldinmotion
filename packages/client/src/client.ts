@@ -1193,9 +1193,9 @@ export class MeshSession extends EventEmitter {
     clearTimeout(this.retryTimer);
     let ended = opts.ended === true;
     if (typeof opts.ended === "function") {
+      const link = this.link;
       this.deaf = true;
       await this.inbound;
-      const link = this.link;
       // One that cannot tell keeps the session, and the stop goes on. So does a connection that went
       // meanwhile: the relay would not hear of the end, or has more to deliver on the next one.
       ended = (await Promise.resolve().then(opts.ended).catch(() => false)) && this.link === link && link?.isOpen !== false && !this.leftWithRelay();
