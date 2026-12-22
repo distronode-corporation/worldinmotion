@@ -1051,6 +1051,41 @@ describe("the signer's permit", () => {
     expect(e.three.person.shown).toHaveLength(2);
   });
 
+  it("closed, expired or taken back during the last look at who asks, after the person's yes: nothing is signed", async () => {
+    const e = await estate();
+    const o = (e.three.signer as unknown as { o: { desk: Desk; now: () => number } }).o;
+    const member = o.desk.permits!.member;
+    /** The person says yes, and `then` happens while the signer looks the asking device up once more. */
+    const during = async (then: () => unknown, r = req(e), gone?: AbortSignal): Promise<unknown> => {
+      e.three.person.choices.push(() => {
+        o.desk.permits!.member = async (...a) => {
+          o.desk.permits!.member = member;
+          await then();
+          return member(...a);
+        };
+        return "allow";
+      });
+      return e.three.signer.handle("permit", { request: r }, gone).catch((err: Error) => err.message);
+    };
+    const gone = new AbortController();
+    expect(await during(() => gone.abort(), req(e), gone.signal)).toBe("the request was closed before you answered: nothing was signed");
+    expect(await during(() => (o.now = () => Date.now() + 61_000))).toBe("the request expired: nothing was signed");
+    o.now = Date.now;
+    expect(await during(() => e.wim(e.three, "approvals", "remove", "one"))).toMatch(/^you have not accepted tool calls from that device here/);
+  });
+
+  it("a choice whose asker goes away while the signer reads the file is not signed", async () => {
+    const e = await estate();
+    const desk = (e.one.signer as unknown as { o: { desk: Desk } }).o.desk;
+    const read = desk.approvals;
+    const gone = new AbortController();
+    desk.approvals = async (mesh) => (gone.abort(), read(mesh));
+    await expect(e.one.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "approver", peer: "two", ids: [] }, gone.signal)).rejects.toThrow("the process that asked went away before you answered: nothing was signed");
+    desk.approvals = read;
+    // The device chosen before still answers.
+    expect(await e.one.signer.handle("approvals", { mesh: e.mesh })).toMatchObject({ approver: { peer: { name: "three" } } });
+  });
+
   it("an answer given before the call could be read is asked for again", async () => {
     const e = await estate();
     delete (e.three.signer as unknown as { o: { readMs?: number } }).o.readMs;
@@ -1189,6 +1224,11 @@ describe("Approve once with the passphrase (wim approvals passphrase)", () => {
     const gone = new AbortController();
     p.typed.push(sleep(10).then(() => (gone.abort(), PASS)));
     await expect(e.three.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "passphrase-off", ids: [] }, gone.signal)).rejects.toThrow("the process that asked went away before you answered: nothing changed");
+    // The command goes away while the passphrase is checked.
+    const late = new AbortController();
+    p.typed.push(sleep(10).then(() => (setImmediate(() => late.abort()), PASS)));
+    await expect(e.three.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "passphrase-off", ids: [] }, late.signal)).rejects.toThrow("the process that asked went away before you answered: nothing changed");
+    expect(await fs.readFile(e.three.d.home.devicePath, "utf8")).toBe(sealed);
     p.typed.push(PASS);
     await fs.writeFile(e.three.d.home.devicePath, before);
     expect(await e.wim(e.three, "approvals", "passphrase", "off")).toMatch(/is not the key file this signer opened: nothing changed/);

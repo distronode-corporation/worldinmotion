@@ -563,8 +563,11 @@ export class Signer {
       on ? "From then on \"Approve once\" also asks for this device's passphrase, each time." : "From then on one click on \"Approve once\" is enough. Nothing asks for the passphrase after it.",
       "Type this device's passphrase to confirm.",
     ];
+    const left = (): void => {
+      if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing changed");
+    };
     const typed = await by.ask(lines, PASSPHRASE_MS, gone, "setting");
-    if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing changed");
+    left();
     this.declined = typed === undefined ? this.nextBackoff() : { until: 0, ms: 0 };
     if (typed === undefined) throw new AgentError("refused", "you declined it in the signer: nothing changed");
     const opened = await this.opens(typed);
@@ -573,6 +576,8 @@ export class Signer {
       const { N, r, p } = this.file.kdf;
       const next = await sealKeyFile({ name: this.file.name, keys: opened.keys, data: opened.data, passphrase: typed, approve: on ? "passphrase" : undefined, kdf: { N, r, p } });
       if (this.locked) throw new AgentError("locked", "the signer was locked meanwhile: nothing changed");
+      // Checking and sealing take a while: the command may have been stopped over it.
+      left();
       await by.save(next, this.file);
       this.file = next;
       this.asksPassphrase = on;
@@ -695,7 +700,7 @@ export class Signer {
       `mesh ${req.mesh}`,
     ];
     const signKey = await this.ask(desk, lines, gone, "setting");
-    return { approval: await this.signChoice(desk, { mesh: req.mesh, role, on: true, peer: { id, name: req.peer }, roster }, signKey) };
+    return { approval: await this.signChoice(desk, { mesh: req.mesh, role, on: true, peer: { id, name: req.peer }, roster }, signKey, gone) };
   }
 
   /**
@@ -716,8 +721,9 @@ export class Signer {
   }
 
   /** Signs one line of `approvals.json`, later than every line about the same slot, whatever the clock says. */
-  private async signChoice(desk: Desk, c: Pick<ApprovalRecord, "mesh" | "role" | "on" | "peer" | "roster">, signKey: KeyObject): Promise<ApprovalRecord> {
+  private async signChoice(desk: Desk, c: Pick<ApprovalRecord, "mesh" | "role" | "on" | "peer" | "roster">, signKey: KeyObject, gone?: AbortSignal): Promise<ApprovalRecord> {
     await this.choices(desk, c.mesh);
+    if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
     if (this.locked) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
     const slot = `${c.mesh} ${slotOf(c)}`;
     const at = Math.max(this.o.now(), (this.newest.get(slot)?.at ?? 0) + 1);
@@ -767,16 +773,23 @@ export class Signer {
    * the person accepted, from the signed line: the roster on disk only has to agree.
    */
   private async permitted(desk: Desk, permits: PermitDesk, r: PermitRequest): Promise<string> {
-    if (r.expires <= this.o.now()) throw new AgentError("refused", "the request expired: nothing was signed");
+    this.inTime(r);
+    const refused = (): AgentError => new AgentError("refused", "you have not accepted tool calls from that device here (`wim approvals accept`)");
     const asker = askersOf(await this.choices(desk, r.mesh)).find((a) => a.peer.id === r.asker);
-    if (asker === undefined) throw new AgentError("refused", "you have not accepted tool calls from that device here (`wim approvals accept`)");
+    if (asker === undefined) throw refused();
     const name = await permits.member(r.mesh, r.asker, asker.roster);
+    // Taken back while the roster was read.
+    if (this.newest.get(`${r.mesh} ${slotOf(asker)}`)?.on === false) throw refused();
     if (name === undefined) throw new AgentError("refused", "the asking device is not in this mesh's roster");
     // No device is ever renamed (SPEC section 4), so a program changed the roster on this computer.
     if (name !== asker.peer.name) {
       throw new AgentError("refused", `the device you accepted as ${asker.peer.name} is called ${sanitizeForDisplay(name)} in this computer's copy of the roster, so that copy or your choice is wrong: if you know the new name, accept it (\`wim approvals accept ${sanitizeForDisplay(name)}\`)`);
     }
     return name;
+  }
+
+  private inTime(r: PermitRequest): void {
+    if (r.expires <= this.o.now()) throw new AgentError("refused", "the request expired: nothing was signed");
   }
 
   /**
@@ -884,6 +897,9 @@ export class Signer {
       if (verdict === "later") return { verdict };
       // The person may have taken the device back while its question was open: then nothing is signed.
       await this.permitted(desk, permits, r);
+      // That read the disk: from here to the signature nothing is waited for.
+      left();
+      this.inTime(r);
       const signKey = key();
       const at = this.o.now();
       const body = permitDecisionBody(r, verdict, at);
