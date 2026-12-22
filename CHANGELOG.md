@@ -13,18 +13,31 @@ body line with a bracket.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-21
+
 ### Added
 
-- Experimental: `wim codex panel-wake` wakes an idle VS Code Codex panel when a message from a
-  device you trust waits for it. It starts one turn in the newest idle chat with a fixed line (the
+- A task sent to a `wim agent` worker while a job is running waits, and starts when that job ends,
+  one waiting task per allowed device. It was refused and dropped before. The remaining refusals
+  say which case applies: another task from this device already waits, too many messages this hour
+  (and in how many minutes to send again), or the runner took no job. A worker that stops tells
+  each waiting sender so (#373).
+- A worker sends its sender a `read` receipt when the job starts. A task that waits or is refused
+  stays at `delivered` (#376).
+- `wim events` takes `mesh-turn-release`, with the token `mesh-turn` now answers: a UI whose turn
+  could not be started takes its own mark back, never a mark another writer made since (#391).
+- **Experimental, off until you set it up: `wim codex panel-wake` wakes an idle VS Code Codex panel**
+  (#385) when a message from a device you trust waits for it. It starts one turn in the newest idle chat with a fixed line (the
   counts and the `wim inbox --as <name>` command to read them, never a peer's text), under the
   same rule as `wim hook`, once per item and at most 12 times an hour per session, with a
-  kill-switch file. It
-  needs Codex 0.179.0 or newer, and it starts nothing unless Codex's `config.toml` turns off
-  analytics, feedback upload and metrics export. `wim codex panel-bridge` connects the panel to the
+  kill-switch file. It needs Codex 0.179.0 or newer, and it starts nothing unless Codex's
+  `config.toml` turns off analytics, feedback upload and metrics export. To turn it on: a small
+  wrapper script, two launchd agents and VS Code's `chatgpt.cliExecutable` setting, step by step in
+  docs/peers.md. `wim codex panel-bridge` connects the panel to the
   shared app-server it wakes through, and `wim codex panel-wake units --launchd` prints both launchd
-  agents. wim installs nothing and edits no VS Code or Codex setting (docs/peers.md, waking the
-  Codex panel in VS Code; SECURITY-MODEL section 7.8a).
+  agents. wim installs nothing and edits no VS Code or Codex setting. The commands are tested
+  against a fake control socket and have not yet run against a real Codex (docs/peers.md, waking
+  the Codex panel in VS Code; SECURITY-MODEL section 7.8a).
 - **Experimental: the VS Code extension can wake an idle Antigravity agent panel** (#383), behind
   `worldinmotion.experimental.agyWake`, off by default. When a message for the panel's session
   arrives, it starts a new conversation in the panel and sends the fixed line `wim hook` uses (a
@@ -35,7 +48,8 @@ body line with a bracket.
   a turn in the panel (one the person started, or an earlier wake's) is not seen, so a message
   then starts a new conversation anyway. A woken turn is a mesh turn (#386): the extension marks it
   through `wim events` first, so what the agent sends in it is marked derived, and it never wakes
-  through a `wim` without that request. See "Experimental: waking an Antigravity panel" in
+  through a `wim` without that request. When a command fails before the prompt is sent, the
+  extension takes its mark back, so a later message may wake the panel (#391). See "Experimental: waking an Antigravity panel" in
   packages/vscode/README.md.
 - `wim events` takes a `mesh-turn` request: it marks a session on this device as in a mesh turn
   (`busy-mesh`), as `wim hook` does before a wake, so what the agent sends in that turn is marked
@@ -44,6 +58,21 @@ body line with a bracket.
 
 ### Fixed
 
+- A file sent to a `wim agent` worker by an allowed, trusted device is answered `declined: this
+  worker takes text tasks, not files`. It was dropped with a log line only. Anyone else still hears
+  nothing (#374).
+- `inbox` no longer returns a relayed item the Claude Code plugin already put in front of the agent,
+  such as a worker's answer that came during a turn (#375).
+- `wim mesh delete` no longer reports the relay's close for its own delete, or fails although the
+  mesh is gone, when that close comes first (#392).
+- A finished print-mode run (`claude -p`, `agy -p`, `codex exec`) no longer leaves an offline card
+  in every peer list for a day. Its session ends with it when that run made the session and nothing
+  waits in it, unless `WIM_NAME` chose its name or it has a `WIM_SESSION_KEY`. Not on Windows, where
+  the parent's command line cannot be read (#393).
+- The MCP `peers` tool names its own session first. The relay leaves the asking session out of the
+  list, so an agent never found its own address there (#394).
+- The docs say that `wim hook` installs nothing (`wim setup` does), and who turns on the device code
+  sign-in that `codex login --device-auth` needs (#395).
 - A held message the person released while its device was not trusted keeps its `quiet` mark in
   the session's history and in the `wim events` message event, so a UI that wakes a session never
   wakes it for one. Breaker rows and events in `wim events` name the receiving session
@@ -60,6 +89,8 @@ body line with a bracket.
   got a new address does not give peers a stale one.
 - A CLI runner test no longer assumes the fake CLI starts within 30 ms: it waits for the start and
   for the timeout's stop themselves, so a slow Windows runner no longer fails it (#388).
+- CodeQL scans pull requests into a release branch too, not only into main.
+- A release's notes reach its draft as an artifact, and a release with an empty body is refused (#382).
 
 ## [2.1.0] - 2026-12-21
 
@@ -2316,7 +2347,8 @@ The first pre-release. The wire format and the commands may still change before 
   MCP clients (`docs/peers.md`), the threat model (`SECURITY-MODEL.md`), and the hosted relay's
   terms (`docs/hosted-relay.md`).
 
-[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.2.0
 [2.1.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.1.0
 [2.0.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.0.0
 [1.2.1]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v1.2.1
