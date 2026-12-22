@@ -10,6 +10,12 @@
 // Matching text is a net against accidents, not a wall: a script can do what its command line does
 // not say, and a command can be written so that no pattern here sees what it does. A person who
 // approves reads the call; these patterns only keep the plain cases from being asked at all.
+//
+// The text is another device's, and the signer reads it on its one thread, so every pattern takes
+// time in proportion to it: a run that a match can start anywhere inside has a bound, and what
+// reads across a command (a program, then its option) is looked for in steps (`inOrder`,
+// `gitConfig`), never with one pattern that starts over at each program. permits.test.ts holds
+// each to that.
 
 import { findSecrets, sanitizeForDisplay, type PermitRequest } from "@worldinmotion/protocol";
 import { CREDENTIAL_DIRS, CREDENTIAL_FILES } from "./files.ts";
@@ -43,51 +49,102 @@ const GUARDS = GUARDED.map(([what, names]) => ({ what, re: new RegExp(`(?<![a-z0
 
 /** Commands and flags that change the same things without naming a file. Looked for only where text runs: a shell's or an MCP tool's. */
 const COMMANDS: ReadonlyArray<readonly [what: string, re: RegExp]> = [
-  ["a worldinmotion command", /(?<![a-z0-9_.-])(?:wim|worldinmotion)(?:\.mjs|\.cmd|\.exe|\.ps1)?(?:@[^\s"']+)?["']?\s+["']?[a-z-]/],
+  ["a worldinmotion command", /(?<![a-z0-9_.-])(?:wim|worldinmotion)(?:\.mjs|\.cmd|\.exe|\.ps1)?(?:@[^\s"']{1,300})?["']?\s+["']?[a-z-]/],
   ["Claude Code itself", /(?<![a-z0-9_.-])claude(?:\.cmd|\.exe)?["']?\s+["']?(?:-|(?:mcp|config|plugins?|settings|auth|login|logout|setup-token|install|update|migrate-installer)\b)/],
   ["a permission bypass", /--(?:allow-)?dangerously-|bypasspermissions|--permission-mode|--allowed-?tools/],
-  ["Git's settings or hooks", /(?<![a-z0-9_-])git(?:\.exe)?(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+config(?![a-z0-9_/.-])/],
 ];
 
-/** Every string in a tool's input with the name it stands under, keys included. */
-function* strings(value: unknown, name: string): Generator<{ name: string; text: string }> {
-  if (typeof value === "string") yield { name, text: value };
-  else if (Array.isArray(value)) for (const v of value) yield* strings(v, name);
-  else if (typeof value === "object" && value !== null) {
-    for (const [k, v] of Object.entries(value)) {
-      yield { name: "", text: k };
-      yield* strings(v, k);
-    }
+/** Whether a command runs `git config`, whatever options stand between the two. Word by word, once through. */
+function gitConfig(text: string): boolean {
+  // Where the words since a `git` leave it: its options go on (one may take the next word as its value), or it is over.
+  let at: "over" | "options" | "value" = "over";
+  for (const word of text.split(/\s+/)) {
+    if (at !== "over" && /^config(?![a-z0-9_/.-])/.test(word)) return true;
+    if (/(?<![a-z0-9_-])git(?:\.exe)?$/.test(word)) at = "options";
+    else if (at !== "over") at = /^-./.test(word) ? "value" : at === "value" ? "options" : "over";
   }
+  return false;
 }
 
-const SECRET_NAME = /(?:pass(?:word|wd|phrase)?|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|cookie)$/i;
+/** Every string in a tool's input with the name it stands under, keys included. */
+export function strings(input: unknown): { name: string; text: string }[] {
+  const out: { name: string; text: string }[] = [];
+  // A list of what is left, not a call within a call: another device chooses how deep it nests.
+  const left: { name: string; value: unknown }[] = [{ name: "", value: input }];
+  for (let next = left.pop(); next !== undefined; next = left.pop()) {
+    const { name, value } = next;
+    if (typeof value === "string") out.push({ name, text: value });
+    else if (Array.isArray(value)) for (const v of value) left.push({ name, value: v });
+    else if (typeof value === "object" && value !== null) {
+      for (const [k, v] of Object.entries(value)) {
+        out.push({ name: "", text: k });
+        left.push({ name: k, value: v });
+      }
+    }
+  }
+  return out;
+}
+
+const SECRET_NAME = /(?:pass(?:word|wd|phrase)?|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|cookie)$/i;
 const SECRET_TEXT: readonly RegExp[] = [
-  /(?:pass(?:word|wd|phrase)|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)=(?!["']?[$`(<{%])["']?[^\s"'$]{4,}/i,
-  /(?:pass(?:word|wd|phrase)|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)["']?\s*[=:]\s*["']?(?=[^\s"'$({<]*\d)(?=[^\s"'$({<]*[a-z])[^\s"'$({<]{8,}/i,
-  /(?<![a-z])(?:pass|mysql_pwd)=(?!["']?[$`(<{%])["']?[^\s"'$]{3,}/i,
-  /--(?:password|passphrase|secret|token|api-key)\s+(?!["']?[$`(<{])\S{4,}/i,
-  // A password as an option's value, by the programs that take one there.
-  /(?<![a-z0-9_.-])(?:mysql[a-z]*|mariadb[a-z-]*)(?:\.exe)?\s(?:[^\n;|&]*\s)?-p(?!["']?[$`(])["']?[^\s"']/,
-  /(?<![a-z0-9_.-])sshpass\s(?:[^\n;|&]*\s)?-p\s*(?!["']?[$`(])["']?[^\s"']/,
-  /(?<![a-z0-9_.-])redis-cli\s(?:[^\n;|&]*\s)?(?:-a|--pass)[\s=]+(?!["']?[$`(])["']?[^\s"']/i,
-  /(?<![a-z0-9_.-])(?:docker|podman|nerdctl|buildah|skopeo|helm|oras|crane)\s[^\n;|&]*\blogin\b[^\n;|&]*\s-p\s*(?!["']?[$`(])["']?[^\s"']/,
-  /(?<![a-z0-9_.-])(?:curl|wget|https?|xh)(?:\.exe)?\s(?:[^\n;|&]*\s)?(?:-u|--user|-U|--proxy-user)[\s=]*["']?[^\s"':$]+:(?!\$)[^\s"']/i,
-  // Programs that read a password from what is piped in: it stands in the command that pipes it.
-  /(?<![a-z0-9_.-])sudo\s(?:[^\n;|&]*\s)?(?:-[a-z]*S|--stdin)(?![a-z])|(?<![a-z0-9_.-])chpasswd(?![a-z0-9_-])|--(?:password|passphrase)-(?:stdin|fd)|(?<![a-z0-9_.-])passwd\s[^\n;|&]*--stdin/,
-  // An Authorization header with any scheme, or with none.
-  /authorization["']?\s*[:=]\s*["']?(?:token|bearer|basic|digest|apikey|key|bot)\s+(?!\$)[^\s"'$]{6,}/i,
-  /authorization["']?\s*[:=]\s*["']?(?!\$)[^\s"'$]{12,}/i,
+  /(?:pass(?:word|wd|phrase)|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)=(?!["']?[$`(<{%])["']?[^\s"'$]{4}/i,
+  /(?:pass(?:word|wd|phrase)|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)["']?\s*[=:]\s*["']?(?=[^\s"'$({<]{0,200}\d)(?=[^\s"'$({<]{0,200}[a-z])[^\s"'$({<]{8}/i,
+  /(?<![a-z])pass=(?!["']?[$`(<{%])["']?[^\s"'$]{3}/i,
+  /(?<=[a-z0-9]_)pwd=(?!["']?[$`(<{%/.])["']?[^\s"'$]{3}/i,
+  // In quotes, a password may hold spaces.
+  /(?:(?<![a-z])pass|(?<=[a-z0-9]_)pwd|pass(?:word|wd|phrase)|pswd|secret)=["'](?![$`(<{%])[^"'\n$]{4}/i,
+  /--(?:password|passphrase|secret|token|api-key)\s+(?!["']?[$`(<{])\S{4}/i,
+  /--(?:password|passphrase)-(?:stdin|fd)|(?<![a-z0-9_.-])chpasswd(?![a-z0-9_-])/,
+  // An Authorization header with any scheme, or with none, and one of a site's own (`X-Auth: ...`).
+  /authorization["']?\s*[:=]\s*["']?(?:token|bearer|basic|digest|apikey|key|bot)\s+(?!\$)[^\s"'$]{6}/i,
+  /authorization["']?\s*[:=]\s*["']?(?!\$)[^\s"'$]{12}/i,
+  /(?<![a-z0-9-])x-[a-z0-9-]{0,40}(?:auth|key|token|secret|signature|session)[a-z0-9-]{0,40}\s*:\s*(?=[^\s"'$]{0,200}\d)[^\s"'$]{12}/i,
+  // Keys known by how they start, beyond those no message may hold (findSecrets): a test key opens an account too.
+  /(?<![a-z0-9])(?:[sr]k_test_|whsec_)[a-z0-9+/=]{10}/i,
   // A webhook's address is all it takes to post there.
   /hooks\.slack\.com\/(?:services|workflows|triggers)\/\w|discord(?:app)?\.com\/api\/webhooks\/\w|\.webhook\.office\.com\/\w/i,
-  /\bbearer\s+(?!\$)[a-z0-9._~+/=-]{12,}/i,
-  /\bbasic\s+(?!\$)[a-z0-9+/=]{12,}/i,
+  /\bbearer\s+(?!\$)[a-z0-9._~+/=-]{12}/i,
+  /\bbasic\s+(?!\$)[a-z0-9+/=]{12}/i,
   /:\/\/[^/\s:@]+:(?!\$)[^/\s@]+@/,
 ];
 
+/** A program's name where a command can stand, then a space: `names` is a pattern of its own. */
+const program = (names: string): RegExp => new RegExp(`(?<![a-z0-9_.-])(?:${names})(?:\\.exe)?(?=\\s)`, "gi");
+/** What stands for a value given as it is, not taken from a variable or a command. */
+const GIVEN = `(?!["']?[$\`(])["']?[^\\s"']`;
+
+/**
+ * A password as an option's value, by the programs that take one there, and programs that read one
+ * from what is piped in (it stands in the command that pipes it). Each is a list of what stands in
+ * one command, in this order.
+ */
+const SECRET_OPTIONS: ReadonlyArray<readonly RegExp[]> = [
+  [program("mysql[a-z]{0,20}|mariadb[a-z-]{0,20}"), new RegExp(`(?<=\\s)-p${GIVEN}`, "g")],
+  [program("sshpass"), new RegExp(`(?<=\\s)-p\\s*${GIVEN}`, "g")],
+  [program("redis-cli"), new RegExp(`(?<=\\s)(?:-a|--pass)[\\s=]+${GIVEN}`, "gi")],
+  [program("docker|podman|nerdctl|buildah|skopeo|helm|oras|crane"), /\blogin\b/g, new RegExp(`(?<=\\s)-p\\s*${GIVEN}`, "g")],
+  [program("curl|wget|https?|xh"), /(?<=\s)(?:-u|--user|-U|--proxy-user)[\s=]*["']?[^\s"':$=][^\s"':$]*:(?!\$)[^\s"']/g],
+  [program("openssl"), new RegExp(`(?<=\\s)(?:-[kK]\\s+${GIVEN}|-pass(?:in|out)?\\s+["']?pass:(?!["']?[$\`(])[^\\s"'])`, "g")],
+  [program("sudo"), /(?<=\s)(?:-[a-z]*S|--stdin)(?![a-z])/g],
+  [program("passwd"), /--stdin/g],
+];
+
+/** Whether `text` holds a match of each of `steps`, one after the other. Each step goes on where the last ended, so none is tried twice. */
+function inOrder(text: string, steps: readonly RegExp[]): boolean {
+  let at = 0;
+  return steps.every((step) => {
+    step.lastIndex = at;
+    const found = step.test(text);
+    at = step.lastIndex;
+    return found;
+  });
+}
+
+const secretOption = (text: string): boolean => text.split(/[\n;|&]/).some((command) => SECRET_OPTIONS.some((steps) => inOrder(command, steps)));
+
 /** Whether an input looks like it holds a secret, which would leave the machine and be shown on another screen. Patterns: it can miss one. */
 function holdsSecret(parts: ReadonlyArray<{ name: string; text: string }>): boolean {
-  return parts.some(({ name, text }) => (text !== "" && SECRET_NAME.test(name)) || findSecrets(text).length > 0 || SECRET_TEXT.some((re) => re.test(text)));
+  return parts.some(({ name, text }) => (text !== "" && SECRET_NAME.test(name)) || findSecrets(text).length > 0 || SECRET_TEXT.some((re) => re.test(text)) || secretOption(text));
 }
 
 /** An environment file, which holds secrets by custom: any name that starts with `.env`. */
@@ -103,6 +160,14 @@ function names(text: string, roots: readonly string[]): boolean {
 
 const REMOVERS = new Set(["rm", "rmdir", "unlink", "del", "erase", "rd", "remove-item", "ri"]);
 
+/** A path without the slashes and stars at its end (`~/*` is what is in `~`), from the first slash among them on. */
+function withoutEnd(path: string): string {
+  let end = path.length;
+  while (end > 0 && "/*".includes(path[end - 1]!)) end--;
+  const slash = path.indexOf("/", end);
+  return slash === -1 ? path : path.slice(0, slash);
+}
+
 /** Whether a command removes a whole disk, a top-level directory, a home, or the directory it runs in. */
 function removesTooMuch(command: string): boolean {
   return command.split(/[;&|()\n`]+/).some((part) => {
@@ -110,7 +175,7 @@ function removesTooMuch(command: string): boolean {
     const at = words.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1)));
     if (at === -1) return false;
     return words.slice(at + 1).some((w) => {
-      const target = w.replace(/(?:\/+\*?)+$/, "");
+      const target = withoutEnd(w);
       return !w.startsWith("-") && (/^(?:|~|\$home|\$\{home\}|\$env:userprofile|%userprofile%|\.|\.\.|\*|[a-z]:)$/.test(target) || /^(?:[a-z]:)?\/[^/]+$/.test(target) || /^(?:[a-z]:)?\/(?:home|users)\/[^/]+$/.test(target));
     });
   });
@@ -126,7 +191,7 @@ export function permitRefusal(call: { tool: string; input: string; cwd: string }
   const mcp = mcpTool(call.tool);
   if (mcp === undefined && !PERMIT_TOOLS.has(call.tool)) return `${call.tool} is not a tool another device is asked about`;
   if (mcp !== undefined && /worldinmotion|(?:^|_)wim(?:_|$)/i.test(mcp.server)) return "it is one of worldinmotion's own tools";
-  const parts = [...strings(JSON.parse(call.input), ""), { name: "", text: call.cwd }];
+  const parts = [...strings(JSON.parse(call.input)), { name: "", text: call.cwd }];
   if (parts.some((p) => /\p{Surrogate}/u.test(p.text) || sanitizeForDisplay(p.text) !== p.text)) return "it holds hidden or control characters";
   if (holdsSecret(parts)) return "it looks like it holds a secret";
   const runs = mcp !== undefined || call.tool === "Bash" || call.tool === "PowerShell";
@@ -139,6 +204,7 @@ export function permitRefusal(call: { tool: string; input: string; cwd: string }
       if (names(t, roots)) return "it touches the directory Claude Code or worldinmotion keeps its state in";
       const guard = GUARDS.find((g) => g.re.test(t)) ?? (runs ? COMMANDS.map(([what, re]) => ({ what, re })).find((c) => c.re.test(t)) : undefined);
       if (guard !== undefined) return `it touches ${guard.what}`;
+      if (runs && gitConfig(t)) return "it touches Git's settings or hooks";
     }
     if (runs && removesTooMuch(text)) return "it removes a whole directory tree at the top of a disk or a home";
   }
@@ -148,32 +214,52 @@ export function permitRefusal(call: { tool: string; input: string; cwd: string }
 /** How a tab is shown: a mark and spaces, so it is neither lost nor as wide as the dialog pleases. */
 const TAB = "\u21e5   ";
 
+/** Text wider than one of these a character can stand for (a phrase, a long dash, an old sign), which nothing in the character says. */
+const VAST = /[\ufdfd\u2e3a\u2e3b\u{12000}-\u{1254f}]/u;
+
 /**
  * The most columns a character may take in a dialog. Anything but plain ASCII and the mark of a tab
  * counts as two (East Asian characters and emoji are that wide), and one that stands for several
- * letters as that many (U+FDFD, a whole phrase, says so nowhere). Too many only cuts a line sooner; too few would let a line wrap by itself,
+ * letters as that many. Too many only cuts a line sooner; too few would let a line wrap by itself,
  * and its rest stand without a mark.
  */
 function columns(c: string): number {
-  if (c === "\ufdfd") return 18;
+  if (VAST.test(c)) return 18;
   return /[\x20-\x7e\u21e5]/.test(c) ? 1 : Math.max(2, [...c.normalize("NFKC")].length);
+}
+
+/**
+ * How wide a character is in a dialog's own font, where 1 is a digit: a W takes nearly two, an l
+ * about half. About the most that common dialog fonts give it (measured: Liberation Sans, which has
+ * Helvetica's widths, DejaVu Sans, Noto Sans and Ubuntu Sans).
+ */
+function breadth(c: string): number {
+  if (/[WMm@%]/.test(c)) return 1.9;
+  if (/[A-HJ-Zw&+<=>~#^]/.test(c)) return 1.5;
+  return /[ ijlI.,:;'!()[\]/\\ft-]/.test(c) ? 0.65 : columns(c);
+}
+
+/** `text` in pieces that each fit one line of the dialog: no more columns than it has, for a font where all are alike, and no wider than so many digits, for one where they are not. */
+function pieces(text: string): string[] {
+  const out = [""];
+  let used = 0;
+  let wide = 0;
+  for (const c of text) {
+    used += columns(c);
+    wide += breadth(c);
+    if (used > VIEW.width || wide > VIEW.width) {
+      out.push("");
+      used = columns(c);
+      wide = breadth(c);
+    }
+    out[out.length - 1] += c;
+  }
+  return out;
 }
 
 /** One value, cut into lines no wider than the dialog shows, each marked so none reads as the signer's own words. */
 function valueLines(text: string): string[] {
-  return text.split("\n").flatMap((line) => {
-    const out = [""];
-    let used = 0;
-    for (const c of line.replaceAll("\t", TAB)) {
-      used += columns(c);
-      if (used > VIEW.width) {
-        out.push("");
-        used = columns(c);
-      }
-      out[out.length - 1] += c;
-    }
-    return out.map((l, i) => `${i === 0 ? "  | " : "  + "}${l}`);
-  });
+  return text.split("\n").flatMap((line) => pieces(line.replaceAll("\t", TAB)).map((l, i) => `${i === 0 ? "  | " : "  + "}${l}`));
 }
 
 /**
@@ -201,6 +287,6 @@ export function permitView(r: PermitRequest, device: string): { lines: string[] 
     `Open until ${new Date(r.expires).toTimeString().slice(0, 8)}. Approve once allows this one call and nothing after it.`,
   ];
   // An argument's name stands in the signer's own line, unmarked, so one that would wrap is not shown.
-  if (args.some(([name]) => name.length > VIEW.width) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
+  if (args.some(([name]) => pieces(name).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
   return { lines };
 }

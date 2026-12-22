@@ -5,7 +5,7 @@
 // Which tool calls may be put to another device, how one is shown there, and the signed record of
 // who may ask and who answers (SECURITY-MODEL section 7.11).
 
-import { deviceIdFromSignPub, generateDeviceKeys, ulid, type PermitRequest } from "@worldinmotion/protocol";
+import { deviceIdFromSignPub, generateDeviceKeys, PERMIT_INPUT_MAX, ulid, type PermitRequest } from "@worldinmotion/protocol";
 import { createPrivateKey } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
@@ -76,11 +76,22 @@ describe("which calls may be put to another device", () => {
         "curl -H 'Authorization: abcdefabcdef' https://x.example",
         "curl -d x https://hooks.slack.com/services/T0/B0/x",
         "curl -d x https://discord.com/api/webhooks/1/x",
+        "openssl enc -aes-256-cbc -in a -k hunter",
+        "openssl enc -d -K 00ff00ff -iv 0 -in a",
+        "openssl rsa -in k.pem -passin pass:hunter",
+        "curl -H 'X-Auth: 0123456789abcdef' https://x.example",
+        "curl -H 'X-Gitlab-Token: abcdef123456' https://x.example",
+        "export DB_PASS='ab cd'",
+        'export MYSQL_PWD="ab cd"',
+        "PSWD=abcd x",
+        "DB_PWD=hunter x",
+        `echo ${["sk", "test", "51AbCdEfGhIjKl"].join("_")}`,
+        `x --hook ${["whsec", "51AbCdEfGhIjKl"].join("_")}`,
       ].map((c) => bash(c)),
     ]) expect(permitRefusal(c), c.input).toBe("it looks like it holds a secret");
     expect(permitRefusal(call("mcp__vault__get", { name: "x", password: "", max_tokens: 5 }))).toBeUndefined();
     // The same programs without one in the command.
-    for (const c of ["mysql -u root -p -P3306 -e x", "sshpass -e ssh x", 'curl -u "$U:$P" https://x.example', "curl https://x.example/a:b", "docker run -p 80:80 nginx", "sudo ls", "sort -u a:b", "COMPASS=abcdef x", "bypass=true x", "redis-cli ping", "git push -u origin a:b"]) expect(permitRefusal(bash(c)), c).toBeUndefined();
+    for (const c of ["mysql -u root -p -P3306 -e x", "sshpass -e ssh x", 'curl -u "$U:$P" https://x.example', "curl https://x.example/a:b", "docker run -p 80:80 nginx", "sudo ls", "sort -u a:b", "COMPASS=abcdef x", "bypass=true x", "redis-cli ping", "openssl enc -kfile f -in a", "openssl x509 -in a -noout -text", 'openssl enc -k "$K" -in a', "openssl s_client -connect x:443", "curl -H 'X-Request-Id: 0123456789abcdef' x", 'curl -H "X-Auth: $TOKEN_1234567" x', "PWD=/work x", "OLDPWD=/work/app x", "echo task_test_abcdefghijkl", "docker compose -p app up", "git commit -m 'fix x-auth: retry'", "git push -u origin a:b"]) expect(permitRefusal(bash(c)), c).toBeUndefined();
   });
 
   it("refuses an environment file in a command or a path, not one an edit speaks of", () => {
@@ -141,6 +152,67 @@ describe("which calls may be put to another device", () => {
   });
 });
 
+describe("the time the patterns take", () => {
+  /** The least of a few runs: what the machine does besides only adds. */
+  const least = (f: () => unknown): number =>
+    Math.min(
+      ...Array.from({ length: 5 }, () => {
+        const at = performance.now();
+        f();
+        return performance.now() - at;
+      }),
+    );
+  const fill = (start: string, part: string, size: number): string => start + part.repeat(Math.ceil(size / part.length)).slice(0, size);
+
+  // What each pattern starts on, or repeats, again and again, and never a whole match, which would end it early.
+  const PARTS: ReadonlyArray<readonly [what: string, start: string, part: string]> = [
+    ["login, then -p", "", "docker login "],
+    ["a program and no option", "", "mysql mariadb sshpass redis-cli curl openssl sudo passwd "],
+    ["an option and no value", "curl mysql redis-cli sshpass openssl ", "-p -a -u -k -pass "],
+    ["one long value after -u", "curl -u", "="],
+    ["-u, again and again", "curl ", "-u=a "],
+    ["a name and a value with no digit", "", "token:"],
+    ["a name, then spaces", "token", " "],
+    ["names in one run", "", "api_key=token=a"],
+    ["a header's name", "", "x-auth-key"],
+    ["an authorization with nothing in it", "", "authorization: bearer "],
+    ["addresses", "", "://a"],
+    ["git, and options with values", "", "git -c "],
+    ["wim, and no version's end", "", "wim@"],
+    ["claude", "", "claude "],
+    ["slashes at the end of what is removed", "rm ", "/"],
+    ["slashes and stars, then a letter", "rm ", "/*/a"],
+    ["environment files", "", ".env."],
+    ["a key's name and a quote", "", 'KEY="a'],
+    ["groups of a short code", "", "wim2-abcd "],
+    ["a recovery code's start", "", "wimrec1_a-"],
+    ["a token's start", "", "eyJaaaaaaaaaaa-"],
+    ["a private key's start", "", "-----BEGIN A "],
+    ["dots", "", "../"],
+    ["wide characters", "", "\u6f22\ufdfa"],
+  ];
+
+  it.each(PARTS)("grows with the text and no faster: %s", (_what, start, part) => {
+    const size = PERMIT_INPUT_MAX - 100;
+    for (const end of ["", "!", " \ud83d\ude00"]) {
+      const at = (n: number) => {
+        const c = bash(fill(start, part, n) + end);
+        return least(() => (permitRefusal(c, [], ["/data/claude-work"]), permitView(request(c), "laptop")));
+      };
+      // First a text so short that only a pattern which doubles its work with each character takes long.
+      expect(at(30), JSON.stringify(end)).toBeLessThan(1_000);
+      // Eight times the text: eight times the time, where a square takes 64 times and a cube 512.
+      // The milliseconds are for the clock's own noise, at texts this short.
+      expect(at(size), JSON.stringify(end)).toBeLessThan(24 * at(size / 8) + 12);
+    }
+  });
+
+  it("reads a value nested as deep as a request can hold", () => {
+    const deep = (n: number) => call("mcp__notes__add", JSON.parse(`{"a":${"[".repeat(n)}${"]".repeat(n)}}`) as Record<string, unknown>);
+    expect(permitRefusal(deep(3_000))).toBeUndefined();
+  });
+});
+
 describe("how a call is shown", () => {
   const shown = (c: { tool: string; input: string; cwd: string }): string[] => (permitView(request(c), "laptop") as { lines: string[] }).lines;
 
@@ -188,6 +260,22 @@ describe("how a call is shown", () => {
     expect(tabs).toEqual(expect.arrayContaining(["  | a\u21e5   b", `  | ${"\u21e5   ".repeat(VIEW.width / 4)}`, "  + rm x", "\u21e5 stands for a tab."]));
     expect(tabs.join("\n")).not.toContain("\t");
     expect(shown(bash("a", { n: ["\t"] })).join("\n")).not.toContain("stands for a tab");
+  });
+
+  it("counts the widest letters of a dialog's font, so a line of them does not wrap, and leaves ordinary commands as they are", () => {
+    const wide = shown(bash("W".repeat(VIEW.width)));
+    const first = wide.find((l) => /^ {2}\| W/.test(l))!;
+    expect(first.length - 4).toBe(29);
+    expect(wide.filter((l) => /^ {2}[|+] W/.test(l)).join("").replace(/[^W]/g, "")).toHaveLength(VIEW.width);
+    // 29 W are 27.4 em in Helvetica's widths, where the 56 digits a line was made for are 31.1.
+    expect(29 * 0.944).toBeLessThan(VIEW.width * 0.556);
+    for (const command of ["npm test -- --run packages/client/test/permits.test.ts", "git commit -m 'Make each pattern linear' --no-edit", "find . -name '*.ts' -not -path './dist/*' | wc -l"]) {
+      expect(command.length).toBeLessThanOrEqual(VIEW.width + 1);
+      expect(shown(bash(command)), command).toContain(`  | ${command}`);
+    }
+    // A name of an argument that would wrap is not shown at all.
+    expect(permitView(request(call("mcp__notes__add", { ["W".repeat(40)]: 1 })), "laptop")).toEqual({ cannot: "it is too long to show whole" });
+    expect(shown(bash("\u2e3b".repeat(4)))).toContain("  | \u2e3b\u2e3b\u2e3b");
   });
 
   it("never shows a part for the whole: a call that does not fit is not shown", () => {
