@@ -2272,9 +2272,12 @@ the other device's id and name, so a line another process writes counts for noth
 device counts. The signer, which says who counts on both devices, keeps the newest record it has seen
 and takes no older one, so putting back a copy of the file does not undo `off` or `remove` (what that
 does not cover is below). Both devices need the
-signer: without one, any process of the user could answer or ask in the person's name. The signer is
-asked again when an answer arrives, so `wim approvals off` also voids the requests that are open; an
-asking session that sees the file change asks its signer too, and closes them within seconds.
+signer: without one, any process of the user could answer or ask in the person's name. A request
+counts only under the very choice it was made with. The signer is asked again when an answer arrives,
+so `wim approvals off` also voids the requests that are open, and so does choosing a device again, the
+same one included. An asking session that sees the file change asks its signer too, and closes them
+within seconds if that signer answers. While it is locked or stopped they stay open at the approver, at
+most until their time runs out; a yes to one still counts for nothing.
 
 **What the approver's signer does.** `wim approvals serve`, a session of its own, receives requests
 and hands each to the signer; it decides nothing. A device that is not accepted gets no further than

@@ -301,27 +301,58 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     expect(await e.wim(e.one, "approvals", "off")).toBe("0\nNo other device answered this one's permission prompts.");
   });
 
-  it("only the end of its device's choice closes an open request: not that device chosen again, nor a signer that does not say", async () => {
+  it("a request is open only under the very choice it was made with: any later one closes it, but not a signer that does not say", async () => {
     const e = await estate();
     const hand = await byHand(e);
     const s = await e.session(e.one);
     const asker = new PermitAsker({ lookMs: 20 });
-    const p = asker.ask(s, CALL, never());
-    await until(() => hand.asks().length === 1, "asked");
-    expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/);
-    expect(await waits(p)).toBe(true);
-    // Another device in its place ends it.
-    expect(await e.wim(e.one, "approvals", "use", "two")).toMatch(/^0\n/);
-    expect(await p).toBeUndefined();
-    await until(() => hand.closed(hand.asks()[0]!), "closed there");
+    // Ended and made again, made again as it is, or another device in its place: nothing tells the first two apart.
+    for (const [n, ways] of [[["off"], ["use", "three"]], [["use", "three"]], [["use", "two"]]].entries()) {
+      const p = asker.ask(s, CALL, never());
+      await until(() => hand.asks().length === n + 1, "asked");
+      for (const way of ways) expect(await e.wim(e.one, "approvals", ...way)).toMatch(/^0\n/);
+      expect(await p).toBeUndefined();
+      await until(() => hand.closed(hand.asks()[n]!), "closed there");
+    }
     expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/);
     const q = asker.ask(s, CALL, never());
-    await until(() => hand.asks().length === 2, "asked again");
+    await until(() => hand.asks().length === 4, "asked again");
     e.one.signer.lock();
     await fs.appendFile(e.files(e.one).approvalsPath, "\n");
     expect(await waits(q)).toBe(true);
+    // It stays open, and a yes to it gets nowhere either.
+    await hand.answer(hand.asks()[3]!, hand.sign(hand.request(hand.asks()[3]!)));
+    expect(await waits(q)).toBe(true);
     await asker.stop();
     expect(await q).toBeUndefined();
+  });
+
+  it("the same device chosen again between two looks: an answer to the request from before counts for nothing", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    // It looks only once, at a time this test never reaches.
+    const asker = new PermitAsker({ lookMs: PERMIT_OPEN_MS });
+    const path = e.files(e.one).approvalsPath;
+    const before = await fs.readFile(path, "utf8");
+    const p = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 1, "asked");
+    expect(await e.wim(e.one, "approvals", "off")).toMatch(/^0\n/);
+    expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/);
+    const yes = hand.sign(hand.request(hand.asks()[0]!));
+    await hand.answer(hand.asks()[0]!, yes);
+    expect(await waits(p)).toBe(true);
+    // Nor with the file of that time put back: the signer knows the later choice.
+    await fs.writeFile(path, before);
+    await hand.answer(hand.asks()[0]!, yes);
+    expect(await waits(p)).toBe(true);
+    // A new one is asked under the new choice, and its answer counts.
+    const q = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 2, "asked again");
+    await hand.answer(hand.asks()[1]!, hand.sign(hand.request(hand.asks()[1]!)));
+    expect(await q).toBe("allow");
+    await asker.stop();
+    expect(await p).toBeUndefined();
   });
 
   it("an older copy of the file put back after off names nobody, while the signer that saw it end runs", async () => {

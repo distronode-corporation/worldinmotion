@@ -141,9 +141,13 @@ of its own where `wim approvals use` was never run.
 
 | Where | Command | What it does |
 |---|---|---|
-| the computer that asks | `wim approvals off` | asks no other computer; open requests end too |
+| the computer that asks | `wim approvals off` | asks no other computer; an answer to an open request counts for nothing |
 | the computer that answers | `wim approvals remove laptop` | takes no more requests from that one |
 | the computer that answers | `wim approvals autostart disable` | removes the login item |
+
+After `off`, or `use` run again, a window that is still open on the other computer closes within
+seconds, if the signer on the computer that asks answers. While that one is locked or stopped, the window
+can stay until the request's 30 minutes are over; an answer in it still counts for nothing.
 
 Run `off` and `remove` while the signer runs, so that it signs them. A program on that computer that
 kept an older copy of `wim`'s files could otherwise undo it, and it still can once the signer starts

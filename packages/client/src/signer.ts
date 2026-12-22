@@ -330,7 +330,7 @@ export function signerKeyring(client: SignerClient, pub: { signPub: Uint8Array; 
       const r = await client.call("adopt", { prekey: entry.prekey, secret: b64u.encode(entry.secret) });
       return { prekey: entry.prekey, sealed: r["sealed"] as string };
     },
-    approver: async (mesh) => ((await client.call("approvals", { mesh }))["approver"] as ApprovalRecord | undefined)?.peer,
+    approver: async (mesh) => (await client.call("approvals", { mesh }))["approver"] as ApprovalRecord | undefined,
     close: () => client.close(),
   };
 }

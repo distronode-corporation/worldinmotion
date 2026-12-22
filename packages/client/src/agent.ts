@@ -707,16 +707,16 @@ export class Signer {
    * The choices of `mesh` that count: what `approvals.json` holds under this device's signature,
    * without any line older than one this signer read or signed since it started. A copy of the file
    * put back after `wim approvals off` or `remove` then names nobody. An older line that says what
-   * the newest does stays good: a choice made again is signed before the command writes it. A new
+   * the newest does stands for that one: a choice made again is signed before the command writes it. A new
    * signer has seen nothing: it takes the file as it finds it (SECURITY-MODEL section 7.11).
    */
   private async choices(desk: Desk, mesh: string): Promise<ApprovalRecord[]> {
     const mine = { signPub: b64u.decode(this.file.signPub), device: this.file.id, mesh };
-    return latest(approvalsIn(await desk.approvals(mesh), mine)).filter((r) => {
+    return latest(approvalsIn(await desk.approvals(mesh), mine)).flatMap((r) => {
       const seen = this.newest.get(`${mesh} ${slotOf(r)}`);
-      if (seen !== undefined && newer(seen, r)) return seen.on && r.on && r.peer.id === seen.peer.id && r.peer.name === seen.peer.name;
+      if (seen !== undefined && newer(seen, r)) return seen.on && r.on && r.peer.id === seen.peer.id && r.peer.name === seen.peer.name ? [seen] : [];
       this.newest.set(`${mesh} ${slotOf(r)}`, r);
-      return true;
+      return [r];
     });
   }
 

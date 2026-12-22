@@ -200,14 +200,17 @@ export function normalInput(text: string): string | undefined {
   }
 }
 
+/** The device this one asks. `choice`: the one signed choice that names it; made again, also of the same device, it is another. */
+type Approver = { id: string; name: string; signPub: Uint8Array; choice: string };
+
 /**
  * The device this one asks, or undefined. Its signer is asked each time, not the file: a change
  * counts at once, and an older copy of the file put back names nobody.
  */
-async function approver(s: MeshSession): Promise<{ id: string; name: string; signPub: Uint8Array } | undefined> {
+async function approver(s: MeshSession): Promise<Approver | undefined> {
   const chosen = await s.device.keyring.approver(s.config.mesh);
-  const d = s.roster.devices.find((x) => x.id === chosen?.id);
-  return d === undefined || d.id === s.device.id ? undefined : { id: d.id, name: d.name, signPub: b64u.decode(d.sign) };
+  const d = s.roster.devices.find((x) => x.id === chosen?.peer.id);
+  return d === undefined || d.id === s.device.id ? undefined : { id: d.id, name: d.name, signPub: b64u.decode(d.sign), choice: `${chosen!.at} ${chosen!.n}` };
 }
 
 export class PermitAsker {
@@ -262,11 +265,12 @@ export class PermitAsker {
     if (await isIn([...places.paths, ...places.spoken], [...dirs, ...[home, ...above].flatMap(guardedPlaces)])) return undefined;
     if (runs(call.tool) && (await removesTop(strings(JSON.parse(input)).map((p) => p.text), call.cwd, home))) return undefined;
     if (this.open.size >= PERMIT_OPEN_MAX || signal.aborted || same.decided >= same.calls) return undefined;
-    return this.wait(s, `${APPROVALS_SESSION}@${to.name}`, request, same, signal);
+    return this.wait(s, to, request, same, signal);
   }
 
-  private async wait(s: MeshSession, address: string, request: PermitRequest, same: SameCalls, signal: AbortSignal): Promise<PermitDecision["verdict"] | undefined> {
+  private async wait(s: MeshSession, to: Approver, request: PermitRequest, same: SameCalls, signal: AbortSignal): Promise<PermitDecision["verdict"] | undefined> {
     const { tool, input, cwd, expires, id } = request;
+    const address = `${APPROVALS_SESSION}@${to.name}`;
     let end!: OpenRequest["end"];
     const ended = new Promise<PermitDecision["verdict"] | undefined>((r) => (end = r));
     const stop = (): void => end(undefined);
@@ -274,19 +278,19 @@ export class PermitAsker {
       if (p.reply_to !== id || p.from.device !== request.approver) return;
       // Only an answer or a close names a request (SPEC section 12).
       if (p.permit.state !== "answer") return stop();
-      void this.checked(s, request, p.permit.decision).then((v) => (v === undefined ? undefined : end(v)), stop);
+      void this.checked(s, to.choice, request, p.permit.decision).then((v) => (v === undefined ? undefined : end(v)), stop);
     };
     let finish!: () => void;
     this.open.set(id, { request, same, end, finished: new Promise<void>((r) => (finish = r)) });
     s.on("permit", heard);
     signal.addEventListener("abort", stop, { once: true });
     const timer = setTimeout(stop, expires - this.now());
-    // `wim approvals off`, or another device chosen: the signer says so, asked when the file changed.
+    // `wim approvals off`, or a device chosen since, the same one too: the signer says so, asked when the file changed.
     let text: string | undefined;
     const look = async (): Promise<void> => {
       const now = await readText(s.mesh.approvalsPath);
       if (now === text) return;
-      if ((await approver(s))?.id !== request.approver) stop();
+      if ((await approver(s))?.choice !== to.choice) stop();
       text = now;
     };
     // A signer that does not answer now has not said that the choice ended.
@@ -304,10 +308,10 @@ export class PermitAsker {
     return verdict;
   }
 
-  /** The verdict of an answer to `request`, if it counts: the device is still the chosen one, and its key signed exactly this request, in time. */
-  private async checked(s: MeshSession, request: PermitRequest, decision: PermitDecision): Promise<PermitDecision["verdict"] | undefined> {
+  /** The verdict of an answer to `request`, if it counts: the choice it was asked under still stands, and that device's key signed exactly this request, in time. */
+  private async checked(s: MeshSession, choice: string, request: PermitRequest, decision: PermitDecision): Promise<PermitDecision["verdict"] | undefined> {
     const to = await approver(s);
-    return to?.id === request.approver ? permitVerdict(decision, request, to.signPub, this.now()) : undefined;
+    return to?.choice === choice ? permitVerdict(decision, request, to.signPub, this.now()) : undefined;
   }
 
   /**
