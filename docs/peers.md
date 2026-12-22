@@ -523,10 +523,16 @@ under the same name. See docs/design.md, "Taking a session back".
   exec`, wim tells the relay the session is gone, so no card or name stays behind. It does so only
   for a session that run made (not one it resumed or took over), while connected, with no unread
   or held message, none still being checked or known to wait at the relay, no room and no lease, and
-  never for the name in `WIM_NAME` or with a `WIM_SESSION_KEY`. Any later message to it, an answer to something it sent
-  included, is refused as `ended`: have the run wait for the answer (`ask`). A run that resumes the
-  conversation later gets a new session. Not on
-  Windows, where a parent's command line cannot be read.
+  never when the run was given a valid `WIM_NAME` (even if the session has another name by then: the
+  name was taken, or the agent renamed itself) or a `WIM_SESSION_KEY`. Any later message to it, an
+  answer to something it sent included, is refused as `ended`, or goes to the session that has that
+  name by then on the same device, which sees an answer it did not ask for marked as unsolicited:
+  have the run wait for the answer (`ask`). A run that resumes the conversation later gets a new
+  session. Not on Windows, where a parent's command line cannot be read. Known limits:
+  - A message that reaches the relay in the moment the run ends can be lost: its sender sees `routed`
+    and never `delivered`.
+  - A run whose connection fails as it ends leaves its card for about a day, and messages sent to it
+    meanwhile expire.
 - **Any other finished session appears offline.** Without `WIM_NAME`, MCP uses the basename of
   its working directory, which can produce a name such as `tmp@host`. The relay keeps an offline
   session for 24 hours from when it went offline, and for as long as its queue is not empty after
@@ -1018,8 +1024,9 @@ has acted on a mesh message in the last 10 minutes is derived, and is refused un
 installed with `--accept-derived-from <that session's address>`. Relayed text is never run.
 
 **What the sender hears.** The answer, as one reply (to a task, a `result` with status `done`), cut
-at 64 KiB. A task that finds a job running waits and starts when that job ends, one waiting
-task per device. Otherwise one short line: `busy: ...`, which says which case it is (another task
+at 64 KiB. A task that finds a job running waits, one waiting task per device, and starts when that
+job ends, unless its deadline has passed, the day's job limit is reached or the worker stops: the
+sender is told which. Otherwise one short line: `busy: ...`, which says which case it is (another task
 from the device already waits; over 6 attempts from the device in an hour, counting refused ones,
 with the minutes until the next; or the CLI's quota used up, which pauses the worker for 30 minutes
 for Codex and an hour for Antigravity), `declined: today's job limit is reached` (20 jobs a day for Codex, 10 for

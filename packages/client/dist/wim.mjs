@@ -109322,6 +109322,12 @@ var PAUSE_TELL_MS = 10 * 6e4;
 var ignore = () => void 0;
 var CAUGHT_UP_MS = 2e3;
 var caughtUp = async (link3) => await link3.request({ t: "peers" }, (f7) => f7.t === "peers", CAUGHT_UP_MS).catch(ignore) !== void 0;
+var PASS_WAIT_MS = 2e3;
+var overWithin = (work, ms) => {
+  let timer;
+  const late = new Promise((resolve7) => timer = setTimeout(() => resolve7(false), ms));
+  return Promise.race([work.then(() => true), late]).finally(() => clearTimeout(timer));
+};
 var REDACTED_TEXT = "(this session keeps no message text on disk)";
 var REDACTED_FILE = "(not saved: this session keeps no message content on disk)";
 var BREAKER_REFUSED = "busy: too many messages from your device for now, so they are refused, not kept; resend later";
@@ -109782,8 +109788,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /**
    * Whether this session may end for good with the print-mode run it was opened for: this process
    * made it (it took none over), and nothing waits in it. What it sent does not keep it, as it does
-   * in `holdsNothing`: any later message to it is refused as `ended`, an answer too, and a later run
-   * that resumes the conversation (`claude --resume`) gets a new session.
+   * in `holdsNothing`: any later message to it, an answer too, is refused as `ended`, or goes to the
+   * session that has its name by then on this device, which sees an answer it did not ask for marked
+   * as unsolicited. A later run that resumes the conversation (`claude --resume`) gets a new session.
    * Not while disconnected: the relay would not hear of the end, and would go on queueing for it.
    */
   async doneWithRun() {
@@ -109911,8 +109918,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /**
    * Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed).
-   * Given as a question (`doneWithRun`), it is asked once every message taken in is written, and
-   * none is taken in after. One that comes then keeps the session, and the relay keeps it for that.
+   * Given as a question (`doneWithRun`), it is asked once a housekeeping pass under way is over and
+   * every message taken in is written, and none is taken in after. One that comes then keeps the
+   * session, and the relay keeps it for that. So does a pass that is not over in time.
    */
   async stop(opts = {}) {
     if (this.stopped) return;
@@ -109925,9 +109933,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
       const question = opts.ended;
       const ask3 = () => Promise.resolve().then(question).catch(() => false);
       const link3 = this.link;
+      const passed2 = await overWithin(this.ticked, PASS_WAIT_MS);
       this.deaf = true;
       await this.inbound;
-      ended3 = await ask3();
+      ended3 = passed2 && await ask3();
       await this.readied();
       const now = this.link;
       if (ended3 && link3 === void 0 && now !== void 0) ended3 = await caughtUp(now) && await ask3();
@@ -146699,8 +146708,8 @@ var WimMcp = class {
   }
   /**
    * Stops the session (with `ended`, it tells the relay the session is gone) and the server. With
-   * `oneShot`, the agent's one print-mode run is over: a session made for it that nothing waits in
-   * is gone too, unless it has the name the person `chose` for it.
+   * `oneShot`, the agent's one print-mode run is over, and neither a name nor a key was given for
+   * it: a session made for it that nothing waits in is gone too.
    */
   async close(opts = {}) {
     clearInterval(this.retryTimer);
@@ -146708,8 +146717,7 @@ var WimMcp = class {
     if (this.pending !== void 0) await tryRemove(this.pending.file, LOCAL_FS);
     if (this.session !== void 0) await removePointer(this.session.files.dir, this.session.files.env);
     const s3 = this.session;
-    const over = opts.oneShot !== void 0 && s3?.address.split("@")[0] !== opts.oneShot.chose;
-    await s3?.stop({ ended: opts.ended === true || over && (() => s3.doneWithRun()) });
+    await s3?.stop({ ended: opts.ended === true || opts.oneShot === true && (() => s3.doneWithRun()) });
     await this.server.close();
   }
   async need() {
@@ -163942,7 +163950,7 @@ async function mcp(ctx) {
   await Promise.race([closed, orphaned, ctx.untilStopped()]);
   clearInterval(poll);
   let timer;
-  const close2 = async () => server.close(await oneShot === true && (key3 === void 0 || key3 === "") ? { oneShot: { chose: envName2 } } : {});
+  const close2 = async () => server.close({ oneShot: await oneShot === true && !isName(envName2) && (key3 === void 0 || key3 === "") });
   await Promise.race([close2(), new Promise((resolve7) => timer = setTimeout(resolve7, ctx.io.closeMs ?? 3e3))]);
   clearTimeout(timer);
   return 0;

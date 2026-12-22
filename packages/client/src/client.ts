@@ -485,6 +485,14 @@ const CAUGHT_UP_MS = 2000;
  * peer list, not the keepalive, which a host may answer without the mesh logic that sends the rest.
  */
 const caughtUp = async (link: Link): Promise<boolean> => (await link.request({ t: "peers" }, (f) => f.t === "peers", CAUGHT_UP_MS).catch(ignore)) !== undefined;
+/** How long a stop that asks whether the session may end waits for a housekeeping pass: less than `wim mcp` gets to close. */
+const PASS_WAIT_MS = 2000;
+/** Whether `work`, which never fails, is over within `ms`. */
+const overWithin = (work: Promise<void>, ms: number): Promise<boolean> => {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+  return Promise.race([work.then(() => true), late]).finally(() => clearTimeout(timer));
+};
 /** What a session that keeps no message text writes in a spool file in place of the frame. */
 export const REDACTED_TEXT = "(this session keeps no message text on disk)";
 /** Where a file would have been saved, for a session that keeps no message content. */
@@ -1032,8 +1040,9 @@ export class MeshSession extends EventEmitter {
   /**
    * Whether this session may end for good with the print-mode run it was opened for: this process
    * made it (it took none over), and nothing waits in it. What it sent does not keep it, as it does
-   * in `holdsNothing`: any later message to it is refused as `ended`, an answer too, and a later run
-   * that resumes the conversation (`claude --resume`) gets a new session.
+   * in `holdsNothing`: any later message to it, an answer too, is refused as `ended`, or goes to the
+   * session that has its name by then on this device, which sees an answer it did not ask for marked
+   * as unsolicited. A later run that resumes the conversation (`claude --resume`) gets a new session.
    * Not while disconnected: the relay would not hear of the end, and would go on queueing for it.
    */
   async doneWithRun(): Promise<boolean> {
@@ -1188,8 +1197,9 @@ export class MeshSession extends EventEmitter {
 
   /**
    * Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed).
-   * Given as a question (`doneWithRun`), it is asked once every message taken in is written, and
-   * none is taken in after. One that comes then keeps the session, and the relay keeps it for that.
+   * Given as a question (`doneWithRun`), it is asked once a housekeeping pass under way is over and
+   * every message taken in is written, and none is taken in after. One that comes then keeps the
+   * session, and the relay keeps it for that. So does a pass that is not over in time.
    */
   async stop(opts: { ended?: boolean | (() => Promise<boolean>) } = {}): Promise<void> {
     if (this.stopped) return;
@@ -1202,11 +1212,14 @@ export class MeshSession extends EventEmitter {
       const question = opts.ended;
       const ask = (): Promise<boolean> => Promise.resolve().then(question).catch(() => false);
       const link = this.link;
+      // The pass may still put something in this session (a night watch drop, a released message).
+      // It can wait for the relay, so only so long: the goodbye below is what lets go of it then.
+      const passed = await overWithin(this.ticked, PASS_WAIT_MS);
       this.deaf = true;
       await this.inbound;
       // One that cannot tell keeps the session, and the stop goes on. So does a connection that went
       // meanwhile: the relay would not hear of the end, or has more to deliver on the next one.
-      ended = await ask();
+      ended = passed && (await ask());
       // One that came meanwhile, for a stop during the connect, is no reason to stay. What the relay
       // queued for this session follows its `ready` at once, so any answer comes after it. Asked again
       // then: the session may have learned of a lease it holds.

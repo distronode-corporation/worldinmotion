@@ -67,11 +67,15 @@ body line with a bracket.
   mesh is gone, when that close comes first (#392).
 - A finished print-mode run (`claude -p`, `agy -p`, `codex exec`) no longer leaves an offline card
   in every peer list for a day. Its session ends with it when that run made the session and nothing
-  waits in it, unless `WIM_NAME` chose its name or it has a `WIM_SESSION_KEY`. Any later message to
-  it is refused as `ended`. Not on Windows, where the parent's command line cannot be read (#393).
+  waits in it, unless the run was given a `WIM_NAME` (also when the session has another name by
+  then) or a `WIM_SESSION_KEY`. Any later message to it, an answer included, is refused as `ended`,
+  or goes to the session that has that name by then on the same device, which sees an answer it did
+  not ask for marked as unsolicited: have the run wait for the answer (`ask`). Not on Windows, where
+  the parent's command line cannot be read (#393).
 - A session given up while it was still connecting ends instead of leaving an offline card, unless
   the relay has something for it. A message that waits for a newer roster, and a CI notice that
-  waits for its provider's keys, keep a finished run's session (#393).
+  waits for its provider's keys, keep a finished run's session. So does what a housekeeping pass
+  under way at the end takes in (#393).
 - The MCP `peers` tool names its own session first. The relay leaves the asking session out of the
   list, so an agent never found its own address there (#394).
 - The docs say that `wim hook` installs nothing (`wim setup` does), and who turns on the device code

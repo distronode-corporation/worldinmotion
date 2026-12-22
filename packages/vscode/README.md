@@ -353,6 +353,10 @@ the panel is answering. So a message that arrives while the panel is answering, 
 or an earlier wake, starts a new conversation anyway. This is the main reason the setting is
 experimental and off by default.
 
+**One window per session.** Use the wake in one window for each session. When two windows wake the
+same session at the same moment and one of the wakes fails, the session can read idle while the
+other's turn runs.
+
 **A mesh turn.** As for a turn `wim hook` asks for, the woken turn is marked as a mesh turn, so
 what the agent sends in it is marked derived (SPEC section 6a): once Antigravity's commands are
 found, the extension asks `wim events` to mark the session (its `mesh-turn` request), and drives
