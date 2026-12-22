@@ -109955,7 +109955,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const session = new _MeshSession(o3, files, state2);
     session.takenOver = claimed !== void 0;
     session.checking = await pollFile(files);
-    session.oldMark = (await readText(files.presencePath))?.trim();
+    session.oldMark = (await readText(files.presencePath).catch(ignore))?.trim();
     session.turnEnded = ended3;
     session.made = made;
     session.projectTaken = project?.state !== void 0 && project.renamedFrom === void 0;

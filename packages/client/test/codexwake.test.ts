@@ -467,7 +467,8 @@ describe("a check", () => {
     // Or stopped while the wake is taken, before the resume is asked for.
     f.handlers.set("thread/resume", () => ({}));
     const taking = new AbortController();
-    expect(await check(opts(w, f, { signal: taking.signal, now: () => (taking.abort(), Date.now()) }))).toEqual({ why: "the waker stopped before the turn started" });
+    let reads = 0;
+    expect(await check(opts(w, f, { signal: taking.signal, now: () => (reads++ > 0 && taking.abort(), Date.now()) }))).toEqual({ why: "the waker stopped before the turn started" });
     f.handlers.set("thread/resume", async () => (await fs.writeFile(join(w.root, KILL_FILE), ""), {}));
     expect(await check(opts(w, f))).toEqual({ why: `${join(w.root, KILL_FILE)} exists (the kill switch)` });
     await fs.rm(join(w.root, KILL_FILE));

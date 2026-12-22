@@ -922,7 +922,7 @@ export class MeshSession extends EventEmitter {
     const session = new MeshSession(o, files, state);
     session.takenOver = claimed !== undefined;
     session.checking = await pollFile(files);
-    session.oldMark = (await readText(files.presencePath))?.trim();
+    session.oldMark = (await readText(files.presencePath).catch(ignore))?.trim();
     session.turnEnded = ended;
     session.made = made;
     // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
