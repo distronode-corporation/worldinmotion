@@ -325,6 +325,8 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
       expect(await real.ask(s, { tool: "Bash", input: JSON.stringify({ command }), cwd }, never()), command).toBeUndefined();
     }
     expect(await spellings([join(moved, "work", "cfg")], moved, join(moved, "work", "cfg", "x"))).toEqual([join(moved, "work", "cfg"), ...["~", "$HOME", "${HOME}"].map((h) => `${h}/${join("work", "cfg")}`)]);
+    // One that is neither in the home nor below the folder has no other spelling.
+    expect(await spellings([join(moved, "work", "cfg")], join(moved, "home"), join(moved, "else"))).toEqual([join(moved, "work", "cfg")]);
     expect(await resolved(join("/", "a", "b"), async () => Promise.reject(new Error("ENOENT")))).toBe(join("/", "a", "b"));
     expect(hand.asks()).toEqual([]);
     expect(normalInput('{ "a" : 1 }')).toBe('{"a":1}');
