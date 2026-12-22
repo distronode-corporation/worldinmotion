@@ -55,6 +55,7 @@ import {
   type Roster,
   type SendFrame,
   type PauseInfo,
+  type PermitInfo,
   type SendResult,
   type SentFrame,
 } from "@worldinmotion/protocol";
@@ -244,8 +245,8 @@ export type Inbound = HistoryEntry & {
   frame?: SendFrame;
 };
 
-/** What `post` sends: a message, or a ping, pong or pause of the client's own (SPEC section 12). */
-type Outgoing = Omit<SendOptions, "kind"> & { kind?: SendOptions["kind"] | "ping" | "pong" | "pause"; pause?: PauseInfo };
+/** What `post` sends: a message, or a ping, pong, pause or permit of the client's own (SPEC section 12). */
+type Outgoing = Omit<SendOptions, "kind"> & { kind?: SendOptions["kind"] | "ping" | "pong" | "pause" | "permit"; pause?: PauseInfo; permit?: PermitInfo };
 
 /** Every address's status for a ping: the ones no roster device answers to, then the relay's. */
 function pingResults(out: { local: SendResult[]; sent?: SentFrame }): SendResult[] {
@@ -516,11 +517,14 @@ export function pausedThereLine(to: string, p: Extract<PauseInfo, { state: "paus
   return `${to}'s loop breaker paused messages from this device (${pauseRule("this device", p)}): what this device sends there is held, not delivered, ${end}. \`send\` reports \`held\` for ${to} until then. Sending more only adds to what it holds; if it cannot wait, tell your person.`;
 }
 
-/** A plaintext that is a message to someone: neither a card nor a ping, pong or pause (SPEC section 12). */
-type Message = Exclude<Plaintext, { kind: "card" | "ping" | "pong" | "pause" }>;
+/** A plaintext that is a message to someone: neither a card nor a ping, pong, pause or permit (SPEC section 12). */
+type Message = Exclude<Plaintext, { kind: "card" | "ping" | "pong" | "pause" | "permit" }>;
 
 /** A peer breaker's word that it holds this device's messages, or lifted that (SPEC section 12). */
 type PauseMessage = Extract<Plaintext, { kind: "pause" }>;
+
+/** A tool call put to a person at another device, their signed decision, or its end (SPEC section 12). */
+export type PermitMessage = Extract<Plaintext, { kind: "permit" }>;
 
 /** A ping or a pong: answered or taken by the client itself, never spooled or shown to an agent. */
 type Probe = Extract<Plaintext, { kind: "ping" | "pong" }>;
@@ -2135,6 +2139,7 @@ export class MeshSession extends EventEmitter {
   private async accept(p: Exclude<Plaintext, { kind: "card" }>): Promise<void> {
     if (p.kind === "ping" || p.kind === "pong") return this.probe(p);
     if (p.kind === "pause") return this.pausedThere(p);
+    if (p.kind === "permit") return this.permitted(p);
     const from = this.fromAddress(p);
     this.config = await this.o.mesh.loadConfig();
     const policy = policyFor(this.config, p.from.device, p.relayed === true);
@@ -3323,6 +3328,21 @@ export class MeshSession extends EventEmitter {
     await this.notice(to, pausedThereLine(to, p.pause));
   }
 
+  /**
+   * A `permit` for this session (SPEC section 12): handed to the code that asks or answers (the
+   * `permit` event), never spooled, kept, receipted or shown to an agent. A session with no such
+   * code drops it, and no answer is never a yes.
+   */
+  private async permitted(p: PermitMessage): Promise<void> {
+    this.config = await this.o.mesh.loadConfig();
+    if (policyLevel(this.config, p.from.device) !== "refuse") this.emit("permit", p, this.fromAddress(p));
+  }
+
+  /** Sends one `permit` to one session; the relay's status for it, `unknown` when no such device. */
+  async permit(to: string, permit: PermitInfo, ids: { id?: string; reply_to?: string }): Promise<SendResult["status"]> {
+    return pingResults(await this.post(to, undefined, { ...ids, kind: "permit", permit }))[0]!.status;
+  }
+
   // ---- tasks ----
 
   private async tasks(): Promise<Record<string, TaskRecord>> {
@@ -3716,8 +3736,8 @@ export class MeshSession extends EventEmitter {
    * from 1.0); a broadcast or room send skips such a device.
    */
   private async seal(id: string, routed: string[], ids: string[], text: string | undefined, opts: Outgoing, strict: boolean, last = false): Promise<{ frame?: SendFrame; missing: string[] }> {
-    // A ping, pong or pause is the client's own, never written while handling anything (SPEC section 6a).
-    const derived = opts.kind === "ping" || opts.kind === "pong" || opts.kind === "pause" ? false : await this.isDerived();
+    // A ping, pong, pause or permit is the client's own, never written while handling anything (SPEC section 6a).
+    const derived = opts.kind === "ping" || opts.kind === "pong" || opts.kind === "pause" || opts.kind === "permit" ? false : await this.isDerived();
     const { keys, missing } = this.keysFor(ids, false, strict);
     if (strict && !GROUP(routed) && missing.length > 0) {
       if (!last) return { missing };
@@ -3736,6 +3756,7 @@ export class MeshSession extends EventEmitter {
         ...(opts.status === undefined ? {} : { status: opts.status }),
         ...(opts.file === undefined ? {} : { file: opts.file }),
         ...(opts.pause === undefined ? {} : { pause: opts.pause }),
+        ...(opts.permit === undefined ? {} : { permit: opts.permit }),
         recipients: ids,
         ...(opts.relayed === true ? { relayed: true } : {}),
         ...(derived ? { derived: true } : {}),

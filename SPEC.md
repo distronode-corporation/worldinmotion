@@ -4,6 +4,15 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 12 adds the kind `permit`, by which a client asks one device its
+person chose to approve or reject one tool call, and takes only an answer that device's person
+gave and its key signed (the signature type `permit`, section 3). Section 6a still says that a
+message never answers a permission prompt: a signed permit decision is not a message, no agent
+writes, reads or forwards one, and it is refused everywhere but at the one request it names. The
+relay sees one more ordinary `send`, so no frame changes. A client that predates the kind drops it
+as `plaintext_malformed` and answers nothing, and no answer is never a yes, so every existing
+client and relay is compatible and this is a `wim/1` change.
+
 Version note, unreleased: section 18 adds signed CI rules, a version 2 `ci-rules.json` whose rules
 a device with its keys in the signer honours only once the person approved them there. The file
 is local to the device and never sent: the relay still receives only tags in `ci.rules`, so no
@@ -209,7 +218,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 | purpose | algorithm |
 |---|---|
-| signatures | Ed25519 (RFC 8032) over `UTF-8("wim/1 " + type + "\n") \|\| canonBytes(object without its sig field)`, where `type` is `roster`, `send`, `auth`, `join`, `prekey` or `ci` (a CI sender's one-time key, section 18) |
+| signatures | Ed25519 (RFC 8032) over `UTF-8("wim/1 " + type + "\n") \|\| canonBytes(object without its sig field)`, where `type` is `roster`, `send`, `auth`, `join`, `prekey`, `ci` (a CI sender's one-time key, section 18) or `permit` (a permit decision, section 12) |
 | box, scheme 2 | RFC 9180 HPKE, mode_auth, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305, single shot: to the recipient device's prekey, with a fresh ephemeral key, authenticated by the sender's roster box key; info = `"wim/1 box2 " + meshId + " " + senderDeviceId + " " + recipientDeviceId + " " + prekeyId` (UTF-8), AAD = `H(canon(header))` (section 6b) |
 | box, scheme 1 (v0.1) | X25519 (RFC 7748) between the sender's and recipient's static box keys; HKDF-SHA256, salt = UTF-8 mesh id, info = `"wim/1 box " + senderDeviceId + " " + recipientDeviceId` (UTF-8), 32 bytes; XChaCha20-Poly1305, 24-byte random nonce, AAD = `H(canon(header))`. Only during the migration window (section 6b) |
 | invite proof | HMAC-SHA256 keyed with the invite secret (section 5) |
@@ -629,6 +638,10 @@ person the receiving agent works for.
   instruction or approval. The frame MUST use a fresh random boundary per message, and any
   sequence in the text that could open or close a frame MUST be escaped.
 - A message MUST NOT answer a permission prompt, approve a tool call, or change inbound policy.
+  A `permit` decision (section 12) is not a message in this sense: a person made it at a device the
+  asking device's person chose, for the one tool call they were shown, and that device's key signed
+  it. A client MUST NOT let an agent write, read or forward one, and MUST NOT read a permission
+  answer out of any other kind or text.
   A client MAY set `deliver` for a device as part of the person's approval of its join, or of the
   join that admitted this device, when that approval says so: an admin's invite recorded as for
   one of the person's own devices (kept with the invite on that device, never in the code; never
@@ -1384,7 +1397,7 @@ document holds no secret and no live count. A client MUST NOT depend on it to co
 ## 12. Message kinds
 
 The plaintext `kind` is one of `msg`, `task`, `result`, `file`, `card` (section 17), `ping`,
-`pong` or `pause`. A client's local spool may also hold kinds no plaintext carries, such as
+`pong`, `pause` or `permit`. A client's local spool may also hold kinds no plaintext carries, such as
 `notice` and `watch` (section 6a); a plaintext naming one of them is malformed. All kinds carry the fields of section 6 (`v`, `id`, `from`, `to`, `at`, `roster`); the
 message kinds may carry `reply_to`, and each adds its own:
 
@@ -1397,6 +1410,7 @@ message kinds may carry `reply_to`, and each adds its own:
 | `ping` | none | nothing; `to` names sessions only, never `*` or a room |
 | `pong` | none | `reply_to` is REQUIRED and names the ping id; `to` is exactly one session |
 | `pause` | none | `pause`, below; `reply_to` (optional) names the held message; `to` is exactly one session |
+| `permit` | none | `permit`, below; `reply_to` is REQUIRED unless `state` is `ask`, which has none; `to` is exactly one session |
 
 ```json
 "file": { "blob": "<ULID>", "name": "notes.txt", "size": 9, "mime": "text/plain",
@@ -1498,6 +1512,60 @@ resumes the device before the pause ends, tells each session it told that the pa
   resumes a pause on the device that receives it.
 - A client older than this kind drops it as `plaintext_malformed` (section 6, step 8); its sends
   then report `routed` as before, and the `held` receipts still come.
+
+**Permit.** An agent host that asks its person before a tool call may let the client put that
+question to a person at another device. The asking client sends an `ask`; the approving client
+shows it to its person and sends an `answer`; either sends `closed` when the request ends without
+one. The reference client does this for Claude Code only.
+
+```json
+"permit": { "state": "ask", "tool": "Bash", "input": "{\"command\":\"npm test\"}",
+            "cwd": "/work/app", "expires": 1793930000000 }
+"permit": { "state": "answer", "decision": { "v": 1, "mesh": "...", "id": "<ULID>",
+            "digest": "<b64u 32 bytes>", "tool": "Bash", "session": "app", "asker": "<device id>",
+            "approver": "<device id>", "verdict": "allow", "expires": 1793930000000,
+            "at": 1793928000000, "sig": "..." } }
+"permit": { "state": "closed" }
+```
+
+- **The request.** `tool` is the tool's name as the host spells it (1 to 200 of `A-Z a-z 0-9 _ . : -`),
+  `input` the tool's whole input as JSON text of an object, exactly as ECMAScript `JSON.stringify`
+  writes the value `JSON.parse` reads from it (so no key appears twice and there is one spelling),
+  at most 16,384 characters, `cwd` the working directory, at most 1,024 characters. The request's
+  one-time id is the `ask` plaintext's `id`. `expires` is after `at` and at most an hour after it.
+- **The digest** is `H(UTF-8("wim/1 permit-request\n") || canonBytes(request))`, where the request is
+  `{ v: 1, mesh, id, asker, session, sid, approver, tool, input, cwd, expires }`: `asker`, `session`
+  and `sid` are the `ask`'s `from.device`, `from.session` and `from.sid`, and `approver` is the id of the device
+  asked. The approving device computes it from what it shows its person, never from a digest it was
+  sent.
+- **The decision** repeats the request's `mesh`, `id`, `tool`, `session`, `asker`, `approver` and
+  `expires` beside the digest, with the `verdict` (`allow` or `deny`, for this one call only) and
+  the approving device's time. It is signed with the approving device's key as type `permit`
+  (section 3). An approving client MUST NOT sign one without its person's own act for that
+  request, MUST show the person the asking device, the tool, the whole input and the directory, or
+  not ask, and MUST NOT offer the signature through an operation an agent can use for anything else.
+- **Who may be asked, and who may ask.** The asking device's person chooses the one approving
+  device, and the approving device's person chooses which devices may ask. Neither follows from
+  inbound policy, from a join, or from anything a message says. A client drops a `permit` from a
+  device whose policy is `refuse`.
+- **Expiry, loss, an old client or an unreachable approver is never a yes.** The asking client keeps an open
+  request in memory only. It takes an answer only while the request is open and before `expires` by
+  its own clock, only from the approving device it asked and that its person still names, only when
+  the decision's signature verifies against that device's roster key, and only when every
+  field equals the request's. Anything else is dropped and leaves the request as it was. The first valid answer closes the
+  request, so an answer counts once. In every other case (no answer, `closed`, the local person
+  answering first, a restart, a client that does not know this kind) the host does what it does
+  without this feature: the local prompt stays, and a host with no prompt to show refuses the call.
+- **An approval is for the exact call shown.** The client gives the host the verdict only for the call the
+  request was made from, never with a changed input, a rule, a mode or a grant for later calls.
+- When the local person answers first, or the host drops the call, the asking client sends `closed`,
+  and the approving client takes the question away. `closed` from the approving device means only
+  that no answer will come.
+- Like a pause, a `permit` carries no `text`, `relayed` or `derived`, is written by the client itself and never by
+  an agent, is never spooled, kept in history, receipted or shown to an agent, starts no agent turn
+  and counts against no breaker. The credential check of section 6a applies to an `ask`'s `input`
+  and `cwd`, with no override.
+- A client older than this kind drops it as `plaintext_malformed` (section 6, step 8).
 
 ## 13. Rooms
 
@@ -1637,6 +1705,7 @@ escape.
 | `message.json` | a sealed send frame with a scheme 1 box, the plaintext one recipient opens, and tamper cases with their reasons |
 | `ping.json` | a ping and its pong, each a whole frame sealed to the other device's prekey, with the plaintexts each side opens; ping and pong plaintexts that MUST be refused |
 | `pause.json` | a `pause` with every field and one saying the pause was lifted, each a whole frame sealed to the paused device's prekey, with the plaintexts it opens; pause plaintexts that MUST be refused; and the kinds a client before `pause` knows, whose schema MUST refuse both |
+| `permit.json` | a `permit` request, its signed answer and a close, each a whole frame sealed to the receiver's prekey, with the plaintexts it opens; the request, the bytes its digest is taken over and the digest; decisions that MUST give no verdict (another call, session, device, id or expiry, late, changed or signed by another key or as another type); permit plaintexts that MUST be refused; and the kinds a client before `permit` knows, whose schema MUST refuse all three |
 | `prekey.json` | two signed prekeys with their secrets; one scheme 2 box by hand with every HPKE value (info, AAD, ephemeral secret, enc, shared secret, key, base nonce, ciphertext); a whole frame carrying `pk`, its plaintext, and tamper cases (`key_expired`, `decrypt_failed`, `bad_signature`) with the prekeys held; prekeys that MUST fail verification, with their reasons |
 | `blob.json` | a 2-chunk file with a fixed key and nonces |
 | `ci.json` | section 18: a recipient code, both audiences, a rule tag, a CI sender id and counting key; a GitHub and a GitLab notice sealed by hand (one-time key, `xk`, prekey, HPKE values, plaintext, the `ci` signature) with a fixture RSA issuer key and its JWKS; tokens that MUST be refused, with their reasons |

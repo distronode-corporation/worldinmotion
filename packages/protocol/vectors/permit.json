@@ -1,0 +1,1307 @@
+{
+  "description": "Permit (SPEC section 12), with the roster and prekeys of prekey.json. bob's app session asks alice's person to approve one tool call (`ask`), her device's key signs the decision (`answer`), and bob's session tells hers the request ended another way (`closed`); each frame is sealed to the receiver's prekey and opens at its `now` to `plaintext`. `request` is what both devices bind the decision to, `digest` its digest over `digest_bytes`. The decision counts for exactly that request at `answer.now`; each `refused` entry MUST give no verdict, which is never a yes. Each `invalid_plaintexts` entry MUST be refused by the plaintext schema (reason `plaintext_malformed` when it arrives sealed). `older_kinds` are the kinds a client before `permit` knows: a plaintext schema of only those kinds MUST refuse all three plaintexts.",
+  "roster": {
+    "mesh": "8yvT1IZgynsBt7R7maZTCw",
+    "seq": 2,
+    "prev": "ssMkmESqOUESIDgbriXNH6PbGkISd-iGLMPq2IZgY_I",
+    "devices": [
+      {
+        "id": "zv5yUNkED9tj8Qn03xCtIg",
+        "name": "alice",
+        "sign": "qeQGTgme0RbNMaRN8tNFWceHWsAg58JZrNRKLJZES_Q",
+        "box": "6kH3FetGuoP9g0UMRQe150nqCATTZOpnDT4OX9208Ag",
+        "role": "admin",
+        "added": 1760000000000
+      },
+      {
+        "id": "MktQIySOj-wiwSsggq4YCL",
+        "name": "bob",
+        "sign": "vt55Zzu0lLrj7NhBBlFLUsF4aQToTO5EHNZtx4qONKo",
+        "box": "bu1IwhsPiNy9wT2jYoGuItKLWLjwX-E2HKYo5_qRrx0",
+        "role": "member",
+        "added": 1760000000000
+      }
+    ],
+    "revoked": [],
+    "by": "zv5yUNkED9tj8Qn03xCtIg",
+    "at": 1760000000000,
+    "sig": "u5477rfcCTiEBGVjsQID17DcIs8Ej6jID8ggXYVmu_T0EQyfrNG6tRP6yhmnut0EUjCJXgtTKObZRQ1qH2ZoAw"
+  },
+  "request": {
+    "mesh": "8yvT1IZgynsBt7R7maZTCw",
+    "id": "01K700000000000000000006P1",
+    "asker": "MktQIySOj-wiwSsggq4YCL",
+    "session": "app",
+    "sid": "01K700000000000000000005E1",
+    "approver": "zv5yUNkED9tj8Qn03xCtIg",
+    "tool": "Bash",
+    "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+    "cwd": "/work/app",
+    "expires": 1760001800040
+  },
+  "digest_bytes": "77696d2f31207065726d69742d726571756573740a7b22617070726f766572223a227a763579554e6b454439746a38516e30337843744967222c2261736b6572223a224d6b74514979534f6a2d77697753736767713459434c222c22637764223a222f776f726b2f617070222c2265787069726573223a313736303030313830303034302c226964223a2230314b3730303030303030303030303030303030303030365031222c22696e707574223a227b5c22636f6d6d616e645c223a5c226e706d20746573745c222c5c226465736372697074696f6e5c223a5c2252756e207468652074657374735c227d222c226d657368223a223879765431495a67796e7342743752376d615a544377222c2273657373696f6e223a22617070222c22736964223a2230314b3730303030303030303030303030303030303030354531222c22746f6f6c223a2242617368222c2276223a317d",
+  "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+  "ask": {
+    "receiver": {
+      "device": "alice",
+      "address": "approvals@alice",
+      "sid": "01K700000000000000000005E2"
+    },
+    "now": 1760000000060,
+    "frame": {
+      "t": "send",
+      "mesh": "8yvT1IZgynsBt7R7maZTCw",
+      "id": "01K700000000000000000006P1",
+      "from": {
+        "device": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1"
+      },
+      "to": [
+        "approvals@alice"
+      ],
+      "seq": 1,
+      "at": 1760000000040,
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "pk": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "device": "MktQIySOj-wiwSsggq4YCL",
+        "id": "CH0jPGmpY8ZrU6R5Donoxb",
+        "pub": "LhxXYsF_e8RUzGJtsR_RGmBjk6tyn31DPwSn2equTC0",
+        "at": 1759996400000,
+        "until": 1760169200000,
+        "sig": "yIg0dgw-Q2XX7bYpWWsCiBCiyakTfnVIVkHW94Tu98VwnPXOa9hsQ92D_gnr-_bFgebMgm9BDpbFLlcI53rMBw"
+      },
+      "boxes": {
+        "zv5yUNkED9tj8Qn03xCtIg": {
+          "s": 2,
+          "p": "QShAMsIibsspvJk-sGiNUO",
+          "e": "4bgaenbuOIjF9-obUG0UHlYTECytz4K3beTz2XmUY10",
+          "c": "Yg4MMi95dnRjS7wt0VSDBCaKm9cA-Ily8GR0WBF0f9_hd-Gkjglvn5ffhZLHqtGv1rEH9WT0yhjPcAzynUbCrfIhNHG6V2Yi10eEIioBlacgW_izmwctCbcBz0m01h5NbfcZBFshGF6yKbZ9m-1qe8rEQ4pim1uDOzGaXJpD7zDwJE_fxo6cOh0ePi4dgwRn5pOQh2V62ytvgTW4fSmVlueGjOPX0ZdpTM2_mE3E2mdrCucrP-sZq7D9UwxDZfoeFbTbyhUvOE6pqAdMkBpA68egRxzDOsvhO-XBraSk0si87IJW565L8HpdkmJOniLd4CZzzTdIC8_3YFZ44tN9ytLUgtXrXwlOZ270R7UjEa7ZbssLNwNJ-kd5915svSM47MOct-TcEYxO0Ur3FS48HJIpCbi_N7fxBC2CoIhAN0I_VqNUy1HyNQ-LgwiV2r-PaQ2Z9zzp6g_G_X4_8d1IZmzlHh7udKhzmUgre5bRT2PRf_k1lqBwtAP7vhrWqJRk2RBZ5KYLZmQIF9WHWkF4lOQOAEKBNPoA9-JMKcwHWTE_TU6omol2HBbltYI130v7RP_y"
+        }
+      },
+      "sig": "UrP95kso_sd6Ib_-B4RJi8x4X6rOcPIscADPMffrKKdzCAUOiZnU-R9cLQFZe18eMbP1bq_TaXFIpyEett9DBg"
+    },
+    "plaintext": {
+      "v": 1,
+      "id": "01K700000000000000000006P1",
+      "from": {
+        "device": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1"
+      },
+      "to": [
+        "approvals@alice"
+      ],
+      "at": 1760000000040,
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "kind": "permit",
+      "permit": {
+        "state": "ask",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      }
+    }
+  },
+  "answer": {
+    "receiver": {
+      "device": "bob",
+      "address": "app@bob",
+      "sid": "01K700000000000000000005E1"
+    },
+    "now": 1760000000100,
+    "frame": {
+      "t": "send",
+      "mesh": "8yvT1IZgynsBt7R7maZTCw",
+      "id": "01K700000000000000000006P2",
+      "from": {
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "session": "approvals",
+        "sid": "01K700000000000000000005E2"
+      },
+      "to": [
+        "app@bob"
+      ],
+      "seq": 1,
+      "at": 1760000000090,
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "pk": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "id": "QShAMsIibsspvJk-sGiNUO",
+        "pub": "RDWiK6uKquDEN10mqlQGz8MHo34c-ckFSEP9CxG7A2U",
+        "at": 1759996400000,
+        "until": 1760169200000,
+        "sig": "1nwP3JHjFHuCrvtjCoy1-bzqVL36GRLWVP_nMHzT1T9TuIvVNiF_IFzLnGKNEGYZKRwXVqQM18qo0hm-bX7gCA"
+      },
+      "boxes": {
+        "MktQIySOj-wiwSsggq4YCL": {
+          "s": 2,
+          "p": "CH0jPGmpY8ZrU6R5Donoxb",
+          "e": "TkBqAaCCLCaZFiNkupXI9dKKkSZAXPS-maYcnVCdzDA",
+          "c": "Mz5O3BjJpAmNIBgtCb9QHeUni0EJeo7mrRGTS24vGKnnspQvXRqffXs5VLJuJsUiV3T5Opz9uXSxTkMpjar9vZwDAZB8A8eyeJ0NBqnQ8c0RjwMuIZYDXsnxvn0xB6zJyC162fvMoL4tV49MQnu0UFkWlMjVnPFbUWBSJPl0Lq-Mh80ECj8H7kaiPVI4rLZAGMg-yB9zuVPA2LaDMEwDpc11EPSSoezoyABdtKaG3WrqLkGsj8Lqtoe2c55l8iMDzbZS2wNXwhZTEThDUoUyBuTjwkDbS3N85O8F5tMiTtZc7tMoLljCxoy0bFSHzvMi_LCT6jX5NU6Zu5QHW9J1pCy9r_bJsaXSofKDoCDjImrBBYqj0y_PDvD7JTK8xaaWBRRH7nvgqVNOpeSWpVlf2UmXjhwHsZXyL0vNALf_IHPI2PIa9lAp2XdU5lBTUVfHI5goJk5X8GHDDbOcGnHtlLhclT5Yo66WidI2cy6ClJ7TU9JzvVFxpzhEjUp0vhbsvxkPmLr3NUeUZ9n2YvNLXo3h7spNQyM-yak9X5tuchshUO6VGDyocgQGR0RTlAQxPAaCGADpz364jW8uYZIUwKsx_zqixAc-kCd1lhMbZKiaK56YTjqJSCvFTbzmsb4AOWgtnjAabRFLLH4vUnVzWngZ4qBs45FtwSSJulUqUNPuX45MVP-h2eaDLAMYyVIYkllGUCEk5-VNOisV4j__IJYGq-NHdSYJ40KvpHcEzD6OS8qaExtJNC9Rr1oMVEhWEWbdEYb9IonRbVSZT7gew_IVTL7fC2xXs23Dgkt8LlGnqG3dv_JxwBVRKyIcMApiHd0A7CUzJES2H94WiCkVU3z8Yxcjf_4T-eW3_oxcW7nAyykuZupSOtq7NaDahtRlfXhZkKJZHHe02pYAdkX-jB86zC9pWr6sz2szfsl4ZlonlvH1tdC-hJKxGxHpZh717NTMiJKVf739-LsZvhTSO-ITA9HSs_4W"
+        }
+      },
+      "sig": "pwNQdptAYi2uRFM5baDwLDOAoBozhl3WVKTPbl2YzjDZ9HEtvRBP256RIPb8i3goK7lSM1zjbkQqPfADfmIFCQ"
+    },
+    "plaintext": {
+      "v": 1,
+      "id": "01K700000000000000000006P2",
+      "from": {
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "session": "approvals",
+        "sid": "01K700000000000000000005E2"
+      },
+      "to": [
+        "app@bob"
+      ],
+      "at": 1760000000090,
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "kind": "permit",
+      "permit": {
+        "state": "answer",
+        "decision": {
+          "v": 1,
+          "mesh": "8yvT1IZgynsBt7R7maZTCw",
+          "id": "01K700000000000000000006P1",
+          "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+          "tool": "Bash",
+          "session": "app",
+          "asker": "MktQIySOj-wiwSsggq4YCL",
+          "approver": "zv5yUNkED9tj8Qn03xCtIg",
+          "verdict": "allow",
+          "expires": 1760001800040,
+          "at": 1760000000090,
+          "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+        }
+      },
+      "reply_to": "01K700000000000000000006P1"
+    }
+  },
+  "closed": {
+    "receiver": {
+      "device": "alice",
+      "address": "approvals@alice",
+      "sid": "01K700000000000000000005E2"
+    },
+    "now": 1760000000110,
+    "frame": {
+      "t": "send",
+      "mesh": "8yvT1IZgynsBt7R7maZTCw",
+      "id": "01K700000000000000000006P3",
+      "from": {
+        "device": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1"
+      },
+      "to": [
+        "approvals@alice"
+      ],
+      "seq": 2,
+      "at": 1760000000095,
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "pk": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "device": "MktQIySOj-wiwSsggq4YCL",
+        "id": "CH0jPGmpY8ZrU6R5Donoxb",
+        "pub": "LhxXYsF_e8RUzGJtsR_RGmBjk6tyn31DPwSn2equTC0",
+        "at": 1759996400000,
+        "until": 1760169200000,
+        "sig": "yIg0dgw-Q2XX7bYpWWsCiBCiyakTfnVIVkHW94Tu98VwnPXOa9hsQ92D_gnr-_bFgebMgm9BDpbFLlcI53rMBw"
+      },
+      "boxes": {
+        "zv5yUNkED9tj8Qn03xCtIg": {
+          "s": 2,
+          "p": "QShAMsIibsspvJk-sGiNUO",
+          "e": "bcODZLXVsk_gaf5DOewnkqt5uZ_-3HFtkpBWdMXY9zY",
+          "c": "XDKM9F1wfZQZ9lJsYczGSy4287fuxVUA0QwXH6Nr8fXMuIQQa7Zv2lyJ_QUQolrnBs98gDU20cKrVtesgj8rXj7881tcapn1CqeQW4PLhv3Cy7jy4-iWG9yUJG5qLwG140-1FfoyLiigxlVEdtL9zL0sjududIDyiW0fDd4XH0Hq2SxgYhayTWsNpIs7zSZfjcOQuJGxVeTfdw87uKPiH0fPsomM26O_b5D7ikvCc85TvId4-DP6AHxNh8Vck8E98QDBNJ2Arne6HUALjAb_E6krQHAxVUeeAg7--eWtjlu5EiQdWfMEF5KRPjP4DrDYTGjZJC_Cctq9mTXKfsujRDR9tiWrLUFOAsq2RjhGOM19X680jl1_BY0yKVYwMop9Xy_YFDJ2uffmRuR5Ek_lex8NfPil3krYGKezwecnebU-SPmFoB0CcU7sVC1Qgh7vrGVO2V-vGZOTCh3g6RaU"
+        }
+      },
+      "sig": "Zk-lGZXEmo7BNC9vsz9lkflggvfz9lAErreGGftmHSddQmYZok5QFoxfDzyVyrfMg6R1gBU54z4pOPm1BivDBA"
+    },
+    "plaintext": {
+      "v": 1,
+      "id": "01K700000000000000000006P3",
+      "from": {
+        "device": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1"
+      },
+      "to": [
+        "approvals@alice"
+      ],
+      "at": 1760000000095,
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "kind": "permit",
+      "permit": {
+        "state": "closed"
+      },
+      "reply_to": "01K700000000000000000006P1"
+    }
+  },
+  "refused": [
+    {
+      "why": "another input",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm publish\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "another tool",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "PowerShell",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "another directory",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/other",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "another session",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "other",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "another run of the session",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E9",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "another asking device",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "VODr6psj58tYNEQpJFsSKy",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "another approving device",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "VODr6psj58tYNEQpJFsSKy",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "another request id",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P9",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "another mesh",
+      "request": {
+        "mesh": "01K70000000000000000000009",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "another expiry",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800041
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "read at the expiry",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760001800040
+    },
+    {
+      "why": "the verdict changed after signing",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "deny",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "signed by the asking device",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "WDxG4_GlnvGb2724uZIxpLIZrRraQhkKw9BUBYQvPphdg7HGnzg4bx_fqeaxe3GS9P0p933-yyc0G4_QZT7jAg"
+      },
+      "now": 1760000000100
+    },
+    {
+      "why": "signed as another type",
+      "request": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "session": "app",
+        "sid": "01K700000000000000000005E1",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "tool": "Bash",
+        "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+        "cwd": "/work/app",
+        "expires": 1760001800040
+      },
+      "decision": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+        "tool": "Bash",
+        "session": "app",
+        "asker": "MktQIySOj-wiwSsggq4YCL",
+        "approver": "zv5yUNkED9tj8Qn03xCtIg",
+        "verdict": "allow",
+        "expires": 1760001800040,
+        "at": 1760000000090,
+        "sig": "-MUnkmqKHv3cx8mSkNKYvzpSOvRVDfOFyR1jknXXchw8tVWQXRt031FqbTN4vnHSydNStFZacQLBPyS2r7ceDg"
+      },
+      "now": 1760000000100
+    }
+  ],
+  "invalid_plaintexts": [
+    {
+      "why": "a permit with text",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        },
+        "text": "please"
+      }
+    },
+    {
+      "why": "a permit marked relayed",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        },
+        "relayed": true
+      }
+    },
+    {
+      "why": "a permit marked derived",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        },
+        "derived": true
+      }
+    },
+    {
+      "why": "a permit to *",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "*"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        }
+      }
+    },
+    {
+      "why": "a permit to a room",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "#ops"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        }
+      }
+    },
+    {
+      "why": "a permit to two sessions",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice",
+          "other@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        }
+      }
+    },
+    {
+      "why": "a permit without its permit field",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit"
+      }
+    },
+    {
+      "why": "an ask that answers a message",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        },
+        "reply_to": "01K700000000000000000006P1"
+      }
+    },
+    {
+      "why": "an answer that names no ask",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "answer",
+          "decision": {
+            "v": 1,
+            "mesh": "8yvT1IZgynsBt7R7maZTCw",
+            "id": "01K700000000000000000006P1",
+            "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+            "tool": "Bash",
+            "session": "app",
+            "asker": "MktQIySOj-wiwSsggq4YCL",
+            "approver": "zv5yUNkED9tj8Qn03xCtIg",
+            "verdict": "allow",
+            "expires": 1760001800040,
+            "at": 1760000000090,
+            "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+          }
+        }
+      }
+    },
+    {
+      "why": "a close that names no ask",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "closed"
+        }
+      }
+    },
+    {
+      "why": "an ask that expires at its own at",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760000000040
+        }
+      }
+    },
+    {
+      "why": "an ask that expires more than an hour after its at",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760003600041
+        }
+      }
+    },
+    {
+      "why": "an input that is not an object",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "\"npm test\"",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        }
+      }
+    },
+    {
+      "why": "an input with a key twice",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"command\":\"npm publish\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        }
+      }
+    },
+    {
+      "why": "an input with other white space",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{ \"command\": \"npm test\" }",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        }
+      }
+    },
+    {
+      "why": "an input over 16,384 characters",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        }
+      }
+    },
+    {
+      "why": "a tool name with a space",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash and more",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040
+        }
+      }
+    },
+    {
+      "why": "a field ask does not have",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "ask",
+          "tool": "Bash",
+          "input": "{\"command\":\"npm test\",\"description\":\"Run the tests\"}",
+          "cwd": "/work/app",
+          "expires": 1760001800040,
+          "rule": "Bash(npm *)"
+        }
+      }
+    },
+    {
+      "why": "a verdict for more than the one call",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "answer",
+          "decision": {
+            "v": 1,
+            "mesh": "8yvT1IZgynsBt7R7maZTCw",
+            "id": "01K700000000000000000006P1",
+            "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+            "tool": "Bash",
+            "session": "app",
+            "asker": "MktQIySOj-wiwSsggq4YCL",
+            "approver": "zv5yUNkED9tj8Qn03xCtIg",
+            "verdict": "always",
+            "expires": 1760001800040,
+            "at": 1760000000090,
+            "sig": "T-2NNprBAjy5oh-jpepuxNN5SNA30DCTpOi2_JsmNQcw-AS6ZEqBdcHM-0z3X-dSl-rSykvkkwOUmbFw-85IBA"
+          }
+        },
+        "reply_to": "01K700000000000000000006P1"
+      }
+    },
+    {
+      "why": "an unsigned decision",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "answer",
+          "decision": {
+            "v": 1,
+            "mesh": "8yvT1IZgynsBt7R7maZTCw",
+            "id": "01K700000000000000000006P1",
+            "digest": "9v4m1ZSJ-F6f4w8K7v0sdCHoZFGTR6tvqmUNH0yaV8k",
+            "tool": "Bash",
+            "session": "app",
+            "asker": "MktQIySOj-wiwSsggq4YCL",
+            "approver": "zv5yUNkED9tj8Qn03xCtIg",
+            "verdict": "allow",
+            "expires": 1760001800040,
+            "at": 1760000000090
+          }
+        },
+        "reply_to": "01K700000000000000000006P1"
+      }
+    },
+    {
+      "why": "an unknown state",
+      "plaintext": {
+        "v": 1,
+        "id": "01K700000000000000000006P1",
+        "from": {
+          "device": "MktQIySOj-wiwSsggq4YCL",
+          "session": "app",
+          "sid": "01K700000000000000000005E1"
+        },
+        "to": [
+          "approvals@alice"
+        ],
+        "at": 1760000000040,
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "permit",
+        "permit": {
+          "state": "allow"
+        },
+        "reply_to": "01K700000000000000000006P1"
+      }
+    }
+  ],
+  "older_kinds": [
+    "msg",
+    "task",
+    "result",
+    "card",
+    "file",
+    "ping",
+    "pong",
+    "pause"
+  ]
+}

@@ -109,6 +109,21 @@ export {
   type ResultStatus,
   type SendHeader,
 } from "./message.ts";
+export {
+  isPermitInput,
+  PERMIT_CWD_MAX,
+  PERMIT_INPUT_MAX,
+  PERMIT_MAX_MS,
+  permitDecisionBody,
+  permitDecisionSchema,
+  permitDigest,
+  permitRequestSchema,
+  permitSchema,
+  permitVerdict,
+  type PermitDecision,
+  type PermitInfo,
+  type PermitRequest,
+} from "./permit.ts";
 export { createPrekey, prekeyDeleteAt, prekeyId, prekeySchema, prekeyUsable, verifyPrekey, type Prekey } from "./prekey.ts";
 export { signAuth, signAuthWith, signRecoverAuth, verifyAuth, verifyRecoverAuth, type AuthFields } from "./auth.ts";
 export { CLOSE } from "./close.ts";

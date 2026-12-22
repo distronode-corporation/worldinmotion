@@ -31,6 +31,9 @@ import {
   openBlob,
   openMessage,
   parseInvite,
+  permitDecisionBody,
+  permitDigest,
+  permitVerdict,
   parseJson,
   parseRecoveryCode,
   recoveryCode,
@@ -57,6 +60,9 @@ import {
   plaintextSchema,
   type DeviceKeys,
   type PauseInfo,
+  type PermitDecision,
+  type PermitInfo,
+  type PermitRequest,
   type Prekey,
   type Roster,
   type SendFrame,
@@ -234,6 +240,7 @@ function signVectors() {
     join: { t: "join", mesh: MESH, invite: "AAAAAAAAAAAAAAAAAAAAAA" },
     prekey: { mesh: MESH, device: id(alice), id: "AAAAAAAAAAAAAAAAAAAAAA", at: T, until: T + 2 * 86400000 },
     ci: { t: "ci.send", mesh: MESH, id: "01K70000000000000000000C10", via: "github", at: T },
+    permit: { v: 1, mesh: MESH, id: "01K700000000000000000006P1", digest: hash({}), verdict: "allow", at: T },
   };
   const cases = (Object.keys(objects) as SignType[]).map((type) => {
     const signed = signObject(type, objects[type]!, alice.signSec);
@@ -703,6 +710,107 @@ function pauseVectors() {
   });
 }
 
+function permitVectors() {
+  const pks = vectorPrekeys();
+  const genesis = createGenesisRoster({ name: "alice", keys: alice, now: T, meshId: MESH });
+  const roster = nextRoster(genesis, { add: [makeDeviceRecord("bob", bob, "member", T)] }, { keys: alice }, T);
+  const app = { session: "app", sid: "01K700000000000000000005E1" };
+  const approvals = { session: "approvals", sid: "01K700000000000000000005E2" };
+  const expires = T + 40 + 1_800_000;
+  return withRandomSource(stream("wim vectors permit"), () => {
+    // bob's app session asks alice, whose person approves the one call; her key signs the decision.
+    const asker = { deviceId: id(bob), keys: bob, ...app, address: "app@bob", prekey: pks.bob };
+    const approver = { deviceId: id(alice), keys: alice, ...approvals, address: "approvals@alice", prekey: pks.alice };
+    const seal = (from: typeof asker, to: typeof asker, msgId: string, at: number, seq: number, permit: PermitInfo, replyTo?: string) =>
+      sealMessage({
+        roster,
+        sender: { deviceId: from.deviceId, keys: from.keys },
+        session: from.session,
+        sid: from.sid,
+        to: [to.address],
+        seq,
+        at,
+        id: msgId,
+        kind: "permit",
+        permit,
+        ...(replyTo === undefined ? {} : { reply_to: replyTo }),
+        recipients: [to.deviceId],
+        prekeys: { [to.deviceId]: to.prekey.prekey },
+        prekey: from.prekey.prekey,
+      });
+    const askId = "01K700000000000000000006P1";
+    const call = { tool: "Bash", input: '{"command":"npm test","description":"Run the tests"}', cwd: "/work/app", expires };
+    const request: PermitRequest = { mesh: MESH, id: askId, asker: id(bob), ...app, approver: id(alice), ...call };
+    const decision = signObject("permit", permitDecisionBody(request, "allow", T + 90), alice.signSec) as PermitDecision;
+    check(permitVerdict(decision, request, alice.signPub, T + 100) === "allow", "permit decision verifies");
+    const ask = { state: "ask" as const, ...call };
+    const askFrame = seal(asker, approver, askId, T + 40, 1, ask);
+    const answerFrame = seal(approver, asker, "01K700000000000000000006P2", T + 90, 1, { state: "answer", decision }, askId);
+    const closedFrame = seal(asker, approver, "01K700000000000000000006P3", T + 95, 2, { state: "closed" }, askId);
+    const opened = (frame: typeof askFrame, at: typeof asker, now: number) => {
+      const r = openMessage(frame, { roster, me: { deviceId: at.deviceId, keys: at.keys, address: at.address, sid: at.sid, prekey: (p: string) => (p === at.prekey.prekey.id ? at.prekey.secret : undefined) }, now });
+      check(r.ok, "permit opens");
+      return { receiver: { device: at === asker ? "bob" : "alice", address: at.address, sid: at.sid }, now, frame, plaintext: (r as { value: unknown }).value };
+    };
+    const refused = [
+      { why: "another input", request: { ...request, input: '{"command":"npm publish","description":"Run the tests"}' } },
+      { why: "another tool", request: { ...request, tool: "PowerShell" } },
+      { why: "another directory", request: { ...request, cwd: "/work/other" } },
+      { why: "another session", request: { ...request, session: "other" } },
+      { why: "another run of the session", request: { ...request, sid: "01K700000000000000000005E9" } },
+      { why: "another asking device", request: { ...request, asker: id(carol) } },
+      { why: "another approving device", request: { ...request, approver: id(carol) } },
+      { why: "another request id", request: { ...request, id: "01K700000000000000000006P9" } },
+      { why: "another mesh", request: { ...request, mesh: "01K70000000000000000000009" } },
+      { why: "another expiry", request: { ...request, expires: expires + 1 } },
+      { why: "read at the expiry", now: expires },
+      { why: "the verdict changed after signing", decision: { ...decision, verdict: "deny" } },
+      { why: "signed by the asking device", decision: signObject("permit", permitDecisionBody(request, "allow", T + 90), bob.signSec) },
+      { why: "signed as another type", decision: signObject("send", permitDecisionBody(request, "allow", T + 90), alice.signSec) },
+    ].map((c) => ({ why: c.why, request: c.request ?? request, decision: (c.decision ?? decision) as PermitDecision, now: c.now ?? T + 100 }));
+    for (const c of refused) check(permitVerdict(c.decision, c.request, alice.signPub, c.now) === undefined, `permit refused ${c.why}`);
+    const base = { v: 1, id: askId, from: { device: id(bob), ...app }, to: ["approvals@alice"], at: T + 40, roster: { seq: 2, hash: hash(roster) }, kind: "permit" };
+    const invalid = [
+      { why: "a permit with text", plaintext: { ...base, permit: ask, text: "please" } },
+      { why: "a permit marked relayed", plaintext: { ...base, permit: ask, relayed: true } },
+      { why: "a permit marked derived", plaintext: { ...base, permit: ask, derived: true } },
+      { why: "a permit to *", plaintext: { ...base, permit: ask, to: ["*"] } },
+      { why: "a permit to a room", plaintext: { ...base, permit: ask, to: ["#ops"] } },
+      { why: "a permit to two sessions", plaintext: { ...base, permit: ask, to: ["approvals@alice", "other@alice"] } },
+      { why: "a permit without its permit field", plaintext: { ...base } },
+      { why: "an ask that answers a message", plaintext: { ...base, permit: ask, reply_to: askId } },
+      { why: "an answer that names no ask", plaintext: { ...base, permit: { state: "answer", decision } } },
+      { why: "a close that names no ask", plaintext: { ...base, permit: { state: "closed" } } },
+      { why: "an ask that expires at its own at", plaintext: { ...base, permit: { ...ask, expires: T + 40 } } },
+      { why: "an ask that expires more than an hour after its at", plaintext: { ...base, permit: { ...ask, expires: T + 40 + 3_600_001 } } },
+      { why: "an input that is not an object", plaintext: { ...base, permit: { ...ask, input: '"npm test"' } } },
+      { why: "an input with a key twice", plaintext: { ...base, permit: { ...ask, input: '{"command":"npm test","command":"npm publish"}' } } },
+      { why: "an input with other white space", plaintext: { ...base, permit: { ...ask, input: '{ "command": "npm test" }' } } },
+      { why: "an input over 16,384 characters", plaintext: { ...base, permit: { ...ask, input: JSON.stringify({ command: "x".repeat(16_384) }) } } },
+      { why: "a tool name with a space", plaintext: { ...base, permit: { ...ask, tool: "Bash and more" } } },
+      { why: "a field ask does not have", plaintext: { ...base, permit: { ...ask, rule: "Bash(npm *)" } } },
+      { why: "a verdict for more than the one call", plaintext: { ...base, permit: { state: "answer", decision: { ...decision, verdict: "always" } }, reply_to: askId } },
+      { why: "an unsigned decision", plaintext: { ...base, permit: { state: "answer", decision: permitDecisionBody(request, "allow", T + 90) }, reply_to: askId } },
+      { why: "an unknown state", plaintext: { ...base, permit: { state: "allow" }, reply_to: askId } },
+    ];
+    for (const v of invalid) check(!plaintextSchema.safeParse(v.plaintext).success, `permit invalid ${v.why}`);
+    return {
+      description:
+        "Permit (SPEC section 12), with the roster and prekeys of prekey.json. bob's app session asks alice's person to approve one tool call (`ask`), her device's key signs the decision (`answer`), and bob's session tells hers the request ended another way (`closed`); each frame is sealed to the receiver's prekey and opens at its `now` to `plaintext`. `request` is what both devices bind the decision to, `digest` its digest over `digest_bytes`. The decision counts for exactly that request at `answer.now`; each `refused` entry MUST give no verdict, which is never a yes. Each `invalid_plaintexts` entry MUST be refused by the plaintext schema (reason `plaintext_malformed` when it arrives sealed). `older_kinds` are the kinds a client before `permit` knows: a plaintext schema of only those kinds MUST refuse all three plaintexts.",
+      roster,
+      request,
+      digest_bytes: hex(utf8(`wim/1 permit-request\n${canon({ v: 1, ...request })}`)),
+      digest: permitDigest(request),
+      ask: opened(askFrame, approver, T + 60),
+      answer: opened(answerFrame, asker, T + 100),
+      closed: opened(closedFrame, approver, T + 110),
+      refused,
+      invalid_plaintexts: invalid,
+      older_kinds: ["msg", "task", "result", "card", "file", "ping", "pong", "pause"],
+    };
+  });
+}
+
 function blobVectors() {
   return withRandomSource(stream("wim vectors blob"), () => {
     const size = 256 * 1024 + 5;
@@ -845,6 +953,7 @@ export function buildVectors(): Record<string, string> {
     "prekey.json": json(prekeyVectors()),
     "ping.json": json(pingVectors()),
     "pause.json": json(pauseVectors()),
+    "permit.json": json(permitVectors()),
     "blob.json": json(blobVectors()),
     "ci.json": json(ciVectors()),
   };

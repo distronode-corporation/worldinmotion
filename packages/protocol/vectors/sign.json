@@ -76,6 +76,20 @@
       },
       "signed_bytes_utf8": "wim/1 ci\n{\"at\":1760000000000,\"id\":\"01K70000000000000000000C10\",\"mesh\":\"8yvT1IZgynsBt7R7maZTCw\",\"t\":\"ci.send\",\"via\":\"github\"}",
       "sig": "TnGxSCuvZdbew3ooDQbPx__9PfCbW4BKhnQY_w6NiSbIBTGLSLPniBcniAyhwTbbAHc_El4JWKvWSNYtMcelDQ"
+    },
+    {
+      "type": "permit",
+      "signer": "alice",
+      "object": {
+        "v": 1,
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "id": "01K700000000000000000006P1",
+        "digest": "RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o",
+        "verdict": "allow",
+        "at": 1760000000000
+      },
+      "signed_bytes_utf8": "wim/1 permit\n{\"at\":1760000000000,\"digest\":\"RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o\",\"id\":\"01K700000000000000000006P1\",\"mesh\":\"8yvT1IZgynsBt7R7maZTCw\",\"v\":1,\"verdict\":\"allow\"}",
+      "sig": "pZpc4SDC5eIvM7HtNZmlO90bqCNSJESjF293RqccNR2JXX58NdYh8hmrB2R7pez5u9CJvpozegiChZt1UtcqCw"
     }
   ],
   "tampered": [

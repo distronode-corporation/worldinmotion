@@ -11,9 +11,11 @@ import {
   b64u,
   canonBytes,
   hash,
+  isPermitInput,
   LIMITS,
   nextRoster,
   openMessage,
+  PERMIT_MAX_MS,
   randomBytes,
   sealBlob,
   sealMessage,
@@ -522,6 +524,43 @@ describe("pause (SPEC section 12)", () => {
       expect(() => seal({ ...ok, pause: bad as never })).toThrow(/pause/);
     }
     expect(() => seal({ ...ok, pause: undefined })).toThrow(/pause/);
+  });
+});
+
+describe("permit (SPEC section 12)", () => {
+  const ask = { state: "ask" as const, tool: "Bash", input: '{"command":"npm test"}', cwd: "/work/app", expires: T0 + 1_800_000 };
+  const ok = { kind: "permit" as const, text: undefined, permit: ask };
+
+  it("seals an ask to one session, and a close that names it", () => {
+    expect(open(seal(ok), server)).toMatchObject({ ok: true, value: { kind: "permit", permit: ask } });
+    const id = ulid();
+    expect(open(seal({ ...ok, permit: { state: "closed" }, reply_to: id }), server)).toMatchObject({ ok: true, value: { permit: { state: "closed" }, reply_to: id } });
+  });
+
+  it("refuses text or flags, more than one session, and an expiry outside the next hour", () => {
+    expect(() => seal({ ...ok, text: "hi" })).toThrow(TypeError);
+    expect(() => seal({ ...ok, relayed: true })).toThrow(/relayed/);
+    expect(() => seal({ ...ok, derived: true })).toThrow(/derived/);
+    expect(() => seal({ ...ok, to: ["*"], recipients: allIds })).toThrow(/a permit is for one session/);
+    expect(() => seal({ ...ok, to: ["#room"], recipients: allIds })).toThrow(/a permit is for one session/);
+    expect(() => seal({ ...ok, permit: { ...ask, expires: T0 } })).toThrow(/expires must be after at/);
+    expect(() => seal({ ...ok, permit: { ...ask, expires: T0 + PERMIT_MAX_MS + 1 } })).toThrow(/expires must be after at/);
+    expect(seal({ ...ok, permit: { ...ask, expires: T0 + PERMIT_MAX_MS } }).t).toBe("send");
+    expect(() => seal({ ...ok, reply_to: ulid() })).toThrow(/an ask answers nothing/);
+    expect(() => seal({ ...ok, permit: { state: "closed" } })).toThrow(/names its ask/);
+  });
+
+  it("never sends an input or directory that looks like a secret, whatever the caller allows", () => {
+    const token = ["ghp", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("_");
+    for (const permit of [{ ...ask, input: JSON.stringify({ command: `echo ${token}` }) }, { ...ask, cwd: `/work/${token}` }]) {
+      expect(() => seal({ ...ok, permit })).toThrow(/secret/);
+      expect(() => seal({ ...ok, permit, allowSecrets: true })).toThrow(/secret/);
+    }
+  });
+
+  it("takes only an object JSON.stringify would write the same way", () => {
+    for (const good of ["{}", '{"a":[1,{"b":null}]}', '{"__proto__":1}']) expect(isPermitInput(good), good).toBe(true);
+    for (const bad of ["", "null", "[]", "1", '"a"', "{", '{"a":1,"a":2}', '{ "a":1}', '{"a":1.0}', '{"a":12345678901234567890}', '{"2":1,"1":2}']) expect(isPermitInput(bad), bad).toBe(false);
   });
 });
 
