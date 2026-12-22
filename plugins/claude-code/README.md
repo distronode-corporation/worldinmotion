@@ -324,8 +324,8 @@ use Claude Code's own question dialog (`$.ui.ask`).
 - What the permission hook sends out: Claude Code runs it whenever it is about to ask you about a
   shell command, a file or web tool or an MCP tool, and it hands the tool's name, its input and the
   folder to the client. Unless you chose a device with `wim approvals use`, the client does nothing
-  with them. If you did, it encrypts them for that one device and sends them, except for the calls
-  that always stay here ([the list](../../docs/approvals.md#what-always-stays-at-the-first-computer)).
+  with them. If you did, it encrypts them for that one device and sends them, except for calls that
+  match the patterns of [what stays here](../../docs/approvals.md#what-stays-at-the-first-computer).
 - What the model sends out through the client's own tools: the text of `send`, `ask` and
   `reply`, and the file `send_file` names, go the same way (encrypted, through the relay) when
   the model calls them, each under Claude Code's permission prompt. Those calls do not pass

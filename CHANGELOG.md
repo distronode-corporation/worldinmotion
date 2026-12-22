@@ -23,13 +23,16 @@ body line with a bracket.
   requests from each log in. Both devices need the signer, which asks for its passphrase once and
   then takes one click for each call. An answer is signed for exactly the call shown and counts once;
   with no answer nothing is approved. Questions, plans, mode changes, calls too long to show, and
-  calls that touch credentials or settings stay at the local prompt
+  calls that look like they touch credentials or settings stay at the local prompt. An agent that
+  controls the desktop of the computer you answer at can click for you
   ([docs/approvals.md](docs/approvals.md), SECURITY-MODEL section 7.11).
 - Protocol: the encrypted kind `permit` and the signature type `permit` (SPEC section 12). An older
   client drops the kind unread, and a relay needs no change.
 
 ### Changed
 
+- The session name `approvals` is kept for `wim approvals serve`: a session of another kind that asks
+  for it gets `approvals-1`.
 - A signer that cannot tell you from an agent says "a decision needs a signer you started
   yourself", since it now also refuses tool calls of other devices.
 

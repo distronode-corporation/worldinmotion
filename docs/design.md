@@ -73,9 +73,10 @@ $WIM_HOME/
                                key file's data key (`sealed`), which only the signer opens
     approvals.json             who answers this device's Claude Code permission prompts and whose it
                                answers (`wim approvals`): `{ v: 1, records: [{ v: 1, device, mesh, role:
-                               "approver" | "asker", peer: { id, name }, at, n, sig }] }`, each record
+                               "approver" | "asker", on, peer: { id, name }, at, n, sig }] }`, each record
                                signed by this device's key over `wim-agent/2 approvals\n` and its
-                               canonical JSON; a record that does not verify counts for nothing
+                               canonical JSON; the newest record about a device counts, `on: false`
+                               ends its choice, and one that does not verify counts for nothing
     peer-prekeys.json          the newest verified prekey of each peer device (public, a cache)
     forgotten.json             sessions the person forgot on this device: a local hide-list, never a
                                revocation (Forgetting a session or a device)
@@ -327,7 +328,9 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   `{ approval }`, a record of `approvals.json`), `permit` (`{ request }`, another device's tool call
   as SPEC section 12 defines a permit request; requests wait in order, one is shown at a time, and
   the answer is `{ verdict: "allow" | "deny", decision }`, the signed decision, or `{ verdict:
-  "later" }`: SECURITY-MODEL 7.11), `lock` (answers
+  "later" }`: SECURITY-MODEL 7.11), `approvals` (`{ mesh }`: who counts in `approvals.json`, `{ approver?,
+  askers }`, with no record older than one the signer has seen), `withdraw` (`{ mesh, role, id }`: signs the
+  end of one of those choices, without asking), `lock` (answers
   `{ was }`, whether it was locked already, sealed: `wim signer lock` reports that, never the
   hello's flag), `stop` (the signer stops listening before it answers, then closes every connection
   without waiting for its client). Before answering any request, and every 2 seconds, the signer
@@ -776,8 +779,10 @@ receipt from it arrives.
   the person answers here it aborts the hook on a no, and on a yes the mod's `tool.run` hook sends
   `permit-done`. The client (`permitask.ts`) puts the call to the session `approvals` on the chosen
   device, which `wim approvals serve` runs, and checks the signed answer. The mod's `tool.check` lets
-  this one call of `_internal` through only when it has the engine's own origin for that hook and no
-  tool use id. The hook's 1860 s limit is a minute longer than a request lasts.
+  this one call of `_internal` through only when it has the engine's own origin for such a hook, no
+  tool use id, and a tool and input the person is being asked about at that moment (`permit.ts`).
+  Claude Code fills `${tool_input}` in as JSON text and does not read it again: `$&`, `${cwd}` and the
+  like in a command arrive as they are. The hook's 1860 s limit is a minute longer than a request lasts.
 - **Push via channels (opt-in).** With `WIM_CHANNEL=1` and Claude Code started with the
   development-channels flag, the server declares the `claude/channel` capability and pushes each
   item as a channel notification instead of using the spool.

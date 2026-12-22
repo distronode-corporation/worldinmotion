@@ -62,25 +62,38 @@ continues.
 - **Approve once** runs that one call.
 - **Reject** refuses it, and Claude is told that you did.
 - **Not now**, Return, Escape or closing the window answers nothing. The prompt on the other
-  computer stays.
+  computer stays. After two in a row, that computer's next question waits a while: 10 seconds, then
+  longer each time, up to 5 minutes. A yes or a no ends that.
+
+An answer in the first second and a half counts for nothing and the window opens again, so a second
+click meant for the last request approves nothing. One computer can open at most 30 questions a
+minute.
 
 When you answer at the first computer, the window closes by itself.
 
 You cannot answer a question of Claude's, approve a plan, change the mode, edit a command or add an
 "always allow" rule from there. Do that at the computer that asks.
 
-## What always stays at the first computer
+## What stays at the first computer
 
-Some calls are never sent, so only the local prompt shows:
+Calls that match these patterns are not sent, so only the local prompt shows:
 
 - a call too long to show whole, or with hidden characters;
-- one that looks like it holds a password, key or token;
-- one that touches Claude Code's settings, `wim` itself, stored credentials, shell start files, or
-  Git's settings and hooks;
+- one that looks like it holds a password, key or token, or that touches a `.env` file;
+- one that touches Claude Code's settings (also where `CLAUDE_CONFIG_DIR` moved them), `wim` itself,
+  stored credentials, shell start files, or Git's settings and hooks;
 - one that asks to leave the sandbox, or that removes a disk, a top-level folder or your home.
 
-This list matches text. A script can still do what its command line does not say, so read what you
-approve.
+The patterns catch accidents, not tricks. They can miss a secret or a harmful command, and a script
+can do what its command line does not say. So read what you approve.
+
+## Who can click
+
+Whoever controls the desktop of the computer you answer at can click **Approve once**: a person who
+sits there, and also an agent you let control the mouse and keyboard (macOS Accessibility, UI
+Automation, `xdotool`), or one that can type into the terminal of a signer started with
+`--foreground`. `wim` cannot tell such a click from yours. Answer on a computer where no agent
+controls the desktop.
 
 ## Claude Code without a person (`claude -p`)
 
@@ -97,12 +110,20 @@ of its own where `wim approvals use` was never run.
 | the computer that answers | `wim approvals remove laptop` | takes no more requests from that one |
 | the computer that answers | `wim approvals autostart disable` | removes the login item |
 
+Run `off` and `remove` while the signer runs, so that it signs them. A program on that computer that
+kept an older copy of `wim`'s files could otherwise undo it, and it still can once the signer starts
+again. If a computer is lost or you no longer trust it, take it out of the mesh:
+`wim devices revoke <device>`.
+
 ## When nothing opens
 
 - `wim approvals status` on the computer that asks says "does not answer now": nothing shows requests
   on the other one. Run `wim approvals autostart enable` there.
 - The signer there is locked or stopped: `wim signer status`.
-- The request is one that always stays local (above).
+- The request is one that stays local (above), or that computer asked more than 30 times in a minute.
+- `status` says another session has the name `approvals` there: close it or rename it.
+- `agent/approvals.log` says the device "is called" something else: the list of devices on that
+  computer was changed. If you know the new name, `wim approvals accept` it.
 - The login item writes what goes wrong to `agent/approvals.log` in the state directory.
 - On Linux the window needs `zenity` or `kdialog` and a desktop session. A signer started with
   `wim signer start --foreground` asks in its terminal.
