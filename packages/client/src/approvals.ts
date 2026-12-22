@@ -108,12 +108,24 @@ export function askersOf(records: readonly ApprovalRecord[]): ApprovalRecord[] {
   return latest(records).filter((r) => r.role === "asker" && r.on);
 }
 
-/** Writes what `change` leaves of the newest lines, dropping what does not verify or is older. */
-export async function changeApprovals(path: string, o: ApprovalOwner, env: FsEnv, change: (records: ApprovalRecord[]) => ApprovalRecord[]): Promise<void> {
-  await withLock(`${path}.lock`, async () => writeJson(path, { v: 1, records: change(latest(approvalsIn(await readText(path), o))) }, env), env);
+/** Writes what `change` leaves of the newest lines, dropping what does not verify or is older, and returns it. */
+export async function changeApprovals(path: string, o: ApprovalOwner, env: FsEnv, change: (records: ApprovalRecord[]) => ApprovalRecord[]): Promise<ApprovalRecord[]> {
+  return withLock(`${path}.lock`, async () => {
+    const records = change(latest(approvalsIn(await readText(path), o)));
+    await writeJson(path, { v: 1, records }, env);
+    return records;
+  }, env);
 }
 
-/** Writes one signed line in place of the one it follows. */
-export function keepApproval(path: string, o: ApprovalOwner, env: FsEnv, record: ApprovalRecord): Promise<void> {
-  return changeApprovals(path, o, env, (all) => [record, ...all.filter((r) => slotOf(r) !== slotOf(record))]);
+/**
+ * Writes one signed line in place of the one it follows, and returns the line that then stands: one
+ * signed later stays, however late this one is written, or a restarted signer would take up a
+ * choice that was ended meanwhile.
+ */
+export async function keepApproval(path: string, o: ApprovalOwner, env: FsEnv, record: ApprovalRecord): Promise<ApprovalRecord> {
+  const all = await changeApprovals(path, o, env, (was) => {
+    const same = was.find((r) => slotOf(r) === slotOf(record));
+    return same !== undefined && newer(same, record) ? was : [record, ...was.filter((r) => r !== same)];
+  });
+  return all.find((r) => slotOf(r) === slotOf(record))!;
 }

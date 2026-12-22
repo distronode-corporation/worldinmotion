@@ -15,7 +15,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { TokenBucket } from "./agent.ts";
 import { agentDir } from "./agentpath.ts";
-import { APPROVALS_SESSION, approvalsIn, approverOf, askersOf, changeApprovals, keepApproval, slotOf, type ApprovalOwner, type ApprovalRecord, type ApprovalRole } from "./approvals.ts";
+import { APPROVALS_SESSION, approvalsIn, approverOf, askersOf, changeApprovals, keepApproval, newer, slotOf, type ApprovalOwner, type ApprovalRecord, type ApprovalRole } from "./approvals.ts";
 import { autostartStatus, disableAutostart, enableAutostart, type AutostartOptions, type Programs } from "./autostart.ts";
 import type { SignerRef } from "./cicli.ts";
 import { MeshSession, type PermitMessage, type SessionOptions } from "./client.ts";
@@ -103,17 +103,25 @@ async function standing(m: Mine): Promise<{ approver?: ApprovalRecord | undefine
   }
 }
 
+/** What a command says whose choice another one, signed later, overtook. */
+const OVERTAKEN = "a later choice was made meanwhile, so this one changed nothing: `wim approvals status` shows what counts";
+
 /**
  * Ends one choice, signed, so an older copy of the file cannot bring it back while this signer
  * runs. Without a signer that signs, its line only goes, and why that is less is said.
  */
 async function end(c: ApprovalsCli, m: Mine, r: ApprovalRecord): Promise<void> {
+  let signed: ApprovalRecord;
   try {
-    await keepApproval(m.path, m.owner, c.fsEnv, await requestWithdraw(m.signer, { mesh: m.owner.mesh, role: r.role, id: r.peer.id }));
+    signed = await requestWithdraw(m.signer, { mesh: m.owner.mesh, role: r.role, id: r.peer.id });
   } catch (error) {
-    await changeApprovals(m.path, m.owner, c.fsEnv, (all) => all.filter((x) => slotOf(x) !== slotOf(r)));
-    c.io.err(`wim: it was taken out of ${m.path}, but not signed (${(error as Error).message}): a program that puts an older copy of that file back undoes it.`);
+    const kept = await changeApprovals(m.path, m.owner, c.fsEnv, (all) => all.filter((x) => slotOf(x) !== slotOf(r) || newer(x, r)));
+    const later = kept.find((x) => slotOf(x) === slotOf(r));
+    if (later?.on === true) throw new SetupError(OVERTAKEN);
+    if (later === undefined) c.io.err(`wim: it was taken out of ${m.path}, but not signed (${(error as Error).message}): a program that puts an older copy of that file back undoes it.`);
+    return;
   }
+  if ((await keepApproval(m.path, m.owner, c.fsEnv, signed)).on) throw new SetupError(OVERTAKEN);
 }
 
 /** `use` and `accept`: confirmed in the signer, which looks the device up in the roster and signs its id. */
@@ -125,7 +133,8 @@ async function choose(c: ApprovalsCli, role: ApprovalRole, name: string): Promis
   const code = decisionCode();
   c.io.out(`Confirm it in the signer too, if it shows this code: ${code}. Its dialog, or the terminal it runs in.`);
   const record = await requestApproval(m.signer, { mesh: m.owner.mesh, verdict: role, peer: name, code }, c.io.signal);
-  await keepApproval(m.path, m.owner, c.fsEnv, record);
+  const stands = await keepApproval(m.path, m.owner, c.fsEnv, record);
+  if (!stands.on || stands.peer.id !== record.peer.id) throw new SetupError(OVERTAKEN);
   if (role === "approver") {
     c.io.out(`${name} now answers Claude Code's permission prompts for the sessions that use this state directory (${c.root}). The prompt here stays open too: the first answer counts.`);
     c.io.out(`On ${name}, accept this device: \`wim approvals accept <this device's name>\`. \`wim approvals off\` ends it.`);

@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentError, AgentServer, DECIDE_PAUSE_MS, PASSPHRASE_BACKOFF, PERMIT_LATER, PERMIT_PER_MINUTE, PERMIT_QUEUE, PERMIT_READ_MS, Signer, type Desk, type LogEntry, type PermitChoice } from "../src/agent.ts";
 import { desk as signerDesk, encryptDevice } from "../src/agentcli.ts";
 import { agentEndpoint, endpointFiles } from "../src/agentpath.ts";
-import { keepApproval, signApproval, type ApprovalRecord } from "../src/approvals.ts";
+import { approvalsIn, keepApproval, signApproval, type ApprovalRecord } from "../src/approvals.ts";
 import { approvalsCommand, ApprovalsServer, ASKS } from "../src/approvalscli.ts";
 import { MeshSession, type PermitMessage } from "../src/client.ts";
 import { main, type CliIO } from "../src/cli.ts";
@@ -667,6 +667,58 @@ describe("the signer's permit", () => {
     expect(await e.wim(e.three, "approvals", "remove", "one")).toMatch(/^0\n/);
     o.now = Date.now;
     expect(await put(e, req(e))).toMatch(/^refused: you have not accepted/);
+  });
+
+  it("a choice signed before a later one and written after it changes nothing, and its command says so", async () => {
+    const e = await estate();
+    /** Runs `then` once, after the signer of `m` answered `op` and before the command that asked hears it. */
+    const between = (m: Machine, op: string, then: () => Promise<unknown>): void => {
+      const handle = m.signer.handle.bind(m.signer);
+      m.signer.handle = async (...a) => {
+        const signed = await handle(...a);
+        if (a[0] === op) {
+          m.signer.handle = handle;
+          await then();
+        }
+        return signed;
+      };
+    };
+    const OVERTAKEN = "a later choice was made meanwhile, so this one changed nothing: `wim approvals status` shows what counts";
+    /** What a signer started now takes from the file. */
+    const kept = async (m: Machine) => approvalsIn(await fs.readFile(e.files(m).approvalsPath, "utf8"), { signPub: m.ref.signPub, device: m.device.id, mesh: e.mesh }).map((r) => `${r.role} ${r.peer.name} ${r.on}`);
+    // The approver, chosen again, and turned off before that was written.
+    between(e.one, "decide", async () => expect(await e.wim(e.one, "approvals", "off")).toMatch(/^0\n/));
+    const used = await e.wim(e.one, "approvals", "use", "three");
+    expect(used).toMatch(/^1\n/);
+    expect(used).toContain(OVERTAKEN);
+    expect(used).not.toContain("three now answers");
+    expect(await kept(e.one)).toEqual(["approver three false"]);
+    // The same for a device that may ask.
+    between(e.three, "decide", async () => expect(await e.wim(e.three, "approvals", "remove", "one")).toMatch(/^0\n/));
+    const accepted = await e.wim(e.three, "approvals", "accept", "one");
+    expect(accepted).toMatch(/^1\n/);
+    expect(accepted).toContain(OVERTAKEN);
+    expect(await kept(e.three)).toEqual(["asker one false", "asker two true"]);
+    // The other way round: an end that a new choice overtook does not say that nobody answers.
+    expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/);
+    between(e.one, "withdraw", async () => expect(await e.wim(e.one, "approvals", "use", "two")).toMatch(/^0\n/));
+    const off = await e.wim(e.one, "approvals", "off");
+    expect(off).toMatch(/^1\n/);
+    expect(off).toContain(OVERTAKEN);
+    expect(await kept(e.one)).toEqual(["approver two true"]);
+    // One the signer no longer signs, since another device was chosen: that one's line stays.
+    between(e.one, "approvals", async () => expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/));
+    expect(await e.wim(e.one, "approvals", "off")).toContain(OVERTAKEN);
+    expect(await kept(e.one)).toEqual(["approver three true"]);
+    // Two that say the same are no contradiction, whichever is written last.
+    between(e.one, "decide", async () => expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/));
+    expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/);
+    between(e.one, "withdraw", async () => expect(await e.wim(e.one, "approvals", "off")).toMatch(/^0\n/));
+    expect(await e.wim(e.one, "approvals", "off")).toMatch(/^0\n/);
+    expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/);
+    between(e.one, "approvals", async () => expect(await e.wim(e.one, "approvals", "off")).toMatch(/^0\n/));
+    expect(await e.wim(e.one, "approvals", "off")).toBe("0\nNo other device answers this one's permission prompts any more, open ones included.");
+    expect(await kept(e.one)).toEqual(["approver three false"]);
   });
 
   it("without its signer, off and remove take the line out, and say what that is worth", async () => {
