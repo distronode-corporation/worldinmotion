@@ -204,7 +204,7 @@ describe("the signed choices (approvals.json)", () => {
   const keyOf = (k: typeof keys) => createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(k.signSec)]), format: "der", type: "pkcs8" });
   const mesh = "m".repeat(22);
   const owner = { signPub: keys.signPub, device, mesh };
-  const record = (role: "approver" | "asker", id: string, at: number, over: Partial<ApprovalRecord> = {}, k = keys): ApprovalRecord => signApproval({ v: 1, device, mesh, role, peer: { id, name: "peer" }, at, n: ulid(at), ...over }, keyOf(k));
+  const record = (role: "approver" | "asker", id: string, at: number, over: Partial<ApprovalRecord> = {}, k = keys): ApprovalRecord => signApproval({ v: 1, device, mesh, role, on: true, peer: { id, name: "peer" }, at, n: ulid(at), ...over }, keyOf(k));
   const [a, b] = ["A".repeat(22), "B".repeat(22)] as const;
   const text = (...records: unknown[]) => JSON.stringify({ v: 1, records });
 
@@ -228,6 +228,10 @@ describe("the signed choices (approvals.json)", () => {
     expect(approverOf(all)?.peer.id).toBe(b);
     expect(askersOf(all).map((r) => [r.peer.id, r.at])).toEqual([[a, T + 5], [b, T]]);
     expect(approverOf([])).toBeUndefined();
+    // The newest line about a device counts, and its end is one; made in the same millisecond, the later id is.
+    const ended = approvalsIn(text(record("approver", b, T), record("approver", b, T + 1, { on: false }), record("asker", a, T, { n: `${ulid(T).slice(0, 10)}${"0".repeat(16)}` }), record("asker", a, T, { on: false, n: `${ulid(T).slice(0, 10)}${"Z".repeat(16)}` }), record("asker", b, T)), owner);
+    expect(approverOf(ended)).toBeUndefined();
+    expect(askersOf(ended).map((r) => r.peer.id)).toEqual([b]);
   });
 
   it("a change keeps the signed lines it was given and drops every other", async () => {

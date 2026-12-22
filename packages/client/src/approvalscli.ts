@@ -11,11 +11,11 @@
 // shows it and signs the person's answer, and sends that back. It decides nothing.
 
 import { deviceIdFromSignPub, type PermitDecision, type PermitRequest } from "@worldinmotion/protocol";
-import { APPROVALS_SESSION, approvalsIn, approverOf, askersOf, changeApprovals, type ApprovalOwner, type ApprovalRecord, type ApprovalRole } from "./approvals.ts";
+import { APPROVALS_SESSION, approvalsIn, approverOf, askersOf, changeApprovals, keepApproval, slotOf, type ApprovalOwner, type ApprovalRecord, type ApprovalRole } from "./approvals.ts";
 import { autostartStatus, disableAutostart, enableAutostart, type AutostartOptions, type Programs } from "./autostart.ts";
 import type { SignerRef } from "./cicli.ts";
 import { MeshSession, type PermitMessage, type SessionOptions } from "./client.ts";
-import { decisionCode, requestApproval, requestPermit } from "./decisions.ts";
+import { decisionCode, requestApproval, requestPermit, requestStanding, requestWithdraw } from "./decisions.ts";
 import { NotReadyYet, SetupError } from "./errors.ts";
 import { readText, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
@@ -86,7 +86,28 @@ async function mine(c: ApprovalsCli): Promise<Mine> {
   return { path: files.approvalsPath, owner: { signPub: signer.signPub, device: deviceIdFromSignPub(signer.signPub), mesh: (await files.loadConfig()).mesh }, signer };
 }
 
-const read = async (m: Mine): Promise<ApprovalRecord[]> => approvalsIn(await readText(m.path), m.owner);
+/** The choices that count, as the signer says; when it does not run or is locked (`live` false), as the file does. */
+async function standing(m: Mine): Promise<{ approver?: ApprovalRecord | undefined; askers: ApprovalRecord[]; live: boolean }> {
+  try {
+    return { ...(await requestStanding(m.signer, m.owner.mesh)), live: true };
+  } catch {
+    const all = approvalsIn(await readText(m.path), m.owner);
+    return { approver: approverOf(all), askers: askersOf(all), live: false };
+  }
+}
+
+/**
+ * Ends one choice, signed, so an older copy of the file cannot bring it back while this signer
+ * runs. Without a signer that signs, its line only goes, and why that is less is said.
+ */
+async function end(c: ApprovalsCli, m: Mine, r: ApprovalRecord): Promise<void> {
+  try {
+    await keepApproval(m.path, m.owner, c.fsEnv, await requestWithdraw(m.signer, { mesh: m.owner.mesh, role: r.role, id: r.peer.id }));
+  } catch (error) {
+    await changeApprovals(m.path, m.owner, c.fsEnv, (all) => all.filter((x) => slotOf(x) !== slotOf(r)));
+    c.io.err(`wim: it was taken out of ${m.path}, but not signed (${(error as Error).message}): a program that puts an older copy of that file back undoes it.`);
+  }
+}
 
 /** `use` and `accept`: confirmed in the signer, which looks the device up in the roster and signs its id. */
 async function choose(c: ApprovalsCli, role: ApprovalRole, name: string): Promise<number> {
@@ -97,7 +118,7 @@ async function choose(c: ApprovalsCli, role: ApprovalRole, name: string): Promis
   const code = decisionCode();
   c.io.out(`Confirm it in the signer too, if it shows this code: ${code}. Its dialog, or the terminal it runs in.`);
   const record = await requestApproval(m.signer, { mesh: m.owner.mesh, verdict: role, peer: name, code }, c.io.signal);
-  await changeApprovals(m.path, m.owner, c.fsEnv, (all) => [record, ...all.filter((r) => (role === "approver" ? r.role !== "approver" : r.role !== "asker" || r.peer.id !== record.peer.id))]);
+  await keepApproval(m.path, m.owner, c.fsEnv, record);
   if (role === "approver") {
     c.io.out(`${name} now answers Claude Code's permission prompts for the sessions that use this state directory (${c.root}). The prompt here stays open too: the first answer counts.`);
     c.io.out(`On ${name}, accept this device: \`wim approvals accept <this device's name>\`. \`wim approvals off\` ends it.`);
@@ -111,27 +132,26 @@ async function choose(c: ApprovalsCli, role: ApprovalRole, name: string): Promis
 async function off(c: ApprovalsCli): Promise<number> {
   requirePerson(c.env, c.io, "wim approvals off");
   const m = await mine(c);
-  const had = approverOf(await read(m)) !== undefined;
-  await changeApprovals(m.path, m.owner, c.fsEnv, (all) => all.filter((r) => r.role !== "approver"));
-  c.io.out(had ? "No other device answers this one's permission prompts any more, open ones included." : "No other device answered this one's permission prompts.");
+  const { approver } = await standing(m);
+  if (approver !== undefined) await end(c, m, approver);
+  c.io.out(approver !== undefined ? "No other device answers this one's permission prompts any more, open ones included." : "No other device answered this one's permission prompts.");
   return 0;
 }
 
 async function remove(c: ApprovalsCli, name: string): Promise<number> {
   requirePerson(c.env, c.io, `wim approvals remove ${name}`);
   const m = await mine(c);
-  const gone = askersOf(await read(m)).find((r) => r.peer.name === name || r.peer.id === name);
+  const gone = (await standing(m)).askers.find((r) => r.peer.name === name || r.peer.id === name);
   if (gone === undefined) throw new SetupError(`${name} is not accepted here (\`wim approvals status\` lists them)`);
-  await changeApprovals(m.path, m.owner, c.fsEnv, (all) => all.filter((r) => r.role !== "asker" || r.peer.id !== gone.peer.id));
+  await end(c, m, gone);
   c.io.out(`${name} can no longer ask you here.`);
   return 0;
 }
 
 async function status(c: ApprovalsCli): Promise<number> {
   const m = await mine(c);
-  const all = await read(m);
-  const to = approverOf(all);
-  const askers = askersOf(all);
+  const { approver: to, askers, live } = await standing(m);
+  if (!live) c.io.out("The signer here does not run or is locked, so nothing is asked or answered now (`wim signer start`). What was chosen:");
   if (to === undefined) c.io.out("Asks: no other device. `wim approvals use <device>` chooses one.");
   else {
     // A device that was never seen, or not for long, cannot be sent anything: it does not answer either.
@@ -178,7 +198,7 @@ async function autostart(c: ApprovalsCli, what: string): Promise<number> {
     c.io.out((await disableAutostart(o)) ? "Removed the login item. A `wim approvals serve` running now keeps running until it is stopped." : "No login item shows requests here.");
     return 0;
   }
-  if (askersOf(await read(await mine(c))).length === 0) throw new SetupError(NOBODY);
+  if ((await standing(await mine(c))).askers.length === 0) throw new SetupError(NOBODY);
   const item = await enableAutostart(o, "ask-gui");
   c.io.out(`Installed a login item: ${item.where}. What it prints is appended to ${item.log}.`);
   if (await serving(c)) c.io.out("Requests are already shown here.");
@@ -226,7 +246,7 @@ async function serve(c: ApprovalsCli): Promise<number> {
   const agent = agentEnv(c.env);
   if (agent !== undefined) throw new SetupError(`${agent} is set, so an agent is running this command: start it in your own terminal, or at log in (\`wim approvals autostart enable\`)`);
   const m = await mine(c);
-  if (askersOf(await read(m)).length === 0) throw new SetupError(NOBODY);
+  if ((await standing(m)).askers.length === 0) throw new SetupError(NOBODY);
   if (await serving(c)) throw new SetupError("requests are already shown on this device (another `wim approvals serve` runs)");
   c.io.out("Showing the accepted devices' requests here, once the signer is unlocked.");
   const options = await whenReady(c);
@@ -285,10 +305,9 @@ export class ApprovalsServer {
   private async put(request: PermitRequest, from: string, stop: AbortSignal): Promise<void> {
     let decision: PermitDecision | undefined;
     try {
-      if (!askersOf(await read(this.m)).some((r) => r.peer.id === request.asker)) throw new SetupError("it is not accepted here (`wim approvals accept`)");
       decision = await requestPermit(this.m.signer, request, request.expires - this.io.now(), stop);
     } catch (error) {
-      if (!stop.aborted) this.io.err(`wim: a request of ${from} was not shown: ${(error as Error).message}`);
+      if (!stop.aborted) this.io.err(`wim: a request of ${from} was not answered: ${(error as Error).message}`);
     }
     // Closed by its asker: there is nobody to answer.
     if (stop.aborted) return;

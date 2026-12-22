@@ -38,7 +38,7 @@ import { promises as fs } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { z } from "zod";
 import type { EndpointFiles } from "./agentpath.ts";
-import { approvalsIn, askersOf, signApproval, type ApprovalRole } from "./approvals.ts";
+import { approvalsIn, approverOf, askersOf, latest, newer, signApproval, slotOf, type ApprovalRecord, type ApprovalRole } from "./approvals.ts";
 import { certBytes, channelFor, ephemeral, helloTranscript, runKey, type CertBody, type Channel, type HelloInfo } from "./channel.ts";
 import { checkRule, CI_RULES_MAX, nextSignedFile, parseCiRulesFile, patternLines, pinRule, ruleKey, ruleLine, rulesAfterAllow, rulesTextDigest, signCiRules, signedBase, type CiPins, type CiRule } from "./cirules.ts";
 import { CODE_RE, decisionView, heldDigest, heldItemSchema, MAX_DECISION_IDS, MAX_DECISION_ITEMS, shownOf, signDecision, type DecisionItem, type HeldCopy } from "./decisions.ts";
@@ -150,6 +150,8 @@ const ARGS = {
     code: z.string().regex(CODE_RE, "expected the six-digit code the asking process shows"),
   }),
   permit: z.strictObject({ request: permitRequestSchema }),
+  approvals: z.strictObject({ mesh: boxArgs.mesh }),
+  withdraw: z.strictObject({ mesh: boxArgs.mesh, role: z.enum(["approver", "asker"]), id: id22 }),
   lock: z.strictObject({}),
   stop: z.strictObject({}),
 };
@@ -209,15 +211,15 @@ export type Desk = {
   rules: (mesh: string) => Promise<string | undefined>;
   /** The id of the roster's device named `name` in `mesh`, or undefined when there is none. */
   device: (mesh: string, name: string) => Promise<string | undefined>;
+  /** The text of the mesh's `approvals.json`, undefined when there is none. */
+  approvals: (mesh: string) => Promise<string | undefined>;
   confirm: ((lines: string[], gone?: AbortSignal) => Promise<boolean>) | { cannot: string };
   /** What it needs to take another device's tool calls (`permit`); without it, each is refused. */
   permits?: PermitDesk;
 };
 
-/** How the signer takes other devices' tool calls: who may ask, read by the signer itself, and the dialog. */
+/** How the signer takes other devices' tool calls: the roster, read by the signer itself, and the dialog. */
 export type PermitDesk = {
-  /** The text of the mesh's `approvals.json`, undefined when there is none. */
-  approvals: (mesh: string) => Promise<string | undefined>;
   /** The name of the roster's device `id` in `mesh`, or undefined when it is not (or no longer) one. */
   member: (mesh: string, id: string) => Promise<string | undefined>;
   /** Puts one tool call to the person for at most `ms`; anything but a clear yes or no is `later`. */
@@ -290,6 +292,8 @@ export class Signer {
   private turn = signal();
   /** The tool calls put to the person or waiting for it, by id, until each expires: none is asked about twice. */
   private readonly permitsSeen = new Map<string, number>();
+  /** The newest line of `approvals.json` this signer read or signed, by mesh and slot (`choices`). */
+  private readonly newest = new Map<string, ApprovalRecord>();
   private readonly o: SignerOptions;
 
   constructor(o: SignerOptions) {
@@ -398,7 +402,9 @@ export class Signer {
     }
     if (op === "decide") return this.decide(a as z.infer<typeof ARGS.decide>, entry, gone);
     if (op === "permit") return this.permit((a as z.infer<typeof ARGS.permit>).request, entry, gone);
-    return this.keyOp(op as Exclude<Op, "hello" | "status" | "lock" | "stop" | "decide" | "permit">, a, keys, this.signKey!, entry);
+    if (op === "approvals") return this.standing((a as z.infer<typeof ARGS.approvals>).mesh, entry);
+    if (op === "withdraw") return this.withdraw(a as z.infer<typeof ARGS.withdraw>, entry);
+    return this.keyOp(op as Exclude<Op, "hello" | "status" | "lock" | "stop" | "decide" | "permit" | "approvals" | "withdraw">, a, keys, this.signKey!, entry);
   }
 
   /**
@@ -486,19 +492,74 @@ export class Signer {
       `mesh ${req.mesh}`,
     ];
     const signKey = await this.ask(desk, lines, gone);
-    const at = this.o.now();
-    return { approval: signApproval({ v: 1, device: this.file.id, mesh: req.mesh, role, peer: { id, name: req.peer }, at, n: ulid(at) }, signKey) };
+    return { approval: await this.signChoice(desk, { mesh: req.mesh, role, on: true, peer: { id, name: req.peer } }, signKey) };
   }
 
-  /** Why the signer does not put `r` to the person, checked when it comes and again at its turn; else the asking device's name. */
-  private async permitted(desk: PermitDesk, r: PermitRequest): Promise<string> {
-    const refuse = (why: string): never => {
-      throw new AgentError("refused", why);
-    };
-    if (r.expires <= this.o.now()) refuse("the request expired: nothing was signed");
-    const mine = { signPub: b64u.decode(this.file.signPub), device: this.file.id, mesh: r.mesh };
-    if (!askersOf(approvalsIn(await desk.approvals(r.mesh), mine)).some((a) => a.peer.id === r.asker)) refuse("you have not accepted tool calls from that device here (`wim approvals accept`)");
-    return (await desk.member(r.mesh, r.asker)) ?? refuse("the asking device is not in this mesh's roster");
+  /**
+   * The choices of `mesh` that count: what `approvals.json` holds under this device's signature,
+   * without any line older than one this signer read or signed since it started. A copy of the file
+   * put back after `wim approvals off` or `remove` then names nobody. A new signer has seen
+   * nothing: it takes the file as it finds it (SECURITY-MODEL section 7.11).
+   */
+  private async choices(desk: Desk, mesh: string): Promise<ApprovalRecord[]> {
+    const mine = { signPub: b64u.decode(this.file.signPub), device: this.file.id, mesh };
+    return latest(approvalsIn(await desk.approvals(mesh), mine)).filter((r) => {
+      const seen = this.newest.get(`${mesh} ${slotOf(r)}`);
+      if (seen !== undefined && newer(seen, r)) return false;
+      this.newest.set(`${mesh} ${slotOf(r)}`, r);
+      return true;
+    });
+  }
+
+  /** Signs one line of `approvals.json`, later than every line about the same slot, whatever the clock says. */
+  private async signChoice(desk: Desk, c: Pick<ApprovalRecord, "mesh" | "role" | "on" | "peer">, signKey: KeyObject): Promise<ApprovalRecord> {
+    await this.choices(desk, c.mesh);
+    const slot = `${c.mesh} ${slotOf(c)}`;
+    const at = Math.max(this.o.now(), (this.newest.get(slot)?.at ?? 0) + 1);
+    const record = signApproval({ v: 1, device: this.file.id, ...c, at, n: ulid(at) }, signKey);
+    this.newest.set(slot, record);
+    return record;
+  }
+
+  /** Who approves this device's tool calls, and whose this one may be asked to approve, as the signer counts them. */
+  private async standing(mesh: string, entry: LogEntry): Promise<Record<string, unknown>> {
+    entry.mesh = mesh;
+    const desk = this.o.desk;
+    if (desk === undefined) throw new AgentError("refused", "this signer reads no choices of who approves");
+    const all = await this.choices(desk, mesh);
+    const approver = approverOf(all);
+    return { ...(approver === undefined ? {} : { approver }), askers: askersOf(all) };
+  }
+
+  /**
+   * Signs the end of a choice. The person is not asked: it only takes away, which any process that
+   * can delete the file can do too, and it must work while a dialog of the device is open.
+   */
+  private async withdraw(req: z.infer<typeof ARGS.withdraw>, entry: LogEntry): Promise<Record<string, unknown>> {
+    Object.assign(entry, { mesh: req.mesh, peer: req.id, type: req.role });
+    const desk = this.o.desk;
+    const was = desk === undefined ? undefined : (await this.choices(desk, req.mesh)).find((r) => r.on && r.role === req.role && r.peer.id === req.id);
+    const signKey = this.signKey;
+    if (desk === undefined || was === undefined || signKey === undefined) throw new AgentError("refused", "no such choice counts here: nothing was signed");
+    return { approval: await this.signChoice(desk, { mesh: req.mesh, role: req.role, on: false, peer: was.peer }, signKey) };
+  }
+
+  /**
+   * Why the signer does not put `r` to the person or sign their answer (checked when it comes, at
+   * its turn, and once more when they answered); else the asking device's name. The name is the one
+   * the person accepted, from the signed line: the roster on disk only has to agree.
+   */
+  private async permitted(desk: Desk, permits: PermitDesk, r: PermitRequest): Promise<string> {
+    if (r.expires <= this.o.now()) throw new AgentError("refused", "the request expired: nothing was signed");
+    const asker = askersOf(await this.choices(desk, r.mesh)).find((a) => a.peer.id === r.asker);
+    if (asker === undefined) throw new AgentError("refused", "you have not accepted tool calls from that device here (`wim approvals accept`)");
+    const name = await permits.member(r.mesh, r.asker);
+    if (name === undefined) throw new AgentError("refused", "the asking device is not in this mesh's roster");
+    // No device is ever renamed (SPEC section 4), so a program changed the roster on this computer.
+    if (name !== asker.peer.name) {
+      throw new AgentError("refused", `the device you accepted as ${asker.peer.name} is called ${sanitizeForDisplay(name)} in this computer's copy of the roster, so that copy or your choice is wrong: if you know the new name, accept it (\`wim approvals accept ${sanitizeForDisplay(name)}\`)`);
+    }
+    return name;
   }
 
   /**
@@ -513,13 +574,14 @@ export class Signer {
    */
   private async permit(r: PermitRequest, entry: LogEntry, gone: AbortSignal | undefined): Promise<Record<string, unknown>> {
     Object.assign(entry, { mesh: r.mesh, peer: r.asker, type: r.tool });
-    const desk = this.o.desk?.permits;
-    if (desk === undefined) throw new AgentError("refused", "this signer has no way to tell you from an agent, or no dialog: it takes no decisions on tool calls (start it yourself, `wim signer start`)");
+    const desk = this.o.desk;
+    const permits = desk?.permits;
+    if (desk === undefined || permits === undefined) throw new AgentError("refused", "this signer has no way to tell you from an agent, or no dialog: it takes no decisions on tool calls (start it yourself, `wim signer start`)");
     if (r.approver !== this.file.id) throw new AgentError("refused", "the request is for another device");
     if (r.expires - this.o.now() > PERMIT_MAX_MS + SIGN_SKEW_MS) throw new AgentError("refused", "the request stays open for longer than an hour");
     const refusal = permitRefusal(r);
     if (refusal !== undefined) throw new AgentError("refused", `${refusal}: it is answered at the asking device only`);
-    await this.permitted(desk, r);
+    await this.permitted(desk, permits, r);
     for (const [id, until] of this.permitsSeen) if (until <= this.o.now()) this.permitsSeen.delete(id);
     const key = `${r.asker} ${r.id}`;
     if (this.permitsSeen.has(key)) throw new AgentError("refused", "you were already asked about this request");
@@ -529,7 +591,7 @@ export class Signer {
     try {
       const left = new Promise<void>((resolve) => gone?.addEventListener("abort", () => resolve(), { once: true }));
       while ((this.deciding || this.waiting[0] !== r) && gone?.aborted !== true) await Promise.race([this.turn.promise, left]);
-      return await this.choose(desk, r, entry, gone);
+      return await this.choose(desk, permits, r, entry, gone);
     } finally {
       this.waiting.splice(this.waiting.indexOf(r), 1);
       this.wake();
@@ -537,7 +599,7 @@ export class Signer {
   }
 
   /** The turn of one waiting tool call: checked again, shown, and signed on a yes or a no. */
-  private async choose(desk: PermitDesk, r: PermitRequest, entry: LogEntry, gone: AbortSignal | undefined): Promise<Record<string, unknown>> {
+  private async choose(desk: Desk, permits: PermitDesk, r: PermitRequest, entry: LogEntry, gone: AbortSignal | undefined): Promise<Record<string, unknown>> {
     const left = (): void => {
       if (gone?.aborted === true) throw new AgentError("refused", "the request was closed before you answered: nothing was signed");
     };
@@ -550,20 +612,22 @@ export class Signer {
     key();
     this.deciding = true;
     try {
-      const view = permitView(r, await this.permitted(desk, r));
+      const view = permitView(r, await this.permitted(desk, permits, r));
       if ("cannot" in view) throw new AgentError("refused", `${view.cannot}: it is answered at the asking device only`);
       let verdict: PermitChoice;
       let shown: number;
       do {
         shown = performance.now();
-        verdict = await desk.choose(view.lines, r.expires - this.o.now(), gone);
+        verdict = await permits.choose(view.lines, r.expires - this.o.now(), gone);
         left();
         // Too soon to have been read: asked again. "Not now" signs nothing, so it always counts.
       } while (verdict !== "later" && performance.now() - shown < (this.o.readMs ?? PERMIT_READ_MS));
       entry.type = `${r.tool} ${verdict}`;
+      if (verdict === "later") return { verdict };
+      // The person may have taken the device back while its question was open: then nothing is signed.
+      await this.permitted(desk, permits, r);
       const signKey = key();
       const at = this.o.now();
-      if (verdict === "later" || at >= r.expires) return { verdict: "later" };
       const body = permitDecisionBody(r, verdict, at);
       return { verdict, decision: { ...body, sig: b64u.encode(edSign(null, Buffer.concat([Buffer.from("wim/1 permit\n", "utf8"), canonBytes(body)]), signKey)) } };
     } finally {

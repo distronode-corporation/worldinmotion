@@ -16,9 +16,8 @@ import { b64u, isPermitInput, permitVerdict, PERMIT_CWD_MAX, PERMIT_INPUT_MAX, u
 import { promises as fs } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { APPROVALS_SESSION, approvalsIn, approverOf } from "./approvals.ts";
+import { APPROVALS_SESSION } from "./approvals.ts";
 import type { MeshSession, PermitMessage } from "./client.ts";
-import { readText } from "./fsx.ts";
 import { permitRefusal, permitView } from "./permits.ts";
 
 /** How long a request stays open. The plugin's hook waits a little longer (hooks.json). */
@@ -80,11 +79,13 @@ export function normalInput(text: string): string | undefined {
   }
 }
 
-/** The device this one asks, as its signer signed the choice, or undefined: read from disk each time, so a change counts at once. */
+/**
+ * The device this one asks, or undefined. Its signer is asked each time, not the file: a change
+ * counts at once, and an older copy of the file put back names nobody.
+ */
 async function approver(s: MeshSession): Promise<{ id: string; name: string; signPub: Uint8Array } | undefined> {
-  if (!s.signed) return undefined;
-  const chosen = approverOf(approvalsIn(await readText(s.mesh.approvalsPath), { signPub: s.device.keyring.signPub, device: s.device.id, mesh: s.config.mesh }));
-  const d = s.roster.devices.find((x) => x.id === chosen?.peer.id);
+  const chosen = await s.device.keyring.approver(s.config.mesh);
+  const d = s.roster.devices.find((x) => x.id === chosen?.id);
   return d === undefined || d.id === s.device.id ? undefined : { id: d.id, name: d.name, signPub: b64u.decode(d.sign) };
 }
 

@@ -15,6 +15,7 @@ import { b64u, randomBytes, type Box, type OpenRequest, type Opened, type Prekey
 import { verify } from "node:crypto";
 import { certBytes, channelFor, ed25519Public, ephemeral, helloTranscript, type CertBody, type Channel, type HelloInfo } from "./channel.ts";
 import { createConnection, type Socket } from "node:net";
+import type { ApprovalRecord } from "./approvals.ts";
 import { openWithClearPrekey, type DeviceKeyring, type PrekeyEntry } from "./keyring.ts";
 
 /** The longest line either side accepts: a send frame (1 MiB) to sign, in JSON, with room to spare. */
@@ -329,6 +330,7 @@ export function signerKeyring(client: SignerClient, pub: { signPub: Uint8Array; 
       const r = await client.call("adopt", { prekey: entry.prekey, secret: b64u.encode(entry.secret) });
       return { prekey: entry.prekey, sealed: r["sealed"] as string };
     },
+    approver: async (mesh) => ((await client.call("approvals", { mesh }))["approver"] as ApprovalRecord | undefined)?.peer,
     close: () => client.close(),
   };
 }

@@ -249,6 +249,7 @@ async function underSigner(d: TestDevice): Promise<{ device: Device; answers: An
       return rows.filter((r) => ids.includes(r.id)).map(({ sid: _s, session, ...i }) => ({ item: i, session }));
     },
     rules: (mesh) => readText(new MeshFiles(d.home.meshDir(mesh), FS).ciRulesPath),
+    approvals: async () => undefined,
     confirm: async (lines) => {
       answers.said.push(lines);
       await answers.during?.();

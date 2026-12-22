@@ -6,7 +6,9 @@
 // SECURITY-MODEL section 7.11). Two separate choices, one made on each device by its own person and
 // signed there by its signer: neither follows from trusting a device, from a join, or from a
 // message. A line in the file without that signature counts for nothing, so a process that can
-// write files cannot name an approver.
+// write files cannot name an approver. Taking a choice back is signed too (`on: false`), and the
+// newest line about a device is the one that counts: the signer keeps the newest it has seen while
+// it runs, so putting back an older copy of the file brings nothing back (agent.ts, `choices`).
 
 import { b64u, canonBytes, isId22, isUlid, utf8 } from "@worldinmotion/protocol";
 import { sign as edSign, verify, type KeyObject } from "node:crypto";
@@ -28,8 +30,8 @@ export function sessionName(name: string, kind: string): string {
 /** `approver`: the peer is the one device this one asks. `asker`: the peer may ask this one. */
 export type ApprovalRole = "approver" | "asker";
 
-/** One choice, as this device's signer signed it. */
-export type ApprovalRecord = { v: 1; device: string; mesh: string; role: ApprovalRole; peer: { id: string; name: string }; at: number; n: string; sig: string };
+/** One choice (`on`), or its end, as this device's signer signed it. */
+export type ApprovalRecord = { v: 1; device: string; mesh: string; role: ApprovalRole; on: boolean; peer: { id: string; name: string }; at: number; n: string; sig: string };
 
 /** The signed bytes' label: no other signature of the device's key uses it. */
 const LABEL = "wim-agent/2 approvals\n";
@@ -39,6 +41,7 @@ const recordSchema = z.strictObject({
   device: z.string().refine(isId22),
   mesh: z.string().max(64),
   role: z.enum(["approver", "asker"]),
+  on: z.boolean(),
   peer: z.strictObject({ id: z.string().refine(isId22), name: z.string().min(1).max(64) }),
   at: z.int().min(0),
   n: z.string().refine(isUlid),
@@ -69,27 +72,47 @@ function mine(raw: unknown, o: ApprovalOwner): raw is ApprovalRecord {
   }
 }
 
+/** Whether `a` was signed after `b`. */
+export function newer(a: ApprovalRecord, b: ApprovalRecord): boolean {
+  return a.at === b.at ? a.n > b.n : a.at > b.at;
+}
+
+/** What a line decides: which device approves (one at a time), or whether one device may ask. */
+export function slotOf(r: Pick<ApprovalRecord, "role"> & { peer: { id: string } }): string {
+  return r.role === "approver" ? "approver" : `asker ${r.peer.id}`;
+}
+
 /** The choices in the text of `approvals.json` that this device's signer signed. Anything else in it, or a damaged file, is none. */
 export function approvalsIn(text: string | undefined, o: ApprovalOwner): ApprovalRecord[] {
   try {
     const file = fileSchema.parse(JSON.parse(text ?? "null"));
-    return file.records.filter((r): r is ApprovalRecord => mine(r, o)).sort((a, b) => b.at - a.at);
+    return file.records.filter((r): r is ApprovalRecord => mine(r, o)).sort((a, b) => (newer(a, b) ? -1 : 1));
   } catch {
     return [];
   }
 }
 
-/** The one device this one asks: the newest choice. */
+/** The newest line of each slot, of records newest first. */
+export function latest(records: readonly ApprovalRecord[]): ApprovalRecord[] {
+  return records.filter((r, i) => records.findIndex((x) => slotOf(x) === slotOf(r)) === i);
+}
+
+/** The one device this one asks, if the newest choice names one. */
 export function approverOf(records: readonly ApprovalRecord[]): ApprovalRecord | undefined {
-  return records.find((r) => r.role === "approver");
+  return latest(records).find((r) => r.role === "approver" && r.on);
 }
 
 /** The devices that may ask this one. */
 export function askersOf(records: readonly ApprovalRecord[]): ApprovalRecord[] {
-  return records.filter((r, i) => r.role === "asker" && records.findIndex((x) => x.role === "asker" && x.peer.id === r.peer.id) === i);
+  return latest(records).filter((r) => r.role === "asker" && r.on);
 }
 
-/** Writes the choices left after `change`, dropping what does not verify. */
+/** Writes what `change` leaves of the newest lines, dropping what does not verify or is older. */
 export async function changeApprovals(path: string, o: ApprovalOwner, env: FsEnv, change: (records: ApprovalRecord[]) => ApprovalRecord[]): Promise<void> {
-  await withLock(`${path}.lock`, async () => writeJson(path, { v: 1, records: change(approvalsIn(await readText(path), o)) }, env), env);
+  await withLock(`${path}.lock`, async () => writeJson(path, { v: 1, records: change(latest(approvalsIn(await readText(path), o))) }, env), env);
+}
+
+/** Writes one signed line in place of the one it follows. */
+export function keepApproval(path: string, o: ApprovalOwner, env: FsEnv, record: ApprovalRecord): Promise<void> {
+  return changeApprovals(path, o, env, (all) => [record, ...all.filter((r) => slotOf(r) !== slotOf(record))]);
 }

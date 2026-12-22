@@ -289,8 +289,8 @@ export function desk(ctx: AgentCtx): Desk {
     const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => undefined);
     return book?.current.devices.find((d) => d.name === name)?.id;
   };
+  const approvals: Desk["approvals"] = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).approvalsPath);
   const permits: Omit<PermitDesk, "choose"> = {
-    approvals: (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).approvalsPath),
     member: async (mesh, id) => {
       const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => undefined);
       return book?.current.devices.find((d) => d.id === id)?.name;
@@ -302,6 +302,7 @@ export function desk(ctx: AgentCtx): Desk {
       read,
       rules,
       device,
+      approvals,
       confirm: {
         cannot: `${agent} was set where this signer started, so it runs in an agent's environment and cannot tell you from the agent: a decision on held messages needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`,
       },
@@ -336,6 +337,7 @@ export function desk(ctx: AgentCtx): Desk {
       read,
       rules,
       device,
+      approvals,
       confirm: async (lines, gone) => {
         const text = await typed(lines, question, CONFIRM_SECONDS * 1000, gone);
         if (text === undefined) ctx.io.out("No answer in time, or the process that asked went away: declined.");
@@ -352,11 +354,12 @@ export function desk(ctx: AgentCtx): Desk {
     };
   }
   const p = ctx.io.programs;
-  if (p === undefined) return { read, rules, device, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
+  if (p === undefined) return { read, rules, device, approvals, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
   return {
     read,
     rules,
     device,
+    approvals,
     confirm: async (lines, gone) => {
       await guard(false);
       return confirmGui(p.platform, p.run, lines, p.trust, gone);

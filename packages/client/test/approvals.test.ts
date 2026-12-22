@@ -19,6 +19,7 @@ import { approvalsCommand, ApprovalsServer } from "../src/approvalscli.ts";
 import { MeshSession, type PermitMessage } from "../src/client.ts";
 import type { CliIO } from "../src/cli.ts";
 import { requestPermit } from "../src/decisions.ts";
+import { localDeviceKeyring } from "../src/keyring.ts";
 import { WimMcp, type McpOptions } from "../src/mcp.ts";
 import { MeshFiles, RosterBook } from "../src/mesh.ts";
 import { normalInput, PermitAsker, PERMIT_OPEN_MAX, PERMIT_OPEN_MS, resolved, spellings } from "../src/permitask.ts";
@@ -50,9 +51,9 @@ async function machine(d: TestDevice): Promise<Machine> {
     read: async () => [],
     rules: async () => undefined,
     device: async (mesh, name) => (await roster(mesh)).find((x) => x.name === name)?.id,
+    approvals: (mesh) => readText(new MeshFiles(d.home.meshDir(mesh), FS).approvalsPath),
     confirm: async (lines) => (person.confirmed.push(lines), person.yes),
     permits: {
-      approvals: (mesh) => readText(new MeshFiles(d.home.meshDir(mesh), FS).approvalsPath),
       member: async (mesh, id) => (await roster(mesh)).find((x) => x.id === id)?.name,
       choose: (lines, _ms, gone) => {
         person.shown.push(lines);
@@ -244,7 +245,7 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     await fs.writeFile(path, good);
     const without = Object.create(s, { roster: { value: { ...s.roster, devices: s.roster.devices.filter((d) => d.id !== e.three.device.id) } } }) as MeshSession;
     expect(await asker.ask(without, CALL, never())).toBeUndefined();
-    const plain = Object.create(s, { signed: { value: false } }) as MeshSession;
+    const plain = Object.create(s, { device: { value: { ...e.one.device, keyring: localDeviceKeyring(e.one.keys) } } }) as MeshSession;
     expect(await asker.ask(plain, CALL, never())).toBeUndefined();
     expect(hand.heard).toEqual([]);
   });
@@ -262,6 +263,32 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     await asker.stop();
     expect(await p).toBeUndefined();
     expect(await e.wim(e.one, "approvals", "off")).toBe("0\nNo other device answered this one's permission prompts.");
+  });
+
+  it("an older copy of the file put back after off names nobody, while the signer that saw it end runs", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker();
+    const path = e.files(e.one).approvalsPath;
+    const before = await fs.readFile(path, "utf8");
+    const p = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 1, "asked");
+    expect(await e.wim(e.one, "approvals", "off")).toMatch(/^0\n/);
+    await fs.writeFile(path, before);
+    // The request that was open gets no yes, and no new one leaves.
+    await hand.answer(hand.asks()[0]!, hand.sign(hand.request(hand.asks()[0]!)));
+    expect(await waits(p)).toBe(true);
+    await asker.stop();
+    expect(await p).toBeUndefined();
+    expect(await asker.ask(s, CALL, never())).toBeUndefined();
+    expect(hand.asks()).toHaveLength(1);
+    expect(await e.wim(e.one, "approvals", "status")).toContain("Asks: no other device.");
+    // The signer that approves is not there: it is not asked past, and nothing is sent.
+    expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/);
+    await e.one.server.close();
+    await expect(asker.ask(s, CALL, never())).rejects.toThrow();
+    expect(hand.asks()).toHaveLength(1);
   });
 
   it("a call the rules keep here, one too large, and one more than the most open at once are never sent", async () => {
@@ -416,6 +443,60 @@ describe("the signer's permit", () => {
     expect(await put(e, req(e))).toBe("refused: the asking device is not in this mesh's roster");
   });
 
+  it("an accepted device removed counts for nothing again: not by an older copy of the file, nor while its question is open", async () => {
+    const e = await estate();
+    const path = e.files(e.three).approvalsPath;
+    const before = await fs.readFile(path, "utf8");
+    let first!: (c: PermitChoice) => void;
+    e.three.person.choices.push(new Promise((r) => (first = r)));
+    const p = put(e, req(e));
+    await until(() => e.three.person.shown.length === 1, "shown");
+    expect(await e.wim(e.three, "approvals", "remove", "one")).toBe("0\none can no longer ask you here.");
+    // The person says yes to the question that was open: it signs nothing.
+    first("allow");
+    expect(await p).toMatch(/^refused: you have not accepted tool calls from that device here/);
+    await fs.writeFile(path, before);
+    expect(await put(e, req(e))).toMatch(/^refused: you have not accepted/);
+    // The other one, in the same file, still counts, and the removed one again only by a new choice.
+    e.three.person.choices.push("allow", "allow");
+    expect(await put(e, req(e, { asker: e.two.device.id }))).toBe("allow");
+    expect(await e.wim(e.three, "approvals", "accept", "one")).toMatch(/^0\n/);
+    expect(await put(e, req(e))).toBe("allow");
+    // The end of a choice that does not count is not signed.
+    await expect(e.three.signer.handle("withdraw", { mesh: e.mesh, role: "approver", id: e.one.device.id })).rejects.toThrow("no such choice counts here: nothing was signed");
+    const file = await e.three.d.home.readKeyFile();
+    const bare = new Signer({ file: (file as { sealed: never }).sealed, unlocked: await openKeyFile((file as { sealed: never }).sealed, "pass phrase"), now: Date.now, pid: 1, log: () => undefined });
+    await expect(bare.handle("withdraw", { mesh: e.mesh, role: "asker", id: e.one.device.id })).rejects.toThrow("no such choice counts here");
+    await expect(bare.handle("approvals", { mesh: e.mesh })).rejects.toThrow("this signer reads no choices");
+  });
+
+  it("a choice is signed later than the one before it, whatever the clock says", async () => {
+    const e = await estate();
+    const o = (e.three.signer as unknown as { o: { now: () => number } }).o;
+    o.now = () => 1_000;
+    expect(await e.wim(e.three, "approvals", "remove", "one")).toMatch(/^0\n/);
+    o.now = Date.now;
+    expect(await put(e, req(e))).toMatch(/^refused: you have not accepted/);
+  });
+
+  it("without its signer, off and remove take the line out, and say what that is worth", async () => {
+    const e = await estate();
+    await e.three.server.close();
+    expect(await e.wim(e.three, "approvals", "status")).toMatch(/^0\nThe signer here does not run or is locked, so nothing is asked or answered now \(`wim signer start`\)\. What was chosen:\nAsks: no other device[\s\S]*Answers: for two \(.*\), one \(/);
+    const removed = await e.wim(e.three, "approvals", "remove", "one");
+    expect(removed).toMatch(/^0\n/);
+    expect(removed).toMatch(/but not signed \([\s\S]*\): a program that puts an older copy of that file back undoes it\./);
+    expect(await e.wim(e.three, "approvals", "status")).toMatch(/Answers: for two \(/);
+  });
+
+  it("names the device as the person accepted it, and refuses when the roster on disk calls it something else", async () => {
+    const e = await estate();
+    const permits = (e.three.signer as unknown as { o: { desk: Desk } }).o.desk.permits!;
+    permits.member = async () => "imac";
+    expect(await put(e, req(e))).toBe("refused: the device you accepted as one is called imac in this computer's copy of the roster, so that copy or your choice is wrong: if you know the new name, accept it (`wim approvals accept imac`)");
+    expect(e.three.person.shown).toEqual([]);
+  });
+
   it("asks one at a time in the order they came, each once, and no more than its queue holds", async () => {
     const e = await estate();
     let first!: (c: PermitChoice) => void;
@@ -462,7 +543,7 @@ describe("the signer's permit", () => {
   it("locked, or past its time, while the person reads: nothing is signed", async () => {
     const e = await estate();
     e.three.person.choices.push(sleep(120).then(() => "allow" as const));
-    expect(await put(e, req(e, { expires: Date.now() + 60 }))).toBe("later");
+    expect(await put(e, req(e, { expires: Date.now() + 60 }))).toBe("refused: the request expired: nothing was signed");
     let first!: (c: PermitChoice) => void;
     e.three.person.choices.push(new Promise((r) => (first = r)));
     const p = put(e, req(e));
@@ -626,7 +707,7 @@ describe("wim approvals", () => {
     // A device no longer accepted: said here, and closed there.
     expect(await e.wim(e.three, "approvals", "remove", "two")).toMatch(/^0\n/);
     expect(await asker.ask(b, CALL, never())).toBeUndefined();
-    expect(said(s.at)).toContain("wim: a request of app@two was not shown: it is not accepted here (`wim approvals accept`)");
+    expect(said(s.at)).toContain("wim: a request of app@two was not answered: the signer did not take it: you have not accepted tool calls from that device here (`wim approvals accept`)");
     // The same one twice is put to the person once, and a close of nothing closes nothing.
     await a.permit("approvals@three", { state: "closed" }, { reply_to: ulid() });
     const id = ulid();

@@ -68,6 +68,7 @@ function scriptedDesk(d: TestDevice, answers: Answers): Desk {
       return rows.filter((r) => ids.includes(r.id)).map(({ sid: _s, session, ...i }) => ({ item: i, session }));
     },
     rules: (mesh) => readText(new MeshFiles(d.home.meshDir(mesh), FS).ciRulesPath),
+    approvals: async () => undefined,
     confirm: async (lines) => {
       answers.said.push(lines);
       return answers.next.shift() ?? false;
@@ -185,8 +186,8 @@ describe("a signed decision", () => {
 describe("the signer's decide", () => {
   /** The roster's device id for a resume's peer in these tests. */
   const DEV = "D".repeat(22);
-  async function bare(given?: Omit<Desk, "device" | "rules"> & Partial<Pick<Desk, "device" | "rules">>, backoff?: { firstMs: number; maxMs: number } | "default") {
-    const desk: Desk | undefined = given === undefined ? undefined : { device: async (_m, name) => (name === "one" ? DEV : undefined), rules: async () => undefined, ...given };
+  async function bare(given?: Omit<Desk, "device" | "rules" | "approvals"> & Partial<Pick<Desk, "device" | "rules" | "approvals">>, backoff?: { firstMs: number; maxMs: number } | "default") {
+    const desk: Desk | undefined = given === undefined ? undefined : { device: async (_m, name) => (name === "one" ? DEV : undefined), rules: async () => undefined, approvals: async () => undefined, ...given };
     const { generateDeviceKeys } = await import("@worldinmotion/protocol");
     const { sealKeyFile } = await import("../src/vault.ts");
     const keys = generateDeviceKeys();
@@ -495,10 +496,11 @@ describe("the signer's own desk (wim signer)", () => {
   it("reads who may ask, and the asking device's name, from the state directory itself", async () => {
     const w = await world();
     const ctx = { home: w.two.home, env: {}, args: ["serve"], flags: new Map([["foreground", true]]), io: { platform: process.platform, pid: process.pid, isTTY: true, inputIsTTY: true } } as never as Parameters<typeof signerDesk>[0];
-    const p = signerDesk(ctx).permits!;
-    expect(await p.approvals(w.mesh)).toBeUndefined();
+    const at = signerDesk(ctx);
+    const p = at.permits!;
+    expect(await at.approvals(w.mesh)).toBeUndefined();
     await fs.writeFile(w.files.approvalsPath, "text");
-    expect(await p.approvals(w.mesh)).toBe("text");
+    expect(await at.approvals(w.mesh)).toBe("text");
     expect(await p.member(w.mesh, w.devices[0]!.device.id)).toBe("one");
     expect(await p.member(w.mesh, "Z".repeat(22))).toBeUndefined();
     expect(await p.member(b64u.encode(randomBytes(16)), w.devices[0]!.device.id)).toBeUndefined();
@@ -1144,7 +1146,7 @@ describe("decisions of any size, and a request queue that keeps answering", () =
     const keys = generateDeviceKeys();
     const data = randomBytes(32);
     const file = await sealKeyFile({ name: "laptop", keys, passphrase: PASS, data, kdf: KDF });
-    const signer = new Signer({ file, unlocked: { keys: { ...keys, signSec: keys.signSec.slice(), boxSec: keys.boxSec.slice() }, data }, now: () => T, pid: 1, log: () => undefined, desk: { device: async () => undefined, read: async () => [], rules: async () => undefined, confirm: async () => true } });
+    const signer = new Signer({ file, unlocked: { keys: { ...keys, signSec: keys.signSec.slice(), boxSec: keys.boxSec.slice() }, data }, now: () => T, pid: 1, log: () => undefined, desk: { device: async () => undefined, read: async () => [], rules: async () => undefined, approvals: async () => undefined, confirm: async () => true } });
     const mesh = b64u.encode(randomBytes(16));
     const code = (p: Promise<unknown>) => p.then(() => "ok", (e: AgentError) => e.code);
     // At the limit the request is taken (and finds nothing held); one more is refused as malformed.

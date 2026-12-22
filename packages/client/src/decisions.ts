@@ -208,12 +208,25 @@ export async function requestCiChange(o: { root: string; env: AgentEnv; signPub:
   return (await requestSigned(o, { ...req, ids: [] }, stop, CI_NEEDS_SIGNER))["rules"] as SignedRules;
 }
 
+/** How long the signer may take to answer what asks nobody. */
+const STANDING_WAIT_MS = 10_000;
+
 /** Who approves this device's tool calls, or whose it approves (approvals.ts): the device's name, which the signer looks up. */
 export type ApprovalRequest = { mesh: string; verdict: ApprovalRole; peer: string; code: string };
 
 /** A choice of approver or asker, signed once the person confirmed it in the signer. Refusals as requestDecision. */
 export async function requestApproval(o: { root: string; env: AgentEnv; signPub: Uint8Array }, req: ApprovalRequest, stop?: AbortSignal): Promise<ApprovalRecord> {
   return (await requestSigned(o, { ...req, ids: [] }, stop, APPROVALS_NEED_SIGNER))["approval"] as ApprovalRecord;
+}
+
+/** Who approves this device's tool calls and whose it may be asked to, as its signer counts them. */
+export async function requestStanding(o: { root: string; env: AgentEnv; signPub: Uint8Array }, mesh: string): Promise<{ approver?: ApprovalRecord; askers: ApprovalRecord[] }> {
+  return (await atSigner(o, "approvals", { mesh }, STANDING_WAIT_MS, undefined, "the signer did not say")) as { approver?: ApprovalRecord; askers: ApprovalRecord[] };
+}
+
+/** The signed end of one choice (`off`, `remove`). */
+export async function requestWithdraw(o: { root: string; env: AgentEnv; signPub: Uint8Array }, choice: { mesh: string; role: ApprovalRole; id: string }): Promise<ApprovalRecord> {
+  return (await atSigner(o, "withdraw", choice, STANDING_WAIT_MS, undefined, "the signer did not sign it"))["approval"] as ApprovalRecord;
 }
 
 /**
@@ -238,7 +251,7 @@ async function requestSigned(
 }
 
 /** One question to the signer on a connection of its own, ended when `stop` aborts. */
-async function atSigner(o: { root: string; env: AgentEnv; signPub: Uint8Array }, op: "decide" | "permit", args: Record<string, unknown>, waitMs: number, stop: AbortSignal | undefined, needs: string): Promise<Record<string, unknown>> {
+async function atSigner(o: { root: string; env: AgentEnv; signPub: Uint8Array }, op: "decide" | "permit" | "approvals" | "withdraw", args: Record<string, unknown>, waitMs: number, stop: AbortSignal | undefined, needs: string): Promise<Record<string, unknown>> {
   const client = new SignerClient({ endpoint: () => agentEndpoint(o.root, o.env, false), expect: o.signPub });
   // Stopped (the asking process ends): the connection closes at once, and the signer, seeing its
   // asker gone, signs nothing even if the person then confirms.
