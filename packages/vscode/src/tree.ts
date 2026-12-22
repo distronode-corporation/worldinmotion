@@ -262,7 +262,7 @@ export class MeshView extends View {
             ? new vscode.ThemeIcon("circle-filled", new vscode.ThemeColor("charts.yellow"))
             : presence === "standby"
               ? new vscode.ThemeIcon("circle-filled", new vscode.ThemeColor("charts.blue"))
-            : new vscode.ThemeIcon("circle-outline", new vscode.ThemeColor("disabledForeground"));
+              : new vscode.ThemeIcon("circle-outline", new vscode.ThemeColor("disabledForeground"));
     // An offline session (never this window's own) can be forgotten on this device, paused or not.
     const forgettable = presence === "offline" && !self ? ".offline" : "";
     item.contextValue = `${pause === undefined ? "session" : "session.paused"}${forgettable}`;
