@@ -107477,6 +107477,43 @@ var RosterBook = class _RosterBook {
     await this.files.updateConfig((c5) => ({ ...c5, fork: state2 }));
   }
 };
+var VerifiedRosters = class {
+  files;
+  device;
+  newest = /* @__PURE__ */ new Map();
+  constructor(files, device) {
+    this.files = files;
+    this.device = device;
+  }
+  /** The mesh's newest roster on disk, verified; throws why it is not. */
+  async current(mesh) {
+    const files = this.files(mesh);
+    const { pin } = await files.loadConfig();
+    let at = this.newest.get(mesh) ?? await this.first(files, pin.seq);
+    for (let seq2 = at.seq + 1; seq2 <= pin.seq; seq2++) {
+      const step = verifyNextRoster(at, await files.loadRoster(seq2));
+      if (!step.ok) throw new Error(`roster ${seq2}: ${step.reason}`);
+      at = step.value;
+    }
+    if (at.mesh !== mesh || at.seq !== pin.seq || hash2(at) !== pin.hash) throw new Error(`mesh.json names roster ${pin.seq}, which is not the newest one verified here`);
+    this.newest.set(mesh, at);
+    return at;
+  }
+  /** The earliest roster stored without a gap up to `seq`. */
+  async first(files, seq2) {
+    let first;
+    for (let at = seq2; at >= 1; at--) {
+      const r6 = await files.loadRoster(at);
+      if (r6 === void 0) break;
+      first = r6;
+    }
+    if (first === void 0) throw new Error(`roster ${seq2} is missing`);
+    if (first.seq > 1 && !first.devices.some((d6) => d6.id === this.device)) return first;
+    const own2 = verifyGenesisRoster(first);
+    if (!own2.ok) throw new Error(`roster ${first.seq}: ${own2.reason}`);
+    return own2.value;
+  }
+};
 async function setDevicePolicy(files, deviceId, level) {
   await files.updateConfig((c5) => ({ ...c5, policy: { ...c5.policy, [deviceId]: level } }));
   return level;
@@ -146602,46 +146639,81 @@ var GUARDED = [
 var escaped = (s3) => s3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var GUARDS = GUARDED.map(([what, names3]) => ({ what, re: new RegExp(`(?<![a-z0-9_-])(?:${names3.map(escaped).join("|")})(?![a-z0-9_-])`) }));
 var COMMANDS = [
-  ["a worldinmotion command", /(?<![a-z0-9_.-])(?:wim|worldinmotion)(?:\.mjs|\.cmd|\.exe|\.ps1)?(?:@[^\s"']+)?["']?\s+["']?[a-z-]/],
+  ["a worldinmotion command", /(?<![a-z0-9_.-])(?:wim|worldinmotion)(?:\.mjs|\.cmd|\.exe|\.ps1)?(?:@[^\s"']{1,300})?["']?\s+["']?[a-z-]/],
   ["Claude Code itself", /(?<![a-z0-9_.-])claude(?:\.cmd|\.exe)?["']?\s+["']?(?:-|(?:mcp|config|plugins?|settings|auth|login|logout|setup-token|install|update|migrate-installer)\b)/],
-  ["a permission bypass", /--(?:allow-)?dangerously-|bypasspermissions|--permission-mode|--allowed-?tools/],
-  ["Git's settings or hooks", /(?<![a-z0-9_-])git(?:\.exe)?(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+config(?![a-z0-9_/.-])/]
+  ["a permission bypass", /--(?:allow-)?dangerously-|bypasspermissions|--permission-mode|--allowed-?tools/]
 ];
-function* strings(value3, name) {
-  if (typeof value3 === "string") yield { name, text: value3 };
-  else if (Array.isArray(value3)) for (const v of value3) yield* strings(v, name);
-  else if (typeof value3 === "object" && value3 !== null) {
-    for (const [k5, v] of Object.entries(value3)) {
-      yield { name: "", text: k5 };
-      yield* strings(v, k5);
+function gitConfig(text2) {
+  let at = "over";
+  for (const word of text2.split(/\s+/)) {
+    if (at !== "over" && /^config(?![a-z0-9_/.-])/.test(word)) return true;
+    if (/(?<![a-z0-9_-])git(?:\.exe)?$/.test(word)) at = "options";
+    else if (at !== "over") at = /^-./.test(word) ? "value" : at === "value" ? "options" : "over";
+  }
+  return false;
+}
+function strings(input2) {
+  const out = [];
+  const left = [{ name: "", value: input2 }];
+  for (let next = left.pop(); next !== void 0; next = left.pop()) {
+    const { name, value: value3 } = next;
+    if (typeof value3 === "string") out.push({ name, text: value3 });
+    else if (Array.isArray(value3)) for (const v of value3) left.push({ name, value: v });
+    else if (typeof value3 === "object" && value3 !== null) {
+      for (const [k5, v] of Object.entries(value3)) {
+        out.push({ name: "", text: k5 });
+        left.push({ name: k5, value: v });
+      }
     }
   }
+  return out;
 }
-var SECRET_NAME2 = /(?:pass(?:word|wd|phrase)?|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|cookie)$/i;
+var SECRET_NAME2 = /(?:pass(?:word|wd|phrase)?|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|cookie)$/i;
 var SECRET_TEXT = [
-  /(?:pass(?:word|wd|phrase)|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)=(?!["']?[$`(<{%])["']?[^\s"'$]{4,}/i,
-  /(?:pass(?:word|wd|phrase)|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)["']?\s*[=:]\s*["']?(?=[^\s"'$({<]*\d)(?=[^\s"'$({<]*[a-z])[^\s"'$({<]{8,}/i,
-  /(?<![a-z])(?:pass|mysql_pwd)=(?!["']?[$`(<{%])["']?[^\s"'$]{3,}/i,
-  /--(?:password|passphrase|secret|token|api-key)\s+(?!["']?[$`(<{])\S{4,}/i,
-  // A password as an option's value, by the programs that take one there.
-  /(?<![a-z0-9_.-])(?:mysql[a-z]*|mariadb[a-z-]*)(?:\.exe)?\s(?:[^\n;|&]*\s)?-p(?!["']?[$`(])["']?[^\s"']/,
-  /(?<![a-z0-9_.-])sshpass\s(?:[^\n;|&]*\s)?-p\s*(?!["']?[$`(])["']?[^\s"']/,
-  /(?<![a-z0-9_.-])redis-cli\s(?:[^\n;|&]*\s)?(?:-a|--pass)[\s=]+(?!["']?[$`(])["']?[^\s"']/i,
-  /(?<![a-z0-9_.-])(?:docker|podman|nerdctl|buildah|skopeo|helm|oras|crane)\s[^\n;|&]*\blogin\b[^\n;|&]*\s-p\s*(?!["']?[$`(])["']?[^\s"']/,
-  /(?<![a-z0-9_.-])(?:curl|wget|https?|xh)(?:\.exe)?\s(?:[^\n;|&]*\s)?(?:-u|--user|-U|--proxy-user)[\s=]*["']?[^\s"':$]+:(?!\$)[^\s"']/i,
-  // Programs that read a password from what is piped in: it stands in the command that pipes it.
-  /(?<![a-z0-9_.-])sudo\s(?:[^\n;|&]*\s)?(?:-[a-z]*S|--stdin)(?![a-z])|(?<![a-z0-9_.-])chpasswd(?![a-z0-9_-])|--(?:password|passphrase)-(?:stdin|fd)|(?<![a-z0-9_.-])passwd\s[^\n;|&]*--stdin/,
-  // An Authorization header with any scheme, or with none.
-  /authorization["']?\s*[:=]\s*["']?(?:token|bearer|basic|digest|apikey|key|bot)\s+(?!\$)[^\s"'$]{6,}/i,
-  /authorization["']?\s*[:=]\s*["']?(?!\$)[^\s"'$]{12,}/i,
+  /(?:pass(?:word|wd|phrase)|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)=(?!["']?[$`(<{%])["']?[^\s"'$]{4}/i,
+  /(?:pass(?:word|wd|phrase)|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)["']?\s*[=:]\s*["']?(?=[^\s"'$({<]{0,200}\d)(?=[^\s"'$({<]{0,200}[a-z])[^\s"'$({<]{8}/i,
+  /(?<![a-z])pass=(?!["']?[$`(<{%])["']?[^\s"'$]{3}/i,
+  /(?<=[a-z0-9]_)pwd=(?!["']?[$`(<{%/.])["']?[^\s"'$]{3}/i,
+  // In quotes, a password may hold spaces.
+  /(?:(?<![a-z])pass|(?<=[a-z0-9]_)pwd|pass(?:word|wd|phrase)|pswd|secret)=["'](?![$`(<{%])[^"'\n$]{4}/i,
+  /--(?:password|passphrase|secret|token|api-key)\s+(?!["']?[$`(<{])\S{4}/i,
+  /--(?:password|passphrase)-(?:stdin|fd)|(?<![a-z0-9_.-])chpasswd(?![a-z0-9_-])/,
+  // An Authorization header with any scheme, or with none, and one of a site's own (`X-Auth: ...`).
+  /authorization["']?\s*[:=]\s*["']?(?:token|bearer|basic|digest|apikey|key|bot)\s+(?!\$)[^\s"'$]{6}/i,
+  /authorization["']?\s*[:=]\s*["']?(?!\$)[^\s"'$]{12}/i,
+  /(?<![a-z0-9-])x-[a-z0-9-]{0,40}(?:auth|key|token|secret|signature|session)[a-z0-9-]{0,40}\s*:\s*(?=[^\s"'$]{0,200}\d)[^\s"'$]{12}/i,
+  // Keys known by how they start, beyond those no message may hold (findSecrets): a test key opens an account too.
+  /(?<![a-z0-9])(?:[sr]k_test_|whsec_)[a-z0-9+/=]{10}/i,
   // A webhook's address is all it takes to post there.
   /hooks\.slack\.com\/(?:services|workflows|triggers)\/\w|discord(?:app)?\.com\/api\/webhooks\/\w|\.webhook\.office\.com\/\w/i,
-  /\bbearer\s+(?!\$)[a-z0-9._~+/=-]{12,}/i,
-  /\bbasic\s+(?!\$)[a-z0-9+/=]{12,}/i,
+  /\bbearer\s+(?!\$)[a-z0-9._~+/=-]{12}/i,
+  /\bbasic\s+(?!\$)[a-z0-9+/=]{12}/i,
   /:\/\/[^/\s:@]+:(?!\$)[^/\s@]+@/
 ];
+var program = (names3) => new RegExp(`(?<![a-z0-9_.-])(?:${names3})(?:\\.exe)?(?=\\s)`, "gi");
+var GIVEN = `(?!["']?[$\`(])["']?[^\\s"']`;
+var SECRET_OPTIONS = [
+  [program("mysql[a-z]{0,20}|mariadb[a-z-]{0,20}"), new RegExp(`(?<=\\s)-p${GIVEN}`, "g")],
+  [program("sshpass"), new RegExp(`(?<=\\s)-p\\s*${GIVEN}`, "g")],
+  [program("redis-cli"), new RegExp(`(?<=\\s)(?:-a|--pass)[\\s=]+${GIVEN}`, "gi")],
+  [program("docker|podman|nerdctl|buildah|skopeo|helm|oras|crane"), /\blogin\b/g, new RegExp(`(?<=\\s)-p\\s*${GIVEN}`, "g")],
+  [program("curl|wget|https?|xh"), /(?<=\s)(?:-u|--user|-U|--proxy-user)[\s=]*["']?[^\s"':$=][^\s"':$]*:(?!\$)[^\s"']/g],
+  [program("openssl"), new RegExp(`(?<=\\s)(?:-[kK]\\s+${GIVEN}|-pass(?:in|out)?\\s+["']?pass:(?!["']?[$\`(])[^\\s"'])`, "g")],
+  [program("sudo"), /(?<=\s)(?:-[a-z]*S|--stdin)(?![a-z])/g],
+  [program("passwd"), /--stdin/g]
+];
+function inOrder2(text2, steps) {
+  let at = 0;
+  return steps.every((step) => {
+    step.lastIndex = at;
+    const found2 = step.test(text2);
+    at = step.lastIndex;
+    return found2;
+  });
+}
+var secretOption = (text2) => text2.split(/[\n;|&]/).some((command5) => SECRET_OPTIONS.some((steps) => inOrder2(command5, steps)));
 function holdsSecret(parts) {
-  return parts.some(({ name, text: text2 }) => text2 !== "" && SECRET_NAME2.test(name) || findSecrets(text2).length > 0 || SECRET_TEXT.some((re) => re.test(text2)));
+  return parts.some(({ name, text: text2 }) => text2 !== "" && SECRET_NAME2.test(name) || findSecrets(text2).length > 0 || SECRET_TEXT.some((re) => re.test(text2)) || secretOption(text2));
 }
 var ENV_FILE = /(?<![a-z0-9_-])\.env(?:rc|\.[a-z0-9_.-]+)?(?![a-z0-9_-])/;
 var plain = (text2) => text2.replaceAll("\\", "/").toLowerCase();
@@ -146649,13 +146721,19 @@ function names2(text2, roots) {
   return roots.some((root5) => new RegExp(`(?<![a-z0-9_.-])${escaped(plain(root5).replace(/\/+$/, ""))}(?![a-z0-9_-])`).test(text2));
 }
 var REMOVERS = /* @__PURE__ */ new Set(["rm", "rmdir", "unlink", "del", "erase", "rd", "remove-item", "ri"]);
+function withoutEnd(path2) {
+  let end3 = path2.length;
+  while (end3 > 0 && "/*".includes(path2[end3 - 1])) end3--;
+  const slash = path2.indexOf("/", end3);
+  return slash === -1 ? path2 : path2.slice(0, slash);
+}
 function removesTooMuch(command5) {
   return command5.split(/[;&|()\n`]+/).some((part) => {
     const words = part.trim().split(/\s+/).map((w) => w.replace(/["']/g, "").replaceAll("\\", "/").toLowerCase());
     const at = words.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1)));
     if (at === -1) return false;
     return words.slice(at + 1).some((w) => {
-      const target = w.replace(/(?:\/+\*?)+$/, "");
+      const target = withoutEnd(w);
       return !w.startsWith("-") && (/^(?:|~|\$home|\$\{home\}|\$env:userprofile|%userprofile%|\.|\.\.|\*|[a-z]:)$/.test(target) || /^(?:[a-z]:)?\/[^/]+$/.test(target) || /^(?:[a-z]:)?\/(?:home|users)\/[^/]+$/.test(target));
     });
   });
@@ -146664,7 +146742,7 @@ function permitRefusal(call, paths = [], roots = []) {
   const mcp2 = mcpTool(call.tool);
   if (mcp2 === void 0 && !PERMIT_TOOLS.has(call.tool)) return `${call.tool} is not a tool another device is asked about`;
   if (mcp2 !== void 0 && /worldinmotion|(?:^|_)wim(?:_|$)/i.test(mcp2.server)) return "it is one of worldinmotion's own tools";
-  const parts = [...strings(JSON.parse(call.input), ""), { name: "", text: call.cwd }];
+  const parts = [...strings(JSON.parse(call.input)), { name: "", text: call.cwd }];
   if (parts.some((p4) => new RegExp("\\p{Surrogate}", "u").test(p4.text) || sanitizeForDisplay(p4.text) !== p4.text)) return "it holds hidden or control characters";
   if (holdsSecret(parts)) return "it looks like it holds a secret";
   const runs2 = mcp2 !== void 0 || call.tool === "Bash" || call.tool === "PowerShell";
@@ -146675,30 +146753,41 @@ function permitRefusal(call, paths = [], roots = []) {
       if (names2(t2, roots)) return "it touches the directory Claude Code or worldinmotion keeps its state in";
       const guard = GUARDS.find((g5) => g5.re.test(t2)) ?? (runs2 ? COMMANDS.map(([what, re]) => ({ what, re })).find((c5) => c5.re.test(t2)) : void 0);
       if (guard !== void 0) return `it touches ${guard.what}`;
+      if (runs2 && gitConfig(t2)) return "it touches Git's settings or hooks";
     }
     if (runs2 && removesTooMuch(text2)) return "it removes a whole directory tree at the top of a disk or a home";
   }
   return void 0;
 }
 var TAB = "\u21E5   ";
+var VAST = /[\ufdfd\u2e3a\u2e3b\u{12000}-\u{1254f}]/u;
 function columns(c5) {
-  if (c5 === "\uFDFD") return 18;
+  if (VAST.test(c5)) return 18;
   return /[\x20-\x7e\u21e5]/.test(c5) ? 1 : Math.max(2, [...c5.normalize("NFKC")].length);
 }
-function valueLines(text2) {
-  return text2.split("\n").flatMap((line) => {
-    const out = [""];
-    let used = 0;
-    for (const c5 of line.replaceAll("	", TAB)) {
-      used += columns(c5);
-      if (used > VIEW.width) {
-        out.push("");
-        used = columns(c5);
-      }
-      out[out.length - 1] += c5;
+function breadth(c5) {
+  if (/[WMm@%]/.test(c5)) return 1.9;
+  if (/[A-HJ-Zw&+<=>~#^]/.test(c5)) return 1.5;
+  return /[ ijlI.,:;'!()[\]/\\ft-]/.test(c5) ? 0.65 : columns(c5);
+}
+function pieces(text2) {
+  const out = [""];
+  let used = 0;
+  let wide = 0;
+  for (const c5 of text2) {
+    used += columns(c5);
+    wide += breadth(c5);
+    if (used > VIEW.width || wide > VIEW.width) {
+      out.push("");
+      used = columns(c5);
+      wide = breadth(c5);
     }
-    return out.map((l4, i6) => `${i6 === 0 ? "  | " : "  + "}${l4}`);
-  });
+    out[out.length - 1] += c5;
+  }
+  return out;
+}
+function valueLines(text2) {
+  return text2.split("\n").flatMap((line) => pieces(line.replaceAll("	", TAB)).map((l4, i6) => `${i6 === 0 ? "  | " : "  + "}${l4}`));
 }
 function permitView(r6, device) {
   const mcp2 = mcpTool(r6.tool);
@@ -146720,7 +146809,7 @@ function permitView(r6, device) {
     .../[^\t\n\x20-\x7e]/.test(r6.cwd + args.map(([k5, v]) => k5 + JSON.stringify(v)).join("")) ? ["It holds characters outside plain ASCII: a letter may not be the one it looks like."] : [],
     `Open until ${new Date(r6.expires).toTimeString().slice(0, 8)}. Approve once allows this one call and nothing after it.`
   ];
-  if (args.some(([name]) => name.length > VIEW.width) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
+  if (args.some(([name]) => pieces(name).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
   return { lines };
 }
 
@@ -146736,6 +146825,12 @@ async function pathsOf(call) {
   const input2 = JSON.parse(call.input);
   const named = ["file_path", "notebook_path", "path"].flatMap((k5) => typeof input2[k5] === "string" ? [input2[k5]] : []);
   return Promise.all([...named.map((p4) => resolved(resolve4(call.cwd, p4))), resolved(call.cwd)]);
+}
+async function climbing(call, home2) {
+  const words = strings(JSON.parse(call.input)).flatMap(({ text: text2 }) => text2.replace(/["']/g, "").split(/[\s=;&|<>()`,]+/).filter((w) => w.includes("..")));
+  if (words.length === 0) return [];
+  const bases = [.../* @__PURE__ */ new Set([call.cwd, await resolved(call.cwd)])];
+  return [...new Set(words.flatMap((w) => bases.map((base2) => resolve4(base2, w.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/, () => home2)))))];
 }
 async function spellings(dirs, home2, cwd) {
   const all = [...new Set((await Promise.all(dirs.map(async (d6) => [resolve4(d6), await resolved(resolve4(d6))]))).flat())];
@@ -146790,11 +146885,13 @@ var PermitAsker = class {
     const to = await approver(s3);
     if (input2 === void 0 || to === void 0 || input2.length > PERMIT_INPUT_MAX || call.cwd.length > PERMIT_CWD_MAX) return void 0;
     const exact = { tool: call.tool, input: input2, cwd: call.cwd };
-    if (permitRefusal(exact, await pathsOf(exact), await spellings(this.guarded.dirs, this.guarded.home, call.cwd)) !== void 0) return void 0;
     const at = this.now();
     const [session] = s3.address.split("@");
     const request2 = { mesh: s3.config.mesh, id: ulid3(at), asker: s3.device.id, session, sid: s3.sid, approver: to.id, ...exact, expires: at + this.openMs };
-    if ("cannot" in permitView(request2, s3.device.name) || this.open.size >= PERMIT_OPEN_MAX || signal2.aborted) return void 0;
+    if ("cannot" in permitView(request2, s3.device.name)) return void 0;
+    const paths = [...await pathsOf(exact), ...await climbing(exact, this.guarded.home)];
+    if (permitRefusal(exact, paths, await spellings(this.guarded.dirs, this.guarded.home, call.cwd)) !== void 0) return void 0;
+    if (this.open.size >= PERMIT_OPEN_MAX || signal2.aborted) return void 0;
     return this.wait(s3, `${APPROVALS_SESSION}@${to.name}`, request2, signal2);
   }
   async wait(s3, address, request2, signal2) {
@@ -147697,6 +147794,7 @@ function timer(ms) {
 }
 var PERMIT_QUEUE = { perAsker: 8, total: 32 };
 var PERMIT_READ_MS = 1500;
+var DECIDE_PAUSE_MS = 3e3;
 var PERMIT_PER_MINUTE = 30;
 var PERMIT_LATER = { after: 2, firstMs: 1e4, maxMs: 5 * 6e4 };
 var PASSPHRASE_BACKOFF = { firstMs: 2e3, maxMs: 5 * 6e4 };
@@ -147728,6 +147826,8 @@ var Signer = class {
   showing = false;
   /** A `decide` waits for the tool call that is shown: a second one is refused, never queued behind it. */
   decideNext = false;
+  /** When the last tool call's dialog closed (performance.now). */
+  callClosed = -Infinity;
   /** After a decline: when the next decision is taken, and how long the wait after another decline is. */
   declined = { until: 0, ms: 0 };
   /** After a wrong passphrase: when the next is taken, and how long the wait after another wrong one is. */
@@ -147862,12 +147962,12 @@ var Signer = class {
     if (desk2 === void 0) throw new AgentError("refused", "this signer takes no decisions on held messages");
     if (!(typeof desk2.confirm === "function")) throw new AgentError("refused", desk2.confirm.cannot);
     if (req.verdict === "resume" && req.peer === void 0) throw new AgentError("bad_request", "decide: a resume names its peer");
-    if (this.deciding) await this.nextTurn(gone);
-    const wait2 = this.declined.until - this.o.now();
-    if (wait2 > 0) this.wake();
-    if (wait2 > 0) throw new AgentError("refused", `you declined a decision in the signer just now: it takes the next one in ${Math.ceil(wait2 / 1e3)} s`);
-    this.deciding = true;
+    if (this.deciding || this.decideNext) await this.nextTurn(gone);
+    else this.deciding = true;
     try {
+      const wait2 = this.declined.until - this.o.now();
+      if (wait2 > 0) throw new AgentError("refused", `you declined a decision in the signer just now: it takes the next one in ${Math.ceil(wait2 / 1e3)} s`);
+      await this.afterCall(gone);
       if (req.verdict === "ci-allow" || req.verdict === "ci-remove") return await this.ciChange(req, desk2, gone);
       if (req.verdict === "passphrase-on" || req.verdict === "passphrase-off") return await this.setPassphrase(req.verdict === "passphrase-on", req.code, desk2, gone);
       if (req.verdict === "approver" || req.verdict === "asker") return await this.enrol(req, req.verdict, desk2, gone);
@@ -147918,7 +148018,7 @@ var Signer = class {
       on2 ? `From then on "Approve once" also asks for this device's passphrase, each time.` : 'From then on one click on "Approve once" is enough. Nothing asks for the passphrase after it.',
       "Type this device's passphrase to confirm."
     ];
-    const typed = await by.ask(lines, PASSPHRASE_MS, gone);
+    const typed = await by.ask(lines, PASSPHRASE_MS, gone, "setting");
     if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing changed");
     this.declined = typed === void 0 ? this.nextBackoff() : { until: 0, ms: 0 };
     if (typed === void 0) throw new AgentError("refused", "you declined it in the signer: nothing changed");
@@ -147958,14 +148058,18 @@ var Signer = class {
   async unproved(by, r6, name, gone) {
     const wait2 = this.wrong.until - this.o.now();
     if (wait2 > 0) return `NOT approved: a wrong passphrase was typed. "Approve once" works again in ${Math.ceil(wait2 / 1e3)} s; the other buttons work now.`;
-    const typed = await by.ask([`Passphrase of this device, to approve the one call you were just shown: ${sanitizeForDisplay(r6.tool)}, from ${r6.session}@${name}.`], r6.expires - this.o.now(), gone);
+    const typed = await by.ask([`Passphrase of this device, to approve the one call you were just shown: ${sanitizeForDisplay(r6.tool)}, from ${r6.session}@${name}.`], r6.expires - this.o.now(), gone, "call");
     if (typed === void 0) return "NOT approved: no passphrase was given.";
     const opened2 = await this.opens(typed);
     if (opened2 !== void 0) return void wipe(opened2);
     this.o.log({ at: this.o.now(), op: "permit", ok: false, code: "bad_passphrase", mesh: r6.mesh, peer: r6.asker, type: r6.tool });
     return "NOT approved: that was not this device's passphrase.";
   }
-  /** Waits for the tool call that is shown to end, ahead of those behind it: a flood of them never keeps the person from a decision of their own. */
+  /**
+   * Waits for the tool call that is shown to end, ahead of those behind it: a flood of them never
+   * keeps the person from a decision of their own. When it returns the turn is taken (`deciding`):
+   * taken only after an await, a waiting tool call would see nothing asked and show its own dialog.
+   */
   async nextTurn(gone) {
     if (!this.showing || this.decideNext) throw new AgentError("refused", "the signer is already asking you about another decision: answer that one first");
     this.decideNext = true;
@@ -147974,8 +148078,21 @@ var Signer = class {
     this.decideNext = false;
     if (gone?.aborted === true || this.locked) {
       this.wake();
-      throw this.locked ? new AgentError("locked", "the signer was locked meanwhile: nothing was decided") : new AgentError("refused", "the process that asked went away before its turn: nothing was signed");
+      throw this.leftOrLocked();
     }
+    this.deciding = true;
+  }
+  /** Lets some time pass since a tool call's dialog closed (DECIDE_PAUSE_MS). */
+  async afterCall(gone) {
+    const pause3 = this.callClosed + (this.o.pauseMs ?? DECIDE_PAUSE_MS) - performance.now();
+    if (pause3 <= 0) return;
+    const over = timer(pause3);
+    await Promise.race([over.promise, aborted2(gone)]);
+    over.clear();
+    if (gone?.aborted === true || this.locked) throw this.leftOrLocked();
+  }
+  leftOrLocked() {
+    return this.locked ? new AgentError("locked", "the signer was locked meanwhile: nothing was decided") : new AgentError("refused", "the process that asked went away before its turn: nothing was signed");
   }
   /** The waiting tool call whose turn it is: the first of a device that is not paused, once nothing else is asked. */
   next() {
@@ -148019,7 +148136,7 @@ var Signer = class {
       `device id ${id3}`,
       `mesh ${req.mesh}`
     ];
-    const signKey = await this.ask(desk2, lines, gone);
+    const signKey = await this.ask(desk2, lines, gone, "setting");
     return { approval: await this.signChoice(desk2, { mesh: req.mesh, role, on: true, peer: { id: id3, name: req.peer } }, signKey) };
   }
   /**
@@ -148041,6 +148158,7 @@ var Signer = class {
   /** Signs one line of `approvals.json`, later than every line about the same slot, whatever the clock says. */
   async signChoice(desk2, c5, signKey) {
     await this.choices(desk2, c5.mesh);
+    if (this.locked) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
     const slot = `${c5.mesh} ${slotOf(c5)}`;
     const at = Math.max(this.o.now(), (this.newest.get(slot)?.at ?? 0) + 1);
     const record2 = signApproval({ v: 1, device: this.file.id, ...c5, at, n: ulid3(at) }, signKey);
@@ -148106,9 +148224,9 @@ var Signer = class {
     if (r6.approver !== this.file.id) throw new AgentError("refused", "the request is for another device");
     if (r6.expires - this.o.now() > PERMIT_MAX_MS + SIGN_SKEW_MS) throw new AgentError("refused", "the request stays open for longer than an hour");
     if (this.asksPassphrase && permits.passphrase === void 0) throw new AgentError("refused", NO_PASSPHRASE_HERE);
-    const refusal3 = permitRefusal(r6);
-    if (refusal3 !== void 0) throw new AgentError("refused", `${refusal3}: it is answered at the asking device only`);
-    await this.permitted(desk2, permits, r6);
+    const view2 = permitView(r6, await this.permitted(desk2, permits, r6));
+    const refusal3 = "cannot" in view2 ? view2.cannot : permitRefusal(r6);
+    if ("cannot" in view2 || refusal3 !== void 0) throw new AgentError("refused", `${refusal3}: it is answered at the asking device only`);
     for (const [id3, until] of this.permitsSeen) if (until <= this.o.now()) this.permitsSeen.delete(id3);
     const key3 = `${r6.asker} ${r6.id}`;
     if (this.permitsSeen.has(key3)) throw new AgentError("refused", "you were already asked about this request");
@@ -148123,14 +148241,14 @@ var Signer = class {
         await Promise.race([this.turn.promise, left, ...over === void 0 ? [] : [over.promise]]);
         over?.clear();
       }
-      return await this.choose(desk2, permits, r6, entry, gone);
+      return await this.choose(desk2, permits, r6, view2.lines, entry, gone);
     } finally {
       this.waiting.splice(this.waiting.indexOf(r6), 1);
       this.wake();
     }
   }
   /** The turn of one waiting tool call: checked again, shown, and signed on a yes or a no. */
-  async choose(desk2, permits, r6, entry, gone) {
+  async choose(desk2, permits, r6, lines, entry, gone) {
     const left = () => {
       if (gone?.aborted === true) throw new AgentError("refused", "the request was closed before you answered: nothing was signed");
     };
@@ -148143,8 +148261,6 @@ var Signer = class {
     this.deciding = this.showing = true;
     try {
       const name = await this.permitted(desk2, permits, r6);
-      const view2 = permitView(r6, name);
-      if ("cannot" in view2) throw new AgentError("refused", `${view2.cannot}: it is answered at the asking device only`);
       const pace2 = this.pace(r6.asker);
       if (!pace2.shown.take()) throw new AgentError("refused", `that device asked more than ${PERMIT_PER_MINUTE} times in a minute: this one is answered there only`);
       let verdict;
@@ -148153,7 +148269,7 @@ var Signer = class {
       const after = by === void 0 ? [] : ['"Approve once" then asks for the passphrase of this device.'];
       for (; ; ) {
         const shown3 = performance.now();
-        verdict = await permits.choose([...view2.lines, ...after, ...again], r6.expires - this.o.now(), gone);
+        verdict = await permits.choose([...lines, ...after, ...again], r6.expires - this.o.now(), gone);
         left();
         if (verdict !== "later" && performance.now() - shown3 < (this.o.readMs ?? PERMIT_READ_MS)) {
           again = ["Your answer came before this could be read, so it is asked again."];
@@ -148177,6 +148293,7 @@ var Signer = class {
       const body2 = permitDecisionBody(r6, verdict, at);
       return { verdict, decision: { ...body2, sig: b64u.encode(edSign4(null, Buffer.concat([Buffer.from("wim/1 permit\n", "utf8"), canonBytes(body2)]), signKey)) } };
     } finally {
+      this.callClosed = performance.now();
       this.deciding = this.showing = false;
     }
   }
@@ -148184,8 +148301,8 @@ var Signer = class {
    * Asks the person, then hands back the key to sign with: throws when they declined (the next ask
    * then waits a while), when the asker went away, or when the signer was locked meanwhile.
    */
-  async ask(desk2, lines, gone) {
-    const yes4 = await desk2.confirm(lines, gone);
+  async ask(desk2, lines, gone, what) {
+    const yes4 = await desk2.confirm(lines, gone, what);
     if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
     this.declined = yes4 ? { until: 0, ms: 0 } : this.nextBackoff();
     if (!yes4) throw new AgentError("refused", "you declined it in the signer: nothing changed");
@@ -148626,23 +148743,26 @@ function psQuote(s3) {
 function psEncoded(script) {
   return Buffer.from(script, "utf16le").toString("base64");
 }
-function guiPrompts(platform2, text2) {
+function guiPrompts(platform2, text2, title = GUI_TITLE) {
   if (platform2 === "darwin") {
-    const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${GUI_TITLE}" buttons {"Cancel", "OK"} default button "OK"`;
+    const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${title}" buttons {"Cancel", "OK"} default button "OK"`;
     return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", "activate", "-e", dialog, "-e", "text returned of result", "-e", "end run", text2] }];
   }
   if (platform2 === "win32") {
+    const message4 = title === GUI_TITLE ? text2 : `${title}
+
+${text2}`;
     const script = [
       "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
-      `$c = Get-Credential -UserName ${psQuote(GUI_TITLE)} -Message ${psQuote(text2)}`,
+      `$c = Get-Credential -UserName ${psQuote(GUI_TITLE)} -Message ${psQuote(message4)}`,
       "if ($null -eq $c) { exit 1 }",
       "[Console]::Out.Write($c.GetNetworkCredential().Password)"
     ].join("; ");
     return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
   }
   return [
-    { cmd: dialogProgram("zenity"), args: ["--entry", "--hide-text", `--title=${GUI_TITLE}`, `--text=${text2}`] },
-    { cmd: dialogProgram("kdialog"), args: ["--title", GUI_TITLE, "--password", text2] }
+    { cmd: dialogProgram("zenity"), args: ["--entry", "--hide-text", `--title=${title}`, `--text=${text2}`] },
+    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--password", text2] }
   ];
 }
 async function askGui(platform2, run2, text2, trust) {
@@ -148665,33 +148785,30 @@ function answered(r6, cmd, last) {
   return { failed: `${cmd}: ${r6.stderr.trim().slice(0, 300)}` };
 }
 var CONFIRM_SECONDS = 300;
-function kdialogText(text2) {
-  return text2.replace(/</g, "(").replace(/>/g, ")").replace(/&/g, "+");
-}
-function kdialogRich(text2) {
-  const html = text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "&#92;").replace(/\t/g, "        ").replace(/ /g, "&nbsp;");
+function kdialogRich(text2, wraps = false) {
+  const html = text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "&#92;").replace(/\t/g, "        ").replace(wraps ? / (?= )|^ /gm : / /g, "&nbsp;");
   return `<qt>${html.replace(/\n/g, "<br>")}</qt>`;
 }
-function confirmPrompts(platform2, text2) {
+function confirmPrompts(platform2, text2, title = GUI_TITLE) {
   if (platform2 === "darwin") {
-    const dialog = `display dialog (item 1 of argv) with title "${GUI_TITLE}" buttons {"Cancel", "Sign"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
+    const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "Sign"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
     return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", dialog, "-e", "if gave up of result then error number -128", "-e", "end run", text2] }];
   }
   if (platform2 === "win32") {
     const script = [
       "Add-Type -AssemblyName System.Windows.Forms",
-      `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text2)}, ${psQuote(GUI_TITLE)}, 'YesNo', 'Warning', 'Button2')`,
+      `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text2)}, ${psQuote(title)}, 'YesNo', 'Warning', 'Button2')`,
       "if ($r -eq 'Yes') { exit 0 } else { exit 1 }"
     ].join("; ");
     return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
   }
   return [
-    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, "--ok-label=Sign", "--cancel-label=Cancel", `--title=${GUI_TITLE}`, `--text=${text2}`] },
-    { cmd: dialogProgram("kdialog"), args: ["--title", GUI_TITLE, "--yesno", kdialogText(text2)] }
+    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, "--ok-label=Sign", "--cancel-label=Cancel", `--title=${title}`, `--text=${text2}`] },
+    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--yesno", kdialogRich(text2, true)] }
   ];
 }
-async function confirmGui(platform2, run2, lines, trust, signal2) {
-  const prompts = confirmPrompts(platform2, lines.join("\n"));
+async function confirmGui(platform2, run2, lines, trust, signal2, title) {
+  const prompts = confirmPrompts(platform2, lines.join("\n"), title);
   let failure4;
   for (const p4 of prompts) {
     if (!await trusted(trust, p4.cmd)) continue;
@@ -148707,6 +148824,8 @@ async function confirmGui(platform2, run2, lines, trust, signal2) {
   );
 }
 var PERMIT_TITLE = "worldinmotion: approve a tool call?";
+var PERMIT_PASSPHRASE_TITLE = "worldinmotion: passphrase for the tool call you approved";
+var SETTING_TITLE = "worldinmotion: CHANGE A SETTING, this is not a tool call";
 var APPROVE = "Approve once";
 var REJECT = "Reject";
 var NOT_NOW = "Not now";
@@ -148759,9 +148878,9 @@ async function chooseGui(platform2, run2, lines, ms, trust, signal2) {
   }
   throw new SetupError(`the signer could not show its dialog: ${failure4}`);
 }
-async function passphraseGui(platform2, run2, lines, ms, trust, signal2) {
+async function passphraseGui(platform2, run2, lines, ms, trust, signal2, title) {
   let failure4 = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
-  for (const p4 of guiPrompts(platform2, lines.join("\n"))) {
+  for (const p4 of guiPrompts(platform2, lines.join("\n"), title)) {
     if (!await trusted(trust, p4.cmd)) continue;
     const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: ms, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
     if (r6 === void 0) continue;
@@ -149154,7 +149273,9 @@ async function runSigner(ctx, passphrase2, ready) {
   }
   const { root: root5, env: env4 } = ctx.home;
   const log3 = new AgentLog(agentLogPath(root5));
-  const signer = new Signer({ file: file2, unlocked, now: ctx.io.now, pid: ctx.io.pid, log: (e6) => log3.write(e6), desk: desk(ctx) });
+  const mine3 = desk(ctx, file2.id);
+  const signer = new Signer({ file: file2, unlocked, now: ctx.io.now, pid: ctx.io.pid, log: (e6) => log3.write(e6), desk: mine3 });
+  void Promise.allSettled([(async () => Promise.allSettled((await ctx.home.meshIds()).map((mesh) => mine3.device(mesh, file2.name))))()]);
   let bound2;
   try {
     await ensureDir(agentDir(root5));
@@ -149190,23 +149311,25 @@ async function runSigner(ctx, passphrase2, ready) {
   await log3.flushed();
   return 0;
 }
-function desk(ctx) {
+function desk(ctx, id3) {
   const fsEnv = { platform: ctx.io.platform, pid: ctx.io.pid };
   const read = async (mesh, ids) => {
     const rows = await listAllHeld(new MeshFiles(ctx.home.meshDir(mesh), fsEnv), fsEnv);
     return rows.filter((r6) => ids.includes(r6.id)).map(({ sid: _sid, session, ...item }) => ({ item, session }));
   };
   const rules = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).ciRulesPath);
-  const device = async (mesh, name) => {
-    const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => void 0);
-    return book?.current.devices.find((d6) => d6.name === name)?.id;
+  const rosters = new VerifiedRosters((mesh) => new MeshFiles(ctx.home.meshDir(mesh), fsEnv), id3);
+  const devices2 = async (mesh) => {
+    try {
+      return (await rosters.current(mesh)).devices;
+    } catch (error64) {
+      throw new AgentError("refused", `this computer's copy of the mesh's roster cannot be trusted (${sanitizeForDisplay(error64.message)}): nothing was signed`);
+    }
   };
+  const device = async (mesh, name) => (await devices2(mesh)).find((d6) => d6.name === name)?.id;
   const approvals = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).approvalsPath);
   const permits = {
-    member: async (mesh, id3) => {
-      const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => void 0);
-      return book?.current.devices.find((d6) => d6.id === id3)?.name;
-    }
+    member: async (mesh, id4) => (await devices2(mesh)).find((d6) => d6.id === id4)?.name
   };
   const save = async (next, was) => {
     const now = await ctx.home.readKeyFile();
@@ -149271,8 +149394,9 @@ function desk(ctx) {
         },
         ...secret === void 0 ? {} : {
           passphrase: {
-            ask: async (lines, ms, gone) => {
-              const text2 = await typed([...lines, "What you type is not shown."], "Passphrase: ", ms, gone, secret);
+            ask: async (lines, ms, gone, what) => {
+              const setting = what === "setting";
+              const text2 = await typed([...setting ? [SETTING_TITLE] : [], ...lines, "What you type is not shown."], setting ? "Passphrase, to change the setting: " : "Passphrase: ", ms, gone, secret);
               if (text2 === void 0) ctx.io.out("The request was closed, or its time ran out: nothing was approved or changed.");
               return text2;
             },
@@ -149289,9 +149413,9 @@ function desk(ctx) {
     rules,
     device,
     approvals,
-    confirm: async (lines, gone) => {
+    confirm: async (lines, gone, what) => {
       await guard(false);
-      return confirmGui(p4.platform, p4.run, lines, p4.trust, gone);
+      return confirmGui(p4.platform, p4.run, lines, p4.trust, gone, what === "setting" ? SETTING_TITLE : void 0);
     },
     permits: {
       ...permits,
@@ -149300,9 +149424,9 @@ function desk(ctx) {
         return chooseGui(p4.platform, p4.run, lines, ms, p4.trust, gone);
       },
       passphrase: {
-        ask: async (lines, ms, gone) => {
+        ask: async (lines, ms, gone, what) => {
           await guard(false);
-          return passphraseGui(p4.platform, p4.run, lines, ms, p4.trust, gone);
+          return passphraseGui(p4.platform, p4.run, lines, ms, p4.trust, gone, what === "setting" ? SETTING_TITLE : PERMIT_PASSPHRASE_TITLE);
         },
         save
       }
@@ -149769,12 +149893,15 @@ async function serve2(c5) {
   if (ended3 !== void 0) throw new SetupError(ended3);
   return 0;
 }
+var ASKS = { perMinute: 60, open: 16 };
 var ApprovalsServer = class {
   s;
   m;
   io;
   /** Each request at the signer now, by its device and id: what its asker closes is aborted there. */
   open = /* @__PURE__ */ new Map();
+  /** How many requests each device may still send (ASKS), and whether it was said that one is not accepted. */
+  asks = /* @__PURE__ */ new Map();
   constructor(s3, m5, io) {
     this.s = s3;
     this.m = m5;
@@ -149785,6 +149912,9 @@ var ApprovalsServer = class {
     if (p4.permit.state === "closed") return this.open.get(`${p4.from.device} ${p4.reply_to}`)?.stop.abort();
     const key3 = `${p4.from.device} ${p4.id}`;
     if (p4.permit.state !== "ask" || p4.permit.expires <= this.io.now() || this.open.has(key3)) return;
+    const asks = this.asks.get(p4.from.device) ?? { left: new TokenBucket(ASKS.perMinute / 60, ASKS.perMinute, this.io.now), told: false };
+    this.asks.set(p4.from.device, asks);
+    if (!asks.left.take() || [...this.open.keys()].filter((k5) => k5.startsWith(`${p4.from.device} `)).length >= ASKS.open) return;
     const { state: _state, ...call } = p4.permit;
     const request2 = { mesh: this.m.owner.mesh, id: p4.id, asker: p4.from.device, session: p4.from.session, sid: p4.from.sid, approver: this.m.owner.device, ...call };
     const stop = new AbortController();
@@ -149794,12 +149924,23 @@ var ApprovalsServer = class {
   async put(request2, from, stop) {
     let decision;
     try {
-      decision = await requestPermit(this.m.signer, request2, request2.expires - this.io.now(), stop);
+      if (await this.accepted(request2.asker, from)) decision = await requestPermit(this.m.signer, request2, request2.expires - this.io.now(), stop);
     } catch (error64) {
       if (!stop.aborted) this.io.err(`wim: a request of ${from} was not answered: ${error64.message}`);
     }
     if (stop.aborted) return;
     await this.s.permit(from, decision === void 0 ? { state: "closed" } : { state: "answer", decision }, { reply_to: request2.id }).catch((error64) => this.io.err(`wim: the answer to ${from} was not sent: ${error64.message}`));
+  }
+  /**
+   * Whether the person accepted the device, as the file says: read here first, so any other device
+   * costs the signer nothing, and one line in the log. The signer checks it again, and only that counts.
+   */
+  async accepted(asker, from) {
+    if (askersOf(approvalsIn(await readText(this.m.path), this.m.owner)).some((r6) => r6.peer.id === asker)) return true;
+    const asks = this.asks.get(asker);
+    if (!asks.told) this.io.err(`wim: a request of ${from} was not answered: you have not accepted tool calls from that device here (\`wim approvals accept\`). Said once for each device.`);
+    asks.told = true;
+    return false;
   }
   /** Takes every open question away. */
   async stop() {
