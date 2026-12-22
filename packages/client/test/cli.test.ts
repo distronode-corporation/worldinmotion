@@ -6,9 +6,9 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import { main, OWN_QUESTION, parseArgs, parseDuration, toName, USAGE } from "../src/cli.ts";
+import { type CliIO, main, OWN_QUESTION, parseArgs, parseDuration, toName, USAGE } from "../src/cli.ts";
 import { MeshSession } from "../src/client.ts";
-import { framedText, inviteCodeOf, makeMesh, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
+import { framedText, inviteCodeOf, makeMesh, openSession, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -297,6 +297,56 @@ describe("using a mesh", () => {
     await sleep(50);
     bare.stop.abort();
     expect(await s2).toBe(0);
+  });
+
+  it("ends the session of a finished print-mode run that holds nothing, and keeps any other offline (#393)", async () => {
+    const { a, b, relay } = await twoHomes();
+    /** One `wim mcp` run from start to the agent closing its stdin; `during` acts while it is up. */
+    const served = async (io: Partial<CliIO>, env: Record<string, string>, name: string, during?: () => Promise<void>): Promise<void> => {
+      const stdin = new PassThrough();
+      const t = term(a.env["WIM_HOME"]!, relay, { stdin, stdout: new PassThrough(), cwd: "/work/job", ...io });
+      const serving = main(["mcp"], { ...t.env, ...env }, t.io);
+      await until(async () => (await listed()).includes(`${name}@one`), 5000, `${name} to be listed`);
+      await during?.();
+      stdin.end();
+      expect(await serving).toBe(0);
+    };
+    const listed = async (): Promise<string> => {
+      const t = term(b.env["WIM_HOME"]!, relay);
+      expect(await run(t, "peers", "--all")).toBe(0);
+      return t.out.join("\n");
+    };
+    const oneShotAbove = async () => true;
+    await served({ oneShotAbove }, {}, "job");
+    expect(await listed()).not.toContain("job@one");
+    // A name the person chose, a session key, and a run whose agent cannot be read keep theirs.
+    await served({ oneShotAbove }, { WIM_NAME: "chosen" }, "chosen");
+    await served({ oneShotAbove }, { WIM_NAME: "keyed", WIM_SESSION_KEY: "k1" }, "keyed");
+    await served({ oneShotAbove: () => Promise.reject(new Error("no ps")) }, {}, "job");
+    let peers = await listed();
+    for (const name of ["chosen", "keyed", "job"]) expect(peers).toContain(`${name}@one`);
+    // It takes back the offline `job`, which it did not make, so that one stays too.
+    await served({ oneShotAbove }, {}, "job");
+    expect(await listed()).toContain("job@one");
+    // A message nobody read keeps the session: it is not gone with the run.
+    await served({ oneShotAbove, cwd: "/work/other" }, {}, "other", async () => {
+      expect(await run(term(b.env["WIM_HOME"]!, relay), "send", "other@one", "read me")).toBe(0);
+    });
+    peers = await listed();
+    expect(peers).toContain("other@one");
+  }, 30_000);
+
+  it("lets a run's session end after a send, but not in a room (#393)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const s = await openSession(devices[0]!, mesh, relay, { name: "job" });
+    cleanup.push(() => s.stop());
+    await openSession(devices[1]!, mesh, relay, { name: "peer" }).then((p) => cleanup.push(() => p.stop()));
+    await s.send("peer@two", "done");
+    // What it sent keeps a session another one replaces, not one whose run is over.
+    expect([await s.doneWithRun(), await s.holdsNothing()]).toEqual([true, false]);
+    await s.joinRoom("#ci");
+    expect(await s.doneWithRun()).toBe(false);
   });
 
   it("takes the agent kind from --kind over WIM_KIND, and refuses a kind that is not a name", async () => {

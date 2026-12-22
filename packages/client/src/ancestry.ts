@@ -168,6 +168,53 @@ export async function agentAncestor(d: AncestryDeps, levels = 32): Promise<strin
   return undefined;
 }
 
+// ---- a print-mode run above `wim mcp` (docs/peers.md, one-shot runs) ----
+
+/** What an agent's command line says when it runs one prompt and exits, by its program's name. */
+const ONE_SHOT: Readonly<Record<string, (word: string) => boolean>> = {
+  claude: (w) => w === "-p" || w === "--print",
+  agy: (w) => /^(-p|--print|--prompt)$/.test(w),
+  antigravity: (w) => /^(-p|--print|--prompt)$/.test(w),
+  codex: (w) => w === "exec" || w === "e",
+};
+/** Words that take up an earlier conversation, or name one to take up later: such a run is not one-shot. */
+const RESUMES = /^(-c|--continue|-r|--resume|resume|--session-id|--conversation)(=|$)/;
+/** How far above `wim mcp` its agent may be: a launcher (npx, a shell) can stand between. */
+const ONE_SHOT_LEVELS = 4;
+
+/**
+ * Whether an agent's command line is one print-mode run (`claude -p`, `agy -p`, `codex exec`), or
+ * undefined when it is no agent's. Read up to the prompt only: `ps` on macOS gives one string, so
+ * a word of the prompt would read as an option. A word after an option may be its value; the next
+ * one, or a first word that is no option, starts the prompt.
+ */
+export function oneShotLine(argv: readonly string[]): boolean | undefined {
+  const at = argv.slice(0, 2).findIndex((w) => Object.hasOwn(ONE_SHOT, programName(w)));
+  if (at < 0) return undefined;
+  const says = ONE_SHOT[programName(argv[at]!)]!;
+  let one = false;
+  let value = false;
+  for (const word of argv.slice(at + 1)) {
+    if (RESUMES.test(word)) return false;
+    if (says(word)) one = true;
+    else if (!word.startsWith("-") && !value) break;
+    value = word.startsWith("-") && !says(word);
+  }
+  return one;
+}
+
+/**
+ * Whether the nearest agent above this process was started for one print-mode run. False when none
+ * is found close by, and where command lines cannot be read (Windows).
+ */
+export async function oneShotAbove(d: AncestryDeps): Promise<boolean> {
+  for (const a of await ancestry(d, ONE_SHOT_LEVELS)) {
+    const one = oneShotLine((await processFacts(d, a.pid))?.argv ?? []);
+    if (one !== undefined) return one;
+  }
+  return false;
+}
+
 /**
  * Whether standard input is this process's controlling terminal (Linux: `tty_nr` of
  * `/proc/self/stat` against the device of fd 0); undefined when it is, or elsewhere, why not.

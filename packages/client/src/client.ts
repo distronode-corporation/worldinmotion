@@ -765,6 +765,8 @@ export class MeshSession extends EventEmitter {
   private strandedNoticing: Promise<void> = Promise.resolve();
   /** Whether this session was taken over by the same-project rule; its inherited leases are told once (checkLeases). */
   private projectTaken = false;
+  /** Whether this process made the session, rather than taking an earlier one back. */
+  private made = false;
   /** The lease check of the last `ready` (checkLeases), which `stop` waits for. */
   private leaseChecking: Promise<void> = Promise.resolve();
   /**
@@ -842,6 +844,7 @@ export class MeshSession extends EventEmitter {
     }
     const project = state === undefined ? await MeshSession.sameProject(o) : undefined;
     state ??= project?.state;
+    const made = state === undefined;
     state ??= newSessionState(o.name, o.kind);
     if (o.cwd !== undefined) state = { ...state, cwd: o.cwd };
     const files = new SessionFiles(o.mesh, state.sid, o.env);
@@ -857,6 +860,7 @@ export class MeshSession extends EventEmitter {
     if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
     const session = new MeshSession(o, files, state);
     session.takenOver = claimed !== undefined;
+    session.made = made;
     // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
     session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
     session.resumedFrom = project?.renamedFrom;
@@ -1012,8 +1016,20 @@ export class MeshSession extends EventEmitter {
    * for good when another takes over its process (the `rename` tool's claim, the `hello` op).
    */
   async holdsNothing(): Promise<boolean> {
-    const st = this.state;
-    if (st.seq > 0 || st.rooms.length > 0 || this.heldLeases().length > 0) return false;
+    return this.state.seq === 0 && (await this.nothingWaits());
+  }
+
+  /**
+   * Whether this session may end for good with the print-mode run it was opened for: this process
+   * made it (it took none over), and nothing waits in it. What it sent does not keep it, as it does
+   * in `holdsNothing`: no later process takes such a run up, so an answer would wait for nobody.
+   */
+  async doneWithRun(): Promise<boolean> {
+    return this.made && (await this.nothingWaits());
+  }
+
+  private async nothingWaits(): Promise<boolean> {
+    if (this.state.rooms.length > 0 || this.heldLeases().length > 0) return false;
     // Notices are this client's own lines (a `name-N`, say): nothing a peer sent.
     const unread = (await this.spool.unread()).filter((i) => i.kind !== "notice");
     return unread.length + (await this.held.list()).length === 0;

@@ -4,7 +4,7 @@
 
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { agentAncestor, ancestry, controllingTerminal, parseChain, POINTER_LEVELS, processFacts, procStat, psTable, realAncestryDeps, realSignerChecks, sameProcess, type AncestryDeps } from "../src/ancestry.ts";
+import { agentAncestor, ancestry, controllingTerminal, oneShotAbove, oneShotLine, parseChain, POINTER_LEVELS, processFacts, procStat, psTable, realAncestryDeps, realSignerChecks, sameProcess, type AncestryDeps } from "../src/ancestry.ts";
 import { processIo, type Proc } from "../src/io.ts";
 
 /** `/proc/<pid>/stat` for a process: the name in parentheses, then the fields, starttime 22nd. */
@@ -99,6 +99,7 @@ describe("ancestry", () => {
     const proc = { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), platform: "win32", pid: 7, ppid: 50, cwd: () => "/", once: () => undefined, on: () => undefined } as unknown as Proc;
     const io = processIo(proc, { homedir: () => "/h", hostname: () => "h", kill: () => undefined, wim: () => [] });
     expect(await io.ancestry!(3)).toEqual([{ pid: 50, start: "" }]);
+    expect(await io.oneShotAbove!()).toBe(false);
   });
 
   it("compares processes by pid and start time, and reads a chain back strictly", () => {
@@ -132,6 +133,26 @@ function procs(table: Record<number, { ppid: number; argv?: string[]; env?: stri
     },
   };
 }
+
+describe("a print-mode run above wim mcp (#393)", () => {
+  it("is told from its command line, up to the prompt", () => {
+    const yes = ["claude -p hi", "claude --print", "/usr/bin/claude --model opus -p hi", "node /opt/claude -p hi there -c", "agy -p hi", "agy --prompt hi", "antigravity --print", "codex exec hi", "node /opt/codex.js -m gpt e hi", "codex exec --json hi"];
+    const no = ["claude", "claude hi", "claude run mkdir -p x", "claude --model opus run mkdir -p x", "claude -c -p hi", "claude -p --resume abc hi", "claude -p --session-id=1 hi", "claude --prompt hi", "agy", "agy -p --conversation 1 hi", "codex", "codex exec resume 1", "codex fix exec"];
+    for (const line of yes) expect(oneShotLine(line.split(" ")), line).toBe(true);
+    // The last word of `there -c` above is the prompt's; before the prompt it is an option.
+    for (const line of no) expect(oneShotLine(line.split(" ")), line).toBe(false);
+    for (const line of ["", "bash -c claude", "python agent.py -p x", "constructor -p"]) expect(oneShotLine(line.split(" ").filter((w) => w !== "")), line).toBeUndefined();
+  });
+
+  it("is the nearest agent's, through a launcher, and none where no command line can be read", async () => {
+    const npx = { ppid: 8, argv: ["npm", "exec", "worldinmotion"] };
+    expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: npx, 8: { ppid: 7, argv: ["claude", "-p", "hi"] }, 7: { ppid: 0 } }))).toBe(true);
+    // An interactive agent inside a print-mode one's shell is interactive.
+    expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: ["claude"] }, 8: { ppid: 7, argv: ["claude", "-p", "hi"] }, 7: { ppid: 0 } }))).toBe(false);
+    expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: { ppid: 0 } }))).toBe(false);
+    expect(await oneShotAbove({ ...procs({}), platform: "win32" })).toBe(false);
+  });
+});
 
 describe("an agent above the signer", () => {
   it("is one started with an agent's variables, or running an agent's program, anywhere up the chain", async () => {

@@ -499,13 +499,19 @@ export class WimMcp {
     await s.markPushed(item.id);
   }
 
-  /** Stops the session (with `ended`, it tells the relay the session is gone) and the server. */
-  async close(opts: { ended?: boolean } = {}): Promise<void> {
+  /**
+   * Stops the session (with `ended`, it tells the relay the session is gone) and the server. With
+   * `oneShot`, the agent's one print-mode run is over: a session made for it that nothing waits in
+   * is gone too, unless it has the name the person `chose` for it.
+   */
+  async close(opts: { ended?: boolean; oneShot?: { chose: string | undefined } } = {}): Promise<void> {
     clearInterval(this.retryTimer);
     this.retry = undefined;
     if (this.pending !== undefined) await tryRemove(this.pending.file, LOCAL_FS);
     if (this.session !== undefined) await removePointer(this.session.files.dir, this.session.files.env);
-    await this.session?.stop(opts);
+    const s = this.session;
+    const done = opts.oneShot !== undefined && s !== undefined && s.address.split("@")[0] !== opts.oneShot.chose && (await s.doneWithRun());
+    await s?.stop({ ended: opts.ended === true || done });
     await this.server.close();
   }
 

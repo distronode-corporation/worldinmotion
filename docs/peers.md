@@ -519,7 +519,13 @@ and when its parent process goes away. Messages sent meanwhile queue for 24 hour
 restarted with the same `WIM_SESSION_KEY` (or, in Claude Code, a resumed conversation) gets them
 under the same name. See docs/design.md, "Taking a session back".
 
-- **One-shot runs appear offline when they finish.** Without `WIM_NAME`, MCP uses the basename of
+- **A print-mode run ends its session when it finishes.** After `claude -p`, `agy -p` or `codex
+  exec`, wim tells the relay the session is gone, so no card or name stays behind. It does so only
+  for a session that run made (not one it resumed or took over) with no unread or held message,
+  room or lease, and never for the name in `WIM_NAME` or with a `WIM_SESSION_KEY`. An answer to
+  something such a run sent is refused as `ended`: have the run wait for it (`ask`). Not on
+  Windows, where a parent's command line cannot be read.
+- **Any other finished session appears offline.** Without `WIM_NAME`, MCP uses the basename of
   its working directory, which can produce a name such as `tmp@host`. The relay keeps an offline
   session for 24 hours from when it went offline, and for as long as its queue is not empty after
   that; it does not start a new 24 hours when the queue empties (SPEC.md, section 7). Use an

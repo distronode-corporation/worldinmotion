@@ -13,7 +13,7 @@ import { realToolTrust, runProgram } from "./autostart.ts";
 import { execRunner } from "./setup.ts";
 import { inheritRelaunch } from "./npxsetup.ts";
 import type { CliIO } from "./cli.ts";
-import { ancestry, realAncestryDeps, realSignerChecks } from "./ancestry.ts";
+import { ancestry, oneShotAbove, realAncestryDeps, realSignerChecks } from "./ancestry.ts";
 import { pidAlive } from "./platform.ts";
 
 /**
@@ -121,6 +121,7 @@ export function processIo(
     // Orphaned children are re-parented, so a changed ppid means the parent died.
     parentGone: () => proc.ppid !== parent || !pidAlive(parent, machine.kill),
     ancestry: (levels) => ancestry({ ...realAncestryDeps(proc.platform), pid: proc.pid, ppid: proc.ppid }, levels),
+    oneShotAbove: () => oneShotAbove({ ...realAncestryDeps(proc.platform), pid: proc.pid, ppid: proc.ppid }),
     signerChecks: realSignerChecks({ ...realAncestryDeps(proc.platform), pid: proc.pid, ppid: proc.ppid }, () => fstatSync(0).rdev),
   };
 }
