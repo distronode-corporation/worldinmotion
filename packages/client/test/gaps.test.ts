@@ -325,8 +325,9 @@ describe("mcp edges", () => {
     relay.dropAll();
     const down = await call("peers");
     expect(down.isError).toBe(true);
+    expect(down.content[0]!.text).toBe("This session is me@one.");
     // The close reason is the relay's text, so the model reads it labelled as such.
-    expect(down.content[0]!.text).toBe('the relay closed the connection (1006); relay said (not the person): "dropped"');
+    expect(down.content[1]!.text).toBe('the relay closed the connection (1006); relay said (not the person): "dropped"');
   }, 20_000);
 });
 

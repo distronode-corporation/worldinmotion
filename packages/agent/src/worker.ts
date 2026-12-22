@@ -98,6 +98,8 @@ export class Worker {
   private readonly derivedFrom: ReadonlySet<string>;
   private running = false;
   private stopped = false;
+  /** Settled once the task whose turn came last has a running job or its answer. */
+  private starting: Promise<void> = Promise.resolve();
   /** Tasks waiting for the running job, oldest first: at most one per allowed device. */
   private readonly queue: Waiting[] = [];
   private readonly inflight = new Set<Promise<void>>();
@@ -142,6 +144,8 @@ export class Worker {
         return this.reply(item, STOPPING, "declined");
       }),
     );
+    // One whose turn had come but whose job had not started is told the same (runOne).
+    await this.starting;
   }
 
   private refused(item: WorkerItem, why: Refusal): void {
@@ -224,18 +228,21 @@ export class Worker {
     }
     // A job that ends hands its claim straight to the next waiting task, so none can overtake it.
     this.running = true;
+    let begun!: () => void;
+    this.starting = new Promise((resolve) => (begun = resolve));
     try {
       // Trust taken away while it waited: as silent as a message from an untrusted device.
       if (waits && c.senders.requireTrusted && !(await this.o.io.trusted(item.device))) return this.refused(item, "untrusted");
-      await this.runOne(item, profile, text);
+      await this.runOne(item, profile, text, begun);
     } finally {
+      begun();
       const next = this.queue.shift();
       if (next === undefined) this.running = false;
       else next.go(true);
     }
   }
 
-  private async runOne(item: WorkerItem, profile: string, text: string): Promise<void> {
+  private async runOne(item: WorkerItem, profile: string, text: string, begun: () => void): Promise<void> {
     const c = this.o.config;
     let timeoutMs = c.runner.timeoutSeconds * 1000;
     if (item.kind === "task" && item.deadline !== undefined) {
@@ -250,6 +257,12 @@ export class Worker {
       this.refused(item, "daily");
       return this.reply(item, DAILY_CAP, "declined");
     }
+    // Stopped while the trust or the allowance was looked up: nothing is awaited from here to the start.
+    if (this.stopped) {
+      await this.o.ledger.giveBack().catch((err: unknown) => this.o.log(`worker: allowance of ${item.id} not given back: ${(err as Error).message}`));
+      this.refused(item, "stopping");
+      return this.reply(item, STOPPING, "declined");
+    }
 
     const spec: RunnerSpec = {
       command: c.runner.command,
@@ -262,6 +275,7 @@ export class Worker {
     const started = this.o.now();
     this.o.log(`worker: job ${item.id} start from device ${item.device} profile ${profile === "" ? "-" : profile}`);
     this.o.io.started(item);
+    begun();
     const run = this.o.run ?? runJob;
     const out = await run(spec, req, {
       ...this.o.runDeps,

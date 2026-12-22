@@ -752,12 +752,19 @@ describe("wim hook: presence from hooks", () => {
     await hookAnswer(opts(root, "codex", await startPayload("codex"), { event: "start" }));
     expect(await releaseMark(files, asked, 5, FS)).toBe(false);
     expect(await presence(dir)).toBe("busy-mesh");
-    // One that cannot be written again still marks the turn.
+    // One that cannot be written again still marks the turn, and is no more the UI's to take back.
+    const stale = await markMeshTurn(files, FS);
     const rename = fsOps.rename;
     fsOps.rename = () => Promise.reject(new Error("no space"));
     const kept = await hookAnswer(opts(root, "codex", await startPayload("codex"), { event: "start" })).finally(() => (fsOps.rename = rename));
     expect(kept.why).toBe("a mesh turn runs: busy-mesh kept");
+    expect(await releaseMark(files, stale, 5, FS)).toBe(false);
     expect(await presence(dir)).toBe("busy-mesh");
+    // Nor does a start fail when it cannot even be stamped.
+    const utimes = fsOps.utimes;
+    fsOps.rename = fsOps.utimes = () => Promise.reject(new Error("read only"));
+    const still = await hookAnswer(opts(root, "codex", await startPayload("codex"), { event: "start" })).finally(() => Object.assign(fsOps, { rename, utimes }));
+    expect(still.why).toBe("a mesh turn runs: busy-mesh kept");
     // The continuation's stop ends the mesh turn; the next start is the person's.
     expect((await hookAnswer(opts(root, "codex", JSON.stringify({ ...DOCUMENTED.codex, stop_hook_active: true })))).why).toBe("this stop already follows a continuation");
     expect(await presence(dir)).toMatch(MARK);

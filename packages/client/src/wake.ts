@@ -11,7 +11,7 @@
 import { b64u, sha256, ulid, utf8 } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { fsOps, readJson, readText, whileBusy, withLock, writeAtomic, writeId, writeJson, writeNew, type FsEnv } from "./fsx.ts";
+import { fsOps, overwrite, readJson, readText, withLock, writeAtomic, writeId, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshConfig, MeshFiles } from "./mesh.ts";
 import { readPauses } from "./pauses.ts";
 import { isTrusted } from "./render.ts";
@@ -170,25 +170,22 @@ export async function markMeshTurn(files: SessionFiles, env: FsEnv): Promise<str
 }
 
 /**
+ * Makes the mesh-turn mark that stands a running turn's own, so no `releaseMark` takes it back. One
+ * that cannot be written again (a full disk) is stamped instead, and stands either way.
+ */
+export async function keepMeshTurn(files: SessionFiles, env: FsEnv): Promise<void> {
+  await markMeshTurn(files, env)
+    .catch(() => fsOps.utimes(files.presencePath, new Date()))
+    .catch(() => undefined);
+}
+
+/**
  * Takes back the mark `markMeshTurn` returned `id` for, when its turn never started: the session
- * reads idle again. Only while the file still holds that write: a turn that started since, or any
- * other writer's mark, whatever its client's version, is left (#391). The file is moved aside and
- * looked at again, so one written between the look and the move is found out and put back, and what
- * is written after the move stands. Whether the mark was still there.
+ * reads idle again. Only that very write: a turn that started since, or any other writer's mark,
+ * whatever its client's version, is left, and reads the same throughout (#391). Whether the mark
+ * was still there.
  */
 export async function releaseMark(files: SessionFiles, id: string, now: number, env: FsEnv): Promise<boolean> {
-  const path = files.presencePath;
-  if ((await writeId(path)) !== id) return false;
-  const aside = `${path}.${env.pid}.${ulid()}.tmp`;
-  try {
-    await whileBusy(() => fsOps.rename(path, aside), env.platform);
-    const mine = (await writeId(aside)) === id;
-    const next = mine ? `idle ${now}` : (await readText(aside))!;
-    await writeNew(path, next, env).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    });
-    return mine;
-  } finally {
-    await fs.rm(aside, { force: true });
-  }
+  // Padded to cover `busy-mesh`: readers trim it.
+  return overwrite(files.presencePath, id, `idle ${now}`.padEnd("busy-mesh".length), env);
 }

@@ -611,7 +611,7 @@ export class MeshSession extends EventEmitter {
   private readonly answerMs: number;
   private conn!: Connection;
   private inbound: Promise<void> = Promise.resolve();
-  /** The connection on which a delivered frame waits for the signer; nothing more is acked on it. */
+  /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
   private heldLink: Link | undefined;
   /** Whether this session said it must be restarted to use the signer (inboundFailed). */
   private toldRestart = false;
@@ -670,6 +670,8 @@ export class MeshSession extends EventEmitter {
   /** Sender devices already told about once: a message dropped for its v0.1 box. */
   private readonly legacyTold = new Set<string>();
   private stopped = false;
+  /** Whether deliveries are left with the relay: the session is deciding whether it ends (stop). */
+  private deaf = false;
   private derivedUntil = 0;
   private sweeping: Promise<void> = Promise.resolve();
   /** Relayed items and quiet notices an agent read, through `inbox` or in a turn, so they are not kept for later. */
@@ -1023,15 +1025,24 @@ export class MeshSession extends EventEmitter {
    * Whether this session may end for good with the print-mode run it was opened for: this process
    * made it (it took none over), and nothing waits in it. What it sent does not keep it, as it does
    * in `holdsNothing`: no later process takes such a run up, so an answer would wait for nobody.
+   * Not while disconnected: the relay would not hear of the end, and would go on queueing for it.
    */
   async doneWithRun(): Promise<boolean> {
-    return this.made && (await this.nothingWaits());
+    return this.made && this.link?.isOpen === true && !this.leftWithRelay() && (await this.nothingWaits());
+  }
+
+  /** Whether the relay sent something on this connection that is not acked: an end would delete it there. */
+  private leftWithRelay(): boolean {
+    return this.heldLink !== undefined && this.heldLink === this.link;
   }
 
   private async nothingWaits(): Promise<boolean> {
     if (this.state.rooms.length > 0 || this.heldLeases().length > 0) return false;
-    // Notices are this client's own lines (a `name-N`, say): nothing a peer sent.
-    const unread = (await this.spool.unread()).filter((i) => i.kind !== "notice");
+    // An item the cursor passed is in the spool or in its box after a sweep, never between the two.
+    await this.sweep();
+    // Notices are this client's own lines (a `name-N`, say): nothing a peer sent. A relayed item the
+    // cursor passed still waits in its box, where `inbox` returns it.
+    const unread = [...(await this.spool.unread()), ...(await this.spool.relayed())].filter((i) => i.kind !== "notice");
     return unread.length + (await this.held.list()).length === 0;
   }
 
@@ -1162,8 +1173,12 @@ export class MeshSession extends EventEmitter {
     return this.conn.ready(timeoutMs);
   }
 
-  /** Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed). */
-  async stop(opts: { ended?: boolean } = {}): Promise<void> {
+  /**
+   * Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed).
+   * Given as a question (`doneWithRun`), it is asked once every message taken in is written, and
+   * none is taken in after. One that comes then keeps the session, and the relay keeps it for that.
+   */
+  async stop(opts: { ended?: boolean | (() => Promise<boolean>) } = {}): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
     // A ready under way runs to its end first: it starts the card, claim notice and lease check
@@ -1176,7 +1191,16 @@ export class MeshSession extends EventEmitter {
     await this.carding;
     clearInterval(this.ticker);
     clearTimeout(this.retryTimer);
-    this.conn?.stop({ ended: opts.ended === true });
+    let ended = opts.ended === true;
+    if (typeof opts.ended === "function") {
+      const link = this.link;
+      this.deaf = true;
+      await this.inbound;
+      // One that cannot tell keeps the session, and the stop goes on. So does a connection that went
+      // meanwhile: the relay would not hear of the end, or has more to deliver on the next one.
+      ended = (await Promise.resolve().then(opts.ended).catch(() => false)) && this.link === link && link?.isOpen !== false && !this.leftWithRelay();
+    }
+    this.conn?.stop({ ended });
     // A pass under way, what it queued, and the breaker's writes all land before the lock goes.
     await this.ticked;
     await this.beaten;
@@ -1184,7 +1208,7 @@ export class MeshSession extends EventEmitter {
     // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
     await this.savePauses();
-    if (opts.ended === true) this.state = { ...this.state, ended: true };
+    if (ended) this.state = { ...this.state, ended: true };
     await this.persist();
     await this.files.release();
   }
@@ -1370,6 +1394,11 @@ export class MeshSession extends EventEmitter {
   }
 
   private onFrame(f: RelayFrame): void {
+    // A delivery (the frames with a cursor), not acked, so still the relay's (stop).
+    if (this.deaf && "cursor" in f) {
+      this.heldLink = this.link;
+      return;
+    }
     switch (f.t) {
       case "deliver": {
         // The connection it came on: only that one acks it (see ack).

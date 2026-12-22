@@ -432,6 +432,8 @@ describe("expiry under the loop breaker: a busy CI hour does not pile up", () =>
     await until(async () => (await heldTexts(hub)).length === 2, 10_000, "the superseded line expired");
     expect(await heldTexts(hub)).toEqual(["a real question", "build 4"]);
     expect((await hub.held.list()).every((h) => h.reason === "breaker")).toBe(true);
+    // Logged once the line is gone, so not always by the time the list shows it.
+    await until(async () => log.some((l) => l.includes("expired")), 10_000, "the line in the log");
     expect(log.join("\n")).toContain("wim: 1 held feed line expired (older than 24 hours, or more than 1 newer held from the same feed), never delivered");
   });
 
