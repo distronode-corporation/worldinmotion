@@ -526,7 +526,7 @@ const CHECK_WAIT_MS = 5000;
 
 /**
  * `liveHolder`, once a check of the panel waker (`wim codex panel-wake`) that holds the name is
- * over: it lasts about a second and comes while a woken turn runs too, whose own `wim inbox` and
+ * over: it lasts about a second and comes while a turn runs too, whose own `wim inbox` and
  * `wim send` need the name.
  */
 async function busyHolder(mesh: MeshFiles, name: string, env: FsEnv): Promise<SessionFiles | undefined> {

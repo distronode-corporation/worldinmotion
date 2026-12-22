@@ -87,7 +87,7 @@ import { PeerPrekeys, PrekeyStore } from "./prekeys.ts";
 import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
 import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
-import { checkIn, pollFile, pollNow, writePoll, type CheckIn, type PollFile } from "./standby.ts";
+import { checkIn, openPoll, pollFile, pollNow, writePoll, type CheckIn, type PollFile } from "./standby.ts";
 import { NeedsSigner } from "./keyring.ts";
 import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
 import { Invites, PendingJoins, screenJoin } from "./joins.ts";
@@ -243,6 +243,9 @@ export type SessionOptions = {
 
 /** A peer row with its card's labels and, for a session that checks in, what that makes of it (standby.ts). */
 export type PeerRow = Peer & { card?: Card; checkIn?: CheckIn };
+
+/** What this client saw of one peer row's changes on this connection (`changed`). */
+type Changed = { since: number; at: number; live: Peer["status"] | undefined; said: Peer["status"] | undefined };
 
 /** A delivered item's verified fields, for in-process consumers. */
 export type Inbound = HistoryEntry & {
@@ -632,10 +635,18 @@ export class MeshSession extends EventEmitter {
   private readonly cards = new Map<string, Card>();
   /** How the sessions that say so check in, by the same key as `cards`. */
   private readonly polls = new Map<string, Poll>();
-  /** By address, the relay's `since` of a peer row and when that was by this device's clock (rowsFrom). */
-  private changed = new Map<string, { since: number; at: number }>();
+  /**
+   * By address, the relay's `since` of a peer row and when that was by this device's clock
+   * (rowsFrom); `live` is its last status while connected, and `said` the one it last left with.
+   */
+  private changed = new Map<string, Changed>();
   /** The session's check-in file as it was when this process opened the session. */
   private checking: PollFile | undefined;
+  /** For a check: a turn that ran at an earlier one is over, and the relay has not heard so. */
+  private turnEnded = false;
+  /** A turn ran by the last check when this session connected: once that is over, it is idle. */
+  private inTurn = false;
+  private telling: Promise<unknown> = Promise.resolve();
   /** This session's own card as the relay stores it, read back after `ready` (keptCard). */
   private echoed: { link: Link | undefined; card: Card; pk: string | undefined; keyed: Set<string> } | undefined;
   private readonly seen: SeenStore;
@@ -898,11 +909,12 @@ export class MeshSession extends EventEmitter {
     await ensureDir(files.heldDir);
     await ensureDir(files.dismissDir);
     await files.save(state);
-    if (o.poll !== undefined) await writePoll(files, o.poll, now(), o.env);
+    const ended = o.poll !== undefined && (await openPoll(files, o.poll, now(), o.env));
     if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
     const session = new MeshSession(o, files, state);
     session.takenOver = claimed !== undefined;
     session.checking = await pollFile(files);
+    session.turnEnded = ended;
     session.made = made;
     // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
     session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
@@ -1217,7 +1229,8 @@ export class MeshSession extends EventEmitter {
 
   /** A row's `checkIn` field, for a session that says it checks in and still does. */
   private checksIn(p: Peer): { checkIn?: CheckIn } {
-    const seen = checkIn(p.status, this.polls.get(this.cardKey(p)), this.changed.get(p.address)?.at ?? -Infinity, this.now());
+    const row = this.changed.get(p.address);
+    const seen = checkIn(p.status, this.polls.get(this.cardKey(p)), row?.at ?? -Infinity, this.now(), row?.said);
     return seen === undefined ? {} : { checkIn: seen };
   }
 
@@ -1226,12 +1239,20 @@ export class MeshSession extends EventEmitter {
    * the last `hello` said how far apart the two are. A row whose `since` is known keeps its time.
    */
   private rowsFrom(rows: readonly Peer[]): void {
-    this.changed = new Map(rows.map((p) => [p.address, this.changed.get(p.address)?.since === p.since ? this.changed.get(p.address)! : { since: p.since, at: p.since - this.relayOffset }]));
+    this.changed = new Map(rows.map((p) => [p.address, this.change(p, p.since - this.relayOffset)]));
   }
 
   /** The same for one row the relay pushed as it changed: that is now, whatever either clock says. */
   private rowChanged(p: Peer): void {
-    if (this.changed.get(p.address)?.since !== p.since) this.changed.set(p.address, { since: p.since, at: this.now() });
+    this.changed.set(p.address, this.change(p, this.now()));
+  }
+
+  /** A row's entry in `changed`: the one it has, unless its `since` moved. */
+  private change(p: Peer, at: number): Changed {
+    const was = this.changed.get(p.address);
+    if (was?.since === p.since) return was;
+    if (p.status === "offline") return { since: p.since, at, live: was?.live, said: was?.live };
+    return { since: p.since, at, live: p.status, said: was?.said };
   }
 
   /** Resolves once every frame received so far has been processed. */
@@ -1281,6 +1302,7 @@ export class MeshSession extends EventEmitter {
     // A pass under way, what it queued, and the breaker's writes all land before the lock goes.
     await this.ticked;
     await this.beaten;
+    await this.telling;
     await this.inbound;
     // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
@@ -1359,6 +1381,7 @@ export class MeshSession extends EventEmitter {
     // The connection makes `link` current only once this returns: reads kept waiting go now.
     this.flushReads(link);
     this.sentPresence = undefined;
+    this.reportCheck(link);
     this.cardsIn = new Promise((resolve) => (this.gotCards = resolve));
     this.emit("ready", this.address);
     void this.card(link, true);
@@ -2814,8 +2837,33 @@ export class MeshSession extends EventEmitter {
     for (const line of await takeDrops(dir, name, this.now(), spool)) this.log(line);
   }
 
+  /**
+   * What a check of a session that checks in says of its turns, at once since it is over in a
+   * moment: that one runs, or once that it ended, so armed idle notices fire. Otherwise nothing: a
+   * session that is just still idle ended no turn. A command that opens the session while a turn
+   * runs says so too: peers go by what they last saw.
+   */
+  private reportCheck(link: Link): void {
+    const poll = this.o.poll;
+    this.inTurn ||= this.turnRuns();
+    if (this.turnRuns()) link.send({ t: "presence", status: "busy" });
+    if (poll === undefined || !this.turnEnded) return;
+    link.send({ t: "presence", status: "idle" });
+    this.turnEnded = false;
+    // One that cannot be written says it again at the next check.
+    this.telling = writePoll(this.files, poll, this.now(), this.o.env).catch(ignore);
+  }
+
+  /** Whether a turn runs in the session by its last check, for as long as that counts. */
+  private turnRuns(): boolean {
+    return pollNow(this.checking, this.now())?.busy === true;
+  }
+
   private async readPresence(): Promise<void> {
-    const read = (await readText(this.files.presencePath))?.trim();
+    if (this.o.poll !== undefined) return;
+    // While a turn runs by the last check, a command run in it is busy whatever the file holds: the
+    // mark of the turn before would tell armed notices that this one is over.
+    const read = this.turnRuns() ? "busy" : ((await readText(this.files.presencePath))?.trim() ?? (this.inTurn ? "idle" : undefined));
     // `busy-mesh` (a turn the plugin or a hook started with a mesh item) is busy to the relay. A
     // turn mark (`idle <n>`, from `wim hook`) is idle, and a new mark is a new turn end: it is sent
     // again even when the session was idle already, so each turn end fires armed notices.

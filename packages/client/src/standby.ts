@@ -31,12 +31,16 @@ const clampEvery = (every: number): number => Math.min(EVERY_MAX_MS, Math.max(EV
  * The check-in state of a session whose card says `poll`, or undefined when its relay status says it
  * all: it is connected, it never said it checks in, or it has been gone for over INTERVALS. `last`
  * is when its row last changed, by this device's clock; one from the future counts as unknown.
+ * `said` is the status it had when it last left, for a viewer that saw it: it beats the card, which
+ * the relay takes only once a minute, so a card can say `busy` after the turn, or not yet.
  */
-export function checkIn(status: Peer["status"], poll: Poll | undefined, last: number, now: number): CheckIn | undefined {
-  if (poll === undefined || status === "busy" || (status === "idle" && poll.busy !== true)) return undefined;
+export function checkIn(status: Peer["status"], poll: Poll | undefined, last: number, now: number, said?: Peer["status"]): CheckIn | undefined {
+  if (poll === undefined || status === "busy") return undefined;
+  const busy = said === undefined ? poll.busy === true : said === "busy";
+  if (status === "idle" && !busy) return undefined;
   const every = clampEvery(poll.every);
   if (now - last > INTERVALS * every || last - now > every) return undefined;
-  return { state: poll.busy === true ? "busy" : "standby", every, last };
+  return { state: busy ? "busy" : "standby", every, last };
 }
 
 /** What a session's row shows: its check-in state, else the relay's status. */
@@ -48,16 +52,27 @@ export const everyText = (every: number): string => `about every ${Math.round(ev
 /** The note on a `queued` send to a session that checks in. */
 export const standbyNote = (to: string, every: number): string => `${to} is not connected now but checks in ${everyText(every)}: it takes the message at its next check.`;
 
-/** What the check-in file holds: the card's `poll`, when it was written, and the process that checks in. */
-export type PollFile = { v: 1; every: number; busy?: true; at: number; pid: number };
+/**
+ * What the check-in file holds: the card's `poll`, when it was written, and the process that checks
+ * in; `ended` once a turn is over and no check has told the relay yet.
+ */
+export type PollFile = { v: 1; every: number; busy?: true; ended?: true; at: number; pid: number };
 
 /**
  * Records that this process checks in for the session: every command that opens the session
- * meanwhile (a `wim inbox` the woken turn runs) sends the same `poll` in its card, which replaces
+ * meanwhile (a `wim inbox` a turn runs) sends the same `poll` in its card, which replaces
  * the last one at the relay.
  */
-export async function writePoll(files: SessionFiles, poll: Poll, now: number, env: FsEnv): Promise<void> {
-  await writeJson(files.pollPath, { v: 1, ...poll, at: now, pid: env.pid } satisfies PollFile, env);
+export async function writePoll(files: SessionFiles, poll: Poll, now: number, env: FsEnv, ended = false): Promise<void> {
+  await writeJson(files.pollPath, { v: 1, ...poll, ...(ended ? { ended } : {}), at: now, pid: env.pid } satisfies PollFile, env);
+}
+
+/** writePoll as a check opens the session: true when it is the first since a turn ended (also under an earlier waker). */
+export async function openPoll(files: SessionFiles, poll: Poll, now: number, env: FsEnv): Promise<boolean> {
+  const last = await pollFile(files);
+  const ended = poll.busy !== true && (last?.busy === true || last?.ended === true);
+  await writePoll(files, poll, now, env, ended);
+  return ended;
 }
 
 /** The check-in file, or undefined when there is none or it is damaged. */

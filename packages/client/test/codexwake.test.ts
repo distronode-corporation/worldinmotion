@@ -263,6 +263,7 @@ describe("a check", () => {
     f.handlers.set("thread/loaded/list", () => null);
     expect(await check(o)).toEqual({ why: "no thread is loaded: open the Codex panel and send it one message first" });
     f.threads([{ id: "a", status: "idle" }, { id: "b", status: "active" }]);
+    // With --once: a waker that stays checks in meanwhile (checking in for the peers' list, below).
     expect(await check(o)).toEqual({ why: "a turn is running in Codex" });
     f.threads([{ id: "a", status: "idle" }]);
     // Sessions of other names and kinds, one not live, and then the panel's own name held by a live process.
@@ -890,8 +891,64 @@ describe("checking in for the peers' list", () => {
     // A command run before the next check says it too.
     expect(await files(x.w)).toMatchObject({ v: 1, every: POLL_MS, pid: FS.pid });
     expect((await files(x.w))!["busy"]).toBeUndefined();
+    // The next check tells the relay that the turn ended.
+    expect((await files(x.w))!["ended"]).toBe(true);
     await check(x.o);
     expect(x.polls.at(-1)).toEqual({ every: POLL_MS });
+  });
+
+  it("checks in as busy all through a turn the person started, starts and marks nothing in it, and wakes for its mail once it is over", async () => {
+    const x = await waking();
+    x.f.threads([{ id: "a", status: "active" }, { id: "b", status: "idle" }]);
+    const before = await presence(x.w);
+    // A turn of six minutes: a check every 15 seconds.
+    for (let n = 0; n < 24; n += 1) expect(await check(x.o)).toEqual({ why: "a turn is running in Codex" });
+    expect(x.polls).toEqual(Array.from({ length: 24 }, () => ({ every: POLL_MS, busy: true })));
+    expect(x.f.methods()).not.toContain("turn/start");
+    expect(x.f.methods()).not.toContain("thread/resume");
+    // No mark, no wake taken, no announcement: the waiting message is as it was.
+    expect(await presence(x.w)).toBe(before);
+    expect(existsSync(join(x.w.files.dir, WAKES_FILE))).toBe(false);
+    expect(existsSync(join(x.w.files.dir, ANNOUNCED_FILE))).toBe(false);
+    // The turn ended between two checks: the next one says so, and the message wakes it once.
+    x.f.threads([{ id: "a", status: "idle" }]);
+    const woken = check(x.o);
+    await until(() => x.f.methods().includes("turn/start"), 3000, "the wake");
+    expect(x.polls[24]).toEqual({ every: POLL_MS });
+    x.end();
+    expect(await woken).toMatchObject({ woke: expect.stringContaining("(1 messages, 0 notices waiting)") });
+    expect(await check(x.o)).toEqual({ why: "nothing new since the last announcement" });
+    expect(x.f.methods().filter((m) => m === "turn/start")).toHaveLength(1);
+  });
+
+  it("stops checking in during the person's turn when it would between turns, and with --once never does", async () => {
+    const x = await waking();
+    x.f.threads([{ id: "a", status: "active" }]);
+    const none = async (why: string, o = x.o): Promise<void> => {
+      const n = x.polls.length;
+      expect(await check(o)).toEqual({ why: expect.stringContaining(why) });
+      expect(x.polls).toHaveLength(n);
+    };
+    await check(x.o);
+    expect(x.polls).toHaveLength(1);
+    await none("a turn is running in Codex", { ...x.o, once: true });
+    await fs.writeFile(join(x.w.root, KILL_FILE), "");
+    await none("the kill switch");
+    await fs.rm(join(x.w.root, KILL_FILE));
+    await fs.writeFile(x.w.codexConfig, "");
+    await none("does not set analytics.enabled = false");
+    await fs.writeFile(x.w.codexConfig, PRIVATE);
+    await fs.writeFile(x.w.files.statePath, JSON.stringify({ v: 1, sid: x.w.files.sid, resume: "r", name: "codex-panel", kind: "cli" }));
+    await fs.writeFile(x.w.files.liveLock, String(LIVE_PID));
+    await none("another wim command holds the session codex-panel now");
+    await fs.rm(x.w.files.liveLock);
+    // The relay is away: said as between turns, and tried again at the next check.
+    expect(await check({ ...x.o, drain: () => Promise.reject(new Error("no relay")) })).toEqual({ why: "cannot read the session codex-panel: no relay" });
+    // The app-server dies mid-turn, while it is asked and then for good.
+    x.f.handlers.set("thread/list", (_p, conn) => (conn.ws.terminate(), NO_ANSWER));
+    await none("the app-server: ");
+    await x.f.stop();
+    await none("cannot reach the app-server: ");
   });
 
   it("does not check in during the turn with the kill switch on, or while another command holds the session, and tries again after a failure", async () => {

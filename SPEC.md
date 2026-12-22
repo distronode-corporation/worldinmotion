@@ -1755,8 +1755,8 @@ A card tells the other sessions of a mesh what a session is working on, for thei
   the display escaping of section 6a and shown inside peer listings only, never to an agent as an
   instruction.
 - **Standby.** A session that connects only for a moment at a regular interval, to take what is
-  queued for it, says so with `poll`: `every` is the interval, and `busy` that an agent turn it
-  started runs now. No other session sends `poll`. To the relay it is an ordinary session, `offline`
+  queued for it, says so with `poll`: `every` is the interval, and `busy` that an agent turn runs
+  in it now. No other session sends `poll`. To the relay it is an ordinary session, `offline`
   between its checks, and what is sent to it then is `queued`. A client MAY work out from a peer's
   `poll` what to list instead of `offline`, by these rules:
   - It holds `every` to 5 seconds at least and 60 seconds at most, whatever the card says.
@@ -1767,11 +1767,20 @@ A card tells the other sessions of a mesh what a session is working on, for thei
   - It lists the session as `standby`, or as `busy` with `poll.busy`, while the relay says `offline`
     and the last check is at most three times `every` ago; also as `busy` while the relay says
     `idle` and the card says `poll.busy`. In every other case it lists the relay's status.
+  - A client that was connected while the session last came and went goes by the status the relay
+    pushed last before `offline`, `busy` or `idle`, instead of the card's `busy`: it is newer, since
+    the relay takes one card a minute. A client that connects later has only the card, which can be
+    up to a minute behind when turns start and end quickly.
   - Nothing arrives when a session stops checking in, so the client's own timer ends the state. A
     session that was stopped or killed, or whose computer sleeps, is thus listed as offline within
     three intervals, and never later than 3 minutes after it went.
   - It is a label like the rest of the card: a peer can claim it, and nothing but a listing, the
     note on a `queued` send, and whether the session is offered to be forgotten may depend on it.
+
+  Such a session reports its turns at its checks (section 8): `presence` `busy` at each while a turn
+  runs, and `idle` once, at the first after it, so an idle notice armed on it fires then. At any
+  other check it reports nothing, since no turn ended. A command that opens the session while a turn
+  runs reports `busy` too.
 
   Such a session SHOULD NOT send its card again at every check when the `cards` page it got back
   already holds it: the relay takes one card a minute (section 9), and the card that says a turn

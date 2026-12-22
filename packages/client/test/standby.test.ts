@@ -18,7 +18,7 @@ import { MeshFiles } from "../src/mesh.ts";
 import { probeRows, probeTargets } from "../src/ping.ts";
 import { peerLine } from "../src/render.ts";
 import { listSessions, SessionFiles } from "../src/session.ts";
-import { checkIn, checkingIn, EVERY_MAX_MS, EVERY_MIN_MS, everyText, INTERVALS, pollFile, pollNow, presenceOf, writePoll } from "../src/standby.ts";
+import { checkIn, checkingIn, EVERY_MAX_MS, EVERY_MIN_MS, everyText, INTERVALS, openPoll, pollFile, pollNow, presenceOf, writePoll } from "../src/standby.ts";
 import { cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
@@ -52,6 +52,14 @@ describe("what a viewer makes of a check interval", () => {
     expect(checkIn("idle", poll, T, T)).toMatchObject({ state: "busy" });
     expect(checkIn("busy", poll, T, T)).toBeUndefined();
     expect(checkIn("offline", poll, T, T + INTERVALS * EVERY + 1)).toBeUndefined();
+  });
+
+  it("goes by the status the session left with, when the viewer saw it, before a card that may be older", () => {
+    const [idle, busy]: Poll[] = [{ every: EVERY }, { every: EVERY, busy: true }];
+    expect(checkIn("offline", busy, T, T, "idle")).toMatchObject({ state: "standby" });
+    expect(checkIn("offline", idle, T, T, "busy")).toMatchObject({ state: "busy" });
+    expect(checkIn("idle", busy, T, T, "idle")).toBeUndefined();
+    expect(checkIn("idle", idle, T, T, "busy")).toMatchObject({ state: "busy" });
   });
 
   it("holds a hostile interval to its bounds: no claim keeps a session listed for over three minutes", () => {
@@ -104,6 +112,20 @@ describe("the check-in file", () => {
     expect(pollNow(await pollFile(f), T - HOUR)).toBeUndefined();
     await writePoll(f, { every: EVERY }, T, FS);
     expect(pollNow(await pollFile(f), T)).toEqual({ every: EVERY });
+  });
+
+  it("remembers that a turn ended until a check has told so, across wakers", async () => {
+    const f = await files();
+    expect(await openPoll(f, { every: EVERY }, T, FS)).toBe(false);
+    expect(await openPoll(f, { every: EVERY, busy: true }, T, FS)).toBe(false);
+    // The first check after it, and again while no check got through to say it.
+    expect(await openPoll(f, { every: EVERY }, T, FS)).toBe(true);
+    expect(await openPoll(f, { every: EVERY }, T, FS)).toBe(true);
+    expect(pollNow(await pollFile(f), T)).toEqual({ every: EVERY });
+    // Another turn first: that one is not over.
+    expect(await openPoll(f, { every: EVERY, busy: true }, T, FS)).toBe(false);
+    await writePoll(f, { every: EVERY }, T, FS);
+    expect(await openPoll(f, { every: EVERY }, T, FS)).toBe(false);
   });
 
   it("reads a damaged file as none", async () => {
@@ -251,6 +273,67 @@ describe("a session that checks in, seen from another device", () => {
     relay.now = () => Date.now() + 61_000;
     await check(two, mesh, relay, { every: EVERY });
     await shows(v, "standby");
+  });
+
+  it("follows quick turns although the relay takes one card a minute", async () => {
+    const { relay, mesh, two, v } = await world();
+    for (let n = 0; n < 3; n += 1) {
+      await check(two, mesh, relay, { every: EVERY });
+      await shows(v, "standby");
+      await check(two, mesh, relay, { every: EVERY, busy: true });
+      await shows(v, "busy");
+      // A command run in the turn leaves it busy.
+      await check(two, mesh, relay, undefined);
+      await until(() => rowOf(v)!.status === "offline", 5000, "gone again");
+      expect(presenceOf(rowOf(v)!)).toBe("busy");
+    }
+  });
+
+  it("is idle once the turn is over, for a command that stays open past it, with no turn mark to read", async () => {
+    let ahead = 0;
+    const { relay, mesh, two, v } = await world();
+    await check(two, mesh, relay, { every: EVERY, busy: true });
+    const s = await openSession(two, mesh, relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", now: () => Date.now() + ahead });
+    cleanup.push(() => s.stop());
+    await until(() => rowOf(v)?.status === "busy", 5000, "busy");
+    ahead = INTERVALS * EVERY + 1000;
+    await until(() => rowOf(v)?.status === "idle", 5000, "idle");
+  });
+
+  it("tells armed idle notices once when a turn ends, not at a check while one runs or none ran, nor by a command run in it", async () => {
+    const { relay, mesh, two, v } = await world();
+    const told: string[] = [];
+    v.on("item", (i: { kind: string; rendered: string }) => void (i.kind === "notice" && told.push(i.rendered)));
+    const settle = async (): Promise<void> => {
+      await v.listPeers();
+      await v.settled();
+    };
+    await check(two, mesh, relay, { every: EVERY });
+    // The mark of an earlier turn end, which a session open for longer reports.
+    const meshFiles = new MeshFiles(two.home.meshDir(mesh), FS);
+    const files = new SessionFiles(meshFiles, (await listSessions(meshFiles)).at(-1)!, FS);
+    await fs.writeFile(files.presencePath, "idle 1");
+    await v.notifyWhenIdle([PANEL]);
+    /** A check, or a command, that stays open past several housekeeping passes. */
+    const slow = async (poll: Poll | undefined): Promise<void> => {
+      const s = await openSession(two, mesh, relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", ...(poll === undefined ? {} : { poll }) });
+      for (let i = 0; i < 3; i += 1) await s.tick();
+      await s.stop();
+    };
+    await slow({ every: EVERY });
+    await slow({ every: EVERY, busy: true });
+    await slow(undefined);
+    await slow({ every: EVERY, busy: true });
+    await settle();
+    expect(told).toEqual([]);
+    await check(two, mesh, relay, { every: EVERY });
+    await until(() => told.length === 1, 3000, "the notice");
+    expect(told[0]).toContain(`${PANEL} is now idle`);
+    // Said once: armed again, it waits for the next turn end.
+    await v.notifyWhenIdle([PANEL]);
+    await check(two, mesh, relay, { every: EVERY });
+    await settle();
+    expect(told).toHaveLength(1);
   });
 
   it("sends its card once, not at every check, so the relay still takes the one that says a turn runs", async () => {

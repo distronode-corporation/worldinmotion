@@ -3445,7 +3445,7 @@ var require_websocket_server = __commonJS({
     var WebSocket5 = require_websocket();
     var { CLOSE_TIMEOUT, GUID, kWebSocket } = require_constants();
     var keyRegex = /^[+/0-9A-Za-z]{22}==$/;
-    var RUNNING = 0;
+    var RUNNING2 = 0;
     var CLOSING = 1;
     var CLOSED2 = 2;
     var WebSocketServer4 = class extends EventEmitter2 {
@@ -3553,7 +3553,7 @@ var require_websocket_server = __commonJS({
           this._shouldEmitClose = false;
         }
         this.options = options;
-        this._state = RUNNING;
+        this._state = RUNNING2;
       }
       /**
        * Returns the bound address, the address family name, and port of the server
@@ -3747,7 +3747,7 @@ var require_websocket_server = __commonJS({
             "server.handleUpgrade() was called more than once with the same socket, possibly due to a misconfiguration"
           );
         }
-        if (this._state > RUNNING) return abortHandshake(socket, 503);
+        if (this._state > RUNNING2) return abortHandshake(socket, 503);
         const digest2 = createHash14("sha1").update(key3 + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
@@ -57659,7 +57659,7 @@ var require_websocket_server2 = __commonJS({
     var WebSocket5 = require_websocket2();
     var { CLOSE_TIMEOUT, GUID, kWebSocket } = require_constants2();
     var keyRegex = /^[+/0-9A-Za-z]{22}==$/;
-    var RUNNING = 0;
+    var RUNNING2 = 0;
     var CLOSING = 1;
     var CLOSED2 = 2;
     var WebSocketServer4 = class extends EventEmitter2 {
@@ -57767,7 +57767,7 @@ var require_websocket_server2 = __commonJS({
           this._shouldEmitClose = false;
         }
         this.options = options;
-        this._state = RUNNING;
+        this._state = RUNNING2;
       }
       /**
        * Returns the bound address, the address family name, and port of the server
@@ -57961,7 +57961,7 @@ var require_websocket_server2 = __commonJS({
             "server.handleUpgrade() was called more than once with the same socket, possibly due to a misconfiguration"
           );
         }
-        if (this._state > RUNNING) return abortHandshake(socket, 503);
+        if (this._state > RUNNING2) return abortHandshake(socket, 503);
         const digest2 = createHash14("sha1").update(key3 + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
@@ -71432,7 +71432,7 @@ var require_websocket_server3 = __commonJS({
     var WebSocket5 = require_websocket3();
     var { CLOSE_TIMEOUT, GUID, kWebSocket } = require_constants3();
     var keyRegex = /^[+/0-9A-Za-z]{22}==$/;
-    var RUNNING = 0;
+    var RUNNING2 = 0;
     var CLOSING = 1;
     var CLOSED2 = 2;
     var WebSocketServer4 = class extends EventEmitter2 {
@@ -71540,7 +71540,7 @@ var require_websocket_server3 = __commonJS({
           this._shouldEmitClose = false;
         }
         this.options = options;
-        this._state = RUNNING;
+        this._state = RUNNING2;
       }
       /**
        * Returns the bound address, the address family name, and port of the server
@@ -71734,7 +71734,7 @@ var require_websocket_server3 = __commonJS({
             "server.handleUpgrade() was called more than once with the same socket, possibly due to a misconfiguration"
           );
         }
-        if (this._state > RUNNING) return abortHandshake(socket, 503);
+        if (this._state > RUNNING2) return abortHandshake(socket, 503);
         const digest2 = createHash14("sha1").update(key3 + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
@@ -106889,17 +106889,25 @@ var INTERVALS = 3;
 var EVERY_MIN_MS = 5e3;
 var EVERY_MAX_MS = 6e4;
 var clampEvery = (every) => Math.min(EVERY_MAX_MS, Math.max(EVERY_MIN_MS, every));
-function checkIn(status5, poll, last, now) {
-  if (poll === void 0 || status5 === "busy" || status5 === "idle" && poll.busy !== true) return void 0;
+function checkIn(status5, poll, last, now, said4) {
+  if (poll === void 0 || status5 === "busy") return void 0;
+  const busy = said4 === void 0 ? poll.busy === true : said4 === "busy";
+  if (status5 === "idle" && !busy) return void 0;
   const every = clampEvery(poll.every);
   if (now - last > INTERVALS * every || last - now > every) return void 0;
-  return { state: poll.busy === true ? "busy" : "standby", every, last };
+  return { state: busy ? "busy" : "standby", every, last };
 }
 var presenceOf = (p4) => p4.checkIn?.state ?? p4.status;
 var everyText = (every) => `about every ${Math.round(every / 1e3)} s`;
 var standbyNote = (to, every) => `${to} is not connected now but checks in ${everyText(every)}: it takes the message at its next check.`;
-async function writePoll(files, poll, now, env4) {
-  await writeJson(files.pollPath, { v: 1, ...poll, at: now, pid: env4.pid }, env4);
+async function writePoll(files, poll, now, env4, ended3 = false) {
+  await writeJson(files.pollPath, { v: 1, ...poll, ...ended3 ? { ended: ended3 } : {}, at: now, pid: env4.pid }, env4);
+}
+async function openPoll(files, poll, now, env4) {
+  const last = await pollFile(files);
+  const ended3 = poll.busy !== true && (last?.busy === true || last?.ended === true);
+  await writePoll(files, poll, now, env4, ended3);
+  return ended3;
 }
 async function pollFile(files) {
   const f7 = await readJson(files.pollPath).catch(() => void 0);
@@ -109664,10 +109672,18 @@ var MeshSession = class _MeshSession extends EventEmitter {
   cards = /* @__PURE__ */ new Map();
   /** How the sessions that say so check in, by the same key as `cards`. */
   polls = /* @__PURE__ */ new Map();
-  /** By address, the relay's `since` of a peer row and when that was by this device's clock (rowsFrom). */
+  /**
+   * By address, the relay's `since` of a peer row and when that was by this device's clock
+   * (rowsFrom); `live` is its last status while connected, and `said` the one it last left with.
+   */
   changed = /* @__PURE__ */ new Map();
   /** The session's check-in file as it was when this process opened the session. */
   checking;
+  /** For a check: a turn that ran at an earlier one is over, and the relay has not heard so. */
+  turnEnded = false;
+  /** A turn ran by the last check when this session connected: once that is over, it is idle. */
+  inTurn = false;
+  telling = Promise.resolve();
   /** This session's own card as the relay stores it, read back after `ready` (keptCard). */
   echoed;
   seen;
@@ -109918,11 +109934,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await ensureDir(files.heldDir);
     await ensureDir(files.dismissDir);
     await files.save(state2);
-    if (o3.poll !== void 0) await writePoll(files, o3.poll, now(), o3.env);
+    const ended3 = o3.poll !== void 0 && await openPoll(files, o3.poll, now(), o3.env);
     if (o3.sessionKey !== void 0) await keys.remember(o3.sessionKey, state2.sid, state2.resume);
     const session = new _MeshSession(o3, files, state2);
     session.takenOver = claimed !== void 0;
     session.checking = await pollFile(files);
+    session.turnEnded = ended3;
     session.made = made;
     session.projectTaken = project?.state !== void 0 && project.renamedFrom === void 0;
     session.resumedFrom = project?.renamedFrom;
@@ -110194,7 +110211,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /** A row's `checkIn` field, for a session that says it checks in and still does. */
   checksIn(p4) {
-    const seen = checkIn(p4.status, this.polls.get(this.cardKey(p4)), this.changed.get(p4.address)?.at ?? -Infinity, this.now());
+    const row2 = this.changed.get(p4.address);
+    const seen = checkIn(p4.status, this.polls.get(this.cardKey(p4)), row2?.at ?? -Infinity, this.now(), row2?.said);
     return seen === void 0 ? {} : { checkIn: seen };
   }
   /**
@@ -110202,11 +110220,18 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * the last `hello` said how far apart the two are. A row whose `since` is known keeps its time.
    */
   rowsFrom(rows) {
-    this.changed = new Map(rows.map((p4) => [p4.address, this.changed.get(p4.address)?.since === p4.since ? this.changed.get(p4.address) : { since: p4.since, at: p4.since - this.relayOffset }]));
+    this.changed = new Map(rows.map((p4) => [p4.address, this.change(p4, p4.since - this.relayOffset)]));
   }
   /** The same for one row the relay pushed as it changed: that is now, whatever either clock says. */
   rowChanged(p4) {
-    if (this.changed.get(p4.address)?.since !== p4.since) this.changed.set(p4.address, { since: p4.since, at: this.now() });
+    this.changed.set(p4.address, this.change(p4, this.now()));
+  }
+  /** A row's entry in `changed`: the one it has, unless its `since` moved. */
+  change(p4, at) {
+    const was = this.changed.get(p4.address);
+    if (was?.since === p4.since) return was;
+    if (p4.status === "offline") return { since: p4.since, at, live: was?.live, said: was?.live };
+    return { since: p4.since, at, live: p4.status, said: was?.said };
   }
   /** Resolves once every frame received so far has been processed. */
   settled() {
@@ -110245,6 +110270,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.conn?.stop({ ended: ended3 });
     await this.ticked;
     await this.beaten;
+    await this.telling;
     await this.inbound;
     await this.learning;
     await this.savePauses();
@@ -110306,6 +110332,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.sizeLink = ready.features?.includes("blobSize") === true ? link3 : void 0;
     this.flushReads(link3);
     this.sentPresence = void 0;
+    this.reportCheck(link3);
     this.cardsIn = new Promise((resolve8) => this.gotCards = resolve8);
     this.emit("ready", this.address);
     void this.card(link3, true);
@@ -111530,8 +111557,28 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.watchRefused = void 0;
     for (const line of await takeDrops(dir, name, this.now(), spool)) this.log(line);
   }
+  /**
+   * What a check of a session that checks in says of its turns, at once since it is over in a
+   * moment: that one runs, or once that it ended, so armed idle notices fire. Otherwise nothing: a
+   * session that is just still idle ended no turn. A command that opens the session while a turn
+   * runs says so too: peers go by what they last saw.
+   */
+  reportCheck(link3) {
+    const poll = this.o.poll;
+    this.inTurn ||= this.turnRuns();
+    if (this.turnRuns()) link3.send({ t: "presence", status: "busy" });
+    if (poll === void 0 || !this.turnEnded) return;
+    link3.send({ t: "presence", status: "idle" });
+    this.turnEnded = false;
+    this.telling = writePoll(this.files, poll, this.now(), this.o.env).catch(ignore);
+  }
+  /** Whether a turn runs in the session by its last check, for as long as that counts. */
+  turnRuns() {
+    return pollNow(this.checking, this.now())?.busy === true;
+  }
   async readPresence() {
-    const read = (await readText(this.files.presencePath))?.trim();
+    if (this.o.poll !== void 0) return;
+    const read = this.turnRuns() ? "busy" : (await readText(this.files.presencePath))?.trim() ?? (this.inTurn ? "idle" : void 0);
     const status5 = read === "busy-mesh" || read === "busy" ? "busy" : read === "idle" || IDLE_MARK.test(read ?? "") ? "idle" : void 0;
     if (status5 === void 0) return;
     const seen = status5 === "busy" ? status5 : read;
@@ -155347,8 +155394,9 @@ function threadRows(result) {
     (t2) => typeof t2?.id === "string" && typeof t2.status?.type === "string" ? [{ id: t2.id, status: t2.status.type, updatedAt: typeof t2.updatedAt === "number" ? t2.updatedAt : 0 }] : []
   );
 }
+var RUNNING = "a turn is running in Codex";
 function pickThread(rows) {
-  if (rows.some((r6) => r6.status === "active")) return { why: "a turn is running in Codex" };
+  if (rows.some((r6) => r6.status === "active")) return { why: RUNNING };
   const idle = rows.filter((r6) => r6.status === "idle").sort((a5, b6) => b6.updatedAt - a5.updatedAt);
   return idle[0]?.id ?? { why: rows.length === 0 ? "no thread is loaded: open the Codex panel and send it one message first" : "no loaded thread is idle" };
 }
@@ -155578,10 +155626,12 @@ async function check4(o3) {
 }
 async function wakeOn(c5, o3) {
   const thread = pickThread(await loadedRows(c5));
-  if (typeof thread !== "string") return thread;
+  const running2 = typeof thread !== "string" && thread.why === RUNNING && !o3.once;
+  if (typeof thread !== "string" && !running2) return thread;
   if (await heldNow(o3.mesh, o3.name, o3.fsEnv)) return { why: `another wim command holds the session ${o3.name} now` };
-  const files = await o3.drain(o3.once ? void 0 : POLL).catch((error64) => `cannot read the session ${o3.name}: ${error64.message}`);
+  const files = await o3.drain(o3.once ? void 0 : running2 ? BUSY3 : POLL).catch((error64) => `cannot read the session ${o3.name}: ${error64.message}`);
   if (typeof files === "string") return { why: files };
+  if (typeof thread !== "string") return thread;
   const halt2 = await halted(o3);
   if (halt2 !== void 0) return { why: halt2 };
   const waiting3 = await waitingIn(o3.mesh, files, o3.fsEnv, o3.now());
@@ -155627,7 +155677,7 @@ async function wakeOn(c5, o3) {
     over.abort();
     if (how === COMPLETED) await markIdle(files, o3.now(), o3.fsEnv).catch(ignore4);
     await staying;
-    if (staying !== void 0) await writePoll(files, POLL, o3.now(), o3.fsEnv).catch(ignore4);
+    if (staying !== void 0) await writePoll(files, POLL, o3.now(), o3.fsEnv, true).catch(ignore4);
     return { woke: `woke thread ${thread} (${waiting3.messages} messages, ${waiting3.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error64) {
     if (!asked || error64 instanceof CodexRpcError) {
@@ -155643,9 +155693,10 @@ async function wakeOn(c5, o3) {
 }
 var COMPLETED = "completed";
 var POLL = { every: POLL_MS2 };
+var BUSY3 = { ...POLL, busy: true };
 async function stayBusy(o3, over) {
   while (!over.aborted && !o3.signal.aborted) {
-    if (await killSwitch(o3.home) === void 0 && !await heldNow(o3.mesh, o3.name, o3.fsEnv)) await o3.drain({ ...POLL, busy: true }).catch(ignore4);
+    if (await killSwitch(o3.home) === void 0 && !await heldNow(o3.mesh, o3.name, o3.fsEnv)) await o3.drain(BUSY3).catch(ignore4);
     await o3.delay(POLL_MS2, over);
   }
 }

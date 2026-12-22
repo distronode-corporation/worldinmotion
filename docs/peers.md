@@ -831,10 +831,10 @@ How it fits together:
   bridge exits with an error on stderr and the panel cannot connect; it never starts the server
   itself.
 - **The waker is a second client.** `wim codex panel-wake` runs as another launchd agent. Every
-  15 seconds, when a chat is idle and no turn runs, it opens the panel's terminal session
-  (`--as`, default `codex-panel`) so the relay hands over what waits, and applies the same rule as
-  `wim hook`: unread messages from devices you trust now and idle notices the session armed, never
-  held, relayed or quiet items. Each item wakes once, as with `wim hook` (again only if the
+  15 seconds, when a chat is idle or a turn runs, it opens the panel's terminal session
+  (`--as`, default `codex-panel`) so the relay hands over what waits. When no turn runs, it then
+  applies the same rule as `wim hook`: unread messages from devices you trust now and idle notices
+  the session armed, never held, relayed or quiet items. Each item wakes once, as with `wim hook` (again only if the
   session's wake record lapses, after 7 days unused), and at most 12 wakes start in an hour for
   the session. The hour's count is taken under a lock, and a wake it cannot record starts no turn.
   A wake whose turn never starts (Codex refuses the resume or the turn, or the waker is stopped
@@ -848,12 +848,14 @@ How it fits together:
 - **Peers see it on standby.** The session is connected for about a second in every 15, so the relay
   says `offline` nearly always. Its peer card says that it checks in every 15 seconds, and
   `wim peers`, the `peers` tool and VS Code then list it as `standby` between checks (a blue dot in
-  VS Code, green while it is connected). While a turn the waker started runs, it is `busy`. A
-  message sent to it meanwhile is `queued`, with a note that it is taken at the next check. When the
-  checks stop (the waker is stopped or killed, the kill switch is on, no chat is idle, the panel is
+  VS Code, green while it is connected). While a turn runs in Codex, yours or one the waker
+  started, it is `busy`: the waker keeps checking in, takes over what the relay has queued, and
+  starts nothing. A message that comes then stays unread and wakes the panel once the turn is over,
+  unless the turn itself reads it with `wim inbox`. A message sent to the session between checks is
+  `queued`, with a note that it is taken at the next one. When the checks stop (the waker is stopped or killed, the kill switch is on, no chat is idle, the panel is
   closed, or the computer sleeps), it is listed as offline within 45 seconds. A peer needs this
-  version of wim to see it, and an older one lists it as offline between checks, as before. With `share_cards` set to
-  `false` the card says nothing, so the session is never on standby.
+  version of wim to see it, and an older one lists it as offline between checks, as before. With
+  `share_cards` set to `false` the card says nothing, so the session is never on standby.
 - **Codex does the reading.** The woken turn runs `wim inbox` and `wim send` in Codex's own shell,
   so `wim` must be on the PATH that shell gets, and Codex's sandbox must let it reach the relay.
 
@@ -925,16 +927,16 @@ service manager of your own.
 - While the setting is on, every window of that profile shares one app-server, which keeps
   running when VS Code quits.
 - A woken turn runs with the panel's own permissions and sandbox, like a turn you start.
-- A check opens the session for a moment, also while a turn the waker started runs. A `wim inbox`
+- A check opens the session for a moment, also while a turn runs. A `wim inbox`
   that Codex runs in that moment waits for it to end, at most 5 seconds; one that takes longer says
   the session is busy (exit 3), and running it again works.
-- While a turn that you started runs in Codex, the waker does not check in: after 45 seconds the
-  session is listed as offline until the turn ends.
-- After a woken turn, peers can see the session busy until the next check, up to 15 seconds later.
+- After a turn, peers can see the session busy until the next check, up to 15 seconds later. When
+  turns start and end within a minute, a one-off `wim peers` can be up to a minute behind, since the
+  relay takes one peer card a minute; VS Code and other connected sessions are not.
 - What Codex sends in a woken turn is marked derived (SPEC 6a). A woken turn that did not complete
   while the waker watched leaves the session marked so until the next woken turn completes.
-- The panel's session connects only at a check, so a `notify_when_idle` notice about it can come a
-  minute or two late.
+- A `notify_when_idle` notice about the panel comes at the first check after a turn ends, yours or a
+  woken one, so up to 15 seconds later. When the checks stop, it comes after a minute offline.
 - How it was checked: on macOS, against a real Codex 0.179.0 panel (also the oldest Codex the waker
   accepts): a normal wake, and a wake whose `turn/start` was refused. The launchd agents themselves
   were not part of that check.
