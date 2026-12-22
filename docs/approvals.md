@@ -169,7 +169,8 @@ again. If a computer is lost or you no longer trust it, take it out of the mesh:
   Nothing was approved, and the prompt at the other computer is still open. "could not ask for the
   passphrase" is the same for the window of `wim approvals passphrase on`.
 - On Linux the window needs `zenity` or `kdialog` and a desktop session. A signer started with
-  `wim signer start --foreground` asks in its terminal.
+  `wim signer start --foreground` asks in its terminal. When a question was answered or closed
+  elsewhere while it was open there, press Enter once more, then answer the next one.
 
 How it is protected, and what it does not stop: [SECURITY-MODEL.md](../SECURITY-MODEL.md) section
 7.11. The format on the wire: [SPEC.md](../SPEC.md) section 12.
