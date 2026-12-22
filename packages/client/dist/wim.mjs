@@ -146063,7 +146063,7 @@ function parseChain(raw) {
   const ok3 = raw.every((a5) => typeof a5 === "object" && a5 !== null && Number.isSafeInteger(a5.pid) && a5.pid > 0 && typeof a5.start === "string" && a5.start.length <= 64);
   return ok3 ? raw.map((a5) => ({ pid: a5.pid, start: a5.start })) : void 0;
 }
-var AGENT_PROGRAMS = ["claude", "codex", "cursor-agent", "gemini", "aider", "opencode", "antigravity"];
+var AGENT_PROGRAMS = ["claude", "codex", "cursor-agent", "gemini", "aider", "opencode", "antigravity", "agy"];
 function envOf(items) {
   const out = {};
   for (const item of items) {

@@ -162,6 +162,8 @@ describe("an agent above the signer", () => {
     expect(await agentAncestor(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: ["script", "-qc", "wim  agent\tstart"], env: [] }, 8: shell, 7: { ppid: 0 } }))).toBe("process 8 above this signer (bash) has CLAUDECODE set");
     expect(await agentAncestor(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: ["/usr/bin/node", "/opt/lib/codex.js"] }, 8: { ppid: 0 } }))).toBe("process 9 above this signer (/usr/bin/node /opt/lib/codex.js) runs codex");
     expect(await agentAncestor(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: ["C:\\bin\\claude.exe"] }, 8: { ppid: 0 } }))).toMatch(/runs claude$/);
+    // Antigravity's CLI is `agy`.
+    expect(await agentAncestor(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: ["/home/me/.local/bin/agy"] }, 8: { ppid: 0 } }))).toBe("process 9 above this signer (/home/me/.local/bin/agy) runs agy");
     // A parent whose command line cannot be read is passed over; an environment that cannot be read is none.
     expect(await agentAncestor(procs({ 10: { ppid: 9 }, 9: { ppid: 8 }, 8: { ppid: 7, argv: ["sshd"], env: ["CLAUDECODE=1"] }, 7: { ppid: 0 } }, [8]))).toBeUndefined();
     expect(await agentAncestor(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: ["bash"], env: ["TERM=xterm"] }, 8: { ppid: 0, argv: ["systemd"] } }))).toBeUndefined();

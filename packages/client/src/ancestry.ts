@@ -110,7 +110,7 @@ export function parseChain(raw: unknown): Ancestor[] | undefined {
 // ---- what the signer checks about the processes above it (SECURITY-MODEL 5.8) ----
 
 /** Program names of AI agents: a parent running one is an agent's, whatever its variables say. */
-export const AGENT_PROGRAMS: readonly string[] = ["claude", "codex", "cursor-agent", "gemini", "aider", "opencode", "antigravity"];
+export const AGENT_PROGRAMS: readonly string[] = ["claude", "codex", "cursor-agent", "gemini", "aider", "opencode", "antigravity", "agy"];
 
 /** A process's command line and its environment as it started, or undefined where neither can be read. */
 export type ProcessFacts = { argv: string[]; env: Record<string, string> };

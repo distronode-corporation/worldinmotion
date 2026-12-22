@@ -91,6 +91,7 @@ body line with a bracket.
   for the timeout's stop themselves, so a slow Windows runner no longer fails it (#388).
 - CodeQL scans pull requests into a release branch too, not only into main.
 - A release's notes reach its draft as an artifact, and a release with an empty body is refused (#382).
+- The client recognises Antigravity's CLI, `agy`, among the agent programs.
 - The lockfiles move parse5, which only the extension's packaging and publishing tools use, to 8.1.1,
   off the advisory GHSA-wp8c-jm64-5g84.
 
