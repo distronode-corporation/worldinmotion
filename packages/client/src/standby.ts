@@ -54,49 +54,50 @@ export const standbyNote = (to: string, every: number): string => `${to} is not 
 
 /**
  * What the check-in file holds: the card's `poll`, when it was written, and the process that checks
- * in; `ended` once a turn is over and no check has told the relay yet.
+ * in; `ended`, when a turn was first seen to be over, until the relay heard so.
  */
-export type PollFile = { v: 1; every: number; busy?: true; ended?: true; at: number; pid: number };
+export type PollFile = { v: 1; every: number; busy?: true; ended?: number; at: number; pid: number };
 
 /**
  * Records that this process checks in for the session: every command that opens the session
  * meanwhile (a `wim inbox` a turn runs) sends the same `poll` in its card, which replaces
  * the last one at the relay.
  */
-export async function writePoll(files: SessionFiles, poll: Poll, now: number, env: FsEnv, ended = false): Promise<void> {
-  await writeJson(files.pollPath, { v: 1, ...poll, ...(ended ? { ended } : {}), at: now, pid: env.pid } satisfies PollFile, env);
+export async function writePoll(files: SessionFiles, poll: Poll, now: number, env: FsEnv, ended?: number): Promise<void> {
+  await writeJson(files.pollPath, { v: 1, ...poll, ...(ended === undefined ? {} : { ended }), at: now, pid: env.pid } satisfies PollFile, env);
 }
 
 /** The check-in file is read and written back by the waker and by a command that holds the session. */
 const locked = <T>(files: SessionFiles, env: FsEnv, fn: () => Promise<T>): Promise<T> => withLock(`${files.pollPath}.lock`, fn, env);
 
 /**
- * writePoll at each check, whether it opens the session or another command holds it: true when no
+ * writePoll at each check, whether it opens the session or another command holds it. When no
  * turn runs and the relay has not heard that one ended (the last check saw it, also under an
- * earlier waker, or `ended` says one came and went since). A session opened by no check writes nothing.
+ * earlier waker, or `ended` says one came and went since), gives when that was first seen. A
+ * session opened by no check writes nothing.
  */
-export async function openPoll(files: SessionFiles, poll: Poll | undefined, now: number, env: FsEnv, ended = false): Promise<boolean> {
-  if (poll === undefined) return false;
+export async function openPoll(files: SessionFiles, poll: Poll | undefined, now: number, env: FsEnv, ended = false): Promise<number | undefined> {
+  if (poll === undefined) return undefined;
   return locked(files, env, async () => {
     const last = await pollFile(files);
-    const over = poll.busy !== true && (ended || last?.busy === true || last?.ended === true);
+    const over = poll.busy === true ? undefined : ended || last?.busy === true ? now : last?.ended;
     await writePoll(files, poll, now, env, over);
     return over;
   });
 }
 
-/** The relay heard that the turn ended: no check says it again. The file is no newer for it. */
-export function endHeard(files: SessionFiles, env: FsEnv): Promise<void> {
+/** The relay heard of the turn's end first seen at `ended`: no check says it again. A later end stays. The file is no newer for it. */
+export function endHeard(files: SessionFiles, ended: number, env: FsEnv): Promise<void> {
   return locked(files, env, async () => {
     const f = await pollFile(files);
-    if (f?.ended === true) await writeJson(files.pollPath, { ...f, ended: undefined }, env);
+    if (f?.ended === ended) await writeJson(files.pollPath, { ...f, ended: undefined }, env);
   });
 }
 
 /** The check-in file, or undefined when there is none or it is damaged. */
 export async function pollFile(files: SessionFiles): Promise<PollFile | undefined> {
   const f = (await readJson(files.pollPath).catch(() => undefined)) as Partial<PollFile> | null | undefined;
-  return f?.v === 1 && Number.isSafeInteger(f.every) && f.every! > 0 && Number.isSafeInteger(f.at) && Number.isSafeInteger(f.pid) ? (f as PollFile) : undefined;
+  return f?.v === 1 && Number.isSafeInteger(f.every) && f.every! > 0 && Number.isSafeInteger(f.at) && Number.isSafeInteger(f.pid) && (f.ended === undefined || Number.isSafeInteger(f.ended)) ? (f as PollFile) : undefined;
 }
 
 /** The `poll` for the session's card, or undefined once nothing has checked in for INTERVALS. */

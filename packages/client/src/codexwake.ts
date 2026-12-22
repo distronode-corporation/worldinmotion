@@ -35,7 +35,7 @@ import WebSocket from "ws";
 import { CLOSE, isMeshId, type Poll } from "@worldinmotion/protocol";
 import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
-import { listSessions, SessionFiles } from "./session.ts";
+import { listSessions, SessionFiles, SessionKeys } from "./session.ts";
 import { openPoll } from "./standby.ts";
 import { announce, announced, markIdle, releaseMark, waitingIn, waitingLine, withdraw, type MeshMark } from "./wake.ts";
 
@@ -129,15 +129,17 @@ export type ThreadRow = {
    * else, unlike `updatedAt`), or absent when Codex does not say.
    */
   recencyAt?: number;
+  /** When it was made, in the same seconds: `recencyAt` starts out there, with no turn yet. */
+  createdAt?: number;
 };
 
 /** The rows of a `thread/list` answer that wim can read. */
 export function threadRows(result: unknown): ThreadRow[] {
   const data = (result as { data?: unknown } | null)?.data;
   if (!Array.isArray(data)) return [];
-  return data.flatMap((t: { id?: unknown; status?: { type?: unknown }; updatedAt?: unknown; recencyAt?: unknown } | null) =>
+  return data.flatMap((t: { id?: unknown; status?: { type?: unknown }; updatedAt?: unknown; recencyAt?: unknown; createdAt?: unknown } | null) =>
     typeof t?.id === "string" && typeof t.status?.type === "string"
-      ? [{ id: t.id, status: t.status.type, updatedAt: typeof t.updatedAt === "number" ? t.updatedAt : 0, ...(typeof t.recencyAt === "number" ? { recencyAt: t.recencyAt } : {}) }]
+      ? [{ id: t.id, status: t.status.type, updatedAt: typeof t.updatedAt === "number" ? t.updatedAt : 0, ...(typeof t.recencyAt === "number" ? { recencyAt: t.recencyAt } : {}), ...(typeof t.createdAt === "number" ? { createdAt: t.createdAt } : {}) }]
       : [],
   );
 }
@@ -283,14 +285,25 @@ export async function loadedRows(c: CodexConnection): Promise<ThreadRow[]> {
   return rows;
 }
 
-/** The CLI session `name` when another live process (a `wim inbox` Codex runs, say) holds it now. */
-async function heldNow(mesh: MeshFiles, name: string, env: FsEnv): Promise<SessionFiles | undefined> {
+/**
+ * The CLI session `name` when another live process (a `wim inbox` Codex runs, say) holds it now.
+ * A throwaway session of a second such command can go by the name for a moment: the one that
+ * `cli:<name>` stands for is given then, since its check-in file is the one that counts.
+ */
+async function heldNow(mesh: MeshFiles, name: string, env: FsEnv, now: () => number): Promise<SessionFiles | undefined> {
   for (const sid of await listSessions(mesh)) {
     const files = new SessionFiles(mesh, sid, env);
     const state = await files.load();
-    if (state?.name === name && state.kind === "cli" && (await files.isLiveElsewhere())) return files;
+    if (state?.name === name && state.kind === "cli" && (await files.isLiveElsewhere())) return (await keyed(mesh, name, env, now)) ?? files;
   }
   return undefined;
+}
+
+/** The session that `cli:<name>` stands for, while it still goes by that name. */
+async function keyed(mesh: MeshFiles, name: string, env: FsEnv, now: () => number): Promise<SessionFiles | undefined> {
+  const key = await new SessionKeys(mesh, env, now).lookup(`cli:${name}`);
+  const files = key === undefined ? undefined : new SessionFiles(mesh, key.sid, env);
+  return (await files?.load())?.name === name ? files : undefined;
 }
 
 /** The wakes the ledger in the session directory holds. A file that cannot be read holds none. */
@@ -386,11 +399,12 @@ export class Turns {
 
   /**
    * Whether a turn started since the last check. A thread that was not loaded then counts by the
-   * clock. `note` takes the rows as seen: only once the check got through, else the next asks again.
+   * clock, and only by a turn later than its making: a chat begun or forked since has that time,
+   * give or take a second, before any turn. `note` takes the rows as seen: only once the check got through, else the next asks again.
    */
   look(rows: readonly ThreadRow[], now: number): { came: boolean; note: () => void } {
     const at = Math.floor(now / 1000);
-    const came = rows.some((r) => r.recencyAt !== undefined && r.recencyAt > (this.started.get(r.id) ?? this.looked - 1));
+    const came = rows.some((r) => r.recencyAt !== undefined && r.recencyAt > (this.started.get(r.id) ?? Math.max(this.looked - 1, (r.createdAt ?? -Infinity) + 1)));
     return {
       came,
       note: () => {
@@ -539,7 +553,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   if (typeof thread !== "string" && !running) return thread;
   // One check alone promises no other, so its card says nothing.
   const poll = o.once ? undefined : running ? BUSY : POLL;
-  const held = await heldNow(o.mesh, o.name, o.fsEnv);
+  const held = await heldNow(o.mesh, o.name, o.fsEnv, o.now);
   if (held !== undefined) {
     // The command stays connected and tells the relay what the check would have (sayPresence).
     await openPoll(held, poll, o.now(), o.fsEnv, turns.came).then(turns.note, ignore);
@@ -602,9 +616,13 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     // A turn that may still run keeps `busy-mesh`: that only marks more of what it sends as derived.
     if (how === COMPLETED) await markIdle(files, o.now(), o.fsEnv).catch(ignore);
     await staying;
-    // What opens the session from here on says it is not busy; the next check tells the relay.
-    if (staying !== undefined) await openPoll(files, POLL, o.now(), o.fsEnv, true).catch(ignore);
-    o.turns.over(thread, o.now());
+    // Only a turn seen to complete is over: what opens the session from here on says it is not busy,
+    // and the relay hears so. After any other outcome the file keeps saying busy, for as long as
+    // that counts: the next check that reaches the app-server says whether the turn still runs.
+    if (how === COMPLETED) {
+      if (staying !== undefined) await openPoll(files, POLL, o.now(), o.fsEnv, true).catch(ignore);
+      o.turns.over(thread, o.now());
+    }
     return { woke: `woke thread ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error) {
     // Nothing was asked yet, or the server refused the turn: no turn runs, so the items may wake
@@ -646,7 +664,7 @@ async function stayBusy(o: PanelWakeOptions, over: AbortSignal): Promise<void> {
 }
 
 async function checkBusy(o: PanelWakeOptions): Promise<void> {
-  const held = await heldNow(o.mesh, o.name, o.fsEnv);
+  const held = await heldNow(o.mesh, o.name, o.fsEnv, o.now);
   await (held === undefined ? o.drain(BUSY) : openPoll(held, BUSY, o.now(), o.fsEnv));
 }
 

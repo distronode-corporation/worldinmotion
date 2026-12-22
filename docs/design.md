@@ -124,8 +124,8 @@ $WIM_HOME/
       files/                   received files (safe names)
       poll.json                kept by a `wim codex panel-wake` that stays, at each check, also while
                                another command holds the session: `every` (its interval), `busy`
-                               while a turn runs in Codex, `ended` from a turn's end until the relay
-                               heard of it, `at` and the waker's `pid`; locked writes. What opens
+                               while a turn runs in Codex, `ended` (when a turn was first
+                               seen to be over) until the relay heard of it, `at` and the waker's `pid`; locked writes. What opens
                                the session puts the first two in its card, and one that holds it
                                for longer reports them as presence instead of the marks in
                                `presence`. It counts for three intervals after `at`

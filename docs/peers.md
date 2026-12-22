@@ -863,7 +863,12 @@ How it fits together:
 - **A turn's end is told once.** A peer's `notify_when_idle` on the session fires at the first
   check after a turn. A turn that starts and ends between two checks counts too: Codex says when
   each chat's last turn started, to the second. The waker's first check only takes note, so a quick
-  turn just before it is missed, and so is one in a chat that is closed again before the next check.
+  turn just before it is missed, and so is one in a chat that is closed again before the next check, or one that starts
+  within a second or two of a new chat being made. When the waker loses sight of a turn it woke (it
+  is stopped, the shared server's connection drops, or the turn runs past 30 minutes), nothing is
+  told then: the first check that sees the turn over tells it. With no such check within 45
+  seconds the session no longer reads busy. If it is offline by then, the notice fires after a
+  minute offline and says so.
 - **Codex does the reading.** The woken turn runs `wim inbox` and `wim send` in Codex's own shell,
   so `wim` must be on the PATH that shell gets, and Codex's sandbox must let it reach the relay.
 

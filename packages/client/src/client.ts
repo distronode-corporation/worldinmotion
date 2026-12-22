@@ -644,11 +644,11 @@ export class MeshSession extends EventEmitter {
   private changed = new Map<string, Changed>();
   /** The session's check-in file: as it was when this process opened the session, then as last read (readPresence). */
   private checking: PollFile | undefined;
-  /** For a check: a turn that ran at an earlier one is over, and the relay has not heard so. */
-  private turnEnded = false;
+  /** For a check: a turn that ran at an earlier one is over (when that was first seen), and the relay has not heard so. */
+  private turnEnded: number | undefined;
   /** This session told the relay that it is busy because the check-in file says a turn runs. */
   private inTurn = false;
-  /** The presence file as it was while something checked in: no news once nothing does. */
+  /** The presence file as it was while something checked in: no news once nothing does, until it changes. */
   private oldMark: string | undefined;
   /** Settles once the relay heard of a turn's end, or did not (tellEnd). */
   private telling: Promise<unknown> = Promise.resolve();
@@ -2866,7 +2866,7 @@ export class MeshSession extends EventEmitter {
       this.inTurn = true;
       this.sentPresence = "busy";
     }
-    if (this.turnEnded) this.tellEnd(link);
+    if (this.turnEnded !== undefined) this.tellEnd(link, this.turnEnded);
   }
 
   /** Whether a turn runs in the session by its last check, for as long as that counts. */
@@ -2878,16 +2878,16 @@ export class MeshSession extends EventEmitter {
    * Tells the relay that the turn is over. The check-in file keeps saying so until the relay
    * answered something sent after it: a connection that died meanwhile leaves it to the next one.
    */
-  private tellEnd(link: Link): void {
+  private tellEnd(link: Link, end: number): void {
     link.send({ t: "presence", status: "idle" });
     this.inTurn = false;
     this.sentPresence = "ended";
-    this.telling = caughtUp(link).then((heard) => (heard ? this.endHeard() : undefined)).catch(ignore);
+    this.telling = caughtUp(link).then((heard) => (heard ? this.endHeard(end) : undefined)).catch(ignore);
   }
 
-  private async endHeard(): Promise<void> {
-    this.turnEnded = false;
-    await endHeard(this.files, this.o.env);
+  private async endHeard(end: number): Promise<void> {
+    this.turnEnded = undefined;
+    await endHeard(this.files, end, this.o.env);
     this.sentPresence = undefined;
   }
 
@@ -2911,14 +2911,17 @@ export class MeshSession extends EventEmitter {
       if (this.inTurn) {
         this.inTurn = false;
         this.link?.close(CLOSE.bye, "the turn is no longer checked on");
-      } else if (this.checking === undefined || mark !== this.oldMark) this.sayMark(mark);
+      } else if (this.checking === undefined || mark !== this.oldMark) {
+        this.oldMark = undefined;
+        this.sayMark(mark);
+      }
       return;
     }
     this.oldMark = mark;
     if (poll.busy === true) {
       this.sayStatus("busy", "busy");
       this.inTurn = this.sentPresence === "busy";
-    } else if (this.checking!.ended === true && this.sentPresence !== "ended" && !this.stopped && this.link?.isOpen === true) this.tellEnd(this.link);
+    } else if (this.checking!.ended !== undefined && this.sentPresence !== "ended" && !this.stopped && this.link?.isOpen === true) this.tellEnd(this.link, this.checking!.ended);
   }
 
   /** What the presence file says, when that is news. */
