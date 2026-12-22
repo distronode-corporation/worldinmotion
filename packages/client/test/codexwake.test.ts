@@ -1124,6 +1124,19 @@ describe("checking in for the peers' list", () => {
     expect(await look([a(last)])).toBe(false);
     expect(f.methods()).toContain("turn/start");
     expect(await look([a(sec())])).toBe(false);
+
+    // One it lost sight of, which the file never said ran (the kill switch was on), is still found.
+    await item(w);
+    f.handlers.set("turn/start", async (_p, conn) => {
+      await fs.writeFile(join(w.root, KILL_FILE), "");
+      setTimeout(() => conn.ws.close(1001), 5);
+      return { turn: { id: "t" } };
+    });
+    const lost = sec() + 15;
+    expect(await look([a(lost - 20)])).toBe(false);
+    expect((await files(w))!["busy"]).toBeUndefined();
+    await fs.rm(join(w.root, KILL_FILE));
+    expect(await look([a(lost)])).toBe(true);
   });
 
   it("checks in no more once it stops, also with a turn running", async () => {
