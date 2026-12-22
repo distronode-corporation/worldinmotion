@@ -13,7 +13,7 @@ body line with a bracket.
 
 ## [Unreleased]
 
-## [2.2.0] - 2026-12-21
+## [2.2.0] - 2026-12-22
 
 ### Added
 
@@ -35,9 +35,9 @@ body line with a bracket.
   wrapper script, two launchd agents and VS Code's `chatgpt.cliExecutable` setting, step by step in
   docs/peers.md. `wim codex panel-bridge` connects the panel to the
   shared app-server it wakes through, and `wim codex panel-wake units --launchd` prints both launchd
-  agents. wim installs nothing and edits no VS Code or Codex setting. The commands are tested
-  against a fake control socket and have not yet run against a real Codex (docs/peers.md, waking
-  the Codex panel in VS Code; SECURITY-MODEL section 7.8a).
+  agents. wim installs nothing and edits no VS Code or Codex setting. The commands were
+  checked on macOS against a real Codex 0.179.0 panel, without the launchd agents (docs/peers.md,
+  waking the Codex panel in VS Code; SECURITY-MODEL section 7.8a).
 - **Experimental: the VS Code extension can wake an idle Antigravity agent panel** (#383), behind
   `worldinmotion.experimental.agyWake`, off by default. When a message for the panel's session
   arrives, it starts a new conversation in the panel and sends the fixed line `wim hook` uses (a
@@ -2017,11 +2017,11 @@ No code change.
 ### Fixed
 
 - **A session the relay renamed `<name>-2` was not told its new address.** After a Claude Code
-  plugin reinstall the same conversation came back as `distronode-2@latitude` while the chat kept
+  plugin reinstall the same conversation came back as `distronode-2@laptop` while the chat kept
   giving peers its old address. Whenever the relay assigns a session another address than the one
   it had or asked for, the client now writes it one notice that reaches the agent: "this session's
-  address is distronode-2@latitude, not distronode@latitude: another session on this device holds
-  that name. Give peers distronode-2@latitude; messages sent to distronode@latitude do not reach
+  address is distronode-2@laptop, not distronode@laptop: another session on this device holds
+  that name. Give peers distronode-2@laptop; messages sent to distronode@laptop do not reach
   this session." (#36)
 
 - **A send refused for a secret did not say how to send it anyway.** The refusal (`wim send`, the
@@ -2036,7 +2036,7 @@ No code change.
 - **`wim inbox --as <name>`, where `<name>` is a live Claude Code session, registered `<name>-2`
   and read its empty inbox.** A terminal command whose name belongs to a session of another kind
   on this device now ends that registration at once, so no `<name>-2` lingers in peers, and says
-  so: "distronode-2@latitude is a claude-code session on this device (idle): its messages go to
+  so: "distronode-2@laptop is a claude-code session on this device (idle): its messages go to
   that session, not to a terminal. `wim history --session distronode-2` shows what it received;
   for a terminal session of your own, pick another name with --as <name>." The same holds for
   `wim send` and `wim watch`. (#38)
