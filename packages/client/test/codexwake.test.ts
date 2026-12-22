@@ -504,6 +504,23 @@ describe("a check", () => {
     expect(await check(opts(w, f))).toEqual({ woke: "woke thread a (1 messages, 0 notices waiting); the turn completed" });
   });
 
+  it("gives back the last turn mark when the announcement cannot be recorded", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    await item(w);
+    await fs.writeFile(w.files.presencePath, "idle 7");
+    const rename = fsOps.rename;
+    const spy = vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => (to === join(w.files.dir, ANNOUNCED_FILE) ? Promise.reject(new Error("no space")) : rename(from, to)));
+    try {
+      expect(await check(opts(w, f))).toEqual({ why: "cannot record the wake: no space" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await presence(w)).toBe("idle 7");
+    expect(f.methods()).not.toContain("turn/start");
+  });
+
   it("takes back the mark of a wake given back under the ledger's lock, before another waker can reserve the items", async () => {
     const w = await world();
     const f = await fake();
