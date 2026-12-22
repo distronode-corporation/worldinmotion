@@ -526,7 +526,7 @@ under the same name. See docs/design.md, "Taking a session back".
   never when the run was given a valid `WIM_NAME` (even if the session has another name by then: the
   name was taken, or the agent renamed itself) or a `WIM_SESSION_KEY`. Any later message to it, an
   answer to something it sent included, is refused as `ended`, or goes to the session that has that
-  name by then on the same device, which sees an answer it did not ask for marked as unsolicited:
+  name by then on the same device, which sees a `result` it did not ask for marked as unsolicited:
   have the run wait for the answer (`ask`). A run that resumes the conversation later gets a new
   session. Not on Windows, where a parent's command line cannot be read. Known limits:
   - A message that reaches the relay in the moment the run ends can be lost: its sender sees `routed`
@@ -1026,13 +1026,13 @@ installed with `--accept-derived-from <that session's address>`. Relayed text is
 **What the sender hears.** The answer, as one reply (to a task, a `result` with status `done`), cut
 at 64 KiB. A task that finds a job running waits, one waiting task per device, and starts when that
 job ends, unless its deadline has passed, the day's job limit is reached or the worker stops: the
-sender is told which. If the worker's person stops trusting the device meanwhile, the task is not started
-and the sender is told nothing. Otherwise one short line: `busy: ...`, which says which case it is
-(another task from the device already waits; over 6 attempts from the device in an hour, counting
-refused ones, with the minutes until the next; or the CLI's quota used up, which pauses the worker
-for 30 minutes for Codex and an hour for Antigravity), `declined: today's job limit is reached` (20
-jobs a day for Codex, 10 for Antigravity), `not accepted: derived`, `declined: this worker takes
-text tasks, not files`, `the job timed out` (after 10 minutes), or `the job failed; the worker's
-operator can see why in its log`. A device that is not allowed, or relayed text, gets no reply at
-all. The full table is in [What the sender
-hears](../packages/agent/README.md#what-the-sender-hears).
+sender is told which. If the worker's person stops trusting the device meanwhile, the task is not
+started (with `senders.requireTrusted`, which the install sets) and the sender is told nothing.
+Otherwise one short line: `busy: ...`, which says which case it is (another task from the device
+already waits; over 6 attempts from the device in an hour, counting refused ones, with the minutes
+until the next; or the CLI's quota used up, which pauses the worker for 30 minutes for Codex and an
+hour for Antigravity), `declined: today's job limit is reached` (20 jobs a day for Codex, 10 for
+Antigravity), `not accepted: derived`, `declined: this worker takes text tasks, not files`, `the job
+timed out` (after 10 minutes), or `the job failed; the worker's operator can see why in its log`. A
+device that is not allowed, or relayed text, gets no reply at all. The full table is in [What the
+sender hears](../packages/agent/README.md#what-the-sender-hears).
