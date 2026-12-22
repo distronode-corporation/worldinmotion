@@ -14,7 +14,7 @@
 
 import { b64u, isPermitInput, permitVerdict, PERMIT_CWD_MAX, PERMIT_INPUT_MAX, ulid, type PermitDecision, type PermitRequest } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { approvalsIn, approverOf } from "./approvals.ts";
 import type { MeshSession, PermitMessage } from "./client.ts";
@@ -50,6 +50,29 @@ async function pathsOf(call: PermitCall): Promise<string[]> {
   return Promise.all([...named.map((p) => resolved(resolve(call.cwd, p))), resolved(call.cwd)]);
 }
 
+/**
+ * Every spelling of the directories `dirs` a command run in `cwd` is likely to use: as given and
+ * with links followed, whole, from the home, and from the folder it runs in.
+ */
+export async function spellings(dirs: readonly string[], home: string, cwd: string): Promise<string[]> {
+  const all = [...new Set((await Promise.all(dirs.map(async (d) => [resolve(d), await resolved(resolve(d))]))).flat())];
+  const from = (base: string, dir: string): string | undefined => {
+    const r = relative(base, dir);
+    return r === "" || r.startsWith("..") || isAbsolute(r) ? undefined : r;
+  };
+  const homes = [home, await resolved(home)];
+  const cwds = [cwd, await resolved(cwd)];
+  return [
+    ...new Set(
+      all.flatMap((d) => [
+        d,
+        ...homes.flatMap((h) => (from(h, d) === undefined ? [] : ["~", "$HOME", "${HOME}"].map((v) => `${v}/${from(h, d)!}`))),
+        ...cwds.flatMap((c) => from(c, d) ?? []),
+      ]),
+    ),
+  ];
+}
+
 /** One spelling of an input, or undefined when it is not a JSON object. */
 export function normalInput(text: string): string | undefined {
   try {
@@ -73,8 +96,11 @@ export class PermitAsker {
   private readonly open = new Map<string, OpenRequest>();
   private readonly now: () => number;
   private readonly openMs: number;
+  private readonly guarded: { dirs: readonly string[]; home: string };
 
-  constructor(o: { now?: () => number; openMs?: number } = {}) {
+  /** `guarded`: where this Claude Code and this client really keep their state, and the person's home. A call that names one stays here. */
+  constructor(o: { now?: () => number; openMs?: number; guarded?: { dirs: readonly string[]; home: string } } = {}) {
+    this.guarded = o.guarded ?? { dirs: [], home: "/" };
     this.now = o.now ?? Date.now;
     this.openMs = o.openMs ?? PERMIT_OPEN_MS;
   }
@@ -89,7 +115,7 @@ export class PermitAsker {
     const to = await approver(s);
     if (input === undefined || to === undefined || input.length > PERMIT_INPUT_MAX || call.cwd.length > PERMIT_CWD_MAX) return undefined;
     const exact = { tool: call.tool, input, cwd: call.cwd };
-    if (permitRefusal(exact, await pathsOf(exact)) !== undefined) return undefined;
+    if (permitRefusal(exact, await pathsOf(exact), await spellings(this.guarded.dirs, this.guarded.home, call.cwd)) !== undefined) return undefined;
     const at = this.now();
     const [session] = s.address.split("@") as [string];
     const request: PermitRequest = { mesh: s.config.mesh, id: ulid(at), asker: s.device.id, session, sid: s.sid, approver: to.id, ...exact, expires: at + this.openMs };

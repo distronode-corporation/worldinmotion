@@ -21,7 +21,7 @@ import type { CliIO } from "../src/cli.ts";
 import { requestPermit } from "../src/decisions.ts";
 import { WimMcp, type McpOptions } from "../src/mcp.ts";
 import { MeshFiles, RosterBook } from "../src/mesh.ts";
-import { normalInput, PermitAsker, PERMIT_OPEN_MAX, PERMIT_OPEN_MS, resolved } from "../src/permitask.ts";
+import { normalInput, PermitAsker, PERMIT_OPEN_MAX, PERMIT_OPEN_MS, resolved, spellings } from "../src/permitask.ts";
 import { readText } from "../src/fsx.ts";
 import { openKeyFile } from "../src/vault.ts";
 import { NotReadyYet, type Device } from "../src/home.ts";
@@ -286,6 +286,14 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
       expect(await asker.ask(s, { tool: "Write", input: JSON.stringify({ file_path: "docs/new/config", content: "x" }), cwd: dir }, never())).toBeUndefined();
       expect(await resolved(join(dir, "docs", "new", "config"))).toBe(join(await fs.realpath(dir), ".ssh", "new", "config"));
     }
+    // The state directories where they really are (a moved CLAUDE_CONFIG_DIR or WIM_HOME), however the call spells them.
+    const moved = await fs.realpath(await scratch("moved"));
+    await fs.mkdir(join(moved, "work", "cfg"), { recursive: true });
+    const real = new PermitAsker({ guarded: { dirs: [join(moved, "work", "cfg")], home: moved } });
+    for (const [command, cwd] of [[`tee ${join(moved, "work", "cfg", "settings.json")}`, "/work"], ["tee ~/work/cfg/settings.json", "/work"], ["tee cfg/settings.json", join(moved, "work")], ["tee settings.json", join(moved, "work", "cfg")]] as const) {
+      expect(await real.ask(s, { tool: "Bash", input: JSON.stringify({ command }), cwd }, never()), command).toBeUndefined();
+    }
+    expect(await spellings([join(moved, "work", "cfg")], moved, join(moved, "work", "cfg", "x"))).toEqual([join(moved, "work", "cfg"), ...["~", "$HOME", "${HOME}"].map((h) => `${h}/${join("work", "cfg")}`)]);
     expect(await resolved(join("/", "a", "b"), async () => Promise.reject(new Error("ENOENT")))).toBe(join("/", "a", "b"));
     expect(hand.asks()).toEqual([]);
     expect(normalInput('{ "a" : 1 }')).toBe('{"a":1}');

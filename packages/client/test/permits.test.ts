@@ -57,8 +57,50 @@ describe("which calls may be put to another device", () => {
       call("Write", { file_path: "/work/a.json", content: '{"api_key": "ab12cd34ef56"}' }),
       call("mcp__vault__put", { name: "x", password: "hunter" }),
       call("mcp__vault__put", { nested: [{ clientSecret: "hunter" }] }),
+      call("mcp__db__open", { db_pass: "hunter" }),
+      ...[
+        "mysql -u root -phunter2 -e x",
+        "mysqldump -phunter db",
+        "sshpass -p hunter ssh x",
+        "sshpass -phunter ssh x",
+        "curl -u me:hunter https://x.example",
+        "curl -s --user 'me:hunter' https://x.example",
+        "redis-cli -a hunter ping",
+        "docker login -u me -p hunter r.example",
+        "echo hunter | sudo -S ls",
+        "echo x | docker login --password-stdin",
+        "echo me:hunter | chpasswd",
+        "DB_PASS=hunter ./x",
+        "PASS=abc x",
+        "curl -H 'Authorization: token abc123' https://x.example",
+        "curl -H 'Authorization: abcdefabcdef' https://x.example",
+        "curl -d x https://hooks.slack.com/services/T0/B0/x",
+        "curl -d x https://discord.com/api/webhooks/1/x",
+      ].map((c) => bash(c)),
     ]) expect(permitRefusal(c), c.input).toBe("it looks like it holds a secret");
     expect(permitRefusal(call("mcp__vault__get", { name: "x", password: "", max_tokens: 5 }))).toBeUndefined();
+    // The same programs without one in the command.
+    for (const c of ["mysql -u root -p -P3306 -e x", "sshpass -e ssh x", 'curl -u "$U:$P" https://x.example', "curl https://x.example/a:b", "docker run -p 80:80 nginx", "sudo ls", "sort -u a:b", "COMPASS=abcdef x", "bypass=true x", "redis-cli ping", "git push -u origin a:b"]) expect(permitRefusal(bash(c)), c).toBeUndefined();
+  });
+
+  it("refuses an environment file in a command or a path, not one an edit speaks of", () => {
+    for (const c of [bash("echo A=b > .env"), bash("cat app/.env.local"), call("Write", { file_path: "/work/app/.env", content: "A=b" }), call("Edit", { file_path: "C:\\work\\.env.production", old_string: "a", new_string: "b" }), call("mcp__fs__read", { file: ".envrc" })]) expect(permitRefusal(c), c.input).toMatch(/an environment file/);
+    expect(permitRefusal(call("Read", { file_path: "/work/app/x" }), ["/work/app/.env"])).toMatch(/an environment file/);
+    for (const c of [call("Edit", { file_path: "/work/app/README.md", old_string: "a", new_string: "copy .env.example to .env" }), bash("node -e 'process.env.X'"), bash("ls .environment src/app.env.ts")]) expect(permitRefusal(c), c.input).toBeUndefined();
+  });
+
+  it("refuses the directories Claude Code and worldinmotion really use, wherever they were moved", () => {
+    const roots = ["/data/Claude-Work", "~/state/wim", "cfg"];
+    for (const c of [
+      call("Write", { file_path: "/data/claude-work/settings.json", content: "{}" }),
+      call("Edit", { file_path: "settings.json", old_string: "a", new_string: "b" }, "/data/Claude-Work"),
+      bash("echo x > /data/Claude-Work/settings.json"),
+      bash("cp x \"/data/Claude\"-Work"),
+      bash("rm ~/state/wim/device.json"),
+      bash("tee cfg/settings.json"),
+      call("mcp__fs__write", { to: "/data/Claude-Work/x" }),
+    ]) expect(permitRefusal(c, [], roots), c.input).toBe("it touches the directory Claude Code or worldinmotion keeps its state in");
+    for (const c of [bash("ls /data/claude-workshop"), bash("ls /mnt/data/claude-work2"), bash("ls mycfg cfg2")]) expect(permitRefusal(c, [], roots), c.input).toBeUndefined();
   });
 
   it("refuses what changes later prompts, sign-in, start-up or Git's hooks", () => {
@@ -133,6 +175,19 @@ describe("how a call is shown", () => {
     expect(lines).toContain("  | ");
     expect(lines).toContain('  | ["a",1]');
     expect(lines).toContain("It holds characters outside plain ASCII: a letter may not be the one it looks like.");
+  });
+
+  it("counts columns, so no line wraps without its mark: wide characters, letters in one, and tabs", () => {
+    const wide = "\u6f22".repeat(VIEW.width / 2);
+    expect(shown(bash(`${wide}\u5b57`))).toEqual(expect.arrayContaining([`  | ${wide}`, "  + \u5b57"]));
+    expect(shown(bash(`${"x".repeat(VIEW.width - 1)}\u{1f600}`))).toEqual(expect.arrayContaining([`  | ${"x".repeat(VIEW.width - 1)}`, "  + \u{1f600}"]));
+    // One character as wide as eighteen.
+    for (const c of ["\ufdfa", "\ufdfd"]) expect(shown(bash(c.repeat(4)))).toEqual(expect.arrayContaining([`  | ${c.repeat(3)}`, `  + ${c}`]));
+    // A tab in a dialog may be wide or narrow: here it is a mark and three spaces, and counted so.
+    const tabs = shown(bash(`a\tb\n${"\t".repeat(VIEW.width / 4)}rm x`));
+    expect(tabs).toEqual(expect.arrayContaining(["  | a\u21e5   b", `  | ${"\u21e5   ".repeat(VIEW.width / 4)}`, "  + rm x", "\u21e5 stands for a tab."]));
+    expect(tabs.join("\n")).not.toContain("\t");
+    expect(shown(bash("a", { n: ["\t"] })).join("\n")).not.toContain("stands for a tab");
   });
 
   it("never shows a part for the whole: a call that does not fit is not shown", () => {

@@ -2699,6 +2699,8 @@ async function mcp(ctx: Ctx): Promise<number> {
     ...(key === undefined || key === "" ? {} : { sessionKey: key }),
     channel: ctx.env["WIM_CHANNEL"] === "1",
     internalTools: kind === "claude-code",
+    // Where they really are, moved or not: a call that names one is never put to another device.
+    permits: { guarded: { dirs: [ctx.home.root, pathJoin(ctx.io.homedir, ".claude"), ctx.env["CLAUDE_CONFIG_DIR"] ?? ""].filter((d) => d !== ""), home: ctx.io.homedir } },
     // `wim run` hands its agent this server with WIM_HOSTED=1 (run.ts).
     hosted: ctx.env["WIM_HOSTED"] === "1",
     version: VERSION,
