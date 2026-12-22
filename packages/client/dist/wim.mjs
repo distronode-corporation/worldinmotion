@@ -105384,10 +105384,18 @@ function askersOf(records) {
   return latest(records).filter((r6) => r6.role === "asker" && r6.on);
 }
 async function changeApprovals(path2, o3, env4, change) {
-  await withLock(`${path2}.lock`, async () => writeJson(path2, { v: 1, records: change(latest(approvalsIn(await readText(path2), o3))) }, env4), env4);
+  return withLock(`${path2}.lock`, async () => {
+    const records = change(latest(approvalsIn(await readText(path2), o3)));
+    await writeJson(path2, { v: 1, records }, env4);
+    return records;
+  }, env4);
 }
-function keepApproval(path2, o3, env4, record2) {
-  return changeApprovals(path2, o3, env4, (all) => [record2, ...all.filter((r6) => slotOf(r6) !== slotOf(record2))]);
+async function keepApproval(path2, o3, env4, record2) {
+  const all = await changeApprovals(path2, o3, env4, (was) => {
+    const same = was.find((r6) => slotOf(r6) === slotOf(record2));
+    return same !== void 0 && newer(same, record2) ? was : [record2, ...was.filter((r6) => r6 !== same)];
+  });
+  return all.find((r6) => slotOf(r6) === slotOf(record2));
 }
 
 // src/breaker.ts
@@ -107486,24 +107494,32 @@ var VerifiedRosters = class {
   newest = /* @__PURE__ */ new Map();
   /** The hash of each roster verified, by mesh and number. */
   hashes = /* @__PURE__ */ new Map();
+  /** The last look at each mesh, which the next one waits for: a slower one would take the newest back. */
+  looks = /* @__PURE__ */ new Map();
   constructor(files, device) {
     this.files = files;
     this.device = device;
   }
   /** The mesh's newest roster on disk, verified, and following from `since` where one is given; throws why it is not. */
-  async current(mesh, since) {
+  current(mesh, since) {
+    const look = (this.looks.get(mesh) ?? Promise.resolve()).then(() => this.look(mesh, since));
+    this.looks.set(mesh, look.catch(() => void 0));
+    return look;
+  }
+  async look(mesh, since) {
     const files = this.files(mesh);
     const { pin } = await files.loadConfig();
     let at = this.newest.get(mesh) ?? await this.first(files, pin.seq);
-    this.hashes.set(`${mesh} ${at.seq}`, hash2(at));
+    const hashes = /* @__PURE__ */ new Map([[`${mesh} ${at.seq}`, hash2(at)]]);
     for (let seq2 = at.seq + 1; seq2 <= pin.seq; seq2++) {
       const step = verifyNextRoster(at, await files.loadRoster(seq2));
       if (!step.ok) throw new Error(`roster ${seq2}: ${step.reason}`);
       at = step.value;
-      this.hashes.set(`${mesh} ${seq2}`, hash2(at));
+      hashes.set(`${mesh} ${seq2}`, hash2(at));
     }
     if (at.mesh !== mesh || at.seq !== pin.seq || hash2(at) !== pin.hash) throw new Error(`mesh.json names roster ${pin.seq}, which is not the newest one verified here`);
     this.newest.set(mesh, at);
+    for (const [seq2, h6] of hashes) this.hashes.set(seq2, h6);
     if (since !== void 0 && this.hashes.get(`${mesh} ${since.seq}`) !== since.hash) throw new Error(`it does not follow from roster ${since.seq}, with which you made your choice`);
     return at;
   }
@@ -146826,10 +146842,10 @@ function valueLines(text2) {
 function permitView(r6, device) {
   const mcp2 = mcpTool(r6.tool);
   const args = Object.entries(JSON.parse(r6.input));
+  const label = (name, value3, own2 = "") => `${JSON.stringify(name)} (${typeof value3 === "string" ? "text" : "JSON"}${own2}):`;
   const values = args.flatMap(([name, value3]) => {
     const text2 = typeof value3 === "string";
-    const own2 = name === "description" && mcp2 === void 0 ? ", the agent's own words, not checked" : "";
-    return [`${JSON.stringify(name)} (${text2 ? "text" : "JSON"}${own2}):`, ...valueLines(text2 ? value3 : JSON.stringify(value3))];
+    return [label(name, value3, name === "description" && mcp2 === void 0 ? ", the agent's own words, not checked" : ""), ...valueLines(text2 ? value3 : JSON.stringify(value3))];
   });
   const lines = [
     `${r6.session}@${device} asks to run one tool call there.`,
@@ -146843,13 +146859,14 @@ function permitView(r6, device) {
     .../[^\t\n\x20-\x7e]/.test(r6.cwd + args.map(([k5, v]) => k5 + JSON.stringify(v)).join("")) ? ["It holds characters outside plain ASCII: a letter may not be the one it looks like."] : [],
     `Open until ${new Date(r6.expires).toTimeString().slice(0, 8)}. Approve once allows this one call and nothing after it.`
   ];
-  if (args.some(([name]) => pieces(name).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
+  if (args.some(([name, value3]) => pieces(label(name, value3)).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
   return { lines };
 }
 
 // src/permitask.ts
 var PERMIT_OPEN_MS = 30 * 6e4;
 var PERMIT_OPEN_MAX = 8;
+var LOOK_MS = 2e3;
 var LINKS_MAX = 40;
 async function resolved(path2, realpath = fs14.realpath, links = LINKS_MAX) {
   const real = await realpath(path2).catch(() => void 0);
@@ -146951,13 +146968,17 @@ async function approver(s3) {
 var PermitAsker = class {
   /** The requests waiting for an answer, by id. One that leaves is over: a second answer finds nothing. */
   open = /* @__PURE__ */ new Map();
+  /** The calls being asked about, each once however often it was made. */
+  calls = /* @__PURE__ */ new Set();
   now;
   openMs;
+  lookMs;
   guarded;
   constructor(o3 = {}) {
     this.guarded = o3.guarded ?? { dirs: [], home: "/" };
     this.now = o3.now ?? Date.now;
     this.openMs = o3.openMs ?? PERMIT_OPEN_MS;
+    this.lookMs = o3.lookMs ?? LOOK_MS;
   }
   /**
    * Puts one call to the chosen device and waits for its person. `signal` aborts when the agent host
@@ -146966,8 +146987,20 @@ var PermitAsker = class {
    */
   async ask(s3, call, signal2) {
     const input2 = normalInput(call.input);
+    if (input2 === void 0) return void 0;
+    const same = this.sameAs(call.tool, input2) ?? { tool: call.tool, input: JSON.parse(input2), waiting: 0, calls: 0, decided: 0 };
+    this.calls.add(same);
+    same.calls++;
+    same.waiting++;
+    try {
+      return await this.put(s3, call, input2, same, signal2);
+    } finally {
+      if (--same.waiting === 0) this.calls.delete(same);
+    }
+  }
+  async put(s3, call, input2, same, signal2) {
     const to = await approver(s3);
-    if (input2 === void 0 || to === void 0 || input2.length > PERMIT_INPUT_MAX || call.cwd.length > PERMIT_CWD_MAX) return void 0;
+    if (to === void 0 || input2.length > PERMIT_INPUT_MAX || call.cwd.length > PERMIT_CWD_MAX) return void 0;
     const exact = { tool: call.tool, input: input2, cwd: call.cwd };
     const at = this.now();
     const [session] = s3.address.split("@");
@@ -146979,10 +147012,10 @@ var PermitAsker = class {
     const above = (await led([call.cwd], call.cwd)).flatMap(upFrom);
     if (await isIn([...places.paths, ...places.spoken], [...dirs, ...[home2, ...above].flatMap(guardedPlaces)])) return void 0;
     if (runs2(call.tool) && await removesTop(strings(JSON.parse(input2)).map((p4) => p4.text), call.cwd, home2)) return void 0;
-    if (this.open.size >= PERMIT_OPEN_MAX || signal2.aborted) return void 0;
-    return this.wait(s3, `${APPROVALS_SESSION}@${to.name}`, request2, signal2);
+    if (this.open.size >= PERMIT_OPEN_MAX || signal2.aborted || same.decided >= same.calls) return void 0;
+    return this.wait(s3, `${APPROVALS_SESSION}@${to.name}`, request2, same, signal2);
   }
-  async wait(s3, address, request2, signal2) {
+  async wait(s3, address, request2, same, signal2) {
     const { tool: tool2, input: input2, cwd, expires, id: id3 } = request2;
     let end3;
     const ended3 = new Promise((r6) => end3 = r6);
@@ -146993,14 +147026,23 @@ var PermitAsker = class {
       void this.checked(s3, request2, p4.permit.decision).then((v) => v === void 0 ? void 0 : end3(v), stop);
     };
     let finish;
-    this.open.set(id3, { request: request2, end: end3, finished: new Promise((r6) => finish = r6) });
+    this.open.set(id3, { request: request2, same, end: end3, finished: new Promise((r6) => finish = r6) });
     s3.on("permit", heard);
     signal2.addEventListener("abort", stop, { once: true });
     const timer2 = setTimeout(stop, expires - this.now());
+    let text2;
+    const look = async () => {
+      const now = await readText(s3.mesh.approvalsPath);
+      if (now === text2) return;
+      if ((await approver(s3))?.id !== request2.approver) stop();
+      text2 = now;
+    };
+    const watch2 = setInterval(() => void look().catch(() => void 0), this.lookMs);
     void s3.permit(address, { state: "ask", tool: tool2, input: input2, cwd, expires }, { id: id3 }).then((status5) => status5 === "routed" || status5 === "queued" ? void 0 : stop(), stop);
     const verdict = await ended3;
     this.open.delete(id3);
     clearTimeout(timer2);
+    clearInterval(watch2);
     signal2.removeEventListener("abort", stop);
     s3.off("permit", heard);
     void (verdict === void 0 ? s3.permit(address, { state: "closed" }, { reply_to: id3 }) : Promise.resolve()).then(finish, finish);
@@ -147011,10 +147053,22 @@ var PermitAsker = class {
     const to = await approver(s3);
     return to?.id === request2.approver ? permitVerdict(decision, request2, to.signPub, this.now()) : void 0;
   }
-  /** The call was decided here (it ran, or was refused): the oldest open request for exactly it is over. */
+  /**
+   * The call was decided (it runs, or was refused): the open request for exactly it is over. Claude
+   * Code gives a PermissionRequest hook no id of its call, so of several same calls nobody can say
+   * which one it was: their requests stay open until all of them were decided. An answer to one that
+   * was decided already does nothing.
+   */
   done(tool2, input2) {
     const one2 = normalInput(input2);
-    if (one2 !== void 0) [...this.open.values()].find((o3) => o3.request.tool === tool2 && isDeepStrictEqual(JSON.parse(o3.request.input), JSON.parse(one2)))?.end(void 0);
+    const same = one2 === void 0 ? void 0 : this.sameAs(tool2, one2);
+    if (same === void 0 || ++same.decided < same.calls) return;
+    for (const o3 of this.open.values()) if (o3.same === same) o3.end(void 0);
+  }
+  /** By value: the two callers may write an input's keys in another order. */
+  sameAs(tool2, input2) {
+    const value3 = JSON.parse(input2);
+    return [...this.calls].find((c5) => c5.tool === tool2 && isDeepStrictEqual(c5.input, value3));
   }
   /** Ends every open request (the session or its process goes away), and waits for the closes to be sent. */
   async stop() {
@@ -148108,8 +148162,11 @@ var Signer = class {
       on2 ? `From then on "Approve once" also asks for this device's passphrase, each time.` : 'From then on one click on "Approve once" is enough. Nothing asks for the passphrase after it.',
       "Type this device's passphrase to confirm."
     ];
+    const left = () => {
+      if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing changed");
+    };
     const typed = await by.ask(lines, PASSPHRASE_MS, gone, "setting");
-    if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing changed");
+    left();
     this.declined = typed === void 0 ? this.nextBackoff() : { until: 0, ms: 0 };
     if (typed === void 0) throw new AgentError("refused", "you declined it in the signer: nothing changed");
     const opened2 = await this.opens(typed);
@@ -148118,6 +148175,7 @@ var Signer = class {
       const { N, r: r6, p: p4 } = this.file.kdf;
       const next = await sealKeyFile({ name: this.file.name, keys: opened2.keys, data: opened2.data, passphrase: typed, approve: on2 ? "passphrase" : void 0, kdf: { N, r: r6, p: p4 } });
       if (this.locked) throw new AgentError("locked", "the signer was locked meanwhile: nothing changed");
+      left();
       await by.save(next, this.file);
       this.file = next;
       this.asksPassphrase = on2;
@@ -148228,7 +148286,7 @@ var Signer = class {
       `mesh ${req.mesh}`
     ];
     const signKey = await this.ask(desk2, lines, gone, "setting");
-    return { approval: await this.signChoice(desk2, { mesh: req.mesh, role, on: true, peer: { id: id3, name: req.peer }, roster }, signKey) };
+    return { approval: await this.signChoice(desk2, { mesh: req.mesh, role, on: true, peer: { id: id3, name: req.peer }, roster }, signKey, gone) };
   }
   /**
    * The choices of `mesh` that count: what `approvals.json` holds under this device's signature,
@@ -148247,8 +148305,9 @@ var Signer = class {
     });
   }
   /** Signs one line of `approvals.json`, later than every line about the same slot, whatever the clock says. */
-  async signChoice(desk2, c5, signKey) {
+  async signChoice(desk2, c5, signKey, gone) {
     await this.choices(desk2, c5.mesh);
+    if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
     if (this.locked) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
     const slot = `${c5.mesh} ${slotOf(c5)}`;
     const at = Math.max(this.o.now(), (this.newest.get(slot)?.at ?? 0) + 1);
@@ -148295,15 +148354,20 @@ var Signer = class {
    * the person accepted, from the signed line: the roster on disk only has to agree.
    */
   async permitted(desk2, permits, r6) {
-    if (r6.expires <= this.o.now()) throw new AgentError("refused", "the request expired: nothing was signed");
+    this.inTime(r6);
+    const refused3 = () => new AgentError("refused", "you have not accepted tool calls from that device here (`wim approvals accept`)");
     const asker = askersOf(await this.choices(desk2, r6.mesh)).find((a5) => a5.peer.id === r6.asker);
-    if (asker === void 0) throw new AgentError("refused", "you have not accepted tool calls from that device here (`wim approvals accept`)");
+    if (asker === void 0) throw refused3();
     const name = await permits.member(r6.mesh, r6.asker, asker.roster);
+    if (this.newest.get(`${r6.mesh} ${slotOf(asker)}`)?.on === false) throw refused3();
     if (name === void 0) throw new AgentError("refused", "the asking device is not in this mesh's roster");
     if (name !== asker.peer.name) {
       throw new AgentError("refused", `the device you accepted as ${asker.peer.name} is called ${sanitizeForDisplay(name)} in this computer's copy of the roster, so that copy or your choice is wrong: if you know the new name, accept it (\`wim approvals accept ${sanitizeForDisplay(name)}\`)`);
     }
     return name;
+  }
+  inTime(r6) {
+    if (r6.expires <= this.o.now()) throw new AgentError("refused", "the request expired: nothing was signed");
   }
   /**
    * One tool call of another device, put to the person here and signed as they chose (SPEC section
@@ -148402,6 +148466,8 @@ var Signer = class {
       entry.type = `${r6.tool} ${verdict}`;
       if (verdict === "later") return { verdict };
       await this.permitted(desk2, permits, r6);
+      left();
+      this.inTime(r6);
       const signKey = key3();
       const at = this.o.now();
       const body2 = permitDecisionBody(r6, verdict, at);
@@ -149106,7 +149172,7 @@ async function keyringClear(platform2, run2, trust, account) {
   else await run2(cmd, ["clear", "service", SERVICE, "account", account]).catch(unlessMissing);
 }
 function jobOf(o3, source2) {
-  if (o3.job === "approvals") return { name: "approvals", args: ["approvals", "serve"], log: "approvals.log", does: "Shows other devices' approval requests" };
+  if (o3.job === "approvals") return { name: "approvals", args: ["approvals", "serve", ...o3.mesh === void 0 ? [] : [`--mesh=${o3.mesh}`]], log: "approvals.log", does: "Shows other devices' approval requests" };
   return { name: "signer", args: ["signer", "start", "--foreground", `--${source2}`], log: "autostart.log", does: "Starts the worldinmotion signer, which asks for the passphrase of this device's keys" };
 }
 function xml3(s3) {
@@ -149159,7 +149225,7 @@ function loginItem(o3, source2) {
     const text3 = [
       '<?xml version="1.0" encoding="UTF-16"?>',
       '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-      `  <RegistrationInfo><Description>Starts the worldinmotion ${job.name} at log on: wim ${job.args.join(" ")}</Description></RegistrationInfo>`,
+      `  <RegistrationInfo><Description>Starts the worldinmotion ${job.name} at log on: wim ${xml3(job.args.join(" "))}</Description></RegistrationInfo>`,
       `  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${user}</UserId></LogonTrigger></Triggers>`,
       `  <Principals><Principal id="Author"><UserId>${user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>`,
       "  <Settings>",
@@ -149244,7 +149310,7 @@ async function autostartStatus(o3) {
   const text2 = item.kind === "task" ? await taskText(o3, item.where) : await readText(item.where);
   if (text2 === void 0) return void 0;
   const source2 = text2.includes("--keyring") ? "keyring" : "ask-gui";
-  const stale = item.kind === "task" ? !text2.includes(`wim ${jobOf(o3, source2).args.join(" ")}`) : text2 !== loginItem(o3, source2).text;
+  const stale = item.kind === "task" ? !text2.includes(`wim ${xml3(jobOf(o3, source2).args.join(" "))}`) : text2 !== loginItem(o3, source2).text;
   return { where: item.where, source: source2, log: item.log, stale };
 }
 async function taskText(o3, name) {
@@ -149862,13 +149928,19 @@ async function standing(m5) {
     return { approver: approverOf(all), askers: askersOf(all), live: false };
   }
 }
+var OVERTAKEN = "a later choice was made meanwhile, so this one changed nothing: `wim approvals status` shows what counts";
 async function end2(c5, m5, r6) {
+  let signed;
   try {
-    await keepApproval(m5.path, m5.owner, c5.fsEnv, await requestWithdraw(m5.signer, { mesh: m5.owner.mesh, role: r6.role, id: r6.peer.id }));
+    signed = await requestWithdraw(m5.signer, { mesh: m5.owner.mesh, role: r6.role, id: r6.peer.id });
   } catch (error64) {
-    await changeApprovals(m5.path, m5.owner, c5.fsEnv, (all) => all.filter((x2) => slotOf(x2) !== slotOf(r6)));
-    c5.io.err(`wim: it was taken out of ${m5.path}, but not signed (${error64.message}): a program that puts an older copy of that file back undoes it.`);
+    const kept = await changeApprovals(m5.path, m5.owner, c5.fsEnv, (all) => all.filter((x2) => slotOf(x2) !== slotOf(r6) || newer(x2, r6)));
+    const later = kept.find((x2) => slotOf(x2) === slotOf(r6));
+    if (later?.on === true) throw new SetupError(OVERTAKEN);
+    if (later === void 0) c5.io.err(`wim: it was taken out of ${m5.path}, but not signed (${error64.message}): a program that puts an older copy of that file back undoes it.`);
+    return;
   }
+  if ((await keepApproval(m5.path, m5.owner, c5.fsEnv, signed)).on) throw new SetupError(OVERTAKEN);
 }
 async function choose(c5, role, name) {
   requirePerson(c5.env, c5.io, `wim approvals ${role === "approver" ? "use" : "accept"} ${name}`);
@@ -149877,7 +149949,8 @@ async function choose(c5, role, name) {
   const code2 = decisionCode();
   c5.io.out(`Confirm it in the signer too, if it shows this code: ${code2}. Its dialog, or the terminal it runs in.`);
   const record2 = await requestApproval(m5.signer, { mesh: m5.owner.mesh, verdict: role, peer: name, code: code2 }, c5.io.signal);
-  await keepApproval(m5.path, m5.owner, c5.fsEnv, record2);
+  const stands = await keepApproval(m5.path, m5.owner, c5.fsEnv, record2);
+  if (!stands.on || stands.peer.id !== record2.peer.id) throw new SetupError(OVERTAKEN);
   if (role === "approver") {
     c5.io.out(`${name} now answers Claude Code's permission prompts for the sessions that use this state directory (${c5.root}). The prompt here stays open too: the first answer counts.`);
     c5.io.out(`On ${name}, accept this device: \`wim approvals accept <this device's name>\`. \`wim approvals off\` ends it.`);
@@ -149963,8 +150036,8 @@ async function autostart2(c5, what) {
   if (p4 === void 0) throw new SetupError("this program cannot install a login item");
   const o3 = { platform: p4.platform, homedir: c5.io.homedir, env: c5.env, root: c5.root, programs: p4, fsEnv: c5.fsEnv, job: "approvals" };
   if (what === "status") {
-    const found2 = await autostartStatus(o3);
-    c5.io.out(found2 === void 0 ? "autostart: off. `wim approvals autostart enable` shows requests at each log in." : `autostart: on${found2.stale ? ", for another command line (`wim approvals autostart enable` writes it again)" : ""}: ${found2.where}
+    const found2 = await autostartStatus({ ...o3, mesh: (await (await c5.files()).loadConfig()).mesh });
+    c5.io.out(found2 === void 0 ? "autostart: off. `wim approvals autostart enable` shows requests at each log in." : `autostart: on${found2.stale ? ", for another mesh or command line (`wim approvals autostart enable` writes it again)" : ""}: ${found2.where}
 log: ${found2.log}`);
     return found2 === void 0 ? 3 : 0;
   }
@@ -149974,11 +150047,15 @@ log: ${found2.log}`);
     c5.io.out(await disableAutostart(o3) ? "Removed the login item. A `wim approvals serve` running now keeps running until it is stopped." : "No login item shows requests here.");
     return 0;
   }
-  if ((await standing(await mine2(c5))).askers.length === 0) throw new SetupError(NOBODY);
-  const item = await enableAutostart(o3, "ask-gui");
+  const m5 = await mine2(c5);
+  if ((await standing(m5)).askers.length === 0) throw new SetupError(NOBODY);
+  const one2 = { ...o3, mesh: m5.owner.mesh };
+  const before = await autostartStatus(one2).catch(() => void 0);
+  const item = await enableAutostart(one2, "ask-gui");
   c5.io.out(`Installed a login item: ${item.where}. What it prints is appended to ${item.log}.`);
+  if (before?.stale === true) c5.io.out("It replaces one for another mesh or command line: one login item shows the requests of one mesh.");
   if (await serving(c5)) c5.io.out("Requests are already shown here.");
-  else if (c5.io.startApprovals !== void 0) c5.io.out(await c5.io.startApprovals(item.log));
+  else if (c5.io.startApprovals !== void 0) c5.io.out(await c5.io.startApprovals(m5.owner.mesh, item.log));
   c5.io.out("The signer shows them, so it must be unlocked: `wim signer autostart enable` starts it at each log in and asks for the passphrase then, once.");
   return 0;
 }
@@ -165879,7 +165956,7 @@ function processIo(proc, machine = { homedir: homedir4, hostname: hostname3, kil
       return answer;
     },
     startAgent: (passphrase2) => spawnDetached([...machine.wim(), "signer", "serve"], passphrase2),
-    startApprovals: (log3) => spawnDetached([...machine.wim(), "approvals", "serve"], "", void 0, log3),
+    startApprovals: (mesh, log3) => spawnDetached([...machine.wim(), "approvals", "serve", `--mesh=${mesh}`], "", void 0, log3),
     programs: { platform: proc.platform, run: runProgram, wim: machine.wim(), trust: realToolTrust(proc.platform) },
     tools: execRunner(proc.platform),
     relaunch: inheritRelaunch(),
