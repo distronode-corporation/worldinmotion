@@ -543,11 +543,13 @@ export type AutostartOptions = {
   fsEnv: FsEnv;
   /** What starts at log in: the signer (the default), or `wim approvals serve`, which reads no passphrase. */
   job?: "signer" | "approvals";
+  /** The mesh whose requests `wim approvals serve` shows, pinned in the login item: one started at log in is given no WIM_MESH. */
+  mesh?: string;
 };
 
 /** What a login item runs after `wim`, and how it is named and described. */
 function jobOf(o: AutostartOptions, source: LoginSource): { name: string; args: string[]; log: string; does: string } {
-  if (o.job === "approvals") return { name: "approvals", args: ["approvals", "serve"], log: "approvals.log", does: "Shows other devices' approval requests" };
+  if (o.job === "approvals") return { name: "approvals", args: ["approvals", "serve", ...(o.mesh === undefined ? [] : [`--mesh=${o.mesh}`])], log: "approvals.log", does: "Shows other devices' approval requests" };
   return { name: "signer", args: ["signer", "start", "--foreground", `--${source}`], log: "autostart.log", does: "Starts the worldinmotion signer, which asks for the passphrase of this device's keys" };
 }
 
@@ -618,7 +620,7 @@ export function loginItem(o: AutostartOptions, source: LoginSource): LoginItem {
     const text = [
       '<?xml version="1.0" encoding="UTF-16"?>',
       '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-      `  <RegistrationInfo><Description>Starts the worldinmotion ${job.name} at log on: wim ${job.args.join(" ")}</Description></RegistrationInfo>`,
+      `  <RegistrationInfo><Description>Starts the worldinmotion ${job.name} at log on: wim ${xml(job.args.join(" "))}</Description></RegistrationInfo>`,
       `  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${user}</UserId></LogonTrigger></Triggers>`,
       `  <Principals><Principal id="Author"><UserId>${user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>`,
       "  <Settings>",
@@ -726,7 +728,7 @@ export async function autostartStatus(o: AutostartOptions): Promise<{ where: str
   // Stale: written for another command line, such as `wim agent start` before the signer became
   // `wim signer`, or a wim that has moved. schtasks gives back its own XML, so a task is judged by
   // the command its description names.
-  const stale = item.kind === "task" ? !text.includes(`wim ${jobOf(o, source).args.join(" ")}`) : text !== loginItem(o, source).text;
+  const stale = item.kind === "task" ? !text.includes(`wim ${xml(jobOf(o, source).args.join(" "))}`) : text !== loginItem(o, source).text;
   return { where: item.where, source, log: item.log, stale };
 }
 

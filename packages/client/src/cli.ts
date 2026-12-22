@@ -104,8 +104,8 @@ export type CliIO = {
   promptSecret?: (question: string) => Promise<string>;
   /** Starts `wim signer serve` detached, hands it the passphrase, and returns its first line. */
   startAgent?: (passphrase: string) => Promise<string>;
-  /** Starts `wim approvals serve` detached, its errors appended to `log`, and returns its first line. */
-  startApprovals?: (log: string) => Promise<string>;
+  /** Starts `wim approvals serve` for `mesh` detached, its errors appended to `log`, and returns its first line. */
+  startApprovals?: (mesh: string, log: string) => Promise<string>;
   /** scrypt cost for `wim signer encrypt` (tests pass a small one; default 2^17). */
   agentKdfN?: number;
   /**

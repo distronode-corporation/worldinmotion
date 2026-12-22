@@ -49,6 +49,10 @@ request is one click, or a click and the passphrase if you want that ([below](#w
 For more computers, run `use` on each one and `accept` for each on the iMac. Requests from several
 computers wait their turn and open one at a time.
 
+A computer in more than one mesh needs `--mesh <id>` with these commands. `autostart enable` starts
+`serve` for that mesh, now and at log in: there is one login item for each state directory, so
+enabling it for another mesh replaces it. For a second mesh run `wim approvals serve --mesh <id>`.
+
 `wim approvals status`, on either computer, says who asks whom and whether the other one answers.
 
 **Several Claude accounts on one computer.** With `CLAUDE_CONFIG_DIR` set, each account has its own

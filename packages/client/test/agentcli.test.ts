@@ -556,7 +556,7 @@ describe("processIo for wim agent", () => {
     expect(await io.startAgent!("x")).toBe("ready signer serve");
     // Its errors go to the log it is given, for one that has no terminal to say them in.
     const log = join(await scratch("detached"), "approvals.log");
-    expect(await io.startApprovals!(log)).toBe("ready approvals serve");
+    expect(await io.startApprovals!("-m1", log)).toBe("ready approvals serve --mesh=-m1");
     await expect(spawnDetached([process.execPath, "-e", 'console.error("no mesh"); process.exitCode = 1'], "", undefined, log)).rejects.toThrow(`it exited before it was ready (code 1): ${log} says why`);
     expect(await fs.readFile(log, "utf8")).toBe("no mesh\n");
     expect(asked[0]).toBe(process.execPath);

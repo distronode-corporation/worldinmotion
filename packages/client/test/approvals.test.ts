@@ -1752,11 +1752,32 @@ describe("wim approvals", () => {
     expect(await at(e.three, {}, "enable")).toMatch(/^0\nInstalled a login item: .*worldinmotion-approvals-[0-9a-f]{16}\.desktop\. What it prints is appended to .*approvals\.log\.\nThe signer shows them, so it must be unlocked/);
     const item = (await fs.readdir(join(home, ".config", "autostart")))[0]!;
     const text = await fs.readFile(join(home, ".config", "autostart", item), "utf8");
-    expect(text).toContain('/opt/wim.mjs approvals serve\n');
+    expect(text).toContain(`/opt/wim.mjs approvals serve --mesh=${e.mesh}\n`);
     expect(text).toContain("Comment=Shows other devices' approval requests\n");
-    expect(await at(e.three, { startApprovals: async () => "Started." } as never, "enable")).toContain("\nStarted.\n");
+    const started: string[] = [];
+    const again = await at(e.three, { startApprovals: async (mesh: string) => (started.push(mesh), "Started.") } as never, "enable");
+    expect(again).toContain("\nStarted.\n");
+    expect(again).not.toContain("replaces");
+    expect(started).toEqual([e.mesh]);
     expect(await at(e.three, {}, "status")).toMatch(/^0\nautostart: on: /);
-    expect(await at(e.three, { programs: { ...programs, wim: ["/elsewhere"] } } as never, "status")).toContain("autostart: on, for another command line (`wim approvals autostart enable` writes it again)");
+    expect(await at(e.three, { programs: { ...programs, wim: ["/elsewhere"] } } as never, "status")).toContain("autostart: on, for another mesh or command line (`wim approvals autostart enable` writes it again)");
+    // One from before the item named its mesh, or for another one, is replaced, and that is said.
+    await fs.writeFile(join(home, ".config", "autostart", item), text.replace(` --mesh=${e.mesh}`, ""));
+    expect(await at(e.three, {}, "status")).toContain("for another mesh or command line");
+    expect(await at(e.three, {}, "enable")).toContain("\nIt replaces one for another mesh or command line: one login item shows the requests of one mesh.\n");
+    expect(await fs.readFile(join(home, ".config", "autostart", item), "utf8")).toBe(text);
+    // On a device in two meshes it is the one that was chosen, and the command asks which.
+    const twice = async (...argv: string[]) => {
+      const t = e.t(e.three, { homedir: home, programs, startApprovals: async (mesh: string) => (started.push(mesh), "Started.") } as never);
+      return `${await run(t, "approvals", "autostart", ...argv)}\n${said(t)}`;
+    };
+    const second = e.three.d.home.meshDir("0".repeat(22));
+    await fs.cp(e.three.d.home.meshDir(e.mesh), second, { recursive: true });
+    expect(await twice("enable")).toMatch(/^1\n[\s\S]*this device is in 2 meshes: set WIM_MESH or pass --mesh/);
+    expect(await twice("enable", "--mesh", e.mesh)).toContain("\nStarted.\n");
+    expect(started).toEqual([e.mesh, e.mesh]);
+    expect(await fs.readFile(join(home, ".config", "autostart", item), "utf8")).toBe(text);
+    await fs.rm(second, { recursive: true });
     const s = await e.serve();
     await until(async () => (await e.wim(e.three, "approvals", "status")).includes("Requests are shown here."), "serving");
     expect(await at(e.three, {}, "enable")).toContain("Requests are already shown here.");

@@ -45,8 +45,8 @@ export type ApprovalsCli = {
     signal: AbortSignal;
     homedir: string;
     programs?: Programs;
-    /** Starts `wim approvals serve` detached, its errors appended to `log`, and returns its first line. */
-    startApprovals?: (log: string) => Promise<string>;
+    /** Starts `wim approvals serve` for `mesh` detached, its errors appended to `log`, and returns its first line. */
+    startApprovals?: (mesh: string, log: string) => Promise<string>;
     /** How often `serve` looks whether the signer is there yet (default 5 s). */
     retryMs?: number;
   };
@@ -243,8 +243,8 @@ async function autostart(c: ApprovalsCli, what: string): Promise<number> {
   if (p === undefined) throw new SetupError("this program cannot install a login item");
   const o: AutostartOptions = { platform: p.platform, homedir: c.io.homedir, env: c.env, root: c.root, programs: p, fsEnv: c.fsEnv, job: "approvals" };
   if (what === "status") {
-    const found = await autostartStatus(o);
-    c.io.out(found === undefined ? "autostart: off. `wim approvals autostart enable` shows requests at each log in." : `autostart: on${found.stale ? ", for another command line (`wim approvals autostart enable` writes it again)" : ""}: ${found.where}\nlog: ${found.log}`);
+    const found = await autostartStatus({ ...o, mesh: (await (await c.files()).loadConfig()).mesh });
+    c.io.out(found === undefined ? "autostart: off. `wim approvals autostart enable` shows requests at each log in." : `autostart: on${found.stale ? ", for another mesh or command line (`wim approvals autostart enable` writes it again)" : ""}: ${found.where}\nlog: ${found.log}`);
     return found === undefined ? 3 : 0;
   }
   if (what !== "enable" && what !== "disable") throw new SetupError(`usage: ${APPROVALS_USAGE}`);
@@ -253,11 +253,15 @@ async function autostart(c: ApprovalsCli, what: string): Promise<number> {
     c.io.out((await disableAutostart(o)) ? "Removed the login item. A `wim approvals serve` running now keeps running until it is stopped." : "No login item shows requests here.");
     return 0;
   }
-  if ((await standing(await mine(c))).askers.length === 0) throw new SetupError(NOBODY);
-  const item = await enableAutostart(o, "ask-gui");
+  const m = await mine(c);
+  if ((await standing(m)).askers.length === 0) throw new SetupError(NOBODY);
+  const one = { ...o, mesh: m.owner.mesh };
+  const before = await autostartStatus(one).catch(() => undefined);
+  const item = await enableAutostart(one, "ask-gui");
   c.io.out(`Installed a login item: ${item.where}. What it prints is appended to ${item.log}.`);
+  if (before?.stale === true) c.io.out("It replaces one for another mesh or command line: one login item shows the requests of one mesh.");
   if (await serving(c)) c.io.out("Requests are already shown here.");
-  else if (c.io.startApprovals !== undefined) c.io.out(await c.io.startApprovals(item.log));
+  else if (c.io.startApprovals !== undefined) c.io.out(await c.io.startApprovals(m.owner.mesh, item.log));
   c.io.out("The signer shows them, so it must be unlocked: `wim signer autostart enable` starts it at each log in and asks for the passphrase then, once.");
   return 0;
 }

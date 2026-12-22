@@ -433,6 +433,33 @@ describe("the login item", () => {
   }
 
   for (const platform of ["darwin", "linux", "win32"]) {
+    it(`names the mesh wim approvals serve is for on ${platform}, and finds an item for another one stale`, async () => {
+      // An id may start with a dash; the rest is no id, for the quoting.
+      for (const mesh of ["-bX_9aZ0123456789abcde", `a b'"$&`]) {
+        const tasks = new Map<string, string>();
+        const run = programs(async (_c, args) => {
+          if (args[0] === "/Create") tasks.set(args[2]!, (await fs.readFile(args[4]!)).subarray(2).toString("utf16le"));
+          return ok(tasks.get(args[2]!) ?? "");
+        }).run;
+        const o = { ...(await options(platform, run)), env: { USERNAME: "u" }, job: "approvals" as const };
+        const item = await enableAutostart({ ...o, mesh }, "ask-gui");
+        const arg = `--mesh=${mesh}`;
+        const xml = arg.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+        if (platform === "darwin") expect(item.text).toContain(`    <string>serve</string>\n    <string>${xml}</string>\n  </array>`);
+        else if (platform === "linux") expect(item.text).toContain(` approvals serve ${execArg(arg)}\n`);
+        else {
+          expect(item.text).toContain(`wim approvals serve ${xml}</Description>`);
+          const script = Buffer.from(/-EncodedCommand ([A-Za-z0-9+/=]+)</.exec(item.text)![1]!, "base64").toString("utf16le");
+          expect(script).toContain(` 'approvals' 'serve' '${arg.replace(/'/g, "''")}' *>> `);
+        }
+        expect(await autostartStatus({ ...o, mesh })).toMatchObject({ where: item.where, stale: false });
+        // The same item for this state directory, whichever mesh it is for; one from before names none.
+        expect(await autostartStatus({ ...o, mesh: "other" })).toMatchObject({ where: item.where, stale: true });
+        await enableAutostart(o, "ask-gui");
+        expect(await autostartStatus({ ...o, mesh })).toMatchObject({ where: item.where, stale: true });
+      }
+    });
+
     it(`runs wim approvals serve from an item of its own on ${platform}, beside the signer's`, async () => {
       const o = { ...(await options(platform, programs(() => ok()).run)), env: { USERNAME: "u" } };
       const signer = loginItem(o, "ask-gui");
