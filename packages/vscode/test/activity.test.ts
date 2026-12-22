@@ -2,10 +2,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { COLUMN, GAP, HEADER, layout, NODE_GAP, NODE_H, NODE_W, PAD } from "../src/activity/graph.ts";
 import { buildState, parseFromWebview, TIMELINE_ROWS } from "../src/activity/model.ts";
-import { mesh, message, NOW } from "./helpers.ts";
+import { mesh, message, NOW, session } from "./helpers.ts";
 
 describe("layout", () => {
   it("puts one column per device and sessions inside it", () => {
@@ -67,6 +68,18 @@ describe("buildState", () => {
     expect(st.rows.length).toBe(2);
     const status = Object.fromEntries(st.graph.nodes.map((n) => [n.address, n.status]));
     expect(status).toEqual({ "vscode@laptop": "idle", "reviewer@laptop": "busy", "coder@buildbox": "paused", "#ops": "room" });
+  });
+
+  it("keeps a session that checks in on the graph between checks, on standby or busy", () => {
+    const s = mesh();
+    const status = (state: "standby" | "busy"): string | undefined => {
+      s.apply({ type: "peer", at: NOW, session: session("codex-panel@buildbox", { status: "offline", check_in: { state, every: 15_000, last: NOW } }) });
+      return buildState(s, NOW, 15).graph.nodes.find((n) => n.address === "codex-panel@buildbox")?.status;
+    };
+    expect(status("standby")).toBe("standby");
+    expect(status("busy")).toBe("busy");
+    // It is styled, as every other presence is.
+    expect(readFileSync(new URL("../media/activity.css", import.meta.url), "utf8")).toContain(".node-standby rect");
   });
 
   it("marks a node with no session row as offline", () => {

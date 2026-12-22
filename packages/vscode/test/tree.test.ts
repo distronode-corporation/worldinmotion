@@ -173,6 +173,69 @@ describe("MeshView", () => {
   });
 });
 
+describe("a session on standby (#401)", () => {
+  const every = 15_000;
+  const panel = "codex-panel@buildbox";
+  const at = (status: "idle" | "busy" | "offline", check_in?: "standby" | "busy", last = NOW) =>
+    session(panel, { kind: "cli", status, since: last, ...(check_in === undefined ? {} : { check_in: { state: check_in, every, last } }) });
+
+  it("keeps its row in place between checks and changes only its icon, until it stops checking in", () => {
+    const s = mesh();
+    const nodes = new Nodes();
+    const v = new MeshView(s, nodes, now);
+    const row = nodes.session(panel);
+    const look = () => {
+      const i = item(v, row);
+      return { list: v.getChildren(nodes.device("buildbox")), label: i.label, id: i.id, description: i.description, contextValue: i.contextValue, collapsibleState: i.collapsibleState };
+    };
+    const icon = (): string => {
+      const i = item(v, row).iconPath as ThemeIcon;
+      return `${i.id} ${i.color!.id}`;
+    };
+    s.apply({ type: "peer", at: NOW, session: at("idle") });
+    const online = look();
+    expect(online.list).toEqual([nodes.session("coder@buildbox"), row, nodes.offline("buildbox")]);
+    expect(online.contextValue).toBe("session");
+    expect(icon()).toBe("circle-filled testing.iconPassed");
+    for (let n = 1; n <= 3; n += 1) {
+      s.apply({ type: "peer", at: NOW, session: at("offline", "standby", NOW + n * every) });
+      expect(look()).toEqual(online);
+      expect(icon()).toBe("circle-filled charts.blue");
+      s.apply({ type: "peer", at: NOW, session: at("idle", undefined, NOW + n * every) });
+      expect(look()).toEqual(online);
+      expect(icon()).toBe("circle-filled testing.iconPassed");
+    }
+    // A woken turn: busy in place too, connected or not.
+    for (const status of ["idle", "offline"] as const) {
+      s.apply({ type: "peer", at: NOW, session: at(status, "busy") });
+      expect(look()).toEqual(online);
+      expect(icon()).toBe("circle-filled charts.yellow");
+    }
+    // The client withdraws `check_in` once it is overdue: a plain offline row, under Offline, which can be forgotten.
+    s.apply({ type: "peer", at: NOW, session: at("offline") });
+    expect(v.getChildren(nodes.device("buildbox"))).toEqual([nodes.session("coder@buildbox"), nodes.offline("buildbox")]);
+    expect(icon()).toBe("circle-outline disabledForeground");
+    expect(look().contextValue).toBe("session.offline");
+  });
+
+  it("says in its tooltip how often it checks and when it last did", () => {
+    const s = mesh();
+    const nodes = new Nodes();
+    const v = new MeshView(s, nodes, now);
+    s.apply({ type: "peer", at: NOW, session: at("offline", "standby") });
+    expect(item(v, nodes.session(panel)).tooltip).toMatch(/\nStandby, checks every 15 s, last check \d{4}-/);
+    s.apply({ type: "peer", at: NOW, session: at("offline", "busy") });
+    expect(item(v, nodes.session(panel)).tooltip).toMatch(/\nStatus: busy, checks every 15 s, last check \d{4}-/);
+  });
+
+  it("reads the same in the rooms view", () => {
+    const s = mesh();
+    s.apply({ type: "peer", at: NOW, session: { ...at("offline", "standby"), rooms: ["#ops"] } });
+    const nodes = new Nodes();
+    expect(item(new RoomsView(s, nodes, now), nodes.member("#ops", panel)).description).toBe("standby");
+  });
+});
+
 describe("RoomsView", () => {
   it("lists rooms and members", () => {
     const s = mesh();

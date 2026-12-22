@@ -36,7 +36,7 @@ import { ciList, ciPreview, historyRows, parseLine, POLICIES } from "../src/prot
 import { CHANNELS, configObject, decisionsFor, EDITABLE_CLASSES, openOf, parseConfig, parseState, setChannel } from "../src/nightwatch/model.ts";
 import { PREFLIGHT_SECRETS, PROVIDER_REQUEST_MS, SECRET_READ_MS } from "../src/nightwatch/run.ts";
 import { parseReport } from "../src/selftest.ts";
-import { Store } from "../src/state.ts";
+import { presenceOf, Store } from "../src/state.ts";
 
 /**
  * The plugin's pure helpers (plugins/claude-code/hooks/parse.ts), loaded at run time: the plugin
@@ -127,6 +127,13 @@ describe("the real wim events output, read by the extension", () => {
     expect(typeof leases()[0]!.token).toBe("number");
     expect(store.hello?.session).toBe("vscode@one");
     expect(store.rooms.get("#ops")).toEqual(["peer@two"]);
+
+    // A session that checks in, between two checks: the extension reads the client's own words for it.
+    const panel = await openSession(two, mesh, relay, { name: "codex-panel", kind: "cli", poll: { every: 15_000 } });
+    await cardsSent(panel);
+    await panel.stop();
+    await until(() => (pump(), store.sessions.get("codex-panel@two")?.check_in !== undefined && store.sessions.get("codex-panel@two")!.status === "offline"), 5000, "standby");
+    expect(presenceOf(store.sessions.get("codex-panel@two")!)).toBe("standby");
 
     // One message to two local sessions is held by each of them.
     const sent = await peer.send(["vscode@one", "agent@one"], "please hold");

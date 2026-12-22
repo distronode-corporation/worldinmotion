@@ -14,7 +14,8 @@ import { codexCommand, runChild, wait, type CodexDeps } from "../src/codexcli.ts
 import { LABELS, panelWakeText } from "../src/codexwake.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { FakeCodex } from "./codex-fake.ts";
-import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, term } from "./helpers.ts";
+import { presenceOf } from "../src/standby.ts";
+import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, term, until } from "./helpers.ts";
 
 const PRIVATE = '[analytics]\nenabled = false\n[feedback]\nenabled = false\n[otel]\nmetrics_exporter = "none"\n';
 
@@ -212,6 +213,47 @@ describe("wim codex from the command line", () => {
     const read = term(root, relay, {}, { ...env, CODEX_SANDBOX: "seatbelt", WIM_MESH: "not-this-mesh" });
     expect(await run(read, "inbox", "--as", "codex-panel", "--mesh", mesh, "--mark-read")).toBe(0);
     expect(said(read)).toContain("PEER TEXT: please review");
+  }, 30_000);
+
+  it("shows peers a waker that checks in as standby, busy while the turn it woke runs, and offline once it stopped", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["imac", "laptop"]);
+    const codexHome = await scratch("cxh");
+    await fs.writeFile(join(codexHome, "config.toml"), PRIVATE);
+    const f = await fake();
+    f.threads([{ id: "thread-1", status: "idle" }]);
+    let end: (() => void) | undefined;
+    f.handlers.set("turn/start", (params, conn) => {
+      end = () => conn.send({ method: "turn/completed", params: { threadId: params["threadId"], turn: { id: "t" } } });
+      return { turn: { id: "t" } };
+    });
+    let ahead = 0;
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer", now: () => Date.now() + ahead });
+    open.push(peer);
+    await cardsSent(peer);
+    const seen = (): string | undefined => {
+      const row = peer.knownPeers().find((p) => p.address === "codex-panel@imac");
+      return row === undefined ? undefined : presenceOf(row);
+    };
+    const t = term(devices[0]!.root, relay, { codexSocket: f.path }, { CODEX_HOME: codexHome });
+    const waking = run(t, "codex", "panel-wake");
+    await until(() => seen() === "standby", 5000, "standby");
+    t.stop.abort();
+    expect(await waking).toBe(0);
+
+    // Mail wakes it at the next check: here, a waker started again.
+    expect(await peer.send("codex-panel@imac", "please review")).toMatchObject({ results: [{ status: "queued" }], standby: [{ to: "codex-panel@imac" }] });
+    const again = term(devices[0]!.root, relay, { codexSocket: f.path }, { CODEX_HOME: codexHome });
+    const turning = run(again, "codex", "panel-wake");
+    await until(() => end !== undefined && seen() === "busy", 5000, "busy");
+    // The command the woken turn runs opens the session itself, and the row stays busy.
+    const read = term(devices[0]!.root, relay, {}, { CODEX_HOME: codexHome });
+    expect(await run(read, "inbox", "--as", "codex-panel", "--mark-read")).toBe(0);
+    expect(seen()).toBe("busy");
+    again.stop.abort();
+    expect(await turning).toBe(0);
+    ahead = 46_000;
+    expect(seen()).toBe("offline");
   }, 30_000);
 
   it("bridges through the CLI: a codex command that is not the panel's server runs the real codex", async () => {

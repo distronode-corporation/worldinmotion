@@ -833,6 +833,127 @@ describe("running the waker", () => {
   });
 });
 
+describe("checking in for the peers' list", () => {
+  const files = async (w: World): Promise<Record<string, unknown> | undefined> => JSON.parse(await fs.readFile(w.files.pollPath, "utf8").catch(() => "null")) as Record<string, unknown> | undefined;
+
+  /** The waker, with its drains recorded, `delay` turned by hand, and a turn that ends when told. */
+  async function waking(extra: Partial<PanelWakeOptions> = {}) {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    let end!: () => void;
+    f.handlers.set("turn/start", (params, conn) => {
+      end = () => conn.send({ method: "turn/completed", params: { threadId: params["threadId"], turn: { id: "t" } } });
+      return { turn: { id: "t" } };
+    });
+    await item(w);
+    const polls: unknown[] = [];
+    const ticks: Array<() => void> = [];
+    const stop = new AbortController();
+    const o = opts(w, f, {
+      once: false,
+      signal: stop.signal,
+      drain: async (poll) => {
+        polls.push(poll);
+        return w.files;
+      },
+      // As codexcli's `wait`: a turn of the clock by hand, or at once when `until` or the waker stops.
+      delay: (ms, over) =>
+        ms === TURN_MS
+          ? never
+          : new Promise<void>((resolve) => {
+              if (over?.aborted === true || stop.signal.aborted) return resolve();
+              ticks.push(resolve);
+              over?.addEventListener("abort", () => resolve(), { once: true });
+              stop.signal.addEventListener("abort", () => resolve(), { once: true });
+            }),
+      ...extra,
+    });
+    const tick = async (): Promise<void> => {
+      await until(() => ticks.length > 0, 3000, "a wait to end");
+      ticks.shift()!();
+    };
+    return { w, f, o, polls, tick, ticks, stop, end: () => end() };
+  }
+
+  it("says how often it checks, and all through a long woken turn that it is busy; then that it is not", async () => {
+    const x = await waking();
+    const done = check(x.o);
+    await until(() => x.polls.length === 2, 3000, "the check that says busy");
+    for (let n = 3; n <= 8; n += 1) {
+      await x.tick();
+      await until(() => x.polls.length === n, 3000, `check ${n}`);
+    }
+    expect(x.polls).toEqual([{ every: POLL_MS }, ...Array.from({ length: 7 }, () => ({ every: POLL_MS, busy: true }))]);
+    x.end();
+    expect(await done).toMatchObject({ woke: expect.stringContaining("the turn completed") });
+    // A command run before the next check says it too.
+    expect(await files(x.w)).toMatchObject({ v: 1, every: POLL_MS, pid: FS.pid });
+    expect((await files(x.w))!["busy"]).toBeUndefined();
+    await check(x.o);
+    expect(x.polls.at(-1)).toEqual({ every: POLL_MS });
+  });
+
+  it("does not check in during the turn with the kill switch on, or while another command holds the session, and tries again after a failure", async () => {
+    let fail = false;
+    const x = await waking();
+    const drain = x.o.drain;
+    const o = { ...x.o, drain: async (poll?: Parameters<typeof drain>[0]) => {
+      const files = await drain(poll);
+      if (fail) throw new Error("the relay is away");
+      return files;
+    } };
+    const done = check(o);
+    await until(() => x.polls.length === 2, 3000, "the first check of the turn");
+    const quiet = async (): Promise<void> => {
+      await x.tick();
+      await until(() => x.ticks.length > 0, 3000, "the wait after it");
+      expect(x.polls).toHaveLength(2);
+    };
+    await fs.writeFile(join(x.w.root, KILL_FILE), "");
+    await quiet();
+    await fs.rm(join(x.w.root, KILL_FILE));
+    await fs.writeFile(x.w.files.statePath, JSON.stringify({ v: 1, sid: x.w.files.sid, resume: "r", name: "codex-panel", kind: "cli" }));
+    await fs.writeFile(x.w.files.liveLock, String(LIVE_PID));
+    await quiet();
+    await fs.rm(x.w.files.liveLock);
+    fail = true;
+    await x.tick();
+    await until(() => x.polls.length === 3, 3000, "a check that fails");
+    fail = false;
+    await x.tick();
+    await until(() => x.polls.length === 4, 3000, "the one after it");
+    x.end();
+    expect(await done).toMatchObject({ woke: expect.any(String) });
+  });
+
+  it("checks in no more once it stops, also with a turn running", async () => {
+    const x = await waking();
+    const done = check(x.o);
+    await until(() => x.polls.length === 2, 3000, "the first check of the turn");
+    x.stop.abort();
+    expect(await done).toMatchObject({ woke: expect.stringContaining("the waker stopped") });
+    expect(x.polls).toHaveLength(2);
+  });
+
+  it("promises no other check with --once, and none during its turn", async () => {
+    const x = await waking({ once: true });
+    const done = check(x.o);
+    await until(() => x.f.methods().includes("turn/start"), 3000, "the turn");
+    x.end();
+    expect(await done).toMatchObject({ woke: expect.any(String) });
+    expect(x.polls).toEqual([undefined]);
+    expect(await files(x.w)).toBeNull();
+  });
+
+  it("does not open the session at all with the kill switch on, so peers see it offline", async () => {
+    const x = await waking();
+    await fs.writeFile(join(x.w.root, KILL_FILE), "");
+    expect(await check(x.o)).toEqual({ why: `${join(x.w.root, KILL_FILE)} exists (the kill switch)` });
+    expect(x.polls).toEqual([]);
+  });
+});
+
 describe("the bridge", () => {
   it("bridges only the panel's own app-server on stdio", () => {
     expect(isStdioServer(["-c", "features.code_mode_host=true", "-c", "features.windows_sandbox_service=true", "app-server", "--analytics-default-enabled"])).toBe(true);

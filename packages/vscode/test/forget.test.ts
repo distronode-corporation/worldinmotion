@@ -100,6 +100,9 @@ describe("Forget Session", () => {
     await actions.forgetSession(d, d.nodes.session("vscode@laptop"));
     await actions.forgetSession(d, d.nodes.session("gone@nowhere"));
     await actions.forgetSession(d, { kind: "session", address: "tester@buildbox" });
+    // On standby: it would be listed again at its next check.
+    s.apply({ type: "peer", at: NOW, session: session("codex-panel@buildbox", { status: "offline", check_in: { state: "standby", every: 15_000, last: NOW } }) });
+    await actions.forgetSession(d, d.nodes.session("codex-panel@buildbox"));
     expect(calls).toEqual([]);
     expect(fake.state.messages.length).toBe(1);
   });
