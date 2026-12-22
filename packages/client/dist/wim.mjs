@@ -105224,6 +105224,7 @@ async function overwrite(path2, id3, data, env4) {
     const st = await handle.stat({ bigint: true });
     if (idOf(st) !== id3) return false;
     await handle.write(data, 0);
+    if (durability.flush) await handle.sync();
     return (await fs.stat(path2, { bigint: true }).catch(() => void 0))?.ino === st.ino;
   } finally {
     await handle.close();
@@ -109791,6 +109792,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   async nothingWaits() {
     if (this.state.rooms.length > 0 || this.heldLeases().length > 0) return false;
+    await this.sweep();
     const unread = [...await this.spool.unread(), ...await this.spool.relayed()].filter((i6) => i6.kind !== "notice");
     return unread.length + (await this.held.list()).length === 0;
   }
@@ -109922,7 +109924,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (typeof opts.ended === "function") {
       this.deaf = true;
       await this.inbound;
-      ended3 = await opts.ended() && !this.leftWithRelay();
+      ended3 = await opts.ended().catch(() => false) && !this.leftWithRelay();
     }
     this.conn?.stop({ ended: ended3 });
     await this.ticked;
@@ -146104,7 +146106,7 @@ var ONE_SHOT = {
   claude: {
     once: /^(-p|--print)$/,
     resumes: RESUMES,
-    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|system-prompt|append-system-prompt|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i
+    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|permission-prompts|permission-prompt-tool|plugin-url|file|system-prompt|append-system-prompt|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i
   },
   agy: AGY,
   antigravity: AGY,

@@ -182,7 +182,7 @@ const ONE_SHOT: Readonly<Record<string, Words>> = {
   claude: {
     once: /^(-p|--print)$/,
     resumes: RESUMES,
-    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|system-prompt|append-system-prompt|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i,
+    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|permission-prompts|permission-prompt-tool|plugin-url|file|system-prompt|append-system-prompt|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i,
   },
   agy: AGY,
   antigravity: AGY,

@@ -359,9 +359,11 @@ describe("using a mesh", () => {
     cleanup.push(() => s.stop(), () => peer.stop());
     await peer.send("job@one", "passed on", { relayed: true });
     await until(async () => (await s.spool.unread()).length === 1, 5000, "the item");
-    await s.take((await s.spool.unread())[0]!.cursor);
-    expect([(await s.spool.unread()).length, (await s.spool.relayed()).length]).toEqual([0, 1]);
+    // As the plugin does: the cursor passes it, and the box has it only after the next sweep.
+    await s.spool.take((await s.spool.unread())[0]!.cursor);
+    expect([(await s.spool.unread()).length, (await s.spool.relayed()).length]).toEqual([0, 0]);
     expect(await s.doneWithRun()).toBe(false);
+    expect(await s.spool.relayed()).toHaveLength(1);
   });
 
   it("decides whether a run's session ends after the message being taken in, and takes in none after (#393)", async () => {
@@ -432,6 +434,10 @@ describe("using a mesh", () => {
     const gone = await openSession(devices[0]!, mesh, relay, { name: "gone" });
     cleanup.push(() => gone.stop());
     expect(await gone.doneWithRun()).toBe(true);
+    // Nor when it cannot be told whether anything waits: the stop goes on.
+    const unsure = await openSession(devices[0]!, mesh, relay, { name: "unsure" });
+    await unsure.stop({ ended: () => Promise.reject(new Error("disk")) });
+    expect(unsure.state.ended).not.toBe(true);
     relay.down = true;
     relay.dropAll();
     await until(async () => gone.link?.isOpen !== true, 5000, "the connection to go");

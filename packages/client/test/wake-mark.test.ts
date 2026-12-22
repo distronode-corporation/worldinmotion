@@ -8,7 +8,7 @@
 import { promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { fsOps, writeId } from "../src/fsx.ts";
+import { durability, fsOps, writeId } from "../src/fsx.ts";
 import type { SessionFiles } from "../src/session.ts";
 import { markMeshTurn, releaseMark } from "../src/wake.ts";
 import { FS, scratch } from "./helpers.ts";
@@ -34,9 +34,11 @@ describe("releaseMark", () => {
     expect(await fs.readdir(dirname(s.path))).toEqual(["presence"]);
   });
 
-  it("covers the whole mark with a short one", async () => {
+  it("covers the whole mark with a short one, flushed as every write is", async () => {
     const s = await session();
-    await releaseMark(s.files, await markMeshTurn(s.files, FS), 7, FS);
+    const flush = durability.flush;
+    durability.flush = true;
+    await releaseMark(s.files, await markMeshTurn(s.files, FS), 7, FS).finally(() => (durability.flush = flush));
     expect((await s.presence()).trim()).toBe("idle 7");
   });
 

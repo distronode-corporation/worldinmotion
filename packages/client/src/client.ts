@@ -1038,6 +1038,8 @@ export class MeshSession extends EventEmitter {
 
   private async nothingWaits(): Promise<boolean> {
     if (this.state.rooms.length > 0 || this.heldLeases().length > 0) return false;
+    // An item the cursor passed is in the spool or in its box after a sweep, never between the two.
+    await this.sweep();
     // Notices are this client's own lines (a `name-N`, say): nothing a peer sent. A relayed item the
     // cursor passed still waits in its box, where `inbox` returns it.
     const unread = [...(await this.spool.unread()), ...(await this.spool.relayed())].filter((i) => i.kind !== "notice");
@@ -1193,7 +1195,8 @@ export class MeshSession extends EventEmitter {
     if (typeof opts.ended === "function") {
       this.deaf = true;
       await this.inbound;
-      ended = (await opts.ended()) && !this.leftWithRelay();
+      // One that cannot tell keeps the session, and the stop goes on.
+      ended = (await opts.ended().catch(() => false)) && !this.leftWithRelay();
     }
     this.conn?.stop({ ended });
     // A pass under way, what it queued, and the breaker's writes all land before the lock goes.
