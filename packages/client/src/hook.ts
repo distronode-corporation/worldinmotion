@@ -216,8 +216,8 @@ async function waiting(o: HookOptions, sessionKey: string): Promise<{ messages: 
   const now = o.now();
   const items = await waitingIn(mesh, files, env, now);
   if (items === undefined) return settle(found, "nothing waiting", now);
-  const why = await announce(files, sessionKey, items.newest, now, env);
-  return why === undefined ? { messages: items.messages, notices: items.notices } : why === NOTHING_NEW ? settle(found, why, now) : why;
+  const why = await announce(files, sessionKey, items.newest, now, env, true);
+  return typeof why !== "string" ? { messages: items.messages, notices: items.notices } : why === NOTHING_NEW ? settle(found, why, now) : why;
 }
 
 type Located = { mesh: MeshFiles; files: SessionFiles; env: FsEnv };

@@ -35,7 +35,7 @@ import { CLOSE, isMeshId } from "@worldinmotion/protocol";
 import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 import { listSessions, SessionFiles } from "./session.ts";
-import { announce, announced, markIdle, waitingIn, waitingLine, withdraw } from "./wake.ts";
+import { announce, announced, markIdle, releaseMark, waitingIn, waitingLine, withdraw, type MeshMark } from "./wake.ts";
 
 /** How often the waker looks. */
 export const POLL_MS = 15_000;
@@ -283,8 +283,8 @@ async function ledger(files: SessionFiles): Promise<number[]> {
 /** The wakes in the last hour before `now`. */
 const recentWakes = async (files: SessionFiles, now: number): Promise<number[]> => (await ledger(files)).filter((t) => t > now - 3_600_000 && t <= now);
 
-/** A wake taken and its items announced: when it was taken, and the announce entry it replaced. */
-type Reservation = { at: number; before: { cursor: number; at: number } | undefined };
+/** A wake taken and its items announced: when it was taken, its mark, and the announce entry it replaced. */
+type Reservation = { at: number; mark: MeshMark; before: { cursor: number; at: number } | undefined };
 
 /**
  * Takes one of the hour's wakes and announces the items (announce), under the ledger's lock so two
@@ -302,13 +302,14 @@ async function reserveWake(files: SessionFiles, sessionKey: string, newest: numb
     if (wakes.length >= WAKES_PER_HOUR) return capped;
     const unrecorded = await writeJson(path, { v: 1, at: [...wakes, now] }, env).then(ignore, (error: unknown) => `cannot record the wake: ${(error as Error).message}`);
     if (unrecorded !== undefined) return unrecorded;
-    let why: string | undefined = "not announced";
+    let mark: string | MeshMark = "not announced";
     try {
       const before = await announced(files, sessionKey);
-      return (why = await announce(files, sessionKey, newest, now, env)) ?? { at: now, before };
+      mark = await announce(files, sessionKey, newest, now, env, false);
+      return typeof mark === "string" ? mark : { at: now, mark, before };
     } finally {
       // No turn is asked for: the wake is given back (one that cannot be is only an hour's slot).
-      if (why !== undefined) await writeJson(path, { v: 1, at: wakes }, env).catch(ignore);
+      if (typeof mark === "string") await writeJson(path, { v: 1, at: wakes }, env).catch(ignore);
     }
   }, env, 2000).catch((error: unknown) => `cannot record the wake: ${(error as Error).message}`);
 }
@@ -316,9 +317,10 @@ async function reserveWake(files: SessionFiles, sessionKey: string, newest: numb
 /**
  * Gives back a reservation whose turn never started (a refused resume or turn, or the waker told
  * to stop first): the announcement is withdrawn, so the same items may wake again, the wake
- * leaves the ledger, and a turn mark ends the mesh turn. All under the ledger's lock, as
- * reserveWake, so another waker's reservation of the same items (and its `busy-mesh`) comes
- * after the mark, never before it. Best effort: a lock that cannot be taken leaves `busy-mesh`.
+ * leaves the ledger, and the session reads as it did before the mark (releaseMark): idle, with a
+ * new turn mark only over the `busy-mesh` of an earlier turn, which is over by now (no thread runs
+ * one). All under the ledger's lock, as reserveWake, so another waker's reservation of the same
+ * items comes after. Best effort: a lock that cannot be taken leaves `busy-mesh`.
  */
 async function release(files: SessionFiles, sessionKey: string, newest: number, r: Reservation, clock: () => number, env: FsEnv): Promise<void> {
   const path = join(files.dir, WAKES_FILE);
@@ -327,7 +329,8 @@ async function release(files: SessionFiles, sessionKey: string, newest: number, 
     const wakes = await ledger(files);
     const i = wakes.indexOf(r.at);
     await writeJson(path, { v: 1, at: wakes.filter((_, j) => j !== i) }, env).catch(ignore);
-    await markIdle(files, clock(), env).catch(ignore);
+    const before = r.mark.before.startsWith("busy") ? `idle ${clock()}` : r.mark.before;
+    await releaseMark(files, { id: r.mark.id, before }, env).catch(ignore);
   }, env, 2000).catch(ignore);
 }
 
@@ -489,7 +492,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   const key = `codex-panel\0${o.name}`;
   const reserved = await reserveWake(files, key, waiting.newest, o.now, o.fsEnv);
   if (typeof reserved === "string") return { why: reserved };
-  // No turn started: the reservation is given back and the mark ends the mesh turn.
+  // No turn started: the reservation is given back, the mark with it.
   const giveBack = (): Promise<void> => release(files, key, waiting.newest, reserved, o.now, o.fsEnv);
   // The session reads `busy-mesh` from here on, until a turn mark ends the mesh turn.
   let turnId: string | undefined;
@@ -526,7 +529,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     return { woke: `woke thread ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error) {
     // Nothing was asked yet, or the server refused the turn: no turn runs, so the items may wake
-    // again and the mark ends the mesh turn. A turn/start with no answer may have started one:
+    // again and the mark is taken back. A turn/start with no answer may have started one:
     // the announcement, the wake and `busy-mesh` stay.
     if (!asked || error instanceof CodexRpcError) {
       await giveBack();

@@ -322,9 +322,10 @@ describe("wim events --json", () => {
     const mark = async (): Promise<string> => ((await e.request("mesh-turn", { session: "panel@one" }))["result"] as { token: string }).token;
     const release = async (token: string) => (await e.request("mesh-turn-release", { token }))["result"];
     // Its own mark: the session reads idle, once, and may be marked again.
+    await fs.writeFile(path, "idle 1");
     const own = await mark();
     expect(await release(own)).toEqual({ released: true });
-    expect(await presence()).toMatch(/^idle \d+$/);
+    expect((await presence()).trim()).toBe("idle 1");
     expect(await release(own)).toEqual({ released: false });
     // Another writer's mark since, in the same bytes an older client or the plugin writes, in place
     // or by a rename: it stays, whichever way it was written.

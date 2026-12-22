@@ -750,7 +750,7 @@ describe("wim hook: presence from hooks", () => {
     const files = { dir, presencePath: join(dir, "presence") } as SessionFiles;
     const asked = await markMeshTurn(files, FS);
     await hookAnswer(opts(root, "codex", await startPayload("codex"), { event: "start" }));
-    expect(await releaseMark(files, asked, 5, FS)).toBe(false);
+    expect(await releaseMark(files, asked, FS)).toBe(false);
     expect(await presence(dir)).toBe("busy-mesh");
     // One that cannot be written again still marks the turn, and is no more the UI's to take back.
     const stale = await markMeshTurn(files, FS);
@@ -758,7 +758,7 @@ describe("wim hook: presence from hooks", () => {
     fsOps.rename = () => Promise.reject(new Error("no space"));
     const kept = await hookAnswer(opts(root, "codex", await startPayload("codex"), { event: "start" })).finally(() => (fsOps.rename = rename));
     expect(kept.why).toBe("a mesh turn runs: busy-mesh kept");
-    expect(await releaseMark(files, stale, 5, FS)).toBe(false);
+    expect(await releaseMark(files, stale, FS)).toBe(false);
     expect(await presence(dir)).toBe("busy-mesh");
     // Nor does a start fail when it cannot even be stamped.
     const utimes = fsOps.utimes;
