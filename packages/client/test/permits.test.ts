@@ -324,6 +324,13 @@ describe("how a call is shown", () => {
     expect(permitView(request(bash("a\n".repeat(VIEW.lines))), "laptop")).toEqual({ cannot: "it is too long to show whole" });
     expect(permitView(request(bash("y".repeat(VIEW.chars))), "laptop")).toEqual({ cannot: "it is too long to show whole" });
     expect(permitView(request(call("mcp__notes__add", { [`a${" ".repeat(VIEW.width)}`]: 1 })), "laptop")).toEqual({ cannot: "it is too long to show whole" });
+    // The line an argument's name stands in is measured as it is shown: quoted, escaped, and with what it is.
+    const line = (name: string): number => `${JSON.stringify(name)} (text):`.length;
+    for (const [fits, wraps] of [["a".repeat(46), "a".repeat(47)], ['"'.repeat(23), '"'.repeat(24)]] as const) {
+      expect([line(fits) <= VIEW.width, line(wraps) > VIEW.width]).toEqual([true, true]);
+      expect(shown(call("mcp__notes__add", { [fits]: "v" }))).toContain(`${JSON.stringify(fits)} (text):`);
+      expect(permitView(request(call("mcp__notes__add", { [wraps]: "v" })), "laptop")).toEqual({ cannot: "it is too long to show whole" });
+    }
   });
 });
 
