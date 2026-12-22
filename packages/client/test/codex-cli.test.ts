@@ -237,7 +237,8 @@ describe("wim codex from the command line", () => {
     };
     const t = term(devices[0]!.root, relay, { codexSocket: f.path }, { CODEX_HOME: codexHome });
     const waking = run(t, "codex", "panel-wake");
-    await until(() => seen() === "standby", 5000, "standby");
+    // Its first check is over, so it waits for the next one.
+    await until(() => seen() === "standby" && said(t).includes("no wake: nothing waiting"), 5000, "standby");
     t.stop.abort();
     expect(await waking).toBe(0);
 

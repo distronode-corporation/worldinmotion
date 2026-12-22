@@ -177,6 +177,23 @@ describe("a session that checks in, seen from another device", () => {
     expect((await v.listPeers()).find((p) => p.address === PANEL)!.checkIn).toBeUndefined();
   });
 
+  it("claims nothing for a row that a newer list from the relay dropped while this one was read", async () => {
+    const { relay, mesh, two, v } = await world();
+    await check(two, mesh, relay, { every: EVERY });
+    await shows(v, "standby");
+    const o = (v as unknown as { o: SessionOptions }).o;
+    const load = o.mesh.loadConfig.bind(o.mesh);
+    o.mesh.loadConfig = async () => {
+      relay.inject(mesh, JSON.stringify({ t: "peers", peers: [] }));
+      await until(() => rowOf(v) === undefined, 3000, "the newer list");
+      return load();
+    };
+    const row = (await v.listPeers()).find((p) => p.address === PANEL);
+    o.mesh.loadConfig = load;
+    expect(row).toMatchObject({ status: "offline" });
+    expect(row!.checkIn).toBeUndefined();
+  });
+
   it("says the same however far the relay's clock and the viewer's are apart", async () => {
     for (const [relayAhead, viewerAhead] of [[SKEW, 0], [-SKEW, 0], [0, SKEW], [0, -SKEW]] as const) {
       const relay = new RelayHarness();
