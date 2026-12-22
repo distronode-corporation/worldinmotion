@@ -144,11 +144,41 @@ describe("which calls may be put to another device", () => {
     expect(permitRefusal(call("Edit", { file_path: "/work/app/x" }), ["/home/u/.ssh/config"])).toMatch(/a credential store/);
   });
 
+  it("refuses a file of the system's by any path a link or a second mount gives it", () => {
+    const files: Array<[string, RegExp]> = [
+      ...["profile", "profile.d/x.sh", "bashrc", "bash.bashrc", "zshrc", "zshenv", "zprofile", "zlogin", "zlogout", "zsh/zshrc", "fish/config.fish", "environment", "xdg/autostart/x.desktop", "crontab", "cron.d/x", "cron.daily/x", "periodic/daily/x", "systemd/system/x.service", "init.d/x", "rc.local", "rc.common", "ld.so.preload"].map((f): [string, RegExp] => [`/etc/${f}`, /a shell or a session starts/]),
+      ...["/lib/systemd/system/x.service", "/var/spool/cron/root", "/var/at/tabs/root"].map((f): [string, RegExp] => [f, /a shell or a session starts/]),
+      ...["sudoers", "sudoers.d/x", "pam.d/sudo", "passwd", "master.passwd", "shadow", "ssh/sshd_config"].map((f): [string, RegExp] => [`/etc/${f}`, /who can sign in/]),
+      ["/etc/gitconfig", /Git's settings/],
+      ["/etc/claude-code/managed-settings.d/x.json", /Claude Code's settings/],
+      ["/Library/Application Support/ClaudeCode/managed-settings.d/x.json", /Claude Code's settings/],
+    ];
+    for (const [file, why] of files) {
+      for (const under of ["", "/private", "/System/Volumes/Data", "/System/Volumes/Data/private", "/usr", "/proc/1/root", "/mnt/disk"]) {
+        for (const c of [bash(`tee "${under}${file}"`), call("Edit", { file_path: `${under}${file}`, old_string: "a", new_string: "b" })]) expect(permitRefusal(c), c.input).toMatch(why);
+        // `tee etcl/x`, where a link leads: only the resolved path says it.
+        expect(permitRefusal(bash("tee etcl/x"), [`${under}${file}`]), under + file).toMatch(why);
+      }
+    }
+    for (const c of ["cat /etc/hosts", "ls /etc/profiles", "cat etc/profile.md", "ls /private/tmp/x /private/var/folders/a", "ls /usr/lib", "cat /work/etc/my-sudoers"]) expect(permitRefusal(bash(c)), c).toBeUndefined();
+    // The state directories, moved anywhere, the same.
+    for (const c of ["tee /System/Volumes/Data/work/cfg/x", "tee /private/work/cfg/x", "tee /proc/self/root/work/cfg/x"]) expect(permitRefusal(bash(c), [], ["/work/cfg"]), c).toMatch(/keeps its state in/);
+  });
+
+  it("refuses letters with more marks than writing needs, not the languages that use some", () => {
+    // Vietnamese, Thai, Arabic with every vowel sign, pointed Hebrew, Hindi, polytonic Greek, emoji: composed and taken apart.
+    for (const text of ["Tiếng Việt: Nguyễn, ưỡn, ẫm", "ภาษาไทย ที่นี่ น้ำผึ้ง กู้ ผู้", "بِسْمِ ٱللَّٰهِ ٱلرَّحْمَٰنِ مُحَمَّدٌ", "שָׁלוֹם בְּרֵאשִׁית בָּרָא שַׁבָּת", "हिन्दी में क्यों ज़्यादा", "ᾂ ᾯ ΐ", "1️⃣ ❤️ 👍🏽", "a\u0300\u0301\u0302"]) {
+      for (const t of [text, text.normalize("NFD"), text.normalize("NFC")]) expect(permitRefusal(bash(`echo '${t}'`)), t).toBeUndefined();
+    }
+    const tall = "\u0300\u0301\u0302\u0303";
+    for (const c of [bash(`echo a${tall}`), bash(`echo a${"\u0336".repeat(20)}`), bash("echo \u1f82\u0300"), bash("ls", { [`k${tall}`]: 1 }), call("Bash", { command: "ls" }, `/w${tall}`)]) expect(permitRefusal(c), c.input).toMatch(/more marks than can be shown/);
+  });
+
   it("refuses to remove a disk, a top-level directory or a home", () => {
-    for (const c of ["rm -rf /", "rm -rf /*", "sudo rm -rf --no-preserve-root /", "rm -rf ~", 'rm -rf "$HOME"/', "cd /x; rm -r .", "rm -rf *", "rmdir /usr", "/bin/rm -rf /home/me", "echo a && rm -rf ${HOME}/*", "rm -rf ..", "Remove-Item -Recurse C:\\", "del C:\\Windows", "rd C:\\Users\\me"]) {
+    for (const c of ["rm -rf /", "rm -rf /*", "sudo rm -rf --no-preserve-root /", "rm -rf ~", 'rm -rf "$HOME"/', "cd /x; rm -r .", "rm -rf *", "rmdir /usr", "/bin/rm -rf /home/me", "echo a && rm -rf ${HOME}/*", "rm -rf ..", "Remove-Item -Recurse C:\\", "rm -rf ~/.", "rm -rf ~/.*", "rm -rf ~/{*,.*}", "rm -rf ~/.[!.]*", "rm -rf ~/[a-z]*", "rm -rf ~//*/", "rm -rf ~/x/..", "rm -rf ~bob", "rm -rf ~+", "rm -rf ./*", "rm -rf ../../*", "rm -rf a/..", "rm -rf $PWD", "rm -rf /work/../home/me/*", "rm -rf /private/etc", "rm -rf /private", "rm -rf /System/Volumes/Data", "rm -rf /System/Volumes/Data/Users/me/", "rm -rf /System/Volumes/Data/private/var/*", "rm -rf /proc/self/root/usr", "rm -rf /Volumes/Disk", "rm -rf /media/me/disk", "rm -rf /mnt/c/Users/me", "rm -rf /c/Users/me", "rm -rf /var/home/me", "rm -rf '/Users/me'", "del C:\\Windows", "rd C:\\Users\\me"]) {
       expect(permitRefusal(bash(c)), c).toMatch(/removes a whole directory tree/);
     }
-    for (const c of ["rm -rf /work/app/dist", "rm -rf ./dist", "rm -rf ~/work/x", "ls /", "echo hi"]) expect(permitRefusal(bash(c)), c).toBeUndefined();
+    for (const c of ["rm -rf /work/app/dist", "rm -rf ./dist", "rm -rf ~/work/x", "rm -rf ~/work/*", "rm -rf /private/tmp/x", "rm -rf /var/folders/a/b", "rm -rf dist/", "rm -rf node_modules/.cache", "rm -f *.log", "rm -rf ''", "rm -rf ../x", "ls /", "echo hi"]) expect(permitRefusal(bash(c)), c).toBeUndefined();
   });
 });
 
@@ -182,6 +212,9 @@ describe("the time the patterns take", () => {
     ["claude", "", "claude "],
     ["slashes at the end of what is removed", "rm ", "/"],
     ["slashes and stars, then a letter", "rm ", "/*/a"],
+    ["brackets at the end of what is removed", "rm a/", "["],
+    ["roots, one in the other", "rm ", "/private/system/volumes/data"],
+    ["marks", "a", "\u0300\u0301\u0302b"],
     ["environment files", "", ".env."],
     ["a key's name and a quote", "", 'KEY="a'],
     ["groups of a short code", "", "wim2-abcd "],

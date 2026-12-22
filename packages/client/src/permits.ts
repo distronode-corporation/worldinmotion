@@ -18,6 +18,7 @@
 // each to that.
 
 import { findSecrets, sanitizeForDisplay, type PermitRequest } from "@worldinmotion/protocol";
+import { posix } from "node:path";
 import { CREDENTIAL_DIRS, CREDENTIAL_FILES } from "./files.ts";
 
 /** The built-in tools a request may be for. Questions, plans and modes are not calls to approve, and any other tool stays local. */
@@ -32,20 +33,38 @@ export function mcpTool(tool: string): { server: string; tool: string } | undefi
 /** The most lines, columns per line and characters a dialog shows. A call that needs more stays at the local prompt. */
 export const VIEW = { lines: 36, width: 56, chars: 2_600 };
 
-/** Names that keep a call at its local prompt, wherever they stand as a whole path part: they change what the person is asked next, or who can sign in. */
+/**
+ * Names that keep a call at its local prompt, wherever they stand as a whole path part: they change
+ * what the person is asked next, or who can sign in. One that starts at the root (`/etc/profile`)
+ * counts below any other directory too: a resolved path has the same file under `/private` or
+ * `/System/Volumes/Data` (macOS), `/usr`, a mounted disk or another process's root.
+ */
 const GUARDED: ReadonlyArray<readonly [what: string, names: readonly string[]]> = [
-  ["Claude Code's settings", [".claude", ".claude.json", ".mcp.json", "managed-settings.json", "managed-mcp.json", "claude_config_dir"]],
+  ["Claude Code's settings", [".claude", ".claude.json", ".mcp.json", "managed-settings.json", "managed-settings.d", "managed-mcp.json", "/etc/claude-code", "application support/claudecode", "program files/claudecode", "programdata/claudecode", "claude_config_dir"]],
   ["worldinmotion's own state", [".config/worldinmotion", "wim_home"]],
   ["a credential store", [...CREDENTIAL_DIRS.map((d) => d.replaceAll("\\", "/").toLowerCase()), ...CREDENTIAL_FILES, "authorized_keys"]],
   [
     "what runs when a shell or a session starts",
-    [".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/fish", ".config/autostart", ".config/systemd", "crontab", "launchagents", "launchdaemons", "/etc/profile", "/etc/sudoers"],
+    [
+      ...[".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/fish", ".config/autostart", ".config/systemd", "crontab", "launchagents", "launchdaemons"],
+      ...["profile", "bashrc", "bash.bashrc", "bash_logout", "bash.bash_logout", "bash_completion.d", "zshrc", "zshenv", "zprofile", "zlogin", "zlogout", "zsh", "fish", "csh.cshrc", "csh.login", "environment", "environment.d", "xdg/autostart"].map((n) => `/etc/${n}`),
+      ...["cron", "cron.d", "anacrontab", "periodic", "systemd", "init.d", "rc.local", "rc.common", "launchd.conf", "ld.so.preload"].map((n) => `/etc/${n}`),
+      ...["/lib/systemd", "/run/systemd", "/var/spool/cron", "/var/at", "/usr/lib/cron"],
+    ],
   ],
-  ["Git's settings or hooks", [".gitconfig", ".config/git", ".git/hooks", ".git/config", "core.hookspath", ".husky"]],
+  ["who can sign in or act as an administrator", ["sudoers", "sudoers.d", "sudo.conf", "doas.conf", "pam.d", "pam.conf", "passwd", "master.passwd", "shadow", "gshadow", "group", "ssh", "polkit-1", "authorization"].map((n) => `/etc/${n}`)],
+  ["Git's settings or hooks", ["/etc/gitconfig", ".gitconfig", ".config/git", ".git/hooks", ".git/config", "core.hookspath", ".husky"]],
 ];
 
 const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const GUARDS = GUARDED.map(([what, names]) => ({ what, re: new RegExp(`(?<![a-z0-9_-])(?:${names.map(escaped).join("|")})(?![a-z0-9_-])`) }));
+/** A pattern for a name as a whole path part, or for a path from the root wherever it stands. */
+const named = (name: string, before: string): string => `${name.startsWith("/") ? "" : `(?<![${before}])`}${escaped(name)}(?![a-z0-9_-])`;
+const GUARDS = GUARDED.map(([what, names]) => ({ what, re: new RegExp(names.map((n) => named(n, "a-z0-9_-")).join("|")) }));
+
+/** Where the guarded names are for the person whose home is `home`, for a caller that looks which file each is. Not all are there. */
+export function guardedPlaces(home: string): string[] {
+  return GUARDED.flatMap(([, names]) => names.map((n) => (n.startsWith("/") ? n : `${home}/${n}`)));
+}
 
 /** Commands and flags that change the same things without naming a file. Looked for only where text runs: a shell's or an MCP tool's. */
 const COMMANDS: ReadonlyArray<readonly [what: string, re: RegExp]> = [
@@ -155,31 +174,53 @@ const plain = (text: string): string => text.replaceAll("\\", "/").toLowerCase()
 
 /** Whether `text` names one of `roots`, or something under one. */
 function names(text: string, roots: readonly string[]): boolean {
-  return roots.some((root) => new RegExp(`(?<![a-z0-9_.-])${escaped(plain(root).replace(/\/+$/, ""))}(?![a-z0-9_-])`).test(text));
+  return roots.some((root) => new RegExp(named(plain(root).replace(/\/+$/, ""), "a-z0-9_.-")).test(text));
 }
 
 const REMOVERS = new Set(["rm", "rmdir", "unlink", "del", "erase", "rd", "remove-item", "ri"]);
 
-/** A path without the slashes and stars at its end (`~/*` is what is in `~`), from the first slash among them on. */
+/** Whether the last part of a path stands for all there is in the directory before it: none, `.`, `*`, `.*`, `{*,.*}`. */
+const isAll = (part: string): boolean => {
+  const p = part.replace(/\[[^\][]*\]/g, "*");
+  return p === "" || p === "." || (/[*?{]/.test(p) && !/[a-z0-9_]/i.test(p));
+};
+
+/** The directory a path empties or removes: `~/*` is what is in `~`. */
 function withoutEnd(path: string): string {
-  let end = path.length;
-  while (end > 0 && "/*".includes(path[end - 1]!)) end--;
-  const slash = path.indexOf("/", end);
-  return slash === -1 ? path : path.slice(0, slash);
+  const parts = path.split("/");
+  while (parts.length > 1 && isAll(parts.at(-1)!)) parts.pop();
+  return parts.length === 1 && parts[0] !== "" && isAll(parts[0]!) ? "." : parts.join("/");
 }
 
-/** Whether a command removes a whole disk, a top-level directory, a home, or the directory it runs in. */
-function removesTooMuch(command: string): boolean {
-  return command.split(/[;&|()\n`]+/).some((part) => {
-    const words = part.trim().split(/\s+/).map((w) => w.replace(/["']/g, "").replaceAll("\\", "/").toLowerCase());
-    const at = words.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1)));
-    if (at === -1) return false;
-    return words.slice(at + 1).some((w) => {
-      const target = withoutEnd(w);
-      return !w.startsWith("-") && (/^(?:|~|\$home|\$\{home\}|\$env:userprofile|%userprofile%|\.|\.\.|\*|[a-z]:)$/.test(target) || /^(?:[a-z]:)?\/[^/]+$/.test(target) || /^(?:[a-z]:)?\/(?:home|users)\/[^/]+$/.test(target));
-    });
-  });
+/** What the removing commands in `command` name, each without what stands for all in it. Quotes are taken off, once with what is in them as one word. */
+export function removals(command: string): string[] {
+  return command.split(/[;&|()\n`]+/).flatMap((part) =>
+    [part.split(/\s+/).map((w) => w.replace(/["']/g, "").replaceAll("\\", "/")), [...part.matchAll(/(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\])+/g)].map(([w]) => w.replace(/["']/g, "").replace(/\\(.)/g, "$1"))].flatMap((all) => {
+      const at = all.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1).toLowerCase()));
+      return at === -1 ? [] : all.slice(at + 1).flatMap((w) => (w === "" || w.startsWith("-") ? [] : [withoutEnd(w)]));
+    }),
+  );
 }
+
+/**
+ * Whether `path` is a whole disk, a top-level directory, a home, or the directory the command runs
+ * in or one above it, by how it is written. A path from the root is read as what it stands for when
+ * it goes through `/private`, `/System/Volumes/Data` or a process's own root.
+ */
+export function isTop(path: string): boolean {
+  const to = posix.normalize(plain(path) || "/").replace(/(?<=.)\/$/, "");
+  const from = to.replace(/^(?:\/private(?=\/|$)|\/system\/volumes\/data(?=\/|$)|\/proc\/[^/]+\/root(?=\/|$))+/, "");
+  return (
+    /^(?:~[^/]*|\$home|\$\{home\}|\$pwd|\$\{pwd\}|\$env:(?:userprofile|home)|%userprofile%|\.|(?:\.\.\/)*\.\.|\*|[a-z]:)$/.test(to) ||
+    [to, from].some((p) => /^(?:[a-z]:|\/mnt\/[a-z])?(?:\/[^/]*)?$/.test(p) || /^(?:[a-z]:|(?:\/mnt|\/cygdrive)?\/[a-z]|\/var|\/usr|\/export)?\/(?:home|users)\/[^/]+$/.test(p) || /^\/(?:mnt|volumes|media|run\/media\/[^/]+|media\/[^/]+|system\/volumes)\/[^/]+$/.test(p))
+  );
+}
+
+/** Whether a command removes one of those. */
+const removesTooMuch = (command: string): boolean => removals(command).some(isTop);
+
+/** More marks on one letter than any living script's usual writing needs (Vietnamese, Thai, Arabic and Hebrew take up to three): more stack up over the lines above. */
+const STACKED = /\p{M}{4}/u;
 
 /** Whether a tool runs what its input says: a shell's or an MCP server's. */
 export const runs = (tool: string): boolean => mcpTool(tool) !== undefined || tool === "Bash" || tool === "PowerShell";
@@ -196,6 +237,7 @@ export function permitRefusal(call: { tool: string; input: string; cwd: string }
   if (mcp !== undefined && /worldinmotion|(?:^|_)wim(?:_|$)/i.test(mcp.server)) return "it is one of worldinmotion's own tools";
   const parts = [...strings(JSON.parse(call.input)), { name: "", text: call.cwd }];
   if (parts.some((p) => /\p{Surrogate}/u.test(p.text) || sanitizeForDisplay(p.text) !== p.text)) return "it holds hidden or control characters";
+  if (parts.some((p) => STACKED.test(p.text.normalize("NFD")))) return "it holds letters with more marks than can be shown";
   if (holdsSecret(parts)) return "it looks like it holds a secret";
   const run = runs(call.tool);
   if (run && parts.some((p) => p.name === "" && p.text.toLowerCase() === "dangerouslydisablesandbox")) return "it asks to leave the sandbox";

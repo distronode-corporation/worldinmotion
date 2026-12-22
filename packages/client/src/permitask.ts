@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { isDeepStrictEqual } from "node:util";
 import { APPROVALS_SESSION } from "./approvals.ts";
 import type { MeshSession, PermitMessage } from "./client.ts";
-import { permitRefusal, permitView, runs, strings } from "./permits.ts";
+import { guardedPlaces, isTop, permitRefusal, permitView, removals, runs, strings } from "./permits.ts";
 
 /** How long a request stays open. The plugin's hook waits a little longer (hooks.json). */
 export const PERMIT_OPEN_MS = 30 * 60_000;
@@ -70,32 +70,85 @@ function words(text: string): string[] {
   return cut.flatMap((w) => [w, ...(w.includes("/") ? [w.slice(w.indexOf("/")).replace(/^\/+/, "/")] : []), ...(/^-[^-]/.test(w) ? [w.slice(2)] : []), ...w.split(/[:@]/).map((part) => part.replace(/^\/+/, "/"))]);
 }
 
-/**
- * Where the words of `texts` lead, from the folder the call runs in or the home: as written, and
- * with every link followed, both the way a program walks `..` (up from where a link leads) and the
- * way a shell's own `cd` does. So a directory is known by any path to it, not by how the person or
- * a setting spelled it. A script that changes its folder first is not followed, nor is a variable
- * or a pattern. Undefined when one is on another computer's share, where `shares` says a path can be
- * (Windows): only looking at it would sign in there.
- */
-export async function reached(texts: readonly string[], cwd: string, home: string, shares = sep === "\\"): Promise<string[] | undefined> {
-  const all = new Set<string>();
-  for (const word of new Set(texts.flatMap(words))) {
-    const w = word.replace(/^(?:~(?=[\\/]|$)|(?:\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?![a-z0-9_]))/i, () => home).replace(/^\$PWD(?!\w)/, () => cwd);
-    if (w !== "") all.add(w);
-  }
-  if (shares && [...all].some(onShare)) return undefined;
-  const written = [...all].map((w) => resolve(cwd, w));
-  // Not put in order before the links are followed: `..` after a link is above where it leads.
-  const walked = [...all].map((w) => (isAbsolute(w) ? w : `${cwd}${sep}${w}`));
-  return [...new Set([...written, ...(await Promise.all([...new Set([...written, ...walked, cwd])].map((p) => resolved(p))))])];
+/** A home or a folder only a shell can name: `~user/`, `~-/`, `~1/`. In what a command runs, one that ends there too. */
+const UNKNOWN_HOME = { spoken: /^~(?:[a-z_][a-z0-9_.-]*|[+-])[\\/]/i, run: /^~(?:[a-z_][a-z0-9_.-]*|[+-]?\d*)(?:[\\/]|$)/i };
+
+/** `word` with the home and the folder a call runs in written out: `~`, `~+`, `~` with the person's own name (the home's), and the variables for both. */
+function expanded(word: string, cwd: string, home: string): string {
+  const own = `~${basename(home)}`;
+  const w = word.startsWith(own) && /^(?:[\\/]|$)/.test(word.slice(own.length)) ? `~${word.slice(own.length)}` : word;
+  return w.replace(/^(?:~(?=[\\/]|$)|(?:\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?![a-z0-9_]))/i, () => home).replace(/^(?:\$PWD(?!\w)|~\+(?=[\\/]|$))/, () => cwd);
 }
 
-/** Where a call leads: `paths` are the files it names or a command could, `spoken` those that text it only writes or looks for speaks of. */
+/**
+ * Where `all` (as `expanded` gives them) lead from `cwd`: as written, and with every link followed,
+ * both the way a program walks `..` (up from where a link leads) and the way a shell's own `cd` does.
+ */
+async function led(all: readonly string[], cwd: string): Promise<string[]> {
+  const written = all.map((w) => resolve(cwd, w));
+  // Not put in order before the links are followed: `..` after a link is above where it leads.
+  const walked = all.map((w) => (isAbsolute(w) ? w : `${cwd}${sep}${w}`));
+  return [...new Set([...written, ...(await Promise.all([...new Set([...written, ...walked])].map((p) => resolved(p))))])];
+}
+
+/**
+ * Where the words of `texts` lead, from the folder the call runs in or the home, that folder
+ * included. So a directory is known by any path to it, not by how the person or a setting spelled
+ * it. A script that changes its folder first is not followed, nor is a variable or a pattern.
+ * Undefined when one names a home or a folder that is not known here (`~user/`; `run` says the
+ * texts are commands), or is on another computer's share, where `shares` says a path can be
+ * (Windows): only looking at it would sign in there.
+ */
+export async function reached(texts: readonly string[], cwd: string, home: string, shares = sep === "\\", run = false): Promise<string[] | undefined> {
+  const all = [...new Set(texts.flatMap(words).map((word) => expanded(word, cwd, home)))].filter((w) => w !== "");
+  if (all.some((w) => UNKNOWN_HOME[run ? "run" : "spoken"].test(w)) || (shares && all.some(onShare))) return undefined;
+  return led([...all, cwd], cwd);
+}
+
+/** What tells one file or directory from any other on this computer, by whatever path: undefined when nothing is there. */
+export type FileId = (path: string) => Promise<string | undefined>;
+const fileId: FileId = (path) => fs.stat(path, { bigint: true }).then((s) => (s.ino === 0n ? undefined : `${s.dev}:${s.ino}`), () => undefined);
+
+/** `path` and every directory above it. */
+function upFrom(path: string): string[] {
+  const all = [path];
+  for (let at = path; dirname(at) !== at; at = dirname(at)) all.push(dirname(at));
+  return all;
+}
+
+/** Which files and directories `paths` are and are in, looked at once each. */
+async function idsOf(paths: readonly string[], id: FileId): Promise<Set<string>> {
+  const ids = await Promise.all([...new Set(paths)].map(id));
+  return new Set(ids.filter((i) => i !== undefined));
+}
+
+/**
+ * Whether one of `paths` is, or is in, one of `places`, by which file each is on the disk. A second
+ * name of a directory that no link says (a hard link, a bind mount, macOS's `/System/Volumes/Data`,
+ * another case of the letters) is then the same one.
+ */
+export async function isIn(paths: readonly string[], places: readonly string[], id: FileId = fileId): Promise<boolean> {
+  const guarded = await idsOf(places, id);
+  return guarded.size > 0 && [...(await idsOf(paths.flatMap(upFrom), id))].some((i) => guarded.has(i));
+}
+
+/**
+ * Whether a command in `texts` removes a disk, a top-level directory, a home, or the folder it runs
+ * in or one above that, wherever what it names leads.
+ */
+export async function removesTop(texts: readonly string[], cwd: string, home: string, id: FileId = fileId): Promise<boolean> {
+  const targets = await led([...new Set(texts.flatMap(removals).map((w) => expanded(w === "" ? "/" : w, cwd, home)))], cwd);
+  if (targets.length === 0) return false;
+  const kept = (await led([home, cwd], cwd)).flatMap(upFrom);
+  const ids = await idsOf(kept, id);
+  return targets.some((t) => isTop(t) || kept.includes(t)) || [...(await idsOf(targets, id))].some((i) => ids.has(i));
+}
+
+/** Where a call leads, or undefined when that cannot be told: `paths` are the files it names or a command could, `spoken` those that text it only writes or looks for speaks of. */
 async function placesOf(call: PermitCall, home: string, shares?: boolean): Promise<{ paths: string[]; spoken: string[] } | undefined> {
   const parts = strings(JSON.parse(call.input));
   const named = parts.filter((p) => runs(call.tool) || /path$/.test(p.name));
-  const [paths, spoken] = await Promise.all([named, parts.filter((p) => !named.includes(p))].map((some) => reached(some.map((p) => p.text), call.cwd, home, shares)));
+  const [paths, spoken] = await Promise.all([named, parts.filter((p) => !named.includes(p))].map((some, i) => reached(some.map((p) => p.text), call.cwd, home, shares, i === 0 && runs(call.tool))));
   return paths === undefined || spoken === undefined ? undefined : { paths, spoken };
 }
 
@@ -169,8 +222,11 @@ export class PermitAsker {
     const [session] = s.address.split("@") as [string];
     const request: PermitRequest = { mesh: s.config.mesh, id: ulid(at), asker: s.device.id, session, sid: s.sid, approver: to.id, ...exact, expires: at + this.openMs };
     if ("cannot" in permitView(request, s.device.name)) return undefined;
-    const places = await placesOf(exact, this.guarded.home, this.guarded.shares);
-    if (places === undefined || permitRefusal(exact, places.paths, await spellings(this.guarded.dirs, this.guarded.home, call.cwd), places.spoken) !== undefined) return undefined;
+    const { dirs, home, shares } = this.guarded;
+    const places = await placesOf(exact, home, shares);
+    if (places === undefined || permitRefusal(exact, places.paths, await spellings(dirs, home, call.cwd), places.spoken) !== undefined) return undefined;
+    if (await isIn([...places.paths, ...places.spoken], [...dirs, ...guardedPlaces(home)])) return undefined;
+    if (runs(call.tool) && (await removesTop(strings(JSON.parse(input)).map((p) => p.text), call.cwd, home))) return undefined;
     if (this.open.size >= PERMIT_OPEN_MAX || signal.aborted) return undefined;
     return this.wait(s, `${APPROVALS_SESSION}@${to.name}`, request, signal);
   }

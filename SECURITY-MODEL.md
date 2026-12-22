@@ -2340,22 +2340,36 @@ that does the same) is asked like any other, and the person has to read it.
 
 - Any tool but Bash, PowerShell, Edit, Write, NotebookEdit, Read, Glob, Grep, WebFetch, WebSearch and
   MCP tools: so no question, plan approval or mode change. Worldinmotion's own MCP tools are out.
-- A call too long to show whole (36 lines or 2600 characters), or with hidden, bidirectional or
-  control characters. A part is never shown for the whole.
+- A call too long to show whole (36 lines or 2600 characters), with hidden, bidirectional or
+  control characters, or with more than three combining marks on one letter, which can draw over the
+  lines above. A part is never shown for the whole. Vietnamese, Thai, Arabic and Hebrew as usually
+  written need no more than three; some words of other scripts (Burmese, Tibetan) do, and stay local.
 - One that looks like it holds a secret, since the request would show it on another screen, or that
   touches an environment file (`.env*`). The patterns know common tokens, headers, password options
   and webhook addresses; they can miss one.
 - One that names Claude Code's settings, worldinmotion's state or commands, a permission bypass,
-  a credential store, a shell or session start file, or Git's settings or hooks, and anything under
-  the directories `CLAUDE_CONFIG_DIR` and `WIM_HOME` really name; that asks to leave the sandbox; or
-  that removes the root, a top-level directory or a home.
+  a credential store, a shell or session start file (the system's in `/etc` too), what decides who can
+  sign in or become an administrator (`/etc/sudoers`, `/etc/pam.d`), or Git's settings or hooks, and
+  anything under the directories `CLAUDE_CONFIG_DIR` and `WIM_HOME` really name; that asks to leave the sandbox; or
+  that removes the root, a disk, a top-level directory, a home, or the folder it runs in or one above.
+  A path from the root counts wherever it stands: `/private/etc/sudoers` and
+  `/System/Volumes/Data/private/etc/sudoers` are `/etc/sudoers`.
 
 The asking client also looks where the paths in a call lead: it takes every word that could be one,
 from the folder the call runs in or the home, and follows its links (the longest part that exists,
 for a file not written yet). So another way to a guarded directory, such as `/tmp` and `/private/tmp`
-on macOS, is refused as the directory is. It still reads text and not what a shell makes of it: it
+on macOS, is refused as the directory is. It then compares files, not names: what the call reaches and
+every directory above it, with the guarded ones, by device and inode number. So a second name that is
+no link counts too (a hard link, a bind mount, a firmlink such as `/System/Volumes/Data`), and so does
+the file a guarded name is a link to (`~/dotfiles/zshrc`). What a command removes is followed the same
+way. `~+` and `~` with the person's own name are read as a shell reads them; a call with another
+`~name/`, `~-` or `~1` stays local, since only the shell knows where that is.
+
+What remains: it reads text and not what a shell makes of it: it
 does not expand a variable other than the home and `$PWD`, a pattern or a substitution, does not follow
-a `cd`, and cannot know a link made between the check and the run. On Windows it does not look at a
+a `cd`, and cannot know a link made between the check and the run. A disk that gives its files no
+stable numbers (some network and FUSE mounts) leaves only the names. The signer sees only the text:
+where a path leads is known at the asking device alone. On Windows it does not look at a
 path on another computer's share, which would sign in there: such a call stays local.
 
 A remote answer can only allow that one call or deny it. It cannot change the input, add a rule,
