@@ -760,10 +760,20 @@ function hooksOf() {
     return { catch: (failed: Hook) => void (one.failed = failed) }
   }
   register(on as unknown as On, undefined as never)
-  const $ = { plugin: { name: 'worldinmotion' } }
+  let told = 0
+  const mcp = { connect: async () => ({ isConnected: true, server: 'wim' }), call: async () => (told++, json({ ok: true })) }
+  const $ = { plugin: { name: 'worldinmotion' }, mcp, state: { get: async () => ({ value: undefined, version: 0 }) } }
   const as = (plugin: string, run: (e: unknown) => unknown) => Object.assign(async (e: unknown) => run(e), { origin: { plugin } })
   const permit = (args: Record<string, unknown>) => ({ tool: `${TOOL}_internal`, input: { op: 'permit', args } })
   return {
+    told: () => told,
+    /** A call the person is asked about, with `end` in place of the tool, and all it sets off: nothing here waits for a timer. */
+    call: async (id: string, end: () => Promise<unknown>) => {
+      await hooks.get('tool.check')!.hook($, { tool: 'Bash', input: {}, tool_use_id: id }, as('engine', () => ({ decision: 'ask' })))
+      return hooks.get('tool.call')!.hook($, { tool: 'Bash', tool_use_id: id }, as('engine', end)).finally(async () => {
+        for (let i = 0; i < 50; i++) await undefined
+      })
+    },
     /** The prompt's event, with `during` in place of the hooks and the prompt beneath it. */
     prompt: (e: Record<string, unknown>, during: () => unknown, plugin = 'engine') => hooks.get('classic.PermissionRequest')!.hook($, e, as(plugin, during)),
     /** What the check of a PermissionRequest hook's `permit` call says; `failed`: by the hook that stands in when it throws. */
@@ -799,6 +809,16 @@ test('a remote approval is asked for only while its prompt is open, also when th
     }).catch(error => (failure = String(error)))
     expect(failure).toBe('Error: gone')
     expect(await mod.check(PROMPTED, how)).toBe('deny')
+  }
+})
+
+test('a call whose tool ends in an error is reported once too', async () => {
+  const { call, told } = hooksOf()
+  for (const [n, end] of [async () => ({ result: 'ok' }), () => Promise.reject(new Error('stopped'))].entries()) {
+    let failure = ''
+    await call('toolu_03' + n, end).catch(error => (failure = String(error)))
+    expect(failure).toBe(n === 0 ? '' : 'Error: stopped')
+    expect(told()).toBe(n + 1)
   }
 })
 

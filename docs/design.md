@@ -421,7 +421,7 @@ block of JSON):
 | `leases` | `{}` | `{ leases: [{ name, holder, expires_at }] }` (`expires_at` in ms; `name` is the plain name when this device knows it, else the key) |
 | `status` | `{}` | `{ address, device, mesh, relay, signer, held, state_dir, state_dir_why }` for an open session (`relay` is `connected` or `connecting`; `signer` says whether the keys are in the signer), else `{ problem, state_dir, state_dir_why }`. `/wim status` prints it |
 | `permit` | `{ tool, input, cwd }` (`input`: the tool's input as JSON text) | the output of a `PermissionRequest` hook: `{ hookSpecificOutput: { hookEventName, decision } }` once the person decided at the device they chose, else `{}`, which decides nothing. Called by the plugin's hook in `hooks.json`, not by the mod, so it carries no token; it answers only about the call it is given |
-| `permit-done` | `{ tool, input }` | `{ ok: true }`: that call was decided here, so the oldest open request for it is closed at the other device |
+| `permit-done` | `{ tool, input }` | `{ ok: true }`: that call was decided here, so the open request for it is closed at the other device; of several same calls, none is before all of them were decided |
 | (no op) | | Every other decision of the person is never an op: the plugin's pane writes an empty mark file, and the session applies it on its next housekeeping pass: `<held>/<id>.approve` releases the item, `<held>/<id>.refuse` drops it, `<held>/<id>.resume` releases it and lifts the breaker's pause on its device with what that pause held, and `<dismiss>/<id>.dismiss` is done with a relayed item. None of them releases a task held because the session does not ask. Only regular files named exactly `<ULID>` and one of these suffixes count; links are ignored |
 
 ## Inbound policy
@@ -781,8 +781,9 @@ receipt from it arrives.
   approve and refuse, and current leases.
 - **Remote approvals.** `hooks.json` has a `PermissionRequest` hook of type `mcp_tool` that calls
   `_internal` `permit`. Claude Code runs it beside its own dialog and takes the first answer; when
-  the person answers here it aborts the hook on a no, and on a yes the mod sends `permit-done`
-  once the call's row is drawn as running (`ui.render`; `tool.run` came only with 2.1.326), or at the
+  the person answers here it aborts the hook on a plain no or Escape, and on neither a yes nor a no with
+  words. So the mod reports every call it asked about, aborted or not, once: it sends `permit-done`
+  when the call's row is drawn as running (`ui.render`; `tool.run` came only with 2.1.326), or at the
   latest when the call ends. The client (`permitask.ts`) puts the call to the session `approvals` on the chosen
   device, which `wim approvals serve` runs, and checks the signed answer. The mod's `tool.check` lets
   this one call of `_internal` through only when it has the engine's own origin for such a hook, no

@@ -1315,10 +1315,12 @@ export const register: Register = on => {
   // the result of the task it sent.
   on('tool.call', async ($, e, next) => {
     if (!e.tool.startsWith(TOOL_PREFIX)) {
-      const answer = await next(e)
-      // Over, and perhaps without having run: refused here (tellDecided).
-      void tellDecided($, (e as { tool_use_id?: string }).tool_use_id)
-      return answer
+      try {
+        return await next(e)
+      } finally {
+        // Over, and perhaps without having run: refused here, or stopped (tellDecided).
+        void tellDecided($, (e as { tool_use_id?: string }).tool_use_id)
+      }
     }
     if (e.agentId === undefined) return next(e)
     const name = e.tool.slice(TOOL_PREFIX.length)

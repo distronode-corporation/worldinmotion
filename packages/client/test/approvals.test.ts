@@ -238,6 +238,27 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     expect(hand.asks()).toHaveLength(7);
   });
 
+  it("of two same calls, one refused here is told of twice, as it ends and as decided: the other stays open until it is decided too", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker();
+    const refused = new AbortController();
+    const first = asker.ask(s, CALL, refused.signal);
+    await until(() => hand.asks().length === 1, "asked");
+    const other = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 2, "both asked");
+    // Claude Code stops the refused call's hook, and then the plugin says that the call is over.
+    refused.abort();
+    expect(await first).toBeUndefined();
+    asker.done(CALL.tool, CALL.input);
+    expect(await waits(other)).toBe(true);
+    expect(hand.asks().map(hand.closed)).toEqual([true, false]);
+    asker.done(CALL.tool, CALL.input);
+    expect(await other).toBeUndefined();
+    await until(() => hand.closed(hand.asks()[1]!), "closed there");
+  });
+
   it("unreachable, an older client, a lost relay, or a close from there: no answer", async () => {
     const e = await estate();
     const s = await e.session(e.one);
