@@ -52,6 +52,7 @@ import {
   toolJson,
   toolText,
 } from './parse'
+import { isPermitHook, type AskedCall } from './permit'
 
 const SERVER = 'worldinmotion'
 const TOOL_PREFIX = 'mcp__plugin_worldinmotion_worldinmotion__'
@@ -160,9 +161,7 @@ let isPresenceStalled = false
 // have put one to their other device too (hooks.json, `wim approvals`): a yes here tells the hook
 // nothing, so the client hears it from `tellDecided`. A reload forgets them, and the request there
 // then ends by its time limit.
-const asked = new Map<string, { tool: string; input: string }>()
-/** The engine's own name for a PermissionRequest hook's MCP call, which has no tool use id. */
-const PERMIT_HOOK = 'hook:PermissionRequest'
+const asked = new Map<string, AskedCall>()
 
 // Every op only reads: the person's decisions are mark files, written by `writeMark` below, so the
 // model cannot make one even when this plugin's hooks are not loaded.
@@ -272,11 +271,6 @@ async function tellDecided($: EngineInterface, id: string | undefined): Promise<
   if (call === undefined) return
   asked.delete(id!)
   await callInternal($, 'permit-done', call).catch(() => undefined)
-}
-
-/** Whether a check is of this plugin's own PermissionRequest hook asking the client, and nothing else. */
-function isPermitHook(e: { tool: string; tool_use_id?: string; input?: unknown }, origin: string): boolean {
-  return e.tool === `${TOOL_PREFIX}${INTERNAL}` && e.tool_use_id === undefined && origin === PERMIT_HOOK && (e.input as { op?: unknown } | undefined)?.op === 'permit'
 }
 
 /** One `_internal` op's JSON answer, or undefined when it failed or the client is not connected. */
@@ -1268,9 +1262,9 @@ export const register: Register = on => {
       if (answer.decision === 'ask' && e.tool_use_id !== undefined) asked.set(e.tool_use_id, { tool: e.tool, input: JSON.stringify(e.input) })
       return answer
     }
-    // The hook's own call (hooks.json) has no tool use id, and only the engine can give it this
-    // origin. It decides nothing by itself: the client answers it with the person's signed decision.
-    if (isPermitHook(e, next.origin.plugin)) return next(e)
+    // A PermissionRequest hook's call (hooks.json), for a call the person is being asked about now.
+    // It decides nothing by itself: the client answers it with the person's signed decision.
+    if (isPermitHook(e, next.origin.plugin, asked.values())) return next(e)
     const name = e.tool.slice(TOOL_PREFIX.length)
     const byPlugin = (e.tool_use_id ?? '').startsWith(PLUGIN_CALL)
     // Another plugin's call carries the prefix too: only ours passes the internal tools' refusal.
@@ -1282,7 +1276,7 @@ export const register: Register = on => {
     // Public tools only from here on, the read-only ones included: the normal permission flow.
     return next(e)
   }).catch(($, e, next) =>
-    e.tool.startsWith(`${TOOL_PREFIX}_`) && !isPermitHook(e, next.origin.plugin) ? { decision: 'deny' } : next(e),
+    e.tool.startsWith(`${TOOL_PREFIX}_`) && !isPermitHook(e, next.origin.plugin, asked.values()) ? { decision: 'deny' } : next(e),
   )
 
   // The call runs, so it was decided: here, or at the other device (then nothing is open any more).

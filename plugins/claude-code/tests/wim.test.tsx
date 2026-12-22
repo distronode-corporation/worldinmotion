@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, mock, test } from 'claude-code/testing'
+import { isPermitHook } from '../hooks/permit'
 import type { FsEntry, McpToolResult, On } from 'claude-code'
 
 const SERVER = 'plugin:worldinmotion:worldinmotion'
@@ -720,6 +721,28 @@ test('only the engine may ask for a remote approval: the same call from anything
   // No tool use id, as the PermissionRequest hook's own call, but not from that hook.
   expect((await $.tool.check({ tool: `${TOOL}_internal`, input })).decision).toBe('deny')
   expect((await $.tool.check({ tool: `${TOOL}_internal`, input, tool_use_id: 'toolu_01abc' })).decision).toBe('deny')
+})
+
+test('a hook asks for a remote approval only of the very call the person is asked about now', async () => {
+  const input = JSON.stringify({ command: 'ls "$&"', timeout: 5, nested: [{ b: 1, a: null }] })
+  const asked = [{ tool: 'Edit', input: '{}' }, { tool: 'Bash', input }]
+  const hook = (over: Record<string, unknown> = {}, args: Record<string, unknown> = {}) => ({
+    tool: `${TOOL}_internal`,
+    input: { op: 'permit', args: { tool: 'Bash', input, cwd: '/work', ...args } } as unknown,
+    ...over,
+  })
+  const ORIGIN = 'hook:PermissionRequest'
+  expect(isPermitHook(hook(), ORIGIN, asked)).toBe(true)
+  // The same call with its keys in another order.
+  expect(isPermitHook(hook({}, { input: JSON.stringify({ nested: [{ a: null, b: 1 }], timeout: 5, command: 'ls "$&"' }) }), ORIGIN, asked)).toBe(true)
+  // Another plugin's hook has the same origin, but not a call of its own making.
+  for (const args of [{ input: '{"command":"ls"}' }, { tool: 'Write' }, { input: 'not json' }, { input: 7 }, { tool: 'Edit' }]) expect(isPermitHook(hook({}, args), ORIGIN, asked)).toBe(false)
+  expect(isPermitHook(hook(), ORIGIN, [])).toBe(false)
+  // Anything but that hook: the model, a plugin's own call, another op, another tool.
+  for (const origin of ['engine', 'worldinmotion', 'hook:PreToolUse', '']) expect(isPermitHook(hook(), origin, asked)).toBe(false)
+  expect(isPermitHook(hook({ tool_use_id: 'toolu_01a' }), ORIGIN, asked)).toBe(false)
+  for (const over of [{ op: 'permit-done', args: { tool: 'Bash', input } }, { op: 'permit' }, undefined]) expect(isPermitHook(hook({ input: over }), ORIGIN, asked)).toBe(false)
+  expect(isPermitHook(hook({ tool: `${TOOL}send` }), ORIGIN, asked)).toBe(false)
 })
 
 test('a call the person was asked about is reported once when it runs or ends, so the request at their other device closes', async ($, on) => {
