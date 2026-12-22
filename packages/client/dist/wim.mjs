@@ -25317,14 +25317,14 @@ var require_dist_cjs10 = __commonJS({
         throw new Error("@aws-sdk XML parse error: unclosed DOCTYPE.");
       }
       decodeEntities(s3) {
-        return s3.replace(/&(?:#x([0-9a-fA-F]{1,6})|#(\d{1,7})|([a-zA-Z][a-zA-Z0-9]{0,30}));/g, (_, hex3, dec, named) => {
+        return s3.replace(/&(?:#x([0-9a-fA-F]{1,6})|#(\d{1,7})|([a-zA-Z][a-zA-Z0-9]{0,30}));/g, (_, hex3, dec, named2) => {
           if (hex3) {
             return String.fromCharCode(parseInt(hex3, 16));
           }
           if (dec) {
             return String.fromCharCode(parseInt(dec, 10));
           }
-          return _AwsXmlParser.ENTITIES[named] ?? "";
+          return _AwsXmlParser.ENTITIES[named2] ?? "";
         });
       }
     };
@@ -61238,10 +61238,10 @@ var require_utils = __commonJS({
         return compressIPv6ZeroRun(parts);
       }
       if (hextetCount >= 8) return void 0;
-      const expanded = parts.slice(0, left.length);
-      for (let i6 = hextetCount; i6 < 8; i6++) expanded.push("0");
-      for (let i6 = left.length; i6 < parts.length; i6++) expanded.push(parts[i6]);
-      return compressIPv6ZeroRun(expanded);
+      const expanded2 = parts.slice(0, left.length);
+      for (let i6 = hextetCount; i6 < 8; i6++) expanded2.push("0");
+      for (let i6 = left.length; i6 < parts.length; i6++) expanded2.push(parts[i6]);
+      return compressIPv6ZeroRun(expanded2);
     }
     function normalizeIPv6(host) {
       const bracketed = host[0] === "[" && host[host.length - 1] === "]";
@@ -98819,16 +98819,16 @@ function planSeal(opts, signPub) {
   }
   if (new Set(opts.recipients).size !== opts.recipients.length) throw new TypeError("sealMessage: duplicate recipient device");
   const group4 = Array.isArray(opts.to) && opts.to.some((a5) => a5 === "*" || isRoom(a5));
-  const named = opts.recipients.map((id3) => {
+  const named2 = opts.recipients.map((id3) => {
     const device = roster.devices.find((d6) => d6.id === id3);
     if (!device) throw new TypeError(`sealMessage: ${String(id3)} is not a current device in the roster`);
     return device;
   });
-  if (!group4 && named.some((d6) => isRecoveryName(d6.name))) {
+  if (!group4 && named2.some((d6) => isRecoveryName(d6.name))) {
     throw new TypeError("sealMessage: a recovery record cannot receive messages");
   }
   const acting = roster.devices.filter((d6) => !isRecoveryName(d6.name));
-  if (group4 && named.filter((d6) => !isRecoveryName(d6.name)).length !== acting.length) {
+  if (group4 && named2.filter((d6) => !isRecoveryName(d6.name)).length !== acting.length) {
     throw new TypeError("sealMessage: a broadcast or room send needs a box for every device in the roster");
   }
   const prekeys = opts.prekeys ?? {};
@@ -98840,11 +98840,11 @@ function planSeal(opts, signPub) {
   }
   const legacy = opts.legacy !== false;
   const keyed = (d6) => Object.hasOwn(prekeys, d6.id);
-  const missing = named.filter((d6) => !isRecoveryName(d6.name) && !keyed(d6));
+  const missing = named2.filter((d6) => !isRecoveryName(d6.name) && !keyed(d6));
   if (!legacy && !group4 && missing.length > 0) {
     throw new TypeError(`sealMessage: no current prekey for ${missing.map((d6) => d6.id).join(", ")}`);
   }
-  const recipients = named.filter((d6) => !isRecoveryName(d6.name) && (legacy || keyed(d6)));
+  const recipients = named2.filter((d6) => !isRecoveryName(d6.name) && (legacy || keyed(d6)));
   if (recipients.length === 0) throw new TypeError("sealMessage: no device to seal to has a current prekey");
   if (opts.prekey !== void 0) {
     const own2 = verifyPrekey(opts.prekey, roster, opts.at);
@@ -102152,9 +102152,9 @@ async function listenWebhook(set2, listen, token, now, tls3) {
       chunks.push(c5);
     });
     req.on("end", () => {
-      const named = set2.apply(parseBody(new Uint8Array(Buffer.concat(chunks))), now());
-      if (named === void 0) answer(400, "not an Alertmanager or Grafana webhook payload");
-      else answer(200, `ok ${named}`);
+      const named2 = set2.apply(parseBody(new Uint8Array(Buffer.concat(chunks))), now());
+      if (named2 === void 0) answer(400, "not an Alertmanager or Grafana webhook payload");
+      else answer(200, `ok ${named2}`);
     });
   };
   const server = tls3 === void 0 ? createHttpServer(handler) : createHttpsServer({ cert: tls3.cert, key: tls3.key }, handler);
@@ -105023,8 +105023,8 @@ async function openNoFollow(path2, flags) {
   let keep = false;
   try {
     const opened2 = await handle.stat({ bigint: true });
-    const named = await fs.lstat(path2, { bigint: true });
-    keep = !named.isSymbolicLink() && named.ino === opened2.ino;
+    const named2 = await fs.lstat(path2, { bigint: true });
+    keep = !named2.isSymbolicLink() && named2.ino === opened2.ino;
     return keep ? handle : void 0;
   } finally {
     if (!keep) await handle.close();
@@ -111224,17 +111224,17 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const byRelay = typeof said4 === "string" && (this.armsInFlight.has(said4) || open5.includes(said4)) ? said4 : void 0;
     if (byRelay === void 0 && inFlight.length === 0) return this.log("wim: dropped a refusal of an idle notice: no arm was in flight");
     const only = inFlight.length === 1 && !inFlight[0][1].unsure ? inFlight[0][0] : void 0;
-    const named = byRelay ?? only;
+    const named2 = byRelay ?? only;
     const why = armRefusedWhy(f7.code);
-    if (named === void 0) {
+    if (named2 === void 0) {
       this.armsInFlight.delete(inFlight[0][0]);
       for (const a5 of this.armsInFlight.values()) a5.unsure = true;
       return this.watchNotice(this.address, `an idle notice this session asked for was not armed: ${why}. Which address is not known, so its watch stays open until it lapses 12 hours after the arm.`, void 0, true, { end: "refused", code: f7.code });
     }
-    this.armsInFlight.delete(named);
-    if (!open5.includes(named)) return this.log(`wim: a refused idle notice for ${named} has no open watch`);
-    await this.watches.drop(named);
-    await this.watchNotice(named, `the idle notice for ${named} was not armed: ${why}. No notice will come for it.`, void 0, true, { of: named, end: "refused", code: f7.code });
+    this.armsInFlight.delete(named2);
+    if (!open5.includes(named2)) return this.log(`wim: a refused idle notice for ${named2} has no open watch`);
+    await this.watches.drop(named2);
+    await this.watchNotice(named2, `the idle notice for ${named2} was not armed: ${why}. No notice will come for it.`, void 0, true, { of: named2, end: "refused", code: f7.code });
   }
   /** Tells the agent, quietly, about each watch that lapsed with no notice: once a minute at most. */
   async lapseWatches() {
@@ -111269,14 +111269,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   onReceipt(f7) {
     const dropped = (why) => this.log(`wim: dropped a receipt for ${sanitizeForDisplay(f7.id)}: ${why}`);
-    const named = (to) => f7.status !== "read" || to.includes(f7.to) ? this.takeReceipt(f7) : dropped("a read from a session not addressed by name");
+    const named2 = (to) => f7.status !== "read" || to.includes(f7.to) ? this.takeReceipt(f7) : dropped("a read from a session not addressed by name");
     const direct2 = this.sentIds.get(f7.id);
-    if (direct2 !== void 0) return named(direct2);
+    if (direct2 !== void 0) return named2(direct2);
     const now = this.now();
     if (!isUlid(f7.id) || ulidTime(f7.id) > now + RECEIPT_SKEW_MS || ulidTime(f7.id) < now - KEEP_MS) return dropped("not a message this session sent");
     if (this.receiptLookups >= RECEIPT_LOOKUPS_MAX) return dropped("too many receipts for unknown messages at once");
     this.receiptLookups++;
-    void this.history.find(f7.id).then((entry) => entry?.dir === "out" ? named(entry.peer.split(",")) : dropped("not a message this session sent")).catch((e6) => this.log(`wim: receipt: ${e6.message}`)).finally(() => this.receiptLookups--);
+    void this.history.find(f7.id).then((entry) => entry?.dir === "out" ? named2(entry.peer.split(",")) : dropped("not a message this session sent")).catch((e6) => this.log(`wim: receipt: ${e6.message}`)).finally(() => this.receiptLookups--);
   }
   /** Lookups in history for receipts this run does not know, under way now. */
   receiptLookups = 0;
@@ -112618,8 +112618,8 @@ ${frameEntry(entry)}`);
     if (full === void 0) throw new ClientError(`not a regular file: ${path2}`, "not_found");
     const wimHome = resolve3(this.o.mesh.dir, "..", "..");
     const userHome = this.o.userHome ?? homedir2();
-    const named = [...homeCredentialDirs(userHome), ...credentialDirsFrom(this.o.vars ?? process.env)];
-    const envDirs = await Promise.all(named.map(async (d6) => ({ ...d6, dir: await fs7.realpath(d6.dir).catch(() => resolve3(d6.dir)) })));
+    const named2 = [...homeCredentialDirs(userHome), ...credentialDirsFrom(this.o.vars ?? process.env)];
+    const envDirs = await Promise.all(named2.map(async (d6) => ({ ...d6, dir: await fs7.realpath(d6.dir).catch(() => resolve3(d6.dir)) })));
     const why = unsendable(full, await fs7.realpath(wimHome), await fs7.realpath(userHome).catch(() => resolve3(userHome)), envDirs);
     if (why !== void 0) throw new ClientError(`refusing to send ${path2}: ${why}`, "forbidden");
     const flags = fsConstants.O_RDONLY | noFollow(fsConstants) | fsConstants.O_NONBLOCK;
@@ -146630,6 +146630,7 @@ import { basename as basename9, dirname as dirname13, isAbsolute as isAbsolute6,
 import { isDeepStrictEqual } from "node:util";
 
 // src/permits.ts
+import { posix as posix4 } from "node:path";
 var PERMIT_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch"]);
 function mcpTool(tool2) {
   const m5 = /^mcp__(.+?)__(.+)$/.exec(tool2);
@@ -146637,17 +146638,27 @@ function mcpTool(tool2) {
 }
 var VIEW = { lines: 36, width: 56, chars: 2600 };
 var GUARDED = [
-  ["Claude Code's settings", [".claude", ".claude.json", ".mcp.json", "managed-settings.json", "managed-mcp.json", "claude_config_dir"]],
+  ["Claude Code's settings", [".claude", ".claude.json", ".mcp.json", "managed-settings.json", "managed-settings.d", "managed-mcp.json", "/etc/claude-code", "application support/claudecode", "program files/claudecode", "programdata/claudecode", "claude_config_dir"]],
   ["worldinmotion's own state", [".config/worldinmotion", "wim_home"]],
   ["a credential store", [...CREDENTIAL_DIRS.map((d6) => d6.replaceAll("\\", "/").toLowerCase()), ...CREDENTIAL_FILES, "authorized_keys"]],
   [
     "what runs when a shell or a session starts",
-    [".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/fish", ".config/autostart", ".config/systemd", "crontab", "launchagents", "launchdaemons", "/etc/profile", "/etc/sudoers"]
+    [
+      ...[".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/fish", ".config/autostart", ".config/systemd", "crontab", "launchagents", "launchdaemons"],
+      ...["profile", "bashrc", "bash.bashrc", "bash_logout", "bash.bash_logout", "bash_completion.d", "zshrc", "zshenv", "zprofile", "zlogin", "zlogout", "zsh", "fish", "csh.cshrc", "csh.login", "environment", "environment.d", "xdg/autostart"].map((n3) => `/etc/${n3}`),
+      ...["cron", "cron.d", "anacrontab", "periodic", "systemd", "init.d", "rc.local", "rc.common", "launchd.conf", "ld.so.preload"].map((n3) => `/etc/${n3}`),
+      ...["/lib/systemd", "/run/systemd", "/var/spool/cron", "/var/at", "/usr/lib/cron"]
+    ]
   ],
-  ["Git's settings or hooks", [".gitconfig", ".config/git", ".git/hooks", ".git/config", "core.hookspath", ".husky"]]
+  ["who can sign in or act as an administrator", ["sudoers", "sudoers.d", "sudo.conf", "doas.conf", "pam.d", "pam.conf", "passwd", "master.passwd", "shadow", "gshadow", "group", "ssh", "polkit-1", "authorization"].map((n3) => `/etc/${n3}`)],
+  ["Git's settings or hooks", ["/etc/gitconfig", ".gitconfig", ".config/git", ".git/hooks", ".git/config", "core.hookspath", ".husky"]]
 ];
 var escaped = (s3) => s3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var GUARDS = GUARDED.map(([what, names3]) => ({ what, re: new RegExp(`(?<![a-z0-9_-])(?:${names3.map(escaped).join("|")})(?![a-z0-9_-])`) }));
+var named = (name, before) => `${name.startsWith("/") ? "" : `(?<![${before}])`}${escaped(name)}(?![a-z0-9_-])`;
+var GUARDS = GUARDED.map(([what, names3]) => ({ what, re: new RegExp(names3.map((n3) => named(n3, "a-z0-9_-")).join("|")) }));
+function guardedPlaces(home2) {
+  return GUARDED.flatMap(([, names3]) => names3.map((n3) => n3.startsWith("/") ? n3 : `${home2}/${n3}`));
+}
 var COMMANDS = [
   ["a worldinmotion command", /(?<![a-z0-9_.-])(?:wim|worldinmotion)(?:\.mjs|\.cmd|\.exe|\.ps1)?(?:@[^\s"']{1,300})?["']?\s+["']?[a-z-]/],
   ["Claude Code itself", /(?<![a-z0-9_.-])claude(?:\.cmd|\.exe)?["']?\s+["']?(?:-|(?:mcp|config|plugins?|settings|auth|login|logout|setup-token|install|update|migrate-installer)\b)/],
@@ -146728,26 +146739,33 @@ function holdsSecret(parts) {
 var ENV_FILE = /(?<![a-z0-9_-])\.env(?:rc|\.[a-z0-9_.-]+)?(?![a-z0-9_-])/;
 var plain = (text2) => text2.replaceAll("\\", "/").toLowerCase();
 function names2(text2, roots) {
-  return roots.some((root5) => new RegExp(`(?<![a-z0-9_.-])${escaped(plain(root5).replace(/\/+$/, ""))}(?![a-z0-9_-])`).test(text2));
+  return roots.some((root5) => new RegExp(named(plain(root5).replace(/\/+$/, ""), "a-z0-9_.-")).test(text2));
 }
 var REMOVERS = /* @__PURE__ */ new Set(["rm", "rmdir", "unlink", "del", "erase", "rd", "remove-item", "ri"]);
+var isAll = (part) => {
+  const p4 = part.replace(/\[[^\][]*\]/g, "*");
+  return p4 === "" || p4 === "." || /[*?{]/.test(p4) && !/[a-z0-9_]/i.test(p4);
+};
 function withoutEnd(path2) {
-  let end3 = path2.length;
-  while (end3 > 0 && "/*".includes(path2[end3 - 1])) end3--;
-  const slash = path2.indexOf("/", end3);
-  return slash === -1 ? path2 : path2.slice(0, slash);
+  const parts = path2.split("/");
+  while (parts.length > 1 && isAll(parts.at(-1))) parts.pop();
+  return parts.length === 1 && parts[0] !== "" && isAll(parts[0]) ? "." : parts.join("/");
 }
-function removesTooMuch(command5) {
-  return command5.split(/[;&|()\n`]+/).some((part) => {
-    const words2 = part.trim().split(/\s+/).map((w) => w.replace(/["']/g, "").replaceAll("\\", "/").toLowerCase());
-    const at = words2.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1)));
-    if (at === -1) return false;
-    return words2.slice(at + 1).some((w) => {
-      const target = withoutEnd(w);
-      return !w.startsWith("-") && (/^(?:|~|\$home|\$\{home\}|\$env:userprofile|%userprofile%|\.|\.\.|\*|[a-z]:)$/.test(target) || /^(?:[a-z]:)?\/[^/]+$/.test(target) || /^(?:[a-z]:)?\/(?:home|users)\/[^/]+$/.test(target));
-    });
-  });
+function removals(command5) {
+  return command5.split(/[;&|()\n`]+/).flatMap(
+    (part) => [part.split(/\s+/).map((w) => w.replace(/["']/g, "").replaceAll("\\", "/")), [...part.matchAll(/(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\])+/g)].map(([w]) => w.replace(/["']/g, "").replace(/\\(.)/g, "$1"))].flatMap((all) => {
+      const at = all.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1).toLowerCase()));
+      return at === -1 ? [] : all.slice(at + 1).flatMap((w) => w === "" || w.startsWith("-") ? [] : [withoutEnd(w)]);
+    })
+  );
 }
+function isTop(path2) {
+  const to = posix4.normalize(plain(path2) || "/").replace(/(?<=.)\/$/, "");
+  const from = to.replace(/^(?:\/private(?=\/|$)|\/system\/volumes\/data(?=\/|$)|\/proc\/[^/]+\/root(?=\/|$))+/, "");
+  return /^(?:~[^/]*|\$home|\$\{home\}|\$pwd|\$\{pwd\}|\$env:(?:userprofile|home)|%userprofile%|\.|(?:\.\.\/)*\.\.|\*|[a-z]:)$/.test(to) || [to, from].some((p4) => /^(?:[a-z]:|\/mnt\/[a-z])?(?:\/[^/]*)?$/.test(p4) || /^(?:[a-z]:|(?:\/mnt|\/cygdrive)?\/[a-z]|\/var|\/usr|\/export)?\/(?:home|users)\/[^/]+$/.test(p4) || /^\/(?:mnt|volumes|media|run\/media\/[^/]+|media\/[^/]+|system\/volumes)\/[^/]+$/.test(p4));
+}
+var removesTooMuch = (command5) => removals(command5).some(isTop);
+var STACKED = new RegExp("\\p{M}{4}", "u");
 var runs2 = (tool2) => mcpTool(tool2) !== void 0 || tool2 === "Bash" || tool2 === "PowerShell";
 function permitRefusal(call, paths = [], roots = [], spoken = []) {
   const mcp2 = mcpTool(call.tool);
@@ -146755,6 +146773,7 @@ function permitRefusal(call, paths = [], roots = [], spoken = []) {
   if (mcp2 !== void 0 && /worldinmotion|(?:^|_)wim(?:_|$)/i.test(mcp2.server)) return "it is one of worldinmotion's own tools";
   const parts = [...strings(JSON.parse(call.input)), { name: "", text: call.cwd }];
   if (parts.some((p4) => new RegExp("\\p{Surrogate}", "u").test(p4.text) || sanitizeForDisplay(p4.text) !== p4.text)) return "it holds hidden or control characters";
+  if (parts.some((p4) => STACKED.test(p4.text.normalize("NFD")))) return "it holds letters with more marks than can be shown";
   if (holdsSecret(parts)) return "it looks like it holds a secret";
   const run2 = runs2(call.tool);
   if (run2 && parts.some((p4) => p4.name === "" && p4.text.toLowerCase() === "dangerouslydisablesandbox")) return "it asks to leave the sandbox";
@@ -146850,21 +146869,47 @@ function words(text2) {
   ];
   return cut.flatMap((w) => [w, ...w.includes("/") ? [w.slice(w.indexOf("/")).replace(/^\/+/, "/")] : [], .../^-[^-]/.test(w) ? [w.slice(2)] : [], ...w.split(/[:@]/).map((part) => part.replace(/^\/+/, "/"))]);
 }
-async function reached(texts, cwd, home2, shares = sep2 === "\\") {
-  const all = /* @__PURE__ */ new Set();
-  for (const word of new Set(texts.flatMap(words))) {
-    const w = word.replace(/^(?:~(?=[\\/]|$)|(?:\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?![a-z0-9_]))/i, () => home2).replace(/^\$PWD(?!\w)/, () => cwd);
-    if (w !== "") all.add(w);
-  }
-  if (shares && [...all].some(onShare)) return void 0;
-  const written2 = [...all].map((w) => resolve4(cwd, w));
-  const walked = [...all].map((w) => isAbsolute6(w) ? w : `${cwd}${sep2}${w}`);
-  return [.../* @__PURE__ */ new Set([...written2, ...await Promise.all([.../* @__PURE__ */ new Set([...written2, ...walked, cwd])].map((p4) => resolved(p4)))])];
+var UNKNOWN_HOME = { spoken: /^~(?:[a-z_][a-z0-9_.-]*|[+-])[\\/]/i, run: /^~(?:[a-z_][a-z0-9_.-]*|[+-]?\d*)(?:[\\/]|$)/i };
+function expanded(word, cwd, home2) {
+  const own2 = `~${basename9(home2)}`;
+  const w = word.startsWith(own2) && /^(?:[\\/]|$)/.test(word.slice(own2.length)) ? `~${word.slice(own2.length)}` : word;
+  return w.replace(/^(?:~(?=[\\/]|$)|(?:\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?![a-z0-9_]))/i, () => home2).replace(/^(?:\$PWD(?!\w)|~\+(?=[\\/]|$))/, () => cwd);
+}
+async function led(all, cwd) {
+  const written2 = all.map((w) => resolve4(cwd, w));
+  const walked = all.map((w) => isAbsolute6(w) ? w : `${cwd}${sep2}${w}`);
+  return [.../* @__PURE__ */ new Set([...written2, ...await Promise.all([.../* @__PURE__ */ new Set([...written2, ...walked])].map((p4) => resolved(p4)))])];
+}
+async function reached(texts, cwd, home2, shares = sep2 === "\\", run2 = false) {
+  const all = [...new Set(texts.flatMap(words).map((word) => expanded(word, cwd, home2)))].filter((w) => w !== "");
+  if (all.some((w) => UNKNOWN_HOME[run2 ? "run" : "spoken"].test(w)) || shares && all.some(onShare)) return void 0;
+  return led([...all, cwd], cwd);
+}
+var fileId = (path2) => fs14.stat(path2, { bigint: true }).then((s3) => s3.ino === 0n ? void 0 : `${s3.dev}:${s3.ino}`, () => void 0);
+function upFrom(path2) {
+  const all = [path2];
+  for (let at = path2; dirname13(at) !== at; at = dirname13(at)) all.push(dirname13(at));
+  return all;
+}
+async function idsOf(paths, id3) {
+  const ids = await Promise.all([...new Set(paths)].map(id3));
+  return new Set(ids.filter((i6) => i6 !== void 0));
+}
+async function isIn(paths, places, id3 = fileId) {
+  const guarded = await idsOf(places, id3);
+  return guarded.size > 0 && [...await idsOf(paths.flatMap(upFrom), id3)].some((i6) => guarded.has(i6));
+}
+async function removesTop(texts, cwd, home2, id3 = fileId) {
+  const targets = await led([...new Set(texts.flatMap(removals).map((w) => expanded(w === "" ? "/" : w, cwd, home2)))], cwd);
+  if (targets.length === 0) return false;
+  const kept = (await led([home2, cwd], cwd)).flatMap(upFrom);
+  const ids = await idsOf(kept, id3);
+  return targets.some((t2) => isTop(t2) || kept.includes(t2)) || [...await idsOf(targets, id3)].some((i6) => ids.has(i6));
 }
 async function placesOf(call, home2, shares) {
   const parts = strings(JSON.parse(call.input));
-  const named = parts.filter((p4) => runs2(call.tool) || /path$/.test(p4.name));
-  const [paths, spoken] = await Promise.all([named, parts.filter((p4) => !named.includes(p4))].map((some) => reached(some.map((p4) => p4.text), call.cwd, home2, shares)));
+  const named2 = parts.filter((p4) => runs2(call.tool) || /path$/.test(p4.name));
+  const [paths, spoken] = await Promise.all([named2, parts.filter((p4) => !named2.includes(p4))].map((some, i6) => reached(some.map((p4) => p4.text), call.cwd, home2, shares, i6 === 0 && runs2(call.tool))));
   return paths === void 0 || spoken === void 0 ? void 0 : { paths, spoken };
 }
 async function spellings(dirs, home2, cwd) {
@@ -146923,8 +146968,11 @@ var PermitAsker = class {
     const [session] = s3.address.split("@");
     const request2 = { mesh: s3.config.mesh, id: ulid3(at), asker: s3.device.id, session, sid: s3.sid, approver: to.id, ...exact, expires: at + this.openMs };
     if ("cannot" in permitView(request2, s3.device.name)) return void 0;
-    const places = await placesOf(exact, this.guarded.home, this.guarded.shares);
-    if (places === void 0 || permitRefusal(exact, places.paths, await spellings(this.guarded.dirs, this.guarded.home, call.cwd), places.spoken) !== void 0) return void 0;
+    const { dirs, home: home2, shares } = this.guarded;
+    const places = await placesOf(exact, home2, shares);
+    if (places === void 0 || permitRefusal(exact, places.paths, await spellings(dirs, home2, call.cwd), places.spoken) !== void 0) return void 0;
+    if (await isIn([...places.paths, ...places.spoken], [...dirs, ...guardedPlaces(home2)])) return void 0;
+    if (runs2(call.tool) && await removesTop(strings(JSON.parse(input2)).map((p4) => p4.text), call.cwd, home2)) return void 0;
     if (this.open.size >= PERMIT_OPEN_MAX || signal2.aborted) return void 0;
     return this.wait(s3, `${APPROVALS_SESSION}@${to.name}`, request2, signal2);
   }
@@ -148200,14 +148248,25 @@ var Signer = class {
     this.newest.set(slot, record2);
     return record2;
   }
-  /** Who approves this device's tool calls, and whose this one may be asked to approve, as the signer counts them. */
+  /**
+   * Who approves this device's tool calls, and whose this one may be asked to approve, as the signer
+   * counts them: only while the mesh's newest roster follows from the one the choice was made with.
+   * `uncounted`: the choices it does not follow from, with why. They name nobody, and can be ended.
+   */
   async standing(mesh, entry) {
     entry.mesh = mesh;
     const desk2 = this.o.desk;
     if (desk2 === void 0) throw new AgentError("refused", "this signer reads no choices of who approves");
-    const all = await this.choices(desk2, mesh);
+    const all = [];
+    const uncounted = [];
+    for (const choice of await this.choices(desk2, mesh)) {
+      if (!choice.on) continue;
+      const why = await desk2.roster(mesh, choice.roster).then(() => void 0, (e6) => e6.message);
+      if (why === void 0) all.push(choice);
+      else uncounted.push({ choice, why });
+    }
     const approver2 = approverOf(all);
-    return { ...approver2 === void 0 ? {} : { approver: approver2 }, askers: askersOf(all), passphrase: this.asksPassphrase };
+    return { ...approver2 === void 0 ? {} : { approver: approver2 }, askers: askersOf(all), ...uncounted.length === 0 ? {} : { uncounted }, passphrase: this.asksPassphrase };
   }
   /**
    * Signs the end of a choice. The person is not asked: it only takes away, which any process that
@@ -148866,10 +148925,10 @@ var REJECT = "Reject";
 var NOT_NOW = "Not now";
 function choosePrompts(platform2, text2, seconds3) {
   const buttons = /* @__PURE__ */ new Map([[APPROVE, "allow"], [REJECT, "deny"], [NOT_NOW, "later"]]);
-  const named = (r6) => r6.code === 0 ? buttons.get(r6.stdout.trim()) : void 0;
+  const named2 = (r6) => r6.code === 0 ? buttons.get(r6.stdout.trim()) : void 0;
   if (platform2 === "darwin") {
     const dialog = `display dialog (item 1 of argv) with title "${PERMIT_TITLE}" buttons {"${REJECT}", "${NOT_NOW}", "${APPROVE}"} default button "${NOT_NOW}" with icon caution giving up after ${seconds3}`;
-    return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", "activate", "-e", dialog, "-e", `if gave up of result then return "${NOT_NOW}"`, "-e", "return button returned of result", "-e", "end run", text2], read: named }];
+    return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", "activate", "-e", dialog, "-e", `if gave up of result then return "${NOT_NOW}"`, "-e", "return button returned of result", "-e", "end run", text2], read: named2 }];
   }
   if (platform2 === "win32") {
     const script = [
@@ -148880,7 +148939,7 @@ function choosePrompts(platform2, text2, seconds3) {
 Yes: approve once. No: reject. Cancel: not now.`)}, ${psQuote(PERMIT_TITLE)}, 'YesNoCancel', 'Warning', 'Button3')`,
       `if ($r -eq 'Yes') { '${APPROVE}' } elseif ($r -eq 'No') { '${REJECT}' } else { '${NOT_NOW}' }`
     ].join("; ");
-    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)], read: named }];
+    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)], read: named2 }];
   }
   return [
     {
@@ -148897,7 +148956,7 @@ Yes: approve once. No: reject. Cancel: not now.`)}, ${psQuote(PERMIT_TITLE)}, 'Y
       // A list, since kdialog's Yes is always what Return presses: here it is Not now.
       cmd: dialogProgram("kdialog"),
       args: ["--title", PERMIT_TITLE, "--menu", kdialogRich(text2), NOT_NOW, NOT_NOW, REJECT, REJECT, APPROVE, APPROVE, "--default", NOT_NOW],
-      read: (r6) => r6.code === 1 ? "later" : named(r6)
+      read: (r6) => r6.code === 1 ? "later" : named2(r6)
     }
   ];
 }
@@ -149362,7 +149421,7 @@ function desk(ctx, id3) {
     }
   };
   const device = async (mesh, name) => (await newest(mesh)).devices.find((d6) => d6.name === name)?.id;
-  const roster = async (mesh) => rosterRef(await newest(mesh));
+  const roster = async (mesh, since) => rosterRef(await newest(mesh, since));
   const approvals = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).approvalsPath);
   const permits = {
     member: async (mesh, id4, since) => (await newest(mesh, since)).devices.find((d6) => d6.id === id4)?.name
@@ -149795,7 +149854,8 @@ async function choose(c5, role, name) {
 async function off(c5) {
   requirePerson(c5.env, c5.io, "wim approvals off");
   const m5 = await mine2(c5);
-  const { approver: approver2 } = await standing(m5);
+  const now = await standing(m5);
+  const approver2 = now.approver ?? now.uncounted?.find((u) => u.choice.role === "approver")?.choice;
   if (approver2 !== void 0) await end2(c5, m5, approver2);
   c5.io.out(approver2 !== void 0 ? "No other device answers this one's permission prompts any more, open ones included." : "No other device answered this one's permission prompts.");
   return 0;
@@ -149803,7 +149863,8 @@ async function off(c5) {
 async function remove3(c5, name) {
   requirePerson(c5.env, c5.io, `wim approvals remove ${name}`);
   const m5 = await mine2(c5);
-  const gone = (await standing(m5)).askers.find((r6) => r6.peer.name === name || r6.peer.id === name);
+  const now = await standing(m5);
+  const gone = [...now.askers, ...(now.uncounted ?? []).map((u) => u.choice).filter((r6) => r6.role === "asker")].find((r6) => r6.peer.name === name || r6.peer.id === name);
   if (gone === void 0) throw new SetupError(`${name} is not accepted here (\`wim approvals status\` lists them)`);
   await end2(c5, m5, gone);
   c5.io.out(`${name} can no longer ask you here.`);
@@ -149828,7 +149889,7 @@ function yesTakes(passphrase2) {
 }
 async function status3(c5) {
   const m5 = await mine2(c5);
-  const { approver: to, askers, passphrase: asks, live } = await standing(m5);
+  const { approver: to, askers, uncounted = [], passphrase: asks, live } = await standing(m5);
   if (!live) c5.io.out("The signer here does not run or is locked, so nothing is asked or answered now (`wim signer start`). What was chosen:");
   if (to === void 0) c5.io.out("Asks: no other device. `wim approvals use <device>` chooses one.");
   else {
@@ -149840,6 +149901,9 @@ async function status3(c5) {
   else {
     c5.io.out(`Answers: for ${askers.map((r6) => `${r6.peer.name} (device id ${r6.peer.id})`).join(", ")}.`);
     c5.io.out(await serving(c5) ? "Requests are shown here." : "Requests are NOT shown here now: `wim approvals autostart enable`, or `wim approvals serve` in a terminal.");
+  }
+  for (const { choice, why } of uncounted) {
+    c5.io.out(`Does not count: ${choice.role === "approver" ? "asking" : "answering for"} ${choice.peer.name} (device id ${choice.peer.id}). ${why}. If you know the reason, choose it again; \`wim approvals ${choice.role === "approver" ? "off" : `remove ${choice.peer.name}`}\` ends it.`);
   }
   if (asks !== void 0 && (asks || askers.length > 0)) c5.io.out(yesTakes(asks));
   return 0;
@@ -150583,7 +150647,7 @@ async function runWorker(config2, io, deps = {}) {
 }
 
 // ../agent/src/doctor.ts
-import { posix as posix4 } from "node:path";
+import { posix as posix5 } from "node:path";
 var MIN_NODE = [22, 18, 0];
 var METADATA_ADDRESSES = [
   { host: "169.254.169.254", port: 80 },
@@ -150793,8 +150857,8 @@ async function privileged(config2, input2, deps, peer, as2, noMetadata, asRoot, 
   const needs = p4.lock.waitSeconds + p4.timeoutSeconds + p4.killGraceSeconds;
   if (config2.runner.timeoutSeconds <= needs) say2(problem(`runner.timeoutSeconds is ${config2.runner.timeoutSeconds}, but the privileged runner may take ${needs} s (lock wait ${p4.lock.waitSeconds} + job ${p4.timeoutSeconds} + kill grace ${p4.killGraceSeconds}): set it above ${needs}`));
   else say2(ok2(`runner.timeoutSeconds ${config2.runner.timeoutSeconds} s covers the privileged runner's lock wait, job and kill grace (${needs} s)`));
-  const named = config2.profiles?.allowed ?? Object.keys(p4.profiles);
-  for (const name of named) {
+  const named2 = config2.profiles?.allowed ?? Object.keys(p4.profiles);
+  for (const name of named2) {
     const prof = p4.profiles[name];
     if (prof === void 0) {
       say2(problem(`profile ${name}: the worker accepts it but ${input2.privilegedPath} has no such profile`));
@@ -150834,7 +150898,7 @@ async function privileged(config2, input2, deps, peer, as2, noMetadata, asRoot, 
   if (peer !== void 0) await noMetadata("peer user", peer);
   const code2 = await deps.codeProblem().catch((err) => `it could not be checked (${codeOf(err)})`);
   say2(code2 === void 0 ? ok2("node and this wim, and every directory above them, are root's alone") : problem(`the privileged runner refuses code others can change: ${code2}`));
-  await rootDir(posix4.dirname(p4.statePath), "the runner's state directory", deps, say2);
+  await rootDir(posix5.dirname(p4.statePath), "the runner's state directory", deps, say2);
   if (p4.recipient !== void 0) await recipientFiles(p4.recipient, deps, say2);
   try {
     const st = await deps.stat(p4.runDir);
@@ -150875,7 +150939,7 @@ async function recipientFiles(r6, deps, say2) {
     say2(problem(`recipient.user ${r6.user}: no such user`));
     return;
   }
-  for (const [file2, optional2] of [[posix4.join(r6.home, "device.json"), false], [posix4.join(r6.home, "meshes", r6.mesh, "prekeys.json"), true]]) {
+  for (const [file2, optional2] of [[posix5.join(r6.home, "device.json"), false], [posix5.join(r6.home, "meshes", r6.mesh, "prekeys.json"), true]]) {
     let st;
     try {
       st = await deps.stat(file2);
@@ -152342,7 +152406,7 @@ async function runnerMain(argv, io) {
 import { spawn as nodeSpawn6 } from "node:child_process";
 import { readFile as fsReadFile4, mkdtemp as fsMkdtemp, open as fsOpen, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute as isAbsolute7, posix as posix5 } from "node:path";
+import { isAbsolute as isAbsolute7, posix as posix6 } from "node:path";
 
 // ../agent/src/cooldown.ts
 import { mkdir as mkdir5, readFile as readFile9, rename as rename5, writeFile as writeFile6 } from "node:fs/promises";
@@ -152393,7 +152457,7 @@ var Cooldown = class {
 };
 
 // ../agent/src/cli-runner.ts
-var { join: join29 } = posix5;
+var { join: join29 } = posix6;
 var CLI_NAMES = ["codex", "agy"];
 var WORLDINMOTION_MCP_SERVER = "worldinmotion";
 var AGENT_MARKERS = [
@@ -152923,7 +152987,7 @@ import { constants as constants8, promises as fs22 } from "node:fs";
 import { resolve as resolve5 } from "node:path";
 
 // src/agentinstall.ts
-import { posix as posix6 } from "node:path";
+import { posix as posix7 } from "node:path";
 var WORKER_NAMES = { codex: "codex-worker", agy: "agy-worker" };
 var WORKER_DAILY_JOBS = { codex: 20, agy: 10 };
 var WORKER_PER_SENDER_PER_HOUR = 6;
@@ -152932,16 +152996,16 @@ var RUNNER_GRACE_S = 10;
 var WORKER_TIMEOUT_S = RUNNER_TIMEOUT_S + RUNNER_GRACE_S + 50;
 var WORKER_SERVICE_MARK = "wim-agent-worker-service v1";
 function workerLayout(wimHome, name) {
-  const dir = posix6.join(wimHome, "agents", name);
-  const cliHome = posix6.join(dir, "cli-home");
+  const dir = posix7.join(wimHome, "agents", name);
+  const cliHome = posix7.join(dir, "cli-home");
   return {
     dir,
-    worker: posix6.join(dir, "worker.json"),
-    runner: posix6.join(dir, "runner.json"),
+    worker: posix7.join(dir, "worker.json"),
+    runner: posix7.join(dir, "runner.json"),
     cliHome,
-    readme: posix6.join(cliHome, "README.txt"),
-    ledger: posix6.join(dir, "state", "ledger.json"),
-    cooldown: posix6.join(dir, "state", "cooldown.json")
+    readme: posix7.join(cliHome, "README.txt"),
+    ledger: posix7.join(dir, "state", "ledger.json"),
+    cooldown: posix7.join(dir, "state", "cooldown.json")
   };
 }
 function serviceNames(name) {
@@ -152971,7 +153035,7 @@ function serviceArgv(spec, at) {
   return [spec.launch.node, spec.launch.script, "agent", "serve", at.worker, "--as", spec.name, "--mesh", spec.mesh];
 }
 function serviceEnv(spec) {
-  const dirs = [posix6.dirname(spec.cliPath), posix6.dirname(spec.launch.node), "/usr/local/bin", "/usr/bin", "/bin"];
+  const dirs = [posix7.dirname(spec.cliPath), posix7.dirname(spec.launch.node), "/usr/local/bin", "/usr/bin", "/bin"];
   return { WIM_HOME: spec.wimHome, PATH: [...new Set(dirs)].join(":") };
 }
 var xml4 = (s3) => s3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -153028,14 +153092,14 @@ function workerPlist(spec, argv, env4, log3) {
 }
 function serviceWhere(platform2, userHome, name) {
   const n3 = serviceNames(name);
-  if (platform2 === "darwin") return { where: posix6.join(userHome, "Library", "LaunchAgents", `${n3.label}.plist`), log: posix6.join(userHome, "Library", "Logs", `wim-agent-${name}.log`) };
-  return { where: posix6.join(userHome, ".config", "systemd", "user", n3.unit), log: `journalctl --user -u ${n3.unit}` };
+  if (platform2 === "darwin") return { where: posix7.join(userHome, "Library", "LaunchAgents", `${n3.label}.plist`), log: posix7.join(userHome, "Library", "Logs", `wim-agent-${name}.log`) };
+  return { where: posix7.join(userHome, ".config", "systemd", "user", n3.unit), log: `journalctl --user -u ${n3.unit}` };
 }
 var shellWord2 = (s3) => /^[\w@%+=:,./-]+$/.test(s3) ? s3 : `'${s3.replace(/'/g, `'\\''`)}'`;
 function signInLines(cli, home2) {
   const cliHome = shellWord2(home2);
   if (cli === "codex") {
-    const codexHome3 = shellWord2(posix6.join(home2, ".codex"));
+    const codexHome3 = shellWord2(posix7.join(home2, ".codex"));
     return [
       `Sign Codex in for this worker, in your own terminal (the worker runs codex with CODEX_HOME=${codexHome3}):`,
       `  env CODEX_HOME=${codexHome3} codex login --device-auth      (ChatGPT sign-in by device code; turn it on first in the ChatGPT security settings, or have the workspace admin do it)`,
@@ -153066,7 +153130,7 @@ function installPlan2(spec) {
 ` },
     { write: at.readme, text: readmeText(spec) },
     // Codex refuses a CODEX_HOME that does not exist, even to sign in: this note makes the directory.
-    ...spec.cli === "codex" ? [{ write: posix6.join(at.cliHome, ".codex", "README.txt"), text: `This is CODEX_HOME for the wim agent worker ${spec.name}: its Codex sign-in goes here.
+    ...spec.cli === "codex" ? [{ write: posix7.join(at.cliHome, ".codex", "README.txt"), text: `This is CODEX_HOME for the wim agent worker ${spec.name}: its Codex sign-in goes here.
 ` }] : []
   ];
   const n3 = serviceNames(spec.name);
@@ -153167,7 +153231,7 @@ async function workerChecks(cli, name, wimHome, platform2, userHome, uid, system
       out.push(v.code === 0 && version2 !== "" ? { ok: true, line: `ok      ${cli} ${version2} (${runner.command})` } : { ok: false, line: `PROBLEM ${runner.command} --version: ${said2(v)}` });
     }
     const home2 = runner.home ?? userHome;
-    const env4 = cli === "codex" ? { HOME: home2, CODEX_HOME: posix6.join(home2, ".codex") } : { HOME: home2 };
+    const env4 = cli === "codex" ? { HOME: home2, CODEX_HOME: posix7.join(home2, ".codex") } : { HOME: home2 };
     let clean3 = true;
     for (const g5 of guards(cli, runner, env4)) {
       const text2 = await deps.sys.read(g5.path).catch((error64) => `\0${error64.code ?? "error"}`);
@@ -153183,7 +153247,7 @@ async function workerChecks(cli, name, wimHome, platform2, userHome, uid, system
         out.push({ ok: false, line: `PROBLEM ${g5.path}: ${problem2}; the runner will not start ${cli} until it is gone` });
       }
     }
-    if (clean3) out.push({ ok: true, line: `ok      no MCP server or hook for ${cli} in ${home2}${cli === "agy" ? ` or ${posix6.join(runner.cwd, ".agents")}` : ""}` });
+    if (clean3) out.push({ ok: true, line: `ok      no MCP server or hook for ${cli} in ${home2}${cli === "agy" ? ` or ${posix7.join(runner.cwd, ".agents")}` : ""}` });
   }
   const found2 = await inspectWorker(platform2, userHome, name, uid, systemctl, deps.sys);
   const { where } = serviceWhere(platform2, userHome, name);
@@ -155505,12 +155569,12 @@ function units2(d6, rest) {
 }
 function bridge(d6, args) {
   if (d6.flags.has("once") || d6.flags.has("launchd") || d6.flags.has("as")) return usage();
-  const named = d6.flags.get("codex");
-  if (named === true) return usage();
+  const named2 = d6.flags.get("codex");
+  if (named2 === true) return usage();
   return panelBridge({
     args,
     sock: d6.sock ?? controlSocket(codexHome2(d6)),
-    codex: async () => named ?? await newestCodex(join34(d6.homedir, ".vscode", "extensions")),
+    codex: async () => named2 ?? await newestCodex(join34(d6.homedir, ".vscode", "extensions")),
     spawn: d6.spawn ?? ((file2, args2) => runChild(file2, args2, d6.err)),
     open: openSocket,
     stdin: d6.stdin,
@@ -156234,12 +156298,12 @@ var Hosted = class {
     const call = update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update" ? toolCall.safeParse(update) : void 0;
     if (call?.success !== true) return;
     const known = this.tools.get(call.data.toolCallId);
-    const named = { name: Object.hasOwn(update, "name") ? call.data.name ?? null : known?.name, kind: call.data.kind ?? known?.kind };
+    const named2 = { name: Object.hasOwn(update, "name") ? call.data.name ?? null : known?.name, kind: call.data.kind ?? known?.kind };
     const status5 = toolStatus.safeParse(update.status);
-    if (status5.success) this.debug(`wim run: tool call: ${toolLabel(named) ?? "a tool wim cannot name"}, ${status5.data}`);
+    if (status5.success) this.debug(`wim run: tool call: ${toolLabel(named2) ?? "a tool wim cannot name"}, ${status5.data}`);
     if (toolLabel(call.data) === void 0 && !Object.hasOwn(update, "name")) return;
     if (known === void 0 && this.tools.size >= TOOLS_KEPT) this.tools.delete(this.tools.keys().next().value);
-    this.tools.set(call.data.toolCallId, named);
+    this.tools.set(call.data.toolCallId, named2);
   }
   say(text2) {
     const lines = (this.text + text2).split("\n");
@@ -161149,8 +161213,8 @@ var MeshRelay = class {
     const name = address.slice(0, at);
     const device = this.roster().devices.find((d6) => d6.name === address.slice(at + 1));
     if (device === void 0) return "unknown";
-    const named = this.store.sessionsOf(device.id).filter((s3) => s3.name === name);
-    return named.find((s3) => s3.ended === null) ?? (named.length > 0 ? "ended" : "unknown");
+    const named2 = this.store.sessionsOf(device.id).filter((s3) => s3.name === name);
+    return named2.find((s3) => s3.ended === null) ?? (named2.length > 0 ? "ended" : "unknown");
   }
   /** `reporting`: the connections whose session has sent `presence` on them (see `reporting()`). */
   peerRow(s3, reporting) {
@@ -164818,14 +164882,14 @@ async function waitIdle(ctx) {
 }
 async function ping(ctx) {
   const all = ctx.args.flags.get("all") === true;
-  const named = ctx.args.positional[0];
-  if (all === (named !== void 0)) throw new SetupError("usage: wim ping <address,...> | --all");
+  const named2 = ctx.args.positional[0];
+  if (all === (named2 !== void 0)) throw new SetupError("usage: wim ping <address,...> | --all");
   const waitMs = probeWait(ctx);
   const s3 = await ctx.session("ping", { keyed: false });
   try {
     const live = (await s3.listPeers()).filter((p4) => p4.address !== s3.address);
     const listed3 = probeTargets(live);
-    const targets = all ? listed3.filter((t2) => t2.connected) : MeshSession.parseTo(named).map((a5) => listed3.find((t2) => t2.address === a5) ?? { address: a5, connected: true });
+    const targets = all ? listed3.filter((t2) => t2.connected) : MeshSession.parseTo(named2).map((a5) => listed3.find((t2) => t2.address === a5) ?? { address: a5, connected: true });
     if (targets.length === 0) {
       ctx.io.out("No other connected sessions to ping.");
       return 0;
