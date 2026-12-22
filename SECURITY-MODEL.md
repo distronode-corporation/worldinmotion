@@ -512,7 +512,7 @@ What it does not stop:
   a signer a terminal of its own (a pseudo-terminal, `script`); with the passphrase (the person
   typing it into a dialog that signer put up, `--ask-gui`) that signer would sign whatever the
   agent typed at it. The signer therefore reads the processes above it when it starts (Linux:
-  `/proc/<pid>/environ` and `cmdline`; macOS: `ps -E`) and refuses every decision when one of them
+  `/proc/<pid>/environ` and `cmdline`; macOS: `ps`, and `ps -E` for the variables) and refuses every decision when one of them
   was started with an agent's variables or runs an agent's program; in the foreground its input
   must also be its controlling terminal (Linux). The passphrase dialog names the process that
   started the signer. This is a check on the chain as it is when the signer starts: an agent
