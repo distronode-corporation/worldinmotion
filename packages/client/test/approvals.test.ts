@@ -11,7 +11,7 @@ import { b64u, hash, permitDecisionBody, permitRequestSchema, PERMIT_INPUT_MAX, 
 import { createPrivateKey } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentError, AgentServer, DECIDE_PAUSE_MS, PASSPHRASE_BACKOFF, PERMIT_LATER, PERMIT_PER_MINUTE, PERMIT_QUEUE, PERMIT_READ_MS, Signer, type Desk, type LogEntry, type PermitChoice } from "../src/agent.ts";
@@ -538,6 +538,59 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     // Run further down, the project's are still known, and a neighbour is still asked.
     for (const c of ["own", "servers", "push", "conf"]) for (const cwd of [sub, join(top, "way")]) expect(await leaves(`tee ${join(proj, c)}`, cwd), c).toBe(false);
     for (const cwd of [sub, join(top, "way")]) expect(await leaves(`tee ${join(proj, "beside")}`, cwd)).toBe(true);
+  });
+
+  // The three above need links on the disk, which not every system lets a test make. This one says what is there itself.
+  it("follows links, homes and second names by what the disk says of them, on every system", async () => {
+    const [home, proj] = [resolve("/people/me"), resolve("/work/app")];
+    const [claude, second] = [join(home, ".claude"), resolve("/mnt/second")];
+    const links = new Map([[join(proj, "abs"), join(claude, "real")], [join(proj, "rel"), join("..", "app", "there")], [join(proj, "round"), "round"]]);
+    const none = async (): Promise<never> => Promise.reject(new Error("ENOENT"));
+    const readlink = vi.spyOn(fs, "readlink").mockImplementation((async (path: string) => links.get(path) ?? none()) as never);
+    try {
+      const at = (path: string): Promise<string> => resolved(path, none);
+      expect(await at(join(proj, "abs", "new", "x"))).toBe(join(claude, "real", "new", "x"));
+      expect(await at(join(proj, "rel", "x"))).toBe(join(proj, "there", "x"));
+      expect(await at(join(proj, "round"))).toBe(join(proj, "round"));
+    } finally {
+      readlink.mockRestore();
+    }
+    expect(await reached(["sort -oout/a ~me/b $PWD/c ~+/d"], proj, home)).toEqual(expect.arrayContaining([join(proj, "out", "a"), join(home, "b"), join(proj, "c"), join(proj, "d")]));
+
+    // One number for two names, as a bind mount, a firmlink or a hard link gives.
+    const numbers = new Map([[claude, 7n], [join(second, "x"), 7n], [home, 3n], [second, 3n], [join(claude, "settings.json"), 9n], [join(proj, "set"), 9n], [join(claude, "CLAUDE.md"), 10n], [join(proj, "notes"), 10n], [join(home, ".gitconfig"), 11n], [join(proj, "conf"), 11n], [join(proj, "homel"), 3n]]);
+    const id = async (path: string): Promise<string | undefined> => numbers.get(resolve(path))?.toString();
+    expect(await isIn([join(second, "x", "new", "settings.json")], [claude], id)).toBe(true);
+    expect(await isIn([join(second, "y")], [claude], id)).toBe(false);
+    for (const [c, is] of [["rm -rf /mnt/second/.", true], ["rm -rf /mnt/second/y/z", false], ["rm -rf ../app", true], ["ls /", false], ["rm -rf /", true], ["rm -rf //*", true]] as const) expect(await removesTop([c], proj, home, id), c).toBe(is);
+    // In a guarded folder a settings file that is a link still counts; the person's notes do not.
+    const entry = (name: string, link: boolean) => ({ name, isFile: () => false, isSymbolicLink: () => link });
+    const readdir = vi.spyOn(fs, "readdir").mockResolvedValue([entry("settings.json", true), entry("CLAUDE.md", true), entry("deep", false)] as never);
+    expect(await isIn([join(proj, "set")], [claude], id)).toBe(true);
+    expect(await isIn([join(proj, "notes")], [claude], id)).toBe(false);
+    readdir.mockRestore();
+
+    // The same for a whole call: a second name of Git's settings, or of the home it would remove, stays here.
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker({ guarded: { dirs: [claude], home } });
+    const real = fs.stat;
+    const stat = vi.spyOn(fs, "stat").mockImplementation((async (path: string, how: never) => (numbers.has(resolve(path)) ? { dev: 1n, ino: numbers.get(resolve(path))! } : real(path, how))) as never);
+    try {
+      const bash = (command: string): PermitCall => ({ tool: "Bash", input: JSON.stringify({ command }), cwd: "/work/app" });
+      for (const c of ["tee conf", "rm -rf homel"]) expect(await asker.ask(s, bash(c), never()), c).toBeUndefined();
+      expect(hand.asks()).toEqual([]);
+      const asked = [asker.ask(s, bash("tee beside"), never()), asker.ask(s, bash("rm -rf other"), never())];
+      await until(() => hand.asks().length === 2, "both asked");
+      await asker.stop();
+      expect(await Promise.all(asked)).toEqual([undefined, undefined]);
+      // A disk that gives its files no numbers: only their names say anything.
+      numbers.set(claude, 0n).set(join(second, "x"), 0n);
+      expect(await isIn([join(second, "x")], [claude])).toBe(false);
+    } finally {
+      stat.mockRestore();
+    }
   });
 
   it("a call the rules keep here, one too large, and one more than the most open at once are never sent", async () => {
