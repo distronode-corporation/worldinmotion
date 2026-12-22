@@ -146657,7 +146657,7 @@ var escaped = (s3) => s3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var named = (name, before) => `${name.startsWith("/") ? "" : `(?<![${before}])`}${escaped(name)}(?![a-z0-9_-])`;
 var GUARDS = GUARDED.map(([what, names3]) => ({ what, re: new RegExp(names3.map((n3) => named(n3, "a-z0-9_-")).join("|")) }));
 function guardedPlaces(home2) {
-  return GUARDED.flatMap(([, names3]) => names3.map((n3) => n3.startsWith("/") ? n3 : `${home2}/${n3}`));
+  return GUARDED.flatMap(([, names3]) => names3.map((n3) => n3.startsWith("/") ? n3 : `${home2.replace(/[\\/]$/, "")}/${n3}`));
 }
 var COMMANDS = [
   ["a worldinmotion command", /(?<![a-z0-9_.-])(?:wim|worldinmotion)(?:\.mjs|\.cmd|\.exe|\.ps1)?(?:@[^\s"']{1,300})?["']?\s+["']?[a-z-]/],
@@ -146900,7 +146900,8 @@ async function filesIn(dir) {
   return all.filter((e6) => e6.isFile() || e6.isSymbolicLink() && e6.name.endsWith(".json")).map((e6) => join25(dir, e6.name));
 }
 async function isIn(paths, places, id3 = fileId) {
-  const guarded = await idsOf([...places, ...(await Promise.all(places.map(filesIn))).flat()], id3);
+  const all = [...new Set(places)];
+  const guarded = await idsOf([...all, ...(await Promise.all(all.map(filesIn))).flat()], id3);
   return guarded.size > 0 && [...await idsOf(paths.flatMap(upFrom), id3)].some((i6) => guarded.has(i6));
 }
 async function removesTop(texts, cwd, home2, id3 = fileId) {
@@ -146975,7 +146976,8 @@ var PermitAsker = class {
     const { dirs, home: home2, shares } = this.guarded;
     const places = await placesOf(exact, home2, shares);
     if (places === void 0 || permitRefusal(exact, places.paths, await spellings(dirs, home2, call.cwd), places.spoken) !== void 0) return void 0;
-    if (await isIn([...places.paths, ...places.spoken], [...dirs, ...guardedPlaces(home2), ...guardedPlaces(call.cwd)])) return void 0;
+    const above = (await led([call.cwd], call.cwd)).flatMap(upFrom);
+    if (await isIn([...places.paths, ...places.spoken], [...dirs, ...[home2, ...above].flatMap(guardedPlaces)])) return void 0;
     if (runs2(call.tool) && await removesTop(strings(JSON.parse(input2)).map((p4) => p4.text), call.cwd, home2)) return void 0;
     if (this.open.size >= PERMIT_OPEN_MAX || signal2.aborted) return void 0;
     return this.wait(s3, `${APPROVALS_SESSION}@${to.name}`, request2, signal2);
@@ -148864,7 +148866,7 @@ function psEncoded(script) {
   return Buffer.from(script, "utf16le").toString("base64");
 }
 function appleDialog(before, dialog, after, text2) {
-  return { cmd: dialogProgram("osascript"), args: [...["on run argv", ...before, `set r to ${dialog}`, ...after, "end run"].flatMap((line) => ["-e", line]), text2] };
+  return { cmd: dialogProgram("osascript"), args: [...["on run argv", ...before, `set r to ${dialog}`, ...after, "end run"].flatMap((line) => ["-e", line]), "--", text2] };
 }
 function guiPrompts(platform2, text2, title = GUI_TITLE) {
   if (platform2 === "darwin") {
@@ -148905,29 +148907,30 @@ function answered(platform2, r6, cmd, last) {
   if (r6 === void 0) return void 0;
   if (r6.code === 0) return r6.stdout.replace(/\r?\n$/, "");
   if (platform2 === "darwin" ? cancelled(platform2, r6) : last || !NO_DISPLAY.test(r6.stderr)) throw new SetupError("the passphrase prompt was cancelled");
-  return { failed: `${cmd}: ${r6.stderr.trim().slice(0, 300)}` };
+  return { failed: howItEnded(cmd, r6) };
 }
 var CONFIRM_SECONDS = 300;
 function kdialogRich(text2, wraps = false) {
   const html = text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "&#92;").replace(/\t/g, "        ").replace(wraps ? / (?= )|^ /gm : / /g, "&nbsp;");
   return `<qt>${html.replace(/\n/g, "<br>")}</qt>`;
 }
+var SIGN = "Sign";
 function confirmPrompts(platform2, text2, title = GUI_TITLE) {
   if (platform2 === "darwin") {
-    const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "Sign"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
-    return [appleDialog([], dialog, ["if gave up of r then error number -128"], text2)];
+    const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "${SIGN}"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
+    return [appleDialog([], dialog, ["if gave up of r then error number -128", "return button returned of r"], text2)];
   }
   if (platform2 === "win32") {
     const script = [
       "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.Windows.Forms",
       `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text2)}, ${psQuote(title)}, 'YesNo', 'Warning', 'Button2')`,
-      "if ($r -eq 'Yes') { exit 0 } else { exit 2 }"
+      `if ($r -eq 'Yes') { '${SIGN}' } else { exit 2 }`
     ].join("; ");
     return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
   }
   return [
-    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, "--ok-label=Sign", "--cancel-label=Cancel", `--title=${title}`, `--text=${text2}`] },
+    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, `--ok-label=${SIGN}`, "--cancel-label=Cancel", `--title=${title}`, `--text=${text2}`] },
     { cmd: dialogProgram("kdialog"), args: ["--title", title, "--yesno", kdialogRich(text2, true)] }
   ];
 }
@@ -148939,9 +148942,9 @@ async function confirmGui(platform2, run2, lines, trust, signal2, title) {
     const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: CONFIRM_SECONDS * 1e3, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
     if (r6 === void 0) continue;
     if (r6.stopped === true) return false;
-    if (r6.code === 0) return true;
+    if (r6.code === 0 && (platform2 !== "darwin" && platform2 !== "win32" || r6.stdout.trim() === SIGN)) return true;
     if (r6.code === 2 || r6.code === 5 || platform2 !== "win32" && cancelled(platform2, r6)) return false;
-    failure4 = `${p4.cmd}: ${r6.stderr.trim().slice(0, 300) || `exit ${String(r6.code)}`}`;
+    failure4 = howItEnded(p4.cmd, r6);
   }
   throw new SetupError(
     failure4 === void 0 ? "the signer has no dialog to ask you in (on Linux it needs zenity or kdialog in a desktop session): run it with `wim signer start --foreground` in your own terminal, which asks there" : `the signer could not show its dialog (${failure4}): run it with \`wim signer start --foreground\` in your own terminal, which asks there`
