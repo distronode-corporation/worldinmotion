@@ -378,8 +378,8 @@ nothing in your own CLI config. With the defaults of `wim agent install`:
 # neither WIM_HOME nor CLAUDE_CONFIG_DIR set, it is ~/.config/worldinmotion (or under XDG_CONFIG_HOME).
 WIM_HOME="${WIM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/worldinmotion}"
 
-# Sign the worker's CLI in first, once (the install prints the same). For --device-auth, turn on
-# device code sign-in in the ChatGPT account's security settings first (off by default).
+# Sign the worker's CLI in first, once (the install prints the same). --device-auth needs device
+# code sign-in turned on first (ChatGPT security settings; in a workspace, by its admin).
 env CODEX_HOME="$WIM_HOME/agents/codex-worker/cli-home/.codex" codex login --device-auth
 env HOME="$WIM_HOME/agents/agy-worker/cli-home" agy        # sign in when it asks, then quit
 
@@ -448,8 +448,9 @@ the CLI's home has no MCP server or hook, and that the service is installed and 
 user. Never copy a credential file from another profile.
 
 - **codex**: `env CODEX_HOME=<cli-home>/.codex codex login --device-auth` (a ChatGPT sign-in by
-  device code; turn on device code sign-in in the ChatGPT account's security settings first, as
-  it is off by default), or `printenv OPENAI_API_KEY | env CODEX_HOME=<cli-home>/.codex codex login
+  device code, which must be turned on first: in the ChatGPT security settings of a personal
+  account, or by a workspace admin in the workspace's permissions,
+  [OpenAI's page](https://learn.chatgpt.com/docs/auth)), or `printenv OPENAI_API_KEY | env CODEX_HOME=<cli-home>/.codex codex login
   --with-api-key` (an API key, read from stdin). Codex keeps the sign-in in `$CODEX_HOME`.
 - **agy**: `env HOME=<cli-home> agy`, and sign in when it asks. Or use Google Cloud application
   default credentials: `env HOME=<cli-home> gcloud auth application-default login`, then set

@@ -128,6 +128,8 @@ describe("the files a worker install writes", () => {
 
   it("says how to sign each CLI in, in its own home, without copying a credential", () => {
     expect(signInLines("codex", "/h").join("\n")).toContain("env CODEX_HOME=/h/.codex codex login --device-auth");
+    // For a workspace, the person cannot turn it on themselves (#395).
+    expect(signInLines("codex", "/h").join("\n")).toContain("or have the workspace admin do it");
     expect(signInLines("codex", "/h").join("\n")).toContain("codex login --with-api-key");
     expect(signInLines("codex", "/h").join("\n")).toContain("Do not copy auth.json");
     expect(signInLines("agy", "/h").join("\n")).toContain("env HOME=/h agy");

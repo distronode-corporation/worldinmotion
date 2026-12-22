@@ -620,11 +620,12 @@ Gemini CLI starts both itself, and Antigravity starts `wim mcp` itself and the h
 shell. The live checks did not run the hook against a mesh; tests replay the captured payloads.
 
 `wim setup` installs these entries ([What `wim setup` writes](#what-wim-setup-writes)).
-`wim hook codex` runs the turn-end hook and reads its event from standard input.
-For manual configuration, use
-the same absolute path to `wim.mjs` as in the agent's MCP config. The turn-start entry is optional: without it the
-session still reports idle at each turn end, but peers never see it busy. It prints nothing (Cursor:
-`{"continue":true}`), so it never changes the person's prompt.
+`wim hook` installs nothing, for any agent: `wim hook codex` is the command Codex runs at a turn
+end, with the event on standard input. Typed in a terminal it changes no config.
+To add the entries by hand instead, use the same absolute path to `wim.mjs` as in the agent's MCP
+config. The turn-start entry is optional: without it the session still reports idle at each turn
+end, but peers never see it busy. It prints nothing (Cursor: `{"continue":true}`), so it never
+changes the person's prompt.
 
 **Gemini CLI**, in `.gemini/settings.json` (or `~/.gemini/settings.json`); the timeout is in
 milliseconds:
@@ -987,8 +988,9 @@ wim agent install --cli codex --senders <id>,<id> --cwd ~/src/project
 
 The install shows every file and command, and acts on a typed `y`. It then prints how to sign the
 worker's CLI in, in a home of its own (Codex: `codex login --device-auth`, which first needs
-device code sign-in turned on in the ChatGPT account's security settings, where it is off by
-default; or an API key with `codex login --with-api-key`; Antigravity: sign in at `agy`, or Google Cloud application default
+device code sign-in turned on: in the ChatGPT security settings of a personal account, or by a
+workspace admin in the workspace's permissions
+([OpenAI's page](https://learn.chatgpt.com/docs/auth)); or an API key with `codex login --with-api-key`; Antigravity: sign in at `agy`, or Google Cloud application default
 credentials: run `gcloud auth application-default login` with `HOME` set to the worker's CLI
 home, and put `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_PROJECT=<project>` in the service environment).
 Never copy a credential file from your own profile.
