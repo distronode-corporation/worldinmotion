@@ -233,8 +233,8 @@ export type PermitDesk = {
   passphrase?: {
     /** What the person typed, never shown, within `ms`; undefined when they gave none (cancelled, timed out, closed). `what` it is for shows in the title. */
     ask: (lines: string[], ms: number, gone: AbortSignal | undefined, what: "call" | "setting") => Promise<string | undefined>;
-    /** Writes the key file `next` over `was`; throws when the one on disk is another. */
-    save: (next: SealedKeyFile, was: SealedKeyFile) => Promise<void>;
+    /** Writes the key file `next` over `was`; throws when the one on disk is another. `still` throws when it is not to be written any more: called last, right before it takes the other's place. */
+    save: (next: SealedKeyFile, was: SealedKeyFile, still: () => void) => Promise<void>;
   };
 };
 
@@ -575,10 +575,11 @@ export class Signer {
     try {
       const { N, r, p } = this.file.kdf;
       const next = await sealKeyFile({ name: this.file.name, keys: opened.keys, data: opened.data, passphrase: typed, approve: on ? "passphrase" : undefined, kdf: { N, r, p } });
-      if (this.locked) throw new AgentError("locked", "the signer was locked meanwhile: nothing changed");
-      // Checking and sealing take a while: the command may have been stopped over it.
-      left();
-      await by.save(next, this.file);
+      // Checking, sealing and writing take a while: the command may be stopped over it, or the signer locked.
+      await by.save(next, this.file, () => {
+        if (this.locked) throw new AgentError("locked", "the signer was locked meanwhile: nothing changed");
+        left();
+      });
       this.file = next;
       this.asksPassphrase = on;
       return { passphrase: on };

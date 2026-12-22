@@ -1307,6 +1307,15 @@ describe("Approve once with the passphrase (wim approvals passphrase)", () => {
     const late = new AbortController();
     p.typed.push(sleep(10).then(() => (setImmediate(() => late.abort()), PASS)));
     await expect(e.three.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "passphrase-off", ids: [] }, late.signal)).rejects.toThrow("the process that asked went away before you answered: nothing changed");
+    // Or while the new key file is written, beside the one it would replace.
+    const writing = new AbortController();
+    const open = fs.open;
+    const spy = vi.spyOn(fs, "open").mockImplementation(async (path, ...how) => (String(path).endsWith(".tmp") ? writing.abort() : undefined, open(path, ...how)));
+    p.typed.push(PASS);
+    await expect(e.three.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "passphrase-off", ids: [] }, writing.signal)).rejects.toThrow("the process that asked went away before you answered: nothing changed");
+    spy.mockRestore();
+    expect(writing.signal.aborted).toBe(true);
+    expect((await fs.readdir(e.three.d.home.root)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
     expect(await fs.readFile(e.three.d.home.devicePath, "utf8")).toBe(sealed);
     p.typed.push(PASS);
     await fs.writeFile(e.three.d.home.devicePath, before);

@@ -303,12 +303,12 @@ export function desk(ctx: AgentCtx, id: string): Desk {
     member: async (mesh, id, since) => (await newest(mesh, since)).devices.find((d) => d.id === id)?.name,
   };
   // The signer writes its key file anew only over the very one it opened.
-  const save = async (next: SealedKeyFile, was: SealedKeyFile): Promise<void> => {
+  const save = async (next: SealedKeyFile, was: SealedKeyFile, still: () => void): Promise<void> => {
     const now = await ctx.home.readKeyFile();
     if (now === undefined || !("sealed" in now) || JSON.stringify(now.sealed) !== JSON.stringify(was)) {
       throw new AgentError("refused", `${ctx.home.devicePath} is not the key file this signer opened: nothing changed. Restart the signer (\`wim signer stop\`, then \`wim signer start\`)`);
     }
-    await writeAtomic(ctx.home.devicePath, `${JSON.stringify(next, null, 1)}\n`, ctx.home.env);
+    await writeAtomic(ctx.home.devicePath, `${JSON.stringify(next, null, 1)}\n`, ctx.home.env, 0o600, async () => still());
   };
   const agent = agentEnv(ctx.env);
   if (agent !== undefined) {
