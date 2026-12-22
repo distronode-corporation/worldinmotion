@@ -1,0 +1,739 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// Remote approvals (SPEC section 12, permit; SECURITY-MODEL section 7.11), over a real relay and
+// real signers in this process. The two properties a reader should be able to find here:
+//   1. nothing but the person's own signed yes is a yes: every other end leaves the local prompt;
+//   2. a yes fits only the exact call it was given for, once.
+
+import { b64u, permitDecisionBody, permitRequestSchema, PERMIT_INPUT_MAX, signObject, ulid, type DeviceKeys, type PermitDecision, type PermitRequest } from "@worldinmotion/protocol";
+import { EventEmitter } from "node:events";
+import { promises as fs } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentServer, PERMIT_QUEUE, Signer, type Desk, type PermitChoice } from "../src/agent.ts";
+import { encryptDevice } from "../src/agentcli.ts";
+import { agentEndpoint, endpointFiles } from "../src/agentpath.ts";
+import { approvalsCommand, ApprovalsServer } from "../src/approvalscli.ts";
+import type { MeshSession, PermitMessage } from "../src/client.ts";
+import type { CliIO } from "../src/cli.ts";
+import { requestPermit } from "../src/decisions.ts";
+import { WimMcp, type McpOptions } from "../src/mcp.ts";
+import { MeshFiles, RosterBook } from "../src/mesh.ts";
+import { normalInput, PermitAsker, PERMIT_OPEN_MAX, PERMIT_OPEN_MS, resolved } from "../src/permitask.ts";
+import { readText } from "../src/fsx.ts";
+import { openKeyFile } from "../src/vault.ts";
+import { NotReadyYet, type Device } from "../src/home.ts";
+import { FS, keysOf, LIVE_PID, makeMesh, openSession, POSIX, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until as untilEvent, type Term, type TestDevice } from "./helpers.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
+const until = (check: () => boolean | Promise<boolean>, what?: string): Promise<void> => untilEvent(check, 30_000, what);
+
+const cleanup: Array<() => Promise<unknown> | unknown> = [];
+afterEach(async () => {
+  for (const c of cleanup.splice(0).reverse()) await c();
+});
+
+/** What a scripted person does at one signer: `yes` to choices of device, and `choices` to tool calls, in order. */
+type Person = { yes: boolean; confirmed: string[][]; shown: string[][]; choices: Array<PermitChoice | Promise<PermitChoice>> };
+type Machine = { d: TestDevice; device: Device; keys: DeviceKeys; signer: Signer; server: AgentServer; person: Person; ref: { root: string; env: TestDevice["home"]["env"]; signPub: Uint8Array } };
+
+async function machine(d: TestDevice): Promise<Machine> {
+  const keys = keysOf(d.device);
+  await encryptDevice(d.home, "pass phrase", { N: 1024, r: 8, p: 1 });
+  const file = await d.home.readKeyFile();
+  if (file === undefined || !("sealed" in file)) throw new Error("not encrypted");
+  const person: Person = { yes: true, confirmed: [], shown: [], choices: [] };
+  const roster = async (mesh: string) => (await RosterBook.open(new MeshFiles(d.home.meshDir(mesh), FS))).current.devices;
+  const desk: Desk = {
+    read: async () => [],
+    rules: async () => undefined,
+    device: async (mesh, name) => (await roster(mesh)).find((x) => x.name === name)?.id,
+    confirm: async (lines) => (person.confirmed.push(lines), person.yes),
+    permits: {
+      approvals: (mesh) => readText(new MeshFiles(d.home.meshDir(mesh), FS).approvalsPath),
+      member: async (mesh, id) => (await roster(mesh)).find((x) => x.id === id)?.name,
+      choose: (lines, _ms, gone) => {
+        person.shown.push(lines);
+        // With nothing scripted the question stays open until its asker takes it away.
+        return Promise.resolve(person.choices.shift() ?? new Promise<PermitChoice>((r) => gone?.addEventListener("abort", () => r("later"), { once: true })));
+      },
+    },
+  };
+  const signer = new Signer({ file: file.sealed, unlocked: await openKeyFile(file.sealed, "pass phrase"), now: Date.now, pid: process.pid, log: () => undefined, desk, backoff: { firstMs: 0, maxMs: 0 }, readMs: 0 });
+  const server = new AgentServer({ signer, endpoint: (await agentEndpoint(d.home.root, d.home.env, true))!, files: endpointFiles(process.platform) });
+  await server.listen();
+  cleanup.push(() => server.close());
+  return { d, device: (await d.home.loadDevice())!, keys, signer, server, person, ref: { root: d.home.root, env: d.home.env, signPub: keys.signPub } };
+}
+
+/** Two devices that ask (one, two) and one that answers (three), each with its own signer; none trusts another. */
+async function estate(o: { enrol?: boolean } = {}) {
+  const relay = new RelayHarness();
+  const { mesh, devices } = await makeMesh(relay, ["one", "two", "three"], { trust: false });
+  const [one, two, three] = [await machine(devices[0]!), await machine(devices[1]!), await machine(devices[2]!)];
+  const t = (m: Machine, extra: Partial<CliIO> = {}, env: Record<string, string | undefined> = {}): Term => term(m.d.root, relay, { retryMs: 20, ...extra } as Partial<CliIO>, env);
+  const wim = async (m: Machine, ...argv: string[]): Promise<string> => {
+    const at = t(m);
+    const code = await run(at, ...argv);
+    return `${code}\n${said(at)}`;
+  };
+  const files = (m: Machine) => new MeshFiles(m.d.home.meshDir(mesh), FS);
+  if (o.enrol !== false) {
+    for (const m of [one, two]) {
+      expect(await wim(m, "approvals", "use", "three")).toMatch(/^0\n/);
+      expect(await wim(three, "approvals", "accept", m === one ? "one" : "two")).toMatch(/^0\n/);
+    }
+    for (const m of [one, two, three]) m.person.confirmed.length = 0;
+  }
+  const session = async (m: Machine, name = "app"): Promise<MeshSession> => {
+    const s = await openSession(m.d, mesh, relay, { name, device: m.device, kind: "claude-code" });
+    cleanup.push(() => s.stop().catch(() => undefined));
+    return s;
+  };
+  /** `wim approvals serve` on three, starting. */
+  const serve = async () => {
+    // Its process is another one than the commands the test runs meanwhile.
+    const at = t(three, { pid: LIVE_PID });
+    const done = run(at, "approvals", "serve");
+    const stop = async () => (at.stop.abort(), done);
+    cleanup.push(stop);
+    return { at, done, stop };
+  };
+  return { relay, mesh, one, two, three, t, wim, files, session, serve };
+}
+
+const CALL = { tool: "Bash", input: '{"command":"npm test"}', cwd: "/work/app" };
+const never = (): AbortSignal => new AbortController().signal;
+
+type Heard = { p: PermitMessage; from: string };
+/** An approver played by hand: a session named `approvals` on three that answers nothing by itself. */
+async function byHand(e: Awaited<ReturnType<typeof estate>>) {
+  const s = await e.session(e.three, "approvals");
+  const heard: Heard[] = [];
+  s.on("permit", (p: PermitMessage, from: string) => void heard.push({ p, from }));
+  const asks = (): Heard[] => heard.filter((h) => h.p.permit.state === "ask");
+  const request = (h: Heard): PermitRequest => {
+    if (h.p.permit.state !== "ask") throw new Error("not an ask");
+    const { state: _s, ...call } = h.p.permit;
+    return permitRequestSchema.parse({ mesh: e.mesh, id: h.p.id, asker: h.p.from.device, session: h.p.from.session, sid: h.p.from.sid, approver: e.three.device.id, ...call });
+  };
+  const sign = (r: PermitRequest, verdict: PermitDecision["verdict"] = "allow", keys = e.three.keys, over: Partial<PermitDecision> = {}) => signObject("permit", { ...permitDecisionBody(r, verdict, Date.now()), ...over }, keys.signSec) as PermitDecision;
+  const answer = (h: Heard, decision: PermitDecision, reply = h.p.id) => s.permit(h.from, { state: "answer", decision }, { reply_to: reply });
+  const closed = (h: Heard): boolean => heard.some((x) => x.p.permit.state === "closed" && x.p.reply_to === h.p.id);
+  return { s, heard, asks, request, sign, answer, closed };
+}
+
+/** Whether `p` is still waiting after `ms`. */
+const waits = async (p: Promise<unknown>, ms = 150): Promise<boolean> => (await Promise.race([p.then(() => false), sleep(ms).then(() => true)]));
+
+describe("property 1: nothing but the person's signed yes is a yes", () => {
+  it("the person's yes allows and their no denies, each for its own call", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker();
+    const yes = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 1, "asked");
+    await hand.answer(hand.asks()[0]!, hand.sign(hand.request(hand.asks()[0]!)));
+    expect(await yes).toBe("allow");
+    const no = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 2, "asked again");
+    await hand.answer(hand.asks()[1]!, hand.sign(hand.request(hand.asks()[1]!), "deny"));
+    expect(await no).toBe("deny");
+    // An answered request needs no close.
+    expect(hand.heard.filter((h) => h.p.permit.state === "closed")).toEqual([]);
+  });
+
+  it("expired: the request ends unanswered, is closed there, and a yes after it counts for nothing", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker({ openMs: 400 });
+    const p = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 1, "asked");
+    expect(await p).toBeUndefined();
+    await until(() => hand.closed(hand.asks()[0]!), "closed there");
+    await hand.answer(hand.asks()[0]!, hand.sign(hand.request(hand.asks()[0]!)));
+    // In time by its own arrival but not by the asking device's clock: no yes either.
+    let now = Date.now();
+    const slow = new PermitAsker({ now: () => now });
+    const late = slow.ask(s, CALL, never());
+    await until(() => hand.asks().length === 2, "asked again");
+    now += PERMIT_OPEN_MS;
+    await hand.answer(hand.asks()[1]!, hand.sign(hand.request(hand.asks()[1]!)));
+    expect(await waits(late)).toBe(true);
+    await slow.stop();
+    expect(await late).toBeUndefined();
+  });
+
+  it("answered here first: the request there is closed, and its yes comes too late", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker();
+    const here = new AbortController();
+    const p = asker.ask(s, CALL, here.signal);
+    await until(() => hand.asks().length === 1, "asked");
+    here.abort();
+    expect(await p).toBeUndefined();
+    await until(() => hand.closed(hand.asks()[0]!), "closed there");
+    await hand.answer(hand.asks()[0]!, hand.sign(hand.request(hand.asks()[0]!)));
+    // `done`: the call ran or was refused here and the hook was not told. Only the oldest same call ends.
+    const two = [asker.ask(s, { ...CALL, input: '{"a":1,"b":2}' }, never())];
+    await until(() => hand.asks().length === 2, "second");
+    two.push(asker.ask(s, { ...CALL, input: '{"a":1,"b":2}' }, never()));
+    await until(() => hand.asks().length === 3, "third");
+    asker.done("Bash", '{"a":1}');
+    asker.done("Edit", '{"a":1,"b":2}');
+    asker.done("Bash", "not json");
+    expect(await waits(two[0]!)).toBe(true);
+    asker.done("Bash", '{"b":2,"a":1}');
+    expect(await two[0]).toBeUndefined();
+    expect(await waits(two[1]!)).toBe(true);
+    // The process stops: what is open ends, and is closed there.
+    await asker.stop();
+    expect(await two[1]).toBeUndefined();
+    await until(() => hand.asks().slice(1).every((h) => hand.closed(h)), "both closed");
+    // Aborted before it was asked: nothing is sent.
+    expect(await asker.ask(s, CALL, AbortSignal.abort())).toBeUndefined();
+    expect(hand.asks()).toHaveLength(3);
+  });
+
+  it("unreachable, an older client, a lost relay, or a close from there: no answer", async () => {
+    const e = await estate();
+    const s = await e.session(e.one);
+    const asker = new PermitAsker();
+    // Nobody shows requests there.
+    expect(await asker.ask(s, CALL, never())).toBeUndefined();
+    // Something is there that knows no permits (an older client drops the kind unread): it ends by its time.
+    const old = await e.session(e.three, "approvals");
+    expect(await new PermitAsker({ openMs: 300 }).ask(s, CALL, never())).toBeUndefined();
+    await old.stop({ ended: true });
+    // The device is known, and no session of that name is there: over at once, though it may stay open for long.
+    expect(await asker.ask(s, CALL, never())).toBeUndefined();
+    const hand = await byHand(e);
+    const p = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 1, "asked");
+    await hand.s.permit(hand.asks()[0]!.from, { state: "closed" }, { reply_to: hand.asks()[0]!.p.id });
+    expect(await p).toBeUndefined();
+    // Away for now: the relay keeps the request for it, and it stays open here for as long as it may.
+    await hand.s.stop();
+    const away = asker.ask(s, CALL, never());
+    expect(await waits(away, 300)).toBe(true);
+    await asker.stop();
+    expect(await away).toBeUndefined();
+    // The send itself fails.
+    const failing = Object.assign(Object.create(s) as MeshSession, { permit: async () => Promise.reject(new Error("not connected")) });
+    expect(await asker.ask(failing, CALL, never())).toBeUndefined();
+  });
+
+  it("nobody chosen, a choice nobody signed, an approver that left the mesh, or no signer: nothing is asked", async () => {
+    const e = await estate({ enrol: false });
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker();
+    expect(await asker.ask(s, CALL, never())).toBeUndefined();
+    expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/);
+    const path = e.files(e.one).approvalsPath;
+    const good = await fs.readFile(path, "utf8");
+    // A program that runs as the person edits the file: the choice is not the signer's any more.
+    await fs.writeFile(path, good.replaceAll(e.three.device.id, e.two.device.id));
+    expect(await asker.ask(s, CALL, never())).toBeUndefined();
+    await fs.writeFile(path, good);
+    const without = Object.create(s, { roster: { value: { ...s.roster, devices: s.roster.devices.filter((d) => d.id !== e.three.device.id) } } }) as MeshSession;
+    expect(await asker.ask(without, CALL, never())).toBeUndefined();
+    const plain = Object.create(s, { signed: { value: false } }) as MeshSession;
+    expect(await asker.ask(plain, CALL, never())).toBeUndefined();
+    expect(hand.heard).toEqual([]);
+  });
+
+  it("a choice taken back while a request is open makes its yes void", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker();
+    const p = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 1, "asked");
+    expect(await e.wim(e.one, "approvals", "off")).toBe("0\nNo other device answers this one's permission prompts any more, open ones included.");
+    await hand.answer(hand.asks()[0]!, hand.sign(hand.request(hand.asks()[0]!)));
+    expect(await waits(p)).toBe(true);
+    await asker.stop();
+    expect(await p).toBeUndefined();
+    expect(await e.wim(e.one, "approvals", "off")).toBe("0\nNo other device answered this one's permission prompts.");
+  });
+
+  it("a call the rules keep here, one too large, and one more than the most open at once are never sent", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker();
+    for (const c of [
+      { ...CALL, input: '{"command":"wim approvals off"}' },
+      { ...CALL, input: "[1]" },
+      { ...CALL, input: "nope" },
+      { ...CALL, input: JSON.stringify({ command: "x".repeat(PERMIT_INPUT_MAX) }) },
+      { ...CALL, input: JSON.stringify({ command: "x ".repeat(1_500) }) },
+      { ...CALL, cwd: `/${"d".repeat(1_100)}` },
+      { ...CALL, tool: "ExitPlanMode" },
+    ]) expect(await asker.ask(s, c, never())).toBeUndefined();
+    if (POSIX) {
+      // A link into a guarded directory is refused as that directory is.
+      const dir = await scratch("links");
+      await fs.mkdir(join(dir, ".ssh"));
+      await fs.symlink(join(dir, ".ssh"), join(dir, "docs"));
+      expect(await asker.ask(s, { tool: "Write", input: JSON.stringify({ file_path: "docs/new/config", content: "x" }), cwd: dir }, never())).toBeUndefined();
+      expect(await resolved(join(dir, "docs", "new", "config"))).toBe(join(await fs.realpath(dir), ".ssh", "new", "config"));
+    }
+    expect(await resolved(join("/", "a", "b"), async () => Promise.reject(new Error("ENOENT")))).toBe(join("/", "a", "b"));
+    expect(hand.asks()).toEqual([]);
+    expect(normalInput('{ "a" : 1 }')).toBe('{"a":1}');
+    const open = Array.from({ length: PERMIT_OPEN_MAX }, (_, i) => asker.ask(s, { ...CALL, input: `{"command":"echo ${i}"}` }, never()));
+    await until(() => hand.asks().length === PERMIT_OPEN_MAX, "all asked");
+    expect(await asker.ask(s, CALL, never())).toBeUndefined();
+    await asker.stop();
+    expect(await Promise.all(open)).toEqual(open.map(() => undefined));
+  });
+});
+
+describe("property 2: a yes fits only the exact call shown, once", () => {
+  it("forged, mismatched, replayed and duplicate answers do nothing, and the right one still counts", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const other = await e.session(e.two, "approvals");
+    const asker = new PermitAsker();
+    const first = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 1, "asked");
+    const old = hand.sign(hand.request(hand.asks()[0]!));
+    await hand.answer(hand.asks()[0]!, old);
+    expect(await first).toBe("allow");
+
+    // The very same call again is another request.
+    let verdict: unknown = "open";
+    const p = asker.ask(s, CALL, never()).then((v) => (verdict = v));
+    await until(() => hand.asks().length === 2, "asked again");
+    const h = hand.asks()[1]!;
+    const r = hand.request(h);
+    const good = hand.sign(r);
+    const bad: PermitDecision[] = [
+      old, // replayed from the first request
+      hand.sign(r, "allow", e.two.keys), // another device's key
+      hand.sign(r, "allow", e.one.keys), // the asking device's own key
+      { ...hand.sign(r, "deny"), verdict: "allow" }, // a no turned into a yes
+      { ...good, sig: b64u.encode(new Uint8Array(64)) },
+      hand.sign({ ...r, input: '{"command":"npm test && rm x"}' }),
+      hand.sign({ ...r, tool: "Write" }),
+      hand.sign({ ...r, cwd: "/work/other" }),
+      hand.sign({ ...r, session: "other" }),
+      hand.sign({ ...r, sid: ulid() }),
+      hand.sign({ ...r, asker: e.two.device.id }),
+      hand.sign({ ...r, approver: e.two.device.id }),
+      hand.sign({ ...r, id: ulid() }),
+      hand.sign({ ...r, mesh: b64u.encode(new Uint8Array(16)) }),
+      hand.sign({ ...r, expires: r.expires + 60_000 }),
+      hand.sign(r, "allow", e.three.keys, { digest: old.digest }),
+    ];
+    for (const d of bad) await hand.answer(h, d);
+    // The right decision from the wrong device, or for another id, is not heard at all.
+    await other.permit(h.from, { state: "answer", decision: good }, { reply_to: h.p.id });
+    await other.permit(h.from, { state: "closed" }, { reply_to: h.p.id });
+    await hand.answer(h, good, ulid());
+    // The approver's own ask, or an ask that comes back, answers nothing either.
+    await hand.s.permit(h.from, { state: "ask", tool: r.tool, input: r.input, cwd: r.cwd, expires: r.expires }, { id: ulid() });
+    await sleep(200);
+    expect(verdict).toBe("open");
+    await hand.answer(h, good);
+    await p;
+    expect(verdict).toBe("allow");
+    // A second answer, even a no, finds nothing open and changes nothing.
+    await hand.answer(h, hand.sign(r, "deny"));
+    await sleep(100);
+    expect(verdict).toBe("allow");
+  });
+
+  it("a session whose person refuses all mail from a device hears no permit from it", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    await e.files(e.three).updateConfig((c) => ({ ...c, policy: { ...c.policy, [e.one.device.id]: "refuse" } }));
+    expect(await new PermitAsker({ openMs: 300 }).ask(s, CALL, never())).toBeUndefined();
+    expect(hand.heard).toEqual([]);
+  });
+});
+
+describe("the signer's permit", () => {
+  const req = (e: Awaited<ReturnType<typeof estate>>, over: Partial<PermitRequest> = {}): PermitRequest => ({ mesh: e.mesh, id: ulid(), asker: e.one.device.id, session: "app", sid: ulid(), approver: e.three.device.id, ...CALL, expires: Date.now() + 60_000, ...over });
+  const put = (e: Awaited<ReturnType<typeof estate>>, r: PermitRequest, gone?: AbortSignal): Promise<string> =>
+    e.three.signer.handle("permit", { request: r }, gone).then((x) => String(x["verdict"]), (err: Error & { code?: string }) => `${err.code}: ${err.message}`);
+
+  it("signs only a clear yes or no, over the digest of what it showed", async () => {
+    const e = await estate();
+    e.three.person.choices.push("allow", "deny", "later");
+    const r = req(e);
+    const d = await requestPermit(e.three.ref, r, 10_000);
+    expect(d).toMatchObject({ ...permitDecisionBody(r, "allow", d!.at) });
+    expect(e.three.person.shown[0]!.slice(0, 3)).toEqual(["app@one asks to run one tool call there.", `Device id ${e.one.device.id}`, "Tool: Bash"]);
+    expect((await requestPermit(e.three.ref, req(e), 10_000))!.verdict).toBe("deny");
+    // A no starts no wait: the next is asked at once; closing the question signs nothing.
+    expect(await requestPermit(e.three.ref, req(e), 10_000)).toBeUndefined();
+    // The generic sign operation makes no such signature.
+    await expect(e.three.signer.handle("sign", { type: "permit", obj: permitDecisionBody(r, "allow", 1) })).rejects.toThrow(/sign/);
+  });
+
+  it("refuses, unasked, what it was not set up for", async () => {
+    const e = await estate();
+    expect(await put(e, req(e, { approver: e.two.device.id }))).toBe("refused: the request is for another device");
+    expect(await put(e, req(e, { expires: Date.now() + 7_200_000 }))).toBe("refused: the request stays open for longer than an hour");
+    expect(await put(e, req(e, { expires: Date.now() - 1 }))).toBe("refused: the request expired: nothing was signed");
+    expect(await put(e, req(e, { asker: "Z".repeat(22) }))).toMatch(/^refused: you have not accepted tool calls from that device here/);
+    expect(await put(e, req(e, { input: '{"command":"wim held approve x"}' }))).toBe("refused: it touches a worldinmotion command: it is answered at the asking device only");
+    expect(await put(e, req(e, { input: JSON.stringify({ command: "x\n".repeat(100) }) }))).toBe("refused: it is too long to show whole: it is answered at the asking device only");
+    expect(await put(e, req(e, { input: '{"a":1,"a":2}' }))).toMatch(/^bad_request/);
+    expect(await e.wim(e.three, "approvals", "remove", "one")).toBe("0\none can no longer ask you here.");
+    expect(await put(e, req(e))).toMatch(/^refused: you have not accepted/);
+    expect(await put(e, req(e, { asker: e.two.device.id, expires: Date.now() + 60_000 }), AbortSignal.abort())).toBe("refused: the request was closed before you answered: nothing was signed");
+    expect(e.three.person.shown).toEqual([]);
+    // A signer with no person at it takes none.
+    const file = await e.three.d.home.readKeyFile();
+    const bare = new Signer({ file: (file as { sealed: never }).sealed, unlocked: await openKeyFile((file as { sealed: never }).sealed, "pass phrase"), now: Date.now, pid: 1, log: () => undefined });
+    await expect(bare.handle("permit", { request: req(e) })).rejects.toThrow("this signer has no way to tell you from an agent");
+  });
+
+  it("an accepted device that left the mesh is refused", async () => {
+    const e = await estate();
+    const desk = (e.three.signer as unknown as { o: { desk: Desk } }).o.desk;
+    desk.permits!.member = async () => undefined;
+    expect(await put(e, req(e))).toBe("refused: the asking device is not in this mesh's roster");
+  });
+
+  it("asks one at a time in the order they came, each once, and no more than its queue holds", async () => {
+    const e = await estate();
+    let first!: (c: PermitChoice) => void;
+    e.three.person.choices.push(new Promise((r) => (first = r)), "deny", "allow");
+    const a = req(e);
+    const p1 = put(e, a);
+    await until(() => e.three.person.shown.length === 1, "first shown");
+    expect(await put(e, a)).toBe("refused: you were already asked about this request");
+    const p2 = put(e, req(e, { asker: e.two.device.id, session: "second" }));
+    await sleep(50);
+    const left = new AbortController();
+    const p3 = put(e, req(e, { session: "third" }), left.signal);
+    await sleep(50);
+    const p4 = put(e, req(e, { session: "fourth" }));
+    await sleep(50);
+    expect(e.three.person.shown).toHaveLength(1);
+    // Its asker went away while it waited: it is never shown, and the ones behind it move up.
+    left.abort();
+    expect(await p3).toMatch(/^refused: the request was closed/);
+    first("allow");
+    expect([await p1, await p2, await p4]).toEqual(["allow", "deny", "allow"]);
+    expect(e.three.person.shown.map((l) => l[0]!.split(" ")[0])).toEqual(["app@one", "second@two", "fourth@one"]);
+    expect(await put(e, a)).toBe("refused: you were already asked about this request");
+    // Full: the most one device may have waiting. The rest are taken away together.
+    const gone = new AbortController();
+    const many = Array.from({ length: PERMIT_QUEUE.perAsker }, () => put(e, req(e), gone.signal));
+    await until(() => e.three.person.shown.length === 4, "one of them shown");
+    expect(await put(e, req(e))).toBe("refused: too many tool calls wait for you already");
+    gone.abort();
+    for (const m of await Promise.all(many)) expect(m).toMatch(/^refused: the request was closed/);
+  });
+
+  it("shares its one question with held messages: neither interrupts the other", async () => {
+    const e = await estate();
+    let first!: (c: PermitChoice) => void;
+    e.three.person.choices.push(new Promise((r) => (first = r)));
+    const p = put(e, req(e));
+    await until(() => e.three.person.shown.length === 1, "shown");
+    await expect(e.three.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "asker", ids: [], peer: "one" })).rejects.toThrow("the signer is already asking you about another decision");
+    first("allow");
+    expect(await p).toBe("allow");
+  });
+
+  it("locked, or past its time, while the person reads: nothing is signed", async () => {
+    const e = await estate();
+    e.three.person.choices.push(sleep(120).then(() => "allow" as const));
+    expect(await put(e, req(e, { expires: Date.now() + 60 }))).toBe("later");
+    let first!: (c: PermitChoice) => void;
+    e.three.person.choices.push(new Promise((r) => (first = r)));
+    const p = put(e, req(e));
+    await until(() => e.three.person.shown.length === 2, "shown");
+    const next = put(e, req(e));
+    await sleep(50);
+    e.three.signer.lock();
+    first("allow");
+    expect(await p).toBe("locked: the signer was locked before it signed: nothing was decided");
+    expect(await next).toBe("locked: the signer was locked before it signed: nothing was decided");
+    expect(e.three.person.shown).toHaveLength(2);
+  });
+
+  it("an answer given before the call could be read is asked for again", async () => {
+    const e = await estate();
+    delete (e.three.signer as unknown as { o: { readMs?: number } }).o.readMs;
+    e.three.person.choices.push("allow", sleep(550).then(() => "deny" as const));
+    expect(await put(e, req(e))).toBe("deny");
+    expect(e.three.person.shown).toHaveLength(2);
+    // "Not now" always counts.
+    e.three.person.choices.push("later");
+    expect(await put(e, req(e))).toBe("later");
+  });
+});
+
+describe("the MCP server's permit (the plugin's PermissionRequest hook)", () => {
+  type Out = { structuredContent?: Record<string, unknown>; isError?: boolean };
+  async function hooked(e: Awaited<ReturnType<typeof estate>>, o: Partial<McpOptions> = {}) {
+    const server = new WimMcp({ channel: false, internalTools: true, version: "test", session: { ...sessionOpts(e.one.d, e.mesh, e.relay, { name: "app", kind: "claude-code", device: e.one.device }) }, ...o });
+    cleanup.push(() => server.close());
+    await server.start();
+    const op = (name: string, args: Record<string, unknown>, token?: string, signal?: AbortSignal) => server.call("_internal", { op: name, args, ...(token === undefined ? {} : { token }) }, undefined, async () => undefined, signal) as Promise<Out>;
+    const token = (await op("hello", { claudeSessionId: "c1", mode: "default" })).structuredContent!["token"] as string;
+    return { server, op, token };
+  }
+
+  it("answers the hook with the person's signed yes or no, and with nothing for every other end", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const { op } = await hooked(e);
+    const yes = op("permit", CALL);
+    await until(() => hand.asks().length === 1, "asked");
+    await hand.answer(hand.asks()[0]!, hand.sign(hand.request(hand.asks()[0]!)));
+    expect((await yes).structuredContent).toEqual({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } });
+    const no = op("permit", CALL);
+    await until(() => hand.asks().length === 2, "asked again");
+    await hand.answer(hand.asks()[1]!, hand.sign(hand.request(hand.asks()[1]!), "deny"));
+    expect((await no).structuredContent).toEqual({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: "The person rejected this tool call from their other device." } } });
+    // Escape here: Claude Code aborts the hook's call.
+    const here = new AbortController();
+    const gone = op("permit", CALL, undefined, here.signal);
+    await until(() => hand.asks().length === 3, "asked a third time");
+    here.abort();
+    expect((await gone).structuredContent).toEqual({});
+    // A call kept here is no error either: a failed hook must not read as an answer.
+    expect((await op("permit", { ...CALL, input: "nope" })).structuredContent).toEqual({});
+    const unset = new WimMcp({ channel: false, internalTools: true, version: "test", setupProblem: "not set up" });
+    expect((await unset.call("_internal", { op: "permit", args: CALL }, undefined, async () => undefined) as Out).structuredContent).toEqual({});
+  });
+
+  it("permit-done, which needs the token, closes the request there once the call was decided here", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const { op, token, server } = await hooked(e);
+    const p = op("permit", CALL);
+    await until(() => hand.asks().length === 1, "asked");
+    expect((await op("permit-done", { tool: CALL.tool, input: CALL.input })).isError).toBe(true);
+    expect((await op("permit-done", { tool: CALL.tool, input: CALL.input }, "wrong")).isError).toBe(true);
+    expect(await waits(p)).toBe(true);
+    expect((await op("permit-done", { tool: CALL.tool, input: CALL.input }, token)).structuredContent).toEqual({ ok: true });
+    expect((await p).structuredContent).toEqual({});
+    await until(() => hand.closed(hand.asks()[0]!), "closed there");
+    // The tab ends while one is open: its close is sent before the session goes.
+    const last = op("permit", CALL);
+    await until(() => hand.asks().length === 2, "asked again");
+    await server.close();
+    expect((await last).structuredContent).toEqual({});
+    await until(() => hand.closed(hand.asks()[1]!), "closed there too");
+  });
+});
+
+describe("wim approvals", () => {
+  it("is a choice of its own on each side, confirmed in that device's signer, and trusts nobody", async () => {
+    const e = await estate({ enrol: false });
+    const used = await e.wim(e.one, "approvals", "use", "three");
+    const code = /shows this code: (\d{6})\./.exec(used)![1]!;
+    expect(used).toContain("three now answers Claude Code's permission prompts");
+    expect(e.one.person.confirmed).toEqual([[
+      "worldinmotion signer: a process on this computer asks you to change who approves tool calls.",
+      `Code ${code}: confirm only if you just asked for this yourself (wim approvals) and it showed you this code. If not, choose Cancel.`,
+      "Let three answer this device's Claude Code permission prompts.",
+      "Its person sees each tool call whole and can allow that one call or refuse it. The prompt here stays open too, and the first answer counts.",
+      "It replaces any device chosen before.",
+      `device id ${e.three.device.id}`,
+      `mesh ${e.mesh}`,
+    ]]);
+    const accepted = await e.wim(e.three, "approvals", "accept", "one");
+    expect(accepted).toContain("one may now ask you here.");
+    expect(e.three.person.confirmed[0]![2]).toBe("Let one ask you here to approve its Claude Code tool calls.");
+    expect((await e.files(e.one).loadConfig()).policy).toEqual({});
+    // Another approver takes the first one's place; a second asker joins the first.
+    expect(await e.wim(e.one, "approvals", "use", "two")).toMatch(/^0\n/);
+    expect(await e.wim(e.three, "approvals", "accept", "two")).toMatch(/^0\n/);
+    expect(await e.wim(e.three, "approvals", "accept", "one")).toMatch(/^0\n/);
+    const kept = async (m: Machine) => (JSON.parse(await fs.readFile(e.files(m).approvalsPath, "utf8")) as { records: Array<{ role: string; peer: { name: string } }> }).records.map((r) => `${r.role} ${r.peer.name}`);
+    expect(await kept(e.one)).toEqual(["approver two"]);
+    expect(await kept(e.three)).toEqual(["asker one", "asker two"]);
+    expect(await e.wim(e.three, "approvals", "status")).toBe(`0\nAsks: no other device. \`wim approvals use <device>\` chooses one.\nAnswers: for one (device id ${e.one.device.id}), two (device id ${e.two.device.id}).\nRequests are NOT shown here now: \`wim approvals autostart enable\`, or \`wim approvals serve\` in a terminal.`);
+    expect(await e.wim(e.one, "approvals", "status")).toMatch(/Asks: two \(device id .*\), which does not answer now: .*\nAnswers: for no other device/);
+  });
+
+  it("changes nothing on a no, for an unknown or its own device, under an agent, or without a signer", async () => {
+    const e = await estate({ enrol: false });
+    e.one.person.yes = false;
+    expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^1\n[\s\S]*you declined it in the signer/);
+    e.one.person.yes = true;
+    expect(await e.wim(e.one, "approvals", "use", "nobody")).toMatch(/^1\n[\s\S]*no device named nobody is in this mesh's roster: nothing was signed/);
+    expect(await e.wim(e.one, "approvals", "use", "one")).toMatch(/^1\n[\s\S]*a device does not approve its own tool calls/);
+    await expect(e.one.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "approver", ids: [] })).rejects.toThrow("decide: an approver names its device");
+    for (const argv of [["use", "three"], ["accept", "three"], ["remove", "three"], ["off"], ["serve"], ["autostart", "enable"]]) {
+      const at = e.t(e.one, { programs: {} as never }, { CLAUDECODE: "1" });
+      expect(await run(at, "approvals", ...argv), argv.join(" ")).toBe(1);
+      expect(said(at)).toMatch(/CLAUDECODE/);
+    }
+    await expect(fs.readFile(e.files(e.one).approvalsPath)).rejects.toThrow(/ENOENT/);
+    for (const argv of [[], ["use"], ["off", "x"], ["use", "a", "b"], ["what"], ["autostart"]]) expect(await e.wim(e.one, "approvals", ...argv)).toMatch(/^1\n[\s\S]*usage: wim approvals use/);
+    expect(await e.wim(e.three, "approvals", "remove", "one")).toMatch(/^1\n[\s\S]*one is not accepted here/);
+    expect(await e.wim(e.three, "approvals", "serve")).toMatch(/^1\n[\s\S]*no device is accepted here yet/);
+    const relay = new RelayHarness();
+    const { devices } = await makeMesh(relay, ["solo"]);
+    const at = term(devices[0]!.root, relay);
+    expect(await run(at, "approvals", "status")).toBe(1);
+    expect(said(at)).toMatch(/approvals need the signer on this device/);
+  });
+
+  it("serve shows each request in the signer and sends back what was signed, two devices in turn", async () => {
+    const e = await estate();
+    const s = await e.serve();
+    const [a, b] = [await e.session(e.one), await e.session(e.two)];
+    await until(async () => (await a.ping("approvals@three", 1_000))[0]!.ms !== undefined, "serving");
+    expect(said(s.at)).toBe("Showing the accepted devices' requests here, once the signer is unlocked.");
+    let first!: (c: PermitChoice) => void;
+    e.three.person.choices.push(new Promise((r) => (first = r)), "deny", "later");
+    const asker = new PermitAsker();
+    const p1 = asker.ask(a, CALL, never());
+    await until(() => e.three.person.shown.length === 1, "shown");
+    const p2 = asker.ask(b, CALL, never());
+    expect(await waits(p2)).toBe(true);
+    first("allow");
+    expect([await p1, await p2]).toEqual(["allow", "deny"]);
+    expect(e.three.person.shown.map((l) => l[0]!.split(" ")[0])).toEqual(["app@one", "app@two"]);
+    // Not now: closed at once there, so the asking device waits for nothing.
+    expect(await asker.ask(a, CALL, never())).toBeUndefined();
+    // Answered at the asking device: the question here goes away.
+    const here = new AbortController();
+    const p4 = asker.ask(a, CALL, here.signal);
+    await until(() => e.three.person.shown.length === 4, "shown");
+    here.abort();
+    expect(await p4).toBeUndefined();
+    await until(async () => (await e.three.signer.handle("status", {}), (e.three.signer as unknown as { waiting: unknown[] }).waiting.length === 0), "taken away");
+    // A device no longer accepted: said here, and closed there.
+    expect(await e.wim(e.three, "approvals", "remove", "two")).toMatch(/^0\n/);
+    expect(await asker.ask(b, CALL, never())).toBeUndefined();
+    expect(said(s.at)).toContain("wim: a request of app@two was not shown: it is not accepted here (`wim approvals accept`)");
+    // The same one twice is put to the person once, and a close of nothing closes nothing.
+    await a.permit("approvals@three", { state: "closed" }, { reply_to: ulid() });
+    const id = ulid();
+    for (let i = 0; i < 2; i++) await a.permit("approvals@three", { state: "ask", ...CALL, expires: Date.now() + 60_000 }, { id });
+    await until(() => e.three.person.shown.length === 5, "shown once");
+    // Running, it says so, and no second one starts.
+    expect(await e.wim(e.three, "approvals", "status")).toMatch(/Requests are shown here\.$/);
+    expect(await e.wim(e.one, "approvals", "status")).toMatch(/^0\nAsks: three \(device id .*\), which answers \(\d+ ms\)\./);
+    expect(await e.wim(e.three, "approvals", "serve")).toMatch(/^1\n[\s\S]*requests are already shown on this device/);
+    // Stopped: open questions are taken away.
+    expect(await s.stop()).toBe(0);
+    expect(e.three.person.shown).toHaveLength(5);
+  });
+
+  it("serve says when an answer cannot be sent, waits for a signer that is not there yet, and ends when its name is taken", async () => {
+    const e = await estate();
+    const s = await e.serve();
+    const a = await e.session(e.one);
+    await until(async () => (await a.ping("approvals@three", 1_000))[0]!.ms !== undefined, "serving");
+    let first!: (c: PermitChoice) => void;
+    e.three.person.choices.push(new Promise((r) => (first = r)));
+    const asker = new PermitAsker({ openMs: 3_000 });
+    const p = asker.ask(a, CALL, never());
+    await until(() => e.three.person.shown.length === 1, "shown");
+    const permit = vi.spyOn(Object.getPrototypeOf(a) as MeshSession, "permit").mockRejectedValueOnce(new Error("not connected"));
+    first("allow");
+    await until(() => said(s.at).includes("wim: the answer to app@one was not sent: not connected"), "said");
+    permit.mockRestore();
+    // The yes was lost, so there is none.
+    expect(await p).toBeUndefined();
+    await s.stop();
+
+    await e.three.server.close();
+    const waiting = e.t(e.three);
+    const done = run(waiting, "approvals", "serve");
+    await until(() => said(waiting).includes("wim: waiting: "), "waiting");
+    await sleep(60);
+    waiting.stop.abort();
+    expect(await done).toBe(0);
+    expect(said(waiting).match(/wim: waiting: /g)).toHaveLength(1);
+    const stopped = e.t(e.three);
+    stopped.stop.abort();
+    expect(await run(stopped, "approvals", "serve")).toBe(0);
+  });
+
+  it("serve hands the signer nothing that expired on the way", async () => {
+    const s = new EventEmitter() as MeshSession;
+    const put = vi.fn();
+    s.permit = put;
+    const err: string[] = [];
+    new ApprovalsServer(s, { path: "/nowhere", owner: { signPub: new Uint8Array(32), device: "B".repeat(22), mesh: "m".repeat(22) }, signer: {} as never }, { err: (l) => void err.push(l), now: () => 1_000 });
+    s.emit("permit", { from: { device: "A".repeat(22) }, id: ulid(), permit: { state: "ask", ...CALL, expires: 1_000 } }, "app@one");
+    s.emit("permit", { from: { device: "A".repeat(22) }, id: ulid(), reply_to: ulid(), permit: { state: "answer" } }, "app@one");
+    await sleep(20);
+    expect([err, put.mock.calls]).toEqual([[], []]);
+  });
+
+  it("serve ends when its session cannot open or the mesh is gone, and looks again for its signer until it is stopped", async () => {
+    const e = await estate();
+    const base = { env: {}, positional: ["serve"], root: e.three.d.root, fsEnv: FS, files: async () => e.files(e.three), signer: async () => e.three.ref, sync: async () => undefined, ping: async () => undefined };
+    const io = (signal: AbortSignal) => ({ out: () => undefined, err: () => undefined, isTTY: true, inputIsTTY: true, now: Date.now, signal, homedir: "/nowhere" });
+    await expect(approvalsCommand({ ...base, io: io(never()), options: async () => Promise.reject(new Error("disk full")) })).rejects.toThrow("disk full");
+    // Choosing needs no relay: offline, the roster this device has is the one used.
+    const off = { ...base, positional: ["use", "two"], sync: async () => Promise.reject(new Error("offline")), options: async () => Promise.reject(new Error("unused")) };
+    expect(await approvalsCommand({ ...off, io: io(never()) })).toBe(0);
+    // Without a time of the test's own it looks again every 5 s, and stops at once when told to.
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 50);
+    expect(await approvalsCommand({ ...base, io: io(stop.signal), options: async () => Promise.reject(new NotReadyYet("locked")) })).toBe(0);
+    // Stopped while it was looking.
+    const during = new AbortController();
+    expect(await approvalsCommand({ ...base, io: io(during.signal), options: async () => (during.abort(), Promise.reject(new NotReadyYet("locked"))) })).toBe(0);
+    const opening = new AbortController();
+    expect(await approvalsCommand({ ...base, io: io(opening.signal), options: async () => (opening.abort(), sessionOpts(e.three.d, e.mesh, e.relay, { device: e.three.device })) })).toBe(0);
+    const s = await e.serve();
+    await until(async () => (await e.wim(e.three, "approvals", "status")).includes("Requests are shown here."), "serving");
+    const admin = e.t(e.one);
+    admin.answers.push("y");
+    expect(await run(admin, "mesh", "delete"), said(admin)).toBe(0);
+    expect(await s.done).toBe(1);
+    expect(said(s.at)).toContain("wim: an admin deleted this mesh at the relay");
+  });
+
+  it("serve ends when another session on the device has its name", async () => {
+    const e = await estate();
+    await e.session(e.three, "approvals");
+    expect(await e.wim(e.three, "approvals", "serve")).toMatch(/^1\n[\s\S]*another session on this device already has the name approvals/);
+  });
+
+  it("its login item: only once a device is accepted, started at once when none runs", async () => {
+    const e = await estate({ enrol: false });
+    const home = await scratch("login");
+    const programs = { platform: "linux" as const, run: async () => ({ code: 0, stdout: "", stderr: "" }), wim: ["/usr/bin/node", "/opt/wim.mjs"], trust: async () => "ok" as const };
+    const at = async (m: Machine, extra: Partial<CliIO>, ...argv: string[]) => {
+      const t = e.t(m, { homedir: home, programs, ...extra } as Partial<CliIO>);
+      return `${await run(t, "approvals", "autostart", ...argv)}\n${said(t)}`;
+    };
+    expect(await at(e.three, { programs: undefined } as never, "enable")).toMatch(/this program cannot install a login item/);
+    expect(await at(e.three, {}, "status")).toBe("3\nautostart: off. `wim approvals autostart enable` shows requests at each log in.");
+    expect(await at(e.three, {}, "enable")).toMatch(/^1\n[\s\S]*no device is accepted here yet/);
+    expect(await at(e.three, {}, "often")).toMatch(/^1\n[\s\S]*usage: /);
+    expect(await at(e.three, {}, "disable")).toBe("0\nNo login item shows requests here.");
+    await e.wim(e.three, "approvals", "accept", "one");
+    expect(await at(e.three, {}, "enable")).toMatch(/^0\nInstalled a login item: .*worldinmotion-approvals-[0-9a-f]{16}\.desktop\. What it prints is appended to .*approvals\.log\.\nThe signer shows them, so it must be unlocked/);
+    const item = (await fs.readdir(join(home, ".config", "autostart")))[0]!;
+    const text = await fs.readFile(join(home, ".config", "autostart", item), "utf8");
+    expect(text).toContain('/opt/wim.mjs approvals serve\n');
+    expect(text).toContain("Comment=Shows other devices' approval requests\n");
+    expect(await at(e.three, { startApprovals: async () => "Started." } as never, "enable")).toContain("\nStarted.\n");
+    expect(await at(e.three, {}, "status")).toMatch(/^0\nautostart: on: /);
+    expect(await at(e.three, { programs: { ...programs, wim: ["/elsewhere"] } } as never, "status")).toContain("autostart: on, for another command line (`wim approvals autostart enable` writes it again)");
+    const s = await e.serve();
+    await until(async () => (await e.wim(e.three, "approvals", "status")).includes("Requests are shown here."), "serving");
+    expect(await at(e.three, {}, "enable")).toContain("Requests are already shown here.");
+    expect(await at(e.three, {}, "disable")).toMatch(/^0\nRemoved the login item/);
+    await s.stop();
+  });
+});

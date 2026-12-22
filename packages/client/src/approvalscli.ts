@@ -1,0 +1,298 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// `wim approvals` (SECURITY-MODEL section 7.11): answering another device's Claude Code permission
+// prompts at this one. `use` and `off` are for the device that asks, `accept`, `remove`, `serve` and
+// `autostart` for the one that answers. Every change is the person's, at their own terminal, and
+// each choice is signed by this device's signer once they confirmed it there too.
+//
+// `serve` is a session of its own that only carries: it hands each request to the signer, which
+// shows it and signs the person's answer, and sends that back. It decides nothing.
+
+import { deviceIdFromSignPub, type PermitDecision, type PermitRequest } from "@worldinmotion/protocol";
+import { approvalsIn, approverOf, askersOf, changeApprovals, type ApprovalOwner, type ApprovalRecord, type ApprovalRole } from "./approvals.ts";
+import { autostartStatus, disableAutostart, enableAutostart, type AutostartOptions, type Programs } from "./autostart.ts";
+import type { SignerRef } from "./cicli.ts";
+import { MeshSession, type PermitMessage, type SessionOptions } from "./client.ts";
+import { decisionCode, requestApproval, requestPermit } from "./decisions.ts";
+import { NotReadyYet, SetupError } from "./errors.ts";
+import { readText, type FsEnv } from "./fsx.ts";
+import type { MeshFiles } from "./mesh.ts";
+import { APPROVALS_SESSION } from "./permitask.ts";
+import { agentEnv, requirePerson } from "./secretout.ts";
+import { listSessions, SessionFiles } from "./session.ts";
+
+export const APPROVALS_USAGE = `wim approvals use <device> | wim approvals off (where Claude Code asks)
+  wim approvals accept <device> | wim approvals remove <device> | wim approvals serve (where you answer)
+  wim approvals autostart enable | wim approvals autostart disable | wim approvals autostart status
+  wim approvals status`;
+
+/** What `wim approvals` needs from the CLI. */
+export type ApprovalsCli = {
+  env: Record<string, string | undefined>;
+  io: {
+    out: (line: string) => void;
+    err: (line: string) => void;
+    isTTY: boolean;
+    inputIsTTY: boolean;
+    now: () => number;
+    signal: AbortSignal;
+    homedir: string;
+    programs?: Programs;
+    /** Starts `wim approvals serve` detached, its errors appended to `log`, and returns its first line. */
+    startApprovals?: (log: string) => Promise<string>;
+    /** How often `serve` looks whether the signer is there yet (default 5 s). */
+    retryMs?: number;
+  };
+  positional: readonly string[];
+  /** The state directory this device's keys are in. */
+  root: string;
+  fsEnv: FsEnv;
+  /** The mesh the flags name, or the only one. Its files alone: the signer may not run yet. */
+  files: () => Promise<MeshFiles>;
+  signer: () => Promise<SignerRef | undefined>;
+  /** How `serve` opens its session; NotReadyYet while the signer is not there. */
+  options: () => Promise<Omit<SessionOptions, "sessionKey">>;
+  /** Connects a throwaway session for a moment, which brings this device's roster up to date. */
+  sync: () => Promise<void>;
+  /** Pings one session from a throwaway one of this command: its row's round trip, or undefined. */
+  ping: (address: string) => Promise<number | undefined>;
+};
+
+/** Runs `wim approvals <action>`. */
+export async function approvalsCommand(c: ApprovalsCli): Promise<number> {
+  const [action, name, ...extra] = c.positional;
+  if (extra.length === 0) {
+    if (action === "use" && name !== undefined) return choose(c, "approver", name);
+    if (action === "accept" && name !== undefined) return choose(c, "asker", name);
+    if (action === "remove" && name !== undefined) return remove(c, name);
+    if (action === "autostart" && name !== undefined) return autostart(c, name);
+    if (action === "off" && name === undefined) return off(c);
+    if (action === "serve" && name === undefined) return serve(c);
+    if (action === "status" && name === undefined) return status(c);
+  }
+  throw new SetupError(`usage: ${APPROVALS_USAGE}`);
+}
+
+/** This device's choices: where they are kept, whose signature they need, and the signer. */
+type Mine = { path: string; owner: ApprovalOwner; signer: SignerRef };
+
+async function mine(c: ApprovalsCli): Promise<Mine> {
+  const signer = await c.signer();
+  if (signer === undefined) {
+    throw new SetupError("approvals need the signer on this device: `wim signer encrypt`, then `wim signer start`, both in your own terminal. Without it a program that runs as you could answer or ask in your name");
+  }
+  const files = await c.files();
+  return { path: files.approvalsPath, owner: { signPub: signer.signPub, device: deviceIdFromSignPub(signer.signPub), mesh: (await files.loadConfig()).mesh }, signer };
+}
+
+const read = async (m: Mine): Promise<ApprovalRecord[]> => approvalsIn(await readText(m.path), m.owner);
+
+/** `use` and `accept`: confirmed in the signer, which looks the device up in the roster and signs its id. */
+async function choose(c: ApprovalsCli, role: ApprovalRole, name: string): Promise<number> {
+  requirePerson(c.env, c.io, `wim approvals ${role === "approver" ? "use" : "accept"} ${name}`);
+  const m = await mine(c);
+  // A device that joined while this one was away is then in the roster the signer reads. Offline, the roster here has to do.
+  await c.sync().catch(() => undefined);
+  const code = decisionCode();
+  c.io.out(`Confirm it in the signer too, if it shows this code: ${code}. Its dialog, or the terminal it runs in.`);
+  const record = await requestApproval(m.signer, { mesh: m.owner.mesh, verdict: role, peer: name, code }, c.io.signal);
+  await changeApprovals(m.path, m.owner, c.fsEnv, (all) => [record, ...all.filter((r) => (role === "approver" ? r.role !== "approver" : r.role !== "asker" || r.peer.id !== record.peer.id))]);
+  if (role === "approver") {
+    c.io.out(`${name} now answers Claude Code's permission prompts for the sessions that use this state directory (${c.root}). The prompt here stays open too: the first answer counts.`);
+    c.io.out(`On ${name}, accept this device: \`wim approvals accept <this device's name>\`. \`wim approvals off\` ends it.`);
+  } else {
+    c.io.out(`${name} may now ask you here. \`wim approvals autostart enable\` shows its requests from now on and after each log in; \`wim approvals serve\` does in this terminal.`);
+    c.io.out(`\`wim approvals remove ${name}\` ends it.`);
+  }
+  return 0;
+}
+
+async function off(c: ApprovalsCli): Promise<number> {
+  requirePerson(c.env, c.io, "wim approvals off");
+  const m = await mine(c);
+  const had = approverOf(await read(m)) !== undefined;
+  await changeApprovals(m.path, m.owner, c.fsEnv, (all) => all.filter((r) => r.role !== "approver"));
+  c.io.out(had ? "No other device answers this one's permission prompts any more, open ones included." : "No other device answered this one's permission prompts.");
+  return 0;
+}
+
+async function remove(c: ApprovalsCli, name: string): Promise<number> {
+  requirePerson(c.env, c.io, `wim approvals remove ${name}`);
+  const m = await mine(c);
+  const gone = askersOf(await read(m)).find((r) => r.peer.name === name || r.peer.id === name);
+  if (gone === undefined) throw new SetupError(`${name} is not accepted here (\`wim approvals status\` lists them)`);
+  await changeApprovals(m.path, m.owner, c.fsEnv, (all) => all.filter((r) => r.role !== "asker" || r.peer.id !== gone.peer.id));
+  c.io.out(`${name} can no longer ask you here.`);
+  return 0;
+}
+
+async function status(c: ApprovalsCli): Promise<number> {
+  const m = await mine(c);
+  const all = await read(m);
+  const to = approverOf(all);
+  const askers = askersOf(all);
+  if (to === undefined) c.io.out("Asks: no other device. `wim approvals use <device>` chooses one.");
+  else {
+    // A device that was never seen, or not for long, cannot be sent anything: it does not answer either.
+    const ms = await c.ping(`${APPROVALS_SESSION}@${to.peer.name}`).catch(() => undefined);
+    c.io.out(`Asks: ${to.peer.name} (device id ${to.peer.id}), ${ms === undefined ? "which does not answer now: only the prompts here are shown (is `wim approvals serve` running there?)" : `which answers (${ms} ms)`}.`);
+  }
+  if (askers.length === 0) c.io.out("Answers: for no other device. `wim approvals accept <device>` accepts one.");
+  else {
+    c.io.out(`Answers: for ${askers.map((r) => `${r.peer.name} (device id ${r.peer.id})`).join(", ")}.`);
+    c.io.out((await serving(c)) ? "Requests are shown here." : "Requests are NOT shown here now: `wim approvals autostart enable`, or `wim approvals serve` in a terminal.");
+  }
+  return 0;
+}
+
+/** Whether a `wim approvals serve` runs on this device. */
+async function serving(c: ApprovalsCli): Promise<boolean> {
+  const files = await c.files();
+  for (const sid of await listSessions(files)) {
+    const s = new SessionFiles(files, sid, c.fsEnv);
+    if ((await s.load())?.kind === APPROVALS_SESSION && (await s.isLiveElsewhere())) return true;
+  }
+  return false;
+}
+
+async function autostart(c: ApprovalsCli, what: string): Promise<number> {
+  const p = c.io.programs;
+  if (p === undefined) throw new SetupError("this program cannot install a login item");
+  const o: AutostartOptions = { platform: p.platform, homedir: c.io.homedir, env: c.env, root: c.root, programs: p, fsEnv: c.fsEnv, job: "approvals" };
+  if (what === "status") {
+    const found = await autostartStatus(o);
+    c.io.out(found === undefined ? "autostart: off. `wim approvals autostart enable` shows requests at each log in." : `autostart: on${found.stale ? ", for another command line (`wim approvals autostart enable` writes it again)" : ""}: ${found.where}\nlog: ${found.log}`);
+    return found === undefined ? 3 : 0;
+  }
+  if (what !== "enable" && what !== "disable") throw new SetupError(`usage: ${APPROVALS_USAGE}`);
+  requirePerson(c.env, c.io, `wim approvals autostart ${what}`);
+  if (what === "disable") {
+    c.io.out((await disableAutostart(o)) ? "Removed the login item. A `wim approvals serve` running now keeps running until it is stopped." : "No login item shows requests here.");
+    return 0;
+  }
+  if (askersOf(await read(await mine(c))).length === 0) throw new SetupError(NOBODY);
+  const item = await enableAutostart(o, "ask-gui");
+  c.io.out(`Installed a login item: ${item.where}. What it prints is appended to ${item.log}.`);
+  if (await serving(c)) c.io.out("Requests are already shown here.");
+  else if (c.io.startApprovals !== undefined) c.io.out(await c.io.startApprovals(item.log));
+  c.io.out("The signer shows them, so it must be unlocked: `wim signer autostart enable` starts it at each log in and asks for the passphrase then, once.");
+  return 0;
+}
+
+const NOBODY = "no device is accepted here yet: `wim approvals accept <device>` first";
+
+/** Waits `ms`, or until `signal` aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done(): void {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    signal.addEventListener("abort", done, { once: true });
+    if (signal.aborted) done();
+  });
+}
+
+/** The options once the signer is there: at log in it may still wait for its passphrase. Undefined when stopped first. */
+async function whenReady(c: ApprovalsCli): Promise<Omit<SessionOptions, "sessionKey"> | undefined> {
+  for (let told = false; !c.io.signal.aborted; ) {
+    try {
+      return await c.options();
+    } catch (error) {
+      if (!(error instanceof NotReadyYet)) throw error;
+      if (!told) c.io.err(`wim: waiting: ${error.message}`);
+      told = true;
+      await pause(c.io.retryMs ?? 5_000, c.io.signal);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Shows the accepted devices' requests at this one until it is stopped. Its first line, on stdout,
+ * says it runs; whatever happens later goes to stderr, since a detached one has no stdout.
+ */
+async function serve(c: ApprovalsCli): Promise<number> {
+  const agent = agentEnv(c.env);
+  if (agent !== undefined) throw new SetupError(`${agent} is set, so an agent is running this command: start it in your own terminal, or at log in (\`wim approvals autostart enable\`)`);
+  const m = await mine(c);
+  if (askersOf(await read(m)).length === 0) throw new SetupError(NOBODY);
+  if (await serving(c)) throw new SetupError("requests are already shown on this device (another `wim approvals serve` runs)");
+  c.io.out("Showing the accepted devices' requests here, once the signer is unlocked.");
+  const options = await whenReady(c);
+  if (options === undefined) return 0;
+  // Its card says nothing of where it runs.
+  delete options.cwd;
+  const s = await MeshSession.open({ ...options, name: APPROVALS_SESSION, kind: APPROVALS_SESSION, sessionKey: "approvals:serve" });
+  const server = new ApprovalsServer(s, m, c.io);
+  let ended: string | undefined;
+  const over = new Promise<void>((resolve) => {
+    const end = (why?: string): void => {
+      ended ??= why;
+      resolve();
+    };
+    c.io.signal.addEventListener("abort", () => end(), { once: true });
+    if (c.io.signal.aborted) end();
+    s.on("fatal", (why: string) => end(why));
+    // Requests are sent to this one name: a session that got another would never see one.
+    s.on("ready", (address: string) => (address.startsWith(`${APPROVALS_SESSION}@`) ? undefined : end(`another session on this device already has the name ${APPROVALS_SESSION}`)));
+  });
+  s.start();
+  await over;
+  await server.stop();
+  await s.stop();
+  if (ended !== undefined) throw new SetupError(ended);
+  return 0;
+}
+
+/** Carries requests between the mesh and the signer (`serve`). */
+export class ApprovalsServer {
+  private readonly s: MeshSession;
+  private readonly m: Mine;
+  private readonly io: { err: (line: string) => void; now: () => number };
+  /** Each request at the signer now, by its device and id: what its asker closes is aborted there. */
+  private readonly open = new Map<string, { stop: AbortController; done: Promise<void> }>();
+
+  constructor(s: MeshSession, m: Mine, io: { err: (line: string) => void; now: () => number }) {
+    this.s = s;
+    this.m = m;
+    this.io = io;
+    s.on("permit", (p: PermitMessage, from: string) => this.heard(p, from));
+  }
+
+  private heard(p: PermitMessage, from: string): void {
+    // Keyed by the device the frame proves it came from, so no other can close its request.
+    if (p.permit.state === "closed") return this.open.get(`${p.from.device} ${p.reply_to!}`)?.stop.abort();
+    const key = `${p.from.device} ${p.id}`;
+    if (p.permit.state !== "ask" || p.permit.expires <= this.io.now() || this.open.has(key)) return;
+    const { state: _state, ...call } = p.permit;
+    const request: PermitRequest = { mesh: this.m.owner.mesh, id: p.id, asker: p.from.device, session: p.from.session, sid: p.from.sid, approver: this.m.owner.device, ...call };
+    const stop = new AbortController();
+    this.open.set(key, { stop, done: this.put(request, from, stop.signal).finally(() => this.open.delete(key)) });
+  }
+
+  /** Puts one request to the signer and sends back what it signed, or that no answer comes. */
+  private async put(request: PermitRequest, from: string, stop: AbortSignal): Promise<void> {
+    let decision: PermitDecision | undefined;
+    try {
+      if (!askersOf(await read(this.m)).some((r) => r.peer.id === request.asker)) throw new SetupError("it is not accepted here (`wim approvals accept`)");
+      decision = await requestPermit(this.m.signer, request, request.expires - this.io.now(), stop);
+    } catch (error) {
+      if (!stop.aborted) this.io.err(`wim: a request of ${from} was not shown: ${(error as Error).message}`);
+    }
+    // Closed by its asker: there is nobody to answer.
+    if (stop.aborted) return;
+    await this.s.permit(from, decision === undefined ? { state: "closed" } : { state: "answer", decision }, { reply_to: request.id }).catch((error: unknown) => this.io.err(`wim: the answer to ${from} was not sent: ${(error as Error).message}`));
+  }
+
+  /** Takes every open question away. */
+  async stop(): Promise<void> {
+    const all = [...this.open.values()];
+    for (const o of all) o.stop.abort();
+    await Promise.all(all.map((o) => o.done));
+  }
+}

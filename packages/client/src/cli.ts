@@ -50,6 +50,7 @@ import { describeInfo, fetchRelayInfo } from "./relayinfo.ts";
 import { resolveInvite } from "./shortcode.ts";
 import { agentCommand, SIGNER_USAGE, wimCommand } from "./agentcli.ts";
 import type { Programs } from "./autostart.ts";
+import { APPROVALS_USAGE, approvalsCommand } from "./approvalscli.ts";
 import { CI_ACTIONS, ciCommand, type SignerRef } from "./cicli.ts";
 import { agentRoute, signerRenamed, WORKER_USAGE, workerCommand } from "./workercli.ts";
 import { CODEX_USAGE, codexCommand, DEFAULT_NAME } from "./codexcli.ts";
@@ -103,6 +104,8 @@ export type CliIO = {
   promptSecret?: (question: string) => Promise<string>;
   /** Starts `wim signer serve` detached, hands it the passphrase, and returns its first line. */
   startAgent?: (passphrase: string) => Promise<string>;
+  /** Starts `wim approvals serve` detached, its errors appended to `log`, and returns its first line. */
+  startApprovals?: (log: string) => Promise<string>;
   /** scrypt cost for `wim signer encrypt` (tests pass a small one; default 2^17). */
   agentKdfN?: number;
   /**
@@ -179,6 +182,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   watch: ["as", "take"],
   inbox: ["peek", "mark-read", "as", "take"],
   events: ["json", "as", "take"],
+  approvals: [],
   history: ["session", "peer", "limit"],
   held: ["from", "all", "device", "yes"],
   bot: ["as", "take"],
@@ -300,6 +304,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim held [list | approve <id> | refuse <id> | resume <peer>]
   wim held approve|refuse --from <session@device | device> | --all
   wim held clear --all | --device <device id | name>
+  ${APPROVALS_USAGE}
   wim history [--session <name>] [--peer <address>] [--limit N]
   wim mcp [--kind <agent>]
   wim hook gemini|antigravity|codex|cursor|copilot [start]
@@ -328,7 +333,7 @@ Common: --mesh <id> (or WIM_MESH) when this device is in more than one mesh.`;
 
 export const SHORT_USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI agent sessions
 
-Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, send, wait-idle, ping, watch, held,
+Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, send, wait-idle, ping, watch, held, approvals,
 history, mcp, hook, run, codex, bot, ci, alerts, night-watch, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
 crash-reports, legacy-boxes, test, signer, agent.
 Run \`wim help\` for all of them, or \`wim help <command>\` for one.`;
@@ -669,6 +674,26 @@ export async function main(argv: readonly string[], env: Record<string, string |
         return await events(ctx);
       case "held":
         return await held(ctx);
+      case "approvals":
+        return await approvalsCommand({
+          env,
+          io,
+          positional: rest,
+          root: ctx.home.root,
+          fsEnv: ctx.fsEnv,
+          files: async () => new MeshFiles(ctx.home.meshDir(await ctx.home.pickMesh(flag(args, "mesh") ?? env["WIM_MESH"])), ctx.fsEnv),
+          signer: () => signerRef(ctx),
+          options: () => ctx.sessionOptions("approvals", "approvals"),
+          sync: async () => (await ctx.session(nameFor(ctx, "cli"), { keyed: false })).stop({ ended: true }),
+          ping: async (address) => {
+            const s = await ctx.session(nameFor(ctx, "cli"), { keyed: false });
+            try {
+              return (await s.ping(address, PING.waitMs))[0]!.ms;
+            } finally {
+              await s.stop({ ended: true });
+            }
+          },
+        });
       case "history":
         return await history(ctx);
       case "mcp":

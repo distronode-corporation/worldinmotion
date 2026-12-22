@@ -101,7 +101,7 @@ describe("wim mcp", () => {
     expect(byName["wait"]!.description).toBe("Block until the next item arrives (default 110 s, max 300). For a message addressed to this session by name, its sender may get a read receipt (advisory); none when this device turned them off or the relay does not support them.");
     expect(byName["send_file"]!.description).toContain("at most 25 MiB");
     for (const t of [...PUBLIC_TOOLS, ...INTERNAL_TOOLS]) expect(t.inputSchema["$schema"]).toBeUndefined();
-    expect((INTERNAL_TOOLS[0]!.inputSchema["properties"] as Record<string, { enum?: string[] }>)["op"]!.enum).toEqual(["hello", "mode", "peers", "route", "held", "confirm", "leases", "status"]);
+    expect((INTERNAL_TOOLS[0]!.inputSchema["properties"] as Record<string, { enum?: string[] }>)["op"]!.enum).toEqual(["hello", "mode", "peers", "route", "held", "confirm", "leases", "status", "permit", "permit-done"]);
   });
 
   it("reports a failure that is neither a refusal nor the relay's as the client's own", async () => {
