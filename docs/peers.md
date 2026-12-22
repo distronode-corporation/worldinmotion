@@ -522,9 +522,10 @@ under the same name. See docs/design.md, "Taking a session back".
 - **A print-mode run ends its session when it finishes.** After `claude -p`, `agy -p` or `codex
   exec`, wim tells the relay the session is gone, so no card or name stays behind. It does so only
   for a session that run made (not one it resumed or took over), while connected, with no unread
-  or held message (here or still at the relay), room or lease, and never for the name in
-  `WIM_NAME` or with a `WIM_SESSION_KEY`. An answer to something such a run sent is refused as
-  `ended`: have the run wait for it (`ask`). Not on
+  or held message, none still being checked or known to wait at the relay, no room and no lease, and
+  never for the name in `WIM_NAME` or with a `WIM_SESSION_KEY`. Any later message to it, an answer to something it sent
+  included, is refused as `ended`: have the run wait for the answer (`ask`). A run that resumes the
+  conversation later gets a new session. Not on
   Windows, where a parent's command line cannot be read.
 - **Any other finished session appears offline.** Without `WIM_NAME`, MCP uses the basename of
   its working directory, which can produce a name such as `tmp@host`. The relay keeps an offline
@@ -881,7 +882,8 @@ metrics_exporter = "none"
    Their logs are `~/Library/Logs/wim-codex-panel-appserver.log` and `wim-codex-panel-wake.log`.
    The agents name the Node.js and wim paths this wim runs from: after upgrading either, print
    and install them again. Both carry `CODEX_HOME` when it is set, and the waker carries the
-   mesh you chose (`--mesh`, or `WIM_MESH`).
+   mesh you chose (`--mesh`, or `WIM_MESH`). Run these in your own terminal: in an agent's shell,
+   `wim codex panel-wake` is refused, `units` included.
 4. In VS Code, open the user settings (JSON) of the profile whose window has the panel, add
    `"chatgpt.cliExecutable": "/Users/you/.local/bin/codex-panel"`, and reload the window
    (Developer: Reload Window). Send the panel one message by hand, so a chat is loaded.
