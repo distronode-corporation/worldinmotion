@@ -40,6 +40,7 @@ import {
   threadRows,
   TRIPPED,
   TURN_MS,
+  Turns,
   WAKES_FILE,
   WAKES_PER_HOUR,
   type BridgeOptions,
@@ -104,6 +105,7 @@ function opts(w: World, f: FakeCodex, extra: Partial<PanelWakeOptions> = {}): Pa
   return {
     name: "codex-panel",
     backoff: new Backoff(),
+    turns: new Turns(),
     sock: f.path,
     mesh: w.mesh,
     fsEnv: FS,
@@ -982,6 +984,98 @@ describe("checking in for the peers' list", () => {
     await until(() => x.polls.length === 4, 3000, "the one after it");
     x.end();
     expect(await done).toMatchObject({ woke: expect.any(String) });
+  });
+
+  it("keeps the check-in file of a session that another command holds, so that command knows what runs", async () => {
+    const x = await waking();
+    await fs.writeFile(x.w.files.statePath, JSON.stringify({ v: 1, sid: x.w.files.sid, resume: "r", name: "codex-panel", kind: "cli" }));
+    await fs.writeFile(x.w.files.liveLock, String(LIVE_PID));
+    let t = 1_800_000_000_000;
+    const o = { ...x.o, now: () => t };
+    const held = { why: "another wim command holds the session codex-panel now" };
+    x.f.threads([{ id: "a", status: "active" }]);
+    for (let n = 0; n < 3; n += 1) {
+      t += POLL_MS;
+      expect(await check(o)).toEqual(held);
+      expect(await files(x.w)).toEqual({ v: 1, every: POLL_MS, busy: true, at: t, pid: FS.pid });
+    }
+    x.f.threads([{ id: "a", status: "idle" }]);
+    expect(await check(o)).toEqual(held);
+    expect(await files(x.w)).toEqual({ v: 1, every: POLL_MS, ended: true, at: t, pid: FS.pid });
+    // One check alone promises no other.
+    await fs.rm(x.w.files.pollPath);
+    expect(await check({ ...o, once: true })).toEqual(held);
+    expect(await files(x.w)).toBeNull();
+
+    // The same all through a turn it woke.
+    await fs.rm(x.w.files.liveLock);
+    const done = check(o);
+    await until(() => x.polls.length === 2, 3000, "the first check of the turn");
+    await fs.writeFile(x.w.files.liveLock, String(LIVE_PID));
+    t += POLL_MS;
+    await x.tick();
+    await until(async () => (await files(x.w))?.["at"] === t, 3000, "the check beside it");
+    expect(await files(x.w)).toMatchObject({ busy: true });
+    expect(x.polls).toHaveLength(2);
+    x.end();
+    expect(await done).toMatchObject({ woke: expect.any(String) });
+  });
+
+  it("knows of a turn that came and went between two checks, once, also with the session held or the relay away", async () => {
+    let t = 1_800_000_000_000;
+    const sec = (): number => Math.floor(t / 1000);
+    const w = await world();
+    const f = await fake();
+    const ended: unknown[] = [];
+    let away = false;
+    const o = opts(w, f, {
+      once: false,
+      now: () => t,
+      drain: async (poll, turnEnded) => {
+        if (away) throw new Error("away");
+        if (poll?.busy !== true) ended.push(turnEnded);
+        return w.files;
+      },
+    });
+    const look = async (rows: Parameters<FakeCodex["threads"]>[0]): Promise<unknown> => {
+      t += POLL_MS;
+      f.threads(rows);
+      const n = ended.length;
+      await check(o);
+      return ended.length > n ? ended.at(-1) : "none";
+    };
+    const a = (recencyAt?: number, updatedAt = 1) => ({ id: "a", status: "idle", updatedAt, ...(recencyAt === undefined ? {} : { recencyAt }) });
+    // The first check only takes note.
+    expect(await look([a(sec())])).toBe(false);
+    const first = sec() - 15;
+    expect(await look([a(first)])).toBe(false);
+    // `updatedAt` moves for more than turns, so it says nothing.
+    expect(await look([a(first, 99)])).toBe(false);
+    const quick = sec() + 3;
+    away = true;
+    expect(await look([a(quick)])).toBe("none");
+    away = false;
+    expect(await look([a(quick)])).toBe(true);
+    expect(await look([a(quick)])).toBe(false);
+    // An old chat opened since is no turn; a new one with a turn is. A Codex that does not say tells nothing.
+    expect(await look([a(quick), { id: "old", status: "idle", recencyAt: quick - 500 }])).toBe(false);
+    expect(await look([a(quick), { id: "new", status: "idle", recencyAt: sec() + 1 }])).toBe(true);
+    expect(await look([a()])).toBe(false);
+    // Held: written for the command that holds it.
+    await fs.writeFile(w.files.statePath, JSON.stringify({ v: 1, sid: w.files.sid, resume: "r", name: "codex-panel", kind: "cli" }));
+    await fs.writeFile(w.files.liveLock, String(LIVE_PID));
+    expect(await look([a(sec() + 1)])).toBe("none");
+    expect(await files(w)).toMatchObject({ ended: true });
+    await fs.rm(w.files.liveLock);
+    const last = sec() - 14;
+    expect(await look([a(last)])).toBe(false);
+
+    // A turn it woke is said to be over by the file: the next check does not find it a second time.
+    await item(w);
+    f.turns("t");
+    expect(await look([a(last)])).toBe(false);
+    expect(f.methods()).toContain("turn/start");
+    expect(await look([a(sec())])).toBe(false);
   });
 
   it("checks in no more once it stops, also with a turn running", async () => {

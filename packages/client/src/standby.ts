@@ -9,7 +9,7 @@
 // within INTERVALS of it, whatever ended it.
 
 import type { Peer, Poll } from "@worldinmotion/protocol";
-import { lockHeldBy, readJson, writeJson, type FsEnv } from "./fsx.ts";
+import { lockHeldBy, readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { SessionFiles } from "./session.ts";
 
 /** How many intervals after its last connection a session still counts as checking in. */
@@ -67,13 +67,30 @@ export async function writePoll(files: SessionFiles, poll: Poll, now: number, en
   await writeJson(files.pollPath, { v: 1, ...poll, ...(ended ? { ended } : {}), at: now, pid: env.pid } satisfies PollFile, env);
 }
 
-/** writePoll as a check opens the session: true when it is the first since a turn ended (also under an earlier waker). A session opened by no check writes nothing. */
-export async function openPoll(files: SessionFiles, poll: Poll | undefined, now: number, env: FsEnv): Promise<boolean> {
+/** The check-in file is read and written back by the waker and by a command that holds the session. */
+const locked = <T>(files: SessionFiles, env: FsEnv, fn: () => Promise<T>): Promise<T> => withLock(`${files.pollPath}.lock`, fn, env);
+
+/**
+ * writePoll at each check, whether it opens the session or another command holds it: true when no
+ * turn runs and the relay has not heard that one ended (the last check saw it, also under an
+ * earlier waker, or `ended` says one came and went since). A session opened by no check writes nothing.
+ */
+export async function openPoll(files: SessionFiles, poll: Poll | undefined, now: number, env: FsEnv, ended = false): Promise<boolean> {
   if (poll === undefined) return false;
-  const last = await pollFile(files);
-  const ended = poll.busy !== true && (last?.busy === true || last?.ended === true);
-  await writePoll(files, poll, now, env, ended);
-  return ended;
+  return locked(files, env, async () => {
+    const last = await pollFile(files);
+    const over = poll.busy !== true && (ended || last?.busy === true || last?.ended === true);
+    await writePoll(files, poll, now, env, over);
+    return over;
+  });
+}
+
+/** The relay heard that the turn ended: no check says it again. The file is no newer for it. */
+export function endHeard(files: SessionFiles, env: FsEnv): Promise<void> {
+  return locked(files, env, async () => {
+    const f = await pollFile(files);
+    if (f?.ended === true) await writeJson(files.pollPath, { ...f, ended: undefined }, env);
+  });
 }
 
 /** The check-in file, or undefined when there is none or it is damaged. */

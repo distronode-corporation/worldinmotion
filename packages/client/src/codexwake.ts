@@ -36,7 +36,7 @@ import { CLOSE, isMeshId, type Poll } from "@worldinmotion/protocol";
 import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 import { listSessions, SessionFiles } from "./session.ts";
-import { writePoll } from "./standby.ts";
+import { openPoll } from "./standby.ts";
 import { announce, announced, markIdle, releaseMark, waitingIn, waitingLine, withdraw, type MeshMark } from "./wake.ts";
 
 /** How often the waker looks. */
@@ -120,14 +120,25 @@ export function privacyProblems(text: string | undefined): string[] {
 }
 
 /** One loaded thread as `thread/list` describes it. */
-export type ThreadRow = { id: string; status: string; updatedAt: number };
+export type ThreadRow = {
+  id: string;
+  status: string;
+  updatedAt: number;
+  /**
+   * When its last turn started, in seconds of this device's clock (codex-rs moves it on nothing
+   * else, unlike `updatedAt`), or absent when Codex does not say.
+   */
+  recencyAt?: number;
+};
 
 /** The rows of a `thread/list` answer that wim can read. */
 export function threadRows(result: unknown): ThreadRow[] {
   const data = (result as { data?: unknown } | null)?.data;
   if (!Array.isArray(data)) return [];
-  return data.flatMap((t: { id?: unknown; status?: { type?: unknown }; updatedAt?: unknown } | null) =>
-    typeof t?.id === "string" && typeof t.status?.type === "string" ? [{ id: t.id, status: t.status.type, updatedAt: typeof t.updatedAt === "number" ? t.updatedAt : 0 }] : [],
+  return data.flatMap((t: { id?: unknown; status?: { type?: unknown }; updatedAt?: unknown; recencyAt?: unknown } | null) =>
+    typeof t?.id === "string" && typeof t.status?.type === "string"
+      ? [{ id: t.id, status: t.status.type, updatedAt: typeof t.updatedAt === "number" ? t.updatedAt : 0, ...(typeof t.recencyAt === "number" ? { recencyAt: t.recencyAt } : {}) }]
+      : [],
   );
 }
 
@@ -272,14 +283,14 @@ export async function loadedRows(c: CodexConnection): Promise<ThreadRow[]> {
   return rows;
 }
 
-/** Whether a live process (a `wim inbox` Codex runs, say) holds the CLI session `name` now. */
-async function heldNow(mesh: MeshFiles, name: string, env: FsEnv): Promise<boolean> {
+/** The CLI session `name` when another live process (a `wim inbox` Codex runs, say) holds it now. */
+async function heldNow(mesh: MeshFiles, name: string, env: FsEnv): Promise<SessionFiles | undefined> {
   for (const sid of await listSessions(mesh)) {
     const files = new SessionFiles(mesh, sid, env);
     const state = await files.load();
-    if (state?.name === name && state.kind === "cli" && (await files.isLiveElsewhere())) return true;
+    if (state?.name === name && state.kind === "cli" && (await files.isLiveElsewhere())) return files;
   }
-  return false;
+  return undefined;
 }
 
 /** The wakes the ledger in the session directory holds. A file that cannot be read holds none. */
@@ -364,6 +375,37 @@ export class Backoff {
   tripped = false;
 }
 
+/**
+ * When each loaded thread's last turn started, as the checks saw it, so one that came and went
+ * between two of them is known to have ended. In memory: a waker's first check only takes note.
+ */
+export class Turns {
+  private started = new Map<string, number>();
+  /** When the last check looked, in seconds; none before the first. */
+  private looked = Infinity;
+
+  /**
+   * Whether a turn started since the last check. A thread that was not loaded then counts by the
+   * clock. `note` takes the rows as seen: only once the check got through, else the next asks again.
+   */
+  look(rows: readonly ThreadRow[], now: number): { came: boolean; note: () => void } {
+    const at = Math.floor(now / 1000);
+    const came = rows.some((r) => r.recencyAt !== undefined && r.recencyAt > (this.started.get(r.id) ?? this.looked - 1));
+    return {
+      came,
+      note: () => {
+        this.started = new Map(rows.flatMap((r) => (r.recencyAt === undefined ? [] : [[r.id, r.recencyAt]])));
+        this.looked = at;
+      },
+    };
+  }
+
+  /** The turn that the waker started on `id` is over at `now`, and said to be: the next look does not find it. */
+  over(id: string, now: number): void {
+    this.started.set(id, Math.floor(now / 1000));
+  }
+}
+
 /** Why a check does not try while the backoff waits: the same line each time, so it is said once. */
 export const BACKING_OFF = "Codex refused the last wake: waiting before the next try";
 /** Why a check does not try once the breaker tripped. */
@@ -374,6 +416,8 @@ export type PanelWakeOptions = {
   name: string;
   /** This waker's backoff for refused wakes (one per process). */
   backoff: Backoff;
+  /** The turns this waker's checks saw start (one per process). */
+  turns: Turns;
   sock: string;
   mesh: MeshFiles;
   fsEnv: FsEnv;
@@ -383,9 +427,10 @@ export type PanelWakeOptions = {
   codexConfig: string;
   /**
    * Opens the CLI session, lets the relay hand over its queue, closes it, and gives its files. Its
-   * card says `poll`: how often this waker checks in, and that a turn runs (standby.ts).
+   * card says `poll`: how often this waker checks in, and that a turn runs (standby.ts). With
+   * `turnEnded`, one came and went since the last check.
    */
-  drain: (poll?: Poll) => Promise<SessionFiles>;
+  drain: (poll?: Poll, turnEnded?: boolean) => Promise<SessionFiles>;
   connect: (sock: string) => Promise<CodexConnection>;
   now: () => number;
   /** Waits `ms`, or until `until` aborts or the waker is told to stop. */
@@ -485,14 +530,24 @@ export async function check(o: PanelWakeOptions): Promise<Outcome> {
 }
 
 async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome> {
-  const thread = pickThread(await loadedRows(c));
+  const now = o.now();
+  const rows = await loadedRows(c);
+  const thread = pickThread(rows);
+  const turns = o.turns.look(rows, now);
   // While a turn the person started runs, the check only checks in, as stayBusy does for a woken one.
   const running = typeof thread !== "string" && thread.why === RUNNING && !o.once;
   if (typeof thread !== "string" && !running) return thread;
-  if (await heldNow(o.mesh, o.name, o.fsEnv)) return { why: `another wim command holds the session ${o.name} now` };
   // One check alone promises no other, so its card says nothing.
-  const files = await o.drain(o.once ? undefined : running ? BUSY : POLL).catch((error: unknown) => `cannot read the session ${o.name}: ${(error as Error).message}`);
+  const poll = o.once ? undefined : running ? BUSY : POLL;
+  const held = await heldNow(o.mesh, o.name, o.fsEnv);
+  if (held !== undefined) {
+    // The command stays connected and tells the relay what the check would have (sayPresence).
+    await openPoll(held, poll, o.now(), o.fsEnv, turns.came).then(turns.note, ignore);
+    return { why: `another wim command holds the session ${o.name} now` };
+  }
+  const files = await o.drain(poll, turns.came).catch((error: unknown) => `cannot read the session ${o.name}: ${(error as Error).message}`);
   if (typeof files === "string") return { why: files };
+  turns.note();
   // What came stays unread in the spool: the turn reads it only if it looks, else it wakes afterwards.
   if (typeof thread !== "string") return thread;
   // The drain takes a while: a stop or the kill switch meanwhile takes no wake.
@@ -548,7 +603,8 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     if (how === COMPLETED) await markIdle(files, o.now(), o.fsEnv).catch(ignore);
     await staying;
     // What opens the session from here on says it is not busy; the next check tells the relay.
-    if (staying !== undefined) await writePoll(files, POLL, o.now(), o.fsEnv, true).catch(ignore);
+    if (staying !== undefined) await openPoll(files, POLL, o.now(), o.fsEnv, true).catch(ignore);
+    o.turns.over(thread, o.now());
     return { woke: `woke thread ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error) {
     // Nothing was asked yet, or the server refused the turn: no turn runs, so the items may wake
@@ -576,16 +632,22 @@ const BUSY: Poll = { ...POLL, busy: true };
 /**
  * Checks in while a woken turn runs, as often as between turns, with a card that says `busy`: the
  * session stays listed as busy, and a waker killed meanwhile reads offline as soon as at any other
- * time. It only lets the relay hand over its queue: what came wakes once the turn is over. (A turn the person started
- * needs none of this: `check` sees it run and checks in itself.) Skipped
- * while another command holds the session (the turn's own `wim inbox`, whose card says the same),
- * and with the kill switch. Best effort: one that fails is tried again at the next.
+ * time. It only lets the relay hand over its queue: what came wakes once the turn is over. (A turn
+ * the person started needs none of this: `check` sees it run and checks in itself.) While another
+ * command holds the session (the turn's own `wim inbox`), that one says it is busy, for as long as
+ * the check-in file is kept up. Skipped with the kill switch. Best effort: one that fails is tried
+ * again at the next.
  */
 async function stayBusy(o: PanelWakeOptions, over: AbortSignal): Promise<void> {
   while (!over.aborted && !o.signal.aborted) {
-    if ((await killSwitch(o.home)) === undefined && !(await heldNow(o.mesh, o.name, o.fsEnv))) await o.drain(BUSY).catch(ignore);
+    if ((await killSwitch(o.home)) === undefined) await checkBusy(o).catch(ignore);
     await o.delay(POLL_MS, over);
   }
+}
+
+async function checkBusy(o: PanelWakeOptions): Promise<void> {
+  const held = await heldNow(o.mesh, o.name, o.fsEnv);
+  await (held === undefined ? o.drain(BUSY) : openPoll(held, BUSY, o.now(), o.fsEnv));
 }
 
 /** A promise that resolves once `signal` aborts, and `off` to stop listening (the waker's signal lives for days). */

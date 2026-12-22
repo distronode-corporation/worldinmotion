@@ -9,7 +9,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { Poll } from "@worldinmotion/protocol";
-import { Backoff, connectCodex, controlSocket, DEFAULT_NAME, newestCodex, openSocket, panelBridge, panelUnits, runPanelWake, type Child, type CodexConnection } from "./codexwake.ts";
+import { Backoff, Turns, connectCodex, controlSocket, DEFAULT_NAME, newestCodex, openSocket, panelBridge, panelUnits, runPanelWake, type Child, type CodexConnection } from "./codexwake.ts";
 import { SetupError } from "./errors.ts";
 import type { FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
@@ -34,7 +34,7 @@ export type CodexDeps = {
   name: () => string;
   mesh: () => Promise<MeshFiles>;
   /** Opens the CLI session `name`, lets the relay hand over its queue, and closes it. */
-  drain: (name: string, poll?: Poll) => Promise<SessionFiles>;
+  drain: (name: string, poll?: Poll, turnEnded?: boolean) => Promise<SessionFiles>;
   fsEnv: FsEnv;
   /** What runs this wim: the launchd agents run it. */
   wim: readonly string[];
@@ -76,12 +76,13 @@ export async function codexCommand(d: CodexDeps): Promise<number> {
   return runPanelWake({
     name,
     backoff: new Backoff(),
+    turns: new Turns(),
     sock,
     mesh,
     fsEnv: d.fsEnv,
     home: d.wimHome,
     codexConfig: join(codexHome(d), "config.toml"),
-    drain: (poll) => d.drain(name, poll),
+    drain: (poll, turnEnded) => d.drain(name, poll, turnEnded),
     connect: d.connect ?? ((s) => connectCodex(s, d.version)),
     now: d.now,
     delay: (ms, until) => wait(ms, until === undefined ? d.signal : AbortSignal.any([d.signal, until])),

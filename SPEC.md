@@ -77,6 +77,8 @@ sessions in no room first), and admits the new one. Before, sessions that kept c
 held the cap for a day and the device could not connect at all. Only the relay changes, and a
 client whose session was forgotten that later returns with its sid gets a new session, as after
 the 24-hour sweep, so every existing client and relay is compatible and this is a `wim/1` change.
+That new session's cursors continue after the `resume.cursor` the client sends, which existing
+clients already send and already accept as `ready.cursor`.
 
 Version note, unreleased: section 17 adds the optional card field `poll`, by which a session that
 connects for a moment at a regular interval says so, and how a client then lists it as on standby
@@ -84,8 +86,6 @@ between its checks. Only such a session sends the field. A client that predates 
 as `plaintext_malformed`: it still learns the card's prekey, lists the session without labels, and
 shows it offline between checks, as it did before. No frame changes and the relay cannot read the
 field, so every existing client and relay is compatible and this is a `wim/1` change.
-That new session's cursors continue after the `resume.cursor` the client sends, which existing
-clients already send and already accept as `ready.cursor`.
 
 Version note, unreleased: section 6 says that the bound of 64 parked messages (step 2, and the
 table in section 9) is per mesh on the receiving device, counted across all of its sessions; the
@@ -1770,7 +1770,8 @@ A card tells the other sessions of a mesh what a session is working on, for thei
   - A client that was connected while the session last came and went goes by the status the relay
     pushed last before `offline`, `busy` or `idle`, instead of the card's `busy`: it is newer, since
     the relay takes one card a minute. A client that connects later has only the card, which can be
-    up to a minute behind when turns start and end quickly.
+    up to a minute behind when turns start and end quickly. Two changes can carry one `since`, so
+    a row counts as changed when its `since` or its status differs.
   - Nothing arrives when a session stops checking in, so the client's own timer ends the state. A
     session that was stopped or killed, or whose computer sleeps, is thus listed as offline within
     three intervals, and never later than 3 minutes after it went.
@@ -1778,9 +1779,14 @@ A card tells the other sessions of a mesh what a session is working on, for thei
     note on a `queued` send, and whether the session is offered to be forgotten may depend on it.
 
   Such a session reports its turns at its checks (section 8): `presence` `busy` at each while a turn
-  runs, and `idle` once, at the first after it, so an idle notice armed on it fires then. At any
-  other check it reports nothing, since no turn ended. A command that opens the session while a turn
-  runs reports `busy` too.
+  runs, and `idle` once, at the first after it, so an idle notice armed on it fires then. It
+  repeats the `idle` at a later check only while the relay has answered nothing sent after it. At any
+  other check it reports nothing, since no turn ended. A turn that starts and ends between two checks
+  counts when the agent says that one started. A command that holds the session meanwhile reports
+  the same, from what the checks saw. When the checks stop while it holds the session, it does not
+  know whether the turn still runs: it reports no `idle`, which would fire armed notices for a turn
+  that may not be over, and connects anew instead, since a new connection starts out `idle` and
+  fires none.
 
   Such a session SHOULD NOT send its card again at every check when the `cards` page it got back
   already holds it: the relay takes one card a minute (section 9), and the card that says a turn

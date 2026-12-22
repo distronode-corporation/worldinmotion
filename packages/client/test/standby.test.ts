@@ -6,6 +6,7 @@
 // says so in its card, and each viewer works out by its own clock whether it still checks in.
 
 import { promises as fs, type PathLike } from "node:fs";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ulid, type Poll } from "@worldinmotion/protocol";
@@ -18,7 +19,8 @@ import { MeshFiles } from "../src/mesh.ts";
 import { probeRows, probeTargets } from "../src/ping.ts";
 import { peerLine } from "../src/render.ts";
 import { listSessions, SessionFiles } from "../src/session.ts";
-import { checkIn, checkingIn, EVERY_MAX_MS, EVERY_MIN_MS, everyText, INTERVALS, openPoll, pollFile, pollNow, presenceOf, writePoll } from "../src/standby.ts";
+import { checkIn, checkingIn, endHeard, EVERY_MAX_MS, EVERY_MIN_MS, everyText, INTERVALS, openPoll, pollFile, pollNow, presenceOf, writePoll } from "../src/standby.ts";
+import { FakeCodex } from "./codex-fake.ts";
 import { cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
@@ -32,6 +34,7 @@ const HOUR = 3_600_000;
 /** As far apart as two clocks can be for the relay to take a connection at all (SPEC section 6). */
 const SKEW = 4 * 60_000;
 const PANEL = "codex-panel@two";
+const PRIVATE = '[analytics]\nenabled = false\n[feedback]\nenabled = false\n[otel]\nmetrics_exporter = "none"\n';
 
 describe("what a viewer makes of a check interval", () => {
   it("is standby only while the relay says offline, the card has an interval, and the last check is within three", () => {
@@ -126,6 +129,17 @@ describe("the check-in file", () => {
     expect(await openPoll(f, { every: EVERY, busy: true }, T, FS)).toBe(false);
     await writePoll(f, { every: EVERY }, T, FS);
     expect(await openPoll(f, { every: EVERY }, T, FS)).toBe(false);
+  });
+
+  it("hears of a turn that came and went, unless another runs, and forgets an end once the relay heard it, no newer for it", async () => {
+    const f = await files();
+    expect(await openPoll(f, { every: EVERY }, T, FS, true)).toBe(true);
+    await endHeard(f, FS);
+    expect(await pollFile(f)).toEqual({ v: 1, every: EVERY, at: T, pid: FS.pid });
+    expect(await openPoll(f, { every: EVERY, busy: true }, T, FS, true)).toBe(false);
+    // A turn that started before the answer came: its state stays.
+    await endHeard(f, FS);
+    expect(await pollFile(f)).toMatchObject({ busy: true });
   });
 
   it("reads a damaged file as none", async () => {
@@ -289,15 +303,175 @@ describe("a session that checks in, seen from another device", () => {
     }
   });
 
-  it("is idle once the turn is over, for a command that stays open past it, with no turn mark to read", async () => {
-    let ahead = 0;
+  it("follows a turn although every change carries one time of the relay's clock", async () => {
+    const relay = new RelayHarness();
+    const { mesh, two, v } = await world({}, relay);
+    const T0 = Date.now();
+    relay.now = () => T0;
+    await check(two, mesh, relay, { every: EVERY });
+    await shows(v, "standby");
+    // The relay takes two cards at once, so the last turn is known by the status alone.
+    for (const [poll, state] of [[{ every: EVERY, busy: true }, "busy"], [{ every: EVERY }, "standby"], [{ every: EVERY, busy: true }, "busy"]] as const) {
+      await check(two, mesh, relay, poll);
+      await until(() => rowOf(v)!.status === "offline", 5000, "gone again");
+      expect(rowOf(v)!.since).toBe(T0);
+      expect(presenceOf(rowOf(v)!)).toBe(state);
+    }
+  });
+
+  describe("while a command holds the session for longer than a check", () => {
+    /** A command open since before the turn, the waker beside it (another process), and the peer's armed notice. */
+    async function held(before: Poll | undefined = { every: EVERY }) {
+      let ahead = 0;
+      const now = (): number => Date.now() + ahead;
+      const w = await world({ now });
+      const told: string[] = [];
+      w.v.on("item", (i: { kind: string; rendered: string }) => void (i.kind === "notice" && told.push(i.rendered)));
+      await check(w.two, w.mesh, w.relay, { every: EVERY });
+      if (before?.busy === true) await check(w.two, w.mesh, w.relay, before);
+      const meshFiles = new MeshFiles(w.two.home.meshDir(w.mesh), FS);
+      const files = new SessionFiles(meshFiles, (await listSessions(meshFiles)).at(-1)!, FS);
+      // The mark of an earlier woken turn.
+      await fs.writeFile(files.presencePath, "idle 1");
+      await w.v.notifyWhenIdle([PANEL]);
+      const s = await openSession(w.two, w.mesh, w.relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", now });
+      cleanup.push(() => s.stop());
+      const waker = (poll: Poll, ended?: boolean): Promise<boolean> => openPoll(files, poll, now(), { ...FS, pid: LIVE_PID }, ended);
+      /** Everything the command said is at the viewer. */
+      const passes = async (n = 3): Promise<void> => {
+        for (let i = 0; i < n; i += 1) {
+          // A pass of the session's own timer would make this one do nothing.
+          await (s as unknown as { ticked: Promise<void> }).ticked;
+          await s.tick();
+        }
+        await s.listPeers();
+        await w.v.listPeers();
+        await w.v.settled();
+      };
+      return { ...w, s, files, told, waker, passes, skip: (ms: number) => void (ahead += ms) };
+    }
+
+    it("stays busy for as long as the waker sees the turn run, and is idle, once, when it saw it end", async () => {
+      const h = await held({ every: EVERY, busy: true });
+      await h.passes();
+      expect(presenceOf(rowOf(h.v)!)).toBe("busy");
+      // Four checks, a minute and a half: well past the time after which a check no longer counts.
+      for (let n = 0; n < 4; n += 1) {
+        h.skip(1.5 * EVERY);
+        await h.waker({ every: EVERY, busy: true });
+        await h.passes();
+        expect(presenceOf(rowOf(h.v)!)).toBe("busy");
+      }
+      expect(h.told).toEqual([]);
+      await h.waker({ every: EVERY });
+      await h.passes(1);
+      await until(() => h.told.length === 1, 3000, "the notice");
+      expect(presenceOf(rowOf(h.v)!)).toBe("idle");
+      await until(async () => (await pollFile(h.files))?.ended === undefined, 3000, "heard");
+      // Armed again, nothing fires it: not the passes, the next check, nor the first one after the command.
+      await h.v.notifyWhenIdle([PANEL]);
+      await h.waker({ every: EVERY });
+      await h.passes();
+      await h.s.stop();
+      await check(h.two, h.mesh, h.relay, { every: EVERY });
+      await h.v.listPeers();
+      await h.v.settled();
+      expect(h.told).toHaveLength(1);
+    });
+
+    it("takes no earlier turn's mark for a turn end: before the first check of a turn, and with none", async () => {
+      const h = await held();
+      await h.passes();
+      await h.waker({ every: EVERY, busy: true });
+      await h.passes();
+      expect(rowOf(h.v)!.status).toBe("busy");
+      // The mark a woken turn leaves is the waker's own: the check-in file says when it is over.
+      await fs.writeFile(h.files.presencePath, "idle 2");
+      await h.passes();
+      expect(h.told).toEqual([]);
+      expect(rowOf(h.v)!.status).toBe("busy");
+    });
+
+    it("tells of two turns that end while it is open, and of one that no check saw run", async () => {
+      const h = await held();
+      for (let n = 1; n <= 2; n += 1) {
+        await h.waker({ every: EVERY }, true);
+        await h.passes(1);
+        await until(() => h.told.length === n, 3000, `notice ${n}`);
+        await until(async () => (await pollFile(h.files))?.ended === undefined, 3000, "heard");
+        await h.v.notifyWhenIdle([PANEL]);
+      }
+      await h.passes();
+      expect(h.told).toHaveLength(2);
+    });
+
+    it("is not busy for good when the waker died, and tells nobody that the turn ended", async () => {
+      const h = await held({ every: EVERY, busy: true });
+      await h.passes();
+      expect(rowOf(h.v)!.status).toBe("busy");
+      const link = h.s.link;
+      h.skip(INTERVALS * EVERY + 1000);
+      await h.s.tick();
+      await until(() => h.s.link !== undefined && h.s.link !== link && h.s.link.isOpen, 5000, "a new connection");
+      await h.passes();
+      expect(rowOf(h.v)!.status).toBe("idle");
+      // The relay takes one card a minute, so the one that says busy may stand until it is overdue.
+      h.skip(INTERVALS * EVERY + 1000);
+      expect(presenceOf(rowOf(h.v)!)).toBe("idle");
+      expect(h.told).toEqual([]);
+      // Once: it stays connected from there. A mark written now is news again.
+      const again = h.s.link;
+      await h.passes();
+      expect(h.s.link).toBe(again);
+      await fs.writeFile(h.files.presencePath, "busy");
+      await h.passes();
+      expect(rowOf(h.v)!.status).toBe("busy");
+      await fs.writeFile(h.files.presencePath, "idle 2");
+      await h.passes();
+      await until(() => h.told.length === 1, 3000, "the notice");
+      // A waker started again counts at once.
+      await h.waker({ every: EVERY, busy: true });
+      await h.passes();
+      expect(rowOf(h.v)!.status).toBe("busy");
+    });
+  });
+
+  it("says that a turn ended until the relay heard it: not when the connection dies first", async () => {
     const { relay, mesh, two, v } = await world();
+    const told: string[] = [];
+    v.on("item", (i: { kind: string; rendered: string }) => void (i.kind === "notice" && told.push(i.rendered)));
     await check(two, mesh, relay, { every: EVERY, busy: true });
-    const s = await openSession(two, mesh, relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", now: () => Date.now() + ahead });
-    cleanup.push(() => s.stop());
-    await until(() => rowOf(v)?.status === "busy", 5000, "busy");
-    ahead = INTERVALS * EVERY + 1000;
-    await until(() => rowOf(v)?.status === "idle", 5000, "idle");
+    await v.notifyWhenIdle([PANEL]);
+    // The link takes the word that it is idle, and dies before the relay reads it.
+    const s = await MeshSession.open(sessionOpts(two, mesh, relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", poll: { every: EVERY } }));
+    let lost = false;
+    const inner = s as unknown as { tellEnd(link: { send(f: object): void }): void };
+    const tell = inner.tellEnd.bind(s);
+    inner.tellEnd = (link) => {
+      const send = link.send.bind(link);
+      link.send = (f) => ((f as { t: string }).t === "presence" ? void (lost = true) : send(f));
+      tell(link);
+      relay.dropAll();
+    };
+    s.start();
+    await until(() => lost, 5000, "the first try");
+    await s.stop();
+    expect(told).toEqual([]);
+    expect((await pollFile(s.files))?.ended).toBe(true);
+    await until(() => v.link?.isOpen === true, 5000, "the viewer again");
+    await check(two, mesh, relay, { every: EVERY });
+    await until(() => told.length === 1, 5000, "the notice");
+    expect((await pollFile(s.files))?.ended).toBeUndefined();
+  });
+
+  it("waits, as it stops, until the end of the turn is written down as heard", async () => {
+    const { relay, mesh, two } = await world();
+    await check(two, mesh, relay, { every: EVERY, busy: true });
+    const s = await openSession(two, mesh, relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", poll: { every: EVERY } });
+    // At once, with no list asked for in between.
+    await s.stop();
+    expect(await pollFile(s.files)).toMatchObject({ every: EVERY });
+    expect((await pollFile(s.files))!.ended).toBeUndefined();
   });
 
   it("tells armed idle notices once when a turn ends, not at a check while one runs or none ran, nor by a command run in it", async () => {
@@ -347,6 +521,26 @@ describe("a session that checks in, seen from another device", () => {
     await check(two, mesh, relay, { every: EVERY, busy: true });
     expect(cards()).toBe(sent + 1);
     await shows(v, "busy");
+  });
+
+  it("finds its own card on a later page of the relay's cards", async () => {
+    const { relay, mesh, two, v } = await world();
+    await check(two, mesh, relay, { every: EVERY });
+    await shows(v, "standby");
+    const cards = (): number => relay.sentByClients.filter((t) => t.includes('"t":"card.set"')).length;
+    const sent = cards();
+    // The first page ends before it, as with more cards than one page holds.
+    let pages = 0;
+    relay.toClient = (text) => {
+      if (!text.startsWith('{"t":"cards"') || pages++ > 0) return text;
+      const f = JSON.parse(text) as { cards: Array<{ from: { sid: string } }> };
+      expect(f.cards.map((c) => c.from.sid)).toEqual([v.sid, rowOf(v)!.sid]);
+      return JSON.stringify({ ...f, cards: f.cards.slice(0, 1), more: true });
+    };
+    await check(two, mesh, relay, { every: EVERY });
+    relay.toClient = undefined;
+    expect(pages).toBe(2);
+    expect(cards()).toBe(sent);
   });
 
   it("sends its card again when the relay's cards never come, without keeping the check open", async () => {
@@ -437,6 +631,58 @@ describe("a command that needs the session while a check holds it", () => {
     await writePoll(files, { every: EVERY }, Date.now(), FS);
     expect(await run(t, "inbox", "--as", "codex-panel")).toBe(3);
     expect(Date.now() - started).toBeLessThan(9000);
+    await releaseLock(files.liveLock, waker);
+  }, 20_000);
+});
+
+describe("a command under the panel's name", () => {
+  it("takes the session itself once a check ends, not a throwaway one, and only a throwaway one checks in for nobody", async () => {
+    const { relay, mesh, two, v } = await world();
+    await check(two, mesh, relay, { every: EVERY });
+    const meshFiles = new MeshFiles(two.home.meshDir(mesh), FS);
+    const sid = (await listSessions(meshFiles)).at(-1)!;
+    const files = new SessionFiles(meshFiles, sid, FS);
+    const waker = { ...FS, pid: LIVE_PID };
+    await writePoll(files, { every: EVERY }, Date.now(), waker);
+    expect(await claimLock(files.liveLock, waker)).toBe(true);
+    const t = term(two.root, relay);
+    const from: string[] = [];
+    v.on("item", (i: { kind: string; from?: string }) => void (i.kind === "msg" && from.push(i.from!)));
+    const sending = run(t, "send", "viewer@one", "from the turn", "--as", "codex-panel");
+    await sleep(200);
+    await releaseLock(files.liveLock, waker);
+    expect(await sending).toBe(0);
+    await until(() => from.length === 1, 5000, "the message");
+    expect(from).toEqual([PANEL]);
+    expect(await listSessions(meshFiles)).toEqual(expect.arrayContaining([sid]));
+
+    // The waker's own check while a command keeps the name: a throwaway session, which has no check-in file.
+    await writePoll(files, { every: EVERY }, Date.now(), FS);
+    expect(await claimLock(files.liveLock, waker)).toBe(true);
+    const codexHome = await scratch("cxh");
+    await fs.writeFile(join(codexHome, "config.toml"), PRIVATE);
+    const f = await FakeCodex.start();
+    cleanup.push(() => f.stop());
+    // Free when the waker looks, taken when its check opens the session.
+    await releaseLock(files.liveLock, waker);
+    f.threads([{ id: "a", status: "idle" }]);
+    const load = SessionFiles.prototype.isLiveElsewhere;
+    let looks = 0;
+    const spy = vi.spyOn(SessionFiles.prototype, "isLiveElsewhere").mockImplementation(async function (this: SessionFiles) {
+      const live = await load.call(this);
+      if (this.sid === sid && looks++ === 0) await claimLock(files.liveLock, waker);
+      return live;
+    });
+    const before = new Set(await listSessions(meshFiles));
+    const w = term(two.root, relay, { codexSocket: f.path }, { CODEX_HOME: codexHome });
+    const running = run(w, "codex", "panel-wake");
+    await until(() => said(w).includes("no wake: nothing waiting"), 9000, "the check");
+    spy.mockRestore();
+    w.stop.abort();
+    expect(await running).toBe(0);
+    const thrown = (await listSessions(meshFiles)).filter((x) => !before.has(x));
+    expect(thrown).toHaveLength(1);
+    expect(await pollFile(new SessionFiles(meshFiles, thrown[0]!, FS))).toBeUndefined();
     await releaseLock(files.liveLock, waker);
   }, 20_000);
 });

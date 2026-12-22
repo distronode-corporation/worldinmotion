@@ -122,6 +122,13 @@ $WIM_HOME/
       held/                    messages held for the person's approval (and approve/refuse marks)
       dismiss/                 dismiss marks for relayed items
       files/                   received files (safe names)
+      poll.json                kept by a `wim codex panel-wake` that stays, at each check, also while
+                               another command holds the session: `every` (its interval), `busy`
+                               while a turn runs in Codex, `ended` from a turn's end until the relay
+                               heard of it, `at` and the waker's `pid`; locked writes. What opens
+                               the session puts the first two in its card, and one that holds it
+                               for longer reports them as presence instead of the marks in
+                               `presence`. It counts for three intervals after `at`
       live.lock                the pid of the process running the session now
       handover                 the same pid while that process takes handed-over sends (`wim watch`)
       control/                 sends handed to that watch by one-off `wim send`s, and its answers

@@ -852,10 +852,18 @@ How it fits together:
   started, it is `busy`: the waker keeps checking in, takes over what the relay has queued, and
   starts nothing. A message that comes then stays unread and wakes the panel once the turn is over,
   unless the turn itself reads it with `wim inbox`. A message sent to the session between checks is
-  `queued`, with a note that it is taken at the next one. When the checks stop (the waker is stopped or killed, the kill switch is on, no chat is idle, the panel is
-  closed, or the computer sleeps), it is listed as offline within 45 seconds. A peer needs this
-  version of wim to see it, and an older one lists it as offline between checks, as before. With
-  `share_cards` set to `false` the card says nothing, so the session is never on standby.
+  `queued`, with a note that it is taken at the next one. When the checks stop (the waker is
+  stopped or killed, the kill switch is on, no chat is idle, the panel is closed, or the computer
+  sleeps), it is listed as offline within 45 seconds. A command that still holds the session then
+  (`wim send --wait`, `wim watch`) keeps it online, and it stops being busy within a minute and a half. A
+  peer needs this version of wim to see all this, and an older one lists it as offline between
+  checks, as before. With `share_cards` set to `false` the card says nothing, so the session is
+  never on standby. The relay and your mesh still see it busy at the checks during a turn, yours
+  included: only stopping the waker ends that.
+- **A turn's end is told once.** A peer's `notify_when_idle` on the session fires at the first
+  check after a turn. A turn that starts and ends between two checks counts too: Codex says when
+  each chat's last turn started, to the second. The waker's first check only takes note, so a quick
+  turn just before it is missed, and so is one in a chat that is closed again before the next check.
 - **Codex does the reading.** The woken turn runs `wim inbox` and `wim send` in Codex's own shell,
   so `wim` must be on the PATH that shell gets, and Codex's sandbox must let it reach the relay.
 
