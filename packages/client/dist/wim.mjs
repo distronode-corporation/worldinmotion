@@ -106710,7 +106710,7 @@ function signerKeyring(client, pub) {
       const r6 = await client.call("adopt", { prekey: entry.prekey, secret: b64u.encode(entry.secret) });
       return { prekey: entry.prekey, sealed: r6["sealed"] };
     },
-    approver: async (mesh) => (await client.call("approvals", { mesh }))["approver"]?.peer,
+    approver: async (mesh) => (await client.call("approvals", { mesh }))["approver"],
     close: () => client.close()
   };
 }
@@ -146842,11 +146842,8 @@ function valueLines(text2) {
 function permitView(r6, device) {
   const mcp2 = mcpTool(r6.tool);
   const args = Object.entries(JSON.parse(r6.input));
-  const label = (name, value3, own2 = "") => `${JSON.stringify(name)} (${typeof value3 === "string" ? "text" : "JSON"}${own2}):`;
-  const values = args.flatMap(([name, value3]) => {
-    const text2 = typeof value3 === "string";
-    return [label(name, value3, name === "description" && mcp2 === void 0 ? ", the agent's own words, not checked" : ""), ...valueLines(text2 ? value3 : JSON.stringify(value3))];
-  });
+  const labels = args.map(([name, value3]) => `${JSON.stringify(name)} (${typeof value3 === "string" ? "text" : "JSON"}${name === "description" && mcp2 === void 0 ? ", the agent's words, not checked" : ""}):`);
+  const values = args.flatMap(([, value3], i6) => [labels[i6], ...valueLines(typeof value3 === "string" ? value3 : JSON.stringify(value3))]);
   const lines = [
     `${r6.session}@${device} asks to run one tool call there.`,
     `Device id ${r6.asker}`,
@@ -146859,7 +146856,7 @@ function permitView(r6, device) {
     .../[^\t\n\x20-\x7e]/.test(r6.cwd + args.map(([k5, v]) => k5 + JSON.stringify(v)).join("")) ? ["It holds characters outside plain ASCII: a letter may not be the one it looks like."] : [],
     `Open until ${new Date(r6.expires).toTimeString().slice(0, 8)}. Approve once allows this one call and nothing after it.`
   ];
-  if (args.some(([name, value3]) => pieces(label(name, value3)).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
+  if (labels.some((l4) => pieces(l4).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
   return { lines };
 }
 
@@ -146962,8 +146959,8 @@ function normalInput(text2) {
 }
 async function approver(s3) {
   const chosen = await s3.device.keyring.approver(s3.config.mesh);
-  const d6 = s3.roster.devices.find((x2) => x2.id === chosen?.id);
-  return d6 === void 0 || d6.id === s3.device.id ? void 0 : { id: d6.id, name: d6.name, signPub: b64u.decode(d6.sign) };
+  const d6 = s3.roster.devices.find((x2) => x2.id === chosen?.peer.id);
+  return d6 === void 0 || d6.id === s3.device.id ? void 0 : { id: d6.id, name: d6.name, signPub: b64u.decode(d6.sign), choice: `${chosen.at} ${chosen.n}` };
 }
 var PermitAsker = class {
   /** The requests waiting for an answer, by id. One that leaves is over: a second answer finds nothing. */
@@ -147013,17 +147010,18 @@ var PermitAsker = class {
     if (await isIn([...places.paths, ...places.spoken], [...dirs, ...[home2, ...above].flatMap(guardedPlaces)])) return void 0;
     if (runs2(call.tool) && await removesTop(strings(JSON.parse(input2)).map((p4) => p4.text), call.cwd, home2)) return void 0;
     if (this.open.size >= PERMIT_OPEN_MAX || signal2.aborted || same.decided >= same.calls) return void 0;
-    return this.wait(s3, `${APPROVALS_SESSION}@${to.name}`, request2, same, signal2);
+    return this.wait(s3, to, request2, same, signal2);
   }
-  async wait(s3, address, request2, same, signal2) {
+  async wait(s3, to, request2, same, signal2) {
     const { tool: tool2, input: input2, cwd, expires, id: id3 } = request2;
+    const address = `${APPROVALS_SESSION}@${to.name}`;
     let end3;
     const ended3 = new Promise((r6) => end3 = r6);
     const stop = () => end3(void 0);
     const heard = (p4) => {
       if (p4.reply_to !== id3 || p4.from.device !== request2.approver) return;
       if (p4.permit.state !== "answer") return stop();
-      void this.checked(s3, request2, p4.permit.decision).then((v) => v === void 0 ? void 0 : end3(v), stop);
+      void this.checked(s3, to.choice, request2, p4.permit.decision).then((v) => v === void 0 ? void 0 : end3(v), stop);
     };
     let finish;
     this.open.set(id3, { request: request2, same, end: end3, finished: new Promise((r6) => finish = r6) });
@@ -147034,7 +147032,7 @@ var PermitAsker = class {
     const look = async () => {
       const now = await readText(s3.mesh.approvalsPath);
       if (now === text2) return;
-      if ((await approver(s3))?.id !== request2.approver) stop();
+      if ((await approver(s3))?.choice !== to.choice) stop();
       text2 = now;
     };
     const watch2 = setInterval(() => void look().catch(() => void 0), this.lookMs);
@@ -147048,10 +147046,10 @@ var PermitAsker = class {
     void (verdict === void 0 ? s3.permit(address, { state: "closed" }, { reply_to: id3 }) : Promise.resolve()).then(finish, finish);
     return verdict;
   }
-  /** The verdict of an answer to `request`, if it counts: the device is still the chosen one, and its key signed exactly this request, in time. */
-  async checked(s3, request2, decision) {
+  /** The verdict of an answer to `request`, if it counts: the choice it was asked under still stands, and that device's key signed exactly this request, in time. */
+  async checked(s3, choice, request2, decision) {
     const to = await approver(s3);
-    return to?.id === request2.approver ? permitVerdict(decision, request2, to.signPub, this.now()) : void 0;
+    return to?.choice === choice ? permitVerdict(decision, request2, to.signPub, this.now()) : void 0;
   }
   /**
    * The call was decided (it runs, or was refused): the open request for exactly it is over. Claude
@@ -148174,9 +148172,10 @@ var Signer = class {
     try {
       const { N, r: r6, p: p4 } = this.file.kdf;
       const next = await sealKeyFile({ name: this.file.name, keys: opened2.keys, data: opened2.data, passphrase: typed, approve: on2 ? "passphrase" : void 0, kdf: { N, r: r6, p: p4 } });
-      if (this.locked) throw new AgentError("locked", "the signer was locked meanwhile: nothing changed");
-      left();
-      await by.save(next, this.file);
+      await by.save(next, this.file, () => {
+        if (this.locked) throw new AgentError("locked", "the signer was locked meanwhile: nothing changed");
+        left();
+      });
       this.file = next;
       this.asksPassphrase = on2;
       return { passphrase: on2 };
@@ -148292,16 +148291,16 @@ var Signer = class {
    * The choices of `mesh` that count: what `approvals.json` holds under this device's signature,
    * without any line older than one this signer read or signed since it started. A copy of the file
    * put back after `wim approvals off` or `remove` then names nobody. An older line that says what
-   * the newest does stays good: a choice made again is signed before the command writes it. A new
+   * the newest does stands for that one: a choice made again is signed before the command writes it. A new
    * signer has seen nothing: it takes the file as it finds it (SECURITY-MODEL section 7.11).
    */
   async choices(desk2, mesh) {
     const mine3 = { signPub: b64u.decode(this.file.signPub), device: this.file.id, mesh };
-    return latest(approvalsIn(await desk2.approvals(mesh), mine3)).filter((r6) => {
+    return latest(approvalsIn(await desk2.approvals(mesh), mine3)).flatMap((r6) => {
       const seen = this.newest.get(`${mesh} ${slotOf(r6)}`);
-      if (seen !== void 0 && newer(seen, r6)) return seen.on && r6.on && r6.peer.id === seen.peer.id && r6.peer.name === seen.peer.name;
+      if (seen !== void 0 && newer(seen, r6)) return seen.on && r6.on && r6.peer.id === seen.peer.id && r6.peer.name === seen.peer.name ? [seen] : [];
       this.newest.set(`${mesh} ${slotOf(r6)}`, r6);
-      return true;
+      return [r6];
     });
   }
   /** Signs one line of `approvals.json`, later than every line about the same slot, whatever the clock says. */
@@ -149526,13 +149525,13 @@ function desk(ctx, id3) {
   const permits = {
     member: async (mesh, id4, since) => (await newest(mesh, since)).devices.find((d6) => d6.id === id4)?.name
   };
-  const save = async (next, was) => {
+  const save = async (next, was, still) => {
     const now = await ctx.home.readKeyFile();
     if (now === void 0 || !("sealed" in now) || JSON.stringify(now.sealed) !== JSON.stringify(was)) {
       throw new AgentError("refused", `${ctx.home.devicePath} is not the key file this signer opened: nothing changed. Restart the signer (\`wim signer stop\`, then \`wim signer start\`)`);
     }
     await writeAtomic2(ctx.home.devicePath, `${JSON.stringify(next, null, 1)}
-`, ctx.home.env);
+`, ctx.home.env, 384, async () => still());
   };
   const agent = agentEnv(ctx.env);
   if (agent !== void 0) {
