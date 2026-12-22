@@ -8,7 +8,7 @@
 import * as vscode from "vscode";
 import * as actions from "./actions.ts";
 import { VIEW_ID, ActivityView } from "./activity/view.ts";
-import { AgyWaker, agyWakeOn, localFolders } from "./agywake.ts";
+import { AgyWaker, agyWakeOn, localFolders, markTurn } from "./agywake.ts";
 import { notice, oneLine } from "./display.ts";
 import { homedir } from "node:os";
 import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, nightWatchCommand, nightWatchTerminal, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn, type TerminalSpec } from "./process.ts";
@@ -199,7 +199,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     },
     folders: () => localFolders(vscode.workspace.workspaceFolders),
     now,
-    meshTurn: (session) => client.request("mesh-turn", { session }),
+    meshTurn: (session) => markTurn((op, args) => client.request(op, args), session),
   });
 
   const loadHistory = (): void => {

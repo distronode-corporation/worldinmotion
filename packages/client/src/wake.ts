@@ -8,9 +8,10 @@
 // exactly the same items. Nothing a peer or the relay wrote or chose (text, names, addresses, file
 // names) ever reaches the line (SECURITY-MODEL section 7.1).
 
-import { b64u, sha256, utf8 } from "@worldinmotion/protocol";
+import { b64u, sha256, ulid, utf8 } from "@worldinmotion/protocol";
+import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { readJson, readText, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
+import { fsOps, readJson, readText, whileBusy, withLock, writeAtomic, writeId, writeJson, writeNew, type FsEnv } from "./fsx.ts";
 import type { MeshConfig, MeshFiles } from "./mesh.ts";
 import { readPauses } from "./pauses.ts";
 import { isTrusted } from "./render.ts";
@@ -156,4 +157,38 @@ export async function markIdle(files: SessionFiles, now: number, env: FsEnv): Pr
   const prev = before === null ? -1 : Number(before[1]);
   const mark = prev >= now && prev < MARK_MAX ? prev + 1 : now;
   await writeAtomic(files.presencePath, `idle ${mark}`, env);
+}
+
+/**
+ * Marks a session's next turn a mesh turn, and returns which write that was, for `releaseMark`. The
+ * file's content is what every client since 1.0 reads; the write's identity is only this caller's.
+ */
+export async function markMeshTurn(files: SessionFiles, env: FsEnv): Promise<string> {
+  let id = "";
+  await writeAtomic(files.presencePath, "busy-mesh", env, 0o600, async (tmp) => void (id = (await writeId(tmp))!));
+  return id;
+}
+
+/**
+ * Takes back the mark `markMeshTurn` returned `id` for, when its turn never started: the session
+ * reads idle again. Only while the file still holds that write: a turn that started since, or any
+ * other writer's mark, whatever its client's version, is left (#391). The file is moved aside and
+ * looked at again, so one written between the look and the move is found out and put back, and what
+ * is written after the move stands. Whether the mark was still there.
+ */
+export async function releaseMark(files: SessionFiles, id: string, now: number, env: FsEnv): Promise<boolean> {
+  const path = files.presencePath;
+  if ((await writeId(path)) !== id) return false;
+  const aside = `${path}.${env.pid}.${ulid()}.tmp`;
+  try {
+    await whileBusy(() => fsOps.rename(path, aside), env.platform);
+    const mine = (await writeId(aside)) === id;
+    const next = mine ? `idle ${now}` : (await readText(aside))!;
+    await writeNew(path, next, env).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    });
+    return mine;
+  } finally {
+    await fs.rm(aside, { force: true });
+  }
 }

@@ -26,7 +26,9 @@
 // The woken turn is a mesh turn, as one `wim hook` asks for: once Antigravity's commands are
 // found, the events process marks the session `busy-mesh` (its `mesh-turn` request), and the
 // panel is driven only if that succeeded, so what the agent sends in the turn is marked derived.
-// A client without that request refuses it, so it never wakes the panel.
+// A client without that request refuses it, so it never wakes the panel. When the panel could not
+// be driven as far as the send, the mark is taken back (`mesh-turn-release`), so the session does not
+// stay busy for a turn that never started; the client clears only the mark this wake made.
 
 import { notice, oneLine } from "./display.ts";
 import type { MessageRow, SessionRow } from "./protocol.ts";
@@ -135,6 +137,19 @@ export type AgyWakeDeps = {
   setTimeout: (fn: () => void, ms: number) => unknown;
 };
 
+/** Takes back the mark of a turn that never started; whether it was still there. */
+export type Unmark = () => Promise<boolean>;
+
+/**
+ * Asks the events process to mark `session`'s next turn a mesh turn; rejects when it did not. What
+ * takes the mark back comes with it, or undefined from a client that gave no token for that.
+ */
+export async function markTurn(request: (op: string, args: Record<string, unknown>) => Promise<unknown>, session: string): Promise<Unmark | undefined> {
+  const { token } = (await request("mesh-turn", { session })) as { token?: unknown };
+  if (typeof token !== "string") return undefined;
+  return async () => ((await request("mesh-turn-release", { token })) as { released?: unknown }).released === true;
+}
+
 /** Says each step of a run: in a message for the test command, in the log for a wake. */
 type Say = (line: string) => void;
 
@@ -147,9 +162,10 @@ export type WakeRun = "sent" | "none" | "failed";
 /**
  * Runs the wake in the panel: checks Antigravity's commands, then `mark` (a wake's: the turn is a
  * mesh turn), starts a new conversation, adds `text` and sends it. On a failure, says it as an
- * error and stops; when `mark` fails, no command runs.
+ * error and stops; when `mark` fails, no command runs, and when a command before the send fails, the
+ * mark is taken back. A send that failed may still have started the turn, so its mark stays.
  */
-export async function runWake(deps: AgyWakeDeps, text: string, say: Say, mark?: () => Promise<unknown>): Promise<WakeRun> {
+export async function runWake(deps: AgyWakeDeps, text: string, say: Say, mark?: () => Promise<Unmark | undefined>): Promise<WakeRun> {
   const failed = <R extends WakeRun>(what: string, run: R): R => {
     deps.log(`agy wake: ${what}`);
     void deps.window.showErrorMessage(notice(`worldinmotion: agy wake: ${what}`));
@@ -163,9 +179,10 @@ export async function runWake(deps: AgyWakeDeps, text: string, say: Say, mark?: 
   }
   if (missing.length > 0) return failed(`Antigravity's chat commands are not in this window (missing ${missing.join(", ")}), so nothing was sent. This needs Antigravity with its agent panel.`, "none");
   say("Antigravity's chat commands found.");
+  let unmark: Unmark | undefined;
   if (mark !== undefined) {
     try {
-      await mark();
+      unmark = await mark();
     } catch (e) {
       return failed(`could not mark the turn a mesh turn, so nothing was sent: ${oneLine((e as Error).message, 200)}`, "none");
     }
@@ -180,6 +197,10 @@ export async function runWake(deps: AgyWakeDeps, text: string, say: Say, mark?: 
     try {
       await deps.commands.executeCommand(id, ...args);
     } catch (e) {
+      if (id !== AGY_TRIGGER_SEND && unmark !== undefined) {
+        const released = await unmark().catch(() => false);
+        deps.log(`agy wake: ${released ? "no turn started, so the session is no longer marked in a mesh turn" : "the session stays marked in a mesh turn until its turn-end hook runs"}`);
+      }
       return failed(`${id} failed: ${oneLine((e as Error).message, 200)}`, "failed");
     }
     say(done.charAt(0).toUpperCase() + done.slice(1));
@@ -189,11 +210,10 @@ export async function runWake(deps: AgyWakeDeps, text: string, say: Say, mark?: 
 
 /**
  * What a waker reads each time it decides: the store, the setting, the window's folders and the
- * clock; and `meshTurn`, which asks the events process to mark a session's next turn a mesh turn
- * (rejects when it did not).
+ * clock; and `meshTurn`, which marks a session's next turn a mesh turn (markTurn).
  */
 export type WakerDeps = AgyWakeDeps & {
-  meshTurn: (session: string) => Promise<unknown>;
+  meshTurn: (session: string) => Promise<Unmark | undefined>;
   store: Store;
   on: () => boolean;
   folders: () => readonly string[];

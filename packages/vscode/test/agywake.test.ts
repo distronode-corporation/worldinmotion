@@ -21,6 +21,8 @@ import {
   wakeText,
   whyNotWoken,
   type AgyWakeDeps,
+  markTurn,
+  type Unmark,
 } from "../src/agywake.ts";
 import type { MessageRow, SessionRow } from "../src/protocol.ts";
 import { Store } from "../src/state.ts";
@@ -69,11 +71,11 @@ function agyMesh(agy: Partial<SessionRow> = {}) {
 
 const toAgy = (id: string, over: Partial<MessageRow> = {}): MessageRow => message(id, { session: "agy@laptop", peer: "vscode@laptop", device: "dev-laptop", ...over });
 /** A waker over `store`, with the setting, the folders and the clock as `o` holds them (and a test may change). */
-function wakerOf(f: ReturnType<typeof fakeDeps>, store: Store, o: { on: boolean; folders: string[]; now: number; meshTurn?: (session: string) => Promise<unknown> } = { on: true, folders: ["/work/app"], now: NOW }) {
+function wakerOf(f: ReturnType<typeof fakeDeps>, store: Store, o: { on: boolean; folders: string[]; now: number; meshTurn?: (session: string) => Promise<Unmark | undefined> } = { on: true, folders: ["/work/app"], now: NOW }) {
   // Each mesh-turn request goes in the calls, in order with the commands.
-  const meshTurn = (session: string): Promise<unknown> => {
+  const meshTurn = (session: string): Promise<Unmark | undefined> => {
     f.calls.push({ id: "mesh-turn", args: [session] });
-    return o.meshTurn?.(session) ?? Promise.resolve({ session });
+    return o.meshTurn?.(session) ?? Promise.resolve(undefined);
   };
   return new AgyWaker({ ...f.deps, store, on: () => o.on, folders: () => o.folders, now: () => o.now, meshTurn });
 }
@@ -500,7 +502,7 @@ describe("the waker", () => {
   it("drives nothing when the turn cannot be marked a mesh turn (an older client, or a failed write), and may wake later", async () => {
     let refuse: Error | undefined = Object.assign(new Error("unknown op mesh-turn"), { code: "input" });
     const f = fakeDeps();
-    const w = wakerOf(f, agyMesh(), { on: true, folders: ["/work/app"], now: NOW, meshTurn: () => (refuse === undefined ? Promise.resolve({}) : Promise.reject(refuse)) });
+    const w = wakerOf(f, agyMesh(), { on: true, folders: ["/work/app"], now: NOW, meshTurn: () => (refuse === undefined ? Promise.resolve(undefined) : Promise.reject(refuse)) });
     w.arrived(toAgy("m1"));
     await f.tick();
     expect(f.ran()).toEqual([{ id: "mesh-turn", args: ["agy@laptop"] }]);
@@ -510,6 +512,43 @@ describe("the waker", () => {
     w.arrived(toAgy("m1"));
     await f.tick();
     expect(f.ran().map((c) => c.id)).toEqual(["mesh-turn", "mesh-turn", AGY_NEW_CONVERSATION, AGY_ADD_CONTEXT, AGY_TRIGGER_SEND]);
+  });
+
+  it("takes its mark back when no turn started, and only then (#391)", async () => {
+    const run = async (failing: string | undefined, unmark: Unmark | undefined) => {
+      const f = fakeDeps(failing === undefined ? {} : { failing });
+      let undone = 0;
+      const w = wakerOf(f, agyMesh(), {
+        on: true,
+        folders: ["/work/app"],
+        now: NOW,
+        meshTurn: () => Promise.resolve(unmark === undefined ? undefined : () => ((undone += 1), unmark())),
+      });
+      w.arrived(toAgy("m1"));
+      await f.tick();
+      return { undone, said: f.logs.filter((l) => /marked/.test(l) && !/is marked a mesh turn/.test(l)) };
+    };
+    const free = ["agy wake: no turn started, so the session is no longer marked in a mesh turn"];
+    const stays = ["agy wake: the session stays marked in a mesh turn until its turn-end hook runs"];
+    for (const id of [AGY_NEW_CONVERSATION, AGY_ADD_CONTEXT]) expect(await run(id, () => Promise.resolve(true)), id).toEqual({ undone: 1, said: free });
+    // Another writer's mark stands by then, or the events process is gone.
+    expect(await run(AGY_ADD_CONTEXT, () => Promise.resolve(false))).toEqual({ undone: 1, said: stays });
+    expect(await run(AGY_ADD_CONTEXT, () => Promise.reject(new Error("gone")))).toEqual({ undone: 1, said: stays });
+    // The turn may have started, or did; and an older client gave nothing to take the mark back with.
+    expect(await run(AGY_TRIGGER_SEND, () => Promise.resolve(true))).toEqual({ undone: 0, said: [] });
+    expect(await run(undefined, () => Promise.resolve(true))).toEqual({ undone: 0, said: [] });
+    expect(await run(AGY_ADD_CONTEXT, undefined)).toEqual({ undone: 0, said: [] });
+  });
+
+  it("asks the client for the mark and gives its token back (markTurn)", async () => {
+    const asked: unknown[] = [];
+    const client = (answers: unknown[]) => (op: string, args: Record<string, unknown>) => (asked.push([op, args]), Promise.resolve(answers.shift()));
+    const unmark = await markTurn(client([{ session: "agy@laptop", token: "t1" }, { released: true }, { released: false }]), "agy@laptop");
+    expect([await unmark!(), await unmark!()]).toEqual([true, false]);
+    expect(asked).toEqual([["mesh-turn", { session: "agy@laptop" }], ["mesh-turn-release", { token: "t1" }], ["mesh-turn-release", { token: "t1" }]]);
+    // A client from before the token: the mark stays until the turn end, as it did.
+    expect(await markTurn(client([{ session: "agy@laptop" }]), "agy@laptop")).toBeUndefined();
+    await expect(markTurn(() => Promise.reject(new Error("unknown op mesh-turn")), "agy@laptop")).rejects.toThrow("unknown op");
   });
 
   it("marks no mesh turn for the test command, which is the person's", async () => {

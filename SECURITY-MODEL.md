@@ -1194,7 +1194,9 @@ agent stop on any payload it does not recognise. A hosted session (`wim run`, se
 its turns with the same line, counted the same way. A local UI that starts a turn in a session for
 what arrived marks it the same way first, through the `wim events` request `mesh-turn`
 (docs/events.md), and starts the turn only once that write succeeded; a client without the request
-refuses it, so no turn starts.
+refuses it, so no turn starts. A UI whose turn could not be started takes its mark back
+(`mesh-turn-release`): the client clears only the very write that request made, never a mark or a
+turn another writer put there since.
 
 The VS Code extension can also start a turn in an idle Antigravity agent panel, behind an
 experimental setting that is off by default (`worldinmotion.experimental.agyWake`,
@@ -1204,7 +1206,7 @@ untrusted device's, or a sender the loop breaker paused in that session), in a n
 nothing in the composer goes with it. Like the hook's, that turn is a mesh turn: the extension asks
 `wim events` to mark the session `busy-mesh` (`mesh-turn`, above) once Antigravity's commands are
 found, and drives the panel only if that succeeded, so what the agent sends in the turn is marked
-derived.
+derived. When a command before the send fails, it takes the mark back; after a send it never does.
 
 The plugin's internal tool (`_internal`: handshake, permission mode, peer rows, routing, the held
 queue, a question to the person, leases) is refused to the model by the plugin's hooks, and by the

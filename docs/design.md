@@ -95,7 +95,9 @@ $WIM_HOME/
                                "busy-mesh" before a wake, and "idle <n>" when the turn it started
                                completes or a wake is given back (a turn that may still run keeps
                                "busy-mesh"); or by `wim events` for a local UI (`mesh-turn`):
-                               "busy-mesh" before the UI starts a turn
+                               "busy-mesh" before the UI starts a turn, and "idle <n>" when that
+                               turn could not be started (`mesh-turn-release`), only while the
+                               file still is that very write
       hook-announced.json      the newest item each wake announced, per agent session (`wim hook`,
                                `wim run` and `wim codex panel-wake`), so an unread item is not
                                announced twice; locked writes, an entry unused for 7 days lapses.

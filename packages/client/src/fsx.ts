@@ -102,9 +102,10 @@ export async function inDir<T>(path: string, create: () => Promise<T>): Promise<
 
 /**
  * Writes a file atomically: a temp file in the same directory, flushed to disk, then renamed
- * over the target, so a reader sees the old or the new content and never half of it.
+ * over the target, so a reader sees the old or the new content and never half of it. `placing`
+ * is given the temp file just before the rename (writeId).
  */
-export async function writeAtomic(path: string, data: string | Uint8Array, env: FsEnv = realFsEnv, mode = 0o600): Promise<void> {
+export async function writeAtomic(path: string, data: string | Uint8Array, env: FsEnv = realFsEnv, mode = 0o600, placing?: (tmp: string) => Promise<void>): Promise<void> {
   const tmp = `${path}.${env.pid}.${b64u.encode(randomBytes(6))}.tmp`;
   const handle = await inDir(path, () => fs.open(tmp, "wx", mode));
   try {
@@ -114,9 +115,24 @@ export async function writeAtomic(path: string, data: string | Uint8Array, env: 
     await handle.close();
   }
   try {
+    await placing?.(tmp);
     await whileBusy(() => fsOps.rename(tmp, path), env.platform);
   } catch (error) {
     await fs.rm(tmp, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Which write a file holds: an identity that a rename keeps and that every later writeAtomic, or
+ * write in place, changes. Undefined when there is no such file.
+ */
+export async function writeId(path: string): Promise<string | undefined> {
+  try {
+    const st = await fs.stat(path, { bigint: true });
+    return `${st.ino}-${st.mtimeNs}`;
+  } catch (error) {
+    if (code(error) === "ENOENT") return undefined;
     throw error;
   }
 }
