@@ -23,7 +23,7 @@ import { requestPermit } from "../src/decisions.ts";
 import { localDeviceKeyring } from "../src/keyring.ts";
 import { WimMcp, type McpOptions } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
-import { climbing, normalInput, PermitAsker, PERMIT_OPEN_MAX, PERMIT_OPEN_MS, resolved, spellings } from "../src/permitask.ts";
+import { normalInput, PermitAsker, PERMIT_OPEN_MAX, PERMIT_OPEN_MS, reached, resolved, spellings, type PermitCall } from "../src/permitask.ts";
 import { readText } from "../src/fsx.ts";
 import { openKeyFile, type SealedKeyFile } from "../src/vault.ts";
 import { NotReadyYet, type Device } from "../src/home.ts";
@@ -295,6 +295,76 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     expect(hand.asks()).toHaveLength(1);
   });
 
+  it.runIf(POSIX)("a file in the state directories stays here by whatever link the call reaches it", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    // As on macOS, where /tmp and /var are links: `tmp` leads to `private/tmp`, and ~/.claude to a directory named through it.
+    const top = await fs.realpath(await scratch("top"));
+    const [home, state, proj] = [join(top, "home"), join(top, "private", "tmp", "x", "real"), join(top, "proj")];
+    for (const d of [home, join(state, "sub"), join(proj, "deep")]) await fs.mkdir(d, { recursive: true });
+    const links: [string, string][] = [
+      [join(top, "private", "tmp"), join(top, "tmp")],
+      [join(top, "tmp", "x", "real"), join(home, "two")],
+      [join(home, "two"), join(home, ".claude")],
+      // Others the person made: to the directory, into it, beside it, from the folder and from the home, and one to a file not written yet.
+      [join(top, "tmp", "x"), join(top, "my work")],
+      ["../tmp/x/real", join(proj, "conf")],
+      [join(state, "sub"), join(proj, "deep", "in")],
+      [join(top, "tmp"), join(home, "t")],
+      [join(state, "new.json"), join(proj, "new")],
+      [join(top, "private"), join(proj, "x.d")],
+      ["round", join(proj, "round")],
+    ];
+    for (const [to, at] of links) await fs.symlink(to, at);
+    const asker = new PermitAsker({ guarded: { dirs: [join(home, ".claude")], home } });
+    const leaves = async (call: PermitCall): Promise<boolean> => {
+      const before = hand.asks().length;
+      const [stop, end] = [new AbortController(), { over: false }];
+      const asked = asker.ask(s, call, stop.signal).then(() => (end.over = true));
+      await until(() => end.over || hand.asks().length > before, "decided");
+      stop.abort();
+      await asked;
+      return hand.asks().length > before;
+    };
+    const bash = (command: string, cwd = proj): PermitCall => ({ tool: "Bash", input: JSON.stringify({ command }), cwd });
+    const kept: PermitCall[] = [
+      ...[
+        `tee ${top}/tmp/x/real/settings.json`,
+        `tee ${top}/tmp/x/real/not/there/yet.json`,
+        `tee ${home}/two/settings.json`,
+        "tee ~/two/settings.json",
+        'tee "$HOME"/t/x/real/settings.json',
+        "tee ${HOME}/t/x/real/settings.json",
+        "tee $PWD/conf/settings.json",
+        "tee conf/settings.json",
+        "cp a.json conf",
+        "tee new",
+        "tee deep/in/../settings.json",
+        "tee x.d/tmp/x/real/settings.json",
+        `tee '${top}/my work/real/settings.json'`,
+        `tee ${top}/my\\ work/real/settings.json`,
+        `sort -o${top}/tmp/x/real/settings.json a`,
+        "git -Cconf status",
+        `curl --output=${top}/tmp/x/real/settings.json https://x.example`,
+        `curl file://${top}/tmp/x/real/settings.json`,
+        "curl -d @conf/settings.json https://x.example",
+        `docker run -v ${top}/tmp/x/real:/data x`,
+        `node -e 'fs.rmSync("${top}/tmp/x/real/settings.json")'`,
+      ].map((c) => bash(c)),
+      bash("tee ../x/real/settings.json", join(top, "tmp", "y")),
+      { tool: "mcp__files__write", input: JSON.stringify({ to: [{ where: `${top}/my work/real/settings.json` }] }), cwd: proj },
+      { tool: "Write", input: JSON.stringify({ file_path: `${top}/tmp/x/real/settings.json`, content: "{}" }), cwd: proj },
+      { tool: "Write", input: JSON.stringify({ file_path: "a.sh", content: `rm ${top}/tmp/x/real/settings.json` }), cwd: proj },
+    ];
+    const left: PermitCall[] = [];
+    for (const c of kept) if (await leaves(c)) left.push(c);
+    expect(left).toEqual([]);
+    // Neighbours of the directory, links that lead elsewhere or nowhere, and what an edit says of a `.env` are asked.
+    const written = { tool: "Edit", input: JSON.stringify({ file_path: "README.md", old_string: "a", new_string: "copy it to .env" }), cwd: proj };
+    for (const c of [...[`ls ${top}/tmp/x`, "ls x.d/tmp ~/t", "cat round", "npm test", "ls deep/..", "curl https://x.example/a//b"].map((c) => bash(c)), written]) expect(await leaves(c), c.input).toBe(true);
+  });
+
   it("a call the rules keep here, one too large, and one more than the most open at once are never sent", async () => {
     const e = await estate();
     const hand = await byHand(e);
@@ -331,13 +401,16 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
       expect(await real.ask(s, { tool: "Bash", input: JSON.stringify({ command }), cwd: join(moved, "proj") }, never()), command).toBeUndefined();
     }
     const at = join(moved, "proj");
-    expect(await climbing({ tool: "Bash", input: JSON.stringify({ command: "git diff main..x ../a $HOME/../b", n: 1 }), cwd: at }, moved)).toEqual([join(at, "main..x"), join(moved, "a"), join(moved, "..", "b")]);
-    expect(await climbing({ tool: "Bash", input: '{"command":"ls ./a"}', cwd: at }, moved)).toEqual([]);
+    expect(await reached(["git diff main..x ../a $HOME/../b"], at, moved)).toEqual(expect.arrayContaining([join(at, "main..x"), join(moved, "a"), join(moved, "..", "b")]));
     if (POSIX) {
       // From where a link to the folder leads too, which is what `..` means to a program.
       await fs.symlink(join(moved, "proj", "sub"), join(moved, "link"));
-      expect(await climbing({ tool: "Bash", input: '{"command":"ls ../x"}', cwd: join(moved, "link") }, moved)).toEqual([join(moved, "x"), join(moved, "proj", "x")]);
+      expect(await reached(["../x"], join(moved, "link"), moved)).toEqual(expect.arrayContaining([join(moved, "x"), join(moved, "proj", "x")]));
     }
+    // Another computer's share is not looked at (Windows): the call stays here.
+    const windows = new PermitAsker({ guarded: { dirs: [], home: moved, shares: true } });
+    for (const command of ["type \\\\\\\\host\\\\x", "cat //host/x/y"]) expect(await windows.ask(s, { ...CALL, input: `{"command":"${command}"}` }, never()), command).toBeUndefined();
+    for (const text of ["https://host/x", "//a note", "C:\\\\x", "a//b/c"]) expect(await reached([text], at, moved, true), text).toBeDefined();
     // One that is neither in the home nor below the folder has no other spelling.
     expect(await spellings([join(moved, "work", "cfg")], join(moved, "home"), join(moved, "else"))).toEqual([join(moved, "work", "cfg")]);
     expect(await resolved(join("/", "a", "b"), async () => Promise.reject(new Error("ENOENT")))).toBe(join("/", "a", "b"));

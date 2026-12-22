@@ -2346,10 +2346,17 @@ that does the same) is asked like any other, and the person has to read it.
   touches an environment file (`.env*`). The patterns know common tokens, headers, password options
   and webhook addresses; they can miss one.
 - One that names Claude Code's settings, worldinmotion's state or commands, a permission bypass,
-  a credential store, a shell or session start file, or Git's settings or hooks, also through a
-  link, and anything under the directories `CLAUDE_CONFIG_DIR` and `WIM_HOME` really name, by a
-  relative path (`../`) from the folder or the home too; that asks to leave the sandbox; or that
-  removes the root, a top-level directory or a home.
+  a credential store, a shell or session start file, or Git's settings or hooks, and anything under
+  the directories `CLAUDE_CONFIG_DIR` and `WIM_HOME` really name; that asks to leave the sandbox; or
+  that removes the root, a top-level directory or a home.
+
+The asking client also looks where the paths in a call lead: it takes every word that could be one,
+from the folder the call runs in or the home, and follows its links (the longest part that exists,
+for a file not written yet). So another way to a guarded directory, such as `/tmp` and `/private/tmp`
+on macOS, is refused as the directory is. It still reads text and not what a shell makes of it: it
+does not expand a variable other than the home and `$PWD`, a pattern or a substitution, does not follow
+a `cd`, and cannot know a link made between the check and the run. On Windows it does not look at a
+path on another computer's share, which would sign in there: such a call stays local.
 
 A remote answer can only allow that one call or deny it. It cannot change the input, add a rule,
 change the mode or carry text to the model.

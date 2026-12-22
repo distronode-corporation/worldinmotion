@@ -181,32 +181,35 @@ function removesTooMuch(command: string): boolean {
   });
 }
 
+/** Whether a tool runs what its input says: a shell's or an MCP server's. */
+export const runs = (tool: string): boolean => mcpTool(tool) !== undefined || tool === "Bash" || tool === "PowerShell";
+
 /**
- * Why a call is not put to another device, or undefined when it may be. `paths`: where the call's
- * paths lead once resolved through links, and `roots`: each spelling of the directories its Claude
- * Code and its worldinmotion really keep their state in (permitask.ts); only the asking device knows
- * either.
+ * Why a call is not put to another device, or undefined when it may be. Only the asking device knows
+ * the rest (permitask.ts). `paths`: where the call's paths lead once resolved through links.
+ * `roots`: each spelling of the directories its Claude Code and its worldinmotion really keep their
+ * state in. `spoken`: where paths lead that only stand in text the call writes or looks for.
  */
-export function permitRefusal(call: { tool: string; input: string; cwd: string }, paths: readonly string[] = [], roots: readonly string[] = []): string | undefined {
+export function permitRefusal(call: { tool: string; input: string; cwd: string }, paths: readonly string[] = [], roots: readonly string[] = [], spoken: readonly string[] = []): string | undefined {
   const mcp = mcpTool(call.tool);
   if (mcp === undefined && !PERMIT_TOOLS.has(call.tool)) return `${call.tool} is not a tool another device is asked about`;
   if (mcp !== undefined && /worldinmotion|(?:^|_)wim(?:_|$)/i.test(mcp.server)) return "it is one of worldinmotion's own tools";
   const parts = [...strings(JSON.parse(call.input)), { name: "", text: call.cwd }];
   if (parts.some((p) => /\p{Surrogate}/u.test(p.text) || sanitizeForDisplay(p.text) !== p.text)) return "it holds hidden or control characters";
   if (holdsSecret(parts)) return "it looks like it holds a secret";
-  const runs = mcp !== undefined || call.tool === "Bash" || call.tool === "PowerShell";
-  if (runs && parts.some((p) => p.name === "" && p.text.toLowerCase() === "dangerouslydisablesandbox")) return "it asks to leave the sandbox";
+  const run = runs(call.tool);
+  if (run && parts.some((p) => p.name === "" && p.text.toLowerCase() === "dangerouslydisablesandbox")) return "it asks to leave the sandbox";
   // What an edit writes may well speak of a `.env`; what a command or a path names is one.
-  if ([...parts.filter((p) => runs || /path$/.test(p.name)).map((p) => p.text), ...paths].some((t) => ENV_FILE.test(plain(t)))) return "it touches an environment file, which may hold secrets";
-  for (const text of [...parts.map((p) => p.text), ...paths]) {
+  if ([...parts.filter((p) => run || /path$/.test(p.name)).map((p) => p.text), ...paths].some((t) => ENV_FILE.test(plain(t)))) return "it touches an environment file, which may hold secrets";
+  for (const text of [...parts.map((p) => p.text), ...paths, ...spoken]) {
     // Once as written, once without the quotes and backslashes a shell drops.
     for (const t of [plain(text), text.replace(/["'\\]/g, "").toLowerCase()]) {
       if (names(t, roots)) return "it touches the directory Claude Code or worldinmotion keeps its state in";
-      const guard = GUARDS.find((g) => g.re.test(t)) ?? (runs ? COMMANDS.map(([what, re]) => ({ what, re })).find((c) => c.re.test(t)) : undefined);
+      const guard = GUARDS.find((g) => g.re.test(t)) ?? (run ? COMMANDS.map(([what, re]) => ({ what, re })).find((c) => c.re.test(t)) : undefined);
       if (guard !== undefined) return `it touches ${guard.what}`;
-      if (runs && gitConfig(t)) return "it touches Git's settings or hooks";
+      if (run && gitConfig(t)) return "it touches Git's settings or hooks";
     }
-    if (runs && removesTooMuch(text)) return "it removes a whole directory tree at the top of a disk or a home";
+    if (run && removesTooMuch(text)) return "it removes a whole directory tree at the top of a disk or a home";
   }
   return undefined;
 }

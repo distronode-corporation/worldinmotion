@@ -81,11 +81,13 @@ Calls that match these patterns are not sent, so only the local prompt shows:
 - a call too long to show whole, or with hidden characters;
 - one that looks like it holds a password, key or token, or that touches a `.env` file;
 - one that touches Claude Code's settings (also where `CLAUDE_CONFIG_DIR` moved them), `wim` itself,
-  stored credentials, shell start files, or Git's settings and hooks;
+  stored credentials, shell start files, or Git's settings and hooks, also by a path that leads there
+  through a link;
 - one that asks to leave the sandbox, or that removes a disk, a top-level folder or your home.
 
-The patterns catch accidents, not tricks. They can miss a secret or a harmful command, and a script
-can do what its command line does not say. So read what you approve.
+The patterns catch accidents, not tricks. They read the text of a command, which can be spelled in
+more ways than any check knows (a variable, a `*`, a `cd` first). They can miss a secret or a harmful
+command, and a script can do what its command line does not say. So read what you approve.
 
 ## Who can click
 
