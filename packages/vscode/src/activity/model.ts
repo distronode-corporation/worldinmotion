@@ -7,7 +7,7 @@
 // each is checked against the store before it does anything.
 
 import { ADDRESS_RE, clock, isTarget } from "../display.ts";
-import { edges, groups, timeline, type Store, type TimelineRow } from "../state.ts";
+import { edges, groups, presenceOf, timeline, type Store, type TimelineRow } from "../state.ts";
 import { layout, type GraphLayout } from "./graph.ts";
 
 export const WINDOWS = [5, 15, 60] as const;
@@ -34,7 +34,8 @@ export function buildState(store: Store, now: number, windowMinutes: WindowMinut
   const status = (address: string): string => {
     if (address.startsWith("#")) return "room";
     if (store.pause(address, now) !== undefined) return "paused";
-    return store.sessions.get(address)?.status ?? "offline";
+    const s = store.sessions.get(address);
+    return s === undefined ? "offline" : presenceOf(s);
   };
   return {
     type: "state",

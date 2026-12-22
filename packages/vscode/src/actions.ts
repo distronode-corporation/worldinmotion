@@ -17,7 +17,7 @@ import * as vscode from "vscode";
 import { NAME_RE, noIcons, notice, oneLine, stamp, visible } from "./display.ts";
 import { ciKeptLine, ciList, ciPreview, type AdmittedOther, type CiList, type DeviceRef, type DeviceRow, type HeldRow, type JoinedDevice, type JoinRow } from "./protocol.ts";
 import { RequestError } from "./process.ts";
-import { heldKey, heldSetKey, type HeldSet, type Store } from "./state.ts";
+import { heldKey, heldSetKey, presenceOf, type HeldSet, type Store } from "./state.ts";
 import { showThread, type Requester } from "./thread.ts";
 import { POLICY_LABEL, setCount, setSpan, type Nodes } from "./tree.ts";
 
@@ -571,7 +571,7 @@ export const FORGET_LOCAL =
 export async function forgetSession(d: Deps, arg: unknown): Promise<void> {
   const node = d.nodes.ours(arg, "session");
   const row = node === undefined ? undefined : d.store.sessions.get(node.address);
-  if (row === undefined || row.status !== "offline" || row.address === d.store.self) return;
+  if (row === undefined || presenceOf(row) !== "offline" || row.address === d.store.self) return;
   const choice = await vscode.window.showWarningMessage(
     `Forget the session "${visible(row.address)}" on this device?`,
     { modal: true, detail: `It is hidden while it stays offline, and listed again if it comes back online. ${FORGET_LOCAL} Bring Back Forgotten Sessions... lists it again.` },

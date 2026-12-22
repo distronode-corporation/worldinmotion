@@ -44,6 +44,7 @@ body {
 .graph .node:focus rect { stroke-width: 2; }
 .graph .node-offline rect { stroke: var(--vscode-disabledForeground); }
 .graph .node-busy rect { stroke: var(--vscode-charts-yellow); }
+.graph .node-standby rect { stroke: var(--vscode-charts-blue); stroke-dasharray: 6 2; }
 .graph .node-paused rect { stroke: var(--vscode-list-warningForeground); stroke-dasharray: 4 2; }
 .graph .node-room rect { stroke-dasharray: 2 2; }
 .graph .edge { fill: none; stroke: var(--vscode-charts-blue); opacity: 0.8; }
