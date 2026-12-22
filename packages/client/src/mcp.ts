@@ -544,7 +544,7 @@ export class WimMcp {
       token: this.token,
       held: s.files.heldDir,
       dismiss: s.files.dismissDir,
-      ...(s.sendsReads ? { read: s.files.readDir } : {}),
+      read: s.files.readDir,
       ...(s.signed ? { decide: "signer" } : {}),
     };
   }

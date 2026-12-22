@@ -431,8 +431,10 @@ message's text was put in front of its agent: a `read` receipt (SPEC section 7),
 `delivered`, once per message. That reveals when the agent looked. `"read_receipts": false` in
 `mesh.json` stops this device's sessions sending any; to senders it then looks like an older
 client. The Claude Code plugin tells the client which items it handed into a turn with an empty
-`<id>.read` file in the session's `read` directory (named in the link the client hands it, and
-absent when read receipts are off); the `inbox` and `wait` tools count as reads themselves.
+`<id>.read` file in the session's `read` directory (named in the link the client hands it); the
+`inbox` and `wait` tools count as reads themselves. The mark also says that a relayed item or a
+quiet notice was shown, so `inbox` does not return it a second time, whether or not the device
+sends receipts.
 
 ## Forgetting a session or a device
 

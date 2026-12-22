@@ -672,8 +672,10 @@ export class MeshSession extends EventEmitter {
   private stopped = false;
   private derivedUntil = 0;
   private sweeping: Promise<void> = Promise.resolve();
-  /** Relayed items an agent read through `inbox`, so they are not kept for later. */
+  /** Relayed items and quiet notices an agent read, through `inbox` or in a turn, so they are not kept for later. */
   private readonly readRelayed = new Set<string>();
+  /** The ones the plugin showed the agent that may still be in the box: removed at the next sweep that can. */
+  private shownRelayed: readonly string[] = [];
   /** The link whose relay listed `read` in its `ready` (SPEC section 8): read receipts go only there. */
   private readLink: Link | undefined;
   /** The link whose relay listed `blobSize`: an upload says its whole size only there. */
@@ -1636,15 +1638,18 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * The plugin marks every item it hands into a turn; only a direct one this session holds (its
-   * `delivered` sent, or its file still in the spool, whether or not the cursor has passed it) is
-   * kept, so a stream of room or `*` items, or marks for ids it never had, cannot push a direct
-   * one out of the bounded wait.
+   * The plugin marks every item it hands into a turn. A relayed or quiet one this session holds, in
+   * the spool or already in the box, is read: `inbox` does not return it again (#375). A direct one
+   * (its `delivered` sent, or its file still in the spool, whether or not the cursor has passed it)
+   * gets a read receipt. Marks for anything else are dropped, so a stream of room or `*` items, or
+   * marks for ids it never had, cannot push a direct one out of the bounded wait.
    */
-  private async directOnly(ids: readonly string[]): Promise<string[]> {
-    const unknown = ids.filter((id) => !this.readable.has(id));
-    const spooled = unknown.length === 0 ? new Set<string>() : new Set((await this.spool.onDisk()).filter((i) => i.direct === true).map((i) => i.id));
-    return ids.filter((id) => this.readable.has(id) || spooled.has(id));
+  private async noteShown(ids: readonly string[]): Promise<void> {
+    const spooled = await this.spool.onDisk();
+    const shown = [...spooled, ...(await this.spool.relayed())].filter((i) => keptInBox(i) && ids.includes(i.id)).map((i) => i.id);
+    for (const id of shown) this.readRelayed.add(id);
+    this.shownRelayed = [...this.shownRelayed, ...shown];
+    this.readByAgent(ids.filter((id) => this.readable.has(id) || spooled.some((i) => i.id === id && i.direct === true)));
   }
 
   /**
@@ -2545,16 +2550,18 @@ export class MeshSession extends EventEmitter {
   /** One sweep at a time: two at once could both copy a relayed item to its box, one after a dismiss. */
   private sweep(): Promise<void> {
     const run = this.sweeping.then(async () => {
+      // The plugin's marks for items it handed into a turn, taken even when reads are off. Inside
+      // the sweep, so no other sweep moves an item between the spool and `readable` or the box
+      // meanwhile, and before the box is written: one the agent was shown is not kept for `inbox` too.
+      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m) => m.id);
+      if (reads.length > 0) await this.noteShown(reads);
       // Notices are the client's own, and CI notices (no device) get no receipt. A direct item
       // whose `delivered` went may get a `read` after it, once its agent is shown it.
       for (const item of await this.spool.sweep(this.readRelayed)) {
         if (item.kind === "notice" || item.device === "") continue;
         if (this.receipt(item.id, "delivered") && item.direct === true) remember(this.readable, item.id);
       }
-      // The plugin's marks for items it handed into a turn, taken even when reads are off. Inside
-      // the sweep, so no other sweep moves an item between the spool and `readable` meanwhile.
-      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m) => m.id);
-      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
+      if (this.shownRelayed.length > 0) this.shownRelayed = (await this.spool.dismissRelayed(this.shownRelayed)).left;
       this.flushReads();
     });
     this.sweeping = run.catch(() => undefined);

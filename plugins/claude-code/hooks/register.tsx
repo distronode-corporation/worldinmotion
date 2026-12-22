@@ -849,9 +849,9 @@ async function handOver($: EngineInterface, name: string): Promise<void> {
 /**
  * Tells the client that these items' text is now in front of the model (the engine took the
  * submit, or accepted the appended row): a `<id>.read` mark each, in the directory the client
- * named, which it turns into read receipts (SPEC section 7). Nothing when it named none (an older
- * client, or read receipts off on this device). A mark that cannot be written is logged only:
- * a read receipt is advisory.
+ * named, which it turns into read receipts (SPEC section 7) and, for a relayed or quiet item, into
+ * one `inbox` does not return again. Nothing when it named none (an older client). A mark that
+ * cannot be written is logged only: the worst is that such an item comes once more.
  */
 async function markRead($: EngineInterface, ids: readonly string[]): Promise<void> {
   const dir = (await read($, link))?.read
