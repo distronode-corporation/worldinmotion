@@ -49,7 +49,7 @@ export const everyText = (every: number): string => `about every ${Math.round(ev
 export const standbyNote = (to: string, every: number): string => `${to} is not connected now but checks in ${everyText(every)}: it takes the message at its next check.`;
 
 /** What the check-in file holds: the card's `poll`, when it was written, and the process that checks in. */
-type PollFile = { v: 1; every: number; busy?: true; at: number; pid: number };
+export type PollFile = { v: 1; every: number; busy?: true; at: number; pid: number };
 
 /**
  * Records that this process checks in for the session: every command that opens the session
@@ -60,14 +60,14 @@ export async function writePoll(files: SessionFiles, poll: Poll, now: number, en
   await writeJson(files.pollPath, { v: 1, ...poll, at: now, pid: env.pid } satisfies PollFile, env);
 }
 
-async function pollFile(files: SessionFiles): Promise<PollFile | undefined> {
+/** The check-in file, or undefined when there is none or it is damaged. */
+export async function pollFile(files: SessionFiles): Promise<PollFile | undefined> {
   const f = (await readJson(files.pollPath).catch(() => undefined)) as Partial<PollFile> | null | undefined;
   return f?.v === 1 && Number.isSafeInteger(f.every) && f.every! > 0 && Number.isSafeInteger(f.at) && Number.isSafeInteger(f.pid) ? (f as PollFile) : undefined;
 }
 
 /** The `poll` for the session's card, or undefined once nothing has checked in for INTERVALS. */
-export async function readPoll(files: SessionFiles, now: number): Promise<Poll | undefined> {
-  const f = await pollFile(files);
+export function pollNow(f: PollFile | undefined, now: number): Poll | undefined {
   if (f === undefined || Math.abs(now - f.at) > INTERVALS * clampEvery(f.every)) return undefined;
   return { every: f.every, ...(f.busy === true ? { busy: true } : {}) };
 }

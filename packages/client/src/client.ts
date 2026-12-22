@@ -87,7 +87,7 @@ import { PeerPrekeys, PrekeyStore } from "./prekeys.ts";
 import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
 import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
-import { checkIn, readPoll, writePoll, type CheckIn } from "./standby.ts";
+import { checkIn, pollFile, pollNow, writePoll, type CheckIn, type PollFile } from "./standby.ts";
 import { NeedsSigner } from "./keyring.ts";
 import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
 import { Invites, PendingJoins, screenJoin } from "./joins.ts";
@@ -634,6 +634,8 @@ export class MeshSession extends EventEmitter {
   private readonly polls = new Map<string, Poll>();
   /** By address, the relay's `since` of a peer row and when that was by this device's clock (rowsFrom). */
   private changed = new Map<string, { since: number; at: number }>();
+  /** The session's check-in file as it was when this process opened the session. */
+  private checking: PollFile | undefined;
   /** This session's own card as the relay stores it, read back after `ready` (keptCard). */
   private echoed: { link: Link | undefined; card: Card; pk: string | undefined; keyed: Set<string> } | undefined;
   private readonly seen: SeenStore;
@@ -900,6 +902,7 @@ export class MeshSession extends EventEmitter {
     if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
     const session = new MeshSession(o, files, state);
     session.takenOver = claimed !== undefined;
+    session.checking = await pollFile(files);
     session.made = made;
     // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
     session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
@@ -2843,7 +2846,7 @@ export class MeshSession extends EventEmitter {
    */
   private async sendCard(link: Link, forced: boolean): Promise<void> {
     const shared = this.config.share_cards;
-    const poll = shared !== false ? await readPoll(this.files, this.now()) : undefined;
+    const poll = shared !== false ? pollNow(this.checking, this.now()) : undefined;
     const force = forced && !(poll !== undefined && (await this.keptCard(link)));
     const pk = this.prekeys.current()?.id;
     const before = { pk: this.cardPk, keyed: this.cardKeyed };
@@ -3630,10 +3633,15 @@ export class MeshSession extends EventEmitter {
       if (e === undefined) return r;
       return { to: r.to, status: "held", relay: r.status as "routed" | "queued", breaker: breakerOf(e) };
     });
-    await this.cardsOpened;
+    const queued = results.filter((r) => r.status === "queued").map((r) => r.to);
+    return queued.length === 0 ? { ...outcome, results } : this.cardsOpened.then(() => ({ ...outcome, results, ...this.standbyOf(queued) }));
+  }
+
+  /** The `standby` field of a send: those of these queued recipients that check in, once the cards that came are read. */
+  private standbyOf(queued: readonly string[]): { standby?: Standby[] } {
     const rows = new Map(this.knownPeers().map((p) => [p.address, p.checkIn]));
-    const standby = results.flatMap((r) => (r.status === "queued" && rows.get(r.to) !== undefined ? [{ to: r.to, every: rows.get(r.to)!.every }] : []));
-    return { ...outcome, results, ...(standby.length === 0 ? {} : { standby }) };
+    const standby = queued.flatMap((to) => (rows.get(to) === undefined ? [] : [{ to, every: rows.get(to)!.every }]));
+    return standby.length === 0 ? {} : { standby };
   }
 
   /**

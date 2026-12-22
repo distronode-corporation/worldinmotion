@@ -18,7 +18,7 @@ import { MeshFiles } from "../src/mesh.ts";
 import { probeRows, probeTargets } from "../src/ping.ts";
 import { peerLine } from "../src/render.ts";
 import { listSessions, SessionFiles } from "../src/session.ts";
-import { checkIn, checkingIn, EVERY_MAX_MS, EVERY_MIN_MS, everyText, INTERVALS, presenceOf, readPoll, writePoll } from "../src/standby.ts";
+import { checkIn, checkingIn, EVERY_MAX_MS, EVERY_MIN_MS, everyText, INTERVALS, pollFile, pollNow, presenceOf, writePoll } from "../src/standby.ts";
 import { cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
@@ -96,14 +96,14 @@ describe("the check-in file", () => {
 
   it("gives every command that opens the session the same words, until nothing has checked in for three intervals", async () => {
     const f = await files();
-    expect(await readPoll(f, T)).toBeUndefined();
+    expect(pollNow(await pollFile(f), T)).toBeUndefined();
     await writePoll(f, { every: EVERY, busy: true }, T, FS);
-    expect(await readPoll(f, T + INTERVALS * EVERY)).toEqual({ every: EVERY, busy: true });
-    expect(await readPoll(f, T + INTERVALS * EVERY + 1)).toBeUndefined();
+    expect(pollNow(await pollFile(f), T + INTERVALS * EVERY)).toEqual({ every: EVERY, busy: true });
+    expect(pollNow(await pollFile(f), T + INTERVALS * EVERY + 1)).toBeUndefined();
     // Written before the clock was set back.
-    expect(await readPoll(f, T - HOUR)).toBeUndefined();
+    expect(pollNow(await pollFile(f), T - HOUR)).toBeUndefined();
     await writePoll(f, { every: EVERY }, T, FS);
-    expect(await readPoll(f, T)).toEqual({ every: EVERY });
+    expect(pollNow(await pollFile(f), T)).toEqual({ every: EVERY });
   });
 
   it("reads a damaged file as none", async () => {
@@ -111,11 +111,11 @@ describe("the check-in file", () => {
     const good = { v: 1, every: EVERY, at: T, pid: FS.pid };
     for (const bad of ["{", "null", "[]", JSON.stringify({ ...good, v: 2 }), JSON.stringify({ ...good, every: 0 }), JSON.stringify({ ...good, every: 1.5 }), JSON.stringify({ ...good, at: "x" }), JSON.stringify({ ...good, pid: "x" })]) {
       await fs.writeFile(f.pollPath, bad);
-      expect(await readPoll(f, T), bad).toBeUndefined();
+      expect(pollNow(await pollFile(f), T), bad).toBeUndefined();
       expect(await checkingIn(f, FS), bad).toBe(false);
     }
     await fs.writeFile(f.pollPath, JSON.stringify(good));
-    expect(await readPoll(f, T)).toEqual({ every: EVERY });
+    expect(pollNow(await pollFile(f), T)).toEqual({ every: EVERY });
   });
 
   it("says a check runs now only while the process that wrote it holds the session", async () => {

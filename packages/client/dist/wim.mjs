@@ -106905,8 +106905,7 @@ async function pollFile(files) {
   const f7 = await readJson(files.pollPath).catch(() => void 0);
   return f7?.v === 1 && Number.isSafeInteger(f7.every) && f7.every > 0 && Number.isSafeInteger(f7.at) && Number.isSafeInteger(f7.pid) ? f7 : void 0;
 }
-async function readPoll(files, now) {
-  const f7 = await pollFile(files);
+function pollNow(f7, now) {
   if (f7 === void 0 || Math.abs(now - f7.at) > INTERVALS * clampEvery(f7.every)) return void 0;
   return { every: f7.every, ...f7.busy === true ? { busy: true } : {} };
 }
@@ -109667,6 +109666,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   polls = /* @__PURE__ */ new Map();
   /** By address, the relay's `since` of a peer row and when that was by this device's clock (rowsFrom). */
   changed = /* @__PURE__ */ new Map();
+  /** The session's check-in file as it was when this process opened the session. */
+  checking;
   /** This session's own card as the relay stores it, read back after `ready` (keptCard). */
   echoed;
   seen;
@@ -109921,6 +109922,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (o3.sessionKey !== void 0) await keys.remember(o3.sessionKey, state2.sid, state2.resume);
     const session = new _MeshSession(o3, files, state2);
     session.takenOver = claimed !== void 0;
+    session.checking = await pollFile(files);
     session.made = made;
     session.projectTaken = project?.state !== void 0 && project.renamedFrom === void 0;
     session.resumedFrom = project?.renamedFrom;
@@ -111555,7 +111557,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async sendCard(link3, forced) {
     const shared = this.config.share_cards;
-    const poll = shared !== false ? await readPoll(this.files, this.now()) : void 0;
+    const poll = shared !== false ? pollNow(this.checking, this.now()) : void 0;
     const force = forced && !(poll !== void 0 && await this.keptCard(link3));
     const pk = this.prekeys.current()?.id;
     const before = { pk: this.cardPk, keyed: this.cardKeyed };
@@ -112238,10 +112240,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
       if (e6 === void 0) return r6;
       return { to: r6.to, status: "held", relay: r6.status, breaker: breakerOf(e6) };
     });
-    await this.cardsOpened;
+    const queued = results.filter((r6) => r6.status === "queued").map((r6) => r6.to);
+    return queued.length === 0 ? { ...outcome, results } : this.cardsOpened.then(() => ({ ...outcome, results, ...this.standbyOf(queued) }));
+  }
+  /** The `standby` field of a send: those of these queued recipients that check in, once the cards that came are read. */
+  standbyOf(queued) {
     const rows = new Map(this.knownPeers().map((p4) => [p4.address, p4.checkIn]));
-    const standby = results.flatMap((r6) => r6.status === "queued" && rows.get(r6.to) !== void 0 ? [{ to: r6.to, every: rows.get(r6.to).every }] : []);
-    return { ...outcome, results, ...standby.length === 0 ? {} : { standby } };
+    const standby = queued.flatMap((to) => rows.get(to) === void 0 ? [] : [{ to, every: rows.get(to).every }]);
+    return standby.length === 0 ? {} : { standby };
   }
   /**
    * Seals one frame, puts it on the wire and waits for the relay's `sent`. `local` holds the
