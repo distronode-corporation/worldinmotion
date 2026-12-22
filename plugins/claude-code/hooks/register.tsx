@@ -161,7 +161,11 @@ let isPresenceStalled = false
 // have put one to their other device too (hooks.json, `wim approvals`): a yes here tells the hook
 // nothing, so the client hears it from `tellDecided`. A reload forgets them, and the request there
 // then ends by its time limit.
-const asked = new Map<string, AskedCall>()
+const asked = new Map<string, Omit<AskedCall, 'cwd'>>()
+
+// The calls whose PermissionRequest hooks run now, as the engine gave them to those hooks: only one
+// of these may be put to the person's other device (isPermitHook).
+const prompts = new Set<AskedCall>()
 
 // Every op only reads: the person's decisions are mark files, written by `writeMark` below, so the
 // model cannot make one even when this plugin's hooks are not loaded.
@@ -1250,6 +1254,18 @@ export const register: Register = on => {
     return done
   })
 
+  // The engine raises this around the hooks of each permission prompt, ours in hooks.json among them.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    if (next.origin.plugin !== 'engine') return next(e)
+    const call = { tool: e.tool_name, input: JSON.stringify(e.tool_input), cwd: e.cwd }
+    prompts.add(call)
+    try {
+      return await next(e)
+    } finally {
+      prompts.delete(call)
+    }
+  }).catch(($, e, next) => next(e))
+
   // Refuses the model the internal tools. `_internal` is the plugin's alone: the
   // model gets no op of it, read-only or not, since every op it needs has a
   // public tool. The mod's own calls ($.mcp.call) are left to the engine, which
@@ -1264,7 +1280,7 @@ export const register: Register = on => {
     }
     // A PermissionRequest hook's call (hooks.json), for a call the person is being asked about now.
     // It decides nothing by itself: the client answers it with the person's signed decision.
-    if (isPermitHook(e, next.origin.plugin, asked.values())) return next(e)
+    if (isPermitHook(e, next.origin.plugin, prompts)) return next(e)
     const name = e.tool.slice(TOOL_PREFIX.length)
     const byPlugin = (e.tool_use_id ?? '').startsWith(PLUGIN_CALL)
     // Another plugin's call carries the prefix too: only ours passes the internal tools' refusal.
@@ -1276,7 +1292,7 @@ export const register: Register = on => {
     // Public tools only from here on, the read-only ones included: the normal permission flow.
     return next(e)
   }).catch(($, e, next) =>
-    e.tool.startsWith(`${TOOL_PREFIX}_`) && !isPermitHook(e, next.origin.plugin, asked.values()) ? { decision: 'deny' } : next(e),
+    e.tool.startsWith(`${TOOL_PREFIX}_`) && !isPermitHook(e, next.origin.plugin, prompts) ? { decision: 'deny' } : next(e),
   )
 
   // The call runs, so it was decided: here, or at the other device (then nothing is open any more).

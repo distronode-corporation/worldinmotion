@@ -725,7 +725,7 @@ test('only the engine may ask for a remote approval: the same call from anything
 
 test('a hook asks for a remote approval only of the very call the person is asked about now', async () => {
   const input = JSON.stringify({ command: 'ls "$&"', timeout: 5, nested: [{ b: 1, a: null }] })
-  const asked = [{ tool: 'Edit', input: '{}' }, { tool: 'Bash', input }]
+  const asked = [{ tool: 'Edit', input: '{}', cwd: '/work' }, { tool: 'Bash', input, cwd: '/work' }]
   const hook = (over: Record<string, unknown> = {}, args: Record<string, unknown> = {}) => ({
     tool: `${TOOL}_internal`,
     input: { op: 'permit', args: { tool: 'Bash', input, cwd: '/work', ...args } } as unknown,
@@ -736,7 +736,7 @@ test('a hook asks for a remote approval only of the very call the person is aske
   // The same call with its keys in another order.
   expect(isPermitHook(hook({}, { input: JSON.stringify({ nested: [{ a: null, b: 1 }], timeout: 5, command: 'ls "$&"' }) }), ORIGIN, asked)).toBe(true)
   // Another plugin's hook has the same origin, but not a call of its own making.
-  for (const args of [{ input: '{"command":"ls"}' }, { tool: 'Write' }, { input: 'not json' }, { input: 7 }, { tool: 'Edit' }]) expect(isPermitHook(hook({}, args), ORIGIN, asked)).toBe(false)
+  for (const args of [{ input: '{"command":"ls"}' }, { tool: 'Write' }, { input: 'not json' }, { input: 7 }, { tool: 'Edit' }, { cwd: '/work/other' }, { cwd: '/work/' }, { cwd: undefined }]) expect(isPermitHook(hook({}, args), ORIGIN, asked)).toBe(false)
   expect(isPermitHook(hook(), ORIGIN, [])).toBe(false)
   // Anything but that hook: the model, a plugin's own call, another op, another tool.
   for (const origin of ['engine', 'worldinmotion', 'hook:PreToolUse', '']) expect(isPermitHook(hook(), origin, asked)).toBe(false)

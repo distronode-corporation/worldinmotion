@@ -10,8 +10,8 @@ const INTERNAL_TOOL = 'mcp__plugin_worldinmotion_worldinmotion___internal'
 /** The engine's own name for any plugin's PermissionRequest hook calling an MCP tool. */
 const PERMIT_HOOK = 'hook:PermissionRequest'
 
-/** A tool call the person is being asked about: its tool, and its input as JSON text. */
-export type AskedCall = { tool: string; input: string }
+/** A tool call the person is being asked about: its tool, its input as JSON text, and the folder it runs in. */
+export type AskedCall = { tool: string; input: string; cwd: string }
 
 /** One spelling of a JSON value, whatever order its keys were written in. */
 function canonical(value: unknown): string {
@@ -34,11 +34,16 @@ function same(a: string, b: string): boolean {
  * Whether a check is of a PermissionRequest hook asking the client about a call the person is
  * asked about right now. The engine gives every plugin's such hook the same origin, so the origin
  * alone would let another plugin show the person at the other device a call of its own making; the
- * call itself has to be one of `asked`.
+ * call itself, folder included, has to be one of `asked`.
+ *
+ * With two calls open at once this cannot tell which of them the hook runs for: the engine names a
+ * hook's call by no id. Another plugin's hook could so have the person shown the one while it is
+ * run for the other. It gains nothing by it: a PermissionRequest hook may answer its own call yes
+ * without asking anybody (docs/approvals.md).
  */
 export function isPermitHook(e: { tool: string; tool_use_id?: string; input?: unknown }, origin: string, asked: Iterable<AskedCall>): boolean {
-  const input = e.input as { op?: unknown; args?: { tool?: unknown; input?: unknown } } | undefined
+  const input = e.input as { op?: unknown; args?: { tool?: unknown; input?: unknown; cwd?: unknown } } | undefined
   if (e.tool !== INTERNAL_TOOL || e.tool_use_id !== undefined || origin !== PERMIT_HOOK || input?.op !== 'permit') return false
-  const { tool, input: text } = input.args ?? {}
-  return typeof text === 'string' && [...asked].some(a => a.tool === tool && same(a.input, text))
+  const { tool, input: text, cwd } = input.args ?? {}
+  return typeof text === 'string' && [...asked].some(a => a.tool === tool && a.cwd === cwd && same(a.input, text))
 }
