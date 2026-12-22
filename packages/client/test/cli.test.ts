@@ -322,7 +322,7 @@ describe("using a mesh", () => {
     expect(await listed()).not.toContain("job@one");
     // A name the person chose, a session key, and a run whose agent cannot be read keep theirs.
     await served({ oneShotAbove }, { WIM_NAME: "chosen" }, "chosen");
-    await served({ oneShotAbove }, { WIM_NAME: "keyed", WIM_SESSION_KEY: "k1" }, "keyed");
+    await served({ oneShotAbove, cwd: "/work/keyed" }, { WIM_SESSION_KEY: "k1" }, "keyed");
     await served({ oneShotAbove: () => Promise.reject(new Error("no ps")) }, {}, "job");
     let peers = await listed();
     for (const name of ["chosen", "keyed", "job"]) expect(peers).toContain(`${name}@one`);
@@ -336,6 +336,86 @@ describe("using a mesh", () => {
     peers = await listed();
     expect(peers).toContain("other@one");
   }, 30_000);
+
+  it("keeps a print-mode run's session that a valid WIM_NAME named, also under another name (#393)", async () => {
+    const { a, b, relay } = await twoHomes();
+    const listed = async (): Promise<string> => {
+      const t = term(b.env["WIM_HOME"]!, relay);
+      expect(await run(t, "peers", "--all")).toBe(0);
+      return t.out.join("\n");
+    };
+    /** A `wim mcp` under a print-mode run, up once `address` is listed; its stdin ends the run. */
+    const started = async (env: Record<string, string>, cwd: string, address: string) => {
+      const stdin = new PassThrough();
+      const t = term(a.env["WIM_HOME"]!, relay, { stdin, stdout: new PassThrough(), cwd, oneShotAbove: async () => true });
+      const serving = main(["mcp"], { ...t.env, ...env }, t.io);
+      await until(async () => (await listed()).includes(address), 5000, `${address} to be listed`);
+      return { stdin, end: async () => (stdin.end(), expect(await serving).toBe(0)) };
+    };
+    // The name was taken, so the relay assigned the next free one.
+    const holder = await started({ WIM_NAME: "chosen" }, "/work/holder", "chosen@one");
+    const second = await started({ WIM_NAME: "chosen" }, "/work/second", "chosen-2@one");
+    await second.end();
+    expect(await listed()).toContain("chosen-2@one");
+    await holder.end();
+    // The agent renamed itself during the run.
+    const renamed = await started({ WIM_NAME: "before" }, "/work/renamed", "before@one");
+    const rpc = (o: object): boolean => renamed.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...o })}\n`);
+    rpc({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+    rpc({ method: "notifications/initialized" });
+    rpc({ id: 2, method: "tools/call", params: { name: "rename", arguments: { name: "after" } } });
+    await until(async () => (await listed()).includes("after@one"), 5000, "the new name");
+    await renamed.end();
+    expect(await listed()).toContain("after@one");
+    // One that is no name chose nothing: the folder named the session, and it ends with the run.
+    const invalid = await started({ WIM_NAME: "Not A Name" }, "/work/plain", "plain@one");
+    await invalid.end();
+    expect(await listed()).not.toContain("plain@one");
+  }, 30_000);
+
+  it("waits for a housekeeping pass under way before it asks whether a session may end, up to a limit (#393)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    /** A session whose housekeeping pass is under way, and held until `go`. */
+    const inPass = async (name: string, last: (s: MeshSession) => Promise<void>) => {
+      const s = await openSession(devices[0]!, mesh, relay, { name, ...BY_HAND });
+      let go!: () => void;
+      const held = new Promise<void>((r) => (go = r));
+      let there = false;
+      (s as unknown as { takeWatchDrops: () => Promise<void> }).takeWatchDrops = async () => ((there = true), await held, await last(s));
+      void s.tick();
+      await until(() => there, 5000, "the pass");
+      return { s, go };
+    };
+    const drop = (s: MeshSession): Promise<void> =>
+      (s as unknown as { deliver: (i: object, m: undefined) => Promise<void> }).deliver({ kind: "watch", from: "night-watch", device: "", id: "01J00000000000000000000000", at: Date.now(), rendered: "DROP" }, undefined);
+    // What the pass takes in keeps the session: a finished run's, and one another session replaces.
+    for (const [name, question] of [["run", (s: MeshSession) => s.doneWithRun()], ["given", (s: MeshSession) => s.holdsNothing()]] as const) {
+      const { s, go } = await inPass(name, drop);
+      const stopping = s.stop({ ended: () => question(s) });
+      await sleep(50);
+      go();
+      await stopping;
+      expect(s.state.ended, name).not.toBe(true);
+      expect((await s.spool.unread()).map((i) => i.rendered)).toEqual(["DROP"]);
+    }
+    // One that takes in nothing does not.
+    const empty = await inPass("empty", async () => undefined);
+    const ending = empty.s.stop({ ended: () => empty.s.doneWithRun() });
+    empty.go();
+    await ending;
+    expect(empty.s.state.ended).toBe(true);
+    // One that does not finish in time holds up no goodbye: the session goes offline, not ended.
+    const slow = await inPass("slow", async () => undefined);
+    let asked = false;
+    const stopping = slow.s.stop({ ended: async () => (asked = true) });
+    await until(async () => (await peer.listPeers()).some((p) => p.address === "slow@one" && p.status === "offline"), 2900, "the session to go offline");
+    slow.go();
+    await stopping;
+    expect([asked, slow.s.state.ended]).toEqual([false, undefined]);
+  }, 20_000);
 
   it("ends a session that holds nothing when it is stopped during its connect, unless the relay has something for it", async () => {
     const relay = new RelayHarness();
@@ -526,7 +606,7 @@ describe("using a mesh", () => {
     relay.dropAll();
     await until(async () => gone.link?.isOpen !== true, 5000, "the connection to go");
     expect(await gone.doneWithRun()).toBe(false);
-  });
+  }, 20_000);
 
   it("takes the agent kind from --kind over WIM_KIND, and refuses a kind that is not a name", async () => {
     const { a, relay } = await twoHomes();

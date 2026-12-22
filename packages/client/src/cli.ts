@@ -2697,10 +2697,10 @@ async function mcp(ctx: Ctx): Promise<number> {
   // relay keeps queueing for its name for 24 hours, as for any offline session, and the resumed
   // conversation takes the session back by its key with what arrived meanwhile. A print-mode run
   // (`claude -p`, `agy -p`) is over for good, so its session ends when nothing waits in it, and
-  // leaves no card behind (#393); one the launcher gave a session key may be taken up again. It
-  // gets a few seconds; the process exits either way.
+  // leaves no card behind (#393); one the launcher gave a session key or a name may be taken up
+  // again, under whatever name it has by now. It gets a few seconds; the process exits either way.
   let timer: NodeJS.Timeout | undefined;
-  const close = async (): Promise<void> => server.close((await oneShot) === true && (key === undefined || key === "") ? { oneShot: { chose: envName } } : {});
+  const close = async (): Promise<void> => server.close({ oneShot: (await oneShot) === true && !isName(envName) && (key === undefined || key === "") });
   await Promise.race([close(), new Promise<void>((resolve) => (timer = setTimeout(resolve, ctx.io.closeMs ?? 3000)))]);
   clearTimeout(timer);
   return 0;

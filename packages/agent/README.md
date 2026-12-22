@@ -149,7 +149,7 @@ worker whose runner cannot change anything (the CLI runners below, or the built-
 Receipts say how far a task sent to the worker's address got: `delivered` when the worker took it,
 `read` when its job started. A task that waits, or that the worker refused, stays at `delivered`. A task
 that the runner itself refuses (a wrong code there, or a CLI in its cooldown) keeps its `read`, and its
-sender gets the refusal as the reply.
+sender gets the refusal as the reply (none for exit 3 with `replies.refused: silent`).
 
 ## The runner contract
 

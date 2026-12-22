@@ -167,8 +167,9 @@ once cannot each take one of a pair.
 
 **A print-mode run's session** (`claude -p`, `agy -p`, `codex exec`) ends with the run instead of
 going offline, so it leaves no card. Only one this run made, while connected, with nothing unread,
-held, boxed, parked or left at the relay, no room and no lease; never one with a session key or the
-name in `WIM_NAME`. It takes in no more messages, writes the ones it has, looks, and only then says goodbye.
+held, boxed, parked or left at the relay, no room and no lease; never one given a session key or a
+valid `WIM_NAME`, whatever its name is by then. It lets a housekeeping pass under way finish (for up
+to 2 seconds), takes in no more messages, writes the ones it has, looks, and only then says goodbye.
 When any of that is in doubt it goes offline as any other session does.
 
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside

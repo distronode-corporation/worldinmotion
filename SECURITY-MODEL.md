@@ -813,7 +813,8 @@ held sender's (or a relayed item a plain `deliver` would hold) are counted witho
   authenticated connection and forwards receipts only from addressees, but a hostile relay can forge
   any of them. They are advisory: "delivered" is not proof that a person read anything, and
   "read" is not either. A `read` says only that the recipient's client put the text in front of
-  its agent; a hostile relay or a modified recipient client can forge one or withhold it. The
+  its agent, or that a headless worker started the job for it, which is not proof that a model saw
+  the text; a hostile relay or a modified recipient client can forge one or withhold it. The
   relay counts room and `*` members as addressees too, so a sending client takes a `read` only
   from an address its own send named and drops one from any other recipient. A sending client
   records a `read` in history and shows it, and never starts a turn or wakes a session for it, so
@@ -860,15 +861,16 @@ file names and card contents are inside the encryption.
 
 **Read receipts are a timing signal.** A `read` receipt (SPEC section 7) tells the sender, and the
 relay that forwards it, when the recipient session's agent was shown a direct message: when its
-`inbox` or `wait` tool returned it, or when the Claude Code plugin handed it into a turn. That can
-reveal when the recipient's agent was working, and how soon it looked. Rooms and `*` never get
-one (a recipient's client sends none for them, and a sending client drops one that claims to be
-for them), and it is sent at most once per message. A message pushed into a session through an
+`inbox` or `wait` tool returned it, or when the Claude Code plugin handed it into a turn. A headless
+worker sends it when it starts the job, which shows when the job started, not that a model saw the
+text. That can reveal when the recipient's agent was working, and how soon it looked. Rooms and `*`
+never get one (a recipient's client sends none for them, and a sending client drops one that claims
+to be for them), and it is sent at most once per message. A message pushed into a session through an
 MCP channel notification produces none either: the client cannot tell whether the host put it in
-front of the model. A device's person can turn them off: `"read_receipts":
-false` in its `mesh.json` stops every session on that device sending any (`delivered` and the
-other receipts still go). To a sender, a device with them off looks like a client that predates
-them, so the absence of a `read` says nothing.
+front of the model. A device's person can turn them off: `"read_receipts": false` in its `mesh.json`
+stops every session on that device sending any (`delivered` and the other receipts still go). To a
+sender, a device with them off looks like a client that predates them, so the absence of a `read`
+says nothing.
 
 On a relay that takes CI senders (SPEC sections 10 and 18), also: each GitHub notice's ID token,
 read once to verify it and never stored, so for that moment every claim it carries (repository,
