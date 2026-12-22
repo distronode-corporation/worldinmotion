@@ -105080,8 +105080,10 @@ async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384, placing) 
     await handle.close();
   }
   try {
-    await placing?.(tmp);
-    await whileBusy(() => fsOps.rename(tmp, path2), env4.platform);
+    await whileBusy(async () => {
+      await placing?.(tmp);
+      await fsOps.rename(tmp, path2);
+    }, env4.platform);
   } catch (error64) {
     await fs.rm(tmp, { force: true });
     throw error64;
