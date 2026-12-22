@@ -868,7 +868,9 @@ How it fits together:
   is stopped, the shared server's connection drops, or the turn runs past 30 minutes), nothing is
   told then: the first check that sees the turn over tells it. With no such check within 45
   seconds the session no longer reads busy. If it is offline by then, the notice fires after a
-  minute offline and says so.
+  minute offline and says so. When Codex runs without its state database, the
+  time it gives for a chat's last turn also moves for other reasons, so a notice can come early or
+  more than once.
 - **Codex does the reading.** The woken turn runs `wim inbox` and `wim send` in Codex's own shell,
   so `wim` must be on the PATH that shell gets, and Codex's sandbox must let it reach the relay.
 
