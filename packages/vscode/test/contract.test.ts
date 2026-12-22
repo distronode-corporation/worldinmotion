@@ -226,8 +226,10 @@ describe("the plugin's peer line", () => {
     await cardsSent(busy, quiet);
     ahead = 61_000;
 
-    await until(async () => text(await call("peers", {})).split("\n").length === 2 && text(await call("peers", {})).includes("cwd="), 5000, "both peers listed, with their labels");
-    const fromClient = text(await call("peers", {})).split("\n");
+    // The client's answer names the asking session on its first line, which the plugin's list has not.
+    await until(async () => text(await call("peers", {})).split("\n").length === 3 && text(await call("peers", {})).includes("cwd="), 5000, "both peers listed, with their labels");
+    const [own, ...fromClient] = text(await call("peers", {})).split("\n");
+    expect(own).toBe("This session is agent@one.");
     const internal = await call("_internal", { op: "peers", args: {}, token });
     const fromPlugin = plugin.parsePeers(JSON.parse(text(internal))).map(plugin.peerLine);
     expect(fromPlugin).toEqual(fromClient);

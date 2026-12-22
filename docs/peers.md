@@ -106,7 +106,7 @@ directories it finds; in Claude Code, `/wim status` prints the plugin's.
 
 | tool | use it to |
 |---|---|
-| `peers` | list sessions: address, kind, status, rooms |
+| `peers` | list the other sessions: address, kind, status, rooms; the first line names this one |
 | `send` | send a message to an address, a `#room`, `*`, or a list |
 | `ask` | send a task and wait for its result |
 | `reply` | answer a task, message or file you received, by its id (`status` is required for a task's result, and a message or file reply ignores it) |
@@ -531,7 +531,7 @@ under the same name. See docs/design.md, "Taking a session back".
   that; it does not start a new 24 hours when the queue empties (SPEC.md, section 7). Use an
   explicit `WIM_NAME` for a reproducible headless check.
 - **After an IDE reload, check the address notice or list peers from a second session.** The MCP
-  `peers` tool lists other sessions. A replacement MCP process can receive a suffixed name while
+  `peers` tool names its own session first, then lists the others. A replacement MCP process can receive a suffixed name while
   the previous process still owns the old one. When the old process exits, reopening the same name
   and directory lets the client reclaim an offline session. Use `WIM_SESSION_KEY` when the
   launcher can supply a stable, unique value per conversation. If the replacement started with the

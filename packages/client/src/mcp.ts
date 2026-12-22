@@ -59,7 +59,7 @@ const Status = z.enum(RESULT_STATUSES);
 const PUBLIC = {
   peers: {
     description:
-      "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
+      "List the other mesh sessions: address, kind, status, rooms, one per line. The first line names this session, which the list leaves out. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
     input: z.object({ all: z.boolean().optional(), probe: z.boolean().optional(), timeout_s: z.number().int().min(PROBE.minS).max(PROBE.mcpMaxS).optional() }),
   },
   send: {
@@ -311,6 +311,14 @@ export type McpOptions = {
   /** How often `wait` reports progress (default 30 s, well inside every client's idle timer). */
   progressMs?: number;
 };
+
+/**
+ * The session's address, as a tool tells its agent. Until a relay first gave this session an
+ * address it is only the name asked for, which the relay may not give; one it gave stays this
+ * session's while it is offline.
+ */
+const selfOf = (s: MeshSession): string =>
+  s.state.address === undefined ? `${s.address} (not confirmed: this session has not reached the relay yet, which may give it another name)` : s.address;
 
 /** The MCP server around one mesh session. The session can be swapped once by the `hello` op. */
 export class WimMcp {
@@ -638,7 +646,12 @@ export class WimMcp {
     const s = await this.need();
     switch (name) {
       case "peers": {
-        const rows = await s.listPeers();
+        // Named first: the relay leaves the asking session out of its list, so an agent would find
+        // its own address nowhere in it (#394). Named too when there is no list to read.
+        const own = (body: string): string => `This session is ${selfOf(s)}.\n${body === "" ? "No other sessions." : body}`;
+        const listing = await s.listPeers().catch((error: unknown) => failure(error));
+        if (!Array.isArray(listing)) return { ...listing, content: [...listing.content, { type: "text", text: `This session is ${selfOf(s)}.` }] };
+        const rows = listing;
         const forgotten = await new ForgottenList(s.mesh.forgottenPath, s.mesh.env, Date.now).read();
         const i = a as In<"peers">;
         if (i.probe === true) {
@@ -646,12 +659,13 @@ export class WimMcp {
           const listed = rows.filter((p) => p.address !== s.address && (i.all === true || (!isStalePeer(p, Date.now()) && !isForgotten(p, forgotten))));
           const waitMs = (i.timeout_s ?? PING.waitMs / 1000) * 1000;
           const probed = await s.rollCall(probeTargets(listed), waitMs);
-          return text(probed.length === 0 ? "No other sessions to probe." : probeReport(probed, s.address, waitMs).join("\n"));
+          return text(own(probed.length === 0 ? "No other sessions to probe." : probeReport(probed, s.address, waitMs).join("\n")));
         }
         if (i.timeout_s !== undefined) return fail("invalid input: timeout_s: goes with probe");
         // With `all`, everything, a forgotten session marked so; else neither stale nor forgotten ones.
-        if (i.all === true) return text(rows.map((p) => (isForgotten(p, forgotten) ? `${peerLine(p)}  forgotten` : peerLine(p))).join("\n"));
-        return text(rows.filter((p) => !isStalePeer(p, Date.now()) && !isForgotten(p, forgotten)).map(peerLine).join("\n"));
+        if (i.all === true) return text(own(rows.map((p) => (isForgotten(p, forgotten) ? `${peerLine(p)}  forgotten` : peerLine(p))).join("\n")));
+        const shown = rows.filter((p) => !isStalePeer(p, Date.now()) && !isForgotten(p, forgotten)).map(peerLine);
+        return text(own(shown.length === 0 && rows.length > 0 ? "No other sessions but long-offline or forgotten ones (all: true lists them)." : shown.join("\n")));
       }
       case "send": {
         const i = a as In<"send">;
@@ -678,9 +692,7 @@ export class WimMcp {
         // Returned to the model, peeked or not: a read (SPEC section 7).
         s.readByAgent(items.filter((i) => i.direct === true).map((i) => i.id));
         // Named each time: an agent whose session got a new address learns it here (issue #381).
-        // Until a relay first gave this session an address it is only the name asked for, which
-        // the relay may not give; one it gave stays this session's while it is offline.
-        const self = s.state.address === undefined ? `${s.address} (not confirmed: this session has not reached the relay yet, which may give it another name)` : s.address;
+        const self = selfOf(s);
         return text(items.length === 0 ? `No unread items for ${self}.` : [`Unread items for ${self}:`, ...items.map(itemText)].join("\n\n"));
       }
       case "wait": {

@@ -8,7 +8,8 @@ import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { revokeDevice } from "../src/admin.ts";
 import { closestAddress } from "../src/cli.ts";
-import { MeshSession } from "../src/client.ts";
+import { MeshSession, type SessionOptions } from "../src/client.ts";
+import { ForgottenList } from "../src/forgotten.ts";
 import { fsOps } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { listSessions } from "../src/session.ts";
@@ -274,6 +275,45 @@ describe("long-offline sessions in listings", () => {
     const shown = await server.call("peers", { all: true }, undefined, notify);
     expect(JSON.stringify(shown.content)).toMatch(/oneoff@two/);
   });
+
+  it("the MCP peers tool names its own session first, with or without a list (#394)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const { WimMcp } = await import("../src/mcp.ts");
+    const serve = (up: RelayHarness, name: string, opts: Partial<SessionOptions> = {}) => {
+      const server = new WimMcp({ session: { ...sessionOpts(devices[0]!, mesh, up, { name }), ...opts }, channel: false, internalTools: false, version: "t" });
+      open.push({ stop: () => server.close() });
+      return server;
+    };
+    const ask = async (server: InstanceType<typeof WimMcp>, args: Record<string, unknown> = {}) => {
+      const r = await server.call("peers", args, undefined, async () => undefined);
+      return { error: r.isError === true, text: r.content.map((c) => (c as { text: string }).text).join("\n") };
+    };
+    // Two sessions ask for one name: each learns which it got, and sees only the other.
+    const [first, second] = [serve(relay, "run"), serve(relay, "run")];
+    await (await first.start())!.ready(3000);
+    expect((await ask(first)).text).toBe("This session is run@one.\nNo other sessions.");
+    await (await second.start())!.ready(3000);
+    expect((await ask(first)).text.split("\n")[0]).toBe("This session is run@one.");
+    const listed = (await ask(second)).text.split("\n");
+    expect(listed[0]).toBe("This session is run-2@one.");
+    expect(listed.slice(1).map((l) => l.split(" ")[0])).toEqual(["run@one"]);
+    expect((await ask(second, { all: true })).text).toMatch(/^This session is run-2@one\.\n/);
+    expect((await ask(second, { probe: true, timeout_s: 1 })).text).toMatch(/^This session is run-2@one\.\n/);
+    // Nothing left to list but what the person forgot: said, not an empty answer.
+    await first.close();
+    const m = second.current!;
+    await until(async () => (await m.listPeers()).some((p) => p.status === "offline"));
+    const gone = await m.listPeers();
+    await new ForgottenList(m.mesh.forgottenPath, FS, Date.now).forget(gone, gone);
+    expect((await ask(second)).text).toBe("This session is run-2@one.\nNo other sessions but long-offline or forgotten ones (all: true lists them).");
+    // One that never reached the relay has no list, only the name it asked for.
+    const alone = serve(relay, "alone", { dialer: () => Promise.reject(new Error("no network")) });
+    void alone.start();
+    const got = await ask(alone);
+    expect(got.error).toBe(true);
+    expect(got.text).toMatch(/\nThis session is alone@one \(not confirmed: this session has not reached the relay yet/);
+  }, 40_000);
 });
 
 describe("short commands next to a running watch", () => {

@@ -560,6 +560,6 @@ describe("the peers tool's roll call", () => {
     const { call, server } = await connect({ device: devices[0]!, mesh, relay, name: "me" });
     await server.start();
     await server.current!.ready(3000);
-    expect(text(await call("peers", { probe: true, all: true }))).toBe("No other sessions to probe.");
+    expect(text(await call("peers", { probe: true, all: true }))).toBe("This session is me@solo.\nNo other sessions to probe.");
   });
 });
