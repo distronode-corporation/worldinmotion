@@ -68,7 +68,7 @@ async function make(extra: Record<string, unknown> = {}, opts: { outcome?: Runne
     deliver(i);
     await worker.idle();
   };
-  return { worker, sent, posts, started, distrusted, logs, runs, send, clock: c, dir };
+  return { worker, io, sent, posts, started, distrusted, logs, runs, send, clock: c, dir };
 }
 
 describe("who may wake it", () => {
@@ -455,6 +455,27 @@ describe("a task that finds a job running (#373)", () => {
     await w.worker.idle();
     expect(w.runs).toHaveLength(1);
     expect(w.texts()).toEqual([STOPPING, STOPPING, "did one"]);
+  });
+
+  it("starts no job for a task whose turn came just before the stop, and has told its sender when stopped", async () => {
+    let looked!: () => void;
+    const w = await gated();
+    const looking = new Promise<void>((resolve) => (looked = resolve));
+    let answer!: (trusted: boolean) => void;
+    w.io.trusted = () => new Promise((resolve) => ((answer = resolve), looked()));
+    void w.worker.handle(item({ text: "one" }));
+    await w.running(1);
+    void w.worker.handle(item({ device: DESKTOP }));
+    w.ends[0]!();
+    // It left the queue, and its trust is being looked up.
+    await looking;
+    const stopping = w.worker.stop();
+    answer(true);
+    await stopping;
+    expect(w.texts()).toEqual(["did one", STOPPING]);
+    expect(w.runs).toHaveLength(1);
+    expect(w.started).toHaveLength(1);
+    expect(JSON.parse(await readFile(join(w.dir, "ledger.json"), "utf8"))).toMatchObject({ jobs: 1 });
   });
 });
 
