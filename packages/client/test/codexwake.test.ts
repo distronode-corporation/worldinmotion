@@ -1132,11 +1132,11 @@ describe("checking in for the peers' list", () => {
       setTimeout(() => conn.ws.close(1001), 5);
       return { turn: { id: "t" } };
     });
-    const lost = sec() + 15;
-    expect(await look([a(lost - 20)])).toBe(false);
+    const before = sec() - 15;
+    expect(await look([a(before)])).toBe(false);
     expect((await files(w))!["busy"]).toBeUndefined();
     await fs.rm(join(w.root, KILL_FILE));
-    expect(await look([a(lost)])).toBe(true);
+    expect(await look([a(before + 16)])).toBe(true);
   });
 
   it("checks in no more once it stops, also with a turn running", async () => {
