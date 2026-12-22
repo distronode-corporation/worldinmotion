@@ -234,12 +234,18 @@ function columns(c: string): number {
 /**
  * How wide a character is in a dialog's own font, where 1 is a digit: a W takes nearly two, an l
  * about half. About the most that common dialog fonts give it (measured: Liberation Sans, which has
- * Helvetica's widths, DejaVu Sans, Noto Sans and Ubuntu Sans).
+ * Helvetica's widths, DejaVu Sans, Ubuntu Sans and every sans Noto font). Outside ASCII it goes by
+ * block, as wide as the widest there: Chinese, Japanese and Korean, then Latin to Armenian, then
+ * signs and emoji. Any other script counts as five, since a few of its letters are that wide.
  */
 function breadth(c: string): number {
   if (/[WMm@%]/.test(c)) return 1.9;
   if (/[A-HJ-Zw&+<=>~#^]/.test(c)) return 1.5;
-  return /[ ijlI.,:;'!()[\]/\\ft-]/.test(c) ? 0.65 : columns(c);
+  if (/[ ijlI.,:;'!()[\]/\\ft-]/.test(c)) return 0.65;
+  if (c === TAB[0]) return 2;
+  if (/[\x20-\x7e\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60]/.test(c)) return columns(c);
+  const most = /[\u00a0-\u058f\u1e00-\u1fff]/.test(c) ? 2.6 : /[\u2000-\u2bff\u{1f000}-\u{1faff}]/u.test(c) ? 3.2 : 5;
+  return Math.max(most, columns(c));
 }
 
 /** `text` in pieces that each fit one line of the dialog: no more columns than it has, for a font where all are alike, and no wider than so many digits, for one where they are not. */
