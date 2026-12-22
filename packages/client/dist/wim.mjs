@@ -109925,7 +109925,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       this.deaf = true;
       await this.inbound;
       const link3 = this.link;
-      ended3 = await Promise.resolve().then(opts.ended).catch(() => false) && this.link === link3 && !this.leftWithRelay();
+      ended3 = await Promise.resolve().then(opts.ended).catch(() => false) && this.link === link3 && link3?.isOpen !== false && !this.leftWithRelay();
     }
     this.conn?.stop({ ended: ended3 });
     await this.ticked;

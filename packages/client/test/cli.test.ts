@@ -441,6 +441,8 @@ describe("using a mesh", () => {
       ["thrown", () => { throw new Error("disk"); }],
       // Nor when the connection it was told on is gone.
       ["cut", async () => (relay.dropAll(), await until(async () => unsure.link?.isOpen !== true, 5000, "the drop"), true)],
+      // Or closed, and not yet cleared away.
+      ["closing", async () => (((unsure.link as unknown as { isClosed: boolean }).isClosed = true), true)],
     ] as Array<[string, () => Promise<boolean>]>) {
       unsure = await openSession(devices[0]!, mesh, relay, { name });
       await unsure.stop({ ended });

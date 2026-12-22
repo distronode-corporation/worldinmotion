@@ -163,6 +163,12 @@ with its unread count on this device and points at `rename` with `take`. A live 
 taken this way, and the scan runs under `meshes/<mesh>/renamed.lock`, so two panels reloading at
 once cannot each take one of a pair.
 
+**A print-mode run's session** (`claude -p`, `agy -p`, `codex exec`) ends with the run instead of
+going offline, so it leaves no card. Only one this run made, while connected, with nothing unread,
+held, boxed or left at the relay, no room and no lease; never one with a session key or the name in
+`WIM_NAME`. It takes in no more messages, writes the ones it has, looks, and only then says goodbye.
+When any of that is in doubt it goes offline as any other session does.
+
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside
 `--as <name>`, `WIM_TAKE=1` beside `WIM_NAME` (for `wim mcp`, too), or the MCP `rename` tool's
 `take` parameter, which the person confirms first. Without it, `rename` to a name an offline
