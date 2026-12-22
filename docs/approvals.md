@@ -107,6 +107,10 @@ asks for it, each time; what you type is not shown. **Reject** and **Not now** n
   after 2 seconds, then longer each time, up to 5 minutes. The right one ends the wait.
 - `wim approvals passphrase off` goes back to one click. It asks for the passphrase too.
 - `wim approvals status` says which of the two it is.
+- The window that changes the setting has the title "CHANGE A SETTING, this is not a tool call". If you
+  did not run one of these commands, choose Cancel: some program on the computer asked for it.
+- `wim approvals use` and `accept` are still confirmed with a click and the code, not with the
+  passphrase.
 - A computer whose keys are not encrypted has no passphrase: run `wim signer encrypt` first.
 
 This stops an agent that only clicks. It does not stop a program that records what you type, reads
@@ -143,6 +147,8 @@ again. If a computer is lost or you no longer trust it, take it out of the mesh:
 - `status` says another session has the name `approvals` there: close it or rename it.
 - `agent/approvals.log` says the device "is called" something else: the list of devices on that
   computer was changed. If you know the new name, `wim approvals accept` it.
+- "this computer's copy of the mesh's roster cannot be trusted": a file under `rosters` or `mesh.json`
+  in the state directory was changed or removed. Put both back as they were, from a backup.
 - The login item writes what goes wrong to `agent/approvals.log` in the state directory.
 - "could not ask for the passphrase" in that file: `wim approvals passphrase` is on, and no window for
   it can open. The prompt at the other computer is still there.

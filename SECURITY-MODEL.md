@@ -2276,8 +2276,11 @@ signer: without one, any process of the user could answer or ask in the person's
 asked again when an answer arrives, so `wim approvals off` also voids the requests that are open.
 
 **What the approver's signer does.** `wim approvals serve`, a session of its own, receives requests
-and hands each to the signer; it decides nothing. The signer checks for itself that the request is
-for this device, that the asking device is accepted, still in the roster and called there what the
+and hands each to the signer; it decides nothing. A device that is not accepted gets no further than
+that session: its request is closed unread, with one line in the log for each such device. No more
+than 60 requests a minute and 16 at once are looked at from any one device, and the rest are dropped.
+The signer checks acceptance again, before any pattern reads the call: it checks for itself that the
+request is for this device, that the asking device is accepted, still in the roster and called there what the
 person accepted it as, that it is in time and was not asked before, and that the rules below allow the
 call. It then shows the call, and once the person answered looks again whether the device is still
 accepted before it signs. It shows one request at a time, in the order they came, at most 8 waiting
@@ -2290,7 +2293,8 @@ that the person put off ("Not now", closed, or left until it ran out), that devi
 waits 10 seconds, doubling to 5 minutes, without holding up another device's. A yes or a "Reject" is
 an answer: it counts towards the 30 and ends the pause. A decision the person asks for themselves (a
 held message, `wim approvals accept`) waits only for the question that is open, then goes before every
-other.
+other. It opens 3 seconds after a tool call's dialog closed at the soonest, so that a click or a
+passphrase still meant for the call does not land in it. Two dialogs are never open at once.
 
 The signer asks for its passphrase when it is started or unlocked, as before. After that each call
 takes one click, unless the person set `wim approvals passphrase on`: then "Approve once" also asks
@@ -2309,19 +2313,28 @@ for the passphrase, every time.
   passphrase, and a key file that is missing or was changed starts no signer, rather than one that
   asks for less. An older copy of the whole key file still opens: put back, it counts once the
   signer is started again. `wim approvals status` says how it is set. `wim signer decrypt` ends it.
+- Any program of the user can make the signer ask for the setting to be changed, right after a call
+  too. That dialog has a title of its own ("CHANGE A SETTING, this is not a tool call"), says what
+  changes, and shows the code of the command that asked: the person who gave no such command cancels.
+- It covers "Approve once" and the setting itself. `wim approvals use` and `accept` are confirmed with a
+  click and the code, as every other decision is: an agent that can click could name a device of its
+  own as an approver.
 - It stops an agent that only clicks. It does not stop a program that records keystrokes, reads the
   screen, shows a false dialog, or runs as the person and can read the passphrase where it is kept
   (`wim signer autostart enable --keyring`, section 5.8).
 
 There is no code to compare on these dialogs, since the person did not start them. Every part of the
 call is shown on lines marked `|` (`+` where a long line continues), so nothing in it can pass for
-the signer's own words. The button Return presses is "Not now", which signs nothing, because the
+the signer's own words. Lines are cut before the dialog would wrap them, counted for the widths of
+common dialog fonts, where a `W` is as wide as three `l`; a font with other proportions could still
+wrap one without a mark. The button Return presses is "Not now", which signs nothing, because the
 dialog can open while the person is typing. A signer that an agent started, or that cannot tell
 whether one did, refuses these as it refuses every decision (section 5.8).
 
 **What stays at the local prompt.** Calls that match these patterns are not put to another device.
 The asking client applies the list before anything leaves the machine, and the signer applies it
-again, except where only the asking device knows the paths. The patterns are a net against accidents:
+again, except where only the asking device knows the paths. Every pattern takes time in proportion to
+the text, since another device writes it. The patterns are a net against accidents:
 a command written to slip through (a glob, a variable, `cd` first, `find / -delete`, another program
 that does the same) is asked like any other, and the person has to read it.
 
@@ -2334,7 +2347,9 @@ that does the same) is asked like any other, and the person has to read it.
   and webhook addresses; they can miss one.
 - One that names Claude Code's settings, worldinmotion's state or commands, a permission bypass,
   a credential store, a shell or session start file, or Git's settings or hooks, also through a
-  link, and anything under the directories `CLAUDE_CONFIG_DIR` and `WIM_HOME` really name; that asks to leave the sandbox; or that removes the root, a top-level directory or a home.
+  link, and anything under the directories `CLAUDE_CONFIG_DIR` and `WIM_HOME` really name, by a
+  relative path (`../`) from the folder or the home too; that asks to leave the sandbox; or that
+  removes the root, a top-level directory or a home.
 
 A remote answer can only allow that one call or deny it. It cannot change the input, add a rule,
 change the mode or carry text to the model.
@@ -2363,6 +2378,15 @@ change the mode or carry text to the model.
   for a call with a client of its own; the answer goes to it and allows nothing in Claude Code.
   Another plugin's `PermissionRequest` hook in the same Claude Code can use this client too, but only
   for a call that Claude Code is asking about at that moment.
+  With two such calls open at once, it can have the person shown the one while it is run for the
+  other: Claude Code names a hook's call by no id, so this client cannot tell. It gains nothing, since
+  a `PermissionRequest` hook may answer yes by itself, without asking anybody.
+- The names in these dialogs come from the mesh's roster as this computer keeps it. The signer checks
+  that chain itself: each roster is signed by an admin of the one before, and the newest one it
+  verified since it started is kept in memory, so a changed name or a roster put back is refused. It
+  has nothing to check the first one against (the mesh's own, or the one the invite named), since
+  no key of this device signed it. A process of the user that replaces the whole chain with one it signed
+  itself, before the signer is started, is not noticed. The dialog for `use` and `accept` also shows the device's id.
 - On Windows, a process that can read the signer's memory can sign a yes itself (section 5.8).
 - If the asking client is killed, its close is lost, and the dialog stays until the request runs
   out. A yes there then does nothing.

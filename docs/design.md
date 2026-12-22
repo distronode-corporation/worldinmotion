@@ -784,7 +784,9 @@ receipt from it arrives.
   `permit-done`. The client (`permitask.ts`) puts the call to the session `approvals` on the chosen
   device, which `wim approvals serve` runs, and checks the signed answer. The mod's `tool.check` lets
   this one call of `_internal` through only when it has the engine's own origin for such a hook, no
-  tool use id, and a tool and input the person is being asked about at that moment (`permit.ts`).
+  tool use id, and the tool, input and folder of a call the person is being asked about at that moment
+  (`permit.ts`), which the mod takes from the engine's own `classic.PermissionRequest` event. The engine gives
+  a hook's call no id, so of two prompts open at once it cannot say which one a hook runs for.
   Claude Code fills `${tool_input}` in as JSON text and does not read it again: `$&`, `${cwd}` and the
   like in a command arrive as they are. The hook's 1860 s limit is a minute longer than a request lasts.
 - **Push via channels (opt-in).** With `WIM_CHANNEL=1` and Claude Code started with the
