@@ -712,6 +712,7 @@ export class Signer {
   /** Signs one line of `approvals.json`, later than every line about the same slot, whatever the clock says. */
   private async signChoice(desk: Desk, c: Pick<ApprovalRecord, "mesh" | "role" | "on" | "peer">, signKey: KeyObject): Promise<ApprovalRecord> {
     await this.choices(desk, c.mesh);
+    if (this.locked) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
     const slot = `${c.mesh} ${slotOf(c)}`;
     const at = Math.max(this.o.now(), (this.newest.get(slot)?.at ?? 0) + 1);
     const record = signApproval({ v: 1, device: this.file.id, ...c, at, n: ulid(at) }, signKey);

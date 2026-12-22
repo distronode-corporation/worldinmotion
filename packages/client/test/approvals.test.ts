@@ -637,6 +637,14 @@ describe("the signer's permit", () => {
     expect(e.three.person.confirmed).toHaveLength(2);
   });
 
+  it("signs no choice once it was locked, not even one that was confirmed just before", async () => {
+    const e = await estate();
+    const desk = (e.three.signer as unknown as { o: { desk: Desk } }).o.desk;
+    const read = desk.approvals;
+    desk.approvals = async (mesh) => (e.three.signer.lock(), read(mesh));
+    await expect(choose(e)).rejects.toThrow("the signer was locked before it signed: nothing changed");
+  });
+
   it("tells the desk what each dialog is for, so its title does", async () => {
     const e = await estate();
     const desk = (e.three.signer as unknown as { o: { desk: Desk } }).o.desk;

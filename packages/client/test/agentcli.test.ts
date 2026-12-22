@@ -15,9 +15,10 @@ import { spawnDetached, wimCommand } from "../src/agentcli.ts";
 import { agentRoute, signerRenamed } from "../src/workercli.ts";
 import { GUI_AGAIN, GUI_ASK, keyringAccount, NO_KEYRING, type Programs, type RunResult } from "../src/autostart.ts";
 import { processIo, type Proc } from "../src/io.ts";
-import { handHello, keysOf, makeMesh, newDevice, RELAY, RelayHarness, run, said, scratch, term, until, type Term } from "./helpers.ts";
+import { FS, handHello, keysOf, makeMesh, newDevice, RELAY, RelayHarness, run, said, scratch, sleep, term, until, type Term } from "./helpers.ts";
 import type { Channel } from "../src/channel.ts";
-import type { DeviceKeys } from "@worldinmotion/protocol";
+import { rosterRef, type DeviceKeys } from "@worldinmotion/protocol";
+import { MeshFiles } from "../src/mesh.ts";
 import type { CliIO } from "../src/cli.ts";
 
 const PASS = "pass phrase";
@@ -285,6 +286,22 @@ describe("wim agent", () => {
     } finally {
       await imp.close();
     }
+  });
+
+  it("reads the roster when it starts, so one put back or changed later is not taken for the newest", async () => {
+    const mine = new RelayHarness();
+    const { mesh, devices } = await makeMesh(mine, ["one", "two", "three"]);
+    const d = devices[0]!;
+    await run(at(d.root, {}, {}, PASS), "signer", "encrypt", "--passphrase-stdin");
+    await foreground(d.root);
+    await sleep(300);
+    const files = new MeshFiles(d.home.meshDir(mesh), FS);
+    const older = (await files.loadRoster((await files.loadConfig()).pin.seq - 1))!;
+    await files.updateConfig((c) => ({ ...c, pin: rosterRef(older) }));
+    // Not connected, or the relay would bring the newest roster back first.
+    const t = at(d.root, {});
+    expect(await run(t, "approvals", "accept", "two")).toBe(1);
+    expect(said(t)).toContain(`this computer's copy of the mesh's roster cannot be trusted (mesh.json names roster ${older.seq}, which is not the newest one verified here): nothing was signed`);
   });
 
   it("two signers starting at once: one binds, the other says one is running", async () => {
