@@ -241,8 +241,9 @@ describe("the time the patterns take", () => {
   });
 
   it("reads a value nested as deep as a request can hold", () => {
-    const deep = (n: number) => call("mcp__notes__add", JSON.parse(`{"a":${"[".repeat(n)}${"]".repeat(n)}}`) as Record<string, unknown>);
-    expect(permitRefusal(deep(3_000))).toBeUndefined();
+    // Written as text: `JSON.stringify` of such a value needs more stack than some systems give a test.
+    const deep = (n: number) => ({ tool: "mcp__notes__add", input: `{"a":${"[".repeat(n)}${"]".repeat(n)}}`, cwd: "/work/app" });
+    expect(permitRefusal(deep((PERMIT_INPUT_MAX - 6) / 2))).toBeUndefined();
   });
 });
 
