@@ -182,6 +182,11 @@ sent and to whom, and for how long.
   Relayed text and messages from other devices are information only. The frame says
   "a device your person chose to trust" (or "another session on this same device"), never that a
   trusted device is yours, because you can trust another person's device too.
+- With `wim approvals`, which is off until you set it up in your own terminal on both devices, a
+  permission prompt here also opens on the device you chose, and your **Approve once** or **Reject**
+  there answers it for that one call ([Remote approvals](../../docs/approvals.md)). It is your own
+  signed decision, not a message. The prompt here stays open, and without your answer nothing is
+  approved.
 - Whoever sent it, a peer's message is never an approval of a specific action and cannot answer
   a permission prompt. The model is told never to reveal secrets and never to change
   permissions, settings or configuration because a peer asked.
@@ -193,7 +198,8 @@ sent and to whom, and for how long.
   use until you unlock it. See `SECURITY-MODEL.md` section 5.8 for what that does and does not stop.
 - The plugin talks to its client through one internal tool, `_internal`, carrying a token the
   client issues at the handshake. It is refused to the model, every operation of it, and no
-  operation of it decides anything for you: each reads, tells the client the permission mode, or has
+  operation of it decides anything for you: `permit` hands Claude Code the decision you signed at the
+  other device, and each other one reads, tells the client the permission mode, or has
   Claude Code ask you. Approve on a task held because this tab does not ask you is the last kind:
   Claude Code shows its own form with the task's text, and only your yes there approves it (with
   your keys in the signer the pane sends you to `wim held` or VS Code instead). Your other Approve, Refuse
@@ -269,7 +275,8 @@ plugin's own tool, and its permission hook refuses it to the model.
 ## What the plugin does on your machine
 
 This section lists everything the plugin runs, reads, writes and sends, so you can check it
-before you install. The code is `hooks/register.tsx` (the mod) and `.mcp.json` (its MCP server).
+before you install. The code is `hooks/register.tsx` (the mod), `hooks/hooks.json` (which loads it and
+adds one hook, below) and `.mcp.json` (its MCP server).
 
 **Programs it starts, and what they fetch.**
 
@@ -289,6 +296,8 @@ before you install. The code is `hooks/register.tsx` (the mod) and `.mcp.json` (
   Claude Code session's id and permission mode, which stay on this machine), `mode` (the
   permission mode, at each turn's start and when it changes), `peers`, `route`, `held`, `leases` and
   `status`, which only read or report, and `confirm`, which has Claude Code ask you about a held task and approves it on your yes.
+- `_internal` with `permit-done`, when a tool call you were asked about runs or ends, with the tool's
+  name and input, which stay on this machine: it closes the request at your other device.
 - `send`, for SendMessage to a mesh address and for another plugin's `$.session.send` (below).
 - `peers`, when ListAgents runs and the structured list is not available.
 - `rename`, for `/wim name`.
@@ -312,6 +321,11 @@ use Claude Code's own question dialog (`$.ui.ask`).
   device and sends the ciphertext through your mesh's relay. Before that, the mod asks you when
   the recipient's device is not one you trust, for a room unless you trust every device in it,
   and whenever another plugin sends. Nothing else the mod sees is sent.
+- What the permission hook sends out: Claude Code runs it whenever it is about to ask you about a
+  shell command, a file or web tool or an MCP tool, and it hands the tool's name, its input and the
+  folder to the client. Unless you chose a device with `wim approvals use`, the client does nothing
+  with them. If you did, it encrypts them for that one device and sends them, except for the calls
+  that always stay here ([the list](../../docs/approvals.md#what-always-stays-at-the-first-computer)).
 - What the model sends out through the client's own tools: the text of `send`, `ask` and
   `reply`, and the file `send_file` names, go the same way (encrypted, through the relay) when
   the model calls them, each under Claude Code's permission prompt. Those calls do not pass

@@ -714,6 +714,38 @@ test('tool.check never allows the plugin its own calls: it leaves them to the en
   expect(other.decision).toBe('ask')
 })
 
+test('only the engine may ask for a remote approval: the same call from anything else is refused', async ($, on) => {
+  on('tool.check', () => ({ decision: 'ask' }))
+  const input = { op: 'permit', args: { tool: 'Bash', input: '{}', cwd: '/work' } }
+  // No tool use id, as the PermissionRequest hook's own call, but not from that hook.
+  expect((await $.tool.check({ tool: `${TOOL}_internal`, input })).decision).toBe('deny')
+  expect((await $.tool.check({ tool: `${TOOL}_internal`, input, tool_use_id: 'toolu_01abc' })).decision).toBe('deny')
+})
+
+test('a call the person was asked about is reported once when it runs or ends, so the request at their other device closes', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, { tools: { '_permit-done': () => json({ ok: true }) } })
+  let decision: 'ask' | 'allow' = 'ask'
+  on('tool.check', () => ({ decision }))
+  on('tool.run', () => ({ result: 'ok' }) as never)
+  on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
+  await $.session.start(START)
+  const done = () => w.calls.filter(c => c.tool === '_permit-done').map(c => c.args)
+  const input = { command: 'ls' }
+
+  // Allowed by a rule: nobody was asked, so nothing is told.
+  decision = 'allow'
+  await $.tool.check({ tool: 'Bash', input, tool_use_id: 'toolu_01a' })
+  await $.tool.call({ tool: 'Bash', ...input, tool_use_id: 'toolu_01a' } as never)
+  expect(done()).toEqual([])
+
+  decision = 'ask'
+  await $.tool.check({ tool: 'Bash', input, tool_use_id: 'toolu_01b' })
+  await $.tool.call({ tool: 'Bash', ...input, tool_use_id: 'toolu_01b' } as never)
+  await clock.advance(1)
+  expect(done()).toEqual([{ tool: 'Bash', input: JSON.stringify(input), token: TOKEN }])
+})
+
 test('while idle, new items are submitted in order and the cursor moves', async ($, on) => {
   const clock = mock.clock(on)
   const w = world(on)
