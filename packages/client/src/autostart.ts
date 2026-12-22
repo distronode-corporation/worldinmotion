@@ -144,16 +144,24 @@ export function psEncoded(script: string): string {
 }
 
 /**
+ * A macOS dialog: `dialog` (a `display dialog ...`) is kept in `r`, and `after` reads it there.
+ * Never `result`: AppleScript sets that anew with each statement, and an `if` whose branch does not
+ * run leaves it undefined, an error of its own. The text is the script's argument, never part of it.
+ */
+function appleDialog(before: readonly string[], dialog: string, after: readonly string[], text: string): { cmd: string; args: string[] } {
+  return { cmd: dialogProgram("osascript"), args: [...["on run argv", ...before, `set r to ${dialog}`, ...after, "end run"].flatMap((line) => ["-e", line]), text] };
+}
+
+/**
  * The prompts to try, in order. macOS: an AppleScript dialog with a hidden answer. Windows: the
  * credential dialog of Windows PowerShell (5.1 shows a window; PowerShell 7 would ask in a console).
  * Elsewhere: zenity, then kdialog. Each prints the passphrase on stdout and exits non-zero on Cancel.
  */
 export function guiPrompts(platform: Platform, text: string, title = GUI_TITLE): Array<{ cmd: string; args: string[] }> {
   if (platform === "darwin") {
-    // The text is an argument, never part of the script: it names the process that asked.
     const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${title}" buttons {"Cancel", "OK"} default button "OK"`;
     // Brought to the front: osascript started from the background would open it behind other windows.
-    return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", "activate", "-e", dialog, "-e", "text returned of result", "-e", "end run", text] }];
+    return [appleDialog(["activate"], dialog, ["return text returned of r"], text)];
   }
   if (platform === "win32") {
     // This dialog has no title to set: one of its own stands above the text.
@@ -228,7 +236,7 @@ export function kdialogRich(text: string, wraps = false): string {
 export function confirmPrompts(platform: Platform, text: string, title = GUI_TITLE): Array<{ cmd: string; args: string[] }> {
   if (platform === "darwin") {
     const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "Sign"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
-    return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", dialog, "-e", "if gave up of result then error number -128", "-e", "end run", text] }];
+    return [appleDialog([], dialog, ["if gave up of r then error number -128"], text)];
   }
   if (platform === "win32") {
     const script = [
@@ -296,7 +304,7 @@ export function choosePrompts(platform: Platform, text: string, seconds: number)
   if (platform === "darwin") {
     const dialog = `display dialog (item 1 of argv) with title "${PERMIT_TITLE}" buttons {"${REJECT}", "${NOT_NOW}", "${APPROVE}"} default button "${NOT_NOW}" with icon caution giving up after ${seconds}`;
     // Brought to the front: osascript started from the background would open it behind other windows.
-    return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", "activate", "-e", dialog, "-e", `if gave up of result then return "${NOT_NOW}"`, "-e", "return button returned of result", "-e", "end run", text], read: named }];
+    return [{ ...appleDialog(["activate"], dialog, [`if gave up of r then return "${NOT_NOW}"`, "return button returned of r"], text), read: named }];
   }
   if (platform === "win32") {
     const script = [
