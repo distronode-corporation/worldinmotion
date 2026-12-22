@@ -868,7 +868,11 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   `{ "to": "*", "status": "unknown" }`; a send to an existing room with no other members adds no
   row for that room.
 - Each recipient session has a queue with a monotonically increasing `cursor`. The relay sends
-  `{ "t": "deliver", "cursor": 42, "msg": { ...the send object... } }`. Delivery is at least once.
+  `{ "t": "deliver", "cursor": 42, "msg": { ...the send object... } }`. Delivery is at least once,
+  for as long as the session exists. One that ends for good (`bye { ended: true }`, section 8) gives
+  up what the relay still queues for it: the relay deletes it with the queue. So a message the relay
+  accepted just before the `bye` can be lost, and its sender, told `routed`, gets no
+  `delivered`.
   The client acknowledges with `{ "t": "ack", "cursor": 42 }` once it has stored the message and
   its id (section 6), and the relay deletes everything up to that cursor. The relay MUST refuse an
   `ack` beyond the highest cursor it delivered. `resume.cursor` in `auth` acts as an `ack` up to
@@ -886,14 +890,15 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   shown to the agent), `held` (waiting for the person's approval), `refused` (inbound policy),
   `expired` (sent by the relay when a queued message reaches its 24 hours, to a sender session
   that is connected then) or `read`.
-- **Read receipts.** `read` says that the message's text was put in front of the addressed
-  session's model: a tool result returned it to the model, or the agent's host took it into a turn
+- **Read receipts.** `read` from an agent's session says that the message's text was put in front of
+  its model: a tool result returned it to the model, or the agent's host took it into a turn
   (in the reference client: the `inbox` tool, with or without `peek`, the `wait` tool, or the
-  Claude Code plugin's submitted or appended turn). A headless worker (`wim agent`) sends it when it
-  starts the job for a message or task sent to it (the runner may still refuse the job before a model
-  sees the text), so one that waits, or that the worker itself refuses, stays at `delivered`. Being stored, spooled, counted by a hook,
-  shown in a UI or printed to a person (`wim inbox`) is not a read, and nor is an MCP channel
-  notification, which the host does not acknowledge. A client sends `read` at most
+  Claude Code plugin's submitted or appended turn). From a headless worker (`wim agent`) it says that
+  the job for the message or task was started, not that a model was shown the text: the runner may
+  still refuse the job, and the `read` stands. One that waits, or that the worker itself refuses,
+  stays at `delivered`. Being stored, spooled, counted by a hook, shown in a UI or printed to a
+  person (`wim inbox`) is not a read, and nor is an MCP channel notification, which the host does
+  not acknowledge. A client sends `read` at most
   once per message id, only after it sent `delivered` for it, and only for a message whose `to`
   names the receiving session's address: a message that reached it only through a room or `*`
   stays at `delivered`. It sends `read` only on a connection whose `ready` listed `read` in
@@ -906,7 +911,7 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   (`name@device`), and drop any other. A client that predates `read` drops the forwarded frame as one that
   does not parse. On the sending side a `read` is recorded and shown, and never starts a turn or
   wakes the session. It is advisory, as every receipt is, and reveals when the recipient's agent
-  was shown the message.
+  was shown the message, or when the worker started the job for it.
 - **Expiry notices.** When queued items expire, the relay also merges each into two notices it
   keeps: one for the sender session, naming the recipient address, and one for the recipient
   session, naming the sender address. A CI notice (section 18) owes only the recipient's, whose

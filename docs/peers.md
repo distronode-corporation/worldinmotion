@@ -530,9 +530,9 @@ under the same name. See docs/design.md, "Taking a session back".
   have the run wait for the answer (`ask`). A run that resumes the conversation later gets a new
   session. Not on Windows, where a parent's command line cannot be read. Known limits:
   - A message that reaches the relay in the moment the run ends can be lost: its sender sees `routed`
-    and never `delivered`.
-  - A run whose connection fails as it ends leaves its card for about a day, and messages sent to it
-    meanwhile expire.
+    and never `delivered` (SPEC.md, section 7).
+  - A run whose connection fails as it ends leaves its card for about a day, and longer while messages
+    are queued for it. Each of those messages still expires after its own 24 hours.
 - **Any other finished session appears offline.** Without `WIM_NAME`, MCP uses the basename of
   its working directory, which can produce a name such as `tmp@host`. The relay keeps an offline
   session for 24 hours from when it went offline, and for as long as its queue is not empty after
@@ -1026,12 +1026,13 @@ installed with `--accept-derived-from <that session's address>`. Relayed text is
 **What the sender hears.** The answer, as one reply (to a task, a `result` with status `done`), cut
 at 64 KiB. A task that finds a job running waits, one waiting task per device, and starts when that
 job ends, unless its deadline has passed, the day's job limit is reached or the worker stops: the
-sender is told which. Otherwise one short line: `busy: ...`, which says which case it is (another task
-from the device already waits; over 6 attempts from the device in an hour, counting refused ones,
-with the minutes until the next; or the CLI's quota used up, which pauses the worker for 30 minutes
-for Codex and an hour for Antigravity), `declined: today's job limit is reached` (20 jobs a day for Codex, 10 for
-Antigravity), `not accepted: derived`, `declined: this
-worker takes text tasks, not files`, `the job timed out` (after 10 minutes), or `the job failed;
-the worker's operator can see why in its log`. A device that is not allowed, or relayed text, gets
-no reply at all. The full table is in [What the sender
+sender is told which. If the worker's person stops trusting the device meanwhile, the task is not started
+and the sender is told nothing. Otherwise one short line: `busy: ...`, which says which case it is
+(another task from the device already waits; over 6 attempts from the device in an hour, counting
+refused ones, with the minutes until the next; or the CLI's quota used up, which pauses the worker
+for 30 minutes for Codex and an hour for Antigravity), `declined: today's job limit is reached` (20
+jobs a day for Codex, 10 for Antigravity), `not accepted: derived`, `declined: this worker takes
+text tasks, not files`, `the job timed out` (after 10 minutes), or `the job failed; the worker's
+operator can see why in its log`. A device that is not allowed, or relayed text, gets no reply at
+all. The full table is in [What the sender
 hears](../packages/agent/README.md#what-the-sender-hears).

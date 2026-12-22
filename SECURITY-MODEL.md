@@ -863,15 +863,14 @@ file names and card contents are inside the encryption.
 relay that forwards it, when the recipient session's agent was shown a direct message: when its
 `inbox` or `wait` tool returned it, or when the Claude Code plugin handed it into a turn. A headless
 worker sends it when it starts the job, which shows when the job started, not that a model saw the
-text. That can
-reveal when the recipient's agent was working, and how soon it looked. Rooms and `*` never get
-one (a recipient's client sends none for them, and a sending client drops one that claims to be
-for them), and it is sent at most once per message. A message pushed into a session through an
+text. That can reveal when the recipient's agent was working, and how soon it looked. Rooms and `*`
+never get one (a recipient's client sends none for them, and a sending client drops one that claims
+to be for them), and it is sent at most once per message. A message pushed into a session through an
 MCP channel notification produces none either: the client cannot tell whether the host put it in
-front of the model. A device's person can turn them off: `"read_receipts":
-false` in its `mesh.json` stops every session on that device sending any (`delivered` and the
-other receipts still go). To a sender, a device with them off looks like a client that predates
-them, so the absence of a `read` says nothing.
+front of the model. A device's person can turn them off: `"read_receipts": false` in its `mesh.json`
+stops every session on that device sending any (`delivered` and the other receipts still go). To a
+sender, a device with them off looks like a client that predates them, so the absence of a `read`
+says nothing.
 
 On a relay that takes CI senders (SPEC sections 10 and 18), also: each GitHub notice's ID token,
 read once to verify it and never stored, so for that moment every claim it carries (repository,
