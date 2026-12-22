@@ -423,6 +423,38 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     for (const [c, is] of [["ls /", false], ["rm -rf /", true], ["rm -rf //*", true]] as const) expect(await removesTop([c], proj, home), c).toBe(is);
   });
 
+  it.runIf(POSIX)("knows a file inside a guarded folder under a second name, this person's and the project's, but none deeper", async () => {
+    const top = await fs.realpath(await scratch("inside"));
+    const [home, proj] = [join(top, "me"), join(top, "proj")];
+    const [claude, ssh, hooks] = [join(home, ".claude"), join(home, ".ssh"), join(proj, ".git", "hooks")];
+    for (const d of [join(claude, "deep"), ssh, hooks, join(home, "dotfiles")]) await fs.mkdir(d, { recursive: true });
+    for (const [file, second] of [[join(claude, "settings.local.json"), "set"], [join(ssh, "authorized_keys"), "keys"], [join(hooks, "pre-push"), "push"], [join(proj, ".git", "config"), "conf"], [join(claude, "deep", "x"), "deeper"]] as const) {
+      await fs.writeFile(file, "");
+      await fs.link(file, join(proj, second));
+    }
+    // Kept elsewhere: a settings file still counts, the person's notes do not.
+    for (const [file, second] of [["settings.json", "claude.json"], ["CLAUDE.md", "claude.md"]] as const) {
+      await fs.writeFile(join(home, "dotfiles", second), "");
+      await fs.symlink(join(home, "dotfiles", second), join(claude, file));
+    }
+    await fs.writeFile(join(proj, "beside"), "");
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker({ guarded: { dirs: [claude], home } });
+    const leaves = async (command: string): Promise<boolean> => {
+      const before = hand.asks().length;
+      const [stop, end] = [new AbortController(), { over: false }];
+      const asked = asker.ask(s, { tool: "Bash", input: JSON.stringify({ command }), cwd: proj }, stop.signal).then(() => (end.over = true));
+      await until(() => end.over || hand.asks().length > before, "decided");
+      stop.abort();
+      await asked;
+      return hand.asks().length > before;
+    };
+    for (const c of ["tee set", "tee keys", "tee push", "tee conf", "tee ~/dotfiles/claude.json"]) expect(await leaves(c), c).toBe(false);
+    for (const c of ["tee beside", "tee ~/dotfiles/claude.md", "tee deeper"]) expect(await leaves(c), c).toBe(true);
+  });
+
   it("a call the rules keep here, one too large, and one more than the most open at once are never sent", async () => {
     const e = await estate();
     const hand = await byHand(e);

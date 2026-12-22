@@ -122,13 +122,20 @@ async function idsOf(paths: readonly string[], id: FileId): Promise<Set<string>>
   return new Set(ids.filter((i) => i !== undefined));
 }
 
+/** The files right in a directory, by their own names, and the JSON files there that are links: a settings file is often kept elsewhere. None for a file. */
+async function filesIn(dir: string): Promise<string[]> {
+  const all = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  return all.filter((e) => e.isFile() || (e.isSymbolicLink() && e.name.endsWith(".json"))).map((e) => join(dir, e.name));
+}
+
 /**
  * Whether one of `paths` is, or is in, one of `places`, by which file each is on the disk. A second
- * name of a directory that no link says (a hard link, a bind mount, macOS's `/System/Volumes/Data`,
- * another case of the letters) is then the same one.
+ * name of a directory that no link says (a bind mount, macOS's `/System/Volumes/Data`, another case
+ * of the letters) is then the same one, and so is a hard link to a guarded file or to one right in a
+ * guarded directory (not deeper: nothing on a file says which directories hold it).
  */
 export async function isIn(paths: readonly string[], places: readonly string[], id: FileId = fileId): Promise<boolean> {
-  const guarded = await idsOf(places, id);
+  const guarded = await idsOf([...places, ...(await Promise.all(places.map(filesIn))).flat()], id);
   return guarded.size > 0 && [...(await idsOf(paths.flatMap(upFrom), id))].some((i) => guarded.has(i));
 }
 
@@ -225,7 +232,7 @@ export class PermitAsker {
     const { dirs, home, shares } = this.guarded;
     const places = await placesOf(exact, home, shares);
     if (places === undefined || permitRefusal(exact, places.paths, await spellings(dirs, home, call.cwd), places.spoken) !== undefined) return undefined;
-    if (await isIn([...places.paths, ...places.spoken], [...dirs, ...guardedPlaces(home)])) return undefined;
+    if (await isIn([...places.paths, ...places.spoken], [...dirs, ...guardedPlaces(home), ...guardedPlaces(call.cwd)])) return undefined;
     if (runs(call.tool) && (await removesTop(strings(JSON.parse(input)).map((p) => p.text), call.cwd, home))) return undefined;
     if (this.open.size >= PERMIT_OPEN_MAX || signal.aborted) return undefined;
     return this.wait(s, `${APPROVALS_SESSION}@${to.name}`, request, signal);
