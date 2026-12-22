@@ -212,6 +212,10 @@ export class MeshFiles {
   get ciRulesPath(): string {
     return join(this.dir, "ci-rules.json");
   }
+  /** Which device approves this one's tool calls, and which may ask it (approvals.ts). */
+  get approvalsPath(): string {
+    return join(this.dir, "approvals.json");
+  }
   /** The CI providers' token keys this device fetched itself, kept at most 24 hours. */
   get ciJwksPath(): string {
     return join(this.dir, "ci-jwks.json");
