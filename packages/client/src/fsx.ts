@@ -153,7 +153,7 @@ export async function overwrite(path: string, id: string, data: string, env: FsE
   try {
     const st = await handle.stat({ bigint: true });
     if (idOf(st) !== id) return false;
-    await handle.write(data, 0);
+    await handle.writeFile(data);
     if (durability.flush) await handle.sync();
     return (await fs.stat(path, { bigint: true }).catch(() => undefined))?.ino === st.ino;
   } finally {

@@ -182,7 +182,7 @@ const ONE_SHOT: Readonly<Record<string, Words>> = {
   claude: {
     once: /^(-p|--print)$/,
     resumes: RESUMES,
-    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|permission-prompts|permission-prompt-tool|plugin-url|file|system-prompt|append-system-prompt|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i,
+    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|permission-prompts|permission-prompt-tool|plugin-url|file|system-prompt|system-prompt-file|append-system-prompt|append-system-prompt-file|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i,
   },
   agy: AGY,
   antigravity: AGY,
@@ -200,7 +200,8 @@ const ONE_SHOT_LEVELS = 4;
  * undefined when it is no agent's. Read up to the prompt only: `ps` on macOS gives one string, so
  * a word of the prompt would read as an option. The prompt starts at the first word that is neither
  * an option nor the value of one known to take it: an unknown option's value ends the reading, and
- * such a run then keeps its card. An agent with no print mode known here is never one-shot.
+ * such a run then keeps its card. So does one with an option after the prompt that names a
+ * conversation, or a word of the prompt that looks like one. An agent with no print mode known here is never one-shot.
  */
 export function oneShotLine(argv: readonly string[]): boolean | undefined {
   const at = argv.slice(0, 2).findIndex((w) => Object.hasOwn(ONE_SHOT, programName(w)) || AGENT_PROGRAMS.includes(programName(w)));
@@ -209,14 +210,15 @@ export function oneShotLine(argv: readonly string[]): boolean | undefined {
   if (words === undefined) return false;
   let one = false;
   let value = false;
-  for (const word of argv.slice(at + 1)) {
+  const rest = argv.slice(at + 1);
+  for (const [i, word] of rest.entries()) {
     if (value) {
       value = false;
       continue;
     }
     if (words.resumes.test(word)) return false;
     if (words.once.test(word)) one = true;
-    else if (!word.startsWith("-")) break;
+    else if (!word.startsWith("-")) return one && !rest.slice(i).some((w) => w.startsWith("-") && words.resumes.test(w));
     value = words.takes.test(word);
   }
   return one;

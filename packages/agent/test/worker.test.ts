@@ -49,10 +49,11 @@ async function make(extra: Record<string, unknown> = {}, opts: { outcome?: Runne
   const cfg = config({ ...rest, limits: { ledgerPath: join(dir, "ledger.json"), dailyJobs: opts.cap ?? 20, ...limits } });
   const { io, sent, posts, started, distrusted, deliver } = fakeIO(opts.failSend);
   const outcome = opts.outcome ?? { kind: "answered", answer: "the answer", truncated: false };
+  const ledger = await DailyLedger.open(cfg.limits.ledgerPath, cfg.limits.dailyJobs, c.now);
   const worker = new Worker({
     config: cfg,
     io,
-    ledger: await DailyLedger.open(cfg.limits.ledgerPath, cfg.limits.dailyJobs, c.now),
+    ledger,
     ...(opts.code === undefined ? {} : { code: opts.code }),
     env: { PATH: "/bin", HOME: "/home/w", ANTHROPIC_API_KEY: "k", WAKE: CODE, OTHER: "x" },
     now: c.now,
@@ -68,7 +69,7 @@ async function make(extra: Record<string, unknown> = {}, opts: { outcome?: Runne
     deliver(i);
     await worker.idle();
   };
-  return { worker, io, sent, posts, started, distrusted, logs, runs, send, clock: c, dir };
+  return { worker, io, ledger, sent, posts, started, distrusted, logs, runs, send, clock: c, dir };
 }
 
 describe("who may wake it", () => {
@@ -457,7 +458,7 @@ describe("a task that finds a job running (#373)", () => {
     expect(w.texts()).toEqual([STOPPING, STOPPING, "did one"]);
   });
 
-  it("starts no job for a task whose turn came just before the stop, and has told its sender when stopped", async () => {
+  it.each([true, false])("starts no job for a task whose turn came just before the stop, and has told its sender when stopped (allowance given back: %s)", async (writable) => {
     let looked!: () => void;
     const w = await gated();
     const looking = new Promise<void>((resolve) => (looked = resolve));
@@ -470,12 +471,13 @@ describe("a task that finds a job running (#373)", () => {
     // It left the queue, and its trust is being looked up.
     await looking;
     const stopping = w.worker.stop();
+    if (!writable) w.ledger.giveBack = () => Promise.reject(new Error("disk full"));
     answer(true);
     await stopping;
     expect(w.texts()).toEqual(["did one", STOPPING]);
     expect(w.runs).toHaveLength(1);
     expect(w.started).toHaveLength(1);
-    expect(JSON.parse(await readFile(join(w.dir, "ledger.json"), "utf8"))).toMatchObject({ jobs: 1 });
+    expect(JSON.parse(await readFile(join(w.dir, "ledger.json"), "utf8"))).toMatchObject({ jobs: writable ? 1 : 2 });
   });
 });
 

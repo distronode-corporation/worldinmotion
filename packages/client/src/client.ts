@@ -1195,8 +1195,10 @@ export class MeshSession extends EventEmitter {
     if (typeof opts.ended === "function") {
       this.deaf = true;
       await this.inbound;
-      // One that cannot tell keeps the session, and the stop goes on.
-      ended = (await opts.ended().catch(() => false)) && !this.leftWithRelay();
+      const link = this.link;
+      // One that cannot tell keeps the session, and the stop goes on. So does a connection that went
+      // meanwhile: the relay would not hear of the end, or has more to deliver on the next one.
+      ended = (await Promise.resolve().then(opts.ended).catch(() => false)) && this.link === link && !this.leftWithRelay();
     }
     this.conn?.stop({ ended });
     // A pass under way, what it queued, and the breaker's writes all land before the lock goes.

@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type CliIO, main, OWN_QUESTION, parseArgs, parseDuration, toName, USAGE } from "../src/cli.ts";
 import { MeshSession } from "../src/client.ts";
 import { MeshFiles } from "../src/mesh.ts";
-import { framedText, FS, inviteCodeOf, makeMesh, openSession, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
+import { BY_HAND, framedText, FS, inviteCodeOf, makeMesh, openSession, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -354,7 +354,7 @@ describe("using a mesh", () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
     await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).updateConfig((c) => ({ ...c, policy: { ...c.policy, [devices[1]!.device.id]: "deliver-relayed" } }));
-    const s = await openSession(devices[0]!, mesh, relay, { name: "job" });
+    const s = await openSession(devices[0]!, mesh, relay, { name: "job", ...BY_HAND });
     const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
     cleanup.push(() => s.stop(), () => peer.stop());
     await peer.send("job@one", "passed on", { relayed: true });
@@ -435,9 +435,17 @@ describe("using a mesh", () => {
     cleanup.push(() => gone.stop());
     expect(await gone.doneWithRun()).toBe(true);
     // Nor when it cannot be told whether anything waits: the stop goes on.
-    const unsure = await openSession(devices[0]!, mesh, relay, { name: "unsure" });
-    await unsure.stop({ ended: () => Promise.reject(new Error("disk")) });
-    expect(unsure.state.ended).not.toBe(true);
+    let unsure!: MeshSession;
+    for (const [name, ended] of [
+      ["unsure", () => Promise.reject(new Error("disk"))],
+      ["thrown", () => { throw new Error("disk"); }],
+      // Nor when the connection it was told on is gone.
+      ["cut", async () => (relay.dropAll(), await until(async () => unsure.link?.isOpen !== true, 5000, "the drop"), true)],
+    ] as Array<[string, () => Promise<boolean>]>) {
+      unsure = await openSession(devices[0]!, mesh, relay, { name });
+      await unsure.stop({ ended });
+      expect(unsure.state.ended, name).not.toBe(true);
+    }
     relay.down = true;
     relay.dropAll();
     await until(async () => gone.link?.isOpen !== true, 5000, "the connection to go");

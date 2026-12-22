@@ -63,10 +63,10 @@ describe("releaseMark", () => {
     let other = "";
     fsOps.openWritten = async (path) => {
       const handle = await real.openWritten(path);
-      const write = handle.write.bind(handle) as (data: string, at: number) => Promise<unknown>;
-      handle.write = (async (data: string, at: number) => {
+      const write = handle.writeFile.bind(handle) as (data: string) => Promise<unknown>;
+      handle.writeFile = (async (data: string) => {
         other = await markMeshTurn(s.files, FS);
-        const done = await write(data, at);
+        const done = await write(data);
         expect(await s.presence()).toBe("busy-mesh");
         return done;
       }) as never;

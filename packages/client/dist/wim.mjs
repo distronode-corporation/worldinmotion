@@ -105223,7 +105223,7 @@ async function overwrite(path2, id3, data, env4) {
   try {
     const st = await handle.stat({ bigint: true });
     if (idOf(st) !== id3) return false;
-    await handle.write(data, 0);
+    await handle.writeFile(data);
     if (durability.flush) await handle.sync();
     return (await fs.stat(path2, { bigint: true }).catch(() => void 0))?.ino === st.ino;
   } finally {
@@ -109924,7 +109924,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (typeof opts.ended === "function") {
       this.deaf = true;
       await this.inbound;
-      ended3 = await opts.ended().catch(() => false) && !this.leftWithRelay();
+      const link3 = this.link;
+      ended3 = await Promise.resolve().then(opts.ended).catch(() => false) && this.link === link3 && !this.leftWithRelay();
     }
     this.conn?.stop({ ended: ended3 });
     await this.ticked;
@@ -146106,7 +146107,7 @@ var ONE_SHOT = {
   claude: {
     once: /^(-p|--print)$/,
     resumes: RESUMES,
-    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|permission-prompts|permission-prompt-tool|plugin-url|file|system-prompt|append-system-prompt|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i
+    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|permission-prompts|permission-prompt-tool|plugin-url|file|system-prompt|system-prompt-file|append-system-prompt|append-system-prompt-file|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i
   },
   agy: AGY,
   antigravity: AGY,
@@ -146124,14 +146125,15 @@ function oneShotLine(argv) {
   if (words === void 0) return false;
   let one2 = false;
   let value3 = false;
-  for (const word of argv.slice(at + 1)) {
+  const rest = argv.slice(at + 1);
+  for (const [i6, word] of rest.entries()) {
     if (value3) {
       value3 = false;
       continue;
     }
     if (words.resumes.test(word)) return false;
     if (words.once.test(word)) one2 = true;
-    else if (!word.startsWith("-")) break;
+    else if (!word.startsWith("-")) return one2 && !rest.slice(i6).some((w) => w.startsWith("-") && words.resumes.test(w));
     value3 = words.takes.test(word);
   }
   return one2;
@@ -149089,7 +149091,7 @@ var Worker = class {
       return this.reply(item, DAILY_CAP, "declined");
     }
     if (this.stopped) {
-      await this.o.ledger.giveBack();
+      await this.o.ledger.giveBack().catch((err) => this.o.log(`worker: allowance of ${item.id} not given back: ${err.message}`));
       this.refused(item, "stopping");
       return this.reply(item, STOPPING, "declined");
     }

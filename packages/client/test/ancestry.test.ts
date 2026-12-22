@@ -136,10 +136,9 @@ function procs(table: Record<number, { ppid: number; argv?: string[]; env?: stri
 
 describe("a print-mode run above wim mcp (#393)", () => {
   it("is told from its command line, up to the prompt", () => {
-    const yes = ["claude -p hi", "claude --print", "/usr/bin/claude --model opus -p hi", "node /opt/claude -p hi there -c", "agy -p hi", "agy --prompt hi", "antigravity --print", "codex exec hi", "codex exec -c a=b --model gpt hi", "codex -c a=b exec hi", "claude --model=opus --verbose -p hi", "claude --permission-prompt-tool mcp__a__b -p hi", "node /opt/codex.js -m gpt e hi", "codex exec --json hi"];
-    const no = ["claude", "claude hi", "claude run mkdir -p x", "claude --model opus run mkdir -p x", "claude -c -p hi", "claude -p --resume abc hi", "claude -p --session-id=1 hi", "claude --prompt hi", "agy", "agy -p --conversation 1 hi", "codex", "codex exec resume 1", "codex fix exec", "codex exec -c a=b resume 1", "claude --verbose explain -p", "claude --unknown value -p hi", "gemini -p hi", "node /opt/aider.js -p"];
+    const yes = ["claude -p hi", "claude --print", "/usr/bin/claude --model opus -p hi", "node /opt/claude -p hi there -x", "agy -p hi", "agy --prompt hi", "antigravity --print", "codex exec hi", "codex exec -c a=b --model gpt hi", "codex -c a=b exec hi", "claude --model=opus --verbose -p hi", "claude --permission-prompt-tool mcp__a__b -p hi", "node /opt/codex.js -m gpt e hi", "codex exec --json hi"];
+    const no = ["claude", "claude hi", "claude run mkdir -p x", "claude --model opus run mkdir -p x", "claude -c -p hi", "claude -p --resume abc hi", "claude -p --session-id=1 hi", "claude --prompt hi", "agy", "agy -p --conversation 1 hi", "codex", "codex exec resume 1", "codex fix exec", "codex exec -c a=b resume 1", "claude --verbose explain -p", "claude -p --system-prompt-file p.txt --session-id 1 hi", "claude -p hi --resume 1", "claude -p --tools a b --session-id 1", "claude --unknown value -p hi", "gemini -p hi", "node /opt/aider.js -p"];
     for (const line of yes) expect(oneShotLine(line.split(" ")), line).toBe(true);
-    // The last word of `there -c` above is the prompt's; before the prompt it is an option.
     for (const line of no) expect(oneShotLine(line.split(" ")), line).toBe(false);
     for (const line of ["", "bash -c claude", "python agent.py -p x", "constructor -p"]) expect(oneShotLine(line.split(" ").filter((w) => w !== "")), line).toBeUndefined();
   });

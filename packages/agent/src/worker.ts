@@ -259,7 +259,7 @@ export class Worker {
     }
     // Stopped while the trust or the allowance was looked up: nothing is awaited from here to the start.
     if (this.stopped) {
-      await this.o.ledger.giveBack();
+      await this.o.ledger.giveBack().catch((err: unknown) => this.o.log(`worker: allowance of ${item.id} not given back: ${(err as Error).message}`));
       this.refused(item, "stopping");
       return this.reply(item, STOPPING, "declined");
     }
