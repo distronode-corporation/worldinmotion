@@ -518,7 +518,7 @@ describe("no agent path approves or resumes (#54)", () => {
     // The MCP server an agent on the sending device talks to has no tool or internal op that
     // approves or resumes; the held op decides nothing.
     expect(PUBLIC_TOOLS.map((t) => t.name)).not.toEqual(expect.arrayContaining(["approve", "resume"]));
-    expect([...INTERNAL_OPS]).toEqual(["hello", "mode", "peers", "route", "held", "confirm", "leases", "status"]);
+    expect([...INTERNAL_OPS]).toEqual(["hello", "mode", "peers", "route", "held", "confirm", "leases", "status", "permit", "permit-done"]);
     const server = new WimMcp({ channel: false, internalTools: true, version: "test", session: sessionOpts(devices[0]!, mesh, relay, { name: "agent", kind: "claude-code" }) });
     const [x, y] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "test", version: "1" });

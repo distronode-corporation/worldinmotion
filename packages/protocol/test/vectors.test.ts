@@ -38,7 +38,10 @@ import {
   rdvKey,
   parseJson,
   parseRecoveryCode,
+  permitDigest,
+  permitVerdict,
   plaintextSchema,
+  sha256,
   verifyObject,
   verifyPrekey,
   verifyRosterChain,
@@ -49,6 +52,13 @@ const dir = new URL("../vectors/", import.meta.url);
 const read = (name: string) => readFileSync(new URL(name, dir), "utf8");
 const load = (name: string) => JSON.parse(read(name)) as Record<string, any>;
 const bytes = (hex: string) => new Uint8Array((hex.match(/../g) ?? []).map((x) => parseInt(x, 16)));
+
+/** The schema of a client that knows only `kinds`: today's, without the newer ones. */
+function olderSchema(kinds: string[]) {
+  const older = plaintextSchema.options.filter((o) => kinds.includes(o.shape.kind.value));
+  expect(older.map((o) => o.shape.kind.value).sort()).toEqual([...kinds].sort());
+  return z.discriminatedUnion("kind", older as never);
+}
 
 // Building the vectors runs real crypto over a quarter megabyte, slow under coverage.
 describe("test vectors", { timeout: 60_000 }, () => {
@@ -148,13 +158,35 @@ describe("test vectors", { timeout: 60_000 }, () => {
     for (const v of pause.invalid_plaintexts) expect(plaintextSchema.safeParse(v.plaintext).success, v.why).toBe(false);
     // A client before \`pause\`: the same schema without that kind, which refuses both, so the
     // receiving checks drop them as plaintext_malformed (SPEC section 6, step 8).
-    const kinds = plaintextSchema.options.map((o) => o.shape.kind.value);
-    expect(kinds.filter((k) => k !== "pause").sort()).toEqual([...pause.older_kinds].sort());
-    const older = z.discriminatedUnion("kind", plaintextSchema.options.filter((o) => o.shape.kind.value !== "pause") as never);
+    const older = olderSchema(pause.older_kinds);
     for (const which of ["paused", "lifted"] as const) {
       expect(older.safeParse(pause[which].plaintext).success, which).toBe(false);
       expect(older.safeParse({ ...pause[which].plaintext, kind: "pong", reply_to: pause.paused.plaintext.reply_to }).success).toBe(false);
     }
+  });
+
+  it("permit.json: an ask, its answer and a close open as given, the decision counts for exactly its request, and an older client drops all three", () => {
+    const permit = load("permit.json");
+    const pk = load("prekey.json");
+    const [alice, bob] = load("keys.json").keys;
+    const people: Record<string, any> = { alice, bob };
+    for (const which of ["ask", "answer", "closed"] as const) {
+      const v = permit[which];
+      const { device, ...receiver } = v.receiver;
+      const me = people[device];
+      const prekey = (p: string) => (p === pk.prekeys[device].prekey.id ? b64u.decode(pk.prekeys[device].secret) : undefined);
+      expect(openMessage(v.frame, { roster: permit.roster, me: { ...receiver, deviceId: me.id, keys: deviceKeysFromSecrets(bytes(me.signSec), bytes(me.boxSec)), prekey }, now: v.now }), which).toEqual({ ok: true, value: v.plaintext });
+    }
+    expect(b64u.encode(sha256(bytes(permit.digest_bytes)))).toBe(permit.digest);
+    expect(permitDigest(permit.request)).toBe(permit.digest);
+    const { id, from, permit: { state: _state, ...call } } = permit.ask.plaintext;
+    expect({ mesh: permit.ask.frame.mesh, id, asker: from.device, session: from.session, sid: from.sid, approver: alice.id, ...call }).toEqual(permit.request);
+    const alicePub = b64u.decode(alice.signPub);
+    expect(permitVerdict(permit.answer.plaintext.permit.decision, permit.request, alicePub, permit.answer.now)).toBe("allow");
+    for (const c of permit.refused) expect(permitVerdict(c.decision, c.request, alicePub, c.now), c.why).toBeUndefined();
+    for (const v of permit.invalid_plaintexts) expect(plaintextSchema.safeParse(v.plaintext).success, v.why).toBe(false);
+    const older = olderSchema(permit.older_kinds);
+    for (const which of ["ask", "answer", "closed"] as const) expect(older.safeParse(permit[which].plaintext).success, which).toBe(false);
   });
 
   it("ci.json: every derivation, both notices open and verify, and each refused token fails for its reason", async () => {

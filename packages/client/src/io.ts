@@ -101,6 +101,7 @@ export function processIo(
       return answer;
     },
     startAgent: (passphrase) => spawnDetached([...machine.wim(), "signer", "serve"], passphrase),
+    startApprovals: (mesh, log) => spawnDetached([...machine.wim(), "approvals", "serve", `--mesh=${mesh}`], "", undefined, log),
     programs: { platform: proc.platform, run: runProgram, wim: machine.wim(), trust: realToolTrust(proc.platform) },
     tools: execRunner(proc.platform),
     relaunch: inheritRelaunch(),

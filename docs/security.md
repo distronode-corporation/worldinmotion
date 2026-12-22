@@ -69,6 +69,12 @@ What worldinmotion protects, in a few lines each. The documents behind it:
   MCP tool does any of them. This stops an agent that runs `wim` the usual way, by mistake or
   because a peer asked it to. It does not stop a program running as your OS user, which can unset
   the variables, open a terminal of its own, or edit wim's files directly (section 5.8).
+- **Remote approvals are a signed yes to one call.** With `wim approvals`, off until you set it up on
+  both devices, you can answer Claude Code's permission prompts at another of your devices
+  ([Remote approvals](approvals.md)). Your answer is signed there for exactly the call you were
+  shown, and counts once. No message can answer a prompt, and without your answer the prompt stays
+  where it was. An agent that controls the desktop of the computer you answer at could click for you
+  (SECURITY-MODEL.md section 7.11).
 - **Trust is never passed on.** Your own devices are trusted inside the approvals you already give
   (`wim invite` asks whether the new device is yours, and the joining device asks about the one
   that admitted it). A device that another device added is not trusted because that device is:

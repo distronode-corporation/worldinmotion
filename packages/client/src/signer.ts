@@ -15,13 +15,14 @@ import { b64u, randomBytes, type Box, type OpenRequest, type Opened, type Prekey
 import { verify } from "node:crypto";
 import { certBytes, channelFor, ed25519Public, ephemeral, helloTranscript, type CertBody, type Channel, type HelloInfo } from "./channel.ts";
 import { createConnection, type Socket } from "node:net";
+import type { ApprovalRecord } from "./approvals.ts";
 import { openWithClearPrekey, type DeviceKeyring, type PrekeyEntry } from "./keyring.ts";
 
 /** The longest line either side accepts: a send frame (1 MiB) to sign, in JSON, with room to spare. */
 export const MAX_LINE = 4 * 1024 * 1024;
 
 /** Why the signer could not do what was asked. `unavailable`: no signer answers at the endpoint. */
-export type SignerCode = "unavailable" | "locked" | "rate_limited" | "refused" | "bad_request" | "bad_passphrase" | "timeout" | "mismatch";
+export type SignerCode = "unavailable" | "locked" | "rate_limited" | "refused" | "bad_request" | "bad_passphrase" | "no_dialog" | "timeout" | "mismatch";
 
 export class SignerError extends Error {
   override readonly name = "SignerError";
@@ -329,6 +330,7 @@ export function signerKeyring(client: SignerClient, pub: { signPub: Uint8Array; 
       const r = await client.call("adopt", { prekey: entry.prekey, secret: b64u.encode(entry.secret) });
       return { prekey: entry.prekey, sealed: r["sealed"] as string };
     },
+    approver: async (mesh) => (await client.call("approvals", { mesh }))["approver"] as ApprovalRecord | undefined,
     close: () => client.close(),
   };
 }

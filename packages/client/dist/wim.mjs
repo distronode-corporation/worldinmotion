@@ -2212,51 +2212,51 @@ var require_extension = __commonJS({
       let paramName;
       let start3 = -1;
       let code2 = -1;
-      let end2 = -1;
+      let end3 = -1;
       let i6 = 0;
       for (; i6 < header3.length; i6++) {
         code2 = header3.charCodeAt(i6);
         if (extensionName === void 0) {
-          if (end2 === -1 && tokenChars[code2] === 1) {
+          if (end3 === -1 && tokenChars[code2] === 1) {
             if (start3 === -1) start3 = i6;
           } else if (i6 !== 0 && (code2 === 32 || code2 === 9)) {
-            if (end2 === -1 && start3 !== -1) end2 = i6;
+            if (end3 === -1 && start3 !== -1) end3 = i6;
           } else if (code2 === 59 || code2 === 44) {
             if (start3 === -1) {
               throw new SyntaxError(`Unexpected character at index ${i6}`);
             }
-            if (end2 === -1) end2 = i6;
-            const name = header3.slice(start3, end2);
+            if (end3 === -1) end3 = i6;
+            const name = header3.slice(start3, end3);
             if (code2 === 44) {
               push(offers, name, params);
               params = /* @__PURE__ */ Object.create(null);
             } else {
               extensionName = name;
             }
-            start3 = end2 = -1;
+            start3 = end3 = -1;
           } else {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
         } else if (paramName === void 0) {
-          if (end2 === -1 && tokenChars[code2] === 1) {
+          if (end3 === -1 && tokenChars[code2] === 1) {
             if (start3 === -1) start3 = i6;
           } else if (code2 === 32 || code2 === 9) {
-            if (end2 === -1 && start3 !== -1) end2 = i6;
+            if (end3 === -1 && start3 !== -1) end3 = i6;
           } else if (code2 === 59 || code2 === 44) {
             if (start3 === -1) {
               throw new SyntaxError(`Unexpected character at index ${i6}`);
             }
-            if (end2 === -1) end2 = i6;
-            push(params, header3.slice(start3, end2), true);
+            if (end3 === -1) end3 = i6;
+            push(params, header3.slice(start3, end3), true);
             if (code2 === 44) {
               push(offers, extensionName, params);
               params = /* @__PURE__ */ Object.create(null);
               extensionName = void 0;
             }
-            start3 = end2 = -1;
-          } else if (code2 === 61 && start3 !== -1 && end2 === -1) {
+            start3 = end3 = -1;
+          } else if (code2 === 61 && start3 !== -1 && end3 === -1) {
             paramName = header3.slice(start3, i6);
-            start3 = end2 = -1;
+            start3 = end3 = -1;
           } else {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
@@ -2273,7 +2273,7 @@ var require_extension = __commonJS({
               if (start3 === -1) start3 = i6;
             } else if (code2 === 34 && start3 !== -1) {
               inQuotes = false;
-              end2 = i6;
+              end3 = i6;
             } else if (code2 === 92) {
               isEscaping = true;
             } else {
@@ -2281,16 +2281,16 @@ var require_extension = __commonJS({
             }
           } else if (code2 === 34 && header3.charCodeAt(i6 - 1) === 61) {
             inQuotes = true;
-          } else if (end2 === -1 && tokenChars[code2] === 1) {
+          } else if (end3 === -1 && tokenChars[code2] === 1) {
             if (start3 === -1) start3 = i6;
           } else if (start3 !== -1 && (code2 === 32 || code2 === 9)) {
-            if (end2 === -1) end2 = i6;
+            if (end3 === -1) end3 = i6;
           } else if (code2 === 59 || code2 === 44) {
             if (start3 === -1) {
               throw new SyntaxError(`Unexpected character at index ${i6}`);
             }
-            if (end2 === -1) end2 = i6;
-            let value3 = header3.slice(start3, end2);
+            if (end3 === -1) end3 = i6;
+            let value3 = header3.slice(start3, end3);
             if (mustUnescape) {
               value3 = value3.replace(/\\/g, "");
               mustUnescape = false;
@@ -2302,7 +2302,7 @@ var require_extension = __commonJS({
               extensionName = void 0;
             }
             paramName = void 0;
-            start3 = end2 = -1;
+            start3 = end3 = -1;
           } else {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
@@ -2311,8 +2311,8 @@ var require_extension = __commonJS({
       if (start3 === -1 || inQuotes || code2 === 32 || code2 === 9) {
         throw new SyntaxError("Unexpected end of input");
       }
-      if (end2 === -1) end2 = i6;
-      const token = header3.slice(start3, end2);
+      if (end3 === -1) end3 = i6;
+      const token = header3.slice(start3, end3);
       if (extensionName === void 0) {
         push(offers, token, params);
       } else {
@@ -3394,30 +3394,30 @@ var require_subprotocol = __commonJS({
     function parse5(header3) {
       const protocols = /* @__PURE__ */ new Set();
       let start3 = -1;
-      let end2 = -1;
+      let end3 = -1;
       let i6 = 0;
       for (i6; i6 < header3.length; i6++) {
         const code2 = header3.charCodeAt(i6);
-        if (end2 === -1 && tokenChars[code2] === 1) {
+        if (end3 === -1 && tokenChars[code2] === 1) {
           if (start3 === -1) start3 = i6;
         } else if (i6 !== 0 && (code2 === 32 || code2 === 9)) {
-          if (end2 === -1 && start3 !== -1) end2 = i6;
+          if (end3 === -1 && start3 !== -1) end3 = i6;
         } else if (code2 === 44) {
           if (start3 === -1) {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
-          if (end2 === -1) end2 = i6;
-          const protocol2 = header3.slice(start3, end2);
+          if (end3 === -1) end3 = i6;
+          const protocol2 = header3.slice(start3, end3);
           if (protocols.has(protocol2)) {
             throw new SyntaxError(`The "${protocol2}" subprotocol is duplicated`);
           }
           protocols.add(protocol2);
-          start3 = end2 = -1;
+          start3 = end3 = -1;
         } else {
           throw new SyntaxError(`Unexpected character at index ${i6}`);
         }
       }
-      if (start3 === -1 || end2 !== -1) {
+      if (start3 === -1 || end3 !== -1) {
         throw new SyntaxError("Unexpected end of input");
       }
       const protocol = header3.slice(start3, i6);
@@ -5064,13 +5064,13 @@ var init_split_header = __esm({
       const z2 = value3.length;
       const values = [];
       let withinQuotes = false;
-      let escaped = false;
+      let escaped2 = false;
       let anchor2 = 0;
       for (let i6 = 0; i6 < z2; ++i6) {
         const char = value3[i6];
         switch (char) {
           case `"`:
-            if (!escaped) {
+            if (!escaped2) {
               withinQuotes = !withinQuotes;
             }
             break;
@@ -5082,7 +5082,7 @@ var init_split_header = __esm({
             break;
           default:
         }
-        escaped = char === "\\" && !escaped;
+        escaped2 = char === "\\" && !escaped2;
       }
       values.push(value3.slice(anchor2));
       return values.map((v) => {
@@ -5402,7 +5402,7 @@ var memoize;
 var init_memoize = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/config/property-provider/memoize.js"() {
     memoize = (provider, isExpired, requiresRefresh) => {
-      let resolved;
+      let resolved2;
       let pending2;
       let hasResult;
       let isConstant = false;
@@ -5411,38 +5411,38 @@ var init_memoize = __esm({
           pending2 = provider();
         }
         try {
-          resolved = await pending2;
+          resolved2 = await pending2;
           hasResult = true;
           isConstant = false;
         } finally {
           pending2 = void 0;
         }
-        return resolved;
+        return resolved2;
       };
       if (isExpired === void 0) {
         return async (options) => {
           if (!hasResult || options?.forceRefresh) {
-            resolved = await coalesceProvider();
+            resolved2 = await coalesceProvider();
           }
-          return resolved;
+          return resolved2;
         };
       }
       return async (options) => {
         if (!hasResult || options?.forceRefresh) {
-          resolved = await coalesceProvider();
+          resolved2 = await coalesceProvider();
         }
         if (isConstant) {
-          return resolved;
+          return resolved2;
         }
-        if (requiresRefresh && !requiresRefresh(resolved)) {
+        if (requiresRefresh && !requiresRefresh(resolved2)) {
           isConstant = true;
-          return resolved;
+          return resolved2;
         }
-        if (isExpired(resolved)) {
+        if (isExpired(resolved2)) {
           await coalesceProvider();
-          return resolved;
+          return resolved2;
         }
-        return resolved;
+        return resolved2;
       };
     };
   }
@@ -6271,7 +6271,7 @@ var sleep;
 var init_sleep = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/client/util-waiter/utils/sleep.js"() {
     sleep = (seconds3) => {
-      return new Promise((resolve7) => setTimeout(resolve7, seconds3 * 1e3));
+      return new Promise((resolve8) => setTimeout(resolve8, seconds3 * 1e3));
     };
   }
 });
@@ -6377,15 +6377,15 @@ var init_poller = __esm({
       }
     };
     createMessageFromResponse = (reason) => {
-      const status4 = reason?.$response?.statusCode ?? reason?.$metadata?.httpStatusCode;
+      const status5 = reason?.$response?.statusCode ?? reason?.$metadata?.httpStatusCode;
       if (reason?.$responseBodyText) {
-        return `${status4 ? status4 + ": " : ""}Deserialization error for body: ${reason.$responseBodyText}`;
+        return `${status5 ? status5 + ": " : ""}Deserialization error for body: ${reason.$responseBodyText}`;
       }
-      if (status4) {
+      if (status5) {
         if (reason?.$response || reason?.message) {
-          return `${status4 ?? "Unknown"}: ${reason?.message}`;
+          return `${status5 ?? "Unknown"}: ${reason?.message}`;
         }
-        return `${status4}: OK`;
+        return `${status5}: OK`;
       }
       return String(reason?.message ?? JSON.stringify(reason, getCircularReplacer()) ?? "Unknown");
     };
@@ -6436,8 +6436,8 @@ var init_createWaiter = __esm({
     init_waiter();
     abortTimeout = (abortSignal) => {
       let onAbort;
-      const promise2 = new Promise((resolve7) => {
-        onAbort = () => resolve7({ state: WaiterState.ABORTED });
+      const promise2 = new Promise((resolve8) => {
+        onAbort = () => resolve8({ state: WaiterState.ABORTED });
         if (typeof abortSignal.addEventListener === "function") {
           abortSignal.addEventListener("abort", onAbort);
         } else {
@@ -6462,14 +6462,14 @@ var init_createWaiter = __esm({
       const exitConditions = [runPolling(params, input2, acceptorChecks)];
       const finalize2 = [];
       if (options.abortSignal) {
-        const { aborted: aborted3, clearListener } = abortTimeout(options.abortSignal);
+        const { aborted: aborted4, clearListener } = abortTimeout(options.abortSignal);
         finalize2.push(clearListener);
-        exitConditions.push(aborted3);
+        exitConditions.push(aborted4);
       }
       if (options.abortController?.signal) {
-        const { aborted: aborted3, clearListener } = abortTimeout(options.abortController.signal);
+        const { aborted: aborted4, clearListener } = abortTimeout(options.abortController.signal);
         finalize2.push(clearListener);
-        exitConditions.push(aborted3);
+        exitConditions.push(aborted4);
       }
       return Promise.race(exitConditions).then((result) => {
         for (const fn of finalize2) {
@@ -8307,7 +8307,7 @@ var init_getInstanceMetadataRegion = __esm({
     };
     imdsRequest = async (options) => {
       const { request: request2 } = await import("node:http");
-      return new Promise((resolve7, reject) => {
+      return new Promise((resolve8, reject) => {
         const req = request2({
           hostname: options.hostname,
           port: options.port,
@@ -8335,7 +8335,7 @@ var init_getInstanceMetadataRegion = __esm({
           const chunks = [];
           res.on("data", (chunk) => chunks.push(chunk));
           res.on("end", () => {
-            resolve7(Buffer.concat(chunks));
+            resolve8(Buffer.concat(chunks));
             req.destroy();
           });
         });
@@ -10592,7 +10592,7 @@ var init_headStream = __esm({
       if (isReadableStream(stream)) {
         return headStream(stream, bytes3);
       }
-      return new Promise((resolve7, reject) => {
+      return new Promise((resolve8, reject) => {
         const collector = new Collector();
         collector.limit = bytes3;
         stream.pipe(collector);
@@ -10603,7 +10603,7 @@ var init_headStream = __esm({
         collector.on("error", reject);
         collector.on("finish", function() {
           const bytes4 = concatBytes3(this.buffers);
-          resolve7(bytes4);
+          resolve8(bytes4);
         });
       });
     };
@@ -10755,7 +10755,7 @@ var init_stream_collector = __esm({
       if (isReadableStream(stream)) {
         return collectReadableStream(stream);
       }
-      return new Promise((resolve7, reject) => {
+      return new Promise((resolve8, reject) => {
         const collector = new Collector2();
         const nodeStream = stream;
         nodeStream.pipe(collector);
@@ -10766,7 +10766,7 @@ var init_stream_collector = __esm({
         collector.on("error", reject);
         collector.on("finish", function() {
           const bytes3 = concatBytes3(this.bufferedBytes);
-          resolve7(bytes3);
+          resolve8(bytes3);
         });
       });
     };
@@ -11300,7 +11300,7 @@ var fileStreamHasher, isReadStream;
 var init_fileStreamHasher = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/checksum/hash-stream-node/fileStreamHasher.js"() {
     init_HashCalculator();
-    fileStreamHasher = (hashCtor, fileStream) => new Promise((resolve7, reject) => {
+    fileStreamHasher = (hashCtor, fileStream) => new Promise((resolve8, reject) => {
       if (!isReadStream(fileStream)) {
         reject(new Error("Unable to calculate hash for non-file streams."));
         return;
@@ -11318,7 +11318,7 @@ var init_fileStreamHasher = __esm({
       });
       hashCalculator.on("error", reject);
       hashCalculator.on("finish", function() {
-        hash3.digest().then(resolve7).catch(reject);
+        hash3.digest().then(resolve8).catch(reject);
       });
     });
     isReadStream = (stream) => typeof stream.path === "string";
@@ -11337,14 +11337,14 @@ var init_readableStreamHasher = __esm({
       const hash3 = new hashCtor();
       const hashCalculator = new HashCalculator(hash3);
       readableStream.pipe(hashCalculator);
-      return new Promise((resolve7, reject) => {
+      return new Promise((resolve8, reject) => {
         readableStream.on("error", (err) => {
           hashCalculator.end();
           reject(err);
         });
         hashCalculator.on("error", reject);
         hashCalculator.on("finish", () => {
-          hash3.digest().then(resolve7).catch(reject);
+          hash3.digest().then(resolve8).catch(reject);
         });
       });
     };
@@ -12607,7 +12607,7 @@ async function* readableToIterable(readStream) {
     streamEnded = true;
   });
   while (!generationEnded) {
-    const value3 = await new Promise((resolve7) => setTimeout(() => resolve7(records.shift()), 0));
+    const value3 = await new Promise((resolve8) => setTimeout(() => resolve8(records.shift()), 0));
     if (value3) {
       yield value3;
     }
@@ -13255,12 +13255,12 @@ var init_HttpBindingProtocol = __esm({
         let payload2;
         let eventStream;
         let labels;
-        const names2 = Object.getOwnPropertyNames(input2);
+        const names3 = Object.getOwnPropertyNames(input2);
         const prototype = Object.getPrototypeOf(input2);
-        const sparse = (prototype === Object.prototype || prototype === null) && !bindings.hasIdempotency && !bindings.hasPrefixHeaders && names2.length * 2 < bindings.memberBindings.length;
-        const length2 = sparse ? names2.length : bindings.memberBindings.length;
+        const sparse = (prototype === Object.prototype || prototype === null) && !bindings.hasIdempotency && !bindings.hasPrefixHeaders && names3.length * 2 < bindings.memberBindings.length;
+        const length2 = sparse ? names3.length : bindings.memberBindings.length;
         for (let i6 = 0; i6 < length2; ++i6) {
-          const binding = sparse ? hasOwn2(bindings.byName, names2[i6]) ? bindings.byName[names2[i6]] : void 0 : bindings.memberBindings[i6];
+          const binding = sparse ? hasOwn2(bindings.byName, names3[i6]) ? bindings.byName[names3[i6]] : void 0 : bindings.memberBindings[i6];
           if (!binding) {
             continue;
           }
@@ -14833,8 +14833,8 @@ var init_JsonBytesStringAdapter = __esm({
       split(separator, limit2) {
         return this.s().split(separator, limit2);
       }
-      substring(start3, end2) {
-        return this.s().substring(start3, end2);
+      substring(start3, end3) {
+        return this.s().substring(start3, end3);
       }
       trim() {
         return this.s().trim();
@@ -16759,7 +16759,7 @@ var init_memoizeIdentityProvider = __esm({
         return void 0;
       }
       const normalizedProvider = typeof provider !== "function" ? async () => Promise.resolve(provider) : provider;
-      let resolved;
+      let resolved2;
       let pending2;
       let hasResult;
       let isConstant = false;
@@ -16768,38 +16768,38 @@ var init_memoizeIdentityProvider = __esm({
           pending2 = normalizedProvider(options);
         }
         try {
-          resolved = await pending2;
+          resolved2 = await pending2;
           hasResult = true;
           isConstant = false;
         } finally {
           pending2 = void 0;
         }
-        return resolved;
+        return resolved2;
       };
       if (isExpired === void 0) {
         return async (options) => {
           if (!hasResult || options?.forceRefresh) {
-            resolved = await coalesceProvider(options);
+            resolved2 = await coalesceProvider(options);
           }
-          return resolved;
+          return resolved2;
         };
       }
       return async (options) => {
         if (!hasResult || options?.forceRefresh) {
-          resolved = await coalesceProvider(options);
+          resolved2 = await coalesceProvider(options);
         }
         if (isConstant) {
-          return resolved;
+          return resolved2;
         }
-        if (!requiresRefresh(resolved)) {
+        if (!requiresRefresh(resolved2)) {
           isConstant = true;
-          return resolved;
+          return resolved2;
         }
-        if (isExpired(resolved)) {
+        if (isExpired(resolved2)) {
           await coalesceProvider(options);
-          return resolved;
+          return resolved2;
         }
-        return resolved;
+        return resolved2;
       };
     };
   }
@@ -17313,27 +17313,27 @@ var init_service_error_classification = __esm({
 var race, createAbortError, isAbortError;
 var init_race = __esm({
   "../../node_modules/@smithy/core/dist-es/submodules/retry/util-retry/race.js"() {
-    race = (promise2, signal) => {
-      if (!signal) {
+    race = (promise2, signal2) => {
+      if (!signal2) {
         return promise2;
       }
       let cleanup = () => {
       };
-      const aborted3 = new Promise((_, reject) => {
-        const handler = () => reject(createAbortError(signal));
-        if (signal.aborted) {
+      const aborted4 = new Promise((_, reject) => {
+        const handler = () => reject(createAbortError(signal2));
+        if (signal2.aborted) {
           handler();
-        } else if (typeof signal.addEventListener === "function") {
-          signal.addEventListener("abort", handler, { once: true });
-          cleanup = () => signal.removeEventListener("abort", handler);
+        } else if (typeof signal2.addEventListener === "function") {
+          signal2.addEventListener("abort", handler, { once: true });
+          cleanup = () => signal2.removeEventListener("abort", handler);
         } else {
-          signal.onabort = handler;
+          signal2.onabort = handler;
         }
       });
-      return Promise.race([promise2, aborted3]).finally(cleanup);
+      return Promise.race([promise2, aborted4]).finally(cleanup);
     };
-    createAbortError = (signal) => {
-      const reason = signal.reason;
+    createAbortError = (signal2) => {
+      const reason = signal2.reason;
       if (reason instanceof Error) {
         return Object.assign(new Error("Request aborted"), { name: "AbortError", cause: reason });
       }
@@ -17487,7 +17487,7 @@ function bindRetryMiddleware(isStreamingPayload2) {
           const delay4 = retryToken.getRetryDelay();
           totalRetryDelay += (retryToken?.$retryLog?.acquisitionDelay ?? 0) + delay4;
           if (delay4 > 0) {
-            await race(new Promise((resolve7) => setTimeout(resolve7, delay4)), abortSignal);
+            await race(new Promise((resolve8) => setTimeout(resolve8, delay4)), abortSignal);
           }
         }
       }
@@ -17620,7 +17620,7 @@ var init_DefaultRateLimiter = __esm({
         this.refillTokenBucket();
         while (amount > this.availableTokens) {
           const delay4 = (amount - this.availableTokens) / this.fillRate * 1e3;
-          await new Promise((resolve7) => _DefaultRateLimiter.setTimeoutFn(resolve7, delay4));
+          await new Promise((resolve8) => _DefaultRateLimiter.setTimeoutFn(resolve8, delay4));
           this.refillTokenBucket();
         }
         this.availableTokens = this.availableTokens - amount;
@@ -18058,7 +18058,7 @@ var init_StandardRetryStrategy2 = __esm({
               const delayFromResponse = getDelayFromRetryAfterHeader(err.$response);
               const delay4 = Math.max(delayFromResponse || 0, delayFromDecider);
               totalDelay += delay4;
-              await new Promise((resolve7) => setTimeout(resolve7, delay4));
+              await new Promise((resolve8) => setTimeout(resolve8, delay4));
               continue;
             }
             if (!err.$metadata) {
@@ -19875,7 +19875,7 @@ var require_dist_cjs3 = __commonJS({
     }
     function requestTimeout(timeoutInMs = 0) {
       let timeoutId;
-      const promise2 = new Promise((resolve7, reject) => {
+      const promise2 = new Promise((resolve8, reject) => {
         if (timeoutInMs) {
           timeoutId = setTimeout(() => {
             const timeoutError = new Error(`Request did not complete within ${timeoutInMs} ms`);
@@ -19995,15 +19995,15 @@ var require_dist_cjs3 = __commonJS({
           timeout2.promise
         ];
         if (abortSignal) {
-          raceOfPromises.push(new Promise((resolve7, reject) => {
+          raceOfPromises.push(new Promise((resolve8, reject) => {
             const onAbort = () => {
               const abortError = buildAbortError(abortSignal);
               reject(abortError);
             };
             if (typeof abortSignal.addEventListener === "function") {
-              const signal = abortSignal;
-              signal.addEventListener("abort", onAbort, { once: true });
-              removeSignalEventListener = () => signal.removeEventListener("abort", onAbort);
+              const signal2 = abortSignal;
+              signal2.addEventListener("abort", onAbort, { once: true });
+              removeSignalEventListener = () => signal2.removeEventListener("abort", onAbort);
             } else {
               abortSignal.onabort = onAbort;
             }
@@ -20137,7 +20137,7 @@ var require_dist_cjs4 = __commonJS({
         this.sockets[url2] = (this.sockets[url2] ?? []).filter((socket) => ![WebSocket.CLOSING, WebSocket.CLOSED].includes(socket.readyState));
       }
       waitForReady(socket, connectionTimeout) {
-        return new Promise((resolve7, reject) => {
+        return new Promise((resolve8, reject) => {
           const timeout2 = setTimeout(() => {
             this.removeNotUsableSockets(socket.url);
             reject({
@@ -20149,7 +20149,7 @@ var require_dist_cjs4 = __commonJS({
           }, connectionTimeout);
           socket.onopen = () => {
             clearTimeout(timeout2);
-            resolve7();
+            resolve8();
           };
         });
       }
@@ -20202,8 +20202,8 @@ var require_dist_cjs4 = __commonJS({
                 }
                 return { done: item.done, value: item.value };
               }
-              return new Promise((resolve7, reject) => {
-                pendingResolve = resolve7;
+              return new Promise((resolve8, reject) => {
+                pendingResolve = resolve8;
                 pendingReject = reject;
               });
             }
@@ -21518,7 +21518,7 @@ var require_dist_cjs7 = __commonJS({
     var DEFAULT_MAX_RETRIES = 0;
     var providerConfigFromInit = ({ maxRetries = DEFAULT_MAX_RETRIES, timeout: timeout2 = DEFAULT_TIMEOUT }) => ({ maxRetries, timeout: timeout2 });
     function httpRequest(options) {
-      return new Promise((resolve7, reject) => {
+      return new Promise((resolve8, reject) => {
         const req = node_http.request({
           method: "GET",
           ...options,
@@ -21543,7 +21543,7 @@ var require_dist_cjs7 = __commonJS({
             chunks.push(chunk);
           });
           res.on("end", () => {
-            resolve7(Buffer.concat(chunks));
+            resolve8(Buffer.concat(chunks));
             req.destroy();
           });
         });
@@ -22011,21 +22011,21 @@ var require_dist_cjs8 = __commonJS({
       let sendBody = true;
       if (!externalAgent && expect === "100-continue") {
         sendBody = await Promise.race([
-          new Promise((resolve7) => {
-            timeoutId = Number(timing.setTimeout(() => resolve7(true), Math.max(MIN_WAIT_TIME, maxContinueTimeoutMs)));
+          new Promise((resolve8) => {
+            timeoutId = Number(timing.setTimeout(() => resolve8(true), Math.max(MIN_WAIT_TIME, maxContinueTimeoutMs)));
           }),
-          new Promise((resolve7) => {
+          new Promise((resolve8) => {
             httpRequest.on("continue", () => {
               timing.clearTimeout(timeoutId);
-              resolve7(true);
+              resolve8(true);
             });
             httpRequest.on("response", () => {
               timing.clearTimeout(timeoutId);
-              resolve7(false);
+              resolve8(false);
             });
             httpRequest.on("error", () => {
               timing.clearTimeout(timeoutId);
-              resolve7(false);
+              resolve8(false);
             });
           })
         ]);
@@ -22102,13 +22102,13 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
         return socketWarningTimestamp;
       }
       constructor(options) {
-        this.configProvider = new Promise((resolve7, reject) => {
+        this.configProvider = new Promise((resolve8, reject) => {
           if (typeof options === "function") {
             options().then((_options) => {
-              resolve7(this.resolveDefaultConfig(_options));
+              resolve8(this.resolveDefaultConfig(_options));
             }).catch(reject);
           } else {
-            resolve7(this.resolveDefaultConfig(options));
+            resolve8(this.resolveDefaultConfig(options));
           }
         });
       }
@@ -22138,7 +22138,7 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
             timing.clearTimeout(requestTimeoutId);
             timing.clearTimeout(keepAliveTimeoutId);
           };
-          const resolve7 = async (arg) => {
+          const resolve8 = async (arg) => {
             await writeRequestBodyPromise;
             clearTimeouts();
             _resolve(arg);
@@ -22202,7 +22202,7 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
               headers: getTransformedHeaders(res.headers),
               body: res
             });
-            resolve7({ response: httpResponse });
+            resolve8({ response: httpResponse });
           });
           req.on("error", (err) => {
             if (NODEJS_TIMEOUT_ERROR_CODES2.includes(err.code)) {
@@ -22218,9 +22218,9 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
               reject(abortError);
             };
             if (typeof abortSignal.addEventListener === "function") {
-              const signal = abortSignal;
-              signal.addEventListener("abort", onAbort, { once: true });
-              req.once("close", () => signal.removeEventListener("abort", onAbort));
+              const signal2 = abortSignal;
+              signal2.addEventListener("abort", onAbort, { once: true });
+              req.once("close", () => signal2.removeEventListener("abort", onAbort));
             } else {
               abortSignal.onabort = onAbort;
             }
@@ -22541,13 +22541,13 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
         return new _NodeHttp2Handler(instanceOrOptions);
       }
       constructor(options) {
-        this.configProvider = new Promise((resolve7, reject) => {
+        this.configProvider = new Promise((resolve8, reject) => {
           if (typeof options === "function") {
             options().then((opts) => {
-              resolve7(opts || {});
+              resolve8(opts || {});
             }).catch(reject);
           } else {
-            resolve7(options || {});
+            resolve8(options || {});
           }
         });
       }
@@ -22574,7 +22574,7 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
         return new Promise((_resolve, _reject) => {
           let fulfilled = false;
           let writeRequestBodyPromise = void 0;
-          const resolve7 = async (arg) => {
+          const resolve8 = async (arg) => {
             await writeRequestBodyPromise;
             _resolve(arg);
           };
@@ -22650,9 +22650,9 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
               rejectWithDestroy(abortError);
             };
             if (typeof abortSignal.addEventListener === "function") {
-              const signal = abortSignal;
-              signal.addEventListener("abort", onAbort, { once: true });
-              clientHttp2Stream.once("close", () => signal.removeEventListener("abort", onAbort));
+              const signal2 = abortSignal;
+              signal2.addEventListener("abort", onAbort, { once: true });
+              clientHttp2Stream.once("close", () => signal2.removeEventListener("abort", onAbort));
             } else {
               abortSignal.onabort = onAbort;
             }
@@ -22671,7 +22671,7 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
               body: clientHttp2Stream
             });
             fulfilled = true;
-            resolve7({ response: httpResponse });
+            resolve8({ response: httpResponse });
             if (useIsolatedSession) {
               session.close();
               clientHttp2Stream.on("end", () => {
@@ -22727,7 +22727,7 @@ var require_dist_cjs9 = __commonJS({
     var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2 } = (init_config2(), __toCommonJS(config_exports));
     var { NodeHttpHandler } = require_dist_cjs8();
-    var fs26 = __require("node:fs/promises");
+    var fs29 = __require("node:fs/promises");
     var { HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var { sdkStreamMixin: sdkStreamMixin3, parseRfc3339DateTime: parseRfc3339DateTime2 } = (init_serde(), __toCommonJS(serde_exports));
     var ECS_CONTAINER_HOST = "169.254.170.2";
@@ -22809,7 +22809,7 @@ var require_dist_cjs9 = __commonJS({
           try {
             return await toRetry();
           } catch (e6) {
-            await new Promise((resolve7) => setTimeout(resolve7, delayMs));
+            await new Promise((resolve8) => setTimeout(resolve8, delayMs));
           }
         }
         return await toRetry();
@@ -22823,12 +22823,12 @@ var require_dist_cjs9 = __commonJS({
     var fromHttp = (options = {}) => {
       options.logger?.debug("@aws-sdk/credential-provider-http - fromHttp");
       let host;
-      const relative4 = options.awsContainerCredentialsRelativeUri ?? process.env[AWS_CONTAINER_CREDENTIALS_RELATIVE_URI];
+      const relative5 = options.awsContainerCredentialsRelativeUri ?? process.env[AWS_CONTAINER_CREDENTIALS_RELATIVE_URI];
       const full = options.awsContainerCredentialsFullUri ?? process.env[AWS_CONTAINER_CREDENTIALS_FULL_URI];
       const token = options.awsContainerAuthorizationToken ?? process.env[AWS_CONTAINER_AUTHORIZATION_TOKEN];
       const tokenFile = options.awsContainerAuthorizationTokenFile ?? process.env[AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE];
       const warn2 = options.logger?.constructor?.name === "NoOpLogger" || !options.logger?.warn ? console.warn : options.logger.warn.bind(options.logger);
-      if (relative4 && full) {
+      if (relative5 && full) {
         warn2("@aws-sdk/credential-provider-http: you have set both awsContainerCredentialsRelativeUri and awsContainerCredentialsFullUri.");
         warn2("awsContainerCredentialsRelativeUri will take precedence.");
       }
@@ -22836,8 +22836,8 @@ var require_dist_cjs9 = __commonJS({
         warn2("@aws-sdk/credential-provider-http: you have set both awsContainerAuthorizationToken and awsContainerAuthorizationTokenFile.");
         warn2("awsContainerAuthorizationTokenFile will take precedence.");
       }
-      if (relative4) {
-        host = `${DEFAULT_LINK_LOCAL_HOST}${relative4}`;
+      if (relative5) {
+        host = `${DEFAULT_LINK_LOCAL_HOST}${relative5}`;
       } else if (full) {
         host = full;
       } else {
@@ -22854,7 +22854,7 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
       const provider = retryWrapper(async () => {
         const request2 = createGetRequest(url2);
         if (tokenFile) {
-          request2.headers.Authorization = validateToken((await fs26.readFile(tokenFile)).toString());
+          request2.headers.Authorization = validateToken((await fs29.readFile(tokenFile)).toString());
         } else if (token) {
           request2.headers.Authorization = validateToken(token);
         }
@@ -23555,8 +23555,8 @@ function writeString(s3) {
     }
     const start3 = cursor;
     writeStringUncached(s3, len);
-    const end2 = cursor;
-    const bytes3 = Uint8Array.prototype.slice.call(buf, start3, end2);
+    const end3 = cursor;
+    const bytes3 = Uint8Array.prototype.slice.call(buf, start3, end3);
     if (stringEncodeCache.size >= STRING_CACHE_MAX) {
       if (encodeCacheSaturated) {
         return;
@@ -25317,14 +25317,14 @@ var require_dist_cjs10 = __commonJS({
         throw new Error("@aws-sdk XML parse error: unclosed DOCTYPE.");
       }
       decodeEntities(s3) {
-        return s3.replace(/&(?:#x([0-9a-fA-F]{1,6})|#(\d{1,7})|([a-zA-Z][a-zA-Z0-9]{0,30}));/g, (_, hex3, dec, named) => {
+        return s3.replace(/&(?:#x([0-9a-fA-F]{1,6})|#(\d{1,7})|([a-zA-Z][a-zA-Z0-9]{0,30}));/g, (_, hex3, dec, named2) => {
           if (hex3) {
             return String.fromCharCode(parseInt(hex3, 16));
           }
           if (dec) {
             return String.fromCharCode(parseInt(dec, 10));
           }
-          return _AwsXmlParser.ENTITIES[named] ?? "";
+          return _AwsXmlParser.ENTITIES[named2] ?? "";
         });
       }
     };
@@ -30766,7 +30766,7 @@ var require_dist_cjs14 = __commonJS({
     var { createHash: createHash14, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
     var { promises } = __require("node:fs");
     var { homedir: homedir5 } = __require("node:os");
-    var { dirname: dirname20, join: join36 } = __require("node:path");
+    var { dirname: dirname21, join: join38 } = __require("node:path");
     var LoginCredentialsFetcher = class _LoginCredentialsFetcher {
       profileData;
       init;
@@ -30924,7 +30924,7 @@ var require_dist_cjs14 = __commonJS({
       }
       async saveToken(token) {
         const tokenFilePath = this.getTokenFilePath();
-        const directory = dirname20(tokenFilePath);
+        const directory = dirname21(tokenFilePath);
         try {
           await promises.mkdir(directory, { recursive: true });
         } catch (error64) {
@@ -30932,10 +30932,10 @@ var require_dist_cjs14 = __commonJS({
         await promises.writeFile(tokenFilePath, JSON.stringify(token, null, 2), "utf8");
       }
       getTokenFilePath() {
-        const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join36(homedir5(), ".aws", "login", "cache");
+        const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join38(homedir5(), ".aws", "login", "cache");
         const loginSessionBytes = Buffer.from(this.loginSession, "utf8");
         const loginSessionSha256 = createHash14("sha256").update(loginSessionBytes).digest("hex");
-        return join36(directory, `${loginSessionSha256}.json`);
+        return join38(directory, `${loginSessionSha256}.json`);
       }
       derToRawSignature(derSignature) {
         let offset = 2;
@@ -31626,8 +31626,8 @@ var require_dist_cjs19 = __commonJS({
           credentials: this.credentials
         });
         let resolvePipeline;
-        const pipelineError = new Promise((resolve7, reject) => {
-          resolvePipeline = () => resolve7(void 0);
+        const pipelineError = new Promise((resolve8, reject) => {
+          resolvePipeline = () => resolve8(void 0);
           pipeline2(payload2, signingStream, request2.body, (err) => {
             if (err) {
               reject(new Error(`Pipeline error in @aws-sdk/eventstream-handler-node: ${err.message}`, { cause: err }));
@@ -35884,7 +35884,7 @@ var require_p_retry = __commonJS({
       return error64;
     };
     var isNetworkError = (errorMessage) => networkErrorMsgs.includes(errorMessage);
-    var pRetry2 = (input2, options) => new Promise((resolve7, reject) => {
+    var pRetry2 = (input2, options) => new Promise((resolve8, reject) => {
       options = {
         onFailedAttempt: () => {
         },
@@ -35894,7 +35894,7 @@ var require_p_retry = __commonJS({
       const operation2 = retry2.operation(options);
       operation2.attempt(async (attemptNumber) => {
         try {
-          resolve7(await input2(attemptNumber));
+          resolve8(await input2(attemptNumber));
         } catch (error64) {
           if (!(error64 instanceof Error)) {
             reject(new TypeError(`Non-error was thrown: "${error64}". You should only throw errors.`));
@@ -36270,7 +36270,7 @@ var require_common = __commonJS({
           }
           if (typeof res.data.error === "object") {
             message4 = "message" in res.data.error && typeof res.data.error.message === "string" ? res.data.error.message : message4;
-            const status4 = "status" in res.data.error && typeof res.data.error.status === "string" ? res.data.error.status : res.statusText;
+            const status5 = "status" in res.data.error && typeof res.data.error.status === "string" ? res.data.error.status : res.statusText;
             const code2 = "code" in res.data.error && typeof res.data.error.code === "number" ? res.data.error.code : res.status;
             if ("errors" in res.data.error && Array.isArray(res.data.error.errors)) {
               const errorMessages = [];
@@ -36282,13 +36282,13 @@ var require_common = __commonJS({
               return Object.assign({
                 message: errorMessages.join("\n") || message4,
                 code: code2,
-                status: status4
+                status: status5
               }, res.data.error);
             }
             return Object.assign({
               message: message4,
               code: code2,
-              status: status4
+              status: status5
             }, res.data.error);
           }
         }
@@ -36428,8 +36428,8 @@ var require_retry3 = __commonJS({
       }
       const delay4 = getNextRetryDelay(config2);
       err.config.retryConfig.currentRetryAttempt += 1;
-      const backoff2 = config2.retryBackoff ? config2.retryBackoff(err, delay4) : new Promise((resolve7) => {
-        setTimeout(resolve7, delay4);
+      const backoff2 = config2.retryBackoff ? config2.retryBackoff(err, delay4) : new Promise((resolve8) => {
+        setTimeout(resolve8, delay4);
       });
       if (config2.onRetryAttempt) {
         await config2.onRetryAttempt(err);
@@ -36454,8 +36454,8 @@ var require_retry3 = __commonJS({
       if (err.response && err.response.status) {
         let isInRange = false;
         for (const [min, max] of config2.statusCodesToRetry) {
-          const status4 = err.response.status;
-          if (status4 >= min && status4 <= max) {
+          const status5 = err.response.status;
+          if (status5 >= min && status5 <= max) {
             isInRange = true;
             break;
           }
@@ -37212,8 +37212,8 @@ var require_helpers = __commonJS({
     function req(url2, opts = {}) {
       const href = typeof url2 === "string" ? url2 : url2.href;
       const req2 = (href.startsWith("https:") ? https2 : http3).request(url2, opts);
-      const promise2 = new Promise((resolve7, reject) => {
-        req2.once("response", resolve7).once("error", reject).end();
+      const promise2 = new Promise((resolve8, reject) => {
+        req2.once("response", resolve8).once("error", reject).end();
       });
       req2.then = promise2.then.bind(promise2);
       return req2;
@@ -37390,7 +37390,7 @@ var require_parse_proxy_response = __commonJS({
     var debug_1 = __importDefault(require_src());
     var debug2 = (0, debug_1.default)("https-proxy-agent:parse-proxy-response");
     function parseProxyResponse(socket) {
-      return new Promise((resolve7, reject) => {
+      return new Promise((resolve8, reject) => {
         let buffersLength = 0;
         const buffers = [];
         function read() {
@@ -37456,7 +37456,7 @@ var require_parse_proxy_response = __commonJS({
           }
           debug2("got proxy server response: %o %o", firstLine, headers);
           cleanup();
-          resolve7({
+          resolve8({
             connect: {
               statusCode,
               statusText,
@@ -37698,7 +37698,7 @@ var require_ponyfill_es2018 = __commonJS({
         return new originalPromise(executor);
       }
       function promiseResolvedWith(value3) {
-        return newPromise((resolve7) => resolve7(value3));
+        return newPromise((resolve8) => resolve8(value3));
       }
       function promiseRejectedWith(reason) {
         return originalPromiseReject(reason);
@@ -37868,8 +37868,8 @@ var require_ponyfill_es2018 = __commonJS({
         return new TypeError("Cannot " + name + " a stream using a released reader");
       }
       function defaultReaderClosedPromiseInitialize(reader) {
-        reader._closedPromise = newPromise((resolve7, reject) => {
-          reader._closedPromise_resolve = resolve7;
+        reader._closedPromise = newPromise((resolve8, reject) => {
+          reader._closedPromise_resolve = resolve8;
           reader._closedPromise_reject = reject;
         });
       }
@@ -38043,8 +38043,8 @@ var require_ponyfill_es2018 = __commonJS({
           }
           let resolvePromise;
           let rejectPromise;
-          const promise2 = newPromise((resolve7, reject) => {
-            resolvePromise = resolve7;
+          const promise2 = newPromise((resolve8, reject) => {
+            resolvePromise = resolve8;
             rejectPromise = reject;
           });
           const readRequest = {
@@ -38149,8 +38149,8 @@ var require_ponyfill_es2018 = __commonJS({
           const reader = this._reader;
           let resolvePromise;
           let rejectPromise;
-          const promise2 = newPromise((resolve7, reject) => {
-            resolvePromise = resolve7;
+          const promise2 = newPromise((resolve8, reject) => {
+            resolvePromise = resolve8;
             rejectPromise = reject;
           });
           const readRequest = {
@@ -38255,11 +38255,11 @@ var require_ponyfill_es2018 = __commonJS({
         }
         return IsDetachedBuffer(O);
       };
-      function ArrayBufferSlice(buffer, begin, end2) {
+      function ArrayBufferSlice(buffer, begin, end3) {
         if (buffer.slice) {
-          return buffer.slice(begin, end2);
+          return buffer.slice(begin, end3);
         }
-        const length2 = end2 - begin;
+        const length2 = end3 - begin;
         const slice = new ArrayBuffer(length2);
         CopyDataBlockBytes(slice, 0, buffer, begin, length2);
         return slice;
@@ -38796,8 +38796,8 @@ var require_ponyfill_es2018 = __commonJS({
         ReadableByteStreamControllerShiftPendingPullInto(controller);
         const remainderSize = pullIntoDescriptor.bytesFilled % pullIntoDescriptor.elementSize;
         if (remainderSize > 0) {
-          const end2 = pullIntoDescriptor.byteOffset + pullIntoDescriptor.bytesFilled;
-          ReadableByteStreamControllerEnqueueClonedChunkToQueue(controller, pullIntoDescriptor.buffer, end2 - remainderSize, remainderSize);
+          const end3 = pullIntoDescriptor.byteOffset + pullIntoDescriptor.bytesFilled;
+          ReadableByteStreamControllerEnqueueClonedChunkToQueue(controller, pullIntoDescriptor.buffer, end3 - remainderSize, remainderSize);
         }
         pullIntoDescriptor.bytesFilled -= remainderSize;
         ReadableByteStreamControllerCommitPullIntoDescriptor(controller._controlledReadableByteStream, pullIntoDescriptor);
@@ -39169,8 +39169,8 @@ var require_ponyfill_es2018 = __commonJS({
           }
           let resolvePromise;
           let rejectPromise;
-          const promise2 = newPromise((resolve7, reject) => {
-            resolvePromise = resolve7;
+          const promise2 = newPromise((resolve8, reject) => {
+            resolvePromise = resolve8;
             rejectPromise = reject;
           });
           const readIntoRequest = {
@@ -39482,10 +39482,10 @@ var require_ponyfill_es2018 = __commonJS({
           wasAlreadyErroring = true;
           reason = void 0;
         }
-        const promise2 = newPromise((resolve7, reject) => {
+        const promise2 = newPromise((resolve8, reject) => {
           stream._pendingAbortRequest = {
             _promise: void 0,
-            _resolve: resolve7,
+            _resolve: resolve8,
             _reject: reject,
             _reason: reason,
             _wasAlreadyErroring: wasAlreadyErroring
@@ -39502,9 +39502,9 @@ var require_ponyfill_es2018 = __commonJS({
         if (state2 === "closed" || state2 === "errored") {
           return promiseRejectedWith(new TypeError(`The stream (in ${state2} state) is not in the writable state and cannot be closed`));
         }
-        const promise2 = newPromise((resolve7, reject) => {
+        const promise2 = newPromise((resolve8, reject) => {
           const closeRequest = {
-            _resolve: resolve7,
+            _resolve: resolve8,
             _reject: reject
           };
           stream._closeRequest = closeRequest;
@@ -39517,9 +39517,9 @@ var require_ponyfill_es2018 = __commonJS({
         return promise2;
       }
       function WritableStreamAddWriteRequest(stream) {
-        const promise2 = newPromise((resolve7, reject) => {
+        const promise2 = newPromise((resolve8, reject) => {
           const writeRequest = {
-            _resolve: resolve7,
+            _resolve: resolve8,
             _reject: reject
           };
           stream._writeRequests.push(writeRequest);
@@ -40135,8 +40135,8 @@ var require_ponyfill_es2018 = __commonJS({
         return new TypeError("Cannot " + name + " a stream using a released writer");
       }
       function defaultWriterClosedPromiseInitialize(writer) {
-        writer._closedPromise = newPromise((resolve7, reject) => {
-          writer._closedPromise_resolve = resolve7;
+        writer._closedPromise = newPromise((resolve8, reject) => {
+          writer._closedPromise_resolve = resolve8;
           writer._closedPromise_reject = reject;
           writer._closedPromiseState = "pending";
         });
@@ -40172,8 +40172,8 @@ var require_ponyfill_es2018 = __commonJS({
         writer._closedPromiseState = "resolved";
       }
       function defaultWriterReadyPromiseInitialize(writer) {
-        writer._readyPromise = newPromise((resolve7, reject) => {
-          writer._readyPromise_resolve = resolve7;
+        writer._readyPromise = newPromise((resolve8, reject) => {
+          writer._readyPromise_resolve = resolve8;
           writer._readyPromise_reject = reject;
         });
         writer._readyPromiseState = "pending";
@@ -40254,17 +40254,17 @@ var require_ponyfill_es2018 = __commonJS({
         return ctor;
       }
       const DOMException3 = getFromGlobal() || createPolyfill();
-      function ReadableStreamPipeTo(source2, dest, preventClose, preventAbort, preventCancel, signal) {
+      function ReadableStreamPipeTo(source2, dest, preventClose, preventAbort, preventCancel, signal2) {
         const reader = AcquireReadableStreamDefaultReader(source2);
         const writer = AcquireWritableStreamDefaultWriter(dest);
         source2._disturbed = true;
         let shuttingDown = false;
         let currentWrite = promiseResolvedWith(void 0);
-        return newPromise((resolve7, reject) => {
+        return newPromise((resolve8, reject) => {
           let abortAlgorithm;
-          if (signal !== void 0) {
+          if (signal2 !== void 0) {
             abortAlgorithm = () => {
-              const error64 = signal.reason !== void 0 ? signal.reason : new DOMException3("Aborted", "AbortError");
+              const error64 = signal2.reason !== void 0 ? signal2.reason : new DOMException3("Aborted", "AbortError");
               const actions = [];
               if (!preventAbort) {
                 actions.push(() => {
@@ -40284,11 +40284,11 @@ var require_ponyfill_es2018 = __commonJS({
               }
               shutdownWithAction(() => Promise.all(actions.map((action) => action())), true, error64);
             };
-            if (signal.aborted) {
+            if (signal2.aborted) {
               abortAlgorithm();
               return;
             }
-            signal.addEventListener("abort", abortAlgorithm);
+            signal2.addEventListener("abort", abortAlgorithm);
           }
           function pipeLoop() {
             return newPromise((resolveLoop, rejectLoop) => {
@@ -40399,13 +40399,13 @@ var require_ponyfill_es2018 = __commonJS({
           function finalize2(isError2, error64) {
             WritableStreamDefaultWriterRelease(writer);
             ReadableStreamReaderGenericRelease(reader);
-            if (signal !== void 0) {
-              signal.removeEventListener("abort", abortAlgorithm);
+            if (signal2 !== void 0) {
+              signal2.removeEventListener("abort", abortAlgorithm);
             }
             if (isError2) {
               reject(error64);
             } else {
-              resolve7(void 0);
+              resolve8(void 0);
             }
             return null;
           }
@@ -40686,8 +40686,8 @@ var require_ponyfill_es2018 = __commonJS({
         let branch1;
         let branch2;
         let resolveCancelPromise;
-        const cancelPromise = newPromise((resolve7) => {
-          resolveCancelPromise = resolve7;
+        const cancelPromise = newPromise((resolve8) => {
+          resolveCancelPromise = resolve8;
         });
         function pullAlgorithm() {
           if (reading) {
@@ -40778,8 +40778,8 @@ var require_ponyfill_es2018 = __commonJS({
         let branch1;
         let branch2;
         let resolveCancelPromise;
-        const cancelPromise = newPromise((resolve7) => {
-          resolveCancelPromise = resolve7;
+        const cancelPromise = newPromise((resolve8) => {
+          resolveCancelPromise = resolve8;
         });
         function forwardReaderError(thisReader) {
           uponRejection(thisReader._closedPromise, (r6) => {
@@ -41118,19 +41118,19 @@ var require_ponyfill_es2018 = __commonJS({
         const preventAbort = options === null || options === void 0 ? void 0 : options.preventAbort;
         const preventCancel = options === null || options === void 0 ? void 0 : options.preventCancel;
         const preventClose = options === null || options === void 0 ? void 0 : options.preventClose;
-        const signal = options === null || options === void 0 ? void 0 : options.signal;
-        if (signal !== void 0) {
-          assertAbortSignal(signal, `${context} has member 'signal' that`);
+        const signal2 = options === null || options === void 0 ? void 0 : options.signal;
+        if (signal2 !== void 0) {
+          assertAbortSignal(signal2, `${context} has member 'signal' that`);
         }
         return {
           preventAbort: Boolean(preventAbort),
           preventCancel: Boolean(preventCancel),
           preventClose: Boolean(preventClose),
-          signal
+          signal: signal2
         };
       }
-      function assertAbortSignal(signal, context) {
-        if (!isAbortSignal2(signal)) {
+      function assertAbortSignal(signal2, context) {
+        if (!isAbortSignal2(signal2)) {
           throw new TypeError(`${context} is not an AbortSignal.`);
         }
       }
@@ -41559,8 +41559,8 @@ var require_ponyfill_es2018 = __commonJS({
           const writableHighWaterMark = ExtractHighWaterMark(writableStrategy, 1);
           const writableSizeAlgorithm = ExtractSizeAlgorithm(writableStrategy);
           let startPromise_resolve;
-          const startPromise = newPromise((resolve7) => {
-            startPromise_resolve = resolve7;
+          const startPromise = newPromise((resolve8) => {
+            startPromise_resolve = resolve8;
           });
           InitializeTransformStream(this, startPromise, writableHighWaterMark, writableSizeAlgorithm, readableHighWaterMark, readableSizeAlgorithm);
           SetUpTransformStreamDefaultControllerFromTransformer(this, transformer);
@@ -41653,8 +41653,8 @@ var require_ponyfill_es2018 = __commonJS({
         if (stream._backpressureChangePromise !== void 0) {
           stream._backpressureChangePromise_resolve();
         }
-        stream._backpressureChangePromise = newPromise((resolve7) => {
-          stream._backpressureChangePromise_resolve = resolve7;
+        stream._backpressureChangePromise = newPromise((resolve8) => {
+          stream._backpressureChangePromise_resolve = resolve8;
         });
         stream._backpressure = backpressure;
       }
@@ -41822,8 +41822,8 @@ var require_ponyfill_es2018 = __commonJS({
           return controller._finishPromise;
         }
         const readable = stream._readable;
-        controller._finishPromise = newPromise((resolve7, reject) => {
-          controller._finishPromise_resolve = resolve7;
+        controller._finishPromise = newPromise((resolve8, reject) => {
+          controller._finishPromise_resolve = resolve8;
           controller._finishPromise_reject = reject;
         });
         const cancelPromise = controller._cancelAlgorithm(reason);
@@ -41849,8 +41849,8 @@ var require_ponyfill_es2018 = __commonJS({
           return controller._finishPromise;
         }
         const readable = stream._readable;
-        controller._finishPromise = newPromise((resolve7, reject) => {
-          controller._finishPromise_resolve = resolve7;
+        controller._finishPromise = newPromise((resolve8, reject) => {
+          controller._finishPromise_resolve = resolve8;
           controller._finishPromise_reject = reject;
         });
         const flushPromise = controller._flushAlgorithm();
@@ -41880,8 +41880,8 @@ var require_ponyfill_es2018 = __commonJS({
           return controller._finishPromise;
         }
         const writable2 = stream._writable;
-        controller._finishPromise = newPromise((resolve7, reject) => {
-          controller._finishPromise_resolve = resolve7;
+        controller._finishPromise = newPromise((resolve8, reject) => {
+          controller._finishPromise_resolve = resolve8;
           controller._finishPromise_reject = reject;
         });
         const cancelPromise = controller._cancelAlgorithm(reason);
@@ -42000,9 +42000,9 @@ async function* toIterator(parts, clone3 = true) {
     } else if (ArrayBuffer.isView(part)) {
       if (clone3) {
         let position = part.byteOffset;
-        const end2 = part.byteOffset + part.byteLength;
-        while (position !== end2) {
-          const size = Math.min(end2 - position, POOL_SIZE);
+        const end3 = part.byteOffset + part.byteLength;
+        while (position !== end3) {
+          const size = Math.min(end3 - position, POOL_SIZE);
           const chunk = part.buffer.slice(position, position + size);
           position += chunk.byteLength;
           yield new Uint8Array(chunk);
@@ -42141,10 +42141,10 @@ var init_fetch_blob = __esm({
        * @param {number} [end]
        * @param {string} [type]
        */
-      slice(start3 = 0, end2 = this.size, type = "") {
+      slice(start3 = 0, end3 = this.size, type = "") {
         const { size } = this;
         let relativeStart = start3 < 0 ? Math.max(size + start3, 0) : Math.min(start3, size);
-        let relativeEnd = end2 < 0 ? Math.max(size + end2, 0) : Math.min(end2, size);
+        let relativeEnd = end3 < 0 ? Math.max(size + end3, 0) : Math.min(end3, size);
         const span2 = Math.max(relativeEnd - relativeStart, 0);
         const parts = this.#parts;
         const blobParts = [];
@@ -42419,7 +42419,7 @@ var require_node_domexception = __commonJS({
 });
 
 // ../../node_modules/fetch-blob/from.js
-import { statSync, createReadStream as createReadStream2, promises as fs7 } from "node:fs";
+import { statSync, createReadStream as createReadStream2, promises as fs8 } from "node:fs";
 import { basename as basename7 } from "node:path";
 var import_node_domexception, stat3, blobFromSync, blobFrom, fileFrom, fileFromSync, fromBlob, fromFile, BlobDataItem;
 var init_from = __esm({
@@ -42427,7 +42427,7 @@ var init_from = __esm({
     import_node_domexception = __toESM(require_node_domexception(), 1);
     init_file();
     init_fetch_blob();
-    ({ stat: stat3 } = fs7);
+    ({ stat: stat3 } = fs8);
     blobFromSync = (path2, type) => fromBlob(statSync(path2), path2, type);
     blobFrom = (path2, type) => stat3(path2).then((stat5) => fromBlob(stat5, path2, type));
     fileFrom = (path2, type) => stat3(path2).then((stat5) => fromFile(stat5, path2, type));
@@ -42457,11 +42457,11 @@ var init_from = __esm({
        * Slicing arguments is first validated and formatted
        * to not be out of range by Blob.prototype.slice
        */
-      slice(start3, end2) {
+      slice(start3, end3) {
         return new _BlobDataItem({
           path: this.#path,
           lastModified: this.lastModified,
-          size: end2 - start3,
+          size: end3 - start3,
           start: this.#start + start3
         });
       }
@@ -42651,9 +42651,9 @@ var init_multipart_parser = __esm({
         const clear = (name) => {
           delete this[name + "Mark"];
         };
-        const callback = (callbackSymbol, start3, end2, ui8a) => {
-          if (start3 === void 0 || start3 !== end2) {
-            this[callbackSymbol](ui8a && ui8a.subarray(start3, end2));
+        const callback = (callbackSymbol, start3, end3, ui8a) => {
+          if (start3 === void 0 || start3 !== end3) {
+            this[callbackSymbol](ui8a && ui8a.subarray(start3, end3));
           }
         };
         const dataCallback = (name, clear2) => {
@@ -43315,7 +43315,7 @@ var init_response = __esm({
     Response2 = class _Response extends Body2 {
       constructor(body2 = null, options = {}) {
         super(body2, options);
-        const status4 = options.status != null ? options.status : 200;
+        const status5 = options.status != null ? options.status : 200;
         const headers = new Headers2(options.headers);
         if (body2 !== null && !headers.has("Content-Type")) {
           const contentType = extractContentType(body2, this);
@@ -43326,7 +43326,7 @@ var init_response = __esm({
         this[INTERNALS2] = {
           type: "default",
           url: options.url,
-          status: status4,
+          status: status5,
           statusText: options.statusText || "",
           headers,
           counter: options.counter,
@@ -43383,15 +43383,15 @@ var init_response = __esm({
        * @param {number} status An optional status code for the response (e.g., 302.)
        * @returns {Response}    A Response object.
        */
-      static redirect(url2, status4 = 302) {
-        if (!isRedirect(status4)) {
+      static redirect(url2, status5 = 302) {
+        if (!isRedirect(status5)) {
           throw new RangeError('Failed to execute "redirect" on "response": Invalid status code');
         }
         return new _Response(null, {
           headers: {
             location: new URL(url2).toString()
           },
-          status: status4
+          status: status5
         });
       }
       static error() {
@@ -43644,11 +43644,11 @@ var init_request = __esm({
             headers.set("Content-Type", contentType);
           }
         }
-        let signal = isRequest(input2) ? input2.signal : null;
+        let signal2 = isRequest(input2) ? input2.signal : null;
         if ("signal" in init3) {
-          signal = init3.signal;
+          signal2 = init3.signal;
         }
-        if (signal != null && !isAbortSignal(signal)) {
+        if (signal2 != null && !isAbortSignal(signal2)) {
           throw new TypeError("Expected signal to be an instanceof AbortSignal or EventTarget");
         }
         let referrer = init3.referrer == null ? input2.referrer : init3.referrer;
@@ -43665,7 +43665,7 @@ var init_request = __esm({
           redirect: init3.redirect || input2.redirect || "follow",
           headers,
           parsedURL,
-          signal,
+          signal: signal2,
           referrer
         };
         this.follow = init3.follow === void 0 ? input2.follow === void 0 ? 20 : input2.follow : init3.follow;
@@ -43832,7 +43832,7 @@ import zlib2 from "node:zlib";
 import Stream2, { PassThrough as PassThrough3, pipeline as pump } from "node:stream";
 import { Buffer as Buffer3 } from "node:buffer";
 async function fetch2(url2, options_) {
-  return new Promise((resolve7, reject) => {
+  return new Promise((resolve8, reject) => {
     const request2 = new Request2(url2, options_);
     const { parsedURL, options } = getNodeRequestOptions(request2);
     if (!supportedSchemas.has(parsedURL.protocol)) {
@@ -43841,11 +43841,11 @@ async function fetch2(url2, options_) {
     if (parsedURL.protocol === "data:") {
       const data = dist_default(request2.url);
       const response2 = new Response2(data, { headers: { "Content-Type": data.typeFull } });
-      resolve7(response2);
+      resolve8(response2);
       return;
     }
     const send3 = (parsedURL.protocol === "https:" ? https : http2).request;
-    const { signal } = request2;
+    const { signal: signal2 } = request2;
     let response = null;
     const abort = () => {
       const error64 = new AbortError("The operation was aborted.");
@@ -43858,7 +43858,7 @@ async function fetch2(url2, options_) {
       }
       response.body.emit("error", error64);
     };
-    if (signal && signal.aborted) {
+    if (signal2 && signal2.aborted) {
       abort();
       return;
     }
@@ -43867,13 +43867,13 @@ async function fetch2(url2, options_) {
       finalize2();
     };
     const request_ = send3(parsedURL.toString(), options);
-    if (signal) {
-      signal.addEventListener("abort", abortAndFinalize);
+    if (signal2) {
+      signal2.addEventListener("abort", abortAndFinalize);
     }
     const finalize2 = () => {
       request_.abort();
-      if (signal) {
-        signal.removeEventListener("abort", abortAndFinalize);
+      if (signal2) {
+        signal2.removeEventListener("abort", abortAndFinalize);
       }
     };
     request_.on("error", (error64) => {
@@ -43963,7 +43963,7 @@ async function fetch2(url2, options_) {
             if (responseReferrerPolicy) {
               requestOptions.referrerPolicy = responseReferrerPolicy;
             }
-            resolve7(fetch2(new Request2(locationURL, requestOptions)));
+            resolve8(fetch2(new Request2(locationURL, requestOptions)));
             finalize2();
             return;
           }
@@ -43971,9 +43971,9 @@ async function fetch2(url2, options_) {
             return reject(new TypeError(`Redirect option '${request2.redirect}' is not a valid value of RequestRedirect`));
         }
       }
-      if (signal) {
+      if (signal2) {
         response_.once("end", () => {
-          signal.removeEventListener("abort", abortAndFinalize);
+          signal2.removeEventListener("abort", abortAndFinalize);
         });
       }
       let body2 = pump(response_, new PassThrough3(), (error64) => {
@@ -43996,7 +43996,7 @@ async function fetch2(url2, options_) {
       const codings = headers.get("Content-Encoding");
       if (!request2.compress || request2.method === "HEAD" || codings === null || response_.statusCode === 204 || response_.statusCode === 304) {
         response = new Response2(body2, responseOptions);
-        resolve7(response);
+        resolve8(response);
         return;
       }
       const zlibOptions = {
@@ -44010,7 +44010,7 @@ async function fetch2(url2, options_) {
           }
         });
         response = new Response2(body2, responseOptions);
-        resolve7(response);
+        resolve8(response);
         return;
       }
       if (codings === "deflate" || codings === "x-deflate") {
@@ -44034,12 +44034,12 @@ async function fetch2(url2, options_) {
             });
           }
           response = new Response2(body2, responseOptions);
-          resolve7(response);
+          resolve8(response);
         });
         raw.once("end", () => {
           if (!response) {
             response = new Response2(body2, responseOptions);
-            resolve7(response);
+            resolve8(response);
           }
         });
         return;
@@ -44051,11 +44051,11 @@ async function fetch2(url2, options_) {
           }
         });
         response = new Response2(body2, responseOptions);
-        resolve7(response);
+        resolve8(response);
         return;
       }
       response = new Response2(body2, responseOptions);
-      resolve7(response);
+      resolve8(response);
     });
     writeToStream(request_, request2).catch(reject);
   });
@@ -44472,8 +44472,8 @@ var require_gaxios = __commonJS({
        * By default, throw for any non-2xx status code
        * @param status status code from the HTTP response
        */
-      validateStatus(status4) {
-        return status4 >= 200 && status4 < 300;
+      validateStatus(status5) {
+        return status5 >= 200 && status5 < 300;
       }
       /**
        * Attempts to parse a response by looking at the Content-Type header.
@@ -47137,10 +47137,10 @@ var require_base64_js = __commonJS({
     function tripletToBase64(num2) {
       return lookup[num2 >> 18 & 63] + lookup[num2 >> 12 & 63] + lookup[num2 >> 6 & 63] + lookup[num2 & 63];
     }
-    function encodeChunk(uint8, start3, end2) {
+    function encodeChunk(uint8, start3, end3) {
       var tmp;
       var output2 = [];
-      for (var i7 = start3; i7 < end2; i7 += 3) {
+      for (var i7 = start3; i7 < end3; i7 += 3) {
         tmp = (uint8[i7] << 16 & 16711680) + (uint8[i7 + 1] << 8 & 65280) + (uint8[i7 + 2] & 255);
         output2.push(tripletToBase64(tmp));
       }
@@ -47622,7 +47622,7 @@ var require_util2 = __commonJS({
     exports.removeUndefinedValuesInObject = removeUndefinedValuesInObject;
     exports.isValidFile = isValidFile;
     exports.getWellKnownCertificateConfigFileLocation = getWellKnownCertificateConfigFileLocation;
-    var fs26 = __require("fs");
+    var fs29 = __require("fs");
     var os = __require("os");
     var path2 = __require("path");
     var WELL_KNOWN_CERTIFICATE_CONFIG_FILE = "certificate_config.json";
@@ -47710,7 +47710,7 @@ var require_util2 = __commonJS({
     }
     async function isValidFile(filePath) {
       try {
-        const stats = await fs26.promises.lstat(filePath);
+        const stats = await fs29.promises.lstat(filePath);
         return stats.isFile();
       } catch (e6) {
         return false;
@@ -48752,12 +48752,12 @@ var require_oauth2client = __commonJS({
           throw new Error("Expiration time too far in future: " + JSON.stringify(payload2));
         }
         const earliest = iat - _OAuth2Client.CLOCK_SKEW_SECS_;
-        const latest = exp + _OAuth2Client.CLOCK_SKEW_SECS_;
+        const latest2 = exp + _OAuth2Client.CLOCK_SKEW_SECS_;
         if (now < earliest) {
           throw new Error("Token used too early, " + now + " < " + earliest + ": " + JSON.stringify(payload2));
         }
-        if (now > latest) {
-          throw new Error("Token used too late, " + now + " > " + latest + ": " + JSON.stringify(payload2));
+        if (now > latest2) {
+          throw new Error("Token used too late, " + now + " > " + latest2 + ": " + JSON.stringify(payload2));
         }
         if (issuers && issuers.indexOf(payload2.iss) < 0) {
           throw new Error("Invalid issuer, expected one of [" + issuers + "], but got " + payload2.iss);
@@ -49056,7 +49056,7 @@ var require_data_stream = __commonJS({
       this.buffer = Buffer4.concat([this.buffer, Buffer4.from(data)]);
       this.emit("data", data);
     };
-    DataStream.prototype.end = function end2(data) {
+    DataStream.prototype.end = function end3(data) {
       if (data)
         this.write(data);
       this.emit("end", data);
@@ -49221,7 +49221,7 @@ var require_jwa = __commonJS({
       return bufferEqual(a5, b6);
     };
     function createHmacVerifier(bits) {
-      return function verify4(thing, signature, secret) {
+      return function verify5(thing, signature, secret) {
         var computedSig = createHmacSigner(bits)(thing, secret);
         return timingSafeEqual8(Buffer4.from(signature), Buffer4.from(computedSig));
       };
@@ -49236,7 +49236,7 @@ var require_jwa = __commonJS({
       };
     }
     function createKeyVerifier(bits) {
-      return function verify4(thing, signature, publicKey) {
+      return function verify5(thing, signature, publicKey) {
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase643(signature);
@@ -49259,7 +49259,7 @@ var require_jwa = __commonJS({
       };
     }
     function createPSSKeyVerifier(bits) {
-      return function verify4(thing, signature, publicKey) {
+      return function verify5(thing, signature, publicKey) {
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase643(signature);
@@ -49282,7 +49282,7 @@ var require_jwa = __commonJS({
     }
     function createECDSAVerifer(bits) {
       var inner = createKeyVerifier(bits);
-      return function verify4(thing, signature, publicKey) {
+      return function verify5(thing, signature, publicKey) {
         signature = formatEcdsa.joseToDer(signature, "ES" + bits).toString("base64");
         var result = inner(thing, signature, publicKey);
         return result;
@@ -49294,7 +49294,7 @@ var require_jwa = __commonJS({
       };
     }
     function createNoneVerifier() {
-      return function verify4(thing, signature) {
+      return function verify5(thing, signature) {
         return signature === "";
       };
     }
@@ -49508,7 +49508,7 @@ var require_verify_stream = __commonJS({
       }.bind(this));
     }
     util.inherits(VerifyStream, Stream4);
-    VerifyStream.prototype.verify = function verify4() {
+    VerifyStream.prototype.verify = function verify5() {
       try {
         var valid = jwsVerify(this.signature.buffer, this.algorithm, this.key.buffer);
         var obj = jwsDecode(this.signature.buffer, this.encoding);
@@ -49665,10 +49665,10 @@ var require_getCredentials = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.getCredentials = getCredentials;
     var path2 = __require("path");
-    var fs26 = __require("fs");
+    var fs29 = __require("fs");
     var util_1 = __require("util");
     var errorWithCode_1 = require_errorWithCode();
-    var readFile10 = fs26.readFile ? (0, util_1.promisify)(fs26.readFile) : async () => {
+    var readFile10 = fs29.readFile ? (0, util_1.promisify)(fs29.readFile) : async () => {
       throw new errorWithCode_1.ErrorWithCode("use key rather than keyFile.", "MISSING_CREDENTIALS");
     };
     var ExtensionFiles;
@@ -50123,7 +50123,7 @@ var require_jwtaccess = __commonJS({
         }
       }
       fromStreamAsync(inputStream) {
-        return new Promise((resolve7, reject) => {
+        return new Promise((resolve8, reject) => {
           if (!inputStream) {
             reject(new Error("Must pass in a stream containing the service account auth settings."));
           }
@@ -50132,7 +50132,7 @@ var require_jwtaccess = __commonJS({
             try {
               const data = JSON.parse(s3);
               this.fromJSON(data);
-              resolve7();
+              resolve8();
             } catch (err) {
               reject(err);
             }
@@ -50371,7 +50371,7 @@ var require_jwtclient = __commonJS({
         }
       }
       fromStreamAsync(inputStream) {
-        return new Promise((resolve7, reject) => {
+        return new Promise((resolve8, reject) => {
           if (!inputStream) {
             throw new Error("Must pass in a stream containing the service account auth settings.");
           }
@@ -50380,7 +50380,7 @@ var require_jwtclient = __commonJS({
             try {
               const data = JSON.parse(s3);
               this.fromJSON(data);
-              resolve7();
+              resolve8();
             } catch (e6) {
               reject(e6);
             }
@@ -50513,7 +50513,7 @@ var require_refreshclient = __commonJS({
         }
       }
       async fromStreamAsync(inputStream) {
-        return new Promise((resolve7, reject) => {
+        return new Promise((resolve8, reject) => {
           if (!inputStream) {
             return reject(new Error("Must pass in a stream containing the user refresh token."));
           }
@@ -50522,7 +50522,7 @@ var require_refreshclient = __commonJS({
             try {
               const data = JSON.parse(s3);
               this.fromJSON(data);
-              return resolve7();
+              return resolve8();
             } catch (err) {
               return reject(err);
             }
@@ -50676,14 +50676,14 @@ var require_impersonated = __commonJS({
         } catch (error64) {
           if (!(error64 instanceof Error))
             throw error64;
-          let status4 = 0;
+          let status5 = 0;
           let message4 = "";
           if (error64 instanceof gaxios_1.GaxiosError) {
-            status4 = error64?.response?.data?.error?.status;
+            status5 = error64?.response?.data?.error?.status;
             message4 = error64?.response?.data?.error?.message;
           }
-          if (status4 && message4) {
-            error64.message = `${status4}: unable to impersonate: ${message4}`;
+          if (status5 && message4) {
+            error64.message = `${status5}: unable to impersonate: ${message4}`;
             throw error64;
           } else {
             error64.message = `unable to impersonate: ${error64}`;
@@ -51345,12 +51345,12 @@ var require_filesubjecttokensupplier = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.FileSubjectTokenSupplier = void 0;
     var util_1 = __require("util");
-    var fs26 = __require("fs");
-    var readFile10 = (0, util_1.promisify)(fs26.readFile ?? (() => {
+    var fs29 = __require("fs");
+    var readFile10 = (0, util_1.promisify)(fs29.readFile ?? (() => {
     }));
-    var realpath = (0, util_1.promisify)(fs26.realpath ?? (() => {
+    var realpath = (0, util_1.promisify)(fs29.realpath ?? (() => {
     }));
-    var lstat3 = (0, util_1.promisify)(fs26.lstat ?? (() => {
+    var lstat3 = (0, util_1.promisify)(fs29.lstat ?? (() => {
     }));
     var FileSubjectTokenSupplier = class {
       filePath;
@@ -51468,7 +51468,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.CertificateSubjectTokenSupplier = exports.InvalidConfigurationError = exports.CertificateSourceUnavailableError = exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE = void 0;
     var util_1 = require_util2();
-    var fs26 = __require("fs");
+    var fs29 = __require("fs");
     var crypto_1 = __require("crypto");
     var https2 = __require("https");
     exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE = "GOOGLE_API_CERTIFICATE_CONFIG";
@@ -51562,7 +51562,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
         const configPath2 = this.certificateConfigPath;
         let fileContents;
         try {
-          fileContents = await fs26.promises.readFile(configPath2, "utf8");
+          fileContents = await fs29.promises.readFile(configPath2, "utf8");
         } catch (err) {
           throw new CertificateSourceUnavailableError(`Failed to read certificate config file at: ${configPath2}`);
         }
@@ -51587,14 +51587,14 @@ var require_certificatesubjecttokensupplier = __commonJS({
       async #getKeyAndCert(certPath, keyPath) {
         let cert, key3;
         try {
-          cert = await fs26.promises.readFile(certPath);
+          cert = await fs29.promises.readFile(certPath);
           new crypto_1.X509Certificate(cert);
         } catch (err) {
           const message4 = err instanceof Error ? err.message : String(err);
           throw new CertificateSourceUnavailableError(`Failed to read certificate file at ${certPath}: ${message4}`);
         }
         try {
-          key3 = await fs26.promises.readFile(keyPath);
+          key3 = await fs29.promises.readFile(keyPath);
           (0, crypto_1.createPrivateKey)(key3);
         } catch (err) {
           const message4 = err instanceof Error ? err.message : String(err);
@@ -51613,7 +51613,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
           return JSON.stringify([leafCert.raw.toString("base64")]);
         }
         try {
-          const chainPems = await fs26.promises.readFile(this.trustChainPath, "utf8");
+          const chainPems = await fs29.promises.readFile(this.trustChainPath, "utf8");
           const pemBlocks = chainPems.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g) ?? [];
           const chainCerts = pemBlocks.map((pem, index) => {
             try {
@@ -52315,7 +52315,7 @@ var require_pluggable_auth_handler = __commonJS({
     exports.PluggableAuthHandler = exports.ExecutableError = void 0;
     var executable_response_1 = require_executable_response();
     var childProcess = __require("child_process");
-    var fs26 = __require("fs");
+    var fs29 = __require("fs");
     var ExecutableError = class extends Error {
       /**
        * The exit code returned by the executable.
@@ -52355,7 +52355,7 @@ var require_pluggable_auth_handler = __commonJS({
        * @return A promise that resolves with the executable response.
        */
       retrieveResponseFromExecutable(envMap) {
-        return new Promise((resolve7, reject) => {
+        return new Promise((resolve8, reject) => {
           const child = childProcess.spawn(this.commandComponents[0], this.commandComponents.slice(1), {
             env: { ...process.env, ...Object.fromEntries(envMap) }
           });
@@ -52377,7 +52377,7 @@ var require_pluggable_auth_handler = __commonJS({
               try {
                 const responseJson = JSON.parse(output2);
                 const response = new executable_response_1.ExecutableResponse(responseJson);
-                return resolve7(response);
+                return resolve8(response);
               } catch (error64) {
                 if (error64 instanceof executable_response_1.ExecutableResponseError) {
                   return reject(error64);
@@ -52400,14 +52400,14 @@ var require_pluggable_auth_handler = __commonJS({
         }
         let filePath;
         try {
-          filePath = await fs26.promises.realpath(this.outputFile);
+          filePath = await fs29.promises.realpath(this.outputFile);
         } catch {
           return void 0;
         }
-        if (!(await fs26.promises.lstat(filePath)).isFile()) {
+        if (!(await fs29.promises.lstat(filePath)).isFile()) {
           return void 0;
         }
-        const responseString = await fs26.promises.readFile(filePath, {
+        const responseString = await fs29.promises.readFile(filePath, {
           encoding: "utf8"
         });
         if (responseString === "") {
@@ -52818,7 +52818,7 @@ var require_gdchclient = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GdchClient = exports.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
     var crypto2 = __require("crypto");
-    var fs26 = __require("fs");
+    var fs29 = __require("fs");
     var https2 = __require("https");
     var oauth2client_1 = require_oauth2client();
     var DEFAULT_LIFETIME_IN_SECONDS = 3600;
@@ -53041,7 +53041,7 @@ var require_gdchclient = __commonJS({
         const currentPath = this.caCertPath;
         this.caAgentPromise = (async () => {
           try {
-            const ca = await fs26.promises.readFile(currentPath);
+            const ca = await fs29.promises.readFile(currentPath);
             return new https2.Agent({ ca });
           } catch (err) {
             if (this.cachedCaCertPath === currentPath) {
@@ -53101,7 +53101,7 @@ var require_googleauth = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GoogleAuth = exports.GoogleAuthExceptionMessages = void 0;
     var child_process_1 = __require("child_process");
-    var fs26 = __require("fs");
+    var fs29 = __require("fs");
     var gaxios_1 = require_src2();
     var gcpMetadata = require_src4();
     var os = __require("os");
@@ -53403,7 +53403,7 @@ var require_googleauth = __commonJS({
           return null;
         }
         const location = path2.join(configDir, "application_default_credentials.json");
-        if (!fs26.existsSync(location)) {
+        if (!fs29.existsSync(location)) {
           return null;
         }
         const client = await this._getApplicationCredentialsFromFilePath(location, options);
@@ -53420,8 +53420,8 @@ var require_googleauth = __commonJS({
           throw new Error("The file path is invalid.");
         }
         try {
-          filePath = fs26.realpathSync(filePath);
-          if (!fs26.lstatSync(filePath).isFile()) {
+          filePath = fs29.realpathSync(filePath);
+          if (!fs29.lstatSync(filePath).isFile()) {
             throw new Error();
           }
         } catch (err) {
@@ -53430,7 +53430,7 @@ var require_googleauth = __commonJS({
           }
           throw err;
         }
-        const readStream = fs26.createReadStream(filePath);
+        const readStream = fs29.createReadStream(filePath);
         return this.fromStream(readStream, options);
       }
       /**
@@ -53569,7 +53569,7 @@ var require_googleauth = __commonJS({
         }
       }
       fromStreamAsync(inputStream, options) {
-        return new Promise((resolve7, reject) => {
+        return new Promise((resolve8, reject) => {
           if (!inputStream) {
             throw new Error("Must pass in a stream containing the Google auth settings.");
           }
@@ -53579,7 +53579,7 @@ var require_googleauth = __commonJS({
               try {
                 const data = JSON.parse(chunks.join(""));
                 const r6 = this._cacheClientFromJSON(data, options);
-                return resolve7(r6);
+                return resolve8(r6);
               } catch (err) {
                 if (!this.keyFilename)
                   throw err;
@@ -53589,7 +53589,7 @@ var require_googleauth = __commonJS({
                 });
                 this.cachedCredential = client;
                 this.setGapicJWTValues(client);
-                return resolve7(client);
+                return resolve8(client);
               }
             } catch (err) {
               return reject(err);
@@ -53625,17 +53625,17 @@ var require_googleauth = __commonJS({
        * Run the Google Cloud SDK command that prints the default project ID
        */
       async getDefaultServiceProjectId() {
-        return new Promise((resolve7) => {
+        return new Promise((resolve8) => {
           (0, child_process_1.exec)("gcloud config config-helper --format json", (err, stdout) => {
             if (!err && stdout) {
               try {
                 const projectId = JSON.parse(stdout).configuration.properties.core.project;
-                resolve7(projectId);
+                resolve8(projectId);
                 return;
               } catch (e6) {
               }
             }
-            resolve7(null);
+            resolve8(null);
           });
         });
       }
@@ -53758,7 +53758,7 @@ var require_googleauth = __commonJS({
           return this._cacheClientFromJSON(this.jsonContent, this.clientOptions);
         } else if (this.keyFilename) {
           const filePath = path2.resolve(this.keyFilename);
-          const stream = fs26.createReadStream(filePath);
+          const stream = fs29.createReadStream(filePath);
           return await this.fromStreamAsync(stream, this.clientOptions);
         } else if (this.apiKey) {
           const client = await this.fromAPIKey(this.apiKey, this.clientOptions);
@@ -56426,51 +56426,51 @@ var require_extension2 = __commonJS({
       let paramName;
       let start3 = -1;
       let code2 = -1;
-      let end2 = -1;
+      let end3 = -1;
       let i6 = 0;
       for (; i6 < header3.length; i6++) {
         code2 = header3.charCodeAt(i6);
         if (extensionName === void 0) {
-          if (end2 === -1 && tokenChars[code2] === 1) {
+          if (end3 === -1 && tokenChars[code2] === 1) {
             if (start3 === -1) start3 = i6;
           } else if (i6 !== 0 && (code2 === 32 || code2 === 9)) {
-            if (end2 === -1 && start3 !== -1) end2 = i6;
+            if (end3 === -1 && start3 !== -1) end3 = i6;
           } else if (code2 === 59 || code2 === 44) {
             if (start3 === -1) {
               throw new SyntaxError(`Unexpected character at index ${i6}`);
             }
-            if (end2 === -1) end2 = i6;
-            const name = header3.slice(start3, end2);
+            if (end3 === -1) end3 = i6;
+            const name = header3.slice(start3, end3);
             if (code2 === 44) {
               push(offers, name, params);
               params = /* @__PURE__ */ Object.create(null);
             } else {
               extensionName = name;
             }
-            start3 = end2 = -1;
+            start3 = end3 = -1;
           } else {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
         } else if (paramName === void 0) {
-          if (end2 === -1 && tokenChars[code2] === 1) {
+          if (end3 === -1 && tokenChars[code2] === 1) {
             if (start3 === -1) start3 = i6;
           } else if (code2 === 32 || code2 === 9) {
-            if (end2 === -1 && start3 !== -1) end2 = i6;
+            if (end3 === -1 && start3 !== -1) end3 = i6;
           } else if (code2 === 59 || code2 === 44) {
             if (start3 === -1) {
               throw new SyntaxError(`Unexpected character at index ${i6}`);
             }
-            if (end2 === -1) end2 = i6;
-            push(params, header3.slice(start3, end2), true);
+            if (end3 === -1) end3 = i6;
+            push(params, header3.slice(start3, end3), true);
             if (code2 === 44) {
               push(offers, extensionName, params);
               params = /* @__PURE__ */ Object.create(null);
               extensionName = void 0;
             }
-            start3 = end2 = -1;
-          } else if (code2 === 61 && start3 !== -1 && end2 === -1) {
+            start3 = end3 = -1;
+          } else if (code2 === 61 && start3 !== -1 && end3 === -1) {
             paramName = header3.slice(start3, i6);
-            start3 = end2 = -1;
+            start3 = end3 = -1;
           } else {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
@@ -56487,7 +56487,7 @@ var require_extension2 = __commonJS({
               if (start3 === -1) start3 = i6;
             } else if (code2 === 34 && start3 !== -1) {
               inQuotes = false;
-              end2 = i6;
+              end3 = i6;
             } else if (code2 === 92) {
               isEscaping = true;
             } else {
@@ -56495,16 +56495,16 @@ var require_extension2 = __commonJS({
             }
           } else if (code2 === 34 && header3.charCodeAt(i6 - 1) === 61) {
             inQuotes = true;
-          } else if (end2 === -1 && tokenChars[code2] === 1) {
+          } else if (end3 === -1 && tokenChars[code2] === 1) {
             if (start3 === -1) start3 = i6;
           } else if (start3 !== -1 && (code2 === 32 || code2 === 9)) {
-            if (end2 === -1) end2 = i6;
+            if (end3 === -1) end3 = i6;
           } else if (code2 === 59 || code2 === 44) {
             if (start3 === -1) {
               throw new SyntaxError(`Unexpected character at index ${i6}`);
             }
-            if (end2 === -1) end2 = i6;
-            let value3 = header3.slice(start3, end2);
+            if (end3 === -1) end3 = i6;
+            let value3 = header3.slice(start3, end3);
             if (mustUnescape) {
               value3 = value3.replace(/\\/g, "");
               mustUnescape = false;
@@ -56516,7 +56516,7 @@ var require_extension2 = __commonJS({
               extensionName = void 0;
             }
             paramName = void 0;
-            start3 = end2 = -1;
+            start3 = end3 = -1;
           } else {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
@@ -56525,8 +56525,8 @@ var require_extension2 = __commonJS({
       if (start3 === -1 || inQuotes || code2 === 32 || code2 === 9) {
         throw new SyntaxError("Unexpected end of input");
       }
-      if (end2 === -1) end2 = i6;
-      const token = header3.slice(start3, end2);
+      if (end3 === -1) end3 = i6;
+      const token = header3.slice(start3, end3);
       if (extensionName === void 0) {
         push(offers, token, params);
       } else {
@@ -57608,30 +57608,30 @@ var require_subprotocol2 = __commonJS({
     function parse5(header3) {
       const protocols = /* @__PURE__ */ new Set();
       let start3 = -1;
-      let end2 = -1;
+      let end3 = -1;
       let i6 = 0;
       for (i6; i6 < header3.length; i6++) {
         const code2 = header3.charCodeAt(i6);
-        if (end2 === -1 && tokenChars[code2] === 1) {
+        if (end3 === -1 && tokenChars[code2] === 1) {
           if (start3 === -1) start3 = i6;
         } else if (i6 !== 0 && (code2 === 32 || code2 === 9)) {
-          if (end2 === -1 && start3 !== -1) end2 = i6;
+          if (end3 === -1 && start3 !== -1) end3 = i6;
         } else if (code2 === 44) {
           if (start3 === -1) {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
-          if (end2 === -1) end2 = i6;
-          const protocol2 = header3.slice(start3, end2);
+          if (end3 === -1) end3 = i6;
+          const protocol2 = header3.slice(start3, end3);
           if (protocols.has(protocol2)) {
             throw new SyntaxError(`The "${protocol2}" subprotocol is duplicated`);
           }
           protocols.add(protocol2);
-          start3 = end2 = -1;
+          start3 = end3 = -1;
         } else {
           throw new SyntaxError(`Unexpected character at index ${i6}`);
         }
       }
-      if (start3 === -1 || end2 !== -1) {
+      if (start3 === -1 || end3 !== -1) {
         throw new SyntaxError("Unexpected end of input");
       }
       const protocol = header3.slice(start3, i6);
@@ -58097,10 +58097,10 @@ var require_code = __commonJS({
       }
       get names() {
         var _a5;
-        return (_a5 = this._names) !== null && _a5 !== void 0 ? _a5 : this._names = this._items.reduce((names2, c5) => {
+        return (_a5 = this._names) !== null && _a5 !== void 0 ? _a5 : this._names = this._items.reduce((names3, c5) => {
           if (c5 instanceof Name2)
-            names2[c5.str] = (names2[c5.str] || 0) + 1;
-          return names2;
+            names3[c5.str] = (names3[c5.str] || 0) + 1;
+          return names3;
         }, {});
       }
     };
@@ -58426,11 +58426,11 @@ var require_codegen = __commonJS({
         const rhs = this.rhs === void 0 ? "" : ` = ${this.rhs}`;
         return `${varKind} ${this.name}${rhs};` + _n;
       }
-      optimizeNames(names2, constants10) {
-        if (!names2[this.name.str])
+      optimizeNames(names3, constants10) {
+        if (!names3[this.name.str])
           return;
         if (this.rhs)
-          this.rhs = optimizeExpr(this.rhs, names2, constants10);
+          this.rhs = optimizeExpr(this.rhs, names3, constants10);
         return this;
       }
       get names() {
@@ -58447,15 +58447,15 @@ var require_codegen = __commonJS({
       render({ _n }) {
         return `${this.lhs} = ${this.rhs};` + _n;
       }
-      optimizeNames(names2, constants10) {
-        if (this.lhs instanceof code_1.Name && !names2[this.lhs.str] && !this.sideEffects)
+      optimizeNames(names3, constants10) {
+        if (this.lhs instanceof code_1.Name && !names3[this.lhs.str] && !this.sideEffects)
           return;
-        this.rhs = optimizeExpr(this.rhs, names2, constants10);
+        this.rhs = optimizeExpr(this.rhs, names3, constants10);
         return this;
       }
       get names() {
-        const names2 = this.lhs instanceof code_1.Name ? {} : { ...this.lhs.names };
-        return addExprNames(names2, this.rhs);
+        const names3 = this.lhs instanceof code_1.Name ? {} : { ...this.lhs.names };
+        return addExprNames(names3, this.rhs);
       }
     };
     var AssignOp = class extends Assign {
@@ -58511,8 +58511,8 @@ var require_codegen = __commonJS({
       optimizeNodes() {
         return `${this.code}` ? this : void 0;
       }
-      optimizeNames(names2, constants10) {
-        this.code = optimizeExpr(this.code, names2, constants10);
+      optimizeNames(names3, constants10) {
+        this.code = optimizeExpr(this.code, names3, constants10);
         return this;
       }
       get names() {
@@ -58541,20 +58541,20 @@ var require_codegen = __commonJS({
         }
         return nodes5.length > 0 ? this : void 0;
       }
-      optimizeNames(names2, constants10) {
+      optimizeNames(names3, constants10) {
         const { nodes: nodes5 } = this;
         let i6 = nodes5.length;
         while (i6--) {
           const n3 = nodes5[i6];
-          if (n3.optimizeNames(names2, constants10))
+          if (n3.optimizeNames(names3, constants10))
             continue;
-          subtractNames(names2, n3.names);
+          subtractNames(names3, n3.names);
           nodes5.splice(i6, 1);
         }
         return nodes5.length > 0 ? this : void 0;
       }
       get names() {
-        return this.nodes.reduce((names2, n3) => addNames(names2, n3.names), {});
+        return this.nodes.reduce((names3, n3) => addNames(names3, n3.names), {});
       }
     };
     var BlockNode = class extends ParentNode {
@@ -58599,20 +58599,20 @@ var require_codegen = __commonJS({
           return void 0;
         return this;
       }
-      optimizeNames(names2, constants10) {
+      optimizeNames(names3, constants10) {
         var _a5;
-        this.else = (_a5 = this.else) === null || _a5 === void 0 ? void 0 : _a5.optimizeNames(names2, constants10);
-        if (!(super.optimizeNames(names2, constants10) || this.else))
+        this.else = (_a5 = this.else) === null || _a5 === void 0 ? void 0 : _a5.optimizeNames(names3, constants10);
+        if (!(super.optimizeNames(names3, constants10) || this.else))
           return;
-        this.condition = optimizeExpr(this.condition, names2, constants10);
+        this.condition = optimizeExpr(this.condition, names3, constants10);
         return this;
       }
       get names() {
-        const names2 = super.names;
-        addExprNames(names2, this.condition);
+        const names3 = super.names;
+        addExprNames(names3, this.condition);
         if (this.else)
-          addNames(names2, this.else.names);
-        return names2;
+          addNames(names3, this.else.names);
+        return names3;
       }
     };
     If.kind = "if";
@@ -58627,10 +58627,10 @@ var require_codegen = __commonJS({
       render(opts) {
         return `for(${this.iteration})` + super.render(opts);
       }
-      optimizeNames(names2, constants10) {
-        if (!super.optimizeNames(names2, constants10))
+      optimizeNames(names3, constants10) {
+        if (!super.optimizeNames(names3, constants10))
           return;
-        this.iteration = optimizeExpr(this.iteration, names2, constants10);
+        this.iteration = optimizeExpr(this.iteration, names3, constants10);
         return this;
       }
       get names() {
@@ -58651,8 +58651,8 @@ var require_codegen = __commonJS({
         return `for(${varKind} ${name}=${from}; ${name}<${to}; ${name}++)` + super.render(opts);
       }
       get names() {
-        const names2 = addExprNames(super.names, this.from);
-        return addExprNames(names2, this.to);
+        const names3 = addExprNames(super.names, this.from);
+        return addExprNames(names3, this.to);
       }
     };
     var ForIter = class extends For {
@@ -58666,10 +58666,10 @@ var require_codegen = __commonJS({
       render(opts) {
         return `for(${this.varKind} ${this.name} ${this.loop} ${this.iterable})` + super.render(opts);
       }
-      optimizeNames(names2, constants10) {
-        if (!super.optimizeNames(names2, constants10))
+      optimizeNames(names3, constants10) {
+        if (!super.optimizeNames(names3, constants10))
           return;
-        this.iterable = optimizeExpr(this.iterable, names2, constants10);
+        this.iterable = optimizeExpr(this.iterable, names3, constants10);
         return this;
       }
       get names() {
@@ -58711,20 +58711,20 @@ var require_codegen = __commonJS({
         (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNodes();
         return this;
       }
-      optimizeNames(names2, constants10) {
+      optimizeNames(names3, constants10) {
         var _a5, _b;
-        super.optimizeNames(names2, constants10);
-        (_a5 = this.catch) === null || _a5 === void 0 ? void 0 : _a5.optimizeNames(names2, constants10);
-        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names2, constants10);
+        super.optimizeNames(names3, constants10);
+        (_a5 = this.catch) === null || _a5 === void 0 ? void 0 : _a5.optimizeNames(names3, constants10);
+        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names3, constants10);
         return this;
       }
       get names() {
-        const names2 = super.names;
+        const names3 = super.names;
         if (this.catch)
-          addNames(names2, this.catch.names);
+          addNames(names3, this.catch.names);
         if (this.finally)
-          addNames(names2, this.finally.names);
-        return names2;
+          addNames(names3, this.finally.names);
+        return names3;
       }
     };
     var Catch = class extends BlockNode {
@@ -59008,15 +59008,15 @@ var require_codegen = __commonJS({
       }
     };
     exports.CodeGen = CodeGen;
-    function addNames(names2, from) {
+    function addNames(names3, from) {
       for (const n3 in from)
-        names2[n3] = (names2[n3] || 0) + (from[n3] || 0);
-      return names2;
+        names3[n3] = (names3[n3] || 0) + (from[n3] || 0);
+      return names3;
     }
-    function addExprNames(names2, from) {
-      return from instanceof code_1._CodeOrName ? addNames(names2, from.names) : names2;
+    function addExprNames(names3, from) {
+      return from instanceof code_1._CodeOrName ? addNames(names3, from.names) : names3;
     }
-    function optimizeExpr(expr, names2, constants10) {
+    function optimizeExpr(expr, names3, constants10) {
       if (expr instanceof code_1.Name)
         return replaceName(expr);
       if (!canOptimize(expr))
@@ -59032,18 +59032,18 @@ var require_codegen = __commonJS({
       }, []));
       function replaceName(n3) {
         const c5 = constants10[n3.str];
-        if (c5 === void 0 || names2[n3.str] !== 1)
+        if (c5 === void 0 || names3[n3.str] !== 1)
           return n3;
-        delete names2[n3.str];
+        delete names3[n3.str];
         return c5;
       }
       function canOptimize(e6) {
-        return e6 instanceof code_1._Code && e6._items.some((c5) => c5 instanceof code_1.Name && names2[c5.str] === 1 && constants10[c5.str] !== void 0);
+        return e6 instanceof code_1._Code && e6._items.some((c5) => c5 instanceof code_1.Name && names3[c5.str] === 1 && constants10[c5.str] !== void 0);
       }
     }
-    function subtractNames(names2, from) {
+    function subtractNames(names3, from) {
       for (const n3 in from)
-        names2[n3] = (names2[n3] || 0) - (from[n3] || 0);
+        names3[n3] = (names3[n3] || 0) - (from[n3] || 0);
     }
     function not2(x2) {
       return typeof x2 == "boolean" || typeof x2 == "number" || x2 === null ? !x2 : (0, code_1._)`!${par(x2)}`;
@@ -59241,7 +59241,7 @@ var require_names = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
-    var names2 = {
+    var names3 = {
       // validation function arguments
       data: new codegen_1.Name("data"),
       // data passed to validation function
@@ -59270,7 +59270,7 @@ var require_names = __commonJS({
       jsonLen: new codegen_1.Name("jsonLen"),
       jsonPart: new codegen_1.Name("jsonPart")
     };
-    exports.default = names2;
+    exports.default = names3;
   }
 });
 
@@ -61000,7 +61000,7 @@ var require_compile = __commonJS({
       const schOrFunc = root5.refs[ref2];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve7.call(this, root5, ref2);
+      let _sch = resolve8.call(this, root5, ref2);
       if (_sch === void 0) {
         const schema = (_a5 = root5.localRefs) === null || _a5 === void 0 ? void 0 : _a5[ref2];
         const { schemaId } = this.opts;
@@ -61027,7 +61027,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s22) {
       return s1.schema === s22.schema && s1.root === s22.root && s1.baseId === s22.baseId;
     }
-    function resolve7(root5, ref2) {
+    function resolve8(root5, ref2) {
       let sch;
       while (typeof (sch = this.refs[ref2]) == "string")
         ref2 = sch;
@@ -61238,10 +61238,10 @@ var require_utils = __commonJS({
         return compressIPv6ZeroRun(parts);
       }
       if (hextetCount >= 8) return void 0;
-      const expanded = parts.slice(0, left.length);
-      for (let i6 = hextetCount; i6 < 8; i6++) expanded.push("0");
-      for (let i6 = left.length; i6 < parts.length; i6++) expanded.push(parts[i6]);
-      return compressIPv6ZeroRun(expanded);
+      const expanded2 = parts.slice(0, left.length);
+      for (let i6 = hextetCount; i6 < 8; i6++) expanded2.push("0");
+      for (let i6 = left.length; i6 < parts.length; i6++) expanded2.push(parts[i6]);
+      return compressIPv6ZeroRun(expanded2);
     }
     function normalizeIPv6(host) {
       const bracketed = host[0] === "[" && host[host.length - 1] === "]";
@@ -61891,7 +61891,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve7(baseURI, relativeURI, options) {
+    function resolve8(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -61912,65 +61912,65 @@ var require_fast_uri = __commonJS({
       if (baseMalformed || relativeMalformed || baseMalformedPercentEncoding || relativeMalformedPercentEncoding || baseMalformedSchemeSpecific || relativeMalformedSchemeSpecific || baseMalformedHost || relativeMalformedHost || baseMalformedScheme || relativeMalformedScheme) {
         throw new Error(baseParsed.error || relativeParsed.error || "URI is malformed.");
       }
-      const resolved = resolveComponent(baseParsed, relativeParsed, schemelessOptions, true);
-      const resolvedSchemeHandler = getSchemeHandler(options && options.scheme || resolved.scheme);
-      const resolvedHost = resolved.host;
+      const resolved2 = resolveComponent(baseParsed, relativeParsed, schemelessOptions, true);
+      const resolvedSchemeHandler = getSchemeHandler(options && options.scheme || resolved2.scheme);
+      const resolvedHost = resolved2.host;
       const resolvedHostIsIP = resolvedHost !== void 0 && resolvedHost !== "" && (isIPv4(resolvedHost) || normalizeIPv6(resolvedHost).isIPV6);
-      if (hasForbiddenDomainHost(resolved, options || {}, resolvedSchemeHandler, resolvedHostIsIP)) {
+      if (hasForbiddenDomainHost(resolved2, options || {}, resolvedSchemeHandler, resolvedHostIsIP)) {
         throw new Error(MALFORMED_HOST_ERROR);
       }
-      canonicalizeHost(resolved, options || {}, resolvedSchemeHandler, resolvedHostIsIP);
+      canonicalizeHost(resolved2, options || {}, resolvedSchemeHandler, resolvedHostIsIP);
       const encodedASCIIHost = resolvedHost && resolvedHost.indexOf("%") !== -1 && !new RegExp("\\P{ASCII}", "u").test(resolvedHost);
-      if (resolved.error && !encodedASCIIHost) {
-        throw new Error(resolved.error);
+      if (resolved2.error && !encodedASCIIHost) {
+        throw new Error(resolved2.error);
       }
       schemelessOptions.skipEscape = true;
-      return serialize(resolved, schemelessOptions);
+      return serialize(resolved2, schemelessOptions);
     }
-    function resolveComponent(base2, relative4, options, skipNormalization) {
+    function resolveComponent(base2, relative5, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base2 = parse5(serialize(base2, options), options);
-        relative4 = parse5(serialize(relative4, options), options);
+        relative5 = parse5(serialize(relative5, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative4.scheme) {
-        target.scheme = relative4.scheme;
-        target.userinfo = relative4.userinfo;
-        target.host = relative4.host;
-        target.port = relative4.port;
-        target.path = removeDotSegments(relative4.path || "");
-        target.query = relative4.query;
+      if (!options.tolerant && relative5.scheme) {
+        target.scheme = relative5.scheme;
+        target.userinfo = relative5.userinfo;
+        target.host = relative5.host;
+        target.port = relative5.port;
+        target.path = removeDotSegments(relative5.path || "");
+        target.query = relative5.query;
       } else {
-        if (relative4.userinfo !== void 0 || relative4.host !== void 0 || relative4.port !== void 0) {
-          target.userinfo = relative4.userinfo;
-          target.host = relative4.host;
-          target.port = relative4.port;
-          target.path = removeDotSegments(relative4.path || "");
-          target.query = relative4.query;
+        if (relative5.userinfo !== void 0 || relative5.host !== void 0 || relative5.port !== void 0) {
+          target.userinfo = relative5.userinfo;
+          target.host = relative5.host;
+          target.port = relative5.port;
+          target.path = removeDotSegments(relative5.path || "");
+          target.query = relative5.query;
         } else {
-          if (!relative4.path) {
+          if (!relative5.path) {
             target.path = base2.path;
-            if (relative4.query !== void 0) {
-              target.query = relative4.query;
+            if (relative5.query !== void 0) {
+              target.query = relative5.query;
             } else {
               target.query = base2.query;
             }
           } else {
-            if (relative4.path[0] === "/") {
-              target.path = removeDotSegments(relative4.path);
+            if (relative5.path[0] === "/") {
+              target.path = removeDotSegments(relative5.path);
             } else {
               const baseHasAuthority = base2.userinfo !== void 0 || base2.host !== void 0 || base2.port !== void 0;
               if (baseHasAuthority && !base2.path) {
-                target.path = "/" + relative4.path;
+                target.path = "/" + relative5.path;
               } else if (!base2.path) {
-                target.path = relative4.path;
+                target.path = relative5.path;
               } else {
-                target.path = base2.path.slice(0, base2.path.lastIndexOf("/") + 1) + relative4.path;
+                target.path = base2.path.slice(0, base2.path.lastIndexOf("/") + 1) + relative5.path;
               }
               target.path = base2.scheme === void 0 && !baseHasAuthority && target.path[0] !== "/" ? removeDotSegmentsRelative(target.path) : removeDotSegments(target.path);
             }
-            target.query = relative4.query;
+            target.query = relative5.query;
           }
           target.userinfo = base2.userinfo;
           target.host = base2.host;
@@ -61978,7 +61978,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base2.scheme;
       }
-      target.fragment = relative4.fragment;
+      target.fragment = relative5.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -62282,7 +62282,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize: normalize3,
-      resolve: resolve7,
+      resolve: resolve8,
       resolveComponent,
       equal,
       serialize,
@@ -65258,12 +65258,12 @@ var require_dist3 = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f7;
     };
-    function addFormats(ajv, list4, fs26, exportName) {
+    function addFormats(ajv, list4, fs29, exportName) {
       var _a5;
       var _b;
       (_a5 = (_b = ajv.opts.code).formats) !== null && _a5 !== void 0 ? _a5 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f7 of list4)
-        ajv.addFormat(f7, fs26[f7]);
+        ajv.addFormat(f7, fs29[f7]);
     }
     module2.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -67379,11 +67379,11 @@ var init_error = __esm({
     })();
     APIError2 = /* @__PURE__ */ (() => {
       class APIError3 extends AnthropicError {
-        constructor(status4, error64, message4, headers, type, options) {
+        constructor(status5, error64, message4, headers, type, options) {
           const request2 = withoutCredentials(options?.request);
-          super(`${APIError3.makeMessage(status4, error64, message4, headers, request2)}`);
+          super(`${APIError3.makeMessage(status5, error64, message4, headers, request2)}`);
           _APIError_request.set(this, void 0);
-          this.status = status4;
+          this.status = status5;
           this.headers = headers;
           this.requestID = headers?.get("request-id");
           this.workspaceID = headers?.get("anthropic-workspace-id");
@@ -67406,7 +67406,7 @@ var init_error = __esm({
         get request() {
           return __classPrivateFieldGet(this, _APIError_request, "f");
         }
-        static makeMessage(status4, error64, message4, headers, request2) {
+        static makeMessage(status5, error64, message4, headers, request2) {
           const body2 = error64 ?? {};
           const apiMessage = body2.error?.message;
           const msg = typeof apiMessage === "string" && apiMessage ? apiMessage : error64?.message ? typeof error64.message === "string" ? error64.message : JSON.stringify(error64.message) : error64 ? JSON.stringify(error64) : message4;
@@ -67422,30 +67422,30 @@ var init_error = __esm({
           const suffix = msg === apiMessage && hasMoreThanCode ? `${brackets}
 
 ${JSON.stringify(details, null, 2)}` : brackets;
-          if (status4 && msg) {
-            return `${status4} ${msg}${suffix}`;
+          if (status5 && msg) {
+            return `${status5} ${msg}${suffix}`;
           }
-          if (status4) {
-            return `${status4} status code (no body)${suffix}`;
+          if (status5) {
+            return `${status5} status code (no body)${suffix}`;
           }
           if (msg) {
             return `${msg}${suffix}`;
           }
           return `(no status code or body)${suffix}`;
         }
-        static generate(status4, errorResponse, message4, headers, options) {
-          if (!status4 || !headers) {
+        static generate(status5, errorResponse, message4, headers, options) {
+          if (!status5 || !headers) {
             return new APIConnectionError2({ message: message4, cause: castToError(errorResponse) });
           }
           const error64 = errorResponse;
-          const errorClass = STATUS_ERROR_CLASSES.get(status4);
+          const errorClass = STATUS_ERROR_CLASSES.get(status5);
           if (errorClass) {
-            return new errorClass(status4, error64, message4, headers, void 0, options);
+            return new errorClass(status5, error64, message4, headers, void 0, options);
           }
-          if (status4 >= 500) {
-            return new InternalServerError2(status4, error64, message4, headers, void 0, options);
+          if (status5 >= 500) {
+            return new InternalServerError2(status5, error64, message4, headers, void 0, options);
           }
-          return new APIError3(status4, error64, message4, headers, void 0, options);
+          return new APIError3(status5, error64, message4, headers, void 0, options);
         }
       }
       _APIError_request = /* @__PURE__ */ new WeakMap();
@@ -67606,14 +67606,14 @@ ${JSON.stringify(details, null, 2)}` : brackets;
 function withTimeout(promise2, ms, controller, message4) {
   if (ms === void 0)
     return promise2;
-  let timer;
+  let timer2;
   const timeout2 = new Promise((_, reject) => {
-    timer = setTimeout(() => {
+    timer2 = setTimeout(() => {
       reject(new APIConnectionTimeoutError2({ message: message4 }));
       controller.abort();
     }, ms);
   });
-  return Promise.race([promise2, timeout2]).finally(() => clearTimeout(timer));
+  return Promise.race([promise2, timeout2]).finally(() => clearTimeout(timer2));
 }
 var init_timeout = __esm({
   "../../node_modules/@anthropic-ai/sdk/internal/utils/timeout.mjs"() {
@@ -67622,29 +67622,29 @@ var init_timeout = __esm({
 });
 
 // ../../node_modules/@anthropic-ai/sdk/internal/shims.mjs
-function readableStreamIterator(stream, signal) {
+function readableStreamIterator(stream, signal2) {
   if (!stream.getReader)
     return stream[Symbol.asyncIterator]();
   const reader = stream.getReader();
-  let cancelled = false;
+  let cancelled2 = false;
   const cancel = async () => {
-    cancelled = true;
+    cancelled2 = true;
     try {
       await reader.cancel();
     } catch {
     }
   };
-  const stopListening = () => signal?.removeEventListener("abort", cancel);
-  if (signal?.aborted)
+  const stopListening = () => signal2?.removeEventListener("abort", cancel);
+  if (signal2?.aborted)
     cancel();
   else
-    signal?.addEventListener("abort", cancel, { once: true });
+    signal2?.addEventListener("abort", cancel, { once: true });
   reader.closed?.then(stopListening, stopListening);
   return {
     async next() {
       try {
         const result = await reader.read();
-        if (result?.done && cancelled) {
+        if (result?.done && cancelled2) {
           throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
         }
         if (result?.done)
@@ -67673,8 +67673,8 @@ function closeWithoutWaiting(iter) {
     }
   };
 }
-async function* ReadableStreamToAsyncIterable(stream, signal) {
-  const iter = readableStreamIterator(stream, signal);
+async function* ReadableStreamToAsyncIterable(stream, signal2) {
+  const iter = readableStreamIterator(stream, signal2);
   const reader = {};
   droppedReaders?.register(reader, iter, reader);
   try {
@@ -70199,51 +70199,51 @@ var require_extension3 = __commonJS({
       let paramName;
       let start3 = -1;
       let code2 = -1;
-      let end2 = -1;
+      let end3 = -1;
       let i6 = 0;
       for (; i6 < header3.length; i6++) {
         code2 = header3.charCodeAt(i6);
         if (extensionName === void 0) {
-          if (end2 === -1 && tokenChars[code2] === 1) {
+          if (end3 === -1 && tokenChars[code2] === 1) {
             if (start3 === -1) start3 = i6;
           } else if (i6 !== 0 && (code2 === 32 || code2 === 9)) {
-            if (end2 === -1 && start3 !== -1) end2 = i6;
+            if (end3 === -1 && start3 !== -1) end3 = i6;
           } else if (code2 === 59 || code2 === 44) {
             if (start3 === -1) {
               throw new SyntaxError(`Unexpected character at index ${i6}`);
             }
-            if (end2 === -1) end2 = i6;
-            const name = header3.slice(start3, end2);
+            if (end3 === -1) end3 = i6;
+            const name = header3.slice(start3, end3);
             if (code2 === 44) {
               push(offers, name, params);
               params = /* @__PURE__ */ Object.create(null);
             } else {
               extensionName = name;
             }
-            start3 = end2 = -1;
+            start3 = end3 = -1;
           } else {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
         } else if (paramName === void 0) {
-          if (end2 === -1 && tokenChars[code2] === 1) {
+          if (end3 === -1 && tokenChars[code2] === 1) {
             if (start3 === -1) start3 = i6;
           } else if (code2 === 32 || code2 === 9) {
-            if (end2 === -1 && start3 !== -1) end2 = i6;
+            if (end3 === -1 && start3 !== -1) end3 = i6;
           } else if (code2 === 59 || code2 === 44) {
             if (start3 === -1) {
               throw new SyntaxError(`Unexpected character at index ${i6}`);
             }
-            if (end2 === -1) end2 = i6;
-            push(params, header3.slice(start3, end2), true);
+            if (end3 === -1) end3 = i6;
+            push(params, header3.slice(start3, end3), true);
             if (code2 === 44) {
               push(offers, extensionName, params);
               params = /* @__PURE__ */ Object.create(null);
               extensionName = void 0;
             }
-            start3 = end2 = -1;
-          } else if (code2 === 61 && start3 !== -1 && end2 === -1) {
+            start3 = end3 = -1;
+          } else if (code2 === 61 && start3 !== -1 && end3 === -1) {
             paramName = header3.slice(start3, i6);
-            start3 = end2 = -1;
+            start3 = end3 = -1;
           } else {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
@@ -70260,7 +70260,7 @@ var require_extension3 = __commonJS({
               if (start3 === -1) start3 = i6;
             } else if (code2 === 34 && start3 !== -1) {
               inQuotes = false;
-              end2 = i6;
+              end3 = i6;
             } else if (code2 === 92) {
               isEscaping = true;
             } else {
@@ -70268,16 +70268,16 @@ var require_extension3 = __commonJS({
             }
           } else if (code2 === 34 && header3.charCodeAt(i6 - 1) === 61) {
             inQuotes = true;
-          } else if (end2 === -1 && tokenChars[code2] === 1) {
+          } else if (end3 === -1 && tokenChars[code2] === 1) {
             if (start3 === -1) start3 = i6;
           } else if (start3 !== -1 && (code2 === 32 || code2 === 9)) {
-            if (end2 === -1) end2 = i6;
+            if (end3 === -1) end3 = i6;
           } else if (code2 === 59 || code2 === 44) {
             if (start3 === -1) {
               throw new SyntaxError(`Unexpected character at index ${i6}`);
             }
-            if (end2 === -1) end2 = i6;
-            let value3 = header3.slice(start3, end2);
+            if (end3 === -1) end3 = i6;
+            let value3 = header3.slice(start3, end3);
             if (mustUnescape) {
               value3 = value3.replace(/\\/g, "");
               mustUnescape = false;
@@ -70289,7 +70289,7 @@ var require_extension3 = __commonJS({
               extensionName = void 0;
             }
             paramName = void 0;
-            start3 = end2 = -1;
+            start3 = end3 = -1;
           } else {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
@@ -70298,8 +70298,8 @@ var require_extension3 = __commonJS({
       if (start3 === -1 || inQuotes || code2 === 32 || code2 === 9) {
         throw new SyntaxError("Unexpected end of input");
       }
-      if (end2 === -1) end2 = i6;
-      const token = header3.slice(start3, end2);
+      if (end3 === -1) end3 = i6;
+      const token = header3.slice(start3, end3);
       if (extensionName === void 0) {
         push(offers, token, params);
       } else {
@@ -71381,30 +71381,30 @@ var require_subprotocol3 = __commonJS({
     function parse5(header3) {
       const protocols = /* @__PURE__ */ new Set();
       let start3 = -1;
-      let end2 = -1;
+      let end3 = -1;
       let i6 = 0;
       for (i6; i6 < header3.length; i6++) {
         const code2 = header3.charCodeAt(i6);
-        if (end2 === -1 && tokenChars[code2] === 1) {
+        if (end3 === -1 && tokenChars[code2] === 1) {
           if (start3 === -1) start3 = i6;
         } else if (i6 !== 0 && (code2 === 32 || code2 === 9)) {
-          if (end2 === -1 && start3 !== -1) end2 = i6;
+          if (end3 === -1 && start3 !== -1) end3 = i6;
         } else if (code2 === 44) {
           if (start3 === -1) {
             throw new SyntaxError(`Unexpected character at index ${i6}`);
           }
-          if (end2 === -1) end2 = i6;
-          const protocol2 = header3.slice(start3, end2);
+          if (end3 === -1) end3 = i6;
+          const protocol2 = header3.slice(start3, end3);
           if (protocols.has(protocol2)) {
             throw new SyntaxError(`The "${protocol2}" subprotocol is duplicated`);
           }
           protocols.add(protocol2);
-          start3 = end2 = -1;
+          start3 = end3 = -1;
         } else {
           throw new SyntaxError(`Unexpected character at index ${i6}`);
         }
       }
-      if (start3 === -1 || end2 !== -1) {
+      if (start3 === -1 || end3 !== -1) {
         throw new SyntaxError("Unexpected end of input");
       }
       const protocol = header3.slice(start3, i6);
@@ -72536,8 +72536,8 @@ function nullish(input2) {
 }
 function cleanRegex(source2) {
   const start3 = source2.startsWith("^") ? 1 : 0;
-  const end2 = source2.endsWith("$") ? source2.length - 1 : source2.length;
-  return source2.slice(start3, end2);
+  const end3 = source2.endsWith("$") ? source2.length - 1 : source2.length;
+  return source2.slice(start3, end3);
 }
 function floatSafeRemainder(val, step) {
   const ratio = val / step;
@@ -76892,7 +76892,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve7) {
+function isRecursive(inst, stack, resolve8) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -76902,7 +76902,7 @@ function isRecursive(inst, stack, resolve7) {
   let result = NONE;
   const check5 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve7);
+      const answer = isRecursive(child, stack, resolve8);
       if (answer > result)
         result = answer;
     }
@@ -76913,7 +76913,7 @@ function isRecursive(inst, stack, resolve7) {
       const desc = Object.getOwnPropertyDescriptor(sh, key3);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve7) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve8) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -76977,7 +76977,7 @@ function isRecursive(inst, stack, resolve7) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve7 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve8 ? inst._zod.innerType : void 0);
       merge4(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -88480,12 +88480,12 @@ function rewriteKeyNames(ctx) {
   const rewrites = /* @__PURE__ */ new Map();
   for (const record2 of pendingRecords.get(ctx) ?? []) {
     const seen = ctx.seen.get(record2);
-    const names2 = (seen?.def ?? seen?.schema)?.propertyNames;
-    if (!names2 || names2 === true || rewrites.has(names2))
+    const names3 = (seen?.def ?? seen?.schema)?.propertyNames;
+    if (!names3 || names3 === true || rewrites.has(names3))
       continue;
-    const rewritten = stringifyKeyNames(bySchema, names2, /* @__PURE__ */ new Set());
-    if (rewritten !== names2)
-      rewrites.set(names2, rewritten);
+    const rewritten = stringifyKeyNames(bySchema, names3, /* @__PURE__ */ new Set());
+    if (rewritten !== names3)
+      rewrites.set(names3, rewritten);
   }
   if (!rewrites.size)
     return;
@@ -90926,8 +90926,8 @@ function convertBaseSchema(schema, ctx) {
       });
     }
     ctx.processing.add(refPath);
-    const resolved = resolveRef(refPath, ctx);
-    const zodSchema2 = convertSchema(resolved, ctx);
+    const resolved2 = resolveRef(refPath, ctx);
+    const zodSchema2 = convertSchema(resolved2, ctx);
     ctx.refs.set(refPath, zodSchema2);
     ctx.processing.delete(refPath);
     return zodSchema2;
@@ -93154,12 +93154,12 @@ var StdioServerTransport = class {
     this.onclose?.();
   }
   send(message4) {
-    return new Promise((resolve7) => {
+    return new Promise((resolve8) => {
       const json4 = serializeMessage(message4);
       if (this._stdout.write(json4)) {
-        resolve7();
+        resolve8();
       } else {
-        this._stdout.once("drain", resolve7);
+        this._stdout.once("drain", resolve8);
       }
     });
   }
@@ -93396,7 +93396,7 @@ async function fetchJson(url2, init3, limits) {
   const doFetch = limits.fetch ?? fetch;
   const maxBytes = limits.maxBytes ?? MAX_RESPONSE_BYTES;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), limits.timeoutMs);
+  const timer2 = setTimeout(() => ctrl.abort(), limits.timeoutMs);
   try {
     let target = url2;
     for (let hop = 0; ; hop++) {
@@ -93425,7 +93425,7 @@ async function fetchJson(url2, init3, limits) {
     if (ctrl.signal.aborted) throw new Error(`timed out after ${limits.timeoutMs} ms`);
     throw err;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer2);
   }
 }
 function nextHop(from, location, method, hop) {
@@ -94264,13 +94264,13 @@ function sha512PaddedWord(input2, len, pos2) {
 }
 function sha512OneShotCore(input2, len, IV, outputLen, S4, Wh, Wl) {
   S4.set(IV);
-  const end2 = len < 112 ? 128 : 256;
-  for (let block2 = 0; block2 < end2; block2 += 128) {
+  const end3 = len < 112 ? 128 : 256;
+  for (let block2 = 0; block2 < end3; block2 += 128) {
     for (let i6 = 0; i6 < 16; i6++) {
       Wh[i6] = sha512PaddedWord(input2, len, block2 + i6 * 8);
       Wl[i6] = sha512PaddedWord(input2, len, block2 + i6 * 8 + 4);
     }
-    if (block2 + 128 === end2)
+    if (block2 + 128 === end3)
       Wl[15] = len * 8;
     sha512Compress(S4, Wh, Wl);
   }
@@ -96176,7 +96176,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
   const verifyOpts = {
     zip215: _getOwnOption(opts, "zip215")
   };
-  function verify4(sig, msg, publicKey, options = verifyOpts) {
+  function verify5(sig, msg, publicKey, options = verifyOpts) {
     validateObject(options);
     const context = _getOwnOption(options, "context");
     const zip215Option = _getOwnOption(options, "zip215");
@@ -96253,7 +96253,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
     keygen: createKeygen(randomSecretKey, getPublicKey),
     getPublicKey,
     sign: sign3,
-    verify: verify4,
+    verify: verify5,
     utils,
     Point,
     lengths
@@ -96578,7 +96578,7 @@ function decodeKeys(json4) {
 }
 
 // ../protocol/src/sign.ts
-var SIGN_TYPES = /* @__PURE__ */ new Set(["roster", "send", "auth", "join", "prekey", "ci"]);
+var SIGN_TYPES = /* @__PURE__ */ new Set(["roster", "send", "auth", "join", "prekey", "ci", "permit"]);
 function withoutSig(obj) {
   const { sig: _sig, ...rest } = obj;
   return rest;
@@ -96851,31 +96851,31 @@ function _getPoly1305Output(length2, output2, key3, nonce, AAD) {
 var TWO_22 = 4194304;
 var INV_22 = 1 / 4194304;
 var INV_32 = 1 / 4294967296;
-function polyCarryFold(st, off) {
+function polyCarryFold(st, off2) {
   let c5 = 0;
   for (let i6 = 0; i6 < 5; i6++) {
-    const v = st[off + i6] + c5;
+    const v = st[off2 + i6] + c5;
     c5 = Math.floor(v * INV_22);
-    st[off + i6] = v - c5 * TWO_22;
+    st[off2 + i6] = v - c5 * TWO_22;
   }
-  let h52 = st[off + 5] + c5;
+  let h52 = st[off2 + 5] + c5;
   c5 = Math.floor(h52 / 1048576);
-  st[off + 5] = h52 - c5 * 1048576;
-  let h0 = st[off] + c5 * 5;
+  st[off2 + 5] = h52 - c5 * 1048576;
+  let h0 = st[off2] + c5 * 5;
   c5 = Math.floor(h0 * INV_22);
-  st[off] = h0 - c5 * TWO_22;
+  st[off2] = h0 - c5 * TWO_22;
   for (let i6 = 1; i6 < 5; i6++) {
-    const v = st[off + i6] + c5;
+    const v = st[off2 + i6] + c5;
     c5 = v >>> 22;
-    st[off + i6] = v & 4194303;
+    st[off2 + i6] = v & 4194303;
   }
-  h52 = st[off + 5] + c5;
+  h52 = st[off2 + 5] + c5;
   c5 = h52 >>> 20;
-  st[off + 5] = h52 & 1048575;
-  h0 = st[off] + c5 * 5;
+  st[off2 + 5] = h52 & 1048575;
+  h0 = st[off2] + c5 * 5;
   c5 = h0 >>> 22;
-  st[off] = h0 & 4194303;
-  st[off + 1] += c5;
+  st[off2] = h0 & 4194303;
+  st[off2 + 1] += c5;
 }
 function _polyInitR2(st) {
   const r0 = st[6];
@@ -97037,7 +97037,7 @@ function _polyInitKey(st, k0, k1, k22, k32, wantR2) {
   if (wantR2)
     _polyInitR2(st);
 }
-function _polyFinalize(st, pad, out, off) {
+function _polyFinalize(st, pad, out, off2) {
   polyCarryFold(st, 0);
   let h0 = st[0];
   let h1 = st[1];
@@ -97076,10 +97076,10 @@ function _polyFinalize(st, pad, out, off) {
     const oi = i6 === 0 ? (h0 | h1 << 22) >>> 0 : i6 === 1 ? (h1 >>> 10 | h22 << 12) >>> 0 : i6 === 2 ? (h22 >>> 20 | h32 << 2 | h42 << 24) >>> 0 : (h42 >>> 8 | h52 << 14) >>> 0;
     f7 = oi + pad[i6] + Math.floor(f7 * INV_32);
     const w = f7 | 0;
-    out[off + i6 * 4] = w;
-    out[off + i6 * 4 + 1] = w >>> 8;
-    out[off + i6 * 4 + 2] = w >>> 16;
-    out[off + i6 * 4 + 3] = w >>> 24;
+    out[off2 + i6 * 4] = w;
+    out[off2 + i6 * 4 + 1] = w >>> 8;
+    out[off2 + i6 * 4 + 2] = w >>> 16;
+    out[off2 + i6 * 4 + 3] = w >>> 24;
   }
 }
 
@@ -97284,7 +97284,7 @@ function absorbPadded(buf2) {
     _polyStep1(POLY_ST, i32le(BLK_U8, 0), i32le(BLK_U8, 4), i32le(BLK_U8, 8), i32le(BLK_U8, 12));
   }
 }
-function computeTag(ct, aad, tagOut, off, authKey) {
+function computeTag(ct, aad, tagOut, off2, authKey) {
   const aadLen = aad ? aad.length : 0;
   const wantR2 = isLE && (ct.length >= 128 || aadLen >= 128);
   if (authKey) {
@@ -97304,7 +97304,7 @@ function computeTag(ct, aad, tagOut, off, authKey) {
   if (ct.length > 0)
     absorbPadded(ct);
   _polyStep1(POLY_ST, aadLen | 0, Math.floor(aadLen / 4294967296) | 0, ct.length | 0, Math.floor(ct.length / 4294967296) | 0);
-  _polyFinalize(POLY_ST, POLY_PAD, tagOut, off);
+  _polyFinalize(POLY_ST, POLY_PAD, tagOut, off2);
 }
 function wipeAead(clearTag) {
   AEAD_K.fill(0);
@@ -97632,14 +97632,14 @@ function checkShape(roster) {
   if (!parsed2.success) return fail("roster_malformed");
   const r6 = parsed2.data;
   const ids = /* @__PURE__ */ new Set();
-  const names2 = /* @__PURE__ */ new Set();
+  const names3 = /* @__PURE__ */ new Set();
   for (const d6 of r6.devices) {
     if (deviceIdFromSignPub(b64u.decode(d6.sign)) !== d6.id) return fail("roster_bad_device_id");
     if (ids.has(d6.id)) return fail("roster_duplicate_id");
-    if (names2.has(d6.name)) return fail("roster_duplicate_name");
+    if (names3.has(d6.name)) return fail("roster_duplicate_name");
     if (isRecoveryName(d6.name) && d6.role !== "admin") return fail("roster_recovery_not_admin");
     ids.add(d6.id);
-    names2.add(d6.name);
+    names3.add(d6.name);
   }
   const revoked = new Set(r6.revoked);
   if (revoked.size !== r6.revoked.length) return fail("roster_duplicate_revoked");
@@ -97823,8 +97823,8 @@ function joinBody(invite2, name, keys, nonce) {
   if (!secret32Schema.safeParse(nonce).success) throw new TypeError("createJoin: nonce must be the 32-byte hello nonce");
   return { body: { t: "join", mesh: invite2.mesh, invite: invite2.inviteId, device, nonce }, device };
 }
-function verifyJoin(join36, secret, nonce) {
-  const parsed2 = safeParse3(joinOrBodySchema, join36);
+function verifyJoin(join38, secret, nonce) {
+  const parsed2 = safeParse3(joinOrBodySchema, join38);
   if (!parsed2.success) return fail("join_malformed");
   const { t: _t, ...j5 } = parsed2.data;
   if (j5.device.name.startsWith("recovery")) return fail("join_reserved_name");
@@ -97944,9 +97944,9 @@ function sealBlob(file2, opts = {}) {
   const chunks = [];
   for (let index = 0; index < count; index++) {
     const last = index === count - 1;
-    const plain = file2.subarray(index * LIMITS.blobChunkBytes, (index + 1) * LIMITS.blobChunkBytes);
+    const plain2 = file2.subarray(index * LIMITS.blobChunkBytes, (index + 1) * LIMITS.blobChunkBytes);
     const nonce = randomBytes2(24);
-    const data = xchacha20poly1305(key3, nonce, chunkAad(blob, index, last)).encrypt(plain);
+    const data = xchacha20poly1305(key3, nonce, chunkAad(blob, index, last)).encrypt(plain2);
     chunks.push({ index, last, n: b64u.encode(nonce), data: b64u.encode(data) });
   }
   return { blob, key: b64u.encode(key3), sha256: b64u.encode(sha2562(file2)), size: file2.length, chunks };
@@ -97970,16 +97970,16 @@ function openBlob(input2) {
   const out = new Uint8Array(size);
   let offset = 0;
   for (const c5 of chunks) {
-    let plain;
+    let plain2;
     try {
-      plain = xchacha20poly1305(key3, b64u.decode(c5.n), chunkAad(blob, c5.index, c5.last)).decrypt(b64u.decode(c5.data));
+      plain2 = xchacha20poly1305(key3, b64u.decode(c5.n), chunkAad(blob, c5.index, c5.last)).decrypt(b64u.decode(c5.data));
     } catch {
       return fail("blob_decrypt_failed");
     }
     const expected = c5.last ? size - offset : LIMITS.blobChunkBytes;
-    if (plain.length !== expected) return fail(c5.last ? "blob_size_mismatch" : "blob_chunk_size");
-    out.set(plain, offset);
-    offset += plain.length;
+    if (plain2.length !== expected) return fail(c5.last ? "blob_size_mismatch" : "blob_chunk_size");
+    out.set(plain2, offset);
+    offset += plain2.length;
   }
   if (!bytesEqual(sha2562(out), b64u.decode(info2.data.sha256))) return fail("blob_hash_mismatch");
   return ok(out);
@@ -98157,10 +98157,10 @@ var rdvBoxFields = {
 var rdvAnswerSchema = external_exports.looseObject({ v: external_exports.literal(1), ...rdvBoxFields });
 function sealRdv(k5, fullCode) {
   const rdv = rdvId(k5);
-  const plain = utf8(fullCode);
-  if (plain.length === 0 || plain.length + 16 > LIMITS.rdvBoxBytes) throw new RangeError("sealRdv: the code does not fit a box");
+  const plain2 = utf8(fullCode);
+  if (plain2.length === 0 || plain2.length + 16 > LIMITS.rdvBoxBytes) throw new RangeError("sealRdv: the code does not fit a box");
   const nonce = randomBytes2(24);
-  const c5 = xchacha20poly1305(rdvKey(k5), nonce, rdvAad(rdv)).encrypt(plain);
+  const c5 = xchacha20poly1305(rdvKey(k5), nonce, rdvAad(rdv)).encrypt(plain2);
   return { rdv, n: b64u.encode(nonce), c: b64u.encode(c5) };
 }
 function openRdv(k5, box) {
@@ -98170,8 +98170,8 @@ function openRdv(k5, box) {
   const rdv = rdvId(k5);
   if (parsed2.data.rdv !== rdv) return fail("rdv_wrong_id");
   try {
-    const plain = xchacha20poly1305(rdvKey(k5), b64u.decode(parsed2.data.n), rdvAad(rdv)).decrypt(b64u.decode(parsed2.data.c));
-    return ok(fromUtf8(plain));
+    const plain2 = xchacha20poly1305(rdvKey(k5), b64u.decode(parsed2.data.n), rdvAad(rdv)).decrypt(b64u.decode(parsed2.data.c));
+    return ok(fromUtf8(plain2));
   } catch {
     return fail("rdv_decrypt_failed");
   }
@@ -98615,6 +98615,68 @@ function parseRelayFrame(text2) {
   return parseWith(text2, relaySchemas, LIMITS.receiveFrameBytes);
 }
 
+// ../protocol/src/permit.ts
+var PERMIT_MAX_MS = 36e5;
+var PERMIT_INPUT_MAX = 16384;
+var PERMIT_CWD_MAX = 1024;
+function isPermitInput(text2) {
+  try {
+    const value3 = JSON.parse(text2);
+    return typeof value3 === "object" && value3 !== null && !Array.isArray(value3) && JSON.stringify(value3) === text2;
+  } catch {
+    return false;
+  }
+}
+var toolSchema = external_exports.string().regex(/^[A-Za-z0-9_.:-]{1,200}$/, "expected a tool name");
+var permitDecisionSchema = external_exports.strictObject({
+  v: external_exports.literal(1),
+  mesh: meshIdSchema,
+  id: ulidSchema,
+  digest: hashSchema,
+  tool: toolSchema,
+  session: nameSchema,
+  asker: deviceIdSchema,
+  approver: deviceIdSchema,
+  verdict: external_exports.enum(["allow", "deny"]),
+  expires: timeSchema,
+  at: timeSchema,
+  sig: sigSchema
+});
+var permitSchema = external_exports.discriminatedUnion("state", [
+  external_exports.strictObject({
+    state: external_exports.literal("ask"),
+    tool: toolSchema,
+    input: external_exports.string().max(PERMIT_INPUT_MAX).refine(isPermitInput, "expected a JSON object as JSON.stringify writes it"),
+    cwd: external_exports.string().max(PERMIT_CWD_MAX),
+    expires: timeSchema
+  }),
+  external_exports.strictObject({ state: external_exports.literal("answer"), decision: permitDecisionSchema }),
+  external_exports.strictObject({ state: external_exports.literal("closed") })
+]);
+var permitRequestSchema = external_exports.strictObject({
+  mesh: meshIdSchema,
+  id: ulidSchema,
+  asker: deviceIdSchema,
+  session: nameSchema,
+  sid: ulidSchema,
+  approver: deviceIdSchema,
+  ...permitSchema.options[0].omit({ state: true }).shape
+});
+function permitDigest(r6) {
+  const { mesh, id: id3, asker, session, sid, approver: approver2, tool: tool2, input: input2, cwd, expires } = r6;
+  return b64u.encode(sha2562(utf8(`wim/1 permit-request
+${canon({ v: 1, mesh, id: id3, asker, session, sid, approver: approver2, tool: tool2, input: input2, cwd, expires })}`)));
+}
+function permitDecisionBody(r6, verdict, at) {
+  return { v: 1, mesh: r6.mesh, id: r6.id, digest: permitDigest(r6), tool: r6.tool, session: r6.session, asker: r6.asker, approver: r6.approver, verdict, expires: r6.expires, at };
+}
+function permitVerdict(d6, r6, approverSignPub, now) {
+  if (now >= r6.expires) return void 0;
+  const { sig: _sig, ...body2 } = d6;
+  if (canon(body2) !== canon(permitDecisionBody(r6, d6.verdict, d6.at))) return void 0;
+  return verifyObject("permit", d6, approverSignPub) ? d6.verdict : void 0;
+}
+
 // ../protocol/src/message.ts
 var textSchema = external_exports.string().refine((s3) => fitsUtf8(s3, LIMITS.textBytes), { message: "text is over 256 KiB" });
 var cardSchema = external_exports.strictObject({
@@ -98691,7 +98753,10 @@ var plaintextSchema = external_exports.discriminatedUnion("kind", [
   external_exports.strictObject({ ...common, kind: external_exports.literal("pong"), text: external_exports.undefined().optional(), reply_to: ulidSchema }),
   // The receiving client's loop breaker holds the sender's messages (SPEC section 12): written
   // by the client itself, never an agent, and only ever changes what the sender reports.
-  external_exports.strictObject({ ...common, kind: external_exports.literal("pause"), text: external_exports.undefined().optional(), pause: pauseSchema, reply_to: ulidSchema.optional() })
+  external_exports.strictObject({ ...common, kind: external_exports.literal("pause"), text: external_exports.undefined().optional(), pause: pauseSchema, reply_to: ulidSchema.optional() }),
+  // One tool call put to the person at another device, and their signed decision (SPEC section 12):
+  // written and read by clients only, never an agent.
+  external_exports.strictObject({ ...common, kind: external_exports.literal("permit"), text: external_exports.undefined().optional(), permit: permitSchema, reply_to: ulidSchema.optional() })
 ]).refine((p4) => p4.kind !== "card" || p4.to.length === 1 && p4.to[0] === "*", {
   message: "a card is sent to * only",
   path: ["to"]
@@ -98707,6 +98772,15 @@ var plaintextSchema = external_exports.discriminatedUnion("kind", [
 }).refine((p4) => p4.kind !== "pause" || p4.pause.state === "lifted" || p4.pause.until > p4.at && p4.pause.until - p4.at <= PAUSE_MAX_MS, {
   message: "until must be after at and at most an hour after it",
   path: ["pause", "until"]
+}).refine((p4) => p4.kind !== "permit" || p4.to.length === 1 && p4.to[0] !== "*" && !isRoom(p4.to[0]), {
+  message: "a permit is for one session",
+  path: ["to"]
+}).refine((p4) => p4.kind !== "permit" || p4.permit.state === "ask" === (p4.reply_to === void 0), {
+  message: "an ask answers nothing, and an answer or a close names its ask",
+  path: ["reply_to"]
+}).refine((p4) => p4.kind !== "permit" || p4.permit.state !== "ask" || p4.permit.expires > p4.at && p4.permit.expires - p4.at <= PERMIT_MAX_MS, {
+  message: "expires must be after at and at most an hour after it",
+  path: ["permit", "expires"]
 }).refine(
   (p4) => p4.kind !== "task" || p4.deadline === void 0 || p4.deadline > p4.at && p4.deadline - p4.at <= LIMITS.taskDeadlineMaxMs,
   { message: "deadline must be after at and at most 24 hours after it", path: ["deadline"] }
@@ -98732,28 +98806,29 @@ function planSeal(opts, signPub) {
   if (!roster.devices.some((d6) => d6.id === sender.deviceId)) {
     throw new TypeError("sealMessage: the sender is not a current device in the roster");
   }
-  const noCaption = (kind === "file" || kind === "card" || kind === "ping" || kind === "pong" || kind === "pause") && opts.text === void 0;
+  const noCaption = (kind === "file" || kind === "card" || kind === "ping" || kind === "pong" || kind === "pause" || kind === "permit") && opts.text === void 0;
   if (!noCaption && (typeof opts.text !== "string" || !fitsUtf8(opts.text, LIMITS.textBytes))) {
     throw new RangeError(`sealMessage: text must be a string of at most ${LIMITS.textBytes} UTF-8 bytes`);
   }
-  const scanned = [opts.text ?? "", ...Object.values(opts.card ?? {})].join("\n");
-  const secrets = opts.allowSecrets === true ? [] : findSecrets(scanned);
+  const asked = opts.permit?.state === "ask" ? [opts.permit.input, opts.permit.cwd] : [];
+  const scanned = [opts.text ?? "", ...Object.values(opts.card ?? {}), ...asked].join("\n");
+  const secrets = opts.allowSecrets === true && asked.length === 0 ? [] : findSecrets(scanned);
   if (secrets.length > 0) throw new TypeError(`sealMessage: text appears to contain a secret (${secrets.join(", ")})`);
   if (!Array.isArray(opts.recipients) || opts.recipients.length === 0) {
     throw new TypeError("sealMessage: at least one recipient device");
   }
   if (new Set(opts.recipients).size !== opts.recipients.length) throw new TypeError("sealMessage: duplicate recipient device");
   const group4 = Array.isArray(opts.to) && opts.to.some((a5) => a5 === "*" || isRoom(a5));
-  const named = opts.recipients.map((id3) => {
+  const named2 = opts.recipients.map((id3) => {
     const device = roster.devices.find((d6) => d6.id === id3);
     if (!device) throw new TypeError(`sealMessage: ${String(id3)} is not a current device in the roster`);
     return device;
   });
-  if (!group4 && named.some((d6) => isRecoveryName(d6.name))) {
+  if (!group4 && named2.some((d6) => isRecoveryName(d6.name))) {
     throw new TypeError("sealMessage: a recovery record cannot receive messages");
   }
   const acting = roster.devices.filter((d6) => !isRecoveryName(d6.name));
-  if (group4 && named.filter((d6) => !isRecoveryName(d6.name)).length !== acting.length) {
+  if (group4 && named2.filter((d6) => !isRecoveryName(d6.name)).length !== acting.length) {
     throw new TypeError("sealMessage: a broadcast or room send needs a box for every device in the roster");
   }
   const prekeys = opts.prekeys ?? {};
@@ -98765,11 +98840,11 @@ function planSeal(opts, signPub) {
   }
   const legacy = opts.legacy !== false;
   const keyed = (d6) => Object.hasOwn(prekeys, d6.id);
-  const missing = named.filter((d6) => !isRecoveryName(d6.name) && !keyed(d6));
+  const missing = named2.filter((d6) => !isRecoveryName(d6.name) && !keyed(d6));
   if (!legacy && !group4 && missing.length > 0) {
     throw new TypeError(`sealMessage: no current prekey for ${missing.map((d6) => d6.id).join(", ")}`);
   }
-  const recipients = named.filter((d6) => !isRecoveryName(d6.name) && (legacy || keyed(d6)));
+  const recipients = named2.filter((d6) => !isRecoveryName(d6.name) && (legacy || keyed(d6)));
   if (recipients.length === 0) throw new TypeError("sealMessage: no device to seal to has a current prekey");
   if (opts.prekey !== void 0) {
     const own2 = verifyPrekey(opts.prekey, roster, opts.at);
@@ -98804,6 +98879,7 @@ function planSeal(opts, signPub) {
     file: opts.file,
     card: opts.card,
     pause: opts.pause,
+    permit: opts.permit,
     relayed: opts.relayed === true ? true : void 0,
     derived: opts.derived === true ? true : void 0
   });
@@ -99188,14 +99264,14 @@ function verifyRecoveryChain(code2, chain2) {
 function recoverySummary(chain2) {
   const newest = chain2.at(-1);
   if (newest === void 0) throw new TypeError("recoverySummary: empty chain");
-  const names2 = /* @__PURE__ */ new Map();
-  for (const r6 of chain2) for (const d6 of r6.devices) names2.set(d6.id, d6.name);
+  const names3 = /* @__PURE__ */ new Map();
+  for (const r6 of chain2) for (const d6 of r6.devices) names3.set(d6.id, d6.name);
   return {
     seq: newest.seq,
     at: newest.at,
     devices: newest.devices.map((d6) => ({ id: d6.id, name: d6.name, role: d6.role })),
     // A revoked id this chain never listed (revoked before the chain's first roster) has no name.
-    revoked: newest.revoked.map((id3) => ({ id: id3, name: names2.get(id3) ?? "" }))
+    revoked: newest.revoked.map((id3) => ({ id: id3, name: names3.get(id3) ?? "" }))
   };
 }
 
@@ -99799,9 +99875,9 @@ var InboundGateway = class {
     }
     const onRequest = (req, res) => void this.handle(req, res).catch(() => res.destroy());
     const server = tls3 === void 0 ? createServer(onRequest) : createTlsServer({ cert: tls3.cert, key: tls3.key }, onRequest);
-    await new Promise((resolve7, reject) => {
+    await new Promise((resolve8, reject) => {
       server.once("error", reject);
-      server.listen(this.opts.port ?? 0, host, () => resolve7());
+      server.listen(this.opts.port ?? 0, host, () => resolve8());
     });
     this.server = server;
     const port = server.address().port;
@@ -99816,7 +99892,7 @@ var InboundGateway = class {
     this.server = void 0;
     if (server === void 0) return;
     server.closeAllConnections();
-    await new Promise((resolve7) => server.close(() => resolve7()));
+    await new Promise((resolve8) => server.close(() => resolve8()));
   }
   async handle(req, res) {
     const name = hostHeaderName(req.headers.host);
@@ -100002,9 +100078,9 @@ var InboundGateway = class {
     if (early !== void 0) this.onResult(early);
     if (this.inflight === 0) this.early.clear();
     if (p4.configuration?.returnImmediately !== true && !isTerminal(rec.task.status.state)) {
-      await new Promise((resolve7) => {
-        rec.waiters.add(resolve7);
-        res.once("close", resolve7);
+      await new Promise((resolve8) => {
+        rec.waiters.add(resolve8);
+        res.once("close", resolve8);
       });
     }
     return { task: this.view(rec, p4.configuration?.historyLength) };
@@ -100145,8 +100221,8 @@ function decodeCursor(token) {
     throw invalid("Invalid parameters: pageToken is not a token this server issued");
   }
 }
-function reply(res, status4, body2, headers = {}) {
-  res.writeHead(status4, { "content-type": "application/json", ...headers });
+function reply(res, status5, body2, headers = {}) {
+  res.writeHead(status5, { "content-type": "application/json", ...headers });
   res.end(JSON.stringify(body2));
 }
 async function readBody(req) {
@@ -100664,8 +100740,8 @@ function block(a5) {
   if (summary !== void 0) lines.push(`  summary: ${oneLine(summary, LONG_MAX)}`);
   if (description !== void 0) lines.push(`  description: ${oneLine(description, LONG_MAX)}`);
   const times = [a5.startsAt === void 0 ? void 0 : `since ${oneLine(a5.startsAt)}`, a5.status === "resolved" && ended(a5.endsAt) !== void 0 ? `resolved ${oneLine(a5.endsAt)}` : void 0];
-  const when2 = times.filter((t2) => t2 !== void 0);
-  if (when2.length > 0) lines.push(`  ${when2.join(", ")}`);
+  const when3 = times.filter((t2) => t2 !== void 0);
+  if (when3.length > 0) lines.push(`  ${when3.join(", ")}`);
   const source2 = link(a5.generatorURL);
   if (source2 !== void 0) lines.push(`  source: ${source2}`);
   const raw = [name, sev, ...SHOWN_LABELS.map((k5) => a5.labels[k5]), summary, description, source2 === void 0 ? void 0 : a5.generatorURL];
@@ -100675,8 +100751,8 @@ function renderWebhook(w, min) {
   const kept = w.alerts.filter((a5) => passes(a5.labels["severity"], min));
   if (kept.length === 0) return { filtered: w.alerts.length };
   const firing = kept.filter((a5) => a5.status === "firing").length;
-  const resolved = kept.length - firing;
-  const counts = [firing > 0 ? `FIRING:${firing}` : void 0, resolved > 0 ? `RESOLVED:${resolved}` : void 0].filter((c5) => c5 !== void 0).join(", ");
+  const resolved2 = kept.length - firing;
+  const counts = [firing > 0 ? `FIRING:${firing}` : void 0, resolved2 > 0 ? `RESOLVED:${resolved2}` : void 0].filter((c5) => c5 !== void 0).join(", ");
   const source2 = w.version === "1" ? "Grafana" : "Alertmanager";
   const what = `${source2} alert group [${counts}]`;
   const header3 = [`[${counts}] ${source2} alert, receiver ${oneLine(w.receiver)}`];
@@ -100893,8 +100969,8 @@ var SENTRY_REPLAY_MAX = 1e4;
 var SENTRY_RETRY_MS = 3e4;
 var SENTRY_RETRY_FOR_MS = 24 * 60 * 6e4;
 var SENTRY_QUEUE_MAX = 100;
-function reply2(res, status4, body2, headers = {}) {
-  res.writeHead(status4, { "content-type": "application/json", ...headers });
+function reply2(res, status5, body2, headers = {}) {
+  res.writeHead(status5, { "content-type": "application/json", ...headers });
   res.end(JSON.stringify(body2));
 }
 function message(err) {
@@ -100967,9 +101043,9 @@ var AlertsServer = class {
     const server = tls3 === void 0 ? createServer2(onRequest) : createTlsServer2({ cert: tls3.cert, key: tls3.key }, onRequest);
     server.headersTimeout = 1e4;
     server.requestTimeout = 3e4;
-    await new Promise((resolve7, reject) => {
+    await new Promise((resolve8, reject) => {
       server.once("error", reject);
-      server.listen(this.opts.port, host, () => resolve7());
+      server.listen(this.opts.port, host, () => resolve8());
     });
     this.server = server;
     if (this.opts.sentrySecret !== void 0) {
@@ -100988,7 +101064,7 @@ var AlertsServer = class {
     this.server = void 0;
     if (server === void 0) return;
     server.closeAllConnections();
-    await new Promise((resolve7) => server.close(() => resolve7()));
+    await new Promise((resolve8) => server.close(() => resolve8()));
   }
   async handle(req, res) {
     const path2 = pathOf(req.url);
@@ -101124,23 +101200,23 @@ async function startAlerts(config2, io, env4) {
 
 // ../alerts/src/synthetic.ts
 var TEST_ALERT_NAME = "WimAlertsTest";
-function syntheticWebhook(status4, now) {
+function syntheticWebhook(status5, now) {
   const startsAt = new Date(now).toISOString();
   return {
     version: "4",
-    status: status4,
+    status: status5,
     receiver: "wim-alerts-test",
     truncatedAlerts: 0,
     alerts: [
       {
-        status: status4,
+        status: status5,
         labels: { alertname: TEST_ALERT_NAME, severity: "critical", service: "wim-alerts" },
         annotations: {
-          summary: `A synthetic ${status4} alert from wim alerts test.`,
+          summary: `A synthetic ${status5} alert from wim alerts test.`,
           description: "This checks that alerts reach this session. No action is needed."
         },
         startsAt,
-        endsAt: status4 === "resolved" ? new Date(now + 1e3).toISOString() : "0001-01-01T00:00:00Z"
+        endsAt: status5 === "resolved" ? new Date(now + 1e3).toISOString() : "0001-01-01T00:00:00Z"
       }
     ]
   };
@@ -101170,29 +101246,29 @@ async function sendTestPair(baseUrl, token, deps) {
   const lines = [];
   let ok3 = true;
   const at = deps.now();
-  for (const status4 of ["firing", "resolved"]) {
+  for (const status5 of ["firing", "resolved"]) {
     let res;
     try {
       res = await deps.fetch(url2, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify(syntheticWebhook(status4, at)),
+        body: JSON.stringify(syntheticWebhook(status5, at)),
         signal: AbortSignal.timeout(deps.timeoutMs ?? 3e4)
       });
     } catch (err) {
-      lines.push(`  ${status4}: could not reach ${url2} (${err.message}); is wim alerts serve running there?`);
+      lines.push(`  ${status5}: could not reach ${url2} (${err.message}); is wim alerts serve running there?`);
       return { ok: false, lines };
     }
     const answer = Answer.safeParse(await res.json().catch(() => void 0));
     const fits = answer.success && res.status === ("t" in answer.data ? 200 : 502);
     if (!answer.success || !fits) {
       const why = res.status === 401 ? "the token was refused: use the same --token-env as wim alerts serve" : `HTTP ${res.status}`;
-      lines.push(`  ${status4}: not sent (${why})`);
+      lines.push(`  ${status5}: not sent (${why})`);
       return { ok: false, lines };
     }
     const delivered = "t" in answer.data;
     const each = answer.data.results.map((r6) => `${r6.to} ${r6.status}`).join(", ");
-    lines.push(`  ${status4}: ${delivered ? "delivered" : "NOT delivered"} (${each || "no recipient"})`);
+    lines.push(`  ${status5}: ${delivered ? "delivered" : "NOT delivered"} (${each || "no recipient"})`);
     ok3 &&= delivered;
   }
   return { ok: ok3, lines };
@@ -101671,8 +101747,8 @@ function parseConfig(text2) {
   const c5 = parsed2.data;
   const problems = [];
   if (new Set(c5.secrets.map((s3) => JSON.stringify(s3))).size !== c5.secrets.length) problems.push("secrets: lists the same source twice");
-  const names2 = c5.sources.map((s3) => s3.name);
-  if (new Set(names2).size !== names2.length) problems.push("sources: two sources have the same name");
+  const names3 = c5.sources.map((s3) => s3.name);
+  if (new Set(names3).size !== names3.length) problems.push("sources: two sources have the same name");
   if (new Set(c5.schedules.map((s3) => s3.name)).size !== c5.schedules.length) problems.push("schedules: two schedules have the same name");
   for (const [i6, s3] of c5.sources.entries()) {
     if (s3.type !== "alertmanager-webhook") continue;
@@ -101691,7 +101767,7 @@ function parseConfig(text2) {
         problems.push(`rules.${i6}.match.${j5}: ${error64.message}`);
       }
     }
-    for (const name of r6.sources ?? []) if (!names2.includes(name)) problems.push(`rules.${i6}.sources: no source is named ${name}`);
+    for (const name of r6.sources ?? []) if (!names3.includes(name)) problems.push(`rules.${i6}.sources: no source is named ${name}`);
   }
   if (problems.length > 0) throw new ConfigError(problems.join("\n"));
   return c5;
@@ -101731,8 +101807,8 @@ var minuteOf = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5)
 function inWindow(ms, w) {
   const { minute } = localTime(ms, w.timezone);
   const start3 = minuteOf(w.start);
-  const end2 = minuteOf(w.end);
-  return start3 <= end2 ? minute >= start3 && minute < end2 : minute >= start3 || minute < end2;
+  const end3 = minuteOf(w.end);
+  return start3 <= end3 ? minute >= start3 && minute < end3 : minute >= start3 || minute < end3;
 }
 function dueDate(ms, s3, lastDate) {
   const { date: date6, minute } = localTime(ms, s3.timezone);
@@ -101766,7 +101842,7 @@ async function writeAtomic(path2, data) {
   }
 }
 function pause(ms) {
-  return new Promise((resolve7) => setTimeout(resolve7, ms));
+  return new Promise((resolve8) => setTimeout(resolve8, ms));
 }
 var RENAME_TRIES = 50;
 async function renameOver(from, to, platform2 = process.platform, ops = { rename, sleep: pause }) {
@@ -102076,15 +102152,15 @@ async function listenWebhook(set2, listen, token, now, tls3) {
       chunks.push(c5);
     });
     req.on("end", () => {
-      const named = set2.apply(parseBody(new Uint8Array(Buffer.concat(chunks))), now());
-      if (named === void 0) answer(400, "not an Alertmanager or Grafana webhook payload");
-      else answer(200, `ok ${named}`);
+      const named2 = set2.apply(parseBody(new Uint8Array(Buffer.concat(chunks))), now());
+      if (named2 === void 0) answer(400, "not an Alertmanager or Grafana webhook payload");
+      else answer(200, `ok ${named2}`);
     });
   };
   const server = tls3 === void 0 ? createHttpServer(handler) : createHttpsServer({ cert: tls3.cert, key: tls3.key }, handler);
-  await new Promise((resolve7, reject) => {
+  await new Promise((resolve8, reject) => {
     server.once("error", reject);
-    server.listen(port, host, () => resolve7());
+    server.listen(port, host, () => resolve8());
   });
   const addr = server.address();
   const shownHost = host.includes(":") ? `[${host}]` : host;
@@ -102092,8 +102168,8 @@ async function listenWebhook(set2, listen, token, now, tls3) {
     url: `${tls3 === void 0 ? "http" : "https"}://${shownHost}:${addr.port}/alertmanager`,
     // Stopping ends every connection, one mid-body included, so a stalled sender cannot hold the
     // run (and its lock) open; a sender whose request was cut sends it again.
-    close: () => new Promise((resolve7) => {
-      server.close(() => resolve7());
+    close: () => new Promise((resolve8) => {
+      server.close(() => resolve8());
       server.closeAllConnections();
     })
   };
@@ -102121,12 +102197,12 @@ async function readControl(path2, schema, read) {
   return parsed2?.success === true ? { value: parsed2.data } : { problem: `${path2} does not parse; ignored` };
 }
 async function readControls(dir, read = readRegular) {
-  const pause2 = await readControl(pausePath(dir), Pause, read);
+  const pause3 = await readControl(pausePath(dir), Pause, read);
   const snoozes = await readControl(snoozesPath(dir), Snoozes, read);
   return {
-    ...pause2.value === void 0 ? {} : { pause: pause2.value },
+    ...pause3.value === void 0 ? {} : { pause: pause3.value },
     snoozes: snoozes.value?.snoozes ?? {},
-    problems: [pause2.problem, snoozes.problem].filter((p4) => p4 !== void 0)
+    problems: [pause3.problem, snoozes.problem].filter((p4) => p4 !== void 0)
   };
 }
 async function writePause(dir, p4) {
@@ -102148,8 +102224,8 @@ function endOf(c5, maxHours, now) {
 function pausedUntil(controls, config2, now) {
   const p4 = controls.pause;
   if (p4 === void 0) return void 0;
-  const end2 = endOf(p4, config2.pauseMaxHours, now);
-  return now < end2 ? end2 : void 0;
+  const end3 = endOf(p4, config2.pauseMaxHours, now);
+  return now < end3 ? end3 : void 0;
 }
 function cannotSnooze(inc, config2) {
   if (inc.key.startsWith("source-down:")) return "it is a source-down alert, which cannot be snoozed";
@@ -102161,8 +102237,8 @@ function cannotSnooze(inc, config2) {
 }
 function snoozedUntil(controls, inc, config2, now) {
   if (!Object.hasOwn(controls.snoozes, inc.key) || cannotSnooze(inc, config2) !== void 0) return void 0;
-  const end2 = endOf(controls.snoozes[inc.key], config2.snoozeMaxHours, now);
-  return now < end2 ? end2 : void 0;
+  const end3 = endOf(controls.snoozes[inc.key], config2.snoozeMaxHours, now);
+  return now < end3 ? end3 : void 0;
 }
 function parseDuration(text2) {
   const m5 = /^(?:(\d{1,3})h)?(?:(\d{1,4})m)?$/.exec(text2);
@@ -102187,9 +102263,9 @@ var SMS_MAX = 320;
 var ProviderError = class extends Error {
   status;
   code;
-  constructor(status4, code2, message4) {
-    super(status4 === void 0 ? message4 : `HTTP ${status4}${code2 === void 0 ? "" : `, code ${code2}`}: ${message4}`);
-    this.status = status4;
+  constructor(status5, code2, message4) {
+    super(status5 === void 0 ? message4 : `HTTP ${status5}${code2 === void 0 ? "" : `, code ${code2}`}: ${message4}`);
+    this.status = status5;
     this.code = code2;
   }
   /** A transport failure or a status worth retrying; a refusal such as an invalid number is not. */
@@ -102228,22 +102304,22 @@ async function attemptCall(req, deps, attempt) {
   });
   log3(`attempt ${attempt}/${req.call.attempts}: call ${ref2.id} created (${first})`);
   const t0 = deps.now();
-  let status4 = first;
+  let status5 = first;
   let answeredAt;
   let last = "";
   try {
     for (; ; ) {
       if (deps.stopped !== void 0 && await deps.stopped()) {
         log3(`attempt ${attempt}: acknowledged elsewhere; ending call ${ref2.id}`);
-        if (!TERMINAL2.has(status4)) await provider.endCall(ref2, status4);
+        if (!TERMINAL2.has(status5)) await provider.endCall(ref2, status5);
         return "stopped";
       }
       await deps.sleep(pollMs);
       const state2 = await provider.readCall(ref2);
-      status4 = state2.status;
-      const seen = `${status4}/${state2.answeredBy ?? "-"}`;
+      status5 = state2.status;
+      const seen = `${status5}/${state2.answeredBy ?? "-"}`;
       if (seen !== last) {
-        log3(`attempt ${attempt}: status=${status4} answered_by=${state2.answeredBy ?? "-"}`);
+        log3(`attempt ${attempt}: status=${status5} answered_by=${state2.answeredBy ?? "-"}`);
         last = seen;
       }
       if (state2.acknowledged) {
@@ -102251,11 +102327,11 @@ async function attemptCall(req, deps, attempt) {
         return "acknowledged";
       }
       halt(deps);
-      if (TERMINAL2.has(status4)) return status4 === "completed" ? "hung-up" : status4;
-      if (status4 !== "in-progress") {
+      if (TERMINAL2.has(status5)) return status5 === "completed" ? "hung-up" : status5;
+      if (status5 !== "in-progress") {
         if (deps.now() - t0 > req.call.ringSeconds * 1e3 + RING_GRACE_MS) {
-          log3(`attempt ${attempt}: still ${status4} after ${req.call.ringSeconds + RING_GRACE_MS / 1e3}s; ending it`);
-          await provider.endCall(ref2, status4);
+          log3(`attempt ${attempt}: still ${status5} after ${req.call.ringSeconds + RING_GRACE_MS / 1e3}s; ending it`);
+          await provider.endCall(ref2, status5);
           return "ring-timeout";
         }
         continue;
@@ -102263,19 +102339,19 @@ async function attemptCall(req, deps, attempt) {
       answeredAt ??= deps.now();
       if (isMachine(state2.answeredBy)) {
         log3(`attempt ${attempt}: answered by ${state2.answeredBy}, not a person; hanging up`);
-        await provider.endCall(ref2, status4);
+        await provider.endCall(ref2, status5);
         return "machine";
       }
       if (deps.now() - answeredAt > req.call.pressWindowSeconds * 1e3) {
         log3(`attempt ${attempt}: no key press within ${req.call.pressWindowSeconds}s of the answer; hanging up`);
-        await provider.endCall(ref2, status4);
+        await provider.endCall(ref2, status5);
         return "no-press";
       }
     }
   } catch (error64) {
     const why = error64 instanceof Interrupted ? "interrupted" : "failed";
-    if (!TERMINAL2.has(status4)) {
-      await provider.endCall(ref2, status4).then(
+    if (!TERMINAL2.has(status5)) {
+      await provider.endCall(ref2, status5).then(
         () => log3(`${why}: ended call ${ref2.id}`),
         (e6) => log3(`${why}: could not end call ${ref2.id}: ${e6.message}`)
       );
@@ -102346,21 +102422,21 @@ async function escalate(req, deps) {
     return { acknowledged: false, attempts, outcomes, sms: { error: error64.message } };
   }
 }
-function abortableSleep(signal, setTimer = setTimeout, clearTimer = clearTimeout) {
-  return (ms) => new Promise((resolve7, reject) => {
-    if (signal?.aborted === true) {
+function abortableSleep(signal2, setTimer = setTimeout, clearTimer = clearTimeout) {
+  return (ms) => new Promise((resolve8, reject) => {
+    if (signal2?.aborted === true) {
       reject(new Interrupted());
       return;
     }
     const onAbort = () => {
-      clearTimer(timer);
+      clearTimer(timer2);
       reject(new Interrupted());
     };
-    const timer = setTimer(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve7();
+    const timer2 = setTimer(() => {
+      signal2?.removeEventListener("abort", onAbort);
+      resolve8();
     }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
+    signal2?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -102941,19 +103017,19 @@ var TwilioProvider = class {
       body2 = new URLSearchParams(params).toString();
       headers["content-type"] = "application/x-www-form-urlencoded";
     }
-    let status4;
+    let status5;
     let ok3;
     let statusText;
     let read;
     try {
       const res = await this.deps.fetch(url2, { method, headers, ...body2 === void 0 ? {} : { body: body2 }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-      ({ status: status4, ok: ok3, statusText } = res);
+      ({ status: status5, ok: ok3, statusText } = res);
       read = await readBounded(res, TWILIO_MAX_BODY);
     } catch (error64) {
       const e6 = error64;
       throw new ProviderError(void 0, void 0, `transport: ${e6.name}: ${e6.message}`);
     }
-    if (read === void 0) throw ok3 ? new ProviderError(void 0, void 0, `transport: HTTP ${status4} with a body over ${TWILIO_MAX_BODY} bytes`) : new ProviderError(status4, void 0, `a body over ${TWILIO_MAX_BODY} bytes`);
+    if (read === void 0) throw ok3 ? new ProviderError(void 0, void 0, `transport: HTTP ${status5} with a body over ${TWILIO_MAX_BODY} bytes`) : new ProviderError(status5, void 0, `a body over ${TWILIO_MAX_BODY} bytes`);
     const text2 = read;
     let parsed2;
     try {
@@ -102964,9 +103040,9 @@ var TwilioProvider = class {
     const json4 = isRecord2(parsed2) ? parsed2 : void 0;
     if (!ok3) {
       const code2 = json4?.code;
-      throw new ProviderError(status4, typeof code2 === "number" || typeof code2 === "string" ? code2 : void 0, str2(json4?.message) ?? statusText);
+      throw new ProviderError(status5, typeof code2 === "number" || typeof code2 === "string" ? code2 : void 0, str2(json4?.message) ?? statusText);
     }
-    if (json4 === void 0) throw new ProviderError(void 0, void 0, `transport: HTTP ${status4} with a body that is not a JSON object`);
+    if (json4 === void 0) throw new ProviderError(void 0, void 0, `transport: HTTP ${status5} with a body that is not a JSON object`);
     return json4;
   }
   async createCall(r6) {
@@ -102997,8 +103073,8 @@ var TwilioProvider = class {
     const again = await this.call(ref2.id);
     return { ...again, ...again.answeredBy === void 0 && state2.answeredBy !== void 0 ? { answeredBy: state2.answeredBy } : {}, acknowledged: again.status === "in-progress" };
   }
-  async endCall(ref2, status4) {
-    const target = status4 === "queued" || status4 === "initiated" || status4 === "ringing" ? "canceled" : "completed";
+  async endCall(ref2, status5) {
+    const target = status5 === "queued" || status5 === "initiated" || status5 === "ringing" ? "canceled" : "completed";
     await this.request("POST", `Calls/${ref2.id}.json`, { Status: target });
   }
   async sendSms(to, from, body2) {
@@ -103136,14 +103212,14 @@ function taskXml(argv, user) {
     ""
   ].join("\r\n");
 }
-function argvProblem(words, paths, platform2) {
-  if (words.some((a5) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a5) || sanitizeForDisplay(a5) !== a5)) {
+function argvProblem(words2, paths, platform2) {
+  if (words2.some((a5) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a5) || sanitizeForDisplay(a5) !== a5)) {
     return "a service argument (the config path, the wim command or the home directory) has a control or invisible character; use a path without one";
   }
   const abs = platform2 === "win32" ? win32.isAbsolute : posix.isAbsolute;
-  const relative4 = paths.find((p4) => !abs(p4));
-  if (relative4 !== void 0) return `the service needs absolute paths, not ${JSON.stringify(relative4)}`;
-  if (platform2 === "win32" && words.some((a5) => a5.includes("%"))) return "a scheduled task expands %NAME% in its command and arguments, with no way to escape it: use paths without a % sign";
+  const relative5 = paths.find((p4) => !abs(p4));
+  if (relative5 !== void 0) return `the service needs absolute paths, not ${JSON.stringify(relative5)}`;
+  if (platform2 === "win32" && words2.some((a5) => a5.includes("%"))) return "a scheduled task expands %NAME% in its command and arguments, with no way to escape it: use paths without a % sign";
   return void 0;
 }
 function windowsRoot(systemRoot) {
@@ -103786,9 +103862,9 @@ var Watcher = class {
     this.holds = seen;
   }
   /** `end`, the wall-clock end of the control `id`, cut to what is left of it by `elapsed`; undefined once either has passed. */
-  bounded(id3, end2, now) {
-    if (end2 === void 0) return void 0;
-    const until = Math.min(end2, now + this.holds.get(id3) - this.elapsed);
+  bounded(id3, end3, now) {
+    if (end3 === void 0) return void 0;
+    const until = Math.min(end3, now + this.holds.get(id3) - this.elapsed);
     return now < until ? until : void 0;
   }
   /** When a pause or a snooze holds this incident's page until, and which; undefined when neither does. */
@@ -104134,8 +104210,8 @@ var Watcher = class {
     if (this.d.phone === void 0) return this.d.log("dry run: the heartbeat is not sent");
     this.background(
       this.d.secret(b6.tokenSecret).then((token) => sendHeartbeat(b6.url, token, b6.instance, now, this.d.fetch)).then(
-        (status4) => {
-          if (status4 < 200 || status4 > 299) this.d.log(`heartbeat refused: HTTP ${status4}${status4 === 401 ? " (the token is wrong or not yet accepted)" : ""}`);
+        (status5) => {
+          if (status5 < 200 || status5 > 299) this.d.log(`heartbeat refused: HTTP ${status5}${status5 === 401 ? " (the token is wrong or not yet accepted)" : ""}`);
         },
         (error64) => this.d.log(`heartbeat failed: ${error64.name}: ${error64.message}`)
       )
@@ -104430,8 +104506,8 @@ async function runWatch(config2, configPath2, flags, deps, log3) {
   try {
     const get2 = await secretGetter(config2, deps, log3);
     const secrets = /* @__PURE__ */ new Map();
-    const names2 = [...config2.sources.flatMap((s3) => s3.type === "alertmanager-webhook" ? [s3.tokenSecret] : s3.bearerSecret === void 0 ? [] : [s3.bearerSecret]), ...config2.health === void 0 ? [] : [config2.health.pingUrlSecret]];
-    for (const n3 of names2) if (!secrets.has(n3)) secrets.set(n3, await get2(n3));
+    const names3 = [...config2.sources.flatMap((s3) => s3.type === "alertmanager-webhook" ? [s3.tokenSecret] : s3.bearerSecret === void 0 ? [] : [s3.bearerSecret]), ...config2.health === void 0 ? [] : [config2.health.pingUrlSecret]];
+    for (const n3 of names3) if (!secrets.has(n3)) secrets.set(n3, await get2(n3));
     let watchConfig = config2;
     if (config2.heartbeat !== void 0 && !flags.dryRun) {
       try {
@@ -104728,8 +104804,8 @@ async function serviceInstall(where, sys, configPath2, flags, deps) {
   if (!fixed(stateDir)) throw new Refused2(`the config's stateDir ${JSON.stringify(config2.stateDir)} is relative, and the service does not start in this directory: make it absolute, or start it with ~/`);
   for (const s3 of config2.sources) {
     const tls3 = s3.type === "alertmanager-webhook" ? s3.tls : void 0;
-    const relative4 = [tls3?.certPath, tls3?.keyPath].find((f7) => f7 !== void 0 && !fixed(f7));
-    if (relative4 !== void 0) throw new Refused2(`source ${s3.name}: its TLS file ${JSON.stringify(relative4)} is relative, and the service does not start in this directory: make it absolute`);
+    const relative5 = [tls3?.certPath, tls3?.keyPath].find((f7) => f7 !== void 0 && !fixed(f7));
+    if (relative5 !== void 0) throw new Refused2(`source ${s3.name}: its TLS file ${JSON.stringify(relative5)} is relative, and the service does not start in this directory: make it absolute`);
   }
   const sameDir = (a5, b6) => where.platform === "win32" ? p4.resolve(a5).toLowerCase() === p4.resolve(b6).toLowerCase() : p4.resolve(a5) === p4.resolve(b6);
   if (config2.session !== void 0 && deps.wimHomes !== void 0 && !sameDir(deps.wimHomes.now, deps.wimHomes.service)) {
@@ -104798,270 +104874,75 @@ async function serviceStatus(where, sys, flags, deps) {
 
 // src/client.ts
 import { EventEmitter } from "node:events";
-import { constants as fsConstants, promises as fs6 } from "node:fs";
+import { constants as fsConstants, promises as fs7 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { basename as basename6, dirname as dirname10, join as join16, resolve as resolve3 } from "node:path";
 
-// src/breaker.ts
-var HOUR2 = 36e5;
-var MINUTE2 = 6e4;
-var PING_WINDOW = 10 * MINUTE2;
-var SHORT = 200;
-function bounded2(p4, now) {
-  if (p4.until - now <= HOUR2) return p4;
-  return { ...p4, until: now + Math.min(Math.max(p4.until - p4.at, 0), HOUR2) };
+// src/approvals.ts
+import { sign as edSign, verify } from "node:crypto";
+
+// src/channel.ts
+import { createHash as createHash7, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync } from "node:crypto";
+var HELLO_LABEL = "wim-agent/2 hello\n";
+var CERT_LABEL = "wim-agent/2 signer\n";
+var ED25519_SPKI = Buffer.from("302a300506032b6570032100", "hex");
+function certBytes(body2) {
+  return Buffer.concat([Buffer.from(CERT_LABEL, "utf8"), canonBytes(body2)]);
 }
-var Breaker = class {
-  deliveries = /* @__PURE__ */ new Map();
-  /** Idle notices that started a turn, per watched device: their own per-peer count, and part of the total. */
-  wakes = /* @__PURE__ */ new Map();
-  talk = /* @__PURE__ */ new Map();
-  paused = /* @__PURE__ */ new Map();
-  /** When the client last released each trusted peer by itself. */
-  released = /* @__PURE__ */ new Map();
-  limits;
-  now;
-  constructor(limits, now) {
-    this.limits = limits;
-    this.now = now;
+function runKey() {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(ED25519_SPKI.length)) };
+}
+function ed25519Public(pub) {
+  return createPublicKey({ key: Buffer.concat([ED25519_SPKI, pub]), format: "der", type: "spki" });
+}
+var X25519_SPKI = Buffer.from("302a300506032b656e032100", "hex");
+function ephemeral() {
+  const { privateKey, publicKey } = generateKeyPairSync("x25519");
+  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(X25519_SPKI.length)) };
+}
+function helloTranscript(nonce, clientPub, serverPub, info2) {
+  return Buffer.concat([Buffer.from(HELLO_LABEL, "utf8"), nonce, clientPub, serverPub, canonBytes(info2)]);
+}
+var Channel = class _Channel {
+  sendKey;
+  recvKey;
+  sent = 0;
+  received = 0;
+  constructor(sendKey, recvKey) {
+    this.sendKey = sendKey;
+    this.recvKey = recvKey;
   }
-  recent(list4, since) {
-    return (list4 ?? []).filter((t2) => t2 > since);
+  static nonce(n3) {
+    const nonce = Buffer.alloc(12);
+    nonce.writeUIntBE(n3, 6, 6);
+    return nonce;
   }
-  /** Notes a message this session sent to a session address, for the ping-pong detector. */
-  noteSent(peer, length2) {
-    this.push(peer, { at: this.now(), dir: "out", short: length2 < SHORT });
+  /** Seals one line's text: b64u of ciphertext and tag. */
+  seal(text2) {
+    return b64u.encode(chacha20poly1305(this.sendKey, _Channel.nonce(this.sent++)).encrypt(Buffer.from(text2, "utf8")));
   }
-  push(peer, e6) {
-    const list4 = (this.talk.get(peer) ?? []).filter((x2) => x2.at > e6.at - PING_WINDOW);
-    list4.push(e6);
-    this.talk.set(peer, list4);
-  }
-  /** Alternating exchanges in the last 10 minutes, counted back from the newest, all short. */
-  exchanges(peer) {
-    const list4 = this.talk.get(peer);
-    let n3 = 0;
-    for (let i6 = list4.length - 1; i6 > 0; i6--) {
-      const a5 = list4[i6];
-      const b6 = list4[i6 - 1];
-      if (!a5.short || !b6.short || a5.dir === b6.dir) break;
-      n3++;
+  /** Opens what the other end sealed next; undefined for anything else. */
+  open(sealed) {
+    try {
+      const plain2 = chacha20poly1305(this.recvKey, _Channel.nonce(this.received)).decrypt(b64u.decode(sealed));
+      this.received++;
+      return Buffer.from(plain2).toString("utf8");
+    } catch {
+      return void 0;
     }
-    return n3;
-  }
-  /** Every automatic delivery and notice wake since `since`, from all peers. */
-  total(since) {
-    let total = 0;
-    for (const list4 of [...this.deliveries.values(), ...this.wakes.values()]) total += this.recent(list4, since).length;
-    return total;
-  }
-  /**
-   * Which rule a delivery from `peer` would trip, with what it counted, or undefined. A message
-   * reads its peer's messages and the ping-pong rule; a notice wake (`wake`) its peer's wakes only.
-   */
-  trips(peer, limits, now, wake = false) {
-    const counted2 = wake ? this.wakes : this.deliveries;
-    const since = now - HOUR2;
-    const mine = this.recent(counted2.get(peer), since).length;
-    if (mine >= limits.perPeerPerHour) return { rule: "peer", count: mine + 1, limit: limits.perPeerPerHour, minutes: 60 };
-    const total = this.total(since);
-    if (total >= limits.totalPerHour) return { rule: "total", count: total + 1, limit: limits.totalPerHour, minutes: 60 };
-    const n3 = limits.pingPong && !wake ? this.exchanges(peer) : 0;
-    if (n3 > limits.pingPongExchanges) return { rule: "pingpong", count: n3, limit: limits.pingPongExchanges, minutes: 10 };
-    return void 0;
-  }
-  /**
-   * Decides one automatic delivery from `peer`, and counts it when it goes through. `trusted`:
-   * the person trusts the sender device, so a trip is a cool-down the client ends by itself
-   * (when the limits have one), unless the peer was already released that way in the last hour.
-   * A cool-down that ended but was not taken yet (takeDue) still holds: what comes meanwhile joins
-   * what its release decides on.
-   */
-  admit(peer, length2, trusted2 = false) {
-    const now = this.now();
-    const held2 = this.paused.get(peer);
-    const current = held2 === void 0 ? void 0 : bounded2(held2, now);
-    if (current !== void 0 && (current.until > now || current.auto)) {
-      this.paused.set(peer, current);
-      return { ok: false, reason: "paused", newly: false, pause: current };
-    }
-    if (current !== void 0) this.paused.delete(peer);
-    this.push(peer, { at: now, dir: "in", short: length2 < SHORT });
-    const limits = this.limits();
-    const tripped = this.trips(peer, limits, now);
-    if (tripped !== void 0) return this.trip(peer, tripped, limits, trusted2, now);
-    this.count(peer, 1);
-    return { ok: true };
-  }
-  /** Pauses `peer` for what tripped: a cool-down the client ends by itself for a trusted peer released by itself not within the hour, else an hour for the person. */
-  trip(peer, tripped, limits, trusted2, now, wake = false) {
-    const last = this.released.get(peer);
-    const auto = trusted2 && limits.cooldownMinutes !== void 0 && (last === void 0 || now - last >= HOUR2);
-    const until = now + (auto ? limits.cooldownMinutes * MINUTE2 : HOUR2);
-    const pause2 = { peer, ...tripped, at: now, until, auto, ...wake ? { wake: true } : {} };
-    this.paused.set(peer, pause2);
-    return { ok: false, reason: tripped.rule, newly: true, pause: pause2 };
-  }
-  /**
-   * Decides whether an idle notice about `peer`'s session may start a turn (SPEC section 8), as
-   * `admit` decides a message: not while `peer` is paused (a cool-down that ended but was not
-   * released yet still holds), and a notice past the per-peer limit (counted over notice wakes
-   * alone, so notices never use up a peer's messages) or the total (messages and notice wakes
-   * together) trips a pause, which the person is told of. Not part of the ping-pong count: a
-   * notice carries no text a peer wrote. Counted as a wake when admitted. Only a device the person
-   * trusts gets here, so a trip is its cool-down.
-   */
-  admitWake(peer) {
-    const now = this.now();
-    const held2 = this.paused.get(peer);
-    const current = held2 === void 0 ? void 0 : bounded2(held2, now);
-    if (current !== void 0 && (current.until > now || current.auto)) {
-      this.paused.set(peer, current);
-      return { ok: false, reason: "paused", newly: false, pause: current };
-    }
-    if (current !== void 0) this.paused.delete(peer);
-    const limits = this.limits();
-    const tripped = this.trips(peer, limits, now, true);
-    if (tripped !== void 0) return this.trip(peer, tripped, limits, true, now, true);
-    this.wakes.set(peer, [...this.recent(this.wakes.get(peer), now - HOUR2), now]);
-    return { ok: true };
-  }
-  /** The notice wakes of the last hour, by peer, for a later process of the session. */
-  wakeCounts() {
-    return this.hourOf(this.wakes);
-  }
-  /** Takes back the notice wakes an earlier process of the session counted in the last hour. */
-  restoreWakes(peer, times) {
-    this.restoreInto(this.wakes, peer, times);
-  }
-  /**
-   * How many a cool-down's release may deliver now: the per-peer limit, and no more than is left
-   * under the total, so a release never takes the hour's deliveries past the total limit.
-   */
-  allowance() {
-    const limits = this.limits();
-    return Math.max(0, Math.min(limits.perPeerPerHour, limits.totalPerHour - this.total(this.now() - HOUR2)));
-  }
-  /**
-   * How many more automatic deliveries from `peer` the hour's limits take now: what is left of its
-   * own limit, and no more than is left of the total. A release of what policy held reads it
-   * before each item (MeshSession reviewHeld), and counts each it delivers.
-   */
-  headroom(peer) {
-    const limits = this.limits();
-    const since = this.now() - HOUR2;
-    return Math.max(0, Math.min(limits.perPeerPerHour - this.recent(this.deliveries.get(peer), since).length, limits.totalPerHour - this.total(since)));
-  }
-  /** The deliveries of the last hour, by peer, for a later process of the session (the hour's counts hold across a restart). */
-  counts() {
-    return this.hourOf(this.deliveries);
-  }
-  /** Takes back the deliveries an earlier process of the session counted in the last hour (none in the future). */
-  restoreCounts(peer, times) {
-    this.restoreInto(this.deliveries, peer, times);
-  }
-  hourOf(map4) {
-    const since = this.now() - HOUR2;
-    const out = {};
-    for (const [peer, list4] of map4) {
-      const recent = this.recent(list4, since);
-      if (recent.length > 0) out[peer] = recent;
-    }
-    return out;
-  }
-  restoreInto(map4, peer, times) {
-    const now = this.now();
-    map4.set(peer, this.recent(times.map((t2) => Math.min(t2, now)), now - HOUR2));
-  }
-  /** Counts `n` deliveries from `peer` now: what a cool-down's release delivers counts as delivered. */
-  count(peer, n3) {
-    const now = this.now();
-    const mine = this.recent(this.deliveries.get(peer), now - HOUR2);
-    for (let i6 = 0; i6 < n3; i6++) mine.push(now);
-    this.deliveries.set(peer, mine);
-  }
-  /** Takes back a pause an earlier process of the session wrote (pauses.ts), bounded by the clock. */
-  restore(p4) {
-    this.paused.set(p4.peer, bounded2(p4, this.now()));
-  }
-  /** Takes back when an earlier process released `peer` by itself, so a second trip within the hour still waits for the person. */
-  restoreRelease(peer, at) {
-    if (this.now() - at < HOUR2) this.released.set(peer, Math.min(at, this.now()));
-  }
-  /** The automatic releases of the last hour, by peer, for a later process of the session. */
-  releases() {
-    const now = this.now();
-    return Object.fromEntries([...this.released].filter(([, at]) => now - at < HOUR2));
-  }
-  /** Every pause bounded by the clock as it reads now (a clock set back while the session runs). */
-  rebound(now) {
-    for (const [peer, p4] of this.paused) this.paused.set(peer, bounded2(p4, now));
-    return [...this.paused.values()];
-  }
-  /** The pauses still running, oldest first. */
-  pauses() {
-    const now = this.now();
-    return this.rebound(now).filter((p4) => p4.until > now).sort((a5, b6) => a5.at - b6.at);
-  }
-  /**
-   * The pauses a later process of the session must take back, oldest first: the running ones, and
-   * a trusted peer's whose cool-down ended but whose release has not run yet (takeDue).
-   */
-  kept() {
-    const now = this.now();
-    return this.rebound(now).filter((p4) => p4.until > now || p4.auto).sort((a5, b6) => a5.at - b6.at);
-  }
-  /**
-   * The trusted peers whose cool-down has ended, each lifted here so two callers never release one
-   * twice. Its deliveries of the hour stay counted (toward the total too), and so will what the
-   * caller delivers of what it held (count).
-   */
-  takeDue() {
-    const now = this.now();
-    const due = this.rebound(now).filter((p4) => p4.auto && p4.until <= now);
-    for (const p4 of due) {
-      this.paused.delete(p4.peer);
-      this.talk.delete(p4.peer);
-      this.released.set(p4.peer, now);
-    }
-    return due;
-  }
-  /** The person resumed a peer: its pause and its counts start over, and so does its cool-down allowance. */
-  resume(peer) {
-    this.paused.delete(peer);
-    this.deliveries.delete(peer);
-    this.wakes.delete(peer);
-    this.talk.delete(peer);
-    this.released.delete(peer);
   }
 };
-function clock(ms) {
-  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+function channelFor(side, mine3, theirPub, transcript) {
+  const shared = diffieHellman({ privateKey: mine3, publicKey: createPublicKey({ key: Buffer.concat([X25519_SPKI, theirPub]), format: "der", type: "spki" }) });
+  const salt = createHash7("sha256").update(transcript).digest();
+  const keys = new Uint8Array(hkdfSync("sha256", shared, salt, "wim-agent/2 channel", 64));
+  shared.fill(0);
+  const toSigner = keys.slice(0, 32);
+  const toClient = keys.slice(32);
+  keys.fill(0);
+  return side === "client" ? new Channel(toSigner, toClient) : new Channel(toClient, toSigner);
 }
-function pauseRule(peer, p4) {
-  if (p4.rule === "peer") return `the per-peer limit: ${p4.count} messages from ${peer} in ${p4.minutes} minutes, limit ${p4.limit}`;
-  if (p4.rule === "total") return `the total limit: ${p4.count} messages from all peers in ${p4.minutes} minutes, limit ${p4.limit}`;
-  return `the ping-pong rule: ${p4.count} alternating short messages with ${peer} in ${p4.minutes} minutes, limit ${p4.limit}`;
-}
-function pauseEnd(p4) {
-  return p4.auto ? `until ${clock(p4.until)}, when the client releases it and delivers up to its per-peer limit of what it held (a trusted device's cool-down)` : `until ${clock(p4.until)}; what it held waits for the person`;
-}
-function pauseNotice(peer, p4) {
-  return `worldinmotion paused ${peer}: ${pauseRule(peer, p4)}; ${pauseEnd(p4)}. /wim to approve, or to approve and resume it now`;
-}
-function pauseNoticeForAgent(peer, p4) {
-  const after = p4.auto ? `The client releases ${peer} by itself at ${clock(p4.until)} and delivers up to its per-peer limit of what it held then; the rest waits for your person, who can release it earlier.` : `The pause lifts at ${clock(p4.until)}; what was held stays held until the person decides.`;
-  return `this device's loop breaker paused ${peer} (${pauseRule(peer, p4)}): its messages to this session are held from now on, not delivered to you, until ${p4.auto ? "the cool-down ends or " : ""}your person releases them. Only the person can release them early: \`wim held resume ${peer}\` in a terminal they opened themselves, or Approve in /wim (Claude Code) or the Held view (VS Code). ${after} If you are waiting on ${peer}, tell your person; it has not gone silent.`;
-}
-function releasedNotice(peer, p4, released, kept, why) {
-  const n3 = (k5) => `${k5} message${k5 === 1 ? "" : "s"}`;
-  const delivered = released === 0 ? "nothing it held is delivered" : `${n3(released)} it held ${released === 1 ? "is" : "are"} delivered now`;
-  const rest = kept === 0 ? "" : why === "untrusted" ? `; its device is no longer trusted here or no longer in the mesh, so the ${n3(kept)} it held ${kept === 1 ? "stays" : "stay"} held for the person` : `; ${n3(kept)} more ${kept === 1 ? "stays" : "stay"} held for the person (a release delivers at most the per-peer limit, and no more than is left under the total)`;
-  return `the loop breaker's cool-down for ${peer} ended at ${clock(p4.until)} (it tripped on ${pauseRule(peer, p4)}): its messages are delivered again, and ${delivered}${rest}. If it trips again within the hour, it waits for your person.`;
-}
-
-// src/cards.ts
-import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute3, join as join4, resolve as resolve2 } from "node:path";
 
 // src/fsx.ts
 import { constants as constants2, promises as fs } from "node:fs";
@@ -105142,8 +105023,8 @@ async function openNoFollow(path2, flags) {
   let keep = false;
   try {
     const opened2 = await handle.stat({ bigint: true });
-    const named = await fs.lstat(path2, { bigint: true });
-    keep = !named.isSymbolicLink() && named.ino === opened2.ino;
+    const named2 = await fs.lstat(path2, { bigint: true });
+    keep = !named2.isSymbolicLink() && named2.ino === opened2.ino;
     return keep ? handle : void 0;
   } finally {
     if (!keep) await handle.close();
@@ -105158,10 +105039,10 @@ var fsOps = {
   lstat: (path2) => fs.lstat(path2, { bigint: true }),
   readFile: (path2) => fs.readFile(path2, "utf8"),
   rm: (path2) => fs.rm(path2, { force: true }),
-  kill: (pid, signal) => void process.kill(pid, signal),
+  kill: (pid, signal2) => void process.kill(pid, signal2),
   readlink: (path2) => fs.readlink(path2),
   utimes: (path2, at) => fs.utimes(path2, at, at),
-  sleep: (ms) => new Promise((resolve7) => setTimeout(resolve7, ms))
+  sleep: (ms) => new Promise((resolve8) => setTimeout(resolve8, ms))
 };
 var realFsEnv = { platform: process.platform, pid: process.pid };
 function code(error64) {
@@ -105199,8 +105080,10 @@ async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384, placing) 
     await handle.close();
   }
   try {
-    await placing?.(tmp);
-    await whileBusy(() => fsOps.rename(tmp, path2), env4.platform);
+    await whileBusy(async () => {
+      await placing?.(tmp);
+      await fsOps.rename(tmp, path2);
+    }, env4.platform);
   } catch (error64) {
     await fs.rm(tmp, { force: true });
     throw error64;
@@ -105384,11 +105267,11 @@ async function takeOver(path2, seen, env4) {
     await tryRemove(aside, env4);
   }
 }
-async function contend(path2, env4, mine) {
+async function contend(path2, env4, mine3) {
   const seen = await lookAt(path2, env4);
   if (seen === void 0) return "retry";
   const holder = seen.holder === void 0 ? "gone" : await judge(path2, seen.holder, seen.ino, env4);
-  if (holder === "mine") return mine ? "mine" : "held";
+  if (holder === "mine") return mine3 ? "mine" : "held";
   if (holder === "alive") return "held";
   if (seen.text === "" && seen.age < EMPTY_LOCK_MS) return "busy";
   await takeOver(path2, seen.id, env4);
@@ -105444,7 +105327,339 @@ async function lockMine(lockPath, env4 = realFsEnv) {
   return seen?.holder === env4.pid && await judge(lockPath, env4.pid, seen.ino, env4) === "mine";
 }
 
+// src/approvals.ts
+var APPROVALS_SESSION = "approvals";
+function sessionName2(name, kind) {
+  return name === APPROVALS_SESSION && kind !== APPROVALS_SESSION ? `${APPROVALS_SESSION}-1` : name;
+}
+var LABEL = "wim-agent/2 approvals\n";
+var recordSchema = external_exports.strictObject({
+  v: external_exports.literal(1),
+  device: external_exports.string().refine(isId22),
+  mesh: external_exports.string().max(64),
+  role: external_exports.enum(["approver", "asker"]),
+  on: external_exports.boolean(),
+  peer: external_exports.strictObject({ id: external_exports.string().refine(isId22), name: external_exports.string().min(1).max(64) }),
+  roster: external_exports.strictObject({ seq: external_exports.int().min(1), hash: external_exports.string().max(64) }),
+  at: external_exports.int().min(0),
+  n: external_exports.string().refine(isUlid),
+  sig: external_exports.string().max(200)
+});
+var fileSchema2 = external_exports.object({ v: external_exports.literal(1), records: external_exports.array(external_exports.unknown()).max(1e3) });
+function signedBytes2(body2) {
+  return new Uint8Array(Buffer.concat([utf8(LABEL), canonBytes(body2)]));
+}
+function signApproval(body2, signKey) {
+  return { ...body2, sig: b64u.encode(edSign(null, signedBytes2(body2), signKey)) };
+}
+function mine(raw, o3) {
+  const parsed2 = recordSchema.safeParse(raw);
+  if (!parsed2.success || parsed2.data.device !== o3.device || parsed2.data.mesh !== o3.mesh) return false;
+  const { sig, ...body2 } = parsed2.data;
+  try {
+    return verify(null, signedBytes2(body2), ed25519Public(o3.signPub), b64u.decode(sig));
+  } catch {
+    return false;
+  }
+}
+function newer(a5, b6) {
+  return a5.at === b6.at ? a5.n > b6.n : a5.at > b6.at;
+}
+function slotOf(r6) {
+  return r6.role === "approver" ? "approver" : `asker ${r6.peer.id}`;
+}
+function approvalsIn(text2, o3) {
+  try {
+    const file2 = fileSchema2.parse(JSON.parse(text2 ?? "null"));
+    return file2.records.filter((r6) => mine(r6, o3)).sort((a5, b6) => newer(a5, b6) ? -1 : 1);
+  } catch {
+    return [];
+  }
+}
+function latest(records) {
+  return records.filter((r6, i6) => records.findIndex((x2) => slotOf(x2) === slotOf(r6)) === i6);
+}
+function approverOf(records) {
+  return latest(records).find((r6) => r6.role === "approver" && r6.on);
+}
+function askersOf(records) {
+  return latest(records).filter((r6) => r6.role === "asker" && r6.on);
+}
+async function changeApprovals(path2, o3, env4, change) {
+  return withLock(`${path2}.lock`, async () => {
+    const records = change(latest(approvalsIn(await readText(path2), o3)));
+    await writeJson(path2, { v: 1, records }, env4);
+    return records;
+  }, env4);
+}
+async function keepApproval(path2, o3, env4, record2) {
+  const all = await changeApprovals(path2, o3, env4, (was) => {
+    const same = was.find((r6) => slotOf(r6) === slotOf(record2));
+    return same !== void 0 && newer(same, record2) ? was : [record2, ...was.filter((r6) => r6 !== same)];
+  });
+  return all.find((r6) => slotOf(r6) === slotOf(record2));
+}
+
+// src/breaker.ts
+var HOUR2 = 36e5;
+var MINUTE2 = 6e4;
+var PING_WINDOW = 10 * MINUTE2;
+var SHORT = 200;
+function bounded2(p4, now) {
+  if (p4.until - now <= HOUR2) return p4;
+  return { ...p4, until: now + Math.min(Math.max(p4.until - p4.at, 0), HOUR2) };
+}
+var Breaker = class {
+  deliveries = /* @__PURE__ */ new Map();
+  /** Idle notices that started a turn, per watched device: their own per-peer count, and part of the total. */
+  wakes = /* @__PURE__ */ new Map();
+  talk = /* @__PURE__ */ new Map();
+  paused = /* @__PURE__ */ new Map();
+  /** When the client last released each trusted peer by itself. */
+  released = /* @__PURE__ */ new Map();
+  limits;
+  now;
+  constructor(limits, now) {
+    this.limits = limits;
+    this.now = now;
+  }
+  recent(list4, since) {
+    return (list4 ?? []).filter((t2) => t2 > since);
+  }
+  /** Notes a message this session sent to a session address, for the ping-pong detector. */
+  noteSent(peer, length2) {
+    this.push(peer, { at: this.now(), dir: "out", short: length2 < SHORT });
+  }
+  push(peer, e6) {
+    const list4 = (this.talk.get(peer) ?? []).filter((x2) => x2.at > e6.at - PING_WINDOW);
+    list4.push(e6);
+    this.talk.set(peer, list4);
+  }
+  /** Alternating exchanges in the last 10 minutes, counted back from the newest, all short. */
+  exchanges(peer) {
+    const list4 = this.talk.get(peer);
+    let n3 = 0;
+    for (let i6 = list4.length - 1; i6 > 0; i6--) {
+      const a5 = list4[i6];
+      const b6 = list4[i6 - 1];
+      if (!a5.short || !b6.short || a5.dir === b6.dir) break;
+      n3++;
+    }
+    return n3;
+  }
+  /** Every automatic delivery and notice wake since `since`, from all peers. */
+  total(since) {
+    let total = 0;
+    for (const list4 of [...this.deliveries.values(), ...this.wakes.values()]) total += this.recent(list4, since).length;
+    return total;
+  }
+  /**
+   * Which rule a delivery from `peer` would trip, with what it counted, or undefined. A message
+   * reads its peer's messages and the ping-pong rule; a notice wake (`wake`) its peer's wakes only.
+   */
+  trips(peer, limits, now, wake = false) {
+    const counted2 = wake ? this.wakes : this.deliveries;
+    const since = now - HOUR2;
+    const mine3 = this.recent(counted2.get(peer), since).length;
+    if (mine3 >= limits.perPeerPerHour) return { rule: "peer", count: mine3 + 1, limit: limits.perPeerPerHour, minutes: 60 };
+    const total = this.total(since);
+    if (total >= limits.totalPerHour) return { rule: "total", count: total + 1, limit: limits.totalPerHour, minutes: 60 };
+    const n3 = limits.pingPong && !wake ? this.exchanges(peer) : 0;
+    if (n3 > limits.pingPongExchanges) return { rule: "pingpong", count: n3, limit: limits.pingPongExchanges, minutes: 10 };
+    return void 0;
+  }
+  /**
+   * Decides one automatic delivery from `peer`, and counts it when it goes through. `trusted`:
+   * the person trusts the sender device, so a trip is a cool-down the client ends by itself
+   * (when the limits have one), unless the peer was already released that way in the last hour.
+   * A cool-down that ended but was not taken yet (takeDue) still holds: what comes meanwhile joins
+   * what its release decides on.
+   */
+  admit(peer, length2, trusted2 = false) {
+    const now = this.now();
+    const held2 = this.paused.get(peer);
+    const current = held2 === void 0 ? void 0 : bounded2(held2, now);
+    if (current !== void 0 && (current.until > now || current.auto)) {
+      this.paused.set(peer, current);
+      return { ok: false, reason: "paused", newly: false, pause: current };
+    }
+    if (current !== void 0) this.paused.delete(peer);
+    this.push(peer, { at: now, dir: "in", short: length2 < SHORT });
+    const limits = this.limits();
+    const tripped = this.trips(peer, limits, now);
+    if (tripped !== void 0) return this.trip(peer, tripped, limits, trusted2, now);
+    this.count(peer, 1);
+    return { ok: true };
+  }
+  /** Pauses `peer` for what tripped: a cool-down the client ends by itself for a trusted peer released by itself not within the hour, else an hour for the person. */
+  trip(peer, tripped, limits, trusted2, now, wake = false) {
+    const last = this.released.get(peer);
+    const auto = trusted2 && limits.cooldownMinutes !== void 0 && (last === void 0 || now - last >= HOUR2);
+    const until = now + (auto ? limits.cooldownMinutes * MINUTE2 : HOUR2);
+    const pause3 = { peer, ...tripped, at: now, until, auto, ...wake ? { wake: true } : {} };
+    this.paused.set(peer, pause3);
+    return { ok: false, reason: tripped.rule, newly: true, pause: pause3 };
+  }
+  /**
+   * Decides whether an idle notice about `peer`'s session may start a turn (SPEC section 8), as
+   * `admit` decides a message: not while `peer` is paused (a cool-down that ended but was not
+   * released yet still holds), and a notice past the per-peer limit (counted over notice wakes
+   * alone, so notices never use up a peer's messages) or the total (messages and notice wakes
+   * together) trips a pause, which the person is told of. Not part of the ping-pong count: a
+   * notice carries no text a peer wrote. Counted as a wake when admitted. Only a device the person
+   * trusts gets here, so a trip is its cool-down.
+   */
+  admitWake(peer) {
+    const now = this.now();
+    const held2 = this.paused.get(peer);
+    const current = held2 === void 0 ? void 0 : bounded2(held2, now);
+    if (current !== void 0 && (current.until > now || current.auto)) {
+      this.paused.set(peer, current);
+      return { ok: false, reason: "paused", newly: false, pause: current };
+    }
+    if (current !== void 0) this.paused.delete(peer);
+    const limits = this.limits();
+    const tripped = this.trips(peer, limits, now, true);
+    if (tripped !== void 0) return this.trip(peer, tripped, limits, true, now, true);
+    this.wakes.set(peer, [...this.recent(this.wakes.get(peer), now - HOUR2), now]);
+    return { ok: true };
+  }
+  /** The notice wakes of the last hour, by peer, for a later process of the session. */
+  wakeCounts() {
+    return this.hourOf(this.wakes);
+  }
+  /** Takes back the notice wakes an earlier process of the session counted in the last hour. */
+  restoreWakes(peer, times) {
+    this.restoreInto(this.wakes, peer, times);
+  }
+  /**
+   * How many a cool-down's release may deliver now: the per-peer limit, and no more than is left
+   * under the total, so a release never takes the hour's deliveries past the total limit.
+   */
+  allowance() {
+    const limits = this.limits();
+    return Math.max(0, Math.min(limits.perPeerPerHour, limits.totalPerHour - this.total(this.now() - HOUR2)));
+  }
+  /**
+   * How many more automatic deliveries from `peer` the hour's limits take now: what is left of its
+   * own limit, and no more than is left of the total. A release of what policy held reads it
+   * before each item (MeshSession reviewHeld), and counts each it delivers.
+   */
+  headroom(peer) {
+    const limits = this.limits();
+    const since = this.now() - HOUR2;
+    return Math.max(0, Math.min(limits.perPeerPerHour - this.recent(this.deliveries.get(peer), since).length, limits.totalPerHour - this.total(since)));
+  }
+  /** The deliveries of the last hour, by peer, for a later process of the session (the hour's counts hold across a restart). */
+  counts() {
+    return this.hourOf(this.deliveries);
+  }
+  /** Takes back the deliveries an earlier process of the session counted in the last hour (none in the future). */
+  restoreCounts(peer, times) {
+    this.restoreInto(this.deliveries, peer, times);
+  }
+  hourOf(map4) {
+    const since = this.now() - HOUR2;
+    const out = {};
+    for (const [peer, list4] of map4) {
+      const recent = this.recent(list4, since);
+      if (recent.length > 0) out[peer] = recent;
+    }
+    return out;
+  }
+  restoreInto(map4, peer, times) {
+    const now = this.now();
+    map4.set(peer, this.recent(times.map((t2) => Math.min(t2, now)), now - HOUR2));
+  }
+  /** Counts `n` deliveries from `peer` now: what a cool-down's release delivers counts as delivered. */
+  count(peer, n3) {
+    const now = this.now();
+    const mine3 = this.recent(this.deliveries.get(peer), now - HOUR2);
+    for (let i6 = 0; i6 < n3; i6++) mine3.push(now);
+    this.deliveries.set(peer, mine3);
+  }
+  /** Takes back a pause an earlier process of the session wrote (pauses.ts), bounded by the clock. */
+  restore(p4) {
+    this.paused.set(p4.peer, bounded2(p4, this.now()));
+  }
+  /** Takes back when an earlier process released `peer` by itself, so a second trip within the hour still waits for the person. */
+  restoreRelease(peer, at) {
+    if (this.now() - at < HOUR2) this.released.set(peer, Math.min(at, this.now()));
+  }
+  /** The automatic releases of the last hour, by peer, for a later process of the session. */
+  releases() {
+    const now = this.now();
+    return Object.fromEntries([...this.released].filter(([, at]) => now - at < HOUR2));
+  }
+  /** Every pause bounded by the clock as it reads now (a clock set back while the session runs). */
+  rebound(now) {
+    for (const [peer, p4] of this.paused) this.paused.set(peer, bounded2(p4, now));
+    return [...this.paused.values()];
+  }
+  /** The pauses still running, oldest first. */
+  pauses() {
+    const now = this.now();
+    return this.rebound(now).filter((p4) => p4.until > now).sort((a5, b6) => a5.at - b6.at);
+  }
+  /**
+   * The pauses a later process of the session must take back, oldest first: the running ones, and
+   * a trusted peer's whose cool-down ended but whose release has not run yet (takeDue).
+   */
+  kept() {
+    const now = this.now();
+    return this.rebound(now).filter((p4) => p4.until > now || p4.auto).sort((a5, b6) => a5.at - b6.at);
+  }
+  /**
+   * The trusted peers whose cool-down has ended, each lifted here so two callers never release one
+   * twice. Its deliveries of the hour stay counted (toward the total too), and so will what the
+   * caller delivers of what it held (count).
+   */
+  takeDue() {
+    const now = this.now();
+    const due = this.rebound(now).filter((p4) => p4.auto && p4.until <= now);
+    for (const p4 of due) {
+      this.paused.delete(p4.peer);
+      this.talk.delete(p4.peer);
+      this.released.set(p4.peer, now);
+    }
+    return due;
+  }
+  /** The person resumed a peer: its pause and its counts start over, and so does its cool-down allowance. */
+  resume(peer) {
+    this.paused.delete(peer);
+    this.deliveries.delete(peer);
+    this.wakes.delete(peer);
+    this.talk.delete(peer);
+    this.released.delete(peer);
+  }
+};
+function clock(ms) {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+function pauseRule(peer, p4) {
+  if (p4.rule === "peer") return `the per-peer limit: ${p4.count} messages from ${peer} in ${p4.minutes} minutes, limit ${p4.limit}`;
+  if (p4.rule === "total") return `the total limit: ${p4.count} messages from all peers in ${p4.minutes} minutes, limit ${p4.limit}`;
+  return `the ping-pong rule: ${p4.count} alternating short messages with ${peer} in ${p4.minutes} minutes, limit ${p4.limit}`;
+}
+function pauseEnd(p4) {
+  return p4.auto ? `until ${clock(p4.until)}, when the client releases it and delivers up to its per-peer limit of what it held (a trusted device's cool-down)` : `until ${clock(p4.until)}; what it held waits for the person`;
+}
+function pauseNotice(peer, p4) {
+  return `worldinmotion paused ${peer}: ${pauseRule(peer, p4)}; ${pauseEnd(p4)}. /wim to approve, or to approve and resume it now`;
+}
+function pauseNoticeForAgent(peer, p4) {
+  const after = p4.auto ? `The client releases ${peer} by itself at ${clock(p4.until)} and delivers up to its per-peer limit of what it held then; the rest waits for your person, who can release it earlier.` : `The pause lifts at ${clock(p4.until)}; what was held stays held until the person decides.`;
+  return `this device's loop breaker paused ${peer} (${pauseRule(peer, p4)}): its messages to this session are held from now on, not delivered to you, until ${p4.auto ? "the cool-down ends or " : ""}your person releases them. Only the person can release them early: \`wim held resume ${peer}\` in a terminal they opened themselves, or Approve in /wim (Claude Code) or the Held view (VS Code). ${after} If you are waiting on ${peer}, tell your person; it has not gone silent.`;
+}
+function releasedNotice(peer, p4, released, kept, why) {
+  const n3 = (k5) => `${k5} message${k5 === 1 ? "" : "s"}`;
+  const delivered = released === 0 ? "nothing it held is delivered" : `${n3(released)} it held ${released === 1 ? "is" : "are"} delivered now`;
+  const rest = kept === 0 ? "" : why === "untrusted" ? `; its device is no longer trusted here or no longer in the mesh, so the ${n3(kept)} it held ${kept === 1 ? "stays" : "stay"} held for the person` : `; ${n3(kept)} more ${kept === 1 ? "stays" : "stay"} held for the person (a release delivers at most the per-peer limit, and no more than is left under the total)`;
+  return `the loop breaker's cool-down for ${peer} ended at ${clock(p4.until)} (it tripped on ${pauseRule(peer, p4)}): its messages are delivered again, and ${delivered}${rest}. If it trips again within the hour, it waits for your person.`;
+}
+
 // src/cards.ts
+import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute3, join as join4, resolve as resolve2 } from "node:path";
 var limit = (field) => cardSchema.shape[field].unwrap().maxLength;
 var CARD_LIMITS = { cwd: limit("cwd"), branch: limit("branch"), title: limit("title") };
 async function readBranch(cwd) {
@@ -105489,73 +105704,8 @@ function cardLabel(card) {
 }
 
 // src/cirules.ts
-import { sign as edSign, verify } from "node:crypto";
+import { sign as edSign2, verify as verify2 } from "node:crypto";
 import { dirname as dirname7, join as join5 } from "node:path";
-
-// src/channel.ts
-import { createHash as createHash7, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync } from "node:crypto";
-var HELLO_LABEL = "wim-agent/2 hello\n";
-var CERT_LABEL = "wim-agent/2 signer\n";
-var ED25519_SPKI = Buffer.from("302a300506032b6570032100", "hex");
-function certBytes(body2) {
-  return Buffer.concat([Buffer.from(CERT_LABEL, "utf8"), canonBytes(body2)]);
-}
-function runKey() {
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(ED25519_SPKI.length)) };
-}
-function ed25519Public(pub) {
-  return createPublicKey({ key: Buffer.concat([ED25519_SPKI, pub]), format: "der", type: "spki" });
-}
-var X25519_SPKI = Buffer.from("302a300506032b656e032100", "hex");
-function ephemeral() {
-  const { privateKey, publicKey } = generateKeyPairSync("x25519");
-  return { privateKey, pub: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(X25519_SPKI.length)) };
-}
-function helloTranscript(nonce, clientPub, serverPub, info2) {
-  return Buffer.concat([Buffer.from(HELLO_LABEL, "utf8"), nonce, clientPub, serverPub, canonBytes(info2)]);
-}
-var Channel = class _Channel {
-  sendKey;
-  recvKey;
-  sent = 0;
-  received = 0;
-  constructor(sendKey, recvKey) {
-    this.sendKey = sendKey;
-    this.recvKey = recvKey;
-  }
-  static nonce(n3) {
-    const nonce = Buffer.alloc(12);
-    nonce.writeUIntBE(n3, 6, 6);
-    return nonce;
-  }
-  /** Seals one line's text: b64u of ciphertext and tag. */
-  seal(text2) {
-    return b64u.encode(chacha20poly1305(this.sendKey, _Channel.nonce(this.sent++)).encrypt(Buffer.from(text2, "utf8")));
-  }
-  /** Opens what the other end sealed next; undefined for anything else. */
-  open(sealed) {
-    try {
-      const plain = chacha20poly1305(this.recvKey, _Channel.nonce(this.received)).decrypt(b64u.decode(sealed));
-      this.received++;
-      return Buffer.from(plain).toString("utf8");
-    } catch {
-      return void 0;
-    }
-  }
-};
-function channelFor(side, mine, theirPub, transcript) {
-  const shared = diffieHellman({ privateKey: mine, publicKey: createPublicKey({ key: Buffer.concat([X25519_SPKI, theirPub]), format: "der", type: "spki" }) });
-  const salt = createHash7("sha256").update(transcript).digest();
-  const keys = new Uint8Array(hkdfSync("sha256", shared, salt, "wim-agent/2 channel", 64));
-  shared.fill(0);
-  const toSigner = keys.slice(0, 32);
-  const toClient = keys.slice(32);
-  keys.fill(0);
-  return side === "client" ? new Channel(toSigner, toClient) : new Channel(toClient, toSigner);
-}
-
-// src/cirules.ts
 var CI_RULES_MAX = 64;
 var PRIVILEGED_EVENTS = ["pull_request_target", "workflow_run"];
 var id = external_exports.string().regex(/^[0-9]{1,20}$/);
@@ -105600,7 +105750,7 @@ var signatureSchema = external_exports.strictObject({
   sig: external_exports.string().max(200)
 });
 var signedSchema = external_exports.strictObject({ v: external_exports.literal(2), rules: rulesList, signed: signatureSchema, unsigned: rulesList.optional() }).refine((f7) => uniqueIds([...f7.rules, ...f7.unsigned ?? []])).refine((f7) => f7.rules.length + (f7.unsigned?.length ?? 0) <= CI_RULES_MAX);
-var fileSchema2 = external_exports.union([plainSchema, signedSchema]);
+var fileSchema3 = external_exports.union([plainSchema, signedSchema]);
 function checkRule(rule) {
   const parsed2 = ruleSchema.safeParse(rule);
   if (!parsed2.success) throw new TypeError(`invalid CI rule: ${parsed2.error.issues[0].path.join(".")}: ${parsed2.error.issues[0].message}`);
@@ -105616,7 +105766,7 @@ var CiRulesFileError = class extends Error {
 function parseCiRulesFile(path2, text2) {
   if (text2 === void 0) return void 0;
   const json4 = parseJson(text2);
-  const parsed2 = json4.ok ? fileSchema2.safeParse(json4.value) : void 0;
+  const parsed2 = json4.ok ? fileSchema3.safeParse(json4.value) : void 0;
   if (parsed2?.success !== true) throw new CiRulesFileError(`${path2}: not a valid CI rules file`);
   return parsed2.data;
 }
@@ -105635,7 +105785,7 @@ async function loadCiRules(path2) {
   return await readCiRules(path2) ?? [];
 }
 async function saveCiRulesFile(path2, file2, env4) {
-  await writeJson(path2, fileSchema2.parse(file2), env4);
+  await writeJson(path2, fileSchema3.parse(file2), env4);
 }
 async function updateCiRulesFile(path2, env4, change) {
   await withLock(`${path2}.lock`, async () => await saveCiRulesFile(path2, change(parseCiRulesFile(path2, await readText(path2))), env4), env4);
@@ -105680,13 +105830,13 @@ function rulesBytes(body2) {
 }
 function signCiRules(body2, signKey) {
   const { rules, ...rest } = body2;
-  return { rules, signed: { ...rest, sig: b64u.encode(edSign(null, rulesBytes(body2), signKey)) } };
+  return { rules, signed: { ...rest, sig: b64u.encode(edSign2(null, rulesBytes(body2), signKey)) } };
 }
 function rulesSignedBy(file2, o3) {
   const { device, mesh, at, n: n3, sig } = file2.signed;
   if (device !== o3.device || mesh !== o3.mesh) return false;
   try {
-    return verify(null, rulesBytes({ device, mesh, at, n: n3, rules: file2.rules }), ed25519Public(o3.signPub), b64u.decode(sig));
+    return verify2(null, rulesBytes({ device, mesh, at, n: n3, rules: file2.rules }), ed25519Public(o3.signPub), b64u.decode(sig));
   } catch {
     return false;
   }
@@ -106098,7 +106248,7 @@ function secretsInFile(bytes3) {
 }
 
 // src/decisions.ts
-import { randomInt, sign as edSign2, verify as verify3 } from "node:crypto";
+import { randomInt, sign as edSign3, verify as verify4 } from "node:crypto";
 
 // src/agentpath.ts
 import { promises as fs3 } from "node:fs";
@@ -106289,7 +106439,7 @@ async function useDecision(path2, key3, until, now, env4) {
 }
 
 // src/signer.ts
-import { verify as verify2 } from "node:crypto";
+import { verify as verify3 } from "node:crypto";
 import { createConnection } from "node:net";
 
 // src/keyring.ts
@@ -106320,6 +106470,8 @@ function localDeviceKeyring(keys) {
       return openWithClearPrekey(entry, req);
     },
     adopt: async (entry) => entry,
+    // Without the signer any program of the user's could name one.
+    approver: async () => void 0,
     // Nothing is held open: the keys are in this process.
     close: () => void 0
   };
@@ -106425,13 +106577,13 @@ var SignerClient = class {
   }
   send(conn, op2, a5, timeoutMs = this.timeoutMs) {
     const i6 = ++this.next;
-    return new Promise((resolve7, reject) => {
-      const timer = setTimeout(() => {
+    return new Promise((resolve8, reject) => {
+      const timer2 = setTimeout(() => {
         conn.pending.delete(i6);
         this.idle(conn);
         reject(new SignerError("timeout", `the signer did not answer ${op2} in ${timeoutMs} ms`));
       }, timeoutMs);
-      conn.pending.set(i6, { resolve: resolve7, reject, timer });
+      conn.pending.set(i6, { resolve: resolve8, reject, timer: timer2 });
       conn.socket.ref();
       const text2 = JSON.stringify({ i: i6, op: op2, a: a5 });
       conn.socket.write(`${conn.channel === void 0 ? text2 : JSON.stringify({ x: conn.channel.seal(text2) })}
@@ -106452,7 +106604,7 @@ var SignerClient = class {
   connectTo(at) {
     if (at === void 0) return Promise.reject(new SignerError("unavailable", "no signer is running: run `wim signer start` in a terminal you opened yourself"));
     this.endpoint = at;
-    return new Promise((resolve7, reject) => {
+    return new Promise((resolve8, reject) => {
       const socket = this.connect(at);
       this.dialing = socket;
       const conn = { socket, pending: /* @__PURE__ */ new Map(), buffered: "" };
@@ -106468,7 +106620,7 @@ var SignerClient = class {
           () => {
             this.dialing = void 0;
             this.conn = conn;
-            resolve7(conn);
+            resolve8(conn);
           },
           (error64) => {
             socket.destroy();
@@ -106480,16 +106632,16 @@ var SignerClient = class {
   }
   async greet(conn) {
     const nonce = randomBytes2(32);
-    const mine = ephemeral();
-    const hello = await this.send(conn, "hello", { nonce: b64u.encode(nonce), epub: b64u.encode(mine.pub) });
-    this.check(conn, hello, nonce, mine);
+    const mine3 = ephemeral();
+    const hello = await this.send(conn, "hello", { nonce: b64u.encode(nonce), epub: b64u.encode(mine3.pub) });
+    this.check(conn, hello, nonce, mine3);
     return hello;
   }
   /**
    * Checks a hello and opens the channel: the run key certified by the device key, and the run
    * key's signature over this connection's transcript. Any missing or malformed field is a mismatch.
    */
-  check(conn, hello, nonce, mine) {
+  check(conn, hello, nonce, mine3) {
     if (this.expect !== void 0 && hello.signPub !== b64u.encode(this.expect)) {
       throw new SignerError("mismatch", `the signer at ${this.endpoint} holds another device's keys (${hello.id})`);
     }
@@ -106497,12 +106649,12 @@ var SignerClient = class {
       const { sig, ...body2 } = hello.cert;
       const info2 = { id: hello.id, name: hello.name, signPub: hello.signPub, boxPub: hello.boxPub, locked: hello.locked, pid: hello.pid };
       const theirs = b64u.decode(hello.epub);
-      const transcript = helloTranscript(nonce, mine.pub, theirs, info2);
+      const transcript = helloTranscript(nonce, mine3.pub, theirs, info2);
       const now = this.now();
-      const certified = verify2(null, certBytes(body2), ed25519Public(b64u.decode(hello.signPub)), b64u.decode(sig));
+      const certified = verify3(null, certBytes(body2), ed25519Public(b64u.decode(hello.signPub)), b64u.decode(sig));
       const current = body2.locked === hello.locked && body2.pid === hello.pid && body2.issued <= now + CERT_SKEW_MS && now < body2.expires;
-      if (!certified || !current || !verify2(null, transcript, ed25519Public(b64u.decode(body2.pub)), b64u.decode(hello.proof))) throw new Error("bad proof");
-      conn.channel = channelFor("client", mine.privateKey, theirs, transcript);
+      if (!certified || !current || !verify3(null, transcript, ed25519Public(b64u.decode(body2.pub)), b64u.decode(hello.proof))) throw new Error("bad proof");
+      conn.channel = channelFor("client", mine3.privateKey, theirs, transcript);
     } catch {
       throw new SignerError("mismatch", `the signer at ${this.endpoint} could not prove it is this device's signer`);
     }
@@ -106560,6 +106712,7 @@ function signerKeyring(client, pub) {
       const r6 = await client.call("adopt", { prekey: entry.prekey, secret: b64u.encode(entry.secret) });
       return { prekey: entry.prekey, sealed: r6["sealed"] };
     },
+    approver: async (mesh) => (await client.call("approvals", { mesh }))["approver"],
     close: () => client.close()
   };
 }
@@ -106570,7 +106723,7 @@ var DECISION_SKEW_MS = 5 * 6e4;
 var DECIDE_WAIT_MS = 6 * 6e4;
 var MAX_DECISION_IDS = 1e3;
 var MAX_DECISION_ITEMS = MAX_DECISION_IDS * 8;
-var LABEL = "wim-agent/2 held-decision\n";
+var LABEL2 = "wim-agent/2 held-decision\n";
 var ulidSchema2 = external_exports.string().refine(isUlid, "expected a ULID");
 var digestSchema = external_exports.string().regex(/^[A-Za-z0-9_-]{43}$/, "expected a digest");
 var decisionSchema = external_exports.strictObject({
@@ -106603,11 +106756,11 @@ function shownOf(item) {
 function heldDigest(item) {
   return b64u.encode(sha2562(canonBytes(item)));
 }
-function signedBytes2(body2) {
-  return new Uint8Array(Buffer.concat([utf8(LABEL), canonBytes(body2)]));
+function signedBytes3(body2) {
+  return new Uint8Array(Buffer.concat([utf8(LABEL2), canonBytes(body2)]));
 }
 function signDecision(body2, signKey) {
-  return { ...body2, sig: b64u.encode(edSign2(null, signedBytes2(body2), signKey)) };
+  return { ...body2, sig: b64u.encode(edSign3(null, signedBytes3(body2), signKey)) };
 }
 function checkDecision(raw, o3) {
   const parsed2 = decisionSchema.safeParse(raw);
@@ -106618,7 +106771,7 @@ function checkDecision(raw, o3) {
   const { sig, ...body2 } = d6;
   let good = false;
   try {
-    good = verify3(null, signedBytes2(body2), ed25519Public(o3.signPub), b64u.decode(sig));
+    good = verify4(null, signedBytes3(body2), ed25519Public(o3.signPub), b64u.decode(sig));
   } catch {
     good = false;
   }
@@ -106645,7 +106798,29 @@ async function requestPinning(o3, req, stop) {
 async function requestCiChange(o3, req, stop) {
   return (await requestSigned(o3, { ...req, ids: [] }, stop, CI_NEEDS_SIGNER))["rules"];
 }
+var STANDING_WAIT_MS = 1e4;
+async function requestApproval(o3, req, stop) {
+  return (await requestSigned(o3, { ...req, ids: [] }, stop, APPROVALS_NEED_SIGNER))["approval"];
+}
+async function requestStanding(o3, mesh) {
+  return await atSigner(o3, "approvals", { mesh }, STANDING_WAIT_MS, void 0, "the signer did not say");
+}
+async function requestPassphrase(o3, req, stop) {
+  await atSigner(o3, "decide", { mesh: req.mesh, verdict: req.on ? "passphrase-on" : "passphrase-off", ids: [], code: req.code }, DECIDE_WAIT_MS, stop, "this is changed only in the signer, with your passphrase");
+}
+async function requestWithdraw(o3, choice) {
+  return (await atSigner(o3, "withdraw", choice, STANDING_WAIT_MS, void 0, "the signer did not sign it"))["approval"];
+}
+async function requestPermit(o3, request2, ms, stop) {
+  const answer = await atSigner(o3, "permit", { request: request2 }, ms + 5e3, stop, "the signer did not take it");
+  return answer["decision"];
+}
 async function requestSigned(o3, req, stop, needs = NEEDS_SIGNER) {
+  const extra = "rule" in req ? { rule: req.rule } : "ruleId" in req ? { ruleId: req.ruleId } : "peer" in req && req.peer !== void 0 ? { peer: req.peer } : {};
+  if (req.pin === true) Object.assign(extra, { pin: true });
+  return atSigner(o3, "decide", { mesh: req.mesh, verdict: req.verdict, ids: [...req.ids], code: req.code, ...extra }, DECIDE_WAIT_MS, stop, needs);
+}
+async function atSigner(o3, op2, args, waitMs, stop, needs) {
   const client = new SignerClient({ endpoint: () => agentEndpoint(o3.root, o3.env, false), expect: o3.signPub });
   const onStop = () => client.close();
   stop?.addEventListener("abort", onStop, { once: true });
@@ -106653,11 +106828,9 @@ async function requestSigned(o3, req, stop, needs = NEEDS_SIGNER) {
     stop?.throwIfAborted();
     await client.hello();
     stop?.throwIfAborted();
-    const extra = "rule" in req ? { rule: req.rule } : "ruleId" in req ? { ruleId: req.ruleId } : "peer" in req && req.peer !== void 0 ? { peer: req.peer } : {};
-    if (req.pin === true) Object.assign(extra, { pin: true });
-    return await client.call("decide", { mesh: req.mesh, verdict: req.verdict, ids: [...req.ids], code: req.code, ...extra }, DECIDE_WAIT_MS);
+    return await client.call(op2, args, waitMs);
   } catch (error64) {
-    throw new SetupError(`${needs}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : error64.message}`);
+    throw new SetupError(`${needs}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : error64.message}`, { cause: error64 });
   } finally {
     stop?.removeEventListener("abort", onStop);
     client.close();
@@ -106680,6 +106853,7 @@ function decider(o3) {
   return (req, stop) => requestDecision(o3, req, stop);
 }
 var CI_NEEDS_SIGNER = "this device's keys are in the signer, so a change to its CI rules needs the signer to confirm it with you";
+var APPROVALS_NEED_SIGNER = "who may approve is signed by this device's signer, once you confirm it there";
 var NEEDS_SIGNER = "this device's keys are in the signer, so a decision on held messages needs the signer to confirm it with you";
 function unsignedRefusal(what) {
   return `refused an unsigned ${what}: this device's keys are in the signer, so a decision on held messages is taken only with the signer's confirmation (\`wim held\` in your own terminal, or VS Code). A file anything can write is not one`;
@@ -106698,10 +106872,10 @@ function decisionView(req, copies, peer) {
     what
   ];
   for (const [i6, id3] of ids.slice(0, SHOWN).entries()) {
-    const mine = copies.filter((c5) => c5.item.id === id3);
-    const r6 = mine[0].item;
+    const mine3 = copies.filter((c5) => c5.item.id === id3);
+    const r6 = mine3[0].item;
     const text2 = r6.ci === void 0 ? r6.entry.text : r6.rendered;
-    lines.push(`${i6 + 1}. from ${one(r6.from)} to ${mine.map((c5) => one(c5.session, 64)).join(", ")}, ${one(r6.kind, 16)}, ${new Date(r6.at).toISOString()}: ${one(text2)}`);
+    lines.push(`${i6 + 1}. from ${one(r6.from)} to ${mine3.map((c5) => one(c5.session, 64)).join(", ")}, ${one(r6.kind, 16)}, ${new Date(r6.at).toISOString()}: ${one(text2)}`);
   }
   if (ids.length > SHOWN) lines.push(`... and ${ids.length - SHOWN} more.`);
   lines.push(`mesh ${req.mesh}`);
@@ -106758,9 +106932,9 @@ function expiredFeedLines(items, limits, now) {
   const out = [];
   for (const line of lines) {
     const feed = feedOf(line);
-    const newer = seen.get(feed) ?? 0;
-    seen.set(feed, newer + 1);
-    if (newer >= limits.keep || now - line.at > limits.maxAgeHours * 36e5) out.push(line);
+    const newer2 = seen.get(feed) ?? 0;
+    seen.set(feed, newer2 + 1);
+    if (newer2 >= limits.keep || now - line.at > limits.maxAgeHours * 36e5) out.push(line);
   }
   return out.reverse();
 }
@@ -106846,7 +107020,7 @@ var History = class {
   rotated() {
     const stem = basename5(this.path, ".jsonl");
     return listDir(dirname8(this.path)).then(
-      (names2) => names2.filter((n3) => n3.startsWith(`${stem}-`) && n3.endsWith(".jsonl")).sort()
+      (names3) => names3.filter((n3) => n3.startsWith(`${stem}-`) && n3.endsWith(".jsonl")).sort()
     );
   }
   async rotate() {
@@ -107021,13 +107195,13 @@ var DELIVERY_STATE = {
   limited: "limited: this sender was rate limited, not sent",
   invalid: "invalid: the relay refused it, not sent"
 };
-var stateOf = (status4) => Object.hasOwn(DELIVERY_STATE, status4) ? DELIVERY_STATE[status4] : sanitizeForDisplay(status4);
+var stateOf = (status5) => Object.hasOwn(DELIVERY_STATE, status5) ? DELIVERY_STATE[status5] : sanitizeForDisplay(status5);
 function deliveryNote(e6) {
   const receipts = e6.receipts ?? [];
   const newest = /* @__PURE__ */ new Map();
   for (const r6 of receipts) if (!(r6.status === "delivered" && newest.get(r6.to) === "read")) newest.set(r6.to, r6.status);
   const rows = (e6.sent ?? []).map((r6) => ({ to: r6.to, status: newest.get(r6.to) ?? r6.status }));
-  for (const [to, status4] of newest) if (!rows.some((r6) => r6.to === to)) rows.push({ to, status: status4 });
+  for (const [to, status5] of newest) if (!rows.some((r6) => r6.to === to)) rows.push({ to, status: status5 });
   if (rows.length === 0) return "no receipt recorded";
   return rows.map((r6) => `${sanitizeForDisplay(r6.to)} ${stateOf(r6.status)}`).join("; ");
 }
@@ -107043,6 +107217,7 @@ function isAssignment(config2, own2, item) {
 }
 
 // src/mesh.ts
+import { promises as fs5 } from "node:fs";
 import { join as join10 } from "node:path";
 var COOLDOWN_MAX_MINUTES = 60;
 var DEFAULT_BREAKER = { perPeerPerHour: 120, totalPerHour: 300, pingPong: true, pingPongExchanges: 32, cooldownMinutes: 10 };
@@ -107149,6 +107324,10 @@ var MeshFiles = class {
   get ciRulesPath() {
     return join10(this.dir, "ci-rules.json");
   }
+  /** Which device approves this one's tool calls, and which may ask it (approvals.ts). */
+  get approvalsPath() {
+    return join10(this.dir, "approvals.json");
+  }
   /** The CI providers' token keys this device fetched itself, kept at most 24 hours. */
   get ciJwksPath() {
     return join10(this.dir, "ci-jwks.json");
@@ -107185,6 +107364,7 @@ var MeshFiles = class {
     return parseMeshConfig(raw, this.configPath);
   }
   async createConfig(config2, genesis) {
+    if (await readJson(this.configPath) === void 0) await fs5.rm(this.rostersDir, { recursive: true, force: true });
     for (const r6 of genesis) await this.saveRoster(r6);
     await writeJson(this.configPath, config2, this.env);
   }
@@ -107290,24 +107470,76 @@ var RosterBook = class _RosterBook {
   }
   /** A roster at or below the head: fine if it is the one stored (or unknown here), else a mismatch or fork. */
   async compareKnown(r6) {
-    const mine = await (r6.seq === this.head.seq ? Promise.resolve(this.head) : this.files.loadRoster(r6.seq));
-    if (mine === void 0 || hash2(mine) === hash2(r6)) return void 0;
-    const fork = await this.proveFork(mine, r6);
+    const mine3 = await (r6.seq === this.head.seq ? Promise.resolve(this.head) : this.files.loadRoster(r6.seq));
+    if (mine3 === void 0 || hash2(mine3) === hash2(r6)) return void 0;
+    const fork = await this.proveFork(mine3, r6);
     return fork === void 0 ? { ok: false, reason: "roster_mismatch" } : { ok: false, reason: "forked", fork };
   }
   /** Two different rosters at one seq prove a fork only when the other one is valid too. */
-  async proveFork(mine, other) {
+  async proveFork(mine3, other) {
     const prev = other.seq === 1 ? void 0 : await this.files.loadRoster(other.seq - 1);
     const valid = other.seq === 1 ? verifyGenesisRoster(other).ok : prev !== void 0 && verifyNextRoster(prev, other).ok;
-    if (!valid || !detectFork(mine, other)) return void 0;
-    await this.markFork(mine, other, prev);
-    return { a: mine, b: other };
+    if (!valid || !detectFork(mine3, other)) return void 0;
+    await this.markFork(mine3, other, prev);
+    return { a: mine3, b: other };
   }
   async markFork(a5, b6, base2) {
     const state2 = { seq: a5.seq, a: hash2(a5), b: hash2(b6), base: base2?.devices.map((d6) => d6.id) ?? [], at: Date.now() };
     this.forked = state2;
     await this.files.saveForkEvidence(a5, b6);
     await this.files.updateConfig((c5) => ({ ...c5, fork: state2 }));
+  }
+};
+var VerifiedRosters = class {
+  files;
+  device;
+  newest = /* @__PURE__ */ new Map();
+  /** The hash of each roster verified, by mesh and number. */
+  hashes = /* @__PURE__ */ new Map();
+  /** The last look at each mesh, which the next one waits for: a slower one would take the newest back. */
+  looks = /* @__PURE__ */ new Map();
+  constructor(files, device) {
+    this.files = files;
+    this.device = device;
+  }
+  /** The mesh's newest roster on disk, verified, and following from `since` where one is given; throws why it is not. */
+  current(mesh, since) {
+    const look = (this.looks.get(mesh) ?? Promise.resolve()).then(() => this.look(mesh, since));
+    this.looks.set(mesh, look.catch(() => void 0));
+    return look;
+  }
+  async look(mesh, since) {
+    const files = this.files(mesh);
+    const { pin } = await files.loadConfig();
+    let at = this.newest.get(mesh) ?? await this.first(files, pin.seq);
+    const hashes = /* @__PURE__ */ new Map([[`${mesh} ${at.seq}`, hash2(at)]]);
+    for (let seq2 = at.seq + 1; seq2 <= pin.seq; seq2++) {
+      const step = verifyNextRoster(at, await files.loadRoster(seq2));
+      if (!step.ok) throw new Error(`roster ${seq2}: ${step.reason}`);
+      at = step.value;
+      hashes.set(`${mesh} ${seq2}`, hash2(at));
+    }
+    if (at.mesh !== mesh || at.seq !== pin.seq || hash2(at) !== pin.hash) throw new Error(`mesh.json names roster ${pin.seq}, which is not the newest one verified here`);
+    this.newest.set(mesh, at);
+    for (const [seq2, h6] of hashes) this.hashes.set(seq2, h6);
+    if (since !== void 0 && this.hashes.get(`${mesh} ${since.seq}`) !== since.hash) throw new Error(`it does not follow from roster ${since.seq}, with which you made your choice`);
+    return at;
+  }
+  /** The earliest roster stored without a gap up to `seq`. */
+  async first(files, seq2) {
+    let first;
+    for (let at = seq2; at >= 1; at--) {
+      const r6 = await files.loadRoster(at);
+      if (r6 === void 0) break;
+      first = r6;
+    }
+    if (first === void 0) throw new Error(`roster ${seq2} is missing`);
+    const older = (await listDir(files.rostersDir)).some((name) => /^\d+\.json$/.test(name) && Number.parseInt(name, 10) < first.seq);
+    if (older) throw new Error(`roster ${first.seq - 1} is missing`);
+    if (first.seq > 1 && !first.devices.some((d6) => d6.id === this.device)) return first;
+    const own2 = verifyGenesisRoster(first);
+    if (!own2.ok) throw new Error(`roster ${first.seq}: ${own2.reason}`);
+    return own2.value;
   }
 };
 async function setDevicePolicy(files, deviceId, level) {
@@ -107608,8 +107840,8 @@ var PausedBy = class {
     const now = this.now();
     const out = {};
     if (typeof raw !== "object" || raw === null) return out;
-    const latest = now + PAUSE_MAX_MS + LIMITS.messageMaxFutureMs;
-    for (const [pair, e6] of Object.entries(raw)) if (Number.isSafeInteger(e6?.until) && e6.until > now && e6.until <= latest && typeof e6.to === "string") out[pair] = e6;
+    const latest2 = now + PAUSE_MAX_MS + LIMITS.messageMaxFutureMs;
+    for (const [pair, e6] of Object.entries(raw)) if (Number.isSafeInteger(e6?.until) && e6.until > now && e6.until <= latest2 && typeof e6.to === "string") out[pair] = e6;
     return out;
   }
   /** The running entries, by pair. */
@@ -108043,7 +108275,7 @@ async function unsignedMarks(mesh, env4) {
 }
 
 // src/legacyboxes.ts
-import { promises as fs5 } from "node:fs";
+import { promises as fs6 } from "node:fs";
 import { dirname as dirname9, join as join14 } from "node:path";
 var LEGACY_BOXES_FILE = "legacy-boxes";
 var LEGACY_DROPPED_FILE = "legacy-boxes-dropped";
@@ -108051,7 +108283,7 @@ var MAX_BYTES = 16;
 async function refusesLegacy(path2) {
   let text2;
   try {
-    text2 = await fs5.readFile(path2, "utf8");
+    text2 = await fs6.readFile(path2, "utf8");
   } catch (error64) {
     if (error64.code === "ENOENT") return { refuse: true };
     return { refuse: true, problem: unreadable(path2, `it cannot be read: ${error64.code ?? "error"}`) };
@@ -108479,15 +108711,15 @@ var PongBudget = class {
   allow(device, at, now) {
     if (now - at > PING.freshMs) return false;
     const recent = (times) => (times ?? []).filter((t2) => now - t2 < MINUTE3);
-    const mine = recent(this.byDevice.get(device));
+    const mine3 = recent(this.byDevice.get(device));
     this.total = recent(this.total);
-    if (mine.length >= PING.perDevicePerMinute || this.total.length >= PING.perSessionPerMinute) {
-      this.byDevice.set(device, mine);
+    if (mine3.length >= PING.perDevicePerMinute || this.total.length >= PING.perSessionPerMinute) {
+      this.byDevice.set(device, mine3);
       return false;
     }
-    mine.push(now);
+    mine3.push(now);
     this.total.push(now);
-    this.byDevice.set(device, mine);
+    this.byDevice.set(device, mine3);
     return true;
   }
 };
@@ -108504,8 +108736,8 @@ function probeTargets(peers2) {
 }
 var DATE_MAX2 = 864e13;
 var when = (t2) => t2 <= DATE_MAX2 ? ` since ${new Date(t2).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
-function relaySaid(status4) {
-  switch (status4) {
+function relaySaid(status5) {
+  switch (status5) {
     case "queued":
       return "the relay holds it for later, so it is not connected now";
     case "unknown":
@@ -108521,7 +108753,7 @@ function relaySaid(status4) {
     case "lost":
       return "the connection to the relay was lost before its answer came";
     default:
-      return `the relay answered ${status4}, so the ping was not passed on`;
+      return `the relay answered ${status5}, so the ping was not passed on`;
   }
 }
 function probeRows(targets, asked, self2, waitMs, unkeyed = /* @__PURE__ */ new Set()) {
@@ -108641,8 +108873,8 @@ var PendingJoins = class {
     const path2 = this.path(body2.invite, body2.device.id);
     const fresh = await readJson(path2).catch(() => void 0) === void 0;
     await writeJson(path2, { v: 1, at: now, exp, body: body2 }, this.env);
-    const names2 = (await this.entries()).sort((x2, y) => x2.file.at - y.file.at).map((e6) => e6.name);
-    for (const name of names2.slice(0, Math.max(0, names2.length - PENDING_MAX))) await tryRemove(join15(this.files.joinsDir, name), this.env);
+    const names3 = (await this.entries()).sort((x2, y) => x2.file.at - y.file.at).map((e6) => e6.name);
+    for (const name of names3.slice(0, Math.max(0, names3.length - PENDING_MAX))) await tryRemove(join15(this.files.joinsDir, name), this.env);
     return fresh;
   }
   async entries() {
@@ -108918,7 +109150,7 @@ function pinnedConnect(pin, connect3 = tls.connect) {
     return socket;
   };
 }
-var wsDialer = (url2, opts) => new Promise((resolve7, reject) => {
+var wsDialer = (url2, opts) => new Promise((resolve8, reject) => {
   const options = { maxPayload: LIMITS.receiveFrameBytes, handshakeTimeout: 15e3, perMessageDeflate: false };
   if (opts.tlsPin !== void 0) {
     options.createConnection = pinnedConnect(opts.tlsPin);
@@ -108933,7 +109165,7 @@ var wsDialer = (url2, opts) => new Promise((resolve7, reject) => {
     else deliver(text2);
   });
   ws.once("open", () => {
-    resolve7({
+    resolve8({
       send: (text2) => ws.send(text2),
       close: (code2, reason) => ws.close(code2, reason),
       onMessage: (cb) => {
@@ -108955,7 +109187,7 @@ var Link = class _Link {
   constructor(socket) {
     this.socket = socket;
     let done;
-    this.closed = new Promise((resolve7) => done = resolve7);
+    this.closed = new Promise((resolve8) => done = resolve8);
     socket.onClose((code2, reason) => {
       this.isClosed = true;
       for (const w of this.waiters) {
@@ -109007,10 +109239,10 @@ var Link = class _Link {
   /** The next frame that `match` accepts, within `timeoutMs`. */
   wait(match2, timeoutMs) {
     if (this.isClosed) return Promise.reject(new WireError("not connected to the relay", "closed"));
-    return new Promise((resolve7, reject) => {
+    return new Promise((resolve8, reject) => {
       const w = {
         match: match2,
-        resolve: resolve7,
+        resolve: resolve8,
         reject,
         timer: setTimeout(() => {
           this.waiters.delete(w);
@@ -109072,18 +109304,18 @@ var Connection = class {
   ready(timeoutMs) {
     if (this.link?.isOpen === true) return Promise.resolve(this.link);
     if (this.fatal !== void 0) return Promise.reject(this.fatal);
-    return new Promise((resolve7, reject) => {
-      const timer = setTimeout(() => {
+    return new Promise((resolve8, reject) => {
+      const timer2 = setTimeout(() => {
         this.readyWaiters = this.readyWaiters.filter((w) => w !== waiter);
         reject(new WireError("not connected to the relay", "offline"));
       }, timeoutMs);
       const waiter = {
         resolve: (l4) => {
-          clearTimeout(timer);
-          resolve7(l4);
+          clearTimeout(timer2);
+          resolve8(l4);
         },
         reject: (e6) => {
-          clearTimeout(timer);
+          clearTimeout(timer2);
           reject(e6);
         }
       };
@@ -109228,8 +109460,8 @@ function relayRefusal(what, frame) {
 function nameLive(address) {
   return new ClientError(`cannot take ${address}: a live session on this device holds it now. A claim takes only an offline name; this one is left as it is`, "name_live");
 }
-function accepted(status4) {
-  return status4 === "routed" || status4 === "queued" || status4 === "held";
+function accepted(status5) {
+  return status5 === "routed" || status5 === "queued" || status5 === "held";
 }
 function notAnAddress(a5, known) {
   const same = [...new Set(known.filter((k5) => k5.slice(0, k5.indexOf("@")) === a5))].sort();
@@ -109242,9 +109474,9 @@ function pingResults(out) {
   return [...out.local, ...out.sent === void 0 ? [] : out.sent.results];
 }
 function pingRow(address, results, pongs) {
-  const status4 = results.find((r6) => r6.to === address).status;
+  const status5 = results.find((r6) => r6.to === address).status;
   const ms = pongs.get(address);
-  return ms === void 0 ? { to: address, status: status4 } : { to: address, status: status4, ms };
+  return ms === void 0 ? { to: address, status: status5 } : { to: address, status: status5, ms };
 }
 function breakerOf(e6) {
   const { to: _to, state: _state, at: _at2, ...breaker2 } = e6;
@@ -109298,8 +109530,8 @@ function leaseLostLine(name, why) {
   }[why];
   return `this session no longer holds the lease ${name}: ${how}, and another session may hold it now. Stop any step it protected, and acquire it again before going on.`;
 }
-function inheritedLeasesLine(names2) {
-  return `this session took over an earlier session from this working directory, and with it ${names2.length} ${names2.length === 1 ? "lease" : "leases"}: ${names2.join(", ")}. Renew one before relying on it, or release it if this session does not need it.`;
+function inheritedLeasesLine(names3) {
+  return `this session took over an earlier session from this working directory, and with it ${names3.length} ${names3.length === 1 ? "lease" : "leases"}: ${names3.join(", ")}. Renew one before relying on it, or release it if this session does not need it.`;
 }
 function unprotectedNote(unprotected, noPrekey) {
   return `Sent without forward secrecy to ${unprotected.join(", ")}: no current prekey for ${noPrekey.join(", ")} (a v0.1 client, or offline for over 48 hours), so the whole send went in the v0.1 format.`;
@@ -109324,9 +109556,9 @@ var CAUGHT_UP_MS = 2e3;
 var caughtUp = async (link3) => await link3.request({ t: "peers" }, (f7) => f7.t === "peers", CAUGHT_UP_MS).catch(ignore) !== void 0;
 var PASS_WAIT_MS = 2e3;
 var overWithin = (work, ms) => {
-  let timer;
-  const late = new Promise((resolve7) => timer = setTimeout(() => resolve7(false), ms));
-  return Promise.race([work.then(() => true), late]).finally(() => clearTimeout(timer));
+  let timer2;
+  const late = new Promise((resolve8) => timer2 = setTimeout(() => resolve8(false), ms));
+  return Promise.race([work.then(() => true), late]).finally(() => clearTimeout(timer2));
 };
 var REDACTED_TEXT = "(this session keeps no message text on disk)";
 var REDACTED_FILE = "(not saved: this session keeps no message content on disk)";
@@ -109335,8 +109567,8 @@ function breakerFields(p4) {
   return { count: p4.count, limit: p4.limit, minutes: p4.minutes, until: p4.until, auto: p4.auto };
 }
 function pausedThereLine(to, p4) {
-  const end2 = p4.auto ? `until its client releases them by itself at ${clock(p4.until)}, delivering up to its per-peer limit of what it held (the rest waits for its person)` : `until its person releases them; the pause itself lifts at ${clock(p4.until)}`;
-  return `${to}'s loop breaker paused messages from this device (${pauseRule("this device", p4)}): what this device sends there is held, not delivered, ${end2}. \`send\` reports \`held\` for ${to} until then. Sending more only adds to what it holds; if it cannot wait, tell your person.`;
+  const end3 = p4.auto ? `until its client releases them by itself at ${clock(p4.until)}, delivering up to its per-peer limit of what it held (the rest waits for its person)` : `until its person releases them; the pause itself lifts at ${clock(p4.until)}`;
+  return `${to}'s loop breaker paused messages from this device (${pauseRule("this device", p4)}): what this device sends there is held, not delivered, ${end3}. \`send\` reports \`held\` for ${to} until then. Sending more only adds to what it holds; if it cannot wait, tell your person.`;
 }
 function keyless(file2) {
   if (file2 === void 0) return {};
@@ -109606,6 +109838,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * directory (sameProject); else a new one. Claims the session's liveness lock.
    */
   static async open(o3) {
+    o3 = { ...o3, name: sessionName2(o3.name, o3.kind) };
     return _MeshSession.opened(o3, o3.take === true ? await _MeshSession.claimState(o3) : void 0);
   }
   /**
@@ -109633,7 +109866,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     state2 ??= project?.state;
     const made = state2 === void 0;
     state2 ??= newSessionState(o3.name, o3.kind);
-    if (o3.cwd !== void 0) state2 = { ...state2, cwd: o3.cwd };
+    state2 = { ...state2, name: sessionName2(state2.name, o3.kind), ...o3.cwd === void 0 ? {} : { cwd: o3.cwd } };
     const files = new SessionFiles(o3.mesh, state2.sid, o3.env);
     await files.claim();
     await files.markHandover(o3.handover === true);
@@ -109733,13 +109966,13 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * never a replaced connection. Undefined when no session on this device has the name.
    */
   static async claimState(o3) {
-    const mine = await _MeshSession.findClaim(o3);
-    if (mine === void 0) return void 0;
+    const mine3 = await _MeshSession.findClaim(o3);
+    if (mine3 === void 0) return void 0;
     const address = `${o3.name}@${o3.device.name}`;
-    if (!await mine.files.claim()) throw nameLive(address);
+    if (!await mine3.files.claim()) throw nameLive(address);
     const at = (o3.now ?? Date.now)();
-    const claims = (mine.saved.claims ?? []).filter((c5) => at - c5.at < CLAIM_SHOWN_MS);
-    return { ...mine.saved, asked: o3.name, claims: [...claims, { at, address, ...o3.cwd === void 0 ? {} : { cwd: o3.cwd } }] };
+    const claims = (mine3.saved.claims ?? []).filter((c5) => at - c5.at < CLAIM_SHOWN_MS);
+    return { ...mine3.saved, asked: o3.name, claims: [...claims, { at, address, ...o3.cwd === void 0 ? {} : { cwd: o3.cwd } }] };
   }
   /**
    * The offline session a claim of `o.name` would take, without taking it: claimState's rules and
@@ -109753,8 +109986,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
       const saved = await files.load();
       if (sid !== besides && saved?.name === o3.name && saved.ended !== true) found2.push({ files, saved });
     }
-    const mine = found2.find((f7) => f7.saved.kind === o3.kind);
-    if (mine === void 0) {
+    const mine3 = found2.find((f7) => f7.saved.kind === o3.kind);
+    if (mine3 === void 0) {
       if (found2.length === 0) return void 0;
       const holderKind = found2[0].saved.kind;
       throw new ClientError(
@@ -109763,7 +109996,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       );
     }
     for (const f7 of found2) if (await f7.files.isLiveElsewhere()) throw nameLive(address);
-    return mine;
+    return mine3;
   }
   /**
    * What an offline session of this device left under `o.name`, for a rename to that name: how
@@ -110004,7 +110237,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.sizeLink = ready.features?.includes("blobSize") === true ? link3 : void 0;
     this.flushReads(link3);
     this.sentPresence = void 0;
-    this.cardsIn = new Promise((resolve7) => this.gotCards = resolve7);
+    this.cardsIn = new Promise((resolve8) => this.gotCards = resolve8);
     this.emit("ready", this.address);
     void this.card(link3, true);
     this.ciSent = void 0;
@@ -110327,8 +110560,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.retryDelay = RETRY_FIRST_MS;
   }
   /** Whether it went: while offline a receipt is dropped. */
-  receipt(id3, status4) {
-    return this.sendIfOpen({ t: "receipt", id: id3, to: this.address, status: status4 });
+  receipt(id3, status5) {
+    return this.sendIfOpen({ t: "receipt", id: id3, to: this.address, status: status5 });
   }
   /** Whether this device's sessions send read receipts (`read_receipts` in mesh.json, on unless false). */
   get sendsReads() {
@@ -110706,6 +110939,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   async accept(p4) {
     if (p4.kind === "ping" || p4.kind === "pong") return this.probe(p4);
     if (p4.kind === "pause") return this.pausedThere(p4);
+    if (p4.kind === "permit") return this.permitted(p4);
     const from = this.fromAddress(p4);
     this.config = await this.o.mesh.loadConfig();
     const policy = policyFor(this.config, p4.from.device, p4.relayed === true);
@@ -110738,26 +110972,26 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if ((await this.releaseDue()).has(p4.id)) return;
     const admitted = this.breaker.admit(p4.from.device, entry.text.length, isTrusted(this.config, p4.from.device));
     if (!admitted.ok) {
-      const pause2 = admitted.pause;
+      const pause3 = admitted.pause;
       if (admitted.newly) {
-        this.pauseFrom.set(pause2.peer, { from, told: /* @__PURE__ */ new Set(), announced: false });
+        this.pauseFrom.set(pause3.peer, { from, told: /* @__PURE__ */ new Set(), announced: false });
         await this.savePauses();
-        this.emit("breaker", { peer: from, state: "tripped", reason: pause2.rule, ...breakerFields(pause2) });
+        this.emit("breaker", { peer: from, state: "tripped", reason: pause3.rule, ...breakerFields(pause3) });
       }
-      const record2 = this.pauseFrom.get(pause2.peer);
+      const record2 = this.pauseFrom.get(pause3.peer);
       if (this.redacting) {
         this.receipt(p4.id, "refused");
         if (!record2.announced) {
           record2.announced = true;
           void this.send(from, BREAKER_REFUSED, { relayed: true, reply_to: p4.id }).catch((e6) => this.log(`wim: no busy reply sent to ${from}: ${e6.message}`));
         }
-        this.tellPaused(pause2, record2, from, p4.id);
+        this.tellPaused(pause3, record2, from, p4.id);
         return;
       }
-      const under = { rule: pause2.rule, count: pause2.count, limit: pause2.limit, minutes: pause2.minutes, at: pause2.at, until: pause2.until, auto: pause2.auto };
-      await this.hold({ ...held2, reason: "breaker", pause: under }, record2.announced ? void 0 : { person: pauseNotice(from, pause2), agent: pauseNoticeForAgent(from, pause2) });
+      const under = { rule: pause3.rule, count: pause3.count, limit: pause3.limit, minutes: pause3.minutes, at: pause3.at, until: pause3.until, auto: pause3.auto };
+      await this.hold({ ...held2, reason: "breaker", pause: under }, record2.announced ? void 0 : { person: pauseNotice(from, pause3), agent: pauseNoticeForAgent(from, pause3) });
       record2.announced = true;
-      this.tellPaused(pause2, record2, from, p4.id);
+      this.tellPaused(pause3, record2, from, p4.id);
       return;
     }
     this.countsChanged = true;
@@ -110836,14 +111070,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...directOf(entry) }, framed.quiet === true ? { ...entry, quiet: true } : entry, written2);
   }
   /** `pause`: the breaker tripped on this item, which the person and (once) the agent are told. */
-  async hold(item, pause2) {
+  async hold(item, pause3) {
     await this.held.add(item);
     if (item.ci === void 0) this.receipt(item.id, "held");
     const count = await this.held.count();
-    if (item.ci !== void 0) return this.heldCi(item, item.ci.rule, count, pause2);
-    const line = pause2?.person ?? `${count} message${count === 1 ? "" : "s"} held for the person's approval (latest from ${item.from}).`;
+    if (item.ci !== void 0) return this.heldCi(item, item.ci.rule, count, pause3);
+    const line = pause3?.person ?? `${count} message${count === 1 ? "" : "s"} held for the person's approval (latest from ${item.from}).`;
     await this.notice(item.from, line, count);
-    if (pause2 !== void 0) await this.notice(item.from, pause2.agent);
+    if (pause3 !== void 0) await this.notice(item.from, pause3.agent);
     await this.o.notifier?.notify(`worldinmotion: ${count} message${count === 1 ? "" : "s"} held for approval`);
     this.emit("held", item);
   }
@@ -110852,12 +111086,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * for the person (`forPerson`: a toast in the plugin, never pushed as a channel turn), at most
    * once an hour per rule, apart from a breaker's pause, which trips once per hour anyway.
    */
-  async heldCi(item, rule, count, pause2) {
+  async heldCi(item, rule, count, pause3) {
     const told = this.ciTold.get(rule);
-    if (pause2 !== void 0 || told === void 0 || this.now() - told >= CI_TELL_MS) {
+    if (pause3 !== void 0 || told === void 0 || this.now() - told >= CI_TELL_MS) {
       this.ciTold.set(rule, this.now());
-      await this.notice(item.from, pause2?.person ?? `${count} message${count === 1 ? "" : "s"} held for the person's approval (latest from ${item.from}).`, count, void 0, true);
-      if (pause2 !== void 0) await this.notice(item.from, pause2.agent, void 0, void 0, true);
+      await this.notice(item.from, pause3?.person ?? `${count} message${count === 1 ? "" : "s"} held for the person's approval (latest from ${item.from}).`, count, void 0, true);
+      if (pause3 !== void 0) await this.notice(item.from, pause3.agent, void 0, void 0, true);
       await this.o.notifier?.notify(`worldinmotion: ${count} message${count === 1 ? "" : "s"} held for approval`);
     }
     this.emit("held", item);
@@ -110965,12 +111199,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.countsChanged = true;
     if (admitted.ok) return true;
     if (!admitted.newly) return false;
-    const pause2 = admitted.pause;
-    this.pauseFrom.set(pause2.peer, { from, told: /* @__PURE__ */ new Set(), announced: true });
+    const pause3 = admitted.pause;
+    this.pauseFrom.set(pause3.peer, { from, told: /* @__PURE__ */ new Set(), announced: true });
     await this.savePauses();
-    this.emit("breaker", { peer: from, state: "tripped", reason: pause2.rule, ...breakerFields(pause2) });
-    await this.notice(from, pauseNotice(from, pause2), void 0, void 0, true);
-    await this.watchNotice(from, pauseNoticeForAgent(from, pause2), void 0, true);
+    this.emit("breaker", { peer: from, state: "tripped", reason: pause3.rule, ...breakerFields(pause3) });
+    await this.notice(from, pauseNotice(from, pause3), void 0, void 0, true);
+    await this.watchNotice(from, pauseNoticeForAgent(from, pause3), void 0, true);
     await this.o.notifier?.notify(`worldinmotion: paused ${from}: its idle notices reached the loop breaker's limit`);
     return false;
   }
@@ -110979,10 +111213,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * turn. One that ends a watch (`end`) is also emitted as `watch` once it is spooled, for `wim
    * wait-idle`.
    */
-  async watchNotice(from, line, watched, quiet2, end2) {
+  async watchNotice(from, line, watched, quiet2, end3) {
     const item = { kind: "notice", from, device: "", id: ulid3(this.now()), at: this.now(), rendered: noticeText(line) };
     const written2 = await this.deliver({ ...item, ...watched === void 0 ? {} : { watched }, ...quiet2 ? { quiet: true } : {} }, void 0);
-    if (end2 !== void 0) this.emit("watch", { ...end2, quiet: quiet2, item: written2 });
+    if (end3 !== void 0) this.emit("watch", { ...end3, quiet: quiet2, item: written2 });
   }
   /** Forgets the arms in flight for longer than the answer time: a refusal now is not theirs. */
   pruneInFlight() {
@@ -111008,17 +111242,17 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const byRelay = typeof said4 === "string" && (this.armsInFlight.has(said4) || open5.includes(said4)) ? said4 : void 0;
     if (byRelay === void 0 && inFlight.length === 0) return this.log("wim: dropped a refusal of an idle notice: no arm was in flight");
     const only = inFlight.length === 1 && !inFlight[0][1].unsure ? inFlight[0][0] : void 0;
-    const named = byRelay ?? only;
+    const named2 = byRelay ?? only;
     const why = armRefusedWhy(f7.code);
-    if (named === void 0) {
+    if (named2 === void 0) {
       this.armsInFlight.delete(inFlight[0][0]);
       for (const a5 of this.armsInFlight.values()) a5.unsure = true;
       return this.watchNotice(this.address, `an idle notice this session asked for was not armed: ${why}. Which address is not known, so its watch stays open until it lapses 12 hours after the arm.`, void 0, true, { end: "refused", code: f7.code });
     }
-    this.armsInFlight.delete(named);
-    if (!open5.includes(named)) return this.log(`wim: a refused idle notice for ${named} has no open watch`);
-    await this.watches.drop(named);
-    await this.watchNotice(named, `the idle notice for ${named} was not armed: ${why}. No notice will come for it.`, void 0, true, { of: named, end: "refused", code: f7.code });
+    this.armsInFlight.delete(named2);
+    if (!open5.includes(named2)) return this.log(`wim: a refused idle notice for ${named2} has no open watch`);
+    await this.watches.drop(named2);
+    await this.watchNotice(named2, `the idle notice for ${named2} was not armed: ${why}. No notice will come for it.`, void 0, true, { of: named2, end: "refused", code: f7.code });
   }
   /** Tells the agent, quietly, about each watch that lapsed with no notice: once a minute at most. */
   async lapseWatches() {
@@ -111053,14 +111287,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   onReceipt(f7) {
     const dropped = (why) => this.log(`wim: dropped a receipt for ${sanitizeForDisplay(f7.id)}: ${why}`);
-    const named = (to) => f7.status !== "read" || to.includes(f7.to) ? this.takeReceipt(f7) : dropped("a read from a session not addressed by name");
+    const named2 = (to) => f7.status !== "read" || to.includes(f7.to) ? this.takeReceipt(f7) : dropped("a read from a session not addressed by name");
     const direct2 = this.sentIds.get(f7.id);
-    if (direct2 !== void 0) return named(direct2);
+    if (direct2 !== void 0) return named2(direct2);
     const now = this.now();
     if (!isUlid(f7.id) || ulidTime(f7.id) > now + RECEIPT_SKEW_MS || ulidTime(f7.id) < now - KEEP_MS) return dropped("not a message this session sent");
     if (this.receiptLookups >= RECEIPT_LOOKUPS_MAX) return dropped("too many receipts for unknown messages at once");
     this.receiptLookups++;
-    void this.history.find(f7.id).then((entry) => entry?.dir === "out" ? named(entry.peer.split(",")) : dropped("not a message this session sent")).catch((e6) => this.log(`wim: receipt: ${e6.message}`)).finally(() => this.receiptLookups--);
+    void this.history.find(f7.id).then((entry) => entry?.dir === "out" ? named2(entry.peer.split(",")) : dropped("not a message this session sent")).catch((e6) => this.log(`wim: receipt: ${e6.message}`)).finally(() => this.receiptLookups--);
   }
   /** Lookups in history for receipts this run does not know, under way now. */
   receiptLookups = 0;
@@ -111219,11 +111453,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   async readPresence() {
     const read = (await readText(this.files.presencePath))?.trim();
-    const status4 = read === "busy-mesh" || read === "busy" ? "busy" : read === "idle" || IDLE_MARK.test(read ?? "") ? "idle" : void 0;
-    if (status4 === void 0) return;
-    const seen = status4 === "busy" ? status4 : read;
+    const status5 = read === "busy-mesh" || read === "busy" ? "busy" : read === "idle" || IDLE_MARK.test(read ?? "") ? "idle" : void 0;
+    if (status5 === void 0) return;
+    const seen = status5 === "busy" ? status5 : read;
     if (this.sentPresence === seen) return;
-    if (this.sendIfOpen({ t: "presence", status: status4 })) this.sentPresence = seen;
+    if (this.sendIfOpen({ t: "presence", status: status5 })) this.sentPresence = seen;
   }
   /**
    * Sends the card once the one still being sealed is out (sendCard), never beside it: until a
@@ -111365,9 +111599,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
       this.log(`wim: a decision file for held messages: ${first === false ? `decision ${d6.n} was acted on already (a copy)` : first}; nothing changed`);
       return;
     }
-    const mine = new Set((await this.held.list()).filter((item) => covers(d6, item)).map((i6) => i6.id));
-    if (d6.verdict === "resume") await this.resumeNow(d6.peer, "person", mine, d6.at);
-    else for (const id3 of mine) await this.decideEach(id3, d6.verdict, "person");
+    const mine3 = new Set((await this.held.list()).filter((item) => covers(d6, item)).map((i6) => i6.id));
+    if (d6.verdict === "resume") await this.resumeNow(d6.peer, "person", mine3, d6.at);
+    else for (const id3 of mine3) await this.decideEach(id3, d6.verdict, "person");
   }
   /** decideNow for one item of several: a failure is logged, and the rest are still decided. */
   async decideEach(id3, verdict, by) {
@@ -111465,8 +111699,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
       const d6 = this.checked(decision);
       if (typeof d6 === "string" || d6.verdict !== "resume" || d6.peer !== peer) throw new ClientError(`${NEEDS_SIGNER}: ${typeof d6 === "string" ? d6 : `it does not resume ${peer}`}`, "needs_signer");
       if (!await this.firstUse(d6)) throw new ClientError(`${NEEDS_SIGNER}: decision ${d6.n} was acted on already`, "needs_signer");
-      const mine = (await this.held.list()).filter((item) => covers(d6, item));
-      return this.resumeNow(peer, "person", new Set(mine.map((i6) => i6.id)), d6.at);
+      const mine3 = (await this.held.list()).filter((item) => covers(d6, item));
+      return this.resumeNow(peer, "person", new Set(mine3.map((i6) => i6.id)), d6.at);
     });
   }
   /**
@@ -111478,8 +111712,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   async resumeNow(peer, by, only, before) {
     const device = this.roster.devices.find((d6) => d6.name === peer.slice(peer.indexOf("@") + 1));
     if (device === void 0) return 0;
-    const pause2 = this.breaker.kept().find((p4) => p4.peer === device.id);
-    if (before === void 0 || pause2 !== void 0 && pause2.at <= before) {
+    const pause3 = this.breaker.kept().find((p4) => p4.peer === device.id);
+    if (before === void 0 || pause3 !== void 0 && pause3.at <= before) {
       this.breaker.resume(device.id);
       for (const to of this.pauseFrom.get(device.id)?.told ?? []) this.pendingLifts.add(to);
       this.pauseFrom.delete(device.id);
@@ -111528,13 +111762,13 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const file2 = await readBreakerFile(this.files.breakerPath);
     const held2 = await this.held.list();
     for (const r6 of file2.pauses) {
-      const { from, told, ...pause2 } = r6;
-      if (pause2.wake !== true && !held2.some((h6) => h6.reason === "breaker" && h6.device === pause2.peer && h6.pause !== void 0 && h6.pause.at === pause2.at)) {
+      const { from, told, ...pause3 } = r6;
+      if (pause3.wake !== true && !held2.some((h6) => h6.reason === "breaker" && h6.device === pause3.peer && h6.pause !== void 0 && h6.pause.at === pause3.at)) {
         for (const to of told) this.pendingLifts.add(to);
         continue;
       }
-      this.breaker.restore(pause2);
-      this.pauseFrom.set(pause2.peer, { from, told: new Set(told), announced: true });
+      this.breaker.restore(pause3);
+      this.pauseFrom.set(pause3.peer, { from, told: new Set(told), announced: true });
     }
     for (const [peer, at] of Object.entries(file2.released)) this.breaker.restoreRelease(peer, at);
     for (const [peer, times] of Object.entries(file2.counts)) this.breaker.restoreCounts(peer, times);
@@ -111647,11 +111881,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.emit("breaker", { peer: record2.from, state: "resumed", auto: true });
     this.config = await this.o.mesh.loadConfig();
     const still = isTrusted(this.config, p4.peer) && this.roster.devices.some((d6) => d6.id === p4.peer);
-    const mine = (await this.held.list()).filter((h6) => h6.reason === "breaker" && h6.device === p4.peer && h6.pause !== void 0 && h6.pause.at === p4.at);
+    const mine3 = (await this.held.list()).filter((h6) => h6.reason === "breaker" && h6.device === p4.peer && h6.pause !== void 0 && h6.pause.at === p4.at);
     const most = still ? this.breaker.allowance() : 0;
     let released = 0;
     try {
-      for (const item of mine) {
+      for (const item of mine3) {
         if (released >= most) break;
         const done = await this.decideNow(item.id, "approve", "client").then(
           () => true,
@@ -111667,7 +111901,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       }
     } finally {
       this.countsChanged = true;
-      await this.notice(record2.from, releasedNotice(record2.from, p4, released, mine.length - released, still ? "limit" : "untrusted"));
+      await this.notice(record2.from, releasedNotice(record2.from, p4, released, mine3.length - released, still ? "limit" : "untrusted"));
     }
   }
   /**
@@ -111675,11 +111909,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * a pause. Without waiting for the relay, like a pong; one that cannot be sent is tried again
    * with that session's next held message.
    */
-  tellPaused(pause2, record2, to, id3) {
+  tellPaused(pause3, record2, to, id3) {
     if (record2.told.has(to)) return;
     record2.told.add(to);
     this.pendingLifts.delete(to);
-    const info2 = { state: "paused", rule: pause2.rule, count: pause2.count, limit: pause2.limit, minutes: pause2.minutes, until: pause2.until, auto: pause2.auto };
+    const info2 = { state: "paused", rule: pause3.rule, count: pause3.count, limit: pause3.limit, minutes: pause3.minutes, until: pause3.until, auto: pause3.auto };
     void this.savePauses().then(() => this.post(to, void 0, { kind: "pause", pause: info2, reply_to: id3 })).catch((e6) => {
       record2.told.delete(to);
       this.log(`wim: no pause sent to ${to}: ${e6.message}`);
@@ -111718,6 +111952,19 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (!isTrusted(this.config, p4.from.device) || last !== void 0 && this.now() - last < PAUSE_TELL_MS) return;
     this.pausedToldAt.set(p4.from.device, this.now());
     await this.notice(to, pausedThereLine(to, p4.pause));
+  }
+  /**
+   * A `permit` for this session (SPEC section 12): handed to the code that asks or answers (the
+   * `permit` event), never spooled, kept, receipted or shown to an agent. A session with no such
+   * code drops it, and no answer is never a yes.
+   */
+  async permitted(p4) {
+    this.config = await this.o.mesh.loadConfig();
+    if (policyLevel(this.config, p4.from.device) !== "refuse") this.emit("permit", p4, this.fromAddress(p4));
+  }
+  /** Sends one `permit` to one session; the relay's status for it, `unknown` when no such device. */
+  async permit(to, permit, ids) {
+    return pingResults(await this.post(to, void 0, { ...ids, kind: "permit", permit }))[0].status;
   }
   // ---- tasks ----
   async tasks() {
@@ -111909,7 +112156,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (unkeyed.length > 0) {
       const turn = this.prewaits;
       let done;
-      this.prewaits = new Promise((resolve7) => done = resolve7);
+      this.prewaits = new Promise((resolve8) => done = resolve8);
       try {
         if (await this.refusesLegacy()) await this.prekeysArrive(unkeyed);
         await turn;
@@ -111924,9 +112171,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
       if (sealed.missing.length > 0) {
         if ((!strict || GROUP(routed)) && !own2) {
           await this.peerKeys.reload();
-          let timer;
-          await Promise.race([this.cardsIn, new Promise((resolve7) => timer = setTimeout(resolve7, this.answerMs))]);
-          clearTimeout(timer);
+          let timer2;
+          await Promise.race([this.cardsIn, new Promise((resolve8) => timer2 = setTimeout(resolve8, this.answerMs))]);
+          clearTimeout(timer2);
         }
         if (sealed.frame === void 0 || Object.keys(this.peerKeys.forSend(this.roster, sealed.missing)).length > 0) sealed = await this.seal(id3, routed, ids, text2, opts, strict, true);
       }
@@ -111949,14 +112196,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
   async prekeysArrive(missing) {
     await this.ready(this.answerMs);
     await this.peerKeys.reload();
-    let timer;
+    let timer2;
     let allKnown;
-    const keyed = new Promise((resolve7) => allKnown = resolve7);
+    const keyed = new Promise((resolve8) => allKnown = resolve8);
     const check5 = () => void (Object.keys(this.peerKeys.forSend(this.roster, missing)).length === missing.length && allKnown());
     this.prekeyWaits.add(check5);
     check5();
-    await Promise.race([Promise.all([this.cardsIn, keyed]), new Promise((resolve7) => timer = setTimeout(resolve7, this.answerMs))]);
-    clearTimeout(timer);
+    await Promise.race([Promise.all([this.cardsIn, keyed]), new Promise((resolve8) => timer2 = setTimeout(resolve8, this.answerMs))]);
+    clearTimeout(timer2);
     this.prekeyWaits.delete(check5);
   }
   /**
@@ -111972,7 +112219,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const pongs = /* @__PURE__ */ new Map();
     const started2 = this.now();
     let answered2;
-    const all = new Promise((resolve7) => answered2 = resolve7);
+    const all = new Promise((resolve8) => answered2 = resolve8);
     let waiting3 = to;
     const check5 = () => waiting3.every((a5) => pongs.has(a5)) ? answered2() : void 0;
     this.pongWaiters.set(id3, (device, session) => {
@@ -111992,10 +112239,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
       waiting3 = results.filter((r6) => r6.status === "routed").map((r6) => r6.to);
       check5();
       let lost = false;
-      let timer;
+      let timer2;
       const gone = this.link.closed.then(() => void (lost = true));
-      await Promise.race([all, gone, new Promise((resolve7) => timer = setTimeout(resolve7, waitMs))]);
-      clearTimeout(timer);
+      await Promise.race([all, gone, new Promise((resolve8) => timer2 = setTimeout(resolve8, waitMs))]);
+      clearTimeout(timer2);
       return to.map((a5) => {
         const row2 = pingRow(a5, results, pongs);
         return lost && row2.ms === void 0 && row2.status === "routed" ? { to: a5, status: "lost" } : row2;
@@ -112044,7 +112291,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * from 1.0); a broadcast or room send skips such a device.
    */
   async seal(id3, routed, ids, text2, opts, strict, last = false) {
-    const derived3 = opts.kind === "ping" || opts.kind === "pong" || opts.kind === "pause" ? false : await this.isDerived();
+    const derived3 = opts.kind === "ping" || opts.kind === "pong" || opts.kind === "pause" || opts.kind === "permit" ? false : await this.isDerived();
     const { keys, missing } = this.keysFor(ids, false, strict);
     if (strict && !GROUP(routed) && missing.length > 0) {
       if (!last) return { missing };
@@ -112063,6 +112310,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
         ...opts.status === void 0 ? {} : { status: opts.status },
         ...opts.file === void 0 ? {} : { file: opts.file },
         ...opts.pause === void 0 ? {} : { pause: opts.pause },
+        ...opts.permit === void 0 ? {} : { permit: opts.permit },
         recipients: ids,
         ...opts.relayed === true ? { relayed: true } : {},
         ...derived3 ? { derived: true } : {},
@@ -112100,10 +112348,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
     try {
       const sent2 = await this.send(to, task, { kind: "task", id: id3 });
       if (!sent2.results.some((r6) => accepted(r6.status))) return { task_id: id3, results: sent2.results, pending: true };
-      let timer;
-      const timeout2 = new Promise((r6) => timer = setTimeout(() => r6(void 0), timeoutMs));
+      let timer2;
+      const timeout2 = new Promise((r6) => timer2 = setTimeout(() => r6(void 0), timeoutMs));
       const result = await Promise.race([got, timeout2]);
-      clearTimeout(timer);
+      clearTimeout(timer2);
       if (result !== void 0) this.informed([result]);
       return result === void 0 ? { task_id: id3, results: sent2.results, pending: true } : { task_id: id3, results: sent2.results, result };
     } finally {
@@ -112118,12 +112366,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * the person releases it), and never a relayed item (a CI notice is one). Anything else is
    * refused, as before.
    */
-  async reply(id3, status4, text2) {
+  async reply(id3, status5, text2) {
     await this.delivering;
     const task = (await this.tasks())[id3];
     if (task !== void 0) {
-      if (status4 === void 0) throw new ClientError(`a reply to task ${id3} needs a status for its result: done, failed, declined or timeout`, "invalid");
-      return this.send(task.from, text2, { kind: "result", reply_to: id3, status: status4 });
+      if (status5 === void 0) throw new ClientError(`a reply to task ${id3} needs a status for its result: done, failed, declined or timeout`, "invalid");
+      return this.send(task.from, text2, { kind: "result", reply_to: id3, status: status5 });
     }
     const got = await this.history.find(id3);
     if (got?.dir === "in" && (got.kind === "msg" || got.kind === "file") && got.relayed !== true) return this.send(got.peer, text2, { reply_to: id3 });
@@ -112157,6 +112405,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     return { watching: armed.watching.map((w) => ({ to: w.of, until: w.until })), ...notes.length === 0 ? {} : { note: notes.join(" ") } };
   }
   async rename(name) {
+    if (sessionName2(name, this.state.kind) !== name) throw new ClientError(`the name ${name} is kept for \`wim approvals serve\`, which shows other devices' permission requests: choose another one`, "name_kind");
     const link3 = await this.ready();
     const me = this.roster.devices.find((d6) => d6.id === this.device.id);
     const want = `${name}@${me.name}`;
@@ -112256,8 +112505,8 @@ ${frameEntry(entry)}`);
   }
   async keyFor(name) {
     const key3 = leaseKey(this.config.mesh, name);
-    const names2 = await this.leaseNames();
-    if (names2[key3] !== name) await writeJson(this.o.mesh.leaseNamesPath, { ...names2, [key3]: name }, this.o.env);
+    const names3 = await this.leaseNames();
+    if (names3[key3] !== name) await writeJson(this.o.mesh.leaseNamesPath, { ...names3, [key3]: name }, this.o.env);
     return key3;
   }
   /**
@@ -112358,16 +112607,16 @@ ${frameEntry(entry)}`);
     this.projectTaken = false;
     this.leaseChecking = link3.request({ t: "lease.list" }, (f7) => f7.t === "leases", this.answerMs).then(async (f7) => {
       const had = Object.entries(this.state.leases);
-      const mine = new Map(f7.leases.filter((l4) => l4.holder === this.address).map((l4) => [l4.key, l4]));
+      const mine3 = new Map(f7.leases.filter((l4) => l4.holder === this.address).map((l4) => [l4.key, l4]));
       for (const [key3, token] of had) {
-        const l4 = mine.get(key3);
+        const l4 = mine3.get(key3);
         if (l4 === void 0) await this.leaseLost(key3, token, "away");
       }
-      for (const l4 of mine.values()) await this.keepLease(l4.key, l4.token, l4.until);
-      if (!inherit || mine.size === 0) return;
-      const names2 = [];
-      for (const key3 of mine.keys()) names2.push(await this.leaseShown(key3));
-      await this.notice(this.address, inheritedLeasesLine(names2));
+      for (const l4 of mine3.values()) await this.keepLease(l4.key, l4.token, l4.until);
+      if (!inherit || mine3.size === 0) return;
+      const names3 = [];
+      for (const key3 of mine3.keys()) names3.push(await this.leaseShown(key3));
+      await this.notice(this.address, inheritedLeasesLine(names3));
     }).catch((e6) => {
       this.projectTaken ||= inherit;
       this.log(`wim: leases not checked: ${e6.message}`);
@@ -112377,19 +112626,19 @@ ${frameEntry(entry)}`);
   async listLeases() {
     const link3 = await this.ready();
     const answer = await link3.request({ t: "lease.list" }, (f7) => f7.t === "leases", this.answerMs);
-    const names2 = await this.leaseNames();
-    return answer.leases.map((l4) => ({ name: names2[l4.key] ?? l4.key, holder: l4.holder, expires_at: l4.until, token: l4.token }));
+    const names3 = await this.leaseNames();
+    return answer.leases.map((l4) => ({ name: names3[l4.key] ?? l4.key, holder: l4.holder, expires_at: l4.until, token: l4.token }));
   }
   // ---- files ----
   /** Uploads a file's encrypted chunks, then sends the `file` message that carries its key. */
   async sendFile(toInput, path2, caption) {
-    const full = await fs6.realpath(resolve3(path2)).catch(() => void 0);
+    const full = await fs7.realpath(resolve3(path2)).catch(() => void 0);
     if (full === void 0) throw new ClientError(`not a regular file: ${path2}`, "not_found");
     const wimHome = resolve3(this.o.mesh.dir, "..", "..");
     const userHome = this.o.userHome ?? homedir2();
-    const named = [...homeCredentialDirs(userHome), ...credentialDirsFrom(this.o.vars ?? process.env)];
-    const envDirs = await Promise.all(named.map(async (d6) => ({ ...d6, dir: await fs6.realpath(d6.dir).catch(() => resolve3(d6.dir)) })));
-    const why = unsendable(full, await fs6.realpath(wimHome), await fs6.realpath(userHome).catch(() => resolve3(userHome)), envDirs);
+    const named2 = [...homeCredentialDirs(userHome), ...credentialDirsFrom(this.o.vars ?? process.env)];
+    const envDirs = await Promise.all(named2.map(async (d6) => ({ ...d6, dir: await fs7.realpath(d6.dir).catch(() => resolve3(d6.dir)) })));
+    const why = unsendable(full, await fs7.realpath(wimHome), await fs7.realpath(userHome).catch(() => resolve3(userHome)), envDirs);
     if (why !== void 0) throw new ClientError(`refusing to send ${path2}: ${why}`, "forbidden");
     const flags = fsConstants.O_RDONLY | noFollow(fsConstants) | fsConstants.O_NONBLOCK;
     const handle = await openNoFollow(full, flags);
@@ -112471,12 +112720,12 @@ ${frameEntry(entry)}`);
   /** The next unread item, waiting up to `timeoutMs`. Marks it read. */
   next(timeoutMs, onTick, tickMs = 3e4) {
     const started2 = this.now();
-    return new Promise((resolve7, reject) => {
+    return new Promise((resolve8, reject) => {
       let over = false;
-      let timer;
+      let timer2;
       const finish = () => {
         over = true;
-        clearTimeout(timer);
+        clearTimeout(timer2);
         clearInterval(beat);
         this.off("item", onItem);
       };
@@ -112491,13 +112740,13 @@ ${frameEntry(entry)}`);
         if (keptInBox(first)) this.readRelayed.add(first.id);
         this.take(first.cursor).then(() => {
           this.informed([first]);
-          resolve7(first);
+          resolve8(first);
         }, reject);
       };
       const look = () => void this.spool.unread().then(takeFirst, fail4);
       const firstLook = (items) => {
         takeFirst(items);
-        if (!over) timer = setTimeout(() => (finish(), resolve7(void 0)), timeoutMs);
+        if (!over) timer2 = setTimeout(() => (finish(), resolve8(void 0)), timeoutMs);
       };
       const onItem = (item) => {
         if (this.push === void 0 && item.cursor > this.spool.taken) look();
@@ -112637,8 +112886,8 @@ function meshPort(s3) {
         if (m5.kind === "task") cb({ id: m5.id, to: s3.address, from: m5.peer, text: m5.text, ...m5.deadline === void 0 ? {} : { deadline: m5.deadline } });
       });
     },
-    async sendResult(to, taskId, status4, text2) {
-      requireDelivered(await s3.send(to, text2, { kind: "result", reply_to: taskId, status: status4, relayed: true }), to);
+    async sendResult(to, taskId, status5, text2) {
+      requireDelivered(await s3.send(to, text2, { kind: "result", reply_to: taskId, status: status5, relayed: true }), to);
     },
     onMessage(cb) {
       onInbound(s3, (m5) => {
@@ -112658,8 +112907,8 @@ var ModelRefusedError = class extends Error {
   name = "ModelRefusedError";
 };
 var REFUSED_STATUSES = /* @__PURE__ */ new Set([400, 401, 403, 404, 429]);
-function refusedStatus(status4) {
-  return REFUSED_STATUSES.has(status4);
+function refusedStatus(status5) {
+  return REFUSED_STATUSES.has(status5);
 }
 function refused(provider, err) {
   return new ModelRefusedError(`${provider}: ${err.name}: ${err.message}`, { cause: err });
@@ -112721,7 +112970,7 @@ function beforeBilling(err) {
 var import_p_retry = __toESM(require_p_retry(), 1);
 var import_google_auth_library = __toESM(require_src5(), 1);
 import { createWriteStream } from "fs";
-import * as fs8 from "fs/promises";
+import * as fs9 from "fs/promises";
 import { writeFile as writeFile2 } from "fs/promises";
 import { Readable as Readable7 } from "node:stream";
 import { finished } from "node:stream/promises";
@@ -112778,12 +113027,12 @@ var GeminiNextGenAPIClientError = class extends Error {
   }
 };
 var APIError = class _APIError extends GeminiNextGenAPIClientError {
-  constructor(status4, error64, message4, headers) {
-    super(_APIError.makeMessage(status4, error64, message4));
-    this.status = status4;
+  constructor(status5, error64, message4, headers) {
+    super(_APIError.makeMessage(status5, error64, message4));
+    this.status = status5;
     this.headers = headers;
     this.error = error64;
-    this.statusCode = status4;
+    this.statusCode = status5;
     this.body = stringifyErrorBody(error64);
     this.contentType = (headers === null || headers === void 0 ? void 0 : headers.get("content-type")) || "";
     this.rawResponse = void 0;
@@ -112791,22 +113040,22 @@ var APIError = class _APIError extends GeminiNextGenAPIClientError {
     this.name = this.constructor.name;
     Object.setPrototypeOf(this, new.target.prototype);
   }
-  static makeMessage(status4, error64, message4) {
+  static makeMessage(status5, error64, message4) {
     var _a5;
     const errorMessage = error64 && isPlainObject$2(error64) && typeof error64["message"] === "string" ? error64["message"] : void 0;
     const errorBody2 = stringifyErrorBody(error64);
     const msg = (_a5 = errorMessage !== null && errorMessage !== void 0 ? errorMessage : message4) !== null && _a5 !== void 0 ? _a5 : errorBody2 || "An error occurred";
-    const statusText = status4 ? `${status4} ` : "";
+    const statusText = status5 ? `${status5} ` : "";
     return `${statusText}${msg}`;
   }
-  static generate(status4, errorResponse, message4, headers) {
-    if (!status4 || !headers) {
+  static generate(status5, errorResponse, message4, headers) {
+    if (!status5 || !headers) {
       return new APIConnectionError({
         message: message4,
         cause: errorResponse instanceof Error ? errorResponse : void 0
       });
     }
-    return new _APIError(status4, errorResponse, message4, headers);
+    return new _APIError(status5, errorResponse, message4, headers);
   }
 };
 var APIConnectionError = class extends APIError {
@@ -112907,14 +113156,14 @@ function __asyncValues(o3) {
   }, i6);
   function verb(n3) {
     i6[n3] = o3[n3] && function(v) {
-      return new Promise(function(resolve7, reject) {
-        v = o3[n3](v), settle3(resolve7, reject, v.done, v.value);
+      return new Promise(function(resolve8, reject) {
+        v = o3[n3](v), settle3(resolve8, reject, v.done, v.value);
       });
     };
   }
-  function settle3(resolve7, reject, d6, v) {
+  function settle3(resolve8, reject, d6, v) {
     Promise.resolve(v).then(function(v2) {
-      resolve7({ value: v2, done: d6 });
+      resolve8({ value: v2, done: d6 });
     }, reject);
   }
 }
@@ -113018,8 +113267,8 @@ var AsyncQueue = class {
     if (this.ended) {
       return Promise.resolve({ done: true, value: void 0 });
     }
-    return new Promise((resolve7, reject) => {
-      this.readers.push({ resolve: resolve7, reject });
+    return new Promise((resolve8, reject) => {
+      this.readers.push({ resolve: resolve8, reject });
     });
   }
 };
@@ -113412,7 +113661,7 @@ async function connectWebSocketInteraction$1(parentClient, webSocketFactory, id3
     });
   }
   const connection = new InteractionWebSocketConnection$1(id3);
-  await new Promise((resolve7, reject) => {
+  await new Promise((resolve8, reject) => {
     let opened2 = false;
     let settled = false;
     let openTimer;
@@ -113439,7 +113688,7 @@ async function connectWebSocketInteraction$1(parentClient, webSocketFactory, id3
         opened2 = true;
         settled = true;
         clearOpenTimer();
-        resolve7();
+        resolve8();
       },
       onerror: (event) => {
         if (!opened2) {
@@ -113503,10 +113752,10 @@ async function waitForDataChannelFlush(channel) {
     return;
   const deadline = Date.now() + 500;
   while (Number(channel.bufferedAmount) > 0 && isChannelOpen(channel) && Date.now() < deadline) {
-    await new Promise((resolve7) => setTimeout(resolve7, 10));
+    await new Promise((resolve8) => setTimeout(resolve8, 10));
   }
   if (isChannelOpen(channel)) {
-    await new Promise((resolve7) => setTimeout(resolve7, 50));
+    await new Promise((resolve8) => setTimeout(resolve8, 50));
   }
 }
 var InteractionWebRTCConnection$1 = class InteractionWebRTCConnection extends InteractionBaseConnection {
@@ -113796,8 +114045,8 @@ var InteractionWebRTCTransport = class {
     let channelSettled = false;
     let resolveChannelOpen;
     let rejectChannelOpen;
-    const channelOpenPromise = new Promise((resolve7, reject) => {
-      resolveChannelOpen = resolve7;
+    const channelOpenPromise = new Promise((resolve8, reject) => {
+      resolveChannelOpen = resolve8;
       rejectChannelOpen = reject;
     });
     void channelOpenPromise.catch(() => {
@@ -114111,8 +114360,8 @@ var InteractionWebRTCTransport = class {
       }
       if (!channelOpened) {
         const remainingForChannel = Math.max(1, deadline - Date.now());
-        await new Promise((resolve7, reject) => {
-          const timer = setTimeout(() => {
+        await new Promise((resolve8, reject) => {
+          const timer2 = setTimeout(() => {
             if (!channelSettled) {
               channelSettled = true;
               reject(new APIWebRTCError({
@@ -114122,10 +114371,10 @@ var InteractionWebRTCTransport = class {
             }
           }, remainingForChannel);
           channelOpenPromise.then(() => {
-            clearTimeout(timer);
-            resolve7();
+            clearTimeout(timer2);
+            resolve8();
           }, (err) => {
-            clearTimeout(timer);
+            clearTimeout(timer2);
             reject(err);
           });
         });
@@ -116136,8 +116385,8 @@ function tCachedContentName(apiClient, name) {
   }
   return resourceName(apiClient, name, "cachedContents");
 }
-function tTuningJobStatus(status4) {
-  switch (status4) {
+function tTuningJobStatus(status5) {
+  switch (status5) {
     case "STATE_UNSPECIFIED":
       return "JOB_STATE_UNSPECIFIED";
     case "CREATING":
@@ -116147,7 +116396,7 @@ function tTuningJobStatus(status4) {
     case "FAILED":
       return "JOB_STATE_FAILED";
     default:
-      return status4;
+      return status5;
   }
 }
 function tBytes(fromImageBytes) {
@@ -116218,8 +116467,8 @@ function tExtractModels(response) {
 function hasField(data, fieldName) {
   return data !== null && typeof data === "object" && fieldName in data;
 }
-function mcpToGeminiTool(mcpTool, config2 = {}) {
-  const mcpToolSchema = mcpTool;
+function mcpToGeminiTool(mcpTool2, config2 = {}) {
+  const mcpToolSchema = mcpTool2;
   const functionDeclaration = {
     name: mcpToolSchema["name"],
     description: mcpToolSchema["description"],
@@ -116241,13 +116490,13 @@ function mcpToGeminiTool(mcpTool, config2 = {}) {
 function mcpToolsToGeminiTool(mcpTools, config2 = {}) {
   const functionDeclarations = [];
   const toolNames = /* @__PURE__ */ new Set();
-  for (const mcpTool of mcpTools) {
-    const mcpToolName = mcpTool.name;
+  for (const mcpTool2 of mcpTools) {
+    const mcpToolName = mcpTool2.name;
     if (toolNames.has(mcpToolName)) {
       throw new Error(`Duplicate function name ${mcpToolName} found in MCP tools. Please ensure function names are unique.`);
     }
     toolNames.add(mcpToolName);
-    const geminiTool = mcpToGeminiTool(mcpTool, config2);
+    const geminiTool = mcpToGeminiTool(mcpTool2, config2);
     if (geminiTool.functionDeclarations) {
       functionDeclarations.push(...geminiTool.functionDeclarations);
     }
@@ -120509,9 +120758,9 @@ function extractHopContinuationState(event, hopStatus, hopToken) {
   }
   const interaction = getValue(event, "interaction");
   if (interaction !== void 0 && interaction !== null) {
-    const status4 = nonEmptyString(getValue(interaction, "status"));
-    if (status4) {
-      hopStatus = status4;
+    const status5 = nonEmptyString(getValue(interaction, "status"));
+    if (status5) {
+      hopStatus = status5;
     }
     const token = nonEmptyString(getValue(interaction, "continuation_token"));
     if (eventType === "interaction.completed") {
@@ -120903,16 +121152,16 @@ function mergeUsages(usages) {
   }
   const first = usages[0];
   const last = usages[usages.length - 1];
-  const names2 = [];
+  const names3 = [];
   for (const usage2 of usages) {
     for (const name of Object.keys(usage2)) {
-      if (!names2.includes(name)) {
-        names2.push(name);
+      if (!names3.includes(name)) {
+        names3.push(name);
       }
     }
   }
   const updates = {};
-  for (const name of names2) {
+  for (const name of names3) {
     if (name === "initial_input_tokens") {
       continue;
     }
@@ -120953,8 +121202,8 @@ function overridesBaseURL(path2) {
 function isBlankSegment(value3) {
   return value3.replace(trimmedURLCharsRE, "") === "";
 }
-function parameterError(names2, problem2) {
-  const subject = names2.length === 1 ? `Parameter '${names2[0]}'` : `Parameters '${names2.join("', '")}'`;
+function parameterError(names3, problem2) {
+  const subject = names3.length === 1 ? `Parameter '${names3[0]}'` : `Parameters '${names3.join("', '")}'`;
   return new Error(`${subject} ${problem2}`);
 }
 function pathToFunc(pathPattern, options) {
@@ -121274,38 +121523,38 @@ var GoogleGenAiError = class extends Error {
     Object.setPrototypeOf(this, new.target.prototype);
   }
 };
-function generateCompatAPIError(status4, errorResponse, message4, headers) {
-  if (!status4 || !headers) {
+function generateCompatAPIError(status5, errorResponse, message4, headers) {
+  if (!status5 || !headers) {
     return new APIConnectionError({
       message: message4,
       cause: errorResponse instanceof Error ? errorResponse : void 0
     });
   }
-  if (status4 === 400) {
-    return new BadRequestError(status4, errorResponse, message4, headers);
+  if (status5 === 400) {
+    return new BadRequestError(status5, errorResponse, message4, headers);
   }
-  if (status4 === 401) {
-    return new AuthenticationError(status4, errorResponse, message4, headers);
+  if (status5 === 401) {
+    return new AuthenticationError(status5, errorResponse, message4, headers);
   }
-  if (status4 === 403) {
-    return new PermissionDeniedError(status4, errorResponse, message4, headers);
+  if (status5 === 403) {
+    return new PermissionDeniedError(status5, errorResponse, message4, headers);
   }
-  if (status4 === 404) {
-    return new NotFoundError(status4, errorResponse, message4, headers);
+  if (status5 === 404) {
+    return new NotFoundError(status5, errorResponse, message4, headers);
   }
-  if (status4 === 409) {
-    return new ConflictError(status4, errorResponse, message4, headers);
+  if (status5 === 409) {
+    return new ConflictError(status5, errorResponse, message4, headers);
   }
-  if (status4 === 422) {
-    return new UnprocessableEntityError(status4, errorResponse, message4, headers);
+  if (status5 === 422) {
+    return new UnprocessableEntityError(status5, errorResponse, message4, headers);
   }
-  if (status4 === 429) {
-    return new RateLimitError(status4, errorResponse, message4, headers);
+  if (status5 === 429) {
+    return new RateLimitError(status5, errorResponse, message4, headers);
   }
-  if (status4 >= 500) {
-    return new InternalServerError(status4, errorResponse, message4, headers);
+  if (status5 >= 500) {
+    return new InternalServerError(status5, errorResponse, message4, headers);
   }
-  return new APIError(status4, errorResponse, message4, headers);
+  return new APIError(status5, errorResponse, message4, headers);
 }
 APIError.generate = generateCompatAPIError;
 var APIUserAbortError = class extends APIError {
@@ -121903,9 +122152,9 @@ function stringToBase64(str4) {
 }
 function combineSignals(...signals) {
   const filtered = [];
-  for (const signal of signals) {
-    if (signal) {
-      filtered.push(signal);
+  for (const signal2 of signals) {
+    if (signal2) {
+      filtered.push(signal2);
     }
   }
   switch (filtered.length) {
@@ -121928,9 +122177,9 @@ function abortSignalAny(signals) {
   if (signals.length === 1) {
     return signals[0] || controller.signal;
   }
-  for (const signal of signals) {
-    if (signal.aborted) {
-      return signal;
+  for (const signal2 of signals) {
+    if (signal2.aborted) {
+      return signal2;
     }
   }
   function abort() {
@@ -121940,15 +122189,15 @@ function abortSignalAny(signals) {
   const signalRefs = [];
   function clean3() {
     for (const signalRef of signalRefs) {
-      const signal = signalRef.deref();
-      if (signal) {
-        signal.removeEventListener("abort", abort);
+      const signal2 = signalRef.deref();
+      if (signal2) {
+        signal2.removeEventListener("abort", abort);
       }
     }
   }
-  for (const signal of signals) {
-    signalRefs.push(new WeakRef(signal));
-    signal.addEventListener("abort", abort);
+  for (const signal2 of signals) {
+    signalRefs.push(new WeakRef(signal2));
+    signal2.addEventListener("abort", abort);
   }
   return result;
 }
@@ -121990,7 +122239,7 @@ function encodeChars(v, charEncoding, reservedEscapes = queryReservedEscapes) {
       return v;
   }
 }
-function formEncoder(sep3) {
+function formEncoder(sep4) {
   return (key3, value3, options) => {
     let out = "";
     const pairs = (options === null || options === void 0 ? void 0 : options.explode) ? explode(key3, value3) : [[key3, value3]];
@@ -122001,7 +122250,7 @@ function formEncoder(sep3) {
       return encodeChars(v, options === null || options === void 0 ? void 0 : options.charEncoding);
     };
     const encodeValue = (v) => encodeString(serializeValue(v));
-    const encodedSep = encodeString(sep3);
+    const encodedSep = encodeString(sep4);
     pairs.forEach(([pk, pv]) => {
       var _a5, _b;
       let tmp = "";
@@ -122314,7 +122563,7 @@ function retryIntervalFromResponse(res) {
   return 0;
 }
 async function delay(delay4) {
-  return new Promise((resolve7) => setTimeout(resolve7, delay4));
+  return new Promise((resolve8) => setTimeout(resolve8, delay4));
 }
 function encodePath(pathPattern, params) {
   try {
@@ -127764,8 +128013,8 @@ var GeminiNextGenEnvironmentFiles = class {
       try {
         const req = globalThis.require;
         if (req) {
-          const fs26 = req("fs");
-          buffer = fs26.readFileSync(params.file);
+          const fs29 = req("fs");
+          buffer = fs29.readFileSync(params.file);
         }
       } catch (_j) {
       }
@@ -127773,8 +128022,8 @@ var GeminiNextGenEnvironmentFiles = class {
         try {
           const mod2 = (_b = (_a5 = globalThis.process.mainModule) === null || _a5 === void 0 ? void 0 : _a5.require) !== null && _b !== void 0 ? _b : globalThis.require;
           if (mod2) {
-            const fs26 = mod2("fs");
-            buffer = fs26.readFileSync(params.file);
+            const fs29 = mod2("fs");
+            buffer = fs29.readFileSync(params.file);
           }
         } catch (_k) {
         }
@@ -127821,9 +128070,9 @@ var GeminiNextGenEnvironmentFiles = class {
     let uploadResponse;
     const blob = fileData instanceof Blob ? fileData : new Blob([fileData]);
     while (offset < sizeBytes || sizeBytes === 0 && offset === 0) {
-      const end2 = Math.min(offset + CHUNK_SIZE, sizeBytes);
-      const chunk = blob.slice(offset, end2);
-      const isFinal2 = end2 >= sizeBytes;
+      const end3 = Math.min(offset + CHUNK_SIZE, sizeBytes);
+      const chunk = blob.slice(offset, end3);
+      const isFinal2 = end3 >= sizeBytes;
       const uploadCommand = isFinal2 ? "upload, finalize" : "upload";
       uploadResponse = await apiClient.request({
         path: "",
@@ -127831,7 +128080,7 @@ var GeminiNextGenEnvironmentFiles = class {
         httpMethod: "POST",
         httpOptions: Object.assign(Object.assign({}, options === null || options === void 0 ? void 0 : options.httpOptions), { apiVersion: "", baseUrl: uploadUrl, headers: Object.assign(Object.assign({}, ((_h4 = options === null || options === void 0 ? void 0 : options.httpOptions) === null || _h4 === void 0 ? void 0 : _h4.headers) || {}), { "X-Goog-Upload-Command": uploadCommand, "X-Goog-Upload-Offset": `${offset}` }) })
       });
-      offset = end2;
+      offset = end3;
       if (isFinal2) {
         break;
       }
@@ -133822,9 +134071,9 @@ function throwIfStreamErrorChunk(chunkString) {
     const chunkJson = JSON.parse(chunkString);
     if (chunkJson !== null && typeof chunkJson === "object" && "error" in chunkJson && chunkJson["error"] !== null && typeof chunkJson["error"] === "object") {
       const errorJson = chunkJson["error"];
-      const status4 = errorJson["status"];
+      const status5 = errorJson["status"];
       const code2 = errorJson["code"];
-      const errorMessage = `got status: ${status4}. ${JSON.stringify(chunkJson)}`;
+      const errorMessage = `got status: ${status5}. ${JSON.stringify(chunkJson)}`;
       if (typeof code2 === "number" && code2 >= 400 && code2 < 600) {
         throw new ApiError({
           message: errorMessage,
@@ -133845,7 +134094,7 @@ async function throwErrorIfNotOK(response) {
     throw new Error("response is undefined");
   }
   if (!response.ok) {
-    const status4 = response.status;
+    const status5 = response.status;
     let errorBody2;
     if ((_a5 = response.headers.get("content-type")) === null || _a5 === void 0 ? void 0 : _a5.includes("application/json")) {
       errorBody2 = await response.json();
@@ -133859,10 +134108,10 @@ async function throwErrorIfNotOK(response) {
       };
     }
     const errorMessage = JSON.stringify(errorBody2);
-    if (status4 >= 400 && status4 < 600) {
+    if (status5 >= 400 && status5 < 600) {
       const apiError = new ApiError({
         message: errorMessage,
-        status: status4
+        status: status5
       });
       throw apiError;
     }
@@ -133983,9 +134232,9 @@ var McpCallableTool = class _McpCallableTool {
         for (var _d = true, _e5 = (e_1 = void 0, __asyncValues(listAllTools(mcpClient))), _f; _f = await _e5.next(), _a5 = _f.done, !_a5; _d = true) {
           _c5 = _f.value;
           _d = false;
-          const mcpTool = _c5;
-          mcpTools.push(mcpTool);
-          const mcpToolName = mcpTool.name;
+          const mcpTool2 = _c5;
+          mcpTools.push(mcpTool2);
+          const mcpToolName = mcpTool2.name;
           if (functionMap[mcpToolName]) {
             throw new Error(`Duplicate function name ${mcpToolName} found in MCP tools. Please ensure function names are unique.`);
           }
@@ -134101,8 +134350,8 @@ var LiveMusic = class {
     const url2 = `${websocketBaseUrl}/ws/google.ai.generativelanguage.${apiVersion}.GenerativeService.BidiGenerateMusic?key=${apiKey}`;
     let onopenResolve = () => {
     };
-    const onopenPromise = new Promise((resolve7) => {
-      onopenResolve = resolve7;
+    const onopenPromise = new Promise((resolve8) => {
+      onopenResolve = resolve8;
     });
     const callbacks = params.callbacks;
     const onopenAwaitedCallback = function() {
@@ -134344,8 +134593,8 @@ var Live = class {
     };
     let onopenReject = () => {
     };
-    const onopenPromise = new Promise((resolve7, reject) => {
-      onopenResolve = resolve7;
+    const onopenPromise = new Promise((resolve8, reject) => {
+      onopenResolve = resolve8;
       onopenReject = reject;
     });
     void onopenPromise.catch(() => {
@@ -134363,8 +134612,8 @@ var Live = class {
     };
     let setupCompleteReject = () => {
     };
-    const setupCompletePromise = new Promise((resolve7, reject) => {
-      setupCompleteResolve = resolve7;
+    const setupCompletePromise = new Promise((resolve8, reject) => {
+      setupCompleteResolve = resolve8;
       setupCompleteReject = reject;
     });
     void setupCompletePromise.catch(() => {
@@ -135024,10 +135273,10 @@ function getInitialPromptTokenCount(usage2) {
   return (_a5 = usage2._initialPromptTokenCount) !== null && _a5 !== void 0 ? _a5 : usage2.promptTokenCount;
 }
 function attachInitialPromptTokenCount(usage2, initialPromptTokenCount) {
-  const resolved = initialPromptTokenCount !== null && initialPromptTokenCount !== void 0 ? initialPromptTokenCount : getInitialPromptTokenCount(usage2);
-  if (resolved !== void 0) {
+  const resolved2 = initialPromptTokenCount !== null && initialPromptTokenCount !== void 0 ? initialPromptTokenCount : getInitialPromptTokenCount(usage2);
+  if (resolved2 !== void 0) {
     Object.defineProperty(usage2, "_initialPromptTokenCount", {
-      value: resolved,
+      value: resolved2,
       enumerable: false,
       configurable: true,
       writable: true
@@ -139933,7 +140182,7 @@ var NodeUploader = class {
   async stat(file2) {
     const fileStat = { size: 0, type: void 0 };
     if (typeof file2 === "string") {
-      const originalStat = await fs8.stat(file2);
+      const originalStat = await fs9.stat(file2);
       fileStat.size = originalStat.size;
       fileStat.type = this.inferMimeType(file2);
       return fileStat;
@@ -140081,7 +140330,7 @@ var NodeUploader = class {
     let fileHandle;
     const fileName = path.basename(file2);
     try {
-      fileHandle = await fs8.open(file2, "r");
+      fileHandle = await fs9.open(file2, "r");
       if (!fileHandle) {
         throw new Error(`Failed to open file`);
       }
@@ -140401,19 +140650,19 @@ var VertexGeminiModel = class {
   }
   async complete(request2) {
     const stall = new AbortController();
-    const signal = request2.signal === void 0 ? stall.signal : AbortSignal.any([stall.signal, request2.signal]);
-    const step = (p4) => new Promise((resolve7, reject) => {
-      const timer = setTimeout(() => {
+    const signal2 = request2.signal === void 0 ? stall.signal : AbortSignal.any([stall.signal, request2.signal]);
+    const step = (p4) => new Promise((resolve8, reject) => {
+      const timer2 = setTimeout(() => {
         stall.abort();
         reject(new Error(`vertex: no data for ${this.idleTimeoutMs / 1e3} s`));
       }, this.idleTimeoutMs);
       p4.then(
         (v) => {
-          clearTimeout(timer);
-          resolve7(v);
+          clearTimeout(timer2);
+          resolve8(v);
         },
         (e6) => {
-          clearTimeout(timer);
+          clearTimeout(timer2);
           reject(e6);
         }
       );
@@ -140429,7 +140678,7 @@ var VertexGeminiModel = class {
           systemInstruction: request2.system,
           maxOutputTokens: this.outputLimit(request2.maxTokens),
           thinkingConfig: this.thinkingConfig,
-          abortSignal: signal
+          abortSignal: signal2
         }
       })
     );
@@ -140464,8 +140713,8 @@ var ChatReply = external_exports.object({
 });
 var THINK_END = "</think>";
 function visibleReply(content) {
-  const end2 = content.lastIndexOf(THINK_END);
-  return end2 < 0 ? content : content.slice(end2 + THINK_END.length).trim();
+  const end3 = content.lastIndexOf(THINK_END);
+  return end3 < 0 ? content : content.slice(end3 + THINK_END.length).trim();
 }
 var OllamaModel = class {
   id;
@@ -140798,7 +141047,7 @@ var Gate = class {
       return Promise.resolve();
     }
     if (this.waiting.length >= this.maxQueue) return null;
-    return new Promise((resolve7) => this.waiting.push(resolve7));
+    return new Promise((resolve8) => this.waiting.push(resolve8));
   }
   /** Hands the slot straight to the next waiter, so `active` only drops when nobody waits. */
   leave() {
@@ -140921,9 +141170,9 @@ ${item.text}`
     const byDeadline = deadline !== void 0 && deadline < timeoutAt;
     const waitMs = (byDeadline ? deadline : timeoutAt) - started2;
     const abort = new AbortController();
-    let timer;
+    let timer2;
     const expired = new Promise((_, reject) => {
-      timer = setTimeout(() => {
+      timer2 = setTimeout(() => {
         abort.abort();
         reject(new Error("model call timed out"));
       }, waitMs);
@@ -140958,7 +141207,7 @@ ${item.text}`
       }
       return;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(timer2);
     }
     this.o.log(
       `bot: model call done ${tag2} ms=${this.o.now() - started2} in=${res.usage.inputTokens} out=${res.usage.outputTokens} stop=${res.stopReason}`
@@ -140968,9 +141217,9 @@ ${item.text}`
     await this.reply(item, res.text === "" ? "(empty reply)" : res.text, "done");
   }
   /** A task is answered with a `result`; a message with a `msg` threaded to it. */
-  reply(item, text2, status4) {
+  reply(item, text2, status5) {
     if (item.kind === "task") {
-      return this.o.io.send(item.from, text2, { reply_to: item.id, kind: "result", status: status4 });
+      return this.o.io.send(item.from, text2, { reply_to: item.id, kind: "result", status: status5 });
     }
     return this.o.io.send(item.from, text2, { reply_to: item.id, kind: "msg" });
   }
@@ -141152,8 +141401,8 @@ var GITHUB_RUN_STATES = [
   "completed"
 ];
 var GITHUB_DEPLOYMENT_STATES = ["queued", "pending", "waiting", "in_progress", "success", "failure", "error"];
-function States(names2) {
-  return external_exports.array(external_exports.enum(names2)).min(1, "must name at least one state; leave the key out to post every state").optional();
+function States(names3) {
+  return external_exports.array(external_exports.enum(names3)).min(1, "must name at least one state; leave the key out to post every state").optional();
 }
 var BaseUrl = external_exports.string().superRefine((value3, ctx) => {
   let url2;
@@ -141235,16 +141484,16 @@ function formatDuration(ms) {
   const h6 = Math.floor(m5 / 60);
   return m5 % 60 === 0 ? `${h6}h` : `${h6}h ${m5 % 60}m`;
 }
-function jobList(names2, what) {
-  const unique = [...new Set(names2)];
+function jobList(names3, what) {
+  const unique = [...new Set(names3)];
   const shown3 = unique.slice(0, 5).join(", ");
   const more = unique.length > 5 ? ` and ${unique.length - 5} more` : "";
   const noun = unique.length === 1 ? "job" : "jobs";
   return `${unique.length} ${noun} ${what}: ${shown3}${more}`;
 }
-function between(start3, end2) {
+function between(start3, end3) {
   const a5 = Date.parse(start3 ?? "");
-  const b6 = Date.parse(end2 ?? "");
+  const b6 = Date.parse(end3 ?? "");
   return Number.isNaN(a5) || Number.isNaN(b6) ? void 0 : b6 - a5;
 }
 function refAllowed(ref2, refs) {
@@ -141259,22 +141508,22 @@ var CiHttpError = class extends Error {
   status;
   /** How long the server asked us to wait, when it said. */
   retryAfterMs;
-  constructor(message4, status4, retryAfterMs) {
+  constructor(message4, status5, retryAfterMs) {
     super(message4);
     this.name = "CiHttpError";
-    this.status = status4;
+    this.status = status5;
     this.retryAfterMs = retryAfterMs;
   }
 };
-function header(res, ...names2) {
-  for (const name of names2) {
+function header(res, ...names3) {
+  for (const name of names3) {
     const value3 = res.headers.get(name);
     if (value3 !== null && value3 !== "") return value3;
   }
   return void 0;
 }
-function numberHeader(res, ...names2) {
-  const value3 = header(res, ...names2);
+function numberHeader(res, ...names3) {
+  const value3 = header(res, ...names3);
   if (value3 === void 0) return void 0;
   const n3 = Number(value3);
   return Number.isFinite(n3) ? n3 : void 0;
@@ -141510,8 +141759,8 @@ var TERMINAL3 = /* @__PURE__ */ new Set(["success", "failed", "canceled", "skipp
 var CHILD_REPORT = /* @__PURE__ */ new Set(["failed", "canceled", "manual"]);
 var REPOLL_MS = 24 * 36e5;
 var OVERLAP_MS = 6e4;
-function gitlabPhase(status4) {
-  switch (status4) {
+function gitlabPhase(status5) {
+  switch (status5) {
     case "waiting_for_resource":
     case "preparing":
     case "pending":
@@ -141520,7 +141769,7 @@ function gitlabPhase(status4) {
     case "canceling":
       return "canceled";
     default:
-      return status4;
+      return status5;
   }
 }
 var GitLabWatcher = class {
@@ -141637,9 +141886,9 @@ var GitLabWatcher = class {
   /** `(2 jobs failed: test, lint)` for a pipeline's failed or manual jobs, or nothing when none. */
   async jobs(api, pipeline2, scope) {
     const url2 = `${api}/pipelines/${pipeline2}/jobs?scope=${scope}&per_page=100`;
-    const names2 = parseBody2(external_exports.array(Job), await this.http.getJson(url2), url2).map((j5) => j5.name);
-    if (names2.length === 0) return [];
-    return [`(${jobList(names2, scope === "failed" ? "failed" : "waiting to be played")})`];
+    const names3 = parseBody2(external_exports.array(Job), await this.http.getJson(url2), url2).map((j5) => j5.name);
+    if (names3.length === 0) return [];
+    return [`(${jobList(names3, scope === "failed" ? "failed" : "waiting to be played")})`];
   }
   /** The phase plus whatever explains it: duration, failed jobs, manual jobs, downstream trouble. */
   async describe(p4, children) {
@@ -141770,8 +142019,8 @@ var GitHubWatcher = class {
   }
   async runs() {
     const st = this.ctx.state;
-    const { workflow_runs: runs2 } = await this.get(Runs, "/actions/runs?per_page=50");
-    for (const r6 of runs2) {
+    const { workflow_runs: runs3 } = await this.get(Runs, "/actions/runs?per_page=50");
+    for (const r6 of runs3) {
       const branch = r6.head_branch ?? "";
       if (!refAllowed(branch, this.source.refs) || tooOld(this.ctx, r6.updated_at)) continue;
       const key3 = String(r6.id);
@@ -141820,12 +142069,12 @@ var GitHubWatcher = class {
         st.deployments[key3] = { phase: "inactive", touched: this.ctx.now() };
         continue;
       }
-      const [status4] = await this.get(external_exports.array(Status2), `/deployments/${d6.id}/statuses?per_page=1`);
-      const phase = status4?.state ?? "created";
+      const [status5] = await this.get(external_exports.array(Status2), `/deployments/${d6.id}/statuses?per_page=1`);
+      const phase = status5?.state ?? "created";
       if (known?.phase === phase) continue;
       const shown3 = phase !== "inactive" && stateAllowed(phase, this.source.deploymentStates);
-      if (mode === "announce" && status4 !== void 0 && shown3) {
-        const url2 = status4.log_url || `https://github.com/${this.source.owner}/${this.source.repo}/deployments`;
+      if (mode === "announce" && status5 !== void 0 && shown3) {
+        const url2 = status5.log_url || `https://github.com/${this.source.owner}/${this.source.repo}/deployments`;
         const sha = d6.sha.slice(0, 7);
         await this.ctx.post(`${this.name} deploy ${d6.environment} ${d6.ref} ${sha} ${WORDS2[phase] ?? phase} ${url2}`);
       }
@@ -141839,8 +142088,8 @@ import { setTimeout as delay2 } from "node:timers/promises";
 var REQUEST_TIMEOUT_MS2 = 2e4;
 var MAX_BACKOFF_MS = 15 * 6e4;
 var MAX_WAIT_MS = 60 * 6e4;
-async function defaultSleep(ms, signal) {
-  await delay2(ms, void 0, { signal }).catch(() => void 0);
+async function defaultSleep(ms, signal2) {
+  await delay2(ms, void 0, { signal: signal2 }).catch(() => void 0);
 }
 function redactor2(secrets) {
   const live = secrets.filter((s3) => s3 !== "");
@@ -141877,7 +142126,7 @@ async function runCi(config2, io, deps = {}) {
   const sleep4 = deps.sleep ?? defaultSleep;
   const random = deps.random ?? Math.random;
   const env4 = deps.env ?? process.env;
-  const signal = deps.signal ?? new AbortController().signal;
+  const signal2 = deps.signal ?? new AbortController().signal;
   const intervalMs = config2.intervalSeconds * 1e3;
   const tokens = config2.sources.map((s3) => env4[s3.tokenEnv] || void 0);
   const redact = redactor2(tokens.filter((t2) => t2 !== void 0));
@@ -141890,7 +142139,7 @@ async function runCi(config2, io, deps = {}) {
       headers: authHeaders(source2, token),
       timeoutMs: deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS2,
       now,
-      signal,
+      signal: signal2,
       etag: source2.type === "github"
     });
     const ctx = {
@@ -141908,14 +142157,14 @@ async function runCi(config2, io, deps = {}) {
   });
   const loop = async (w) => {
     let failures = 0;
-    while (!signal.aborted) {
+    while (!signal2.aborted) {
       let wait2 = intervalMs;
       try {
         await w.poll();
         failures = 0;
         wait2 = pace(intervalMs, w.http.rate, now());
       } catch (err) {
-        if (!signal.aborted) {
+        if (!signal2.aborted) {
           failures += 1;
           const retryAfter = err instanceof CiHttpError ? err.retryAfterMs : void 0;
           wait2 = backoff(intervalMs, failures, retryAfter, random);
@@ -141927,21 +142176,21 @@ async function runCi(config2, io, deps = {}) {
       } catch (err) {
         log3(`ci: cannot save state: ${message2(err)}`);
       }
-      await sleep4(wait2, signal);
+      await sleep4(wait2, signal2);
     }
   };
   await Promise.all(watchers.map(loop));
 }
 
 // src/cli.ts
-import { promises as fs25 } from "node:fs";
-import { basename as basename10, join as pathJoin, resolve as pathResolve } from "node:path";
+import { promises as fs28 } from "node:fs";
+import { basename as basename11, join as pathJoin, resolve as pathResolve } from "node:path";
 
 // src/admin.ts
 import { rm as rm2 } from "node:fs/promises";
 
 // src/home.ts
-import { promises as fs9 } from "node:fs";
+import { promises as fs10 } from "node:fs";
 import { join as join21 } from "node:path";
 
 // src/vault.ts
@@ -141977,9 +142226,9 @@ function aeadOpen(key3, nonce, aad, sealed) {
   }
 }
 var scryptAsync = promisify2(scrypt);
-async function derive(passphrase, kdf) {
+async function derive(passphrase2, kdf) {
   const opts = { N: kdf.N, r: kdf.r, p: kdf.p, maxmem: 256 * kdf.N * kdf.r + 1024 * 1024 };
-  return new Uint8Array(await scryptAsync(passphrase.normalize("NFC"), b64u.decode(kdf.salt), 32, opts));
+  return new Uint8Array(await scryptAsync(passphrase2.normalize("NFC"), b64u.decode(kdf.salt), 32, opts));
 }
 function fileAad(file2) {
   return concat2(utf8(FILE_LABEL), canonBytes({ v: file2.v, id: file2.id, name: file2.name, signPub: file2.signPub, boxPub: file2.boxPub, kdf: file2.kdf }));
@@ -141988,7 +142237,7 @@ async function sealKeyFile(o3) {
   const kdf = { alg: "scrypt", ...o3.kdf ?? DEFAULT_KDF, salt: b64u.encode(randomBytes2(16)) };
   const pub = { v: 2, id: deviceIdFromSignPub(o3.keys.signPub), name: o3.name, signPub: b64u.encode(o3.keys.signPub), boxPub: b64u.encode(o3.keys.boxPub), kdf };
   const key3 = await derive(o3.passphrase, kdf);
-  const secrets = canonBytes({ signSec: b64u.encode(o3.keys.signSec), boxSec: b64u.encode(o3.keys.boxSec), data: b64u.encode(o3.data ?? randomBytes2(32)) });
+  const secrets = canonBytes({ signSec: b64u.encode(o3.keys.signSec), boxSec: b64u.encode(o3.keys.boxSec), data: b64u.encode(o3.data ?? randomBytes2(32)), ...o3.approve === void 0 ? {} : { approve: o3.approve } });
   const { nonce, sealed } = aeadSeal(key3, fileAad(pub), secrets);
   key3.fill(0);
   secrets.fill(0);
@@ -142004,8 +142253,8 @@ function parseSealedKeyFile(raw) {
   if (deviceIdFromSignPub(b64u.decode(file2.signPub)) !== file2.id) throw new TypeError("the encrypted key file's id does not match its signing key");
   return { v: 2, id: file2.id, name: file2.name, signPub: file2.signPub, boxPub: file2.boxPub, kdf: { alg: "scrypt", N: kdf.N, r: kdf.r, p: kdf.p, salt: kdf.salt }, nonce: file2.nonce, sealed: file2.sealed };
 }
-async function openKeyFile(file2, passphrase) {
-  const key3 = await derive(passphrase, file2.kdf);
+async function openKeyFile(file2, passphrase2) {
+  const key3 = await derive(passphrase2, file2.kdf);
   const bytes3 = aeadOpen(key3, b64u.decode(file2.nonce), fileAad(file2), b64u.decode(file2.sealed));
   key3.fill(0);
   if (bytes3 === void 0) throw new BadPassphrase();
@@ -142018,7 +142267,10 @@ async function openKeyFile(file2, passphrase) {
   signSec.fill(0);
   boxSec.fill(0);
   if (b64u.encode(keys.signPub) !== file2.signPub || b64u.encode(keys.boxPub) !== file2.boxPub) throw new TypeError("the encrypted key file's public keys do not match its secrets");
-  return { keys, data: decode3("data") };
+  return { keys, data: decode3("data"), ...secrets.approve === void 0 ? {} : { approve: secrets.approve } };
+}
+function wipe(u) {
+  for (const b6 of [u.keys.signSec, u.keys.boxSec, u.data]) b6.fill(0);
 }
 function prekeyAad(prekey) {
   return concat2(utf8(PREKEY_LABEL), canonBytes(prekey));
@@ -142043,7 +142295,7 @@ async function deviceDirs(base2) {
   const candidates = [base2, ...(await listDir(join21(base2, "profiles"))).sort().map((p4) => join21(base2, "profiles", p4))];
   const found2 = [];
   for (const dir of candidates) {
-    if (await fs9.lstat(join21(dir, "device.json")).then(() => true, () => false)) found2.push(dir);
+    if (await fs10.lstat(join21(dir, "device.json")).then(() => true, () => false)) found2.push(dir);
   }
   return found2;
 }
@@ -142070,7 +142322,7 @@ var Home = class {
   async readKeyFile() {
     let facts;
     try {
-      facts = await fs9.lstat(this.devicePath);
+      facts = await fs10.lstat(this.devicePath);
     } catch (error64) {
       if (error64.code === "ENOENT") return void 0;
       throw error64;
@@ -142148,16 +142400,16 @@ var Home = class {
   async rootProblem() {
     let mode;
     try {
-      mode = (await fs9.stat(this.root)).mode;
+      mode = (await fs10.stat(this.root)).mode;
     } catch (error64) {
       return error64.code === "ENOENT" ? null : `cannot be read: ${error64.message}`;
     }
     return dirProblem2(mode, this.env.platform);
   }
   async meshIds() {
-    const names2 = await listDir(join21(this.root, "meshes"));
+    const names3 = await listDir(join21(this.root, "meshes"));
     const ids = [];
-    for (const name of names2.sort()) {
+    for (const name of names3.sort()) {
       if (await readJson(join21(this.root, "meshes", name, "mesh.json")) !== void 0) ids.push(name);
     }
     return ids;
@@ -142509,16 +142761,16 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
     const members2 = peers2.filter((p4) => p4.address !== self2 && (room ? p4.rooms.includes(target) : p4.address === target));
     const byDevice = /* @__PURE__ */ new Map();
     for (const p4 of members2) byDevice.set(deviceOf2(p4.address), [...byDevice.get(deviceOf2(p4.address)) ?? [], sanitizeForDisplay(p4.address)]);
-    for (const [device, names2] of byDevice) {
-      const who = room ? `${target}: ${names2.join(", ")}` : names2.join(", ");
+    for (const [device, names3] of byDevice) {
+      const who = room ? `${target}: ${names3.join(", ")}` : names3.join(", ");
       if (device === here) {
         if (!selfRelayed) {
           certain = true;
-          lines.push(`  ${who} (this device) hold${names2.length === 1 ? "s" : ""} them. Here, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+          lines.push(`  ${who} (this device) hold${names3.length === 1 ? "s" : ""} them. Here, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
         }
       } else {
         const there = sanitizeForDisplay(device);
-        lines.push(`  ${who} hold${names2.length === 1 ? "s" : ""} them unless ${there} trusts ${sanitizeForDisplay(here)} with --relayed, which this device cannot see. If ${there} does not yet, on ${there}, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
+        lines.push(`  ${who} hold${names3.length === 1 ? "s" : ""} them unless ${there} trusts ${sanitizeForDisplay(here)} with --relayed, which this device cannot see. If ${there} does not yet, on ${there}, run: wim devices trust ${sanitizeForDisplay(here)} --relayed`);
       }
     }
   }
@@ -142531,7 +142783,7 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
 }
 
 // src/events.ts
-import { constants as constants3, promises as fs11 } from "node:fs";
+import { constants as constants3, promises as fs12 } from "node:fs";
 import { createInterface } from "node:readline";
 import { isAbsolute as isAbsolute5, join as join23 } from "node:path";
 
@@ -142659,7 +142911,7 @@ function infoUrl(relay) {
   return `${relay.replace(/^ws/, "http")}/v1/info`;
 }
 function pinnedFetcher(pin, connect3 = tls2.connect) {
-  return (url2, init3) => new Promise((resolve7, reject) => {
+  return (url2, init3) => new Promise((resolve8, reject) => {
     const target = urlToHttpOptions(new URL(url2));
     const servername = isIP5(target.hostname) === 0 ? target.hostname : "";
     const options = { ...target, servername, headers: init3.headers, signal: init3.signal, createConnection: pinnedConnect(pin, connect3) };
@@ -142676,7 +142928,7 @@ function pinnedFetcher(pin, connect3 = tls2.connect) {
             res.destroy();
           }
         });
-        res.on("close", () => resolve7({ status: res.statusCode, text: async () => Buffer.concat(chunks).toString("utf8") }));
+        res.on("close", () => resolve8({ status: res.statusCode, text: async () => Buffer.concat(chunks).toString("utf8") }));
       }
     );
     req.on("error", reject);
@@ -142718,7 +142970,7 @@ function describeInfo(info2) {
 
 // src/secretout.ts
 import { timingSafeEqual as timingSafeEqual5 } from "node:crypto";
-import { promises as fs10 } from "node:fs";
+import { promises as fs11 } from "node:fs";
 import { createConnection as createConnection2, createServer as createServer3 } from "node:net";
 var AGENT_ENV_VARS = [
   "CLAUDECODE",
@@ -142794,10 +143046,10 @@ function ignore2() {
 }
 var absent = () => void 0;
 async function removeOwnProof(path2, proof) {
-  if (await fs10.readFile(path2, "utf8").catch(absent) === proof) await fs10.rm(path2, { force: true });
+  if (await fs11.readFile(path2, "utf8").catch(absent) === proof) await fs11.rm(path2, { force: true });
 }
 async function holdForShow(paths, code2, o3) {
-  if (o3.platform !== "win32") await fs10.rm(paths.socket, { force: true });
+  if (o3.platform !== "win32") await fs11.rm(paths.socket, { force: true });
   const proof = b64u.encode(randomBytes2(32));
   const expected = sha2562(utf8(proof));
   const sockets = /* @__PURE__ */ new Set();
@@ -142810,39 +143062,39 @@ async function holdForShow(paths, code2, o3) {
     let line = "";
     socket.on("data", (d6) => {
       line += d6;
-      const end2 = line.indexOf("\n");
-      if (end2 === -1) {
+      const end3 = line.indexOf("\n");
+      if (end3 === -1) {
         if (line.length > PROOF_MAX) socket.destroy();
         return;
       }
-      if (timingSafeEqual5(sha2562(utf8(line.slice(0, end2))), expected)) server.emit("proved", socket);
+      if (timingSafeEqual5(sha2562(utf8(line.slice(0, end3))), expected)) server.emit("proved", socket);
       else socket.destroy();
     });
   });
-  await new Promise((resolve7, reject) => {
+  await new Promise((resolve8, reject) => {
     server.on("error", reject);
-    server.listen(paths.socket, resolve7);
+    server.listen(paths.socket, resolve8);
   });
   const partial2 = `${paths.proof}.${b64u.encode(randomBytes2(6))}.tmp`;
   try {
-    await fs10.rm(paths.proof, { force: true });
-    await fs10.writeFile(partial2, proof, { mode: 384, flag: "wx" });
-    await fs10.rename(partial2, paths.proof);
+    await fs11.rm(paths.proof, { force: true });
+    await fs11.writeFile(partial2, proof, { mode: 384, flag: "wx" });
+    await fs11.rename(partial2, paths.proof);
   } catch (error64) {
     await new Promise((r6) => server.close(r6));
-    await fs10.rm(partial2, { force: true }).catch(() => void 0);
+    await fs11.rm(partial2, { force: true }).catch(() => void 0);
     throw error64;
   }
-  return new Promise((resolve7) => {
-    const timer = setTimeout(() => finish(false), o3.ms);
+  return new Promise((resolve8) => {
+    const timer2 = setTimeout(() => finish(false), o3.ms);
     const onAbort = () => finish(false);
     function finish(handed) {
-      clearTimeout(timer);
+      clearTimeout(timer2);
       o3.signal.removeEventListener("abort", onAbort);
       server.removeAllListeners("proved");
       const closed = new Promise((r6) => server.close(r6));
       for (const s3 of sockets) s3.destroy();
-      void Promise.all([closed, removeOwnProof(paths.proof, proof)]).then(() => resolve7(handed));
+      void Promise.all([closed, removeOwnProof(paths.proof, proof)]).then(() => resolve8(handed));
     }
     server.once("proved", (socket) => {
       sockets.delete(socket);
@@ -142857,15 +143109,15 @@ async function holdForShow(paths, code2, o3) {
 }
 async function fetchHeldCode(paths) {
   const none = `no ${paths.what} is waiting (it is offered for at most ${SHOW_WINDOW_MINUTES} minutes after it is made)`;
-  const proof = await fs10.readFile(paths.proof, "utf8").catch(absent);
+  const proof = await fs11.readFile(paths.proof, "utf8").catch(absent);
   if (proof === void 0 || proof.length < PROOF_LEN) throw new Error(none);
-  return new Promise((resolve7, reject) => {
+  return new Promise((resolve8, reject) => {
     let text2 = "";
     const socket = createConnection2(paths.socket);
     socket.setEncoding("utf8");
     socket.on("data", (d6) => text2 += d6);
     socket.once("error", () => reject(new Error(none)));
-    socket.once("end", () => text2.trim() === "" ? reject(new Error(`no ${paths.what} is waiting`)) : resolve7(text2.trim()));
+    socket.once("end", () => text2.trim() === "" ? reject(new Error(`no ${paths.what} is waiting`)) : resolve8(text2.trim()));
     socket.write(`${proof}
 `);
   });
@@ -143306,10 +143558,10 @@ function sessionToForget(rows, address, self2) {
 }
 function deviceToForget(rows, name, roster, self2) {
   if (name === self2) throw new ClientError(`${sanitizeForDisplay(name)} is this device; it cannot forget itself`, "self");
-  const mine = rows.filter((p4) => deviceOf3(p4.address) === name);
+  const mine3 = rows.filter((p4) => deviceOf3(p4.address) === name);
   const inRoster = roster.includes(name);
-  if (!inRoster && mine.length === 0) throw new ClientError(`no device named ${sanitizeForDisplay(name)} in the roster or among the listed sessions`, "not_found");
-  return { offline: mine.filter((p4) => p4.status === "offline"), online: mine.filter((p4) => p4.status !== "offline").map((p4) => p4.address).sort(), inRoster };
+  if (!inRoster && mine3.length === 0) throw new ClientError(`no device named ${sanitizeForDisplay(name)} in the roster or among the listed sessions`, "not_found");
+  return { offline: mine3.filter((p4) => p4.status === "offline"), online: mine3.filter((p4) => p4.status !== "offline").map((p4) => p4.address).sort(), inRoster };
 }
 var FORGET_IS_LOCAL = "This device only: nothing is revoked, and the relay, the roster and other devices see no change.";
 function sessionForgotLines(address) {
@@ -143485,8 +143737,8 @@ function heldRow(h6, session, rules) {
   };
 }
 function pausedFromHold(row2) {
-  const pause2 = row2["pause"];
-  return { peer: row2["from"], session: row2["session"], at: row2["at"], ...pause2 === void 0 ? {} : { reason: pause2.rule, until: pause2.until, auto: pause2.auto } };
+  const pause3 = row2["pause"];
+  return { peer: row2["from"], session: row2["session"], at: row2["at"], ...pause3 === void 0 ? {} : { reason: pause3.rule, until: pause3.until, auto: pause3.auto } };
 }
 var pauseKey = (b6) => `${b6["session"]} ${b6["peer"]}`;
 function personOnly2(agent, what) {
@@ -143610,11 +143862,11 @@ async function runEvents(d6) {
     }
   }
   async function decideOne2(id3, verdict, decision) {
-    const mine = await s3.held.get(id3) !== void 0;
-    if (mine && verdict === "approve" && decision === void 0 && (await listAllHeld(d6.mesh, d6.env)).some((r6) => r6.id === id3 && needsItsSession(r6))) throw new SetupError(ASSIGNMENT_WHERE(id3));
-    if (mine) await s3.decide(id3, verdict, decision);
+    const mine3 = await s3.held.get(id3) !== void 0;
+    if (mine3 && verdict === "approve" && decision === void 0 && (await listAllHeld(d6.mesh, d6.env)).some((r6) => r6.id === id3 && needsItsSession(r6))) throw new SetupError(ASSIGNMENT_WHERE(id3));
+    if (mine3) await s3.decide(id3, verdict, decision);
     const others = await decideHeld(d6.mesh, id3, verdict, d6.env, d6.now, s3.sid, decision);
-    return mine || others > 0;
+    return mine3 || others > 0;
   }
   async function decideSet2(ask3, held3, ids, verdict, code2) {
     if (!ids.includes(held3) || !ids.every(isUlid)) throw new RequestError("input", "set must be the held ids shown, held among them");
@@ -143733,19 +143985,19 @@ async function runEvents(d6) {
   async function readLines(handle2, start3, size, sid) {
     const buf2 = Buffer.alloc(Math.min(size - start3, FOLLOW_READ_MAX));
     const { bytesRead } = await handle2.read(buf2, 0, buf2.length, start3);
-    const end2 = buf2.subarray(0, bytesRead).lastIndexOf(10) + 1;
-    if (end2 === 0) {
+    const end3 = buf2.subarray(0, bytesRead).lastIndexOf(10) + 1;
+    if (end3 === 0) {
       return bytesRead === FOLLOW_READ_MAX ? start3 + bytesRead : start3;
     }
     const address = await addressOf(sid);
-    for (const line of buf2.subarray(0, end2).toString("utf8").split("\n")) {
+    for (const line of buf2.subarray(0, end3).toString("utf8").split("\n")) {
       const entry = parseEntry(line);
       if (entry !== void 0) emit("message", messageRow(entry, address));
     }
-    return start3 + end2;
+    return start3 + end3;
   }
   async function drainRotated(files, was, sid) {
-    for (const name of await fs11.readdir(files.dir)) {
+    for (const name of await fs12.readdir(files.dir)) {
       if (!/^history-[0-9A-Z]{26}\.jsonl$/.test(name)) continue;
       const handle2 = await openHistory(join23(files.dir, name));
       if (handle2 === void 0) continue;
@@ -144078,37 +144330,37 @@ async function runEvents(d6) {
   let queue = Promise.resolve();
   const inflight = /* @__PURE__ */ new Set();
   const turn = () => {
-    let end2;
-    const ended4 = new Promise((resolve7) => end2 = resolve7);
-    const mine = queue.then(() => end2);
+    let end3;
+    const ended4 = new Promise((resolve8) => end3 = resolve8);
+    const mine3 = queue.then(() => end3);
     queue = queue.then(() => ended4);
-    return mine;
+    return mine3;
   };
   const lines = createInterface({ input: d6.input });
   lines.on("line", (line) => {
     if (line.trim() === "") return;
     const job = turn().then(async (first) => {
-      let end2 = first;
+      let end3 = first;
       const ask3 = async (fn) => {
-        end2();
+        end3();
         try {
           return await fn();
         } finally {
-          end2 = await turn();
+          end3 = await turn();
         }
       };
       try {
         await handle(line, ask3);
       } finally {
-        end2();
+        end3();
       }
     });
     inflight.add(job);
     void job.then(() => inflight.delete(job));
   });
-  const ended3 = new Promise((resolve7) => lines.once("close", resolve7));
-  const aborted3 = new Promise((resolve7) => d6.signal.aborted ? resolve7() : d6.signal.addEventListener("abort", () => resolve7(), { once: true }));
-  await Promise.race([ended3, aborted3]);
+  const ended3 = new Promise((resolve8) => lines.once("close", resolve8));
+  const aborted4 = new Promise((resolve8) => d6.signal.aborted ? resolve8() : d6.signal.addEventListener("abort", () => resolve8(), { once: true }));
+  await Promise.race([ended3, aborted4]);
   stopping.abort();
   clearInterval(tick);
   clearInterval(leaseTick);
@@ -144131,7 +144383,7 @@ async function runSetupEvents(d6) {
   let holding;
   let afterResponse;
   let finish;
-  const joined = new Promise((resolve7) => finish = resolve7);
+  const joined = new Promise((resolve8) => finish = resolve8);
   async function create2(a5) {
     personOnly2(d6.agent, "creating a mesh");
     if (joining || creating) throw new RequestError("busy", joining ? "a join is already waiting for an admin" : "a mesh is already being created on this device");
@@ -144159,12 +144411,12 @@ async function runSetupEvents(d6) {
         finish();
         return result;
       }
-      return await new Promise((resolve7, reject) => {
+      return await new Promise((resolve8, reject) => {
         holding = holdForShow(showPaths(d6.home.root, d6.platform), code2, {
           ms: d6.recoveryMs ?? LIMITS.recoveryShowWindowMs,
           signal: d6.signal,
           platform: d6.platform,
-          onListening: () => resolve7(result)
+          onListening: () => resolve8(result)
         }).then(
           (handed) => {
             emit("created", { mesh: result.mesh, recovery: handed ? "shown" : "not_collected" });
@@ -144181,7 +144433,7 @@ async function runSetupEvents(d6) {
       throw error64;
     }
   }
-  async function join36(a5) {
+  async function join38(a5) {
     personOnly2(d6.agent, "joining a mesh");
     if (joining || creating) throw new RequestError("busy", joining ? "a join is already waiting for an admin" : "a mesh is being created on this device");
     joining = true;
@@ -144195,7 +144447,7 @@ async function runSetupEvents(d6) {
         throw new RequestError("input", "not an invite code (wim1_... or wim2-...)");
       }
       const device = await d6.home.loadDevice() ?? await d6.home.createDevice(a5.name ?? d6.defaultName);
-      return await new Promise((resolve7, reject) => {
+      return await new Promise((resolve8, reject) => {
         let answered2 = false;
         joinMesh({
           home: d6.home,
@@ -144205,20 +144457,20 @@ async function runSetupEvents(d6) {
           now: d6.now,
           showSas: (sas) => {
             answered2 = true;
-            resolve7({ device: { name: device.name, id: device.id }, code: sas });
+            resolve8({ device: { name: device.name, id: device.id }, code: sas });
           }
         }).then(
           async (done) => {
             const map4 = await addersOf(new MeshFiles(d6.home.meshDir(done.mesh), d6.home.env), done.roster);
-            const { admitter, approver } = joinApproval(map4, device.id, done.issuer);
+            const { admitter, approver: approver2 } = joinApproval(map4, device.id, done.issuer);
             const others = done.roster.devices.filter((x2) => x2.id !== device.id && !isRecoveryName(x2.name)).map((x2) => {
               const adder = map4.get(x2.id);
               return { name: x2.name, id: x2.id, ...adder === void 0 ? {} : { added_by: adder.name, added_by_id: adder.id } };
             });
             emit("joined", {
               mesh: `${done.mesh.slice(0, 4)}\u2026`,
-              ...approver === void 0 ? {} : { admitted_by: { name: approver.name, id: approver.id } },
-              ...admitter === void 0 || approver !== void 0 ? {} : { admitted_other: { name: admitter.name, id: admitter.id, reason: done.issuer === void 0 ? "no_issuer" : "not_issuer" } },
+              ...approver2 === void 0 ? {} : { admitted_by: { name: approver2.name, id: approver2.id } },
+              ...admitter === void 0 || approver2 !== void 0 ? {} : { admitted_other: { name: admitter.name, id: admitter.id, reason: done.issuer === void 0 ? "no_issuer" : "not_issuer" } },
               devices: others
             });
             finish();
@@ -144252,7 +144504,7 @@ async function runSetupEvents(d6) {
       if (op2 !== "join" && op2 !== "create") throw new RequestError("setup", "this device is in no mesh yet: create or join one first");
       const args = (op2 === "join" ? SetupArgs : CreateArgs).safeParse(req.data.args ?? {});
       if (!args.success) throw new RequestError("input", args.error.issues.map((i6) => `${i6.path.join(".")}: ${i6.message}`).join("; "));
-      const answer = op2 === "join" ? join36(args.data) : making = create2(args.data);
+      const answer = op2 === "join" ? join38(args.data) : making = create2(args.data);
       emit("response", { id: id3, ok: true, result: await answer });
     } catch (error64) {
       const code2 = error64 instanceof RequestError ? error64.code : "error";
@@ -144266,9 +144518,9 @@ async function runSetupEvents(d6) {
     if (line.trim() === "") return;
     queue = queue.then(() => handle(line));
   });
-  const ended3 = new Promise((resolve7) => lines.once("close", resolve7));
-  const aborted3 = new Promise((resolve7) => d6.signal.aborted ? resolve7() : d6.signal.addEventListener("abort", () => resolve7(), { once: true }));
-  await Promise.race([ended3, aborted3, joined]);
+  const ended3 = new Promise((resolve8) => lines.once("close", resolve8));
+  const aborted4 = new Promise((resolve8) => d6.signal.aborted ? resolve8() : d6.signal.addEventListener("abort", () => resolve8(), { once: true }));
+  await Promise.race([ended3, aborted4, joined]);
   lines.close();
   await making?.catch(() => void 0);
   await holding;
@@ -144338,8 +144590,8 @@ function getLiteralValue(schema) {
 }
 
 // ../../node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/interfaces.js
-function isTerminal2(status4) {
-  return status4 === "completed" || status4 === "failed" || status4 === "cancelled";
+function isTerminal2(status5) {
+  return status5 === "completed" || status5 === "failed" || status5 === "cancelled";
 }
 
 // ../../node_modules/zod-to-json-schema/dist/esm/parsers/string.js
@@ -144888,7 +145140,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve7) => setTimeout(resolve7, pollInterval));
+        await new Promise((resolve8) => setTimeout(resolve8, pollInterval));
         options?.signal?.throwIfAborted();
       }
     } catch (error64) {
@@ -144905,7 +145157,7 @@ var Protocol = class {
    */
   request(request2, resultSchema, options) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
-    return new Promise((resolve7, reject) => {
+    return new Promise((resolve8, reject) => {
       const earlyReject = (error64) => {
         reject(error64);
       };
@@ -144983,7 +145235,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve7(parseResult.data);
+            resolve8(parseResult.data);
           }
         } catch (error64) {
           reject(error64);
@@ -145236,7 +145488,7 @@ var Protocol = class {
    * @param sessionId Session of the request that waits, passed to the task store
    * @returns Promise that resolves when an update occurs or rejects if aborted
    */
-  async _waitForTaskUpdate(taskId, signal, sessionId) {
+  async _waitForTaskUpdate(taskId, signal2, sessionId) {
     let interval = this._options?.defaultTaskPollInterval ?? 1e3;
     try {
       const task = await this._taskStore?.getTask(taskId, sessionId);
@@ -145245,13 +145497,13 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve7, reject) => {
-      if (signal.aborted) {
+    return new Promise((resolve8, reject) => {
+      if (signal2.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve7, interval);
-      signal.addEventListener("abort", () => {
+      const timeoutId = setTimeout(resolve8, interval);
+      signal2.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
       }, { once: true });
@@ -145279,8 +145531,8 @@ var Protocol = class {
         }
         return task;
       },
-      storeTaskResult: async (taskId, status4, result) => {
-        await taskStore.storeTaskResult(taskId, status4, result, sessionId);
+      storeTaskResult: async (taskId, status5, result) => {
+        await taskStore.storeTaskResult(taskId, status5, result, sessionId);
         const task = await taskStore.getTask(taskId, sessionId);
         if (task) {
           const notification = TaskStatusNotificationSchema.parse({
@@ -145296,15 +145548,15 @@ var Protocol = class {
       getTaskResult: (taskId) => {
         return taskStore.getTaskResult(taskId, sessionId);
       },
-      updateTaskStatus: async (taskId, status4, statusMessage) => {
+      updateTaskStatus: async (taskId, status5, statusMessage) => {
         const task = await taskStore.getTask(taskId, sessionId);
         if (!task) {
           throw new McpError(ErrorCode.InvalidParams, `Task "${taskId}" not found - it may have been cleaned up`);
         }
         if (isTerminal2(task.status)) {
-          throw new McpError(ErrorCode.InvalidParams, `Cannot update task "${taskId}" from terminal status "${task.status}" to "${status4}". Terminal states (completed, failed, cancelled) cannot transition to other states.`);
+          throw new McpError(ErrorCode.InvalidParams, `Cannot update task "${taskId}" from terminal status "${task.status}" to "${status5}". Terminal states (completed, failed, cancelled) cannot transition to other states.`);
         }
-        await taskStore.updateTaskStatus(taskId, status4, statusMessage, sessionId);
+        await taskStore.updateTaskStatus(taskId, status5, statusMessage, sessionId);
         const updatedTask = await taskStore.getTask(taskId, sessionId);
         if (updatedTask) {
           const notification = TaskStatusNotificationSchema.parse({
@@ -146031,11 +146283,11 @@ var Server = class extends Protocol {
 };
 
 // src/mcp.ts
-import { join as join25 } from "node:path";
+import { join as join26 } from "node:path";
 
 // src/ancestry.ts
 import { execFile } from "node:child_process";
-import { promises as fs12 } from "node:fs";
+import { promises as fs13 } from "node:fs";
 var POINTER_LEVELS = 8;
 function procStat(text2) {
   const close2 = text2.lastIndexOf(")");
@@ -146079,9 +146331,9 @@ function realAncestryDeps(platform2) {
     platform: platform2,
     pid: process.pid,
     ppid: process.ppid,
-    readFile: (path2) => fs12.readFile(path2, "utf8"),
-    execFile: (file2, args, env4) => new Promise((resolve7, reject) => {
-      execFile(file2, [...args], { env: env4, timeout: 3e3, maxBuffer: 8 << 20, windowsHide: true }, (error64, stdout) => error64 === null ? resolve7(stdout) : reject(error64));
+    readFile: (path2) => fs13.readFile(path2, "utf8"),
+    execFile: (file2, args, env4) => new Promise((resolve8, reject) => {
+      execFile(file2, [...args], { env: env4, timeout: 3e3, maxBuffer: 8 << 20, windowsHide: true }, (error64, stdout) => error64 === null ? resolve8(stdout) : reject(error64));
     })
   };
 }
@@ -146111,11 +146363,11 @@ async function processFacts(d6, pid) {
   }
   if (d6.platform !== "darwin") return void 0;
   const ps = async (...flags) => (await d6.execFile("/bin/ps", [...flags, "-ww", "-o", "command=", "-p", String(pid)], { LC_ALL: "C" }).catch(() => "")).replace(/\n$/, "");
-  const words = (text2) => text2.split(/\s+/).filter((w) => w !== "");
+  const words2 = (text2) => text2.split(/\s+/).filter((w) => w !== "");
   const [line, all] = await Promise.all([ps(), ps("-E")]);
-  if (line !== "" && `${all} `.startsWith(`${line} `)) return { argv: words(line), env: envOf(words(all.slice(line.length))) };
+  if (line !== "" && `${all} `.startsWith(`${line} `)) return { argv: words2(line), env: envOf(words2(all.slice(line.length))) };
   if (line === "" && all === "") return void 0;
-  return { argv: line === "" ? words(all).filter((w) => !w.includes("=")) : words(line), env: envOf(words(all)), unsure: true };
+  return { argv: line === "" ? words2(all).filter((w) => !w.includes("=")) : words2(line), env: envOf(words2(all)), unsure: true };
 }
 function programName(path2) {
   return path2.slice(Math.max(path2.lastIndexOf("/"), path2.lastIndexOf("\\")) + 1).replace(/\.(exe|cmd|js|mjs|cjs)$/i, "");
@@ -146123,10 +146375,10 @@ function programName(path2) {
 var INTERPRETERS = /^(node|bun|deno|python[0-9.]*)$/;
 var INTERPRETER_TAKES = /^(-[rCmWX]|--(require|import|loader|experimental-loader|conditions|env-file|env-file-if-exists))$/;
 function agentAt(argv) {
-  const runs2 = INTERPRETERS.test(programName(argv[0] ?? ""));
+  const runs3 = INTERPRETERS.test(programName(argv[0] ?? ""));
   for (const [i6, word] of argv.entries()) {
     if (AGENT_PROGRAMS.includes(programName(word))) return i6;
-    if (i6 > 0 && !(runs2 && (word.startsWith("-") || INTERPRETER_TAKES.test(argv[i6 - 1])))) return -1;
+    if (i6 > 0 && !(runs3 && (word.startsWith("-") || INTERPRETER_TAKES.test(argv[i6 - 1])))) return -1;
   }
   return -1;
 }
@@ -146162,8 +146414,8 @@ var ONE_SHOT_LEVELS = 4;
 function oneShotLine(argv) {
   const at = agentAt(argv);
   if (at < 0) return void 0;
-  const words = ONE_SHOT[programName(argv[at])];
-  if (words === void 0) return false;
+  const words2 = ONE_SHOT[programName(argv[at])];
+  if (words2 === void 0) return false;
   let one2 = false;
   let value3 = false;
   const rest = argv.slice(at + 1);
@@ -146172,10 +146424,10 @@ function oneShotLine(argv) {
       value3 = false;
       continue;
     }
-    if (words.resumes.test(word)) return false;
-    if (words.once.test(word)) one2 = true;
-    else if (!word.startsWith("-")) return one2 && !rest.slice(i6).some((w) => w.startsWith("-") && words.resumes.test(w));
-    value3 = words.takes.test(word);
+    if (words2.resumes.test(word)) return false;
+    if (words2.once.test(word)) one2 = true;
+    else if (!word.startsWith("-")) return one2 && !rest.slice(i6).some((w) => w.startsWith("-") && words2.resumes.test(w));
+    value3 = words2.takes.test(word);
   }
   return one2;
 }
@@ -146348,14 +146600,14 @@ async function readPointer(dir) {
 async function runs(files, pid, env4) {
   return lockHeldBy(files.liveLock, pid, env4);
 }
-async function sessionFor(mesh, mine, env4) {
+async function sessionFor(mesh, mine3, env4) {
   const found2 = [];
   for (const sid of await listSessions(mesh)) {
     const files = new SessionFiles(mesh, sid, env4);
     const pointer2 = await readPointer(files.dir);
     if (pointer2 === void 0 || !await runs(files, pointer2.pid, env4)) continue;
-    const level = mine.findIndex((a5) => pointer2.chain.some((b6) => sameProcess(a5, b6)));
-    if (level >= 0) found2.push({ files, level, direct: sameProcess(pointer2.chain[0], mine[level]) });
+    const level = mine3.findIndex((a5) => pointer2.chain.some((b6) => sameProcess(a5, b6)));
+    if (level >= 0) found2.push({ files, level, direct: sameProcess(pointer2.chain[0], mine3[level]) });
   }
   if (found2.length === 0) return "no running session shares a process with the hook";
   const nearest = Math.min(...found2.map((f7) => f7.level));
@@ -146364,16 +146616,16 @@ async function sessionFor(mesh, mine, env4) {
   return at[0].direct ? at[0].files : "the nearest shared process did not start a session's `wim mcp`";
 }
 function readInput(stream, max = HOOK_INPUT_MAX, ms = HOOK_INPUT_MS) {
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     const chunks = [];
     let size = 0;
     const done = (value3) => {
-      clearTimeout(timer);
+      clearTimeout(timer2);
       stream.off("data", onData);
       stream.off("end", onEnd);
       stream.off("error", onError);
       stream.pause();
-      resolve7(value3);
+      resolve8(value3);
     };
     const onData = (chunk) => {
       const b6 = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
@@ -146383,12 +146635,448 @@ function readInput(stream, max = HOOK_INPUT_MAX, ms = HOOK_INPUT_MS) {
     };
     const onEnd = () => done(Buffer.concat(chunks).toString("utf8"));
     const onError = () => done(void 0);
-    const timer = setTimeout(() => done(void 0), ms);
+    const timer2 = setTimeout(() => done(void 0), ms);
     stream.on("data", onData);
     stream.on("end", onEnd);
     stream.on("error", onError);
   });
 }
+
+// src/permitask.ts
+import { promises as fs14 } from "node:fs";
+import { basename as basename9, dirname as dirname13, isAbsolute as isAbsolute6, join as join25, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+// src/permits.ts
+import { posix as posix4 } from "node:path";
+var PERMIT_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch"]);
+function mcpTool(tool2) {
+  const m5 = /^mcp__(.+?)__(.+)$/.exec(tool2);
+  return m5 === null ? void 0 : { server: m5[1], tool: m5[2] };
+}
+var VIEW = { lines: 36, width: 56, chars: 2600 };
+var GUARDED = [
+  ["Claude Code's settings", [".claude", ".claude.json", ".mcp.json", "managed-settings.json", "managed-settings.d", "managed-mcp.json", "/etc/claude-code", "application support/claudecode", "program files/claudecode", "programdata/claudecode", "claude_config_dir"]],
+  ["worldinmotion's own state", [".config/worldinmotion", "wim_home"]],
+  ["a credential store", [...CREDENTIAL_DIRS.map((d6) => d6.replaceAll("\\", "/").toLowerCase()), ...CREDENTIAL_FILES, "authorized_keys"]],
+  [
+    "what runs when a shell or a session starts",
+    [
+      ...[".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/fish", ".config/autostart", ".config/systemd", "crontab", "launchagents", "launchdaemons"],
+      ...["profile", "bashrc", "bash.bashrc", "bash_logout", "bash.bash_logout", "bash_completion.d", "zshrc", "zshenv", "zprofile", "zlogin", "zlogout", "zsh", "fish", "csh.cshrc", "csh.login", "environment", "environment.d", "xdg/autostart"].map((n3) => `/etc/${n3}`),
+      ...["cron", "cron.d", "anacrontab", "periodic", "systemd", "init.d", "rc.local", "rc.common", "launchd.conf", "ld.so.preload"].map((n3) => `/etc/${n3}`),
+      ...["/lib/systemd", "/run/systemd", "/var/spool/cron", "/var/at", "/usr/lib/cron"]
+    ]
+  ],
+  ["who can sign in or act as an administrator", ["sudoers", "sudoers.d", "sudo.conf", "doas.conf", "pam.d", "pam.conf", "passwd", "master.passwd", "shadow", "gshadow", "group", "ssh", "polkit-1", "authorization"].map((n3) => `/etc/${n3}`)],
+  ["Git's settings or hooks", ["/etc/gitconfig", ".gitconfig", ".config/git", ".git/hooks", ".git/config", "core.hookspath", ".husky"]]
+];
+var escaped = (s3) => s3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var named = (name, before) => `${name.startsWith("/") ? "" : `(?<![${before}])`}${escaped(name)}(?![a-z0-9_-])`;
+var GUARDS = GUARDED.map(([what, names3]) => ({ what, re: new RegExp(names3.map((n3) => named(n3, "a-z0-9_-")).join("|")) }));
+function guardedPlaces(home2) {
+  return GUARDED.flatMap(([, names3]) => names3.map((n3) => n3.startsWith("/") ? n3 : `${home2.replace(/[\\/]$/, "")}/${n3}`));
+}
+var COMMANDS = [
+  ["a worldinmotion command", /(?<![a-z0-9_.-])(?:wim|worldinmotion)(?:\.mjs|\.cmd|\.exe|\.ps1)?(?:@[^\s"']{1,300})?["']?\s+["']?[a-z-]/],
+  ["Claude Code itself", /(?<![a-z0-9_.-])claude(?:\.cmd|\.exe)?["']?\s+["']?(?:-|(?:mcp|config|plugins?|settings|auth|login|logout|setup-token|install|update|migrate-installer)\b)/],
+  ["a permission bypass", /--(?:allow-)?dangerously-|bypasspermissions|--permission-mode|--allowed-?tools/]
+];
+function gitConfig(text2) {
+  let at = "over";
+  for (const word of text2.split(/\s+/)) {
+    if (at !== "over" && /^config(?![a-z0-9_/.-])/.test(word)) return true;
+    if (/(?<![a-z0-9_-])git(?:\.exe)?$/.test(word)) at = "options";
+    else if (at !== "over") at = /^-./.test(word) ? "value" : at === "value" ? "options" : "over";
+  }
+  return false;
+}
+function strings(input2) {
+  const out = [];
+  const left = [{ name: "", value: input2 }];
+  for (let next = left.pop(); next !== void 0; next = left.pop()) {
+    const { name, value: value3 } = next;
+    if (typeof value3 === "string") out.push({ name, text: value3 });
+    else if (Array.isArray(value3)) for (const v of value3) left.push({ name, value: v });
+    else if (typeof value3 === "object" && value3 !== null) {
+      for (const [k5, v] of Object.entries(value3)) {
+        out.push({ name: "", text: k5 });
+        left.push({ name: k5, value: v });
+      }
+    }
+  }
+  return out;
+}
+var SECRET_NAME2 = /(?:pass(?:word|wd|phrase)?|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|cookie)$/i;
+var SECRET_TEXT = [
+  /(?:pass(?:word|wd|phrase)|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)=(?!["']?[$`(<{%])["']?[^\s"'$]{4}/i,
+  /(?:pass(?:word|wd|phrase)|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)["']?\s*[=:]\s*["']?(?=[^\s"'$({<]{0,200}\d)(?=[^\s"'$({<]{0,200}[a-z])[^\s"'$({<]{8}/i,
+  /(?<![a-z])pass=(?!["']?[$`(<{%])["']?[^\s"'$]{3}/i,
+  /(?<=[a-z0-9]_)pwd=(?!["']?[$`(<{%/.])["']?[^\s"'$]{3}/i,
+  // In quotes, a password may hold spaces.
+  /(?:(?<![a-z])pass|(?<=[a-z0-9]_)pwd|pass(?:word|wd|phrase)|pswd|secret)=["'](?![$`(<{%])[^"'\n$]{4}/i,
+  /--(?:password|passphrase|secret|token|api-key)\s+(?!["']?[$`(<{])\S{4}/i,
+  /--(?:password|passphrase)-(?:stdin|fd)|(?<![a-z0-9_.-])chpasswd(?![a-z0-9_-])/,
+  // An Authorization header with any scheme, or with none, and one of a site's own (`X-Auth: ...`).
+  /authorization["']?\s*[:=]\s*["']?(?:token|bearer|basic|digest|apikey|key|bot)\s+(?!\$)[^\s"'$]{6}/i,
+  /authorization["']?\s*[:=]\s*["']?(?!\$)[^\s"'$]{12}/i,
+  /(?<![a-z0-9-])x-[a-z0-9-]{0,40}(?:auth|key|token|secret|signature|session)[a-z0-9-]{0,40}\s*:\s*(?=[^\s"'$]{0,200}\d)[^\s"'$]{12}/i,
+  // Keys known by how they start, beyond those no message may hold (findSecrets): a test key opens an account too.
+  /(?<![a-z0-9])(?:[sr]k_test_|whsec_)[a-z0-9+/=]{10}/i,
+  // A webhook's address is all it takes to post there.
+  /hooks\.slack\.com\/(?:services|workflows|triggers)\/\w|discord(?:app)?\.com\/api\/webhooks\/\w|\.webhook\.office\.com\/\w/i,
+  /\bbearer\s+(?!\$)[a-z0-9._~+/=-]{12}/i,
+  /\bbasic\s+(?!\$)[a-z0-9+/=]{12}/i,
+  /:\/\/[^/\s:@]+:(?!\$)[^/\s@]+@/
+];
+var program = (names3) => new RegExp(`(?<![a-z0-9_.-])(?:${names3})(?:\\.exe)?(?=\\s)`, "gi");
+var GIVEN = `(?!["']?[$\`(])["']?[^\\s"']`;
+var SECRET_OPTIONS = [
+  [program("mysql[a-z]{0,20}|mariadb[a-z-]{0,20}"), new RegExp(`(?<=\\s)-p${GIVEN}`, "g")],
+  [program("sshpass"), new RegExp(`(?<=\\s)-p\\s*${GIVEN}`, "g")],
+  [program("redis-cli"), new RegExp(`(?<=\\s)(?:-a|--pass)[\\s=]+${GIVEN}`, "gi")],
+  [program("docker|podman|nerdctl|buildah|skopeo|helm|oras|crane"), /\blogin\b/g, new RegExp(`(?<=\\s)-p\\s*${GIVEN}`, "g")],
+  [program("curl|wget|https?|xh"), /(?<=\s)(?:-u|--user|-U|--proxy-user)[\s=]*["']?[^\s"':$=][^\s"':$]*:(?!\$)[^\s"']/g],
+  [program("openssl"), new RegExp(`(?<=\\s)(?:-[kK]\\s+${GIVEN}|-pass(?:in|out)?\\s+["']?pass:(?!["']?[$\`(])[^\\s"'])`, "g")],
+  [program("sudo"), /(?<=\s)(?:-[a-z]*S|--stdin)(?![a-z])/g],
+  [program("passwd"), /--stdin/g]
+];
+function inOrder2(text2, steps) {
+  let at = 0;
+  return steps.every((step) => {
+    step.lastIndex = at;
+    const found2 = step.test(text2);
+    at = step.lastIndex;
+    return found2;
+  });
+}
+var secretOption = (text2) => text2.split(/[\n;|&]/).some((command5) => SECRET_OPTIONS.some((steps) => inOrder2(command5, steps)));
+function holdsSecret(parts) {
+  return parts.some(({ name, text: text2 }) => text2 !== "" && SECRET_NAME2.test(name) || findSecrets(text2).length > 0 || SECRET_TEXT.some((re) => re.test(text2)) || secretOption(text2));
+}
+var ENV_FILE = /(?<![a-z0-9_-])\.env(?:rc|\.[a-z0-9_.-]+)?(?![a-z0-9_-])/;
+var plain = (text2) => text2.replaceAll("\\", "/").toLowerCase();
+function names2(text2, roots) {
+  return roots.some((root5) => new RegExp(named(plain(root5).replace(/\/+$/, ""), "a-z0-9_.-")).test(text2));
+}
+var REMOVERS = /* @__PURE__ */ new Set(["rm", "rmdir", "unlink", "del", "erase", "rd", "remove-item", "ri"]);
+var isAll = (part) => {
+  const p4 = part.replace(/\[[^\][]*\]/g, "*");
+  return p4 === "" || p4 === "." || /[*?{]/.test(p4) && !/[a-z0-9_]/i.test(p4);
+};
+function withoutEnd(path2) {
+  const parts = path2.split("/");
+  while (parts.length > 1 && isAll(parts.at(-1))) parts.pop();
+  return parts.length === 1 && parts[0] !== "" && isAll(parts[0]) ? "." : parts.join("/");
+}
+function removals(command5) {
+  return command5.split(/[;&|()\n`]+/).flatMap(
+    (part) => [part.split(/\s+/).map((w) => w.replace(/["']/g, "").replaceAll("\\", "/")), [...part.matchAll(/(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\])+/g)].map(([w]) => w.replace(/["']/g, "").replace(/\\(.)/g, "$1"))].flatMap((all) => {
+      const at = all.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1).toLowerCase()));
+      return at === -1 ? [] : all.slice(at + 1).flatMap((w) => w === "" || w.startsWith("-") ? [] : [withoutEnd(w)]);
+    })
+  );
+}
+function isTop(path2) {
+  const to = posix4.normalize(plain(path2) || "/").replace(/(?<=.)\/$/, "");
+  const from = to.replace(/^(?:\/private(?=\/|$)|\/system\/volumes\/data(?=\/|$)|\/proc\/[^/]+\/root(?=\/|$))+/, "");
+  return /^(?:~[^/]*|\$home|\$\{home\}|\$pwd|\$\{pwd\}|\$env:(?:userprofile|home)|%userprofile%|\.|(?:\.\.\/)*\.\.|\*|[a-z]:)$/.test(to) || [to, from].some((p4) => /^(?:[a-z]:|\/mnt\/[a-z])?(?:\/[^/]*)?$/.test(p4) || /^(?:[a-z]:|(?:\/mnt|\/cygdrive)?\/[a-z]|\/var|\/usr|\/export)?\/(?:home|users)\/[^/]+$/.test(p4) || /^\/(?:mnt|volumes|media|run\/media\/[^/]+|media\/[^/]+|system\/volumes)\/[^/]+$/.test(p4));
+}
+var removesTooMuch = (command5) => removals(command5).some(isTop);
+var STACKED = new RegExp("\\p{M}{4}", "u");
+var runs2 = (tool2) => mcpTool(tool2) !== void 0 || tool2 === "Bash" || tool2 === "PowerShell";
+function permitRefusal(call, paths = [], roots = [], spoken = []) {
+  const mcp2 = mcpTool(call.tool);
+  if (mcp2 === void 0 && !PERMIT_TOOLS.has(call.tool)) return `${call.tool} is not a tool another device is asked about`;
+  if (mcp2 !== void 0 && /worldinmotion|(?:^|_)wim(?:_|$)/i.test(mcp2.server)) return "it is one of worldinmotion's own tools";
+  const parts = [...strings(JSON.parse(call.input)), { name: "", text: call.cwd }];
+  if (parts.some((p4) => new RegExp("\\p{Surrogate}", "u").test(p4.text) || sanitizeForDisplay(p4.text) !== p4.text)) return "it holds hidden or control characters";
+  if (parts.some((p4) => STACKED.test(p4.text.normalize("NFD")))) return "it holds letters with more marks than can be shown";
+  if (holdsSecret(parts)) return "it looks like it holds a secret";
+  const run2 = runs2(call.tool);
+  if (run2 && parts.some((p4) => p4.name === "" && p4.text.toLowerCase() === "dangerouslydisablesandbox")) return "it asks to leave the sandbox";
+  if ([...parts.filter((p4) => run2 || /path$/.test(p4.name)).map((p4) => p4.text), ...paths].some((t2) => ENV_FILE.test(plain(t2)))) return "it touches an environment file, which may hold secrets";
+  for (const text2 of [...parts.map((p4) => p4.text), ...paths, ...spoken]) {
+    for (const t2 of [plain(text2), text2.replace(/["'\\]/g, "").toLowerCase()]) {
+      if (names2(t2, roots)) return "it touches the directory Claude Code or worldinmotion keeps its state in";
+      const guard = GUARDS.find((g5) => g5.re.test(t2)) ?? (run2 ? COMMANDS.map(([what, re]) => ({ what, re })).find((c5) => c5.re.test(t2)) : void 0);
+      if (guard !== void 0) return `it touches ${guard.what}`;
+      if (run2 && gitConfig(t2)) return "it touches Git's settings or hooks";
+    }
+    if (run2 && removesTooMuch(text2)) return "it removes a whole directory tree at the top of a disk or a home";
+  }
+  return void 0;
+}
+var TAB = "\u21E5   ";
+var VAST = /[\ufdfd\u2e3a\u2e3b\u{12000}-\u{1254f}]/u;
+function columns(c5) {
+  if (VAST.test(c5)) return 18;
+  return /[\x20-\x7e\u21e5]/.test(c5) ? 1 : Math.max(2, [...c5.normalize("NFKC")].length);
+}
+function breadth(c5) {
+  if (/[WMm@%]/.test(c5)) return 1.9;
+  if (/[A-HJ-Zw&+<=>~#^]/.test(c5)) return 1.5;
+  if (/[ ijlI.,:;'!()[\]/\\ft-]/.test(c5)) return 0.65;
+  if (c5 === TAB[0]) return 2;
+  if (/[\x20-\x7e\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60]/.test(c5)) return columns(c5);
+  const most = /[\u00a0-\u058f\u1e00-\u1fff]/.test(c5) ? 2.6 : /[\u2000-\u2bff\u{1f000}-\u{1faff}]/u.test(c5) ? 3.2 : 5;
+  return Math.max(most, columns(c5));
+}
+function pieces(text2) {
+  const out = [""];
+  let used = 0;
+  let wide = 0;
+  for (const c5 of text2) {
+    used += columns(c5);
+    wide += breadth(c5);
+    if (used > VIEW.width || wide > VIEW.width) {
+      out.push("");
+      used = columns(c5);
+      wide = breadth(c5);
+    }
+    out[out.length - 1] += c5;
+  }
+  return out;
+}
+function valueLines(text2) {
+  return text2.split("\n").flatMap((line) => pieces(line.replaceAll("	", TAB)).map((l4, i6) => `${i6 === 0 ? "  | " : "  + "}${l4}`));
+}
+function permitView(r6, device) {
+  const mcp2 = mcpTool(r6.tool);
+  const args = Object.entries(JSON.parse(r6.input));
+  const labels = args.map(([name, value3]) => `${JSON.stringify(name)} (${typeof value3 === "string" ? "text" : "JSON"}${name === "description" && mcp2 === void 0 ? ", the agent's words, not checked" : ""}):`);
+  const values = args.flatMap(([, value3], i6) => [labels[i6], ...valueLines(typeof value3 === "string" ? value3 : JSON.stringify(value3))]);
+  const lines = [
+    `${r6.session}@${device} asks to run one tool call there.`,
+    `Device id ${r6.asker}`,
+    ...mcp2 === void 0 ? [`Tool: ${r6.tool}`] : [`MCP server: ${mcp2.server}`, `MCP tool: ${mcp2.tool}`],
+    "Folder:",
+    ...valueLines(r6.cwd),
+    ...values,
+    ...values.some((l4) => l4.startsWith("  + ")) ? ['A line that starts with "+" continues the line above it.'] : [],
+    ...[r6.cwd, ...args.flatMap(([, v]) => typeof v === "string" ? [v] : [])].some((t2) => t2.includes("	")) ? [`${TAB[0]} stands for a tab.`] : [],
+    .../[^\t\n\x20-\x7e]/.test(r6.cwd + args.map(([k5, v]) => k5 + JSON.stringify(v)).join("")) ? ["It holds characters outside plain ASCII: a letter may not be the one it looks like."] : [],
+    `Open until ${new Date(r6.expires).toTimeString().slice(0, 8)}. Approve once allows this one call and nothing after it.`
+  ];
+  if (labels.some((l4) => pieces(l4).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
+  return { lines };
+}
+
+// src/permitask.ts
+var PERMIT_OPEN_MS = 30 * 6e4;
+var PERMIT_OPEN_MAX = 8;
+var LOOK_MS = 2e3;
+var LINKS_MAX = 40;
+async function resolved(path2, realpath = fs14.realpath, links = LINKS_MAX) {
+  const real = await realpath(path2).catch(() => void 0);
+  if (real !== void 0) return real;
+  const to = links === 0 ? void 0 : await fs14.readlink(path2).catch(() => void 0);
+  if (to !== void 0) return resolved(isAbsolute6(to) ? to : `${dirname13(path2)}${sep2}${to}`, realpath, links - 1);
+  return dirname13(path2) === path2 ? path2 : join25(await resolved(dirname13(path2), realpath, links), basename9(path2));
+}
+var onShare = (path2) => /^[\\/]{2}[^\\/]+[\\/]+[^\\/]/.test(path2);
+function words(text2) {
+  const t2 = text2.replaceAll("${HOME}", "$HOME").replaceAll("${PWD}", "$PWD");
+  const cut = [
+    ...t2.split("\n"),
+    ...t2.replace(/["']/g, "").split(/[\s=;&|<>()`,[\]{}]+/),
+    // As a shell reads it: what is in quotes or after a backslash belongs to the word.
+    ...[...t2.matchAll(/(?:\\.|"[^"]*"|'[^']*'|[^\s=;&|<>()`,"'\\])+/gs)].map(([w]) => w.replace(/["']/g, "").replace(/\\(.)/gs, "$1"))
+  ];
+  return cut.flatMap((w) => [w, ...w.includes("/") ? [w.slice(w.indexOf("/")).replace(/^\/+/, "/")] : [], .../^-[^-]/.test(w) ? [w.slice(2)] : [], ...w.split(/[:@]/).map((part) => part.replace(/^\/+/, "/"))]);
+}
+var UNKNOWN_HOME = { spoken: /^~(?:[a-z_][a-z0-9_.-]*|[+-])[\\/]/i, run: /^~(?:[a-z_][a-z0-9_.-]*|[+-]?\d*)(?:[\\/]|$)/i };
+function expanded(word, cwd, home2) {
+  const own2 = `~${basename9(home2)}`;
+  const w = word.startsWith(own2) && /^(?:[\\/]|$)/.test(word.slice(own2.length)) ? `~${word.slice(own2.length)}` : word;
+  return w.replace(/^(?:~(?=[\\/]|$)|(?:\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?![a-z0-9_]))/i, () => home2).replace(/^(?:\$PWD(?!\w)|~\+(?=[\\/]|$))/, () => cwd);
+}
+async function led(all, cwd) {
+  const written2 = all.map((w) => resolve4(cwd, w));
+  const walked = all.map((w) => isAbsolute6(w) ? w : `${cwd}${sep2}${w}`);
+  return [.../* @__PURE__ */ new Set([...written2, ...await Promise.all([.../* @__PURE__ */ new Set([...written2, ...walked])].map((p4) => resolved(p4)))])];
+}
+async function reached(texts, cwd, home2, shares = sep2 === "\\", run2 = false) {
+  const all = [...new Set(texts.flatMap(words).map((word) => expanded(word, cwd, home2)))].filter((w) => w !== "");
+  if (all.some((w) => UNKNOWN_HOME[run2 ? "run" : "spoken"].test(w)) || shares && all.some(onShare)) return void 0;
+  return led([...all, cwd], cwd);
+}
+var fileId = (path2) => fs14.stat(path2, { bigint: true }).then((s3) => s3.ino === 0n ? void 0 : `${s3.dev}:${s3.ino}`, () => void 0);
+function upFrom(path2) {
+  const all = [path2];
+  for (let at = path2; dirname13(at) !== at; at = dirname13(at)) all.push(dirname13(at));
+  return all;
+}
+async function idsOf(paths, id3) {
+  const ids = await Promise.all([...new Set(paths)].map(id3));
+  return new Set(ids.filter((i6) => i6 !== void 0));
+}
+async function filesIn(dir) {
+  const all = await fs14.readdir(dir, { withFileTypes: true }).catch(() => []);
+  return all.filter((e6) => e6.isFile() || e6.isSymbolicLink() && e6.name.endsWith(".json")).map((e6) => join25(dir, e6.name));
+}
+async function isIn(paths, places, id3 = fileId) {
+  const all = [...new Set(places)];
+  const guarded = await idsOf([...all, ...(await Promise.all(all.map(filesIn))).flat()], id3);
+  return guarded.size > 0 && [...await idsOf(paths.flatMap(upFrom), id3)].some((i6) => guarded.has(i6));
+}
+async function removesTop(texts, cwd, home2, id3 = fileId) {
+  const targets = await led([...new Set(texts.flatMap(removals).map((w) => expanded(w === "" ? "/" : w, cwd, home2)))], cwd);
+  if (targets.length === 0) return false;
+  const kept = (await led([home2, cwd], cwd)).flatMap(upFrom);
+  const ids = await idsOf(kept, id3);
+  return targets.some((t2) => isTop(t2) || kept.includes(t2)) || [...await idsOf(targets, id3)].some((i6) => ids.has(i6));
+}
+async function placesOf(call, home2, shares) {
+  const parts = strings(JSON.parse(call.input));
+  const named2 = parts.filter((p4) => runs2(call.tool) || /path$/.test(p4.name));
+  const [paths, spoken] = await Promise.all([named2, parts.filter((p4) => !named2.includes(p4))].map((some, i6) => reached(some.map((p4) => p4.text), call.cwd, home2, shares, i6 === 0 && runs2(call.tool))));
+  return paths === void 0 || spoken === void 0 ? void 0 : { paths, spoken };
+}
+async function spellings(dirs, home2, cwd) {
+  const all = [...new Set((await Promise.all(dirs.map(async (d6) => [resolve4(d6), await resolved(resolve4(d6))]))).flat())];
+  const from = (base2, dir) => {
+    const r6 = relative3(base2, dir);
+    return r6 === "" || r6.startsWith("..") || isAbsolute6(r6) ? void 0 : r6;
+  };
+  const homes = [home2, await resolved(home2)];
+  const cwds = [cwd, await resolved(cwd)];
+  return [
+    ...new Set(
+      all.flatMap((d6) => [
+        d6,
+        ...homes.flatMap((h6) => from(h6, d6) === void 0 ? [] : ["~", "$HOME", "${HOME}"].map((v) => `${v}/${from(h6, d6)}`)),
+        ...cwds.flatMap((c5) => from(c5, d6) ?? [])
+      ])
+    )
+  ];
+}
+function normalInput(text2) {
+  try {
+    const one2 = JSON.stringify(JSON.parse(text2));
+    return isPermitInput(one2) ? one2 : void 0;
+  } catch {
+    return void 0;
+  }
+}
+async function approver(s3) {
+  const chosen = await s3.device.keyring.approver(s3.config.mesh);
+  const d6 = s3.roster.devices.find((x2) => x2.id === chosen?.peer.id);
+  return d6 === void 0 || d6.id === s3.device.id ? void 0 : { id: d6.id, name: d6.name, signPub: b64u.decode(d6.sign), choice: `${chosen.at} ${chosen.n}` };
+}
+var PermitAsker = class {
+  /** The requests waiting for an answer, by id. One that leaves is over: a second answer finds nothing. */
+  open = /* @__PURE__ */ new Map();
+  /** The calls being asked about, each once however often it was made. */
+  calls = /* @__PURE__ */ new Set();
+  now;
+  openMs;
+  lookMs;
+  guarded;
+  constructor(o3 = {}) {
+    this.guarded = o3.guarded ?? { dirs: [], home: "/" };
+    this.now = o3.now ?? Date.now;
+    this.openMs = o3.openMs ?? PERMIT_OPEN_MS;
+    this.lookMs = o3.lookMs ?? LOOK_MS;
+  }
+  /**
+   * Puts one call to the chosen device and waits for its person. `signal` aborts when the agent host
+   * stops waiting (the person here answered, or pressed Escape). Undefined for every end that is
+   * not the person's own signed yes or no.
+   */
+  async ask(s3, call, signal2) {
+    const input2 = normalInput(call.input);
+    if (input2 === void 0) return void 0;
+    const same = this.sameAs(call.tool, input2) ?? { tool: call.tool, input: JSON.parse(input2), waiting: 0, calls: 0, decided: 0 };
+    this.calls.add(same);
+    same.calls++;
+    same.waiting++;
+    try {
+      return await this.put(s3, call, input2, same, signal2);
+    } finally {
+      if (--same.waiting === 0) this.calls.delete(same);
+    }
+  }
+  async put(s3, call, input2, same, signal2) {
+    const to = await approver(s3);
+    if (to === void 0 || input2.length > PERMIT_INPUT_MAX || call.cwd.length > PERMIT_CWD_MAX) return void 0;
+    const exact = { tool: call.tool, input: input2, cwd: call.cwd };
+    const at = this.now();
+    const [session] = s3.address.split("@");
+    const request2 = { mesh: s3.config.mesh, id: ulid3(at), asker: s3.device.id, session, sid: s3.sid, approver: to.id, ...exact, expires: at + this.openMs };
+    if ("cannot" in permitView(request2, s3.device.name)) return void 0;
+    const { dirs, home: home2, shares } = this.guarded;
+    const places = await placesOf(exact, home2, shares);
+    if (places === void 0 || permitRefusal(exact, places.paths, await spellings(dirs, home2, call.cwd), places.spoken) !== void 0) return void 0;
+    const above = (await led([call.cwd], call.cwd)).flatMap(upFrom);
+    if (await isIn([...places.paths, ...places.spoken], [...dirs, ...[home2, ...above].flatMap(guardedPlaces)])) return void 0;
+    if (runs2(call.tool) && await removesTop(strings(JSON.parse(input2)).map((p4) => p4.text), call.cwd, home2)) return void 0;
+    if (this.open.size >= PERMIT_OPEN_MAX || signal2.aborted || same.decided >= same.calls) return void 0;
+    return this.wait(s3, to, request2, same, signal2);
+  }
+  async wait(s3, to, request2, same, signal2) {
+    const { tool: tool2, input: input2, cwd, expires, id: id3 } = request2;
+    const address = `${APPROVALS_SESSION}@${to.name}`;
+    let end3;
+    const ended3 = new Promise((r6) => end3 = r6);
+    const stop = () => end3(void 0);
+    const heard = (p4) => {
+      if (p4.reply_to !== id3 || p4.from.device !== request2.approver) return;
+      if (p4.permit.state !== "answer") return stop();
+      void this.checked(s3, to.choice, request2, p4.permit.decision).then((v) => v === void 0 ? void 0 : end3(v), stop);
+    };
+    let finish;
+    this.open.set(id3, { request: request2, same, end: end3, finished: new Promise((r6) => finish = r6) });
+    s3.on("permit", heard);
+    signal2.addEventListener("abort", stop, { once: true });
+    const timer2 = setTimeout(stop, expires - this.now());
+    let text2;
+    const look = async () => {
+      const now = await readText(s3.mesh.approvalsPath);
+      if (now === text2) return;
+      if ((await approver(s3))?.choice !== to.choice) stop();
+      text2 = now;
+    };
+    const watch2 = setInterval(() => void look().catch(() => void 0), this.lookMs);
+    void s3.permit(address, { state: "ask", tool: tool2, input: input2, cwd, expires }, { id: id3 }).then((status5) => status5 === "routed" || status5 === "queued" ? void 0 : stop(), stop);
+    const verdict = await ended3;
+    this.open.delete(id3);
+    clearTimeout(timer2);
+    clearInterval(watch2);
+    signal2.removeEventListener("abort", stop);
+    s3.off("permit", heard);
+    void (verdict === void 0 ? s3.permit(address, { state: "closed" }, { reply_to: id3 }) : Promise.resolve()).then(finish, finish);
+    return verdict;
+  }
+  /** The verdict of an answer to `request`, if it counts: the choice it was asked under still stands, and that device's key signed exactly this request, in time. */
+  async checked(s3, choice, request2, decision) {
+    const to = await approver(s3);
+    return to?.choice === choice ? permitVerdict(decision, request2, to.signPub, this.now()) : void 0;
+  }
+  /**
+   * The call was decided (it runs, or was refused): the open request for exactly it is over. Claude
+   * Code gives a PermissionRequest hook no id of its call, so of several same calls nobody can say
+   * which one it was: their requests stay open until all of them were decided. An answer to one that
+   * was decided already does nothing.
+   */
+  done(tool2, input2) {
+    const one2 = normalInput(input2);
+    const same = one2 === void 0 ? void 0 : this.sameAs(tool2, one2);
+    if (same === void 0 || ++same.decided < same.calls) return;
+    for (const o3 of this.open.values()) if (o3.same === same) o3.end(void 0);
+  }
+  /** By value: the two callers may write an input's keys in another order. */
+  sameAs(tool2, input2) {
+    const value3 = JSON.parse(input2);
+    return [...this.calls].find((c5) => c5.tool === tool2 && isDeepStrictEqual(c5.input, value3));
+  }
+  /** Ends every open request (the session or its process goes away), and waits for the closes to be sent. */
+  async stop() {
+    const all = [...this.open.values()];
+    for (const o3 of all) o3.end(void 0);
+    await Promise.all(all.map((o3) => o3.finished));
+  }
+};
 
 // src/mcp.ts
 var WAIT_DEFAULT_S = 110;
@@ -146455,7 +147143,8 @@ var PUBLIC = {
 };
 var PUBLIC_TOOLS = Object.entries(PUBLIC).map(([name, t2]) => ({ name, description: t2.description, inputSchema: jsonSchema(t2.input) }));
 var HOSTED_TOOLS = ["inbox", "send", "reply", "peers"];
-var INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "status"];
+var INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "status", "permit", "permit-done"];
+var CLOSE_MS = 2e3;
 var CONFIRM_MS = 5 * 6e4;
 var CONFIRM_TEXT = 4e3;
 var CONFIRM_FORM = 2 * CONFIRM_TEXT;
@@ -146496,7 +147185,9 @@ var Inputs = {
   _route: external_exports.object({ to: external_exports.string().min(1).max(256), token: external_exports.string() }),
   _held: external_exports.object({ token: external_exports.string() }),
   _leases: external_exports.object({ token: external_exports.string() }),
-  _status: external_exports.object({ token: external_exports.string().optional() })
+  _status: external_exports.object({ token: external_exports.string().optional() }),
+  _permit: external_exports.object({ tool: external_exports.string().max(200), input: external_exports.string(), cwd: external_exports.string() }),
+  "_permit-done": external_exports.object({ tool: external_exports.string().max(200), input: external_exports.string(), token: external_exports.string() })
 };
 var text = (t2) => ({ content: [{ type: "text", text: t2 }] });
 var json3 = (v) => ({ content: [{ type: "text", text: JSON.stringify(v) }], structuredContent: v });
@@ -146568,8 +147259,11 @@ var WimMcp = class {
   chain;
   /** The channel pushes running now, by item id (pushChannel); each leaves when it settles. */
   pushing = /* @__PURE__ */ new Map();
+  /** The permission prompts put to the person's chosen device (permitask.ts). */
+  asker;
   constructor(o3) {
     this.o = o3;
+    this.asker = new PermitAsker(o3.permits);
     this.sessionOpts = o3.session === void 0 ? void 0 : this.feeding(o3.session);
     this.problem = o3.setupProblem;
     this.retry = o3.retry;
@@ -146584,7 +147278,7 @@ var WimMcp = class {
     this.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: offered }));
     this.server.setRequestHandler(
       CallToolRequestSchema,
-      (req, extra) => req.params.name === "_internal" && byModel(req.params._meta) ? Promise.resolve(fail3("worldinmotion: _internal is the plugin's. Do not call it.")) : this.call(req.params.name, req.params.arguments ?? {}, req.params._meta?.progressToken, extra.sendNotification)
+      (req, extra) => req.params.name === "_internal" && byModel(req.params._meta) ? Promise.resolve(fail3("worldinmotion: _internal is the plugin's. Do not call it.")) : this.call(req.params.name, req.params.arguments ?? {}, req.params._meta?.progressToken, extra.sendNotification, extra.signal)
     );
   }
   /** Session options for a session that feeds this server's agent: whether it asks is what the plugin last said. */
@@ -146652,7 +147346,7 @@ var WimMcp = class {
   }
   /** Writes the link file a pending handshake waits on: the link, or the problem that stands. */
   async writeLinkFile(body2) {
-    await ensureDir(join25(this.pending.file, ".."));
+    await ensureDir(join26(this.pending.file, ".."));
     await writeJson(this.pending.file, body2, this.sessionOpts?.env ?? LOCAL_FS);
   }
   async openWith(key3) {
@@ -146663,6 +147357,7 @@ var WimMcp = class {
   /** Makes `s` this server's session and starts it. */
   async use(s3) {
     if (this.o.channel) s3.push = (item) => this.pushChannel(s3, item);
+    void this.asker.stop();
     s3.start();
     this.session = s3;
     await this.point(s3);
@@ -146716,6 +147411,7 @@ var WimMcp = class {
     this.retry = void 0;
     if (this.pending !== void 0) await tryRemove(this.pending.file, LOCAL_FS);
     if (this.session !== void 0) await removePointer(this.session.files.dir, this.session.files.env);
+    await Promise.race([this.asker.stop(), new Promise((r6) => setTimeout(r6, CLOSE_MS).unref())]);
     const s3 = this.session;
     await s3?.stop({ ended: opts.ended === true || opts.oneShot === true && (() => s3.doneWithRun()) });
     await this.server.close();
@@ -146786,26 +147482,38 @@ var WimMcp = class {
     } catch (error64) {
       if (this.retry === void 0 || this.o.stateDir === void 0) throw error64;
       this.token ??= b64u.encode(randomBytes2(32));
-      this.pending ??= { claudeSessionId: input2.claudeSessionId, file: join25(this.o.stateDir.path, "links", `${b64u.encode(randomBytes2(12))}.json`) };
+      this.pending ??= { claudeSessionId: input2.claudeSessionId, file: join26(this.o.stateDir.path, "links", `${b64u.encode(randomBytes2(12))}.json`) };
       return json3({ pending: true, problem: error64.message, link: this.pending.file, token: this.token });
     }
     this.token ??= b64u.encode(randomBytes2(32));
     return json3(this.linkOf(await this.adopt(input2.claudeSessionId, s3)));
   }
-  async call(name, args, progressToken, notify2) {
+  /**
+   * The PermissionRequest hook's question (hooks.json): Claude Code asks its person about a tool call,
+   * and this asks the device they chose too. The answer is the hook's own output; anything but the
+   * person's signed yes or no is `{}`, which decides nothing, so the prompt here stays.
+   */
+  async permit(a5, signal2) {
+    const verdict = await this.need().then((s3) => this.asker.ask(s3, a5, signal2)).catch(() => void 0);
+    if (verdict === void 0) return json3({});
+    const decision = verdict === "allow" ? { behavior: "allow" } : { behavior: "deny", message: "The person rejected this tool call from their other device." };
+    return json3({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } });
+  }
+  async call(name, args, progressToken, notify2, signal2 = new AbortController().signal) {
     if (this.o.hosted === true && !HOSTED_TOOLS.includes(name)) return fail3(`worldinmotion: ${name} is not offered in a hosted session (wim run), which offers only inbox, send, reply and peers`);
     if (name === "_internal" && this.o.internalTools) {
       const inner = InternalCall.safeParse(args);
       if (!inner.success) return fail3(`invalid input: ${inner.error.issues.map((i6) => `${i6.path.join(".") || "input"}: ${i6.message}`).join("; ")}`);
       const { op: op2, args: opArgs, token } = inner.data;
-      return this.callTool(`_${op2}`, { ...opArgs, ...token === void 0 ? {} : { token } }, progressToken, notify2, true);
+      return this.callTool(`_${op2}`, { ...opArgs, ...token === void 0 ? {} : { token } }, progressToken, notify2, true, signal2);
     }
-    return this.callTool(name, args, progressToken, notify2, false);
+    return this.callTool(name, args, progressToken, notify2, false, signal2);
   }
-  async callTool(name, args, progressToken, notify2, internal) {
+  async callTool(name, args, progressToken, notify2, internal, signal2) {
     if (!Object.hasOwn(Inputs, name) || name.startsWith("_") !== internal) return fail3(`unknown tool ${name}`);
     const parsed2 = Inputs[name].safeParse(args);
     if (!parsed2.success) return fail3(`invalid input: ${parsed2.error.issues.map((i6) => `${i6.path.join(".") || "input"}: ${i6.message}`).join("; ")}`);
+    if (name === "_permit") return this.permit(parsed2.data, signal2);
     try {
       return await this.run(name, parsed2.data, progressToken, notify2);
     } catch (error64) {
@@ -146821,6 +147529,11 @@ var WimMcp = class {
     }
     if (name === "_mode") {
       await this.setMode(a5.mode);
+      return json3({ ok: true });
+    }
+    if (name === "_permit-done") {
+      const i6 = a5;
+      this.asker.done(i6.tool, i6.input);
       return json3({ ok: true });
     }
     const s3 = await this.need();
@@ -147020,8 +147733,8 @@ ${form.text}`,
     if (i6.action === "list") {
       const seen = /* @__PURE__ */ new Set();
       for (const p4 of s3.peers.values()) for (const r6 of p4.rooms) seen.add(r6);
-      const mine = s3.state.rooms;
-      return text(`This session is in: ${mine.length === 0 ? "no rooms" : mine.join(" ")}. Rooms peers are in: ${seen.size === 0 ? "none" : [...seen].sort().join(" ")}.`);
+      const mine3 = s3.state.rooms;
+      return text(`This session is in: ${mine3.length === 0 ? "no rooms" : mine3.join(" ")}. Rooms peers are in: ${seen.size === 0 ? "none" : [...seen].sort().join(" ")}.`);
     }
     if (i6.room === void 0) return fail3(`rooms ${i6.action} needs a room (#name)`);
     if (i6.action === "join") return text(`Joined ${i6.room}. Members: ${(await s3.joinRoom(i6.room)).join(" ")}.`);
@@ -147047,7 +147760,7 @@ ${form.text}`,
 
 // src/notify.ts
 import { execFile as execFile2 } from "node:child_process";
-import { join as join26 } from "node:path";
+import { join as join27 } from "node:path";
 var CommandNotifier = class {
   last = Number.NEGATIVE_INFINITY;
   command;
@@ -147066,12 +147779,12 @@ var CommandNotifier = class {
     if (!force && now - this.last < this.minIntervalMs) return Promise.resolve();
     this.last = now;
     const line = text2.replace(/[^\x20-\x7E]/g, " ").slice(0, 120);
-    return new Promise((resolve7, reject) => {
+    return new Promise((resolve8, reject) => {
       this.run(
         this.command[0],
         [...this.command.slice(1), line],
         { shell: false, timeout: 15e3 },
-        (error64) => error64 ? reject(error64) : resolve7()
+        (error64) => error64 ? reject(error64) : resolve8()
       );
     });
   }
@@ -147080,7 +147793,7 @@ function quiet(n3, log3) {
   return { notify: (text2) => n3.notify(text2).catch((e6) => log3(`wim: notification failed: ${e6.message}`)) };
 }
 async function loadNotifier(home2, now = Date.now) {
-  const raw = await readJson(join26(home2, "notify.json"));
+  const raw = await readJson(join27(home2, "notify.json"));
   if (raw === void 0) return void 0;
   if (raw.provider !== "command" || !Array.isArray(raw.command)) throw new Error('notify.json: provider must be "command" with a command list');
   return new CommandNotifier(raw.command, raw.minIntervalMs ?? 6e4, now);
@@ -147088,11 +147801,12 @@ async function loadNotifier(home2, now = Date.now) {
 
 // src/agentcli.ts
 import { spawn as nodeSpawn2 } from "node:child_process";
-import { join as join27 } from "node:path";
+import { closeSync, openSync } from "node:fs";
+import { join as join28 } from "node:path";
 
 // src/agent.ts
-import { createPrivateKey, sign as edSign3 } from "node:crypto";
-import { promises as fs13 } from "node:fs";
+import { createPrivateKey, sign as edSign4 } from "node:crypto";
+import { promises as fs15 } from "node:fs";
 import { createConnection as createConnection3, createServer as createServer4 } from "node:net";
 var AgentError = class extends Error {
   code;
@@ -147135,9 +147849,9 @@ var AgentLog = class {
   }
   write(entry) {
     this.chain = this.chain.then(async () => {
-      await fs13.appendFile(this.path, `${JSON.stringify(entry)}
+      await fs15.appendFile(this.path, `${JSON.stringify(entry)}
 `, { mode: 384 });
-      if ((await fs13.stat(this.path)).size > this.maxBytes) await fs13.rename(this.path, `${this.path}.1`);
+      if ((await fs15.stat(this.path)).size > this.maxBytes) await fs15.rename(this.path, `${this.path}.1`);
     }).catch(() => void 0);
   }
   /** Resolves once every write so far is on disk (or failed). */
@@ -147170,7 +147884,9 @@ var ARGS = {
   decide: external_exports.strictObject({
     mesh: boxArgs.mesh,
     // `ci-allow` and `ci-remove` change this device's CI rules: no held ids, a rule or a rule id.
-    verdict: external_exports.enum(["approve", "refuse", "resume", "ci-allow", "ci-remove"]),
+    // `approver` and `asker` choose who answers this device's tool calls and who may ask it: `peer` names a device.
+    // `passphrase-on` and `passphrase-off`: whether a yes to a tool call takes the passphrase too, in every mesh.
+    verdict: external_exports.enum(["approve", "refuse", "resume", "ci-allow", "ci-remove", "approver", "asker", "passphrase-on", "passphrase-off"]),
     ids: external_exports.array(external_exports.string().refine(isUlid, "expected a held id")).max(MAX_DECISION_IDS),
     peer: external_exports.string().min(1).max(200).optional(),
     rule: external_exports.record(external_exports.string(), external_exports.unknown()).optional(),
@@ -147179,6 +147895,9 @@ var ARGS = {
     pin: external_exports.literal(true).optional(),
     code: external_exports.string().regex(CODE_RE, "expected the six-digit code the asking process shows")
   }),
+  permit: external_exports.strictObject({ request: permitRequestSchema }),
+  approvals: external_exports.strictObject({ mesh: boxArgs.mesh }),
+  withdraw: external_exports.strictObject({ mesh: boxArgs.mesh, role: external_exports.enum(["approver", "asker"]), id: id22 }),
   lock: external_exports.strictObject({}),
   stop: external_exports.strictObject({})
 };
@@ -147202,8 +147921,30 @@ function ed25519Private(seed) {
 var SIGN_SKEW_MS = 5 * 6e4;
 var RUN_LIFETIME_MS = 24 * 60 * 6e4;
 var CHANNEL = /* @__PURE__ */ Symbol("channel");
+function signal() {
+  let resolve8;
+  const promise2 = new Promise((r6) => resolve8 = r6);
+  return { promise: promise2, resolve: resolve8 };
+}
+function aborted2(gone) {
+  return new Promise((resolve8) => gone?.addEventListener("abort", () => resolve8(), { once: true }));
+}
+function timer(ms) {
+  let id3;
+  const promise2 = new Promise((resolve8) => id3 = setTimeout(resolve8, ms));
+  return { promise: promise2, clear: () => clearTimeout(id3) };
+}
+var PERMIT_QUEUE = { perAsker: 8, total: 32 };
+var PERMIT_READ_MS = 1500;
+var DECIDE_PAUSE_MS = 3e3;
+var PERMIT_PER_MINUTE = 30;
+var PERMIT_LATER = { after: 2, firstMs: 1e4, maxMs: 5 * 6e4 };
+var PASSPHRASE_BACKOFF = { firstMs: 2e3, maxMs: 5 * 6e4 };
+var PASSPHRASE_MS = 5 * 6e4;
 var DECLINE_BACKOFF = { firstMs: 1e4, maxMs: 5 * 6e4 };
+var NO_PASSPHRASE_HERE = "this signer has no way to ask you for the passphrase without showing it (a dialog, or `wim signer start --foreground` in your own terminal)";
 var Signer = class {
+  /** This device's key file as this signer opened it, or last wrote it (`setPassphrase`). */
   file;
   started;
   keys;
@@ -147221,15 +147962,38 @@ var Signer = class {
   counts = {};
   refused = 0;
   limited = 0;
-  /** A `decide` is waiting for the person: another is refused meanwhile, never queued behind it. */
+  /** A `decide` or a tool call is waiting for the person. */
   deciding = false;
+  /** What waits for the person is a tool call: a `decide` waits for its end, ahead of every other call. */
+  showing = false;
+  /** A `decide` waits for the tool call that is shown: a second one is refused, never queued behind it. */
+  decideNext = false;
+  /** When the last tool call's dialog closed (performance.now). */
+  callClosed = -Infinity;
   /** After a decline: when the next decision is taken, and how long the wait after another decline is. */
   declined = { until: 0, ms: 0 };
+  /** After a wrong passphrase: when the next is taken, and how long the wait after another wrong one is. */
+  wrong = { until: 0, ms: 0 };
+  /** A yes to a tool call takes the passphrase too (`wim approvals passphrase on`), as the opened key file says. */
+  asksPassphrase;
+  /** The last dialog about a tool call that could not be shown or read, until one is again. */
+  noDialog;
+  /** Tool calls waiting for the person, in the order they came. */
+  waiting = [];
+  /** How often each asking device's calls may be shown, by its id. */
+  paces = /* @__PURE__ */ new Map();
+  /** Wakes every waiting tool call to look whether it is its turn (`wake`). */
+  turn = signal();
+  /** The tool calls put to the person or waiting for it, by id, until each expires: none is asked about twice. */
+  permitsSeen = /* @__PURE__ */ new Map();
+  /** The newest line of `approvals.json` this signer read or signed, by mesh and slot (`choices`). */
+  newest = /* @__PURE__ */ new Map();
   o;
   constructor(o3) {
     this.o = o3;
     this.file = o3.file;
     this.keys = o3.unlocked;
+    this.asksPassphrase = o3.unlocked.approve !== void 0;
     this.signKey = ed25519Private(o3.unlocked.keys.signSec);
     this.issue(false, this.signKey);
     this.started = o3.now();
@@ -147249,14 +148013,14 @@ var Signer = class {
     this.issue(true, this.signKey);
     this.keys = void 0;
     this.signKey = void 0;
-    for (const b6 of [k5.keys.signSec, k5.keys.boxSec, k5.data]) b6.fill(0);
+    wipe(k5);
   }
   /** A new run key and its certificate, signed with the device key. */
   issue(locked, signKey) {
     const key3 = runKey();
     const now = this.o.now();
     const body2 = { pub: b64u.encode(key3.pub), locked, issued: now, expires: now + RUN_LIFETIME_MS, pid: this.o.pid };
-    this.run = { privateKey: key3.privateKey, body: body2, sig: b64u.encode(edSign3(null, certBytes(body2), signKey)) };
+    this.run = { privateKey: key3.privateKey, body: body2, sig: b64u.encode(edSign4(null, certBytes(body2), signKey)) };
   }
   /**
    * An unlocked signer issues a new run key when its certificate is half spent, or was issued
@@ -147320,6 +148084,9 @@ var Signer = class {
       throw new AgentError("rate_limited", "too many signer operations; slow down");
     }
     if (op2 === "decide") return this.decide(a5, entry, gone);
+    if (op2 === "permit") return this.permit(a5.request, entry, gone);
+    if (op2 === "approvals") return this.standing(a5.mesh, entry);
+    if (op2 === "withdraw") return this.withdraw(a5, entry);
     return this.keyOp(op2, a5, keys, this.signKey, entry);
   }
   /**
@@ -147339,12 +148106,15 @@ var Signer = class {
     if (desk2 === void 0) throw new AgentError("refused", "this signer takes no decisions on held messages");
     if (!(typeof desk2.confirm === "function")) throw new AgentError("refused", desk2.confirm.cannot);
     if (req.verdict === "resume" && req.peer === void 0) throw new AgentError("bad_request", "decide: a resume names its peer");
-    if (this.deciding) throw new AgentError("refused", "the signer is already asking you about another decision: answer that one first");
-    const wait2 = this.declined.until - this.o.now();
-    if (wait2 > 0) throw new AgentError("refused", `you declined a decision in the signer just now: it takes the next one in ${Math.ceil(wait2 / 1e3)} s`);
-    this.deciding = true;
+    if (this.deciding || this.decideNext) await this.nextTurn(gone);
+    else this.deciding = true;
     try {
+      const wait2 = this.declined.until - this.o.now();
+      if (wait2 > 0) throw new AgentError("refused", `you declined a decision in the signer just now: it takes the next one in ${Math.ceil(wait2 / 1e3)} s`);
+      await this.afterCall(gone);
       if (req.verdict === "ci-allow" || req.verdict === "ci-remove") return await this.ciChange(req, desk2, gone);
+      if (req.verdict === "passphrase-on" || req.verdict === "passphrase-off") return await this.setPassphrase(req.verdict === "passphrase-on", req.code, desk2, gone);
+      if (req.verdict === "approver" || req.verdict === "asker") return await this.enrol(req, req.verdict, desk2, gone);
       const peer = req.verdict === "resume" ? await this.resumed(desk2, req.mesh, req.peer) : void 0;
       const items = (await desk2.read(req.mesh, req.ids)).filter((c5) => req.ids.includes(c5.item.id) && heldItemSchema.safeParse(c5.item).success);
       const shown3 = /* @__PURE__ */ new Map();
@@ -147372,14 +148142,348 @@ var Signer = class {
       return { decision: signDecision(body2, signKey), ...pins === void 0 ? {} : { rules: this.signRules(pins.base, pins.rules, req.mesh, at) } };
     } finally {
       this.deciding = false;
+      this.wake();
+    }
+  }
+  /**
+   * Whether a yes to a tool call takes the passphrase, in every mesh of this device. The passphrase
+   * itself confirms the change, on as well as off: the choice is sealed with the keys, so writing it
+   * takes the passphrase, and the signer never keeps that. A wrong one changes nothing.
+   */
+  async setPassphrase(on2, code2, desk2, gone) {
+    const by = desk2.permits?.passphrase;
+    if (by === void 0) throw new AgentError("refused", NO_PASSPHRASE_HERE);
+    if (on2 === this.asksPassphrase) throw new AgentError("refused", `"Approve once" ${on2 ? "asks for the passphrase already" : "does not ask for the passphrase"}: nothing changed`);
+    const wait2 = this.wrong.until - this.o.now();
+    if (wait2 > 0) throw new AgentError("refused", `a wrong passphrase was typed just now: the signer takes the next one in ${Math.ceil(wait2 / 1e3)} s`);
+    const lines = [
+      "worldinmotion signer: a process on this computer asks you to change how you approve tool calls here.",
+      `Code ${code2}: go on only if you just asked for this yourself (wim approvals passphrase) and it showed you this code. If not, choose Cancel.`,
+      on2 ? `From then on "Approve once" also asks for this device's passphrase, each time.` : 'From then on one click on "Approve once" is enough. Nothing asks for the passphrase after it.',
+      "Type this device's passphrase to confirm."
+    ];
+    const left = () => {
+      if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing changed");
+    };
+    const typed = await by.ask(lines, PASSPHRASE_MS, gone, "setting");
+    left();
+    this.declined = typed === void 0 ? this.nextBackoff() : { until: 0, ms: 0 };
+    if (typed === void 0) throw new AgentError("refused", "you declined it in the signer: nothing changed");
+    const opened2 = await this.opens(typed);
+    if (opened2 === void 0) throw new AgentError("refused", "that is not this device's passphrase: nothing changed");
+    try {
+      const { N, r: r6, p: p4 } = this.file.kdf;
+      const next = await sealKeyFile({ name: this.file.name, keys: opened2.keys, data: opened2.data, passphrase: typed, approve: on2 ? "passphrase" : void 0, kdf: { N, r: r6, p: p4 } });
+      await by.save(next, this.file, () => {
+        if (this.locked) throw new AgentError("locked", "the signer was locked meanwhile: nothing changed");
+        left();
+      });
+      this.file = next;
+      this.asksPassphrase = on2;
+      return { passphrase: on2 };
+    } finally {
+      wipe(opened2);
+    }
+  }
+  /** What `typed` opens this device's key file to, or undefined; a wrong or empty one makes the next wait. */
+  async opens(typed) {
+    try {
+      const opened2 = await openKeyFile(this.file, typed);
+      this.wrong = { until: 0, ms: 0 };
+      return opened2;
+    } catch (error64) {
+      if (!(error64 instanceof BadPassphrase)) throw error64;
+      const w = this.o.wrong ?? PASSPHRASE_BACKOFF;
+      const ms = Math.min(this.wrong.ms === 0 ? w.firstMs : this.wrong.ms * 2, w.maxMs);
+      this.wrong = { until: this.o.now() + ms, ms };
+      return void 0;
+    }
+  }
+  /**
+   * The passphrase after a yes to `r`, checked against the key file each time and never kept.
+   * Undefined when it was the right one; else what the person is told when the call is shown again,
+   * with nothing approved.
+   */
+  async unproved(by, r6, name, gone) {
+    const wait2 = this.wrong.until - this.o.now();
+    if (wait2 > 0) return `NOT approved: a wrong passphrase was typed. "Approve once" works again in ${Math.ceil(wait2 / 1e3)} s; the other buttons work now.`;
+    const typed = await this.dialog(by.ask([`Passphrase of this device, to approve the one call you were just shown: ${sanitizeForDisplay(r6.tool)}, from ${r6.session}@${name}.`], r6.expires - this.o.now(), gone, "call"));
+    if (typed === void 0) return "NOT approved: no passphrase was given.";
+    const opened2 = await this.opens(typed);
+    if (opened2 !== void 0) return void wipe(opened2);
+    this.o.log({ at: this.o.now(), op: "permit", ok: false, code: "bad_passphrase", mesh: r6.mesh, peer: r6.asker, type: r6.tool });
+    return "NOT approved: that was not this device's passphrase.";
+  }
+  /**
+   * Waits for the tool call that is shown to end, ahead of those behind it: a flood of them never
+   * keeps the person from a decision of their own. When it returns the turn is taken (`deciding`):
+   * taken only after an await, a waiting tool call would see nothing asked and show its own dialog.
+   */
+  async nextTurn(gone) {
+    if (!this.showing || this.decideNext) throw new AgentError("refused", "the signer is already asking you about another decision: answer that one first");
+    this.decideNext = true;
+    const left = aborted2(gone);
+    while (this.deciding && gone?.aborted !== true) await Promise.race([this.turn.promise, left]);
+    this.decideNext = false;
+    if (gone?.aborted === true || this.locked) {
+      this.wake();
+      throw this.leftOrLocked();
+    }
+    this.deciding = true;
+  }
+  /** Lets some time pass since a tool call's dialog closed (DECIDE_PAUSE_MS). */
+  async afterCall(gone) {
+    const pause3 = this.callClosed + (this.o.pauseMs ?? DECIDE_PAUSE_MS) - performance.now();
+    if (pause3 <= 0) return;
+    const over = timer(pause3);
+    await Promise.race([over.promise, aborted2(gone)]);
+    over.clear();
+    if (gone?.aborted === true || this.locked) throw this.leftOrLocked();
+  }
+  leftOrLocked() {
+    return this.locked ? new AgentError("locked", "the signer was locked meanwhile: nothing was decided") : new AgentError("refused", "the process that asked went away before its turn: nothing was signed");
+  }
+  /** The waiting tool call whose turn it is: the first of a device that is not paused, once nothing else is asked. */
+  next() {
+    if (this.deciding || this.decideNext) return void 0;
+    return this.waiting.find((w) => this.pace(w.asker).until <= this.o.now());
+  }
+  pace(asker) {
+    const known = this.paces.get(asker);
+    if (known !== void 0) return known;
+    const fresh = { shown: new TokenBucket(PERMIT_PER_MINUTE / 60, PERMIT_PER_MINUTE, () => this.o.now()), later: 0, until: 0, ms: 0 };
+    this.paces.set(asker, fresh);
+    return fresh;
+  }
+  /** Counts how one call ended: an answer starts its device's count over, one more put off may pause it. */
+  paced(pace2, verdict) {
+    const l4 = this.o.later ?? PERMIT_LATER;
+    pace2.later = verdict === "later" ? pace2.later + 1 : 0;
+    pace2.ms = pace2.later < l4.after ? 0 : Math.min(pace2.ms === 0 ? l4.firstMs : pace2.ms * 2, l4.maxMs);
+    pace2.until = this.o.now() + pace2.ms;
+  }
+  /** A held message's decision or a tool call is done with: whatever waits looks whether it is next. */
+  wake() {
+    this.turn.resolve();
+    this.turn = signal();
+  }
+  /**
+   * Names the device that approves this one's tool calls (`approver`), or one this device may be
+   * asked by (`asker`), signed once the person confirmed it here (SECURITY-MODEL section 7.11). The
+   * device is found in the roster by its name, and what is signed is its id.
+   */
+  async enrol(req, role, desk2, gone) {
+    if (req.peer === void 0) throw new AgentError("bad_request", `decide: an ${role} names its device`);
+    const id3 = await desk2.device(req.mesh, req.peer);
+    const roster = await desk2.roster(req.mesh);
+    const name = sanitizeForDisplay(req.peer);
+    if (id3 === void 0) throw new AgentError("refused", `no device named ${name} is in this mesh's roster: nothing was signed`);
+    if (id3 === this.file.id) throw new AgentError("refused", "a device does not approve its own tool calls through the mesh: name another one");
+    const lines = [
+      "worldinmotion signer: a process on this computer asks you to change who approves tool calls.",
+      `Code ${req.code}: confirm only if you just asked for this yourself (wim approvals) and it showed you this code. If not, choose Cancel.`,
+      ...role === "approver" ? [`Let ${name} answer this device's Claude Code permission prompts.`, "Its person sees each tool call whole and can allow that one call or refuse it. The prompt here stays open too, and the first answer counts.", "It replaces any device chosen before."] : [`Let ${name} ask you here to approve its Claude Code tool calls.`, "Each one opens a window on this computer. Your yes runs that one call there."],
+      `device id ${id3}`,
+      `mesh ${req.mesh}`
+    ];
+    const signKey = await this.ask(desk2, lines, gone, "setting");
+    return { approval: await this.signChoice(desk2, { mesh: req.mesh, role, on: true, peer: { id: id3, name: req.peer }, roster }, signKey, gone) };
+  }
+  /**
+   * The choices of `mesh` that count: what `approvals.json` holds under this device's signature,
+   * without any line older than one this signer read or signed since it started. A copy of the file
+   * put back after `wim approvals off` or `remove` then names nobody. An older line that says what
+   * the newest does stands for that one: a choice made again is signed before the command writes it. A new
+   * signer has seen nothing: it takes the file as it finds it (SECURITY-MODEL section 7.11).
+   */
+  async choices(desk2, mesh) {
+    const mine3 = { signPub: b64u.decode(this.file.signPub), device: this.file.id, mesh };
+    return latest(approvalsIn(await desk2.approvals(mesh), mine3)).flatMap((r6) => {
+      const seen = this.newest.get(`${mesh} ${slotOf(r6)}`);
+      if (seen !== void 0 && newer(seen, r6)) return seen.on && r6.on && r6.peer.id === seen.peer.id && r6.peer.name === seen.peer.name ? [seen] : [];
+      this.newest.set(`${mesh} ${slotOf(r6)}`, r6);
+      return [r6];
+    });
+  }
+  /** Signs one line of `approvals.json`, later than every line about the same slot, whatever the clock says. */
+  async signChoice(desk2, c5, signKey, gone) {
+    await this.choices(desk2, c5.mesh);
+    if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
+    if (this.locked) throw new AgentError("locked", "the signer was locked before it signed: nothing changed");
+    const slot = `${c5.mesh} ${slotOf(c5)}`;
+    const at = Math.max(this.o.now(), (this.newest.get(slot)?.at ?? 0) + 1);
+    const record2 = signApproval({ v: 1, device: this.file.id, ...c5, at, n: ulid3(at) }, signKey);
+    this.newest.set(slot, record2);
+    return record2;
+  }
+  /**
+   * Who approves this device's tool calls, and whose this one may be asked to approve, as the signer
+   * counts them: only while the mesh's newest roster follows from the one the choice was made with.
+   * `uncounted`: the choices it does not follow from, with why. They name nobody, and can be ended.
+   * `failed`: the last dialog about a tool call that could not be shown or read, until one is again.
+   */
+  async standing(mesh, entry) {
+    entry.mesh = mesh;
+    const desk2 = this.o.desk;
+    if (desk2 === void 0) throw new AgentError("refused", "this signer reads no choices of who approves");
+    const all = [];
+    const uncounted = [];
+    for (const choice of await this.choices(desk2, mesh)) {
+      if (!choice.on) continue;
+      const why = await desk2.roster(mesh, choice.roster).then(() => void 0, (e6) => e6.message);
+      if (why === void 0) all.push(choice);
+      else uncounted.push({ choice, why });
+    }
+    const approver2 = approverOf(all);
+    return { ...approver2 === void 0 ? {} : { approver: approver2 }, askers: askersOf(all), ...uncounted.length === 0 ? {} : { uncounted }, ...this.noDialog === void 0 ? {} : { failed: this.noDialog }, passphrase: this.asksPassphrase };
+  }
+  /**
+   * Signs the end of a choice. The person is not asked: it only takes away, which any process that
+   * can delete the file can do too, and it must work while a dialog of the device is open.
+   */
+  async withdraw(req, entry) {
+    Object.assign(entry, { mesh: req.mesh, peer: req.id, type: req.role });
+    const desk2 = this.o.desk;
+    const was = desk2 === void 0 ? void 0 : (await this.choices(desk2, req.mesh)).find((r6) => r6.on && r6.role === req.role && r6.peer.id === req.id);
+    const signKey = this.signKey;
+    if (desk2 === void 0 || was === void 0 || signKey === void 0) throw new AgentError("refused", "no such choice counts here: nothing was signed");
+    return { approval: await this.signChoice(desk2, { mesh: req.mesh, role: req.role, on: false, peer: was.peer, roster: was.roster }, signKey) };
+  }
+  /**
+   * Why the signer does not put `r` to the person or sign their answer (checked when it comes, at
+   * its turn, and once more when they answered); else the asking device's name. The name is the one
+   * the person accepted, from the signed line: the roster on disk only has to agree.
+   */
+  async permitted(desk2, permits, r6) {
+    this.inTime(r6);
+    const refused3 = () => new AgentError("refused", "you have not accepted tool calls from that device here (`wim approvals accept`)");
+    const asker = askersOf(await this.choices(desk2, r6.mesh)).find((a5) => a5.peer.id === r6.asker);
+    if (asker === void 0) throw refused3();
+    const name = await permits.member(r6.mesh, r6.asker, asker.roster);
+    if (this.newest.get(`${r6.mesh} ${slotOf(asker)}`)?.on === false) throw refused3();
+    if (name === void 0) throw new AgentError("refused", "the asking device is not in this mesh's roster");
+    if (name !== asker.peer.name) {
+      throw new AgentError("refused", `the device you accepted as ${asker.peer.name} is called ${sanitizeForDisplay(name)} in this computer's copy of the roster, so that copy or your choice is wrong: if you know the new name, accept it (\`wim approvals accept ${sanitizeForDisplay(name)}\`)`);
+    }
+    return name;
+  }
+  inTime(r6) {
+    if (r6.expires <= this.o.now()) throw new AgentError("refused", "the request expired: nothing was signed");
+  }
+  /**
+   * One tool call of another device, put to the person here and signed as they chose (SPEC section
+   * 12, permit). What is signed is the digest of the very request shown, computed here; the asker
+   * chooses no field of the decision. Several wait in the order they came, each for its own answer,
+   * and none is asked about twice; a device whose calls the person keeps putting off waits longer
+   * (PERMIT_LATER), without holding up another's. Unlike a held message's decision there is no code (the person
+   * did not start this) and a no starts no wait: the next call may be fine.
+   *
+   * When the person chose so (`wim approvals passphrase on`), a yes counts only with the passphrase,
+   * asked right after it. Without it nothing is approved, and the call is shown again.
+   *
+   * Only a clear yes or no is signed. Closed, timed out, expired, locked meanwhile, or the asker
+   * gone: nothing is, and the prompt at the asking device stays.
+   */
+  async permit(r6, entry, gone) {
+    Object.assign(entry, { mesh: r6.mesh, peer: r6.asker, type: r6.tool });
+    const desk2 = this.o.desk;
+    const permits = desk2?.permits;
+    if (desk2 === void 0 || permits === void 0) throw new AgentError("refused", "this signer has no way to tell you from an agent, or no dialog: it takes no decisions on tool calls (start it yourself, `wim signer start`)");
+    if (r6.approver !== this.file.id) throw new AgentError("refused", "the request is for another device");
+    if (r6.expires - this.o.now() > PERMIT_MAX_MS + SIGN_SKEW_MS) throw new AgentError("refused", "the request stays open for longer than an hour");
+    if (this.asksPassphrase && permits.passphrase === void 0) throw new AgentError("refused", NO_PASSPHRASE_HERE);
+    const view2 = permitView(r6, await this.permitted(desk2, permits, r6));
+    const refusal3 = "cannot" in view2 ? view2.cannot : permitRefusal(r6);
+    if ("cannot" in view2 || refusal3 !== void 0) throw new AgentError("refused", `${refusal3}: it is answered at the asking device only`);
+    for (const [id3, until] of this.permitsSeen) if (until <= this.o.now()) this.permitsSeen.delete(id3);
+    const key3 = `${r6.asker} ${r6.id}`;
+    if (this.permitsSeen.has(key3)) throw new AgentError("refused", "you were already asked about this request");
+    if (this.waiting.length >= PERMIT_QUEUE.total || this.waiting.filter((w) => w.asker === r6.asker).length >= PERMIT_QUEUE.perAsker) throw new AgentError("refused", "too many tool calls wait for you already");
+    this.permitsSeen.set(key3, r6.expires);
+    this.waiting.push(r6);
+    try {
+      const left = aborted2(gone);
+      while (this.next() !== r6 && gone?.aborted !== true) {
+        const pause3 = this.pace(r6.asker).until - this.o.now();
+        const over = pause3 > 0 ? timer(pause3) : void 0;
+        await Promise.race([this.turn.promise, left, ...over === void 0 ? [] : [over.promise]]);
+        over?.clear();
+      }
+      return await this.choose(desk2, permits, r6, view2.lines, entry, gone);
+    } finally {
+      this.waiting.splice(this.waiting.indexOf(r6), 1);
+      this.wake();
+    }
+  }
+  /** Waits for a dialog about a tool call. One that cannot be shown or read is an error of its own, kept for `wim approvals status`: to the person it is a click that did nothing. */
+  async dialog(answer) {
+    try {
+      return await answer;
+    } catch (error64) {
+      const why = error64.message;
+      this.noDialog = { at: this.o.now(), why };
+      throw error64 instanceof AgentError ? error64 : new AgentError("no_dialog", why);
+    }
+  }
+  /** The turn of one waiting tool call: checked again, shown, and signed on a yes or a no. */
+  async choose(desk2, permits, r6, lines, entry, gone) {
+    const left = () => {
+      if (gone?.aborted === true) throw new AgentError("refused", "the request was closed before you answered: nothing was signed");
+    };
+    const key3 = () => {
+      if (this.signKey === void 0) throw new AgentError("locked", "the signer was locked before it signed: nothing was decided");
+      return this.signKey;
+    };
+    left();
+    key3();
+    this.deciding = this.showing = true;
+    try {
+      const name = await this.permitted(desk2, permits, r6);
+      const pace2 = this.pace(r6.asker);
+      if (!pace2.shown.take()) throw new AgentError("refused", `that device asked more than ${PERMIT_PER_MINUTE} times in a minute: this one is answered there only`);
+      let verdict;
+      let again = [];
+      const by = this.asksPassphrase ? permits.passphrase : void 0;
+      const after = by === void 0 ? [] : ['"Approve once" then asks for the passphrase of this device.'];
+      for (; ; ) {
+        const shown3 = performance.now();
+        verdict = await this.dialog(permits.choose([...lines, ...after, ...again], r6.expires - this.o.now(), gone));
+        left();
+        if (verdict !== "later" && performance.now() - shown3 < (this.o.readMs ?? PERMIT_READ_MS)) {
+          again = ["Your answer came before this could be read, so it is asked again."];
+          continue;
+        }
+        const missing = verdict === "allow" && by !== void 0 ? await this.unproved(by, r6, name, gone) : void 0;
+        left();
+        if (missing === void 0) break;
+        if (r6.expires <= this.o.now()) {
+          verdict = "later";
+          break;
+        }
+        again = [missing];
+      }
+      this.paced(pace2, verdict);
+      this.noDialog = void 0;
+      entry.type = `${r6.tool} ${verdict}`;
+      if (verdict === "later") return { verdict };
+      await this.permitted(desk2, permits, r6);
+      left();
+      this.inTime(r6);
+      const signKey = key3();
+      const at = this.o.now();
+      const body2 = permitDecisionBody(r6, verdict, at);
+      return { verdict, decision: { ...body2, sig: b64u.encode(edSign4(null, Buffer.concat([Buffer.from("wim/1 permit\n", "utf8"), canonBytes(body2)]), signKey)) } };
+    } finally {
+      this.callClosed = performance.now();
+      this.deciding = this.showing = false;
     }
   }
   /**
    * Asks the person, then hands back the key to sign with: throws when they declined (the next ask
    * then waits a while), when the asker went away, or when the signer was locked meanwhile.
    */
-  async ask(desk2, lines, gone) {
-    const yes4 = await desk2.confirm(lines, gone);
+  async ask(desk2, lines, gone, what) {
+    const yes4 = await desk2.confirm(lines, gone, what);
     if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
     this.declined = yes4 ? { until: 0, ms: 0 } : this.nextBackoff();
     if (!yes4) throw new AgentError("refused", "you declined it in the signer: nothing changed");
@@ -147500,10 +148604,10 @@ var Signer = class {
     this.refresh();
     const f7 = this.file;
     const info2 = { id: f7.id, name: f7.name, signPub: f7.signPub, boxPub: f7.boxPub, locked: this.locked, pid: this.o.pid };
-    const mine = ephemeral();
-    const transcript = helloTranscript(nonce, clientPub, mine.pub, info2);
-    const channel = channelFor("signer", mine.privateKey, clientPub, transcript);
-    return { ...info2, epub: b64u.encode(mine.pub), cert: { ...this.run.body, sig: this.run.sig }, proof: b64u.encode(edSign3(null, transcript, this.run.privateKey)), [CHANNEL]: channel };
+    const mine3 = ephemeral();
+    const transcript = helloTranscript(nonce, clientPub, mine3.pub, info2);
+    const channel = channelFor("signer", mine3.privateKey, clientPub, transcript);
+    return { ...info2, epub: b64u.encode(mine3.pub), cert: { ...this.run.body, sig: this.run.sig }, proof: b64u.encode(edSign4(null, transcript, this.run.privateKey)), [CHANNEL]: channel };
   }
   keyOp(op2, a5, k5, signKey, entry) {
     const me = this.file.id;
@@ -147526,7 +148630,7 @@ var Signer = class {
         const { sig: _sig, ...rest } = obj;
         const message4 = Buffer.concat([Buffer.from(`wim/1 ${type}
 `, "utf8"), canonBytes(rest)]);
-        return { sig: b64u.encode(edSign3(null, message4, signKey)) };
+        return { sig: b64u.encode(edSign4(null, message4, signKey)) };
       }
       case "seal": {
         const req = a5;
@@ -147590,13 +148694,13 @@ function opened(o3) {
   return typeof o3 === "string" ? { reason: o3 } : { opened: b64u.encode(o3) };
 }
 function answers(endpoint2) {
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     const socket = createConnection3(endpoint2);
     socket.once("connect", () => {
       socket.destroy();
-      resolve7(true);
+      resolve8(true);
     });
-    socket.once("error", () => resolve7(false));
+    socket.once("error", () => resolve8(false));
   });
 }
 var AgentServer = class {
@@ -147621,12 +148725,12 @@ var AgentServer = class {
     if (await answers(this.o.endpoint)) throw new AgentError("running", `a signer is already running at ${this.o.endpoint}`);
     await this.o.files.clear(this.o.endpoint);
     let markBound;
-    this.bound = new Promise((resolve7) => markBound = resolve7);
+    this.bound = new Promise((resolve8) => markBound = resolve8);
     const server = createServer4((socket) => this.serve(socket));
     this.server = server;
-    await new Promise((resolve7, reject) => {
+    await new Promise((resolve8, reject) => {
       server.once("error", reject);
-      server.listen(this.o.endpoint, () => resolve7());
+      server.listen(this.o.endpoint, () => resolve8());
     });
     await this.o.files.secure(this.o.endpoint);
     this.identity = await this.o.files.id(this.o.endpoint);
@@ -147739,19 +148843,19 @@ var AgentServer = class {
     clearInterval(this.watcher);
     this.o.signer.lock();
     for (const s3 of this.sockets) if (s3 !== answering) s3.destroy();
-    await new Promise((resolve7) => this.server === void 0 ? resolve7() : this.server.close(() => resolve7()));
+    await new Promise((resolve8) => this.server === void 0 ? resolve8() : this.server.close(() => resolve8()));
     this.resolveStopped();
   }
 };
 
 // src/autostart.ts
 import { spawn as nodeSpawn } from "node:child_process";
-import { promises as fs14 } from "node:fs";
-import { dirname as dirname13 } from "node:path";
-function realToolTrust(platform2, stat5 = fs14.stat) {
+import { promises as fs16 } from "node:fs";
+import { dirname as dirname14 } from "node:path";
+function realToolTrust(platform2, stat5 = fs16.stat) {
   return async (path2) => {
     if (platform2 === "win32") return "ok";
-    for (const p4 of [path2, dirname13(path2)]) {
+    for (const p4 of [path2, dirname14(path2)]) {
       let st;
       try {
         st = await stat5(p4);
@@ -147775,7 +148879,7 @@ function systemProgram(name, root5 = windowsRoot2(process.env["SystemRoot"])) {
   return name === "schtasks" || name === "where" || name === "taskkill" ? `${root5}\\System32\\${name}.exe` : `/usr/bin/${name}`;
 }
 function runProgram(cmd, args, input2 = "", options = {}, spawn2 = nodeSpawn) {
-  return new Promise((resolve7, reject) => {
+  return new Promise((resolve8, reject) => {
     const child = spawn2(cmd, [...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     let stdout = "";
     let stderr = "";
@@ -147784,11 +148888,11 @@ function runProgram(cmd, args, input2 = "", options = {}, spawn2 = nodeSpawn) {
       stopped = true;
       child.kill();
     };
-    const timer = options.timeoutMs === void 0 ? void 0 : setTimeout(stop, options.timeoutMs);
+    const timer2 = options.timeoutMs === void 0 ? void 0 : setTimeout(stop, options.timeoutMs);
     options.signal?.addEventListener("abort", stop, { once: true });
     if (options.signal?.aborted === true) stop();
     const done = () => {
-      clearTimeout(timer);
+      clearTimeout(timer2);
       options.signal?.removeEventListener("abort", stop);
     };
     child.once("error", (error64) => {
@@ -147801,11 +148905,19 @@ function runProgram(cmd, args, input2 = "", options = {}, spawn2 = nodeSpawn) {
     child.stderr.on("data", (d6) => stderr += d6);
     child.once("close", (code2) => {
       done();
-      resolve7({ code: code2, stdout, stderr, ...stopped ? { stopped } : {} });
+      resolve8({ code: code2, stdout, stderr, ...stopped ? { stopped } : {} });
     });
     child.stdin.on("error", () => void 0);
     child.stdin.end(input2);
   });
+}
+var NO_DISPLAY = /(cannot|failed to) open display|could not connect to display/i;
+function cancelled(platform2, r6) {
+  return platform2 === "darwin" ? r6.code === 1 && r6.stderr.includes("(-128)") : r6.code === 1 && !NO_DISPLAY.test(r6.stderr);
+}
+function howItEnded(cmd, r6) {
+  const error64 = /\((-\d{1,6})\)\s*$/.exec(r6.stderr)?.[1];
+  return `${cmd}: ${NO_DISPLAY.test(r6.stderr) ? "it reached no display" : `exit ${String(r6.code)}${error64 === void 0 ? "" : `, error ${error64}`}${r6.code === 0 ? ", with no answer that can be read" : ""}`}`;
 }
 function unlessMissing(error64) {
   if (error64.code === "ENOENT") return void 0;
@@ -147820,23 +148932,29 @@ function psQuote(s3) {
 function psEncoded(script) {
   return Buffer.from(script, "utf16le").toString("base64");
 }
-function guiPrompts(platform2, text2) {
+function appleDialog(before, dialog, after, text2) {
+  return { cmd: dialogProgram("osascript"), args: [...["on run argv", ...before, `set r to ${dialog}`, ...after, "end run"].flatMap((line) => ["-e", line]), "--", text2] };
+}
+function guiPrompts(platform2, text2, title = GUI_TITLE) {
   if (platform2 === "darwin") {
-    const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${GUI_TITLE}" buttons {"Cancel", "OK"} default button "OK"`;
-    return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", dialog, "-e", "text returned of result", "-e", "end run", text2] }];
+    const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${title}" buttons {"Cancel", "OK"} default button "OK"`;
+    return [appleDialog(["activate"], dialog, ["return text returned of r"], text2)];
   }
   if (platform2 === "win32") {
+    const message4 = title === GUI_TITLE ? text2 : `${title}
+
+${text2}`;
     const script = [
       "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
-      `$c = Get-Credential -UserName ${psQuote(GUI_TITLE)} -Message ${psQuote(text2)}`,
+      `$c = Get-Credential -UserName ${psQuote(GUI_TITLE)} -Message ${psQuote(message4)}`,
       "if ($null -eq $c) { exit 1 }",
       "[Console]::Out.Write($c.GetNetworkCredential().Password)"
     ].join("; ");
     return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
   }
   return [
-    { cmd: dialogProgram("zenity"), args: ["--entry", "--hide-text", `--title=${GUI_TITLE}`, `--text=${text2}`] },
-    { cmd: dialogProgram("kdialog"), args: ["--title", GUI_TITLE, "--password", text2] }
+    { cmd: dialogProgram("zenity"), args: ["--entry", "--hide-text", `--title=${title}`, `--text=${text2}`] },
+    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--password", text2] }
   ];
 }
 async function askGui(platform2, run2, text2, trust) {
@@ -147844,7 +148962,7 @@ async function askGui(platform2, run2, text2, trust) {
   let failure4;
   for (const [i6, p4] of prompts.entries()) {
     if (!await trusted(trust, p4.cmd)) continue;
-    const got = answered(await run2(p4.cmd, p4.args).catch(unlessMissing), p4.cmd, i6 === prompts.length - 1);
+    const got = answered(platform2, await run2(p4.cmd, p4.args).catch(unlessMissing), p4.cmd, i6 === prompts.length - 1);
     if (typeof got === "string") return got;
     failure4 = got?.failed ?? failure4;
   }
@@ -147852,49 +148970,121 @@ async function askGui(platform2, run2, text2, trust) {
     failure4 === void 0 ? "no passphrase prompt is available here (on Linux it needs zenity or kdialog in a desktop session): start the signer with `wim signer start` in your own terminal" : `no passphrase prompt could be shown (${failure4}): start the signer with \`wim signer start\` in your own terminal`
   );
 }
-function answered(r6, cmd, last) {
+function answered(platform2, r6, cmd, last) {
   if (r6 === void 0) return void 0;
   if (r6.code === 0) return r6.stdout.replace(/\r?\n$/, "");
-  if (last || !/(cannot|failed to) open display/i.test(r6.stderr)) throw new SetupError("the passphrase prompt was cancelled");
-  return { failed: `${cmd}: ${r6.stderr.trim().slice(0, 300)}` };
+  if (platform2 === "darwin" ? cancelled(platform2, r6) : last || !NO_DISPLAY.test(r6.stderr)) throw new SetupError("the passphrase prompt was cancelled");
+  return { failed: howItEnded(cmd, r6) };
 }
 var CONFIRM_SECONDS = 300;
-function kdialogText(text2) {
-  return text2.replace(/</g, "(").replace(/>/g, ")").replace(/&/g, "+");
+function kdialogRich(text2, wraps = false) {
+  const html = text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "&#92;").replace(/\t/g, "        ").replace(wraps ? / (?= )|^ /gm : / /g, "&nbsp;");
+  return `<qt>${html.replace(/\n/g, "<br>")}</qt>`;
 }
-function confirmPrompts(platform2, text2) {
+var SIGN = "Sign";
+function confirmPrompts(platform2, text2, title = GUI_TITLE) {
   if (platform2 === "darwin") {
-    const dialog = `display dialog (item 1 of argv) with title "${GUI_TITLE}" buttons {"Cancel", "Sign"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
-    return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", dialog, "-e", "if gave up of result then error number -128", "-e", "end run", text2] }];
+    const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "${SIGN}"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
+    return [appleDialog([], dialog, ["if gave up of r then error number -128", "return button returned of r"], text2)];
   }
   if (platform2 === "win32") {
     const script = [
+      "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.Windows.Forms",
-      `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text2)}, ${psQuote(GUI_TITLE)}, 'YesNo', 'Warning', 'Button2')`,
-      "if ($r -eq 'Yes') { exit 0 } else { exit 1 }"
+      `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text2)}, ${psQuote(title)}, 'YesNo', 'Warning', 'Button2')`,
+      `if ($r -eq 'Yes') { '${SIGN}' } else { exit 2 }`
     ].join("; ");
     return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
   }
   return [
-    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, "--ok-label=Sign", "--cancel-label=Cancel", `--title=${GUI_TITLE}`, `--text=${text2}`] },
-    { cmd: dialogProgram("kdialog"), args: ["--title", GUI_TITLE, "--yesno", kdialogText(text2)] }
+    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, `--ok-label=${SIGN}`, "--cancel-label=Cancel", `--title=${title}`, `--text=${text2}`] },
+    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--yesno", kdialogRich(text2, true)] }
   ];
 }
-async function confirmGui(platform2, run2, lines, trust, signal) {
-  const prompts = confirmPrompts(platform2, lines.join("\n"));
+async function confirmGui(platform2, run2, lines, trust, signal2, title) {
+  const prompts = confirmPrompts(platform2, lines.join("\n"), title);
   let failure4;
   for (const p4 of prompts) {
     if (!await trusted(trust, p4.cmd)) continue;
-    const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: CONFIRM_SECONDS * 1e3, ...signal === void 0 ? {} : { signal } }).catch(unlessMissing);
+    const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: CONFIRM_SECONDS * 1e3, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
     if (r6 === void 0) continue;
     if (r6.stopped === true) return false;
-    if (r6.code === 0) return true;
-    if ([1, 2, 5].includes(r6.code ?? -1) && !/(cannot|failed to) open display/i.test(r6.stderr)) return false;
-    failure4 = `${p4.cmd}: ${r6.stderr.trim().slice(0, 300) || `exit ${String(r6.code)}`}`;
+    if (r6.code === 0 && (platform2 !== "darwin" && platform2 !== "win32" || r6.stdout.trim() === SIGN)) return true;
+    if (r6.code === 2 || r6.code === 5 || platform2 !== "win32" && cancelled(platform2, r6)) return false;
+    failure4 = howItEnded(p4.cmd, r6);
   }
   throw new SetupError(
     failure4 === void 0 ? "the signer has no dialog to ask you in (on Linux it needs zenity or kdialog in a desktop session): run it with `wim signer start --foreground` in your own terminal, which asks there" : `the signer could not show its dialog (${failure4}): run it with \`wim signer start --foreground\` in your own terminal, which asks there`
   );
+}
+var PERMIT_TITLE = "worldinmotion: approve a tool call?";
+var PERMIT_PASSPHRASE_TITLE = "worldinmotion: passphrase for the tool call you approved";
+var SETTING_TITLE = "worldinmotion: CHANGE A SETTING, this is not a tool call";
+var APPROVE = "Approve once";
+var REJECT = "Reject";
+var NOT_NOW = "Not now";
+function choosePrompts(platform2, text2, seconds3) {
+  const buttons = /* @__PURE__ */ new Map([[APPROVE, "allow"], [REJECT, "deny"], [NOT_NOW, "later"]]);
+  const named2 = (r6) => r6.code === 0 ? buttons.get(r6.stdout.trim()) : void 0;
+  if (platform2 === "darwin") {
+    const dialog = `display dialog (item 1 of argv) with title "${PERMIT_TITLE}" buttons {"${REJECT}", "${NOT_NOW}", "${APPROVE}"} default button "${NOT_NOW}" with icon caution giving up after ${seconds3}`;
+    return [{ ...appleDialog(["activate"], dialog, [`if gave up of r then return "${NOT_NOW}"`, "return button returned of r"], text2), read: named2 }];
+  }
+  if (platform2 === "win32") {
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "Add-Type -AssemblyName System.Windows.Forms",
+      "$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }",
+      `$r = [System.Windows.Forms.MessageBox]::Show($o, ${psQuote(`${text2}
+
+Yes: approve once. No: reject. Cancel: not now.`)}, ${psQuote(PERMIT_TITLE)}, 'YesNoCancel', 'Warning', 'Button3')`,
+      `if ($r -eq 'Yes') { '${APPROVE}' } elseif ($r -eq 'No') { '${REJECT}' } else { '${NOT_NOW}' }`
+    ].join("; ");
+    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)], read: named2 }];
+  }
+  return [
+    {
+      cmd: dialogProgram("zenity"),
+      args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${seconds3}`, `--ok-label=${APPROVE}`, `--cancel-label=${NOT_NOW}`, `--extra-button=${REJECT}`, `--title=${PERMIT_TITLE}`, `--text=${text2}`],
+      // The extra button exits 1 as Cancel does, with its label on stdout; 5 is the time running out.
+      read: (r6) => {
+        if (r6.code === 0) return "allow";
+        if (r6.code === 1 && r6.stdout.trim() === REJECT) return "deny";
+        return r6.code === 5 || cancelled(platform2, r6) ? "later" : void 0;
+      }
+    },
+    {
+      // A list, since kdialog's Yes is always what Return presses: here it is Not now.
+      cmd: dialogProgram("kdialog"),
+      args: ["--title", PERMIT_TITLE, "--menu", kdialogRich(text2), NOT_NOW, NOT_NOW, REJECT, REJECT, APPROVE, APPROVE, "--default", NOT_NOW],
+      read: (r6) => cancelled(platform2, r6) ? "later" : named2(r6)
+    }
+  ];
+}
+async function chooseGui(platform2, run2, lines, ms, trust, signal2) {
+  let failure4 = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
+  for (const p4 of choosePrompts(platform2, lines.join("\n"), Math.ceil(ms / 1e3))) {
+    if (!await trusted(trust, p4.cmd)) continue;
+    const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: ms, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
+    if (r6 === void 0) continue;
+    const choice = r6.stopped === true ? "later" : p4.read(r6);
+    if (choice !== void 0) return choice;
+    failure4 = howItEnded(p4.cmd, r6);
+  }
+  throw new SetupError(`the signer could not show its dialog or read its answer: ${failure4}`);
+}
+async function passphraseGui(platform2, run2, lines, ms, trust, signal2, title) {
+  let failure4 = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
+  for (const p4 of guiPrompts(platform2, lines.join("\n"), title)) {
+    if (!await trusted(trust, p4.cmd)) continue;
+    const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: ms, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
+    if (r6 === void 0) continue;
+    if (r6.stopped === true) return void 0;
+    if (r6.code === 0) return r6.stdout.replace(/\r?\n$/, "");
+    if (cancelled(platform2, r6)) return void 0;
+    failure4 = howItEnded(p4.cmd, r6);
+  }
+  throw new SetupError(`the signer could not ask for the passphrase: ${failure4}`);
 }
 async function trusted(trust, path2) {
   const t2 = await trust(path2);
@@ -147947,9 +149137,9 @@ async function needTool(name, trust) {
   if (path2 === void 0) throw notInstalled(name);
   return path2;
 }
-async function keyringStore(platform2, run2, trust, account, passphrase) {
+async function keyringStore(platform2, run2, trust, account, passphrase2) {
   const kind = keyringOf(platform2);
-  const hex3 = Buffer.from(passphrase, "utf8").toString("hex");
+  const hex3 = Buffer.from(passphrase2, "utf8").toString("hex");
   if (kind === "keychain") {
     const security = await needTool("security", trust);
     await run2(security, ["delete-generic-password", "-a", account, "-s", SERVICE]).catch(tool("security"));
@@ -147982,6 +149172,10 @@ async function keyringClear(platform2, run2, trust, account) {
   if (kind === "keychain") await run2(cmd, ["delete-generic-password", "-a", account, "-s", SERVICE]).catch(unlessMissing);
   else await run2(cmd, ["clear", "service", SERVICE, "account", account]).catch(unlessMissing);
 }
+function jobOf(o3, source2) {
+  if (o3.job === "approvals") return { name: "approvals", args: ["approvals", "serve", ...o3.mesh === void 0 ? [] : [`--mesh=${o3.mesh}`]], log: "approvals.log", does: "Shows other devices' approval requests" };
+  return { name: "signer", args: ["signer", "start", "--foreground", `--${source2}`], log: "autostart.log", does: "Starts the worldinmotion signer, which asks for the passphrase of this device's keys" };
+}
 function xml3(s3) {
   return s3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -147999,11 +149193,12 @@ function windowsUser2(env4) {
 function loginItem(o3, source2) {
   const path2 = pathFor(o3.platform);
   const id3 = keyringAccount(o3.root);
-  const command5 = [...o3.programs.wim, "signer", "start", "--foreground", `--${source2}`];
-  const log3 = path2.join(o3.root, "agent", "autostart.log");
+  const job = jobOf(o3, source2);
+  const command5 = [...o3.programs.wim, ...job.args];
+  const log3 = path2.join(o3.root, "agent", job.log);
   if (o3.platform === "darwin") {
-    const label = `worldinmotion.signer.${id3}`;
-    const strings = (items) => items.map((s3) => `    <string>${xml3(s3)}</string>`).join("\n");
+    const label = `worldinmotion.${job.name}.${id3}`;
+    const strings2 = (items) => items.map((s3) => `    <string>${xml3(s3)}</string>`).join("\n");
     const text3 = [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -148012,7 +149207,7 @@ function loginItem(o3, source2) {
       `  <key>Label</key><string>${label}</string>`,
       "  <key>ProgramArguments</key>",
       "  <array>",
-      strings(command5),
+      strings2(command5),
       "  </array>",
       `  <key>EnvironmentVariables</key><dict><key>WIM_HOME</key><string>${xml3(o3.root)}</string></dict>`,
       `  <key>StandardOutPath</key><string>${xml3(log3)}</string>`,
@@ -148031,7 +149226,7 @@ function loginItem(o3, source2) {
     const text3 = [
       '<?xml version="1.0" encoding="UTF-16"?>',
       '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-      `  <RegistrationInfo><Description>Starts the worldinmotion signer at log on: wim signer start --foreground --${source2}</Description></RegistrationInfo>`,
+      `  <RegistrationInfo><Description>Starts the worldinmotion ${job.name} at log on: wim ${xml3(job.args.join(" "))}</Description></RegistrationInfo>`,
       `  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${user}</UserId></LogonTrigger></Triggers>`,
       `  <Principals><Principal id="Author"><UserId>${user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>`,
       "  <Settings>",
@@ -148046,14 +149241,14 @@ function loginItem(o3, source2) {
       "</Task>",
       ""
     ].join("\r\n");
-    return { kind: "task", where: `worldinmotion signer ${id3}`, text: text3, log: log3 };
+    return { kind: "task", where: `worldinmotion ${job.name} ${id3}`, text: text3, log: log3 };
   }
   const config2 = o3.env["XDG_CONFIG_HOME"] || path2.join(o3.homedir, ".config");
   const text2 = [
     "[Desktop Entry]",
     "Type=Application",
-    "Name=worldinmotion signer",
-    "Comment=Starts the worldinmotion signer, which asks for the passphrase of this device's keys",
+    `Name=worldinmotion ${job.name}`,
+    `Comment=${job.does}`,
     // sh appends the command's output to the log; the paths reach it as arguments, never as script text.
     `Exec=${["env", `WIM_HOME=${o3.root}`, "sh", "-c", 'log="$1"; shift; exec "$@" >>"$log" 2>&1', "sh", log3, ...command5].map(execArg).join(" ")}`,
     "Terminal=false",
@@ -148061,7 +149256,7 @@ function loginItem(o3, source2) {
     "X-GNOME-Autostart-enabled=true",
     ""
   ].join("\n");
-  return { kind: "xdg", where: path2.join(config2, "autostart", `worldinmotion-signer-${id3}.desktop`), text: text2, log: log3 };
+  return { kind: "xdg", where: path2.join(config2, "autostart", `worldinmotion-${job.name}-${id3}.desktop`), text: text2, log: log3 };
 }
 async function enableAutostart(o3, source2) {
   const item = loginItem(o3, source2);
@@ -148072,9 +149267,9 @@ async function enableAutostart(o3, source2) {
     await writeAtomic2(item.where, item.text, o3.fsEnv);
     return item;
   }
-  const file2 = here.join(o3.root, "agent", "autostart-task.xml");
+  const file2 = here.join(o3.root, "agent", `${o3.job === "approvals" ? "approvals" : "autostart"}-task.xml`);
   await ensureDir(here.dirname(file2));
-  await fs14.writeFile(file2, Buffer.concat([Buffer.from([255, 254]), Buffer.from(item.text, "utf16le")]), { mode: 384 });
+  await fs16.writeFile(file2, Buffer.concat([Buffer.from([255, 254]), Buffer.from(item.text, "utf16le")]), { mode: 384 });
   try {
     created(await o3.programs.run(systemProgram("schtasks", windowsRoot2(o3.env["SystemRoot"])), ["/Create", "/TN", item.where, "/XML", file2, "/F"]));
   } finally {
@@ -148116,7 +149311,7 @@ async function autostartStatus(o3) {
   const text2 = item.kind === "task" ? await taskText(o3, item.where) : await readText(item.where);
   if (text2 === void 0) return void 0;
   const source2 = text2.includes("--keyring") ? "keyring" : "ask-gui";
-  const stale = item.kind === "task" ? !text2.includes(`wim signer start --foreground --${source2}`) : text2 !== loginItem(o3, source2).text;
+  const stale = item.kind === "task" ? !text2.includes(`wim ${xml3(jobOf(o3, source2).args.join(" "))}`) : text2 !== loginItem(o3, source2).text;
   return { where: item.where, source: source2, log: item.log, stale };
 }
 async function taskText(o3, name) {
@@ -148134,12 +149329,14 @@ var PROMPT = "Passphrase for this device's keys: ";
 function wimCommand() {
   return [process.execPath, ...process.execArgv, process.argv[1]];
 }
-function spawnDetached(command5, input2, spawn2 = nodeSpawn2) {
-  return new Promise((resolve7, reject) => {
-    const child = spawn2(command5[0], command5.slice(1), { detached: true, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+function spawnDetached(command5, input2, spawn2 = nodeSpawn2, log3) {
+  return new Promise((resolve8, reject) => {
+    const errors = log3 === void 0 ? void 0 : openSync(log3, "a", 384);
+    const child = spawn2(command5[0], command5.slice(1), { detached: true, stdio: ["pipe", "pipe", errors ?? "ignore"], windowsHide: true });
+    if (errors !== void 0) closeSync(errors);
     let out = "";
     child.once("error", reject);
-    child.once("close", (code2) => reject(new Error(`the signer exited before it was ready (code ${code2})`)));
+    child.once("close", (code2) => reject(new Error(`${log3 === void 0 ? "the signer" : "it"} exited before it was ready (code ${code2})${log3 === void 0 ? "" : `: ${log3} says why`}`)));
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       out += chunk;
@@ -148148,7 +149345,7 @@ function spawnDetached(command5, input2, spawn2 = nodeSpawn2) {
       child.removeAllListeners("close");
       child.stdout.destroy();
       child.unref();
-      resolve7(out.slice(0, nl));
+      resolve8(out.slice(0, nl));
     });
     child.stdin.on("error", reject);
     child.stdin.end(`${input2}
@@ -148183,8 +149380,8 @@ async function askUntilOpens(ctx, opens) {
 Asked by: ${by}
 If you did not just start the signer yourself, choose Cancel.`;
   for (let i6 = 0; i6 < GUI_TRIES; i6++) {
-    const passphrase = await askGui(platform2, run2, `${i6 === 0 ? GUI_ASK : GUI_AGAIN}${asked}`, trust);
-    if (opens === void 0 || await opens(passphrase)) return passphrase;
+    const passphrase2 = await askGui(platform2, run2, `${i6 === 0 ? GUI_ASK : GUI_AGAIN}${asked}`, trust);
+    if (opens === void 0 || await opens(passphrase2)) return passphrase2;
   }
   throw new SetupError(`the passphrase did not open this device's keys in ${GUI_TRIES} tries`);
 }
@@ -148195,27 +149392,27 @@ function fromSource(ctx, from, opens) {
   return keyringRead(p4.platform, p4.run, p4.trust, keyringAccount(ctx.home.root));
 }
 function opensFile(file2) {
-  return (passphrase) => openKeyFile(file2, passphrase).then(
+  return (passphrase2) => openKeyFile(file2, passphrase2).then(
     (u) => {
-      for (const b6 of [u.keys.signSec, u.keys.boxSec, u.data]) b6.fill(0);
+      wipe(u);
       return true;
     },
     () => false
   );
 }
 async function readPassphrase(ctx, question, opens) {
-  let passphrase;
+  let passphrase2;
   const from = otherSource(ctx);
-  if (from !== void 0) passphrase = await fromSource(ctx, from, opens);
+  if (from !== void 0) passphrase2 = await fromSource(ctx, from, opens);
   else {
     const why = notAPerson(ctx.env, ctx.io.isTTY) ?? (ctx.io.promptSecret === void 0 ? "this program cannot ask for a passphrase without showing it" : void 0);
     if (why !== void 0) {
       throw new SetupError(`${personOnly(why, `wim signer ${ctx.args[0]}`)} (a service manager can pass --passphrase-stdin instead)`);
     }
-    passphrase = await ctx.io.promptSecret(question);
+    passphrase2 = await ctx.io.promptSecret(question);
   }
-  if (passphrase === "") throw new SetupError("no passphrase given");
-  return passphrase;
+  if (passphrase2 === "") throw new SetupError("no passphrase given");
+  return passphrase2;
 }
 async function sealedFile(ctx) {
   const file2 = await ctx.home.readKeyFile();
@@ -148260,18 +149457,20 @@ async function agentCommand(ctx) {
       throw new SetupError(`usage: ${SIGNER_USAGE}`);
   }
 }
-async function runSigner(ctx, passphrase, ready) {
+async function runSigner(ctx, passphrase2, ready) {
   const file2 = await sealedFile(ctx);
   let unlocked;
   try {
-    unlocked = await openKeyFile(file2, passphrase);
+    unlocked = await openKeyFile(file2, passphrase2);
   } catch (error64) {
     ready(`error ${error64.message}`);
     return 1;
   }
   const { root: root5, env: env4 } = ctx.home;
   const log3 = new AgentLog(agentLogPath(root5));
-  const signer = new Signer({ file: file2, unlocked, now: ctx.io.now, pid: ctx.io.pid, log: (e6) => log3.write(e6), desk: desk(ctx) });
+  const mine3 = desk(ctx, file2.id);
+  const signer = new Signer({ file: file2, unlocked, now: ctx.io.now, pid: ctx.io.pid, log: (e6) => log3.write(e6), desk: mine3 });
+  await Promise.allSettled([(async () => Promise.allSettled((await ctx.home.meshIds()).map((mesh) => mine3.device(mesh, file2.name))))()]);
   let bound2;
   try {
     await ensureDir(agentDir(root5));
@@ -148307,16 +149506,34 @@ async function runSigner(ctx, passphrase, ready) {
   await log3.flushed();
   return 0;
 }
-function desk(ctx) {
+function desk(ctx, id3) {
   const fsEnv = { platform: ctx.io.platform, pid: ctx.io.pid };
   const read = async (mesh, ids) => {
     const rows = await listAllHeld(new MeshFiles(ctx.home.meshDir(mesh), fsEnv), fsEnv);
     return rows.filter((r6) => ids.includes(r6.id)).map(({ sid: _sid, session, ...item }) => ({ item, session }));
   };
   const rules = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).ciRulesPath);
-  const device = async (mesh, name) => {
-    const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => void 0);
-    return book?.current.devices.find((d6) => d6.name === name)?.id;
+  const rosters = new VerifiedRosters((mesh) => new MeshFiles(ctx.home.meshDir(mesh), fsEnv), id3);
+  const newest = async (mesh, since) => {
+    try {
+      return await rosters.current(mesh, since);
+    } catch (error64) {
+      throw new AgentError("refused", `this computer's copy of the mesh's roster cannot be trusted (${sanitizeForDisplay(error64.message)}): nothing was signed`);
+    }
+  };
+  const device = async (mesh, name) => (await newest(mesh)).devices.find((d6) => d6.name === name)?.id;
+  const roster = async (mesh, since) => rosterRef(await newest(mesh, since));
+  const approvals = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).approvalsPath);
+  const permits = {
+    member: async (mesh, id4, since) => (await newest(mesh, since)).devices.find((d6) => d6.id === id4)?.name
+  };
+  const save = async (next, was, still) => {
+    const now = await ctx.home.readKeyFile();
+    if (now === void 0 || !("sealed" in now) || JSON.stringify(now.sealed) !== JSON.stringify(was)) {
+      throw new AgentError("refused", `${ctx.home.devicePath} is not the key file this signer opened: nothing changed. Restart the signer (\`wim signer stop\`, then \`wim signer start\`)`);
+    }
+    await writeAtomic2(ctx.home.devicePath, `${JSON.stringify(next, null, 1)}
+`, ctx.home.env, 384, async () => still());
   };
   const agent = agentEnv(ctx.env);
   if (agent !== void 0) {
@@ -148324,6 +149541,8 @@ function desk(ctx) {
       read,
       rules,
       device,
+      roster,
+      approvals,
       confirm: {
         cannot: `${agent} was set where this signer started, so it runs in an agent's environment and cannot tell you from the agent: a decision on held messages needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`
       }
@@ -148333,54 +149552,97 @@ function desk(ctx) {
   const above = checks === void 0 ? Promise.resolve(void 0) : checks.agentAncestor().catch((e6) => `the processes above this signer could not be read (${e6.message})`);
   const guard = async (terminal) => {
     const why = await above ?? (terminal ? await checks?.terminal() : void 0);
-    if (why !== void 0) throw new AgentError("refused", `${why}, so this signer cannot tell you from an agent: a decision on held messages needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`);
+    if (why !== void 0) throw new AgentError("refused", `${why}, so this signer cannot tell you from an agent: a decision needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`);
   };
   if (ctx.flags.get("foreground") === true && cannotConfirm(ctx.env, ctx.io) === void 0) {
     const question = "Type y to sign this decision; anything else declines it [y/N] ";
     let stale;
+    const typed = async (lines, q3, ms, gone, secret2) => {
+      await guard(true);
+      const show = () => lines.forEach((line) => ctx.io.out(line));
+      if (secret2 === void 0 || stale === void 0) show();
+      if (stale !== void 0) ctx.io.out(`An earlier question is still open and counts for nothing: press Enter, then answer ${secret2 === void 0 ? "this one" : "the next one"}.`);
+      const read2 = () => (secret2 ?? ctx.io.prompt)(q3);
+      const answer = stale === void 0 ? read2() : stale.then(() => (secret2 === void 0 ? void 0 : show(), read2()));
+      const text2 = await within(answer, ms, gone);
+      if (text2 === void 0) {
+        stale = answer;
+        void answer.then(() => stale = stale === answer ? void 0 : stale);
+      }
+      return text2;
+    };
+    const secret = ctx.io.promptSecret;
     return {
       read,
       rules,
       device,
+      roster,
+      approvals,
       confirm: async (lines, gone) => {
-        await guard(true);
-        for (const line of lines) ctx.io.out(line);
-        if (stale !== void 0) ctx.io.out("An earlier question is still open and counts for nothing: press Enter, then answer this one.");
-        const answer = stale === void 0 ? ctx.io.prompt(question) : stale.then(() => ctx.io.prompt(question));
-        const typed = await within(answer, CONFIRM_SECONDS * 1e3, gone);
-        if (typed === void 0) {
-          stale = answer;
-          ctx.io.out("No answer in time, or the process that asked went away: declined.");
-          return false;
+        const text2 = await typed(lines, question, CONFIRM_SECONDS * 1e3, gone);
+        if (text2 === void 0) ctx.io.out("No answer in time, or the process that asked went away: declined.");
+        return /^y(es)?$/i.test(text2?.trim() ?? "");
+      },
+      permits: {
+        ...permits,
+        choose: async (lines, ms, gone) => {
+          const text2 = await typed(lines, "Type a to approve this one call, r to reject it; anything else is not now [a/r/N] ", ms, gone);
+          if (text2 === void 0) ctx.io.out("The request was closed, or its time ran out: nothing was signed.");
+          return /^a$/i.test(text2?.trim() ?? "") ? "allow" : /^r$/i.test(text2?.trim() ?? "") ? "deny" : "later";
+        },
+        ...secret === void 0 ? {} : {
+          passphrase: {
+            ask: async (lines, ms, gone, what) => {
+              const setting = what === "setting";
+              const text2 = await typed([...setting ? [SETTING_TITLE] : [], ...lines, "What you type is not shown."], setting ? "Passphrase, to change the setting: " : "Passphrase: ", ms, gone, secret);
+              if (text2 === void 0) ctx.io.out("The request was closed, or its time ran out: nothing was approved or changed.");
+              return text2;
+            },
+            save
+          }
         }
-        stale = void 0;
-        return /^y(es)?$/i.test(typed.trim());
       }
     };
   }
   const p4 = ctx.io.programs;
-  if (p4 === void 0) return { read, rules, device, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
+  if (p4 === void 0) return { read, rules, device, roster, approvals, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
   return {
     read,
     rules,
     device,
-    confirm: async (lines, gone) => {
+    roster,
+    approvals,
+    confirm: async (lines, gone, what) => {
       await guard(false);
-      return confirmGui(p4.platform, p4.run, lines, p4.trust, gone);
+      return confirmGui(p4.platform, p4.run, lines, p4.trust, gone, what === "setting" ? SETTING_TITLE : void 0);
+    },
+    permits: {
+      ...permits,
+      choose: async (lines, ms, gone) => {
+        await guard(false);
+        return chooseGui(p4.platform, p4.run, lines, ms, p4.trust, gone);
+      },
+      passphrase: {
+        ask: async (lines, ms, gone, what) => {
+          await guard(false);
+          return passphraseGui(p4.platform, p4.run, lines, ms, p4.trust, gone, what === "setting" ? SETTING_TITLE : PERMIT_PASSPHRASE_TITLE);
+        },
+        save
+      }
     }
   };
 }
 function within(answer, ms, gone) {
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     const settle3 = (value3) => {
-      clearTimeout(timer);
-      gone?.removeEventListener("abort", end2);
-      resolve7(value3);
+      clearTimeout(timer2);
+      gone?.removeEventListener("abort", end3);
+      resolve8(value3);
     };
-    const end2 = () => settle3(void 0);
-    const timer = setTimeout(end2, ms);
-    gone?.addEventListener("abort", end2, { once: true });
-    if (gone?.aborted === true) end2();
+    const end3 = () => settle3(void 0);
+    const timer2 = setTimeout(end3, ms);
+    gone?.addEventListener("abort", end3, { once: true });
+    if (gone?.aborted === true) end3();
     void answer.then(settle3);
   });
 }
@@ -148407,10 +149669,10 @@ async function start(ctx) {
   }
   return launch(ctx, await readPassphrase(ctx, PROMPT, opensFile(file2)));
 }
-async function launch(ctx, passphrase) {
+async function launch(ctx, passphrase2) {
   if (ctx.flags.get("foreground") === true) {
     let failed;
-    const code2 = await runSigner(ctx, passphrase, (line2) => {
+    const code2 = await runSigner(ctx, passphrase2, (line2) => {
       if (line2.startsWith("error ")) failed = line2.slice(6);
       else ctx.io.out(`Signer running in the foreground (pid ${ctx.io.pid}) at ${line2.split(" ").slice(2).join(" ")}. Ctrl-C or \`wim signer stop\` stops it.`);
     });
@@ -148419,7 +149681,7 @@ async function launch(ctx, passphrase) {
     return code2;
   }
   if (ctx.io.startAgent === void 0) throw new SetupError("this program cannot start a background signer: use --foreground");
-  const line = await ctx.io.startAgent(passphrase);
+  const line = await ctx.io.startAgent(passphrase2);
   if (!line.startsWith("ready ")) throw new SetupError(line.replace(/^error /, ""));
   const [, pid, ...at] = line.split(" ");
   ctx.io.out(`Signer started (pid ${pid}) at ${at.join(" ")}. Sessions now sign and open through it.`);
@@ -148428,8 +149690,8 @@ async function launch(ctx, passphrase) {
   return 0;
 }
 async function serve(ctx) {
-  const passphrase = await ctx.io.prompt("");
-  return runSigner(ctx, passphrase, (line) => ctx.io.out(line));
+  const passphrase2 = await ctx.io.prompt("");
+  return runSigner(ctx, passphrase2, (line) => ctx.io.out(line));
 }
 async function status2(ctx) {
   const file2 = await ctx.home.readKeyFile();
@@ -148474,18 +149736,18 @@ async function simple(ctx, action) {
 async function unlock(ctx) {
   const client = await running(ctx);
   if (client === void 0) throw new SetupError("no signer is running: `wim signer start` starts one");
-  let passphrase;
+  let passphrase2;
   try {
     if (!(await client.hello()).locked) {
       ctx.io.out("The signer is not locked.");
       return 0;
     }
     const file2 = await sealedFile(ctx);
-    passphrase = await readPassphrase(ctx, PROMPT);
-    const checked = await openKeyFile(file2, passphrase).catch((error64) => {
+    passphrase2 = await readPassphrase(ctx, PROMPT);
+    const checked = await openKeyFile(file2, passphrase2).catch((error64) => {
       throw new SetupError(error64.message);
     });
-    for (const b6 of [checked.keys.signSec, checked.keys.boxSec, checked.data]) b6.fill(0);
+    wipe(checked);
     await client.call("stop");
   } finally {
     client.close();
@@ -148493,11 +149755,11 @@ async function unlock(ctx) {
   if (await answers(client.endpoint)) {
     throw new SetupError(`something at ${client.endpoint} still answers after it was asked to stop, so it is not a signer this command trusts; nothing was sent to it. End that process, then run \`wim signer start\``);
   }
-  return launch(ctx, passphrase);
+  return launch(ctx, passphrase2);
 }
 async function eachPrekeyFile(home2, rewrite) {
   for (const mesh of await home2.meshIds()) {
-    const path2 = join27(home2.meshDir(mesh), "prekeys.json");
+    const path2 = join28(home2.meshDir(mesh), "prekeys.json");
     await withLock(`${path2}.lock`, async () => {
       const raw = await readJson(path2).catch(() => void 0);
       if (raw?.v !== 1 || !Array.isArray(raw.keys)) return;
@@ -148513,13 +149775,13 @@ async function eachPrekeyFile(home2, rewrite) {
     }, home2.env);
   }
 }
-async function encryptDevice(home2, passphrase, kdf) {
+async function encryptDevice(home2, passphrase2, kdf) {
   const file2 = await home2.readKeyFile();
   if (file2 === void 0) throw new SetupError(`no device keys at ${home2.devicePath}: run \`wim init\` first`);
   if (!("plain" in file2)) throw new SetupError(`${home2.devicePath} is already encrypted`);
   const { name, keys } = file2.plain;
   const data = randomBytes2(32);
-  const sealed = await sealKeyFile({ name, keys, passphrase, data, ...kdf === void 0 ? {} : { kdf } });
+  const sealed = await sealKeyFile({ name, keys, passphrase: passphrase2, data, ...kdf === void 0 ? {} : { kdf } });
   await writeAtomic2(home2.devicePath, `${JSON.stringify(sealed, null, 1)}
 `, home2.env);
   await writeAgentSettings(home2.root, { require_signer: true }, home2.env);
@@ -148532,7 +149794,7 @@ async function encryptDevice(home2, passphrase, kdf) {
   data.fill(0);
   return sealed;
 }
-async function decryptDevice(home2, passphrase) {
+async function decryptDevice(home2, passphrase2) {
   const file2 = await home2.readKeyFile();
   if (file2 === void 0) throw new SetupError(`no device keys at ${home2.devicePath}: run \`wim init\` first`);
   if ("plain" in file2) throw new SetupError(`${home2.devicePath} is not encrypted`);
@@ -148540,7 +149802,7 @@ async function decryptDevice(home2, passphrase) {
   if (at !== void 0 && await answers(at)) throw new SetupError("a signer is running: `wim signer stop` first");
   let unlocked;
   try {
-    unlocked = await openKeyFile(file2.sealed, passphrase);
+    unlocked = await openKeyFile(file2.sealed, passphrase2);
   } catch (error64) {
     throw error64 instanceof BadPassphrase ? new SetupError(error64.message) : error64;
   }
@@ -148561,10 +149823,10 @@ async function decryptDevice(home2, passphrase) {
 async function encrypt(ctx) {
   const file2 = await ctx.home.readKeyFile();
   if (file2 !== void 0 && !("plain" in file2)) throw new SetupError(`${ctx.home.devicePath} is already encrypted`);
-  const passphrase = await readPassphrase(ctx, "New passphrase for this device's keys: ");
-  if (passphrase.length < MIN_PASSPHRASE) throw new SetupError(`use a passphrase of at least ${MIN_PASSPHRASE} characters`);
-  if (ctx.flags.get("passphrase-stdin") !== true && await readPassphrase(ctx, "Again: ") !== passphrase) throw new SetupError("the two passphrases differ; nothing was changed");
-  await encryptDevice(ctx.home, passphrase, ctx.kdfN === void 0 ? void 0 : { N: ctx.kdfN, r: 8, p: 1 });
+  const passphrase2 = await readPassphrase(ctx, "New passphrase for this device's keys: ");
+  if (passphrase2.length < MIN_PASSPHRASE) throw new SetupError(`use a passphrase of at least ${MIN_PASSPHRASE} characters`);
+  if (ctx.flags.get("passphrase-stdin") !== true && await readPassphrase(ctx, "Again: ") !== passphrase2) throw new SetupError("the two passphrases differ; nothing was changed");
+  await encryptDevice(ctx.home, passphrase2, ctx.kdfN === void 0 ? void 0 : { N: ctx.kdfN, r: 8, p: 1 });
   ctx.io.out(`Encrypted ${ctx.home.devicePath}. Sessions now need the signer: run \`wim signer start\`.`);
   ctx.io.out("Without the passphrase this device's keys are gone: it would have to join its meshes again as a new device.");
   ctx.io.out("Restart running sessions so they use the signer. `wim signer decrypt` undoes this.");
@@ -148572,8 +149834,8 @@ async function encrypt(ctx) {
 }
 async function decrypt(ctx) {
   await sealedFile(ctx);
-  const passphrase = await readPassphrase(ctx, PROMPT);
-  await decryptDevice(ctx.home, passphrase);
+  const passphrase2 = await readPassphrase(ctx, PROMPT);
+  await decryptDevice(ctx.home, passphrase2);
   ctx.io.out(`Decrypted ${ctx.home.devicePath}: the keys are in the clear again, and sessions read them without a signer.`);
   return 0;
 }
@@ -148623,11 +149885,302 @@ async function storeInKeyring(ctx, o3, file2) {
   if (ctx.io.promptSecret === void 0) throw new SetupError(`the passphrase goes into the keyring only from your own terminal: ${personOnly("this program cannot ask for a passphrase without showing it", "wim signer autostart enable --keyring")}`);
   for (const line of KEYRING_WARNING[kind]) ctx.io.out(line);
   if (kind === "libsecret" && (await ctx.io.prompt("Type yes to store it anyway: ")).trim() !== "yes") throw new SetupError("nothing was stored or installed");
-  const passphrase = await ctx.io.promptSecret(PROMPT);
-  if (!await opensFile(file2)(passphrase)) throw new SetupError("that passphrase does not open this device's keys; nothing was stored or installed");
-  await keyringStore(o3.platform, o3.programs.run, o3.programs.trust, keyringAccount(o3.root), passphrase);
+  const passphrase2 = await ctx.io.promptSecret(PROMPT);
+  if (!await opensFile(file2)(passphrase2)) throw new SetupError("that passphrase does not open this device's keys; nothing was stored or installed");
+  await keyringStore(o3.platform, o3.programs.run, o3.programs.trust, keyringAccount(o3.root), passphrase2);
   ctx.io.out("Stored the passphrase in the keyring.");
 }
+
+// src/approvalscli.ts
+import { promises as fs17 } from "node:fs";
+import { join as join29 } from "node:path";
+var APPROVALS_USAGE = `wim approvals use <device> | wim approvals off (where Claude Code asks)
+  wim approvals accept <device> | wim approvals remove <device> | wim approvals serve (where you answer)
+  wim approvals passphrase on | wim approvals passphrase off (whether Approve once also asks for your passphrase)
+  wim approvals autostart enable | wim approvals autostart disable | wim approvals autostart status
+  wim approvals status`;
+async function approvalsCommand(c5) {
+  const [action, name, ...extra] = c5.positional;
+  if (extra.length === 0) {
+    if (action === "use" && name !== void 0) return choose(c5, "approver", name);
+    if (action === "accept" && name !== void 0) return choose(c5, "asker", name);
+    if (action === "remove" && name !== void 0) return remove3(c5, name);
+    if (action === "autostart" && name !== void 0) return autostart2(c5, name);
+    if (action === "passphrase" && (name === "on" || name === "off")) return passphrase(c5, name === "on");
+    if (action === "off" && name === void 0) return off(c5);
+    if (action === "serve" && name === void 0) return serve2(c5);
+    if (action === "status" && name === void 0) return status3(c5);
+  }
+  throw new SetupError(`usage: ${APPROVALS_USAGE}`);
+}
+async function mine2(c5) {
+  const signer = await c5.signer();
+  if (signer === void 0) {
+    throw new SetupError("approvals need the signer on this device: `wim signer encrypt`, then `wim signer start`, both in your own terminal. Without it a program that runs as you could answer or ask in your name");
+  }
+  const files = await c5.files();
+  return { path: files.approvalsPath, owner: { signPub: signer.signPub, device: deviceIdFromSignPub(signer.signPub), mesh: (await files.loadConfig()).mesh }, signer };
+}
+async function standing(m5) {
+  try {
+    return { ...await requestStanding(m5.signer, m5.owner.mesh), live: true };
+  } catch {
+    const all = approvalsIn(await readText(m5.path), m5.owner);
+    return { approver: approverOf(all), askers: askersOf(all), live: false };
+  }
+}
+var OVERTAKEN = "a later choice was made meanwhile, so this one changed nothing: `wim approvals status` shows what counts";
+async function end2(c5, m5, r6) {
+  let signed;
+  try {
+    signed = await requestWithdraw(m5.signer, { mesh: m5.owner.mesh, role: r6.role, id: r6.peer.id });
+  } catch (error64) {
+    const kept = await changeApprovals(m5.path, m5.owner, c5.fsEnv, (all) => all.filter((x2) => slotOf(x2) !== slotOf(r6) || newer(x2, r6)));
+    const later = kept.find((x2) => slotOf(x2) === slotOf(r6));
+    if (later?.on === true) throw new SetupError(OVERTAKEN);
+    if (later === void 0) c5.io.err(`wim: it was taken out of ${m5.path}, but not signed (${error64.message}): a program that puts an older copy of that file back undoes it.`);
+    return;
+  }
+  if ((await keepApproval(m5.path, m5.owner, c5.fsEnv, signed)).on) throw new SetupError(OVERTAKEN);
+}
+async function choose(c5, role, name) {
+  requirePerson(c5.env, c5.io, `wim approvals ${role === "approver" ? "use" : "accept"} ${name}`);
+  const m5 = await mine2(c5);
+  await c5.sync().catch(() => void 0);
+  const code2 = decisionCode();
+  c5.io.out(`Confirm it in the signer too, if it shows this code: ${code2}. Its dialog, or the terminal it runs in.`);
+  const record2 = await requestApproval(m5.signer, { mesh: m5.owner.mesh, verdict: role, peer: name, code: code2 }, c5.io.signal);
+  const stands = await keepApproval(m5.path, m5.owner, c5.fsEnv, record2);
+  if (!stands.on || stands.peer.id !== record2.peer.id) throw new SetupError(OVERTAKEN);
+  if (role === "approver") {
+    c5.io.out(`${name} now answers Claude Code's permission prompts for the sessions that use this state directory (${c5.root}). The prompt here stays open too: the first answer counts.`);
+    c5.io.out(`On ${name}, accept this device: \`wim approvals accept <this device's name>\`. \`wim approvals off\` ends it.`);
+  } else {
+    c5.io.out(`${name} may now ask you here. \`wim approvals autostart enable\` shows its requests from now on and after each log in; \`wim approvals serve\` does in this terminal.`);
+    c5.io.out(`\`wim approvals remove ${name}\` ends it.`);
+  }
+  return 0;
+}
+async function off(c5) {
+  requirePerson(c5.env, c5.io, "wim approvals off");
+  const m5 = await mine2(c5);
+  const now = await standing(m5);
+  const approver2 = now.approver ?? now.uncounted?.find((u) => u.choice.role === "approver")?.choice;
+  if (approver2 !== void 0) await end2(c5, m5, approver2);
+  c5.io.out(approver2 !== void 0 ? "No other device answers this one's permission prompts any more, open ones included." : "No other device answered this one's permission prompts.");
+  return 0;
+}
+async function remove3(c5, name) {
+  requirePerson(c5.env, c5.io, `wim approvals remove ${name}`);
+  const m5 = await mine2(c5);
+  const now = await standing(m5);
+  const gone = [...now.askers, ...(now.uncounted ?? []).map((u) => u.choice).filter((r6) => r6.role === "asker")].find((r6) => r6.peer.name === name || r6.peer.id === name);
+  if (gone === void 0) throw new SetupError(`${name} is not accepted here (\`wim approvals status\` lists them)`);
+  await end2(c5, m5, gone);
+  c5.io.out(`${name} can no longer ask you here.`);
+  return 0;
+}
+async function passphrase(c5, on2) {
+  requirePerson(c5.env, c5.io, `wim approvals passphrase ${on2 ? "on" : "off"}`);
+  const m5 = await mine2(c5);
+  const now = await requestStanding(m5.signer, m5.owner.mesh);
+  if (now.passphrase === on2) {
+    c5.io.out(`Nothing to change. ${yesTakes(on2)}`);
+    return 0;
+  }
+  const code2 = decisionCode();
+  c5.io.out(`The signer asks for this device's passphrase now, in its dialog or the terminal it runs in. Type it only if this code is shown there too: ${code2}.`);
+  await requestPassphrase(m5.signer, { mesh: m5.owner.mesh, on: on2, code: code2 }, c5.io.signal);
+  c5.io.out(yesTakes(on2));
+  return 0;
+}
+function yesTakes(passphrase2) {
+  return passphrase2 ? "Approve once here also asks for this device's passphrase, each time. `wim approvals passphrase off` ends that, with the passphrase." : "Approve once here is one click. `wim approvals passphrase on` makes it ask for this device's passphrase too.";
+}
+async function status3(c5) {
+  const m5 = await mine2(c5);
+  const { approver: to, askers, uncounted = [], failed, passphrase: asks, live } = await standing(m5);
+  if (!live) c5.io.out("The signer here does not run or is locked, so nothing is asked or answered now (`wim signer start`). What was chosen:");
+  if (to === void 0) c5.io.out("Asks: no other device. `wim approvals use <device>` chooses one.");
+  else {
+    const { kind, ms } = await c5.ping(`${APPROVALS_SESSION}@${to.peer.name}`).catch(() => ({ kind: void 0, ms: void 0 }));
+    const how = kind !== void 0 && kind !== APPROVALS_SESSION ? `where another session (${kind}) has the name ${APPROVALS_SESSION}: requests are not shown there until it is closed or renamed and \`wim approvals serve\` runs` : ms === void 0 ? "which does not answer now: only the prompts here are shown (is `wim approvals serve` running there?)" : `which answers (${ms} ms)`;
+    c5.io.out(`Asks: ${to.peer.name} (device id ${to.peer.id}), ${how}.`);
+  }
+  if (askers.length === 0) c5.io.out("Answers: for no other device. `wim approvals accept <device>` accepts one.");
+  else {
+    c5.io.out(`Answers: for ${askers.map((r6) => `${r6.peer.name} (device id ${r6.peer.id})`).join(", ")}.`);
+    c5.io.out(await serving(c5) ? "Requests are shown here." : "Requests are NOT shown here now: `wim approvals autostart enable`, or `wim approvals serve` in a terminal.");
+  }
+  for (const { choice, why } of uncounted) {
+    c5.io.out(`Does not count: ${choice.role === "approver" ? "asking" : "answering for"} ${choice.peer.name} (device id ${choice.peer.id}). ${why}. If you know the reason, choose it again; \`wim approvals ${choice.role === "approver" ? "off" : `remove ${choice.peer.name}`}\` ends it.`);
+  }
+  if (failed !== void 0) c5.io.out(`Last failure: ${when2(failed.at)}, a request was not answered here. ${failed.why}. ${NO_DIALOG_HELP}`);
+  if (asks !== void 0 && (asks || askers.length > 0)) c5.io.out(yesTakes(asks));
+  return 0;
+}
+var NO_DIALOG_HELP = "If a window was shown, a click in it did nothing. The prompt at the other computer is still open: answer it there. To answer in a terminal here instead: `wim signer stop`, then `wim signer start --foreground`.";
+function when2(at) {
+  const d6 = new Date(at);
+  return `${d6.toDateString()} ${d6.toTimeString().slice(0, 8)}`;
+}
+async function serving(c5) {
+  const files = await c5.files();
+  for (const sid of await listSessions(files)) {
+    const s3 = new SessionFiles(files, sid, c5.fsEnv);
+    if ((await s3.load())?.kind === APPROVALS_SESSION && await s3.isLiveElsewhere()) return true;
+  }
+  return false;
+}
+async function autostart2(c5, what) {
+  const p4 = c5.io.programs;
+  if (p4 === void 0) throw new SetupError("this program cannot install a login item");
+  const o3 = { platform: p4.platform, homedir: c5.io.homedir, env: c5.env, root: c5.root, programs: p4, fsEnv: c5.fsEnv, job: "approvals" };
+  if (what === "status") {
+    const found2 = await autostartStatus({ ...o3, mesh: (await (await c5.files()).loadConfig()).mesh });
+    c5.io.out(found2 === void 0 ? "autostart: off. `wim approvals autostart enable` shows requests at each log in." : `autostart: on${found2.stale ? ", for another mesh or command line (`wim approvals autostart enable` writes it again)" : ""}: ${found2.where}
+log: ${found2.log}`);
+    return found2 === void 0 ? 3 : 0;
+  }
+  if (what !== "enable" && what !== "disable") throw new SetupError(`usage: ${APPROVALS_USAGE}`);
+  requirePerson(c5.env, c5.io, `wim approvals autostart ${what}`);
+  if (what === "disable") {
+    c5.io.out(await disableAutostart(o3) ? "Removed the login item. A `wim approvals serve` running now keeps running until it is stopped." : "No login item shows requests here.");
+    return 0;
+  }
+  const m5 = await mine2(c5);
+  if ((await standing(m5)).askers.length === 0) throw new SetupError(NOBODY);
+  const one2 = { ...o3, mesh: m5.owner.mesh };
+  const before = await autostartStatus(one2).catch(() => void 0);
+  const item = await enableAutostart(one2, "ask-gui");
+  c5.io.out(`Installed a login item: ${item.where}. What it prints is appended to ${item.log}.`);
+  if (before?.stale === true) c5.io.out("It replaces one for another mesh or command line: one login item shows the requests of one mesh.");
+  if (await serving(c5)) c5.io.out("Requests are already shown here.");
+  else if (c5.io.startApprovals !== void 0) c5.io.out(await c5.io.startApprovals(m5.owner.mesh, item.log));
+  c5.io.out("The signer shows them, so it must be unlocked: `wim signer autostart enable` starts it at each log in and asks for the passphrase then, once.");
+  return 0;
+}
+var NOBODY = "no device is accepted here yet: `wim approvals accept <device>` first";
+function pause2(ms, signal2) {
+  return new Promise((resolve8) => {
+    const timer2 = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer2);
+      signal2.removeEventListener("abort", done);
+      resolve8();
+    }
+    signal2.addEventListener("abort", done, { once: true });
+    if (signal2.aborted) done();
+  });
+}
+async function whenReady(c5) {
+  for (let told = false; !c5.io.signal.aborted; ) {
+    try {
+      return await c5.options();
+    } catch (error64) {
+      if (!(error64 instanceof NotReadyYet)) throw error64;
+      if (!told) c5.io.err(`wim: waiting: ${error64.message}`);
+      told = true;
+      await pause2(c5.io.retryMs ?? 5e3, c5.io.signal);
+    }
+  }
+  return void 0;
+}
+async function serve2(c5) {
+  const agent = agentEnv(c5.env);
+  if (agent !== void 0) throw new SetupError(`${agent} is set, so an agent is running this command: start it in your own terminal, or at log in (\`wim approvals autostart enable\`)`);
+  const m5 = await mine2(c5);
+  if ((await standing(m5)).askers.length === 0) throw new SetupError(NOBODY);
+  if (await serving(c5)) throw new SetupError("requests are already shown on this device (another `wim approvals serve` runs)");
+  c5.io.out("Showing the accepted devices' requests here, once the signer is unlocked.");
+  const options = await whenReady(c5);
+  if (options === void 0) return 0;
+  delete options.cwd;
+  const s3 = await MeshSession.open({ ...options, name: APPROVALS_SESSION, kind: APPROVALS_SESSION, sessionKey: "approvals:serve" });
+  const log3 = join29(agentDir(c5.root), "approvals.log");
+  const server = new ApprovalsServer(s3, m5, c5.io, c5.io.isTTY ? (line) => fs17.appendFile(log3, line, { mode: 384 }) : void 0);
+  let ended3;
+  const over = new Promise((resolve8) => {
+    const end3 = (why) => {
+      ended3 ??= why;
+      resolve8();
+    };
+    c5.io.signal.addEventListener("abort", () => end3(), { once: true });
+    if (c5.io.signal.aborted) end3();
+    s3.on("fatal", (why) => end3(why));
+    s3.on("ready", (address) => address.startsWith(`${APPROVALS_SESSION}@`) ? void 0 : end3(`another session on this device already has the name ${APPROVALS_SESSION}`));
+  });
+  s3.start();
+  await over;
+  await server.stop();
+  await s3.stop();
+  if (ended3 !== void 0) throw new SetupError(ended3);
+  return 0;
+}
+var ASKS = { perMinute: 60, open: 16 };
+var ApprovalsServer = class {
+  s;
+  m;
+  io;
+  log;
+  /** Each request at the signer now, by its device and id: what its asker closes is aborted there. */
+  open = /* @__PURE__ */ new Map();
+  /** How many requests each device may still send (ASKS), and whether it was said that one is not accepted. */
+  asks = /* @__PURE__ */ new Map();
+  /** `log`: where a request that was not answered is said besides `io.err`, when that is a terminal. */
+  constructor(s3, m5, io, log3) {
+    this.log = log3;
+    this.s = s3;
+    this.m = m5;
+    this.io = io;
+    s3.on("permit", (p4, from) => this.heard(p4, from));
+  }
+  heard(p4, from) {
+    if (p4.permit.state === "closed") return this.open.get(`${p4.from.device} ${p4.reply_to}`)?.stop.abort();
+    const key3 = `${p4.from.device} ${p4.id}`;
+    if (p4.permit.state !== "ask" || p4.permit.expires <= this.io.now() || this.open.has(key3)) return;
+    const asks = this.asks.get(p4.from.device) ?? { left: new TokenBucket(ASKS.perMinute / 60, ASKS.perMinute, this.io.now), told: false };
+    this.asks.set(p4.from.device, asks);
+    if (!asks.left.take() || [...this.open.keys()].filter((k5) => k5.startsWith(`${p4.from.device} `)).length >= ASKS.open) return;
+    const { state: _state, ...call } = p4.permit;
+    const request2 = { mesh: this.m.owner.mesh, id: p4.id, asker: p4.from.device, session: p4.from.session, sid: p4.from.sid, approver: this.m.owner.device, ...call };
+    const stop = new AbortController();
+    this.open.set(key3, { stop, done: this.put(request2, from, stop.signal).finally(() => this.open.delete(key3)) });
+  }
+  async say(line) {
+    this.io.err(line);
+    await this.log?.(`${line}
+`).catch(() => void 0);
+  }
+  /** Puts one request to the signer and sends back what it signed, or that no answer comes. */
+  async put(request2, from, stop) {
+    let decision;
+    try {
+      if (await this.accepted(request2.asker, from)) decision = await requestPermit(this.m.signer, request2, request2.expires - this.io.now(), stop);
+    } catch (error64) {
+      if (!stop.aborted) await this.say(`wim: ${when2(this.io.now())}, a request of ${from} was not answered: ${error64.message}${error64.cause?.code === "no_dialog" ? `. ${NO_DIALOG_HELP}` : ""}`);
+    }
+    if (stop.aborted) return;
+    await this.s.permit(from, decision === void 0 ? { state: "closed" } : { state: "answer", decision }, { reply_to: request2.id }).catch((error64) => this.io.err(`wim: the answer to ${from} was not sent: ${error64.message}`));
+  }
+  /**
+   * Whether the person accepted the device, as the file says: read here first, so any other device
+   * costs the signer nothing, and one line in the log. The signer checks it again, and only that counts.
+   */
+  async accepted(asker, from) {
+    if (askersOf(approvalsIn(await readText(this.m.path), this.m.owner)).some((r6) => r6.peer.id === asker)) return true;
+    const asks = this.asks.get(asker);
+    if (!asks.told) this.io.err(`wim: a request of ${from} was not answered: you have not accepted tool calls from that device here (\`wim approvals accept\`). Said once for each device.`);
+    asks.told = true;
+    return false;
+  }
+  /** Takes every open question away. */
+  async stop() {
+    const all = [...this.open.values()];
+    for (const o3 of all) o3.stop.abort();
+    await Promise.all(all.map((o3) => o3.done));
+  }
+};
 
 // ../agent/src/config.ts
 var positiveInt4 = external_exports.number().int().positive();
@@ -148744,10 +150297,10 @@ function codeMatches(given, code2) {
 }
 function stripCode(text2, code2) {
   const trimmed = text2.trimStart();
-  const end2 = trimmed.search(/\s/);
-  const word = end2 === -1 ? trimmed : trimmed.slice(0, end2);
+  const end3 = trimmed.search(/\s/);
+  const word = end3 === -1 ? trimmed : trimmed.slice(0, end3);
   if (!codeMatches(word, code2)) return { ok: false };
-  return { ok: true, rest: end2 === -1 ? "" : trimmed.slice(end2).trim() };
+  return { ok: true, rest: end3 === -1 ? "" : trimmed.slice(end3).trim() };
 }
 function parseProfile(text2, allowed2, fallback2) {
   const m5 = /^([^\s:]+):(?:\s+|$)/.exec(text2);
@@ -148758,7 +150311,7 @@ function parseProfile(text2, allowed2, fallback2) {
 
 // ../agent/src/limits.ts
 import { mkdir as mkdir4, readFile as readFile8, rename as rename4, writeFile as writeFile5 } from "node:fs/promises";
-import { dirname as dirname14 } from "node:path";
+import { dirname as dirname15 } from "node:path";
 var HOUR_MS2 = 36e5;
 var RateLimit = class {
   seen = /* @__PURE__ */ new Map();
@@ -148851,7 +150404,7 @@ var DailyLedger = class _DailyLedger {
     await this.save();
   }
   async save() {
-    await mkdir4(dirname14(this.path), { recursive: true });
+    await mkdir4(dirname15(this.path), { recursive: true });
     const tmp = `${this.path}.${process.pid}.tmp`;
     await writeFile5(tmp, `${JSON.stringify({ day: this.day, jobs: this.jobs })}
 `, { mode: 384 });
@@ -148873,21 +150426,21 @@ function encodeRequest(req) {
 }
 function truncateUtf8(buf2, max) {
   if (buf2.length <= max) return { text: buf2.toString("utf8"), truncated: false };
-  let end2 = max;
-  while (end2 > 0 && (buf2[end2] & 192) === 128) end2--;
-  return { text: buf2.subarray(0, end2).toString("utf8"), truncated: true };
+  let end3 = max;
+  while (end3 > 0 && (buf2[end3] & 192) === 128) end3--;
+  return { text: buf2.subarray(0, end3).toString("utf8"), truncated: true };
 }
-function signalGroup(pgid, signal, kill, log3) {
+function signalGroup(pgid, signal2, kill, log3) {
   try {
-    kill(-pgid, signal);
+    kill(-pgid, signal2);
   } catch (err) {
     const code2 = err.code;
-    if (code2 !== "ESRCH") log3(`worker: ${signal} to the runner's process group failed: ${code2 ?? String(err)}`);
+    if (code2 !== "ESRCH") log3(`worker: ${signal2} to the runner's process group failed: ${code2 ?? String(err)}`);
   }
 }
 function runJob(spec, req, deps = {}) {
   const spawn2 = deps.spawn ?? nodeSpawn3;
-  const kill = deps.killGroup ?? ((pgid, signal) => void process.kill(pgid, signal));
+  const kill = deps.killGroup ?? ((pgid, signal2) => void process.kill(pgid, signal2));
   const log3 = deps.log ?? ignore3;
   let body2;
   try {
@@ -148896,13 +150449,13 @@ function runJob(spec, req, deps = {}) {
     log3(`worker: ${err.message}`);
     return Promise.resolve({ kind: "failed", code: null, signal: null });
   }
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     let child;
     try {
       child = spawn2(spec.command, [...spec.args], { detached: true, stdio: ["pipe", "pipe", "pipe"], env: spec.env, windowsHide: true });
     } catch (err) {
       log3(`worker: the runner did not start: ${err.message}`);
-      resolve7({ kind: "failed", code: null, signal: null });
+      resolve8({ kind: "failed", code: null, signal: null });
       return;
     }
     const chunks = [];
@@ -148914,11 +150467,11 @@ function runJob(spec, req, deps = {}) {
     const finish = (outcome) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearTimeout(timer2);
       if (!timedOut) clearTimeout(grace);
-      resolve7(outcome);
+      resolve8(outcome);
     };
-    const timer = setTimeout(() => {
+    const timer2 = setTimeout(() => {
       timedOut = true;
       log3(`worker: job ${req.id} passed ${spec.timeoutMs / 1e3} s; stopping the runner`);
       const pid = child.pid;
@@ -148948,7 +150501,7 @@ function runJob(spec, req, deps = {}) {
       log3(`worker: the runner did not start: ${err.message}`);
       finish({ kind: "failed", code: null, signal: null });
     });
-    child.once("close", (code2, signal) => {
+    child.once("close", (code2, signal2) => {
       if (pending2 !== "") deps.stderr?.(pending2.slice(0, MAX_STDERR_LINE));
       if (timedOut) return finish({ kind: "timeout" });
       switch (code2) {
@@ -148963,14 +150516,14 @@ function runJob(spec, req, deps = {}) {
         case RUNNER_EXIT.timeout:
           return finish({ kind: "timeout" });
         default:
-          return finish({ kind: "failed", code: code2, signal });
+          return finish({ kind: "failed", code: code2, signal: signal2 });
       }
     });
   });
 }
-function runnerEnv(env4, names2) {
+function runnerEnv(env4, names3) {
   const out = {};
-  for (const name of names2) {
+  for (const name of names3) {
     const value3 = env4[name];
     if (value3 !== void 0) out[name] = value3;
   }
@@ -149106,7 +150659,7 @@ var Worker = class {
     }
     this.running = true;
     let begun;
-    this.starting = new Promise((resolve7) => begun = resolve7);
+    this.starting = new Promise((resolve8) => begun = resolve8);
     try {
       if (waits && c5.senders.requireTrusted && !await this.o.io.trusted(item.device)) return this.refused(item, "untrusted");
       await this.runOne(item, profile, text2, begun);
@@ -149184,8 +150737,8 @@ var Worker = class {
     if (this.o.config.replies.refused === "generic") await this.reply(item, NOT_ACCEPTED, "declined");
   }
   /** A task is answered with a `result`; a message with a `msg` threaded to it. */
-  async reply(item, text2, status4) {
-    const opts = item.kind === "task" ? { reply_to: item.id, kind: "result", status: status4 } : { reply_to: item.id, kind: "msg" };
+  async reply(item, text2, status5) {
+    const opts = item.kind === "task" ? { reply_to: item.id, kind: "result", status: status5 } : { reply_to: item.id, kind: "msg" };
     await this.o.io.send(item.from, text2, opts).catch((err) => this.o.log(`worker: reply to ${item.id} not sent: ${err.message}`));
   }
 };
@@ -149223,7 +150776,7 @@ async function runWorker(config2, io, deps = {}) {
 }
 
 // ../agent/src/doctor.ts
-import { posix as posix4 } from "node:path";
+import { posix as posix5 } from "node:path";
 var MIN_NODE = [22, 18, 0];
 var METADATA_ADDRESSES = [
   { host: "169.254.169.254", port: 80 },
@@ -149433,8 +150986,8 @@ async function privileged(config2, input2, deps, peer, as2, noMetadata, asRoot, 
   const needs = p4.lock.waitSeconds + p4.timeoutSeconds + p4.killGraceSeconds;
   if (config2.runner.timeoutSeconds <= needs) say2(problem(`runner.timeoutSeconds is ${config2.runner.timeoutSeconds}, but the privileged runner may take ${needs} s (lock wait ${p4.lock.waitSeconds} + job ${p4.timeoutSeconds} + kill grace ${p4.killGraceSeconds}): set it above ${needs}`));
   else say2(ok2(`runner.timeoutSeconds ${config2.runner.timeoutSeconds} s covers the privileged runner's lock wait, job and kill grace (${needs} s)`));
-  const named = config2.profiles?.allowed ?? Object.keys(p4.profiles);
-  for (const name of named) {
+  const named2 = config2.profiles?.allowed ?? Object.keys(p4.profiles);
+  for (const name of named2) {
     const prof = p4.profiles[name];
     if (prof === void 0) {
       say2(problem(`profile ${name}: the worker accepts it but ${input2.privilegedPath} has no such profile`));
@@ -149474,7 +151027,7 @@ async function privileged(config2, input2, deps, peer, as2, noMetadata, asRoot, 
   if (peer !== void 0) await noMetadata("peer user", peer);
   const code2 = await deps.codeProblem().catch((err) => `it could not be checked (${codeOf(err)})`);
   say2(code2 === void 0 ? ok2("node and this wim, and every directory above them, are root's alone") : problem(`the privileged runner refuses code others can change: ${code2}`));
-  await rootDir(posix4.dirname(p4.statePath), "the runner's state directory", deps, say2);
+  await rootDir(posix5.dirname(p4.statePath), "the runner's state directory", deps, say2);
   if (p4.recipient !== void 0) await recipientFiles(p4.recipient, deps, say2);
   try {
     const st = await deps.stat(p4.runDir);
@@ -149515,7 +151068,7 @@ async function recipientFiles(r6, deps, say2) {
     say2(problem(`recipient.user ${r6.user}: no such user`));
     return;
   }
-  for (const [file2, optional2] of [[posix4.join(r6.home, "device.json"), false], [posix4.join(r6.home, "meshes", r6.mesh, "prekeys.json"), true]]) {
+  for (const [file2, optional2] of [[posix5.join(r6.home, "device.json"), false], [posix5.join(r6.home, "meshes", r6.mesh, "prekeys.json"), true]]) {
     let st;
     try {
       st = await deps.stat(file2);
@@ -149589,7 +151142,7 @@ function workerTemplate(o3) {
   };
 }
 function privilegedTemplate(o3) {
-  const names2 = o3.profiles.length === 0 ? ["default"] : o3.profiles;
+  const names3 = o3.profiles.length === 0 ? ["default"] : o3.profiles;
   const auth = (name) => o3.auth === "api-key" ? { type: "api-key", keyFile: `/etc/wim-agent/${name}.key` } : { type: "wif", organizationId: PLACEHOLDER2, federationRuleId: PLACEHOLDER2, serviceAccountId: PLACEHOLDER2, identity: { type: "file", path: PLACEHOLDER2 } };
   const senders2 = o3.allow.length === 0 ? { [PLACEHOLDER2]: { sign: PLACEHOLDER2, box: PLACEHOLDER2 } } : Object.fromEntries(o3.allow.map((id3) => {
     const d6 = o3.roster.find((x2) => x2.id === id3);
@@ -149597,8 +151150,8 @@ function privilegedTemplate(o3) {
   }));
   return {
     v: 1,
-    profiles: Object.fromEntries(names2.map((n3) => [n3, { auth: auth(n3) }])),
-    defaultProfile: names2[0],
+    profiles: Object.fromEntries(names3.map((n3) => [n3, { auth: auth(n3) }])),
+    defaultProfile: names3[0],
     wakeCode: { file: "/etc/wim-agent/wake-code" },
     timeoutSeconds: LIMITS2.timeoutSeconds,
     maxTaskChars: LIMITS2.maxTaskChars,
@@ -149708,14 +151261,14 @@ var ANSWERS = ["yes", "no", "missing", "error"];
 function probe(as2, op2, deps = {}) {
   const spawn2 = deps.spawn ?? nodeSpawn4;
   const limitMs = deps.limitMs ?? 1e4;
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     let out = "";
     let done = false;
     const finish = (a5) => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
-      resolve7(a5);
+      clearTimeout(timer2);
+      resolve8(a5);
     };
     let child;
     try {
@@ -149726,10 +151279,10 @@ function probe(as2, op2, deps = {}) {
         ...as2 === void 0 ? {} : { uid: as2.uid, gid: as2.gid }
       });
     } catch {
-      resolve7("error");
+      resolve8("error");
       return;
     }
-    const timer = setTimeout(() => {
+    const timer2 = setTimeout(() => {
       child.kill("SIGKILL");
       finish("error");
     }, limitMs);
@@ -149743,21 +151296,21 @@ var defaultExec = (file2, args, cb) => void nodeExecFile(file2, [...args], { enc
 function lookupUser(name, exec = defaultExec) {
   if (!/^[a-z_][a-z0-9_-]{0,31}\$?$/.test(name)) return Promise.resolve(void 0);
   const num2 = (flag3) => new Promise(
-    (resolve7) => exec("id", [flag3, "--", name], (err, stdout) => {
+    (resolve8) => exec("id", [flag3, "--", name], (err, stdout) => {
       const n3 = err === null ? Number(stdout.trim()) : Number.NaN;
-      resolve7(Number.isInteger(n3) && n3 >= 0 ? n3 : void 0);
+      resolve8(Number.isInteger(n3) && n3 >= 0 ? n3 : void 0);
     })
   );
   return Promise.all([num2("-u"), num2("-g")]).then(([uid, gid]) => uid === void 0 || gid === void 0 ? void 0 : { name, uid, gid });
 }
 async function serviceNoNewPrivs(service3, exec = defaultExec, read = (p4) => fsReadFile2(p4, "utf8")) {
   if (!/^[A-Za-z0-9@._:-]{1,128}$/.test(service3)) return { skip: `${JSON.stringify(service3)} is not a unit name` };
-  const out = await new Promise((resolve7) => exec("systemctl", ["show", "--property", "MainPID", "--value", "--", service3], (err, stdout) => resolve7(err === null ? stdout.trim() : void 0)));
+  const out = await new Promise((resolve8) => exec("systemctl", ["show", "--property", "MainPID", "--value", "--", service3], (err, stdout) => resolve8(err === null ? stdout.trim() : void 0)));
   if (out === void 0) return { skip: "systemctl did not answer (no systemd here?)" };
   const pid = Number(out);
   if (!Number.isInteger(pid) || pid <= 0) return { skip: `${service3} is not running` };
-  const status4 = await read(`/proc/${pid}/status`).catch(() => void 0);
-  const value3 = status4 === void 0 ? void 0 : /^NoNewPrivs:\s*([01])$/m.exec(status4)?.[1];
+  const status5 = await read(`/proc/${pid}/status`).catch(() => void 0);
+  const value3 = status5 === void 0 ? void 0 : /^NoNewPrivs:\s*([01])$/m.exec(status5)?.[1];
   return value3 === void 0 ? { skip: `the status of ${service3}'s process ${pid} cannot be read here` } : { pid, value: value3 };
 }
 
@@ -150004,11 +151557,11 @@ async function loadAnthropicCredentials() {
   return { oidcFederationProvider: federation.oidcFederationProvider, TokenCache: cache5.TokenCache };
 }
 function within2(p4, ms, what) {
-  let timer;
+  let timer2;
   const late = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms / 1e3} s`)), ms);
+    timer2 = setTimeout(() => reject(new Error(`${what} took longer than ${ms / 1e3} s`)), ms);
   });
-  return Promise.race([p4, late]).finally(() => clearTimeout(timer));
+  return Promise.race([p4, late]).finally(() => clearTimeout(timer2));
 }
 async function upstreamAuth(auth, apiKey, upstream, deps) {
   if (auth.type === "api-key") {
@@ -150045,9 +151598,9 @@ function isKey(given, want) {
   const bytes3 = Buffer.from(given, "utf8");
   return bytes3.length === want.length && timingSafeEqual7(bytes3, want);
 }
-function refuse(res, status4, message4) {
-  res.writeHead(status4, { "content-type": "application/json" });
-  res.end(JSON.stringify({ type: "error", error: { type: status4 === 429 ? "rate_limit_error" : "invalid_request_error", message: message4 } }));
+function refuse(res, status5, message4) {
+  res.writeHead(status5, { "content-type": "application/json" });
+  res.end(JSON.stringify({ type: "error", error: { type: status5 === 429 ? "rate_limit_error" : "invalid_request_error", message: message4 } }));
 }
 async function readBody3(req, max) {
   const chunks = [];
@@ -150108,7 +151661,7 @@ async function startProxy(o3) {
       refuse(res, 502, "the API could not be reached");
     });
   });
-  await new Promise((resolve7) => server.listen(0, "127.0.0.1", resolve7));
+  await new Promise((resolve8) => server.listen(0, "127.0.0.1", resolve8));
   const port = server.address().port;
   let closing;
   return {
@@ -150116,8 +151669,8 @@ async function startProxy(o3) {
     key: key3,
     requests: () => count,
     close() {
-      closing ??= new Promise((resolve7) => {
-        server.close(() => resolve7());
+      closing ??= new Promise((resolve8) => {
+        server.close(() => resolve8());
         server.closeAllConnections();
       });
       return closing;
@@ -150414,18 +151967,18 @@ ${task}
     });
     let errTail = "";
     let dropping = false;
-    const status4 = (line) => {
+    const status5 = (line) => {
       if (!dropping && line.startsWith("worker: ")) log(deps, line.slice(0, 300));
     };
     handle.onStderr((chunk) => {
       const lines = (errTail + chunk.toString("utf8")).split("\n");
       errTail = lines.pop();
       for (const line of lines) {
-        status4(line);
+        status5(line);
         dropping = false;
       }
       if (errTail.length > MAX_STDERR_LINE2) {
-        status4(errTail);
+        status5(errTail);
         errTail = "";
         dropping = true;
       }
@@ -150438,13 +151991,13 @@ ${task}
       handle.killGroup("SIGTERM");
       grace = deps.setTimeout(() => handle.killGroup("SIGKILL"), cfg.killGraceSeconds * 1e3);
     };
-    const timer = deps.setTimeout(() => stop("timeout"), cfg.timeoutSeconds * 1e3);
-    const off = deps.onSignal(() => stop("signal"));
+    const timer2 = deps.setTimeout(() => stop("timeout"), cfg.timeoutSeconds * 1e3);
+    const off2 = deps.onSignal(() => stop("signal"));
     const started2 = deps.now();
     const code2 = await handle.exited;
-    deps.clearTimeout(timer);
+    deps.clearTimeout(timer2);
     deps.clearTimeout(grace);
-    off();
+    off2();
     await auth.stop();
     await handle.cleanup();
     const secs = Math.round((deps.now() - started2) / 1e3);
@@ -150521,8 +152074,8 @@ async function privilegedMain(argv, env4, self2, deps) {
 // ../agent/src/privileged/system.ts
 import { execFile as execFile4, spawn } from "node:child_process";
 import { randomBytes as randomBytes11 } from "node:crypto";
-import { constants as constants4, promises as fs15 } from "node:fs";
-import { dirname as dirname15 } from "node:path";
+import { constants as constants4, promises as fs18 } from "node:fs";
+import { dirname as dirname16 } from "node:path";
 
 // ../agent/src/privileged/jobscope.ts
 import { execFile as execFile3, execFileSync, spawn as nodeSpawn5 } from "node:child_process";
@@ -150536,8 +152089,8 @@ function ownSlice(mode, cgroup) {
   if (line === void 0) return void 0;
   const parts = line.slice(3).split("/").filter((p4) => p4 !== "");
   const at = parts.findIndex((p4) => /^user@\d+\.service$/.test(p4));
-  const mine = at === -1 ? mode === "system" ? parts : [] : mode === "system" ? parts.slice(0, at) : parts.slice(at + 1);
-  return mine.filter((p4) => p4.endsWith(".slice")).pop();
+  const mine3 = at === -1 ? mode === "system" ? parts : [] : mode === "system" ? parts.slice(0, at) : parts.slice(at + 1);
+  return mine3.filter((p4) => p4.endsWith(".slice")).pop();
 }
 var counter = 0;
 function scopeUnit(pid) {
@@ -150587,7 +152140,7 @@ function scopeArgv(spec, o3) {
   return [...manager, "--scope", "--quiet", "--collect", `--unit=${o3.unit}`, ...o3.slice === void 0 ? [] : [`--slice=${o3.slice}`], ...ids, "--", literal2(spec.command), ...spec.args.map(literal2)];
 }
 function runSystemctl(args) {
-  return new Promise((resolve7) => execFile3("systemctl", args, () => resolve7()));
+  return new Promise((resolve8) => execFile3("systemctl", args, () => resolve8()));
 }
 function startScopedJob(spec, o3) {
   const spawn2 = o3.spawn ?? nodeSpawn5;
@@ -150604,17 +152157,17 @@ function startScopedJob(spec, o3) {
     checkJob(spec);
     child = spawn2(spec.command, spec.args, { ...common2, env: spec.env, ...spec.uid === void 0 ? {} : { uid: spec.uid, gid: spec.gid } });
   }
-  const exited = new Promise((resolve7) => {
-    child.once("error", () => resolve7(127));
-    child.once("exit", (code2) => resolve7(code2));
+  const exited = new Promise((resolve8) => {
+    child.once("error", () => resolve8(127));
+    child.once("exit", (code2) => resolve8(code2));
   });
-  const closed = new Promise((resolve7) => child.once("close", () => resolve7()));
+  const closed = new Promise((resolve8) => child.once("close", () => resolve8()));
   child.stdin.on("error", () => void 0);
   child.stdin.end(spec.stdin);
-  const killGroup = (signal) => {
-    if (scoped) void systemctl([...manager, "kill", `--signal=${signal}`, "--kill-whom=all", `${o3.unit}.scope`]);
+  const killGroup = (signal2) => {
+    if (scoped) void systemctl([...manager, "kill", `--signal=${signal2}`, "--kill-whom=all", `${o3.unit}.scope`]);
     try {
-      process.kill(-child.pid, signal);
+      process.kill(-child.pid, signal2);
     } catch {
     }
   };
@@ -150625,9 +152178,9 @@ function startScopedJob(spec, o3) {
     killGroup,
     async cleanup() {
       killGroup("SIGKILL");
-      let timer;
-      await Promise.race([closed, new Promise((resolve7) => timer = later(resolve7, o3.drainMs))]);
-      cancel(timer);
+      let timer2;
+      await Promise.race([closed, new Promise((resolve8) => timer2 = later(resolve8, o3.drainMs))]);
+      cancel(timer2);
       child.stdout.destroy();
       child.stderr.destroy();
       child.stdin.destroy();
@@ -150638,21 +152191,21 @@ function startScopedJob(spec, o3) {
 // ../agent/src/privileged/system.ts
 var FLOCK_BUSY = 75;
 function lookupUser2(name, run2 = execFile4) {
-  const one2 = (flag3) => new Promise((resolve7, reject) => {
+  const one2 = (flag3) => new Promise((resolve8, reject) => {
     run2("id", [flag3, "--", name], { encoding: "utf8" }, (error64, stdout) => {
       const n3 = Number(String(stdout).trim());
       if (error64 !== null || !Number.isInteger(n3)) reject(new Error(`no such user ${name}`));
-      else resolve7(n3);
+      else resolve8(n3);
     });
   });
   return Promise.all([one2("-u"), one2("-g")]).then(([uid, gid]) => ({ uid, gid }));
 }
 async function acquireLock(path2, waitSeconds, flock = "flock") {
-  const file2 = await fs15.open(path2, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_APPEND | constants4.O_NOFOLLOW, 416);
-  const code2 = await new Promise((resolve7, reject) => {
+  const file2 = await fs18.open(path2, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_APPEND | constants4.O_NOFOLLOW, 416);
+  const code2 = await new Promise((resolve8, reject) => {
     const child = spawn(flock, ["-w", String(waitSeconds), "-E", String(FLOCK_BUSY), "3"], { stdio: ["ignore", "ignore", "ignore", file2.fd] });
     child.once("error", reject);
-    child.once("exit", resolve7);
+    child.once("exit", resolve8);
   }).catch(async (error64) => {
     await file2.close();
     throw error64;
@@ -150665,16 +152218,16 @@ async function acquireLock(path2, waitSeconds, flock = "flock") {
   return { release: () => file2.close() };
 }
 async function memAvailableMb(path2 = "/proc/meminfo") {
-  const text2 = await fs15.readFile(path2, "utf8").catch(() => "");
+  const text2 = await fs18.readFile(path2, "utf8").catch(() => "");
   const m5 = /^MemAvailable:\s+(\d+) kB$/m.exec(text2);
   return m5 === null ? void 0 : Math.floor(Number(m5[1]) / 1024);
 }
 async function ancestorsAllRoot(pid, proc = "/proc") {
   let at = pid;
   for (let hops = 0; hops < 64; hops++) {
-    const status4 = await fs15.readFile(`${proc}/${at}/status`, "utf8").catch(() => "");
-    const ppid = /^PPid:\s+(\d+)$/m.exec(status4);
-    const uid = /^Uid:\s+(\d+)\s/m.exec(status4);
+    const status5 = await fs18.readFile(`${proc}/${at}/status`, "utf8").catch(() => "");
+    const ppid = /^PPid:\s+(\d+)$/m.exec(status5);
+    const uid = /^Uid:\s+(\d+)\s/m.exec(status5);
     if (ppid === null || uid === null) return false;
     if (at !== pid && uid[1] !== "0") return false;
     const parent = Number(ppid[1]);
@@ -150684,19 +152237,19 @@ async function ancestorsAllRoot(pid, proc = "/proc") {
   return false;
 }
 function readAll(stream, max) {
-  return new Promise((resolve7, reject) => {
+  return new Promise((resolve8, reject) => {
     const chunks = [];
     let size = 0;
     stream.on("data", (c5) => {
       if (size <= max) chunks.push(c5);
       size += c5.length;
     });
-    stream.once("end", () => resolve7(Buffer.concat(chunks).subarray(0, max)));
+    stream.once("end", () => resolve8(Buffer.concat(chunks).subarray(0, max)));
     stream.once("error", reject);
   });
 }
 async function secureRead(path2, rule) {
-  const file2 = await fs15.open(path2, constants4.O_RDONLY | constants4.O_NOFOLLOW);
+  const file2 = await fs18.open(path2, constants4.O_RDONLY | constants4.O_NOFOLLOW);
   try {
     const st = await file2.stat();
     const problem2 = ownerProblem({ uid: st.uid, mode: st.mode, isFile: st.isFile() }, rule);
@@ -150708,7 +152261,7 @@ async function secureRead(path2, rule) {
 }
 async function secureWrite(path2, data, mode, owner) {
   const tmp = `${path2}.${randomBytes11(6).toString("hex")}.new`;
-  const file2 = await fs15.open(tmp, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_EXCL | constants4.O_NOFOLLOW, mode);
+  const file2 = await fs18.open(tmp, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_EXCL | constants4.O_NOFOLLOW, mode);
   try {
     if (owner !== void 0) await file2.chown(owner.uid, owner.gid);
     await file2.chmod(mode);
@@ -150716,20 +152269,20 @@ async function secureWrite(path2, data, mode, owner) {
     await file2.sync();
   } catch (error64) {
     await file2.close();
-    await fs15.rm(tmp, { force: true });
+    await fs18.rm(tmp, { force: true });
     throw error64;
   }
   await file2.close();
-  await fs15.rename(tmp, path2);
+  await fs18.rename(tmp, path2);
 }
 async function secureDir(path2, mode, owner, adopt = true) {
-  await fs15.mkdir(path2, { recursive: true, mode });
-  const st = await fs15.lstat(path2);
+  await fs18.mkdir(path2, { recursive: true, mode });
+  const st = await fs18.lstat(path2);
   if (!st.isDirectory()) throw Object.assign(new Error(`refusing ${path2}: it is not a directory`), { code: "EUNSAFE" });
   if (owner === void 0) return;
   if (st.uid !== owner.uid || (st.mode & 18) !== 0) throw Object.assign(new Error(`refusing ${path2}: it is not its owner's alone`), { code: "EUNSAFE" });
   if (!adopt) return;
-  const dir = await fs15.open(path2, constants4.O_RDONLY | constants4.O_DIRECTORY | constants4.O_NOFOLLOW);
+  const dir = await fs18.open(path2, constants4.O_RDONLY | constants4.O_DIRECTORY | constants4.O_NOFOLLOW);
   try {
     await dir.chown(owner.uid, owner.gid);
     await dir.chmod(mode);
@@ -150739,11 +152292,11 @@ async function secureDir(path2, mode, owner, adopt = true) {
 }
 async function codeProblem(paths) {
   for (const p4 of paths) {
-    let at = await fs15.realpath(p4);
+    let at = await fs18.realpath(p4);
     for (; ; ) {
-      const st = await fs15.lstat(at);
+      const st = await fs18.lstat(at);
       if (st.uid !== 0 || (st.mode & 18) !== 0) return `${at} is not root's alone`;
-      const up = dirname15(at);
+      const up = dirname16(at);
       if (up === at) break;
       at = up;
     }
@@ -150767,7 +152320,7 @@ function systemDeps(euid = process.geteuid()) {
     identity: {
       awsWebIdentityToken,
       fetch: (url2, init3) => fetch(url2, init3),
-      readFile: (p4) => fs15.readFile(p4, "utf8")
+      readFile: (p4) => fs18.readFile(p4, "utf8")
     },
     credentials: loadAnthropicCredentials,
     fetch: (url2, init3) => fetch(url2, init3),
@@ -150982,11 +152535,11 @@ async function runnerMain(argv, io) {
 import { spawn as nodeSpawn6 } from "node:child_process";
 import { readFile as fsReadFile4, mkdtemp as fsMkdtemp, open as fsOpen, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute as isAbsolute6, posix as posix5 } from "node:path";
+import { isAbsolute as isAbsolute7, posix as posix6 } from "node:path";
 
 // ../agent/src/cooldown.ts
 import { mkdir as mkdir5, readFile as readFile9, rename as rename5, writeFile as writeFile6 } from "node:fs/promises";
-import { dirname as dirname16 } from "node:path";
+import { dirname as dirname17 } from "node:path";
 var MINUTE_MS = 6e4;
 var Cooldown = class {
   path;
@@ -151023,7 +152576,7 @@ var Cooldown = class {
   /** Starts (or restarts) the cooldown now and returns its length in milliseconds. */
   async start() {
     const ms = this.minutes * MINUTE_MS;
-    await mkdir5(dirname16(this.path), { recursive: true });
+    await mkdir5(dirname17(this.path), { recursive: true });
     const tmp = `${this.path}.${process.pid}.tmp`;
     await writeFile6(tmp, `${JSON.stringify({ until: this.now() + ms })}
 `, { mode: 384 });
@@ -151033,7 +152586,7 @@ var Cooldown = class {
 };
 
 // ../agent/src/cli-runner.ts
-var { join: join28 } = posix5;
+var { join: join30 } = posix6;
 var CLI_NAMES = ["codex", "agy"];
 var WORLDINMOTION_MCP_SERVER = "worldinmotion";
 var AGENT_MARKERS = [
@@ -151063,7 +152616,7 @@ var EFFORTS = {
   agy: ["low", "medium", "high", "xhigh", "max"]
 };
 var EnvName3 = external_exports.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "an environment variable name").refine((n3) => !blockedEnv(n3), "never passed: WIM_* variables and agent markers would let the job act as a wim session");
-var AbsPath = external_exports.string().refine((p4) => isAbsolute6(p4), "an absolute path");
+var AbsPath = external_exports.string().refine((p4) => isAbsolute7(p4), "an absolute path");
 var ArgValue = external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/, "letters, digits and . _ : / -, not starting with -");
 var CliConfigSchema = external_exports.strictObject({
   /** The CLI's executable: an absolute path, or a name on PATH. Default `codex` or `agy`. */
@@ -151135,7 +152688,7 @@ function cliEnv(env4, config2, cli) {
   }
   if (config2.home !== void 0) {
     out["HOME"] = config2.home;
-    if (cli === "codex") out["CODEX_HOME"] = join28(config2.home, ".codex");
+    if (cli === "codex") out["CODEX_HOME"] = join30(config2.home, ".codex");
   }
   return out;
 }
@@ -151265,14 +152818,14 @@ function anyHooks(value3) {
 function guards(cli, config2, env4) {
   const home2 = env4["HOME"] ?? "";
   if (cli === "codex") {
-    const codexHome3 = env4["CODEX_HOME"] ?? join28(home2, ".codex");
-    return [{ path: join28(codexHome3, "hooks.json"), check: anyHooks }];
+    const codexHome3 = env4["CODEX_HOME"] ?? join30(home2, ".codex");
+    return [{ path: join30(codexHome3, "hooks.json"), check: anyHooks }];
   }
   return [
-    { path: join28(home2, ".gemini", "config", "mcp_config.json"), check: enabledMcpServers },
-    { path: join28(config2.cwd, ".agents", "mcp_config.json"), check: enabledMcpServers },
-    { path: join28(home2, ".gemini", "config", "hooks.json"), check: anyHooks },
-    { path: join28(config2.cwd, ".agents", "hooks.json"), check: anyHooks }
+    { path: join30(home2, ".gemini", "config", "mcp_config.json"), check: enabledMcpServers },
+    { path: join30(config2.cwd, ".agents", "mcp_config.json"), check: enabledMcpServers },
+    { path: join30(home2, ".gemini", "config", "hooks.json"), check: anyHooks },
+    { path: join30(config2.cwd, ".agents", "hooks.json"), check: anyHooks }
   ];
 }
 var KEEP_BYTES = 4 * 1024 * 1024;
@@ -151343,18 +152896,18 @@ async function readHead(path2, max) {
 }
 function runCli(io, command5, args, cwd, env4, input2, timeoutMs, graceMs) {
   const spawn2 = io.spawn ?? nodeSpawn6;
-  const kill = io.killGroup ?? ((pgid, signal) => void process.kill(pgid, signal));
+  const kill = io.killGroup ?? ((pgid, signal2) => void process.kill(pgid, signal2));
   const log3 = (line) => io.stderr(line.replace(/^worker: /, "wim-agent-runner: "));
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     if (io.signal?.aborted === true) {
-      resolve7({ code: null, timedOut: true, stdout: "", stderr: "" });
+      resolve8({ code: null, timedOut: true, stdout: "", stderr: "" });
       return;
     }
     let child;
     try {
       child = spawn2(command5, [...args], { cwd, env: env4, detached: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     } catch (err2) {
-      resolve7({ code: null, timedOut: false, stdout: "", stderr: "", error: err2.message });
+      resolve8({ code: null, timedOut: false, stdout: "", stderr: "", error: err2.message });
       return;
     }
     const out = new HeadTail(KEEP_BYTES);
@@ -151372,10 +152925,10 @@ function runCli(io, command5, args, cwd, env4, input2, timeoutMs, graceMs) {
       grace = setTimeout(() => {
         signalGroup(pid, "SIGKILL", kill, log3);
         killed = true;
-        if (held2 !== void 0) resolve7(held2);
+        if (held2 !== void 0) resolve8(held2);
       }, graceMs);
     };
-    const timer = setTimeout(stop, timeoutMs);
+    const timer2 = setTimeout(stop, timeoutMs);
     io.signal?.addEventListener("abort", stop, { once: true });
     child.stdout.on("data", (b6) => out.push(b6));
     child.stderr.on("data", (b6) => err.push(b6));
@@ -151385,13 +152938,13 @@ function runCli(io, command5, args, cwd, env4, input2, timeoutMs, graceMs) {
     const finish = (r6) => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
+      clearTimeout(timer2);
       io.signal?.removeEventListener("abort", stop);
       if (grace !== void 0 && !killed) {
         held2 = r6;
         return;
       }
-      resolve7(r6);
+      resolve8(r6);
     };
     child.once("error", (e6) => finish({ code: null, timedOut, stdout: "", stderr: "", error: e6.message }));
     child.once("close", (code2) => finish({ code: code2, timedOut, stdout: out.text(), stderr: err.text() }));
@@ -151472,9 +153025,9 @@ async function cliRunnerMain(argv, io) {
   let answer;
   let quotaText;
   if (cli === "codex") {
-    const dir = await fsMkdtemp(join28(io.tmpdir ?? tmpdir(), "wim-cli-runner-"));
+    const dir = await fsMkdtemp(join30(io.tmpdir ?? tmpdir(), "wim-cli-runner-"));
     try {
-      const last = join28(dir, "last-message.txt");
+      const last = join30(dir, "last-message.txt");
       ran = await runCli(io, config2.command, codexArgs(config2, last, io.platform ?? process.platform), config2.cwd, env4, prompt, timeoutMs, graceMs);
       answer = ran.code === 0 ? await readHead(last, RUNNER_MAX_BYTES + 4).catch(() => void 0) : void 0;
     } finally {
@@ -151520,31 +153073,31 @@ ${cli === "agy" ? ran.stdout : ""}`, prompt);
 }
 
 // ../agent/src/kit.ts
-import { constants as constants5, promises as fs16 } from "node:fs";
-import { dirname as dirname17, join as join29 } from "node:path";
+import { constants as constants5, promises as fs19 } from "node:fs";
+import { dirname as dirname18, join as join31 } from "node:path";
 var KIT_ENTRIES = ["deploy", "docs/deploy.md", "docs/privileged-runner.md"];
 async function findKit(candidates) {
   for (const root5 of candidates) {
-    const all = await Promise.all(KIT_ENTRIES.map((e6) => fs16.access(join29(root5, e6)).then(() => true, () => false)));
+    const all = await Promise.all(KIT_ENTRIES.map((e6) => fs19.access(join31(root5, e6)).then(() => true, () => false)));
     if (all.every(Boolean)) return root5;
   }
   return void 0;
 }
 async function copyKit(from, to) {
-  const there = await fs16.readdir(to).catch(() => void 0);
+  const there = await fs19.readdir(to).catch(() => void 0);
   if (there !== void 0 && there.length > 0) throw new Error(`${to} is not empty: the kit is written only into a new or empty directory`);
   const written2 = [];
   const copy = async (rel) => {
-    const src = join29(from, rel);
-    const st = await fs16.stat(src);
+    const src = join31(from, rel);
+    const st = await fs19.stat(src);
     if (st.isDirectory()) {
-      for (const name of (await fs16.readdir(src)).sort()) await copy(`${rel}/${name}`);
+      for (const name of (await fs19.readdir(src)).sort()) await copy(`${rel}/${name}`);
       return;
     }
-    const dst = join29(to, rel);
-    await fs16.mkdir(dirname17(dst), { recursive: true });
-    await fs16.copyFile(src, dst, constants5.COPYFILE_EXCL);
-    await fs16.chmod(dst, st.mode & 511);
+    const dst = join31(to, rel);
+    await fs19.mkdir(dirname18(dst), { recursive: true });
+    await fs19.copyFile(src, dst, constants5.COPYFILE_EXCL);
+    await fs19.chmod(dst, st.mode & 511);
     written2.push(rel);
   };
   for (const e6 of KIT_ENTRIES) await copy(e6);
@@ -151553,17 +153106,17 @@ async function copyKit(from, to) {
 
 // src/workercli.ts
 import { fileURLToPath } from "node:url";
-import { constants as constants9, promises as fs21, readFileSync as readFileSync2 } from "node:fs";
+import { constants as constants9, promises as fs24, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
-import { delimiter, dirname as dirname18, isAbsolute as isAbsolute7, join as join31, resolve as resolve5 } from "node:path";
+import { delimiter, dirname as dirname19, isAbsolute as isAbsolute8, join as join33, resolve as resolve6 } from "node:path";
 
 // src/workerservice.ts
-import { constants as constants8, promises as fs20 } from "node:fs";
-import { resolve as resolve4 } from "node:path";
+import { constants as constants8, promises as fs23 } from "node:fs";
+import { resolve as resolve5 } from "node:path";
 
 // src/agentinstall.ts
-import { posix as posix6 } from "node:path";
+import { posix as posix7 } from "node:path";
 var WORKER_NAMES = { codex: "codex-worker", agy: "agy-worker" };
 var WORKER_DAILY_JOBS = { codex: 20, agy: 10 };
 var WORKER_PER_SENDER_PER_HOUR = 6;
@@ -151572,16 +153125,16 @@ var RUNNER_GRACE_S = 10;
 var WORKER_TIMEOUT_S = RUNNER_TIMEOUT_S + RUNNER_GRACE_S + 50;
 var WORKER_SERVICE_MARK = "wim-agent-worker-service v1";
 function workerLayout(wimHome, name) {
-  const dir = posix6.join(wimHome, "agents", name);
-  const cliHome = posix6.join(dir, "cli-home");
+  const dir = posix7.join(wimHome, "agents", name);
+  const cliHome = posix7.join(dir, "cli-home");
   return {
     dir,
-    worker: posix6.join(dir, "worker.json"),
-    runner: posix6.join(dir, "runner.json"),
+    worker: posix7.join(dir, "worker.json"),
+    runner: posix7.join(dir, "runner.json"),
     cliHome,
-    readme: posix6.join(cliHome, "README.txt"),
-    ledger: posix6.join(dir, "state", "ledger.json"),
-    cooldown: posix6.join(dir, "state", "cooldown.json")
+    readme: posix7.join(cliHome, "README.txt"),
+    ledger: posix7.join(dir, "state", "ledger.json"),
+    cooldown: posix7.join(dir, "state", "cooldown.json")
   };
 }
 function serviceNames(name) {
@@ -151611,7 +153164,7 @@ function serviceArgv(spec, at) {
   return [spec.launch.node, spec.launch.script, "agent", "serve", at.worker, "--as", spec.name, "--mesh", spec.mesh];
 }
 function serviceEnv(spec) {
-  const dirs = [posix6.dirname(spec.cliPath), posix6.dirname(spec.launch.node), "/usr/local/bin", "/usr/bin", "/bin"];
+  const dirs = [posix7.dirname(spec.cliPath), posix7.dirname(spec.launch.node), "/usr/local/bin", "/usr/bin", "/bin"];
   return { WIM_HOME: spec.wimHome, PATH: [...new Set(dirs)].join(":") };
 }
 var xml4 = (s3) => s3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -151668,14 +153221,14 @@ function workerPlist(spec, argv, env4, log3) {
 }
 function serviceWhere(platform2, userHome, name) {
   const n3 = serviceNames(name);
-  if (platform2 === "darwin") return { where: posix6.join(userHome, "Library", "LaunchAgents", `${n3.label}.plist`), log: posix6.join(userHome, "Library", "Logs", `wim-agent-${name}.log`) };
-  return { where: posix6.join(userHome, ".config", "systemd", "user", n3.unit), log: `journalctl --user -u ${n3.unit}` };
+  if (platform2 === "darwin") return { where: posix7.join(userHome, "Library", "LaunchAgents", `${n3.label}.plist`), log: posix7.join(userHome, "Library", "Logs", `wim-agent-${name}.log`) };
+  return { where: posix7.join(userHome, ".config", "systemd", "user", n3.unit), log: `journalctl --user -u ${n3.unit}` };
 }
 var shellWord2 = (s3) => /^[\w@%+=:,./-]+$/.test(s3) ? s3 : `'${s3.replace(/'/g, `'\\''`)}'`;
 function signInLines(cli, home2) {
   const cliHome = shellWord2(home2);
   if (cli === "codex") {
-    const codexHome3 = shellWord2(posix6.join(home2, ".codex"));
+    const codexHome3 = shellWord2(posix7.join(home2, ".codex"));
     return [
       `Sign Codex in for this worker, in your own terminal (the worker runs codex with CODEX_HOME=${codexHome3}):`,
       `  env CODEX_HOME=${codexHome3} codex login --device-auth      (ChatGPT sign-in by device code; turn it on first in the ChatGPT security settings, or have the workspace admin do it)`,
@@ -151706,7 +153259,7 @@ function installPlan2(spec) {
 ` },
     { write: at.readme, text: readmeText(spec) },
     // Codex refuses a CODEX_HOME that does not exist, even to sign in: this note makes the directory.
-    ...spec.cli === "codex" ? [{ write: posix6.join(at.cliHome, ".codex", "README.txt"), text: `This is CODEX_HOME for the wim agent worker ${spec.name}: its Codex sign-in goes here.
+    ...spec.cli === "codex" ? [{ write: posix7.join(at.cliHome, ".codex", "README.txt"), text: `This is CODEX_HOME for the wim agent worker ${spec.name}: its Codex sign-in goes here.
 ` }] : []
   ];
   const n3 = serviceNames(spec.name);
@@ -151807,7 +153360,7 @@ async function workerChecks(cli, name, wimHome, platform2, userHome, uid, system
       out.push(v.code === 0 && version2 !== "" ? { ok: true, line: `ok      ${cli} ${version2} (${runner.command})` } : { ok: false, line: `PROBLEM ${runner.command} --version: ${said2(v)}` });
     }
     const home2 = runner.home ?? userHome;
-    const env4 = cli === "codex" ? { HOME: home2, CODEX_HOME: posix6.join(home2, ".codex") } : { HOME: home2 };
+    const env4 = cli === "codex" ? { HOME: home2, CODEX_HOME: posix7.join(home2, ".codex") } : { HOME: home2 };
     let clean3 = true;
     for (const g5 of guards(cli, runner, env4)) {
       const text2 = await deps.sys.read(g5.path).catch((error64) => `\0${error64.code ?? "error"}`);
@@ -151823,7 +153376,7 @@ async function workerChecks(cli, name, wimHome, platform2, userHome, uid, system
         out.push({ ok: false, line: `PROBLEM ${g5.path}: ${problem2}; the runner will not start ${cli} until it is gone` });
       }
     }
-    if (clean3) out.push({ ok: true, line: `ok      no MCP server or hook for ${cli} in ${home2}${cli === "agy" ? ` or ${posix6.join(runner.cwd, ".agents")}` : ""}` });
+    if (clean3) out.push({ ok: true, line: `ok      no MCP server or hook for ${cli} in ${home2}${cli === "agy" ? ` or ${posix7.join(runner.cwd, ".agents")}` : ""}` });
   }
   const found2 = await inspectWorker(platform2, userHome, name, uid, systemctl, deps.sys);
   const { where } = serviceWhere(platform2, userHome, name);
@@ -151835,11 +153388,11 @@ async function workerChecks(cli, name, wimHome, platform2, userHome, uid, system
 }
 
 // src/servicewim.ts
-import { promises as fs19 } from "node:fs";
+import { promises as fs22 } from "node:fs";
 
 // src/npxsetup.ts
 import { spawn as nodeSpawn7 } from "node:child_process";
-import { constants as constants6, promises as fs17 } from "node:fs";
+import { constants as constants6, promises as fs20 } from "node:fs";
 var STOPPED = 130;
 var USER_PREFIX = ".npm-global";
 function inNpxCache(path2) {
@@ -151849,7 +153402,7 @@ function npmLayout(prefix, platform2) {
   const path2 = pathFor(platform2);
   return platform2 === "win32" ? { modules: path2.join(prefix, "node_modules"), bin: prefix } : { modules: path2.join(prefix, "lib", "node_modules"), bin: path2.join(prefix, "bin") };
 }
-async function writable(dir, platform2, access = (p4, m5) => fs17.access(p4, m5)) {
+async function writable(dir, platform2, access = (p4, m5) => fs20.access(p4, m5)) {
   const path2 = pathFor(platform2);
   for (let at = dir; ; at = path2.dirname(at)) {
     try {
@@ -151861,10 +153414,10 @@ async function writable(dir, platform2, access = (p4, m5) => fs17.access(p4, m5)
   }
 }
 function inheritRelaunch(spawn2 = nodeSpawn7) {
-  return (cmd, args) => new Promise((resolve7, reject) => {
+  return (cmd, args) => new Promise((resolve8, reject) => {
     const child = spawn2(cmd, args, { stdio: "inherit" });
     child.once("error", reject);
-    child.once("exit", (code2) => resolve7(code2 ?? STOPPED));
+    child.once("exit", (code2) => resolve8(code2 ?? STOPPED));
   });
 }
 var yes = (answer) => /^y(es)?$/i.test(answer.trim());
@@ -151901,7 +153454,7 @@ async function globalPrefix(run2, env4) {
 async function npxSetup(d6) {
   if (d6.wim === void 0 || d6.wim.length < 2) return void 0;
   const ran = d6.wim.at(-1);
-  const realpath = d6.realpath ?? ((path2) => fs17.realpath(path2));
+  const realpath = d6.realpath ?? ((path2) => fs20.realpath(path2));
   const script = await realpath(ran).catch(() => ran);
   if (!inNpxCache(script)) return void 0;
   const { io } = d6;
@@ -151966,9 +153519,9 @@ async function npxSetup(d6) {
 }
 
 // src/agentsetup.ts
-import { constants as constants7, promises as fs18 } from "node:fs";
-import { join as join30 } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { constants as constants7, promises as fs21 } from "node:fs";
+import { join as join32 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 
 // ../../node_modules/smol-toml/dist/error.js
 function getLineColFromPtr(string4, ptr) {
@@ -152239,7 +153792,7 @@ function isEndOfValue(char, delim) {
   delim && (char === delim || char === 44) || // Comment
   char === 35;
 }
-function extractValue(ctx, end2) {
+function extractValue(ctx, end3) {
   let errPtr = ctx.p;
   let c5 = ctx.s.charCodeAt(ctx.p);
   if (c5 === 91 || c5 === 123) {
@@ -152262,15 +153815,15 @@ function extractValue(ctx, end2) {
     return ctx.p++, false;
   }
   if (c5 === 43 || c5 === 45) {
-    return parseNumber2(ctx, ctx.p, ctx.s.charCodeAt(++ctx.p), 44 - c5, end2);
+    return parseNumber2(ctx, ctx.p, ctx.s.charCodeAt(++ctx.p), 44 - c5, end3);
   }
   if (ctx.s.charCodeAt(ctx.p + 4) === 45 && ctx.s.charCodeAt(ctx.p + 7) === 45) {
-    return parseDate(ctx, c5, end2);
+    return parseDate(ctx, c5, end3);
   }
   if (ctx.s.charCodeAt(ctx.p + 2) === 58) {
-    return parseTime(ctx, c5, end2);
+    return parseTime(ctx, c5, end3);
   }
-  return parseNumber2(ctx, ctx.p, c5, 0, end2);
+  return parseNumber2(ctx, ctx.p, c5, 0, end3);
 }
 function parseNumber2(ctx, startPtr, startChr, sign3, endChr) {
   let c5 = startChr;
@@ -152466,14 +154019,14 @@ function skipVoid(ctx, banNewLines, banComments) {
 }
 
 // ../../node_modules/smol-toml/dist/struct.js
-function parseKey(ctx, end2 = 61) {
+function parseKey(ctx, end3 = 61) {
   let startPtr;
   let state2 = 0;
   let parsed2 = [];
   let sliceStart;
   let c5 = ctx.s.charCodeAt(startPtr = ctx.p);
   do {
-    if (c5 === end2) {
+    if (c5 === end3) {
       if (!state2)
         TomlError.x("unexpected end of key", ctx);
       if (state2 === 1)
@@ -152890,7 +154443,7 @@ function editServer(doc, want) {
   have["command"] = want["command"];
   have["args"] = want["args"];
   objectAt(have, "env", `mcpServers.${SERVER}.env`)["WIM_HOME"] = want["env"]["WIM_HOME"];
-  return isDeepStrictEqual(before, have) ? void 0 : "updates the worldinmotion MCP server's launch";
+  return isDeepStrictEqual2(before, have) ? void 0 : "updates the worldinmotion MCP server's launch";
 }
 function hookLists(doc, plan) {
   const entries = [];
@@ -152912,13 +154465,13 @@ function editHook(doc, plan) {
   const { entries, add } = hookLists(doc, plan);
   const want = plan.entry[plan.field];
   const owns = (e6, f7) => ownsHook(e6[f7], plan.agent, plan.start);
-  const mine = entries.filter((e6) => COMMAND_FIELDS.some((f7) => owns(e6, f7)));
-  if (mine.length === 0) {
+  const mine3 = entries.filter((e6) => COMMAND_FIELDS.some((f7) => owns(e6, f7)));
+  if (mine3.length === 0) {
     add();
     return `adds the ${plan.event} hook`;
   }
   let changed = false;
-  for (const e6 of mine) {
+  for (const e6 of mine3) {
     const fields2 = [.../* @__PURE__ */ new Set([plan.field, "command"])].filter((f7) => owns(e6, f7));
     for (const f7 of fields2.length === 0 ? [plan.field] : fields2) {
       changed ||= e6[f7] !== want;
@@ -152927,7 +154480,7 @@ function editHook(doc, plan) {
   }
   return changed ? `updates the ${plan.event} hook` : void 0;
 }
-var configOps = { lstat: (path2) => fs18.lstat(path2), open: openNoFollow, writeNew, writeAtomic: writeAtomic2 };
+var configOps = { lstat: (path2) => fs21.lstat(path2), open: openNoFollow, writeNew, writeAtomic: writeAtomic2 };
 async function readConfig2(path2) {
   const facts = await configOps.lstat(path2).catch((error64) => {
     if (error64.code === "ENOENT") return void 0;
@@ -152976,9 +154529,9 @@ var tomlLine = (key3, value3) => `${key3} = ${JSON.stringify(value3)}`;
 var HEADER = /^\s*\[/;
 var header2 = (suffix) => new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*(?:${SERVER}|"${SERVER}"|'${SERVER}')\\s*${suffix}\\]\\s*(?:#.*)?$`);
 function setKey2(lines, at, key3, value3) {
-  let end2 = lines.findIndex((l4, i7) => i7 > at && HEADER.test(l4));
-  if (end2 < 0) end2 = lines.length;
-  const i6 = lines.findIndex((l4, j5) => j5 > at && j5 < end2 && new RegExp(`^\\s*${key3}\\s*=`).test(l4));
+  let end3 = lines.findIndex((l4, i7) => i7 > at && HEADER.test(l4));
+  if (end3 < 0) end3 = lines.length;
+  const i6 = lines.findIndex((l4, j5) => j5 > at && j5 < end3 && new RegExp(`^\\s*${key3}\\s*=`).test(l4));
   if (i6 >= 0) lines[i6] = tomlLine(key3, value3);
   else lines.splice(at + 1, 0, tomlLine(key3, value3));
 }
@@ -153033,10 +154586,10 @@ function lineDiff(before, after) {
   const b6 = split2(after);
   let start3 = 0;
   while (start3 < a5.length && start3 < b6.length && a5[start3] === b6[start3]) start3++;
-  let end2 = 0;
-  while (end2 < a5.length - start3 && end2 < b6.length - start3 && a5[a5.length - 1 - end2] === b6[b6.length - 1 - end2]) end2++;
-  const x2 = a5.slice(start3, a5.length - end2);
-  const y = b6.slice(start3, b6.length - end2);
+  let end3 = 0;
+  while (end3 < a5.length - start3 && end3 < b6.length - start3 && a5[a5.length - 1 - end3] === b6[b6.length - 1 - end3]) end3++;
+  const x2 = a5.slice(start3, a5.length - end3);
+  const y = b6.slice(start3, b6.length - end3);
   const body2 = [];
   if (x2.length * y.length > 4e6) {
     body2.push(...x2.map((l4) => `- ${l4}`), ...y.map((l4) => `+ ${l4}`));
@@ -153056,7 +154609,7 @@ function lineDiff(before, after) {
     }
   }
   const context = (lines) => lines.map((l4) => `  ${l4}`);
-  return [...context(a5.slice(Math.max(0, start3 - 2), start3)), ...body2, ...context(a5.slice(a5.length - end2, a5.length - end2 + 2))].map((l4) => `    ${sanitizeForDisplay(l4)}`);
+  return [...context(a5.slice(Math.max(0, start3 - 2), start3)), ...body2, ...context(a5.slice(a5.length - end3, a5.length - end3 + 2))].map((l4) => `    ${sanitizeForDisplay(l4)}`);
 }
 function backupPath(path2, now) {
   return `${path2}.wim-backup-${new Date(now).toISOString().replace(/[:.]/g, "-")}`;
@@ -153071,7 +154624,7 @@ async function write(path2, text2, read, backup) {
     }
     await configOps.writeAtomic(path2, text2, realFsEnv, read.mode);
   } catch (error64) {
-    if (copied) await fs18.rm(backup, { force: true });
+    if (copied) await fs21.rm(backup, { force: true });
     throw new Refused3(`it could not be written (${error64.code ?? error64.message})`);
   }
 }
@@ -153101,7 +154654,7 @@ async function oneFile(c5, title, plan) {
     return "refused";
   }
 }
-var present = (path2) => fs18.lstat(path2).then(() => true, () => false);
+var present = (path2) => fs21.lstat(path2).then(() => true, () => false);
 async function found(c5, agent) {
   for (const command5 of agent.commands) if (await c5.onPath(command5)) return true;
   for (const marker of agent.markers(c5)) if (await present(marker)) return true;
@@ -153112,9 +154665,9 @@ async function setupAgents(d6) {
   const c5 = { ...d6, path: pathFor(d6.platform) };
   const here = [];
   for (const agent of AGENTS) if (await found(c5, agent)) here.push(agent);
-  const names2 = AGENTS.map((a5) => a5.title).join(", ");
+  const names3 = AGENTS.map((a5) => a5.title).join(", ");
   if (here.length === 0) {
-    io.out(`Other agents (${names2}): none found here. docs/peers.md shows how to add one by hand.`);
+    io.out(`Other agents (${names3}): none found here. docs/peers.md shows how to add one by hand.`);
     return;
   }
   if (typeof d6.launch === "string") {
@@ -153140,7 +154693,7 @@ async function setupAgents(d6) {
 }
 async function findLaunch(wim) {
   if (wim === void 0 || wim.length < 2) return "this wim cannot tell where it runs from";
-  const script = await fs18.realpath(wim.at(-1)).catch(() => void 0);
+  const script = await fs21.realpath(wim.at(-1)).catch(() => void 0);
   if (script === void 0) return `${wim.at(-1)} cannot be found`;
   if (!/[\\/]wim\.mjs$/.test(script)) return `it runs from ${script}, not from wim.mjs (a source checkout?)`;
   if (inNpxCache(script)) return `it runs from npx's cache (${script}), which npx prunes: install it with \`npm install --global worldinmotion\` and run \`wim setup\` again`;
@@ -153150,9 +154703,9 @@ var CELLAR = /^(.+)([\\/])Cellar\2([^\\/]+)\2[^\\/]+\2(.+)$/;
 async function stableBrewPath(path2) {
   const m5 = CELLAR.exec(path2);
   if (m5 === null) return path2;
-  const [, prefix, sep3, formula, rest] = m5;
-  const opt = [prefix, "opt", formula, rest].join(sep3);
-  const [here, there] = await Promise.all([fs18.realpath(path2).catch(() => void 0), fs18.realpath(opt).catch(() => void 0)]);
+  const [, prefix, sep4, formula, rest] = m5;
+  const opt = [prefix, "opt", formula, rest].join(sep4);
+  const [here, there] = await Promise.all([fs21.realpath(path2).catch(() => void 0), fs21.realpath(opt).catch(() => void 0)]);
   return here !== void 0 && here === there ? opt : path2;
 }
 function runnable(mode, platform2) {
@@ -153167,8 +154720,8 @@ async function whichPath(command5, env4, platform2) {
   for (const dir of (env4["PATH"] ?? "").split(pathFor(platform2).delimiter)) {
     if (dir === "") continue;
     for (const ext of exts) {
-      const path2 = join30(dir, command5 + ext);
-      const facts = await fs18.stat(path2).catch(() => void 0);
+      const path2 = join32(dir, command5 + ext);
+      const facts = await fs21.stat(path2).catch(() => void 0);
       if (facts?.isFile() === true && runnable(facts.mode, platform2)) return path2;
     }
   }
@@ -153180,7 +154733,7 @@ function acpAgent(name) {
 }
 
 // src/servicewim.ts
-var fileThere = (path2) => fs19.stat(path2).then((s3) => s3.isFile(), () => false);
+var fileThere = (path2) => fs22.stat(path2).then((s3) => s3.isFile(), () => false);
 var EXTENSION_DIR = /[\\/]distronode\.worldinmotion-\d[^\\/]*[\\/]/i;
 var INSTALL_HINT = "install wim with npm install --global worldinmotion (Node.js 22.18 or newer), or pass --wim with the absolute path of a wim.mjs that stays where it is";
 function unstable(script) {
@@ -153201,7 +154754,7 @@ async function serviceWim(wim, deps) {
   const d6 = {
     platform: deps.platform,
     env: deps.env,
-    realpath: deps.realpath ?? fs19.realpath,
+    realpath: deps.realpath ?? fs22.realpath,
     exists: deps.exists ?? fileThere,
     which: deps.which ?? ((c5) => whichPath(c5, deps.env, deps.platform)),
     stable: deps.stable ?? stableBrewPath
@@ -153289,8 +154842,8 @@ async function installWorker(c5) {
   if (unknown2.length > 0) throw new SetupError(`not a device of this mesh: ${unknown2.join(", ")}. wim devices lists them, with their ids`);
   const cwdFlag = value2(c5, "cwd");
   if (cwdFlag === void 0) throw new SetupError("--cwd <dir> is required: the directory the model may read and search");
-  const cwd = resolve4(c5.cwd, cwdFlag);
-  if (!await fs20.stat(cwd).then((st) => st.isDirectory(), () => false)) throw new SetupError(`--cwd ${cwd} is not a directory`);
+  const cwd = resolve5(c5.cwd, cwdFlag);
+  if (!await fs23.stat(cwd).then((st) => st.isDirectory(), () => false)) throw new SetupError(`--cwd ${cwd} is not a directory`);
   const cliPath = await which(cli, c5.env["PATH"]);
   if (cliPath === void 0) throw new SetupError(`no ${cli} on PATH: install ${cli === "codex" ? "Codex CLI" : "Antigravity CLI"} first`);
   const launch2 = await c5.launch(value2(c5, "wim"));
@@ -153351,7 +154904,7 @@ async function workerDoctor(c5) {
   return reportChecks(c5, cli, name, platform2, systemctl);
 }
 async function reportChecks(c5, cli, name, platform2, systemctl) {
-  const executable = (p4) => fs20.access(p4, constants8.X_OK).then(() => true, () => false);
+  const executable = (p4) => fs23.access(p4, constants8.X_OK).then(() => true, () => false);
   const checks = await workerChecks(cli, name, c5.home, platform2, c5.homedir, c5.uid, systemctl, { sys: c5.service, executable });
   for (const check5 of checks) c5.out(check5.line);
   const bad = checks.filter((x2) => !x2.ok).length;
@@ -153401,7 +154954,7 @@ async function workerCommand(c5) {
       if (c5.flags.get("once") !== true) throw new SetupError("usage: wim agent run --once <config> (one runner request on stdin)");
       return once(c5, needPath(path2), write2);
     case "serve":
-      return serve2(c5, needPath(path2));
+      return serve3(c5, needPath(path2));
     case "runner": {
       const config2 = value2(c5, "config");
       const cli = value2(c5, "cli");
@@ -153424,7 +154977,7 @@ function needPath(path2) {
   return path2;
 }
 async function readConfigFile2(path2) {
-  const parsed2 = parseJson(await fs21.readFile(path2, "utf8"));
+  const parsed2 = parseJson(await fs24.readFile(path2, "utf8"));
   if (!parsed2.ok) throw new SetupError(`${path2}: not valid JSON (${parsed2.reason})`);
   const left = placeholders(parsed2.value);
   if (left.length > 0) throw new SetupError(`${path2}: still to fill in: ${left.join(", ")}`);
@@ -153436,7 +154989,7 @@ async function readAll2(stdin) {
   return Buffer.concat(chunks).toString("utf8");
 }
 async function exists(path2) {
-  return fs21.lstat(path2).then(
+  return fs24.lstat(path2).then(
     () => true,
     () => false
   );
@@ -153447,11 +155000,11 @@ function kitCandidates(moduleUrl) {
 async function kit(c5, dir) {
   const from = await findKit(c5.kitFrom ?? kitCandidates(import.meta.url));
   if (from === void 0) throw new SetupError("this wim carries no deployment kit (agent-kit/ beside wim.mjs): install worldinmotion from npm, or use a clone of the repository");
-  const to = resolve5(c5.cwd, dir);
+  const to = resolve6(c5.cwd, dir);
   const files = await copyKit(from, to).catch((err) => {
     throw new SetupError(err.message);
   });
-  c5.out(`Wrote the deployment kit to ${to} (${files.length} files). Its guide is ${join31(to, "docs", "deploy.md")}.`);
+  c5.out(`Wrote the deployment kit to ${to} (${files.length} files). Its guide is ${join33(to, "docs", "deploy.md")}.`);
 }
 async function init(c5, path2) {
   const mode = value2(c5, "mode") ?? "direct";
@@ -153461,7 +155014,7 @@ async function init(c5, path2) {
   if (await exists(path2)) throw new SetupError(`${path2} exists: edit it, or remove it first`);
   const { device, files } = await c5.mesh();
   const roster = (await RosterBook.open(files)).current.devices.map((d6) => ({ id: d6.id, name: d6.name, sign: d6.sign, box: d6.box }));
-  const dir = dirname18(resolve5(c5.cwd, path2));
+  const dir = dirname19(resolve6(c5.cwd, path2));
   const room = value2(c5, "room");
   const wakeFile = value2(c5, "wake-file");
   const o3 = {
@@ -153472,19 +155025,19 @@ async function init(c5, path2) {
     profiles: list3(c5, "profiles"),
     auth,
     wim: c5.wim,
-    ledgerPath: join31(dir, "worker-ledger.json"),
+    ledgerPath: join33(dir, "worker-ledger.json"),
     launcher: PRIVILEGED_RUNNER_PATH,
     // The worker's own session, as `wim agent serve` will run it, under the peer user.
     recipient: { home: c5.home, mesh: (await files.loadConfig()).mesh, address: `${c5.name}@${device.name}`, user: value2(c5, "peer-user") ?? "wim-agent" },
     ...room === void 0 ? {} : { room },
-    ...wakeFile === void 0 ? {} : { wakeFile: resolve5(c5.cwd, wakeFile) }
+    ...wakeFile === void 0 ? {} : { wakeFile: resolve6(c5.cwd, wakeFile) }
   };
   const bad = allowProblem(o3);
   if (bad !== void 0) throw new SetupError(bad);
   const worker = workerTemplate(o3);
   const written2 = [];
   if (mode === "direct" && o3.profiles.length > 0) {
-    const runnerPath = join31(dir, "runner.json");
+    const runnerPath = join33(dir, "runner.json");
     if (await exists(runnerPath)) throw new SetupError(`${runnerPath} exists: edit it, or remove it first`);
     await writeAtomic2(runnerPath, `${JSON.stringify({ profiles: Object.fromEntries(o3.profiles.map((p4) => [p4, {}])) }, null, 2)}
 `, c5.fsEnv);
@@ -153492,7 +155045,7 @@ async function init(c5, path2) {
     written2.push(runnerPath);
   }
   if (mode === "privileged") {
-    const privPath = join31(dir, "privileged.json");
+    const privPath = join33(dir, "privileged.json");
     if (await exists(privPath)) throw new SetupError(`${privPath} exists: edit it, or remove it first`);
     await writeAtomic2(privPath, `${JSON.stringify(privilegedTemplate(o3), null, 2)}
 `, c5.fsEnv);
@@ -153510,7 +155063,7 @@ async function once(c5, path2, write2) {
   const config2 = await readConfigFile2(path2);
   return runOnce(config2, await readAll2(c5.stdin), { out: write2, err: c5.err, env: c5.env });
 }
-async function serve2(c5, path2) {
+async function serve3(c5, path2) {
   const config2 = await readConfigFile2(path2);
   const { files } = await c5.mesh();
   const s3 = await c5.session(c5.name);
@@ -153527,21 +155080,21 @@ async function serve2(c5, path2) {
   }
 }
 async function statOf(path2) {
-  const st = await fs21.stat(path2);
+  const st = await fs24.stat(path2);
   return { uid: st.uid, gid: st.gid, mode: st.mode, kind: kindOf(st) };
 }
 function kindOf(st) {
   return st.isFile() ? "file" : st.isDirectory() ? "dir" : st.isSocket() ? "socket" : "other";
 }
 async function which(command5, path2) {
-  const exec = (p4) => fs21.access(p4, constants9.X_OK).then(
+  const exec = (p4) => fs24.access(p4, constants9.X_OK).then(
     () => p4,
     () => void 0
   );
-  if (isAbsolute7(command5)) return exec(command5);
+  if (isAbsolute8(command5)) return exec(command5);
   if (command5.includes("/")) return void 0;
   for (const dir of (path2 ?? "").split(delimiter).filter((d6) => d6 !== "")) {
-    const found2 = await exec(join31(dir, command5));
+    const found2 = await exec(join33(dir, command5));
     if (found2 !== void 0) return found2;
   }
   return void 0;
@@ -153549,7 +155102,7 @@ async function which(command5, path2) {
 function sdkFrom(from) {
   try {
     const entry = createRequire(from).resolve("@anthropic-ai/claude-agent-sdk");
-    const pkg = JSON.parse(readFileSync2(join31(dirname18(entry), "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync2(join33(dirname19(entry), "package.json"), "utf8"));
     return { version: typeof pkg.version === "string" ? pkg.version : "(unknown version)" };
   } catch {
     return void 0;
@@ -153559,7 +155112,7 @@ async function doctor(c5, path2) {
   let text2;
   let readError;
   try {
-    text2 = await fs21.readFile(path2, "utf8");
+    text2 = await fs24.readFile(path2, "utf8");
   } catch (err) {
     readError = err.code;
   }
@@ -153581,7 +155134,7 @@ async function doctor(c5, path2) {
     env: c5.env,
     loadConfig: loadConfig6,
     stat: statOf,
-    readText: (p4) => fs21.readFile(p4, "utf8"),
+    readText: (p4) => fs24.readFile(p4, "utf8"),
     lookupUser: (name) => lookupUser(name),
     probe,
     which: (command5) => which(command5, c5.env["PATH"]),
@@ -153611,12 +155164,12 @@ async function doctor(c5, path2) {
 
 // src/codexcli.ts
 import { spawn as nodeSpawn8 } from "node:child_process";
-import { dirname as dirname19, join as join33 } from "node:path";
+import { dirname as dirname20, join as join35 } from "node:path";
 
 // src/codexwake.ts
 import { createConnection as createConnection4 } from "node:net";
-import { promises as fs22 } from "node:fs";
-import { basename as basename9, join as join32 } from "node:path";
+import { promises as fs25 } from "node:fs";
+import { basename as basename10, join as join34 } from "node:path";
 var POLL_MS2 = 15e3;
 var REQUEST_MS = 1e4;
 var TURN_MS = 30 * 6e4;
@@ -153630,7 +155183,7 @@ var DEFAULT_NAME = "codex-panel";
 var CLIENT_INFO = { name: "wim_codex_panel_wake", title: "worldinmotion panel wake", version: "" };
 var ignore4 = () => void 0;
 function controlSocket(codexHome3) {
-  return join32(codexHome3, "app-server-control", "app-server-control.sock");
+  return join34(codexHome3, "app-server-control", "app-server-control.sock");
 }
 function panelWakeText(name, mesh, messages, notices = 0) {
   const one2 = messages + notices === 1;
@@ -153683,7 +155236,7 @@ var CodexConnection = class {
   constructor(ws, requestMs = REQUEST_MS) {
     this.ws = ws;
     this.requestMs = requestMs;
-    this.closed = new Promise((resolve7) => ws.once("close", () => resolve7()));
+    this.closed = new Promise((resolve8) => ws.once("close", () => resolve8()));
     ws.on("message", (data, binary) => this.onText(binary ? "" : data.toString("utf8")));
     void this.closed.then(() => {
       this.ended = true;
@@ -153716,12 +155269,12 @@ var CodexConnection = class {
   request(method, params) {
     if (this.ended) return Promise.reject(new Error("the app-server closed the connection"));
     const id3 = this.next++;
-    return new Promise((resolve7, reject) => {
-      const timer = setTimeout(() => {
+    return new Promise((resolve8, reject) => {
+      const timer2 = setTimeout(() => {
         this.waiting.delete(id3);
         reject(new Error(`${method}: no answer within ${this.requestMs / 1e3} seconds`));
       }, this.requestMs);
-      this.waiting.set(id3, { resolve: resolve7, reject, timer });
+      this.waiting.set(id3, { resolve: resolve8, reject, timer: timer2 });
       this.ws.send(JSON.stringify({ id: id3, method, params }));
     });
   }
@@ -153738,12 +155291,12 @@ var CodexConnection = class {
   }
 };
 function openSocket(sock) {
-  return new Promise((resolve7, reject) => {
+  return new Promise((resolve8, reject) => {
     const ws = new wrapper_default("ws://localhost/", { createConnection: () => createConnection4(sock), perMessageDeflate: false, handshakeTimeout: REQUEST_MS });
     ws.once("open", () => {
       ws.off("error", reject);
       ws.on("error", ignore4);
-      resolve7(ws);
+      resolve8(ws);
     });
     ws.once("error", reject);
   });
@@ -153781,12 +155334,12 @@ async function heldNow(mesh, name, env4) {
   return false;
 }
 async function ledger(files) {
-  const raw = await readJson(join32(files.dir, WAKES_FILE)).catch(ignore4);
+  const raw = await readJson(join34(files.dir, WAKES_FILE)).catch(ignore4);
   return (raw?.v === 1 && Array.isArray(raw.at) ? raw.at : []).filter((t2) => Number.isSafeInteger(t2));
 }
 var recentWakes = async (files, now) => (await ledger(files)).filter((t2) => t2 > now - 36e5 && t2 <= now);
 async function reserveWake(files, sessionKey, newest, clock2, env4) {
-  const path2 = join32(files.dir, WAKES_FILE);
+  const path2 = join34(files.dir, WAKES_FILE);
   return withLock(`${path2}.lock`, async () => {
     const now = clock2();
     const wakes = await recentWakes(files, now);
@@ -153804,7 +155357,7 @@ async function reserveWake(files, sessionKey, newest, clock2, env4) {
   }, env4, 2e3).catch((error64) => `cannot record the wake: ${error64.message}`);
 }
 async function release2(files, sessionKey, newest, r6, clock2, env4) {
-  const path2 = join32(files.dir, WAKES_FILE);
+  const path2 = join34(files.dir, WAKES_FILE);
   await withLock(`${path2}.lock`, async () => {
     await withdraw(files, sessionKey, newest, r6.before, env4).catch(ignore4);
     const wakes = await ledger(files);
@@ -153863,8 +155416,8 @@ function resetBackoff(o3, why) {
   Object.assign(o3.backoff, new Backoff());
 }
 async function killSwitch(home2) {
-  const file2 = join32(home2, KILL_FILE);
-  return await fs22.stat(file2).then(() => true, () => false) ? `${file2} exists (the kill switch)` : void 0;
+  const file2 = join34(home2, KILL_FILE);
+  return await fs25.stat(file2).then(() => true, () => false) ? `${file2} exists (the kill switch)` : void 0;
 }
 async function halted(o3) {
   if (o3.signal.aborted) return STOPPED2;
@@ -153875,9 +155428,9 @@ var STOPPED2 = "the waker stopped before the turn started";
 async function check4(o3) {
   const killed = await killSwitch(o3.home);
   if (killed !== void 0) return { why: killed };
-  const privacy = privacyProblems(await fs22.readFile(o3.codexConfig, "utf8").catch(() => void 0));
+  const privacy = privacyProblems(await fs25.readFile(o3.codexConfig, "utf8").catch(() => void 0));
   if (privacy.length > 0) return { why: `${o3.codexConfig} does not set ${privacy.join(", ")} (docs/peers.md, waking the Codex panel)` };
-  const meshId = basename9(o3.mesh.dir);
+  const meshId = basename10(o3.mesh.dir);
   if (!isMeshId(meshId)) return { why: `the mesh directory ${JSON.stringify(meshId)} is not named by a mesh id` };
   let c5;
   try {
@@ -153914,12 +155467,12 @@ async function wakeOn(c5, o3) {
   const giveBack = () => release2(files, key3, waiting3.newest, reserved, o3.now, o3.fsEnv);
   let turnId;
   let done;
-  const completed = new Promise((resolve7) => done = resolve7);
+  const completed = new Promise((resolve8) => done = resolve8);
   const unsubscribe = c5.on((method, params) => {
     const p4 = params;
     if (method === "turn/completed" && p4?.threadId === thread && (turnId === void 0 || p4.turn?.id === turnId)) done();
   });
-  const stop = aborted2(o3.signal);
+  const stop = aborted3(o3.signal);
   let asked = false;
   try {
     await c5.request("thread/resume", { threadId: thread });
@@ -153929,7 +155482,7 @@ async function wakeOn(c5, o3) {
       return { why: stopped };
     }
     asked = true;
-    const started2 = await c5.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o3.name, basename9(o3.mesh.dir), waiting3.messages, waiting3.notices) }] });
+    const started2 = await c5.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o3.name, basename10(o3.mesh.dir), waiting3.messages, waiting3.notices) }] });
     turnId = typeof started2?.turn?.id === "string" ? started2.turn.id : void 0;
     if (o3.backoff.refusals > 0) resetBackoff(o3, "a turn started");
     const how = await Promise.race([
@@ -153952,38 +155505,38 @@ async function wakeOn(c5, o3) {
   }
 }
 var COMPLETED = "completed";
-function aborted2(signal) {
-  let resolve7;
-  const promise2 = new Promise((r6) => resolve7 = r6);
-  const on2 = () => resolve7();
-  if (signal.aborted) on2();
-  else signal.addEventListener("abort", on2, { once: true });
-  return { promise: promise2, off: () => signal.removeEventListener("abort", on2) };
+function aborted3(signal2) {
+  let resolve8;
+  const promise2 = new Promise((r6) => resolve8 = r6);
+  const on2 = () => resolve8();
+  if (signal2.aborted) on2();
+  else signal2.addEventListener("abort", on2, { once: true });
+  return { promise: promise2, off: () => signal2.removeEventListener("abort", on2) };
 }
 var VALUE_OPTIONS = /* @__PURE__ */ new Set(["-c", "--config", "-p", "--profile", "-C", "--cd", "-m", "--model", "--listen"]);
 var NOT_SERVER = /* @__PURE__ */ new Set(["daemon", "proxy", "generate-ts", "generate-json-schema", "generate-internal-json-schema", "help"]);
 function isStdioServer(args) {
-  const words = [];
+  const words2 = [];
   let listen = false;
   for (let i6 = 0; i6 < args.length; i6++) {
     const a5 = args[i6];
     const flagName2 = a5.split("=")[0];
     if (flagName2 === "--listen") listen = true;
     if (VALUE_OPTIONS.has(a5)) i6++;
-    else if (!a5.startsWith("-")) words.push(a5);
+    else if (!a5.startsWith("-")) words2.push(a5);
   }
-  return !listen && words[0] === "app-server" && !NOT_SERVER.has(words[1] ?? "");
+  return !listen && words2[0] === "app-server" && !NOT_SERVER.has(words2[1] ?? "");
 }
 function extensionVersion(dir) {
   return /^openai\.chatgpt-(\d+(?:\.\d+)*)(?:-|$)/.exec(dir)?.[1];
 }
 async function newestCodex(extensions, exe = "codex") {
-  const dirs = (await fs22.readdir(extensions).catch(() => [])).map((d6) => ({ d: d6, v: extensionVersion(d6) })).filter((x2) => x2.v !== void 0).sort((a5, b6) => b6.v.localeCompare(a5.v, "en", { numeric: true }));
+  const dirs = (await fs25.readdir(extensions).catch(() => [])).map((d6) => ({ d: d6, v: extensionVersion(d6) })).filter((x2) => x2.v !== void 0).sort((a5, b6) => b6.v.localeCompare(a5.v, "en", { numeric: true }));
   for (const { d: d6 } of dirs) {
-    const bin = join32(extensions, d6, "bin");
-    for (const plat of (await fs22.readdir(bin).catch(() => [])).sort()) {
-      const file2 = join32(bin, plat, exe);
-      if (await fs22.stat(file2).then((s3) => s3.isFile(), () => false)) return file2;
+    const bin = join34(extensions, d6, "bin");
+    for (const plat of (await fs25.readdir(bin).catch(() => [])).sort()) {
+      const file2 = join34(bin, plat, exe);
+      if (await fs25.stat(file2).then((s3) => s3.isFile(), () => false)) return file2;
     }
   }
   return void 0;
@@ -154007,10 +155560,10 @@ async function panelBridge(o3) {
     o3.err(`wim codex panel-bridge: the shared Codex app-server is not running (${o3.sock}: ${error64.message}). Start it (docs/peers.md, waking the Codex panel), then reload the VS Code window.`);
     return 1;
   }
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     let ended3 = false;
     let partial2 = "";
-    const stop = aborted2(o3.signal);
+    const stop = aborted3(o3.signal);
     void stop.promise.then(() => {
       ended3 = true;
       ws.close(CLOSE.bye);
@@ -154038,7 +155591,7 @@ async function panelBridge(o3) {
       stop.off();
       if (!ended3) o3.err(`wim codex panel-bridge: the app-server closed the connection (${code2})`);
       o3.stdin.pause();
-      resolve7(ended3 ? 0 : 1);
+      resolve8(ended3 ? 0 : 1);
     });
   });
 }
@@ -154073,15 +155626,15 @@ function plist(label, argv, env4, log3) {
 function panelUnits(o3) {
   const env4 = { WIM_HOME: o3.wimHome, PATH: o3.path };
   if (o3.codexHome !== void 0) env4["CODEX_HOME"] = o3.codexHome;
-  const logs = join32(o3.userHome, "Library", "Logs");
+  const logs = join34(o3.userHome, "Library", "Logs");
   const units3 = {
-    server: plist(LABELS.server, [...o3.wim, "codex", "panel-bridge", "--", ...SERVER_ARGS], env4, join32(logs, "wim-codex-panel-appserver.log")),
+    server: plist(LABELS.server, [...o3.wim, "codex", "panel-bridge", "--", ...SERVER_ARGS], env4, join34(logs, "wim-codex-panel-appserver.log")),
     // The mesh the command was given: launchd's waker cannot choose one on a device in several.
-    wake: plist(LABELS.wake, [...o3.wim, "codex", "panel-wake", "--as", o3.name], o3.mesh === void 0 ? env4 : { ...env4, WIM_MESH: o3.mesh }, join32(logs, "wim-codex-panel-wake.log"))
+    wake: plist(LABELS.wake, [...o3.wim, "codex", "panel-wake", "--as", o3.name], o3.mesh === void 0 ? env4 : { ...env4, WIM_MESH: o3.mesh }, join34(logs, "wim-codex-panel-wake.log"))
   };
   if (o3.only !== void 0) return `${units3[o3.only]}
 `;
-  const where = (label) => join32(o3.userHome, "Library", "LaunchAgents", `${label}.plist`);
+  const where = (label) => join34(o3.userHome, "Library", "LaunchAgents", `${label}.plist`);
   return [`# ${where(LABELS.server)} (wim codex panel-wake units --launchd server)`, units3.server, "", `# ${where(LABELS.wake)} (wim codex panel-wake units --launchd wake)`, units3.wake, ""].join("\n");
 }
 
@@ -154091,7 +155644,7 @@ var CODEX_USAGE = `wim codex panel-wake [--as <name>] [--once] | wim codex panel
 var usage = () => {
   throw new SetupError(`usage: ${CODEX_USAGE.split("\n").map((l4) => l4.trim()).join(" | ")}`);
 };
-var codexHome2 = (d6) => d6.env["CODEX_HOME"] || join33(d6.homedir, ".codex");
+var codexHome2 = (d6) => d6.env["CODEX_HOME"] || join35(d6.homedir, ".codex");
 async function codexCommand(d6) {
   const [action, ...rest] = d6.positional;
   if (action !== "panel-wake" && action !== "panel-bridge") return usage();
@@ -154111,7 +155664,7 @@ async function codexCommand(d6) {
     mesh,
     fsEnv: d6.fsEnv,
     home: d6.wimHome,
-    codexConfig: join33(codexHome2(d6), "config.toml"),
+    codexConfig: join35(codexHome2(d6), "config.toml"),
     drain: () => d6.drain(name),
     connect: d6.connect ?? ((s3) => connectCodex(s3, d6.version)),
     now: d6.now,
@@ -154125,7 +155678,7 @@ async function codexCommand(d6) {
 function units2(d6, rest) {
   const only = rest[0];
   if (d6.flags.get("launchd") !== true || rest.length > 1 || only !== void 0 && only !== "server" && only !== "wake" || d6.flags.has("once") || d6.flags.has("codex")) return usage();
-  const path2 = [.../* @__PURE__ */ new Set([dirname19(d6.wim[0]), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"])].join(":");
+  const path2 = [.../* @__PURE__ */ new Set([dirname20(d6.wim[0]), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"])].join(":");
   const home2 = d6.env["CODEX_HOME"];
   const mesh = d6.flags.get("mesh");
   const meshId = typeof mesh === "string" ? mesh : d6.env["WIM_MESH"];
@@ -154145,12 +155698,12 @@ function units2(d6, rest) {
 }
 function bridge(d6, args) {
   if (d6.flags.has("once") || d6.flags.has("launchd") || d6.flags.has("as")) return usage();
-  const named = d6.flags.get("codex");
-  if (named === true) return usage();
+  const named2 = d6.flags.get("codex");
+  if (named2 === true) return usage();
   return panelBridge({
     args,
     sock: d6.sock ?? controlSocket(codexHome2(d6)),
-    codex: async () => named ?? await newestCodex(join33(d6.homedir, ".vscode", "extensions")),
+    codex: async () => named2 ?? await newestCodex(join35(d6.homedir, ".vscode", "extensions")),
     spawn: d6.spawn ?? ((file2, args2) => runChild(file2, args2, d6.err)),
     open: openSocket,
     stdin: d6.stdin,
@@ -154161,25 +155714,25 @@ function bridge(d6, args) {
 }
 function runChild(file2, args, err, spawn2 = nodeSpawn8) {
   const child = spawn2(file2, [...args], { stdio: "inherit" });
-  const exited = new Promise((resolve7) => {
+  const exited = new Promise((resolve8) => {
     child.once("error", (error64) => {
       err(`wim codex panel-bridge: cannot run ${file2}: ${error64.message}`);
-      resolve7(1);
+      resolve8(1);
     });
-    child.once("exit", (code2) => resolve7(code2 ?? 1));
+    child.once("exit", (code2) => resolve8(code2 ?? 1));
   });
   return { exited, kill: () => void child.kill("SIGTERM") };
 }
-function wait(ms, signal) {
-  return new Promise((resolve7) => {
+function wait(ms, signal2) {
+  return new Promise((resolve8) => {
     const done = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve7();
+      clearTimeout(timer2);
+      signal2.removeEventListener("abort", done);
+      resolve8();
     };
-    const timer = setTimeout(done, ms);
-    if (signal.aborted) return done();
-    signal.addEventListener("abort", done, { once: true });
+    const timer2 = setTimeout(done, ms);
+    if (signal2.aborted) return done();
+    signal2.addEventListener("abort", done, { once: true });
   });
 }
 
@@ -154199,11 +155752,11 @@ var TOOL_TIMEOUT_MS = 5 * 6e4;
 var TOOL_VAR = "WIM_SETUP_TOOL";
 var RUNNABLE = /\.(?:exe|cmd|bat|com)$/i;
 function execRunner(platform2, execFile5 = nodeExecFile2) {
-  const exec = (file2, args, shell, env4) => new Promise((resolve7, reject) => {
+  const exec = (file2, args, shell, env4) => new Promise((resolve8, reject) => {
     const options = { shell, windowsHide: true, timeout: TOOL_TIMEOUT_MS, maxBuffer: 1024 * 1024, ...env4 === void 0 ? {} : { env: { ...process.env, ...env4 } } };
     const child = execFile5(file2, args, options, (error64, stdout, stderr) => {
       if (error64 !== null && typeof error64.code !== "number") reject(error64);
-      else resolve7({ code: error64 === null ? 0 : error64.code, stdout, stderr });
+      else resolve8({ code: error64 === null ? 0 : error64.code, stdout, stderr });
     });
     child.stdin?.end();
   });
@@ -154429,7 +155982,7 @@ var JsonRpc = class {
     this.output = output2;
     this.handlers = handlers;
     this.log = log3;
-    this.closed = new Promise((resolve7) => this.ended = resolve7);
+    this.closed = new Promise((resolve8) => this.ended = resolve8);
     const decoder = new StringDecoder("utf8");
     input2.on("data", (chunk) => this.take(decoder.write(chunk), maxLine));
     input2.once("end", () => this.close());
@@ -154445,7 +155998,7 @@ var JsonRpc = class {
   request(method, params) {
     if (this.done) return Promise.reject(new Error("the agent's connection is closed"));
     const id3 = ++this.next;
-    const answered2 = new Promise((resolve7, reject) => this.pending.set(id3, { resolve: resolve7, reject }));
+    const answered2 = new Promise((resolve8, reject) => this.pending.set(id3, { resolve: resolve8, reject }));
     this.write({ jsonrpc: "2.0", id: id3, method, params });
     return answered2;
   }
@@ -154575,31 +156128,31 @@ function runHosted(o3) {
   return new Hosted(o3).run();
 }
 function delay3(ms) {
-  return new Promise((resolve7) => void setTimeout(resolve7, ms).unref());
+  return new Promise((resolve8) => void setTimeout(resolve8, ms).unref());
 }
 function spawnPlan(file2, args, platform2) {
   if (platform2 === "win32" && /\.(cmd|bat)$/i.test(file2)) return { command: `"${file2}"`, args: [...args], shell: true };
   return { command: file2, args: [...args], shell: false };
 }
-function startAcpAgent(file2, args, o3, spawn2 = nodeSpawn9, signalGroup2 = (pid, signal) => void process.kill(-pid, signal)) {
+function startAcpAgent(file2, args, o3, spawn2 = nodeSpawn9, signalGroup2 = (pid, signal2) => void process.kill(-pid, signal2)) {
   const plan = spawnPlan(file2, args, o3.platform);
   const child = spawn2(plan.command, plan.args, { cwd: o3.cwd, env: o3.env, stdio: ["pipe", "pipe", "pipe"], shell: plan.shell, windowsHide: true, detached: o3.platform !== "win32" });
-  const exited = new Promise((resolve7) => {
-    child.once("error", (error64) => resolve7(`it could not be started: ${error64.message}`));
-    child.once("exit", (code2, signal) => resolve7(signal === null ? `exit code ${code2}` : `signal ${signal}`));
+  const exited = new Promise((resolve8) => {
+    child.once("error", (error64) => resolve8(`it could not be started: ${error64.message}`));
+    child.once("exit", (code2, signal2) => resolve8(signal2 === null ? `exit code ${code2}` : `signal ${signal2}`));
   });
   const kill = (force = false) => {
-    const signal = force ? "SIGKILL" : "SIGTERM";
+    const signal2 = force ? "SIGKILL" : "SIGTERM";
     if (o3.platform === "win32" && child.pid !== void 0) {
       spawn2(systemProgram("taskkill", windowsRoot2(o3.env["SystemRoot"])), ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => void 0);
     } else if (child.pid !== void 0) {
       try {
-        signalGroup2(child.pid, signal);
+        signalGroup2(child.pid, signal2);
         return;
       } catch {
       }
     }
-    child.kill(signal);
+    child.kill(signal2);
   };
   return { stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill };
 }
@@ -154654,7 +156207,7 @@ var Hosted = class {
     this.o = o3;
     this.sessionKey = `run:${o3.key ?? b64u.encode(randomBytes2(16))}`;
     this.server = `worldinmotion${o3.tag ?? Array.from(randomBytes2(5), (b6) => b6.toString(16).padStart(2, "0")).join("")}`;
-    this.stopped = new Promise((resolve7) => this.wakeStop = resolve7);
+    this.stopped = new Promise((resolve8) => this.wakeStop = resolve8);
   }
   async run() {
     const o3 = this.o;
@@ -154764,9 +156317,9 @@ var Hosted = class {
     }
   }
   /** Writes the session's presence, when its session is known: `busy`, or a turn mark. */
-  async mark(status4) {
+  async mark(status5) {
     const files = this.files ?? await this.session().catch((error64) => `cannot tell: ${error64.message}`);
-    const write2 = typeof files === "string" ? Promise.reject(new Error(files)) : status4 === "busy" ? writeAtomic2(files.presencePath, "busy", this.o.fsEnv) : markIdle(files, this.o.now(), this.o.fsEnv);
+    const write2 = typeof files === "string" ? Promise.reject(new Error(files)) : status5 === "busy" ? writeAtomic2(files.presencePath, "busy", this.o.fsEnv) : markIdle(files, this.o.now(), this.o.fsEnv);
     await write2.catch((error64) => this.debug(`wim run: presence not written: ${error64.message}`));
   }
   ended(reason) {
@@ -154874,12 +156427,12 @@ var Hosted = class {
     const call = update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update" ? toolCall.safeParse(update) : void 0;
     if (call?.success !== true) return;
     const known = this.tools.get(call.data.toolCallId);
-    const named = { name: Object.hasOwn(update, "name") ? call.data.name ?? null : known?.name, kind: call.data.kind ?? known?.kind };
-    const status4 = toolStatus.safeParse(update.status);
-    if (status4.success) this.debug(`wim run: tool call: ${toolLabel(named) ?? "a tool wim cannot name"}, ${status4.data}`);
+    const named2 = { name: Object.hasOwn(update, "name") ? call.data.name ?? null : known?.name, kind: call.data.kind ?? known?.kind };
+    const status5 = toolStatus.safeParse(update.status);
+    if (status5.success) this.debug(`wim run: tool call: ${toolLabel(named2) ?? "a tool wim cannot name"}, ${status5.data}`);
     if (toolLabel(call.data) === void 0 && !Object.hasOwn(update, "name")) return;
     if (known === void 0 && this.tools.size >= TOOLS_KEPT) this.tools.delete(this.tools.keys().next().value);
-    this.tools.set(call.data.toolCallId, named);
+    this.tools.set(call.data.toolCallId, named2);
   }
   say(text2) {
     const lines = (this.text + text2).split("\n");
@@ -154901,9 +156454,9 @@ var Hosted = class {
       for (const line of lines) this.stderrLine(line);
     });
     this.stderrDone = new Promise(
-      (resolve7) => this.proc.stderr.once("end", () => {
+      (resolve8) => this.proc.stderr.once("end", () => {
         if (part !== "") this.stderrLine(part);
-        resolve7();
+        resolve8();
       })
     );
   }
@@ -154919,7 +156472,7 @@ var Hosted = class {
 };
 
 // src/crash.ts
-import { promises as fs23 } from "node:fs";
+import { promises as fs26 } from "node:fs";
 
 // ../../node_modules/@sentry/conventions/dist/attributes.mjs
 var yb = "sentry.exclusive_time";
@@ -155356,15 +156909,15 @@ function dateTimestampInSeconds() {
 }
 var _timeOriginSegments = [];
 function createUnixTimestampInSecondsFunc() {
-  const { performance } = GLOBAL_OBJ;
-  if (!performance?.now || !performance.timeOrigin) {
-    if (performance?.now) _timeOriginSegments = [{
+  const { performance: performance2 } = GLOBAL_OBJ;
+  if (!performance2?.now || !performance2.timeOrigin) {
+    if (performance2?.now) _timeOriginSegments = [{
       from: 0,
-      origin: safeDateNow() - withRandomSafeContext(() => performance.now())
+      origin: safeDateNow() - withRandomSafeContext(() => performance2.now())
     }];
     return dateTimestampInSeconds;
   }
-  let correctedTimeOrigin = performance.timeOrigin;
+  let correctedTimeOrigin = performance2.timeOrigin;
   _timeOriginSegments = [{
     from: 0,
     origin: correctedTimeOrigin
@@ -155373,7 +156926,7 @@ function createUnixTimestampInSecondsFunc() {
   let lastCheckedPerformanceNow = 0;
   return () => {
     return withRandomSafeContext(() => {
-      const performanceNow = performance.now();
+      const performanceNow = performance2.now();
       const dateNow = Date.now();
       if (Math.abs(correctedTimeOrigin + performanceNow - dateNow) > CLOCK_DRIFT_THRESHOLD_MS) {
         correctedTimeOrigin = dateNow - performanceNow;
@@ -156349,7 +157902,7 @@ function spanToStaticSpanJSON(span2) {
   if (spanIsSentrySpan(span2)) return span2.getStaticSpanJSON();
   const { spanId: span_id, traceId: trace_id } = span2.spanContext();
   if (spanIsOpenTelemetrySdkTraceBaseSpan(span2)) {
-    const { attributes, startTime, name, endTime, status: status4, links } = span2;
+    const { attributes, startTime, name, endTime, status: status5, links } = span2;
     return {
       span_id,
       trace_id,
@@ -156358,7 +157911,7 @@ function spanToStaticSpanJSON(span2) {
       parent_span_id: getOtelParentSpanId(span2),
       start_timestamp: spanTimeInputToSeconds(startTime),
       timestamp: spanTimeInputToSeconds(endTime) || void 0,
-      status: getStatusMessage(status4),
+      status: getStatusMessage(status5),
       op: attributes[Kb],
       origin: attributes[Vb],
       links: convertSpanLinksForEnvelope(links)
@@ -156397,10 +157950,10 @@ function spanIsSampled(span2) {
   const { traceFlags } = span2.spanContext();
   return traceFlags === 1;
 }
-function getStatusMessage(status4) {
-  if (!status4 || status4.code === 0) return "ok";
-  if (status4.code === 1) return "ok";
-  return status4.message && isStatusErrorMessageValid(status4.message) ? status4.message : "internal_error";
+function getStatusMessage(status5) {
+  if (!status5 || status5.code === 0) return "ok";
+  if (status5.code === 1) return "ok";
+  return status5.message && isStatusErrorMessageValid(status5.message) ? status5.message : "internal_error";
 }
 var ROOT_SPAN_FIELD = "_sentryRootSpan";
 var getRootSpan = INTERNAL_getSegmentSpan;
@@ -156683,9 +158236,9 @@ function spanJsonToSerializedStreamedSpan(span2) {
 function hasSpanStreamingEnabled(client) {
   return client.getOptions().traceLifecycle === "stream";
 }
-function safeUnref(timer) {
-  if (typeof timer === "object" && typeof timer.unref === "function") timer.unref();
-  return timer;
+function safeUnref(timer2) {
+  if (typeof timer2 === "object" && typeof timer2.unref === "function") timer2.unref();
+  return timer2;
 }
 function createEnvelope(headers, items = []) {
   return [headers, items];
@@ -156840,8 +158393,8 @@ var STATE_PENDING = 0;
 var STATE_RESOLVED = 1;
 var STATE_REJECTED = 2;
 function resolvedSyncPromise(value3) {
-  return new SyncPromise((resolve7) => {
-    resolve7(value3);
+  return new SyncPromise((resolve8) => {
+    resolve8(value3);
   });
 }
 function rejectedSyncPromise(reason) {
@@ -156857,13 +158410,13 @@ var SyncPromise = class SyncPromise2 {
   }
   /** @inheritdoc */
   then(onfulfilled, onrejected) {
-    return new SyncPromise2((resolve7, reject) => {
+    return new SyncPromise2((resolve8, reject) => {
       this._handlers.push([
         false,
         (result) => {
-          if (!onfulfilled) resolve7(result);
+          if (!onfulfilled) resolve8(result);
           else try {
-            resolve7(onfulfilled(result));
+            resolve8(onfulfilled(result));
           } catch (e6) {
             reject(e6);
           }
@@ -156871,7 +158424,7 @@ var SyncPromise = class SyncPromise2 {
         (reason) => {
           if (!onrejected) reject(reason);
           else try {
-            resolve7(onrejected(reason));
+            resolve8(onrejected(reason));
           } catch (e6) {
             reject(e6);
           }
@@ -156886,7 +158439,7 @@ var SyncPromise = class SyncPromise2 {
   }
   /** @inheritdoc */
   finally(onfinally) {
-    return new SyncPromise2((resolve7, reject) => {
+    return new SyncPromise2((resolve8, reject) => {
       let val;
       let isRejected;
       return this.then((value3) => {
@@ -156902,7 +158455,7 @@ var SyncPromise = class SyncPromise2 {
           reject(val);
           return;
         }
-        resolve7(val);
+        resolve8(val);
       });
     });
   }
@@ -156923,21 +158476,21 @@ var SyncPromise = class SyncPromise2 {
     const setResult = (state2, value3) => {
       if (this._state !== STATE_PENDING) return;
       if (isThenable(value3)) {
-        value3.then(resolve7, reject);
+        value3.then(resolve8, reject);
         return;
       }
       this._state = state2;
       this._value = value3;
       this._executeHandlers();
     };
-    const resolve7 = (value3) => {
+    const resolve8 = (value3) => {
       setResult(STATE_RESOLVED, value3);
     };
     const reject = (reason) => {
       setResult(STATE_REJECTED, reason);
     };
     try {
-      executor(resolve7, reject);
+      executor(resolve8, reject);
     } catch (e6) {
       reject(e6);
     }
@@ -157249,21 +158802,21 @@ function makePromiseBuffer(limit2 = 100) {
   function isReady() {
     return buffer.size < limit2;
   }
-  function remove3(task) {
+  function remove4(task) {
     buffer.delete(task);
   }
   function add(taskProducer) {
     if (!isReady()) return rejectedSyncPromise(SENTRY_BUFFER_FULL_ERROR);
     const task = taskProducer();
     buffer.add(task);
-    task.then(() => remove3(task), () => remove3(task));
+    task.then(() => remove4(task), () => remove4(task));
     return task;
   }
   function drain(timeout2) {
     if (!buffer.size) return resolvedSyncPromise(true);
     const drainPromise = Promise.allSettled(Array.from(buffer)).then(() => true);
     if (!timeout2) return drainPromise;
-    const promises = [drainPromise, new Promise((resolve7) => safeUnref(setTimeout(() => resolve7(false), timeout2)))];
+    const promises = [drainPromise, new Promise((resolve8) => safeUnref(setTimeout(() => resolve8(false), timeout2)))];
     return Promise.race(promises);
   }
   return {
@@ -157371,7 +158924,7 @@ function createClientReportEnvelope(discarded_events, dsn, timestamp) {
   return createEnvelope(dsn ? { dsn } : {}, [clientReportItem]);
 }
 function convertTransactionEventToSpanJson(event) {
-  const { trace_id, parent_span_id, span_id, status: status4, origin, data, op: op2, links } = event.contexts?.trace ?? {};
+  const { trace_id, parent_span_id, span_id, status: status5, origin, data, op: op2, links } = event.contexts?.trace ?? {};
   return {
     data: data ?? {},
     description: event.transaction,
@@ -157379,7 +158932,7 @@ function convertTransactionEventToSpanJson(event) {
     parent_span_id,
     span_id: span_id ?? "",
     start_timestamp: event.start_timestamp ?? 0,
-    status: status4 ?? "ok",
+    status: status5 ?? "ok",
     timestamp: event.timestamp,
     trace_id: trace_id ?? "",
     origin,
@@ -157907,7 +159460,7 @@ var Client2 = class {
   async _isClientDoneProcessing(timeout2) {
     let ticked = 0;
     while (!timeout2 || ticked < timeout2) {
-      await new Promise((resolve7) => setTimeout(resolve7, 1));
+      await new Promise((resolve8) => setTimeout(resolve8, 1));
       if (!this._numProcessing) return true;
       ticked++;
     }
@@ -158285,7 +159838,7 @@ var REPORT_TIMEOUT_MS = 3e3;
 async function readConsent(path2) {
   let text2;
   try {
-    const handle = await fs23.open(path2, "r");
+    const handle = await fs26.open(path2, "r");
     try {
       const buf2 = Buffer.alloc(CONSENT_MAX_BYTES + 1);
       const { bytesRead } = await handle.read(buf2, 0, buf2.length, 0);
@@ -159123,23 +160676,23 @@ var MeshRelay = class {
     this.store.dequeueThrough(s3.sid, cursor2);
     this.store.putSession({ ...s3, acked: cursor2 });
   }
-  receipt(conn, s3, id3, status4) {
-    if (status4 === "expired") return this.error(conn, "malformed", "only the relay sends expired receipts", "receipt");
+  receipt(conn, s3, id3, status5) {
+    if (status5 === "expired") return this.error(conn, "malformed", "only the relay sends expired receipts", "receipt");
     const m5 = this.store.getMessage(id3);
     if (m5 === void 0 || !m5.rcpts.includes(s3.sid)) return;
     const sender = this.connFor(this.store.getSession(m5.sender));
-    if (sender) this.emit(sender, { t: "receipt", id: id3, to: this.address(s3), status: status4 });
+    if (sender) this.emit(sender, { t: "receipt", id: id3, to: this.address(s3), status: status5 });
   }
   // ---- sessions ----
-  presence(conn, st, s3, status4, now) {
+  presence(conn, st, s3, status5, now) {
     const first = st.presence !== true;
     if (first) this.host.setState(conn, { ...st, presence: true });
-    if (s3.status !== status4) {
-      const row2 = { ...s3, status: status4, since: now };
+    if (s3.status !== status5) {
+      const row2 = { ...s3, status: status5, since: now };
       this.store.putSession(row2);
       this.pushPeer(row2);
     } else if (first) this.pushPeer(s3);
-    if (status4 === "idle") this.fireIdle(s3, "idle", now);
+    if (status5 === "idle") this.fireIdle(s3, "idle", now);
   }
   rename(conn, st, s3, name) {
     const holder = this.store.sessionsOf(s3.device).find((o3) => o3.ended === null && o3.name === name && o3.sid !== s3.sid);
@@ -159371,10 +160924,10 @@ var MeshRelay = class {
   // ---- rooms ----
   roomJoin(conn, s3, room, now) {
     const L2 = this.limits;
-    const mine = this.store.roomsOf(s3.sid);
-    if (!mine.includes(room)) {
+    const mine3 = this.store.roomsOf(s3.sid);
+    if (!mine3.includes(room)) {
       const exists2 = this.store.getRoom(room) !== void 0;
-      if (mine.length >= L2.roomsPerSession || !exists2 && this.store.roomCount() >= L2.roomsPerMesh) {
+      if (mine3.length >= L2.roomsPerSession || !exists2 && this.store.roomCount() >= L2.roomsPerMesh) {
         return this.error(conn, "room_limit", "too many rooms", "room.join");
       }
       if (!exists2) this.store.putRoom({ room, created: now, nextCursor: 1 });
@@ -159510,9 +161063,9 @@ var MeshRelay = class {
     const held2 = this.store.leases().filter((l4) => l4.holder === sid).sort((a5, b6) => a5.until - b6.until);
     for (const l4 of held2) this.free(l4, l4.until <= now ? "expired" : "released", now, false);
   }
-  leaseTo(s3, key3, status4, extra = {}) {
+  leaseTo(s3, key3, status5, extra = {}) {
     const c5 = this.connFor(s3);
-    if (c5) this.lease(c5, { key: key3, status: status4, ...extra });
+    if (c5) this.lease(c5, { key: key3, status: status5, ...extra });
   }
   lease(conn, fields2) {
     this.emit(conn, { t: "lease", ...fields2 });
@@ -159703,7 +161256,7 @@ var MeshRelay = class {
     const used = this.store.getMessage(req.id) !== void 0;
     if (used && !opaque) return { status: 400, body: { t: "error", code: "malformed", message: "notice id already used" } };
     const key3 = seen?.key ?? gitlabCountingKey(req.device);
-    const sent2 = (status4) => ({ status: 200, body: { t: "ci.sent", id: req.id, status: status4 } });
+    const sent2 = (status5) => ({ status: 200, body: { t: "ci.sent", id: req.id, status: status5 } });
     const found2 = this.store.sessionsOf(req.device).find((s3) => s3.name === req.to && s3.ended === null);
     const target = found2?.ci === true ? found2 : void 0;
     if (target === void 0 && !opaque) return sent2("unknown");
@@ -159789,8 +161342,8 @@ var MeshRelay = class {
     const name = address.slice(0, at);
     const device = this.roster().devices.find((d6) => d6.name === address.slice(at + 1));
     if (device === void 0) return "unknown";
-    const named = this.store.sessionsOf(device.id).filter((s3) => s3.name === name);
-    return named.find((s3) => s3.ended === null) ?? (named.length > 0 ? "ended" : "unknown");
+    const named2 = this.store.sessionsOf(device.id).filter((s3) => s3.name === name);
+    return named2.find((s3) => s3.ended === null) ?? (named2.length > 0 ? "ended" : "unknown");
   }
   /** `reporting`: the connections whose session has sent `presence` on them (see `reporting()`). */
   peerRow(s3, reporting) {
@@ -159895,8 +161448,8 @@ async function ciPrecheck(text2, opts) {
   if (!opts.enabled) return { ok: false, answer: CI_NOT_FOUND };
   const parsed2 = parseCiRequest(text2);
   if (!parsed2.ok) {
-    const status4 = parsed2.reason === "too_large" ? 413 : 400;
-    return { ok: false, answer: { status: status4, body: { t: "error", code: parsed2.reason === "too_large" ? "too_large" : "malformed", message: parsed2.reason } } };
+    const status5 = parsed2.reason === "too_large" ? 413 : 400;
+    return { ok: false, answer: { status: status5, body: { t: "error", code: parsed2.reason === "too_large" ? "too_large" : "malformed", message: parsed2.reason } } };
   }
   const req = parsed2.value;
   if (req.t !== "ci.send" || req.via !== "github") return { ok: true, req };
@@ -159928,10 +161481,10 @@ function ipv6Words(text2) {
   if (halves.length > 2) return void 0;
   const groups = halves.map((h6) => h6 === "" ? [] : h6.split(":"));
   if (!groups.every((g5) => g5.every((x2) => HEXTET.test(x2)))) return void 0;
-  const words = groups.map((g5) => g5.map((x2) => parseInt(x2, 16)));
-  if (words.length === 1) return words[0].length === 8 ? words[0] : void 0;
-  const missing = 8 - words[0].length - words[1].length;
-  return missing < 1 ? void 0 : [...words[0], ...Array(missing).fill(0), ...words[1]];
+  const words2 = groups.map((g5) => g5.map((x2) => parseInt(x2, 16)));
+  if (words2.length === 1) return words2[0].length === 8 ? words2[0] : void 0;
+  const missing = 8 - words2[0].length - words2[1].length;
+  return missing < 1 ? void 0 : [...words2[0], ...Array(missing).fill(0), ...words2[1]];
 }
 function sourceBucket(address) {
   const bare = address.toLowerCase().replace(/^\[(.*)\]$/, "$1");
@@ -160871,11 +162424,11 @@ function lanAddress(interfaces) {
 var MINUTE5 = 6e4;
 var DAY4 = 864e5;
 var STATUS_TEXT = { 400: "Bad Request", 404: "Not Found", 429: "Too Many Requests" };
-function refuseUpgrade(socket, status4, error64, retryAfter) {
+function refuseUpgrade(socket, status5, error64, retryAfter) {
   const body2 = JSON.stringify({ error: error64 });
   const retry2 = retryAfter === void 0 ? "" : `Retry-After: ${retryAfter}\r
 `;
-  socket.end(`HTTP/1.1 ${status4} ${STATUS_TEXT[status4]}\r
+  socket.end(`HTTP/1.1 ${status5} ${STATUS_TEXT[status5]}\r
 Content-Type: application/json\r
 Connection: close\r
 ${retry2}Content-Length: ${body2.length}\r
@@ -160884,7 +162437,7 @@ ${body2}`);
 }
 var fetchJwks2 = (url2) => fetch(url2, { redirect: "error", signal: AbortSignal.timeout(5e3) });
 function readBody4(req, max) {
-  return new Promise((resolve7) => {
+  return new Promise((resolve8) => {
     const chunks = [];
     let size = 0;
     req.on("data", (chunk) => {
@@ -160892,10 +162445,10 @@ function readBody4(req, max) {
       if (size > max) {
         req.removeAllListeners("data");
         req.resume();
-        resolve7(void 0);
+        resolve8(void 0);
       } else chunks.push(chunk);
     });
-    req.on("end", () => resolve7(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => resolve8(Buffer.concat(chunks).toString("utf8")));
   });
 }
 var STORED_SWEEP_MESHES = 8;
@@ -160990,9 +162543,9 @@ async function start2(config2) {
     res.writeHead(answer.status, { "content-type": "application/json" });
     res.end(JSON.stringify(answer.body));
   });
-  await new Promise((resolve7, reject) => {
+  await new Promise((resolve8, reject) => {
     server.once("error", reject);
-    server.listen(config2.port, host, () => resolve7());
+    server.listen(config2.port, host, () => resolve8());
   });
   const port = server.address().port;
   const relayUrls = config2.relayUrls ?? [`${lan ? "wss" : "ws"}://${host}:${port}`];
@@ -161192,16 +162745,16 @@ TLS pin (SPKI SHA-256, for the invite): ${tls3.pin}`);
         }
       }
       wss.close();
-      await new Promise((resolve7) => server.close(() => resolve7()));
+      await new Promise((resolve8) => server.close(() => resolve8()));
       raw.close();
     }
   };
 }
 
 // src/selftest.ts
-import { promises as fs24 } from "node:fs";
+import { promises as fs27 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { isAbsolute as isAbsolute8, join as join34, relative as relative3, resolve as resolve6, sep as sep2 } from "node:path";
+import { isAbsolute as isAbsolute9, join as join36, relative as relative4, resolve as resolve7, sep as sep3 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 import { PassThrough as PassThrough4 } from "node:stream";
 var SandboxError = class extends Error {
@@ -161240,8 +162793,8 @@ function scriptedTerm(spec) {
 }
 var said3 = (t2) => [...t2.out, ...t2.err].join("\n");
 function inside2(root5, path2) {
-  const rel = relative3(root5, path2);
-  return rel !== ".." && !rel.startsWith(`..${sep2}`) && !isAbsolute8(rel);
+  const rel = relative4(root5, path2);
+  return rel !== ".." && !rel.startsWith(`..${sep3}`) && !isAbsolute9(rel);
 }
 function onLoopback(url2) {
   let u;
@@ -161253,12 +162806,12 @@ function onLoopback(url2) {
   return u.protocol === "ws:" && u.hostname === "127.0.0.1";
 }
 async function noLinks(root5, path2) {
-  if (await fs24.realpath(root5) !== root5) throw new SandboxError(`the sandbox ${root5} is reached through a symbolic link`);
+  if (await fs27.realpath(root5) !== root5) throw new SandboxError(`the sandbox ${root5} is reached through a symbolic link`);
   if (!inside2(root5, path2)) throw new SandboxError(`${path2} is outside the sandbox ${root5}`);
   let at = root5;
-  for (const part of relative3(root5, path2).split(sep2).filter((p4) => p4 !== "")) {
-    at = join34(at, part);
-    const st = await fs24.lstat(at).catch(() => void 0);
+  for (const part of relative4(root5, path2).split(sep3).filter((p4) => p4 !== "")) {
+    at = join36(at, part);
+    const st = await fs27.lstat(at).catch(() => void 0);
     if (st === void 0) return;
     if (st.isSymbolicLink()) throw new SandboxError(`${at} is a symbolic link`);
   }
@@ -161277,15 +162830,15 @@ function sandboxFetch(base2, real) {
 }
 var SANDBOX_MARK = ".wim-test-sandbox";
 var STALE_MS = 24 * 36e5;
-var SWEEP_OPS = { lstat: fs24.lstat, rm: fs24.rm, uid: process.getuid?.() };
+var SWEEP_OPS = { lstat: fs27.lstat, rm: fs27.rm, uid: process.getuid?.() };
 async function sweepStale(base2, now, ops = SWEEP_OPS) {
   const removed = [];
-  for (const name of await fs24.readdir(base2).catch(() => [])) {
+  for (const name of await fs27.readdir(base2).catch(() => [])) {
     if (!name.startsWith("wim-test-")) continue;
-    const dir = join34(base2, name);
+    const dir = join36(base2, name);
     const st = await ops.lstat(dir).catch(() => void 0);
     if (st === void 0 || !st.isDirectory() || ops.uid !== void 0 && st.uid !== ops.uid) continue;
-    const mark = await ops.lstat(join34(dir, SANDBOX_MARK)).catch(() => void 0);
+    const mark = await ops.lstat(join36(dir, SANDBOX_MARK)).catch(() => void 0);
     if (mark === void 0 || !mark.isFile() || now - mark.mtimeMs < STALE_MS) continue;
     if (await ops.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).then(() => true, () => false)) removed.push(dir);
   }
@@ -161295,7 +162848,7 @@ var SIGNER_DEVICE = "sig";
 var SHORT_TMP = "/tmp";
 async function runBase(base2, platform2, fallback2 = SHORT_TMP) {
   const fits = async (dir) => {
-    const sock = agentEndpointFor(agentDir(join34(await fs24.realpath(dir), "wim-test-XXXXXX", SIGNER_DEVICE)), platform2, "");
+    const sock = agentEndpointFor(agentDir(join36(await fs27.realpath(dir), "wim-test-XXXXXX", SIGNER_DEVICE)), platform2, "");
     return endpointProblem(sock, platform2) === void 0;
   };
   if (await fits(base2)) return base2;
@@ -161316,15 +162869,15 @@ var Sandbox = class _Sandbox {
    * writes there.
    */
   static async open(base2, real) {
-    const at = await fs24.realpath(base2);
+    const at = await fs27.realpath(base2);
     for (const r6 of real) {
-      const resolved = await fs24.realpath(r6).catch(() => resolve6(r6));
-      if (inside2(resolved, at)) throw new SandboxError(`the temporary directory ${at} is inside this device's state ${resolved}: set TMPDIR to another directory`);
+      const resolved2 = await fs27.realpath(r6).catch(() => resolve7(r6));
+      if (inside2(resolved2, at)) throw new SandboxError(`the temporary directory ${at} is inside this device's state ${resolved2}: set TMPDIR to another directory`);
     }
     await sweepStale(at, Date.now());
-    const root5 = await fs24.mkdtemp(join34(at, "wim-test-"));
-    await fs24.writeFile(join34(root5, SANDBOX_MARK), "", { flag: "wx", mode: 384 }).catch(async (error64) => {
-      await fs24.rm(root5, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    const root5 = await fs27.mkdtemp(join36(at, "wim-test-"));
+    await fs27.writeFile(join36(root5, SANDBOX_MARK), "", { flag: "wx", mode: 384 }).catch(async (error64) => {
+      await fs27.rm(root5, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       throw error64;
     });
     return new _Sandbox(root5);
@@ -161344,9 +162897,9 @@ var Sandbox = class _Sandbox {
   }
   /** A new device's state directory, made now. Refused when anything is at its path already. */
   async device(name) {
-    const dir = join34(this.root, name);
+    const dir = join36(this.root, name);
     await noLinks(this.root, dir);
-    await fs24.mkdir(dir, { mode: 448 }).catch((error64) => {
+    await fs27.mkdir(dir, { mode: 448 }).catch((error64) => {
       throw new SandboxError(`refusing the state directory ${dir}: ${error64.message}`);
     });
     this.dirs.set(name, dir);
@@ -161354,8 +162907,8 @@ var Sandbox = class _Sandbox {
   }
   /** A device's state directory that the run never makes (a device not set up). Refused when anything is there. */
   async absent(name) {
-    const dir = join34(this.root, name);
-    if (await fs24.lstat(dir).then(() => true, () => false)) throw new SandboxError(`refusing the state directory ${dir}: it already exists`);
+    const dir = join36(this.root, name);
+    if (await fs27.lstat(dir).then(() => true, () => false)) throw new SandboxError(`refusing the state directory ${dir}: it already exists`);
     this.dirs.set(name, dir);
     return dir;
   }
@@ -161366,7 +162919,7 @@ var Sandbox = class _Sandbox {
   }
   /** Removes everything the run made. */
   async remove() {
-    await fs24.rm(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await fs27.rm(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 };
 var NotOffered = class extends Error {
@@ -161378,11 +162931,11 @@ var STEP_MS = 6e4;
 var PERSON_STEP_MS = 6e5;
 var sleep3 = (ms) => new Promise((r6) => setTimeout(r6, ms));
 async function waitFor(get2, ms, what) {
-  const end2 = Date.now() + ms;
+  const end3 = Date.now() + ms;
   for (; ; ) {
     const v = await get2();
     if (v !== void 0) return v;
-    if (Date.now() > end2) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() > end3) throw new Error(`timed out waiting for ${what}`);
     await sleep3(25);
   }
 }
@@ -161397,32 +162950,32 @@ function grab(text2, re, what) {
   if (m5 === null) throw new Error(`no ${what} in the output`);
   return m5[1];
 }
-function within3(p4, ms, signal, why = `timed out after ${ms / 1e3} s`) {
+function within3(p4, ms, signal2, why = `timed out after ${ms / 1e3} s`) {
   let reject;
   const late = new Promise((_, r6) => reject = r6);
   const t2 = setTimeout(() => reject(new Error(why)), ms);
   const onAbort = () => reject(new Error("stopped"));
-  signal.addEventListener("abort", onAbort, { once: true });
+  signal2.addEventListener("abort", onAbort, { once: true });
   return Promise.race([p4, late]).finally(() => {
     clearTimeout(t2);
-    signal.removeEventListener("abort", onAbort);
+    signal2.removeEventListener("abort", onAbort);
   });
 }
 var BUDGET_SPENT = "the run's time budget ran out";
-async function runSteps(steps, before, signal, ms = STEP_MS, track = () => void 0, deadline = Number.POSITIVE_INFINITY) {
+async function runSteps(steps, before, signal2, ms = STEP_MS, track = () => void 0, deadline = Number.POSITIVE_INFINITY) {
   const rows = [];
   let failed = false;
   for (const step of steps) {
     const left = deadline - Date.now();
-    if (failed || signal.aborted || left <= 0) {
-      rows.push({ name: step.name, result: "skip", ms: 0, detail: signal.aborted ? "stopped" : failed ? "an earlier step failed" : BUDGET_SPENT });
+    if (failed || signal2.aborted || left <= 0) {
+      rows.push({ name: step.name, result: "skip", ms: 0, detail: signal2.aborted ? "stopped" : failed ? "an earlier step failed" : BUDGET_SPENT });
       continue;
     }
     const t0 = Date.now();
     const work = before().then(step.run);
     track(work.catch(() => void 0));
     try {
-      await (left < ms ? within3(work, left, signal, BUDGET_SPENT) : within3(work, ms, signal));
+      await (left < ms ? within3(work, left, signal2, BUDGET_SPENT) : within3(work, ms, signal2));
       rows.push({ name: step.name, result: "pass", ms: Date.now() - t0 });
     } catch (error64) {
       if (error64 instanceof NotOffered) {
@@ -161868,12 +163421,12 @@ function sandboxSteps(run2) {
         need((await b6.joinRoom("#qa")).includes("qa-a@test-a"), "the room does not list qa-a");
         await a5.send("#qa", "to the room");
         await arrived(b6, "to the room");
-        const dir = join34(run2.box.root, "files");
-        await fs24.mkdir(dir);
-        await fs24.writeFile(join34(dir, "hello.txt"), "a small file");
-        await a5.sendFile("qa-b@test-b", join34(dir, "hello.txt"));
+        const dir = join36(run2.box.root, "files");
+        await fs27.mkdir(dir);
+        await fs27.writeFile(join36(dir, "hello.txt"), "a small file");
+        await a5.sendFile("qa-b@test-b", join36(dir, "hello.txt"));
         const saved = grab((await arrived(b6, "hello.txt")).rendered, /saved to (\S+)/, "saved file");
-        need(inside2(run2.box.root, saved) && await fs24.readFile(saved, "utf8") === "a small file", "the file did not arrive intact in the sandbox");
+        need(inside2(run2.box.root, saved) && await fs27.readFile(saved, "utf8") === "a small file", "the file did not arrive intact in the sandbox");
         need((await a5.acquireLease("qa", 6e4, false)).status === "granted", "the lease was not granted");
         need((await b6.acquireLease("qa", 6e4, false)).status === "held", "a held lease was granted twice");
         await a5.releaseLease("qa");
@@ -161913,8 +163466,8 @@ function sandboxSteps(run2) {
       name: "status and doctor on a device in two meshes",
       run: async () => {
         run2.second = await run2.create(A2(), ["mesh", "create"]);
-        const status4 = await run2.ok(A2(), ["status"]);
-        for (const id3 of [run2.mesh, run2.second]) need(new RegExp(`Mesh ${id3} on .*\\n  connected as`).test(status4), `\`wim status\` did not check mesh ${id3}`);
+        const status5 = await run2.ok(A2(), ["status"]);
+        for (const id3 of [run2.mesh, run2.second]) need(new RegExp(`Mesh ${id3} on .*\\n  connected as`).test(status5), `\`wim status\` did not check mesh ${id3}`);
         await run2.ok(A2(), ["doctor"]);
       }
     },
@@ -162015,6 +163568,7 @@ var COMMAND_FLAGS = {
   watch: ["as", "take"],
   inbox: ["peek", "mark-read", "as", "take"],
   events: ["json", "as", "take"],
+  approvals: [],
   history: ["session", "peer", "limit"],
   held: ["from", "all", "device", "yes"],
   bot: ["as", "take"],
@@ -162109,6 +163663,7 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
   wim held [list | approve <id> | refuse <id> | resume <peer>]
   wim held approve|refuse --from <session@device | device> | --all
   wim held clear --all | --device <device id | name>
+  ${APPROVALS_USAGE}
   wim history [--session <name>] [--peer <address>] [--limit N]
   wim mcp [--kind <agent>]
   wim hook gemini|antigravity|codex|cursor|copilot [start]
@@ -162136,15 +163691,15 @@ var USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent ses
 Common: --mesh <id> (or WIM_MESH) when this device is in more than one mesh.`;
 var SHORT_USAGE = `wim ${VERSION2}: end-to-end encrypted messages between AI agent sessions
 
-Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, send, wait-idle, ping, watch, held,
+Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, send, wait-idle, ping, watch, held, approvals,
 history, mcp, hook, run, codex, bot, ci, alerts, night-watch, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
 crash-reports, legacy-boxes, test, signer, agent.
 Run \`wim help\` for all of them, or \`wim help <command>\` for one.`;
 function commandUsage(command5) {
   if (!/^[a-z][a-z0-9-]*$/.test(command5)) return void 0;
   const needle = `wim ${command5}`;
-  const names2 = (form) => form === needle || form.startsWith(`${needle} `);
-  const lines = USAGE.split("\n").filter((l4) => l4.trim().split("| ").some(names2));
+  const names3 = (form) => form === needle || form.startsWith(`${needle} `);
+  const lines = USAGE.split("\n").filter((l4) => l4.trim().split("| ").some(names3));
   return lines.length === 0 ? void 0 : lines.map((l4) => l4.trim()).join("\n");
 }
 var Ctx = class {
@@ -162255,7 +163810,7 @@ var Ctx = class {
   /** Waits until the person stops the command. */
   untilStopped() {
     if (this.io.signal.aborted) return Promise.resolve();
-    return new Promise((resolve7) => this.io.signal.addEventListener("abort", () => resolve7(), { once: true }));
+    return new Promise((resolve8) => this.io.signal.addEventListener("abort", () => resolve8(), { once: true }));
   }
 };
 function nameFor(ctx, fallback2) {
@@ -162402,7 +163957,7 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
       case "invite":
         return await invite(ctx);
       case "join":
-        return await join35(ctx);
+        return await join37(ctx);
       case "devices":
         return await devices(ctx);
       case "peers":
@@ -162421,6 +163976,27 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
         return await events(ctx);
       case "held":
         return await held(ctx);
+      case "approvals":
+        return await approvalsCommand({
+          env: env4,
+          io,
+          positional: rest,
+          root: ctx.home.root,
+          fsEnv: ctx.fsEnv,
+          files: async () => new MeshFiles(ctx.home.meshDir(await ctx.home.pickMesh(flag2(args, "mesh") ?? env4["WIM_MESH"])), ctx.fsEnv),
+          signer: () => signerRef(ctx),
+          options: () => ctx.sessionOptions("approvals", "approvals"),
+          sync: async () => (await ctx.session(nameFor(ctx, "cli"), { keyed: false })).stop({ ended: true }),
+          ping: async (address) => {
+            const s3 = await ctx.session(nameFor(ctx, "cli"), { keyed: false });
+            try {
+              const kind = (await s3.listPeers()).find((p4) => p4.address === address)?.kind;
+              return { kind, ms: (await s3.ping(address, PING.waitMs))[0].ms };
+            } finally {
+              await s3.stop({ ended: true });
+            }
+          }
+        });
       case "history":
         return await history(ctx);
       case "mcp":
@@ -162472,7 +164048,7 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
       case "recovery":
         return await recovery(ctx);
       case "status":
-        return await status3(ctx);
+        return await status4(ctx);
       case "doctor":
         return await doctor2(ctx);
       case "notify-test":
@@ -162564,8 +164140,8 @@ async function crashReports(ctx, crash) {
   }
   const allowed2 = await crash.allowed();
   if (!allowed2.ok && allowed2.why === "no-address") ctx.io.out("This build of wim sends none: it runs from source, and only the bundled builds (npm, the GitHub release, the VS Code extension, the Claude Code plugin) carry the address reports go to.");
-  const off = forcedOff(ctx.env);
-  if (off !== void 0) ctx.io.out(`${off} is set, so none are sent from here.`);
+  const off2 = forcedOff(ctx.env);
+  if (off2 !== void 0) ctx.io.out(`${off2} is set, so none are sent from here.`);
   return 0;
 }
 var LEGACY_ACCEPT_TERMS = [
@@ -162649,7 +164225,7 @@ function setup(ctx) {
     create: (at, device) => createHere(ctx, at, true, device),
     join: (code2) => joinWith(ctx, code2, false),
     register: (mesh) => registerCli(ctx, mesh),
-    status: () => status3(ctx),
+    status: () => status4(ctx),
     npx: () => npxSetup({
       io: ctx.io,
       env: ctx.env,
@@ -162859,13 +164435,13 @@ async function invite(ctx) {
       }
       const body2 = joins.shift();
       if (body2 === void 0) {
-        await new Promise((resolve7) => {
+        await new Promise((resolve8) => {
           const t2 = setTimeout(done, Math.max(0, Math.min(1e3, made.exp - ctx.io.now())));
           function done() {
             clearTimeout(t2);
             wake = void 0;
             ctx.io.signal.removeEventListener("abort", done);
-            resolve7();
+            resolve8();
           }
           wake = done;
           ctx.io.signal.addEventListener("abort", done, { once: true });
@@ -162907,13 +164483,13 @@ function admittedTrust(decision) {
 }
 async function askJoinTrust(ctx, files, roster, me, issuer) {
   const adders = await addersOf(files, roster);
-  const { admitter, approver } = joinApproval(adders, me, issuer);
-  if (admitter !== void 0 && approver === void 0) {
+  const { admitter, approver: approver2 } = joinApproval(adders, me, issuer);
+  if (admitter !== void 0 && approver2 === void 0) {
     ctx.io.out(
       issuer === void 0 ? `This invite code does not say which device made it (it is from wim 0.1.x), so ${admitter.name}, which admitted this device, is asked about like any other device.` : `Warning: ${admitter.name} admitted this device, but the invite was made by another device (id ${issuer}). If you did not expect ${admitter.name} to admit it, it may be someone else's: it is asked about like any other device.`
     );
   }
-  const others = roster.devices.filter((d6) => d6.id !== me && d6.id !== approver?.id && !isRecoveryName(d6.name));
+  const others = roster.devices.filter((d6) => d6.id !== me && d6.id !== approver2?.id && !isRecoveryName(d6.name));
   const ask3 = canConfirm(ctx.env, ctx.io);
   const held2 = [];
   const one2 = async (d6, question) => {
@@ -162922,14 +164498,14 @@ async function askJoinTrust(ctx, files, roster, me, issuer) {
       ctx.io.out(trustedLine(d6.name));
     } else held2.push(d6.name);
   };
-  if (approver !== void 0) await one2(approver, `${approver.name} admitted this device. Is ${approver.name} your own device? [y/N] `);
+  if (approver2 !== void 0) await one2(approver2, `${approver2.name} admitted this device. Is ${approver2.name} your own device? [y/N] `);
   for (const d6 of others) {
     const by = adders.get(d6.id);
     await one2(d6, `The mesh also has ${d6.name}${by === void 0 ? "" : ` (added by ${by.name})`}. Is ${d6.name} your own device? [y/N] `);
   }
   for (const name of held2) ctx.io.out(`Messages from ${name} are held for your approval. If it is your own: wim devices trust ${name}`);
 }
-async function join35(ctx) {
+async function join37(ctx) {
   const typed = ctx.args.positional[0];
   if (typed === void 0) throw new SetupError("usage: wim join <code>");
   await joinWith(ctx, typed, true);
@@ -163177,8 +164753,8 @@ var SENT_MEANING = {
   held: "that session's loop breaker holds this device's messages for now; the line below says until when"
 };
 var WAIT_MAX_MS = 36e5;
-function receiptLine(to, status4, id3) {
-  switch (status4) {
+function receiptLine(to, status5, id3) {
+  switch (status5) {
     case "delivered":
       return `${to}: delivered (the session took it; that does not mean anyone read it)`;
     case "held":
@@ -163190,7 +164766,7 @@ function receiptLine(to, status4, id3) {
     case "read":
       return `${to}: read (put in front of that session's agent; advisory, not proof that anyone acted on it)`;
     default:
-      return `${to}: ${sanitizeForDisplay(status4)}`;
+      return `${to}: ${sanitizeForDisplay(status5)}`;
   }
 }
 var approveThere = (id3) => `/wim in Claude Code, the Held view in VS Code, or \`wim held approve ${id3}\``;
@@ -163202,8 +164778,8 @@ var PAUSE_GRACE_MS = 2e3;
 function lastReceipts(receipts) {
   return new Map(receipts.map((r6) => [r6.to, r6.status]));
 }
-var isFinal = (status4) => status4 !== void 0 && status4 !== "held";
-async function waitForReceipts(ctx, read, wanted, ms, pause2, onHeld) {
+var isFinal = (status5) => status5 !== void 0 && status5 !== "held";
+async function waitForReceipts(ctx, read, wanted, ms, pause3, onHeld) {
   const until = Date.now() + ms;
   const told = /* @__PURE__ */ new Set();
   const heldAt = /* @__PURE__ */ new Map();
@@ -163211,7 +164787,7 @@ async function waitForReceipts(ctx, read, wanted, ms, pause2, onHeld) {
     const got = lastReceipts(await read());
     for (const to of wanted.filter((a5) => got.get(a5) === "held" && !told.has(a5))) {
       if (!heldAt.has(to)) heldAt.set(to, Date.now());
-      const b6 = await pause2(to);
+      const b6 = await pause3(to);
       if (b6 === void 0 && Date.now() - heldAt.get(to) < PAUSE_GRACE_MS) continue;
       told.add(to);
       onHeld(to, b6);
@@ -163220,14 +164796,14 @@ async function waitForReceipts(ctx, read, wanted, ms, pause2, onHeld) {
     await new Promise((r6) => setTimeout(r6, 100));
   }
 }
-function waitedEnough(got, wanted, until, signal) {
-  return wanted.every((to) => isFinal(got.get(to))) || Date.now() > until || signal.aborted;
+function waitedEnough(got, wanted, until, signal2) {
+  return wanted.every((to) => isFinal(got.get(to))) || Date.now() > until || signal2.aborted;
 }
 async function send2(ctx) {
-  const [to, ...words] = ctx.args.positional;
-  if (to === void 0 || words.length === 0) throw new SetupError("usage: wim send <to> <text...>");
+  const [to, ...words2] = ctx.args.positional;
+  if (to === void 0 || words2.length === 0) throw new SetupError("usage: wim send <to> <text...>");
   const name = nameFor(ctx, "cli");
-  const text2 = words.join(" ");
+  const text2 = words2.join(" ");
   if (ctx.args.flags.get("wait") === true) throw new SetupError("--wait needs a value: a duration such as 30s");
   const waitText = flag2(ctx.args, "wait");
   const waitMs = waitText === void 0 ? void 0 : parseDuration2(waitText);
@@ -163295,18 +164871,18 @@ async function send2(ctx) {
     }
     ctx.io.out(`Waiting up to ${waitText} for receipts (Ctrl-C stops waiting; the message stays sent)...`);
     const paused = new PausedBy(files.pausedByPath, ctx.fsEnv, ctx.io.now);
-    const pause2 = async (a5) => pauseFrom(await paused.active(), a5);
-    const got = await waitForReceipts(ctx, receipts, took, waitMs, pause2, (a5, b6) => ctx.io.out(`${heldWaitLine(a5, out.id, b6)}. Still waiting for it to be delivered...`));
-    return reportReceipts(ctx, out, took, got, code2, await pausesOf(took, got, pause2));
+    const pause3 = async (a5) => pauseFrom(await paused.active(), a5);
+    const got = await waitForReceipts(ctx, receipts, took, waitMs, pause3, (a5, b6) => ctx.io.out(`${heldWaitLine(a5, out.id, b6)}. Still waiting for it to be delivered...`));
+    return reportReceipts(ctx, out, took, got, code2, await pausesOf(took, got, pause3));
   } finally {
     waiter?.close();
     if (s3 !== void 0) await ctx.finish(s3);
   }
 }
-async function pausesOf(took, got, pause2) {
+async function pausesOf(took, got, pause3) {
   const out = /* @__PURE__ */ new Map();
   for (const to of took.filter((a5) => got.get(a5) === "held")) {
-    const b6 = await pause2(to);
+    const b6 = await pause3(to);
     if (b6 !== void 0) out.set(to, b6);
   }
   return out;
@@ -163314,11 +164890,11 @@ async function pausesOf(took, got, pause2) {
 function reportReceipts(ctx, out, took, got, code2, pauses) {
   const statusOf = new Map(out.results.map((r6) => [r6.to, r6.status]));
   for (const to of took) {
-    const status4 = got.get(to);
+    const status5 = got.get(to);
     const b6 = pauses.get(to);
-    if (status4 === "held" && b6 !== void 0) ctx.io.out(`${heldSendLine(to, b6)} The wait ended first, so it is not delivered yet.`);
-    else if (status4 === "held") ctx.io.out(`${to}: still held for the approval of that device's person when the wait ended, so not delivered yet`);
-    else if (status4 !== void 0) ctx.io.out(receiptLine(to, status4, out.id));
+    if (status5 === "held" && b6 !== void 0) ctx.io.out(`${heldSendLine(to, b6)} The wait ended first, so it is not delivered yet.`);
+    else if (status5 === "held") ctx.io.out(`${to}: still held for the approval of that device's person when the wait ended, so not delivered yet`);
+    else if (status5 !== void 0) ctx.io.out(receiptLine(to, status5, out.id));
     else ctx.io.out(`${to}: no receipt yet (still ${statusOf.get(to)}: ${SENT_MEANING[statusOf.get(to)]})`);
   }
   return [...got.values()].some((st) => st === "refused" || st === "expired") ? 1 : code2;
@@ -163435,14 +165011,14 @@ async function waitIdle(ctx) {
 }
 async function ping(ctx) {
   const all = ctx.args.flags.get("all") === true;
-  const named = ctx.args.positional[0];
-  if (all === (named !== void 0)) throw new SetupError("usage: wim ping <address,...> | --all");
+  const named2 = ctx.args.positional[0];
+  if (all === (named2 !== void 0)) throw new SetupError("usage: wim ping <address,...> | --all");
   const waitMs = probeWait(ctx);
   const s3 = await ctx.session("ping", { keyed: false });
   try {
     const live = (await s3.listPeers()).filter((p4) => p4.address !== s3.address);
     const listed3 = probeTargets(live);
-    const targets = all ? listed3.filter((t2) => t2.connected) : MeshSession.parseTo(named).map((a5) => listed3.find((t2) => t2.address === a5) ?? { address: a5, connected: true });
+    const targets = all ? listed3.filter((t2) => t2.connected) : MeshSession.parseTo(named2).map((a5) => listed3.find((t2) => t2.address === a5) ?? { address: a5, connected: true });
     if (targets.length === 0) {
       ctx.io.out("No other connected sessions to ping.");
       return 0;
@@ -163868,12 +165444,12 @@ function heldDetails(rows, config2, all, rules) {
 }
 function pinCheck(r6, all, rules) {
   if (rules === void 0) return [];
-  const mine = pinText(r6.ci.pins);
+  const mine3 = pinText(r6.ci.pins);
   const others = all.filter((o3) => o3.id !== r6.id && o3.ci?.rule === r6.ci.rule && o3.ci.pins !== void 0);
   const lines = others.map((o3) => `  also     ${o3.id} under this rule carries ${pinText(o3.ci.pins)}`);
   const rule = rules.find((x2) => x2.id === r6.ci.rule);
   const check5 = rule.via === "github" ? `gh api repos/${rule.repo} --jq '.id, .owner.id'` : `glab api projects/${encodeURIComponent(rule.repo)} (its id and namespace.id)`;
-  const differ = others.some((o3) => pinText(o3.ci.pins) !== mine);
+  const differ = others.some((o3) => pinText(o3.ci.pins) !== mine3);
   return [
     ...lines,
     ...differ ? ["  WARNING  held notices under this rule carry different ids: at most one is the repository you meant, and approving pins this one's for good."] : [],
@@ -163916,7 +165492,7 @@ async function mcp(ctx) {
   const envKind = ctx.env["WIM_KIND"];
   const envName2 = ctx.env["WIM_NAME"];
   const kind = flagKind ?? (isName(envKind) ? envKind : "mcp");
-  const name = isName(envName2) ? envName2 : toName(basename10(ctx.io.cwd), "agent");
+  const name = isName(envName2) ? envName2 : toName(basename11(ctx.io.cwd), "agent");
   const attempt = async () => {
     try {
       return { session: await ctx.sessionOptions(name, kind, true) };
@@ -163933,6 +165509,8 @@ async function mcp(ctx) {
     ...key3 === void 0 || key3 === "" ? {} : { sessionKey: key3 },
     channel: ctx.env["WIM_CHANNEL"] === "1",
     internalTools: kind === "claude-code",
+    // Where they really are, moved or not: a call that names one is never put to another device.
+    permits: { guarded: { dirs: [ctx.home.root, pathJoin(ctx.io.homedir, ".claude"), ctx.env["CLAUDE_CONFIG_DIR"] ?? ""].filter((d6) => d6 !== ""), home: ctx.io.homedir } },
     // `wim run` hands its agent this server with WIM_HOSTED=1 (run.ts).
     hosted: ctx.env["WIM_HOSTED"] === "1",
     version: VERSION2,
@@ -163940,19 +165518,19 @@ async function mcp(ctx) {
   });
   const oneShot = ctx.io.oneShotAbove?.().catch(() => false);
   const stdin = ctx.io.stdin;
-  const closed = new Promise((resolve7) => stdin.once("end", resolve7));
+  const closed = new Promise((resolve8) => stdin.once("end", resolve8));
   let poll;
-  const orphaned = new Promise((resolve7) => {
-    poll = setInterval(() => ctx.io.parentGone() ? resolve7() : void 0, ctx.io.parentPollMs ?? 5e3);
+  const orphaned = new Promise((resolve8) => {
+    poll = setInterval(() => ctx.io.parentGone() ? resolve8() : void 0, ctx.io.parentPollMs ?? 5e3);
   });
   await server.server.connect(new StdioServerTransport(stdin, ctx.io.stdout));
   await server.start()?.catch((error64) => ctx.io.err(`wim: ${error64.message}`));
   await Promise.race([closed, orphaned, ctx.untilStopped()]);
   clearInterval(poll);
-  let timer;
+  let timer2;
   const close2 = async () => server.close({ oneShot: await oneShot === true && !isName(envName2) && (key3 === void 0 || key3 === "") });
-  await Promise.race([close2(), new Promise((resolve7) => timer = setTimeout(resolve7, ctx.io.closeMs ?? 3e3))]);
-  clearTimeout(timer);
+  await Promise.race([close2(), new Promise((resolve8) => timer2 = setTimeout(resolve8, ctx.io.closeMs ?? 3e3))]);
+  clearTimeout(timer2);
   return 0;
 }
 async function hosted(ctx) {
@@ -163988,7 +165566,7 @@ async function hosted(ctx) {
 }
 async function readConfig3(path2) {
   if (path2 === void 0) throw new SetupError("a config file path is required");
-  const parsed2 = parseJson(await fs25.readFile(path2, "utf8"));
+  const parsed2 = parseJson(await fs28.readFile(path2, "utf8"));
   if (!parsed2.ok) throw new SetupError(`${path2}: not valid JSON (${parsed2.reason})`);
   return parsed2.value;
 }
@@ -164133,7 +165711,7 @@ async function nightWatchCommand(ctx) {
       now: ctx.io.now,
       sleep: abortableSleep(ctx.io.signal),
       run: ctx.io.programs?.run ?? NO_PROGRAMS,
-      readFile: (path2) => fs25.readFile(pathResolve(ctx.io.cwd, path2), "utf8"),
+      readFile: (path2) => fs28.readFile(pathResolve(ctx.io.cwd, path2), "utf8"),
       signal: ctx.io.signal,
       absolute: (path2) => pathResolve(ctx.io.cwd, path2),
       notPerson: () => cannotConfirm(ctx.env, ctx.io),
@@ -164280,7 +165858,7 @@ async function doctor2(ctx) {
   });
   return problems === 0 ? 0 : 1;
 }
-async function status3(ctx) {
+async function status4(ctx) {
   const problems = [];
   const { device, meshes } = await checkup(ctx, (c5) => void (c5.level === "problem" && problems.push(c5)));
   for (const c5 of problems) ctx.io.out(`problem  ${c5.line}`);
@@ -164333,23 +165911,23 @@ import { Writable as Writable4 } from "node:stream";
 function ask2(input2, open5, question, stop) {
   if (input2.readableEnded || stop.signal.aborted) return Promise.resolve("");
   const rl = open5();
-  return new Promise((resolve7) => {
-    rl.question(question, resolve7);
-    rl.once("line", resolve7);
-    rl.once("close", () => resolve7(""));
+  return new Promise((resolve8) => {
+    rl.question(question, resolve8);
+    rl.once("line", resolve8);
+    rl.once("close", () => resolve8(""));
     rl.once("SIGINT", () => {
       stop.abort();
-      resolve7("");
+      resolve8("");
     });
   }).finally(() => rl.close());
 }
 function written(out, text2) {
   if (out.destroyed || out.writableEnded) return Promise.resolve(false);
-  return new Promise((resolve7) => void out.write(text2, (error64) => resolve7(error64 == null)));
+  return new Promise((resolve8) => void out.write(text2, (error64) => resolve8(error64 == null)));
 }
 function processIo(proc, machine = { homedir: homedir4, hostname: hostname3, kill: (pid, s3) => void process.kill(pid, s3), wim: wimCommand }) {
   const stop = new AbortController();
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) proc.once(signal, () => stop.abort());
+  for (const signal2 of ["SIGINT", "SIGTERM", "SIGHUP"]) proc.once(signal2, () => stop.abort());
   const parent = proc.ppid;
   const unexpected = [];
   proc.on("unhandledRejection", (reason) => {
@@ -164378,7 +165956,8 @@ function processIo(proc, machine = { homedir: homedir4, hostname: hostname3, kil
       proc.stderr.write("\n");
       return answer;
     },
-    startAgent: (passphrase) => spawnDetached([...machine.wim(), "signer", "serve"], passphrase),
+    startAgent: (passphrase2) => spawnDetached([...machine.wim(), "signer", "serve"], passphrase2),
+    startApprovals: (mesh, log3) => spawnDetached([...machine.wim(), "approvals", "serve", `--mesh=${mesh}`], "", void 0, log3),
     programs: { platform: proc.platform, run: runProgram, wim: machine.wim(), trust: realToolTrust(proc.platform) },
     tools: execRunner(proc.platform),
     relaunch: inheritRelaunch(),

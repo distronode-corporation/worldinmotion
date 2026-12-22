@@ -244,11 +244,13 @@ async function underSigner(d: TestDevice): Promise<{ device: Device; answers: An
   const answers: Answers = { said: [], next: [] };
   const desk: Desk = {
     device: async (mesh, name) => (await RosterBook.open(new MeshFiles(d.home.meshDir(mesh), FS))).current.devices.find((x) => x.name === name)?.id,
+    roster: async (mesh) => (await RosterBook.open(new MeshFiles(d.home.meshDir(mesh), FS))).ref,
     read: async (mesh, ids) => {
       const rows = await listAllHeld(new MeshFiles(d.home.meshDir(mesh), FS), FS);
       return rows.filter((r) => ids.includes(r.id)).map(({ sid: _s, session, ...i }) => ({ item: i, session }));
     },
     rules: (mesh) => readText(new MeshFiles(d.home.meshDir(mesh), FS).ciRulesPath),
+    approvals: async () => undefined,
     confirm: async (lines) => {
       answers.said.push(lines);
       await answers.during?.();

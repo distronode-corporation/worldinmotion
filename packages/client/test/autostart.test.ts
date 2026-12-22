@@ -159,7 +159,7 @@ describe("the native passphrase prompt", () => {
   it("is a dialog per platform, with zenity before kdialog elsewhere", () => {
     const mac = guiPrompts("darwin", GUI_ASK);
     expect(mac.map((p) => p.cmd)).toEqual(["/usr/bin/osascript"]);
-    expect(mac[0]!.args[3]).toContain("with hidden answer");
+    expect(mac[0]!.args.slice(2, 6)).toEqual(["-e", "activate", "-e", expect.stringContaining("with hidden answer")]);
     // The text is argv, never script text.
     expect(guiPrompts("darwin", 'say "x"')[0]!.args.at(-1)).toBe('say "x"');
     expect(mac[0]!.args.slice(0, -1).join(" ")).not.toContain(GUI_ASK);
@@ -197,7 +197,7 @@ describe("the native passphrase prompt", () => {
     expect(await askGui("linux", next.run, GUI_ASK, OK)).toBe("p");
     expect(next.calls.map((c) => c.cmd)).toEqual(["/usr/bin/zenity", "/usr/bin/kdialog"]);
     const alone = programs((cmd) => (cmd.endsWith("/zenity") ? noDisplay : missing()));
-    await expect(askGui("linux", alone.run, GUI_ASK, OK)).rejects.toThrow("no passphrase prompt could be shown (/usr/bin/zenity: (zenity:4242): Gtk-WARNING **: cannot open display:): start the signer");
+    await expect(askGui("linux", alone.run, GUI_ASK, OK)).rejects.toThrow("no passphrase prompt could be shown (/usr/bin/zenity: it reached no display): start the signer");
     // The last tool's failure is taken as a cancel, as is macOS's own (osascript says so on stderr).
     const both = programs(() => noDisplay);
     await expect(askGui("linux", both.run, GUI_ASK, OK)).rejects.toThrow("the passphrase prompt was cancelled");
@@ -429,6 +429,57 @@ describe("the login item", () => {
       expect(await autostartStatus(o)).toEqual({ where: item.where, source: "keyring", log: item.log, stale: false });
       expect(await disableAutostart(o)).toBe(true);
       expect(await autostartStatus(o)).toBeUndefined();
+    });
+  }
+
+  for (const platform of ["darwin", "linux", "win32"]) {
+    it(`names the mesh wim approvals serve is for on ${platform}, and finds an item for another one stale`, async () => {
+      // An id may start with a dash; the rest is no id, for the quoting.
+      for (const mesh of ["-bX_9aZ0123456789abcde", `a b'"$&`]) {
+        const tasks = new Map<string, string>();
+        const run = programs(async (_c, args) => {
+          if (args[0] === "/Create") tasks.set(args[2]!, (await fs.readFile(args[4]!)).subarray(2).toString("utf16le"));
+          return ok(tasks.get(args[2]!) ?? "");
+        }).run;
+        const o = { ...(await options(platform, run)), env: { USERNAME: "u" }, job: "approvals" as const };
+        const item = await enableAutostart({ ...o, mesh }, "ask-gui");
+        const arg = `--mesh=${mesh}`;
+        const xml = arg.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+        if (platform === "darwin") expect(item.text).toContain(`    <string>serve</string>\n    <string>${xml}</string>\n  </array>`);
+        else if (platform === "linux") expect(item.text).toContain(` approvals serve ${execArg(arg)}\n`);
+        else {
+          expect(item.text).toContain(`wim approvals serve ${xml}</Description>`);
+          const script = Buffer.from(/-EncodedCommand ([A-Za-z0-9+/=]+)</.exec(item.text)![1]!, "base64").toString("utf16le");
+          expect(script).toContain(` 'approvals' 'serve' '${arg.replace(/'/g, "''")}' *>> `);
+        }
+        expect(await autostartStatus({ ...o, mesh })).toMatchObject({ where: item.where, stale: false });
+        // The same item for this state directory, whichever mesh it is for; one from before names none.
+        expect(await autostartStatus({ ...o, mesh: "other" })).toMatchObject({ where: item.where, stale: true });
+        await enableAutostart(o, "ask-gui");
+        expect(await autostartStatus({ ...o, mesh })).toMatchObject({ where: item.where, stale: true });
+      }
+    });
+
+    it(`runs wim approvals serve from an item of its own on ${platform}, beside the signer's`, async () => {
+      const o = { ...(await options(platform, programs(() => ok()).run)), env: { USERNAME: "u" } };
+      const signer = loginItem(o, "ask-gui");
+      const item = loginItem({ ...o, job: "approvals" }, "ask-gui");
+      expect(item.where).toBe(signer.where.replace("signer", "approvals"));
+      expect(item.log).toBe(signer.log.replace("autostart.log", "approvals.log"));
+      expect(item.text).not.toMatch(/ask-gui|keyring/);
+      if (platform === "win32") {
+        expect(item.text).toContain("wim approvals serve</Description>");
+        const files: string[] = [];
+        await enableAutostart({ ...o, programs: { ...o.programs, run: programs((_c, args) => (files.push(args[4]!), ok())).run }, job: "approvals" }, "ask-gui");
+        expect(files).toEqual([join(o.root, "agent", "approvals-task.xml")]);
+        return;
+      }
+      expect(item.text.replace(/<[^>]+>|\s+/g, " ")).toMatch(/approvals +serve/);
+      await enableAutostart(o, "ask-gui");
+      await enableAutostart({ ...o, job: "approvals" }, "ask-gui");
+      expect(await autostartStatus({ ...o, job: "approvals" })).toMatchObject({ where: item.where, stale: false });
+      expect(await disableAutostart({ ...o, job: "approvals" })).toBe(true);
+      expect(await autostartStatus(o)).toMatchObject({ where: signer.where });
     });
   }
 

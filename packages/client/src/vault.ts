@@ -40,8 +40,13 @@ export type SealedKeyFile = {
   sealed: string;
 };
 
-/** What unlocking gives: the device keys and the data key for prekey secrets. */
-export type Unlocked = { keys: DeviceKeys; data: Uint8Array };
+/**
+ * What unlocking gives: the device keys, the data key for prekey secrets, and whether the person
+ * wants the passphrase asked for at each yes to another device's tool call (`approve`, `wim
+ * approvals passphrase`). That choice is sealed with the keys: no program changes it, or makes it
+ * read as unset, without the passphrase or an older copy of the whole file.
+ */
+export type Unlocked = { keys: DeviceKeys; data: Uint8Array; approve?: "passphrase" };
 
 /** A passphrase that does not open the key file (or a file changed since it was sealed). */
 export class BadPassphrase extends Error {
@@ -94,11 +99,11 @@ function fileAad(file: Omit<SealedKeyFile, "nonce" | "sealed">): Uint8Array {
 }
 
 /** Encrypts a device's keys under `passphrase`, with a new data key unless `data` keeps the old one. */
-export async function sealKeyFile(o: { name: string; keys: DeviceKeys; passphrase: string; data?: Uint8Array; kdf?: { N: number; r: number; p: number } }): Promise<SealedKeyFile> {
+export async function sealKeyFile(o: { name: string; keys: DeviceKeys; passphrase: string; data?: Uint8Array; approve?: "passphrase" | undefined; kdf?: { N: number; r: number; p: number } }): Promise<SealedKeyFile> {
   const kdf: KdfParams = { alg: "scrypt", ...(o.kdf ?? DEFAULT_KDF), salt: b64u.encode(randomBytes(16)) };
   const pub = { v: 2 as const, id: deviceIdFromSignPub(o.keys.signPub), name: o.name, signPub: b64u.encode(o.keys.signPub), boxPub: b64u.encode(o.keys.boxPub), kdf };
   const key = await derive(o.passphrase, kdf);
-  const secrets = canonBytes({ signSec: b64u.encode(o.keys.signSec), boxSec: b64u.encode(o.keys.boxSec), data: b64u.encode(o.data ?? randomBytes(32)) });
+  const secrets = canonBytes({ signSec: b64u.encode(o.keys.signSec), boxSec: b64u.encode(o.keys.boxSec), data: b64u.encode(o.data ?? randomBytes(32)), ...(o.approve === undefined ? {} : { approve: o.approve }) });
   const { nonce, sealed } = aeadSeal(key, fileAad(pub), secrets);
   key.fill(0);
   secrets.fill(0);
@@ -138,9 +143,9 @@ export async function openKeyFile(file: SealedKeyFile, passphrase: string): Prom
   key.fill(0);
   if (bytes === undefined) throw new BadPassphrase();
   // Authenticated, so written by sealKeyFile: the three fields are there.
-  const secrets = JSON.parse(fromUtf8(bytes)) as Record<"signSec" | "boxSec" | "data", string>;
+  const secrets = JSON.parse(fromUtf8(bytes)) as Record<"signSec" | "boxSec" | "data", string> & { approve?: "passphrase" };
   bytes.fill(0);
-  const decode = (name: keyof typeof secrets): Uint8Array => b64u.decode(secrets[name]);
+  const decode = (name: "signSec" | "boxSec" | "data"): Uint8Array => b64u.decode(secrets[name]);
   const signSec = decode("signSec");
   const boxSec = decode("boxSec");
   // deviceKeysFromSecrets keeps copies: these are zeroed (the JSON strings cannot be; see SECURITY-MODEL 5.8).
@@ -148,7 +153,12 @@ export async function openKeyFile(file: SealedKeyFile, passphrase: string): Prom
   signSec.fill(0);
   boxSec.fill(0);
   if (b64u.encode(keys.signPub) !== file.signPub || b64u.encode(keys.boxPub) !== file.boxPub) throw new TypeError("the encrypted key file's public keys do not match its secrets");
-  return { keys, data: decode("data") };
+  return { keys, data: decode("data"), ...(secrets.approve === undefined ? {} : { approve: secrets.approve }) };
+}
+
+/** Zeroes the secrets of an unlocked key file, as far as JavaScript can. */
+export function wipe(u: Unlocked): void {
+  for (const b of [u.keys.signSec, u.keys.boxSec, u.data]) b.fill(0);
 }
 
 function prekeyAad(prekey: Prekey): Uint8Array {

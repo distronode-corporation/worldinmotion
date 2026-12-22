@@ -63,7 +63,7 @@ export function wireFileName(base: string): string {
 }
 
 /** Directories under the user's home that hold credentials, never sent as files. */
-const CREDENTIAL_DIRS = [
+export const CREDENTIAL_DIRS = [
   ".ssh",
   ".aws",
   ".azure",
@@ -79,7 +79,7 @@ const CREDENTIAL_DIRS = [
 ];
 
 /** Files that hold credentials wherever they are, by name in lower case. */
-const CREDENTIAL_FILES: ReadonlySet<string> = new Set([
+export const CREDENTIAL_FILES: ReadonlySet<string> = new Set([
   ".netrc",
   "_netrc",
   ".npmrc",

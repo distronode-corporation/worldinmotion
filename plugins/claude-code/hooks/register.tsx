@@ -52,6 +52,7 @@ import {
   toolJson,
   toolText,
 } from './parse'
+import { isPermitHook, type AskedCall } from './permit'
 
 const SERVER = 'worldinmotion'
 const TOOL_PREFIX = 'mcp__plugin_worldinmotion_worldinmotion__'
@@ -156,9 +157,19 @@ let isTicking = false
 // come. A turn the engine dropped (a Stop stands) is not retried from the timer.
 let isPresenceStalled = false
 
+// The tool calls the engine put to the person, by tool use id, until each is decided. The client may
+// have put one to their other device too (hooks.json, `wim approvals`): a yes here tells the hook
+// nothing, so the client hears it from `tellDecided`. A reload forgets them, and the request there
+// then ends by its time limit.
+const asked = new Map<string, Omit<AskedCall, 'cwd'>>()
+
+// The calls whose PermissionRequest hooks run now, as the engine gave them to those hooks: only one
+// of these may be put to the person's other device (isPermitHook).
+const prompts = new Set<AskedCall>()
+
 // Every op only reads: the person's decisions are mark files, written by `writeMark` below, so the
 // model cannot make one even when this plugin's hooks are not loaded.
-type InternalOp = 'hello' | 'mode' | 'peers' | 'route' | 'held' | 'confirm' | 'leases' | 'status'
+type InternalOp = 'hello' | 'mode' | 'peers' | 'route' | 'held' | 'confirm' | 'leases' | 'status' | 'permit-done'
 
 /** A sentence from the engine, ended with one full stop. */
 const sentence = (text: string): string => text.trim().replace(/\.?$/, '.')
@@ -253,6 +264,17 @@ async function callInternal(
   const answer = await callInternalOnce($, op, args)
   if (answer?.isError !== true || !toolText(answer).includes(TOKEN_REFUSED)) return answer
   return (await linkHandshake($)) ? callInternalOnce($, op, args) : answer
+}
+
+/**
+ * A tool call the person was asked about was decided: it runs, or it is over. Any request for it at
+ * their other device is closed. Not awaited by the hooks that call it, so the tool waits for nothing.
+ */
+async function tellDecided($: EngineInterface, id: string | undefined): Promise<void> {
+  const call = id === undefined ? undefined : asked.get(id)
+  if (call === undefined) return
+  asked.delete(id!)
+  await callInternal($, 'permit-done', call).catch(() => undefined)
 }
 
 /** One `_internal` op's JSON answer, or undefined when it failed or the client is not connected. */
@@ -1232,14 +1254,33 @@ export const register: Register = on => {
     return done
   })
 
+  // The engine raises this around the hooks of each permission prompt, ours in hooks.json among them.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    if (next.origin.plugin !== 'engine') return next(e)
+    const call = { tool: e.tool_name, input: JSON.stringify(e.tool_input), cwd: e.cwd }
+    prompts.add(call)
+    try {
+      return await next(e)
+    } finally {
+      prompts.delete(call)
+    }
+  }).catch(($, e, next) => next(e))
+
   // Refuses the model the internal tools. `_internal` is the plugin's alone: the
   // model gets no op of it, read-only or not, since every op it needs has a
   // public tool. The mod's own calls ($.mcp.call) are left to the engine, which
   // runs them without a prompt (the plugin's call is the grant), so this hook
   // never allows anything for them. The model's calls to the public tools take
   // the normal permission flow.
-  on('tool.check', ($, e, next) => {
-    if (!e.tool.startsWith(TOOL_PREFIX)) return next(e)
+  on('tool.check', async ($, e, next) => {
+    if (!e.tool.startsWith(TOOL_PREFIX)) {
+      const answer = await next(e)
+      if (answer.decision === 'ask' && e.tool_use_id !== undefined) asked.set(e.tool_use_id, { tool: e.tool, input: JSON.stringify(e.input) })
+      return answer
+    }
+    // A PermissionRequest hook's call (hooks.json), for a call the person is being asked about now.
+    // It decides nothing by itself: the client answers it with the person's signed decision.
+    if (isPermitHook(e, next.origin.plugin, prompts)) return next(e)
     const name = e.tool.slice(TOOL_PREFIX.length)
     const byPlugin = (e.tool_use_id ?? '').startsWith(PLUGIN_CALL)
     // Another plugin's call carries the prefix too: only ours passes the internal tools' refusal.
@@ -1251,16 +1292,37 @@ export const register: Register = on => {
     // Public tools only from here on, the read-only ones included: the normal permission flow.
     return next(e)
   }).catch(($, e, next) =>
-    e.tool.startsWith(`${TOOL_PREFIX}_`) ? { decision: 'deny' } : next(e),
+    e.tool.startsWith(`${TOOL_PREFIX}_`) && !isPermitHook(e, next.origin.plugin, prompts) ? { decision: 'deny' } : next(e),
   )
+
+  // The call runs, so it was decided: here, or at the other device (then nothing is open any more).
+  // Read from how its row is drawn: the event for it, `tool.run`, came with Claude Code 2.1.326, and
+  // a mod that names an event its Claude Code lacks is not loaded at all. Where no row is drawn (a
+  // subagent's call), the request ends with the call, below.
+  on('ui.render', { component: 'ToolUse' }, ($, e, next) => {
+    if (e.props.isRunning) void tellDecided($, e.props.tool_use_id)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+  on('ui.render', { component: 'ToolGroup' }, ($, e, next) => {
+    for (const call of e.props.calls) if (call.isRunning) void tellDecided($, call.tool_use_id)
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   // A subagent or a teammate reaches the client through this tab's server, under this tab's
   // address, so what its `wait` or marking `inbox` took was read for good, and the main
   // conversation, which the plugin delivers each item to, never got it (#282). Only the main
   // loop takes items; a subagent may look without taking, and its own `ask` still waits for
   // the result of the task it sent.
-  on('tool.call', ($, e, next) => {
-    if (e.agentId === undefined || !e.tool.startsWith(TOOL_PREFIX)) return next(e)
+  on('tool.call', async ($, e, next) => {
+    if (!e.tool.startsWith(TOOL_PREFIX)) {
+      try {
+        return await next(e)
+      } finally {
+        // Over, and perhaps without having run: refused here, or stopped (tellDecided).
+        void tellDecided($, (e as { tool_use_id?: string }).tool_use_id)
+      }
+    }
+    if (e.agentId === undefined) return next(e)
     const name = e.tool.slice(TOOL_PREFIX.length)
     const peek = (e as { peek?: unknown }).peek === true
     if (name === 'wait' || (name === 'inbox' && !peek)) return { deny: subagentTakes(name) }

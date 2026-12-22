@@ -15,8 +15,9 @@ import {
   type Roster,
   type RosterRef,
 } from "@worldinmotion/protocol";
+import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
+import { listDir, readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 
 /**
  * Inbound policy for a sender device (SPEC section 6a). `deliver-relayed` also delivers items the
@@ -212,6 +213,10 @@ export class MeshFiles {
   get ciRulesPath(): string {
     return join(this.dir, "ci-rules.json");
   }
+  /** Which device approves this one's tool calls, and which may ask it (approvals.ts). */
+  get approvalsPath(): string {
+    return join(this.dir, "approvals.json");
+  }
   /** The CI providers' token keys this device fetched itself, kept at most 24 hours. */
   get ciJwksPath(): string {
     return join(this.dir, "ci-jwks.json");
@@ -250,6 +255,8 @@ export class MeshFiles {
   }
 
   async createConfig(config: MeshConfig, genesis: Roster[]): Promise<void> {
+    // Rosters without a mesh.json are what a join that was cut short left: with these after them they would read as a gap.
+    if ((await readJson(this.configPath)) === undefined) await fs.rm(this.rostersDir, { recursive: true, force: true });
     for (const r of genesis) await this.saveRoster(r);
     await writeJson(this.configPath, config, this.env);
   }
@@ -399,6 +406,78 @@ export class RosterBook {
     this.forked = state;
     await this.files.saveForkEvidence(a, b);
     await this.files.updateConfig((c) => ({ ...c, fork: state }));
+  }
+}
+
+/**
+ * The roster of each mesh for the signer, which takes no other program's word for it: `mesh.json`
+ * and its pin are unsigned, so `RosterBook.open` alone would show the person whatever a program
+ * wrote there. Every roster this device keeps is checked against the one before it, from the first
+ * on, and the newest one found good is kept in memory: a later look goes on from there and never
+ * back or to another branch.
+ *
+ * The first is a mesh's own (it signs itself), or the one the invite named, from before this device
+ * was in the mesh; nothing here signs that one (SECURITY-MODEL section 7.11). A first roster that
+ * lists this device already is neither: the ones that would prove it were taken away. So is one with
+ * older rosters beside it: this device keeps every roster from its first on, however many came while
+ * it was offline, so a gap is no work of its own.
+ */
+export class VerifiedRosters {
+  private readonly files: (mesh: string) => MeshFiles;
+  private readonly device: string;
+  private readonly newest = new Map<string, Roster>();
+  /** The hash of each roster verified, by mesh and number. */
+  private readonly hashes = new Map<string, string>();
+  /** The last look at each mesh, which the next one waits for: a slower one would take the newest back. */
+  private readonly looks = new Map<string, Promise<unknown>>();
+
+  constructor(files: (mesh: string) => MeshFiles, device: string) {
+    this.files = files;
+    this.device = device;
+  }
+
+  /** The mesh's newest roster on disk, verified, and following from `since` where one is given; throws why it is not. */
+  current(mesh: string, since?: RosterRef): Promise<Roster> {
+    const look = (this.looks.get(mesh) ?? Promise.resolve()).then(() => this.look(mesh, since));
+    // One that failed holds up none after it.
+    this.looks.set(mesh, look.catch(() => undefined));
+    return look;
+  }
+
+  private async look(mesh: string, since: RosterRef | undefined): Promise<Roster> {
+    const files = this.files(mesh);
+    const { pin } = await files.loadConfig();
+    let at = this.newest.get(mesh) ?? (await this.first(files, pin.seq));
+    // Kept only once the newest is the one mesh.json names: a refused look teaches nothing.
+    const hashes = new Map([[`${mesh} ${at.seq}`, hash(at)]]);
+    for (let seq = at.seq + 1; seq <= pin.seq; seq++) {
+      const step = verifyNextRoster(at, await files.loadRoster(seq));
+      if (!step.ok) throw new Error(`roster ${seq}: ${step.reason}`);
+      at = step.value;
+      hashes.set(`${mesh} ${seq}`, hash(at));
+    }
+    if (at.mesh !== mesh || at.seq !== pin.seq || hash(at) !== pin.hash) throw new Error(`mesh.json names roster ${pin.seq}, which is not the newest one verified here`);
+    this.newest.set(mesh, at);
+    for (const [seq, h] of hashes) this.hashes.set(seq, h);
+    if (since !== undefined && this.hashes.get(`${mesh} ${since.seq}`) !== since.hash) throw new Error(`it does not follow from roster ${since.seq}, with which you made your choice`);
+    return at;
+  }
+
+  /** The earliest roster stored without a gap up to `seq`. */
+  private async first(files: MeshFiles, seq: number): Promise<Roster> {
+    let first: Roster | undefined;
+    for (let at = seq; at >= 1; at--) {
+      const r = await files.loadRoster(at);
+      if (r === undefined) break;
+      first = r;
+    }
+    if (first === undefined) throw new Error(`roster ${seq} is missing`);
+    const older = (await listDir(files.rostersDir)).some((name) => /^\d+\.json$/.test(name) && Number.parseInt(name, 10) < first!.seq);
+    if (older) throw new Error(`roster ${first.seq - 1} is missing`);
+    if (first.seq > 1 && !first.devices.some((d) => d.id === this.device)) return first;
+    const own = verifyGenesisRoster(first);
+    if (!own.ok) throw new Error(`roster ${first.seq}: ${own.reason}`);
+    return own.value;
   }
 }
 

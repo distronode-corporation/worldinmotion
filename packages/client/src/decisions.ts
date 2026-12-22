@@ -8,10 +8,11 @@
 // or dialog, and signed exactly those ids, each bound to a digest of the item it showed. A mark file
 // any process can write is refused. Without a signer nothing here is used (SECURITY-MODEL 7.2).
 
-import { b64u, canonBytes, isId22, isUlid, sha256, utf8 } from "@worldinmotion/protocol";
+import { b64u, canonBytes, isId22, isUlid, sha256, utf8, type PermitDecision, type PermitRequest } from "@worldinmotion/protocol";
 import { randomInt, sign as edSign, verify, type KeyObject } from "node:crypto";
 import { z } from "zod";
 import { agentEndpoint, type AgentEnv } from "./agentpath.ts";
+import type { ApprovalRecord, ApprovalRole } from "./approvals.ts";
 import { ed25519Public } from "./channel.ts";
 import { SetupError } from "./errors.ts";
 import { preview, type HeldItem } from "./held.ts";
@@ -207,12 +208,58 @@ export async function requestCiChange(o: { root: string; env: AgentEnv; signPub:
   return (await requestSigned(o, { ...req, ids: [] }, stop, CI_NEEDS_SIGNER))["rules"] as SignedRules;
 }
 
+/** How long the signer may take to answer what asks nobody. */
+const STANDING_WAIT_MS = 10_000;
+
+/** Who approves this device's tool calls, or whose it approves (approvals.ts): the device's name, which the signer looks up. */
+export type ApprovalRequest = { mesh: string; verdict: ApprovalRole; peer: string; code: string };
+
+/** A choice of approver or asker, signed once the person confirmed it in the signer. Refusals as requestDecision. */
+export async function requestApproval(o: { root: string; env: AgentEnv; signPub: Uint8Array }, req: ApprovalRequest, stop?: AbortSignal): Promise<ApprovalRecord> {
+  return (await requestSigned(o, { ...req, ids: [] }, stop, APPROVALS_NEED_SIGNER))["approval"] as ApprovalRecord;
+}
+
+/** What `requestStanding` gives. `uncounted`: choices that name nobody while the mesh's roster does not follow from theirs, and why. `failed`: when and why the last tool call could not be put to the person here. */
+export type Standing = { approver?: ApprovalRecord; askers: ApprovalRecord[]; uncounted?: { choice: ApprovalRecord; why: string }[]; failed?: { at: number; why: string }; passphrase: boolean };
+
+/** Who approves this device's tool calls and whose it may be asked to, as its signer counts them, and whether a yes here takes the passphrase. */
+export async function requestStanding(o: { root: string; env: AgentEnv; signPub: Uint8Array }, mesh: string): Promise<Standing> {
+  return (await atSigner(o, "approvals", { mesh }, STANDING_WAIT_MS, undefined, "the signer did not say")) as Standing;
+}
+
+/** Whether a yes to a tool call takes the passphrase here too, changed once the person typed it in the signer. */
+export async function requestPassphrase(o: { root: string; env: AgentEnv; signPub: Uint8Array }, req: { mesh: string; on: boolean; code: string }, stop?: AbortSignal): Promise<void> {
+  await atSigner(o, "decide", { mesh: req.mesh, verdict: req.on ? "passphrase-on" : "passphrase-off", ids: [], code: req.code }, DECIDE_WAIT_MS, stop, "this is changed only in the signer, with your passphrase");
+}
+
+/** The signed end of one choice (`off`, `remove`). */
+export async function requestWithdraw(o: { root: string; env: AgentEnv; signPub: Uint8Array }, choice: { mesh: string; role: ApprovalRole; id: string }): Promise<ApprovalRecord> {
+  return (await atSigner(o, "withdraw", choice, STANDING_WAIT_MS, undefined, "the signer did not sign it"))["approval"] as ApprovalRecord;
+}
+
+/**
+ * Puts another device's tool call to the person through this device's signer, for at most `ms`:
+ * the decision it signed, or undefined when they gave none. Refusals as requestDecision.
+ */
+export async function requestPermit(o: { root: string; env: AgentEnv; signPub: Uint8Array }, request: PermitRequest, ms: number, stop?: AbortSignal): Promise<PermitDecision | undefined> {
+  // A little longer than the request: the signer ends its own dialog when the time is up.
+  const answer = await atSigner(o, "permit", { request }, ms + 5_000, stop, "the signer did not take it");
+  return answer["decision"] as PermitDecision | undefined;
+}
+
 async function requestSigned(
   o: { root: string; env: AgentEnv; signPub: Uint8Array },
-  req: (DecideRequest | CiChangeRequest) & { ids: readonly string[]; pin?: true },
+  req: (DecideRequest | CiChangeRequest | ApprovalRequest) & { ids: readonly string[]; pin?: true },
   stop: AbortSignal | undefined,
   needs = NEEDS_SIGNER,
 ): Promise<Record<string, unknown>> {
+  const extra = "rule" in req ? { rule: req.rule } : "ruleId" in req ? { ruleId: req.ruleId } : "peer" in req && req.peer !== undefined ? { peer: req.peer } : {};
+  if (req.pin === true) Object.assign(extra, { pin: true });
+  return atSigner(o, "decide", { mesh: req.mesh, verdict: req.verdict, ids: [...req.ids], code: req.code, ...extra }, DECIDE_WAIT_MS, stop, needs);
+}
+
+/** One question to the signer on a connection of its own, ended when `stop` aborts. */
+async function atSigner(o: { root: string; env: AgentEnv; signPub: Uint8Array }, op: "decide" | "permit" | "approvals" | "withdraw", args: Record<string, unknown>, waitMs: number, stop: AbortSignal | undefined, needs: string): Promise<Record<string, unknown>> {
   const client = new SignerClient({ endpoint: () => agentEndpoint(o.root, o.env, false), expect: o.signPub });
   // Stopped (the asking process ends): the connection closes at once, and the signer, seeing its
   // asker gone, signs nothing even if the person then confirms.
@@ -223,11 +270,9 @@ async function requestSigned(
     // Connected and checked first, then the stop looked at again: one given while connecting sends no `decide`.
     await client.hello();
     stop?.throwIfAborted();
-    const extra = "rule" in req ? { rule: req.rule } : "ruleId" in req ? { ruleId: req.ruleId } : "peer" in req && req.peer !== undefined ? { peer: req.peer } : {};
-    if (req.pin === true) Object.assign(extra, { pin: true });
-    return await client.call("decide", { mesh: req.mesh, verdict: req.verdict, ids: [...req.ids], code: req.code, ...extra }, DECIDE_WAIT_MS);
+    return await client.call(op, args, waitMs);
   } catch (error) {
-    throw new SetupError(`${needs}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : (error as Error).message}`);
+    throw new SetupError(`${needs}: ${stop?.aborted === true ? "stopped before the signer answered; nothing was decided" : (error as Error).message}`, { cause: error });
   } finally {
     stop?.removeEventListener("abort", onStop);
     client.close();
@@ -269,6 +314,9 @@ export function decider(o: { root: string; env: AgentEnv; signPub: Uint8Array })
 
 /** The start of every refusal a change to the CI rules gets from the signer side. */
 export const CI_NEEDS_SIGNER = "this device's keys are in the signer, so a change to its CI rules needs the signer to confirm it with you";
+
+/** The start of every refusal a choice of approver or asker gets from the signer side. */
+export const APPROVALS_NEED_SIGNER = "who may approve is signed by this device's signer, once you confirm it there";
 
 /** The start of every refusal a decision gets from the signer side. */
 export const NEEDS_SIGNER = "this device's keys are in the signer, so a decision on held messages needs the signer to confirm it with you";

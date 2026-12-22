@@ -15,9 +15,10 @@ import { spawnDetached, wimCommand } from "../src/agentcli.ts";
 import { agentRoute, signerRenamed } from "../src/workercli.ts";
 import { GUI_AGAIN, GUI_ASK, keyringAccount, NO_KEYRING, type Programs, type RunResult } from "../src/autostart.ts";
 import { processIo, type Proc } from "../src/io.ts";
-import { handHello, keysOf, makeMesh, newDevice, RELAY, RelayHarness, run, said, scratch, term, until, type Term } from "./helpers.ts";
+import { FS, handHello, keysOf, makeMesh, newDevice, RELAY, RelayHarness, run, said, scratch, term, until, type Term } from "./helpers.ts";
 import type { Channel } from "../src/channel.ts";
-import type { DeviceKeys } from "@worldinmotion/protocol";
+import { rosterRef, type DeviceKeys } from "@worldinmotion/protocol";
+import { MeshFiles } from "../src/mesh.ts";
 import type { CliIO } from "../src/cli.ts";
 
 const PASS = "pass phrase";
@@ -287,6 +288,22 @@ describe("wim agent", () => {
     }
   });
 
+  it("reads the roster when it starts, so one put back or changed later is not taken for the newest", async () => {
+    const mine = new RelayHarness();
+    const { mesh, devices } = await makeMesh(mine, ["one", "two", "three"]);
+    const d = devices[0]!;
+    await run(at(d.root, {}, {}, PASS), "signer", "encrypt", "--passphrase-stdin");
+    await foreground(d.root);
+    const files = new MeshFiles(d.home.meshDir(mesh), FS);
+    const older = (await files.loadRoster((await files.loadConfig()).pin.seq - 1))!;
+    await files.updateConfig((c) => ({ ...c, pin: rosterRef(older) }));
+    // Not connected, or the relay would bring the newest roster back first.
+    const t = at(d.root, {});
+    expect(await run(t, "approvals", "accept", "two")).toBe(1);
+    expect(said(t)).toContain(`this computer's copy of the mesh's roster cannot be trusted (mesh.json names roster ${older.seq}, which is not the newest one verified here): nothing was signed`);
+    // Three devices join a mesh with real keys first: all of it processor time, with no wait to miss.
+  }, 30_000);
+
   it("two signers starting at once: one binds, the other says one is running", async () => {
     const d = await newDevice("race");
     await run(at(d.root, {}, {}, PASS), "signer", "encrypt", "--passphrase-stdin");
@@ -404,7 +421,8 @@ describe("wim agent", () => {
     fg.stop.abort();
     expect(await done).toBe(0);
     expect(said(fg)).toContain("Signer stopped.");
-  });
+    // Two derivations at the full cost take most of a second of processor time on an idle machine.
+  }, 30_000);
 
   it("a foreground signer told to stop while it was starting stops once it has started", async () => {
     const d = await newDevice("early");
@@ -536,6 +554,11 @@ describe("processIo for wim agent", () => {
     expect(await answer).toBe("hunter2 hunter2");
     expect(err).toBe("Passphrase: \n");
     expect(await io.startAgent!("x")).toBe("ready signer serve");
+    // Its errors go to the log it is given, for one that has no terminal to say them in.
+    const log = join(await scratch("detached"), "approvals.log");
+    expect(await io.startApprovals!("-m1", log)).toBe("ready approvals serve --mesh=-m1");
+    await expect(spawnDetached([process.execPath, "-e", 'console.error("no mesh"); process.exitCode = 1'], "", undefined, log)).rejects.toThrow(`it exited before it was ready (code 1): ${log} says why`);
+    expect(await fs.readFile(log, "utf8")).toBe("no mesh\n");
     expect(asked[0]).toBe(process.execPath);
   });
 });

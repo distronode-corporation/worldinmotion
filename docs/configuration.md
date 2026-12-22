@@ -110,7 +110,7 @@ after a change.
 | `meshes/<mesh>/forgotten.json` | the sessions you forgot on this device; change it with `wim peers forget` and `unforget` ([Forgetting sessions and devices](forget.md)) |
 | `agent/config.json` | `require_signer`: refuse a plaintext key file, as `WIM_REQUIRE_SIGNER=1` does |
 
-Never edit `device.json` (the keys), the rosters or anything under `sessions/` by hand: the
+Never edit `device.json` (the keys), the rosters, `approvals.json` (each line in it is signed) or anything under `sessions/` by hand: the
 commands and the VS Code extension change them for you.
 
 ## Config files of the peers

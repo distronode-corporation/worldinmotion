@@ -103,6 +103,16 @@ wim held approve|refuse --from <session@device | device> | --all
 wim held clear --all | --device <device id | name>
 ```
 
+### `wim approvals`
+
+```text
+wim approvals use <device> | wim approvals off (where Claude Code asks)
+wim approvals accept <device> | wim approvals remove <device> | wim approvals serve (where you answer)
+wim approvals passphrase on | wim approvals passphrase off (whether Approve once also asks for your passphrase)
+wim approvals autostart enable | wim approvals autostart disable | wim approvals autostart status
+wim approvals status
+```
+
 ### `wim history`
 
 ```text

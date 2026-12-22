@@ -8,6 +8,7 @@
 // agent`) for an encrypted one.
 
 import { createPrekey, deviceIdFromSignPub, localKeyring, openBox, type DeviceKeys, type Keyring, type Opened, type OpenRequest, type Prekey } from "@worldinmotion/protocol";
+import type { ApprovalRecord } from "./approvals.ts";
 
 /**
  * One of this device's prekeys as `prekeys.json` keeps it: with its secret in the clear (made by a
@@ -24,6 +25,8 @@ export interface DeviceKeyring extends Keyring {
   openPrekey(entry: PrekeyEntry, req: OpenRequest): Promise<Opened>;
   /** The entry as this keyring stores it: a signer seals a secret in the clear; a local keyring keeps it. */
   adopt(entry: PrekeyEntry): Promise<PrekeyEntry>;
+  /** The signed choice of the device that answers this one's permission prompts in `mesh`, as the signer counts it; none without a signer. */
+  approver(mesh: string): Promise<ApprovalRecord | undefined>;
   /** Lets go of what the keyring holds open (a signer's connection); it reconnects if used again. */
   close(): void;
 }
@@ -67,6 +70,8 @@ export function localDeviceKeyring(keys: DeviceKeys): DeviceKeyring {
       return openWithClearPrekey(entry, req);
     },
     adopt: async (entry) => entry,
+    // Without the signer any program of the user's could name one.
+    approver: async () => undefined,
     // Nothing is held open: the keys are in this process.
     close: () => undefined,
   };

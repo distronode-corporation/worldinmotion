@@ -6,7 +6,7 @@ import { createGenesisRoster, generateDeviceKeys, hash, makeDeviceRecord, nextRo
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addersOf, DEFAULT_BREAKER, MeshFiles, parseMeshConfig, RosterBook, type MeshConfig } from "../src/mesh.ts";
+import { addersOf, DEFAULT_BREAKER, MeshFiles, parseMeshConfig, RosterBook, VerifiedRosters, type MeshConfig } from "../src/mesh.ts";
 import { FS, RELAY, scratch, rosterSeqs } from "./helpers.ts";
 
 const T = 1_760_000_000_000;
@@ -271,6 +271,137 @@ describe("RosterBook", () => {
     const book = await RosterBook.open(f);
     const rival = nextRoster(rosters[0]!, { add: [makeDeviceRecord("rival", generateDeviceKeys(), "member", T)] }, { keys: admin }, T + 9);
     expect(await book.accept([rival])).toEqual({ ok: false, reason: "roster_mismatch" });
+  });
+});
+
+describe("VerifiedRosters", () => {
+  const ME = "S".repeat(22);
+  const kept = async (rosters: Roster[], pin = rosters.at(-1)!) => {
+    const f = await files();
+    await f.createConfig(config(pin), rosters);
+    return f;
+  };
+
+  it("checks every roster kept against the one before it, from the mesh's own or the invite's on", async () => {
+    const { rosters } = chain(4);
+    const mesh = rosters[0]!.mesh;
+    const f = await kept(rosters.slice(0, 3));
+    const v = new VerifiedRosters(() => f, ME);
+    expect(await v.current(mesh)).toEqual(rosters[2]);
+    // It goes on from what it verified: the older ones are not needed again.
+    await fs.rm(join(f.rostersDir, "1.json"));
+    await f.saveRoster(rosters[3]!);
+    await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[3]!) }));
+    expect(await v.current(mesh)).toEqual(rosters[3]);
+    // Never back to an older one, and never another mesh's.
+    await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[2]!) }));
+    await expect(v.current(mesh)).rejects.toThrow("mesh.json names roster 3, which is not the newest one verified here");
+    await expect(new VerifiedRosters(() => f, ME).current("another")).rejects.toThrow("which is not the newest one verified here");
+    // A device that joined keeps them from its invite's on, which it is not in yet.
+    const joined = await kept(rosters.slice(1));
+    expect(await new VerifiedRosters(() => joined, rosters[2]!.devices.at(-1)!.id).current(mesh)).toEqual(rosters[3]);
+  });
+
+  it("refuses a roster nobody of the mesh signed, a missing one, and a first one that hides where it came from", async () => {
+    const { rosters } = chain(3);
+    const mesh = rosters[0]!.mesh;
+    const swapped = (r: Roster): Roster => ({ ...r, devices: r.devices.map((d) => ({ ...d, name: d.name === "d2" ? "d3" : d.name === "d3" ? "d2" : d.name })) });
+    const forged = swapped(rosters[2]!);
+    const me = rosters[1]!.devices.at(-1)!.id;
+    const why = async (f: MeshFiles, id = me) => new VerifiedRosters(() => f, id).current(mesh).then(() => "taken", (e: Error) => e.message);
+    expect(await why(await kept([rosters[0]!, rosters[1]!, forged]))).toBe("roster 3: roster_bad_signature");
+    // Taking away what would show it proves nothing better: a first roster this device is in is no invite's.
+    expect(await why(await kept([forged]))).toBe("roster 3: genesis_not_first");
+    expect(await why(await kept([swapped(rosters[1]!)]))).toBe("roster 2: genesis_not_first");
+    expect(await why(await kept([{ ...rosters[0]!, at: 1 }]))).toBe("roster 1: roster_bad_signature");
+    expect(await why(await kept([rosters[0]!, rosters[1]!], rosters[2]!))).toBe("roster 3 is missing");
+  });
+
+  it("takes no gap in the rosters it keeps, which no change made while the device was offline leaves", async () => {
+    const { rosters } = chain(7);
+    const mesh = rosters[0]!.mesh;
+    const joined = rosters[2]!.devices.at(-1)!.id;
+    const newest = async (f: MeshFiles) => new VerifiedRosters(() => f, joined).current(mesh).then((r) => r.seq, (e: Error) => e.message);
+    const f = await kept(rosters.slice(1, 3));
+    expect(await newest(f)).toBe(3);
+    // Offline through four changes: the relay's page brings each of them, and all are kept.
+    const book = await RosterBook.open(f);
+    expect(await book.accept(rosters.slice(2))).toEqual({ ok: true, advanced: true });
+    expect(await newest(f)).toBe(7);
+    // One taken out leaves older ones beside a first that proves nothing.
+    await fs.rm(join(f.rostersDir, "4.json"));
+    expect(await newest(f)).toBe("roster 4 is missing");
+    expect(await newest(await kept([rosters[0]!, rosters[2]!]))).toBe("roster 2 is missing");
+    // A join that was cut short left some and no mesh.json: joining again starts clean, and anything else beside them is no roster.
+    const again = await files();
+    await again.saveRoster(rosters[0]!);
+    await again.createConfig(config(rosters[3]!), rosters.slice(1, 4));
+    await fs.writeFile(join(again.rostersDir, "fork-1.json"), "{}");
+    expect(await newest(again)).toBe(4);
+    // The rosters of a mesh this device is in are left alone.
+    await again.createConfig(config(rosters[3]!), [rosters[3]!]);
+    expect(await newest(again)).toBe(4);
+  });
+
+  it("takes only a roster that follows from the one a choice was made with", async () => {
+    const { rosters } = chain(4);
+    const mesh = rosters[0]!.mesh;
+    const f = await kept(rosters);
+    const v = new VerifiedRosters(() => f, ME);
+    for (const r of rosters) expect(await v.current(mesh, rosterRef(r))).toEqual(rosters[3]);
+    for (const since of [{ seq: 2, hash: hash(rosters[2]!) }, { seq: 9, hash: hash(rosters[3]!) }]) {
+      await expect(v.current(mesh, since)).rejects.toThrow(`it does not follow from roster ${since.seq}, with which you made your choice`);
+    }
+    // Older ones put back from before the choice, seen by a new signer.
+    const back = await kept(rosters.slice(0, 2));
+    await expect(new VerifiedRosters(() => back, ME).current(mesh, rosterRef(rosters[2]!))).rejects.toThrow("it does not follow from roster 3");
+  });
+
+  it("learns nothing from rosters it then refuses", async () => {
+    const { rosters } = chain(4);
+    const mesh = rosters[0]!.mesh;
+    const f = await kept(rosters.slice(0, 2));
+    const v = new VerifiedRosters(() => f, ME);
+    expect(await v.current(mesh)).toEqual(rosters[1]);
+    // Both are signed, and mesh.json names another roster than the last of them.
+    await f.saveRoster(rosters[2]!);
+    await f.updateConfig((c) => ({ ...c, pin: { seq: 3, hash: hash(rosters[3]!) } }));
+    await expect(v.current(mesh)).rejects.toThrow("mesh.json names roster 3");
+    await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[1]!) }));
+    await expect(v.current(mesh, rosterRef(rosters[2]!))).rejects.toThrow("it does not follow from roster 3");
+  });
+
+  it("takes one look at a mesh at a time, so a slower one never takes it back, and one that fails holds up none", async () => {
+    const { rosters } = chain(4);
+    const mesh = rosters[0]!.mesh;
+    const f = await kept(rosters.slice(0, 2));
+    // `looks` counts those that began; the first is held up in its first read of a roster.
+    let looks = 0;
+    let entered!: () => void;
+    let release!: () => void;
+    const inside = new Promise<void>((r) => (entered = r));
+    const held = new Promise<void>((r) => (release = r));
+    const load = f.loadRoster.bind(f);
+    f.loadRoster = async (seq) => (entered(), await held, load(seq));
+    const v = new VerifiedRosters(() => (looks++, f), ME);
+    const first = v.current(mesh);
+    await inside;
+    // It read roster 2 as the newest; the second would find two more.
+    for (const r of rosters.slice(2)) await f.saveRoster(r);
+    await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[3]!) }));
+    const second = v.current(mesh);
+    // Past every callback that is due: a look that did not wait for the first would have begun.
+    await new Promise((r) => setImmediate(r));
+    expect(looks).toBe(1);
+    release();
+    expect([(await first).seq, (await second).seq]).toEqual([2, 4]);
+    // Not back to the one the slower look found.
+    await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[1]!) }));
+    const [failed, again] = [v.current(mesh), v.current(mesh)];
+    await expect(failed).rejects.toThrow("mesh.json names roster 2, which is not the newest one verified here");
+    await expect(again).rejects.toThrow("mesh.json names roster 2");
+    await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[3]!) }));
+    expect(await v.current(mesh)).toEqual(rosters[3]);
   });
 });
 

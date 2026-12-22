@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, mock, test } from 'claude-code/testing'
+import { isPermitHook } from '../hooks/permit'
+import { register } from '../hooks/register'
 import type { FsEntry, McpToolResult, On } from 'claude-code'
 
 const SERVER = 'plugin:worldinmotion:worldinmotion'
@@ -712,6 +714,217 @@ test('tool.check never allows the plugin its own calls: it leaves them to the en
 
   const other = await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_plugin_03' })
   expect(other.decision).toBe('ask')
+})
+
+test('only the engine may ask for a remote approval: the same call from anything else is refused', async ($, on) => {
+  on('tool.check', () => ({ decision: 'ask' }))
+  const input = { op: 'permit', args: { tool: 'Bash', input: '{}', cwd: '/work' } }
+  // No tool use id, as the PermissionRequest hook's own call, but not from that hook.
+  expect((await $.tool.check({ tool: `${TOOL}_internal`, input })).decision).toBe('deny')
+  expect((await $.tool.check({ tool: `${TOOL}_internal`, input, tool_use_id: 'toolu_01abc' })).decision).toBe('deny')
+})
+
+test('a hook asks for a remote approval only of the very call the person is asked about now', async () => {
+  const input = JSON.stringify({ command: 'ls "$&"', timeout: 5, nested: [{ b: 1, a: null }] })
+  const asked = [{ tool: 'Edit', input: '{}', cwd: '/work' }, { tool: 'Bash', input, cwd: '/work' }]
+  const hook = (over: Record<string, unknown> = {}, args: Record<string, unknown> = {}) => ({
+    tool: `${TOOL}_internal`,
+    input: { op: 'permit', args: { tool: 'Bash', input, cwd: '/work', ...args } } as unknown,
+    ...over,
+  })
+  const ORIGIN = 'hook:PermissionRequest'
+  expect(isPermitHook(hook(), ORIGIN, asked)).toBe(true)
+  // The same call with its keys in another order.
+  expect(isPermitHook(hook({}, { input: JSON.stringify({ nested: [{ a: null, b: 1 }], timeout: 5, command: 'ls "$&"' }) }), ORIGIN, asked)).toBe(true)
+  // Another plugin's hook has the same origin, but not a call of its own making.
+  for (const args of [{ input: '{"command":"ls"}' }, { tool: 'Write' }, { input: 'not json' }, { input: 7 }, { tool: 'Edit' }, { cwd: '/work/other' }, { cwd: '/work/' }, { cwd: undefined }]) expect(isPermitHook(hook({}, args), ORIGIN, asked)).toBe(false)
+  expect(isPermitHook(hook(), ORIGIN, [])).toBe(false)
+  // Anything but that hook: the model, a plugin's own call, another op, another tool.
+  for (const origin of ['engine', 'worldinmotion', 'hook:PreToolUse', '']) expect(isPermitHook(hook(), origin, asked)).toBe(false)
+  expect(isPermitHook(hook({ tool_use_id: 'toolu_01a' }), ORIGIN, asked)).toBe(false)
+  for (const over of [{ op: 'permit-done', args: { tool: 'Bash', input } }, { op: 'permit' }, undefined]) expect(isPermitHook(hook({ input: over }), ORIGIN, asked)).toBe(false)
+  expect(isPermitHook(hook({ tool: `${TOOL}send` }), ORIGIN, asked)).toBe(false)
+})
+
+/**
+ * The mod's own hooks, called with an origin of the test's choosing: the kit raises every event as
+ * the engine, and has no way to be another plugin or a hook in hooks.json.
+ */
+function hooksOf() {
+  type Hook = ($: unknown, e: unknown, next: unknown) => Promise<{ decision?: string }>
+  const hooks = new Map<string, { hook: Hook; failed?: Hook }>()
+  const on = (name: string, ...rest: unknown[]) => {
+    const one: { hook: Hook; failed?: Hook } = { hook: rest.at(-1) as Hook }
+    // The permission mode is one of several hooks that take a filter; those are not asked for here.
+    if (rest.length === 1) hooks.set(name, one)
+    return { catch: (failed: Hook) => void (one.failed = failed) }
+  }
+  register(on as unknown as On, undefined as never)
+  let told = 0
+  const mcp = { connect: async () => ({ isConnected: true, server: 'wim' }), call: async () => (told++, json({ ok: true })) }
+  const $ = { plugin: { name: 'worldinmotion' }, mcp, state: { get: async () => ({ value: undefined, version: 0 }) } }
+  const as = (plugin: string, run: (e: unknown) => unknown) => Object.assign(async (e: unknown) => run(e), { origin: { plugin } })
+  const permit = (args: Record<string, unknown>) => ({ tool: `${TOOL}_internal`, input: { op: 'permit', args } })
+  return {
+    told: () => told,
+    /** A call the person is asked about, with `end` in place of the tool, and all it sets off: nothing here waits for a timer. */
+    call: async (id: string, end: () => Promise<unknown>) => {
+      await hooks.get('tool.check')!.hook($, { tool: 'Bash', input: {}, tool_use_id: id }, as('engine', () => ({ decision: 'ask' })))
+      return hooks.get('tool.call')!.hook($, { tool: 'Bash', tool_use_id: id }, as('engine', end)).finally(async () => {
+        for (let i = 0; i < 50; i++) await undefined
+      })
+    },
+    /** The prompt's event, with `during` in place of the hooks and the prompt beneath it. */
+    prompt: (e: Record<string, unknown>, during: () => unknown, plugin = 'engine') => hooks.get('classic.PermissionRequest')!.hook($, e, as(plugin, during)),
+    /** What the check of a PermissionRequest hook's `permit` call says; `failed`: by the hook that stands in when it throws. */
+    check: async (args: Record<string, unknown>, how: 'hook' | 'failed' = 'hook') =>
+      (await hooks.get('tool.check')![how]!($, permit(args), as('hook:PermissionRequest', () => ({ decision: 'ask' })))).decision,
+  }
+}
+
+const PROMPT = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'ls', timeout: 5 }, cwd: '/work' }
+const PROMPTED = { tool: 'Bash', input: '{"timeout":5,"command":"ls"}', cwd: '/work' }
+
+test('a remote approval is asked for only while its prompt is open, also when the prompt fails', async () => {
+  const mod = hooksOf()
+  for (const how of ['hook', 'failed'] as const) {
+    expect(await mod.check(PROMPTED, how)).toBe('deny')
+    const answer = await mod.prompt(PROMPT, async () => {
+      expect(await mod.check(PROMPTED, how)).toBe('ask')
+      // A second prompt for the same call: the first stays open when it ends.
+      await mod.prompt(PROMPT, () => ({}))
+      expect(await mod.check(PROMPTED, how)).toBe('ask')
+      for (const other of [{ cwd: '/work/sub' }, { cwd: '/' }, { tool: 'PowerShell' }, { input: '{"command":"ls"}' }, { input: '{"timeout":5,"command":"ls -a"}' }]) {
+        expect(await mod.check({ ...PROMPTED, ...other }, how), JSON.stringify(other)).toBe('deny')
+      }
+      return { decision: 'theirs' }
+    })
+    // What is beneath decides; the mod only looks on.
+    expect(answer).toEqual({ decision: 'theirs' })
+    expect(await mod.check(PROMPTED, how)).toBe('deny')
+    let failure = ''
+    await mod.prompt(PROMPT, async () => {
+      expect(await mod.check(PROMPTED, how)).toBe('ask')
+      throw new Error('gone')
+    }).catch(error => (failure = String(error)))
+    expect(failure).toBe('Error: gone')
+    expect(await mod.check(PROMPTED, how)).toBe('deny')
+  }
+})
+
+test('a call whose tool ends in an error is reported once too', async () => {
+  const { call, told } = hooksOf()
+  for (const [n, end] of [async () => ({ result: 'ok' }), () => Promise.reject(new Error('stopped'))].entries()) {
+    let failure = ''
+    await call('toolu_03' + n, end).catch(error => (failure = String(error)))
+    expect(failure).toBe(n === 0 ? '' : 'Error: stopped')
+    expect(told()).toBe(n + 1)
+  }
+})
+
+test('a prompt that another plugin raises opens nothing to ask about', async () => {
+  const mod = hooksOf()
+  for (const plugin of ['other', 'worldinmotion', 'hook:PermissionRequest', '']) {
+    let isReached = false
+    await mod.prompt(PROMPT, async () => {
+      isReached = true
+      expect(await mod.check(PROMPTED), plugin).toBe('deny')
+    }, plugin)
+    expect(isReached).toBe(true)
+  }
+})
+
+test('this Claude Code knows the event the remote approvals wait for', async ($, on) => {
+  on('classic.PermissionRequest', () => ({ systemMessage: 'theirs' }) as never)
+  expect(await $.classic.PermissionRequest(PROMPT as never)).toEqual({ systemMessage: 'theirs' } as never)
+})
+
+test('a call the person was asked about is reported once when it runs or ends, so the request at their other device closes', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, { tools: { '_permit-done': () => json({ ok: true }) } })
+  let decision: 'ask' | 'allow' = 'ask'
+  on('tool.check', () => ({ decision }))
+  on('ui.render', () => ({ type: 'Text', props: {} }) as never)
+  let whileItRuns = async () => undefined as void
+  on('tool.call', { tool: 'Bash' }, async () => {
+    await whileItRuns()
+    return { result: 'ok' } as never
+  })
+  await $.session.start(START)
+  const done = () => w.calls.filter(c => c.tool === '_permit-done').map(c => c.args)
+  const input = { command: 'ls' }
+
+  // Allowed by a rule: nobody was asked, so nothing is told.
+  decision = 'allow'
+  await $.tool.check({ tool: 'Bash', input, tool_use_id: 'toolu_01a' })
+  await $.tool.call({ tool: 'Bash', ...input, tool_use_id: 'toolu_01a' } as never)
+  expect(done()).toEqual([])
+
+  decision = 'ask'
+  await $.tool.check({ tool: 'Bash', input, tool_use_id: 'toolu_01b' })
+  await $.tool.call({ tool: 'Bash', ...input, tool_use_id: 'toolu_01b' } as never)
+  await clock.advance(1)
+  const told = { tool: 'Bash', input: JSON.stringify(input), token: TOKEN }
+  expect(done()).toEqual([told])
+
+  // Told when its row is drawn as running, alone or in a group, before the call ends; only once.
+  const draw = (component: string, props: object) => $.ui.render({ surface: 'terminal', component, requestId: 'r', props } as never)
+  for (const [n, id] of ['toolu_01c', 'toolu_01d'].entries()) {
+    whileItRuns = async () => {
+      for (const isRunning of [false, true, true]) {
+        if (n === 0) await draw('ToolUse', { tool_use_id: id, tool: 'Bash', input, isRunning })
+        else await draw('ToolGroup', { calls: [{ tool_use_id: 'toolu_other', tool: 'Read', input: {}, isRunning: true }, { tool_use_id: id, tool: 'Bash', input, isRunning }] })
+        await clock.advance(1)
+        expect(done(), `${id} ${isRunning}`).toHaveLength(1 + n + (isRunning ? 1 : 0))
+      }
+    }
+    await $.tool.check({ tool: 'Bash', input, tool_use_id: id })
+    await $.tool.call({ tool: 'Bash', ...input, tool_use_id: id } as never)
+    await clock.advance(1)
+    expect(done()).toHaveLength(2 + n)
+  }
+})
+
+test('a call that waits for its person keeps the question at their other device open, however often its row is drawn', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, { tools: { '_permit-done': () => json({ ok: true }) } })
+  on('tool.check', () => ({ decision: 'ask' }))
+  on('ui.render', () => ({ type: 'Text', props: {} }) as never)
+  // The hook waits for the other device's answer all that time.
+  let answer: (verdict: object) => void = () => undefined
+  on('classic.PermissionRequest', () => new Promise(r => (answer = r)) as never)
+  await $.session.start(START)
+  const done = () => w.calls.filter(c => c.tool === '_permit-done').length
+  const draw = (component: string, props: object) => $.ui.render({ surface: 'terminal', component, requestId: 'r', props } as never)
+  // As Claude Code 2.1.321 and 2.1.355 draw it while the prompt is open: not running, alone or beside calls that run.
+  for (const [n, component] of ['ToolUse', 'ToolGroup'].entries()) {
+    const id = `toolu_02${n}`
+    const row = { tool_use_id: id, tool: 'Bash', input: PROMPT.tool_input }
+    const props = (isRunning: boolean) => (component === 'ToolUse' ? { ...row, isRunning } : { calls: [{ tool_use_id: 'toolu_02z', tool: 'Read', input: {}, isRunning: true }, { ...row, isRunning }] })
+    await $.tool.check({ tool: 'Bash', input: PROMPT.tool_input, tool_use_id: id })
+    const prompt = $.classic.PermissionRequest(PROMPT as never)
+    for (let s = 0; s < 30; s++) {
+      await draw(component, props(false))
+      await clock.advance(1000)
+    }
+    expect(done(), component).toBe(n)
+    answer({})
+    await prompt
+    expect(done(), component).toBe(n)
+    await draw(component, props(true))
+    await clock.advance(1)
+    expect(done(), component).toBe(n + 1)
+  }
+})
+
+test('the mod names only events that the oldest Claude Code it supports has', () => {
+  // Claude Code does not load a mod at all that names an event it lacks. Before adding one here, run
+  // this suite with that release (README, 2.1.321): `tool.run`, for one, came with 2.1.326.
+  const known = ['classic.PermissionRequest', 'command.run', 'session.send', 'session.start', 'state.set', 'tool.call', 'tool.check', 'tool.describe', 'turn.complete', 'turn.start', 'turn.step', 'ui.render']
+  const named = new Set<string>()
+  const on = (name: string) => (named.add(name), { catch: () => undefined })
+  register(on as unknown as On, undefined as never)
+  expect([...named].sort()).toEqual(known)
 })
 
 test('while idle, new items are submitted in order and the cursor moves', async ($, on) => {

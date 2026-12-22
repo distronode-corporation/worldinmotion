@@ -471,7 +471,8 @@ What it does not stop:
   key or a plaintext), and rate limits key operations to 100 a second with a burst of 1000, which
   slows a bulk misuse and does not prevent one. It may also ask for a decision on held messages
   (`decide`), which the signer signs only after the person's yes in its own terminal or dialog
-  (section 7.2). Where it can read the signer's memory (below: on Windows by default) it can take
+  (section 7.2), and put another device's tool call to the person (`permit`, section 7.11), signed
+  the same way. Where it can read the signer's memory (below: on Windows by default) it can take
   the device key and sign such a decision itself, so on Windows a signed decision stops an agent
   that asks out of habit or because a peer asked, not one that means harm.
 - **Signatures made while unlocked.** What the signer signed stays valid after a lock or a stop: a
@@ -2221,6 +2222,212 @@ checked). A broken or blocked
 phone path fails silently to the person (a call that never rings); the health ping and
 `wim night-watch status` are how that is noticed.
 
+### 7.11 Remote approvals (`wim approvals`)
+
+A person who runs Claude Code on several computers, perhaps under several accounts, may have its
+permission prompts put to one of their other devices too: the *approver*. The prompt opens there by
+itself, shows the whole tool call, and takes "Approve once" or "Reject". The prompt on the asking
+device stays open, and the first answer counts; for a background agent's call Claude Code shows that
+prompt only once the request has ended. It is off until the person sets it up on both
+devices, and it covers Claude Code only. The wire format is SPEC section 12, `permit`.
+
+**What stays true.** A message never answers a permission prompt (section 7.1). What answers one
+here is not a message: it is a decision a person made in their signer and the signer's device key
+signed. No agent tool sends or shows a request, none is put in an inbox, a history or a prompt, and
+no text a peer writes becomes part of a decision. A program that runs as the user on either device
+can do more with a client of its own, but not sign: on the approver it can read the requests and send
+`ask` or `closed` as that device, so it can withhold an answer or show a made-up question. Only the
+signer makes a yes or a no.
+
+**Property 1: nothing but the person's signed yes is a yes.** The asking client answers Claude Code
+"allow" in one place only (`permitVerdict` in the protocol package, called from `permitask.ts`),
+after every check below passed. Every other end gives Claude Code no answer: the request ran out,
+the approver is off, asleep, unreachable or runs an older client, its signer is locked or stopped,
+the person closed the dialog or chose "Not now", the relay dropped a frame, the asking client was
+killed, or anything failed. With no answer Claude Code does what it does without this feature: at an
+interactive session its own prompt stays open, and a session nobody sits at (`claude -p`) refuses
+the call.
+
+**Property 2: a yes fits only the exact call shown, once.** The decision is signed over the SHA-256
+digest of the whole request: the mesh, a fresh one-time id, the asking device, its session (name and
+id), the approving device, the tool, the complete input, the working directory and the expiry. The
+signer computes that digest from the request it showed; the asking client computes it again from the
+call it holds in memory. One changed byte, another tool, session, device or directory, a later
+expiry or another request's id is a different digest, and the answer is dropped. An id is taken out
+of memory when its request ends, whatever ended it, so a replayed, duplicate or late answer finds
+nothing. The same command asked twice is two requests. A request lasts 30 minutes, and the protocol
+allows an hour at most; the asking device's clock decides.
+
+**Who may answer, and who may ask.** Two choices, one on each device, each made by the person at
+their own terminal (`requirePerson`) and confirmed in that device's signer against a six-digit code:
+
+- `wim approvals use <device>`, on the asking device, names the one approver.
+- `wim approvals accept <device>`, on the approver, names a device that may ask there.
+
+Neither follows from joining the mesh or from the inbound policy: a device set to `deliver` may
+neither ask nor answer, and an approver need not be trusted with anything else. Only a policy of
+`refuse` is honoured here too, since it drops everything from that device. Each choice is a record
+in the mesh's `approvals.json`, signed by the device's own key (label `wim-agent/2 approvals`) over
+the other device's id and name, so a line another process writes counts for nothing. `off` and
+`remove` sign a record too, which says the choice ended (`on: false`), and the newest record about a
+device counts. The signer, which says who counts on both devices, keeps the newest record it has seen
+and takes no older one, so putting back a copy of the file does not undo `off` or `remove` (what that
+does not cover is below). Both devices need the
+signer: without one, any process of the user could answer or ask in the person's name. A request
+counts only under the very choice it was made with. The signer is asked again when an answer arrives,
+so `wim approvals off` also voids the requests that are open, and so does choosing a device again, the
+same one included. An asking session that sees the file change asks its signer too, and closes them
+within seconds if that signer answers. While it is locked or stopped they stay open at the approver, at
+most until their time runs out; a yes to one still counts for nothing.
+
+**What the approver's signer does.** `wim approvals serve`, a session of its own, receives requests
+and hands each to the signer; it decides nothing. A device that is not accepted gets no further than
+that session: its request is closed unread, with one line in the log for each such device. No more
+than 60 requests a minute and 16 at once are looked at from any one device, and the rest are dropped.
+The signer checks acceptance again, before any pattern reads the call: it checks for itself that the
+request is for this device, that the asking device is accepted, still in the roster and called there what the
+person accepted it as, that it is in time and was not asked before, and that the rules below allow the
+call. It then shows the call, and once the person answered looks again whether the device is still
+accepted before it signs. It shows one request at a time, in the order they came, at most 8 waiting
+per asking device and 32 in all. A request its asker closed, because it was answered there,
+disappears. An answer that comes within a second and a half of the dialog being started (it takes up
+to about half a second to open) was meant for the one before it, and is asked for again.
+
+One asking device opens at most 30 questions a minute; more stay at its own prompt. After two in a row
+that the person put off ("Not now", closed, or left until it ran out), that device's next question
+waits 10 seconds, doubling to 5 minutes, without holding up another device's. A yes or a "Reject" is
+an answer: it counts towards the 30 and ends the pause. A decision the person asks for themselves (a
+held message, `wim approvals accept`) waits only for the question that is open, then goes before every
+other. It opens 3 seconds after a tool call's dialog closed at the soonest, so that a click or a
+passphrase still meant for the call does not land in it. Two dialogs are never open at once.
+
+The signer asks for its passphrase when it is started or unlocked, as before. After that each call
+takes one click, unless the person set `wim approvals passphrase on`: then "Approve once" also asks
+for the passphrase, every time.
+
+- The signer asks, right after it showed the whole call, and tries what was typed on its key file
+  each time; neither an earlier try nor the unlock counts. The program that carries requests and the
+  asking device have no part in it, and the signature covers the call that was shown. "Reject" and
+  "Not now" never need it.
+- A wrong or empty passphrase, or none, approves nothing: the call is shown again. After a wrong one
+  the next is taken after 2 seconds, doubling to 5 minutes, for every call and for the setting.
+- What is typed is hidden and comes back over a pipe from the dialog, or from the signer's own
+  terminal. It is in no command line, environment, log or file. Where it cannot be asked for so, the
+  call stays at the asking device's prompt: a click never stands in for it.
+- The choice is sealed inside the encrypted key file, with the keys. Changing it either way takes the
+  passphrase, and a key file that is missing or was changed starts no signer, rather than one that
+  asks for less. An older copy of the whole key file still opens: put back, it counts once the
+  signer is started again. `wim approvals status` says how it is set. `wim signer decrypt` ends it.
+- Any program of the user can make the signer ask for the setting to be changed, right after a call
+  too. That dialog has a title of its own ("CHANGE A SETTING, this is not a tool call"), says what
+  changes, and shows the code of the command that asked: the person who gave no such command cancels.
+- It covers "Approve once" and the setting itself. `wim approvals use` and `accept` are confirmed with a
+  click and the code, as every other decision is: an agent that can click could name a device of its
+  own as an approver.
+- It stops an agent that only clicks. It does not stop a program that records keystrokes, reads the
+  screen, shows a false dialog, or runs as the person and can read the passphrase where it is kept
+  (`wim signer autostart enable --keyring`, section 5.8).
+
+There is no code to compare on these dialogs, since the person did not start them. Every part of the
+call is shown on lines marked `|` (`+` where a long line continues), so nothing in it can pass for
+the signer's own words. Lines are cut before the dialog would wrap them, counted for the widths of
+common dialog fonts, where a `W` is as wide as three `l` and a letter of some scripts as eight; a font
+with other proportions could still wrap one without a mark. The button Return presses is "Not now", which signs nothing, because the
+dialog can open while the person is typing. A signer that an agent started, or that cannot tell
+whether one did, refuses these as it refuses every decision (section 5.8).
+
+**What stays at the local prompt.** Calls that match these patterns are not put to another device.
+The asking client applies the list before anything leaves the machine, and the signer applies it
+again, except where only the asking device knows the paths. Every pattern takes time in proportion to
+the text, since another device writes it. The patterns are a net against accidents:
+a command written to slip through (a glob, a variable, `cd` first, `find / -delete`, another program
+that does the same) is asked like any other, and the person has to read it.
+
+- Any tool but Bash, PowerShell, Edit, Write, NotebookEdit, Read, Glob, Grep, WebFetch, WebSearch and
+  MCP tools: so no question, plan approval or mode change. Worldinmotion's own MCP tools are out.
+- A call too long to show whole (36 lines or 2600 characters), with hidden, bidirectional or
+  control characters, or with more than three combining marks on one letter, which can draw over the
+  lines above. A part is never shown for the whole. Vietnamese, Thai, Arabic and Hebrew as usually
+  written need no more than three; some words of other scripts (Burmese, Tibetan) do, and stay local.
+- One that looks like it holds a secret, since the request would show it on another screen, or that
+  touches an environment file (`.env*`). The patterns know common tokens, headers, password options
+  and webhook addresses; they can miss one.
+- One that names Claude Code's settings, worldinmotion's state or commands, a permission bypass,
+  a credential store, a shell or session start file (the system's in `/etc` too), what decides who can
+  sign in or become an administrator (`/etc/sudoers`, `/etc/pam.d`), or Git's settings or hooks, and
+  anything under the directories `CLAUDE_CONFIG_DIR` and `WIM_HOME` really name; that asks to leave the sandbox; or
+  that removes the root, a disk, a top-level directory, a home, or the folder it runs in or one above.
+  A path from the root counts wherever it stands: `/private/etc/sudoers` and
+  `/System/Volumes/Data/private/etc/sudoers` are `/etc/sudoers`.
+
+The asking client also looks where the paths in a call lead: it takes every word that could be one,
+from the folder the call runs in or the home, and follows its links (the longest part that exists, for
+a file not written yet). So another way to a guarded directory, such as `/tmp` and `/private/tmp` on
+macOS, is refused as the directory is. It then compares files, not names: what the call reaches and
+every directory above it, with the guarded ones, by device and inode number. So a second name that is
+no link counts too (a bind mount, a firmlink such as `/System/Volumes/Data`, a hard link to a guarded
+file or to one right in a guarded folder, such as `~/.claude/settings.json`), and so does the file a
+guarded name is a link to (`~/dotfiles/zshrc`). The guarded folders are the home's and those of the
+folder the call runs in and of every folder above it (`.claude`, `.mcp.json`, `.git/hooks`). A hard link
+to a file deeper in a guarded folder, or to one of a project elsewhere (a folder below, or the main
+clone of a Git worktree), is not known. What a command removes is followed the same way. `~+` and `~` with the person's own name are
+read as a shell reads them; a call with another `~name/`, `~-` or `~1` stays local, since only the
+shell knows where that is.
+
+What remains: it reads text and not what a shell makes of it: it
+does not expand a variable other than the home and `$PWD`, a pattern or a substitution, does not follow
+a `cd`, and cannot know a link made between the check and the run. A disk that gives its files no
+stable numbers (some network and FUSE mounts) leaves only the names. The signer sees only the text:
+where a path leads is known at the asking device alone. On Windows it does not look at a
+path on another computer's share, which would sign in there: such a call stays local.
+
+A remote answer can only allow that one call or deny it. It cannot change the input, add a rule,
+change the mode or carry text to the model.
+
+**What this does not stop.**
+
+- **A click is not proof of a person.** An agent that can drive the desktop of the approving
+  computer (macOS Accessibility, UI Automation on Windows, `xdotool` under X11), or type into the
+  terminal of a signer started with `--foreground` (`tmux send-keys`), can press "Approve once". The
+  signer cannot tell it from the person. `wim approvals passphrase on` asks for more than a click. Do not
+  give an agent on the approver control of its desktop, or do not approve there.
+- Matching text is a net, not a wall. A script can do what its command line does not say, and a person can
+  approve something harmful. The dialog shows what will run, not what it does.
+- The approver's person is trusted with whatever they approve. Naming an approver gives the person
+  at that device a yes over single tool calls on this one.
+- A process of the user on the approving device can hand its signer a made-up request in the name of
+  an accepted device. The dialog then shows a call nobody asked for. A yes to it fits no open
+  request, so it runs nothing. The same process could delete `approvals.json`, which ends every
+  choice in it.
+- What the signer has seen is in its memory only. A process that puts back an older copy of
+  `approvals.json` and has the signer started again (at the next log in, say) brings back a device the
+  person removed, or an approver they turned off; so does one that puts it back while no signer runs.
+  `wim approvals status` shows who counts now. For a device that was lost or is not trusted any more,
+  revoke it from the mesh (`wim devices revoke`): then no copy of this file helps it.
+- A process of the user on the asking device can already run what it likes there. It can also ask
+  for a call with a client of its own; the answer goes to it and allows nothing in Claude Code.
+  Another plugin's `PermissionRequest` hook in the same Claude Code can use this client too, but only
+  for a call that Claude Code is asking about at that moment.
+  With two such calls open at once, it can have the person shown the one while it is run for the
+  other: Claude Code names a hook's call by no id, so this client cannot tell. It gains nothing, since
+  a `PermissionRequest` hook may answer yes by itself, without asking anybody.
+- The names in these dialogs come from the mesh's roster as this computer keeps it. The signer checks
+  that chain itself: each roster is signed by an admin of the one before, and the newest one it
+  verified since it started is kept in memory, so a changed name or a roster put back is refused, and
+  so is a gap in the rosters. Each choice (`use`, `accept`) is signed together with the roster it was
+  made with, and counts only while the newest one follows from that. But the signer has nothing to
+  check the first roster against (the mesh's own, or the one the invite named), since no key of this
+  device signed it: a process of the user that can write those files before the signer is started can
+  have it begin from a roster that is not the mesh's, when no choice was made yet. So the dialog for
+  `use` and `accept` also shows the device's id: compare it with `wim devices` on that device.
+- On Windows, a process that can read the signer's memory can sign a yes itself (section 5.8).
+- If the asking client is killed, its close is lost, and the dialog stays until the request runs
+  out. A yes there then does nothing.
+- The relay learns that two devices exchange small frames, as for any message, and can delay or drop
+  them, which leaves the local prompt.
+
+Tests: `packages/client/test/approvals.test.ts` has one suite for each property.
+
 ## 8. The A2A gateway
 
 `wim a2a` connects the mesh to Agent2Agent agents in both directions.
@@ -2295,6 +2502,8 @@ phone path fails silently to the person (a call that never rings); the health pi
   needs the person's yes in the signer's own terminal or dialog, which such a process gets by
   driving the desktop, by reading the signer's memory (on Windows by default), or from a signer it
   started detached with a passphrase the person typed into its dialog (sections 5.8 and 7.2).
+- A remote approval (section 7.11) is as good as what its person reads: the list of calls that never
+  leave the asking device matches text, and an approved script can do what its command does not say.
 - Card working directories are shared with every member by default.
 - A GitLab CI notice is not bound to the job that sent it: whoever can read that job's variables
   can send one notice as its project, and the relay cannot filter GitLab notices, so anyone with a

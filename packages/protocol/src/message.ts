@@ -13,6 +13,7 @@ import { openBox, sealBox, type Keyring, type Opened, type OpenRequest, type Sea
 import { fail, LIMITS, ok, WIRE_VERSION, type Result } from "./limits.ts";
 import { checkFreshness } from "./replay.ts";
 import { fileSchema, type FileInfo } from "./blob.ts";
+import { PERMIT_MAX_MS, permitSchema, type PermitInfo } from "./permit.ts";
 import { verifyPrekey, type Prekey } from "./prekey.ts";
 import { fromSchema, isRoom, rosterRefSchema, safeParse, timeSchema, toSchema, ulidSchema, type Roster } from "./schema.ts";
 import { isRecoveryName } from "./roster.ts";
@@ -129,6 +130,9 @@ export const plaintextSchema = z
     // The receiving client's loop breaker holds the sender's messages (SPEC section 12): written
     // by the client itself, never an agent, and only ever changes what the sender reports.
     z.strictObject({ ...common, kind: z.literal("pause"), text: z.undefined().optional(), pause: pauseSchema, reply_to: ulidSchema.optional() }),
+    // One tool call put to the person at another device, and their signed decision (SPEC section 12):
+    // written and read by clients only, never an agent.
+    z.strictObject({ ...common, kind: z.literal("permit"), text: z.undefined().optional(), permit: permitSchema, reply_to: ulidSchema.optional() }),
   ])
   .refine((p) => p.kind !== "card" || (p.to.length === 1 && p.to[0] === "*"), {
     message: "a card is sent to * only",
@@ -149,6 +153,18 @@ export const plaintextSchema = z
   .refine((p) => p.kind !== "pause" || p.pause.state === "lifted" || (p.pause.until > p.at && p.pause.until - p.at <= PAUSE_MAX_MS), {
     message: "until must be after at and at most an hour after it",
     path: ["pause", "until"],
+  })
+  .refine((p) => p.kind !== "permit" || (p.to.length === 1 && p.to[0] !== "*" && !isRoom(p.to[0]!)), {
+    message: "a permit is for one session",
+    path: ["to"],
+  })
+  .refine((p) => p.kind !== "permit" || (p.permit.state === "ask") === (p.reply_to === undefined), {
+    message: "an ask answers nothing, and an answer or a close names its ask",
+    path: ["reply_to"],
+  })
+  .refine((p) => p.kind !== "permit" || p.permit.state !== "ask" || (p.permit.expires > p.at && p.permit.expires - p.at <= PERMIT_MAX_MS), {
+    message: "expires must be after at and at most an hour after it",
+    path: ["permit", "expires"],
   })
   .refine(
     (p) => p.kind !== "task" || p.deadline === undefined || (p.deadline > p.at && p.deadline - p.at <= LIMITS.taskDeadlineMaxMs),
@@ -190,11 +206,13 @@ export type SealOptions = {
   at: number;
   id?: string;
   kind?: MessageKind;
-  /** Required for `msg`, `task` and `result`; an optional caption for `file`; absent for `card`, `ping`, `pong` and `pause`. */
+  /** Required for `msg`, `task` and `result`; an optional caption for `file`; absent for `card`, `ping`, `pong`, `pause` and `permit`. */
   text?: string;
   card?: Card;
   /** Required for `pause`. */
   pause?: PauseInfo;
+  /** Required for `permit`. */
+  permit?: PermitInfo;
   reply_to?: string;
   deadline?: number;
   status?: ResultStatus;
@@ -258,12 +276,14 @@ function planSeal(opts: SealOptions & { sender: { deviceId: string } }, signPub:
   if (!roster.devices.some((d) => d.id === sender.deviceId)) {
     throw new TypeError("sealMessage: the sender is not a current device in the roster");
   }
-  const noCaption = (kind === "file" || kind === "card" || kind === "ping" || kind === "pong" || kind === "pause") && opts.text === undefined;
+  const noCaption = (kind === "file" || kind === "card" || kind === "ping" || kind === "pong" || kind === "pause" || kind === "permit") && opts.text === undefined;
   if (!noCaption && (typeof opts.text !== "string" || !fitsUtf8(opts.text, LIMITS.textBytes))) {
     throw new RangeError(`sealMessage: text must be a string of at most ${LIMITS.textBytes} UTF-8 bytes`);
   }
-  const scanned = [opts.text ?? "", ...Object.values(opts.card ?? {})].join("\n");
-  const secrets = opts.allowSecrets === true ? [] : findSecrets(scanned);
+  const asked = opts.permit?.state === "ask" ? [opts.permit.input, opts.permit.cwd] : [];
+  const scanned = [opts.text ?? "", ...Object.values(opts.card ?? {}), ...asked].join("\n");
+  // No one may override the check for a permission request (SPEC section 12).
+  const secrets = opts.allowSecrets === true && asked.length === 0 ? [] : findSecrets(scanned);
   if (secrets.length > 0) throw new TypeError(`sealMessage: text appears to contain a secret (${secrets.join(", ")})`);
 
   if (!Array.isArray(opts.recipients) || opts.recipients.length === 0) {
@@ -334,6 +354,7 @@ function planSeal(opts: SealOptions & { sender: { deviceId: string } }, signPub:
     file: opts.file,
     card: opts.card,
     pause: opts.pause,
+    permit: opts.permit,
     relayed: opts.relayed === true ? true : undefined,
     derived: opts.derived === true ? true : undefined,
   });

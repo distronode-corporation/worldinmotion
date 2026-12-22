@@ -24,6 +24,7 @@ import { ForgottenList, isForgotten } from "./forgotten.ts";
 import { POINTER_LEVELS, type Ancestor } from "./ancestry.ts";
 import { ensureDir, tryRemove, writeAtomic, writeJson } from "./fsx.ts";
 import { removePointer, writePointer } from "./hook.ts";
+import { PermitAsker, type PermitCall } from "./permitask.ts";
 import { SessionFiles, SessionKeys } from "./session.ts";
 import { mayStartTurn, type SpoolItem } from "./spool.ts";
 import type { RelayQuote } from "./wire.ts";
@@ -119,9 +120,13 @@ export const HOSTED_TOOLS: readonly string[] = ["inbox", "send", "reply", "peers
 
 /**
  * The internal operations (design.md). All of them read or hand over state; none decides for the
- * person: approving, refusing and dismissing are mark files that the plugin's pane writes.
+ * person: approving, refusing and dismissing are mark files that the plugin's pane writes, and
+ * `permit` hands on only a decision the person made and signed at the device they chose.
  */
-export const INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "status"] as const;
+export const INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "status", "permit", "permit-done"] as const;
+
+/** How long a stopping server waits for its open approval requests to be closed at the other device. */
+const CLOSE_MS = 2_000;
 
 /** How long the person has to answer a question about held items. */
 export const CONFIRM_MS = 5 * 60_000;
@@ -169,10 +174,12 @@ const InternalCall = z.object({ op: z.enum(INTERNAL_OPS), args: z.record(z.strin
 
 /**
  * The one tool the Claude Code plugin calls. Claude Code cannot hide a tool from the model, so
- * there is one, refused to the model by the plugin's `tool.check`, and every op but `hello` and
- * `status` needs the token `hello` hands out. `status` answers without it because a tab whose
+ * there is one, refused to the model by the plugin's `tool.check`, and every op but `hello`,
+ * `status` and `permit` needs the token `hello` hands out. `status` answers without it because a tab whose
  * handshake fails has no token, and it is the op that says why; it reads only facts the person
- * may see (addresses, paths, states), never message text or a secret.
+ * may see (addresses, paths, states), never message text or a secret. `permit` has none either: it
+ * is called by the plugin's PermissionRequest hook, which cannot hold one, and it gives a caller
+ * nothing but an answer about the call it names.
  */
 export const INTERNAL_TOOLS: Tool[] = [{ name: "_internal", description: "Internal to the worldinmotion plugin. Do not call.", inputSchema: jsonSchema(InternalCall) }];
 
@@ -190,6 +197,8 @@ const Inputs = {
   _held: z.object({ token: z.string() }),
   _leases: z.object({ token: z.string() }),
   _status: z.object({ token: z.string().optional() }),
+  _permit: z.object({ tool: z.string().max(200), input: z.string(), cwd: z.string() }),
+  "_permit-done": z.object({ tool: z.string().max(200), input: z.string(), token: z.string() }),
 } satisfies Record<keyof typeof PUBLIC | `_${(typeof INTERNAL_OPS)[number]}`, z.ZodType>;
 
 type ToolName = keyof typeof Inputs;
@@ -308,6 +317,8 @@ export type McpOptions = {
    * inside the same agent session (hook.ts).
    */
   ancestry?: (levels: number) => Promise<Ancestor[]>;
+  /** The clock and time limit of remote approvals (tests). */
+  permits?: ConstructorParameters<typeof PermitAsker>[0];
   /** How often `wait` reports progress (default 30 s, well inside every client's idle timer). */
   progressMs?: number;
 };
@@ -344,9 +355,12 @@ export class WimMcp {
   private chain: Promise<Ancestor[]> | undefined;
   /** The channel pushes running now, by item id (pushChannel); each leaves when it settles. */
   private readonly pushing = new Map<string, Promise<void>>();
+  /** The permission prompts put to the person's chosen device (permitask.ts). */
+  private readonly asker: PermitAsker;
 
   constructor(o: McpOptions) {
     this.o = o;
+    this.asker = new PermitAsker(o.permits);
     this.sessionOpts = o.session === undefined ? undefined : this.feeding(o.session);
     this.problem = o.setupProblem;
     this.retry = o.retry;
@@ -362,7 +376,7 @@ export class WimMcp {
     this.server.setRequestHandler(CallToolRequestSchema, (req, extra) =>
       req.params.name === "_internal" && byModel(req.params._meta)
         ? Promise.resolve(fail("worldinmotion: _internal is the plugin's. Do not call it."))
-        : this.call(req.params.name, req.params.arguments ?? {}, req.params._meta?.progressToken, extra.sendNotification),
+        : this.call(req.params.name, req.params.arguments ?? {}, req.params._meta?.progressToken, extra.sendNotification, extra.signal),
     );
   }
 
@@ -453,6 +467,8 @@ export class WimMcp {
   /** Makes `s` this server's session and starts it. */
   private async use(s: MeshSession): Promise<MeshSession> {
     if (this.o.channel) s.push = (item) => this.pushChannel(s, item);
+    // A request belongs to the session that sent it: another in its place takes no answer to it.
+    void this.asker.stop();
     s.start();
     this.session = s;
     await this.point(s);
@@ -517,6 +533,7 @@ export class WimMcp {
     this.retry = undefined;
     if (this.pending !== undefined) await tryRemove(this.pending.file, LOCAL_FS);
     if (this.session !== undefined) await removePointer(this.session.files.dir, this.session.files.env);
+    await Promise.race([this.asker.stop(), new Promise((r) => setTimeout(r, CLOSE_MS).unref())]);
     const s = this.session;
     await s?.stop({ ended: opts.ended === true || (opts.oneShot === true && (() => s.doneWithRun())) });
     await this.server.close();
@@ -607,31 +624,44 @@ export class WimMcp {
     return json(this.linkOf(await this.adopt(input.claudeSessionId, s)));
   }
 
-  async call(name: string, args: unknown, progressToken: string | number | undefined, notify: (n: never) => Promise<void>): Promise<CallToolResult> {
+  /**
+   * The PermissionRequest hook's question (hooks.json): Claude Code asks its person about a tool call,
+   * and this asks the device they chose too. The answer is the hook's own output; anything but the
+   * person's signed yes or no is `{}`, which decides nothing, so the prompt here stays.
+   */
+  private async permit(a: PermitCall, signal: AbortSignal): Promise<CallToolResult> {
+    const verdict = await this.need().then((s) => this.asker.ask(s, a, signal)).catch(() => undefined);
+    if (verdict === undefined) return json({});
+    const decision = verdict === "allow" ? { behavior: "allow" } : { behavior: "deny", message: "The person rejected this tool call from their other device." };
+    return json({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } });
+  }
+
+  async call(name: string, args: unknown, progressToken: string | number | undefined, notify: (n: never) => Promise<void>, signal: AbortSignal = new AbortController().signal): Promise<CallToolResult> {
     if (this.o.hosted === true && !HOSTED_TOOLS.includes(name)) return fail(`worldinmotion: ${name} is not offered in a hosted session (wim run), which offers only inbox, send, reply and peers`);
     if (name === "_internal" && this.o.internalTools) {
       const inner = InternalCall.safeParse(args);
       if (!inner.success) return fail(`invalid input: ${inner.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}`);
       const { op, args: opArgs, token } = inner.data;
-      return this.callTool(`_${op}`, { ...opArgs, ...(token === undefined ? {} : { token }) }, progressToken, notify, true);
+      return this.callTool(`_${op}`, { ...opArgs, ...(token === undefined ? {} : { token }) }, progressToken, notify, true, signal);
     }
-    return this.callTool(name, args, progressToken, notify, false);
+    return this.callTool(name, args, progressToken, notify, false, signal);
   }
 
-  private async callTool(name: string, args: unknown, progressToken: string | number | undefined, notify: (n: never) => Promise<void>, internal: boolean): Promise<CallToolResult> {
+  private async callTool(name: string, args: unknown, progressToken: string | number | undefined, notify: (n: never) => Promise<void>, internal: boolean, signal: AbortSignal): Promise<CallToolResult> {
     // An internal op is reachable only through `_internal`, never by its old tool name.
     if (!Object.hasOwn(Inputs, name) || name.startsWith("_") !== internal) return fail(`unknown tool ${name}`);
     const parsed = Inputs[name as ToolName].safeParse(args);
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}`);
+    if (name === "_permit") return this.permit(parsed.data as PermitCall, signal);
     try {
-      return await this.run(name as ToolName, parsed.data as never, progressToken, notify);
+      return await this.run(name as Exclude<ToolName, "_permit">, parsed.data as never, progressToken, notify);
     } catch (error) {
       return failure(error);
     }
   }
 
   // `a` was validated against Inputs[name] by `call`, so each branch reads it as that shape.
-  private async run(name: ToolName, a: any, progressToken: string | number | undefined, notify: (n: never) => Promise<void>): Promise<CallToolResult> {
+  private async run(name: Exclude<ToolName, "_permit">, a: any, progressToken: string | number | undefined, notify: (n: never) => Promise<void>): Promise<CallToolResult> {
     if (name === "_hello") return this.hello(a as { claudeSessionId: string; mode?: string; token?: string });
     if (name === "_status") return this.status();
     // The token proves the caller is the one that did the handshake: the plugin, not the model.
@@ -640,6 +670,11 @@ export class WimMcp {
     }
     if (name === "_mode") {
       await this.setMode((a as { mode: string }).mode);
+      return json({ ok: true });
+    }
+    if (name === "_permit-done") {
+      const i = a as { tool: string; input: string };
+      this.asker.done(i.tool, i.input);
       return json({ ok: true });
     }
     const s = await this.need();
