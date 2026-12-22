@@ -22,8 +22,8 @@ body line with a bracket.
   say which case applies: another task from this device already waits, too many messages this hour
   (and in how many minutes to send again), or the runner took no job. A worker that stops tells
   each waiting sender so (#373).
-- A worker sends its sender a `read` receipt when the job starts. A task that waits or is refused
-  stays at `delivered` (#376).
+- A worker sends its sender a `read` receipt when the job starts. A task that waits, or that
+  the worker refuses, stays at `delivered` (#376).
 - `wim events` takes `mesh-turn-release`, with the token `mesh-turn` now answers: a UI whose turn
   could not be started takes its own mark back, never a mark another writer made since (#391).
 - **Experimental, off until you set it up: `wim codex panel-wake` wakes an idle VS Code Codex panel**
@@ -91,6 +91,8 @@ body line with a bracket.
   for the timeout's stop themselves, so a slow Windows runner no longer fails it (#388).
 - CodeQL scans pull requests into a release branch too, not only into main.
 - A release's notes reach its draft as an artifact, and a release with an empty body is refused (#382).
+- The lockfiles move parse5, which only the extension's packaging and publishing tools use, to 8.1.1,
+  off the advisory GHSA-wp8c-jm64-5g84.
 
 ## [2.1.0] - 2026-12-21
 
