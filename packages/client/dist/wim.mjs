@@ -109320,6 +109320,8 @@ var ANSWER_KEEP_MS = 5 * 6e4;
 var GROUP = (to) => to.some((a5) => a5 === "*" || isRoom(a5));
 var PAUSE_TELL_MS = 10 * 6e4;
 var ignore = () => void 0;
+var CAUGHT_UP_MS = 2e3;
+var caughtUp = async (link3) => await link3.request({ t: "peers" }, (f7) => f7.t === "peers", CAUGHT_UP_MS).catch(ignore) !== void 0;
 var REDACTED_TEXT = "(this session keeps no message text on disk)";
 var REDACTED_FILE = "(not saved: this session keeps no message content on disk)";
 var BREAKER_REFUSED = "busy: too many messages from your device for now, so they are refused, not kept; resend later";
@@ -109780,7 +109782,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /**
    * Whether this session may end for good with the print-mode run it was opened for: this process
    * made it (it took none over), and nothing waits in it. What it sent does not keep it, as it does
-   * in `holdsNothing`: no later process takes such a run up, so an answer would wait for nobody.
+   * in `holdsNothing`: any later message to it is refused as `ended`, an answer too, and a later run
+   * that resumes the conversation (`claude --resume`) gets a new session.
    * Not while disconnected: the relay would not hear of the end, and would go on queueing for it.
    */
   async doneWithRun() {
@@ -109792,6 +109795,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   async nothingWaits() {
     if (this.state.rooms.length > 0 || this.heldLeases().length > 0) return false;
+    if ((await listDir(this.files.behindDir)).length + (await this.ciParked.list()).length > 0) return false;
     await this.sweep();
     const unread = [...await this.spool.unread(), ...await this.spool.relayed()].filter((i6) => i6.kind !== "notice");
     return unread.length + (await this.held.list()).length === 0;
@@ -109913,19 +109917,21 @@ var MeshSession = class _MeshSession extends EventEmitter {
   async stop(opts = {}) {
     if (this.stopped) return;
     this.stopped = true;
-    await this.readying.catch(ignore);
-    await this.claimNoticing;
-    await this.strandedNoticing;
-    await this.leaseChecking;
-    await this.carding;
+    await this.readied();
     clearInterval(this.ticker);
     clearTimeout(this.retryTimer);
     let ended3 = opts.ended === true;
     if (typeof opts.ended === "function") {
+      const question = opts.ended;
+      const ask3 = () => Promise.resolve().then(question).catch(() => false);
       const link3 = this.link;
       this.deaf = true;
       await this.inbound;
-      ended3 = await Promise.resolve().then(opts.ended).catch(() => false) && this.link === link3 && link3?.isOpen !== false && !this.leftWithRelay();
+      ended3 = await ask3();
+      await this.readied();
+      const now = this.link;
+      if (ended3 && link3 === void 0 && now !== void 0) ended3 = await caughtUp(now) && await ask3();
+      ended3 = ended3 && this.link === (link3 ?? now) && this.link?.isOpen !== false && !this.leftWithRelay();
     }
     this.conn?.stop({ ended: ended3 });
     await this.ticked;
@@ -109936,6 +109942,18 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (ended3) this.state = { ...this.state, ended: true };
     await this.persist();
     await this.files.release();
+  }
+  /**
+   * Waits for a `ready` under way, and for what it starts: the card, the lease check, and a claim or
+   * stranded notice, written before the connection goes. One that fails has nothing for them to
+   * wait on (the connection logs it).
+   */
+  async readied() {
+    await this.readying.catch(ignore);
+    await this.claimNoticing;
+    await this.strandedNoticing;
+    await this.leaseChecking;
+    await this.carding;
   }
   async save(change) {
     this.state = { ...this.state, ...change, spool: Math.max(this.state.spool, this.spool.highest) };
@@ -143192,7 +143210,7 @@ async function announcedEntries(path2) {
   const raw = await readJson(path2).catch(() => void 0);
   return raw?.v === 1 && typeof raw.sessions === "object" && raw.sessions !== null ? raw.sessions : void 0;
 }
-async function announce(files, sessionKey, newest, now, env4) {
+async function announce(files, sessionKey, newest, now, env4, turnEnded) {
   const path2 = join22(files.dir, ANNOUNCED_FILE);
   const id3 = entryId(sessionKey);
   return withLock(`${path2}.lock`, async () => {
@@ -143200,17 +143218,14 @@ async function announce(files, sessionKey, newest, now, env4) {
     const rows = Object.entries(await announcedEntries(path2) ?? {});
     for (const [k5, e6] of rows) if (Number.isSafeInteger(e6?.cursor) && Number.isSafeInteger(e6?.at) && now - e6.at < ANNOUNCED_TTL_MS) kept[k5] = { cursor: e6.cursor, at: e6.at };
     if (newest <= (kept[id3]?.cursor ?? 0)) return NOTHING_NEW;
-    const unmarked = await writeAtomic2(files.presencePath, "busy-mesh", env4).then(
-      () => void 0,
-      (error64) => `cannot mark the turn a mesh turn: ${error64.message}`
-    );
-    if (unmarked !== void 0) return unmarked;
+    const mark = await markMeshTurn(files, env4).catch((error64) => `cannot mark the turn a mesh turn: ${error64.message}`);
+    if (typeof mark === "string") return mark;
     kept[id3] = { cursor: newest, at: now };
     const newestFirst = Object.entries(kept).sort((a5, b6) => b6[1].at - a5[1].at).slice(0, ANNOUNCED_MAX);
     return writeJson(path2, { v: 1, sessions: Object.fromEntries(newestFirst) }, env4).then(
-      () => void 0,
+      () => mark,
       async (error64) => {
-        await markIdle(files, now, env4);
+        await (turnEnded ? markIdle(files, now, env4) : releaseMark(files, mark, now, env4));
         return `cannot record the wake: ${error64.message}`;
       }
     );
@@ -143237,15 +143252,20 @@ async function markIdle(files, now, env4) {
   await writeAtomic2(files.presencePath, `idle ${mark}`, env4);
 }
 async function markMeshTurn(files, env4) {
-  let id3 = "";
-  await writeAtomic2(files.presencePath, "busy-mesh", env4, 384, async (tmp) => void (id3 = await writeId(tmp)));
-  return id3;
+  const mark = { id: "", before: "idle" };
+  await writeAtomic2(files.presencePath, "busy-mesh", env4, 384, async (tmp) => {
+    mark.id = await writeId(tmp);
+    const now = (await readText(files.presencePath).catch(() => void 0))?.trim() ?? "";
+    if (IDLE_MARK.test(now)) mark.before = now;
+    else if (now.startsWith("busy")) mark.before = void 0;
+  });
+  return mark;
 }
 async function keepMeshTurn(files, env4) {
   await markMeshTurn(files, env4).catch(() => fsOps.utimes(files.presencePath, /* @__PURE__ */ new Date())).catch(() => void 0);
 }
-async function releaseMark(files, id3, now, env4) {
-  return overwrite(files.presencePath, id3, `idle ${now}`.padEnd("busy-mesh".length), env4);
+async function releaseMark(files, mark, now, env4) {
+  return overwrite(files.presencePath, mark.id, (mark.before ?? `idle ${now}`).padEnd("busy-mesh".length), env4);
 }
 
 // src/forgotten.ts
@@ -143953,7 +143973,7 @@ async function runEvents(d6) {
           if (now === "busy" || now === "busy-mesh") throw new RequestError("busy", `${sanitizeForDisplay(session)} is in a turn`);
         }
         const marks = [];
-        for (const files of found2) marks.push({ files, id: await markMeshTurn(files, d6.env) });
+        for (const files of found2) marks.push({ files, mark: await markMeshTurn(files, d6.env) });
         const token = ulid3();
         turnMarks.set(token, marks);
         if (turnMarks.size > TURN_MARKS_MAX) turnMarks.delete(turnMarks.keys().next().value);
@@ -143964,7 +143984,7 @@ async function runEvents(d6) {
         const marks = turnMarks.get(token) ?? [];
         turnMarks.delete(token);
         let released = false;
-        for (const { files, id: id3 } of marks) if (await releaseMark(files, id3, d6.now(), d6.env)) released = true;
+        for (const { files, mark } of marks) if (await releaseMark(files, mark, d6.now(), d6.env)) released = true;
         return { released };
       }
       case "admit": {
@@ -146081,28 +146101,40 @@ async function processFacts(d6, pid) {
     return { argv: cmdline.split("\0").filter((a5) => a5 !== ""), env: envOf(environ.split("\0")) };
   }
   if (d6.platform !== "darwin") return void 0;
-  const out = (await d6.execFile("/bin/ps", ["-E", "-ww", "-o", "command=", "-p", String(pid)], { LC_ALL: "C" }).catch(() => "")).trim();
-  if (out === "") return void 0;
-  const words = out.split(/\s+/);
-  return { argv: words.filter((w) => !w.includes("=")), env: envOf(words) };
+  const ps = async (...flags) => (await d6.execFile("/bin/ps", [...flags, "-ww", "-o", "command=", "-p", String(pid)], { LC_ALL: "C" }).catch(() => "")).replace(/\n$/, "");
+  const words = (text2) => text2.split(/\s+/).filter((w) => w !== "");
+  const [line, all] = await Promise.all([ps(), ps("-E")]);
+  if (line !== "" && `${all} `.startsWith(`${line} `)) return { argv: words(line), env: envOf(words(all.slice(line.length))) };
+  if (line === "" && all === "") return void 0;
+  return { argv: line === "" ? words(all).filter((w) => !w.includes("=")) : words(line), env: envOf(words(all)), unsure: true };
 }
 function programName(path2) {
   return path2.slice(Math.max(path2.lastIndexOf("/"), path2.lastIndexOf("\\")) + 1).replace(/\.(exe|cmd|js|mjs|cjs)$/i, "");
+}
+var INTERPRETERS = /^(node|bun|deno|python[0-9.]*)$/;
+var INTERPRETER_TAKES = /^(-[rCmWX]|--(require|import|loader|experimental-loader|conditions|env-file|env-file-if-exists))$/;
+function agentAt(argv) {
+  const runs2 = INTERPRETERS.test(programName(argv[0] ?? ""));
+  for (const [i6, word] of argv.entries()) {
+    if (AGENT_PROGRAMS.includes(programName(word))) return i6;
+    if (i6 > 0 && !(runs2 && (word.startsWith("-") || INTERPRETER_TAKES.test(argv[i6 - 1])))) return -1;
+  }
+  return -1;
 }
 async function agentAncestor(d6, levels = 32) {
   for (const a5 of await ancestry(d6, levels)) {
     const f7 = await processFacts(d6, a5.pid);
     if (f7 === void 0) continue;
     const variable = agentEnv(f7.env);
-    const program = f7.argv.slice(0, 2).map(programName).find((n3) => AGENT_PROGRAMS.includes(n3));
-    if (variable === void 0 && program === void 0) continue;
-    const line = f7.argv.join(" ").replace(/\s+/g, " ").slice(0, 80);
-    return `process ${a5.pid} above this signer (${line}) ${variable === void 0 ? `runs ${program}` : `has ${variable} set`}`;
+    const at = agentAt(f7.argv);
+    if (variable === void 0 && at < 0) continue;
+    const line = f7.argv.filter((w) => !w.includes("=")).join(" ").replace(/\s+/g, " ").slice(0, 80);
+    return `process ${a5.pid} above this signer (${line}) ${variable === void 0 ? `runs ${programName(f7.argv[at])}` : `has ${variable} set`}`;
   }
   return void 0;
 }
 var RESUMES = /^(-c|--continue|-r|--resume|--session-id|--conversation)(=|$)/;
-var AGY = { once: /^(-p|--print|--prompt)$/, resumes: RESUMES, takes: /^--(model|effort|settings|input-format|output-format|print-timeout)$/ };
+var AGY = { once: /^--?(p|print|prompt)(=|$)/, resumes: /^--?(c|continue|r|resume|session-id|conversation)(=|$)/, takes: /^--?(model|effort|settings|input-format|output-format|print-timeout)$/ };
 var ONE_SHOT = {
   claude: {
     once: /^(-p|--print)$/,
@@ -146119,7 +146151,7 @@ var ONE_SHOT = {
 };
 var ONE_SHOT_LEVELS = 4;
 function oneShotLine(argv) {
-  const at = argv.slice(0, 2).findIndex((w) => Object.hasOwn(ONE_SHOT, programName(w)) || AGENT_PROGRAMS.includes(programName(w)));
+  const at = agentAt(argv);
   if (at < 0) return void 0;
   const words = ONE_SHOT[programName(argv[at])];
   if (words === void 0) return false;
@@ -146140,7 +146172,9 @@ function oneShotLine(argv) {
 }
 async function oneShotAbove(d6) {
   for (const a5 of await ancestry(d6, ONE_SHOT_LEVELS)) {
-    const one2 = oneShotLine((await processFacts(d6, a5.pid))?.argv ?? []);
+    const f7 = await processFacts(d6, a5.pid);
+    if (f7?.unsure === true) return false;
+    const one2 = oneShotLine(f7?.argv ?? []);
     if (one2 !== void 0) return one2;
   }
   return false;
@@ -146274,8 +146308,8 @@ async function waiting(o3, sessionKey) {
   const now = o3.now();
   const items = await waitingIn(mesh, files, env4, now);
   if (items === void 0) return settle2(found2, "nothing waiting", now);
-  const why = await announce(files, sessionKey, items.newest, now, env4);
-  return why === void 0 ? { messages: items.messages, notices: items.notices } : why === NOTHING_NEW ? settle2(found2, why, now) : why;
+  const why = await announce(files, sessionKey, items.newest, now, env4, true);
+  return typeof why !== "string" ? { messages: items.messages, notices: items.notices } : why === NOTHING_NEW ? settle2(found2, why, now) : why;
 }
 async function locate(o3) {
   if (o3.ancestry === void 0) return "the processes above the hook cannot be read here";
@@ -153751,12 +153785,13 @@ async function reserveWake(files, sessionKey, newest, clock2, env4) {
     if (wakes.length >= WAKES_PER_HOUR) return capped2;
     const unrecorded = await writeJson(path2, { v: 1, at: [...wakes, now] }, env4).then(ignore4, (error64) => `cannot record the wake: ${error64.message}`);
     if (unrecorded !== void 0) return unrecorded;
-    let why = "not announced";
+    let mark = "not announced";
     try {
       const before = await announced(files, sessionKey);
-      return (why = await announce(files, sessionKey, newest, now, env4)) ?? { at: now, before };
+      mark = await announce(files, sessionKey, newest, now, env4, false);
+      return typeof mark === "string" ? mark : { at: now, mark, before };
     } finally {
-      if (why !== void 0) await writeJson(path2, { v: 1, at: wakes }, env4).catch(ignore4);
+      if (typeof mark === "string") await writeJson(path2, { v: 1, at: wakes }, env4).catch(ignore4);
     }
   }, env4, 2e3).catch((error64) => `cannot record the wake: ${error64.message}`);
 }
@@ -153767,7 +153802,7 @@ async function release2(files, sessionKey, newest, r6, clock2, env4) {
     const wakes = await ledger(files);
     const i6 = wakes.indexOf(r6.at);
     await writeJson(path2, { v: 1, at: wakes.filter((_, j5) => j5 !== i6) }, env4).catch(ignore4);
-    await markIdle(files, clock2(), env4).catch(ignore4);
+    await releaseMark(files, r6.mark, clock2(), env4).catch(ignore4);
   }, env4, 2e3).catch(ignore4);
 }
 var capped2 = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
@@ -154687,8 +154722,8 @@ var Hosted = class {
       const now = this.o.now();
       const waiting3 = await waitingIn(this.o.mesh, files, this.o.fsEnv, now);
       if (waiting3 === void 0) return "nothing waiting";
-      const why = await announce(files, `run\0${this.sessionKey}`, waiting3.newest, now, this.o.fsEnv);
-      return why ?? { text: hostedWakeText(waiting3.messages, waiting3.notices) };
+      const why = await announce(files, `run\0${this.sessionKey}`, waiting3.newest, now, this.o.fsEnv, false);
+      return typeof why === "string" ? why : { text: hostedWakeText(waiting3.messages, waiting3.notices) };
     } catch (error64) {
       return `cannot tell: ${error64.message}`;
     }

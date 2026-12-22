@@ -136,8 +136,8 @@ function procs(table: Record<number, { ppid: number; argv?: string[]; env?: stri
 
 describe("a print-mode run above wim mcp (#393)", () => {
   it("is told from its command line, up to the prompt", () => {
-    const yes = ["claude -p hi", "claude --print", "/usr/bin/claude --model opus -p hi", "node /opt/claude -p hi there -x", "agy -p hi", "agy --prompt hi", "antigravity --print", "codex exec hi", "codex exec -c a=b --model gpt hi", "codex -c a=b exec hi", "claude --model=opus --verbose -p hi", "claude --permission-prompt-tool mcp__a__b -p hi", "node /opt/codex.js -m gpt e hi", "codex exec --json hi"];
-    const no = ["claude", "claude hi", "claude run mkdir -p x", "claude --model opus run mkdir -p x", "claude -c -p hi", "claude -p --resume abc hi", "claude -p --session-id=1 hi", "claude --prompt hi", "agy", "agy -p --conversation 1 hi", "codex", "codex exec resume 1", "codex fix exec", "codex exec -c a=b resume 1", "claude --verbose explain -p", "claude -p --system-prompt-file p.txt --session-id 1 hi", "claude -p hi --resume 1", "claude -p --tools a b --session-id 1", "claude --unknown value -p hi", "gemini -p hi", "node /opt/aider.js -p"];
+    const yes = ["claude -p hi", "claude --print", "/usr/bin/claude --model opus -p hi", "node /opt/claude -p hi there -x", "agy -p hi", "agy --prompt hi", "agy -p=Reply with exactly OK", "agy --print=hi", "agy --prompt=hi", "agy -print=hi", "agy --print=false", "agy --model=x -p=hi", "antigravity --print", "codex exec hi", "codex exec -c a=b --model gpt hi", "codex -c a=b exec hi", "claude --model=opus --verbose -p hi", "claude --permission-prompt-tool mcp__a__b -p hi", "node /opt/codex.js -m gpt e hi", "codex exec --json hi"];
+    const no = ["claude", "claude hi", "claude run mkdir -p x", "claude --model opus run mkdir -p x", "claude -c -p hi", "claude -p --resume abc hi", "claude -p --session-id=1 hi", "claude --prompt hi", "agy", "agy -p --conversation 1 hi", "agy -p=hi --conversation=1", "agy -conversation=1 -p=hi", "agy --print-timeout=5s", "agy --prompt-interactive=hi", "claude -p=hi", "claude --print=hi", "claude --print=false", "codex", "codex exec resume 1", "codex fix exec", "codex exec -c a=b resume 1", "claude --verbose explain -p", "claude -p --system-prompt-file p.txt --session-id 1 hi", "claude -p hi --resume 1", "claude -p --tools a b --session-id 1", "claude --unknown value -p hi", "gemini -p hi", "node /opt/aider.js -p"];
     for (const line of yes) expect(oneShotLine(line.split(" ")), line).toBe(true);
     for (const line of no) expect(oneShotLine(line.split(" ")), line).toBe(false);
     for (const line of ["", "bash -c claude", "python agent.py -p x", "constructor -p"]) expect(oneShotLine(line.split(" ").filter((w) => w !== "")), line).toBeUndefined();
@@ -146,12 +146,64 @@ describe("a print-mode run above wim mcp (#393)", () => {
   it("is the nearest agent's, through a launcher, and none where no command line can be read", async () => {
     const npx = { ppid: 8, argv: ["npm", "exec", "worldinmotion"] };
     expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: npx, 8: { ppid: 7, argv: ["claude", "-p", "hi"] }, 7: { ppid: 0 } }))).toBe(true);
+    // One argument on Linux, spaces and all.
+    for (const [argv, one] of [[["agy", "-p=Reply with exactly OK"], true], [["agy", "--print=hi -c"], true], [["claude", "-p=hi"], false]] as const) {
+      expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: [...argv] }, 8: { ppid: 0 } })), argv[1]).toBe(one);
+    }
     // An interactive agent inside a print-mode one's shell is interactive.
     expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: ["claude"] }, 8: { ppid: 7, argv: ["claude", "-p", "hi"] }, 7: { ppid: 0 } }))).toBe(false);
     // So is one whose print mode is not known here: the outer agent's options say nothing of it.
     expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: ["gemini"] }, 8: { ppid: 7, argv: ["claude", "-p", "hi"] }, 7: { ppid: 0 } }))).toBe(false);
     expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: { ppid: 0 } }))).toBe(false);
     expect(await oneShotAbove({ ...procs({}), platform: "win32" })).toBe(false);
+  });
+});
+
+/** A Mac as `ps` prints it (simulated): one agent of `command` above, started with `environment`; `both` is what `-E` prints. */
+const macWith = (command: string, environment: string, both = `${command} ${environment}`): AncestryDeps => ({
+  platform: "darwin",
+  pid: 10,
+  ppid: 9,
+  readFile: async () => "",
+  execFile: async (_f, args) => (args[0] === "-A" ? "10 9 Mon Jan 1 00:00:00 2026\n9 1 Mon Jan 1 00:00:00 2026\n" : args.at(-1) !== "9" ? "" : args[0] === "-E" ? `${both}\n` : `${command}\n`),
+});
+
+describe("a command line read from ps on macOS", () => {
+  it("holds no word of the environment, and keeps the words with `=`", async () => {
+    const env = "TERM=xterm LESS=-R -p HOME=/h";
+    expect(await processFacts(macWith("claude", env), 9)).toEqual({ argv: ["claude"], env: { TERM: "xterm", LESS: "-R", HOME: "/h" } });
+    for (const [line, one] of [
+      ["claude", false],
+      ["claude -p hi", true],
+      ["claude -p --mcp-config a=b.json --resume abc hi", false],
+      ["claude -p --mcp-config a=b.json hi", true],
+      ["codex -c model=x exec hi", true],
+      ["agy -p=Reply with exactly OK", true],
+      ["agy --print=hi", true],
+      ["claude -p=hi", false],
+    ] as const) expect(await oneShotAbove(macWith(line, env)), line).toBe(one);
+  });
+
+  it("is none's to judge when the two outputs do not agree, though an agent is still named", async () => {
+    // `ps -E` failed, `ps` failed, or the program changed its title in between.
+    for (const mac of [macWith("claude -p hi", "", ""), macWith("", "", "claude -p hi TERM=xterm"), macWith("claude -p hi", "", "claude -print TERM=xterm")]) {
+      expect(await oneShotAbove(mac)).toBe(false);
+      expect(await agentAncestor(mac)).toMatch(/ runs claude$/);
+    }
+    // A program started with no environment, and a variable that is only an argument.
+    expect(await processFacts(macWith("claude -p hi", "", "claude -p hi"), 9)).toEqual({ argv: ["claude", "-p", "hi"], env: {} });
+    expect(await processFacts(macWith("env2 A=1", "B=2"), 9)).toEqual({ argv: ["env2", "A=1"], env: { B: "2" } });
+  });
+
+  it("still names an agent's program an interpreter runs past an option with a value", async () => {
+    expect(await agentAncestor(macWith("node --max-old-space-size=4096 /opt/claude.js", "TERM=xterm"))).toMatch(/ runs claude$/);
+    expect(await agentAncestor(macWith("/opt/a=b/claude", "TERM=xterm"))).toMatch(/ runs claude$/);
+    for (const [line, name] of [["node --import ./b.js /opt/claude.js", "claude"], ["node --inspect -r ./a.js /opt/codex.js", "codex"], ["python3 -m aider", "aider"]] as const) {
+      expect(await agentAncestor(macWith(line, "TERM=xterm")), line).toMatch(new RegExp(` runs ${name}$`));
+    }
+    // A word after the program, or after another program's option, is none.
+    for (const line of ["node --inspect app.js claude", "node --inspect", "bash -c claude", "make MODE=dev claude"]) expect(await agentAncestor(macWith(line, "TERM=xterm")), line).toBeUndefined();
+    expect(oneShotLine(["node", "--max-old-space-size=4096", "/opt/claude.js", "-p", "hi"])).toBe(true);
   });
 });
 
@@ -178,13 +230,14 @@ describe("an agent above the signer", () => {
       execFile: async (_f, args) => {
         calls.push(args);
         if (args[0] === "-A") return "10 9 Mon Jan 1 00:00:00 2026\n9 1 Mon Jan 1 00:00:00 2026\n";
-        return args.at(-1) === "9" ? "/bin/zsh -l TERM=xterm GEMINI_CLI=1\n" : "";
+        return args.at(-1) === "9" ? `/bin/zsh -l${args[0] === "-E" ? " TERM=xterm GEMINI_CLI=1" : ""}\n` : "";
       },
     };
     expect(await processFacts(mac, 9)).toEqual({ argv: ["/bin/zsh", "-l"], env: { TERM: "xterm", GEMINI_CLI: "1" } });
     expect(await processFacts(mac, 5)).toBeUndefined();
     expect(await processFacts({ ...mac, execFile: async () => Promise.reject(new Error("no ps")) }, 9)).toBeUndefined();
     expect(calls).toContainEqual(["-E", "-ww", "-o", "command=", "-p", "9"]);
+    expect(calls).toContainEqual(["-ww", "-o", "command=", "-p", "9"]);
     expect(await agentAncestor(mac)).toBe("process 9 above this signer (/bin/zsh -l) has GEMINI_CLI set");
     expect(await processFacts({ ...mac, platform: "win32" }, 9)).toBeUndefined();
     expect(await agentAncestor({ ...mac, platform: "win32" })).toBeUndefined();

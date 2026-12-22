@@ -342,8 +342,8 @@ class Hosted {
       const now = this.o.now();
       const waiting = await waitingIn(this.o.mesh, files, this.o.fsEnv, now);
       if (waiting === undefined) return "nothing waiting";
-      const why = await announce(files, `run\0${this.sessionKey}`, waiting.newest, now, this.o.fsEnv);
-      return why ?? { text: hostedWakeText(waiting.messages, waiting.notices) };
+      const why = await announce(files, `run\0${this.sessionKey}`, waiting.newest, now, this.o.fsEnv, false);
+      return typeof why === "string" ? why : { text: hostedWakeText(waiting.messages, waiting.notices) };
     } catch (error) {
       return `cannot tell: ${(error as Error).message}`;
     }

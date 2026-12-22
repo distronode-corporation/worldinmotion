@@ -93,11 +93,13 @@ $WIM_HOME/
                                sessions): "busy" for the person's first turn, "busy-mesh" before
                                a wake, "idle <n>" at each turn end; or by `wim codex panel-wake`:
                                "busy-mesh" before a wake, and "idle <n>" when the turn it started
-                               completes or a wake is given back (a turn that may still run keeps
-                               "busy-mesh"); or by `wim events` for a local UI (`mesh-turn`):
-                               "busy-mesh" before the UI starts a turn, and "idle <n>" when that
-                               turn could not be started (`mesh-turn-release`), only while the
-                               file still is that very write
+                               completes (a turn that may still run keeps "busy-mesh"), or what
+                               it read before when a wake is given back (over a busy one, a new
+                               "idle <n>"); or by
+                               `wim events` for a local UI (`mesh-turn`):
+                               "busy-mesh" before the UI starts a turn, and what it read before
+                               when that turn could not be started
+                               (`mesh-turn-release`), only while the file still is that very write
       hook-announced.json      the newest item each wake announced, per agent session (`wim hook`,
                                `wim run` and `wim codex panel-wake`), so an unread item is not
                                announced twice; locked writes, an entry unused for 7 days lapses.
@@ -165,8 +167,8 @@ once cannot each take one of a pair.
 
 **A print-mode run's session** (`claude -p`, `agy -p`, `codex exec`) ends with the run instead of
 going offline, so it leaves no card. Only one this run made, while connected, with nothing unread,
-held, boxed or left at the relay, no room and no lease; never one with a session key or the name in
-`WIM_NAME`. It takes in no more messages, writes the ones it has, looks, and only then says goodbye.
+held, boxed, parked or left at the relay, no room and no lease; never one with a session key or the
+name in `WIM_NAME`. It takes in no more messages, writes the ones it has, looks, and only then says goodbye.
 When any of that is in doubt it goes offline as any other session does.
 
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside

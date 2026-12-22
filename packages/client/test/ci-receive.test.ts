@@ -251,6 +251,8 @@ describe("the providers' keys", () => {
     shift = 65_000;
     await until(() => failed > failedAtPark, SLOW, "a retry while the keys are out of reach");
     await sleep(50);
+    // It waits: a run's session does not end over it.
+    expect(await s.doneWithRun()).toBe(false);
     expect(JSON.parse(await fs.readFile(s.files.ciParkedPath, "utf8")).notices).toHaveLength(1);
     expect(w.logs.some((l) => l.includes("dropped CI notice"))).toBe(false);
     // The network is back, and a minute has passed since the last fetch (refetches are at most one a minute).

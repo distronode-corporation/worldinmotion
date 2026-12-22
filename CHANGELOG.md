@@ -67,8 +67,11 @@ body line with a bracket.
   mesh is gone, when that close comes first (#392).
 - A finished print-mode run (`claude -p`, `agy -p`, `codex exec`) no longer leaves an offline card
   in every peer list for a day. Its session ends with it when that run made the session and nothing
-  waits in it, unless `WIM_NAME` chose its name or it has a `WIM_SESSION_KEY`. Not on Windows, where
-  the parent's command line cannot be read (#393).
+  waits in it, unless `WIM_NAME` chose its name or it has a `WIM_SESSION_KEY`. Any later message to
+  it is refused as `ended`. Not on Windows, where the parent's command line cannot be read (#393).
+- A session given up while it was still connecting ends instead of leaving an offline card, unless
+  the relay has something for it. A message that waits for a newer roster, and a CI notice that
+  waits for its provider's keys, keep a finished run's session (#393).
 - The MCP `peers` tool names its own session first. The relay leaves the asking session out of the
   list, so an agent never found its own address there (#394).
 - The docs say that `wim hook` installs nothing (`wim setup` does), and who turns on the device code
@@ -91,6 +94,9 @@ body line with a bracket.
   for the timeout's stop themselves, so a slow Windows runner no longer fails it (#388).
 - CodeQL scans pull requests into a release branch too, not only into main.
 - A release's notes reach its draft as an artifact, and a release with an empty body is refused (#382).
+- A Codex panel wake that starts no turn gives the session the presence it had, not a new turn end.
+- On macOS, wim reads a program's command line apart from its environment, so an argument with `=`
+  is kept. `agy -p=<prompt>` is a one-shot run, too (#393).
 - The client recognises Antigravity's CLI, `agy`, among the agent programs.
 - The lockfiles move parse5, which only the extension's packaging and publishing tools use, to 8.1.1,
   off the advisory GHSA-wp8c-jm64-5g84.

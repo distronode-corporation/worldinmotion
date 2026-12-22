@@ -477,6 +477,14 @@ const PAUSE_TELL_MS = 10 * 60_000;
 
 /** Swallows a failure already reported to the caller of the promise it follows. */
 const ignore = (): undefined => undefined;
+
+/** How long a stop waits for the relay's answer (caughtUp). */
+const CAUGHT_UP_MS = 2000;
+/**
+ * Whether the relay answers on `link`: everything it sent there before the answer is here then. The
+ * peer list, not the keepalive, which a host may answer without the mesh logic that sends the rest.
+ */
+const caughtUp = async (link: Link): Promise<boolean> => (await link.request({ t: "peers" }, (f) => f.t === "peers", CAUGHT_UP_MS).catch(ignore)) !== undefined;
 /** What a session that keeps no message text writes in a spool file in place of the frame. */
 export const REDACTED_TEXT = "(this session keeps no message text on disk)";
 /** Where a file would have been saved, for a session that keeps no message content. */
@@ -1024,7 +1032,8 @@ export class MeshSession extends EventEmitter {
   /**
    * Whether this session may end for good with the print-mode run it was opened for: this process
    * made it (it took none over), and nothing waits in it. What it sent does not keep it, as it does
-   * in `holdsNothing`: no later process takes such a run up, so an answer would wait for nobody.
+   * in `holdsNothing`: any later message to it is refused as `ended`, an answer too, and a later run
+   * that resumes the conversation (`claude --resume`) gets a new session.
    * Not while disconnected: the relay would not hear of the end, and would go on queueing for it.
    */
   async doneWithRun(): Promise<boolean> {
@@ -1038,6 +1047,10 @@ export class MeshSession extends EventEmitter {
 
   private async nothingWaits(): Promise<boolean> {
     if (this.state.rooms.length > 0 || this.heldLeases().length > 0) return false;
+    // Acked, but not checked yet: a message that names a roster this device has not seen, or a CI
+    // notice whose provider's keys are out of reach. Before the spool: one that passes meanwhile is
+    // in there by the time it is not here.
+    if ((await listDir(this.files.behindDir)).length + (await this.ciParked.list()).length > 0) return false;
     // An item the cursor passed is in the spool or in its box after a sweep, never between the two.
     await this.sweep();
     // Notices are this client's own lines (a `name-N`, say): nothing a peer sent. A relayed item the
@@ -1181,24 +1194,26 @@ export class MeshSession extends EventEmitter {
   async stop(opts: { ended?: boolean | (() => Promise<boolean>) } = {}): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
-    // A ready under way runs to its end first: it starts the card, claim notice and lease check
-    // awaited below. One that fails has nothing for them to wait on (the connection logs it).
-    await this.readying.catch(ignore);
-    // A claim or stranded notice under way is written before the connection goes.
-    await this.claimNoticing;
-    await this.strandedNoticing;
-    await this.leaseChecking;
-    await this.carding;
+    await this.readied();
     clearInterval(this.ticker);
     clearTimeout(this.retryTimer);
     let ended = opts.ended === true;
     if (typeof opts.ended === "function") {
+      const question = opts.ended;
+      const ask = (): Promise<boolean> => Promise.resolve().then(question).catch(() => false);
       const link = this.link;
       this.deaf = true;
       await this.inbound;
       // One that cannot tell keeps the session, and the stop goes on. So does a connection that went
       // meanwhile: the relay would not hear of the end, or has more to deliver on the next one.
-      ended = (await Promise.resolve().then(opts.ended).catch(() => false)) && this.link === link && link?.isOpen !== false && !this.leftWithRelay();
+      ended = await ask();
+      // One that came meanwhile, for a stop during the connect, is no reason to stay. What the relay
+      // queued for this session follows its `ready` at once, so any answer comes after it. Asked again
+      // then: the session may have learned of a lease it holds.
+      await this.readied();
+      const now = this.link;
+      if (ended && link === undefined && now !== undefined) ended = (await caughtUp(now)) && (await ask());
+      ended = ended && this.link === (link ?? now) && this.link?.isOpen !== false && !this.leftWithRelay();
     }
     this.conn?.stop({ ended });
     // A pass under way, what it queued, and the breaker's writes all land before the lock goes.
@@ -1211,6 +1226,19 @@ export class MeshSession extends EventEmitter {
     if (ended) this.state = { ...this.state, ended: true };
     await this.persist();
     await this.files.release();
+  }
+
+  /**
+   * Waits for a `ready` under way, and for what it starts: the card, the lease check, and a claim or
+   * stranded notice, written before the connection goes. One that fails has nothing for them to
+   * wait on (the connection logs it).
+   */
+  private async readied(): Promise<void> {
+    await this.readying.catch(ignore);
+    await this.claimNoticing;
+    await this.strandedNoticing;
+    await this.leaseChecking;
+    await this.carding;
   }
 
   private async save(change: Partial<SessionState>): Promise<void> {

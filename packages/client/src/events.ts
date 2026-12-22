@@ -32,7 +32,7 @@ import { pinsIds, setFields, setKey } from "./heldsets.ts";
 import { listAllPauses } from "./pauses.ts";
 import { policyLevel } from "./render.ts";
 import { listSessions, SessionFiles } from "./session.ts";
-import { markMeshTurn, releaseMark } from "./wake.ts";
+import { markMeshTurn, releaseMark, type MeshMark } from "./wake.ts";
 import { deviceToForget, ForgottenList, isForgotten, sessionToForget, type Forgotten } from "./forgotten.ts";
 import type { Platform } from "./platform.ts";
 import { holdForShow, showPaths } from "./secretout.ts";
@@ -337,7 +337,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   /** `ci-preview` answers not yet allowed, by digest: a `ci-allow` takes only one of these, once. */
   const previews = new Map<string, { rule: CiRule; at: number }>();
   /** The marks `mesh-turn` made, by the token it answered, until `mesh-turn-release` uses it. */
-  const turnMarks = new Map<string, { files: SessionFiles; id: string }[]>();
+  const turnMarks = new Map<string, { files: SessionFiles; mark: MeshMark }[]>();
 
   /** The signer's confirmation of a CI rules change, when this device's keys are in it; undefined when they are not. */
   function ciSigner(ask: Ask): SignedChange | undefined {
@@ -842,8 +842,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
           const now = (await readText(files.presencePath).catch(() => undefined))?.trim();
           if (now === "busy" || now === "busy-mesh") throw new RequestError("busy", `${sanitizeForDisplay(session)} is in a turn`);
         }
-        const marks: { files: SessionFiles; id: string }[] = [];
-        for (const files of found) marks.push({ files, id: await markMeshTurn(files, d.env) });
+        const marks: { files: SessionFiles; mark: MeshMark }[] = [];
+        for (const files of found) marks.push({ files, mark: await markMeshTurn(files, d.env) });
         const token = ulid();
         turnMarks.set(token, marks);
         if (turnMarks.size > TURN_MARKS_MAX) turnMarks.delete(turnMarks.keys().next().value!);
@@ -856,7 +856,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         const marks = turnMarks.get(token) ?? [];
         turnMarks.delete(token);
         let released = false;
-        for (const { files, id } of marks) if (await releaseMark(files, id, d.now(), d.env)) released = true;
+        for (const { files, mark } of marks) if (await releaseMark(files, mark, d.now(), d.env)) released = true;
         return { released };
       }
       case "admit": {

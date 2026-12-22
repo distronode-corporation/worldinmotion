@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { type CliIO, main, OWN_QUESTION, parseArgs, parseDuration, toName, USAGE } from "../src/cli.ts";
-import { MeshSession } from "../src/client.ts";
+import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { MeshFiles } from "../src/mesh.ts";
-import { BY_HAND, framedText, FS, inviteCodeOf, makeMesh, openSession, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
+import { BY_HAND, connected, framedText, FS, inviteCodeOf, makeMesh, openSession, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -336,6 +336,67 @@ describe("using a mesh", () => {
     peers = await listed();
     expect(peers).toContain("other@one");
   }, 30_000);
+
+  it("ends a session that holds nothing when it is stopped during its connect, unless the relay has something for it", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const connecting = async (extra: Partial<SessionOptions>): Promise<MeshSession> => {
+      const s = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, extra));
+      s.start();
+      expect(s.link).toBeUndefined();
+      return s;
+    };
+    // The connection comes up while it looks.
+    const stopWhileUp = (s: MeshSession): Promise<void> => s.stop({ ended: async () => (await connected(s), s.holdsNothing()) });
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const given = await connecting({ name: "given" });
+    await stopWhileUp(given);
+    expect(given.state.ended).toBe(true);
+    await until(async () => !(await peer.listPeers()).some((p) => p.address === "given@one"), 5000, "no card");
+    // What it learns with the connection counts: it is asked again.
+    const learned = await connecting({ name: "learned" });
+    let asked = 0;
+    await learned.stop({ ended: async () => (await connected(learned), ++asked === 1) });
+    expect([asked, learned.state.ended]).toEqual([2, undefined]);
+    // A run's own question is asked before there is a connection: it stays.
+    const run1 = await connecting({ name: "run" });
+    await run1.stop({ ended: () => run1.doneWithRun() });
+    expect(run1.state.ended).not.toBe(true);
+    // One with a message at the relay, which is on its way when the connection is up.
+    await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" }).then((s) => s.stop());
+    await peer.send("job@one", "queued");
+    await peer.stop();
+    const late: string[] = [];
+    relay.toClient = (text) => (text.startsWith('{"t":"deliver"') ? void late.push(text) : text);
+    relay.toRelay = (text) => {
+      if (text.startsWith('{"t":"peers"')) {
+        relay.toClient = undefined;
+        for (const t of late.splice(0)) relay.inject(mesh, t);
+      }
+      return text;
+    };
+    const job = await connecting({ name: "job", sessionKey: "k" });
+    await stopWhileUp(job);
+    expect(job.state.ended).not.toBe(true);
+    // One the relay does not answer stays, too.
+    relay.toRelay = (text) => (text.startsWith('{"t":"peers"') ? undefined : text);
+    const mute = await connecting({ name: "mute" });
+    await stopWhileUp(mute);
+    expect(mute.state.ended).not.toBe(true);
+    relay.toRelay = undefined;
+    const back = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
+    cleanup.push(() => back.stop());
+    await until(async () => (await back.spool.unread()).length === 1, 5000, "the queued message");
+    // Nor does one end with a message parked until this device has the roster it names.
+    expect(await given.holdsNothing()).toBe(true);
+    const parked = await openSession(devices[0]!, mesh, relay, { name: "parked" });
+    cleanup.push(() => parked.stop());
+    expect(await parked.doneWithRun()).toBe(true);
+    await fs.mkdir(parked.files.behindDir, { recursive: true });
+    await fs.writeFile(join(parked.files.behindDir, "01J00000000000000000000000.json"), "{}");
+    expect([await parked.doneWithRun(), await parked.holdsNothing()]).toEqual([false, false]);
+  }, 20_000);
 
   it("lets a run's session end after a send, but not in a room (#393)", async () => {
     const relay = new RelayHarness();
