@@ -4,6 +4,7 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 import { isPermitHook } from '../hooks/permit'
+import { register } from '../hooks/register'
 import type { FsEntry, McpToolResult, On } from 'claude-code'
 
 const SERVER = 'plugin:worldinmotion:worldinmotion'
@@ -743,6 +744,79 @@ test('a hook asks for a remote approval only of the very call the person is aske
   expect(isPermitHook(hook({ tool_use_id: 'toolu_01a' }), ORIGIN, asked)).toBe(false)
   for (const over of [{ op: 'permit-done', args: { tool: 'Bash', input } }, { op: 'permit' }, undefined]) expect(isPermitHook(hook({ input: over }), ORIGIN, asked)).toBe(false)
   expect(isPermitHook(hook({ tool: `${TOOL}send` }), ORIGIN, asked)).toBe(false)
+})
+
+/**
+ * The mod's own hooks, called with an origin of the test's choosing: the kit raises every event as
+ * the engine, and has no way to be another plugin or a hook in hooks.json.
+ */
+function hooksOf() {
+  type Hook = ($: unknown, e: unknown, next: unknown) => Promise<{ decision?: string }>
+  const hooks = new Map<string, { hook: Hook; failed?: Hook }>()
+  const on = (name: string, ...rest: unknown[]) => {
+    const one: { hook: Hook; failed?: Hook } = { hook: rest.at(-1) as Hook }
+    // The permission mode is one of several hooks that take a filter; those are not asked for here.
+    if (rest.length === 1) hooks.set(name, one)
+    return { catch: (failed: Hook) => void (one.failed = failed) }
+  }
+  register(on as unknown as On, undefined as never)
+  const $ = { plugin: { name: 'worldinmotion' } }
+  const as = (plugin: string, run: (e: unknown) => unknown) => Object.assign(async (e: unknown) => run(e), { origin: { plugin } })
+  const permit = (args: Record<string, unknown>) => ({ tool: `${TOOL}_internal`, input: { op: 'permit', args } })
+  return {
+    /** The prompt's event, with `during` in place of the hooks and the prompt beneath it. */
+    prompt: (e: Record<string, unknown>, during: () => unknown, plugin = 'engine') => hooks.get('classic.PermissionRequest')!.hook($, e, as(plugin, during)),
+    /** What the check of a PermissionRequest hook's `permit` call says; `failed`: by the hook that stands in when it throws. */
+    check: async (args: Record<string, unknown>, how: 'hook' | 'failed' = 'hook') =>
+      (await hooks.get('tool.check')![how]!($, permit(args), as('hook:PermissionRequest', () => ({ decision: 'ask' })))).decision,
+  }
+}
+
+const PROMPT = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'ls', timeout: 5 }, cwd: '/work' }
+const PROMPTED = { tool: 'Bash', input: '{"timeout":5,"command":"ls"}', cwd: '/work' }
+
+test('a remote approval is asked for only while its prompt is open, also when the prompt fails', async () => {
+  const mod = hooksOf()
+  for (const how of ['hook', 'failed'] as const) {
+    expect(await mod.check(PROMPTED, how)).toBe('deny')
+    const answer = await mod.prompt(PROMPT, async () => {
+      expect(await mod.check(PROMPTED, how)).toBe('ask')
+      // A second prompt for the same call: the first stays open when it ends.
+      await mod.prompt(PROMPT, () => ({}))
+      expect(await mod.check(PROMPTED, how)).toBe('ask')
+      for (const other of [{ cwd: '/work/sub' }, { cwd: '/' }, { tool: 'PowerShell' }, { input: '{"command":"ls"}' }, { input: '{"timeout":5,"command":"ls -a"}' }]) {
+        expect(await mod.check({ ...PROMPTED, ...other }, how), JSON.stringify(other)).toBe('deny')
+      }
+      return { decision: 'theirs' }
+    })
+    // What is beneath decides; the mod only looks on.
+    expect(answer).toEqual({ decision: 'theirs' })
+    expect(await mod.check(PROMPTED, how)).toBe('deny')
+    let failure = ''
+    await mod.prompt(PROMPT, async () => {
+      expect(await mod.check(PROMPTED, how)).toBe('ask')
+      throw new Error('gone')
+    }).catch(error => (failure = String(error)))
+    expect(failure).toBe('Error: gone')
+    expect(await mod.check(PROMPTED, how)).toBe('deny')
+  }
+})
+
+test('a prompt that another plugin raises opens nothing to ask about', async () => {
+  const mod = hooksOf()
+  for (const plugin of ['other', 'worldinmotion', 'hook:PermissionRequest', '']) {
+    let isReached = false
+    await mod.prompt(PROMPT, async () => {
+      isReached = true
+      expect(await mod.check(PROMPTED), plugin).toBe('deny')
+    }, plugin)
+    expect(isReached).toBe(true)
+  }
+})
+
+test('this Claude Code knows the event the remote approvals wait for', async ($, on) => {
+  on('classic.PermissionRequest', () => ({ systemMessage: 'theirs' }) as never)
+  expect(await $.classic.PermissionRequest(PROMPT as never)).toEqual({ systemMessage: 'theirs' } as never)
 })
 
 test('a call the person was asked about is reported once when it runs or ends, so the request at their other device closes', async ($, on) => {
