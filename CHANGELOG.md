@@ -18,7 +18,8 @@ body line with a bracket.
 - **`wim approvals`: answer Claude Code's permission prompts at another of your computers.** It is
   off until you set it up on both. The prompt opens there by itself with the whole tool call, MCP
   tools included, and **Approve once** or **Reject**; the prompt here stays open and the first answer
-  counts. The two can be on different Claude accounts. `wim approvals use <device>` chooses where to
+  counts. For a background agent's call Claude Code shows the prompt here only once the other computer
+  was asked. The two can be on different Claude accounts. `wim approvals use <device>` chooses where to
   ask, `wim approvals accept <device>` who may ask here, and `wim approvals autostart enable` shows
   requests from each log in. Both devices need the signer, which asks for its passphrase once and
   then takes one click for each call. An answer is signed for exactly the call shown and counts once;

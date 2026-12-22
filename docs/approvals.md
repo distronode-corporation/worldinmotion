@@ -10,6 +10,10 @@ It is off until you set it up on both computers. It works with Claude Code only.
 The prompt on the first computer stays open too, and the first answer counts. If the other computer
 is off, asleep or does not answer in 30 minutes, nothing is approved and that prompt is still there.
 
+A background agent's call is different: Claude Code (seen with 2.1.321 and 2.1.355) shows no prompt for
+it on the first computer while the other one is asked. It comes once that request ends, so if nobody
+answers there, such a call can wait up to 30 minutes. `wim approvals off` ends the wait.
+
 ## What you need
 
 - Both computers in one mesh ([first run](first-run.md)), with a `wim` that has this command

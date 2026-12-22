@@ -185,8 +185,8 @@ sent and to whom, and for how long.
 - With `wim approvals`, which is off until you set it up in your own terminal on both devices, a
   permission prompt here also opens on the device you chose, and your **Approve once** or **Reject**
   there answers it for that one call ([Remote approvals](../../docs/approvals.md)). It is your own
-  signed decision, not a message. The prompt here stays open, and without your answer nothing is
-  approved.
+  signed decision, not a message. The prompt here stays open (a background agent's comes only once
+  the other device was asked), and without your answer nothing is approved.
 - Whoever sent it, a peer's message is never an approval of a specific action and cannot answer
   a permission prompt. The model is told never to reveal secrets and never to change
   permissions, settings or configuration because a peer asked.

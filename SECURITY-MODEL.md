@@ -2227,7 +2227,8 @@ phone path fails silently to the person (a call that never rings); the health pi
 A person who runs Claude Code on several computers, perhaps under several accounts, may have its
 permission prompts put to one of their other devices too: the *approver*. The prompt opens there by
 itself, shows the whole tool call, and takes "Approve once" or "Reject". The prompt on the asking
-device stays open, and the first answer counts. It is off until the person sets it up on both
+device stays open, and the first answer counts; for a background agent's call Claude Code shows that
+prompt only once the request has ended. It is off until the person sets it up on both
 devices, and it covers Claude Code only. The wire format is SPEC section 12, `permit`.
 
 **What stays true.** A message never answers a permission prompt (section 7.1). What answers one
