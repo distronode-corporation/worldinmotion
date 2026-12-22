@@ -64,7 +64,7 @@ describe("the dialog scripts", () => {
     // Any other error of a script is said, and is no answer.
     await expect(choose("Approve")).rejects.toThrow("exit 0, with no answer that can be read");
     await expect(chooseGui("darwin", mac('error "x" number -2753'), [TEXT], 30_000, OK)).rejects.toThrow("exit 1, error -2753");
-    await expect(confirm('error "x" number -2753')).rejects.toThrow("(-2753)");
+    await expect(confirm('error "x" number -2753')).rejects.toThrow("exit 1, error -2753");
     await expect(typed('error "x" number -2753')).rejects.toThrow("exit 1, error -2753");
 
     // osascript says a record it cannot read whole, what is in it too: none of that comes back.
