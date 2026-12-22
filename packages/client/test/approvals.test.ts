@@ -268,10 +268,33 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     await until(() => hand.asks().length === 1, "asked");
     expect(await e.wim(e.one, "approvals", "off")).toBe("0\nNo other device answers this one's permission prompts any more, open ones included.");
     await hand.answer(hand.asks()[0]!, hand.sign(hand.request(hand.asks()[0]!)));
-    expect(await waits(p)).toBe(true);
-    await asker.stop();
+    // By itself, with nothing said to this session: the question there goes away too.
     expect(await p).toBeUndefined();
+    await until(() => hand.closed(hand.asks()[0]!), "closed there");
     expect(await e.wim(e.one, "approvals", "off")).toBe("0\nNo other device answered this one's permission prompts.");
+  });
+
+  it("only the end of its device's choice closes an open request: not that device chosen again, nor a signer that does not say", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker({ lookMs: 20 });
+    const p = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 1, "asked");
+    expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/);
+    expect(await waits(p)).toBe(true);
+    // Another device in its place ends it.
+    expect(await e.wim(e.one, "approvals", "use", "two")).toMatch(/^0\n/);
+    expect(await p).toBeUndefined();
+    await until(() => hand.closed(hand.asks()[0]!), "closed there");
+    expect(await e.wim(e.one, "approvals", "use", "three")).toMatch(/^0\n/);
+    const q = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 2, "asked again");
+    e.one.signer.lock();
+    await fs.appendFile(e.files(e.one).approvalsPath, "\n");
+    expect(await waits(q)).toBe(true);
+    await asker.stop();
+    expect(await q).toBeUndefined();
   });
 
   it("an older copy of the file put back after off names nobody, while the signer that saw it end runs", async () => {
@@ -287,8 +310,6 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     await fs.writeFile(path, before);
     // The request that was open gets no yes, and no new one leaves.
     await hand.answer(hand.asks()[0]!, hand.sign(hand.request(hand.asks()[0]!)));
-    expect(await waits(p)).toBe(true);
-    await asker.stop();
     expect(await p).toBeUndefined();
     expect(await asker.ask(s, CALL, never())).toBeUndefined();
     expect(hand.asks()).toHaveLength(1);

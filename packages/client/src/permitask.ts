@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { isDeepStrictEqual } from "node:util";
 import { APPROVALS_SESSION } from "./approvals.ts";
 import type { MeshSession, PermitMessage } from "./client.ts";
+import { readText } from "./fsx.ts";
 import { guardedPlaces, isTop, permitRefusal, permitView, removals, runs, strings } from "./permits.ts";
 
 /** How long a request stays open. The plugin's hook waits a little longer (hooks.json). */
@@ -25,6 +26,9 @@ export const PERMIT_OPEN_MS = 30 * 60_000;
 
 /** The most requests one session has open at once; any more stay at the local prompt. */
 export const PERMIT_OPEN_MAX = 8;
+
+/** How often an open request looks whether the person's choice of device changed. */
+const LOOK_MS = 2_000;
 
 /** A tool call as the hook gives it: the tool's name, its input as JSON text and the working directory. */
 export type PermitCall = { tool: string; input: string; cwd: string };
@@ -208,12 +212,14 @@ export class PermitAsker {
   private readonly open = new Map<string, OpenRequest>();
   private readonly now: () => number;
   private readonly openMs: number;
+  private readonly lookMs: number;
   private readonly guarded: Guarded;
 
-  constructor(o: { now?: () => number; openMs?: number; guarded?: Guarded } = {}) {
+  constructor(o: { now?: () => number; openMs?: number; lookMs?: number; guarded?: Guarded } = {}) {
     this.guarded = o.guarded ?? { dirs: [], home: "/" };
     this.now = o.now ?? Date.now;
     this.openMs = o.openMs ?? PERMIT_OPEN_MS;
+    this.lookMs = o.lookMs ?? LOOK_MS;
   }
 
   /**
@@ -257,11 +263,22 @@ export class PermitAsker {
     s.on("permit", heard);
     signal.addEventListener("abort", stop, { once: true });
     const timer = setTimeout(stop, expires - this.now());
+    // `wim approvals off`, or another device chosen: the signer says so, asked when the file changed.
+    let text: string | undefined;
+    const look = async (): Promise<void> => {
+      const now = await readText(s.mesh.approvalsPath);
+      if (now === text) return;
+      if ((await approver(s))?.id !== request.approver) stop();
+      text = now;
+    };
+    // A signer that does not answer now has not said that the choice ended.
+    const watch = setInterval(() => void look().catch(() => undefined), this.lookMs);
     // Sent while the end is already waited for: an answer can come before the relay's own.
     void s.permit(address, { state: "ask", tool, input, cwd, expires }, { id }).then((status) => (status === "routed" || status === "queued" ? undefined : stop()), stop);
     const verdict = await ended;
     this.open.delete(id);
     clearTimeout(timer);
+    clearInterval(watch);
     signal.removeEventListener("abort", stop);
     s.off("permit", heard);
     // Nobody answered there: their question goes away. A close that is lost costs nothing, the request is over here.
