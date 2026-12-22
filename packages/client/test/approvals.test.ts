@@ -12,7 +12,7 @@ import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentServer, PERMIT_QUEUE, Signer, type Desk, type PermitChoice } from "../src/agent.ts";
+import { AgentServer, PERMIT_LATER, PERMIT_PER_MINUTE, PERMIT_QUEUE, PERMIT_READ_MS, Signer, type Desk, type PermitChoice } from "../src/agent.ts";
 import { encryptDevice } from "../src/agentcli.ts";
 import { agentEndpoint, endpointFiles } from "../src/agentpath.ts";
 import { approvalsCommand, ApprovalsServer } from "../src/approvalscli.ts";
@@ -529,15 +529,114 @@ describe("the signer's permit", () => {
     for (const m of await Promise.all(many)) expect(m).toMatch(/^refused: the request was closed/);
   });
 
-  it("shares its one question with held messages: neither interrupts the other", async () => {
+  const choose = (e: Awaited<ReturnType<typeof estate>>, gone?: AbortSignal) => e.three.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "asker", ids: [], peer: "one" }, gone);
+
+  it("a decision of the person's own waits for the call that is shown, and goes before every other", async () => {
     const e = await estate();
+    const order: string[] = [];
+    const desk = (e.three.signer as unknown as { o: { desk: Desk } }).o.desk;
+    desk.confirm = async () => (order.push("decision"), true);
+    const shown = desk.permits!.choose;
+    desk.permits!.choose = (lines, ms, gone) => (order.push("call"), shown(lines, ms, gone));
     let first!: (c: PermitChoice) => void;
-    e.three.person.choices.push(new Promise((r) => (first = r)));
-    const p = put(e, req(e));
-    await until(() => e.three.person.shown.length === 1, "shown");
-    await expect(e.three.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "asker", ids: [], peer: "one" })).rejects.toThrow("the signer is already asking you about another decision");
+    e.three.person.choices.push(new Promise((r) => (first = r)), "allow", "allow");
+    const calls = [put(e, req(e)), put(e, req(e)), put(e, req(e))];
+    await until(() => order.length === 1, "shown");
+    const mine = choose(e);
+    await sleep(20);
+    // One at a time waits: a second one is told so at once.
+    await expect(choose(e)).rejects.toThrow("the signer is already asking you about another decision");
+    expect(order).toEqual(["call"]);
     first("allow");
-    expect(await p).toBe("allow");
+    await mine;
+    expect(await Promise.all(calls)).toEqual(["allow", "allow", "allow"]);
+    expect(order).toEqual(["call", "decision", "call", "call"]);
+  });
+
+  it("a decision that waited and is not taken lets the calls go on: its asker left, one was declined, or the signer was locked", async () => {
+    const e = await estate();
+    const hold = () => {
+      let done!: (c: PermitChoice) => void;
+      e.three.person.choices.push(new Promise((r) => (done = r)));
+      return done;
+    };
+    const inner = e.three.signer as unknown as { declined: { until: number; ms: number } };
+    const one = hold();
+    const p1 = put(e, req(e));
+    await until(() => e.three.person.shown.length === 1, "shown");
+    const gone = new AbortController();
+    const left = choose(e, gone.signal);
+    await sleep(20);
+    gone.abort();
+    await expect(left).rejects.toThrow("the process that asked went away before its turn");
+    const late = choose(e);
+    inner.declined = { until: Date.now() + 60_000, ms: 1 };
+    e.three.person.choices.push("deny");
+    const p2 = put(e, req(e));
+    one("allow");
+    await expect(late).rejects.toThrow("you declined a decision in the signer just now");
+    expect([await p1, await p2]).toEqual(["allow", "deny"]);
+    inner.declined = { until: 0, ms: 0 };
+    hold();
+    void put(e, req(e));
+    await until(() => e.three.person.shown.length === 3, "shown");
+    const locked = choose(e);
+    await sleep(20);
+    e.three.signer.lock();
+    // It learns so at its turn.
+    (e.three.signer as unknown as { deciding: boolean; wake: () => void }).deciding = false;
+    (e.three.signer as unknown as { wake: () => void }).wake();
+    await expect(locked).rejects.toThrow("the signer was locked meanwhile");
+  });
+
+  it("a device whose calls the person puts off is shown less and less often, and holds up no other", async () => {
+    const e = await estate();
+    const o = (e.three.signer as unknown as { o: { later?: unknown } }).o;
+    // As shipped: after the second one put off, the third waits ten seconds.
+    e.three.person.choices.push("later", "later");
+    expect([await put(e, req(e)), await put(e, req(e))]).toEqual(["later", "later"]);
+    const gone = new AbortController();
+    const flood = Array.from({ length: PERMIT_QUEUE.perAsker }, () => put(e, req(e), gone.signal));
+    await sleep(100);
+    expect(e.three.person.shown).toHaveLength(2);
+    e.three.person.choices.push("allow");
+    expect(await put(e, req(e, { asker: e.two.device.id }))).toBe("allow");
+    gone.abort();
+    await Promise.all(flood);
+    expect(e.three.person.shown).toHaveLength(3);
+    // The pause doubles up to its most; an answer, a no as well, starts it over.
+    const paces = (e.three.signer as unknown as { paces: Map<string, { until: number; ms: number; later: number }> }).paces;
+    const pace = paces.get(e.one.device.id)!;
+    expect(pace.ms).toBe(PERMIT_LATER.firstMs);
+    o.later = { after: 2, firstMs: 40, maxMs: 100 };
+    Object.assign(pace, { until: 0, ms: 0, later: 1 });
+    const seen: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      e.three.person.choices.push("later");
+      expect(await put(e, req(e))).toBe("later");
+      seen.push(pace.ms);
+    }
+    expect(seen).toEqual([40, 80, 100, 100]);
+    e.three.person.choices.push("deny", "later", "allow");
+    for (const v of ["deny", "later", "allow"]) expect(await put(e, req(e))).toBe(v);
+    expect([pace.ms, pace.later]).toEqual([0, 0]);
+  });
+
+  it("takes a person's burst of answers from many sessions, and no more questions in a minute than anyone answers", async () => {
+    const e = await estate();
+    const o = (e.three.signer as unknown as { o: { now: () => number } }).o;
+    const at = Date.now();
+    o.now = () => at;
+    (e.three.signer as unknown as { paces: Map<string, unknown> }).paces.clear();
+    for (let i = 0; i < PERMIT_PER_MINUTE; i++) {
+      e.three.person.choices.push(i % 2 === 0 ? "deny" : "allow");
+      expect(await put(e, req(e, { session: `s${i}` }))).toMatch(/^(deny|allow)$/);
+    }
+    expect(await put(e, req(e))).toBe(`refused: that device asked more than ${PERMIT_PER_MINUTE} times in a minute: this one is answered there only`);
+    e.three.person.choices.push("allow", "allow");
+    expect(await put(e, req(e, { asker: e.two.device.id }))).toBe("allow");
+    o.now = () => at + 2_000;
+    expect(await put(e, req(e))).toBe("allow");
   });
 
   it("locked, or past its time, while the person reads: nothing is signed", async () => {
@@ -560,9 +659,11 @@ describe("the signer's permit", () => {
   it("an answer given before the call could be read is asked for again", async () => {
     const e = await estate();
     delete (e.three.signer as unknown as { o: { readMs?: number } }).o.readMs;
-    e.three.person.choices.push("allow", sleep(550).then(() => "deny" as const));
+    // Half a second is not enough: the dialog itself takes a part of it to open.
+    e.three.person.choices.push("allow", sleep(600).then(() => "allow" as const), sleep(600 + PERMIT_READ_MS + 100).then(() => "deny" as const));
     expect(await put(e, req(e))).toBe("deny");
-    expect(e.three.person.shown).toHaveLength(2);
+    expect(e.three.person.shown).toHaveLength(3);
+    expect(e.three.person.shown.map((l) => l.at(-1)!.startsWith("Your answer came before this could be read"))).toEqual([false, true, true]);
     // "Not now" always counts.
     e.three.person.choices.push("later");
     expect(await put(e, req(e))).toBe("later");

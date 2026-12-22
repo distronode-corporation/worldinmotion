@@ -233,14 +233,43 @@ function signal(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
+/** Resolves once `gone` aborts, and never without one. */
+function aborted(gone: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => gone?.addEventListener("abort", () => resolve(), { once: true }));
+}
+
+/** A promise that resolves after `ms`, and what lets it go sooner. */
+function timer(ms: number): { promise: Promise<void>; clear: () => void } {
+  let id: NodeJS.Timeout;
+  const promise = new Promise<void>((resolve) => (id = setTimeout(resolve, ms)));
+  return { promise, clear: () => clearTimeout(id) };
+}
+
 /** What the person said to one tool call. `later` (closed, timed out, not now) signs nothing. */
 export type PermitChoice = "allow" | "deny" | "later";
 
 /** How many tool calls may wait their turn at the signer: per asking device, and in all. */
 export const PERMIT_QUEUE = { perAsker: 8, total: 32 };
 
-/** An answer given sooner than this after a tool call is shown was meant for the one before it (a second click, a key typed ahead). */
-export const PERMIT_READ_MS = 500;
+/**
+ * An answer given sooner than this after a tool call is put to the person was meant for the one
+ * before it (a second click, a key typed ahead). Counted from the start of the dialog's program,
+ * which takes up to about half a second to show it, so the person has a second at least.
+ */
+export const PERMIT_READ_MS = 1_500;
+
+/** The most questions one asking device opens here in a minute: far more than a person answers, far fewer than a program can send. */
+export const PERMIT_PER_MINUTE = 30;
+
+/**
+ * After this many of one device's calls in a row that the person closed, put off or left alone, its
+ * next is shown only this long after (doubling to maxMs). A yes or a no starts it over: both are
+ * answers, and the next call may be fine.
+ */
+export const PERMIT_LATER = { after: 2, firstMs: 10_000, maxMs: 5 * 60_000 };
+
+/** How often one device's calls are put to the person: its questions this minute, and its pause. */
+type Pace = { shown: TokenBucket; later: number; until: number; ms: number };
 
 /** After a decline the signer takes the next decision only this long after (doubling to maxMs; a yes starts it over). */
 export const DECLINE_BACKOFF = { firstMs: 10_000, maxMs: 5 * 60_000 };
@@ -258,6 +287,8 @@ export type SignerOptions = {
   backoff?: { firstMs: number; maxMs: number };
   /** The soonest an answer to a tool call counts (PERMIT_READ_MS by default). */
   readMs?: number;
+  /** The pause after calls put off (PERMIT_LATER by default). */
+  later?: { after: number; firstMs: number; maxMs: number };
 };
 
 /**
@@ -282,12 +313,18 @@ export class Signer {
   private readonly counts: Record<string, number> = {};
   private refused = 0;
   private limited = 0;
-  /** A `decide` is waiting for the person: another is refused meanwhile, never queued behind it. */
+  /** A `decide` or a tool call is waiting for the person. */
   private deciding = false;
+  /** What waits for the person is a tool call: a `decide` waits for its end, ahead of every other call. */
+  private showing = false;
+  /** A `decide` waits for the tool call that is shown: a second one is refused, never queued behind it. */
+  private decideNext = false;
   /** After a decline: when the next decision is taken, and how long the wait after another decline is. */
   private declined = { until: 0, ms: 0 };
   /** Tool calls waiting for the person, in the order they came. */
   private readonly waiting: PermitRequest[] = [];
+  /** How often each asking device's calls may be shown, by its id. */
+  private readonly paces = new Map<string, Pace>();
   /** Wakes every waiting tool call to look whether it is its turn (`wake`). */
   private turn = signal();
   /** The tool calls put to the person or waiting for it, by id, until each expires: none is asked about twice. */
@@ -424,8 +461,10 @@ export class Signer {
     if (desk === undefined) throw new AgentError("refused", "this signer takes no decisions on held messages");
     if (!(typeof desk.confirm === "function")) throw new AgentError("refused", desk.confirm.cannot);
     if (req.verdict === "resume" && req.peer === undefined) throw new AgentError("bad_request", "decide: a resume names its peer");
-    if (this.deciding) throw new AgentError("refused", "the signer is already asking you about another decision: answer that one first");
+    if (this.deciding) await this.nextTurn(gone);
     const wait = this.declined.until - this.o.now();
+    // Not taken after all: a tool call that let it go first goes on.
+    if (wait > 0) this.wake();
     if (wait > 0) throw new AgentError("refused", `you declined a decision in the signer just now: it takes the next one in ${Math.ceil(wait / 1000)} s`);
     this.deciding = true;
     try {
@@ -465,6 +504,41 @@ export class Signer {
     }
   }
 
+  /** Waits for the tool call that is shown to end, ahead of those behind it: a flood of them never keeps the person from a decision of their own. */
+  private async nextTurn(gone: AbortSignal | undefined): Promise<void> {
+    if (!this.showing || this.decideNext) throw new AgentError("refused", "the signer is already asking you about another decision: answer that one first");
+    this.decideNext = true;
+    const left = aborted(gone);
+    while (this.deciding && gone?.aborted !== true) await Promise.race([this.turn.promise, left]);
+    this.decideNext = false;
+    if (gone?.aborted === true || this.locked) {
+      this.wake();
+      throw this.locked ? new AgentError("locked", "the signer was locked meanwhile: nothing was decided") : new AgentError("refused", "the process that asked went away before its turn: nothing was signed");
+    }
+  }
+
+  /** The waiting tool call whose turn it is: the first of a device that is not paused, once nothing else is asked. */
+  private next(): PermitRequest | undefined {
+    if (this.deciding || this.decideNext) return undefined;
+    return this.waiting.find((w) => this.pace(w.asker).until <= this.o.now());
+  }
+
+  private pace(asker: string): Pace {
+    const known = this.paces.get(asker);
+    if (known !== undefined) return known;
+    const fresh = { shown: new TokenBucket(PERMIT_PER_MINUTE / 60, PERMIT_PER_MINUTE, () => this.o.now()), later: 0, until: 0, ms: 0 };
+    this.paces.set(asker, fresh);
+    return fresh;
+  }
+
+  /** Counts how one call ended: an answer starts its device's count over, one more put off may pause it. */
+  private paced(pace: Pace, verdict: PermitChoice): void {
+    const l = this.o.later ?? PERMIT_LATER;
+    pace.later = verdict === "later" ? pace.later + 1 : 0;
+    pace.ms = pace.later < l.after ? 0 : Math.min(pace.ms === 0 ? l.firstMs : pace.ms * 2, l.maxMs);
+    pace.until = this.o.now() + pace.ms;
+  }
+
   /** A held message's decision or a tool call is done with: whatever waits looks whether it is next. */
   private wake(): void {
     this.turn.resolve();
@@ -498,14 +572,15 @@ export class Signer {
   /**
    * The choices of `mesh` that count: what `approvals.json` holds under this device's signature,
    * without any line older than one this signer read or signed since it started. A copy of the file
-   * put back after `wim approvals off` or `remove` then names nobody. A new signer has seen
-   * nothing: it takes the file as it finds it (SECURITY-MODEL section 7.11).
+   * put back after `wim approvals off` or `remove` then names nobody. An older line that says what
+   * the newest does stays good: a choice made again is signed before the command writes it. A new
+   * signer has seen nothing: it takes the file as it finds it (SECURITY-MODEL section 7.11).
    */
   private async choices(desk: Desk, mesh: string): Promise<ApprovalRecord[]> {
     const mine = { signPub: b64u.decode(this.file.signPub), device: this.file.id, mesh };
     return latest(approvalsIn(await desk.approvals(mesh), mine)).filter((r) => {
       const seen = this.newest.get(`${mesh} ${slotOf(r)}`);
-      if (seen !== undefined && newer(seen, r)) return false;
+      if (seen !== undefined && newer(seen, r)) return seen.on && r.on && r.peer.id === seen.peer.id && r.peer.name === seen.peer.name;
       this.newest.set(`${mesh} ${slotOf(r)}`, r);
       return true;
     });
@@ -566,7 +641,8 @@ export class Signer {
    * One tool call of another device, put to the person here and signed as they chose (SPEC section
    * 12, permit). What is signed is the digest of the very request shown, computed here; the asker
    * chooses no field of the decision. Several wait in the order they came, each for its own answer,
-   * and none is asked about twice. Unlike a held message's decision there is no code (the person
+   * and none is asked about twice; a device whose calls the person keeps putting off waits longer
+   * (PERMIT_LATER), without holding up another's. Unlike a held message's decision there is no code (the person
    * did not start this) and a no starts no wait: the next call may be fine.
    *
    * Only a clear yes or no is signed. Closed, timed out, expired, locked meanwhile, or the asker
@@ -589,8 +665,13 @@ export class Signer {
     this.permitsSeen.set(key, r.expires);
     this.waiting.push(r);
     try {
-      const left = new Promise<void>((resolve) => gone?.addEventListener("abort", () => resolve(), { once: true }));
-      while ((this.deciding || this.waiting[0] !== r) && gone?.aborted !== true) await Promise.race([this.turn.promise, left]);
+      const left = aborted(gone);
+      while (this.next() !== r && gone?.aborted !== true) {
+        const pause = this.pace(r.asker).until - this.o.now();
+        const over = pause > 0 ? timer(pause) : undefined;
+        await Promise.race([this.turn.promise, left, ...(over === undefined ? [] : [over.promise])]);
+        over?.clear();
+      }
       return await this.choose(desk, permits, r, entry, gone);
     } finally {
       this.waiting.splice(this.waiting.indexOf(r), 1);
@@ -610,18 +691,23 @@ export class Signer {
     left();
     // Locked while it waited its turn: a yes could not be signed, so it is not asked for.
     key();
-    this.deciding = true;
+    this.deciding = this.showing = true;
     try {
       const view = permitView(r, await this.permitted(desk, permits, r));
       if ("cannot" in view) throw new AgentError("refused", `${view.cannot}: it is answered at the asking device only`);
+      const pace = this.pace(r.asker);
+      if (!pace.shown.take()) throw new AgentError("refused", `that device asked more than ${PERMIT_PER_MINUTE} times in a minute: this one is answered there only`);
       let verdict: PermitChoice;
-      let shown: number;
-      do {
-        shown = performance.now();
-        verdict = await permits.choose(view.lines, r.expires - this.o.now(), gone);
+      let again: string[] = [];
+      for (;;) {
+        const shown = performance.now();
+        verdict = await permits.choose([...view.lines, ...again], r.expires - this.o.now(), gone);
         left();
         // Too soon to have been read: asked again. "Not now" signs nothing, so it always counts.
-      } while (verdict !== "later" && performance.now() - shown < (this.o.readMs ?? PERMIT_READ_MS));
+        if (verdict === "later" || performance.now() - shown >= (this.o.readMs ?? PERMIT_READ_MS)) break;
+        again = ["Your answer came before this could be read, so it is asked again."];
+      }
+      this.paced(pace, verdict);
       entry.type = `${r.tool} ${verdict}`;
       if (verdict === "later") return { verdict };
       // The person may have taken the device back while its question was open: then nothing is signed.
@@ -631,7 +717,7 @@ export class Signer {
       const body = permitDecisionBody(r, verdict, at);
       return { verdict, decision: { ...body, sig: b64u.encode(edSign(null, Buffer.concat([Buffer.from("wim/1 permit\n", "utf8"), canonBytes(body)]), signKey)) } };
     } finally {
-      this.deciding = false;
+      this.deciding = this.showing = false;
     }
   }
 
