@@ -17,7 +17,7 @@ import { AgentError, AgentServer, DECLINE_BACKOFF, Signer, type Desk } from "../
 import { agentEndpoint, endpointFiles } from "../src/agentpath.ts";
 import { desk as signerDesk, encryptDevice, within } from "../src/agentcli.ts";
 import type { SignerChecks } from "../src/ancestry.ts";
-import { chooseGui, passphraseGui, choosePrompts, confirmGui, confirmPrompts, kdialogRich, kdialogText, type Run, type ToolTrust } from "../src/autostart.ts";
+import { chooseGui, passphraseGui, choosePrompts, confirmGui, confirmPrompts, GUI_TITLE, guiPrompts, kdialogRich, PERMIT_PASSPHRASE_TITLE, PERMIT_TITLE, SETTING_TITLE, type Run, type ToolTrust } from "../src/autostart.ts";
 import { MeshSession } from "../src/client.ts";
 import { checkDecision, covers, decider, requestDecision as ask2, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, MAX_DECISION_ITEMS, decisionView, heldDigest, NEEDS_SIGNER, requestDecision, signDecision, unsignedRefusal, type Decision, type DecideRequest, type HeldCopy } from "../src/decisions.ts";
 import { runEvents } from "../src/events.ts";
@@ -329,6 +329,9 @@ describe("the signer's decide", () => {
   });
 });
 
+/** A device in none of these meshes. */
+const ME = "S".repeat(22);
+
 describe("the signer's own desk (wim signer)", () => {
   async function ctxFor(over: { env?: Record<string, string | undefined>; foreground?: boolean; tty?: boolean; programs?: boolean; answer?: string; prompt?: (q: string) => Promise<string>; secret?: (q: string) => Promise<string>; checks?: SignerChecks }) {
     const root = await scratch("desk");
@@ -360,7 +363,7 @@ describe("the signer's own desk (wim signer)", () => {
 
   it("reads a mesh's CI rules file as text, for the signer to start a change from", async () => {
     const fg = await ctxFor({ foreground: true });
-    const d = signerDesk(fg.ctx);
+    const d = signerDesk(fg.ctx, ME);
     const mesh = b64u.encode(randomBytes(16));
     expect(await d.rules(mesh)).toBeUndefined();
     await fs.mkdir(join(fg.root, "meshes", mesh), { recursive: true });
@@ -369,15 +372,15 @@ describe("the signer's own desk (wim signer)", () => {
   });
 
   it("takes only a typed y or yes in the foreground", async () => {
-    for (const answer of ["yess", "no y", "y y", "ye", ""]) expect(await ask(signerDesk((await ctxFor({ foreground: true, answer })).ctx))).toBe(false);
-    for (const answer of ["y", "YES", " yes "]) expect(await ask(signerDesk((await ctxFor({ foreground: true, answer })).ctx))).toBe(true);
+    for (const answer of ["yess", "no y", "y y", "ye", ""]) expect(await ask(signerDesk((await ctxFor({ foreground: true, answer })).ctx, ME))).toBe(false);
+    for (const answer of ["y", "YES", " yes "]) expect(await ask(signerDesk((await ctxFor({ foreground: true, answer })).ctx, ME))).toBe(true);
   });
 
   it("ends an ask when the asker goes away, and drops what is typed at a question still open", async () => {
     let answer!: (a: string) => void;
     let prompts = 0;
     const fg = await ctxFor({ foreground: true, prompt: () => (prompts++, new Promise<string>((r) => (answer = r))) });
-    const d = signerDesk(fg.ctx);
+    const d = signerDesk(fg.ctx, ME);
     const gone = new AbortController();
     const first = ask(d, ["first"], gone.signal);
     await until(() => prompts === 1, "asked");
@@ -412,56 +415,56 @@ describe("the signer's own desk (wim signer)", () => {
   it("gives the dialog the asker's going away, and refuses to ask under an agent among its parents or off its own terminal", async () => {
     const gui = await ctxFor({});
     const gone = new AbortController().signal;
-    expect(await ask(signerDesk(gui.ctx), ["x"], gone)).toBe(true);
+    expect(await ask(signerDesk(gui.ctx, ME), ["x"], gone)).toBe(true);
     expect(gui.options).toEqual([{ timeoutMs: 300_000, signal: gone }]);
     const checks = (over: Partial<SignerChecks>): SignerChecks => ({ agentAncestor: async () => undefined, terminal: async () => undefined, askedBy: async () => undefined, ...over });
     const above = "process 7 above this signer (bash) has CLAUDECODE set";
     for (const foreground of [false, true]) {
       const c = await ctxFor({ foreground, answer: "y", checks: checks({ agentAncestor: async () => above }) });
-      await expect(ask(signerDesk(c.ctx))).rejects.toThrow(new AgentError("refused", `${above}, so this signer cannot tell you from an agent: a decision needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`));
+      await expect(ask(signerDesk(c.ctx, ME))).rejects.toThrow(new AgentError("refused", `${above}, so this signer cannot tell you from an agent: a decision needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`));
       expect([c.runs, c.out]).toEqual([[], []]);
     }
     const lost = await ctxFor({ checks: checks({ agentAncestor: async () => Promise.reject(new Error("EACCES")) }) });
-    await expect(ask(signerDesk(lost.ctx))).rejects.toThrow("the processes above this signer could not be read (EACCES), so this signer cannot tell you from an agent");
+    await expect(ask(signerDesk(lost.ctx, ME))).rejects.toThrow("the processes above this signer could not be read (EACCES), so this signer cannot tell you from an agent");
     const tty = await ctxFor({ foreground: true, answer: "y", checks: checks({ terminal: async () => "this signer's input is not its controlling terminal" }) });
-    await expect(ask(signerDesk(tty.ctx))).rejects.toThrow("this signer's input is not its controlling terminal, so this signer cannot tell you from an agent");
+    await expect(ask(signerDesk(tty.ctx, ME))).rejects.toThrow("this signer's input is not its controlling terminal, so this signer cannot tell you from an agent");
     // The terminal is the foreground's check only; with none found, it asks.
-    expect(await ask(signerDesk((await ctxFor({ checks: checks({ terminal: async () => "no" }) })).ctx))).toBe(true);
-    expect(await ask(signerDesk((await ctxFor({ foreground: true, answer: "y", checks: checks({}) })).ctx))).toBe(true);
+    expect(await ask(signerDesk((await ctxFor({ checks: checks({ terminal: async () => "no" }) })).ctx, ME))).toBe(true);
+    expect(await ask(signerDesk((await ctxFor({ foreground: true, answer: "y", checks: checks({}) })).ctx, ME))).toBe(true);
   });
 
   it("finds a resume's device in the mesh's roster, and none in a mesh it does not have", async () => {
     const w = await world();
     const ctx = { home: w.two.home, env: {}, args: ["serve"], flags: new Map(), io: { platform: process.platform, pid: process.pid } } as never as Parameters<typeof signerDesk>[0];
-    expect(await signerDesk(ctx).device(w.mesh, "one")).toBe(w.devices[0]!.device.id);
-    expect(await signerDesk(ctx).device(w.mesh, "nobody")).toBeUndefined();
-    expect(await signerDesk(ctx).device(b64u.encode(randomBytes(16)), "one")).toBeUndefined();
-    expect(await signerDesk({ ...(ctx as object), env: { CLAUDECODE: "1" } } as never).device(w.mesh, "one")).toBe(w.devices[0]!.device.id);
+    expect(await signerDesk(ctx, ME).device(w.mesh, "one")).toBe(w.devices[0]!.device.id);
+    expect(await signerDesk(ctx, ME).device(w.mesh, "nobody")).toBeUndefined();
+    await expect(signerDesk(ctx, ME).device(b64u.encode(randomBytes(16)), "one")).rejects.toThrow("this computer's copy of the mesh's roster cannot be trusted");
+    expect(await signerDesk({ ...(ctx as object), env: { CLAUDECODE: "1" } } as never, ME).device(w.mesh, "one")).toBe(w.devices[0]!.device.id);
   });
 
   it("asks in its own terminal in the foreground, in a dialog otherwise, and nobody under an agent's variables", async () => {
     const fg = await ctxFor({ foreground: true, answer: " Y " });
-    const d1 = signerDesk(fg.ctx);
+    const d1 = signerDesk(fg.ctx, ME);
     expect(await (d1.confirm as (l: string[]) => Promise<boolean>)(["one", "two"])).toBe(true);
     expect(fg.out).toEqual(["one", "two"]);
-    expect(await (signerDesk((await ctxFor({ foreground: true, answer: "n" })).ctx).confirm as (l: string[]) => Promise<boolean>)([])).toBe(false);
+    expect(await (signerDesk((await ctxFor({ foreground: true, answer: "n" })).ctx, ME).confirm as (l: string[]) => Promise<boolean>)([])).toBe(false);
     // In the foreground but piped: the dialog, not the pipe.
     const piped = await ctxFor({ foreground: true, tty: false });
-    expect(await (signerDesk(piped.ctx).confirm as (l: string[]) => Promise<boolean>)(["x"])).toBe(true);
+    expect(await (signerDesk(piped.ctx, ME).confirm as (l: string[]) => Promise<boolean>)(["x"])).toBe(true);
     expect(piped.runs[0]![0]).toBe("/usr/bin/zenity");
-    expect(signerDesk((await ctxFor({ programs: false })).ctx).confirm).toEqual({ cannot: expect.stringContaining("no terminal or dialog to ask you in") });
+    expect(signerDesk((await ctxFor({ programs: false })).ctx, ME).confirm).toEqual({ cannot: expect.stringContaining("no terminal or dialog to ask you in") });
     for (const env of [{ CLAUDECODE: "1" }, { CODEX_SANDBOX: "seatbelt" }, { CURSOR_AGENT: "1" }]) {
-      expect(signerDesk((await ctxFor({ foreground: true, env })).ctx).confirm).toEqual({ cannot: expect.stringContaining("runs in an agent's environment and cannot tell you from the agent") });
+      expect(signerDesk((await ctxFor({ foreground: true, env })).ctx, ME).confirm).toEqual({ cannot: expect.stringContaining("runs in an agent's environment and cannot tell you from the agent") });
     }
     // What it reads is the state directory's own held items, only the ids asked.
     const w = await ctxFor({});
-    expect(await signerDesk(w.ctx).read(b64u.encode(randomBytes(16)), [ulid()])).toEqual([]);
+    expect(await signerDesk(w.ctx, ME).read(b64u.encode(randomBytes(16)), [ulid()])).toEqual([]);
   });
 
   it("asks about another device's tool call the same way: a or r typed whole, or the dialog's own button", async () => {
     const permits = async (over: Parameters<typeof ctxFor>[0]) => {
       const c = await ctxFor(over);
-      return { ...c, desk: signerDesk(c.ctx).permits };
+      return { ...c, desk: signerDesk(c.ctx, ME).permits };
     };
     for (const [answer, choice] of [["a", "allow"], [" A ", "allow"], ["r", "deny"], ["R", "deny"], ["", "later"], ["y", "later"], ["ar", "later"], ["approve", "later"]] as const) {
       const c = await permits({ foreground: true, answer });
@@ -497,11 +500,11 @@ describe("the signer's own desk (wim signer)", () => {
   it("asks for the passphrase without showing it, never at a question still open, and not at all where it cannot", async () => {
     const at = async (over: Parameters<typeof ctxFor>[0]) => {
       const c = await ctxFor(over);
-      return { ...c, permits: signerDesk(c.ctx).permits! };
+      return { ...c, permits: signerDesk(c.ctx, ME).permits! };
     };
     const asked: string[] = [];
     const fg = await at({ foreground: true, prompt: async () => "SHOWN", secret: async (q) => (asked.push(q), " spaces kept ") });
-    expect(await fg.permits.passphrase!.ask(["why"], 1_000)).toBe(" spaces kept ");
+    expect(await fg.permits.passphrase!.ask(["why"], 1_000, undefined, "call")).toBe(" spaces kept ");
     expect([asked, fg.out]).toEqual([["Passphrase: "], ["why", "What you type is not shown."]]);
     // A program with no hidden prompt has none, and no shown one stands in for it.
     expect((await at({ foreground: true })).permits.passphrase).toBeUndefined();
@@ -509,20 +512,20 @@ describe("the signer's own desk (wim signer)", () => {
     let enter!: (a: string) => void;
     const row = await at({ foreground: true, prompt: () => new Promise<string>((r) => (enter = r)), secret: async () => "p" });
     expect(await row.permits.choose(["one"], 20)).toBe("later");
-    const typed = row.permits.passphrase!.ask(["the passphrase"], 5_000);
+    const typed = row.permits.passphrase!.ask(["the passphrase"], 5_000, undefined, "call");
     await until(() => row.out.at(-1) === "An earlier question is still open and counts for nothing: press Enter, then answer the next one.", "said");
     expect(row.out).not.toContain("the passphrase");
     enter("a");
     expect(await typed).toBe("p");
     expect(row.out).toContain("the passphrase");
     const silent = await at({ foreground: true, secret: () => new Promise<string>(() => undefined) });
-    expect(await silent.permits.passphrase!.ask(["x"], 20)).toBeUndefined();
+    expect(await silent.permits.passphrase!.ask(["x"], 20, undefined, "call")).toBeUndefined();
     expect(silent.out.at(-1)).toBe("The request was closed, or its time ran out: nothing was approved or changed.");
     const gui = await at({});
-    expect(await gui.permits.passphrase!.ask(["x"], 1_500)).toBe("");
-    expect([gui.runs, gui.options]).toEqual([[["/usr/bin/zenity", ["--entry", "--hide-text", "--title=worldinmotion", "--text=x"]]], [{ timeoutMs: 1_500 }]]);
+    expect(await gui.permits.passphrase!.ask(["x"], 1_500, undefined, "call")).toBe("");
+    expect([gui.runs, gui.options]).toEqual([[["/usr/bin/zenity", ["--entry", "--hide-text", `--title=${PERMIT_PASSPHRASE_TITLE}`, "--text=x"]]], [{ timeoutMs: 1_500 }]]);
     const checks: SignerChecks = { agentAncestor: async () => "an agent is above", terminal: async () => undefined, askedBy: async () => undefined };
-    for (const foreground of [false, true]) await expect((await at({ foreground, secret: async () => "p", checks })).permits.passphrase!.ask(["x"], 1_000)).rejects.toThrow("an agent is above");
+    for (const foreground of [false, true]) await expect((await at({ foreground, secret: async () => "p", checks })).permits.passphrase!.ask(["x"], 1_000, undefined, "call")).rejects.toThrow("an agent is above");
   });
 
   it("the passphrase dialog: what was typed, nothing on a cancel or its end, the next tool when one cannot show, and why when none can", async () => {
@@ -552,17 +555,41 @@ describe("the signer's own desk (wim signer)", () => {
     await expect(passphraseGui("linux", answers(), ["x"], 1_000, async () => "missing")).rejects.toThrow("it has none (on Linux it needs zenity or kdialog in a desktop session)");
   });
 
+  it("says in the title what a dialog is for: a call's passphrase, a setting, or a tool call, each its own", async () => {
+    const title = (args: readonly string[]): string => args.find((a) => a.startsWith("--title="))!.slice(8);
+    const c = await ctxFor({});
+    const d = signerDesk(c.ctx, ME);
+    const confirm = d.confirm as (l: string[], g?: AbortSignal, w?: "setting") => Promise<boolean>;
+    await d.permits!.passphrase!.ask(["x"], 1_000, undefined, "call");
+    await d.permits!.passphrase!.ask(["x"], 1_000, undefined, "setting");
+    await confirm(["x"], undefined, "setting");
+    await confirm(["x"]);
+    expect(c.runs.map(([, args]) => title(args))).toEqual([PERMIT_PASSPHRASE_TITLE, SETTING_TITLE, SETTING_TITLE, GUI_TITLE]);
+    expect(new Set([PERMIT_PASSPHRASE_TITLE, SETTING_TITLE, GUI_TITLE, PERMIT_TITLE]).size).toBe(4);
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      for (const p of [...guiPrompts(platform, "x", SETTING_TITLE), ...confirmPrompts(platform, "x", SETTING_TITLE)]) {
+        const all = [...p.args, Buffer.from(p.args.at(-1)!, "base64").toString("utf16le")].join("\n");
+        expect(all, p.cmd).toContain(SETTING_TITLE);
+      }
+    }
+    // In a terminal it stands above the question, and in it.
+    const asked: string[] = [];
+    const fg = await ctxFor({ foreground: true, secret: async (q) => (asked.push(q), "p") });
+    await signerDesk(fg.ctx, ME).permits!.passphrase!.ask(["why"], 1_000, undefined, "setting");
+    expect([fg.out, asked]).toEqual([[SETTING_TITLE, "why", "What you type is not shown."], ["Passphrase, to change the setting: "]]);
+  });
+
   it("reads who may ask, and the asking device's name, from the state directory itself", async () => {
     const w = await world();
     const ctx = { home: w.two.home, env: {}, args: ["serve"], flags: new Map([["foreground", true]]), io: { platform: process.platform, pid: process.pid, isTTY: true, inputIsTTY: true } } as never as Parameters<typeof signerDesk>[0];
-    const at = signerDesk(ctx);
+    const at = signerDesk(ctx, ME);
     const p = at.permits!;
     expect(await at.approvals(w.mesh)).toBeUndefined();
     await fs.writeFile(w.files.approvalsPath, "text");
     expect(await at.approvals(w.mesh)).toBe("text");
     expect(await p.member(w.mesh, w.devices[0]!.device.id)).toBe("one");
     expect(await p.member(w.mesh, "Z".repeat(22))).toBeUndefined();
-    expect(await p.member(b64u.encode(randomBytes(16)), w.devices[0]!.device.id)).toBeUndefined();
+    await expect(p.member(b64u.encode(randomBytes(16)), w.devices[0]!.device.id)).rejects.toThrow("this computer's copy of the mesh's roster cannot be trusted");
   });
 
   it("shows a tool call in a dialog per platform, whose stray Return is Not now, and takes only its exact buttons", async () => {
@@ -616,7 +643,6 @@ describe("the signer's own desk (wim signer)", () => {
 
   it("shows a dialog per platform, with the text only as data, and says why when none can show", async () => {
     const text = 'a <b>&amp;</b>\nquote " end'
-    expect(kdialogText(text)).toBe('a (b)+amp;(/b)\nquote " end')
     const mac = confirmPrompts("darwin", text)[0]!;
     expect(mac.cmd).toBe("/usr/bin/osascript");
     expect(mac.args.at(-1)).toBe(text);
@@ -627,7 +653,8 @@ describe("the signer's own desk (wim signer)", () => {
     expect(linux.map((p) => p.cmd)).toEqual(["/usr/bin/zenity", "/usr/bin/kdialog"]);
     expect(linux[0]!.args).toContain("--no-markup");
     expect(linux[0]!.args).toContain(`--text=${text}`);
-    expect(linux[1]!.args.at(-1)).toBe(kdialogText(text));
+    // Exactly as it is, a backslash too, and a long line may still break at a space.
+    expect(confirmPrompts("linux", 'C:\\new  <b> &amp; x')[1]!.args.at(-1)).toBe("<qt>C:&#92;new&nbsp; &lt;b&gt; &amp;amp; x</qt>");
 
     const answers = (...rs: Array<{ code: number | null; stderr?: string } | "missing">): Run => {
       const queue = [...rs];
@@ -691,7 +718,7 @@ describe("a live session whose keys are in the signer", () => {
     expect(w.answers.said[0]!.join("\n")).not.toContain("from three");
     // wim agent's own desk reads the same items, and only the ids asked.
     const ctx = { home: w.two.home, env: {}, args: ["serve"], flags: new Map(), io: { platform: process.platform, pid: process.pid } } as never as Parameters<typeof signerDesk>[0];
-    expect((await signerDesk(ctx).read(w.mesh, [a[0]!.id])).map((c) => [c.item.id, c.session])).toEqual([[a[0]!.id, "inbox"]]);
+    expect((await signerDesk(ctx, ME).read(w.mesh, [a[0]!.id])).map((c) => [c.item.id, c.session])).toEqual([[a[0]!.id, "inbox"]]);
     const box = new HeldBox(w.inbox.files.heldDir, FS);
     await box.leaveDecision(d);
     await until(async () => (await w.inbox.held.list()).length === 1, "set A released");

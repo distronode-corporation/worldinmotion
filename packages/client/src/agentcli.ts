@@ -8,7 +8,7 @@
 // or CI), a native dialog (--ask-gui) or the OS keyring (--keyring); none of those three is taken
 // from a command an agent runs unless the person says so (--allow-agent-passphrase).
 
-import { b64u, encodeKeys, prekeySchema, randomBytes, type Prekey } from "@worldinmotion/protocol";
+import { b64u, encodeKeys, prekeySchema, randomBytes, sanitizeForDisplay, type DeviceRecord, type Prekey } from "@worldinmotion/protocol";
 import { spawn as nodeSpawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { join } from "node:path";
@@ -19,8 +19,8 @@ import { SetupError } from "./errors.ts";
 import { ensureDir, readJson, readText, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import type { Home } from "./home.ts";
 import { agentEnv, cannotConfirm, notAPerson, personOnly, requirePerson } from "./secretout.ts";
-import { askGui, chooseGui, CONFIRM_SECONDS, confirmGui, passphraseGui, autostartStatus, disableAutostart, enableAutostart, GUI_AGAIN, GUI_ASK, KEYRING_WARNING, keyringAccount, keyringClear, keyringKind, keyringRead, keyringStore, NO_KEYRING, type AutostartOptions, type Programs } from "./autostart.ts";
-import { MeshFiles, RosterBook } from "./mesh.ts";
+import { askGui, chooseGui, CONFIRM_SECONDS, confirmGui, passphraseGui, autostartStatus, disableAutostart, enableAutostart, GUI_AGAIN, GUI_ASK, KEYRING_WARNING, keyringAccount, keyringClear, keyringKind, keyringRead, keyringStore, NO_KEYRING, PERMIT_PASSPHRASE_TITLE, SETTING_TITLE, type AutostartOptions, type Programs } from "./autostart.ts";
+import { MeshFiles, VerifiedRosters } from "./mesh.ts";
 import { listAllHeld } from "./offline.ts";
 import { SignerClient } from "./signer.ts";
 import { BadPassphrase, openKeyFile, openPrekeySecret, sealKeyFile, sealPrekeySecret, wipe, type SealedKeyFile } from "./vault.ts";
@@ -228,7 +228,10 @@ async function runSigner(ctx: AgentCtx, passphrase: string, ready: (line: string
   }
   const { root, env } = ctx.home;
   const log = new AgentLog(agentLogPath(root));
-  const signer = new Signer({ file, unlocked, now: ctx.io.now, pid: ctx.io.pid, log: (e) => log.write(e), desk: desk(ctx) });
+  const mine = desk(ctx, file.id);
+  const signer = new Signer({ file, unlocked, now: ctx.io.now, pid: ctx.io.pid, log: (e) => log.write(e), desk: mine });
+  // The rosters as they are now, before any program changes them behind this signer's back.
+  void Promise.allSettled([(async () => Promise.allSettled((await ctx.home.meshIds()).map((mesh) => mine.device(mesh, file.name))))()]);
   let bound: { server: AgentServer; at: string };
   try {
     await ensureDir(agentDir(root));
@@ -278,23 +281,25 @@ async function runSigner(ctx: AgentCtx, passphrase: string, ready: (line: string
  * a terminal of its own), checked when it starts; in the foreground its input must be its own
  * controlling terminal too. Every ask ends after CONFIRM_SECONDS, or when the asker goes away.
  */
-export function desk(ctx: AgentCtx): Desk {
+export function desk(ctx: AgentCtx, id: string): Desk {
   const fsEnv = { platform: ctx.io.platform, pid: ctx.io.pid };
   const read: Desk["read"] = async (mesh, ids) => {
     const rows = await listAllHeld(new MeshFiles(ctx.home.meshDir(mesh), fsEnv), fsEnv);
     return rows.filter((r) => ids.includes(r.id)).map(({ sid: _sid, session, ...item }) => ({ item, session }));
   };
   const rules: Desk["rules"] = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).ciRulesPath);
-  const device: Desk["device"] = async (mesh, name) => {
-    const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => undefined);
-    return book?.current.devices.find((d) => d.name === name)?.id;
+  const rosters = new VerifiedRosters((mesh) => new MeshFiles(ctx.home.meshDir(mesh), fsEnv), id);
+  const devices = async (mesh: string): Promise<DeviceRecord[]> => {
+    try {
+      return (await rosters.current(mesh)).devices;
+    } catch (error) {
+      throw new AgentError("refused", `this computer's copy of the mesh's roster cannot be trusted (${sanitizeForDisplay((error as Error).message)}): nothing was signed`);
+    }
   };
+  const device: Desk["device"] = async (mesh, name) => (await devices(mesh)).find((d) => d.name === name)?.id;
   const approvals: Desk["approvals"] = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).approvalsPath);
   const permits: Omit<PermitDesk, "choose"> = {
-    member: async (mesh, id) => {
-      const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => undefined);
-      return book?.current.devices.find((d) => d.id === id)?.name;
-    },
+    member: async (mesh, id) => (await devices(mesh)).find((d) => d.id === id)?.name,
   };
   // The signer writes its key file anew only over the very one it opened.
   const save = async (next: SealedKeyFile, was: SealedKeyFile): Promise<void> => {
@@ -366,8 +371,9 @@ export function desk(ctx: AgentCtx): Desk {
           ? {}
           : {
               passphrase: {
-                ask: async (lines, ms, gone) => {
-                  const text = await typed([...lines, "What you type is not shown."], "Passphrase: ", ms, gone, secret);
+                ask: async (lines, ms, gone, what) => {
+                  const setting = what === "setting";
+                  const text = await typed([...(setting ? [SETTING_TITLE] : []), ...lines, "What you type is not shown."], setting ? "Passphrase, to change the setting: " : "Passphrase: ", ms, gone, secret);
                   if (text === undefined) ctx.io.out("The request was closed, or its time ran out: nothing was approved or changed.");
                   return text;
                 },
@@ -384,9 +390,9 @@ export function desk(ctx: AgentCtx): Desk {
     rules,
     device,
     approvals,
-    confirm: async (lines, gone) => {
+    confirm: async (lines, gone, what) => {
       await guard(false);
-      return confirmGui(p.platform, p.run, lines, p.trust, gone);
+      return confirmGui(p.platform, p.run, lines, p.trust, gone, what === "setting" ? SETTING_TITLE : undefined);
     },
     permits: {
       ...permits,
@@ -395,9 +401,9 @@ export function desk(ctx: AgentCtx): Desk {
         return chooseGui(p.platform, p.run, lines, ms, p.trust, gone);
       },
       passphrase: {
-        ask: async (lines, ms, gone) => {
+        ask: async (lines, ms, gone, what) => {
           await guard(false);
-          return passphraseGui(p.platform, p.run, lines, ms, p.trust, gone);
+          return passphraseGui(p.platform, p.run, lines, ms, p.trust, gone, what === "setting" ? SETTING_TITLE : PERMIT_PASSPHRASE_TITLE);
         },
         save,
       },

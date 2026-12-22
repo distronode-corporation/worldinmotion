@@ -214,7 +214,8 @@ export type Desk = {
   device: (mesh: string, name: string) => Promise<string | undefined>;
   /** The text of the mesh's `approvals.json`, undefined when there is none. */
   approvals: (mesh: string) => Promise<string | undefined>;
-  confirm: ((lines: string[], gone?: AbortSignal) => Promise<boolean>) | { cannot: string };
+  /** `what`: a `setting` (who approves) says so in its title, a decision on held messages has none of its own. */
+  confirm: ((lines: string[], gone?: AbortSignal, what?: "setting") => Promise<boolean>) | { cannot: string };
   /** What it needs to take another device's tool calls (`permit`); without it, each is refused. */
   permits?: PermitDesk;
 };
@@ -227,8 +228,8 @@ export type PermitDesk = {
   choose: (lines: string[], ms: number, gone?: AbortSignal) => Promise<PermitChoice>;
   /** Without it, the passphrase cannot be asked for here, and nothing that needs it is done. */
   passphrase?: {
-    /** What the person typed, never shown, within `ms`; undefined when they gave none (cancelled, timed out, closed). */
-    ask: (lines: string[], ms: number, gone?: AbortSignal) => Promise<string | undefined>;
+    /** What the person typed, never shown, within `ms`; undefined when they gave none (cancelled, timed out, closed). `what` it is for shows in the title. */
+    ask: (lines: string[], ms: number, gone: AbortSignal | undefined, what: "call" | "setting") => Promise<string | undefined>;
     /** Writes the key file `next` over `was`; throws when the one on disk is another. */
     save: (next: SealedKeyFile, was: SealedKeyFile) => Promise<void>;
   };
@@ -265,6 +266,12 @@ export const PERMIT_QUEUE = { perAsker: 8, total: 32 };
  * which takes up to about half a second to show it, so the person has a second at least.
  */
 export const PERMIT_READ_MS = 1_500;
+
+/**
+ * A dialog that is not a tool call's comes this long after one of those closed at the soonest: a
+ * click or a passphrase still meant for the call never lands in it.
+ */
+export const DECIDE_PAUSE_MS = 3_000;
 
 /** The most questions one asking device opens here in a minute: far more than a person answers, far fewer than a program can send. */
 export const PERMIT_PER_MINUTE = 30;
@@ -304,6 +311,8 @@ export type SignerOptions = {
   backoff?: { firstMs: number; maxMs: number };
   /** The soonest an answer to a tool call counts (PERMIT_READ_MS by default). */
   readMs?: number;
+  /** The pause between a tool call's dialog and another one (DECIDE_PAUSE_MS by default). */
+  pauseMs?: number;
   /** The pause after calls put off (PERMIT_LATER by default). */
   later?: { after: number; firstMs: number; maxMs: number };
   /** The wait after a wrong passphrase (PASSPHRASE_BACKOFF by default). */
@@ -339,6 +348,8 @@ export class Signer {
   private showing = false;
   /** A `decide` waits for the tool call that is shown: a second one is refused, never queued behind it. */
   private decideNext = false;
+  /** When the last tool call's dialog closed (performance.now). */
+  private callClosed = -Infinity;
   /** After a decline: when the next decision is taken, and how long the wait after another decline is. */
   private declined = { until: 0, ms: 0 };
   /** After a wrong passphrase: when the next is taken, and how long the wait after another wrong one is. */
@@ -486,13 +497,13 @@ export class Signer {
     if (desk === undefined) throw new AgentError("refused", "this signer takes no decisions on held messages");
     if (!(typeof desk.confirm === "function")) throw new AgentError("refused", desk.confirm.cannot);
     if (req.verdict === "resume" && req.peer === undefined) throw new AgentError("bad_request", "decide: a resume names its peer");
-    if (this.deciding) await this.nextTurn(gone);
-    const wait = this.declined.until - this.o.now();
-    // Not taken after all: a tool call that let it go first goes on.
-    if (wait > 0) this.wake();
-    if (wait > 0) throw new AgentError("refused", `you declined a decision in the signer just now: it takes the next one in ${Math.ceil(wait / 1000)} s`);
-    this.deciding = true;
+    // From here to the end one dialog at most is this decision's: `deciding` is set before anything else can run.
+    if (this.deciding || this.decideNext) await this.nextTurn(gone);
+    else this.deciding = true;
     try {
+      const wait = this.declined.until - this.o.now();
+      if (wait > 0) throw new AgentError("refused", `you declined a decision in the signer just now: it takes the next one in ${Math.ceil(wait / 1000)} s`);
+      await this.afterCall(gone);
       if (req.verdict === "ci-allow" || req.verdict === "ci-remove") return await this.ciChange(req, desk, gone);
       if (req.verdict === "passphrase-on" || req.verdict === "passphrase-off") return await this.setPassphrase(req.verdict === "passphrase-on", req.code, desk, gone);
       if (req.verdict === "approver" || req.verdict === "asker") return await this.enrol(req, req.verdict, desk, gone);
@@ -547,7 +558,7 @@ export class Signer {
       on ? "From then on \"Approve once\" also asks for this device's passphrase, each time." : "From then on one click on \"Approve once\" is enough. Nothing asks for the passphrase after it.",
       "Type this device's passphrase to confirm.",
     ];
-    const typed = await by.ask(lines, PASSPHRASE_MS, gone);
+    const typed = await by.ask(lines, PASSPHRASE_MS, gone, "setting");
     if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing changed");
     this.declined = typed === undefined ? this.nextBackoff() : { until: 0, ms: 0 };
     if (typed === undefined) throw new AgentError("refused", "you declined it in the signer: nothing changed");
@@ -589,7 +600,7 @@ export class Signer {
   private async unproved(by: NonNullable<PermitDesk["passphrase"]>, r: PermitRequest, name: string, gone: AbortSignal | undefined): Promise<string | undefined> {
     const wait = this.wrong.until - this.o.now();
     if (wait > 0) return `NOT approved: a wrong passphrase was typed. "Approve once" works again in ${Math.ceil(wait / 1000)} s; the other buttons work now.`;
-    const typed = await by.ask([`Passphrase of this device, to approve the one call you were just shown: ${sanitizeForDisplay(r.tool)}, from ${r.session}@${name}.`], r.expires - this.o.now(), gone);
+    const typed = await by.ask([`Passphrase of this device, to approve the one call you were just shown: ${sanitizeForDisplay(r.tool)}, from ${r.session}@${name}.`], r.expires - this.o.now(), gone, "call");
     if (typed === undefined) return "NOT approved: no passphrase was given.";
     const opened = await this.opens(typed);
     if (opened !== undefined) return void wipe(opened);
@@ -597,7 +608,11 @@ export class Signer {
     return "NOT approved: that was not this device's passphrase.";
   }
 
-  /** Waits for the tool call that is shown to end, ahead of those behind it: a flood of them never keeps the person from a decision of their own. */
+  /**
+   * Waits for the tool call that is shown to end, ahead of those behind it: a flood of them never
+   * keeps the person from a decision of their own. When it returns the turn is taken (`deciding`):
+   * taken only after an await, a waiting tool call would see nothing asked and show its own dialog.
+   */
   private async nextTurn(gone: AbortSignal | undefined): Promise<void> {
     if (!this.showing || this.decideNext) throw new AgentError("refused", "the signer is already asking you about another decision: answer that one first");
     this.decideNext = true;
@@ -606,8 +621,23 @@ export class Signer {
     this.decideNext = false;
     if (gone?.aborted === true || this.locked) {
       this.wake();
-      throw this.locked ? new AgentError("locked", "the signer was locked meanwhile: nothing was decided") : new AgentError("refused", "the process that asked went away before its turn: nothing was signed");
+      throw this.leftOrLocked();
     }
+    this.deciding = true;
+  }
+
+  /** Lets some time pass since a tool call's dialog closed (DECIDE_PAUSE_MS). */
+  private async afterCall(gone: AbortSignal | undefined): Promise<void> {
+    const pause = this.callClosed + (this.o.pauseMs ?? DECIDE_PAUSE_MS) - performance.now();
+    if (pause <= 0) return;
+    const over = timer(pause);
+    await Promise.race([over.promise, aborted(gone)]);
+    over.clear();
+    if (gone?.aborted === true || this.locked) throw this.leftOrLocked();
+  }
+
+  private leftOrLocked(): AgentError {
+    return this.locked ? new AgentError("locked", "the signer was locked meanwhile: nothing was decided") : new AgentError("refused", "the process that asked went away before its turn: nothing was signed");
   }
 
   /** The waiting tool call whose turn it is: the first of a device that is not paused, once nothing else is asked. */
@@ -658,7 +688,7 @@ export class Signer {
       `device id ${id}`,
       `mesh ${req.mesh}`,
     ];
-    const signKey = await this.ask(desk, lines, gone);
+    const signKey = await this.ask(desk, lines, gone, "setting");
     return { approval: await this.signChoice(desk, { mesh: req.mesh, role, on: true, peer: { id, name: req.peer } }, signKey) };
   }
 
@@ -752,9 +782,11 @@ export class Signer {
     if (r.approver !== this.file.id) throw new AgentError("refused", "the request is for another device");
     if (r.expires - this.o.now() > PERMIT_MAX_MS + SIGN_SKEW_MS) throw new AgentError("refused", "the request stays open for longer than an hour");
     if (this.asksPassphrase && permits.passphrase === undefined) throw new AgentError("refused", NO_PASSPHRASE_HERE);
-    const refusal = permitRefusal(r);
-    if (refusal !== undefined) throw new AgentError("refused", `${refusal}: it is answered at the asking device only`);
-    await this.permitted(desk, permits, r);
+    // Whose it is comes first: a device the person never accepted gets no work out of this signer.
+    // Then whether it fits a dialog, which costs little, and only then what it says.
+    const view = permitView(r, await this.permitted(desk, permits, r));
+    const refusal = "cannot" in view ? view.cannot : permitRefusal(r);
+    if ("cannot" in view || refusal !== undefined) throw new AgentError("refused", `${refusal}: it is answered at the asking device only`);
     for (const [id, until] of this.permitsSeen) if (until <= this.o.now()) this.permitsSeen.delete(id);
     const key = `${r.asker} ${r.id}`;
     if (this.permitsSeen.has(key)) throw new AgentError("refused", "you were already asked about this request");
@@ -769,7 +801,7 @@ export class Signer {
         await Promise.race([this.turn.promise, left, ...(over === undefined ? [] : [over.promise])]);
         over?.clear();
       }
-      return await this.choose(desk, permits, r, entry, gone);
+      return await this.choose(desk, permits, r, view.lines, entry, gone);
     } finally {
       this.waiting.splice(this.waiting.indexOf(r), 1);
       this.wake();
@@ -777,7 +809,7 @@ export class Signer {
   }
 
   /** The turn of one waiting tool call: checked again, shown, and signed on a yes or a no. */
-  private async choose(desk: Desk, permits: PermitDesk, r: PermitRequest, entry: LogEntry, gone: AbortSignal | undefined): Promise<Record<string, unknown>> {
+  private async choose(desk: Desk, permits: PermitDesk, r: PermitRequest, lines: string[], entry: LogEntry, gone: AbortSignal | undefined): Promise<Record<string, unknown>> {
     const left = (): void => {
       if (gone?.aborted === true) throw new AgentError("refused", "the request was closed before you answered: nothing was signed");
     };
@@ -791,8 +823,6 @@ export class Signer {
     this.deciding = this.showing = true;
     try {
       const name = await this.permitted(desk, permits, r);
-      const view = permitView(r, name);
-      if ("cannot" in view) throw new AgentError("refused", `${view.cannot}: it is answered at the asking device only`);
       const pace = this.pace(r.asker);
       if (!pace.shown.take()) throw new AgentError("refused", `that device asked more than ${PERMIT_PER_MINUTE} times in a minute: this one is answered there only`);
       let verdict: PermitChoice;
@@ -801,7 +831,7 @@ export class Signer {
       const after = by === undefined ? [] : ['"Approve once" then asks for the passphrase of this device.'];
       for (;;) {
         const shown = performance.now();
-        verdict = await permits.choose([...view.lines, ...after, ...again], r.expires - this.o.now(), gone);
+        verdict = await permits.choose([...lines, ...after, ...again], r.expires - this.o.now(), gone);
         left();
         // Too soon to have been read: asked again. "Not now" signs nothing, so it always counts.
         if (verdict !== "later" && performance.now() - shown < (this.o.readMs ?? PERMIT_READ_MS)) {
@@ -828,6 +858,7 @@ export class Signer {
       const body = permitDecisionBody(r, verdict, at);
       return { verdict, decision: { ...body, sig: b64u.encode(edSign(null, Buffer.concat([Buffer.from("wim/1 permit\n", "utf8"), canonBytes(body)]), signKey)) } };
     } finally {
+      this.callClosed = performance.now();
       this.deciding = this.showing = false;
     }
   }
@@ -836,8 +867,8 @@ export class Signer {
    * Asks the person, then hands back the key to sign with: throws when they declined (the next ask
    * then waits a while), when the asker went away, or when the signer was locked meanwhile.
    */
-  private async ask(desk: Desk, lines: string[], gone: AbortSignal | undefined): Promise<KeyObject> {
-    const yes = await (desk.confirm as (lines: string[], gone?: AbortSignal) => Promise<boolean>)(lines, gone);
+  private async ask(desk: Desk, lines: string[], gone: AbortSignal | undefined, what?: "setting"): Promise<KeyObject> {
+    const yes = await (desk.confirm as Exclude<Desk["confirm"], object & { cannot: string }>)(lines, gone, what);
     // An asker that went away is no decline of the person's: it starts no wait.
     if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing was signed");
     this.declined = yes ? { until: 0, ms: 0 } : this.nextBackoff();

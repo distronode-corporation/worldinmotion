@@ -11,6 +11,7 @@
 // shows it and signs the person's answer, and sends that back. It decides nothing.
 
 import { deviceIdFromSignPub, type PermitDecision, type PermitRequest } from "@worldinmotion/protocol";
+import { TokenBucket } from "./agent.ts";
 import { APPROVALS_SESSION, approvalsIn, approverOf, askersOf, changeApprovals, keepApproval, slotOf, type ApprovalOwner, type ApprovalRecord, type ApprovalRole } from "./approvals.ts";
 import { autostartStatus, disableAutostart, enableAutostart, type AutostartOptions, type Programs } from "./autostart.ts";
 import type { SignerRef } from "./cicli.ts";
@@ -300,6 +301,9 @@ async function serve(c: ApprovalsCli): Promise<number> {
   return 0;
 }
 
+/** The most one device's requests are looked at: in a minute, and at the same time. More than the signer shows or queues of one (PERMIT_PER_MINUTE, PERMIT_QUEUE). */
+export const ASKS = { perMinute: 60, open: 16 };
+
 /** Carries requests between the mesh and the signer (`serve`). */
 export class ApprovalsServer {
   private readonly s: MeshSession;
@@ -307,6 +311,8 @@ export class ApprovalsServer {
   private readonly io: { err: (line: string) => void; now: () => number };
   /** Each request at the signer now, by its device and id: what its asker closes is aborted there. */
   private readonly open = new Map<string, { stop: AbortController; done: Promise<void> }>();
+  /** How many requests each device may still send (ASKS), and whether it was said that one is not accepted. */
+  private readonly asks = new Map<string, { left: TokenBucket; told: boolean }>();
 
   constructor(s: MeshSession, m: Mine, io: { err: (line: string) => void; now: () => number }) {
     this.s = s;
@@ -320,6 +326,11 @@ export class ApprovalsServer {
     if (p.permit.state === "closed") return this.open.get(`${p.from.device} ${p.reply_to!}`)?.stop.abort();
     const key = `${p.from.device} ${p.id}`;
     if (p.permit.state !== "ask" || p.permit.expires <= this.io.now() || this.open.has(key)) return;
+    // Any device of the mesh can send these. One that sends more than a person could ever look at
+    // is not even answered: its own prompts stay open, and this device has other work.
+    const asks = this.asks.get(p.from.device) ?? { left: new TokenBucket(ASKS.perMinute / 60, ASKS.perMinute, this.io.now), told: false };
+    this.asks.set(p.from.device, asks);
+    if (!asks.left.take() || [...this.open.keys()].filter((k) => k.startsWith(`${p.from.device} `)).length >= ASKS.open) return;
     const { state: _state, ...call } = p.permit;
     const request: PermitRequest = { mesh: this.m.owner.mesh, id: p.id, asker: p.from.device, session: p.from.session, sid: p.from.sid, approver: this.m.owner.device, ...call };
     const stop = new AbortController();
@@ -330,13 +341,25 @@ export class ApprovalsServer {
   private async put(request: PermitRequest, from: string, stop: AbortSignal): Promise<void> {
     let decision: PermitDecision | undefined;
     try {
-      decision = await requestPermit(this.m.signer, request, request.expires - this.io.now(), stop);
+      if (await this.accepted(request.asker, from)) decision = await requestPermit(this.m.signer, request, request.expires - this.io.now(), stop);
     } catch (error) {
       if (!stop.aborted) this.io.err(`wim: a request of ${from} was not answered: ${(error as Error).message}`);
     }
     // Closed by its asker: there is nobody to answer.
     if (stop.aborted) return;
     await this.s.permit(from, decision === undefined ? { state: "closed" } : { state: "answer", decision }, { reply_to: request.id }).catch((error: unknown) => this.io.err(`wim: the answer to ${from} was not sent: ${(error as Error).message}`));
+  }
+
+  /**
+   * Whether the person accepted the device, as the file says: read here first, so any other device
+   * costs the signer nothing, and one line in the log. The signer checks it again, and only that counts.
+   */
+  private async accepted(asker: string, from: string): Promise<boolean> {
+    if (askersOf(approvalsIn(await readText(this.m.path), this.m.owner)).some((r) => r.peer.id === asker)) return true;
+    const asks = this.asks.get(asker)!;
+    if (!asks.told) this.io.err(`wim: a request of ${from} was not answered: you have not accepted tool calls from that device here (\`wim approvals accept\`). Said once for each device.`);
+    asks.told = true;
+    return false;
   }
 
   /** Takes every open question away. */

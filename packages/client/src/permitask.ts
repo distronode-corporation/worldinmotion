@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { isDeepStrictEqual } from "node:util";
 import { APPROVALS_SESSION } from "./approvals.ts";
 import type { MeshSession, PermitMessage } from "./client.ts";
-import { permitRefusal, permitView } from "./permits.ts";
+import { permitRefusal, permitView, strings } from "./permits.ts";
 
 /** How long a request stays open. The plugin's hook waits a little longer (hooks.json). */
 export const PERMIT_OPEN_MS = 30 * 60_000;
@@ -44,6 +44,18 @@ async function pathsOf(call: PermitCall): Promise<string[]> {
   const input = JSON.parse(call.input) as Record<string, unknown>;
   const named = ["file_path", "notebook_path", "path"].flatMap((k) => (typeof input[k] === "string" ? [input[k]] : []));
   return Promise.all([...named.map((p) => resolved(resolve(call.cwd, p))), resolved(call.cwd)]);
+}
+
+/**
+ * Where the words with `..` in them lead, in any text of the call, from the folder it runs in (as
+ * given and with its links followed) or the home: `../claude-work/x` names a directory without
+ * spelling it. A script that changes its folder first is not followed.
+ */
+export async function climbing(call: PermitCall, home: string): Promise<string[]> {
+  const words = strings(JSON.parse(call.input)).flatMap(({ text }) => text.replace(/["']/g, "").split(/[\s=;&|<>()`,]+/).filter((w) => w.includes("..")));
+  if (words.length === 0) return [];
+  const bases = [...new Set([call.cwd, await resolved(call.cwd)])];
+  return [...new Set(words.flatMap((w) => bases.map((base) => resolve(base, w.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/, () => home)))))];
 }
 
 /**
@@ -113,11 +125,13 @@ export class PermitAsker {
     const to = await approver(s);
     if (input === undefined || to === undefined || input.length > PERMIT_INPUT_MAX || call.cwd.length > PERMIT_CWD_MAX) return undefined;
     const exact = { tool: call.tool, input, cwd: call.cwd };
-    if (permitRefusal(exact, await pathsOf(exact), await spellings(this.guarded.dirs, this.guarded.home, call.cwd)) !== undefined) return undefined;
     const at = this.now();
     const [session] = s.address.split("@") as [string];
     const request: PermitRequest = { mesh: s.config.mesh, id: ulid(at), asker: s.device.id, session, sid: s.sid, approver: to.id, ...exact, expires: at + this.openMs };
-    if ("cannot" in permitView(request, s.device.name) || this.open.size >= PERMIT_OPEN_MAX || signal.aborted) return undefined;
+    if ("cannot" in permitView(request, s.device.name)) return undefined;
+    const paths = [...(await pathsOf(exact)), ...(await climbing(exact, this.guarded.home))];
+    if (permitRefusal(exact, paths, await spellings(this.guarded.dirs, this.guarded.home, call.cwd)) !== undefined) return undefined;
+    if (this.open.size >= PERMIT_OPEN_MAX || signal.aborted) return undefined;
     return this.wait(s, `${APPROVALS_SESSION}@${to.name}`, request, signal);
   }
 

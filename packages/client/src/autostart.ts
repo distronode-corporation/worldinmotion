@@ -148,25 +148,27 @@ export function psEncoded(script: string): string {
  * credential dialog of Windows PowerShell (5.1 shows a window; PowerShell 7 would ask in a console).
  * Elsewhere: zenity, then kdialog. Each prints the passphrase on stdout and exits non-zero on Cancel.
  */
-export function guiPrompts(platform: Platform, text: string): Array<{ cmd: string; args: string[] }> {
+export function guiPrompts(platform: Platform, text: string, title = GUI_TITLE): Array<{ cmd: string; args: string[] }> {
   if (platform === "darwin") {
     // The text is an argument, never part of the script: it names the process that asked.
-    const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${GUI_TITLE}" buttons {"Cancel", "OK"} default button "OK"`;
+    const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${title}" buttons {"Cancel", "OK"} default button "OK"`;
     // Brought to the front: osascript started from the background would open it behind other windows.
     return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", "activate", "-e", dialog, "-e", "text returned of result", "-e", "end run", text] }];
   }
   if (platform === "win32") {
+    // This dialog has no title to set: one of its own stands above the text.
+    const message = title === GUI_TITLE ? text : `${title}\n\n${text}`;
     const script = [
       "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
-      `$c = Get-Credential -UserName ${psQuote(GUI_TITLE)} -Message ${psQuote(text)}`,
+      `$c = Get-Credential -UserName ${psQuote(GUI_TITLE)} -Message ${psQuote(message)}`,
       "if ($null -eq $c) { exit 1 }",
       "[Console]::Out.Write($c.GetNetworkCredential().Password)",
     ].join("; ");
     return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
   }
   return [
-    { cmd: dialogProgram("zenity"), args: ["--entry", "--hide-text", `--title=${GUI_TITLE}`, `--text=${text}`] },
-    { cmd: dialogProgram("kdialog"), args: ["--title", GUI_TITLE, "--password", text] },
+    { cmd: dialogProgram("zenity"), args: ["--entry", "--hide-text", `--title=${title}`, `--text=${text}`] },
+    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--password", text] },
   ];
 }
 
@@ -207,45 +209,38 @@ function answered(r: RunResult | undefined, cmd: string, last: boolean): string 
 export const CONFIRM_SECONDS = 300;
 
 /**
- * kdialog's text with nothing it could read as markup (it takes text that looks like HTML as rich
- * text): the items' text comes from peers. Angle brackets and ampersands become plain ASCII.
- */
-export function kdialogText(text: string): string {
-  return text.replace(/</g, "(").replace(/>/g, ")").replace(/&/g, "+");
-}
-
-/**
  * kdialog's text as rich text on purpose, every character of `text` escaped: a command must read
  * exactly as it is. The backslash too: kdialog itself turns `\n` and `\\` in a text into a new line
- * and one backslash before it shows it.
+ * and one backslash before it shows it. `wraps`: a line may be longer than the dialog is wide, so it
+ * may break at a single space.
  */
-export function kdialogRich(text: string): string {
-  const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "&#92;").replace(/\t/g, "        ").replace(/ /g, "&nbsp;");
+export function kdialogRich(text: string, wraps = false): string {
+  const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "&#92;").replace(/\t/g, "        ").replace(wraps ? / (?= )|^ /gm : / /g, "&nbsp;");
   return `<qt>${html.replace(/\n/g, "<br>")}</qt>`;
 }
 
 /**
  * The confirmation dialogs to try, in order, each exiting 0 only on the person's Sign. The text is
  * never part of a script's code: osascript takes it as an argument, PowerShell as a quoted literal
- * (psQuote) in an encoded command, zenity with markup off, kdialog with no markup left in it. Cancel is the default button where the tool
+ * (psQuote) in an encoded command, zenity with markup off, kdialog with every character of it escaped. Cancel is the default button where the tool
  * lets it be.
  */
-export function confirmPrompts(platform: Platform, text: string): Array<{ cmd: string; args: string[] }> {
+export function confirmPrompts(platform: Platform, text: string, title = GUI_TITLE): Array<{ cmd: string; args: string[] }> {
   if (platform === "darwin") {
-    const dialog = `display dialog (item 1 of argv) with title "${GUI_TITLE}" buttons {"Cancel", "Sign"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
+    const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "Sign"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
     return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", dialog, "-e", "if gave up of result then error number -128", "-e", "end run", text] }];
   }
   if (platform === "win32") {
     const script = [
       "Add-Type -AssemblyName System.Windows.Forms",
-      `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text)}, ${psQuote(GUI_TITLE)}, 'YesNo', 'Warning', 'Button2')`,
+      `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text)}, ${psQuote(title)}, 'YesNo', 'Warning', 'Button2')`,
       "if ($r -eq 'Yes') { exit 0 } else { exit 1 }",
     ].join("; ");
     return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
   }
   return [
-    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, "--ok-label=Sign", "--cancel-label=Cancel", `--title=${GUI_TITLE}`, `--text=${text}`] },
-    { cmd: dialogProgram("kdialog"), args: ["--title", GUI_TITLE, "--yesno", kdialogText(text)] },
+    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, "--ok-label=Sign", "--cancel-label=Cancel", `--title=${title}`, `--text=${text}`] },
+    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--yesno", kdialogRich(text, true)] },
   ];
 }
 
@@ -254,8 +249,8 @@ export function confirmPrompts(platform: Platform, text: string): Array<{ cmd: s
  * is not installed, cannot reach a display or fails passes over to the next; when none can show
  * it, the decision is refused with why.
  */
-export async function confirmGui(platform: Platform, run: Run, lines: readonly string[], trust: ToolTrust, signal?: AbortSignal): Promise<boolean> {
-  const prompts = confirmPrompts(platform, lines.join("\n"));
+export async function confirmGui(platform: Platform, run: Run, lines: readonly string[], trust: ToolTrust, signal?: AbortSignal, title?: string): Promise<boolean> {
+  const prompts = confirmPrompts(platform, lines.join("\n"), title);
   let failure: string | undefined;
   for (const p of prompts) {
     if (!(await trusted(trust, p.cmd))) continue;
@@ -280,6 +275,10 @@ export async function confirmGui(platform: Platform, run: Run, lines: readonly s
 // ---- the signer's question about another device's tool call ----
 
 export const PERMIT_TITLE = "worldinmotion: approve a tool call?";
+
+/** The titles of the dialogs that are not one of those two kinds: the passphrase after a yes to a call, and a change to who or what approves. */
+export const PERMIT_PASSPHRASE_TITLE = "worldinmotion: passphrase for the tool call you approved";
+export const SETTING_TITLE = "worldinmotion: CHANGE A SETTING, this is not a tool call";
 const APPROVE = "Approve once";
 const REJECT = "Reject";
 const NOT_NOW = "Not now";
@@ -348,9 +347,9 @@ export async function chooseGui(platform: Platform, run: Run, lines: readonly st
  * as at the signer's start: each hides what is typed and hands it back over its stdout, a pipe only
  * the signer reads. When none can be shown, why is thrown, and nothing is approved.
  */
-export async function passphraseGui(platform: Platform, run: Run, lines: readonly string[], ms: number, trust: ToolTrust, signal?: AbortSignal): Promise<string | undefined> {
+export async function passphraseGui(platform: Platform, run: Run, lines: readonly string[], ms: number, trust: ToolTrust, signal?: AbortSignal, title?: string): Promise<string | undefined> {
   let failure = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
-  for (const p of guiPrompts(platform, lines.join("\n"))) {
+  for (const p of guiPrompts(platform, lines.join("\n"), title)) {
     if (!(await trusted(trust, p.cmd))) continue;
     const r = await run(p.cmd, p.args, "", { timeoutMs: ms, ...(signal === undefined ? {} : { signal }) }).catch(unlessMissing);
     if (r === undefined) continue;
