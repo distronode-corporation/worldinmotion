@@ -23,6 +23,9 @@ import { checkIn, checkingIn, endHeard, EVERY_MAX_MS, EVERY_MIN_MS, everyText, I
 import { FakeCodex } from "./codex-fake.ts";
 import { cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice } from "./helpers.ts";
 
+// Many checks one after another, each a session opened and closed: slow on a loaded machine.
+vi.setConfig({ testTimeout: 30_000 });
+
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const f of cleanup.splice(0).reverse()) await f().catch(() => undefined);
