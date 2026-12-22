@@ -297,7 +297,7 @@ export function desk(ctx: AgentCtx, id: string): Desk {
     }
   };
   const device: Desk["device"] = async (mesh, name) => (await newest(mesh)).devices.find((d) => d.name === name)?.id;
-  const roster: Desk["roster"] = async (mesh) => rosterRef(await newest(mesh));
+  const roster: Desk["roster"] = async (mesh, since) => rosterRef(await newest(mesh, since));
   const approvals: Desk["approvals"] = (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).approvalsPath);
   const permits: Omit<PermitDesk, "choose"> = {
     member: async (mesh, id, since) => (await newest(mesh, since)).devices.find((d) => d.id === id)?.name,

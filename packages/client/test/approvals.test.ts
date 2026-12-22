@@ -25,7 +25,7 @@ import { requestPermit } from "../src/decisions.ts";
 import { localDeviceKeyring } from "../src/keyring.ts";
 import { WimMcp, type McpOptions } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
-import { normalInput, PermitAsker, PERMIT_OPEN_MAX, PERMIT_OPEN_MS, reached, resolved, spellings, type PermitCall } from "../src/permitask.ts";
+import { isIn, normalInput, PermitAsker, PERMIT_OPEN_MAX, PERMIT_OPEN_MS, reached, removesTop, resolved, spellings, type PermitCall } from "../src/permitask.ts";
 import { readText } from "../src/fsx.ts";
 import { openKeyFile, type SealedKeyFile } from "../src/vault.ts";
 import { NotReadyYet, type Device } from "../src/home.ts";
@@ -366,6 +366,59 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     // Neighbours of the directory, links that lead elsewhere or nowhere, and what an edit says of a `.env` are asked.
     const written = { tool: "Edit", input: JSON.stringify({ file_path: "README.md", old_string: "a", new_string: "copy it to .env" }), cwd: proj };
     for (const c of [...[`ls ${top}/tmp/x`, "ls x.d/tmp ~/t", "cat round", "npm test", "ls deep/..", "curl https://x.example/a//b"].map((c) => bash(c)), written]) expect(await leaves(c), c.input).toBe(true);
+  });
+
+  it.runIf(POSIX)("knows a guarded file under a second name no link says, a home by any path, and keeps what it cannot place", async () => {
+    const top = await fs.realpath(await scratch("ids"));
+    const [home, proj] = [join(top, "people", "me"), join(top, "proj")];
+    for (const d of [join(home, ".claude"), join(home, "work"), join(proj, "deep")]) await fs.mkdir(d, { recursive: true });
+    await fs.mkdir(join(home, "dotfiles"));
+    await fs.writeFile(join(home, "dotfiles", "zshrc"), "");
+    await fs.symlink(join(home, "dotfiles", "zshrc"), join(home, ".zshrc"));
+    await fs.writeFile(join(home, ".gitconfig"), "");
+    await fs.link(join(home, ".gitconfig"), join(proj, "notes"));
+    await fs.symlink(home, join(proj, "homel"));
+    await fs.symlink(join(home, "work"), join(proj, "deep", "w"));
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker({ guarded: { dirs: [join(home, ".claude")], home } });
+    const leaves = async (command: string, tool = "Bash", cwd = proj): Promise<boolean> => {
+      const before = hand.asks().length;
+      const [stop, end] = [new AbortController(), { over: false }];
+      const input = tool === "Bash" ? { command } : { file_path: "a.md", content: command };
+      const asked = asker.ask(s, { tool, input: JSON.stringify(input), cwd }, stop.signal).then(() => (end.over = true));
+      await until(() => end.over || hand.asks().length > before, "decided");
+      stop.abort();
+      await asked;
+      return hand.asks().length > before;
+    };
+    const left: string[] = [];
+    for (const c of [
+      // What the shell reads at its start is a link to it, and a hard link to Git's settings.
+      "tee homel/dotfiles/zshrc", "tee ~/dotfiles/zshrc", "tee notes",
+      // The home, and what is above it or the folder, removed by another path.
+      "rm -rf homel/*", "rm -rf homel", "rm -rf homel/.", "rm -rf homel/.*", "rm -rf 'homel'/*", "rm -rf ../people/me", "rm -rf ../people", "rm -rf deep/w/..", "rm -rf ../proj/*", `rm -rf ${top}`, "cd x && rm -rf homel/{*,.*}",
+      // Homes and folders only the shell knows.
+      "ls ~bob/x", "ls ~bob", "tee ~-/x", "tee ~1/x", "tee --to=~bob/x",
+      // This person's, and the folder.
+      "tee ~me/dotfiles/zshrc", "tee ~+/notes", "rm -rf ~me/*",
+    ]) if (await leaves(c)) left.push(c);
+    if (await leaves("see ~bob/x", "Write")) left.push("written");
+    expect(left).toEqual([]);
+    for (const c of ["ls ~me/work", "ls ~+/deep", "rm -rf homel/work/x", "rm -rf deep/*", "rm -rf ../x", "rm -rf deep", "git diff HEAD~1", "npm i x@~1.2.3", "ls homel"]) expect(await leaves(c), c).toBe(true);
+    expect(await leaves("about ~5/day, ~bob said", "Write")).toBe(true);
+    // A place that gives no number for its files (some network disks), and one with nothing there.
+    const stat = vi.spyOn(fs, "stat").mockResolvedValue({ dev: 1n, ino: 0n } as never);
+    expect(await isIn([proj], [home])).toBe(false);
+    stat.mockRestore();
+    // Another name of a directory, as a firmlink or a bind mount gives it: the same file, a path that says nothing.
+    const mounted = async (path: string): Promise<string | undefined> => ({ [join(home, ".claude")]: "1:7", "/mnt/second/x": "1:7", [home]: "1:3", "/mnt/second": "1:3" })[path];
+    expect(await isIn(["/mnt/second/x/new/settings.json"], [join(home, ".claude")], mounted)).toBe(true);
+    expect(await isIn(["/mnt/second/y"], [join(home, ".claude")], mounted)).toBe(false);
+    expect(await removesTop(["rm -rf /mnt/second/."], proj, home, mounted)).toBe(true);
+    expect(await removesTop(["rm -rf /mnt/second/y/z"], proj, home, mounted)).toBe(false);
+    for (const [c, is] of [["ls /", false], ["rm -rf /", true], ["rm -rf //*", true]] as const) expect(await removesTop([c], proj, home), c).toBe(is);
   });
 
   it("a call the rules keep here, one too large, and one more than the most open at once are never sent", async () => {
@@ -762,6 +815,45 @@ describe("the signer's permit", () => {
     await keepApproval(files.approvalsPath, { signPub: e.three.ref.signPub, device: e.three.device.id, mesh: e.mesh }, FS, signApproval({ ...body, at: body.at + 1, roster: { seq: pin.seq, hash: hash(forged) } }, signKey));
     expect(await put(e, req(e))).toMatch(/^refused: [\s\S]*\(it does not follow from roster \d+, with which you made your choice\)/);
     expect(e.three.person.shown).toEqual([]);
+  });
+
+  it("asks nobody by a choice the roster does not follow from: a roster far ahead with a made-up hash", async () => {
+    const e = await estate();
+    const hand = await byHand(e);
+    const s = await e.session(e.one);
+    const asker = new PermitAsker();
+    const files = e.files(e.one);
+    const owner = { signPub: e.one.ref.signPub, device: e.one.device.id, mesh: e.mesh };
+    const { records: [line] } = JSON.parse(await fs.readFile(files.approvalsPath, "utf8")) as { records: ApprovalRecord[] };
+    const { sig: _sig, ...body } = line!;
+    const signKey = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(e.one.keys.signSec)]), format: "der", type: "pkcs8" });
+    // One question is open already when the line changes: its yes no longer counts.
+    const open = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 1, "asked");
+    expect(body.role).toBe("approver");
+    await keepApproval(files.approvalsPath, owner, FS, signApproval({ ...body, at: body.at + 1, roster: { seq: body.roster.seq + 40, hash: b64u.encode(new Uint8Array(32)) } }, signKey));
+    await hand.answer(hand.asks()[0]!, hand.sign(hand.request(hand.asks()[0]!)));
+    expect(await waits(open)).toBe(true);
+    expect(await s.device.keyring.approver(e.mesh)).toBeUndefined();
+    expect(await asker.ask(s, CALL, never())).toBeUndefined();
+    expect(hand.asks()).toHaveLength(1);
+    await asker.stop();
+    expect(await open).toBeUndefined();
+    // It is said, and can be ended: with the right roster back it would count again.
+    const status = await e.wim(e.one, "approvals", "status");
+    expect(status).toContain("Asks: no other device.");
+    expect(status).toMatch(/Does not count: asking three \(device id [^)]*\)\. .*it does not follow from roster \d+, with which you made your choice.*`wim approvals off` ends it\./);
+    expect(await e.wim(e.one, "approvals", "off")).toBe("0\nNo other device answers this one's permission prompts any more, open ones included.");
+    expect(await e.wim(e.one, "approvals", "status")).not.toContain("Does not count");
+    // The same for a device that may ask here.
+    const at3 = e.files(e.three);
+    const { records } = JSON.parse(await fs.readFile(at3.approvalsPath, "utf8")) as { records: ApprovalRecord[] };
+    const { sig: _s, ...one } = records.find((r) => r.peer.name === "one")!;
+    const key3 = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(e.three.keys.signSec)]), format: "der", type: "pkcs8" });
+    await keepApproval(at3.approvalsPath, { signPub: e.three.ref.signPub, device: e.three.device.id, mesh: e.mesh }, FS, signApproval({ ...one, at: one.at + 1, roster: { seq: one.roster.seq + 40, hash: "x" } }, key3));
+    expect(await e.wim(e.three, "approvals", "status")).toMatch(/Answers: for two \([^)]*\)\.[\s\S]*Does not count: answering for one .*`wim approvals remove one` ends it\./);
+    expect(await e.wim(e.three, "approvals", "remove", "one")).toBe("0\none can no longer ask you here.");
+    expect(await e.wim(e.three, "approvals", "status")).not.toContain("Does not count");
   });
 
   it("a decision that waited and is not taken lets the calls go on: its asker left, one was declined, or the signer was locked", async () => {

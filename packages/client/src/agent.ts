@@ -213,8 +213,8 @@ export type Desk = {
   rules: (mesh: string) => Promise<string | undefined>;
   /** The id of the roster's device named `name` in `mesh`, or undefined when there is none. */
   device: (mesh: string, name: string) => Promise<string | undefined>;
-  /** The roster `device` looks in: the newest of `mesh` this signer verified. */
-  roster: (mesh: string) => Promise<RosterRef>;
+  /** The roster `device` looks in: the newest of `mesh` this signer verified. Throws when it does not follow from `since`. */
+  roster: (mesh: string, since?: RosterRef) => Promise<RosterRef>;
   /** The text of the mesh's `approvals.json`, undefined when there is none. */
   approvals: (mesh: string) => Promise<string | undefined>;
   /** `what`: a `setting` (who approves) says so in its title, a decision on held messages has none of its own. */
@@ -724,14 +724,25 @@ export class Signer {
     return record;
   }
 
-  /** Who approves this device's tool calls, and whose this one may be asked to approve, as the signer counts them. */
+  /**
+   * Who approves this device's tool calls, and whose this one may be asked to approve, as the signer
+   * counts them: only while the mesh's newest roster follows from the one the choice was made with.
+   * `uncounted`: the choices it does not follow from, with why. They name nobody, and can be ended.
+   */
   private async standing(mesh: string, entry: LogEntry): Promise<Record<string, unknown>> {
     entry.mesh = mesh;
     const desk = this.o.desk;
     if (desk === undefined) throw new AgentError("refused", "this signer reads no choices of who approves");
-    const all = await this.choices(desk, mesh);
+    const all: ApprovalRecord[] = [];
+    const uncounted: { choice: ApprovalRecord; why: string }[] = [];
+    for (const choice of await this.choices(desk, mesh)) {
+      if (!choice.on) continue;
+      const why = await desk.roster(mesh, choice.roster).then(() => undefined, (e: unknown) => (e as Error).message);
+      if (why === undefined) all.push(choice);
+      else uncounted.push({ choice, why });
+    }
     const approver = approverOf(all);
-    return { ...(approver === undefined ? {} : { approver }), askers: askersOf(all), passphrase: this.asksPassphrase };
+    return { ...(approver === undefined ? {} : { approver }), askers: askersOf(all), ...(uncounted.length === 0 ? {} : { uncounted }), passphrase: this.asksPassphrase };
   }
 
   /**

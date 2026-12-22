@@ -219,9 +219,12 @@ export async function requestApproval(o: { root: string; env: AgentEnv; signPub:
   return (await requestSigned(o, { ...req, ids: [] }, stop, APPROVALS_NEED_SIGNER))["approval"] as ApprovalRecord;
 }
 
+/** What `requestStanding` gives. `uncounted`: choices that name nobody while the mesh's roster does not follow from theirs, and why. */
+export type Standing = { approver?: ApprovalRecord; askers: ApprovalRecord[]; uncounted?: { choice: ApprovalRecord; why: string }[]; passphrase: boolean };
+
 /** Who approves this device's tool calls and whose it may be asked to, as its signer counts them, and whether a yes here takes the passphrase. */
-export async function requestStanding(o: { root: string; env: AgentEnv; signPub: Uint8Array }, mesh: string): Promise<{ approver?: ApprovalRecord; askers: ApprovalRecord[]; passphrase: boolean }> {
-  return (await atSigner(o, "approvals", { mesh }, STANDING_WAIT_MS, undefined, "the signer did not say")) as { approver?: ApprovalRecord; askers: ApprovalRecord[]; passphrase: boolean };
+export async function requestStanding(o: { root: string; env: AgentEnv; signPub: Uint8Array }, mesh: string): Promise<Standing> {
+  return (await atSigner(o, "approvals", { mesh }, STANDING_WAIT_MS, undefined, "the signer did not say")) as Standing;
 }
 
 /** Whether a yes to a tool call takes the passphrase here too, changed once the person typed it in the signer. */

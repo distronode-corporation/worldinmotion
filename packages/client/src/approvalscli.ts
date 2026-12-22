@@ -16,7 +16,7 @@ import { APPROVALS_SESSION, approvalsIn, approverOf, askersOf, changeApprovals, 
 import { autostartStatus, disableAutostart, enableAutostart, type AutostartOptions, type Programs } from "./autostart.ts";
 import type { SignerRef } from "./cicli.ts";
 import { MeshSession, type PermitMessage, type SessionOptions } from "./client.ts";
-import { decisionCode, requestApproval, requestPassphrase, requestPermit, requestStanding, requestWithdraw } from "./decisions.ts";
+import { decisionCode, requestApproval, requestPassphrase, requestPermit, requestStanding, requestWithdraw, type Standing } from "./decisions.ts";
 import { NotReadyYet, SetupError } from "./errors.ts";
 import { readText, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
@@ -90,7 +90,7 @@ async function mine(c: ApprovalsCli): Promise<Mine> {
 }
 
 /** The choices that count, as the signer says; when it does not run or is locked (`live` false), as the file does. */
-async function standing(m: Mine): Promise<{ approver?: ApprovalRecord | undefined; askers: ApprovalRecord[]; passphrase?: boolean; live: boolean }> {
+async function standing(m: Mine): Promise<{ approver?: ApprovalRecord | undefined; askers: ApprovalRecord[]; uncounted?: Standing["uncounted"]; passphrase?: boolean; live: boolean }> {
   try {
     return { ...(await requestStanding(m.signer, m.owner.mesh)), live: true };
   } catch {
@@ -135,7 +135,9 @@ async function choose(c: ApprovalsCli, role: ApprovalRole, name: string): Promis
 async function off(c: ApprovalsCli): Promise<number> {
   requirePerson(c.env, c.io, "wim approvals off");
   const m = await mine(c);
-  const { approver } = await standing(m);
+  const now = await standing(m);
+  // One that does not count now would again with the roster it was made with, so it is ended too.
+  const approver = now.approver ?? now.uncounted?.find((u) => u.choice.role === "approver")?.choice;
   if (approver !== undefined) await end(c, m, approver);
   c.io.out(approver !== undefined ? "No other device answers this one's permission prompts any more, open ones included." : "No other device answered this one's permission prompts.");
   return 0;
@@ -144,7 +146,8 @@ async function off(c: ApprovalsCli): Promise<number> {
 async function remove(c: ApprovalsCli, name: string): Promise<number> {
   requirePerson(c.env, c.io, `wim approvals remove ${name}`);
   const m = await mine(c);
-  const gone = (await standing(m)).askers.find((r) => r.peer.name === name || r.peer.id === name);
+  const now = await standing(m);
+  const gone = [...now.askers, ...(now.uncounted ?? []).map((u) => u.choice).filter((r) => r.role === "asker")].find((r) => r.peer.name === name || r.peer.id === name);
   if (gone === undefined) throw new SetupError(`${name} is not accepted here (\`wim approvals status\` lists them)`);
   await end(c, m, gone);
   c.io.out(`${name} can no longer ask you here.`);
@@ -174,7 +177,7 @@ function yesTakes(passphrase: boolean): string {
 
 async function status(c: ApprovalsCli): Promise<number> {
   const m = await mine(c);
-  const { approver: to, askers, passphrase: asks, live } = await standing(m);
+  const { approver: to, askers, uncounted = [], passphrase: asks, live } = await standing(m);
   if (!live) c.io.out("The signer here does not run or is locked, so nothing is asked or answered now (`wim signer start`). What was chosen:");
   if (to === undefined) c.io.out("Asks: no other device. `wim approvals use <device>` chooses one.");
   else {
@@ -193,6 +196,9 @@ async function status(c: ApprovalsCli): Promise<number> {
   else {
     c.io.out(`Answers: for ${askers.map((r) => `${r.peer.name} (device id ${r.peer.id})`).join(", ")}.`);
     c.io.out((await serving(c)) ? "Requests are shown here." : "Requests are NOT shown here now: `wim approvals autostart enable`, or `wim approvals serve` in a terminal.");
+  }
+  for (const { choice, why } of uncounted) {
+    c.io.out(`Does not count: ${choice.role === "approver" ? "asking" : "answering for"} ${choice.peer.name} (device id ${choice.peer.id}). ${why}. If you know the reason, choose it again; \`wim approvals ${choice.role === "approver" ? "off" : `remove ${choice.peer.name}`}\` ends it.`);
   }
   // Only the signer knows: the choice is sealed with its keys.
   if (asks !== undefined && (asks || askers.length > 0)) c.io.out(yesTakes(asks));

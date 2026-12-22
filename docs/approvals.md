@@ -78,12 +78,14 @@ You cannot answer a question of Claude's, approve a plan, change the mode, edit 
 
 Calls that match these patterns are not sent, so only the local prompt shows:
 
-- a call too long to show whole, or with hidden characters;
+- a call too long to show whole, with hidden characters, or with letters under a pile of accents;
 - one that looks like it holds a password, key or token, or that touches a `.env` file;
 - one that touches Claude Code's settings (also where `CLAUDE_CONFIG_DIR` moved them), `wim` itself,
-  stored credentials, shell start files, or Git's settings and hooks, also by a path that leads there
-  through a link;
-- one that asks to leave the sandbox, or that removes a disk, a top-level folder or your home.
+  stored credentials, shell start files, the system's sign-in files (`/etc/sudoers`), or Git's settings
+  and hooks, also by another path to the same file;
+- one that names another person's home as `~name`;
+- one that asks to leave the sandbox, or that removes a disk, a top-level folder, your home, or the
+  folder it runs in.
 
 The patterns catch accidents, not tricks. They read the text of a command, which can be spelled in
 more ways than any check knows (a variable, a `*`, a `cd` first). They can miss a secret or a harmful
@@ -153,6 +155,8 @@ again. If a computer is lost or you no longer trust it, take it out of the mesh:
   in the state directory was changed or removed. Put both back as they were, from a backup. When it
   says "does not follow from roster", they are older than your choice, or not the ones you made it with: once
   `wim devices` shows the devices you know, `wim approvals accept` (or `use`) the device again.
+- `status` says "Does not count": that choice was made with a list of devices this computer no longer
+  has, so it names nobody. Once `wim devices` shows the devices you know, choose the device again.
 - The login item writes what goes wrong to `agent/approvals.log` in the state directory.
 - "could not ask for the passphrase" in that file: `wim approvals passphrase` is on, and no window for
   it can open. The prompt at the other computer is still there.
