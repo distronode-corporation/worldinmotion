@@ -225,12 +225,17 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     // The process stops: what is open ends, and is closed there.
     const last = asker.ask(s, CALL, never());
     await until(() => hand.asks().length === 6, "sixth");
+    const other = asker.ask(s, { ...CALL, input: '{"command":"ls"}' }, never());
+    await until(() => hand.asks().length === 7, "seventh");
+    asker.done(CALL.tool, '{"command":"ls"}');
+    expect(await other).toBeUndefined();
+    expect(await waits(last)).toBe(true);
     await asker.stop();
     expect(await last).toBeUndefined();
     await until(() => hand.closed(hand.asks()[4]!) && hand.closed(hand.asks()[5]!), "both closed");
     // Aborted before it was asked: nothing is sent.
     expect(await asker.ask(s, CALL, AbortSignal.abort())).toBeUndefined();
-    expect(hand.asks()).toHaveLength(6);
+    expect(hand.asks()).toHaveLength(7);
   });
 
   it("unreachable, an older client, a lost relay, or a close from there: no answer", async () => {
@@ -1766,6 +1771,10 @@ describe("wim approvals", () => {
     expect(await at(e.three, {}, "status")).toContain("for another mesh or command line");
     expect(await at(e.three, {}, "enable")).toContain("\nIt replaces one for another mesh or command line: one login item shows the requests of one mesh.\n");
     expect(await fs.readFile(join(home, ".config", "autostart", item), "utf8")).toBe(text);
+    // An item that cannot be read (Windows) keeps no new one from being written.
+    const windows = { ...programs, platform: "win32" as const, run: async (_c: string, args: readonly string[]) => ({ code: args[0] === "/Create" ? 0 : 1, stdout: "", stderr: "no" }) };
+    const t = e.t(e.three, { homedir: home, programs: windows } as never, { USERNAME: "u" });
+    expect([await run(t, "approvals", "autostart", "enable"), said(t)]).toEqual([0, expect.stringMatching(/^Installed a login item: worldinmotion approvals [0-9a-f]{16}\./)]);
     // On a device in two meshes it is the one that was chosen, and the command asks which.
     const twice = async (...argv: string[]) => {
       const t = e.t(e.three, { homedir: home, programs, startApprovals: async (mesh: string) => (started.push(mesh), "Started.") } as never);
