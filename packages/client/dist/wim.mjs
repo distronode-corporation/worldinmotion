@@ -109394,7 +109394,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   answerMs;
   conn;
   inbound = Promise.resolve();
-  /** The connection on which a delivered frame waits for the signer; nothing more is acked on it. */
+  /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
   heldLink;
   /** Whether this session said it must be restarted to use the signer (inboundFailed). */
   toldRestart = false;
@@ -109780,9 +109780,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * Whether this session may end for good with the print-mode run it was opened for: this process
    * made it (it took none over), and nothing waits in it. What it sent does not keep it, as it does
    * in `holdsNothing`: no later process takes such a run up, so an answer would wait for nobody.
+   * Not while disconnected: the relay would not hear of the end, and would go on queueing for it.
    */
   async doneWithRun() {
-    return this.made && await this.nothingWaits();
+    return this.made && this.link?.isOpen === true && !this.leftWithRelay() && await this.nothingWaits();
+  }
+  /** Whether the relay sent something on this connection that is not acked: an end would delete it there. */
+  leftWithRelay() {
+    return this.heldLink !== void 0 && this.heldLink === this.link;
   }
   async nothingWaits() {
     if (this.state.rooms.length > 0 || this.heldLeases().length > 0) return false;
@@ -109901,7 +109906,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /**
    * Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed).
    * Given as a question (`doneWithRun`), it is asked once every message taken in is written, and
-   * none is taken in after: the relay keeps those for a session that did not end.
+   * none is taken in after. One that comes then keeps the session, and the relay keeps it for that.
    */
   async stop(opts = {}) {
     if (this.stopped) return;
@@ -109917,7 +109922,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (typeof opts.ended === "function") {
       this.deaf = true;
       await this.inbound;
-      ended3 = await opts.ended();
+      ended3 = await opts.ended() && !this.leftWithRelay();
     }
     this.conn?.stop({ ended: ended3 });
     await this.ticked;
@@ -110078,7 +110083,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.o.notifier?.notify("worldinmotion: the mesh roster forked; check the mesh");
   }
   onFrame(f7) {
-    if (this.deaf && "cursor" in f7) return;
+    if (this.deaf && "cursor" in f7) {
+      this.heldLink = this.link;
+      return;
+    }
     switch (f7.t) {
       case "deliver": {
         const via = this.link;

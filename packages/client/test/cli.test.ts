@@ -406,6 +406,38 @@ describe("using a mesh", () => {
     expect(await read(back)).toEqual(["first", "second"]);
   });
 
+  it("does not end a run's session over a message that comes once it decided to end, or while disconnected (#393)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const s = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
+    const inner = s as unknown as { onFrame: (f: { t: string }) => void };
+    const onFrame = inner.onFrame.bind(s);
+    await s.stop({
+      ended: async () => {
+        const done = await s.doneWithRun();
+        const reached = new Promise<void>((r) => (inner.onFrame = (f) => (onFrame(f), f.t === "deliver" ? r() : undefined)));
+        // The relay took it, so its sender was told it is on its way: an end would delete it.
+        await peer.send("job@one", "late");
+        await reached;
+        expect(done).toBe(true);
+        return done;
+      },
+    });
+    expect(s.state.ended).not.toBe(true);
+    const back = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
+    cleanup.push(() => back.stop());
+    await until(async () => (await back.spool.unread()).length === 1, 5000, "the late message");
+    const gone = await openSession(devices[0]!, mesh, relay, { name: "gone" });
+    cleanup.push(() => gone.stop());
+    expect(await gone.doneWithRun()).toBe(true);
+    relay.down = true;
+    relay.dropAll();
+    await until(async () => gone.link?.isOpen !== true, 5000, "the connection to go");
+    expect(await gone.doneWithRun()).toBe(false);
+  });
+
   it("takes the agent kind from --kind over WIM_KIND, and refuses a kind that is not a name", async () => {
     const { a, relay } = await twoHomes();
     const tools = async (args: string[], env: Record<string, string>): Promise<string[]> => {

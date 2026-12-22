@@ -521,8 +521,8 @@ under the same name. See docs/design.md, "Taking a session back".
 
 - **A print-mode run ends its session when it finishes.** After `claude -p`, `agy -p` or `codex
   exec`, wim tells the relay the session is gone, so no card or name stays behind. It does so only
-  for a session that run made (not one it resumed or took over) with no unread or held message,
-  room or lease, and never for the name in `WIM_NAME` or with a `WIM_SESSION_KEY`. An answer to
+  for a session that run made (not one it resumed or took over), while connected, with no unread
+  or held message, room or lease, and never for the name in `WIM_NAME` or with a `WIM_SESSION_KEY`. An answer to
   something such a run sent is refused as `ended`: have the run wait for it (`ask`). Not on
   Windows, where a parent's command line cannot be read.
 - **Any other finished session appears offline.** Without `WIM_NAME`, MCP uses the basename of
