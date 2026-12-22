@@ -21,7 +21,7 @@ import { Home } from "./home.ts";
 import { MeshFiles } from "./mesh.ts";
 import { homeChoice, type Platform } from "./platform.ts";
 import { listSessions, SessionFiles } from "./session.ts";
-import { announce, markIdle, markMeshTurn, NOTHING_NEW, waitingIn, wakeText } from "./wake.ts";
+import { announce, keepMeshTurn, markIdle, NOTHING_NEW, waitingIn, wakeText } from "./wake.ts";
 
 export { ANNOUNCED_FILE, wakeText } from "./wake.ts";
 
@@ -187,8 +187,7 @@ async function started(agent: AgentHook, o: HookOptions): Promise<HookAnswer> {
   const found = await locate(o).catch(cannotTell);
   if (typeof found === "string") return { out: go, why: `nothing written: ${found}` };
   if ((await readText(found.files.presencePath).catch(() => undefined))?.trim() === "busy-mesh") {
-    // One that cannot be written again still marks the turn.
-    await markMeshTurn(found.files, found.env).catch(() => undefined);
+    await keepMeshTurn(found.files, found.env);
     return { out: go, why: "a mesh turn runs: busy-mesh kept" };
   }
   return writeAtomic(found.files.presencePath, "busy", found.env).then(
