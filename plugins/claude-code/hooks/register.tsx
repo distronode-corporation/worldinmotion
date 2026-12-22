@@ -1296,8 +1296,15 @@ export const register: Register = on => {
   )
 
   // The call runs, so it was decided: here, or at the other device (then nothing is open any more).
-  on('tool.run', ($, e, next) => {
-    void tellDecided($, (e as { tool_use_id?: string }).tool_use_id)
+  // Read from how its row is drawn: the event for it, `tool.run`, came with Claude Code 2.1.326, and
+  // a mod that names an event its Claude Code lacks is not loaded at all. Where no row is drawn (a
+  // subagent's call), the request ends with the call, below.
+  on('ui.render', { component: 'ToolUse' }, ($, e, next) => {
+    if (e.props.isRunning) void tellDecided($, e.props.tool_use_id)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+  on('ui.render', { component: 'ToolGroup' }, ($, e, next) => {
+    for (const call of e.props.calls) if (call.isRunning) void tellDecided($, call.tool_use_id)
     return next(e)
   }).catch(($, e, next) => next(e))
 

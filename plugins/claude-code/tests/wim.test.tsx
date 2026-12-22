@@ -824,8 +824,12 @@ test('a call the person was asked about is reported once when it runs or ends, s
   const w = world(on, { tools: { '_permit-done': () => json({ ok: true }) } })
   let decision: 'ask' | 'allow' = 'ask'
   on('tool.check', () => ({ decision }))
-  on('tool.run', () => ({ result: 'ok' }) as never)
-  on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
+  on('ui.render', () => ({ type: 'Text', props: {} }) as never)
+  let whileItRuns = async () => undefined as void
+  on('tool.call', { tool: 'Bash' }, async () => {
+    await whileItRuns()
+    return { result: 'ok' } as never
+  })
   await $.session.start(START)
   const done = () => w.calls.filter(c => c.tool === '_permit-done').map(c => c.args)
   const input = { command: 'ls' }
@@ -840,7 +844,35 @@ test('a call the person was asked about is reported once when it runs or ends, s
   await $.tool.check({ tool: 'Bash', input, tool_use_id: 'toolu_01b' })
   await $.tool.call({ tool: 'Bash', ...input, tool_use_id: 'toolu_01b' } as never)
   await clock.advance(1)
-  expect(done()).toEqual([{ tool: 'Bash', input: JSON.stringify(input), token: TOKEN }])
+  const told = { tool: 'Bash', input: JSON.stringify(input), token: TOKEN }
+  expect(done()).toEqual([told])
+
+  // Told when its row is drawn as running, alone or in a group, before the call ends; only once.
+  const draw = (component: string, props: object) => $.ui.render({ surface: 'terminal', component, requestId: 'r', props } as never)
+  for (const [n, id] of ['toolu_01c', 'toolu_01d'].entries()) {
+    whileItRuns = async () => {
+      for (const isRunning of [false, true, true]) {
+        if (n === 0) await draw('ToolUse', { tool_use_id: id, tool: 'Bash', input, isRunning })
+        else await draw('ToolGroup', { calls: [{ tool_use_id: 'toolu_other', tool: 'Read', input: {}, isRunning: true }, { tool_use_id: id, tool: 'Bash', input, isRunning }] })
+        await clock.advance(1)
+        expect(done(), `${id} ${isRunning}`).toHaveLength(1 + n + (isRunning ? 1 : 0))
+      }
+    }
+    await $.tool.check({ tool: 'Bash', input, tool_use_id: id })
+    await $.tool.call({ tool: 'Bash', ...input, tool_use_id: id } as never)
+    await clock.advance(1)
+    expect(done()).toHaveLength(2 + n)
+  }
+})
+
+test('the mod names only events that the oldest Claude Code it supports has', () => {
+  // Claude Code does not load a mod at all that names an event it lacks. Before adding one here, run
+  // this suite with that release (README, 2.1.321): `tool.run`, for one, came with 2.1.326.
+  const known = ['classic.PermissionRequest', 'command.run', 'session.send', 'session.start', 'state.set', 'tool.call', 'tool.check', 'tool.describe', 'turn.complete', 'turn.start', 'turn.step', 'ui.render']
+  const named = new Set<string>()
+  const on = (name: string) => (named.add(name), { catch: () => undefined })
+  register(on as unknown as On, undefined as never)
+  expect([...named].sort()).toEqual(known)
 })
 
 test('while idle, new items are submitted in order and the cursor moves', async ($, on) => {

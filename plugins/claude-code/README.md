@@ -392,6 +392,9 @@ hands a waiting item over the same way, as your own act.
   session is idle, writes `presence` (`idle`, or `busy-mesh` while a submit of the plugin's is
   pending) and hands over any items kept for a turn's end. None of them changes the turn, the
   prompt or the model's answer.
+- `classic.PermissionRequest` and `ui.render` of a tool call's row: watch only. They tell which call
+  you are being asked about and when it starts to run, so that a question put to your other device
+  (`wim approvals`) is one Claude Code really asks, and goes away once you answered here.
 - `state.set` on Claude Code's own permission mode: after the change, tells the client the new mode.
   It never changes or stops the change.
 

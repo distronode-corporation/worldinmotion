@@ -780,8 +780,9 @@ receipt from it arrives.
   approve and refuse, and current leases.
 - **Remote approvals.** `hooks.json` has a `PermissionRequest` hook of type `mcp_tool` that calls
   `_internal` `permit`. Claude Code runs it beside its own dialog and takes the first answer; when
-  the person answers here it aborts the hook on a no, and on a yes the mod's `tool.run` hook sends
-  `permit-done`. The client (`permitask.ts`) puts the call to the session `approvals` on the chosen
+  the person answers here it aborts the hook on a no, and on a yes the mod sends `permit-done`
+  once the call's row is drawn as running (`ui.render`; `tool.run` came only with 2.1.326), or at the
+  latest when the call ends. The client (`permitask.ts`) puts the call to the session `approvals` on the chosen
   device, which `wim approvals serve` runs, and checks the signed answer. The mod's `tool.check` lets
   this one call of `_internal` through only when it has the engine's own origin for such a hook, no
   tool use id, and the tool, input and folder of a call the person is being asked about at that moment
