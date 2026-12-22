@@ -106904,6 +106904,7 @@ async function writePoll(files, poll, now, env4, ended3 = false) {
   await writeJson(files.pollPath, { v: 1, ...poll, ...ended3 ? { ended: ended3 } : {}, at: now, pid: env4.pid }, env4);
 }
 async function openPoll(files, poll, now, env4) {
+  if (poll === void 0) return false;
   const last = await pollFile(files);
   const ended3 = poll.busy !== true && (last?.busy === true || last?.ended === true);
   await writePoll(files, poll, now, env4, ended3);
@@ -109934,7 +109935,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await ensureDir(files.heldDir);
     await ensureDir(files.dismissDir);
     await files.save(state2);
-    const ended3 = o3.poll !== void 0 && await openPoll(files, o3.poll, now(), o3.env);
+    const ended3 = await openPoll(files, o3.poll, now(), o3.env);
     if (o3.sessionKey !== void 0) await keys.remember(o3.sessionKey, state2.sid, state2.resume);
     const session = new _MeshSession(o3, files, state2);
     session.takenOver = claimed !== void 0;

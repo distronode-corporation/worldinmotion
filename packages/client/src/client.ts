@@ -909,7 +909,7 @@ export class MeshSession extends EventEmitter {
     await ensureDir(files.heldDir);
     await ensureDir(files.dismissDir);
     await files.save(state);
-    const ended = o.poll !== undefined && (await openPoll(files, o.poll, now(), o.env));
+    const ended = await openPoll(files, o.poll, now(), o.env);
     if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
     const session = new MeshSession(o, files, state);
     session.takenOver = claimed !== undefined;

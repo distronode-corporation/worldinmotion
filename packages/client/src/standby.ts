@@ -67,8 +67,9 @@ export async function writePoll(files: SessionFiles, poll: Poll, now: number, en
   await writeJson(files.pollPath, { v: 1, ...poll, ...(ended ? { ended } : {}), at: now, pid: env.pid } satisfies PollFile, env);
 }
 
-/** writePoll as a check opens the session: true when it is the first since a turn ended (also under an earlier waker). */
-export async function openPoll(files: SessionFiles, poll: Poll, now: number, env: FsEnv): Promise<boolean> {
+/** writePoll as a check opens the session: true when it is the first since a turn ended (also under an earlier waker). A session opened by no check writes nothing. */
+export async function openPoll(files: SessionFiles, poll: Poll | undefined, now: number, env: FsEnv): Promise<boolean> {
+  if (poll === undefined) return false;
   const last = await pollFile(files);
   const ended = poll.busy !== true && (last?.busy === true || last?.ended === true);
   await writePoll(files, poll, now, env, ended);
