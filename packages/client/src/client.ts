@@ -670,6 +670,8 @@ export class MeshSession extends EventEmitter {
   /** Sender devices already told about once: a message dropped for its v0.1 box. */
   private readonly legacyTold = new Set<string>();
   private stopped = false;
+  /** Whether deliveries are left with the relay: the session is deciding whether it ends (stop). */
+  private deaf = false;
   private derivedUntil = 0;
   private sweeping: Promise<void> = Promise.resolve();
   /** Relayed items and quiet notices an agent read, through `inbox` or in a turn, so they are not kept for later. */
@@ -1030,8 +1032,9 @@ export class MeshSession extends EventEmitter {
 
   private async nothingWaits(): Promise<boolean> {
     if (this.state.rooms.length > 0 || this.heldLeases().length > 0) return false;
-    // Notices are this client's own lines (a `name-N`, say): nothing a peer sent.
-    const unread = (await this.spool.unread()).filter((i) => i.kind !== "notice");
+    // Notices are this client's own lines (a `name-N`, say): nothing a peer sent. A relayed item the
+    // cursor passed still waits in its box, where `inbox` returns it.
+    const unread = [...(await this.spool.unread()), ...(await this.spool.relayed())].filter((i) => i.kind !== "notice");
     return unread.length + (await this.held.list()).length === 0;
   }
 
@@ -1162,8 +1165,12 @@ export class MeshSession extends EventEmitter {
     return this.conn.ready(timeoutMs);
   }
 
-  /** Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed). */
-  async stop(opts: { ended?: boolean } = {}): Promise<void> {
+  /**
+   * Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed).
+   * Given as a question (`doneWithRun`), it is asked once every message taken in is written, and
+   * none is taken in after: the relay keeps those for a session that did not end.
+   */
+  async stop(opts: { ended?: boolean | (() => Promise<boolean>) } = {}): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
     // A ready under way runs to its end first: it starts the card, claim notice and lease check
@@ -1176,7 +1183,13 @@ export class MeshSession extends EventEmitter {
     await this.carding;
     clearInterval(this.ticker);
     clearTimeout(this.retryTimer);
-    this.conn?.stop({ ended: opts.ended === true });
+    let ended = opts.ended === true;
+    if (typeof opts.ended === "function") {
+      this.deaf = true;
+      await this.inbound;
+      ended = await opts.ended();
+    }
+    this.conn?.stop({ ended });
     // A pass under way, what it queued, and the breaker's writes all land before the lock goes.
     await this.ticked;
     await this.beaten;
@@ -1184,7 +1197,7 @@ export class MeshSession extends EventEmitter {
     // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
     await this.savePauses();
-    if (opts.ended === true) this.state = { ...this.state, ended: true };
+    if (ended) this.state = { ...this.state, ended: true };
     await this.persist();
     await this.files.release();
   }
@@ -1370,6 +1383,8 @@ export class MeshSession extends EventEmitter {
   }
 
   private onFrame(f: RelayFrame): void {
+    // A delivery (the frames with a cursor), not acked, so still the relay's (stop).
+    if (this.deaf && "cursor" in f) return;
     switch (f.t) {
       case "deliver": {
         // The connection it came on: only that one acks it (see ack).

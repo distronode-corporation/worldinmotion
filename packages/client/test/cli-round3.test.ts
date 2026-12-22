@@ -312,7 +312,7 @@ describe("long-offline sessions in listings", () => {
     void alone.start();
     const got = await ask(alone);
     expect(got.error).toBe(true);
-    expect(got.text).toMatch(/\nThis session is alone@one \(not confirmed: this session has not reached the relay yet/);
+    expect(got.text).toMatch(/^This session is alone@one \(not confirmed: this session has not reached the relay yet/);
   }, 40_000);
 });
 

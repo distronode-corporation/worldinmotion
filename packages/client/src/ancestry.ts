@@ -170,35 +170,54 @@ export async function agentAncestor(d: AncestryDeps, levels = 32): Promise<strin
 
 // ---- a print-mode run above `wim mcp` (docs/peers.md, one-shot runs) ----
 
-/** What an agent's command line says when it runs one prompt and exits, by its program's name. */
-const ONE_SHOT: Readonly<Record<string, (word: string) => boolean>> = {
-  claude: (w) => w === "-p" || w === "--print",
-  agy: (w) => /^(-p|--print|--prompt)$/.test(w),
-  antigravity: (w) => /^(-p|--print|--prompt)$/.test(w),
-  codex: (w) => w === "exec" || w === "e",
+/**
+ * What an agent's command line says, by its program's name. `once`: it runs one prompt and exits.
+ * `resumes`: it takes up an earlier conversation, or names one to take up later, so it is not
+ * one-shot. `takes`: an option whose value is the next word.
+ */
+type Words = Readonly<Record<"once" | "resumes" | "takes", RegExp>>;
+const RESUMES = /^(-c|--continue|-r|--resume|--session-id|--conversation)(=|$)/;
+const AGY: Words = { once: /^(-p|--print|--prompt)$/, resumes: RESUMES, takes: /^--(model|effort|settings|input-format|output-format|print-timeout)$/ };
+const ONE_SHOT: Readonly<Record<string, Words>> = {
+  claude: {
+    once: /^(-p|--print)$/,
+    resumes: RESUMES,
+    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|system-prompt|append-system-prompt|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i,
+  },
+  agy: AGY,
+  antigravity: AGY,
+  codex: {
+    once: /^(exec|e)$/,
+    resumes: /^resume$/,
+    takes: /^(-[acCimops]|--(config|model|profile|sandbox|cd|image|ask-for-approval|enable|disable|add-dir|output-schema|output-last-message|color))$/,
+  },
 };
-/** Words that take up an earlier conversation, or name one to take up later: such a run is not one-shot. */
-const RESUMES = /^(-c|--continue|-r|--resume|resume|--session-id|--conversation)(=|$)/;
 /** How far above `wim mcp` its agent may be: a launcher (npx, a shell) can stand between. */
 const ONE_SHOT_LEVELS = 4;
 
 /**
  * Whether an agent's command line is one print-mode run (`claude -p`, `agy -p`, `codex exec`), or
  * undefined when it is no agent's. Read up to the prompt only: `ps` on macOS gives one string, so
- * a word of the prompt would read as an option. A word after an option may be its value; the next
- * one, or a first word that is no option, starts the prompt.
+ * a word of the prompt would read as an option. The prompt starts at the first word that is neither
+ * an option nor the value of one known to take it: an unknown option's value ends the reading, and
+ * such a run then keeps its card. An agent with no print mode known here is never one-shot.
  */
 export function oneShotLine(argv: readonly string[]): boolean | undefined {
-  const at = argv.slice(0, 2).findIndex((w) => Object.hasOwn(ONE_SHOT, programName(w)));
+  const at = argv.slice(0, 2).findIndex((w) => Object.hasOwn(ONE_SHOT, programName(w)) || AGENT_PROGRAMS.includes(programName(w)));
   if (at < 0) return undefined;
-  const says = ONE_SHOT[programName(argv[at]!)]!;
+  const words = ONE_SHOT[programName(argv[at]!)];
+  if (words === undefined) return false;
   let one = false;
   let value = false;
   for (const word of argv.slice(at + 1)) {
-    if (RESUMES.test(word)) return false;
-    if (says(word)) one = true;
-    else if (!word.startsWith("-") && !value) break;
-    value = word.startsWith("-") && !says(word);
+    if (value) {
+      value = false;
+      continue;
+    }
+    if (words.resumes.test(word)) return false;
+    if (words.once.test(word)) one = true;
+    else if (!word.startsWith("-")) break;
+    value = words.takes.test(word);
   }
   return one;
 }

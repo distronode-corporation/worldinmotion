@@ -518,8 +518,8 @@ export class WimMcp {
     if (this.pending !== undefined) await tryRemove(this.pending.file, LOCAL_FS);
     if (this.session !== undefined) await removePointer(this.session.files.dir, this.session.files.env);
     const s = this.session;
-    const done = opts.oneShot !== undefined && s !== undefined && s.address.split("@")[0] !== opts.oneShot.chose && (await s.doneWithRun());
-    await s?.stop({ ended: opts.ended === true || done });
+    const over = opts.oneShot !== undefined && s?.address.split("@")[0] !== opts.oneShot.chose;
+    await s?.stop({ ended: opts.ended === true || (over && (() => s.doneWithRun())) });
     await this.server.close();
   }
 
@@ -577,7 +577,7 @@ export class WimMcp {
       // The session this process opened gives way to the old one: ended so its name is freed when
       // it holds nothing, else left offline with what it holds. Its `wim hook` pointer goes.
       await removePointer(s.files.dir, s.files.env);
-      await s.stop({ ended: await s.holdsNothing() });
+      await s.stop({ ended: () => s.holdsNothing() });
       const next = this.openWith(key);
       this.opening = next;
       return next;
@@ -650,7 +650,7 @@ export class WimMcp {
         // its own address nowhere in it (#394). Named too when there is no list to read.
         const own = (body: string): string => `This session is ${selfOf(s)}.\n${body === "" ? "No other sessions." : body}`;
         const listing = await s.listPeers().catch((error: unknown) => failure(error));
-        if (!Array.isArray(listing)) return { ...listing, content: [...listing.content, { type: "text", text: `This session is ${selfOf(s)}.` }] };
+        if (!Array.isArray(listing)) return { ...listing, content: [{ type: "text", text: `This session is ${selfOf(s)}.` }, ...listing.content] };
         const rows = listing;
         const forgotten = await new ForgottenList(s.mesh.forgottenPath, s.mesh.env, Date.now).read();
         const i = a as In<"peers">;
@@ -817,7 +817,7 @@ export class WimMcp {
     if (next === undefined) throw new ClientError(`cannot take ${name}: that offline session is gone`, "not_found");
     // The session given up no longer wakes this agent; use() points `wim hook` at the one taken over.
     await removePointer(s.files.dir, s.files.env);
-    await s.stop({ ended: await s.holdsNothing() });
+    await s.stop({ ended: () => s.holdsNothing() });
     const keys = new SessionKeys(o.mesh, o.env, o.now ?? Date.now);
     for (const key of this.keys) await keys.remember(key, next.sid, next.state.resume);
     this.opening = this.use(next);

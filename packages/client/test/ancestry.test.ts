@@ -136,8 +136,8 @@ function procs(table: Record<number, { ppid: number; argv?: string[]; env?: stri
 
 describe("a print-mode run above wim mcp (#393)", () => {
   it("is told from its command line, up to the prompt", () => {
-    const yes = ["claude -p hi", "claude --print", "/usr/bin/claude --model opus -p hi", "node /opt/claude -p hi there -c", "agy -p hi", "agy --prompt hi", "antigravity --print", "codex exec hi", "node /opt/codex.js -m gpt e hi", "codex exec --json hi"];
-    const no = ["claude", "claude hi", "claude run mkdir -p x", "claude --model opus run mkdir -p x", "claude -c -p hi", "claude -p --resume abc hi", "claude -p --session-id=1 hi", "claude --prompt hi", "agy", "agy -p --conversation 1 hi", "codex", "codex exec resume 1", "codex fix exec"];
+    const yes = ["claude -p hi", "claude --print", "/usr/bin/claude --model opus -p hi", "node /opt/claude -p hi there -c", "agy -p hi", "agy --prompt hi", "antigravity --print", "codex exec hi", "codex exec -c a=b --model gpt hi", "codex -c a=b exec hi", "claude --model=opus --verbose -p hi", "node /opt/codex.js -m gpt e hi", "codex exec --json hi"];
+    const no = ["claude", "claude hi", "claude run mkdir -p x", "claude --model opus run mkdir -p x", "claude -c -p hi", "claude -p --resume abc hi", "claude -p --session-id=1 hi", "claude --prompt hi", "agy", "agy -p --conversation 1 hi", "codex", "codex exec resume 1", "codex fix exec", "codex exec -c a=b resume 1", "claude --verbose explain -p", "claude --unknown value -p hi", "gemini -p hi", "node /opt/aider.js -p"];
     for (const line of yes) expect(oneShotLine(line.split(" ")), line).toBe(true);
     // The last word of `there -c` above is the prompt's; before the prompt it is an option.
     for (const line of no) expect(oneShotLine(line.split(" ")), line).toBe(false);
@@ -149,6 +149,8 @@ describe("a print-mode run above wim mcp (#393)", () => {
     expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: npx, 8: { ppid: 7, argv: ["claude", "-p", "hi"] }, 7: { ppid: 0 } }))).toBe(true);
     // An interactive agent inside a print-mode one's shell is interactive.
     expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: ["claude"] }, 8: { ppid: 7, argv: ["claude", "-p", "hi"] }, 7: { ppid: 0 } }))).toBe(false);
+    // So is one whose print mode is not known here: the outer agent's options say nothing of it.
+    expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: { ppid: 8, argv: ["gemini"] }, 8: { ppid: 7, argv: ["claude", "-p", "hi"] }, 7: { ppid: 0 } }))).toBe(false);
     expect(await oneShotAbove(procs({ 10: { ppid: 9 }, 9: { ppid: 0 } }))).toBe(false);
     expect(await oneShotAbove({ ...procs({}), platform: "win32" })).toBe(false);
   });

@@ -8,7 +8,8 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { type CliIO, main, OWN_QUESTION, parseArgs, parseDuration, toName, USAGE } from "../src/cli.ts";
 import { MeshSession } from "../src/client.ts";
-import { framedText, inviteCodeOf, makeMesh, openSession, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
+import { MeshFiles } from "../src/mesh.ts";
+import { framedText, FS, inviteCodeOf, makeMesh, openSession, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -347,6 +348,62 @@ describe("using a mesh", () => {
     expect([await s.doneWithRun(), await s.holdsNothing()]).toEqual([true, false]);
     await s.joinRoom("#ci");
     expect(await s.doneWithRun()).toBe(false);
+  });
+
+  it("keeps a run's session for a relayed item its agent never read, though the cursor passed it (#393)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).updateConfig((c) => ({ ...c, policy: { ...c.policy, [devices[1]!.device.id]: "deliver-relayed" } }));
+    const s = await openSession(devices[0]!, mesh, relay, { name: "job" });
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => s.stop(), () => peer.stop());
+    await peer.send("job@one", "passed on", { relayed: true });
+    await until(async () => (await s.spool.unread()).length === 1, 5000, "the item");
+    await s.take((await s.spool.unread())[0]!.cursor);
+    expect([(await s.spool.unread()).length, (await s.spool.relayed()).length]).toEqual([0, 1]);
+    expect(await s.doneWithRun()).toBe(false);
+  });
+
+  it("decides whether a run's session ends after the message being taken in, and takes in none after (#393)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const s = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
+    const read = async (of: MeshSession): Promise<string[]> => (await of.spool.unread()).map((i) => /first|second/.exec(i.rendered)![0]);
+    const inner = s as unknown as { check: (msg: unknown) => Promise<unknown>; onFrame: (f: { t: string }) => void };
+    const check = inner.check.bind(s);
+    let arrived!: () => void;
+    let go!: () => void;
+    const arriving = new Promise<void>((r) => (arrived = r));
+    const gate = new Promise<void>((r) => (go = r));
+    inner.check = async (msg) => {
+      arrived();
+      await gate;
+      return check(msg);
+    };
+    await peer.send("job@one", "first");
+    await arriving;
+    expect(await s.doneWithRun()).toBe(true);
+    const stopping = s.stop({
+      ended: async () => {
+        // The second reaches this session while it decides.
+        const onFrame = inner.onFrame.bind(s);
+        const reached = new Promise<void>((r) => (inner.onFrame = (f) => (onFrame(f), f.t === "deliver" ? r() : undefined)));
+        await peer.send("job@one", "second");
+        await reached;
+        return s.doneWithRun();
+      },
+    });
+    go();
+    await stopping;
+    expect(s.state.ended).not.toBe(true);
+    expect(await read(s)).toEqual(["first"]);
+    // The second stayed with the relay, for the session when it is back.
+    const back = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
+    cleanup.push(() => back.stop());
+    await until(async () => (await back.spool.unread()).length === 2, 5000, "both messages");
+    expect(await read(back)).toEqual(["first", "second"]);
   });
 
   it("takes the agent kind from --kind over WIM_KIND, and refuses a kind that is not a name", async () => {
