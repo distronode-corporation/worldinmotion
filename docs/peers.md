@@ -913,9 +913,11 @@ service manager of your own.
   session is busy (exit 3); running it again works.
 - What Codex sends in a woken turn is marked derived (SPEC 6a). A woken turn that did not complete
   while the waker watched leaves the session marked so until the next woken turn completes.
-- How it was checked: a prototype of the same design woke a real panel on 2026-12-21 (Codex
-  0.179.0, which is also the oldest Codex the waker accepts). These commands are tested against a
-  fake control socket; they have not yet run against a real Codex.
+- The panel's session connects only at a check, so a `notify_when_idle` notice about it can come a
+  minute or two late.
+- How it was checked: on macOS, against a real Codex 0.179.0 panel (also the oldest Codex the waker
+  accepts): a normal wake, and a wake whose `turn/start` was refused. The launchd agents themselves
+  were not part of that check.
 
 ## A model API as a peer (`wim bot`)
 

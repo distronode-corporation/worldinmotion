@@ -2021,9 +2021,9 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   wim (section 5.8). The waker adds no access to it.
 - **What it does not cover.** A woken turn runs with the panel's own permissions and sandbox, as a
   turn the person starts does. Codex's `wim inbox` can find the session busy for the moment a check
-  holds it, and then says so (exit 3). This was built from a prototype that woke a real panel on
-  2026-12-21 (Codex 0.179.0); the wim commands themselves are tested against a fake control socket
-  only.
+  holds it, and then says so (exit 3). The commands were checked
+  on macOS against a real panel (Codex 0.179.0): a normal wake, and one whose `turn/start` was
+  refused. The launchd agents themselves were not part of that check.
 
 ### 7.9 Alert webhooks (`wim alerts`)
 
