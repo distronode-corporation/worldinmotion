@@ -865,6 +865,38 @@ test('a call the person was asked about is reported once when it runs or ends, s
   }
 })
 
+test('a call that waits for its person keeps the question at their other device open, however often its row is drawn', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, { tools: { '_permit-done': () => json({ ok: true }) } })
+  on('tool.check', () => ({ decision: 'ask' }))
+  on('ui.render', () => ({ type: 'Text', props: {} }) as never)
+  // The hook waits for the other device's answer all that time.
+  let answer: (verdict: object) => void = () => undefined
+  on('classic.PermissionRequest', () => new Promise(r => (answer = r)) as never)
+  await $.session.start(START)
+  const done = () => w.calls.filter(c => c.tool === '_permit-done').length
+  const draw = (component: string, props: object) => $.ui.render({ surface: 'terminal', component, requestId: 'r', props } as never)
+  // As Claude Code 2.1.321 and 2.1.355 draw it while the prompt is open: not running, alone or beside calls that run.
+  for (const [n, component] of ['ToolUse', 'ToolGroup'].entries()) {
+    const id = `toolu_02${n}`
+    const row = { tool_use_id: id, tool: 'Bash', input: PROMPT.tool_input }
+    const props = (isRunning: boolean) => (component === 'ToolUse' ? { ...row, isRunning } : { calls: [{ tool_use_id: 'toolu_02z', tool: 'Read', input: {}, isRunning: true }, { ...row, isRunning }] })
+    await $.tool.check({ tool: 'Bash', input: PROMPT.tool_input, tool_use_id: id })
+    const prompt = $.classic.PermissionRequest(PROMPT as never)
+    for (let s = 0; s < 30; s++) {
+      await draw(component, props(false))
+      await clock.advance(1000)
+    }
+    expect(done(), component).toBe(n)
+    answer({})
+    await prompt
+    expect(done(), component).toBe(n)
+    await draw(component, props(true))
+    await clock.advance(1)
+    expect(done(), component).toBe(n + 1)
+  }
+})
+
 test('the mod names only events that the oldest Claude Code it supports has', () => {
   // Claude Code does not load a mod at all that names an event it lacks. Before adding one here, run
   // this suite with that release (README, 2.1.321): `tool.run`, for one, came with 2.1.326.
