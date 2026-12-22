@@ -27,6 +27,8 @@ across machines, accounts and vendors. Start with **Getting started**; the rest 
 
 ## Features
 
+- [Remote approvals](approvals.md): `wim approvals` opens Claude Code's permission prompts on
+  another of your computers too, where you approve or reject them.
 - [Alerts](alerts.md): `wim alerts` relays Alertmanager, Grafana and Sentry alerts to a session
   or room.
 - [Night watch](night-watch.md): `wim night-watch` sorts your alerts by rules, lets an agent

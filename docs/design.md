@@ -54,6 +54,7 @@ $WIM_HOME/
     config.json          0600  `require_signer`: refuse a plaintext key file
     log.jsonl            0600  one line per request: operation, type, mesh, peer device, outcome
     autostart.log              what the login item (`wim signer autostart`) prints, errors included
+    approvals.log              the same for `wim approvals autostart`
   links/<random>.json  0600  a `wim mcp` whose plugin handshake came before a session could open
                                (the signer not up yet) writes the link here once it opens; the
                                plugin reads it (removed when that server ends)
@@ -70,6 +71,11 @@ $WIM_HOME/
                                deleted at until + 72 h (SPEC section 6b), shared by sessions (locked writes);
                                each secret in the clear (`secret`) or, with the signer, sealed under the
                                key file's data key (`sealed`), which only the signer opens
+    approvals.json             who answers this device's Claude Code permission prompts and whose it
+                               answers (`wim approvals`): `{ v: 1, records: [{ v: 1, device, mesh, role:
+                               "approver" | "asker", peer: { id, name }, at, n, sig }] }`, each record
+                               signed by this device's key over `wim-agent/2 approvals\n` and its
+                               canonical JSON; a record that does not verify counts for nothing
     peer-prekeys.json          the newest verified prekey of each peer device (public, a cache)
     forgotten.json             sessions the person forgot on this device: a local hide-list, never a
                                revocation (Forgetting a session or a device)
@@ -317,7 +323,11 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   the canonical `{ v: 1, device, mesh, verdict, peer?, items: [{ id, digest }], at, n }`, each
   digest the SHA-256 of the item's canonical JSON as read; refused when the person declines, when
   none is held, when another decision is being asked, or when the signer has no way to ask:
-  SECURITY-MODEL 7.2), `lock` (answers
+  SECURITY-MODEL 7.2; with verdict `approver` or `asker` and a device's name as `peer` it answers
+  `{ approval }`, a record of `approvals.json`), `permit` (`{ request }`, another device's tool call
+  as SPEC section 12 defines a permit request; requests wait in order, one is shown at a time, and
+  the answer is `{ verdict: "allow" | "deny", decision }`, the signed decision, or `{ verdict:
+  "later" }`: SECURITY-MODEL 7.11), `lock` (answers
   `{ was }`, whether it was locked already, sealed: `wim signer lock` reports that, never the
   hello's flag), `stop` (the signer stops listening before it answers, then closes every connection
   without waiting for its client). Before answering any request, and every 2 seconds, the signer
@@ -387,7 +397,7 @@ The plugin's own calls go through one internal tool, `_internal { op, args?, tok
 as "Internal to the worldinmotion plugin. Do not call." and offered only with kind `claude-code`
 (Claude Code cannot hide a tool from the model, so there is one, and the plugin's `tool.check`
 refuses it to the model). `hello` returns a random `token`, once per process; every other op but
-`status` must carry it, and a second `hello` must carry it too. `status` answers without it, because
+`status` and `permit` must carry it, and a second `hello` must carry it too. `status` answers without it, because
 a tab whose handshake failed has no token and `status` is what says why; it reads only facts the
 person may see (addresses, states, paths). Each op answers JSON (structuredContent, or one text
 block of JSON):
@@ -402,6 +412,8 @@ block of JSON):
 | `confirm` | `{ ids }` | `{ approved: [id] }`: has Claude Code ask the person, in its own form, whether to approve these held items, and approves on a yes those that did not change meanwhile. The form has each item's text, at most 4,000 characters of it with the cut said, and items that do not fit one form together are asked about in several. Refused when the keys are in the signer, whose decision it takes then. For a task held because the session does not ask (SECURITY-MODEL section 7.2); the model cannot answer the form |
 | `leases` | `{}` | `{ leases: [{ name, holder, expires_at }] }` (`expires_at` in ms; `name` is the plain name when this device knows it, else the key) |
 | `status` | `{}` | `{ address, device, mesh, relay, signer, held, state_dir, state_dir_why }` for an open session (`relay` is `connected` or `connecting`; `signer` says whether the keys are in the signer), else `{ problem, state_dir, state_dir_why }`. `/wim status` prints it |
+| `permit` | `{ tool, input, cwd }` (`input`: the tool's input as JSON text) | the output of a `PermissionRequest` hook: `{ hookSpecificOutput: { hookEventName, decision } }` once the person decided at the device they chose, else `{}`, which decides nothing. Called by the plugin's hook in `hooks.json`, not by the mod, so it carries no token; it answers only about the call it is given |
+| `permit-done` | `{ tool, input }` | `{ ok: true }`: that call was decided here, so the oldest open request for it is closed at the other device |
 | (no op) | | Every other decision of the person is never an op: the plugin's pane writes an empty mark file, and the session applies it on its next housekeeping pass: `<held>/<id>.approve` releases the item, `<held>/<id>.refuse` drops it, `<held>/<id>.resume` releases it and lifts the breaker's pause on its device with what that pause held, and `<dismiss>/<id>.dismiss` is done with a relayed item. None of them releases a task held because the session does not ask. Only regular files named exactly `<ULID>` and one of these suffixes count; links are ignored |
 
 ## Inbound policy
@@ -759,6 +771,13 @@ receipt from it arrives.
   `kind: worldinmotion`.
 - **Pane.** `/wim` opens a pane: peers (status, rooms), the last messages, the held queue with
   approve and refuse, and current leases.
+- **Remote approvals.** `hooks.json` has a `PermissionRequest` hook of type `mcp_tool` that calls
+  `_internal` `permit`. Claude Code runs it beside its own dialog and takes the first answer; when
+  the person answers here it aborts the hook on a no, and on a yes the mod's `tool.run` hook sends
+  `permit-done`. The client (`permitask.ts`) puts the call to the session `approvals` on the chosen
+  device, which `wim approvals serve` runs, and checks the signed answer. The mod's `tool.check` lets
+  this one call of `_internal` through only when it has the engine's own origin for that hook and no
+  tool use id. The hook's 1860 s limit is a minute longer than a request lasts.
 - **Push via channels (opt-in).** With `WIM_CHANNEL=1` and Claude Code started with the
   development-channels flag, the server declares the `claude/channel` capability and pushes each
   item as a channel notification instead of using the spool.
