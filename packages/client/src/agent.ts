@@ -44,7 +44,7 @@ import { checkRule, CI_RULES_MAX, nextSignedFile, parseCiRulesFile, patternLines
 import { CODE_RE, decisionView, heldDigest, heldItemSchema, MAX_DECISION_IDS, MAX_DECISION_ITEMS, shownOf, signDecision, type DecisionItem, type HeldCopy } from "./decisions.ts";
 import { MAX_LINE, unseal } from "./signer.ts";
 import { permitRefusal, permitView } from "./permits.ts";
-import { openPrekeySecret, sealPrekeySecret, type SealedKeyFile, type Unlocked } from "./vault.ts";
+import { BadPassphrase, openKeyFile, openPrekeySecret, sealKeyFile, sealPrekeySecret, wipe, type SealedKeyFile, type Unlocked } from "./vault.ts";
 
 /** A refusal with a code the client maps to a SignerError. */
 export class AgentError extends Error {
@@ -140,7 +140,8 @@ const ARGS = {
     mesh: boxArgs.mesh,
     // `ci-allow` and `ci-remove` change this device's CI rules: no held ids, a rule or a rule id.
     // `approver` and `asker` choose who answers this device's tool calls and who may ask it: `peer` names a device.
-    verdict: z.enum(["approve", "refuse", "resume", "ci-allow", "ci-remove", "approver", "asker"]),
+    // `passphrase-on` and `passphrase-off`: whether a yes to a tool call takes the passphrase too, in every mesh.
+    verdict: z.enum(["approve", "refuse", "resume", "ci-allow", "ci-remove", "approver", "asker", "passphrase-on", "passphrase-off"]),
     ids: z.array(z.string().refine(isUlid, "expected a held id")).max(MAX_DECISION_IDS),
     peer: z.string().min(1).max(200).optional(),
     rule: z.record(z.string(), z.unknown()).optional(),
@@ -224,6 +225,13 @@ export type PermitDesk = {
   member: (mesh: string, id: string) => Promise<string | undefined>;
   /** Puts one tool call to the person for at most `ms`; anything but a clear yes or no is `later`. */
   choose: (lines: string[], ms: number, gone?: AbortSignal) => Promise<PermitChoice>;
+  /** Without it, the passphrase cannot be asked for here, and nothing that needs it is done. */
+  passphrase?: {
+    /** What the person typed, never shown, within `ms`; undefined when they gave none (cancelled, timed out, closed). */
+    ask: (lines: string[], ms: number, gone?: AbortSignal) => Promise<string | undefined>;
+    /** Writes the key file `next` over `was`; throws when the one on disk is another. */
+    save: (next: SealedKeyFile, was: SealedKeyFile) => Promise<void>;
+  };
 };
 
 /** A promise and its resolve. */
@@ -268,11 +276,20 @@ export const PERMIT_PER_MINUTE = 30;
  */
 export const PERMIT_LATER = { after: 2, firstMs: 10_000, maxMs: 5 * 60_000 };
 
+/** After a wrong or empty passphrase the next is taken only this long after (doubling to maxMs; the right one starts it over). */
+export const PASSPHRASE_BACKOFF = { firstMs: 2_000, maxMs: 5 * 60_000 };
+
+/** How long the person has to type the passphrase that changes the setting. */
+const PASSPHRASE_MS = 5 * 60_000;
+
 /** How often one device's calls are put to the person: its questions this minute, and its pause. */
 type Pace = { shown: TokenBucket; later: number; until: number; ms: number };
 
 /** After a decline the signer takes the next decision only this long after (doubling to maxMs; a yes starts it over). */
 export const DECLINE_BACKOFF = { firstMs: 10_000, maxMs: 5 * 60_000 };
+
+/** Why nothing that takes the passphrase is done where it cannot be asked for: never a click instead. */
+const NO_PASSPHRASE_HERE = "this signer has no way to ask you for the passphrase without showing it (a dialog, or `wim signer start --foreground` in your own terminal)";
 
 export type SignerOptions = {
   file: SealedKeyFile;
@@ -289,6 +306,8 @@ export type SignerOptions = {
   readMs?: number;
   /** The pause after calls put off (PERMIT_LATER by default). */
   later?: { after: number; firstMs: number; maxMs: number };
+  /** The wait after a wrong passphrase (PASSPHRASE_BACKOFF by default). */
+  wrong?: { firstMs: number; maxMs: number };
 };
 
 /**
@@ -296,7 +315,8 @@ export type SignerOptions = {
  * key and answers only `hello`, `status`, `lock` and `stop`. There is no unlock over the socket.
  */
 export class Signer {
-  readonly file: SealedKeyFile;
+  /** This device's key file as this signer opened it, or last wrote it (`setPassphrase`). */
+  file: SealedKeyFile;
   readonly started: number;
   private keys: Unlocked | undefined;
   private signKey: KeyObject | undefined;
@@ -321,6 +341,10 @@ export class Signer {
   private decideNext = false;
   /** After a decline: when the next decision is taken, and how long the wait after another decline is. */
   private declined = { until: 0, ms: 0 };
+  /** After a wrong passphrase: when the next is taken, and how long the wait after another wrong one is. */
+  private wrong = { until: 0, ms: 0 };
+  /** A yes to a tool call takes the passphrase too (`wim approvals passphrase on`), as the opened key file says. */
+  private asksPassphrase: boolean;
   /** Tool calls waiting for the person, in the order they came. */
   private readonly waiting: PermitRequest[] = [];
   /** How often each asking device's calls may be shown, by its id. */
@@ -337,6 +361,7 @@ export class Signer {
     this.o = o;
     this.file = o.file;
     this.keys = o.unlocked;
+    this.asksPassphrase = o.unlocked.approve !== undefined;
     this.signKey = ed25519Private(o.unlocked.keys.signSec);
     this.issue(false, this.signKey);
     this.started = o.now();
@@ -359,7 +384,7 @@ export class Signer {
     this.issue(true, this.signKey!);
     this.keys = undefined;
     this.signKey = undefined;
-    for (const b of [k.keys.signSec, k.keys.boxSec, k.data]) b.fill(0);
+    wipe(k);
   }
 
   /** A new run key and its certificate, signed with the device key. */
@@ -469,6 +494,7 @@ export class Signer {
     this.deciding = true;
     try {
       if (req.verdict === "ci-allow" || req.verdict === "ci-remove") return await this.ciChange(req, desk, gone);
+      if (req.verdict === "passphrase-on" || req.verdict === "passphrase-off") return await this.setPassphrase(req.verdict === "passphrase-on", req.code, desk, gone);
       if (req.verdict === "approver" || req.verdict === "asker") return await this.enrol(req, req.verdict, desk, gone);
       const peer = req.verdict === "resume" ? await this.resumed(desk, req.mesh, req.peer!) : undefined;
       const items = (await desk.read(req.mesh, req.ids)).filter((c) => req.ids.includes(c.item.id) && heldItemSchema.safeParse(c.item).success);
@@ -502,6 +528,73 @@ export class Signer {
       this.deciding = false;
       this.wake();
     }
+  }
+
+  /**
+   * Whether a yes to a tool call takes the passphrase, in every mesh of this device. The passphrase
+   * itself confirms the change, on as well as off: the choice is sealed with the keys, so writing it
+   * takes the passphrase, and the signer never keeps that. A wrong one changes nothing.
+   */
+  private async setPassphrase(on: boolean, code: string, desk: Desk, gone: AbortSignal | undefined): Promise<Record<string, unknown>> {
+    const by = desk.permits?.passphrase;
+    if (by === undefined) throw new AgentError("refused", NO_PASSPHRASE_HERE);
+    if (on === this.asksPassphrase) throw new AgentError("refused", `"Approve once" ${on ? "asks for the passphrase already" : "does not ask for the passphrase"}: nothing changed`);
+    const wait = this.wrong.until - this.o.now();
+    if (wait > 0) throw new AgentError("refused", `a wrong passphrase was typed just now: the signer takes the next one in ${Math.ceil(wait / 1000)} s`);
+    const lines = [
+      "worldinmotion signer: a process on this computer asks you to change how you approve tool calls here.",
+      `Code ${code}: go on only if you just asked for this yourself (wim approvals passphrase) and it showed you this code. If not, choose Cancel.`,
+      on ? "From then on \"Approve once\" also asks for this device's passphrase, each time." : "From then on one click on \"Approve once\" is enough. Nothing asks for the passphrase after it.",
+      "Type this device's passphrase to confirm.",
+    ];
+    const typed = await by.ask(lines, PASSPHRASE_MS, gone);
+    if (gone?.aborted === true) throw new AgentError("refused", "the process that asked went away before you answered: nothing changed");
+    this.declined = typed === undefined ? this.nextBackoff() : { until: 0, ms: 0 };
+    if (typed === undefined) throw new AgentError("refused", "you declined it in the signer: nothing changed");
+    const opened = await this.opens(typed);
+    if (opened === undefined) throw new AgentError("refused", "that is not this device's passphrase: nothing changed");
+    try {
+      const { N, r, p } = this.file.kdf;
+      const next = await sealKeyFile({ name: this.file.name, keys: opened.keys, data: opened.data, passphrase: typed, approve: on ? "passphrase" : undefined, kdf: { N, r, p } });
+      if (this.locked) throw new AgentError("locked", "the signer was locked meanwhile: nothing changed");
+      await by.save(next, this.file);
+      this.file = next;
+      this.asksPassphrase = on;
+      return { passphrase: on };
+    } finally {
+      wipe(opened);
+    }
+  }
+
+  /** What `typed` opens this device's key file to, or undefined; a wrong or empty one makes the next wait. */
+  private async opens(typed: string): Promise<Unlocked | undefined> {
+    try {
+      const opened = await openKeyFile(this.file, typed);
+      this.wrong = { until: 0, ms: 0 };
+      return opened;
+    } catch (error) {
+      if (!(error instanceof BadPassphrase)) throw error;
+      const w = this.o.wrong ?? PASSPHRASE_BACKOFF;
+      const ms = Math.min(this.wrong.ms === 0 ? w.firstMs : this.wrong.ms * 2, w.maxMs);
+      this.wrong = { until: this.o.now() + ms, ms };
+      return undefined;
+    }
+  }
+
+  /**
+   * The passphrase after a yes to `r`, checked against the key file each time and never kept.
+   * Undefined when it was the right one; else what the person is told when the call is shown again,
+   * with nothing approved.
+   */
+  private async unproved(by: NonNullable<PermitDesk["passphrase"]>, r: PermitRequest, name: string, gone: AbortSignal | undefined): Promise<string | undefined> {
+    const wait = this.wrong.until - this.o.now();
+    if (wait > 0) return `NOT approved: a wrong passphrase was typed. "Approve once" works again in ${Math.ceil(wait / 1000)} s; the other buttons work now.`;
+    const typed = await by.ask([`Passphrase of this device, to approve the one call you were just shown: ${sanitizeForDisplay(r.tool)}, from ${r.session}@${name}.`], r.expires - this.o.now(), gone);
+    if (typed === undefined) return "NOT approved: no passphrase was given.";
+    const opened = await this.opens(typed);
+    if (opened !== undefined) return void wipe(opened);
+    this.o.log({ at: this.o.now(), op: "permit", ok: false, code: "bad_passphrase", mesh: r.mesh, peer: r.asker, type: r.tool });
+    return "NOT approved: that was not this device's passphrase.";
   }
 
   /** Waits for the tool call that is shown to end, ahead of those behind it: a flood of them never keeps the person from a decision of their own. */
@@ -603,7 +696,7 @@ export class Signer {
     if (desk === undefined) throw new AgentError("refused", "this signer reads no choices of who approves");
     const all = await this.choices(desk, mesh);
     const approver = approverOf(all);
-    return { ...(approver === undefined ? {} : { approver }), askers: askersOf(all) };
+    return { ...(approver === undefined ? {} : { approver }), askers: askersOf(all), passphrase: this.asksPassphrase };
   }
 
   /**
@@ -645,6 +738,9 @@ export class Signer {
    * (PERMIT_LATER), without holding up another's. Unlike a held message's decision there is no code (the person
    * did not start this) and a no starts no wait: the next call may be fine.
    *
+   * When the person chose so (`wim approvals passphrase on`), a yes counts only with the passphrase,
+   * asked right after it. Without it nothing is approved, and the call is shown again.
+   *
    * Only a clear yes or no is signed. Closed, timed out, expired, locked meanwhile, or the asker
    * gone: nothing is, and the prompt at the asking device stays.
    */
@@ -655,6 +751,7 @@ export class Signer {
     if (desk === undefined || permits === undefined) throw new AgentError("refused", "this signer has no way to tell you from an agent, or no dialog: it takes no decisions on tool calls (start it yourself, `wim signer start`)");
     if (r.approver !== this.file.id) throw new AgentError("refused", "the request is for another device");
     if (r.expires - this.o.now() > PERMIT_MAX_MS + SIGN_SKEW_MS) throw new AgentError("refused", "the request stays open for longer than an hour");
+    if (this.asksPassphrase && permits.passphrase === undefined) throw new AgentError("refused", NO_PASSPHRASE_HERE);
     const refusal = permitRefusal(r);
     if (refusal !== undefined) throw new AgentError("refused", `${refusal}: it is answered at the asking device only`);
     await this.permitted(desk, permits, r);
@@ -693,19 +790,33 @@ export class Signer {
     key();
     this.deciding = this.showing = true;
     try {
-      const view = permitView(r, await this.permitted(desk, permits, r));
+      const name = await this.permitted(desk, permits, r);
+      const view = permitView(r, name);
       if ("cannot" in view) throw new AgentError("refused", `${view.cannot}: it is answered at the asking device only`);
       const pace = this.pace(r.asker);
       if (!pace.shown.take()) throw new AgentError("refused", `that device asked more than ${PERMIT_PER_MINUTE} times in a minute: this one is answered there only`);
       let verdict: PermitChoice;
       let again: string[] = [];
+      const by = this.asksPassphrase ? permits.passphrase : undefined;
+      const after = by === undefined ? [] : ['"Approve once" then asks for the passphrase of this device.'];
       for (;;) {
         const shown = performance.now();
-        verdict = await permits.choose([...view.lines, ...again], r.expires - this.o.now(), gone);
+        verdict = await permits.choose([...view.lines, ...after, ...again], r.expires - this.o.now(), gone);
         left();
         // Too soon to have been read: asked again. "Not now" signs nothing, so it always counts.
-        if (verdict === "later" || performance.now() - shown >= (this.o.readMs ?? PERMIT_READ_MS)) break;
-        again = ["Your answer came before this could be read, so it is asked again."];
+        if (verdict !== "later" && performance.now() - shown < (this.o.readMs ?? PERMIT_READ_MS)) {
+          again = ["Your answer came before this could be read, so it is asked again."];
+          continue;
+        }
+        const missing = verdict === "allow" && by !== undefined ? await this.unproved(by, r, name, gone) : undefined;
+        left();
+        if (missing === undefined) break;
+        // Time ran out over it: that ends as an unanswered question does.
+        if (r.expires <= this.o.now()) {
+          verdict = "later";
+          break;
+        }
+        again = [missing];
       }
       this.paced(pace, verdict);
       entry.type = `${r.tool} ${verdict}`;

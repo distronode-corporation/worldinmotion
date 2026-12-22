@@ -42,7 +42,7 @@ Confirm only if the signer shows the same code.
 `wim approvals autostart enable` starts showing requests now and after each log in. Without a login
 item, `wim approvals serve` shows them for as long as it runs in a terminal. `wim signer autostart
 enable` starts the signer at log in too, which asks for your passphrase then, once. After that each
-request is one click.
+request is one click, or a click and the passphrase if you want that ([below](#who-can-click)).
 
 For more computers, run `use` on each one and `accept` for each on the iMac. Requests from several
 computers wait their turn and open one at a time.
@@ -93,7 +93,26 @@ Whoever controls the desktop of the computer you answer at can click **Approve o
 sits there, and also an agent you let control the mouse and keyboard (macOS Accessibility, UI
 Automation, `xdotool`), or one that can type into the terminal of a signer started with
 `--foreground`. `wim` cannot tell such a click from yours. Answer on a computer where no agent
-controls the desktop.
+controls the desktop, or ask for more than a click:
+
+```
+wim approvals passphrase on
+```
+
+Run it on the computer that answers, in your own terminal. The signer shows the same six-digit code
+and asks for your passphrase, the one from `wim signer encrypt`. From then on **Approve once** also
+asks for it, each time; what you type is not shown. **Reject** and **Not now** never do.
+
+- A wrong or empty passphrase approves nothing. The request opens again, and the next try works
+  after 2 seconds, then longer each time, up to 5 minutes. The right one ends the wait.
+- `wim approvals passphrase off` goes back to one click. It asks for the passphrase too.
+- `wim approvals status` says which of the two it is.
+- A computer whose keys are not encrypted has no passphrase: run `wim signer encrypt` first.
+
+This stops an agent that only clicks. It does not stop a program that records what you type, reads
+your screen or runs as you. A passphrase kept in the keyring (`wim signer autostart enable
+--keyring`) can be read by such a program. And one that kept an older copy of `wim`'s key file can
+put it back: once the signer starts again, the setting is as it was then.
 
 ## Claude Code without a person (`claude -p`)
 
@@ -125,6 +144,8 @@ again. If a computer is lost or you no longer trust it, take it out of the mesh:
 - `agent/approvals.log` says the device "is called" something else: the list of devices on that
   computer was changed. If you know the new name, `wim approvals accept` it.
 - The login item writes what goes wrong to `agent/approvals.log` in the state directory.
+- "could not ask for the passphrase" in that file: `wim approvals passphrase` is on, and no window for
+  it can open. The prompt at the other computer is still there.
 - On Linux the window needs `zenity` or `kdialog` and a desktop session. A signer started with
   `wim signer start --foreground` asks in its terminal.
 

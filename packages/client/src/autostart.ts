@@ -152,7 +152,8 @@ export function guiPrompts(platform: Platform, text: string): Array<{ cmd: strin
   if (platform === "darwin") {
     // The text is an argument, never part of the script: it names the process that asked.
     const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${GUI_TITLE}" buttons {"Cancel", "OK"} default button "OK"`;
-    return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", dialog, "-e", "text returned of result", "-e", "end run", text] }];
+    // Brought to the front: osascript started from the background would open it behind other windows.
+    return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", "activate", "-e", dialog, "-e", "text returned of result", "-e", "end run", text] }];
   }
   if (platform === "win32") {
     const script = [
@@ -339,6 +340,28 @@ export async function chooseGui(platform: Platform, run: Run, lines: readonly st
     failure = `${p.cmd}: ${r.stderr.trim().slice(0, 300) || `exit ${String(r.code)}`}`;
   }
   throw new SetupError(`the signer could not show its dialog: ${failure}`);
+}
+
+/**
+ * Asks for the passphrase of the signer that runs, after a yes or for the setting, for at most
+ * `ms`: what was typed, or undefined when it was cancelled, timed out or closed. The same prompts
+ * as at the signer's start: each hides what is typed and hands it back over its stdout, a pipe only
+ * the signer reads. When none can be shown, why is thrown, and nothing is approved.
+ */
+export async function passphraseGui(platform: Platform, run: Run, lines: readonly string[], ms: number, trust: ToolTrust, signal?: AbortSignal): Promise<string | undefined> {
+  let failure = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
+  for (const p of guiPrompts(platform, lines.join("\n"))) {
+    if (!(await trusted(trust, p.cmd))) continue;
+    const r = await run(p.cmd, p.args, "", { timeoutMs: ms, ...(signal === undefined ? {} : { signal }) }).catch(unlessMissing);
+    if (r === undefined) continue;
+    if (r.stopped === true) return undefined;
+    if (r.code === 0) return r.stdout.replace(/\r?\n$/, "");
+    // Every tool ends a cancel with 1; osascript any error too, but it names a cancel by its number.
+    if (r.code === 1 && !/(cannot|failed to) open display/i.test(r.stderr) && (platform !== "darwin" || r.stderr.includes("-128"))) return undefined;
+    // Never stdout here: it could hold what was typed.
+    failure = `${p.cmd}: ${r.stderr.trim().slice(0, 300) || `exit ${String(r.code)}`}`;
+  }
+  throw new SetupError(`the signer could not ask for the passphrase: ${failure}`);
 }
 
 /** Whether a dialog program may be run: false when it is not installed; a refusal is thrown. */

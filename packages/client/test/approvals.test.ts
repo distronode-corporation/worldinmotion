@@ -12,8 +12,8 @@ import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentServer, PERMIT_LATER, PERMIT_PER_MINUTE, PERMIT_QUEUE, PERMIT_READ_MS, Signer, type Desk, type PermitChoice } from "../src/agent.ts";
-import { encryptDevice } from "../src/agentcli.ts";
+import { AgentServer, PASSPHRASE_BACKOFF, PERMIT_LATER, PERMIT_PER_MINUTE, PERMIT_QUEUE, PERMIT_READ_MS, Signer, type Desk, type PermitChoice } from "../src/agent.ts";
+import { desk as signerDesk, encryptDevice } from "../src/agentcli.ts";
 import { agentEndpoint, endpointFiles } from "../src/agentpath.ts";
 import { approvalsCommand, ApprovalsServer } from "../src/approvalscli.ts";
 import { MeshSession, type PermitMessage } from "../src/client.ts";
@@ -24,7 +24,7 @@ import { WimMcp, type McpOptions } from "../src/mcp.ts";
 import { MeshFiles, RosterBook } from "../src/mesh.ts";
 import { normalInput, PermitAsker, PERMIT_OPEN_MAX, PERMIT_OPEN_MS, resolved, spellings } from "../src/permitask.ts";
 import { readText } from "../src/fsx.ts";
-import { openKeyFile } from "../src/vault.ts";
+import { openKeyFile, type SealedKeyFile } from "../src/vault.ts";
 import { NotReadyYet, type Device } from "../src/home.ts";
 import { FS, keysOf, LIVE_PID, makeMesh, openSession, POSIX, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until as untilEvent, type Term, type TestDevice } from "./helpers.ts";
 
@@ -36,8 +36,8 @@ afterEach(async () => {
   for (const c of cleanup.splice(0).reverse()) await c();
 });
 
-/** What a scripted person does at one signer: `yes` to choices of device, and `choices` to tool calls, in order. */
-type Person = { yes: boolean; confirmed: string[][]; shown: string[][]; choices: Array<PermitChoice | Promise<PermitChoice>> };
+/** What a scripted person does at one signer: `yes` to choices of device, `choices` to tool calls and `typed` as passphrases, in order. */
+type Person = { yes: boolean; confirmed: string[][]; shown: string[][]; choices: Array<PermitChoice | Promise<PermitChoice> | (() => PermitChoice)>; asked: string[][]; typed: Array<string | undefined | Promise<string | undefined>> };
 type Machine = { d: TestDevice; device: Device; keys: DeviceKeys; signer: Signer; server: AgentServer; person: Person; ref: { root: string; env: TestDevice["home"]["env"]; signPub: Uint8Array } };
 
 async function machine(d: TestDevice): Promise<Machine> {
@@ -45,8 +45,10 @@ async function machine(d: TestDevice): Promise<Machine> {
   await encryptDevice(d.home, "pass phrase", { N: 1024, r: 8, p: 1 });
   const file = await d.home.readKeyFile();
   if (file === undefined || !("sealed" in file)) throw new Error("not encrypted");
-  const person: Person = { yes: true, confirmed: [], shown: [], choices: [] };
+  const person: Person = { yes: true, confirmed: [], shown: [], choices: [], asked: [], typed: [] };
   const roster = async (mesh: string) => (await RosterBook.open(new MeshFiles(d.home.meshDir(mesh), FS))).current.devices;
+  // What writes the key file is the real one.
+  const real = signerDesk({ home: d.home, env: {}, args: ["serve"], flags: new Map([["foreground", true]]), io: { platform: process.platform, pid: process.pid, isTTY: true, inputIsTTY: true, promptSecret: async () => "" } } as never as Parameters<typeof signerDesk>[0]);
   const desk: Desk = {
     read: async () => [],
     rules: async () => undefined,
@@ -58,8 +60,10 @@ async function machine(d: TestDevice): Promise<Machine> {
       choose: (lines, _ms, gone) => {
         person.shown.push(lines);
         // With nothing scripted the question stays open until its asker takes it away.
-        return Promise.resolve(person.choices.shift() ?? new Promise<PermitChoice>((r) => gone?.addEventListener("abort", () => r("later"), { once: true })));
+        const next = person.choices.shift();
+        return Promise.resolve(typeof next === "function" ? next() : next ?? new Promise<PermitChoice>((r) => gone?.addEventListener("abort", () => r("later"), { once: true })));
       },
+      passphrase: { ask: async (lines) => (person.asked.push(lines), person.typed.shift()), save: real.permits!.passphrase!.save },
     },
   };
   const signer = new Signer({ file: file.sealed, unlocked: await openKeyFile(file.sealed, "pass phrase"), now: Date.now, pid: process.pid, log: () => undefined, desk, backoff: { firstMs: 0, maxMs: 0 }, readMs: 0 });
@@ -670,6 +674,205 @@ describe("the signer's permit", () => {
   });
 });
 
+describe("Approve once with the passphrase (wim approvals passphrase)", () => {
+  const PASS = "pass phrase";
+  const req = (e: Awaited<ReturnType<typeof estate>>, over: Partial<PermitRequest> = {}): PermitRequest => ({ mesh: e.mesh, id: ulid(), asker: e.one.device.id, session: "app", sid: ulid(), approver: e.three.device.id, ...CALL, expires: Date.now() + 60_000, ...over });
+  const put = (e: Awaited<ReturnType<typeof estate>>, r = req(e), gone?: AbortSignal): Promise<Record<string, unknown> | string> =>
+    e.three.signer.handle("permit", { request: r }, gone).catch((err: Error & { code?: string }) => `${err.code}: ${err.message}`);
+  const options = (m: Machine) => (m.signer as unknown as { o: { now: () => number; wrong?: { firstMs: number; maxMs: number }; log: (l: unknown) => void; desk: Desk } }).o;
+  const sealedOf = async (m: Machine): Promise<SealedKeyFile> => ((await m.d.home.readKeyFile()) as { sealed: SealedKeyFile }).sealed;
+  /** Turned on through the command, by a person who types the right passphrase. */
+  const on = async (e: Awaited<ReturnType<typeof estate>>): Promise<void> => {
+    e.three.person.typed.push(PASS);
+    expect(await e.wim(e.three, "approvals", "passphrase", "on")).toMatch(/^0\n/);
+    e.three.person.asked.length = 0;
+  };
+
+  it("is off by default, and on it asks at every yes, never at a no, and signs the very call that was shown", async () => {
+    const e = await estate();
+    const p = e.three.person;
+    p.choices.push("allow");
+    expect(await put(e)).toMatchObject({ verdict: "allow" });
+    expect([p.asked, await e.wim(e.three, "approvals", "status")]).toEqual([[], expect.stringContaining("Approve once here is one click.")]);
+    p.typed.push(PASS);
+    const said = await e.wim(e.three, "approvals", "passphrase", "on");
+    const code = /shown there too: (\d{6})\./.exec(said)![1]!;
+    expect(said).toContain("Approve once here also asks for this device's passphrase, each time.");
+    expect(p.asked).toEqual([[expect.stringContaining("change how you approve tool calls"), expect.stringContaining(`Code ${code}:`), expect.stringContaining('"Approve once" also asks for this device\'s passphrase'), "Type this device's passphrase to confirm."]]);
+    expect(await e.wim(e.three, "approvals", "status")).toContain("Approve once here also asks for this device's passphrase, each time.");
+    expect(await e.wim(e.three, "approvals", "passphrase", "on")).toMatch(/^0\nNothing to change\./);
+    p.asked.length = p.shown.length = 0;
+    // Twice: the first yes unlocks nothing for the second.
+    for (let i = 0; i < 2; i++) {
+      p.choices.push("allow");
+      p.typed.push(PASS);
+      const r = req(e);
+      const d = (await put(e, r)) as { verdict: string; decision: PermitDecision };
+      expect(d.decision).toMatchObject(permitDecisionBody(r, "allow", d.decision.at));
+    }
+    expect(p.asked).toEqual([1, 2].map(() => ["Passphrase of this device, to approve the one call you were just shown: Bash, from app@one."]));
+    expect(p.shown[0]).toEqual(expect.arrayContaining(["  | npm test", '"Approve once" then asks for the passphrase of this device.']));
+    p.choices.push("deny", "later");
+    expect([await put(e), await put(e)]).toEqual([{ verdict: "deny", decision: expect.objectContaining({ verdict: "deny" }) }, { verdict: "later" }]);
+    expect(p.asked).toHaveLength(2);
+  });
+
+  it("wrong, empty or none: nothing is approved, the call is shown again, and the next try waits longer each time", async () => {
+    const e = await estate();
+    await on(e);
+    const p = e.three.person;
+    let now = Date.now();
+    const o = options(e.three);
+    o.now = () => now;
+    const log: unknown[] = [];
+    o.log = (l) => void log.push(l);
+    // Wrong, then "Approve once" again too soon, then no passphrase given after the wait, then empty, then a no.
+    p.choices.push("allow", "allow", () => ((now += PASSPHRASE_BACKOFF.firstMs), "allow"), "allow", "allow", "deny");
+    p.typed.push("not the pass phrase", undefined, "");
+    expect(await put(e)).toMatchObject({ verdict: "deny" });
+    expect(p.asked).toHaveLength(3);
+    expect(p.shown.map((l) => l.at(-1))).toEqual([
+      '"Approve once" then asks for the passphrase of this device.',
+      "NOT approved: that was not this device's passphrase.",
+      expect.stringMatching(/^NOT approved: a wrong passphrase was typed\. "Approve once" works again in \d+ s; the other buttons work now\.$/),
+      "NOT approved: no passphrase was given.",
+      "NOT approved: that was not this device's passphrase.",
+      expect.stringContaining("works again in 4 s"),
+    ]);
+    expect(p.shown.every((l) => l.includes("  | npm test"))).toBe(true);
+    // The wait holds for the next call too, whose no needs none; the right one ends it.
+    p.choices.push("allow", "later");
+    expect(await put(e)).toEqual({ verdict: "later" });
+    expect(p.asked).toHaveLength(3);
+    expect(await e.wim(e.three, "approvals", "passphrase", "off")).toMatch(/^1\n[\s\S]*a wrong passphrase was typed just now: the signer takes the next one in 4 s/);
+    now += 4_000;
+    p.choices.push("allow", "allow");
+    p.typed.push("wrong again", PASS);
+    o.wrong = { firstMs: 0, maxMs: 0 };
+    expect(await put(e)).toMatchObject({ verdict: "allow" });
+    expect((e.three.signer as unknown as { wrong: unknown }).wrong).toEqual({ until: 0, ms: 0 });
+    // The log says that one was wrong, never what was typed.
+    expect(log.filter((l) => (l as { code?: string }).code === "bad_passphrase")).toHaveLength(3);
+    expect(JSON.stringify(log)).not.toMatch(/pass phrase|wrong again/);
+  });
+
+  it("the call closed, expired, taken back or the signer locked while the passphrase is asked: nothing is signed", async () => {
+    const e = await estate();
+    await on(e);
+    const p = e.three.person;
+    const late = async (then: () => unknown): Promise<string> => (await sleep(20), await then(), PASS);
+    const gone = new AbortController();
+    p.choices.push("allow", "allow", "allow");
+    p.typed.push(late(() => gone.abort()));
+    expect(await put(e, req(e), gone.signal)).toBe("refused: the request was closed before you answered: nothing was signed");
+    p.typed.push(sleep(150).then(() => undefined));
+    expect(await put(e, req(e, { expires: Date.now() + 100 }))).toEqual({ verdict: "later" });
+    p.typed.push(sleep(150).then(() => PASS));
+    expect(await put(e, req(e, { expires: Date.now() + 100 }))).toBe("refused: the request expired: nothing was signed");
+    p.choices.push("allow");
+    p.typed.push(late(() => e.wim(e.three, "approvals", "remove", "one")));
+    expect(await put(e)).toMatch(/^refused: you have not accepted tool calls from that device here/);
+    expect(await e.wim(e.three, "approvals", "accept", "one")).toMatch(/^0\n/);
+    p.choices.push("allow");
+    p.typed.push(late(() => e.three.signer.lock()));
+    expect(await put(e)).toBe("locked: the signer was locked before it signed: nothing was decided");
+  });
+
+  it("turning it off takes the passphrase: a click, a wrong or empty one, or a program change nothing", async () => {
+    const e = await estate();
+    const before = await fs.readFile(e.three.d.home.devicePath, "utf8");
+    await on(e);
+    const p = e.three.person;
+    const o = options(e.three);
+    o.wrong = { firstMs: 0, maxMs: 0 };
+    const sealed = await fs.readFile(e.three.d.home.devicePath, "utf8");
+    expect(sealed).not.toBe(before);
+    // Its state is not to be read, or changed, in the file.
+    expect(Object.keys(JSON.parse(sealed) as object)).toEqual(Object.keys(JSON.parse(before) as object));
+    // `yes` is what a click gives: it is not asked for here at all.
+    p.typed.push(undefined, "", "wrong");
+    for (const why of [/you declined it in the signer: nothing changed/, /that is not this device's passphrase: nothing changed/, /that is not this device's passphrase: nothing changed/]) expect(await e.wim(e.three, "approvals", "passphrase", "off")).toMatch(why);
+    expect(p.confirmed).toEqual([]);
+    const at = e.t(e.three, {}, { CLAUDECODE: "1" });
+    expect(await run(at, "approvals", "passphrase", "off")).toBe(1);
+    const gone = new AbortController();
+    p.typed.push(sleep(10).then(() => (gone.abort(), PASS)));
+    await expect(e.three.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "passphrase-off", ids: [] }, gone.signal)).rejects.toThrow("the process that asked went away before you answered: nothing changed");
+    p.typed.push(PASS);
+    await fs.writeFile(e.three.d.home.devicePath, before);
+    expect(await e.wim(e.three, "approvals", "passphrase", "off")).toMatch(/is not the key file this signer opened: nothing changed/);
+    await fs.rm(e.three.d.home.devicePath);
+    p.typed.push(PASS);
+    await expect(e.three.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "passphrase-off", ids: [] })).rejects.toThrow("is not the key file this signer opened");
+    await fs.writeFile(e.three.d.home.devicePath, sealed, { mode: 0o600 });
+    // An older copy put back, or the file gone, changed nothing while the signer runs.
+    p.choices.push("allow", "deny");
+    expect(await put(e)).toMatchObject({ verdict: "deny" });
+    // A new signer reads it from the file; one changed by a byte opens no signer at all.
+    const file = await sealedOf(e.three);
+    expect((await openKeyFile(file, PASS)).approve).toBe("passphrase");
+    await expect(openKeyFile({ ...file, sealed: `${file.sealed[0] === "A" ? "B" : "A"}${file.sealed.slice(1)}` }, PASS)).rejects.toThrow("the passphrase does not open this key file");
+    // Off, with it: the same keys, and one click again.
+    p.typed.push(PASS);
+    expect(await e.wim(e.three, "approvals", "passphrase", "off")).toContain("Approve once here is one click.");
+    const last = await openKeyFile(await sealedOf(e.three), PASS);
+    expect([last.approve, b64u.encode(last.keys.signSec)]).toEqual([undefined, b64u.encode(e.three.keys.signSec)]);
+    p.choices.push("allow");
+    p.asked.length = 0;
+    expect(await put(e)).toMatchObject({ verdict: "allow" });
+    expect(p.asked).toEqual([]);
+    await expect(e.three.signer.handle("decide", { code: "123456", mesh: e.mesh, verdict: "passphrase-off", ids: [] })).rejects.toThrow('"Approve once" does not ask for the passphrase: nothing changed');
+  });
+
+  it("a new signer keeps it; one that cannot ask for the passphrase takes no call, and never a click for it", async () => {
+    const e = await estate();
+    await on(e);
+    const file = await sealedOf(e.three);
+    const base = options(e.three).desk;
+    const { passphrase: _none, ...permits } = base.permits!;
+    const start = async (desk: Desk) => new Signer({ file, unlocked: await openKeyFile(file, PASS), now: Date.now, pid: 1, log: () => undefined, desk, readMs: 0 });
+    const mute = await start({ ...base, permits });
+    e.three.person.choices.push("allow");
+    e.three.person.shown.length = 0;
+    await expect(mute.handle("permit", { request: req(e) })).rejects.toThrow("this signer has no way to ask you for the passphrase without showing it");
+    for (const verdict of ["passphrase-on", "passphrase-off"]) await expect(mute.handle("decide", { code: "123456", mesh: e.mesh, verdict, ids: [] })).rejects.toThrow("this signer has no way to ask you for the passphrase");
+    expect(e.three.person.shown).toEqual([]);
+    const again = await start(base);
+    e.three.person.typed.push(PASS);
+    expect(await again.handle("permit", { request: req(e) })).toMatchObject({ verdict: "allow" });
+    await expect(again.handle("decide", { code: "123456", mesh: e.mesh, verdict: "passphrase-on", ids: [] })).rejects.toThrow('"Approve once" asks for the passphrase already: nothing changed');
+    // Its dialog fails after the yes: no answer either.
+    const broken = await start({ ...base, permits: { ...base.permits!, passphrase: { ...base.permits!.passphrase!, ask: async () => Promise.reject(new Error("the signer could not ask for the passphrase: it has none")) } } });
+    e.three.person.choices.push("allow");
+    await expect(broken.handle("permit", { request: req(e) })).rejects.toThrow("could not ask for the passphrase");
+    // A key file this process cannot check at all is no wrong passphrase.
+    again.file = { ...file, kdf: { ...file.kdf, N: 3 } };
+    e.three.person.choices.push("allow");
+    e.three.person.typed.push(PASS);
+    await expect(again.handle("permit", { request: req(e) })).rejects.toThrow();
+    // Locked while the setting's passphrase is typed: the file stays.
+    const kept = await fs.readFile(e.three.d.home.devicePath, "utf8");
+    const locked = await start(base);
+    e.three.person.typed.push(sleep(10).then(() => (locked.lock(), PASS)));
+    await expect(locked.handle("decide", { code: "123456", mesh: e.mesh, verdict: "passphrase-off", ids: [] })).rejects.toThrow("the signer was locked meanwhile: nothing changed");
+    expect(await fs.readFile(e.three.d.home.devicePath, "utf8")).toBe(kept);
+  });
+
+  it("without encrypted keys there is no passphrase: refused, with the way to get one", async () => {
+    const relay = new RelayHarness();
+    const { devices } = await makeMesh(relay, ["solo"]);
+    const at = term(devices[0]!.root, relay);
+    expect(await run(at, "approvals", "passphrase", "on")).toBe(1);
+    expect(said(at)).toContain("`wim signer encrypt`");
+    const e = await estate();
+    await e.three.server.close();
+    expect(await e.wim(e.three, "approvals", "passphrase", "on")).toMatch(/^1\n/);
+    expect(await e.wim(e.three, "approvals", "passphrase", "maybe")).toMatch(/^1\n[\s\S]*usage: wim approvals use/);
+    // Not running, the signer cannot say how it is set, and nothing is made up.
+    expect(await e.wim(e.three, "approvals", "status")).not.toContain("Approve once");
+  });
+});
+
 describe("the MCP server's permit (the plugin's PermissionRequest hook)", () => {
   type Out = { structuredContent?: Record<string, unknown>; isError?: boolean };
   async function hooked(e: Awaited<ReturnType<typeof estate>>, o: Partial<McpOptions> = {}) {
@@ -752,7 +955,7 @@ describe("wim approvals", () => {
     const kept = async (m: Machine) => (JSON.parse(await fs.readFile(e.files(m).approvalsPath, "utf8")) as { records: Array<{ role: string; peer: { name: string } }> }).records.map((r) => `${r.role} ${r.peer.name}`);
     expect(await kept(e.one)).toEqual(["approver two"]);
     expect(await kept(e.three)).toEqual(["asker one", "asker two"]);
-    expect(await e.wim(e.three, "approvals", "status")).toBe(`0\nAsks: no other device. \`wim approvals use <device>\` chooses one.\nAnswers: for one (device id ${e.one.device.id}), two (device id ${e.two.device.id}).\nRequests are NOT shown here now: \`wim approvals autostart enable\`, or \`wim approvals serve\` in a terminal.`);
+    expect(await e.wim(e.three, "approvals", "status")).toBe(`0\nAsks: no other device. \`wim approvals use <device>\` chooses one.\nAnswers: for one (device id ${e.one.device.id}), two (device id ${e.two.device.id}).\nRequests are NOT shown here now: \`wim approvals autostart enable\`, or \`wim approvals serve\` in a terminal.\nApprove once here is one click. \`wim approvals passphrase on\` makes it ask for this device's passphrase too.`);
     expect(await e.wim(e.one, "approvals", "status")).toMatch(/Asks: two \(device id .*\), which does not answer now: .*\nAnswers: for no other device/);
   });
 
@@ -815,7 +1018,7 @@ describe("wim approvals", () => {
     for (let i = 0; i < 2; i++) await a.permit("approvals@three", { state: "ask", ...CALL, expires: Date.now() + 60_000 }, { id });
     await until(() => e.three.person.shown.length === 5, "shown once");
     // Running, it says so, and no second one starts.
-    expect(await e.wim(e.three, "approvals", "status")).toMatch(/Requests are shown here\.$/);
+    expect(await e.wim(e.three, "approvals", "status")).toContain("\nRequests are shown here.\n");
     expect(await e.wim(e.one, "approvals", "status")).toMatch(/^0\nAsks: three \(device id .*\), which answers \(\d+ ms\)\./);
     expect(await e.wim(e.three, "approvals", "serve")).toMatch(/^1\n[\s\S]*requests are already shown on this device/);
     // Stopped: open questions are taken away.

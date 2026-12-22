@@ -2292,8 +2292,26 @@ an answer: it counts towards the 30 and ends the pause. A decision the person as
 held message, `wim approvals accept`) waits only for the question that is open, then goes before every
 other.
 
-The signer asks for its passphrase when it is started or unlocked, as before, and never per
-request: one unlock, then one click for each call.
+The signer asks for its passphrase when it is started or unlocked, as before. After that each call
+takes one click, unless the person set `wim approvals passphrase on`: then "Approve once" also asks
+for the passphrase, every time.
+
+- The signer asks, right after it showed the whole call, and tries what was typed on its key file
+  each time; neither an earlier try nor the unlock counts. The program that carries requests and the
+  asking device have no part in it, and the signature covers the call that was shown. "Reject" and
+  "Not now" never need it.
+- A wrong or empty passphrase, or none, approves nothing: the call is shown again. After a wrong one
+  the next is taken after 2 seconds, doubling to 5 minutes, for every call and for the setting.
+- What is typed is hidden and comes back over a pipe from the dialog, or from the signer's own
+  terminal. It is in no command line, environment, log or file. Where it cannot be asked for so, the
+  call stays at the asking device's prompt: a click never stands in for it.
+- The choice is sealed inside the encrypted key file, with the keys. Changing it either way takes the
+  passphrase, and a key file that is missing or was changed starts no signer, rather than one that
+  asks for less. An older copy of the whole key file still opens: put back, it counts once the
+  signer is started again. `wim approvals status` says how it is set. `wim signer decrypt` ends it.
+- It stops an agent that only clicks. It does not stop a program that records keystrokes, reads the
+  screen, shows a false dialog, or runs as the person and can read the passphrase where it is kept
+  (`wim signer autostart enable --keyring`, section 5.8).
 
 There is no code to compare on these dialogs, since the person did not start them. Every part of the
 call is shown on lines marked `|` (`+` where a long line continues), so nothing in it can pass for
@@ -2326,8 +2344,8 @@ change the mode or carry text to the model.
 - **A click is not proof of a person.** An agent that can drive the desktop of the approving
   computer (macOS Accessibility, UI Automation on Windows, `xdotool` under X11), or type into the
   terminal of a signer started with `--foreground` (`tmux send-keys`), can press "Approve once". The
-  signer cannot tell it from the person. Do not give an agent on the approver control of its desktop,
-  or do not approve there.
+  signer cannot tell it from the person. `wim approvals passphrase on` asks for more than a click. Do not
+  give an agent on the approver control of its desktop, or do not approve there.
 - Matching text is a net, not a wall. A script can do what its command line does not say, and a person can
   approve something harmful. The dialog shows what will run, not what it does.
 - The approver's person is trusted with whatever they approve. Naming an approver gives the person

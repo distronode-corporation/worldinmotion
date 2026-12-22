@@ -219,9 +219,14 @@ export async function requestApproval(o: { root: string; env: AgentEnv; signPub:
   return (await requestSigned(o, { ...req, ids: [] }, stop, APPROVALS_NEED_SIGNER))["approval"] as ApprovalRecord;
 }
 
-/** Who approves this device's tool calls and whose it may be asked to, as its signer counts them. */
-export async function requestStanding(o: { root: string; env: AgentEnv; signPub: Uint8Array }, mesh: string): Promise<{ approver?: ApprovalRecord; askers: ApprovalRecord[] }> {
-  return (await atSigner(o, "approvals", { mesh }, STANDING_WAIT_MS, undefined, "the signer did not say")) as { approver?: ApprovalRecord; askers: ApprovalRecord[] };
+/** Who approves this device's tool calls and whose it may be asked to, as its signer counts them, and whether a yes here takes the passphrase. */
+export async function requestStanding(o: { root: string; env: AgentEnv; signPub: Uint8Array }, mesh: string): Promise<{ approver?: ApprovalRecord; askers: ApprovalRecord[]; passphrase: boolean }> {
+  return (await atSigner(o, "approvals", { mesh }, STANDING_WAIT_MS, undefined, "the signer did not say")) as { approver?: ApprovalRecord; askers: ApprovalRecord[]; passphrase: boolean };
+}
+
+/** Whether a yes to a tool call takes the passphrase here too, changed once the person typed it in the signer. */
+export async function requestPassphrase(o: { root: string; env: AgentEnv; signPub: Uint8Array }, req: { mesh: string; on: boolean; code: string }, stop?: AbortSignal): Promise<void> {
+  await atSigner(o, "decide", { mesh: req.mesh, verdict: req.on ? "passphrase-on" : "passphrase-off", ids: [], code: req.code }, DECIDE_WAIT_MS, stop, "this is changed only in the signer, with your passphrase");
 }
 
 /** The signed end of one choice (`off`, `remove`). */

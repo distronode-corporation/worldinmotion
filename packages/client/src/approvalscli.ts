@@ -15,7 +15,7 @@ import { APPROVALS_SESSION, approvalsIn, approverOf, askersOf, changeApprovals, 
 import { autostartStatus, disableAutostart, enableAutostart, type AutostartOptions, type Programs } from "./autostart.ts";
 import type { SignerRef } from "./cicli.ts";
 import { MeshSession, type PermitMessage, type SessionOptions } from "./client.ts";
-import { decisionCode, requestApproval, requestPermit, requestStanding, requestWithdraw } from "./decisions.ts";
+import { decisionCode, requestApproval, requestPassphrase, requestPermit, requestStanding, requestWithdraw } from "./decisions.ts";
 import { NotReadyYet, SetupError } from "./errors.ts";
 import { readText, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
@@ -24,6 +24,7 @@ import { listSessions, SessionFiles } from "./session.ts";
 
 export const APPROVALS_USAGE = `wim approvals use <device> | wim approvals off (where Claude Code asks)
   wim approvals accept <device> | wim approvals remove <device> | wim approvals serve (where you answer)
+  wim approvals passphrase on | wim approvals passphrase off (whether Approve once also asks for your passphrase)
   wim approvals autostart enable | wim approvals autostart disable | wim approvals autostart status
   wim approvals status`;
 
@@ -67,6 +68,7 @@ export async function approvalsCommand(c: ApprovalsCli): Promise<number> {
     if (action === "accept" && name !== undefined) return choose(c, "asker", name);
     if (action === "remove" && name !== undefined) return remove(c, name);
     if (action === "autostart" && name !== undefined) return autostart(c, name);
+    if (action === "passphrase" && (name === "on" || name === "off")) return passphrase(c, name === "on");
     if (action === "off" && name === undefined) return off(c);
     if (action === "serve" && name === undefined) return serve(c);
     if (action === "status" && name === undefined) return status(c);
@@ -87,7 +89,7 @@ async function mine(c: ApprovalsCli): Promise<Mine> {
 }
 
 /** The choices that count, as the signer says; when it does not run or is locked (`live` false), as the file does. */
-async function standing(m: Mine): Promise<{ approver?: ApprovalRecord | undefined; askers: ApprovalRecord[]; live: boolean }> {
+async function standing(m: Mine): Promise<{ approver?: ApprovalRecord | undefined; askers: ApprovalRecord[]; passphrase?: boolean; live: boolean }> {
   try {
     return { ...(await requestStanding(m.signer, m.owner.mesh)), live: true };
   } catch {
@@ -148,9 +150,30 @@ async function remove(c: ApprovalsCli, name: string): Promise<number> {
   return 0;
 }
 
+/** `passphrase on` and `off`: confirmed in the signer with the passphrase itself, which this command never sees. */
+async function passphrase(c: ApprovalsCli, on: boolean): Promise<number> {
+  requirePerson(c.env, c.io, `wim approvals passphrase ${on ? "on" : "off"}`);
+  const m = await mine(c);
+  const now = await requestStanding(m.signer, m.owner.mesh);
+  if (now.passphrase === on) {
+    c.io.out(`Nothing to change. ${yesTakes(on)}`);
+    return 0;
+  }
+  const code = decisionCode();
+  c.io.out(`The signer asks for this device's passphrase now, in its dialog or the terminal it runs in. Type it only if this code is shown there too: ${code}.`);
+  await requestPassphrase(m.signer, { mesh: m.owner.mesh, on, code }, c.io.signal);
+  c.io.out(yesTakes(on));
+  return 0;
+}
+
+/** What "Approve once" takes on this device. */
+function yesTakes(passphrase: boolean): string {
+  return passphrase ? "Approve once here also asks for this device's passphrase, each time. `wim approvals passphrase off` ends that, with the passphrase." : "Approve once here is one click. `wim approvals passphrase on` makes it ask for this device's passphrase too.";
+}
+
 async function status(c: ApprovalsCli): Promise<number> {
   const m = await mine(c);
-  const { approver: to, askers, live } = await standing(m);
+  const { approver: to, askers, passphrase: asks, live } = await standing(m);
   if (!live) c.io.out("The signer here does not run or is locked, so nothing is asked or answered now (`wim signer start`). What was chosen:");
   if (to === undefined) c.io.out("Asks: no other device. `wim approvals use <device>` chooses one.");
   else {
@@ -170,6 +193,8 @@ async function status(c: ApprovalsCli): Promise<number> {
     c.io.out(`Answers: for ${askers.map((r) => `${r.peer.name} (device id ${r.peer.id})`).join(", ")}.`);
     c.io.out((await serving(c)) ? "Requests are shown here." : "Requests are NOT shown here now: `wim approvals autostart enable`, or `wim approvals serve` in a terminal.");
   }
+  // Only the signer knows: the choice is sealed with its keys.
+  if (asks !== undefined && (asks || askers.length > 0)) c.io.out(yesTakes(asks));
   return 0;
 }
 

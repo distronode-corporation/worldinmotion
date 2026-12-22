@@ -36,7 +36,8 @@ $WIM_HOME/
   device.json            0600  device keys (protocol encodeKeys) + device name; or, after
                                `wim signer encrypt`, version 2: the public keys and name in the
                                clear and the secret keys and a data key encrypted (scrypt,
-                               ChaCha20-Poly1305) under the passphrase
+                               ChaCha20-Poly1305) under the passphrase, with `approve:
+                               "passphrase"` beside them when a yes to a tool call takes it
   crash-reports          0600  `on` or `off`, written by `wim crash-reports`: no file, or anything else,
                                is off (crash-reports.md)
   relay-expired                two counts, `<sent> <received>`: queued items that expired unread
@@ -325,11 +326,14 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   digest the SHA-256 of the item's canonical JSON as read; refused when the person declines, when
   none is held, when another decision is being asked, or when the signer has no way to ask:
   SECURITY-MODEL 7.2; with verdict `approver` or `asker` and a device's name as `peer` it answers
-  `{ approval }`, a record of `approvals.json`), `permit` (`{ request }`, another device's tool call
+  `{ approval }`, a record of `approvals.json`; with `passphrase-on` or `passphrase-off` the signer
+  asks for the passphrase, writes `device.json` anew with or without `approve`, and answers
+  `{ passphrase }`), `permit` (`{ request }`, another device's tool call
   as SPEC section 12 defines a permit request; requests wait in order, one is shown at a time, and
   the answer is `{ verdict: "allow" | "deny", decision }`, the signed decision, or `{ verdict:
   "later" }`: SECURITY-MODEL 7.11), `approvals` (`{ mesh }`: who counts in `approvals.json`, `{ approver?,
-  askers }`, with no record older than one the signer has seen), `withdraw` (`{ mesh, role, id }`: signs the
+  askers, passphrase }`, with no record older than one the signer has seen, and whether a yes here takes
+  the passphrase), `withdraw` (`{ mesh, role, id }`: signs the
   end of one of those choices, without asking), `lock` (answers
   `{ was }`, whether it was locked already, sealed: `wim signer lock` reports that, never the
   hello's flag), `stop` (the signer stops listening before it answers, then closes every connection

@@ -159,7 +159,7 @@ describe("the native passphrase prompt", () => {
   it("is a dialog per platform, with zenity before kdialog elsewhere", () => {
     const mac = guiPrompts("darwin", GUI_ASK);
     expect(mac.map((p) => p.cmd)).toEqual(["/usr/bin/osascript"]);
-    expect(mac[0]!.args[3]).toContain("with hidden answer");
+    expect(mac[0]!.args.slice(2, 6)).toEqual(["-e", "activate", "-e", expect.stringContaining("with hidden answer")]);
     // The text is argv, never script text.
     expect(guiPrompts("darwin", 'say "x"')[0]!.args.at(-1)).toBe('say "x"');
     expect(mac[0]!.args.slice(0, -1).join(" ")).not.toContain(GUI_ASK);

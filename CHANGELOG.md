@@ -24,7 +24,8 @@ body line with a bracket.
   then takes one click for each call. An answer is signed for exactly the call shown and counts once;
   with no answer nothing is approved. Questions, plans, mode changes, calls too long to show, and
   calls that look like they touch credentials or settings stay at the local prompt. An agent that
-  controls the desktop of the computer you answer at can click for you
+  controls the desktop of the computer you answer at can click for you; `wim approvals passphrase
+  on` makes "Approve once" ask for this device's passphrase too
   ([docs/approvals.md](docs/approvals.md), SECURITY-MODEL section 7.11).
 - Protocol: the encrypted kind `permit` and the signature type `permit` (SPEC section 12). An older
   client drops the kind unread, and a relay needs no change.

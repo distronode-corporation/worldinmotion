@@ -19,11 +19,11 @@ import { SetupError } from "./errors.ts";
 import { ensureDir, readJson, readText, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import type { Home } from "./home.ts";
 import { agentEnv, cannotConfirm, notAPerson, personOnly, requirePerson } from "./secretout.ts";
-import { askGui, chooseGui, CONFIRM_SECONDS, confirmGui, autostartStatus, disableAutostart, enableAutostart, GUI_AGAIN, GUI_ASK, KEYRING_WARNING, keyringAccount, keyringClear, keyringKind, keyringRead, keyringStore, NO_KEYRING, type AutostartOptions, type Programs } from "./autostart.ts";
+import { askGui, chooseGui, CONFIRM_SECONDS, confirmGui, passphraseGui, autostartStatus, disableAutostart, enableAutostart, GUI_AGAIN, GUI_ASK, KEYRING_WARNING, keyringAccount, keyringClear, keyringKind, keyringRead, keyringStore, NO_KEYRING, type AutostartOptions, type Programs } from "./autostart.ts";
 import { MeshFiles, RosterBook } from "./mesh.ts";
 import { listAllHeld } from "./offline.ts";
 import { SignerClient } from "./signer.ts";
-import { BadPassphrase, openKeyFile, openPrekeySecret, sealKeyFile, sealPrekeySecret, type SealedKeyFile } from "./vault.ts";
+import { BadPassphrase, openKeyFile, openPrekeySecret, sealKeyFile, sealPrekeySecret, wipe, type SealedKeyFile } from "./vault.ts";
 
 export const SIGNER_USAGE = `wim signer start [--foreground] [--passphrase-stdin | --ask-gui | --keyring] [--allow-agent-passphrase]
   wim signer status | wim signer lock | wim signer unlock [--foreground] [--passphrase-stdin | --ask-gui | --keyring] | wim signer stop
@@ -140,7 +140,7 @@ function opensFile(file: SealedKeyFile): (passphrase: string) => Promise<boolean
   return (passphrase) =>
     openKeyFile(file, passphrase).then(
       (u) => {
-        for (const b of [u.keys.signSec, u.keys.boxSec, u.data]) b.fill(0);
+        wipe(u);
         return true;
       },
       () => false,
@@ -296,6 +296,14 @@ export function desk(ctx: AgentCtx): Desk {
       return book?.current.devices.find((d) => d.id === id)?.name;
     },
   };
+  // The signer writes its key file anew only over the very one it opened.
+  const save = async (next: SealedKeyFile, was: SealedKeyFile): Promise<void> => {
+    const now = await ctx.home.readKeyFile();
+    if (now === undefined || !("sealed" in now) || JSON.stringify(now.sealed) !== JSON.stringify(was)) {
+      throw new AgentError("refused", `${ctx.home.devicePath} is not the key file this signer opened: nothing changed. Restart the signer (\`wim signer stop\`, then \`wim signer start\`)`);
+    }
+    await writeAtomic(ctx.home.devicePath, `${JSON.stringify(next, null, 1)}\n`, ctx.home.env);
+  };
   const agent = agentEnv(ctx.env);
   if (agent !== undefined) {
     return {
@@ -321,18 +329,22 @@ export function desk(ctx: AgentCtx): Desk {
     // it is taken and dropped, and only then is the next decision asked, so a yes meant for one
     // decision never signs another, and the terminal never has two readers.
     let stale: Promise<string> | undefined;
-    const typed = async (lines: readonly string[], q: string, ms: number, gone: AbortSignal | undefined): Promise<string | undefined> => {
+    const typed = async (lines: readonly string[], q: string, ms: number, gone: AbortSignal | undefined, secret?: (q: string) => Promise<string>): Promise<string | undefined> => {
       await guard(true);
-      for (const line of lines) ctx.io.out(line);
-      if (stale !== undefined) ctx.io.out("An earlier question is still open and counts for nothing: press Enter, then answer this one.");
-      const answer = stale === undefined ? ctx.io.prompt(q) : stale.then(() => ctx.io.prompt(q));
+      const show = (): void => lines.forEach((line) => ctx.io.out(line));
+      // A passphrase typed at the earlier question would be shown: this one is not put before that is over.
+      if (secret === undefined || stale === undefined) show();
+      if (stale !== undefined) ctx.io.out(`An earlier question is still open and counts for nothing: press Enter, then answer ${secret === undefined ? "this one" : "the next one"}.`);
+      const read = (): Promise<string> => (secret ?? ctx.io.prompt)(q);
+      const answer = stale === undefined ? read() : stale.then(() => (secret === undefined ? undefined : show(), read()));
       const text = await within(answer, ms, gone);
       if (text === undefined) {
         stale = answer;
         void answer.then(() => (stale = stale === answer ? undefined : stale));
       }
-      return text?.trim();
+      return text;
     };
+    const secret = ctx.io.promptSecret;
     return {
       read,
       rules,
@@ -341,15 +353,27 @@ export function desk(ctx: AgentCtx): Desk {
       confirm: async (lines, gone) => {
         const text = await typed(lines, question, CONFIRM_SECONDS * 1000, gone);
         if (text === undefined) ctx.io.out("No answer in time, or the process that asked went away: declined.");
-        return /^y(es)?$/i.test(text ?? "");
+        return /^y(es)?$/i.test(text?.trim() ?? "");
       },
       permits: {
         ...permits,
         choose: async (lines, ms, gone): Promise<PermitChoice> => {
           const text = await typed(lines, "Type a to approve this one call, r to reject it; anything else is not now [a/r/N] ", ms, gone);
           if (text === undefined) ctx.io.out("The request was closed, or its time ran out: nothing was signed.");
-          return /^a$/i.test(text ?? "") ? "allow" : /^r$/i.test(text ?? "") ? "deny" : "later";
+          return /^a$/i.test(text?.trim() ?? "") ? "allow" : /^r$/i.test(text?.trim() ?? "") ? "deny" : "later";
         },
+        ...(secret === undefined
+          ? {}
+          : {
+              passphrase: {
+                ask: async (lines, ms, gone) => {
+                  const text = await typed([...lines, "What you type is not shown."], "Passphrase: ", ms, gone, secret);
+                  if (text === undefined) ctx.io.out("The request was closed, or its time ran out: nothing was approved or changed.");
+                  return text;
+                },
+                save,
+              },
+            }),
       },
     };
   }
@@ -369,6 +393,13 @@ export function desk(ctx: AgentCtx): Desk {
       choose: async (lines, ms, gone) => {
         await guard(false);
         return chooseGui(p.platform, p.run, lines, ms, p.trust, gone);
+      },
+      passphrase: {
+        ask: async (lines, ms, gone) => {
+          await guard(false);
+          return passphraseGui(p.platform, p.run, lines, ms, p.trust, gone);
+        },
+        save,
       },
     },
   };
@@ -517,7 +548,7 @@ async function unlock(ctx: AgentCtx): Promise<number> {
     const checked = await openKeyFile(file, passphrase).catch((error: unknown) => {
       throw new SetupError((error as Error).message);
     });
-    for (const b of [checked.keys.signSec, checked.keys.boxSec, checked.data]) b.fill(0);
+    wipe(checked);
     await client.call("stop");
   } finally {
     client.close();

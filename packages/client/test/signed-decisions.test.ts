@@ -17,7 +17,7 @@ import { AgentError, AgentServer, DECLINE_BACKOFF, Signer, type Desk } from "../
 import { agentEndpoint, endpointFiles } from "../src/agentpath.ts";
 import { desk as signerDesk, encryptDevice, within } from "../src/agentcli.ts";
 import type { SignerChecks } from "../src/ancestry.ts";
-import { chooseGui, choosePrompts, confirmGui, confirmPrompts, kdialogRich, kdialogText, type Run, type ToolTrust } from "../src/autostart.ts";
+import { chooseGui, passphraseGui, choosePrompts, confirmGui, confirmPrompts, kdialogRich, kdialogText, type Run, type ToolTrust } from "../src/autostart.ts";
 import { MeshSession } from "../src/client.ts";
 import { checkDecision, covers, decider, requestDecision as ask2, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, MAX_DECISION_ITEMS, decisionView, heldDigest, NEEDS_SIGNER, requestDecision, signDecision, unsignedRefusal, type Decision, type DecideRequest, type HeldCopy } from "../src/decisions.ts";
 import { runEvents } from "../src/events.ts";
@@ -330,7 +330,7 @@ describe("the signer's decide", () => {
 });
 
 describe("the signer's own desk (wim signer)", () => {
-  async function ctxFor(over: { env?: Record<string, string | undefined>; foreground?: boolean; tty?: boolean; programs?: boolean; answer?: string; prompt?: (q: string) => Promise<string>; checks?: SignerChecks }) {
+  async function ctxFor(over: { env?: Record<string, string | undefined>; foreground?: boolean; tty?: boolean; programs?: boolean; answer?: string; prompt?: (q: string) => Promise<string>; secret?: (q: string) => Promise<string>; checks?: SignerChecks }) {
     const root = await scratch("desk");
     const out: string[] = [];
     const runs: Array<[string, readonly string[]]> = [];
@@ -345,6 +345,7 @@ describe("the signer's own desk (wim signer)", () => {
       io: {
         out: (l: string) => void out.push(l),
         prompt: over.prompt ?? (async () => over.answer ?? ""),
+        ...(over.secret === undefined ? {} : { promptSecret: over.secret }),
         ...(over.checks === undefined ? {} : { signerChecks: over.checks }),
         isTTY: over.tty ?? true,
         inputIsTTY: over.tty ?? true,
@@ -491,6 +492,64 @@ describe("the signer's own desk (wim signer)", () => {
     expect((await permits({ programs: false })).desk).toBeUndefined();
     const checks: SignerChecks = { agentAncestor: async () => "an agent is above", terminal: async () => undefined, askedBy: async () => undefined };
     for (const foreground of [false, true]) await expect((await permits({ foreground, answer: "a", checks })).desk!.choose(["x"], 1_000)).rejects.toThrow("an agent is above, so this signer cannot tell you from an agent");
+  });
+
+  it("asks for the passphrase without showing it, never at a question still open, and not at all where it cannot", async () => {
+    const at = async (over: Parameters<typeof ctxFor>[0]) => {
+      const c = await ctxFor(over);
+      return { ...c, permits: signerDesk(c.ctx).permits! };
+    };
+    const asked: string[] = [];
+    const fg = await at({ foreground: true, prompt: async () => "SHOWN", secret: async (q) => (asked.push(q), " spaces kept ") });
+    expect(await fg.permits.passphrase!.ask(["why"], 1_000)).toBe(" spaces kept ");
+    expect([asked, fg.out]).toEqual([["Passphrase: "], ["why", "What you type is not shown."]]);
+    // A program with no hidden prompt has none, and no shown one stands in for it.
+    expect((await at({ foreground: true })).permits.passphrase).toBeUndefined();
+    // A shown question is still open: nothing is said of the passphrase until it is over.
+    let enter!: (a: string) => void;
+    const row = await at({ foreground: true, prompt: () => new Promise<string>((r) => (enter = r)), secret: async () => "p" });
+    expect(await row.permits.choose(["one"], 20)).toBe("later");
+    const typed = row.permits.passphrase!.ask(["the passphrase"], 5_000);
+    await until(() => row.out.at(-1) === "An earlier question is still open and counts for nothing: press Enter, then answer the next one.", "said");
+    expect(row.out).not.toContain("the passphrase");
+    enter("a");
+    expect(await typed).toBe("p");
+    expect(row.out).toContain("the passphrase");
+    const silent = await at({ foreground: true, secret: () => new Promise<string>(() => undefined) });
+    expect(await silent.permits.passphrase!.ask(["x"], 20)).toBeUndefined();
+    expect(silent.out.at(-1)).toBe("The request was closed, or its time ran out: nothing was approved or changed.");
+    const gui = await at({});
+    expect(await gui.permits.passphrase!.ask(["x"], 1_500)).toBe("");
+    expect([gui.runs, gui.options]).toEqual([[["/usr/bin/zenity", ["--entry", "--hide-text", "--title=worldinmotion", "--text=x"]]], [{ timeoutMs: 1_500 }]]);
+    const checks: SignerChecks = { agentAncestor: async () => "an agent is above", terminal: async () => undefined, askedBy: async () => undefined };
+    for (const foreground of [false, true]) await expect((await at({ foreground, secret: async () => "p", checks })).permits.passphrase!.ask(["x"], 1_000)).rejects.toThrow("an agent is above");
+  });
+
+  it("the passphrase dialog: what was typed, nothing on a cancel or its end, the next tool when one cannot show, and why when none can", async () => {
+    const seen: string[] = [];
+    const answers = (...rs: Array<Awaited<ReturnType<Run>> | Error>): Run => async (cmd) => {
+      seen.push(cmd);
+      const x = rs.shift()!;
+      if (x instanceof Error) throw x;
+      return x;
+    };
+    const r = (code: number | null, stdout = "", stderr = "") => ({ code, stdout, stderr });
+    const ask = (platform: "linux" | "darwin" | "win32", ...rs: Array<Awaited<ReturnType<Run>> | Error>) => passphraseGui(platform, answers(...rs), ["x"], 1_000, OK, new AbortController().signal);
+    expect(await ask("linux", r(0, " a b \n"))).toBe(" a b ");
+    expect(await ask("win32", r(0, "a\r\n"))).toBe("a");
+    expect(await ask("linux", r(0, "\n"))).toBe("");
+    // A cancel, and an end by its time or its asker whatever it printed.
+    expect(await ask("linux", r(1, "", "Gtk-WARNING: something else"))).toBeUndefined();
+    expect(await ask("darwin", r(1, "", "execution error: User canceled. (-128)"))).toBeUndefined();
+    expect(await ask("linux", { ...r(0, "half"), stopped: true })).toBeUndefined();
+    seen.length = 0;
+    expect(await ask("linux", r(1, "", "cannot open display: "), r(0, "k\n"))).toBe("k");
+    expect(await ask("linux", Object.assign(new Error("spawn"), { code: "ENOENT" }), r(0, "k\n"))).toBe("k");
+    expect(seen).toEqual(["/usr/bin/zenity", "/usr/bin/kdialog", "/usr/bin/zenity", "/usr/bin/kdialog"]);
+    // Why it failed never holds what it printed.
+    await expect(ask("linux", r(1, "", "cannot open display"), r(254, "typed"))).rejects.toThrow(/^the signer could not ask for the passphrase: \/usr\/bin\/kdialog: exit 254$/);
+    await expect(ask("darwin", r(1, "", "not allowed (-1743)"))).rejects.toThrow("/usr/bin/osascript: not allowed (-1743)");
+    await expect(passphraseGui("linux", answers(), ["x"], 1_000, async () => "missing")).rejects.toThrow("it has none (on Linux it needs zenity or kdialog in a desktop session)");
   });
 
   it("reads who may ask, and the asking device's name, from the state directory itself", async () => {
