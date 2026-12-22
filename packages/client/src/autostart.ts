@@ -11,6 +11,7 @@
 import { sha256, utf8 } from "@worldinmotion/protocol";
 import { spawn as nodeSpawn } from "node:child_process";
 import { promises as fs } from "node:fs";
+import type { PermitChoice } from "./agent.ts";
 import { SetupError } from "./errors.ts";
 import { ensureDir, readText, removeFile, writeAtomic, type FsEnv } from "./fsx.ts";
 import { pathFor, type Platform } from "./platform.ts";
@@ -212,6 +213,12 @@ export function kdialogText(text: string): string {
   return text.replace(/</g, "(").replace(/>/g, ")").replace(/&/g, "+");
 }
 
+/** kdialog's text as rich text on purpose, every character of `text` escaped: a command must read exactly as it is. */
+export function kdialogRich(text: string): string {
+  const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\t/g, "        ").replace(/ /g, "&nbsp;");
+  return `<qt>${html.replace(/\n/g, "<br>")}</qt>`;
+}
+
 /**
  * The confirmation dialogs to try, in order, each exiting 0 only on the person's Sign. The text is
  * never part of a script's code: osascript takes it as an argument, PowerShell as a quoted literal
@@ -263,6 +270,71 @@ export async function confirmGui(platform: Platform, run: Run, lines: readonly s
       ? "the signer has no dialog to ask you in (on Linux it needs zenity or kdialog in a desktop session): run it with `wim signer start --foreground` in your own terminal, which asks there"
       : `the signer could not show its dialog (${failure}): run it with \`wim signer start --foreground\` in your own terminal, which asks there`,
   );
+}
+
+// ---- the signer's question about another device's tool call ----
+
+export const PERMIT_TITLE = "worldinmotion: approve a tool call?";
+const APPROVE = "Approve once";
+const REJECT = "Reject";
+const NOT_NOW = "Not now";
+
+/**
+ * The dialogs to try for one tool call, in order, and how each one's end is read: `undefined` when
+ * it could not be shown. It opens by itself, perhaps under the person's typing, so the button a
+ * stray Return presses is always Not now, which signs nothing. A yes is only the exact answer the
+ * tool gives for that button, never a mere exit code another failure shares. The text is passed as
+ * confirmPrompts passes it.
+ */
+export function choosePrompts(platform: Platform, text: string, seconds: number): Array<{ cmd: string; args: string[]; read: (r: RunResult) => PermitChoice | undefined }> {
+  const buttons = new Map<string, PermitChoice>([[APPROVE, "allow"], [REJECT, "deny"], [NOT_NOW, "later"]]);
+  const named = (r: RunResult): PermitChoice | undefined => (r.code === 0 ? buttons.get(r.stdout.trim()) : undefined);
+  if (platform === "darwin") {
+    const dialog = `display dialog (item 1 of argv) with title "${PERMIT_TITLE}" buttons {"${REJECT}", "${NOT_NOW}", "${APPROVE}"} default button "${NOT_NOW}" with icon caution giving up after ${seconds}`;
+    // Brought to the front: osascript started from the background would open it behind other windows.
+    return [{ cmd: dialogProgram("osascript"), args: ["-e", "on run argv", "-e", "activate", "-e", dialog, "-e", `if gave up of result then return "${NOT_NOW}"`, "-e", "return button returned of result", "-e", "end run", text], read: named }];
+  }
+  if (platform === "win32") {
+    const script = [
+      "Add-Type -AssemblyName System.Windows.Forms",
+      "$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }",
+      `$r = [System.Windows.Forms.MessageBox]::Show($o, ${psQuote(`${text}\n\nYes: approve once. No: reject. Cancel: not now.`)}, ${psQuote(PERMIT_TITLE)}, 'YesNoCancel', 'Warning', 'Button3')`,
+      `if ($r -eq 'Yes') { '${APPROVE}' } elseif ($r -eq 'No') { '${REJECT}' } else { '${NOT_NOW}' }`,
+    ].join("; ");
+    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)], read: named }];
+  }
+  return [
+    {
+      cmd: dialogProgram("zenity"),
+      args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${seconds}`, `--ok-label=${APPROVE}`, `--cancel-label=${NOT_NOW}`, `--extra-button=${REJECT}`, `--title=${PERMIT_TITLE}`, `--text=${text}`],
+      // The extra button exits 1 as Cancel does, with its label on stdout; 5 is the time running out.
+      read: (r) => {
+        if (r.code === 0) return "allow";
+        if (r.code === 1 && r.stdout.trim() === REJECT) return "deny";
+        return r.code === 5 || (r.code === 1 && !/(cannot|failed to) open display/i.test(r.stderr)) ? "later" : undefined;
+      },
+    },
+    {
+      // A list, since kdialog's Yes is always what Return presses: here it is Not now.
+      cmd: dialogProgram("kdialog"),
+      args: ["--title", PERMIT_TITLE, "--menu", kdialogRich(text), NOT_NOW, NOT_NOW, REJECT, REJECT, APPROVE, APPROVE, "--default", NOT_NOW],
+      read: (r) => (r.code === 1 ? "later" : named(r)),
+    },
+  ];
+}
+
+/** Puts one tool call to the person in a native dialog for at most `ms`. Every end but a clear yes or no is `later`; when no dialog can be shown, why is thrown. */
+export async function chooseGui(platform: Platform, run: Run, lines: readonly string[], ms: number, trust: ToolTrust, signal?: AbortSignal): Promise<PermitChoice> {
+  let failure = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
+  for (const p of choosePrompts(platform, lines.join("\n"), Math.ceil(ms / 1000))) {
+    if (!(await trusted(trust, p.cmd))) continue;
+    const r = await run(p.cmd, p.args, "", { timeoutMs: ms, ...(signal === undefined ? {} : { signal }) }).catch(unlessMissing);
+    if (r === undefined) continue;
+    const choice = r.stopped === true ? "later" : p.read(r);
+    if (choice !== undefined) return choice;
+    failure = `${p.cmd}: ${r.stderr.trim().slice(0, 300) || `exit ${String(r.code)}`}`;
+  }
+  throw new SetupError(`the signer could not show its dialog: ${failure}`);
 }
 
 /** Whether a dialog program may be run: false when it is not installed; a refusal is thrown. */
@@ -415,7 +487,15 @@ export type AutostartOptions = {
   programs: Programs;
   /** The machine this runs on, for the files written here. */
   fsEnv: FsEnv;
+  /** What starts at log in: the signer (the default), or `wim approvals serve`, which reads no passphrase. */
+  job?: "signer" | "approvals";
 };
+
+/** What a login item runs after `wim`, and how it is named and described. */
+function jobOf(o: AutostartOptions, source: LoginSource): { name: string; args: string[]; log: string; does: string } {
+  if (o.job === "approvals") return { name: "approvals", args: ["approvals", "serve"], log: "approvals.log", does: "Shows other devices' approval requests" };
+  return { name: "signer", args: ["signer", "start", "--foreground", `--${source}`], log: "autostart.log", does: "Starts the worldinmotion signer, which asks for the passphrase of this device's keys" };
+}
 
 /**
  * A login item: a launchd agent (macOS), an XDG autostart entry (Linux and the rest) or a logon
@@ -451,10 +531,11 @@ function windowsUser(env: Record<string, string | undefined>): string {
 export function loginItem(o: AutostartOptions, source: LoginSource): LoginItem {
   const path = pathFor(o.platform);
   const id = keyringAccount(o.root);
-  const command = [...o.programs.wim, "signer", "start", "--foreground", `--${source}`];
-  const log = path.join(o.root, "agent", "autostart.log");
+  const job = jobOf(o, source);
+  const command = [...o.programs.wim, ...job.args];
+  const log = path.join(o.root, "agent", job.log);
   if (o.platform === "darwin") {
-    const label = `worldinmotion.signer.${id}`;
+    const label = `worldinmotion.${job.name}.${id}`;
     const strings = (items: readonly string[]): string => items.map((s) => `    <string>${xml(s)}</string>`).join("\n");
     const text = [
       '<?xml version="1.0" encoding="UTF-8"?>',
@@ -483,7 +564,7 @@ export function loginItem(o: AutostartOptions, source: LoginSource): LoginItem {
     const text = [
       '<?xml version="1.0" encoding="UTF-16"?>',
       '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-      `  <RegistrationInfo><Description>Starts the worldinmotion signer at log on: wim signer start --foreground --${source}</Description></RegistrationInfo>`,
+      `  <RegistrationInfo><Description>Starts the worldinmotion ${job.name} at log on: wim ${job.args.join(" ")}</Description></RegistrationInfo>`,
       `  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${user}</UserId></LogonTrigger></Triggers>`,
       `  <Principals><Principal id="Author"><UserId>${user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>`,
       "  <Settings>",
@@ -498,14 +579,14 @@ export function loginItem(o: AutostartOptions, source: LoginSource): LoginItem {
       "</Task>",
       "",
     ].join("\r\n");
-    return { kind: "task", where: `worldinmotion signer ${id}`, text, log };
+    return { kind: "task", where: `worldinmotion ${job.name} ${id}`, text, log };
   }
   const config = o.env["XDG_CONFIG_HOME"] || path.join(o.homedir, ".config");
   const text = [
     "[Desktop Entry]",
     "Type=Application",
-    "Name=worldinmotion signer",
-    "Comment=Starts the worldinmotion signer, which asks for the passphrase of this device's keys",
+    `Name=worldinmotion ${job.name}`,
+    `Comment=${job.does}`,
     // sh appends the command's output to the log; the paths reach it as arguments, never as script text.
     `Exec=${["env", `WIM_HOME=${o.root}`, "sh", "-c", 'log="$1"; shift; exec "$@" >>"$log" 2>&1', "sh", log, ...command].map(execArg).join(" ")}`,
     "Terminal=false",
@@ -513,7 +594,7 @@ export function loginItem(o: AutostartOptions, source: LoginSource): LoginItem {
     "X-GNOME-Autostart-enabled=true",
     "",
   ].join("\n");
-  return { kind: "xdg", where: path.join(config, "autostart", `worldinmotion-signer-${id}.desktop`), text, log };
+  return { kind: "xdg", where: path.join(config, "autostart", `worldinmotion-${job.name}-${id}.desktop`), text, log };
 }
 
 /** Installs the login item, replacing any earlier one for this state directory. */
@@ -528,7 +609,7 @@ export async function enableAutostart(o: AutostartOptions, source: LoginSource):
     return item;
   }
   // schtasks reads a task definition only from a file, in UTF-16 with its byte order mark.
-  const file = here.join(o.root, "agent", "autostart-task.xml");
+  const file = here.join(o.root, "agent", `${o.job === "approvals" ? "approvals" : "autostart"}-task.xml`);
   await ensureDir(here.dirname(file));
   await fs.writeFile(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(item.text, "utf16le")]), { mode: 0o600 });
   try {
@@ -591,7 +672,7 @@ export async function autostartStatus(o: AutostartOptions): Promise<{ where: str
   // Stale: written for another command line, such as `wim agent start` before the signer became
   // `wim signer`, or a wim that has moved. schtasks gives back its own XML, so a task is judged by
   // the command its description names.
-  const stale = item.kind === "task" ? !text.includes(`wim signer start --foreground --${source}`) : text !== loginItem(o, source).text;
+  const stale = item.kind === "task" ? !text.includes(`wim ${jobOf(o, source).args.join(" ")}`) : text !== loginItem(o, source).text;
   return { where: item.where, source, log: item.log, stale };
 }
 

@@ -432,6 +432,30 @@ describe("the login item", () => {
     });
   }
 
+  for (const platform of ["darwin", "linux", "win32"]) {
+    it(`runs wim approvals serve from an item of its own on ${platform}, beside the signer's`, async () => {
+      const o = { ...(await options(platform, programs(() => ok()).run)), env: { USERNAME: "u" } };
+      const signer = loginItem(o, "ask-gui");
+      const item = loginItem({ ...o, job: "approvals" }, "ask-gui");
+      expect(item.where).toBe(signer.where.replace("signer", "approvals"));
+      expect(item.log).toBe(signer.log.replace("autostart.log", "approvals.log"));
+      expect(item.text).not.toMatch(/ask-gui|keyring/);
+      if (platform === "win32") {
+        expect(item.text).toContain("wim approvals serve</Description>");
+        const files: string[] = [];
+        await enableAutostart({ ...o, programs: { ...o.programs, run: programs((_c, args) => (files.push(args[4]!), ok())).run }, job: "approvals" }, "ask-gui");
+        expect(files).toEqual([join(o.root, "agent", "approvals-task.xml")]);
+        return;
+      }
+      expect(item.text.replace(/<[^>]+>|\s+/g, " ")).toMatch(/approvals +serve/);
+      await enableAutostart(o, "ask-gui");
+      await enableAutostart({ ...o, job: "approvals" }, "ask-gui");
+      expect(await autostartStatus({ ...o, job: "approvals" })).toMatchObject({ where: item.where, stale: false });
+      expect(await disableAutostart({ ...o, job: "approvals" })).toBe(true);
+      expect(await autostartStatus(o)).toMatchObject({ where: signer.where });
+    });
+  }
+
   it("creates, queries and deletes the logon task with schtasks, from a definition file it then removes", async () => {
     const tasks = new Map<string, string>();
     let file = "";

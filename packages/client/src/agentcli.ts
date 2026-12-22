@@ -10,15 +10,16 @@
 
 import { b64u, encodeKeys, prekeySchema, randomBytes, type Prekey } from "@worldinmotion/protocol";
 import { spawn as nodeSpawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { join } from "node:path";
-import { AgentError, AgentLog, AgentServer, answers, Signer, type Desk } from "./agent.ts";
+import { AgentError, AgentLog, AgentServer, answers, Signer, type Desk, type PermitChoice, type PermitDesk } from "./agent.ts";
 import { agentDir, agentEndpoint, agentLogPath, endpointFiles, readAgentSettings, retireEndpoint, startLockPath, writeAgentSettings } from "./agentpath.ts";
 import type { CliIO } from "./cli.ts";
 import { SetupError } from "./errors.ts";
 import { ensureDir, readJson, readText, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import type { Home } from "./home.ts";
 import { agentEnv, cannotConfirm, notAPerson, personOnly, requirePerson } from "./secretout.ts";
-import { askGui, CONFIRM_SECONDS, confirmGui, autostartStatus, disableAutostart, enableAutostart, GUI_AGAIN, GUI_ASK, KEYRING_WARNING, keyringAccount, keyringClear, keyringKind, keyringRead, keyringStore, NO_KEYRING, type AutostartOptions, type Programs } from "./autostart.ts";
+import { askGui, chooseGui, CONFIRM_SECONDS, confirmGui, autostartStatus, disableAutostart, enableAutostart, GUI_AGAIN, GUI_ASK, KEYRING_WARNING, keyringAccount, keyringClear, keyringKind, keyringRead, keyringStore, NO_KEYRING, type AutostartOptions, type Programs } from "./autostart.ts";
 import { MeshFiles, RosterBook } from "./mesh.ts";
 import { listAllHeld } from "./offline.ts";
 import { SignerClient } from "./signer.ts";
@@ -51,16 +52,20 @@ export function wimCommand(): string[] {
 /**
  * Starts `command` detached from this terminal and this process (its own session on POSIX, no
  * console window on Windows), writes `input` to its stdin, and resolves with the first line it
- * prints. The child keeps running after this process exits.
+ * prints. The child keeps running after this process exits. `log`: the file its errors are
+ * appended to; without one they are dropped.
  */
-export function spawnDetached(command: string[], input: string, spawn: typeof nodeSpawn = nodeSpawn): Promise<string> {
+export function spawnDetached(command: string[], input: string, spawn: typeof nodeSpawn = nodeSpawn, log?: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command[0]!, command.slice(1), { detached: true, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    const errors = log === undefined ? undefined : openSync(log, "a", 0o600);
+    const child = spawn(command[0]!, command.slice(1), { detached: true, stdio: ["pipe", "pipe", errors ?? "ignore"], windowsHide: true });
+    // The child has its own copy.
+    if (errors !== undefined) closeSync(errors);
     let out = "";
     child.once("error", reject);
     // `close`, not `exit`: it comes after the child's stdout is drained, so a line the child wrote
     // just before exiting (`error <why>`) is read first rather than lost to a race.
-    child.once("close", (code) => reject(new Error(`the signer exited before it was ready (code ${code})`)));
+    child.once("close", (code) => reject(new Error(`${log === undefined ? "the signer" : "it"} exited before it was ready (code ${code})${log === undefined ? "" : `: ${log} says why`}`)));
     child.stdout!.setEncoding("utf8");
     child.stdout!.on("data", (chunk: string) => {
       out += chunk;
@@ -284,6 +289,13 @@ export function desk(ctx: AgentCtx): Desk {
     const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => undefined);
     return book?.current.devices.find((d) => d.name === name)?.id;
   };
+  const permits: Omit<PermitDesk, "choose"> = {
+    approvals: (mesh) => readText(new MeshFiles(ctx.home.meshDir(mesh), fsEnv).approvalsPath),
+    member: async (mesh, id) => {
+      const book = await RosterBook.open(new MeshFiles(ctx.home.meshDir(mesh), fsEnv)).catch(() => undefined);
+      return book?.current.devices.find((d) => d.id === id)?.name;
+    },
+  };
   const agent = agentEnv(ctx.env);
   if (agent !== undefined) {
     return {
@@ -300,7 +312,7 @@ export function desk(ctx: AgentCtx): Desk {
   const above = checks === undefined ? Promise.resolve(undefined) : checks.agentAncestor().catch((e: unknown) => `the processes above this signer could not be read (${(e as Error).message})`);
   const guard = async (terminal: boolean): Promise<void> => {
     const why = (await above) ?? (terminal ? await checks?.terminal() : undefined);
-    if (why !== undefined) throw new AgentError("refused", `${why}, so this signer cannot tell you from an agent: a decision on held messages needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`);
+    if (why !== undefined) throw new AgentError("refused", `${why}, so this signer cannot tell you from an agent: a decision needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`);
   };
   if (ctx.flags.get("foreground") === true && cannotConfirm(ctx.env, ctx.io) === undefined) {
     const question = "Type y to sign this decision; anything else declines it [y/N] ";
@@ -308,23 +320,34 @@ export function desk(ctx: AgentCtx): Desk {
     // it is taken and dropped, and only then is the next decision asked, so a yes meant for one
     // decision never signs another, and the terminal never has two readers.
     let stale: Promise<string> | undefined;
+    const typed = async (lines: readonly string[], q: string, ms: number, gone: AbortSignal | undefined): Promise<string | undefined> => {
+      await guard(true);
+      for (const line of lines) ctx.io.out(line);
+      if (stale !== undefined) ctx.io.out("An earlier question is still open and counts for nothing: press Enter, then answer this one.");
+      const answer = stale === undefined ? ctx.io.prompt(q) : stale.then(() => ctx.io.prompt(q));
+      const text = await within(answer, ms, gone);
+      if (text === undefined) {
+        stale = answer;
+        void answer.then(() => (stale = stale === answer ? undefined : stale));
+      }
+      return text?.trim();
+    };
     return {
       read,
       rules,
       device,
       confirm: async (lines, gone) => {
-        await guard(true);
-        for (const line of lines) ctx.io.out(line);
-        if (stale !== undefined) ctx.io.out("An earlier question is still open and counts for nothing: press Enter, then answer this one.");
-        const answer = stale === undefined ? ctx.io.prompt(question) : stale.then(() => ctx.io.prompt(question));
-        const typed = await within(answer, CONFIRM_SECONDS * 1000, gone);
-        if (typed === undefined) {
-          stale = answer;
-          ctx.io.out("No answer in time, or the process that asked went away: declined.");
-          return false;
-        }
-        stale = undefined;
-        return /^y(es)?$/i.test(typed.trim());
+        const text = await typed(lines, question, CONFIRM_SECONDS * 1000, gone);
+        if (text === undefined) ctx.io.out("No answer in time, or the process that asked went away: declined.");
+        return /^y(es)?$/i.test(text ?? "");
+      },
+      permits: {
+        ...permits,
+        choose: async (lines, ms, gone): Promise<PermitChoice> => {
+          const text = await typed(lines, "Type a to approve this one call, r to reject it; anything else is not now [a/r/N] ", ms, gone);
+          if (text === undefined) ctx.io.out("The request was closed, or its time ran out: nothing was signed.");
+          return /^a$/i.test(text ?? "") ? "allow" : /^r$/i.test(text ?? "") ? "deny" : "later";
+        },
       },
     };
   }
@@ -337,6 +360,13 @@ export function desk(ctx: AgentCtx): Desk {
     confirm: async (lines, gone) => {
       await guard(false);
       return confirmGui(p.platform, p.run, lines, p.trust, gone);
+    },
+    permits: {
+      ...permits,
+      choose: async (lines, ms, gone) => {
+        await guard(false);
+        return chooseGui(p.platform, p.run, lines, ms, p.trust, gone);
+      },
     },
   };
 }

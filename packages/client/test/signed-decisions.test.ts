@@ -17,7 +17,7 @@ import { AgentError, AgentServer, DECLINE_BACKOFF, Signer, type Desk } from "../
 import { agentEndpoint, endpointFiles } from "../src/agentpath.ts";
 import { desk as signerDesk, encryptDevice, within } from "../src/agentcli.ts";
 import type { SignerChecks } from "../src/ancestry.ts";
-import { confirmGui, confirmPrompts, kdialogText, type Run, type ToolTrust } from "../src/autostart.ts";
+import { chooseGui, choosePrompts, confirmGui, confirmPrompts, kdialogRich, kdialogText, type Run, type ToolTrust } from "../src/autostart.ts";
 import { MeshSession } from "../src/client.ts";
 import { checkDecision, covers, decider, requestDecision as ask2, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, MAX_DECISION_ITEMS, decisionView, heldDigest, NEEDS_SIGNER, requestDecision, signDecision, unsignedRefusal, type Decision, type DecideRequest, type HeldCopy } from "../src/decisions.ts";
 import { runEvents } from "../src/events.ts";
@@ -416,7 +416,7 @@ describe("the signer's own desk (wim signer)", () => {
     const above = "process 7 above this signer (bash) has CLAUDECODE set";
     for (const foreground of [false, true]) {
       const c = await ctxFor({ foreground, answer: "y", checks: checks({ agentAncestor: async () => above }) });
-      await expect(ask(signerDesk(c.ctx))).rejects.toThrow(new AgentError("refused", `${above}, so this signer cannot tell you from an agent: a decision on held messages needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`));
+      await expect(ask(signerDesk(c.ctx))).rejects.toThrow(new AgentError("refused", `${above}, so this signer cannot tell you from an agent: a decision needs a signer you started yourself (\`wim signer start\` in your own terminal, or at log in)`));
       expect([c.runs, c.out]).toEqual([[], []]);
     }
     const lost = await ctxFor({ checks: checks({ agentAncestor: async () => Promise.reject(new Error("EACCES")) }) });
@@ -454,6 +454,101 @@ describe("the signer's own desk (wim signer)", () => {
     // What it reads is the state directory's own held items, only the ids asked.
     const w = await ctxFor({});
     expect(await signerDesk(w.ctx).read(b64u.encode(randomBytes(16)), [ulid()])).toEqual([]);
+  });
+
+  it("asks about another device's tool call the same way: a or r typed whole, or the dialog's own button", async () => {
+    const permits = async (over: Parameters<typeof ctxFor>[0]) => {
+      const c = await ctxFor(over);
+      return { ...c, desk: signerDesk(c.ctx).permits };
+    };
+    for (const [answer, choice] of [["a", "allow"], [" A ", "allow"], ["r", "deny"], ["R", "deny"], ["", "later"], ["y", "later"], ["ar", "later"], ["approve", "later"]] as const) {
+      const c = await permits({ foreground: true, answer });
+      expect(await c.desk!.choose(["the call"], 1_000), answer).toBe(choice);
+      expect(c.out).toEqual(["the call"]);
+    }
+    const silent = await permits({ foreground: true, prompt: () => new Promise<string>(() => undefined) });
+    expect(await silent.desk!.choose(["x"], 20)).toBe("later");
+    expect(silent.out.at(-1)).toBe("The request was closed, or its time ran out: nothing was signed.");
+    // Two closed in a row: Enter at the first leaves the second one's still open, and says so.
+    const enter: Array<(a: string) => void> = [];
+    const row = await permits({ foreground: true, prompt: () => new Promise<string>((r) => enter.push(r)) });
+    expect(await row.desk!.choose(["one"], 20)).toBe("later");
+    expect(await row.desk!.choose(["two"], 20)).toBe("later");
+    enter[0]!("a");
+    await until(() => enter.length === 2, "the second asked");
+    const third = row.desk!.choose(["three"], 5_000);
+    await until(() => row.out.at(-1)!.startsWith("An earlier question is still open"), "said");
+    enter[1]!("a");
+    await until(() => enter.length === 3, "the third asked");
+    enter[2]!("r");
+    expect(await third).toBe("deny");
+    const gui = await permits({});
+    expect(await gui.desk!.choose(["x"], 1_500)).toBe("allow");
+    expect([gui.runs[0]![0], gui.options]).toEqual(["/usr/bin/zenity", [{ timeoutMs: 1_500 }]]);
+    // Under an agent, or with no way to ask, there is none.
+    expect((await permits({ env: { CLAUDECODE: "1" } })).desk).toBeUndefined();
+    expect((await permits({ programs: false })).desk).toBeUndefined();
+    const checks: SignerChecks = { agentAncestor: async () => "an agent is above", terminal: async () => undefined, askedBy: async () => undefined };
+    for (const foreground of [false, true]) await expect((await permits({ foreground, answer: "a", checks })).desk!.choose(["x"], 1_000)).rejects.toThrow("an agent is above, so this signer cannot tell you from an agent");
+  });
+
+  it("reads who may ask, and the asking device's name, from the state directory itself", async () => {
+    const w = await world();
+    const ctx = { home: w.two.home, env: {}, args: ["serve"], flags: new Map([["foreground", true]]), io: { platform: process.platform, pid: process.pid, isTTY: true, inputIsTTY: true } } as never as Parameters<typeof signerDesk>[0];
+    const p = signerDesk(ctx).permits!;
+    expect(await p.approvals(w.mesh)).toBeUndefined();
+    await fs.writeFile(w.files.approvalsPath, "text");
+    expect(await p.approvals(w.mesh)).toBe("text");
+    expect(await p.member(w.mesh, w.devices[0]!.device.id)).toBe("one");
+    expect(await p.member(w.mesh, "Z".repeat(22))).toBeUndefined();
+    expect(await p.member(b64u.encode(randomBytes(16)), w.devices[0]!.device.id)).toBeUndefined();
+  });
+
+  it("shows a tool call in a dialog per platform, whose stray Return is Not now, and takes only its exact buttons", async () => {
+    const text = 'rm "$x" <b>&amp;</b>\n\ttwo  spaces';
+    const r = (code: number | null, stdout = "", stderr = "") => ({ code, stdout, stderr });
+    const mac = choosePrompts("darwin", text, 90)[0]!;
+    expect([mac.cmd, mac.args.at(-1)]).toEqual(["/usr/bin/osascript", text]);
+    const script = mac.args.slice(0, -1).join("\n");
+    expect(script).not.toContain("$x");
+    expect(script).toContain('buttons {"Reject", "Not now", "Approve once"} default button "Not now" with icon caution giving up after 90');
+    expect(script.indexOf("activate")).toBeLessThan(script.indexOf("display dialog"));
+    for (const p of [mac, choosePrompts("win32", text, 90)[0]!]) {
+      expect([r(0, "Approve once\n"), r(0, "Reject\r\n"), r(0, "Not now")].map(p.read)).toEqual(["allow", "deny", "later"]);
+      // No button's name, or one with a failing exit: not an answer.
+      expect([r(0), r(0, "Approve"), r(1, "Approve once"), r(null, "Approve once"), r(0, "toString")].map(p.read)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    }
+    const win = Buffer.from(choosePrompts("win32", "it's", 90)[0]!.args.at(-1)!, "base64").toString("utf16le");
+    expect(win).toContain("'it''s\n\nYes: approve once. No: reject. Cancel: not now.'");
+    expect(win).toContain("'YesNoCancel', 'Warning', 'Button3'");
+    const [zenity, kdialog] = choosePrompts("linux", text, 90) as [ReturnType<typeof choosePrompts>[number], ReturnType<typeof choosePrompts>[number]];
+    expect(zenity.args).toEqual(expect.arrayContaining(["--no-markup", "--default-cancel", "--timeout=90", `--text=${text}`]));
+    expect([r(0), r(1, "Reject\n"), r(1), r(5), r(1, "", "Gtk-WARNING: cannot open display: "), r(127)].map(zenity.read)).toEqual(["allow", "deny", "later", "later", undefined, undefined]);
+    expect(kdialogRich(text)).toBe('<qt>rm&nbsp;"$x"&nbsp;&lt;b&gt;&amp;amp;&lt;/b&gt;<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;two&nbsp;&nbsp;spaces</qt>');
+    expect(kdialog.args.slice(-2)).toEqual(["--default", "Not now"]);
+    expect([r(0, "Approve once\n"), r(0, "Reject\n"), r(0, "Not now\n"), r(1), r(254)].map(kdialog.read)).toEqual(["allow", "deny", "later", "later", undefined]);
+  });
+
+  it("tries the next dialog when one cannot show, ends with the request, and says why when none can", async () => {
+    const seen: Array<[string, unknown]> = [];
+    const answers = (...rs: Array<Awaited<ReturnType<Run>> | Error>): Run => async (cmd, _a, _i, o) => {
+      seen.push([cmd, o]);
+      const x = rs.shift()!;
+      if (x instanceof Error) throw x;
+      return x;
+    };
+    const none = { code: 1, stdout: "", stderr: "cannot open display" };
+    const missing = Object.assign(new Error("spawn"), { code: "ENOENT" });
+    expect(await chooseGui("linux", answers(none, { code: 0, stdout: "Approve once\n", stderr: "" }), ["x"], 1_001, OK)).toBe("allow");
+    expect(seen).toEqual([["/usr/bin/zenity", { timeoutMs: 1_001 }], ["/usr/bin/kdialog", { timeoutMs: 1_001 }]]);
+    expect(await chooseGui("linux", answers(missing, { code: 0, stdout: "Reject\n", stderr: "" }), ["x"], 1_000, OK)).toBe("deny");
+    // Stopped by its time or its asker: whatever it printed, no answer.
+    const stop = new AbortController().signal;
+    expect(await chooseGui("linux", answers({ code: 0, stdout: "", stderr: "", stopped: true }), ["x"], 1_000, OK, stop)).toBe("later");
+    expect(seen.at(-1)![1]).toEqual({ timeoutMs: 1_000, signal: stop });
+    await expect(chooseGui("linux", answers(none, { code: 254, stdout: "", stderr: "" }), ["x"], 1_000, OK)).rejects.toThrow("the signer could not show its dialog: /usr/bin/kdialog: exit 254");
+    await expect(chooseGui("darwin", answers({ code: 1, stdout: "", stderr: "not allowed\n" }), ["x"], 1_000, OK)).rejects.toThrow("/usr/bin/osascript: not allowed");
+    await expect(chooseGui("linux", answers(), ["x"], 1_000, async () => "missing")).rejects.toThrow("it has none (on Linux it needs zenity or kdialog in a desktop session)");
   });
 
   it("shows a dialog per platform, with the text only as data, and says why when none can show", async () => {
