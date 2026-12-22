@@ -213,9 +213,13 @@ export function kdialogText(text: string): string {
   return text.replace(/</g, "(").replace(/>/g, ")").replace(/&/g, "+");
 }
 
-/** kdialog's text as rich text on purpose, every character of `text` escaped: a command must read exactly as it is. */
+/**
+ * kdialog's text as rich text on purpose, every character of `text` escaped: a command must read
+ * exactly as it is. The backslash too: kdialog itself turns `\n` and `\\` in a text into a new line
+ * and one backslash before it shows it.
+ */
 export function kdialogRich(text: string): string {
-  const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\t/g, "        ").replace(/ /g, "&nbsp;");
+  const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "&#92;").replace(/\t/g, "        ").replace(/ /g, "&nbsp;");
   return `<qt>${html.replace(/\n/g, "<br>")}</qt>`;
 }
 

@@ -525,6 +525,8 @@ describe("the signer's own desk (wim signer)", () => {
     expect(zenity.args).toEqual(expect.arrayContaining(["--no-markup", "--default-cancel", "--timeout=90", `--text=${text}`]));
     expect([r(0), r(1, "Reject\n"), r(1), r(5), r(1, "", "Gtk-WARNING: cannot open display: "), r(127)].map(zenity.read)).toEqual(["allow", "deny", "later", "later", undefined, undefined]);
     expect(kdialogRich(text)).toBe('<qt>rm&nbsp;"$x"&nbsp;&lt;b&gt;&amp;amp;&lt;/b&gt;<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;two&nbsp;&nbsp;spaces</qt>');
+    // kdialog turns \\n and \\\\ in a text into a new line and one backslash: none is left for it.
+    expect(kdialogRich("echo a\\nb \\\\ C:\\new")).toBe("<qt>echo&nbsp;a&#92;nb&nbsp;&#92;&#92;&nbsp;C:&#92;new</qt>");
     expect(kdialog.args.slice(-2)).toEqual(["--default", "Not now"]);
     expect([r(0, "Approve once\n"), r(0, "Reject\n"), r(0, "Not now\n"), r(1), r(254)].map(kdialog.read)).toEqual(["allow", "deny", "later", "later", undefined]);
   });
