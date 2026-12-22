@@ -93,9 +93,13 @@ $WIM_HOME/
                                sessions): "busy" for the person's first turn, "busy-mesh" before
                                a wake, "idle <n>" at each turn end; or by `wim codex panel-wake`:
                                "busy-mesh" before a wake, and "idle <n>" when the turn it started
-                               completes or a wake is given back (a turn that may still run keeps
-                               "busy-mesh"); or by `wim events` for a local UI (`mesh-turn`):
-                               "busy-mesh" before the UI starts a turn
+                               completes (a turn that may still run keeps "busy-mesh"), or what
+                               it read before when a wake is given back (over a busy one, a new
+                               "idle <n>"); or by
+                               `wim events` for a local UI (`mesh-turn`):
+                               "busy-mesh" before the UI starts a turn, and what it read before
+                               when that turn could not be started
+                               (`mesh-turn-release`), only while the file still is that very write
       hook-announced.json      the newest item each wake announced, per agent session (`wim hook`,
                                `wim run` and `wim codex panel-wake`), so an unread item is not
                                announced twice; locked writes, an entry unused for 7 days lapses.
@@ -160,6 +164,13 @@ it. With two or more such sessions it takes none, and the new session's first no
 with its unread count on this device and points at `rename` with `take`. A live session is never
 taken this way, and the scan runs under `meshes/<mesh>/renamed.lock`, so two panels reloading at
 once cannot each take one of a pair.
+
+**A print-mode run's session** (`claude -p`, `agy -p`, `codex exec`) ends with the run instead of
+going offline, so it leaves no card. Only one this run made, while connected, with nothing unread,
+held, boxed, parked or left at the relay, no room and no lease; never one given a session key or a
+valid `WIM_NAME`, whatever its name is by then. It lets a housekeeping pass under way finish (for up
+to 2 seconds), takes in no more messages, writes the ones it has, looks, and only then says goodbye.
+When any of that is in doubt it goes offline as any other session does.
 
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside
 `--as <name>`, `WIM_TAKE=1` beside `WIM_NAME` (for `wim mcp`, too), or the MCP `rename` tool's
@@ -340,7 +351,7 @@ Tools (few and short, to keep the per-request cost down):
 
 | tool | input | does |
 |---|---|---|
-| `peers` | `{ all?, probe?, timeout_s? }` | lists sessions: address, kind, status, rooms. One line each. Long-offline sessions without a card, and sessions the person forgot on this device, are left out unless `all` (which marks a forgotten one `forgotten`). With `probe`, a roll call (SPEC section 12): each listed session answered (with the round trip), silent (did not answer within `timeout_s`, 1 to 15, default 5) or unknown (with why); one send, at most one probe every 10 s, and no turn starts. `timeout_s` goes with `probe`. |
+| `peers` | `{ all?, probe?, timeout_s? }` | lists the other sessions: address, kind, status, rooms. One line each, after a first line with this session's own address, which the relay leaves out of the list (marked not confirmed until the relay has given it; also when the list cannot be read). Long-offline sessions without a card, and sessions the person forgot on this device, are left out unless `all` (which marks a forgotten one `forgotten`). With `probe`, a roll call (SPEC section 12): each listed session answered (with the round trip), silent (did not answer within `timeout_s`, 1 to 15, default 5) or unknown (with why); one send, at most one probe every 10 s, and no turn starts. `timeout_s` goes with `probe`. |
 | `send` | `{ to, text?, reply_to?, notify_when_idle? }` | sends a message. `to` is an address, `#room`, `*`, or a list. Returns the per-recipient status. With `notify_when_idle`, also arms one idle notice per `name@device` (SPEC section 8) and returns `watching: [{ to, until }]`, with `watch_note` for what was not armed (a room, `*`, past 16 open watches, or a watch that could not be recorded); with no `text` (or empty text) it only arms. `text` is required otherwise. |
 | `ask` | `{ to, task, timeout_s? }` | sends a `task` and waits (up to `timeout_s`, default 110, max 300) for its `result`; returns the result, or `pending` with the task id so the agent can pick the result up later from `inbox`. The result is framed as `inbox` would frame it (relayed or derived text says so and only informs, and then starts the derived window). |
 | `reply` | `{ task_id, status?, text }` | answers a task, message or file you received, by its id. For a task it sends the `result`, and `status` (`done`, `failed`, `declined` or `timeout`) is required; for a message or file it sends a message with `reply_to` set to that id, and ignores `status`. Any other id is refused. |
@@ -431,8 +442,10 @@ message's text was put in front of its agent: a `read` receipt (SPEC section 7),
 `delivered`, once per message. That reveals when the agent looked. `"read_receipts": false` in
 `mesh.json` stops this device's sessions sending any; to senders it then looks like an older
 client. The Claude Code plugin tells the client which items it handed into a turn with an empty
-`<id>.read` file in the session's `read` directory (named in the link the client hands it, and
-absent when read receipts are off); the `inbox` and `wait` tools count as reads themselves.
+`<id>.read` file in the session's `read` directory (named in the link the client hands it); the
+`inbox` and `wait` tools count as reads themselves. The mark also says that a relayed item or a
+quiet notice was shown, so `inbox` does not return it a second time, whether or not the device
+sends receipts.
 
 ## Forgetting a session or a device
 

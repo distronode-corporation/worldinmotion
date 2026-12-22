@@ -206,7 +206,7 @@ export function signInLines(cli: CliName, home: string): string[] {
     const codexHome = shellWord(posix.join(home, ".codex"));
     return [
       `Sign Codex in for this worker, in your own terminal (the worker runs codex with CODEX_HOME=${codexHome}):`,
-      `  env CODEX_HOME=${codexHome} codex login --device-auth      (ChatGPT sign-in by device code; turn it on first in the ChatGPT account's security settings)`,
+      `  env CODEX_HOME=${codexHome} codex login --device-auth      (ChatGPT sign-in by device code; turn it on first in the ChatGPT security settings, or have the workspace admin do it)`,
       `  printenv OPENAI_API_KEY | env CODEX_HOME=${codexHome} codex login --with-api-key      (an API key)`,
       "Either makes a sign-in of the worker's own there. Do not copy auth.json from your own ~/.codex.",
     ];

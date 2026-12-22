@@ -382,7 +382,8 @@ export type ConnectionOptions = {
   /** Runs once per successful `ready`, before any other frame of that connection is handled. */
   onReady: (ready: ReadyFrame, link: Link, hello: HelloFrame) => Promise<void>;
   onFrame: (f: RelayFrame) => void;
-  onFatal: (reason: string) => void;
+  /** The relay closed the connection for good: why, and the close code. */
+  onFatal: (reason: string, code: number) => void;
   log: (line: string) => void;
   random?: () => number;
   baseMs?: number;
@@ -541,7 +542,7 @@ export class Connection {
       this.fatal = new WireError(message, "fatal", said === undefined || this.refusal !== undefined ? undefined : { what: fatal, said });
       for (const w of this.readyWaiters.splice(0)) w.reject(this.fatal);
       this.o.log(`wim: not reconnecting: ${message}`);
-      this.o.onFatal(message);
+      this.o.onFatal(message, code);
       return;
     }
     // The first retry after a loss is immediate; repeated failures back off.

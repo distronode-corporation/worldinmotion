@@ -44,6 +44,7 @@ export const durability = { flush: true };
 /** The calls that can fail in ways tests need to provoke; swapped in tests, never in production. */
 export const fsOps = {
   rename: (from: string, to: string): Promise<void> => fs.rename(from, to),
+  openWritten: (path: string): Promise<FileHandle> => fs.open(path, "r+"),
   link: (existing: string, path: string): Promise<void> => fs.link(existing, path),
   copyNew: (from: string, to: string): Promise<void> => fs.copyFile(from, to, constants.COPYFILE_EXCL),
   lstat: (path: string): Promise<BigIntStats> => fs.lstat(path, { bigint: true }),
@@ -102,9 +103,10 @@ export async function inDir<T>(path: string, create: () => Promise<T>): Promise<
 
 /**
  * Writes a file atomically: a temp file in the same directory, flushed to disk, then renamed
- * over the target, so a reader sees the old or the new content and never half of it.
+ * over the target, so a reader sees the old or the new content and never half of it. `placing`
+ * is given the temp file just before the rename (writeId).
  */
-export async function writeAtomic(path: string, data: string | Uint8Array, env: FsEnv = realFsEnv, mode = 0o600): Promise<void> {
+export async function writeAtomic(path: string, data: string | Uint8Array, env: FsEnv = realFsEnv, mode = 0o600, placing?: (tmp: string) => Promise<void>): Promise<void> {
   const tmp = `${path}.${env.pid}.${b64u.encode(randomBytes(6))}.tmp`;
   const handle = await inDir(path, () => fs.open(tmp, "wx", mode));
   try {
@@ -114,10 +116,48 @@ export async function writeAtomic(path: string, data: string | Uint8Array, env: 
     await handle.close();
   }
   try {
+    await placing?.(tmp);
     await whileBusy(() => fsOps.rename(tmp, path), env.platform);
   } catch (error) {
     await fs.rm(tmp, { force: true });
     throw error;
+  }
+}
+
+const idOf = (st: BigIntStats): string => `${st.ino}-${st.mtimeNs}`;
+
+/**
+ * Which write a file holds: an identity that a rename keeps and that every later writeAtomic, or
+ * write in place, changes. Undefined when there is no such file.
+ */
+export async function writeId(path: string): Promise<string | undefined> {
+  try {
+    return idOf(await fs.stat(path, { bigint: true }));
+  } catch (error) {
+    if (code(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Writes `data` over the write `id` (writeId) names, and only over that one: into that very file, so
+ * one another writer renamed into place before or meanwhile stays, whole and with its own identity.
+ * (One written in place at that very moment is not told apart.) Whether the path still held that
+ * write. `data` is no shorter than what it replaces.
+ */
+export async function overwrite(path: string, id: string, data: string, env: FsEnv): Promise<boolean> {
+  const handle = await whileBusy(() => fsOps.openWritten(path), env.platform).catch((error: unknown) => {
+    if (code(error) !== "ENOENT") throw error;
+  });
+  if (handle === undefined) return false;
+  try {
+    const st = await handle.stat({ bigint: true });
+    if (idOf(st) !== id) return false;
+    await handle.writeFile(data);
+    if (durability.flush) await handle.sync();
+    return (await fs.stat(path, { bigint: true }).catch(() => undefined))?.ino === st.ino;
+  } finally {
+    await handle.close();
   }
 }
 

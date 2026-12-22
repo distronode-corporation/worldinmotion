@@ -477,6 +477,22 @@ const PAUSE_TELL_MS = 10 * 60_000;
 
 /** Swallows a failure already reported to the caller of the promise it follows. */
 const ignore = (): undefined => undefined;
+
+/** How long a stop waits for the relay's answer (caughtUp). */
+const CAUGHT_UP_MS = 2000;
+/**
+ * Whether the relay answers on `link`: everything it sent there before the answer is here then. The
+ * peer list, not the keepalive, which a host may answer without the mesh logic that sends the rest.
+ */
+const caughtUp = async (link: Link): Promise<boolean> => (await link.request({ t: "peers" }, (f) => f.t === "peers", CAUGHT_UP_MS).catch(ignore)) !== undefined;
+/** How long a stop that asks whether the session may end waits for a housekeeping pass: less than `wim mcp` gets to close. */
+const PASS_WAIT_MS = 2000;
+/** Whether `work`, which never fails, is over within `ms`. */
+const overWithin = (work: Promise<void>, ms: number): Promise<boolean> => {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+  return Promise.race([work.then(() => true), late]).finally(() => clearTimeout(timer));
+};
 /** What a session that keeps no message text writes in a spool file in place of the frame. */
 export const REDACTED_TEXT = "(this session keeps no message text on disk)";
 /** Where a file would have been saved, for a session that keeps no message content. */
@@ -611,7 +627,7 @@ export class MeshSession extends EventEmitter {
   private readonly answerMs: number;
   private conn!: Connection;
   private inbound: Promise<void> = Promise.resolve();
-  /** The connection on which a delivered frame waits for the signer; nothing more is acked on it. */
+  /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
   private heldLink: Link | undefined;
   /** Whether this session said it must be restarted to use the signer (inboundFailed). */
   private toldRestart = false;
@@ -670,10 +686,14 @@ export class MeshSession extends EventEmitter {
   /** Sender devices already told about once: a message dropped for its v0.1 box. */
   private readonly legacyTold = new Set<string>();
   private stopped = false;
+  /** Whether deliveries are left with the relay: the session is deciding whether it ends (stop). */
+  private deaf = false;
   private derivedUntil = 0;
   private sweeping: Promise<void> = Promise.resolve();
-  /** Relayed items an agent read through `inbox`, so they are not kept for later. */
+  /** Relayed items and quiet notices an agent read, through `inbox` or in a turn, so they are not kept for later. */
   private readonly readRelayed = new Set<string>();
+  /** The ones the plugin showed the agent that may still be in the box: removed at the next sweep that can. */
+  private shownRelayed: readonly string[] = [];
   /** The link whose relay listed `read` in its `ready` (SPEC section 8): read receipts go only there. */
   private readLink: Link | undefined;
   /** The link whose relay listed `blobSize`: an upload says its whole size only there. */
@@ -763,6 +783,8 @@ export class MeshSession extends EventEmitter {
   private strandedNoticing: Promise<void> = Promise.resolve();
   /** Whether this session was taken over by the same-project rule; its inherited leases are told once (checkLeases). */
   private projectTaken = false;
+  /** Whether this process made the session, rather than taking an earlier one back. */
+  private made = false;
   /** The lease check of the last `ready` (checkLeases), which `stop` waits for. */
   private leaseChecking: Promise<void> = Promise.resolve();
   /**
@@ -777,6 +799,8 @@ export class MeshSession extends EventEmitter {
    * card before it and closed the link under it, and the device's prekey never reached the relay.
    */
   private readying: Promise<void> = Promise.resolve();
+  /** Set by `deleteMesh` (admin.ts) from its request on: the relay's `deleted` close is then expected. */
+  deletingMesh = false;
   /** The relay's clock minus this one, from the last `hello` (lease `until` is the relay's time). */
   private relayOffset = 0;
 
@@ -838,6 +862,7 @@ export class MeshSession extends EventEmitter {
     }
     const project = state === undefined ? await MeshSession.sameProject(o) : undefined;
     state ??= project?.state;
+    const made = state === undefined;
     state ??= newSessionState(o.name, o.kind);
     if (o.cwd !== undefined) state = { ...state, cwd: o.cwd };
     const files = new SessionFiles(o.mesh, state.sid, o.env);
@@ -853,6 +878,7 @@ export class MeshSession extends EventEmitter {
     if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
     const session = new MeshSession(o, files, state);
     session.takenOver = claimed !== undefined;
+    session.made = made;
     // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
     session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
     session.resumedFrom = project?.renamedFrom;
@@ -1008,10 +1034,37 @@ export class MeshSession extends EventEmitter {
    * for good when another takes over its process (the `rename` tool's claim, the `hello` op).
    */
   async holdsNothing(): Promise<boolean> {
-    const st = this.state;
-    if (st.seq > 0 || st.rooms.length > 0 || this.heldLeases().length > 0) return false;
-    // Notices are this client's own lines (a `name-N`, say): nothing a peer sent.
-    const unread = (await this.spool.unread()).filter((i) => i.kind !== "notice");
+    return this.state.seq === 0 && (await this.nothingWaits());
+  }
+
+  /**
+   * Whether this session may end for good with the print-mode run it was opened for: this process
+   * made it (it took none over), and nothing waits in it. What it sent does not keep it, as it does
+   * in `holdsNothing`: any later message to it, an answer too, is refused as `ended`, or goes to the
+   * session that has its name by then on this device, which sees an answer it did not ask for marked
+   * as unsolicited. A later run that resumes the conversation (`claude --resume`) gets a new session.
+   * Not while disconnected: the relay would not hear of the end, and would go on queueing for it.
+   */
+  async doneWithRun(): Promise<boolean> {
+    return this.made && this.link?.isOpen === true && !this.leftWithRelay() && (await this.nothingWaits());
+  }
+
+  /** Whether the relay sent something on this connection that is not acked: an end would delete it there. */
+  private leftWithRelay(): boolean {
+    return this.heldLink !== undefined && this.heldLink === this.link;
+  }
+
+  private async nothingWaits(): Promise<boolean> {
+    if (this.state.rooms.length > 0 || this.heldLeases().length > 0) return false;
+    // Acked, but not checked yet: a message that names a roster this device has not seen, or a CI
+    // notice whose provider's keys are out of reach. Before the spool: one that passes meanwhile is
+    // in there by the time it is not here.
+    if ((await listDir(this.files.behindDir)).length + (await this.ciParked.list()).length > 0) return false;
+    // An item the cursor passed is in the spool or in its box after a sweep, never between the two.
+    await this.sweep();
+    // Notices are this client's own lines (a `name-N`, say): nothing a peer sent. A relayed item the
+    // cursor passed still waits in its box, where `inbox` returns it.
+    const unread = [...(await this.spool.unread()), ...(await this.spool.relayed())].filter((i) => i.kind !== "notice");
     return unread.length + (await this.held.list()).length === 0;
   }
 
@@ -1090,7 +1143,10 @@ export class MeshSession extends EventEmitter {
         ),
       onReady: (ready, link, hello) => (this.readying = this.onReady(ready, link, hello.at)),
       onFrame: (f) => this.onFrame(f),
-      onFatal: (reason) => {
+      onFatal: (reason, code) => {
+        // The relay closes the session that asked for the delete too, and that close can arrive
+        // before `stop` has closed the connection: it is the answer, not news (issue #392).
+        if (this.deletingMesh && code === CLOSE.deleted) return;
         this.log(`wim: ${reason}`);
         this.emit("fatal", reason);
       },
@@ -1139,21 +1195,40 @@ export class MeshSession extends EventEmitter {
     return this.conn.ready(timeoutMs);
   }
 
-  /** Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed). */
-  async stop(opts: { ended?: boolean } = {}): Promise<void> {
+  /**
+   * Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed).
+   * Given as a question (`doneWithRun`), it is asked once a housekeeping pass under way is over and
+   * every message taken in is written, and none is taken in after. One that comes then keeps the
+   * session, and the relay keeps it for that. So does a pass that is not over in time.
+   */
+  async stop(opts: { ended?: boolean | (() => Promise<boolean>) } = {}): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
-    // A ready under way runs to its end first: it starts the card, claim notice and lease check
-    // awaited below. One that fails has nothing for them to wait on (the connection logs it).
-    await this.readying.catch(ignore);
-    // A claim or stranded notice under way is written before the connection goes.
-    await this.claimNoticing;
-    await this.strandedNoticing;
-    await this.leaseChecking;
-    await this.carding;
+    await this.readied();
     clearInterval(this.ticker);
     clearTimeout(this.retryTimer);
-    this.conn?.stop({ ended: opts.ended === true });
+    let ended = opts.ended === true;
+    if (typeof opts.ended === "function") {
+      const question = opts.ended;
+      const ask = (): Promise<boolean> => Promise.resolve().then(question).catch(() => false);
+      const link = this.link;
+      // The pass may still put something in this session (a night watch drop, a released message).
+      // It can wait for the relay, so only so long: the goodbye below is what lets go of it then.
+      const passed = await overWithin(this.ticked, PASS_WAIT_MS);
+      this.deaf = true;
+      await this.inbound;
+      // One that cannot tell keeps the session, and the stop goes on. So does a connection that went
+      // meanwhile: the relay would not hear of the end, or has more to deliver on the next one.
+      ended = passed && (await ask());
+      // One that came meanwhile, for a stop during the connect, is no reason to stay. What the relay
+      // queued for this session follows its `ready` at once, so any answer comes after it. Asked again
+      // then: the session may have learned of a lease it holds.
+      await this.readied();
+      const now = this.link;
+      if (ended && link === undefined && now !== undefined) ended = (await caughtUp(now)) && (await ask());
+      ended = ended && this.link === (link ?? now) && this.link?.isOpen !== false && !this.leftWithRelay();
+    }
+    this.conn?.stop({ ended });
     // A pass under way, what it queued, and the breaker's writes all land before the lock goes.
     await this.ticked;
     await this.beaten;
@@ -1161,9 +1236,22 @@ export class MeshSession extends EventEmitter {
     // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
     await this.savePauses();
-    if (opts.ended === true) this.state = { ...this.state, ended: true };
+    if (ended) this.state = { ...this.state, ended: true };
     await this.persist();
     await this.files.release();
+  }
+
+  /**
+   * Waits for a `ready` under way, and for what it starts: the card, the lease check, and a claim or
+   * stranded notice, written before the connection goes. One that fails has nothing for them to
+   * wait on (the connection logs it).
+   */
+  private async readied(): Promise<void> {
+    await this.readying.catch(ignore);
+    await this.claimNoticing;
+    await this.strandedNoticing;
+    await this.leaseChecking;
+    await this.carding;
   }
 
   private async save(change: Partial<SessionState>): Promise<void> {
@@ -1347,6 +1435,11 @@ export class MeshSession extends EventEmitter {
   }
 
   private onFrame(f: RelayFrame): void {
+    // A delivery (the frames with a cursor), not acked, so still the relay's (stop).
+    if (this.deaf && "cursor" in f) {
+      this.heldLink = this.link;
+      return;
+    }
     switch (f.t) {
       case "deliver": {
         // The connection it came on: only that one acks it (see ack).
@@ -1631,15 +1724,18 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * The plugin marks every item it hands into a turn; only a direct one this session holds (its
-   * `delivered` sent, or its file still in the spool, whether or not the cursor has passed it) is
-   * kept, so a stream of room or `*` items, or marks for ids it never had, cannot push a direct
-   * one out of the bounded wait.
+   * The plugin marks every item it hands into a turn. A relayed or quiet one this session holds, in
+   * the spool or already in the box, is read: `inbox` does not return it again (#375). A direct one
+   * (its `delivered` sent, or its file still in the spool, whether or not the cursor has passed it)
+   * gets a read receipt. Marks for anything else are dropped, so a stream of room or `*` items, or
+   * marks for ids it never had, cannot push a direct one out of the bounded wait.
    */
-  private async directOnly(ids: readonly string[]): Promise<string[]> {
-    const unknown = ids.filter((id) => !this.readable.has(id));
-    const spooled = unknown.length === 0 ? new Set<string>() : new Set((await this.spool.onDisk()).filter((i) => i.direct === true).map((i) => i.id));
-    return ids.filter((id) => this.readable.has(id) || spooled.has(id));
+  private async noteShown(ids: readonly string[]): Promise<void> {
+    const spooled = await this.spool.onDisk();
+    const shown = [...spooled, ...(await this.spool.relayed())].filter((i) => keptInBox(i) && ids.includes(i.id)).map((i) => i.id);
+    for (const id of shown) this.readRelayed.add(id);
+    this.shownRelayed = [...this.shownRelayed, ...shown];
+    this.readByAgent(ids.filter((id) => this.readable.has(id) || spooled.some((i) => i.id === id && i.direct === true)));
   }
 
   /**
@@ -2540,16 +2636,18 @@ export class MeshSession extends EventEmitter {
   /** One sweep at a time: two at once could both copy a relayed item to its box, one after a dismiss. */
   private sweep(): Promise<void> {
     const run = this.sweeping.then(async () => {
+      // The plugin's marks for items it handed into a turn, taken even when reads are off. Inside
+      // the sweep, so no other sweep moves an item between the spool and `readable` or the box
+      // meanwhile, and before the box is written: one the agent was shown is not kept for `inbox` too.
+      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m) => m.id);
+      if (reads.length > 0) await this.noteShown(reads);
       // Notices are the client's own, and CI notices (no device) get no receipt. A direct item
       // whose `delivered` went may get a `read` after it, once its agent is shown it.
       for (const item of await this.spool.sweep(this.readRelayed)) {
         if (item.kind === "notice" || item.device === "") continue;
         if (this.receipt(item.id, "delivered") && item.direct === true) remember(this.readable, item.id);
       }
-      // The plugin's marks for items it handed into a turn, taken even when reads are off. Inside
-      // the sweep, so no other sweep moves an item between the spool and `readable` meanwhile.
-      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m) => m.id);
-      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
+      if (this.shownRelayed.length > 0) this.shownRelayed = (await this.spool.dismissRelayed(this.shownRelayed)).left;
       this.flushReads();
     });
     this.sweeping = run.catch(() => undefined);

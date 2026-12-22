@@ -96,7 +96,7 @@ async function item(w: World, fields: Partial<SpoolItem> = {}): Promise<number> 
   return cursor;
 }
 
-const presence = (w: World): Promise<string> => fs.readFile(w.files.presencePath, "utf8").catch(() => "(none)");
+const presence = (w: World): Promise<string> => fs.readFile(w.files.presencePath, "utf8").then((t) => t.trim(), () => "(none)");
 const never = new Promise<void>(() => undefined);
 
 function opts(w: World, f: FakeCodex, extra: Partial<PanelWakeOptions> = {}): PanelWakeOptions & { lines: string[] } {
@@ -470,7 +470,7 @@ describe("a check", () => {
     await fs.rm(join(w.root, KILL_FILE));
     expect(f.methods()).not.toContain("turn/start");
     expect(await ledger()).toEqual([]);
-    expect(await presence(w)).toMatch(MARK);
+    expect(await presence(w)).toBe("idle");
 
     // The same item, with nothing new, wakes at the next check.
     f.handlers.set("thread/resume", () => ({}));
@@ -500,11 +500,33 @@ describe("a check", () => {
     }
     expect(f.methods()).not.toContain("turn/start");
     expect((JSON.parse(await fs.readFile(join(w.files.dir, WAKES_FILE), "utf8")) as { at: number[] }).at).toEqual([]);
-    expect(await presence(w)).toMatch(MARK);
+    expect(await presence(w)).toBe("idle");
     expect(await check(opts(w, f))).toEqual({ woke: "woke thread a (1 messages, 0 notices waiting); the turn completed" });
   });
 
-  it("writes the turn mark of a wake given back under the ledger's lock, before another waker can reserve the items", async () => {
+  it("gives back the last turn mark when the announcement cannot be recorded", async () => {
+    const w = await world();
+    const f = await fake();
+    f.threads([{ id: "a", status: "idle" }]);
+    await item(w);
+    await fs.writeFile(w.files.presencePath, "idle 7");
+    const rename = fsOps.rename;
+    const spy = vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => (to === join(w.files.dir, ANNOUNCED_FILE) ? Promise.reject(new Error("no space")) : rename(from, to)));
+    try {
+      expect(await check(opts(w, f))).toEqual({ why: "cannot record the wake: no space" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await presence(w)).toBe("idle 7");
+    expect(f.methods()).not.toContain("turn/start");
+    // Over the busy-mesh of an earlier turn, which is over: a turn end.
+    await fs.writeFile(w.files.presencePath, "busy-mesh");
+    const again = vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => (to === join(w.files.dir, ANNOUNCED_FILE) ? Promise.reject(new Error("no space")) : rename(from, to)));
+    expect(await check(opts(w, f)).finally(() => again.mockRestore())).toEqual({ why: "cannot record the wake: no space" });
+    expect(await presence(w)).toMatch(MARK);
+  });
+
+  it("takes back the mark of a wake given back under the ledger's lock, before another waker can reserve the items", async () => {
     const w = await world();
     const f = await fake();
     f.threads([{ id: "a", status: "idle" }]);
@@ -517,14 +539,21 @@ describe("a check", () => {
       if (to === w.files.presencePath) writes.push({ presence: readFileSync(from, "utf8"), locked: existsSync(lock) });
       return rename(from, to);
     });
+    const openWritten = fsOps.openWritten;
+    const release = vi.spyOn(fsOps, "openWritten").mockImplementation(async (path) => {
+      if (path === w.files.presencePath) writes.push({ presence: "released", locked: existsSync(lock) });
+      return openWritten(path);
+    });
     try {
       expect(await check(opts(w, f))).toEqual({ why: "the app-server: no such thread" });
     } finally {
       spy.mockRestore();
+      release.mockRestore();
     }
+    expect(await presence(w)).toBe("idle");
     expect(writes).toEqual([
       { presence: "busy-mesh", locked: true },
-      { presence: expect.stringMatching(MARK), locked: true },
+      { presence: "released", locked: true },
     ]);
   });
 
@@ -538,14 +567,14 @@ describe("a check", () => {
     f.handlers.set("turn/start", () => ({ error: { code: -32000, message: "thread is busy" } }));
     await item(w);
     expect(await check(opts(w, f))).toEqual({ why: "the app-server: thread is busy" });
-    expect(await presence(w)).toMatch(MARK);
+    expect(await presence(w)).toBe("idle");
     expect(await ledger()).toEqual([]);
     expect(await record()).toEqual({});
 
     // The same item, with nothing new, is tried again: a refused resume gives it back too.
     f.handlers.set("thread/resume", () => ({ error: { code: 1 } }));
     expect(await check(opts(w, f))).toEqual({ why: "the app-server: an error with no message" });
-    expect(await presence(w)).toMatch(MARK);
+    expect(await presence(w)).toBe("idle");
     expect(await ledger()).toEqual([]);
 
     // Then it wakes, and a refusal of the next item puts that wake's announcement back.
@@ -555,7 +584,11 @@ describe("a check", () => {
     const woken = await record();
     f.handlers.set("turn/start", () => ({ error: { code: -32000, message: "thread is busy" } }));
     await item(w);
-    expect(await check(opts(w, f))).toEqual({ why: "the app-server: thread is busy" });
+    const turnEnd = await presence(w);
+    expect(turnEnd).toMatch(MARK);
+    expect(await check(opts(w, f, { now: () => Date.now() + 5000 }))).toEqual({ why: "the app-server: thread is busy" });
+    // The last turn end, not a new one: no turn ran.
+    expect(await presence(w)).toBe(turnEnd);
     expect(await record()).toEqual(woken);
     expect(await ledger()).toHaveLength(1);
 
@@ -575,6 +608,7 @@ describe("a check", () => {
     f.handlers.set("thread/resume", () => NO_ANSWER);
     await item(w);
     expect(await check(opts(w, f, { connect: (sock) => connectCodex(sock, "v", 50) }))).toEqual({ why: "the app-server: thread/resume: no answer within 0.05 seconds" });
+    // Over the busy-mesh of the turn before, which is over: a turn end.
     expect(await presence(w)).toMatch(MARK);
     expect(await ledger()).toHaveLength(2);
   });
@@ -601,7 +635,7 @@ describe("the backoff for refused wakes", () => {
       expect(await check(o)).toEqual({ why: BACKING_OFF });
       expect(await check(o)).toEqual({ why: BACKING_OFF });
       expect(starts()).toBe(n);
-      expect(await presence(w)).toMatch(MARK);
+      expect(await presence(w)).toBe("idle");
       t += 1;
     }
     expect(waits).toEqual([15, 30, 60, 120, 240, 480, 900].map((s) => s * 1000));

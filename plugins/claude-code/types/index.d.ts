@@ -18,7 +18,8 @@ export type WimLink = {
   dismiss?: string
   /**
    * Where a mark goes for each item handed into a turn (`<id>.read`), so the client can send its
-   * read receipt. Absent from an older client, and when this device sends no read receipts.
+   * read receipt and `inbox` does not return a relayed one again. Absent from an older client, and
+   * from one before 2.2 when this device sends no read receipts.
    */
   read?: string
   /**

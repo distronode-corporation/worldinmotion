@@ -11,7 +11,8 @@ Part of the worldinmotion [documentation](../../docs/README.md).
   itself, or leave it to the runner so the worker's OS user never holds it.
 - **An optional profile prefix** (`a: ...`, `b: ...`) picks one of a configured set of accounts or
   settings.
-- **One job at a time**, through a runner: any program that reads one JSON request on stdin and
+- **One job at a time**, with one waiting task per allowed device (in memory: a worker that stops
+  tells each waiting sender so), through a runner: any program that reads one JSON request on stdin and
   prints the answer (see [The runner contract](#the-runner-contract)). The package ships the
   built-in Claude Agent SDK runner, with read-only tools by default, and read-only runners for
   Codex CLI and Antigravity CLI (see [The CLI runners](#the-cli-runners-codex-and-agy)).
@@ -129,16 +130,26 @@ worker whose runner cannot change anything (the CLI runners below, or the built-
 
 | case | reply (`msg`, or `result` with this status for a task) |
 |---|---|
-| device not on the list, not trusted, relayed text, a `result` or a `file` | nothing |
+| device not on the list, not trusted, relayed text, or a `result` | nothing |
+| a file from an allowed, trusted device | `declined: this worker takes text tasks, not files`, or nothing with `silent` |
 | derived text (see above), unless its address is in `senders.acceptDerivedFrom` | `not accepted: derived` (`declined`), or nothing with `silent` |
 | over `maxTaskChars` | `declined: the task is over N characters` (`declined`) |
 | wrong code or profile, or the runner exits 3 | `not accepted` (`declined`), or nothing with `silent` |
 | no task after the code and prefix | `declined: the message holds no task` (`declined`) |
-| over the hourly limit, another job running, or the runner exits 4 | `busy: ...` (`declined`) |
+| another job is running | nothing yet: the task waits and starts when that job ends, one waiting task per device |
+| another job is running and a task from this device already waits | `busy: a job is running and another task from this device already waits ...` (`declined`) |
+| over the hourly limit | `busy: this device sent too many messages this hour; send this again in N min` (`declined`) |
+| the runner exits 4: a job from elsewhere, or its CLI's usage limit | `busy: the runner took no job ...` (`declined`) |
+| the worker stops while the task waits | `declined: the worker stopped before this job started ...` (`declined`) |
 | the daily cap reached | `declined: today's job limit is reached` (`declined`) |
 | the answer | the runner's stdout (`done`), cut at 64 KiB with a note |
 | timeout, or the runner exits 5 | `the job timed out` (`timeout`) |
 | any other exit | `the job failed; the worker's operator can see why in its log` (`failed`) |
+
+Receipts say how far a task sent to the worker's address got: `delivered` when the worker took it,
+`read` when its job started. A task that waits, or that the worker refused, stays at `delivered`. A task
+that the runner itself refuses (a wrong code there, or a CLI in its cooldown) keeps its `read`, and its
+sender gets the refusal as the reply (none for exit 3 with `replies.refused: silent`).
 
 ## The runner contract
 
@@ -369,8 +380,8 @@ nothing in your own CLI config. With the defaults of `wim agent install`:
 # neither WIM_HOME nor CLAUDE_CONFIG_DIR set, it is ~/.config/worldinmotion (or under XDG_CONFIG_HOME).
 WIM_HOME="${WIM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/worldinmotion}"
 
-# Sign the worker's CLI in first, once (the install prints the same). For --device-auth, turn on
-# device code sign-in in the ChatGPT account's security settings first (off by default).
+# Sign the worker's CLI in first, once (the install prints the same). --device-auth needs device
+# code sign-in turned on first (ChatGPT security settings; in a workspace, by its admin).
 env CODEX_HOME="$WIM_HOME/agents/codex-worker/cli-home/.codex" codex login --device-auth
 env HOME="$WIM_HOME/agents/agy-worker/cli-home" agy        # sign in when it asks, then quit
 
@@ -439,8 +450,9 @@ the CLI's home has no MCP server or hook, and that the service is installed and 
 user. Never copy a credential file from another profile.
 
 - **codex**: `env CODEX_HOME=<cli-home>/.codex codex login --device-auth` (a ChatGPT sign-in by
-  device code; turn on device code sign-in in the ChatGPT account's security settings first, as
-  it is off by default), or `printenv OPENAI_API_KEY | env CODEX_HOME=<cli-home>/.codex codex login
+  device code, which must be turned on first: in the ChatGPT security settings of a personal
+  account, or by a workspace admin in the workspace's permissions,
+  [OpenAI's page](https://learn.chatgpt.com/docs/auth)), or `printenv OPENAI_API_KEY | env CODEX_HOME=<cli-home>/.codex codex login
   --with-api-key` (an API key, read from stdin). Codex keeps the sign-in in `$CODEX_HOME`.
 - **agy**: `env HOME=<cli-home> agy`, and sign in when it asks. Or use Google Cloud application
   default credentials: `env HOME=<cli-home> gcloud auth application-default login`, then set

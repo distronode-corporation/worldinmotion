@@ -21,7 +21,7 @@ import { Home } from "./home.ts";
 import { MeshFiles } from "./mesh.ts";
 import { homeChoice, type Platform } from "./platform.ts";
 import { listSessions, SessionFiles } from "./session.ts";
-import { announce, markIdle, NOTHING_NEW, waitingIn, wakeText } from "./wake.ts";
+import { announce, keepMeshTurn, markIdle, NOTHING_NEW, waitingIn, wakeText } from "./wake.ts";
 
 export { ANNOUNCED_FILE, wakeText } from "./wake.ts";
 
@@ -174,7 +174,9 @@ async function ended(o: HookOptions, why: string): Promise<string> {
 
 /**
  * A turn start: the one session reads `busy`, unless it reads `busy-mesh`. Only a turn end clears
- * that, so a start the agent also fires for a continuation cannot unmark a mesh turn. Nothing is
+ * that, so a start the agent also fires for a continuation cannot unmark a mesh turn. The mark is
+ * written again, as this turn's own: a UI that asked for a turn and could not start it then does not
+ * take it back (releaseMark). Nothing is
  * printed but what lets the turn go on.
  */
 async function started(agent: AgentHook, o: HookOptions): Promise<HookAnswer> {
@@ -184,7 +186,10 @@ async function started(agent: AgentHook, o: HookOptions): Promise<HookAnswer> {
   if (payload === undefined || !agent.start(payload)) return { out: go, why: "not a turn-start payload this agent sends" };
   const found = await locate(o).catch(cannotTell);
   if (typeof found === "string") return { out: go, why: `nothing written: ${found}` };
-  if ((await readText(found.files.presencePath).catch(() => undefined))?.trim() === "busy-mesh") return { out: go, why: "a mesh turn runs: busy-mesh kept" };
+  if ((await readText(found.files.presencePath).catch(() => undefined))?.trim() === "busy-mesh") {
+    await keepMeshTurn(found.files, found.env);
+    return { out: go, why: "a mesh turn runs: busy-mesh kept" };
+  }
   return writeAtomic(found.files.presencePath, "busy", found.env).then(
     () => ({ out: go, why: "busy" }),
     (error: unknown) => ({ out: go, why: `busy not written: ${(error as Error).message}` }),
@@ -211,8 +216,8 @@ async function waiting(o: HookOptions, sessionKey: string): Promise<{ messages: 
   const now = o.now();
   const items = await waitingIn(mesh, files, env, now);
   if (items === undefined) return settle(found, "nothing waiting", now);
-  const why = await announce(files, sessionKey, items.newest, now, env);
-  return why === undefined ? { messages: items.messages, notices: items.notices } : why === NOTHING_NEW ? settle(found, why, now) : why;
+  const why = await announce(files, sessionKey, items.newest, now, env, true);
+  return typeof why !== "string" ? { messages: items.messages, notices: items.notices } : why === NOTHING_NEW ? settle(found, why, now) : why;
 }
 
 type Located = { mesh: MeshFiles; files: SessionFiles; env: FsEnv };

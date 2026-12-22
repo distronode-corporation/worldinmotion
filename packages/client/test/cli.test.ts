@@ -6,9 +6,10 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import { main, OWN_QUESTION, parseArgs, parseDuration, toName, USAGE } from "../src/cli.ts";
-import { MeshSession } from "../src/client.ts";
-import { framedText, inviteCodeOf, makeMesh, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
+import { type CliIO, main, OWN_QUESTION, parseArgs, parseDuration, toName, USAGE } from "../src/cli.ts";
+import { MeshSession, type SessionOptions } from "../src/client.ts";
+import { MeshFiles } from "../src/mesh.ts";
+import { BY_HAND, connected, framedText, FS, inviteCodeOf, makeMesh, openSession, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -298,6 +299,314 @@ describe("using a mesh", () => {
     bare.stop.abort();
     expect(await s2).toBe(0);
   });
+
+  it("ends the session of a finished print-mode run that holds nothing, and keeps any other offline (#393)", async () => {
+    const { a, b, relay } = await twoHomes();
+    /** One `wim mcp` run from start to the agent closing its stdin; `during` acts while it is up. */
+    const served = async (io: Partial<CliIO>, env: Record<string, string>, name: string, during?: () => Promise<void>): Promise<void> => {
+      const stdin = new PassThrough();
+      const t = term(a.env["WIM_HOME"]!, relay, { stdin, stdout: new PassThrough(), cwd: "/work/job", ...io });
+      const serving = main(["mcp"], { ...t.env, ...env }, t.io);
+      await until(async () => (await listed()).includes(`${name}@one`), 5000, `${name} to be listed`);
+      await during?.();
+      stdin.end();
+      expect(await serving).toBe(0);
+    };
+    const listed = async (): Promise<string> => {
+      const t = term(b.env["WIM_HOME"]!, relay);
+      expect(await run(t, "peers", "--all")).toBe(0);
+      return t.out.join("\n");
+    };
+    const oneShotAbove = async () => true;
+    await served({ oneShotAbove }, {}, "job");
+    expect(await listed()).not.toContain("job@one");
+    // A name the person chose, a session key, and a run whose agent cannot be read keep theirs.
+    await served({ oneShotAbove }, { WIM_NAME: "chosen" }, "chosen");
+    await served({ oneShotAbove, cwd: "/work/keyed" }, { WIM_SESSION_KEY: "k1" }, "keyed");
+    await served({ oneShotAbove: () => Promise.reject(new Error("no ps")) }, {}, "job");
+    let peers = await listed();
+    for (const name of ["chosen", "keyed", "job"]) expect(peers).toContain(`${name}@one`);
+    // It takes back the offline `job`, which it did not make, so that one stays too.
+    await served({ oneShotAbove }, {}, "job");
+    expect(await listed()).toContain("job@one");
+    // A message nobody read keeps the session: it is not gone with the run.
+    await served({ oneShotAbove, cwd: "/work/other" }, {}, "other", async () => {
+      expect(await run(term(b.env["WIM_HOME"]!, relay), "send", "other@one", "read me")).toBe(0);
+    });
+    peers = await listed();
+    expect(peers).toContain("other@one");
+  }, 30_000);
+
+  it("keeps a print-mode run's session that a valid WIM_NAME named, also under another name (#393)", async () => {
+    const { a, b, relay } = await twoHomes();
+    const listed = async (): Promise<string> => {
+      const t = term(b.env["WIM_HOME"]!, relay);
+      expect(await run(t, "peers", "--all")).toBe(0);
+      return t.out.join("\n");
+    };
+    /** A `wim mcp` under a print-mode run, up once `address` is listed; its stdin ends the run. */
+    const started = async (env: Record<string, string>, cwd: string, address: string) => {
+      const stdin = new PassThrough();
+      const t = term(a.env["WIM_HOME"]!, relay, { stdin, stdout: new PassThrough(), cwd, oneShotAbove: async () => true });
+      const serving = main(["mcp"], { ...t.env, ...env }, t.io);
+      await until(async () => (await listed()).includes(address), 5000, `${address} to be listed`);
+      return { stdin, end: async () => (stdin.end(), expect(await serving).toBe(0)) };
+    };
+    // The name was taken, so the relay assigned the next free one.
+    const holder = await started({ WIM_NAME: "chosen" }, "/work/holder", "chosen@one");
+    const second = await started({ WIM_NAME: "chosen" }, "/work/second", "chosen-2@one");
+    await second.end();
+    expect(await listed()).toContain("chosen-2@one");
+    await holder.end();
+    // The agent renamed itself during the run.
+    const renamed = await started({ WIM_NAME: "before" }, "/work/renamed", "before@one");
+    const rpc = (o: object): boolean => renamed.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...o })}\n`);
+    rpc({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+    rpc({ method: "notifications/initialized" });
+    rpc({ id: 2, method: "tools/call", params: { name: "rename", arguments: { name: "after" } } });
+    await until(async () => (await listed()).includes("after@one"), 5000, "the new name");
+    await renamed.end();
+    expect(await listed()).toContain("after@one");
+    // One that is no name chose nothing: the folder named the session, and it ends with the run.
+    const invalid = await started({ WIM_NAME: "Not A Name" }, "/work/plain", "plain@one");
+    await invalid.end();
+    expect(await listed()).not.toContain("plain@one");
+  }, 30_000);
+
+  it("waits for a housekeeping pass under way before it asks whether a session may end, up to a limit (#393)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    /** A session whose housekeeping pass is under way, and held until `go`. */
+    const inPass = async (name: string, last: (s: MeshSession) => Promise<void>) => {
+      const s = await openSession(devices[0]!, mesh, relay, { name, ...BY_HAND });
+      let go!: () => void;
+      const held = new Promise<void>((r) => (go = r));
+      let there = false;
+      (s as unknown as { takeWatchDrops: () => Promise<void> }).takeWatchDrops = async () => ((there = true), await held, await last(s));
+      void s.tick();
+      await until(() => there, 5000, "the pass");
+      return { s, go };
+    };
+    const drop = (s: MeshSession): Promise<void> =>
+      (s as unknown as { deliver: (i: object, m: undefined) => Promise<void> }).deliver({ kind: "watch", from: "night-watch", device: "", id: "01J00000000000000000000000", at: Date.now(), rendered: "DROP" }, undefined);
+    // What the pass takes in keeps the session: a finished run's, and one another session replaces.
+    for (const [name, question] of [["run", (s: MeshSession) => s.doneWithRun()], ["given", (s: MeshSession) => s.holdsNothing()]] as const) {
+      const { s, go } = await inPass(name, drop);
+      const stopping = s.stop({ ended: () => question(s) });
+      await sleep(50);
+      go();
+      await stopping;
+      expect(s.state.ended, name).not.toBe(true);
+      expect((await s.spool.unread()).map((i) => i.rendered)).toEqual(["DROP"]);
+    }
+    // One that takes in nothing does not.
+    const empty = await inPass("empty", async () => undefined);
+    const ending = empty.s.stop({ ended: () => empty.s.doneWithRun() });
+    empty.go();
+    await ending;
+    expect(empty.s.state.ended).toBe(true);
+    // One that does not finish in time holds up no goodbye: the session goes offline, not ended.
+    const slow = await inPass("slow", async () => undefined);
+    let asked = false;
+    const stopping = slow.s.stop({ ended: async () => (asked = true) });
+    await until(async () => (await peer.listPeers()).some((p) => p.address === "slow@one" && p.status === "offline"), 2900, "the session to go offline");
+    slow.go();
+    await stopping;
+    expect([asked, slow.s.state.ended]).toEqual([false, undefined]);
+  }, 20_000);
+
+  it("ends a session that holds nothing when it is stopped during its connect, unless the relay has something for it", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const connecting = async (extra: Partial<SessionOptions>): Promise<MeshSession> => {
+      const s = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, extra));
+      s.start();
+      expect(s.link).toBeUndefined();
+      return s;
+    };
+    // The connection comes up while it looks.
+    const stopWhileUp = (s: MeshSession): Promise<void> => s.stop({ ended: async () => (await connected(s), s.holdsNothing()) });
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const given = await connecting({ name: "given" });
+    await stopWhileUp(given);
+    expect(given.state.ended).toBe(true);
+    await until(async () => !(await peer.listPeers()).some((p) => p.address === "given@one"), 5000, "no card");
+    // What it learns with the connection counts: it is asked again.
+    const learned = await connecting({ name: "learned" });
+    let asked = 0;
+    await learned.stop({ ended: async () => (await connected(learned), ++asked === 1) });
+    expect([asked, learned.state.ended]).toEqual([2, undefined]);
+    // A run's own question is asked before there is a connection: it stays.
+    const run1 = await connecting({ name: "run" });
+    await run1.stop({ ended: () => run1.doneWithRun() });
+    expect(run1.state.ended).not.toBe(true);
+    // One with a message at the relay, which is on its way when the connection is up.
+    await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" }).then((s) => s.stop());
+    await peer.send("job@one", "queued");
+    await peer.stop();
+    const late: string[] = [];
+    relay.toClient = (text) => (text.startsWith('{"t":"deliver"') ? void late.push(text) : text);
+    relay.toRelay = (text) => {
+      if (text.startsWith('{"t":"peers"')) {
+        relay.toClient = undefined;
+        for (const t of late.splice(0)) relay.inject(mesh, t);
+      }
+      return text;
+    };
+    const job = await connecting({ name: "job", sessionKey: "k" });
+    await stopWhileUp(job);
+    expect(job.state.ended).not.toBe(true);
+    // One the relay does not answer stays, too.
+    relay.toRelay = (text) => (text.startsWith('{"t":"peers"') ? undefined : text);
+    const mute = await connecting({ name: "mute" });
+    await stopWhileUp(mute);
+    expect(mute.state.ended).not.toBe(true);
+    relay.toRelay = undefined;
+    const back = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
+    cleanup.push(() => back.stop());
+    await until(async () => (await back.spool.unread()).length === 1, 5000, "the queued message");
+    // Nor does one end with a message parked until this device has the roster it names.
+    expect(await given.holdsNothing()).toBe(true);
+    const parked = await openSession(devices[0]!, mesh, relay, { name: "parked" });
+    cleanup.push(() => parked.stop());
+    expect(await parked.doneWithRun()).toBe(true);
+    await fs.mkdir(parked.files.behindDir, { recursive: true });
+    await fs.writeFile(join(parked.files.behindDir, "01J00000000000000000000000.json"), "{}");
+    expect([await parked.doneWithRun(), await parked.holdsNothing()]).toEqual([false, false]);
+  }, 20_000);
+
+  it("lets a run's session end after a send, but not in a room (#393)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const s = await openSession(devices[0]!, mesh, relay, { name: "job" });
+    cleanup.push(() => s.stop());
+    await openSession(devices[1]!, mesh, relay, { name: "peer" }).then((p) => cleanup.push(() => p.stop()));
+    await s.send("peer@two", "done");
+    // What it sent keeps a session another one replaces, not one whose run is over.
+    expect([await s.doneWithRun(), await s.holdsNothing()]).toEqual([true, false]);
+    await s.joinRoom("#ci");
+    expect(await s.doneWithRun()).toBe(false);
+  });
+
+  it("keeps a run's session for a relayed item its agent never read, though the cursor passed it (#393)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).updateConfig((c) => ({ ...c, policy: { ...c.policy, [devices[1]!.device.id]: "deliver-relayed" } }));
+    const s = await openSession(devices[0]!, mesh, relay, { name: "job", ...BY_HAND });
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => s.stop(), () => peer.stop());
+    await peer.send("job@one", "passed on", { relayed: true });
+    await until(async () => (await s.spool.unread()).length === 1, 5000, "the item");
+    // As the plugin does: the cursor passes it, and the box has it only after the next sweep.
+    await s.spool.take((await s.spool.unread())[0]!.cursor);
+    expect([(await s.spool.unread()).length, (await s.spool.relayed()).length]).toEqual([0, 0]);
+    expect(await s.doneWithRun()).toBe(false);
+    expect(await s.spool.relayed()).toHaveLength(1);
+  });
+
+  it("decides whether a run's session ends after the message being taken in, and takes in none after (#393)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const s = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
+    const read = async (of: MeshSession): Promise<string[]> => (await of.spool.unread()).map((i) => /first|second/.exec(i.rendered)![0]);
+    const inner = s as unknown as { check: (msg: unknown) => Promise<unknown>; onFrame: (f: { t: string }) => void };
+    const check = inner.check.bind(s);
+    let arrived!: () => void;
+    let go!: () => void;
+    const arriving = new Promise<void>((r) => (arrived = r));
+    const gate = new Promise<void>((r) => (go = r));
+    inner.check = async (msg) => {
+      arrived();
+      await gate;
+      return check(msg);
+    };
+    await peer.send("job@one", "first");
+    await arriving;
+    expect(await s.doneWithRun()).toBe(true);
+    const stopping = s.stop({
+      ended: async () => {
+        // The second reaches this session while it decides.
+        const onFrame = inner.onFrame.bind(s);
+        const reached = new Promise<void>((r) => (inner.onFrame = (f) => (onFrame(f), f.t === "deliver" ? r() : undefined)));
+        await peer.send("job@one", "second");
+        await reached;
+        return s.doneWithRun();
+      },
+    });
+    go();
+    await stopping;
+    expect(s.state.ended).not.toBe(true);
+    expect(await read(s)).toEqual(["first"]);
+    // The second stayed with the relay, for the session when it is back.
+    const back = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
+    cleanup.push(() => back.stop());
+    await until(async () => (await back.spool.unread()).length === 2, 5000, "both messages");
+    expect(await read(back)).toEqual(["first", "second"]);
+  });
+
+  it("does not end a run's session over a message that comes once it decided to end, or while disconnected (#393)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const s = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
+    const inner = s as unknown as { onFrame: (f: { t: string }) => void };
+    const onFrame = inner.onFrame.bind(s);
+    await s.stop({
+      ended: async () => {
+        const done = await s.doneWithRun();
+        const reached = new Promise<void>((r) => (inner.onFrame = (f) => (onFrame(f), f.t === "deliver" ? r() : undefined)));
+        // The relay took it, so its sender was told it is on its way: an end would delete it.
+        await peer.send("job@one", "late");
+        await reached;
+        expect(done).toBe(true);
+        return done;
+      },
+    });
+    expect(s.state.ended).not.toBe(true);
+    const back = await openSession(devices[0]!, mesh, relay, { name: "job", sessionKey: "k" });
+    cleanup.push(() => back.stop());
+    await until(async () => (await back.spool.unread()).length === 1, 5000, "the late message");
+    // Nor when the connection goes while what was taken in is still being written.
+    const late = await openSession(devices[0]!, mesh, relay, { name: "late" });
+    const busy = late as unknown as { inbound: Promise<void>; deaf: boolean };
+    let written!: () => void;
+    busy.inbound = new Promise((r) => (written = r));
+    const stopping = late.stop({ ended: async () => true });
+    await until(async () => busy.deaf, 5000, "the stop to wait");
+    const link = late.link;
+    relay.dropAll();
+    await until(async () => late.link !== link, 5000, "the drop");
+    written();
+    await stopping;
+    expect(late.state.ended).not.toBe(true);
+    const gone = await openSession(devices[0]!, mesh, relay, { name: "gone" });
+    cleanup.push(() => gone.stop());
+    expect(await gone.doneWithRun()).toBe(true);
+    // Nor when it cannot be told whether anything waits: the stop goes on.
+    let unsure!: MeshSession;
+    for (const [name, ended] of [
+      ["unsure", () => Promise.reject(new Error("disk"))],
+      ["thrown", () => { throw new Error("disk"); }],
+      // Nor when the connection it was told on is gone.
+      ["cut", async () => (relay.dropAll(), await until(async () => unsure.link?.isOpen !== true, 5000, "the drop"), true)],
+      // Or closed, and not yet cleared away.
+      ["closing", async () => (((unsure.link as unknown as { isClosed: boolean }).isClosed = true), true)],
+    ] as Array<[string, () => Promise<boolean>]>) {
+      unsure = await openSession(devices[0]!, mesh, relay, { name });
+      await unsure.stop({ ended });
+      expect(unsure.state.ended, name).not.toBe(true);
+    }
+    relay.down = true;
+    relay.dropAll();
+    await until(async () => gone.link?.isOpen !== true, 5000, "the connection to go");
+    expect(await gone.doneWithRun()).toBe(false);
+  }, 20_000);
 
   it("takes the agent kind from --kind over WIM_KIND, and refuses a kind that is not a name", async () => {
     const { a, relay } = await twoHomes();

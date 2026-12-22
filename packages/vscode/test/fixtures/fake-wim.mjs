@@ -308,7 +308,12 @@ function handle(line) {
       if (target === undefined) return fail(id, "not_found", `no running session on this device has the address ${args.session}`);
       if (target.status === "busy") return fail(id, "busy", `${args.session} is in a turn`);
       target.status = "busy";
-      return respond(id, { session: args.session });
+      return respond(id, { session: args.session, token: `turn-${args.session}` });
+    }
+    case "mesh-turn-release": {
+      const marked = sessions.find((s) => `turn-${s.address}` === args.token && s.status === "busy");
+      if (marked !== undefined) marked.status = "idle";
+      return respond(id, { released: marked !== undefined });
     }
     default:
       return fail(id, "input", `unknown op ${op}`);

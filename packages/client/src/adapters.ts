@@ -64,11 +64,13 @@ export function botIO(s: MeshSession): BotIO {
  */
 export function workerIO(s: MeshSession, trusted: (device: string) => Promise<boolean>): WorkerIO {
   const joined = new Set<string>();
+  const trustedNow = (device: string): Promise<boolean> => trusted(device).catch(() => false);
   return {
+    trusted: trustedNow,
     onItem(cb: (item: WorkerItem) => void): void {
       onInbound(s, (m) => {
         void (async () => {
-          const ok = m.device === undefined ? false : await trusted(m.device).catch(() => false);
+          const ok = m.device === undefined ? false : await trustedNow(m.device);
           cb({
             kind: m.kind,
             id: m.id,
@@ -78,12 +80,18 @@ export function workerIO(s: MeshSession, trusted: (device: string) => Promise<bo
             relayed: m.relayed === true,
             ...(m.derived === true ? { derived: true } : {}),
             trusted: ok,
+            ...(m.direct === true ? { direct: true } : {}),
             ...(m.deadline === undefined ? {} : { deadline: m.deadline }),
             // The signed frame, for a runner that verifies the sender itself (contract v2).
             ...(m.frame === undefined ? {} : { frame: m.frame }),
           });
         })();
       });
+    },
+    // The runner is the agent here: a job starting is its text put in front of one. A task that is
+    // refused or waits stays at `delivered`, and a room item gets no `read`, as for any session.
+    started(item: WorkerItem): void {
+      if (item.direct === true) s.readByAgent([item.id]);
     },
     async send(to, text, opts): Promise<void> {
       requireDelivered(await s.send(to, text, { relayed: true, kind: opts.kind, reply_to: opts.reply_to, ...(opts.status === undefined ? {} : { status: opts.status }) }), to);

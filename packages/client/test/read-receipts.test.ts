@@ -295,9 +295,67 @@ describe("read receipts", () => {
     expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
   });
 
-  it("with read_receipts false in mesh.json, no read is sent and the plugin is given no read directory", async () => {
+  /** A world where the reader's device lets the sender's relayed text through. */
+  async function relayedWorld(opts: { optOut?: boolean } = {}) {
+    const w = await world(opts);
+    const [one, two] = w.devices as [TestDevice, TestDevice];
+    await new MeshFiles(two.home.meshDir(w.mesh), FS).updateConfig((c) => ({ ...c, policy: { ...c.policy, [one.device.id]: "deliver-relayed" } }));
+    return w;
+  }
+  /** What the plugin does with a relayed item it appended to a running turn. */
+  const mark = (reader: { link: Record<string, unknown> }, id: string) => fs.writeFile(join(reader.link["read"] as string, `${id}.read`), "");
+  const passed = async (s: MeshSession, cursor: number) => fs.writeFile(join(s.files.dir, "spool", "cursor"), itemName(cursor));
+
+  it("a relayed item the plugin showed the agent is not returned by inbox again (#375)", async () => {
+    const { sender, reader } = await relayedWorld();
+    const shown = await sender.send("reader@two", "a worker's answer", { relayed: true });
+    const kept = await sender.send("reader@two", "left in the pane", { relayed: true });
+    await until(async () => (await reader.s.spool.unread()).length === 2, undefined, "both items");
+    await mark(reader, shown.id);
+    await passed(reader.s, Math.max(...(await reader.s.spool.unread()).map((i) => i.cursor)));
+    await pass(reader.s);
+    const inbox = text(await reader.call("inbox"));
+    expect(inbox).toContain("left in the pane");
+    expect(inbox).not.toContain("a worker's answer");
+    await until(async () => (await statuses(sender, shown.id)).includes("read"), undefined, "the read receipt");
+    expect(await statuses(sender, kept.id)).toContain("delivered");
+  });
+
+  it("a relayed item marked only after a pass kept it for inbox is taken out again (#375)", async () => {
+    const { sender, reader } = await relayedWorld();
+    const sent = await sender.send("reader@two", "a worker's answer", { relayed: true });
+    await unread(reader.s);
+    const [item] = await reader.s.spool.unread();
+    await passed(reader.s, item!.cursor);
+    await pass(reader.s);
+    expect((await reader.s.spool.relayed()).map((i) => i.id)).toEqual([sent.id]);
+    // The box cannot give it up at the first try (Windows, a file in use): the next pass does.
+    const spool = reader.s.spool as unknown as { dismissRelayed: (ids?: readonly string[]) => Promise<{ removed: number; left: string[] }> };
+    const real = spool.dismissRelayed.bind(spool);
+    spool.dismissRelayed = async (ids) => ((spool.dismissRelayed = real), { removed: 0, left: [...ids!] });
+    await mark(reader, sent.id);
+    await pass(reader.s);
+    expect(await reader.s.spool.relayed()).toHaveLength(1);
+    await pass(reader.s);
+    expect(await reader.s.spool.relayed()).toEqual([]);
+    expect(text(await reader.call("inbox"))).toBe("No unread items for reader@two.");
+  });
+
+  it("with read_receipts false, what the plugin showed is still not returned again, and no read is sent (#375)", async () => {
+    const { relay, sender, reader } = await relayedWorld({ optOut: true });
+    const sent = await sender.send("reader@two", "a worker's answer", { relayed: true });
+    await unread(reader.s);
+    await mark(reader, sent.id);
+    await passed(reader.s, (await reader.s.spool.unread())[0]!.cursor);
+    await pass(reader.s);
+    expect(text(await reader.call("inbox"))).toBe("No unread items for reader@two.");
+    await until(async () => (await statuses(sender, sent.id)).length > 0, undefined, "the delivered receipt");
+    await pass(reader.s);
+    expect(readFrames(relay)).toHaveLength(0);
+  });
+
+  it("with read_receipts false in mesh.json, no read is sent", async () => {
     const { relay, sender, reader } = await world({ optOut: true });
-    expect(reader.link["read"]).toBeUndefined();
     const sent = await sender.send("reader@two", "not told");
     await unread(reader.s);
     expect(text(await reader.call("inbox"))).toContain("not told");

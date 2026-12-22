@@ -99754,7 +99754,7 @@ function ciAtFresh(at, now) {
 // ../a2a/src/inbound.ts
 var MAX_REQUEST_BYTES = 1024 * 1024;
 var MAX_TASK_TEXT_BYTES = LIMITS.textBytes;
-var GATEWAY_VERSION = "2.1.0";
+var GATEWAY_VERSION = "2.2.0";
 var EARLY_RESULTS = 64;
 var WimMetadata = external_exports.looseObject({
   to: external_exports.string().optional(),
@@ -105152,6 +105152,7 @@ async function openNoFollow(path2, flags) {
 var durability = { flush: true };
 var fsOps = {
   rename: (from, to) => fs.rename(from, to),
+  openWritten: (path2) => fs.open(path2, "r+"),
   link: (existing, path2) => fs.link(existing, path2),
   copyNew: (from, to) => fs.copyFile(from, to, constants2.COPYFILE_EXCL),
   lstat: (path2) => fs.lstat(path2, { bigint: true }),
@@ -105188,7 +105189,7 @@ async function inDir(path2, create2) {
   await ensureDir(dirname5(path2));
   return create2();
 }
-async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384) {
+async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384, placing) {
   const tmp = `${path2}.${env4.pid}.${b64u.encode(randomBytes2(6))}.tmp`;
   const handle = await inDir(path2, () => fs.open(tmp, "wx", mode));
   try {
@@ -105198,10 +105199,35 @@ async function writeAtomic2(path2, data, env4 = realFsEnv, mode = 384) {
     await handle.close();
   }
   try {
+    await placing?.(tmp);
     await whileBusy(() => fsOps.rename(tmp, path2), env4.platform);
   } catch (error64) {
     await fs.rm(tmp, { force: true });
     throw error64;
+  }
+}
+var idOf = (st) => `${st.ino}-${st.mtimeNs}`;
+async function writeId(path2) {
+  try {
+    return idOf(await fs.stat(path2, { bigint: true }));
+  } catch (error64) {
+    if (code(error64) === "ENOENT") return void 0;
+    throw error64;
+  }
+}
+async function overwrite(path2, id3, data, env4) {
+  const handle = await whileBusy(() => fsOps.openWritten(path2), env4.platform).catch((error64) => {
+    if (code(error64) !== "ENOENT") throw error64;
+  });
+  if (handle === void 0) return false;
+  try {
+    const st = await handle.stat({ bigint: true });
+    if (idOf(st) !== id3) return false;
+    await handle.writeFile(data);
+    if (durability.flush) await handle.sync();
+    return (await fs.stat(path2, { bigint: true }).catch(() => void 0))?.ino === st.ino;
+  } finally {
+    await handle.close();
   }
 }
 async function writeNew(path2, data, env4 = realFsEnv, mode = 384) {
@@ -109148,7 +109174,7 @@ var Connection = class {
       this.fatal = new WireError(message4, "fatal", said4 === void 0 || this.refusal !== void 0 ? void 0 : { what: fatal, said: said4 });
       for (const w of this.readyWaiters.splice(0)) w.reject(this.fatal);
       this.o.log(`wim: not reconnecting: ${message4}`);
-      this.o.onFatal(message4);
+      this.o.onFatal(message4, code2);
       return;
     }
     const delay4 = this.attempt === 0 ? 0 : this.backoff(this.attempt - 1);
@@ -109294,6 +109320,14 @@ var ANSWER_KEEP_MS = 5 * 6e4;
 var GROUP = (to) => to.some((a5) => a5 === "*" || isRoom(a5));
 var PAUSE_TELL_MS = 10 * 6e4;
 var ignore = () => void 0;
+var CAUGHT_UP_MS = 2e3;
+var caughtUp = async (link3) => await link3.request({ t: "peers" }, (f7) => f7.t === "peers", CAUGHT_UP_MS).catch(ignore) !== void 0;
+var PASS_WAIT_MS = 2e3;
+var overWithin = (work, ms) => {
+  let timer;
+  const late = new Promise((resolve7) => timer = setTimeout(() => resolve7(false), ms));
+  return Promise.race([work.then(() => true), late]).finally(() => clearTimeout(timer));
+};
 var REDACTED_TEXT = "(this session keeps no message text on disk)";
 var REDACTED_FILE = "(not saved: this session keeps no message content on disk)";
 var BREAKER_REFUSED = "busy: too many messages from your device for now, so they are refused, not kept; resend later";
@@ -109369,7 +109403,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   answerMs;
   conn;
   inbound = Promise.resolve();
-  /** The connection on which a delivered frame waits for the signer; nothing more is acked on it. */
+  /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
   heldLink;
   /** Whether this session said it must be restarted to use the signer (inboundFailed). */
   toldRestart = false;
@@ -109428,10 +109462,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** Sender devices already told about once: a message dropped for its v0.1 box. */
   legacyTold = /* @__PURE__ */ new Set();
   stopped = false;
+  /** Whether deliveries are left with the relay: the session is deciding whether it ends (stop). */
+  deaf = false;
   derivedUntil = 0;
   sweeping = Promise.resolve();
-  /** Relayed items an agent read through `inbox`, so they are not kept for later. */
+  /** Relayed items and quiet notices an agent read, through `inbox` or in a turn, so they are not kept for later. */
   readRelayed = /* @__PURE__ */ new Set();
+  /** The ones the plugin showed the agent that may still be in the box: removed at the next sweep that can. */
+  shownRelayed = [];
   /** The link whose relay listed `read` in its `ready` (SPEC section 8): read receipts go only there. */
   readLink;
   /** The link whose relay listed `blobSize`: an upload says its whole size only there. */
@@ -109521,6 +109559,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   strandedNoticing = Promise.resolve();
   /** Whether this session was taken over by the same-project rule; its inherited leases are told once (checkLeases). */
   projectTaken = false;
+  /** Whether this process made the session, rather than taking an earlier one back. */
+  made = false;
   /** The lease check of the last `ready` (checkLeases), which `stop` waits for. */
   leaseChecking = Promise.resolve();
   /**
@@ -109535,6 +109575,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * card before it and closed the link under it, and the device's prekey never reached the relay.
    */
   readying = Promise.resolve();
+  /** Set by `deleteMesh` (admin.ts) from its request on: the relay's `deleted` close is then expected. */
+  deletingMesh = false;
   /** The relay's clock minus this one, from the last `hello` (lease `until` is the relay's time). */
   relayOffset = 0;
   constructor(o3, files, state2) {
@@ -109589,6 +109631,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     }
     const project = state2 === void 0 ? await _MeshSession.sameProject(o3) : void 0;
     state2 ??= project?.state;
+    const made = state2 === void 0;
     state2 ??= newSessionState(o3.name, o3.kind);
     if (o3.cwd !== void 0) state2 = { ...state2, cwd: o3.cwd };
     const files = new SessionFiles(o3.mesh, state2.sid, o3.env);
@@ -109600,6 +109643,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (o3.sessionKey !== void 0) await keys.remember(o3.sessionKey, state2.sid, state2.resume);
     const session = new _MeshSession(o3, files, state2);
     session.takenOver = claimed !== void 0;
+    session.made = made;
     session.projectTaken = project?.state !== void 0 && project.renamedFrom === void 0;
     session.resumedFrom = project?.renamedFrom;
     session.stranded = project?.stranded ?? [];
@@ -109739,9 +109783,28 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * for good when another takes over its process (the `rename` tool's claim, the `hello` op).
    */
   async holdsNothing() {
-    const st = this.state;
-    if (st.seq > 0 || st.rooms.length > 0 || this.heldLeases().length > 0) return false;
-    const unread = (await this.spool.unread()).filter((i6) => i6.kind !== "notice");
+    return this.state.seq === 0 && await this.nothingWaits();
+  }
+  /**
+   * Whether this session may end for good with the print-mode run it was opened for: this process
+   * made it (it took none over), and nothing waits in it. What it sent does not keep it, as it does
+   * in `holdsNothing`: any later message to it, an answer too, is refused as `ended`, or goes to the
+   * session that has its name by then on this device, which sees an answer it did not ask for marked
+   * as unsolicited. A later run that resumes the conversation (`claude --resume`) gets a new session.
+   * Not while disconnected: the relay would not hear of the end, and would go on queueing for it.
+   */
+  async doneWithRun() {
+    return this.made && this.link?.isOpen === true && !this.leftWithRelay() && await this.nothingWaits();
+  }
+  /** Whether the relay sent something on this connection that is not acked: an end would delete it there. */
+  leftWithRelay() {
+    return this.heldLink !== void 0 && this.heldLink === this.link;
+  }
+  async nothingWaits() {
+    if (this.state.rooms.length > 0 || this.heldLeases().length > 0) return false;
+    if ((await listDir(this.files.behindDir)).length + (await this.ciParked.list()).length > 0) return false;
+    await this.sweep();
+    const unread = [...await this.spool.unread(), ...await this.spool.relayed()].filter((i6) => i6.kind !== "notice");
     return unread.length + (await this.held.list()).length === 0;
   }
   async load() {
@@ -109808,7 +109871,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
       ),
       onReady: (ready, link3, hello) => this.readying = this.onReady(ready, link3, hello.at),
       onFrame: (f7) => this.onFrame(f7),
-      onFatal: (reason) => {
+      onFatal: (reason, code2) => {
+        if (this.deletingMesh && code2 === CLOSE.deleted) return;
         this.log(`wim: ${reason}`);
         this.emit("fatal", reason);
       },
@@ -109852,26 +109916,53 @@ var MeshSession = class _MeshSession extends EventEmitter {
   ready(timeoutMs = 15e3) {
     return this.conn.ready(timeoutMs);
   }
-  /** Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed). */
+  /**
+   * Stops the session. `ended` tells the relay it is gone for good (its name and queue are freed).
+   * Given as a question (`doneWithRun`), it is asked once a housekeeping pass under way is over and
+   * every message taken in is written, and none is taken in after. One that comes then keeps the
+   * session, and the relay keeps it for that. So does a pass that is not over in time.
+   */
   async stop(opts = {}) {
     if (this.stopped) return;
     this.stopped = true;
-    await this.readying.catch(ignore);
-    await this.claimNoticing;
-    await this.strandedNoticing;
-    await this.leaseChecking;
-    await this.carding;
+    await this.readied();
     clearInterval(this.ticker);
     clearTimeout(this.retryTimer);
-    this.conn?.stop({ ended: opts.ended === true });
+    let ended3 = opts.ended === true;
+    if (typeof opts.ended === "function") {
+      const question = opts.ended;
+      const ask3 = () => Promise.resolve().then(question).catch(() => false);
+      const link3 = this.link;
+      const passed2 = await overWithin(this.ticked, PASS_WAIT_MS);
+      this.deaf = true;
+      await this.inbound;
+      ended3 = passed2 && await ask3();
+      await this.readied();
+      const now = this.link;
+      if (ended3 && link3 === void 0 && now !== void 0) ended3 = await caughtUp(now) && await ask3();
+      ended3 = ended3 && this.link === (link3 ?? now) && this.link?.isOpen !== false && !this.leftWithRelay();
+    }
+    this.conn?.stop({ ended: ended3 });
     await this.ticked;
     await this.beaten;
     await this.inbound;
     await this.learning;
     await this.savePauses();
-    if (opts.ended === true) this.state = { ...this.state, ended: true };
+    if (ended3) this.state = { ...this.state, ended: true };
     await this.persist();
     await this.files.release();
+  }
+  /**
+   * Waits for a `ready` under way, and for what it starts: the card, the lease check, and a claim or
+   * stranded notice, written before the connection goes. One that fails has nothing for them to
+   * wait on (the connection logs it).
+   */
+  async readied() {
+    await this.readying.catch(ignore);
+    await this.claimNoticing;
+    await this.strandedNoticing;
+    await this.leaseChecking;
+    await this.carding;
   }
   async save(change) {
     this.state = { ...this.state, ...change, spool: Math.max(this.state.spool, this.spool.highest) };
@@ -110022,6 +110113,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.o.notifier?.notify("worldinmotion: the mesh roster forked; check the mesh");
   }
   onFrame(f7) {
+    if (this.deaf && "cursor" in f7) {
+      this.heldLink = this.link;
+      return;
+    }
     switch (f7.t) {
       case "deliver": {
         const via = this.link;
@@ -110250,15 +110345,18 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.flushReads();
   }
   /**
-   * The plugin marks every item it hands into a turn; only a direct one this session holds (its
-   * `delivered` sent, or its file still in the spool, whether or not the cursor has passed it) is
-   * kept, so a stream of room or `*` items, or marks for ids it never had, cannot push a direct
-   * one out of the bounded wait.
+   * The plugin marks every item it hands into a turn. A relayed or quiet one this session holds, in
+   * the spool or already in the box, is read: `inbox` does not return it again (#375). A direct one
+   * (its `delivered` sent, or its file still in the spool, whether or not the cursor has passed it)
+   * gets a read receipt. Marks for anything else are dropped, so a stream of room or `*` items, or
+   * marks for ids it never had, cannot push a direct one out of the bounded wait.
    */
-  async directOnly(ids) {
-    const unknown2 = ids.filter((id3) => !this.readable.has(id3));
-    const spooled = unknown2.length === 0 ? /* @__PURE__ */ new Set() : new Set((await this.spool.onDisk()).filter((i6) => i6.direct === true).map((i6) => i6.id));
-    return ids.filter((id3) => this.readable.has(id3) || spooled.has(id3));
+  async noteShown(ids) {
+    const spooled = await this.spool.onDisk();
+    const shown3 = [...spooled, ...await this.spool.relayed()].filter((i6) => keptInBox(i6) && ids.includes(i6.id)).map((i6) => i6.id);
+    for (const id3 of shown3) this.readRelayed.add(id3);
+    this.shownRelayed = [...this.shownRelayed, ...shown3];
+    this.readByAgent(ids.filter((id3) => this.readable.has(id3) || spooled.some((i6) => i6.id === id3 && i6.direct === true)));
   }
   /**
    * Sends `read` for each item that is both wanted and readable, on a link whose relay lists the
@@ -111030,12 +111128,13 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** One sweep at a time: two at once could both copy a relayed item to its box, one after a dismiss. */
   sweep() {
     const run2 = this.sweeping.then(async () => {
+      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m5) => m5.id);
+      if (reads.length > 0) await this.noteShown(reads);
       for (const item of await this.spool.sweep(this.readRelayed)) {
         if (item.kind === "notice" || item.device === "") continue;
         if (this.receipt(item.id, "delivered") && item.direct === true) remember(this.readable, item.id);
       }
-      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m5) => m5.id);
-      if (reads.length > 0) this.readByAgent(await this.directOnly(reads));
+      if (this.shownRelayed.length > 0) this.shownRelayed = (await this.spool.dismissRelayed(this.shownRelayed)).left;
       this.flushReads();
     });
     this.sweeping = run2.catch(() => void 0);
@@ -112451,11 +112550,13 @@ function botIO(s3) {
 }
 function workerIO(s3, trusted2) {
   const joined = /* @__PURE__ */ new Set();
+  const trustedNow = (device) => trusted2(device).catch(() => false);
   return {
+    trusted: trustedNow,
     onItem(cb) {
       onInbound(s3, (m5) => {
         void (async () => {
-          const ok3 = m5.device === void 0 ? false : await trusted2(m5.device).catch(() => false);
+          const ok3 = m5.device === void 0 ? false : await trustedNow(m5.device);
           cb({
             kind: m5.kind,
             id: m5.id,
@@ -112465,12 +112566,18 @@ function workerIO(s3, trusted2) {
             relayed: m5.relayed === true,
             ...m5.derived === true ? { derived: true } : {},
             trusted: ok3,
+            ...m5.direct === true ? { direct: true } : {},
             ...m5.deadline === void 0 ? {} : { deadline: m5.deadline },
             // The signed frame, for a runner that verifies the sender itself (contract v2).
             ...m5.frame === void 0 ? {} : { frame: m5.frame }
           });
         })();
       });
+    },
+    // The runner is the agent here: a job starting is its text put in front of one. A task that is
+    // refused or waits stays at `delivered`, and a room item gets no `read`, as for any session.
+    started(item) {
+      if (item.direct === true) s3.readByAgent([item.id]);
     },
     async send(to, text2, opts) {
       requireDelivered(await s3.send(to, text2, { relayed: true, kind: opts.kind, reply_to: opts.reply_to, ...opts.status === void 0 ? {} : { status: opts.status } }), to);
@@ -124652,10 +124759,10 @@ var Files2 = class extends ClientSDK {
     return unwrapAsAPIPromise(environmentsFilesList(this, environment2, path2, params === null || params === void 0 ? void 0 : params.api_version, params === null || params === void 0 ? void 0 : params.page_size, params === null || params === void 0 ? void 0 : params.page_token, params === null || params === void 0 ? void 0 : params.recursive, options));
   }
 };
-function environmentsInternalStartUpload(client, environment2, path2, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract2, overwrite, options) {
-  return new APIPromise($do$o(client, environment2, path2, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract2, overwrite, options));
+function environmentsInternalStartUpload(client, environment2, path2, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract2, overwrite2, options) {
+  return new APIPromise($do$o(client, environment2, path2, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract2, overwrite2, options));
 }
-async function $do$o(client, environment2, path2, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract2, overwrite, options) {
+async function $do$o(client, environment2, path2, x_goog_upload_command, x_goog_upload_header_content_length, x_goog_upload_header_content_type, x_goog_upload_protocol, api_version, extract2, overwrite2, options) {
   var _a5, _b, _c5;
   const input2 = {
     environment: environment2,
@@ -124666,7 +124773,7 @@ async function $do$o(client, environment2, path2, x_goog_upload_command, x_goog_
     "X-Goog-Upload-Protocol": x_goog_upload_protocol,
     api_version,
     extract: extract2,
-    overwrite
+    overwrite: overwrite2
   };
   const payload2 = input2;
   const body2 = null;
@@ -142230,8 +142337,18 @@ async function deleteMesh(session) {
   if (me?.role !== "admin") throw new ClientError("only an admin device can delete the mesh", "not_admin");
   const mesh = session.config.mesh;
   const link3 = await session.ready();
-  const answer = await link3.request({ t: "mesh.delete", mesh }, (f7) => f7.t === "mesh.deleted" && f7.mesh === mesh || errorFor("mesh.delete")(f7), 15e3);
-  if (answer.t !== "error") return;
+  session.deletingMesh = true;
+  let answer;
+  try {
+    answer = await link3.request({ t: "mesh.delete", mesh }, (f7) => f7.t === "mesh.deleted" && f7.mesh === mesh || errorFor("mesh.delete")(f7), 15e3);
+  } catch (error64) {
+    if (link3.isOpen || (await link3.closed).code !== CLOSE.deleted) {
+      session.deletingMesh = false;
+      throw error64;
+    }
+  }
+  if (answer?.t !== "error") return;
+  session.deletingMesh = false;
   if (answer.code === "unknown_type" || answer.code === "unsupported") {
     throw new ClientError("this relay cannot delete meshes (it runs a version older than wim 0.1.9, or its host does not support it); nothing was deleted. An unused mesh is removed after the time the relay publishes (`wim status` shows it)", "unsupported");
   }
@@ -142416,7 +142533,7 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
 // src/events.ts
 import { constants as constants3, promises as fs11 } from "node:fs";
 import { createInterface } from "node:readline";
-import { isAbsolute as isAbsolute5, join as join22 } from "node:path";
+import { isAbsolute as isAbsolute5, join as join23 } from "node:path";
 
 // src/cisend.ts
 var GITLAB_TOKEN_VAR = "WIM_CI_ID_TOKEN";
@@ -143065,6 +143182,101 @@ function setFields(item, rules) {
   };
 }
 
+// src/wake.ts
+import { join as join22 } from "node:path";
+var ANNOUNCED_FILE = "hook-announced.json";
+var ANNOUNCED_TTL_MS = 7 * 24 * 3600 * 1e3;
+var ANNOUNCED_MAX = 64;
+var MARK_MAX = 999999999999999;
+function wakeKind(i6, config2, paused) {
+  if (!Number.isSafeInteger(i6.cursor) || i6.relayed === true || i6.forPerson === true || i6.quiet === true) return void 0;
+  if (i6.kind === "watch") return "message";
+  const device = i6.kind === "notice" ? i6.watched : ["msg", "task", "result", "file"].includes(i6.kind) ? i6.device : void 0;
+  if (typeof device !== "string" || device === "" || !isTrusted(config2, device) || paused.has(device)) return void 0;
+  return i6.kind === "notice" ? "notice" : "message";
+}
+var plural4 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
+function waitingLine(messages, notices = 0) {
+  const m5 = plural4(messages, "message from another AI session", "messages from other AI sessions");
+  const n3 = plural4(notices, "notice this session asked for", "notices this session asked for");
+  const what = notices === 0 ? m5 : messages === 0 ? n3 : `${m5} and ${n3}`;
+  return `${what} ${messages + notices === 1 ? "is" : "are"} waiting in worldinmotion.`;
+}
+function wakeText(messages, notices = 0) {
+  return `${waitingLine(messages, notices)} Call the worldinmotion inbox tool to read ${messages + notices === 1 ? "it" : "them"}.`;
+}
+async function waitingIn(mesh, files, env4, now) {
+  const config2 = await mesh.loadConfig();
+  const paused = new Set((await readPauses(files.breakerPath, now)).map((p4) => p4.peer));
+  const items = (await new Spool(files.spoolDir, env4, 0).unread()).map((i6) => ({ cursor: i6.cursor, kind: wakeKind(i6, config2, paused) })).filter((i6) => i6.kind !== void 0);
+  if (items.length === 0) return void 0;
+  const notices = items.filter((i6) => i6.kind === "notice").length;
+  return { messages: items.length - notices, notices, newest: Math.max(...items.map((i6) => i6.cursor)) };
+}
+var NOTHING_NEW = "nothing new since the last announcement";
+var entryId = (sessionKey) => b64u.encode(sha2562(utf8(sessionKey))).slice(0, 22);
+async function announcedEntries(path2) {
+  const raw = await readJson(path2).catch(() => void 0);
+  return raw?.v === 1 && typeof raw.sessions === "object" && raw.sessions !== null ? raw.sessions : void 0;
+}
+async function announce(files, sessionKey, newest, now, env4, turnEnded) {
+  const path2 = join22(files.dir, ANNOUNCED_FILE);
+  const id3 = entryId(sessionKey);
+  return withLock(`${path2}.lock`, async () => {
+    const kept = {};
+    const rows = Object.entries(await announcedEntries(path2) ?? {});
+    for (const [k5, e6] of rows) if (Number.isSafeInteger(e6?.cursor) && Number.isSafeInteger(e6?.at) && now - e6.at < ANNOUNCED_TTL_MS) kept[k5] = { cursor: e6.cursor, at: e6.at };
+    if (newest <= (kept[id3]?.cursor ?? 0)) return NOTHING_NEW;
+    const mark = await markMeshTurn(files, env4).catch((error64) => `cannot mark the turn a mesh turn: ${error64.message}`);
+    if (typeof mark === "string") return mark;
+    kept[id3] = { cursor: newest, at: now };
+    const newestFirst = Object.entries(kept).sort((a5, b6) => b6[1].at - a5[1].at).slice(0, ANNOUNCED_MAX);
+    return writeJson(path2, { v: 1, sessions: Object.fromEntries(newestFirst) }, env4).then(
+      () => mark,
+      async (error64) => {
+        await (turnEnded ? markIdle(files, now, env4) : releaseMark(files, mark, now, env4));
+        return `cannot record the wake: ${error64.message}`;
+      }
+    );
+  }, env4, 2e3);
+}
+async function announced(files, sessionKey) {
+  const e6 = (await announcedEntries(join22(files.dir, ANNOUNCED_FILE)))?.[entryId(sessionKey)];
+  return Number.isSafeInteger(e6?.cursor) && Number.isSafeInteger(e6?.at) ? { cursor: e6.cursor, at: e6.at } : void 0;
+}
+async function withdraw(files, sessionKey, newest, before, env4) {
+  const path2 = join22(files.dir, ANNOUNCED_FILE);
+  const id3 = entryId(sessionKey);
+  await withLock(`${path2}.lock`, async () => {
+    const sessions = await announcedEntries(path2);
+    if (sessions?.[id3]?.cursor !== newest) return;
+    const { [id3]: _taken, ...rest } = sessions;
+    await writeJson(path2, { v: 1, sessions: before === void 0 ? rest : { ...rest, [id3]: before } }, env4);
+  }, env4, 2e3);
+}
+async function markIdle(files, now, env4) {
+  const before = IDLE_MARK.exec((await readText(files.presencePath).catch(() => void 0))?.trim() ?? "");
+  const prev = before === null ? -1 : Number(before[1]);
+  const mark = prev >= now && prev < MARK_MAX ? prev + 1 : now;
+  await writeAtomic2(files.presencePath, `idle ${mark}`, env4);
+}
+async function markMeshTurn(files, env4) {
+  const mark = { id: "", before: "idle" };
+  await writeAtomic2(files.presencePath, "busy-mesh", env4, 384, async (tmp) => {
+    mark.id = await writeId(tmp);
+    const now = (await readText(files.presencePath).catch(() => void 0))?.trim() ?? "";
+    if (IDLE_MARK.test(now)) mark.before = now;
+    else if (now.startsWith("busy")) mark.before = void 0;
+  });
+  return mark;
+}
+async function keepMeshTurn(files, env4) {
+  await markMeshTurn(files, env4).catch(() => fsOps.utimes(files.presencePath, /* @__PURE__ */ new Date())).catch(() => void 0);
+}
+async function releaseMark(files, mark, now, env4) {
+  return overwrite(files.presencePath, mark.id, (mark.before ?? `idle ${now}`).padEnd("busy-mesh".length), env4);
+}
+
 // src/forgotten.ts
 function isForgottenEntry(x2) {
   const e6 = x2;
@@ -143194,6 +143406,7 @@ var READ_FLAGS = constants3.O_RDONLY | noFollow(constants3);
 var openHistory = (path2) => openNoFollow(path2, READ_FLAGS);
 var CI_PREVIEWS_MAX = 16;
 var CI_PREVIEW_TTL_MS = 10 * 6e4;
+var TURN_MARKS_MAX = 16;
 function ciDigest(rule, lines) {
   return b64u.encode(sha2562(canonBytes({ rule, lines })));
 }
@@ -143236,7 +143449,9 @@ var Args = {
   "forget-device": external_exports.object({ device: external_exports.string().min(1).max(200) }),
   unforget: external_exports.object({ address: external_exports.string().min(1).max(200).optional(), device: external_exports.string().min(1).max(200).optional() }),
   // A UI that is about to start a turn in a local session for what arrived marks it a mesh turn first.
-  "mesh-turn": external_exports.object({ session: external_exports.string().min(1).max(200) })
+  "mesh-turn": external_exports.object({ session: external_exports.string().min(1).max(200) }),
+  // And takes that mark back when the turn could not be started.
+  "mesh-turn-release": external_exports.object({ token: external_exports.string().min(1).max(64) })
 };
 var RequestError = class extends Error {
   code;
@@ -143364,6 +143579,7 @@ async function runEvents(d6) {
     return ask3(() => decisionsFor((chunk) => decide2({ mesh: s3.config.mesh, verdict, ids: chunk, code: shown3, ...peer === void 0 ? {} : { peer } }, stopping.signal), ids));
   }
   const previews = /* @__PURE__ */ new Map();
+  const turnMarks = /* @__PURE__ */ new Map();
   function ciSigner(ask3) {
     if (d6.device.keyring.kind !== "signer") return void 0;
     const change = d6.ciChange;
@@ -143531,7 +143747,7 @@ async function runEvents(d6) {
   async function drainRotated(files, was, sid) {
     for (const name of await fs11.readdir(files.dir)) {
       if (!/^history-[0-9A-Z]{26}\.jsonl$/.test(name)) continue;
-      const handle2 = await openHistory(join22(files.dir, name));
+      const handle2 = await openHistory(join23(files.dir, name));
       if (handle2 === void 0) continue;
       try {
         const st = await handle2.stat({ bigint: true });
@@ -143765,8 +143981,20 @@ async function runEvents(d6) {
           const now = (await readText(files.presencePath).catch(() => void 0))?.trim();
           if (now === "busy" || now === "busy-mesh") throw new RequestError("busy", `${sanitizeForDisplay(session)} is in a turn`);
         }
-        for (const files of found2) await writeAtomic2(files.presencePath, "busy-mesh", d6.env);
-        return { session };
+        const marks = [];
+        for (const files of found2) marks.push({ files, mark: await markMeshTurn(files, d6.env) });
+        const token = ulid3();
+        turnMarks.set(token, marks);
+        if (turnMarks.size > TURN_MARKS_MAX) turnMarks.delete(turnMarks.keys().next().value);
+        return { session, token };
+      }
+      case "mesh-turn-release": {
+        const { token } = a5;
+        const marks = turnMarks.get(token) ?? [];
+        turnMarks.delete(token);
+        let released = false;
+        for (const { files, mark } of marks) if (await releaseMark(files, mark, d6.now(), d6.env)) released = true;
+        return { released };
       }
       case "admit": {
         personOnly2(d6.agent, "admitting a device");
@@ -145865,7 +146093,7 @@ function parseChain(raw) {
   const ok3 = raw.every((a5) => typeof a5 === "object" && a5 !== null && Number.isSafeInteger(a5.pid) && a5.pid > 0 && typeof a5.start === "string" && a5.start.length <= 64);
   return ok3 ? raw.map((a5) => ({ pid: a5.pid, start: a5.start })) : void 0;
 }
-var AGENT_PROGRAMS = ["claude", "codex", "cursor-agent", "gemini", "aider", "opencode", "antigravity"];
+var AGENT_PROGRAMS = ["claude", "codex", "cursor-agent", "gemini", "aider", "opencode", "antigravity", "agy"];
 function envOf(items) {
   const out = {};
   for (const item of items) {
@@ -145882,25 +146110,83 @@ async function processFacts(d6, pid) {
     return { argv: cmdline.split("\0").filter((a5) => a5 !== ""), env: envOf(environ.split("\0")) };
   }
   if (d6.platform !== "darwin") return void 0;
-  const out = (await d6.execFile("/bin/ps", ["-E", "-ww", "-o", "command=", "-p", String(pid)], { LC_ALL: "C" }).catch(() => "")).trim();
-  if (out === "") return void 0;
-  const words = out.split(/\s+/);
-  return { argv: words.filter((w) => !w.includes("=")), env: envOf(words) };
+  const ps = async (...flags) => (await d6.execFile("/bin/ps", [...flags, "-ww", "-o", "command=", "-p", String(pid)], { LC_ALL: "C" }).catch(() => "")).replace(/\n$/, "");
+  const words = (text2) => text2.split(/\s+/).filter((w) => w !== "");
+  const [line, all] = await Promise.all([ps(), ps("-E")]);
+  if (line !== "" && `${all} `.startsWith(`${line} `)) return { argv: words(line), env: envOf(words(all.slice(line.length))) };
+  if (line === "" && all === "") return void 0;
+  return { argv: line === "" ? words(all).filter((w) => !w.includes("=")) : words(line), env: envOf(words(all)), unsure: true };
 }
 function programName(path2) {
   return path2.slice(Math.max(path2.lastIndexOf("/"), path2.lastIndexOf("\\")) + 1).replace(/\.(exe|cmd|js|mjs|cjs)$/i, "");
+}
+var INTERPRETERS = /^(node|bun|deno|python[0-9.]*)$/;
+var INTERPRETER_TAKES = /^(-[rCmWX]|--(require|import|loader|experimental-loader|conditions|env-file|env-file-if-exists))$/;
+function agentAt(argv) {
+  const runs2 = INTERPRETERS.test(programName(argv[0] ?? ""));
+  for (const [i6, word] of argv.entries()) {
+    if (AGENT_PROGRAMS.includes(programName(word))) return i6;
+    if (i6 > 0 && !(runs2 && (word.startsWith("-") || INTERPRETER_TAKES.test(argv[i6 - 1])))) return -1;
+  }
+  return -1;
 }
 async function agentAncestor(d6, levels = 32) {
   for (const a5 of await ancestry(d6, levels)) {
     const f7 = await processFacts(d6, a5.pid);
     if (f7 === void 0) continue;
     const variable = agentEnv(f7.env);
-    const program = f7.argv.slice(0, 2).map(programName).find((n3) => AGENT_PROGRAMS.includes(n3));
-    if (variable === void 0 && program === void 0) continue;
-    const line = f7.argv.join(" ").replace(/\s+/g, " ").slice(0, 80);
-    return `process ${a5.pid} above this signer (${line}) ${variable === void 0 ? `runs ${program}` : `has ${variable} set`}`;
+    const at = agentAt(f7.argv);
+    if (variable === void 0 && at < 0) continue;
+    const line = f7.argv.filter((w) => !w.includes("=")).join(" ").replace(/\s+/g, " ").slice(0, 80);
+    return `process ${a5.pid} above this signer (${line}) ${variable === void 0 ? `runs ${programName(f7.argv[at])}` : `has ${variable} set`}`;
   }
   return void 0;
+}
+var RESUMES = /^(-c|--continue|-r|--resume|--session-id|--conversation)(=|$)/;
+var AGY = { once: /^--?(p|print|prompt)(=|$)/, resumes: /^--?(c|continue|r|resume|session-id|conversation)(=|$)/, takes: /^--?(model|effort|settings|input-format|output-format|print-timeout)$/ };
+var ONE_SHOT = {
+  claude: {
+    once: /^(-p|--print)$/,
+    resumes: RESUMES,
+    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|permission-prompts|permission-prompt-tool|plugin-url|file|system-prompt|system-prompt-file|append-system-prompt|append-system-prompt-file|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i
+  },
+  agy: AGY,
+  antigravity: AGY,
+  codex: {
+    once: /^(exec|e)$/,
+    resumes: /^resume$/,
+    takes: /^(-[acCimops]|--(config|model|profile|sandbox|cd|image|ask-for-approval|enable|disable|add-dir|output-schema|output-last-message|color))$/
+  }
+};
+var ONE_SHOT_LEVELS = 4;
+function oneShotLine(argv) {
+  const at = agentAt(argv);
+  if (at < 0) return void 0;
+  const words = ONE_SHOT[programName(argv[at])];
+  if (words === void 0) return false;
+  let one2 = false;
+  let value3 = false;
+  const rest = argv.slice(at + 1);
+  for (const [i6, word] of rest.entries()) {
+    if (value3) {
+      value3 = false;
+      continue;
+    }
+    if (words.resumes.test(word)) return false;
+    if (words.once.test(word)) one2 = true;
+    else if (!word.startsWith("-")) return one2 && !rest.slice(i6).some((w) => w.startsWith("-") && words.resumes.test(w));
+    value3 = words.takes.test(word);
+  }
+  return one2;
+}
+async function oneShotAbove(d6) {
+  for (const a5 of await ancestry(d6, ONE_SHOT_LEVELS)) {
+    const f7 = await processFacts(d6, a5.pid);
+    if (f7?.unsure === true) return false;
+    const one2 = oneShotLine(f7?.argv ?? []);
+    if (one2 !== void 0) return one2;
+  }
+  return false;
 }
 function controllingTerminal(stat5, rdev) {
   const close2 = stat5.lastIndexOf(")");
@@ -145918,90 +146204,6 @@ function realSignerChecks(d6, rdev0) {
 
 // src/hook.ts
 import { join as join24 } from "node:path";
-
-// src/wake.ts
-import { join as join23 } from "node:path";
-var ANNOUNCED_FILE = "hook-announced.json";
-var ANNOUNCED_TTL_MS = 7 * 24 * 3600 * 1e3;
-var ANNOUNCED_MAX = 64;
-var MARK_MAX = 999999999999999;
-function wakeKind(i6, config2, paused) {
-  if (!Number.isSafeInteger(i6.cursor) || i6.relayed === true || i6.forPerson === true || i6.quiet === true) return void 0;
-  if (i6.kind === "watch") return "message";
-  const device = i6.kind === "notice" ? i6.watched : ["msg", "task", "result", "file"].includes(i6.kind) ? i6.device : void 0;
-  if (typeof device !== "string" || device === "" || !isTrusted(config2, device) || paused.has(device)) return void 0;
-  return i6.kind === "notice" ? "notice" : "message";
-}
-var plural4 = (n3, one2, many) => `${n3} ${n3 === 1 ? one2 : many}`;
-function waitingLine(messages, notices = 0) {
-  const m5 = plural4(messages, "message from another AI session", "messages from other AI sessions");
-  const n3 = plural4(notices, "notice this session asked for", "notices this session asked for");
-  const what = notices === 0 ? m5 : messages === 0 ? n3 : `${m5} and ${n3}`;
-  return `${what} ${messages + notices === 1 ? "is" : "are"} waiting in worldinmotion.`;
-}
-function wakeText(messages, notices = 0) {
-  return `${waitingLine(messages, notices)} Call the worldinmotion inbox tool to read ${messages + notices === 1 ? "it" : "them"}.`;
-}
-async function waitingIn(mesh, files, env4, now) {
-  const config2 = await mesh.loadConfig();
-  const paused = new Set((await readPauses(files.breakerPath, now)).map((p4) => p4.peer));
-  const items = (await new Spool(files.spoolDir, env4, 0).unread()).map((i6) => ({ cursor: i6.cursor, kind: wakeKind(i6, config2, paused) })).filter((i6) => i6.kind !== void 0);
-  if (items.length === 0) return void 0;
-  const notices = items.filter((i6) => i6.kind === "notice").length;
-  return { messages: items.length - notices, notices, newest: Math.max(...items.map((i6) => i6.cursor)) };
-}
-var NOTHING_NEW = "nothing new since the last announcement";
-var entryId = (sessionKey) => b64u.encode(sha2562(utf8(sessionKey))).slice(0, 22);
-async function announcedEntries(path2) {
-  const raw = await readJson(path2).catch(() => void 0);
-  return raw?.v === 1 && typeof raw.sessions === "object" && raw.sessions !== null ? raw.sessions : void 0;
-}
-async function announce(files, sessionKey, newest, now, env4) {
-  const path2 = join23(files.dir, ANNOUNCED_FILE);
-  const id3 = entryId(sessionKey);
-  return withLock(`${path2}.lock`, async () => {
-    const kept = {};
-    const rows = Object.entries(await announcedEntries(path2) ?? {});
-    for (const [k5, e6] of rows) if (Number.isSafeInteger(e6?.cursor) && Number.isSafeInteger(e6?.at) && now - e6.at < ANNOUNCED_TTL_MS) kept[k5] = { cursor: e6.cursor, at: e6.at };
-    if (newest <= (kept[id3]?.cursor ?? 0)) return NOTHING_NEW;
-    const unmarked = await writeAtomic2(files.presencePath, "busy-mesh", env4).then(
-      () => void 0,
-      (error64) => `cannot mark the turn a mesh turn: ${error64.message}`
-    );
-    if (unmarked !== void 0) return unmarked;
-    kept[id3] = { cursor: newest, at: now };
-    const newestFirst = Object.entries(kept).sort((a5, b6) => b6[1].at - a5[1].at).slice(0, ANNOUNCED_MAX);
-    return writeJson(path2, { v: 1, sessions: Object.fromEntries(newestFirst) }, env4).then(
-      () => void 0,
-      async (error64) => {
-        await markIdle(files, now, env4);
-        return `cannot record the wake: ${error64.message}`;
-      }
-    );
-  }, env4, 2e3);
-}
-async function announced(files, sessionKey) {
-  const e6 = (await announcedEntries(join23(files.dir, ANNOUNCED_FILE)))?.[entryId(sessionKey)];
-  return Number.isSafeInteger(e6?.cursor) && Number.isSafeInteger(e6?.at) ? { cursor: e6.cursor, at: e6.at } : void 0;
-}
-async function withdraw(files, sessionKey, newest, before, env4) {
-  const path2 = join23(files.dir, ANNOUNCED_FILE);
-  const id3 = entryId(sessionKey);
-  await withLock(`${path2}.lock`, async () => {
-    const sessions = await announcedEntries(path2);
-    if (sessions?.[id3]?.cursor !== newest) return;
-    const { [id3]: _taken, ...rest } = sessions;
-    await writeJson(path2, { v: 1, sessions: before === void 0 ? rest : { ...rest, [id3]: before } }, env4);
-  }, env4, 2e3);
-}
-async function markIdle(files, now, env4) {
-  const before = IDLE_MARK.exec((await readText(files.presencePath).catch(() => void 0))?.trim() ?? "");
-  const prev = before === null ? -1 : Number(before[1]);
-  const mark = prev >= now && prev < MARK_MAX ? prev + 1 : now;
-  await writeAtomic2(files.presencePath, `idle ${mark}`, env4);
-}
-
-// src/hook.ts
 var POINTER_FILE = "ancestry.json";
 var HOOK_LEVELS = 3;
 var HOOK_INPUT_MAX = 1 << 20;
@@ -146089,7 +146291,10 @@ async function started(agent, o3) {
   if (payload2 === void 0 || !agent.start(payload2)) return { out: go, why: "not a turn-start payload this agent sends" };
   const found2 = await locate(o3).catch(cannotTell);
   if (typeof found2 === "string") return { out: go, why: `nothing written: ${found2}` };
-  if ((await readText(found2.files.presencePath).catch(() => void 0))?.trim() === "busy-mesh") return { out: go, why: "a mesh turn runs: busy-mesh kept" };
+  if ((await readText(found2.files.presencePath).catch(() => void 0))?.trim() === "busy-mesh") {
+    await keepMeshTurn(found2.files, found2.env);
+    return { out: go, why: "a mesh turn runs: busy-mesh kept" };
+  }
   return writeAtomic2(found2.files.presencePath, "busy", found2.env).then(
     () => ({ out: go, why: "busy" }),
     (error64) => ({ out: go, why: `busy not written: ${error64.message}` })
@@ -146112,8 +146317,8 @@ async function waiting(o3, sessionKey) {
   const now = o3.now();
   const items = await waitingIn(mesh, files, env4, now);
   if (items === void 0) return settle2(found2, "nothing waiting", now);
-  const why = await announce(files, sessionKey, items.newest, now, env4);
-  return why === void 0 ? { messages: items.messages, notices: items.notices } : why === NOTHING_NEW ? settle2(found2, why, now) : why;
+  const why = await announce(files, sessionKey, items.newest, now, env4, true);
+  return typeof why !== "string" ? { messages: items.messages, notices: items.notices } : why === NOTHING_NEW ? settle2(found2, why, now) : why;
 }
 async function locate(o3) {
   if (o3.ancestry === void 0) return "the processes above the hook cannot be read here";
@@ -146204,7 +146409,7 @@ var waiting2 = `(default ${WAIT_DEFAULT_S} s, max ${WAIT_MAX_S})`;
 var Status3 = external_exports.enum(RESULT_STATUSES);
 var PUBLIC = {
   peers: {
-    description: "List mesh sessions: address, kind, status, rooms, one per line. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
+    description: "List the other mesh sessions: address, kind, status, rooms, one per line. The first line names this session, which the list leaves out. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
     input: external_exports.object({ all: external_exports.boolean().optional(), probe: external_exports.boolean().optional(), timeout_s: external_exports.number().int().min(PROBE3.minS).max(PROBE3.mcpMaxS).optional() })
   },
   send: {
@@ -146339,6 +146544,7 @@ function peerJson(p4) {
   };
 }
 var LOCAL_FS = { platform: process.platform, pid: process.pid };
+var selfOf = (s3) => s3.state.address === void 0 ? `${s3.address} (not confirmed: this session has not reached the relay yet, which may give it another name)` : s3.address;
 var WimMcp = class {
   server;
   session;
@@ -146500,13 +146706,18 @@ var WimMcp = class {
     });
     await s3.markPushed(item.id);
   }
-  /** Stops the session (with `ended`, it tells the relay the session is gone) and the server. */
+  /**
+   * Stops the session (with `ended`, it tells the relay the session is gone) and the server. With
+   * `oneShot`, the agent's one print-mode run is over, and neither a name nor a key was given for
+   * it: a session made for it that nothing waits in is gone too.
+   */
   async close(opts = {}) {
     clearInterval(this.retryTimer);
     this.retry = void 0;
     if (this.pending !== void 0) await tryRemove(this.pending.file, LOCAL_FS);
     if (this.session !== void 0) await removePointer(this.session.files.dir, this.session.files.env);
-    await this.session?.stop(opts);
+    const s3 = this.session;
+    await s3?.stop({ ended: opts.ended === true || opts.oneShot === true && (() => s3.doneWithRun()) });
     await this.server.close();
   }
   async need() {
@@ -146539,7 +146750,7 @@ var WimMcp = class {
       token: this.token,
       held: s3.files.heldDir,
       dismiss: s3.files.dismissDir,
-      ...s3.sendsReads ? { read: s3.files.readDir } : {},
+      read: s3.files.readDir,
       ...s3.signed ? { decide: "signer" } : {}
     };
   }
@@ -146555,7 +146766,7 @@ var WimMcp = class {
     const known = await keys.lookup(key3);
     if (!s3.takenOver && known !== void 0 && known.sid !== s3.sid && !await new SessionFiles(o3.mesh, known.sid, o3.env).isLiveElsewhere()) {
       await removePointer(s3.files.dir, s3.files.env);
-      await s3.stop({ ended: await s3.holdsNothing() });
+      await s3.stop({ ended: () => s3.holdsNothing() });
       const next = this.openWith(key3);
       this.opening = next;
       return next;
@@ -146615,18 +146826,23 @@ var WimMcp = class {
     const s3 = await this.need();
     switch (name) {
       case "peers": {
-        const rows = await s3.listPeers();
+        const own2 = (body2) => `This session is ${selfOf(s3)}.
+${body2 === "" ? "No other sessions." : body2}`;
+        const listing = await s3.listPeers().catch((error64) => failure2(error64));
+        if (!Array.isArray(listing)) return { ...listing, content: [{ type: "text", text: `This session is ${selfOf(s3)}.` }, ...listing.content] };
+        const rows = listing;
         const forgotten = await new ForgottenList(s3.mesh.forgottenPath, s3.mesh.env, Date.now).read();
         const i6 = a5;
         if (i6.probe === true) {
           const listed3 = rows.filter((p4) => p4.address !== s3.address && (i6.all === true || !isStalePeer(p4, Date.now()) && !isForgotten(p4, forgotten)));
           const waitMs = (i6.timeout_s ?? PING.waitMs / 1e3) * 1e3;
           const probed = await s3.rollCall(probeTargets(listed3), waitMs);
-          return text(probed.length === 0 ? "No other sessions to probe." : probeReport(probed, s3.address, waitMs).join("\n"));
+          return text(own2(probed.length === 0 ? "No other sessions to probe." : probeReport(probed, s3.address, waitMs).join("\n")));
         }
         if (i6.timeout_s !== void 0) return fail3("invalid input: timeout_s: goes with probe");
-        if (i6.all === true) return text(rows.map((p4) => isForgotten(p4, forgotten) ? `${peerLine(p4)}  forgotten` : peerLine(p4)).join("\n"));
-        return text(rows.filter((p4) => !isStalePeer(p4, Date.now()) && !isForgotten(p4, forgotten)).map(peerLine).join("\n"));
+        if (i6.all === true) return text(own2(rows.map((p4) => isForgotten(p4, forgotten) ? `${peerLine(p4)}  forgotten` : peerLine(p4)).join("\n")));
+        const shown3 = rows.filter((p4) => !isStalePeer(p4, Date.now()) && !isForgotten(p4, forgotten)).map(peerLine);
+        return text(own2(shown3.length === 0 && rows.length > 0 ? "No other sessions but long-offline or forgotten ones (all: true lists them)." : shown3.join("\n")));
       }
       case "send": {
         const i6 = a5;
@@ -146649,7 +146865,7 @@ var WimMcp = class {
       case "inbox": {
         const items = await s3.inbox(a5.peek === true);
         s3.readByAgent(items.filter((i6) => i6.direct === true).map((i6) => i6.id));
-        const self2 = s3.state.address === void 0 ? `${s3.address} (not confirmed: this session has not reached the relay yet, which may give it another name)` : s3.address;
+        const self2 = selfOf(s3);
         return text(items.length === 0 ? `No unread items for ${self2}.` : [`Unread items for ${self2}:`, ...items.map(itemText)].join("\n\n"));
       }
       case "wait": {
@@ -146761,7 +146977,7 @@ var WimMcp = class {
     const next = await MeshSession.claim({ ...o3, name });
     if (next === void 0) throw new ClientError(`cannot take ${name}: that offline session is gone`, "not_found");
     await removePointer(s3.files.dir, s3.files.env);
-    await s3.stop({ ended: await s3.holdsNothing() });
+    await s3.stop({ ended: () => s3.holdsNothing() });
     const keys = new SessionKeys(o3.mesh, o3.env, o3.now ?? Date.now);
     for (const key3 of this.keys) await keys.remember(key3, next.sid, next.state.resume);
     this.opening = this.use(next);
@@ -148567,6 +148783,10 @@ var RateLimit = class {
     this.seen.set(key3, times);
     return true;
   }
+  /** Milliseconds until a key `take` just refused has an attempt again. */
+  retryIn(key3) {
+    return this.seen.get(key3)[0] + HOUR_MS2 - this.now();
+  }
 };
 function utcDay2(ms) {
   return new Date(ms).toISOString().slice(0, 10);
@@ -148760,11 +148980,15 @@ function runnerEnv(env4, names2) {
 // ../agent/src/worker.ts
 var NOT_ACCEPTED = "not accepted";
 var NOT_ACCEPTED_DERIVED = "not accepted: derived";
-var BUSY2 = "busy: another job is running, or this device sent too many messages this hour; try again later";
+var BUSY2 = "busy: the runner took no job (another one is running, or its usage limit is reached); try again later";
+var WAITING = "busy: a job is running and another task from this device already waits for it; send this again once that one is answered";
+var rateLimited = (retryMs) => `busy: this device sent too many messages this hour; send this again in ${Math.ceil(retryMs / 6e4)} min`;
+var STOPPING = "declined: the worker stopped before this job started; send it again later";
 var DAILY_CAP = "declined: today's job limit is reached";
 var FAILED2 = "the job failed; the worker's operator can see why in its log";
 var TIMED_OUT = "the job timed out";
 var NO_TASK = "declined: the message holds no task";
+var NO_FILES = "declined: this worker takes text tasks, not files";
 var TRUNCATED_NOTE = `
 
 [answer cut at ${RUNNER_MAX_BYTES / 1024} KiB]`;
@@ -148774,6 +148998,11 @@ var Worker = class {
   allowed;
   derivedFrom;
   running = false;
+  stopped = false;
+  /** Settled once the task whose turn came last has a running job or its answer. */
+  starting = Promise.resolve();
+  /** Tasks waiting for the running job, oldest first: at most one per allowed device. */
+  queue = [];
   inflight = /* @__PURE__ */ new Set();
   constructor(options) {
     if (options.config.wake.mode === "local" && (options.code === void 0 || options.code === "")) {
@@ -148798,16 +149027,37 @@ var Worker = class {
   async idle() {
     while (this.inflight.size > 0) await Promise.all(this.inflight);
   }
+  /**
+   * Starts no further job, and tells each waiting sender so. The running job is not waited for: the
+   * process is about to end it.
+   */
+  async stop() {
+    this.stopped = true;
+    await Promise.all(
+      this.queue.splice(0).map(({ item, go }) => {
+        go(false);
+        this.refused(item, "stopping");
+        return this.reply(item, STOPPING, "declined");
+      })
+    );
+    await this.starting;
+  }
   refused(item, why) {
     this.o.log(`worker: not running ${item.kind} ${item.id} from device ${item.device ?? "-"}: ${why}`);
   }
   async process(item) {
     const c5 = this.o.config;
-    if (item.kind !== "msg" && item.kind !== "task") return this.refused(item, "kind");
+    if (item.kind === "result") return this.refused(item, "kind");
     if (item.device === void 0) return this.refused(item, "no_device");
     if (!this.allowed.has(item.device)) return this.refused(item, "not_allowed");
     if (c5.senders.requireTrusted && !item.trusted) return this.refused(item, "untrusted");
     if (item.relayed) return this.refused(item, "relayed");
+    if (item.kind === "file") {
+      const within4 = this.rate.take(item.device);
+      this.refused(item, within4 ? "kind" : "rate");
+      if (c5.replies.refused === "generic") await this.reply(item, within4 ? NO_FILES : rateLimited(this.rate.retryIn(item.device)), "declined");
+      return;
+    }
     if (item.derived === true) {
       if (!this.derivedFrom.has(item.from)) {
         this.refused(item, "derived");
@@ -148818,7 +149068,7 @@ var Worker = class {
     }
     if (!this.rate.take(item.device)) {
       this.refused(item, "rate");
-      return this.reply(item, BUSY2, "declined");
+      return this.reply(item, rateLimited(this.rate.retryIn(item.device)), "declined");
     }
     if (item.text.length > c5.limits.maxTaskChars) {
       this.refused(item, "too_long");
@@ -148841,18 +149091,33 @@ var Worker = class {
       this.refused(item, "empty");
       return this.reply(item, NO_TASK, "declined");
     }
-    if (this.running) {
-      this.refused(item, "busy");
-      return this.reply(item, BUSY2, "declined");
+    if (this.stopped) {
+      this.refused(item, "stopping");
+      return this.reply(item, STOPPING, "declined");
+    }
+    const waits = this.running;
+    if (waits) {
+      if (this.queue.some((w) => w.item.device === item.device)) {
+        this.refused(item, "waiting");
+        return this.reply(item, WAITING, "declined");
+      }
+      this.o.log(`worker: ${item.kind} ${item.id} from device ${item.device} waits for the running job`);
+      if (!await new Promise((go) => this.queue.push({ item, go }))) return;
     }
     this.running = true;
+    let begun;
+    this.starting = new Promise((resolve7) => begun = resolve7);
     try {
-      await this.runOne(item, profile, text2);
+      if (waits && c5.senders.requireTrusted && !await this.o.io.trusted(item.device)) return this.refused(item, "untrusted");
+      await this.runOne(item, profile, text2, begun);
     } finally {
-      this.running = false;
+      begun();
+      const next = this.queue.shift();
+      if (next === void 0) this.running = false;
+      else next.go(true);
     }
   }
-  async runOne(item, profile, text2) {
+  async runOne(item, profile, text2, begun) {
     const c5 = this.o.config;
     let timeoutMs = c5.runner.timeoutSeconds * 1e3;
     if (item.kind === "task" && item.deadline !== void 0) {
@@ -148867,6 +149132,11 @@ var Worker = class {
       this.refused(item, "daily");
       return this.reply(item, DAILY_CAP, "declined");
     }
+    if (this.stopped) {
+      await this.o.ledger.giveBack().catch((err) => this.o.log(`worker: allowance of ${item.id} not given back: ${err.message}`));
+      this.refused(item, "stopping");
+      return this.reply(item, STOPPING, "declined");
+    }
     const spec = {
       command: c5.runner.command,
       args: c5.runner.args,
@@ -148877,6 +149147,8 @@ var Worker = class {
     const req = { v: 2, id: item.id, from: { device: item.device, address: item.from }, profile, text: text2, ...item.frame === void 0 ? {} : { frame: item.frame } };
     const started2 = this.o.now();
     this.o.log(`worker: job ${item.id} start from device ${item.device} profile ${profile === "" ? "-" : profile}`);
+    this.o.io.started(item);
+    begun();
     const run2 = this.o.run ?? runJob;
     const out = await run2(spec, req, {
       ...this.o.runDeps,
@@ -150949,7 +151221,7 @@ function signInHint(cli, env4) {
   const home2 = (name) => env4[name] === void 0 ? `<its ${name}>` : shellWord(env4[name]);
   const codexHome3 = home2("CODEX_HOME");
   const command5 = cli === "codex" ? `mkdir -p ${codexHome3} && env CODEX_HOME=${codexHome3} codex login --device-auth` : `env HOME=${home2("HOME")} agy`;
-  return `${cli} is not signed in for this worker: ${command5}, in a terminal, as this user`;
+  return `${cli} is not signed in for this worker: ${command5}, in a terminal, as this user${cli === "codex" ? " (first turn on device code sign-in: ChatGPT security settings, or the workspace admin)" : ""}`;
 }
 var DIAGNOSTIC_TAIL_CHARS = 400;
 function diagnosticTail(output2, prompt) {
@@ -151406,7 +151678,7 @@ function signInLines(cli, home2) {
     const codexHome3 = shellWord2(posix6.join(home2, ".codex"));
     return [
       `Sign Codex in for this worker, in your own terminal (the worker runs codex with CODEX_HOME=${codexHome3}):`,
-      `  env CODEX_HOME=${codexHome3} codex login --device-auth      (ChatGPT sign-in by device code; turn it on first in the ChatGPT account's security settings)`,
+      `  env CODEX_HOME=${codexHome3} codex login --device-auth      (ChatGPT sign-in by device code; turn it on first in the ChatGPT security settings, or have the workspace admin do it)`,
       `  printenv OPENAI_API_KEY | env CODEX_HOME=${codexHome3} codex login --with-api-key      (an API key)`,
       "Either makes a sign-in of the worker's own there. Do not copy auth.json from your own ~/.codex."
     ];
@@ -153245,9 +153517,10 @@ async function serve2(c5, path2) {
   s3.start();
   try {
     await s3.ready(15e3);
-    await runWorker(config2, workerIO(s3, async (device) => isTrusted(await files.loadConfig(), device)), { log: c5.err, now: c5.now, env: c5.env });
+    const worker = await runWorker(config2, workerIO(s3, async (device) => isTrusted(await files.loadConfig(), device)), { log: c5.err, now: c5.now, env: c5.env });
     c5.out(`worker running as ${s3.address} (Ctrl-C to stop).`);
     await c5.untilStopped();
+    await worker.stop();
     return 0;
   } finally {
     await s3.stop();
@@ -153520,12 +153793,13 @@ async function reserveWake(files, sessionKey, newest, clock2, env4) {
     if (wakes.length >= WAKES_PER_HOUR) return capped2;
     const unrecorded = await writeJson(path2, { v: 1, at: [...wakes, now] }, env4).then(ignore4, (error64) => `cannot record the wake: ${error64.message}`);
     if (unrecorded !== void 0) return unrecorded;
-    let why = "not announced";
+    let mark = "not announced";
     try {
       const before = await announced(files, sessionKey);
-      return (why = await announce(files, sessionKey, newest, now, env4)) ?? { at: now, before };
+      mark = await announce(files, sessionKey, newest, now, env4, false);
+      return typeof mark === "string" ? mark : { at: now, mark, before };
     } finally {
-      if (why !== void 0) await writeJson(path2, { v: 1, at: wakes }, env4).catch(ignore4);
+      if (typeof mark === "string") await writeJson(path2, { v: 1, at: wakes }, env4).catch(ignore4);
     }
   }, env4, 2e3).catch((error64) => `cannot record the wake: ${error64.message}`);
 }
@@ -153536,7 +153810,7 @@ async function release2(files, sessionKey, newest, r6, clock2, env4) {
     const wakes = await ledger(files);
     const i6 = wakes.indexOf(r6.at);
     await writeJson(path2, { v: 1, at: wakes.filter((_, j5) => j5 !== i6) }, env4).catch(ignore4);
-    await markIdle(files, clock2(), env4).catch(ignore4);
+    await releaseMark(files, r6.mark, clock2(), env4).catch(ignore4);
   }, env4, 2e3).catch(ignore4);
 }
 var capped2 = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
@@ -154456,8 +154730,8 @@ var Hosted = class {
       const now = this.o.now();
       const waiting3 = await waitingIn(this.o.mesh, files, this.o.fsEnv, now);
       if (waiting3 === void 0) return "nothing waiting";
-      const why = await announce(files, `run\0${this.sessionKey}`, waiting3.newest, now, this.o.fsEnv);
-      return why ?? { text: hostedWakeText(waiting3.messages, waiting3.notices) };
+      const why = await announce(files, `run\0${this.sessionKey}`, waiting3.newest, now, this.o.fsEnv, false);
+      return typeof why === "string" ? why : { text: hostedWakeText(waiting3.messages, waiting3.notices) };
     } catch (error64) {
       return `cannot tell: ${error64.message}`;
     }
@@ -159673,7 +159947,7 @@ function sourceKey2(address, secret) {
   return b64u.encode(hmacSha256(secret, utf8(sourceBucket(address)))).slice(0, 22);
 }
 var UNIT = { "": 1, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3 };
-var RELAY_VERSION = "2.1.0";
+var RELAY_VERSION = "2.2.0";
 function relayInfo(s3) {
   return {
     v: 1,
@@ -161722,7 +161996,7 @@ async function selfTest(o3) {
 }
 
 // src/cli.ts
-var VERSION2 = "2.1.0";
+var VERSION2 = "2.2.0";
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
 var OPTIONAL_VALUE_FLAGS = /* @__PURE__ */ new Set(["wait"]);
 var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex"]);
@@ -163664,6 +163938,7 @@ async function mcp(ctx) {
     version: VERSION2,
     ...ctx.io.ancestry === void 0 ? {} : { ancestry: ctx.io.ancestry }
   });
+  const oneShot = ctx.io.oneShotAbove?.().catch(() => false);
   const stdin = ctx.io.stdin;
   const closed = new Promise((resolve7) => stdin.once("end", resolve7));
   let poll;
@@ -163675,7 +163950,8 @@ async function mcp(ctx) {
   await Promise.race([closed, orphaned, ctx.untilStopped()]);
   clearInterval(poll);
   let timer;
-  await Promise.race([server.close(), new Promise((resolve7) => timer = setTimeout(resolve7, ctx.io.closeMs ?? 3e3))]);
+  const close2 = async () => server.close({ oneShot: await oneShot === true && !isName(envName2) && (key3 === void 0 || key3 === "") });
+  await Promise.race([close2(), new Promise((resolve7) => timer = setTimeout(resolve7, ctx.io.closeMs ?? 3e3))]);
   clearTimeout(timer);
   return 0;
 }
@@ -164123,6 +164399,7 @@ function processIo(proc, machine = { homedir: homedir4, hostname: hostname3, kil
     // Orphaned children are re-parented, so a changed ppid means the parent died.
     parentGone: () => proc.ppid !== parent || !pidAlive2(parent, machine.kill),
     ancestry: (levels) => ancestry({ ...realAncestryDeps(proc.platform), pid: proc.pid, ppid: proc.ppid }, levels),
+    oneShotAbove: () => oneShotAbove({ ...realAncestryDeps(proc.platform), pid: proc.pid, ppid: proc.ppid }),
     signerChecks: realSignerChecks({ ...realAncestryDeps(proc.platform), pid: proc.pid, ppid: proc.ppid }, () => fstatSync2(0).rdev)
   };
 }

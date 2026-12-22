@@ -190,6 +190,10 @@ describe("wim agent, end to end with a stub runner", () => {
     expect(answer.text).toBe(`done: ${TASK.length} chars, profile b`);
     expect(answer.relayed).toBe(true);
     expect(answer.status).toBe("done");
+    // The sender's history shows the job started, not only that the worker's session took it (#376).
+    const states = async (id: string) => ((await me.s.history.query({ receipts: true })).find((e) => e.id === id)?.receipts ?? []).map((r) => r.status);
+    await until(async () => (await states(out.id)).includes("read"), 15_000, "the read receipt");
+    expect(await states(out.id)).toEqual(["delivered", "read"]);
     const job = (await runs()).slice(before);
     // The code is checked and stripped before the runner sees the text; the profile is parsed.
     expect(job).toHaveLength(1);

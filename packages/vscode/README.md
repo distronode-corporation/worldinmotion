@@ -353,14 +353,19 @@ the panel is answering. So a message that arrives while the panel is answering, 
 or an earlier wake, starts a new conversation anyway. This is the main reason the setting is
 experimental and off by default.
 
+**One window per session.** Use the wake in one window for each session. When two windows wake the
+same session at the same moment and one of the wakes fails, the session can read idle while the
+other's turn runs.
+
 **A mesh turn.** As for a turn `wim hook` asks for, the woken turn is marked as a mesh turn, so
 what the agent sends in it is marked derived (SPEC section 6a): once Antigravity's commands are
 found, the extension asks `wim events` to mark the session (its `mesh-turn` request), and drives
 the panel only if that succeeded. A `wim` too old for the request refuses it, so the panel is not
-woken, and the log says why. When a step fails after the mark (a command that failed, a turn
-that never ran), the session stays marked, and no wake runs, until a turn end runs the
-session's turn-end hook (`wim hook antigravity`, docs/peers.md), which clears it. Without that
-hook installed, nothing clears the mark.
+woken, and the log says why. When a command fails before the prompt is sent, no turn
+started, so the extension takes its own mark back, and a later message may wake the panel. When
+the send itself fails, or a turn that was sent never ran, the session stays marked, and no wake
+runs, until a turn end runs the session's turn-end hook (`wim hook antigravity`, docs/peers.md),
+which clears it. Without that hook installed, nothing clears the mark.
 
 **Test Agy Wake.** While the setting is on, **worldinmotion: Test Agy Wake (experimental)** is in
 the Command Palette. It runs the same steps with a fixed prompt ("Reply with the word WAKE-OK and

@@ -106,7 +106,7 @@ directories it finds; in Claude Code, `/wim status` prints the plugin's.
 
 | tool | use it to |
 |---|---|
-| `peers` | list sessions: address, kind, status, rooms |
+| `peers` | list the other sessions: address, kind, status, rooms; the first line names this one |
 | `send` | send a message to an address, a `#room`, `*`, or a list |
 | `ask` | send a task and wait for its result |
 | `reply` | answer a task, message or file you received, by its id (`status` is required for a task's result, and a message or file reply ignores it) |
@@ -519,13 +519,27 @@ and when its parent process goes away. Messages sent meanwhile queue for 24 hour
 restarted with the same `WIM_SESSION_KEY` (or, in Claude Code, a resumed conversation) gets them
 under the same name. See docs/design.md, "Taking a session back".
 
-- **One-shot runs appear offline when they finish.** Without `WIM_NAME`, MCP uses the basename of
+- **A print-mode run ends its session when it finishes.** After `claude -p`, `agy -p` or `codex
+  exec`, wim tells the relay the session is gone, so no card or name stays behind. It does so only
+  for a session that run made (not one it resumed or took over), while connected, with no unread
+  or held message, none still being checked or known to wait at the relay, no room and no lease, and
+  never when the run was given a valid `WIM_NAME` (even if the session has another name by then: the
+  name was taken, or the agent renamed itself) or a `WIM_SESSION_KEY`. Any later message to it, an
+  answer to something it sent included, is refused as `ended`, or goes to the session that has that
+  name by then on the same device, which sees a `result` it did not ask for marked as unsolicited:
+  have the run wait for the answer (`ask`). A run that resumes the conversation later gets a new
+  session. Not on Windows, where a parent's command line cannot be read. Known limits:
+  - A message that reaches the relay in the moment the run ends can be lost: its sender sees `routed`
+    and never `delivered` (SPEC.md, section 7).
+  - A run whose connection fails as it ends leaves its card for about a day, and longer while messages
+    are queued for it. Each of those messages still expires after its own 24 hours.
+- **Any other finished session appears offline.** Without `WIM_NAME`, MCP uses the basename of
   its working directory, which can produce a name such as `tmp@host`. The relay keeps an offline
   session for 24 hours from when it went offline, and for as long as its queue is not empty after
   that; it does not start a new 24 hours when the queue empties (SPEC.md, section 7). Use an
   explicit `WIM_NAME` for a reproducible headless check.
 - **After an IDE reload, check the address notice or list peers from a second session.** The MCP
-  `peers` tool lists other sessions. A replacement MCP process can receive a suffixed name while
+  `peers` tool names its own session first, then lists the others. A replacement MCP process can receive a suffixed name while
   the previous process still owns the old one. When the old process exits, reopening the same name
   and directory lets the client reclaim an offline session. Use `WIM_SESSION_KEY` when the
   launcher can supply a stable, unique value per conversation. If the replacement started with the
@@ -614,11 +628,12 @@ Gemini CLI starts both itself, and Antigravity starts `wim mcp` itself and the h
 shell. The live checks did not run the hook against a mesh; tests replay the captured payloads.
 
 `wim setup` installs these entries ([What `wim setup` writes](#what-wim-setup-writes)).
-`wim hook codex` runs the turn-end hook and reads its event from standard input.
-For manual configuration, use
-the same absolute path to `wim.mjs` as in the agent's MCP config. The turn-start entry is optional: without it the
-session still reports idle at each turn end, but peers never see it busy. It prints nothing (Cursor:
-`{"continue":true}`), so it never changes the person's prompt.
+`wim hook` installs nothing, for any agent: `wim hook codex` is the command Codex runs at a turn
+end, with the event on standard input. Typed in a terminal it changes no config.
+To add the entries by hand instead, use the same absolute path to `wim.mjs` as in the agent's MCP
+config. The turn-start entry is optional: without it the session still reports idle at each turn
+end, but peers never see it busy. It prints nothing (Cursor: `{"continue":true}`), so it never
+changes the person's prompt.
 
 **Gemini CLI**, in `.gemini/settings.json` (or `~/.gemini/settings.json`); the timeout is in
 milliseconds:
@@ -873,7 +888,8 @@ metrics_exporter = "none"
    Their logs are `~/Library/Logs/wim-codex-panel-appserver.log` and `wim-codex-panel-wake.log`.
    The agents name the Node.js and wim paths this wim runs from: after upgrading either, print
    and install them again. Both carry `CODEX_HOME` when it is set, and the waker carries the
-   mesh you chose (`--mesh`, or `WIM_MESH`).
+   mesh you chose (`--mesh`, or `WIM_MESH`). Run these in your own terminal: in an agent's shell,
+   `wim codex panel-wake` is refused, `units` included.
 4. In VS Code, open the user settings (JSON) of the profile whose window has the panel, add
    `"chatgpt.cliExecutable": "/Users/you/.local/bin/codex-panel"`, and reload the window
    (Developer: Reload Window). Send the panel one message by hand, so a chat is loaded.
@@ -903,9 +919,11 @@ service manager of your own.
   session is busy (exit 3); running it again works.
 - What Codex sends in a woken turn is marked derived (SPEC 6a). A woken turn that did not complete
   while the waker watched leaves the session marked so until the next woken turn completes.
-- How it was checked: a prototype of the same design woke a real panel on 2026-12-21 (Codex
-  0.179.0, which is also the oldest Codex the waker accepts). These commands are tested against a
-  fake control socket; they have not yet run against a real Codex.
+- The panel's session connects only at a check, so a `notify_when_idle` notice about it can come a
+  minute or two late.
+- How it was checked: on macOS, against a real Codex 0.179.0 panel (also the oldest Codex the waker
+  accepts): a normal wake, and a wake whose `turn/start` was refused. The launchd agents themselves
+  were not part of that check.
 
 ## A model API as a peer (`wim bot`)
 
@@ -981,8 +999,9 @@ wim agent install --cli codex --senders <id>,<id> --cwd ~/src/project
 
 The install shows every file and command, and acts on a typed `y`. It then prints how to sign the
 worker's CLI in, in a home of its own (Codex: `codex login --device-auth`, which first needs
-device code sign-in turned on in the ChatGPT account's security settings, where it is off by
-default; or an API key with `codex login --with-api-key`; Antigravity: sign in at `agy`, or Google Cloud application default
+device code sign-in turned on: in the ChatGPT security settings of a personal account, or by a
+workspace admin in the workspace's permissions
+([OpenAI's page](https://learn.chatgpt.com/docs/auth)); or an API key with `codex login --with-api-key`; Antigravity: sign in at `agy`, or Google Cloud application default
 credentials: run `gcloud auth application-default login` with `HOME` set to the worker's CLI
 home, and put `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_PROJECT=<project>` in the service environment).
 Never copy a credential file from your own profile.
@@ -1005,11 +1024,15 @@ has acted on a mesh message in the last 10 minutes is derived, and is refused un
 installed with `--accept-derived-from <that session's address>`. Relayed text is never run.
 
 **What the sender hears.** The answer, as one reply (to a task, a `result` with status `done`), cut
-at 64 KiB. Otherwise one short line: `busy: ...` (over 6 attempts from one device in an hour,
-counting refused ones, a job
-already running, or the CLI's quota used up, which pauses the worker for 30 minutes for Codex and an
+at 64 KiB. A task that finds a job running waits, one waiting task per device, and starts when that
+job ends, unless its deadline has passed, the day's job limit is reached or the worker stops: the
+sender is told which. If the worker's person stops trusting the device meanwhile, the task is not
+started (with `senders.requireTrusted`, which the install sets) and the sender is told nothing.
+Otherwise one short line: `busy: ...`, which says which case it is (another task from the device
+already waits; over 6 attempts from the device in an hour, counting refused ones, with the minutes
+until the next; or the CLI's quota used up, which pauses the worker for 30 minutes for Codex and an
 hour for Antigravity), `declined: today's job limit is reached` (20 jobs a day for Codex, 10 for
-Antigravity), `not accepted: derived`, `the job timed out` (after 10 minutes), or `the job failed;
-the worker's operator can see why in its log`. A device that is not allowed, or relayed text, gets
-no reply at all. The full table is in [What the sender
-hears](../packages/agent/README.md#what-the-sender-hears).
+Antigravity), `not accepted: derived`, `declined: this worker takes text tasks, not files`, `the job
+timed out` (after 10 minutes), or `the job failed; the worker's operator can see why in its log`. A
+device that is not allowed, or relayed text, gets no reply at all. The full table is in [What the
+sender hears](../packages/agent/README.md#what-the-sender-hears).

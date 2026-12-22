@@ -110,10 +110,13 @@ export function parseChain(raw: unknown): Ancestor[] | undefined {
 // ---- what the signer checks about the processes above it (SECURITY-MODEL 5.8) ----
 
 /** Program names of AI agents: a parent running one is an agent's, whatever its variables say. */
-export const AGENT_PROGRAMS: readonly string[] = ["claude", "codex", "cursor-agent", "gemini", "aider", "opencode", "antigravity"];
+export const AGENT_PROGRAMS: readonly string[] = ["claude", "codex", "cursor-agent", "gemini", "aider", "opencode", "antigravity", "agy"];
 
-/** A process's command line and its environment as it started, or undefined where neither can be read. */
-export type ProcessFacts = { argv: string[]; env: Record<string, string> };
+/**
+ * A process's command line and its environment as it started. `unsure` when the two could not be told
+ * apart, so a word of one may be in the other.
+ */
+export type ProcessFacts = { argv: string[]; env: Record<string, string>; unsure?: true };
 
 /** `KEY=value` strings as a record; anything else is skipped. */
 function envOf(items: readonly string[]): Record<string, string> {
@@ -127,8 +130,11 @@ function envOf(items: readonly string[]): Record<string, string> {
 
 /**
  * The command line and starting environment of `pid`. Linux reads `/proc/<pid>/cmdline` and
- * `environ` (another user's environ is not readable: none then); macOS runs `/bin/ps -E`, which
- * prints the environment after the command line. Elsewhere (Windows) nothing is known.
+ * `environ` (another user's environ is not readable: none then); macOS runs `/bin/ps` twice: for the
+ * command line, and with `-E`, which prints that same line, a space and the environment. Only the
+ * line's length says where the environment starts: a value with spaces reads like arguments, and an
+ * argument may hold `=`. Its words are split at spaces, so an argument that holds one is several.
+ * Elsewhere (Windows) nothing is known.
  */
 export async function processFacts(d: AncestryDeps, pid: number): Promise<ProcessFacts | undefined> {
   if (d.platform === "linux") {
@@ -138,15 +144,36 @@ export async function processFacts(d: AncestryDeps, pid: number): Promise<Proces
     return { argv: cmdline.split("\0").filter((a) => a !== ""), env: envOf(environ.split("\0")) };
   }
   if (d.platform !== "darwin") return undefined;
-  const out = (await d.execFile("/bin/ps", ["-E", "-ww", "-o", "command=", "-p", String(pid)], { LC_ALL: "C" }).catch(() => "")).trim();
-  if (out === "") return undefined;
-  const words = out.split(/\s+/);
-  return { argv: words.filter((w) => !w.includes("=")), env: envOf(words) };
+  const ps = async (...flags: string[]): Promise<string> =>
+    (await d.execFile("/bin/ps", [...flags, "-ww", "-o", "command=", "-p", String(pid)], { LC_ALL: "C" }).catch(() => "")).replace(/\n$/, "");
+  const words = (text: string): string[] => text.split(/\s+/).filter((w) => w !== "");
+  const [line, all] = await Promise.all([ps(), ps("-E")]);
+  if (line !== "" && `${all} `.startsWith(`${line} `)) return { argv: words(line), env: envOf(words(all.slice(line.length))) };
+  if (line === "" && all === "") return undefined;
+  // One call failed, or the program renamed itself between the two.
+  return { argv: line === "" ? words(all).filter((w) => !w.includes("=")) : words(line), env: envOf(words(all)), unsure: true };
 }
 
 /** A program's name without its directory or extension (`/usr/bin/claude`, `C:\\x\\codex.exe`). */
 function programName(path: string): string {
   return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1).replace(/\.(exe|cmd|js|mjs|cjs)$/i, "");
+}
+
+/** Programs that run another one named in their arguments, and their options whose value is the next word. */
+const INTERPRETERS = /^(node|bun|deno|python[0-9.]*)$/;
+const INTERPRETER_TAKES = /^(-[rCmWX]|--(require|import|loader|experimental-loader|conditions|env-file|env-file-if-exists))$/;
+
+/**
+ * Where a command line names an agent's program: its first or second word, or the program an
+ * interpreter runs, after the interpreter's own options. -1 where it names none.
+ */
+function agentAt(argv: readonly string[]): number {
+  const runs = INTERPRETERS.test(programName(argv[0] ?? ""));
+  for (const [i, word] of argv.entries()) {
+    if (AGENT_PROGRAMS.includes(programName(word))) return i;
+    if (i > 0 && !(runs && (word.startsWith("-") || INTERPRETER_TAKES.test(argv[i - 1]!)))) return -1;
+  }
+  return -1;
 }
 
 /**
@@ -160,12 +187,85 @@ export async function agentAncestor(d: AncestryDeps, levels = 32): Promise<strin
     const f = await processFacts(d, a.pid);
     if (f === undefined) continue;
     const variable = agentEnv(f.env);
-    const program = f.argv.slice(0, 2).map(programName).find((n) => AGENT_PROGRAMS.includes(n));
-    if (variable === undefined && program === undefined) continue;
-    const line = f.argv.join(" ").replace(/\s+/g, " ").slice(0, 80);
-    return `process ${a.pid} above this signer (${line}) ${variable === undefined ? `runs ${program}` : `has ${variable} set`}`;
+    const at = agentAt(f.argv);
+    if (variable === undefined && at < 0) continue;
+    // Words with `=` may hold a value nobody needs to read here.
+    const line = f.argv.filter((w) => !w.includes("=")).join(" ").replace(/\s+/g, " ").slice(0, 80);
+    return `process ${a.pid} above this signer (${line}) ${variable === undefined ? `runs ${programName(f.argv[at]!)}` : `has ${variable} set`}`;
   }
   return undefined;
+}
+
+// ---- a print-mode run above `wim mcp` (docs/peers.md, one-shot runs) ----
+
+/**
+ * What an agent's command line says, by its program's name. `once`: it runs one prompt and exits.
+ * `resumes`: it takes up an earlier conversation, or names one to take up later, so it is not
+ * one-shot. `takes`: an option whose value is the next word.
+ */
+type Words = Readonly<Record<"once" | "resumes" | "takes", RegExp>>;
+const RESUMES = /^(-c|--continue|-r|--resume|--session-id|--conversation)(=|$)/;
+// Its options take one dash or two, and a value after a space or `=`: the prompt is the value of
+// `-p`, so `--print=false` is a run with the prompt "false". Claude Code refuses `-p=` and `--print=`.
+const AGY: Words = { once: /^--?(p|print|prompt)(=|$)/, resumes: /^--?(c|continue|r|resume|session-id|conversation)(=|$)/, takes: /^--?(model|effort|settings|input-format|output-format|print-timeout)$/ };
+const ONE_SHOT: Readonly<Record<string, Words>> = {
+  claude: {
+    once: /^(-p|--print)$/,
+    resumes: RESUMES,
+    takes: /^(-n|--(name|model|fallback-model|effort|agent|agents|settings|setting-sources|mcp-config|plugin-dir|add-dir|input-format|output-format|json-schema|permission-mode|permission-prompts|permission-prompt-tool|plugin-url|file|system-prompt|system-prompt-file|append-system-prompt|append-system-prompt-file|allowed-?tools|disallowed-?tools|tools|betas|debug-file|max-turns|max-budget-usd))$/i,
+  },
+  agy: AGY,
+  antigravity: AGY,
+  codex: {
+    once: /^(exec|e)$/,
+    resumes: /^resume$/,
+    takes: /^(-[acCimops]|--(config|model|profile|sandbox|cd|image|ask-for-approval|enable|disable|add-dir|output-schema|output-last-message|color))$/,
+  },
+};
+/** How far above `wim mcp` its agent may be: a launcher (npx, a shell) can stand between. */
+const ONE_SHOT_LEVELS = 4;
+
+/**
+ * Whether an agent's command line is one print-mode run (`claude -p`, `agy -p`, `codex exec`), or
+ * undefined when it is no agent's. Read up to the prompt only: `ps` on macOS gives one string, so
+ * a word of the prompt would read as an option. The prompt starts at the first word that is neither
+ * an option nor the value of one known to take it: an unknown option's value ends the reading, and
+ * such a run then keeps its card. So does one with an option after the prompt that names a
+ * conversation, or a word of the prompt that looks like one. An agent with no print mode known here is never one-shot.
+ */
+export function oneShotLine(argv: readonly string[]): boolean | undefined {
+  const at = agentAt(argv);
+  if (at < 0) return undefined;
+  const words = ONE_SHOT[programName(argv[at]!)];
+  if (words === undefined) return false;
+  let one = false;
+  let value = false;
+  const rest = argv.slice(at + 1);
+  for (const [i, word] of rest.entries()) {
+    if (value) {
+      value = false;
+      continue;
+    }
+    if (words.resumes.test(word)) return false;
+    if (words.once.test(word)) one = true;
+    else if (!word.startsWith("-")) return one && !rest.slice(i).some((w) => w.startsWith("-") && words.resumes.test(w));
+    value = words.takes.test(word);
+  }
+  return one;
+}
+
+/**
+ * Whether the nearest agent above this process was started for one print-mode run. False when none
+ * is found close by, where one on the way is not sure, and where command lines cannot be read (Windows).
+ */
+export async function oneShotAbove(d: AncestryDeps): Promise<boolean> {
+  for (const a of await ancestry(d, ONE_SHOT_LEVELS)) {
+    const f = await processFacts(d, a.pid);
+    if (f?.unsure === true) return false;
+    const one = oneShotLine(f?.argv ?? []);
+    if (one !== undefined) return one;
+  }
+  return false;
 }
 
 /**

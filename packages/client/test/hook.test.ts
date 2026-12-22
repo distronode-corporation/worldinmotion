@@ -10,9 +10,12 @@ import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Ancestor } from "../src/ancestry.ts";
 import { main } from "../src/cli.ts";
+import { fsOps } from "../src/fsx.ts";
 import { ANNOUNCED_FILE, HOOK_AGENTS, HOOK_LEVELS, hookAnswer, POINTER_FILE, readInput, wakeText, type HookOptions } from "../src/hook.ts";
 import { WimMcp } from "../src/mcp.ts";
+import type { SessionFiles } from "../src/session.ts";
 import { itemName, type SpoolItem } from "../src/spool.ts";
+import { markMeshTurn, releaseMark } from "../src/wake.ts";
 import { FS, makeMesh, openSession, RelayHarness, scratch, sessionOpts, term, until } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -743,6 +746,25 @@ describe("wim hook: presence from hooks", () => {
     // A start the agent fires for the continuation keeps the mark.
     expect(await hookAnswer(opts(root, "codex", await startPayload("codex"), { event: "start" }))).toEqual({ out: "", why: "a mesh turn runs: busy-mesh kept" });
     expect(await presence(dir)).toBe("busy-mesh");
+    // The mark is the turn's own now: a UI that asked for one cannot take it back (#391).
+    const files = { dir, presencePath: join(dir, "presence") } as SessionFiles;
+    const asked = await markMeshTurn(files, FS);
+    await hookAnswer(opts(root, "codex", await startPayload("codex"), { event: "start" }));
+    expect(await releaseMark(files, asked, 5, FS)).toBe(false);
+    expect(await presence(dir)).toBe("busy-mesh");
+    // One that cannot be written again still marks the turn, and is no more the UI's to take back.
+    const stale = await markMeshTurn(files, FS);
+    const rename = fsOps.rename;
+    fsOps.rename = () => Promise.reject(new Error("no space"));
+    const kept = await hookAnswer(opts(root, "codex", await startPayload("codex"), { event: "start" })).finally(() => (fsOps.rename = rename));
+    expect(kept.why).toBe("a mesh turn runs: busy-mesh kept");
+    expect(await releaseMark(files, stale, 5, FS)).toBe(false);
+    expect(await presence(dir)).toBe("busy-mesh");
+    // Nor does a start fail when it cannot even be stamped.
+    const utimes = fsOps.utimes;
+    fsOps.rename = fsOps.utimes = () => Promise.reject(new Error("read only"));
+    const still = await hookAnswer(opts(root, "codex", await startPayload("codex"), { event: "start" })).finally(() => Object.assign(fsOps, { rename, utimes }));
+    expect(still.why).toBe("a mesh turn runs: busy-mesh kept");
     // The continuation's stop ends the mesh turn; the next start is the person's.
     expect((await hookAnswer(opts(root, "codex", JSON.stringify({ ...DOCUMENTED.codex, stop_hook_active: true })))).why).toBe("this stop already follows a continuation");
     expect(await presence(dir)).toMatch(MARK);

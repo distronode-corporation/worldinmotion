@@ -28,6 +28,8 @@ export interface WorkerItem {
   trusted: boolean;
   /** Epoch milliseconds after which a task's answer is no longer wanted. */
   deadline?: number;
+  /** Sent to this session by its own address, not to a room or `*`: only its sender hears it was read. */
+  direct?: boolean;
   /** The signed frame it came in, when the session keeps frames: passed to the runner untouched. */
   frame?: unknown;
 }
@@ -37,20 +39,33 @@ export type ReplyStatus = "done" | "failed" | "declined" | "timeout";
 /** The mesh connection, behind an interface so the worker can be tested without a relay. */
 export interface WorkerIO {
   onItem(cb: (item: WorkerItem) => void): void;
+  /** A job starts for this item: its sender is told it was read, where receipts allow that. */
+  started(item: WorkerItem): void;
   /** A reply to one item. Always sent marked relayed: a model wrote it, not the session. */
   send(to: string, text: string, opts: { reply_to: string; kind: "msg" | "result"; status?: ReplyStatus }): Promise<void>;
   /** A copy to a room, also marked relayed. */
   post(room: string, text: string): Promise<void>;
+  /** Whether the person trusts a device now: asked again when a task that waited is about to start. */
+  trusted(device: string): Promise<boolean>;
 }
 
 export const NOT_ACCEPTED = "not accepted";
 /** To an allowed device whose message was written while it handled another agent's item. */
 export const NOT_ACCEPTED_DERIVED = "not accepted: derived";
-export const BUSY = "busy: another job is running, or this device sent too many messages this hour; try again later";
+/** The runner took no job: it is busy with one from elsewhere, or its CLI's usage limit is reached. */
+export const BUSY = "busy: the runner took no job (another one is running, or its usage limit is reached); try again later";
+/** To a device whose earlier task already waits for the running job. */
+export const WAITING = "busy: a job is running and another task from this device already waits for it; send this again once that one is answered";
+/** To a device over its hourly limit. */
+export const rateLimited = (retryMs: number): string => `busy: this device sent too many messages this hour; send this again in ${Math.ceil(retryMs / 60_000)} min`;
+/** To the device of each task still waiting when the worker stops. */
+export const STOPPING = "declined: the worker stopped before this job started; send it again later";
 export const DAILY_CAP = "declined: today's job limit is reached";
 export const FAILED = "the job failed; the worker's operator can see why in its log";
 export const TIMED_OUT = "the job timed out";
 export const NO_TASK = "declined: the message holds no task";
+/** To an allowed device that sent a file. */
+export const NO_FILES = "declined: this worker takes text tasks, not files";
 export const TRUNCATED_NOTE = `\n\n[answer cut at ${RUNNER_MAX_BYTES / 1024} KiB]`;
 
 export interface WorkerOptions {
@@ -68,7 +83,13 @@ export interface WorkerOptions {
   runDeps?: Omit<RunDeps, "log" | "stderr">;
 }
 
-type Refusal = "kind" | "no_device" | "not_allowed" | "untrusted" | "relayed" | "derived" | "rate" | "too_long" | "code" | "profile" | "empty" | "busy" | "daily";
+type Refusal = "kind" | "no_device" | "not_allowed" | "untrusted" | "relayed" | "derived" | "rate" | "too_long" | "code" | "profile" | "empty" | "waiting" | "stopping" | "daily";
+
+/** A task waiting for the running job, and how it learns whether to go on. */
+interface Waiting {
+  item: WorkerItem;
+  go: (start: boolean) => void;
+}
 
 export class Worker {
   private readonly o: WorkerOptions;
@@ -76,6 +97,11 @@ export class Worker {
   private readonly allowed: ReadonlySet<string>;
   private readonly derivedFrom: ReadonlySet<string>;
   private running = false;
+  private stopped = false;
+  /** Settled once the task whose turn came last has a running job or its answer. */
+  private starting: Promise<void> = Promise.resolve();
+  /** Tasks waiting for the running job, oldest first: at most one per allowed device. */
+  private readonly queue: Waiting[] = [];
   private readonly inflight = new Set<Promise<void>>();
 
   constructor(options: WorkerOptions) {
@@ -105,20 +131,45 @@ export class Worker {
     while (this.inflight.size > 0) await Promise.all(this.inflight);
   }
 
+  /**
+   * Starts no further job, and tells each waiting sender so. The running job is not waited for: the
+   * process is about to end it.
+   */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await Promise.all(
+      this.queue.splice(0).map(({ item, go }) => {
+        go(false);
+        this.refused(item, "stopping");
+        return this.reply(item, STOPPING, "declined");
+      }),
+    );
+    // One whose turn had come but whose job had not started is told the same (runOne).
+    await this.starting;
+  }
+
   private refused(item: WorkerItem, why: Refusal): void {
     this.o.log(`worker: not running ${item.kind} ${item.id} from device ${item.device ?? "-"}: ${why}`);
   }
 
   private async process(item: WorkerItem): Promise<void> {
     const c = this.o.config;
-    // A result never wakes the worker (answering results is how two peers loop), nor does a file.
-    if (item.kind !== "msg" && item.kind !== "task") return this.refused(item, "kind");
+    // A result never wakes the worker: answering results is how two peers loop.
+    if (item.kind === "result") return this.refused(item, "kind");
     // Silent from here until the sender is known to be allowed: a stranger learns nothing.
     if (item.device === undefined) return this.refused(item, "no_device");
     if (!this.allowed.has(item.device)) return this.refused(item, "not_allowed");
     if (c.senders.requireTrusted && !item.trusted) return this.refused(item, "untrusted");
     // Another model's output must not drive a job, or two agents could drive each other.
     if (item.relayed) return this.refused(item, "relayed");
+    // A file is never read, only answered: its sender would otherwise wait for a job that never
+    // starts. It counts as an attempt, so a stream of files draws no more replies than one of tasks.
+    if (item.kind === "file") {
+      const within = this.rate.take(item.device);
+      this.refused(item, within ? "kind" : "rate");
+      if (c.replies.refused === "generic") await this.reply(item, within ? NO_FILES : rateLimited(this.rate.retryIn(item.device)), "declined");
+      return;
+    }
     // Nor text a session wrote while it handled another agent's message (information only),
     // unless its address is a coordinator the config names. The device checks above still hold:
     // the address is the sender's choice, so it only narrows which allowed device's derived text runs.
@@ -134,7 +185,7 @@ export class Worker {
     // Every attempt counts, accepted or not, so a wake code cannot be guessed at speed.
     if (!this.rate.take(item.device)) {
       this.refused(item, "rate");
-      return this.reply(item, BUSY, "declined");
+      return this.reply(item, rateLimited(this.rate.retryIn(item.device)), "declined");
     }
     if (item.text.length > c.limits.maxTaskChars) {
       this.refused(item, "too_long");
@@ -160,20 +211,38 @@ export class Worker {
       return this.reply(item, NO_TASK, "declined");
     }
 
-    // One job at a time. Claimed before anything is awaited, so two messages cannot both start.
-    if (this.running) {
-      this.refused(item, "busy");
-      return this.reply(item, BUSY, "declined");
+    // One job at a time. Claimed before anything is awaited, so two messages cannot both start. A
+    // task that finds a job running waits for it, one per device, so no device fills the queue.
+    if (this.stopped) {
+      this.refused(item, "stopping");
+      return this.reply(item, STOPPING, "declined");
     }
+    const waits = this.running;
+    if (waits) {
+      if (this.queue.some((w) => w.item.device === item.device)) {
+        this.refused(item, "waiting");
+        return this.reply(item, WAITING, "declined");
+      }
+      this.o.log(`worker: ${item.kind} ${item.id} from device ${item.device} waits for the running job`);
+      if (!(await new Promise<boolean>((go) => this.queue.push({ item, go })))) return;
+    }
+    // A job that ends hands its claim straight to the next waiting task, so none can overtake it.
     this.running = true;
+    let begun!: () => void;
+    this.starting = new Promise((resolve) => (begun = resolve));
     try {
-      await this.runOne(item, profile, text);
+      // Trust taken away while it waited: as silent as a message from an untrusted device.
+      if (waits && c.senders.requireTrusted && !(await this.o.io.trusted(item.device))) return this.refused(item, "untrusted");
+      await this.runOne(item, profile, text, begun);
     } finally {
-      this.running = false;
+      begun();
+      const next = this.queue.shift();
+      if (next === undefined) this.running = false;
+      else next.go(true);
     }
   }
 
-  private async runOne(item: WorkerItem, profile: string, text: string): Promise<void> {
+  private async runOne(item: WorkerItem, profile: string, text: string, begun: () => void): Promise<void> {
     const c = this.o.config;
     let timeoutMs = c.runner.timeoutSeconds * 1000;
     if (item.kind === "task" && item.deadline !== undefined) {
@@ -188,6 +257,12 @@ export class Worker {
       this.refused(item, "daily");
       return this.reply(item, DAILY_CAP, "declined");
     }
+    // Stopped while the trust or the allowance was looked up: nothing is awaited from here to the start.
+    if (this.stopped) {
+      await this.o.ledger.giveBack().catch((err: unknown) => this.o.log(`worker: allowance of ${item.id} not given back: ${(err as Error).message}`));
+      this.refused(item, "stopping");
+      return this.reply(item, STOPPING, "declined");
+    }
 
     const spec: RunnerSpec = {
       command: c.runner.command,
@@ -199,6 +274,8 @@ export class Worker {
     const req: RunnerRequest = { v: 2, id: item.id, from: { device: item.device!, address: item.from }, profile, text, ...(item.frame === undefined ? {} : { frame: item.frame }) };
     const started = this.o.now();
     this.o.log(`worker: job ${item.id} start from device ${item.device} profile ${profile === "" ? "-" : profile}`);
+    this.o.io.started(item);
+    begun();
     const run = this.o.run ?? runJob;
     const out = await run(spec, req, {
       ...this.o.runDeps,

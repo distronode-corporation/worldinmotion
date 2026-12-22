@@ -8,8 +8,8 @@ import { PassThrough } from "node:stream";
 import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession } from "../src/client.ts";
-import { relayHost, runEvents, stableJson } from "../src/events.ts";
-import { fsOps } from "../src/fsx.ts";
+import { relayHost, runEvents, stableJson, TURN_MARKS_MAX } from "../src/events.ts";
+import { fsOps, writeAtomic } from "../src/fsx.ts";
 import { History } from "../src/history.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { saveCiRules, type CiRule } from "../src/cirules.ts";
@@ -279,7 +279,7 @@ describe("wim events --json", () => {
     expect(await e.request("mesh-turn", { session: "peer@two" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(await e.request("mesh-turn", { session: "nobody@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(await fs.readFile(panel.files.presencePath, "utf8").catch(() => undefined)).not.toBe("busy-mesh");
-    expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: true, result: { session: "panel@one" } });
+    expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: true, result: { session: "panel@one", token: expect.any(String) } });
     expect(await fs.readFile(panel.files.presencePath, "utf8")).toBe("busy-mesh");
     // In a turn already, a mesh turn or its own: no other is given until its turn end.
     expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: false, error: { code: "busy" } });
@@ -309,6 +309,53 @@ describe("wim events --json", () => {
     // A session no process runs takes no turn.
     await panel.stop();
     expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+
+  it("takes back only the mark mesh-turn made (mesh-turn-release), never one another writer put there (#391)", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const panel = await openSession(devices[0]!, mesh, relay, { name: "panel" });
+    cleanup.push(() => panel.stop());
+    const e = await start(devices[0]!, mesh, relay);
+    const path = panel.files.presencePath;
+    const presence = () => fs.readFile(path, "utf8");
+    const mark = async (): Promise<string> => ((await e.request("mesh-turn", { session: "panel@one" }))["result"] as { token: string }).token;
+    const release = async (token: string) => (await e.request("mesh-turn-release", { token }))["result"];
+    // Its own mark: the session reads idle, once, and may be marked again.
+    await fs.writeFile(path, "idle 1");
+    const own = await mark();
+    expect(await release(own)).toEqual({ released: true });
+    expect((await presence()).trim()).toBe("idle 1");
+    expect(await release(own)).toEqual({ released: false });
+    // Another writer's mark since, in the same bytes an older client or the plugin writes, in place
+    // or by a rename: it stays, whichever way it was written.
+    for (const write of [() => fs.writeFile(path, "busy-mesh"), () => writeAtomic(path, "busy-mesh", FS)]) {
+      const token = await mark();
+      await sleep(20);
+      await write();
+      expect(await release(token)).toEqual({ released: false });
+      expect(await presence()).toBe("busy-mesh");
+      await fs.writeFile(path, "idle 1");
+    }
+    // The turn started, or ended, or the file went.
+    const started = await mark();
+    await fs.writeFile(path, "busy");
+    expect(await release(started)).toEqual({ released: false });
+    expect(await presence()).toBe("busy");
+    await fs.writeFile(path, "idle 1");
+    const gone = await mark();
+    await fs.rm(path);
+    expect(await release(gone)).toEqual({ released: false });
+    // A token this process never gave, or gave too long ago to keep.
+    expect(await release("nope")).toEqual({ released: false });
+    expect(await e.request("mesh-turn-release", {})).toMatchObject({ ok: false, error: { code: "input" } });
+    const oldest = await mark();
+    for (let i = 0; i < TURN_MARKS_MAX; i++) {
+      await fs.writeFile(path, "idle 1");
+      await mark();
+    }
+    expect(await release(oldest)).toEqual({ released: false });
+    expect(await presence()).toBe("busy-mesh");
   });
 
   it("refuses bad requests and secrets, checks file paths, and ends when stdin closes", async () => {

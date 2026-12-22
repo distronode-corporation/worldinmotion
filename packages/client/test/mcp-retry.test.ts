@@ -225,7 +225,7 @@ describe("wim mcp and a signer that is not up yet", () => {
     expect((await call("_status")).structuredContent).toMatchObject({ address: "agent@one", relay: "connecting", signer: "not used: the key file is plaintext" });
     expect(retry).toHaveBeenCalledTimes(3);
     await server.current!.ready(5000);
-    expect(text(await call("peers"))).toBe("");
+    expect(text(await call("peers"))).toBe("This session is agent@one.\nNo other sessions.");
     expect(retry).toHaveBeenCalledTimes(3);
 
     // A problem that stands (the device is not set up) ends the asking.

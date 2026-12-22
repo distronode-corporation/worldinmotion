@@ -66,7 +66,7 @@ import { droppedCount, droppedLine, droppedPath, LEGACY_BOXES_FILE, legacyBoxesL
 import { EXPIRED_COUNT_FILE, expiredCounts, expiredStatusLine } from "./expired.ts";
 import { selfTest } from "./selftest.ts";
 
-export const VERSION = "2.1.0";
+export const VERSION = "2.2.0";
 
 /** Everything the CLI touches outside itself, so tests can run every command in-process. */
 export type CliIO = {
@@ -137,6 +137,8 @@ export type CliIO = {
   parentGone: () => boolean;
   /** The processes above this one, nearest first, at most `levels` (`wim mcp` and `wim hook`); undefined: not read. */
   ancestry?: (levels: number) => Promise<Ancestor[]>;
+  /** Whether the agent above this process was started for one print-mode run (`wim mcp`); undefined: not read. */
+  oneShotAbove?: () => Promise<boolean>;
   /** What the signer checks about the processes above it before it asks the person (`wim signer`). */
   signerChecks?: SignerChecks;
   /** How often `wim mcp` checks its parent (default 5 s) and how long a clean end may take (3 s). */
@@ -2677,6 +2679,8 @@ async function mcp(ctx: Ctx): Promise<number> {
     version: VERSION,
     ...(ctx.io.ancestry === undefined ? {} : { ancestry: ctx.io.ancestry }),
   });
+  // Read now: at the end the agent may be gone already.
+  const oneShot = ctx.io.oneShotAbove?.().catch(() => false);
   const stdin = ctx.io.stdin;
   // The agent closing its end of stdin is how an MCP client says it is gone.
   const closed = new Promise<void>((resolve) => stdin.once("end", resolve));
@@ -2691,10 +2695,13 @@ async function mcp(ctx: Ctx): Promise<number> {
   clearInterval(poll);
   // Offline, not ended (issue #37): a closed tab can be resumed (`claude --continue`), so the
   // relay keeps queueing for its name for 24 hours, as for any offline session, and the resumed
-  // conversation takes the session back by its key with what arrived meanwhile. It gets a few
-  // seconds; the process exits either way.
+  // conversation takes the session back by its key with what arrived meanwhile. A print-mode run
+  // (`claude -p`, `agy -p`) is over for good, so its session ends when nothing waits in it, and
+  // leaves no card behind (#393); one the launcher gave a session key or a name may be taken up
+  // again, under whatever name it has by now. It gets a few seconds; the process exits either way.
   let timer: NodeJS.Timeout | undefined;
-  await Promise.race([server.close(), new Promise<void>((resolve) => (timer = setTimeout(resolve, ctx.io.closeMs ?? 3000)))]);
+  const close = async (): Promise<void> => server.close({ oneShot: (await oneShot) === true && !isName(envName) && (key === undefined || key === "") });
+  await Promise.race([close(), new Promise<void>((resolve) => (timer = setTimeout(resolve, ctx.io.closeMs ?? 3000)))]);
   clearTimeout(timer);
   return 0;
 }

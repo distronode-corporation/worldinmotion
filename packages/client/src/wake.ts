@@ -8,9 +8,10 @@
 // exactly the same items. Nothing a peer or the relay wrote or chose (text, names, addresses, file
 // names) ever reaches the line (SECURITY-MODEL section 7.1).
 
-import { b64u, sha256, utf8 } from "@worldinmotion/protocol";
+import { b64u, sha256, ulid, utf8 } from "@worldinmotion/protocol";
+import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { readJson, readText, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
+import { fsOps, overwrite, readJson, readText, withLock, writeAtomic, writeId, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshConfig, MeshFiles } from "./mesh.ts";
 import { readPauses } from "./pauses.ts";
 import { isTrusted } from "./render.ts";
@@ -94,9 +95,11 @@ async function announcedEntries(path: string): Promise<Record<string, unknown> |
  * not announced again. Before the record, the session's presence is written `busy-mesh`
  * (SECURITY-MODEL section 7.1): the turn the wake asks for is a mesh turn, so what the agent sends
  * in it is derived. When that write fails, nothing is recorded and the reason comes back: no wake.
- * When the record cannot be written, the session is marked idle again and the reason comes back.
+ * When the record cannot be written, the session is marked idle again and the reason comes back: with
+ * a new turn mark at a turn end (`turnEnded`), else with the presence it had. Success returns the
+ * mark, for a caller whose turn may not start (`releaseMark`).
  */
-export async function announce(files: SessionFiles, sessionKey: string, newest: number, now: number, env: FsEnv): Promise<string | undefined> {
+export async function announce(files: SessionFiles, sessionKey: string, newest: number, now: number, env: FsEnv, turnEnded: boolean): Promise<string | MeshMark> {
   const path = join(files.dir, ANNOUNCED_FILE);
   const id = entryId(sessionKey);
   return withLock(`${path}.lock`, async () => {
@@ -104,18 +107,15 @@ export async function announce(files: SessionFiles, sessionKey: string, newest: 
     const rows = Object.entries((await announcedEntries(path)) ?? {}) as [string, Partial<{ cursor: number; at: number }>][];
     for (const [k, e] of rows) if (Number.isSafeInteger(e?.cursor) && Number.isSafeInteger(e?.at) && now - e.at! < ANNOUNCED_TTL_MS) kept[k] = { cursor: e.cursor!, at: e.at! };
     if (newest <= (kept[id]?.cursor ?? 0)) return NOTHING_NEW;
-    const unmarked = await writeAtomic(files.presencePath, "busy-mesh", env).then(
-      () => undefined,
-      (error: unknown) => `cannot mark the turn a mesh turn: ${(error as Error).message}`,
-    );
-    if (unmarked !== undefined) return unmarked;
+    const mark = await markMeshTurn(files, env).catch((error: unknown) => `cannot mark the turn a mesh turn: ${(error as Error).message}`);
+    if (typeof mark === "string") return mark;
     kept[id] = { cursor: newest, at: now };
     const newestFirst = Object.entries(kept).sort((a, b) => b[1].at - a[1].at).slice(0, ANNOUNCED_MAX);
     // With no record there is no wake, so the mesh turn marked above never starts: the mark ends it.
     return writeJson(path, { v: 1, sessions: Object.fromEntries(newestFirst) }, env).then(
-      () => undefined,
+      () => mark,
       async (error: unknown) => {
-        await markIdle(files, now, env);
+        await (turnEnded ? markIdle(files, now, env) : releaseMark(files, mark, now, env));
         return `cannot record the wake: ${(error as Error).message}`;
       },
     );
@@ -156,4 +156,49 @@ export async function markIdle(files: SessionFiles, now: number, env: FsEnv): Pr
   const prev = before === null ? -1 : Number(before[1]);
   const mark = prev >= now && prev < MARK_MAX ? prev + 1 : now;
   await writeAtomic(files.presencePath, `idle ${mark}`, env);
+}
+
+/** A mesh-turn mark: which write it was (writeId), and the idle presence it replaced; none over a busy one. */
+export type MeshMark = { id: string; before: string | undefined };
+
+/**
+ * Marks a session's next turn a mesh turn, and returns that mark, for `releaseMark`. The file's
+ * content is what every client since 1.0 reads; the write's identity is only this caller's. A
+ * session with no presence yet, or one no client reads, was idle.
+ */
+export async function markMeshTurn(files: SessionFiles, env: FsEnv): Promise<MeshMark> {
+  const mark: MeshMark = { id: "", before: "idle" };
+  await writeAtomic(files.presencePath, "busy-mesh", env, 0o600, async (tmp) => {
+    mark.id = (await writeId(tmp))!;
+    // Read last, right before the rename, so a turn end written just before is what a release gives
+    // back. One written between the two is lost to the rename, as to any other.
+    const now = (await readText(files.presencePath).catch(() => undefined))?.trim() ?? "";
+    if (IDLE_MARK.test(now)) mark.before = now;
+    else if (now.startsWith("busy")) mark.before = undefined;
+  });
+  return mark;
+}
+
+/**
+ * Makes the mesh-turn mark that stands a running turn's own, so no `releaseMark` takes it back. One
+ * that cannot be written again (a full disk) is stamped instead, and stands either way.
+ */
+export async function keepMeshTurn(files: SessionFiles, env: FsEnv): Promise<void> {
+  await markMeshTurn(files, env)
+    .catch(() => fsOps.utimes(files.presencePath, new Date()))
+    .catch(() => undefined);
+}
+
+/**
+ * Takes back a mark of `markMeshTurn` whose turn never started: the session reads idle as it did before.
+ * The same turn mark, not a new one, since no turn ended: a client that did not look in between
+ * reports nothing. (One that did has told the relay `busy`, so it reports idle again, and the relay
+ * takes any idle for a turn end: a notice armed on the session fires.) Over a busy presence it is
+ * a new turn mark: that turn may be long over, so it is never given back. Only that very write: a turn
+ * that started since, or any other writer's mark, whatever its client's version, is left, and reads
+ * the same throughout (#391). Whether the mark was still there.
+ */
+export async function releaseMark(files: SessionFiles, mark: MeshMark, now: number, env: FsEnv): Promise<boolean> {
+  // Padded to cover `busy-mesh`: readers trim it.
+  return overwrite(files.presencePath, mark.id, (mark.before ?? `idle ${now}`).padEnd("busy-mesh".length), env);
 }

@@ -15,7 +15,7 @@ import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { admitPending, createMesh, issueInvite, joinMesh } from "./admin.ts";
 import { ClientError, MeshSession, type PeerRow } from "./client.ts";
-import { noFollow, openNoFollow, readText, writeAtomic, type FsEnv } from "./fsx.ts";
+import { noFollow, openNoFollow, readText, type FsEnv } from "./fsx.ts";
 import { History, parseEntry, type HistoryEntry } from "./history.ts";
 import type { Device, Home } from "./home.ts";
 import { Invites, PendingJoins } from "./joins.ts";
@@ -32,6 +32,7 @@ import { pinsIds, setFields, setKey } from "./heldsets.ts";
 import { listAllPauses } from "./pauses.ts";
 import { policyLevel } from "./render.ts";
 import { listSessions, SessionFiles } from "./session.ts";
+import { markMeshTurn, releaseMark, type MeshMark } from "./wake.ts";
 import { deviceToForget, ForgottenList, isForgotten, sessionToForget, type Forgotten } from "./forgotten.ts";
 import type { Platform } from "./platform.ts";
 import { holdForShow, showPaths } from "./secretout.ts";
@@ -88,6 +89,8 @@ export type EventsDeps = {
 export const CI_PREVIEWS_MAX = 16;
 /** How long a `ci-preview` answer may be allowed after it was given: a dialog left open longer is shown again. */
 export const CI_PREVIEW_TTL_MS = 10 * 60_000;
+/** How many `mesh-turn` marks this process can still take back (the newest). */
+export const TURN_MARKS_MAX = 16;
 
 /** The digest that binds a rule to the lines the person was shown for it (`ci-preview`, `ci-allow`). */
 export function ciDigest(rule: CiRule, lines: readonly string[]): string {
@@ -139,6 +142,8 @@ const Args = {
   unforget: z.object({ address: z.string().min(1).max(200).optional(), device: z.string().min(1).max(200).optional() }),
   // A UI that is about to start a turn in a local session for what arrived marks it a mesh turn first.
   "mesh-turn": z.object({ session: z.string().min(1).max(200) }),
+  // And takes that mark back when the turn could not be started.
+  "mesh-turn-release": z.object({ token: z.string().min(1).max(64) }),
 } as const;
 
 type Op = keyof typeof Args;
@@ -331,6 +336,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
 
   /** `ci-preview` answers not yet allowed, by digest: a `ci-allow` takes only one of these, once. */
   const previews = new Map<string, { rule: CiRule; at: number }>();
+  /** The marks `mesh-turn` made, by the token it answered, until `mesh-turn-release` uses it. */
+  const turnMarks = new Map<string, { files: SessionFiles; mark: MeshMark }[]>();
 
   /** The signer's confirmation of a CI rules change, when this device's keys are in it; undefined when they are not. */
   function ciSigner(ask: Ask): SignedChange | undefined {
@@ -835,8 +842,22 @@ export async function runEvents(d: EventsDeps): Promise<void> {
           const now = (await readText(files.presencePath).catch(() => undefined))?.trim();
           if (now === "busy" || now === "busy-mesh") throw new RequestError("busy", `${sanitizeForDisplay(session)} is in a turn`);
         }
-        for (const files of found) await writeAtomic(files.presencePath, "busy-mesh", d.env);
-        return { session };
+        const marks: { files: SessionFiles; mark: MeshMark }[] = [];
+        for (const files of found) marks.push({ files, mark: await markMeshTurn(files, d.env) });
+        const token = ulid();
+        turnMarks.set(token, marks);
+        if (turnMarks.size > TURN_MARKS_MAX) turnMarks.delete(turnMarks.keys().next().value!);
+        return { session, token };
+      }
+      case "mesh-turn-release": {
+        // Only a mark this process made and that still stands: never a turn that started since, nor
+        // another writer's mark. Used once.
+        const { token } = a as z.infer<(typeof Args)["mesh-turn-release"]>;
+        const marks = turnMarks.get(token) ?? [];
+        turnMarks.delete(token);
+        let released = false;
+        for (const { files, mark } of marks) if (await releaseMark(files, mark, d.now(), d.env)) released = true;
+        return { released };
       }
       case "admit": {
         personOnly(d.agent, "admitting a device");

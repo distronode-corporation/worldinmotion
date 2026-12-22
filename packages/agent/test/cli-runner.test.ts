@@ -289,7 +289,7 @@ describe("agyInput and diagnosticTail", () => {
 
 describe("signInHint", () => {
   it("names the home each CLI runs with, or says which one", () => {
-    expect(signInHint("codex", { CODEX_HOME: "/w/h/.codex" })).toBe("codex is not signed in for this worker: mkdir -p /w/h/.codex && env CODEX_HOME=/w/h/.codex codex login --device-auth, in a terminal, as this user");
+    expect(signInHint("codex", { CODEX_HOME: "/w/h/.codex" })).toBe("codex is not signed in for this worker: mkdir -p /w/h/.codex && env CODEX_HOME=/w/h/.codex codex login --device-auth, in a terminal, as this user (first turn on device code sign-in: ChatGPT security settings, or the workspace admin)");
     expect(signInHint("codex", {})).toContain("env CODEX_HOME=<its CODEX_HOME> codex login");
     expect(signInHint("agy", { HOME: "/w/h" })).toContain("env HOME=/w/h agy,");
     expect(signInHint("agy", {})).toContain("env HOME=<its HOME> agy,");

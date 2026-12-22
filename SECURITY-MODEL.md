@@ -512,7 +512,7 @@ What it does not stop:
   a signer a terminal of its own (a pseudo-terminal, `script`); with the passphrase (the person
   typing it into a dialog that signer put up, `--ask-gui`) that signer would sign whatever the
   agent typed at it. The signer therefore reads the processes above it when it starts (Linux:
-  `/proc/<pid>/environ` and `cmdline`; macOS: `ps -E`) and refuses every decision when one of them
+  `/proc/<pid>/environ` and `cmdline`; macOS: `ps`, and `ps -E` for the variables) and refuses every decision when one of them
   was started with an agent's variables or runs an agent's program; in the foreground its input
   must also be its controlling terminal (Linux). The passphrase dialog names the process that
   started the signer. This is a check on the chain as it is when the signer starts: an agent
@@ -813,7 +813,8 @@ held sender's (or a relayed item a plain `deliver` would hold) are counted witho
   authenticated connection and forwards receipts only from addressees, but a hostile relay can forge
   any of them. They are advisory: "delivered" is not proof that a person read anything, and
   "read" is not either. A `read` says only that the recipient's client put the text in front of
-  its agent; a hostile relay or a modified recipient client can forge one or withhold it. The
+  its agent, or that a headless worker started the job for it, which is not proof that a model saw
+  the text; a hostile relay or a modified recipient client can forge one or withhold it. The
   relay counts room and `*` members as addressees too, so a sending client takes a `read` only
   from an address its own send named and drops one from any other recipient. A sending client
   records a `read` in history and shows it, and never starts a turn or wakes a session for it, so
@@ -860,15 +861,16 @@ file names and card contents are inside the encryption.
 
 **Read receipts are a timing signal.** A `read` receipt (SPEC section 7) tells the sender, and the
 relay that forwards it, when the recipient session's agent was shown a direct message: when its
-`inbox` or `wait` tool returned it, or when the Claude Code plugin handed it into a turn. That can
-reveal when the recipient's agent was working, and how soon it looked. Rooms and `*` never get
-one (a recipient's client sends none for them, and a sending client drops one that claims to be
-for them), and it is sent at most once per message. A message pushed into a session through an
+`inbox` or `wait` tool returned it, or when the Claude Code plugin handed it into a turn. A headless
+worker sends it when it starts the job, which shows when the job started, not that a model saw the
+text. That can reveal when the recipient's agent was working, and how soon it looked. Rooms and `*`
+never get one (a recipient's client sends none for them, and a sending client drops one that claims
+to be for them), and it is sent at most once per message. A message pushed into a session through an
 MCP channel notification produces none either: the client cannot tell whether the host put it in
-front of the model. A device's person can turn them off: `"read_receipts":
-false` in its `mesh.json` stops every session on that device sending any (`delivered` and the
-other receipts still go). To a sender, a device with them off looks like a client that predates
-them, so the absence of a `read` says nothing.
+front of the model. A device's person can turn them off: `"read_receipts": false` in its `mesh.json`
+stops every session on that device sending any (`delivered` and the other receipts still go). To a
+sender, a device with them off looks like a client that predates them, so the absence of a `read`
+says nothing.
 
 On a relay that takes CI senders (SPEC sections 10 and 18), also: each GitHub notice's ID token,
 read once to verify it and never stored, so for that moment every claim it carries (repository,
@@ -1194,7 +1196,9 @@ agent stop on any payload it does not recognise. A hosted session (`wim run`, se
 its turns with the same line, counted the same way. A local UI that starts a turn in a session for
 what arrived marks it the same way first, through the `wim events` request `mesh-turn`
 (docs/events.md), and starts the turn only once that write succeeded; a client without the request
-refuses it, so no turn starts.
+refuses it, so no turn starts. A UI whose turn could not be started takes its mark back
+(`mesh-turn-release`): the client clears only the very write that request made, never a mark or a
+turn another writer put there since.
 
 The VS Code extension can also start a turn in an idle Antigravity agent panel, behind an
 experimental setting that is off by default (`worldinmotion.experimental.agyWake`,
@@ -1204,7 +1208,7 @@ untrusted device's, or a sender the loop breaker paused in that session), in a n
 nothing in the composer goes with it. Like the hook's, that turn is a mesh turn: the extension asks
 `wim events` to mark the session `busy-mesh` (`mesh-turn`, above) once Antigravity's commands are
 found, and drives the panel only if that succeeded, so what the agent sends in the turn is marked
-derived.
+derived. When a command before the send fails, it takes the mark back; after a send it never does.
 
 The plugin's internal tool (`_internal`: handshake, permission mode, peer rows, routing, the held
 queue, a question to the person, leases) is refused to the model by the plugin's hooks, and by the
@@ -2019,9 +2023,9 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   wim (section 5.8). The waker adds no access to it.
 - **What it does not cover.** A woken turn runs with the panel's own permissions and sandbox, as a
   turn the person starts does. Codex's `wim inbox` can find the session busy for the moment a check
-  holds it, and then says so (exit 3). This was built from a prototype that woke a real panel on
-  2026-12-21 (Codex 0.179.0); the wim commands themselves are tested against a fake control socket
-  only.
+  holds it, and then says so (exit 3). The commands were checked
+  on macOS against a real panel (Codex 0.179.0): a normal wake, and one whose `turn/start` was
+  refused. The launchd agents themselves were not part of that check.
 
 ### 7.9 Alert webhooks (`wim alerts`)
 

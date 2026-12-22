@@ -20,6 +20,18 @@ describe("RateLimit", () => {
     expect(r.take("a")).toBe(true);
   });
 
+  it("says how long until a refused key has an attempt again", () => {
+    const c = clock();
+    const r = new RateLimit(2, c.now);
+    r.take("a");
+    c.advance(600_000);
+    r.take("a");
+    expect(r.take("a")).toBe(false);
+    expect(r.retryIn("a")).toBe(3_000_000);
+    c.advance(3_000_000);
+    expect(r.take("a")).toBe(true);
+  });
+
   it("forgets keys whose attempts are all over an hour old", () => {
     const c = clock();
     const r = new RateLimit(1, c.now);

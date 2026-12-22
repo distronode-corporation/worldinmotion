@@ -320,7 +320,7 @@ export function signInHint(cli: CliName, env: Readonly<Record<string, string | u
   const codexHome = home("CODEX_HOME");
   // mkdir -p first: codex refuses a CODEX_HOME that does not exist, even to sign in.
   const command = cli === "codex" ? `mkdir -p ${codexHome} && env CODEX_HOME=${codexHome} codex login --device-auth` : `env HOME=${home("HOME")} agy`;
-  return `${cli} is not signed in for this worker: ${command}, in a terminal, as this user`;
+  return `${cli} is not signed in for this worker: ${command}, in a terminal, as this user${cli === "codex" ? " (first turn on device code sign-in: ChatGPT security settings, or the workspace admin)" : ""}`;
 }
 
 /** How much of a failed CLI's output `--diagnose` shows. */
