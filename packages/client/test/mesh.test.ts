@@ -7,7 +7,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { addersOf, DEFAULT_BREAKER, MeshFiles, parseMeshConfig, RosterBook, VerifiedRosters, type MeshConfig } from "../src/mesh.ts";
-import { FS, RELAY, scratch, rosterSeqs } from "./helpers.ts";
+import { FS, RELAY, scratch, rosterSeqs, sleep } from "./helpers.ts";
 
 const T = 1_760_000_000_000;
 
@@ -355,6 +355,49 @@ describe("VerifiedRosters", () => {
     // Older ones put back from before the choice, seen by a new signer.
     const back = await kept(rosters.slice(0, 2));
     await expect(new VerifiedRosters(() => back, ME).current(mesh, rosterRef(rosters[2]!))).rejects.toThrow("it does not follow from roster 3");
+  });
+
+  it("learns nothing from rosters it then refuses", async () => {
+    const { rosters } = chain(4);
+    const mesh = rosters[0]!.mesh;
+    const f = await kept(rosters.slice(0, 2));
+    const v = new VerifiedRosters(() => f, ME);
+    expect(await v.current(mesh)).toEqual(rosters[1]);
+    // Both are signed, and mesh.json names another roster than the last of them.
+    await f.saveRoster(rosters[2]!);
+    await f.updateConfig((c) => ({ ...c, pin: { seq: 3, hash: hash(rosters[3]!) } }));
+    await expect(v.current(mesh)).rejects.toThrow("mesh.json names roster 3");
+    await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[1]!) }));
+    await expect(v.current(mesh, rosterRef(rosters[2]!))).rejects.toThrow("it does not follow from roster 3");
+  });
+
+  it("takes one look at a mesh at a time, so a slower one never takes it back, and one that fails holds up none", async () => {
+    const { rosters } = chain(4);
+    const mesh = rosters[0]!.mesh;
+    const f = await kept(rosters.slice(0, 2));
+    let slow: Promise<unknown> | undefined;
+    const load = f.loadRoster.bind(f);
+    f.loadRoster = async (seq) => (await slow, load(seq));
+    const v = new VerifiedRosters(() => f, ME);
+    // The first reads roster 2 as the newest and is held up; the second finds two more.
+    let go!: () => void;
+    slow = new Promise<void>((r) => (go = r));
+    const first = v.current(mesh);
+    await sleep(30);
+    slow = undefined;
+    for (const r of rosters.slice(2)) await f.saveRoster(r);
+    await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[3]!) }));
+    const second = v.current(mesh);
+    await sleep(30);
+    go();
+    expect([(await first).seq, (await second).seq]).toEqual([2, 4]);
+    // Not back to the one the slower look found.
+    await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[1]!) }));
+    const [failed, again] = [v.current(mesh), v.current(mesh)];
+    await expect(failed).rejects.toThrow("mesh.json names roster 2, which is not the newest one verified here");
+    await expect(again).rejects.toThrow("mesh.json names roster 2");
+    await f.updateConfig((c) => ({ ...c, pin: rosterRef(rosters[3]!) }));
+    expect(await v.current(mesh)).toEqual(rosters[3]);
   });
 });
 

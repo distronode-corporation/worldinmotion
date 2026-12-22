@@ -428,6 +428,8 @@ export class VerifiedRosters {
   private readonly newest = new Map<string, Roster>();
   /** The hash of each roster verified, by mesh and number. */
   private readonly hashes = new Map<string, string>();
+  /** The last look at each mesh, which the next one waits for: a slower one would take the newest back. */
+  private readonly looks = new Map<string, Promise<unknown>>();
 
   constructor(files: (mesh: string) => MeshFiles, device: string) {
     this.files = files;
@@ -435,19 +437,28 @@ export class VerifiedRosters {
   }
 
   /** The mesh's newest roster on disk, verified, and following from `since` where one is given; throws why it is not. */
-  async current(mesh: string, since?: RosterRef): Promise<Roster> {
+  current(mesh: string, since?: RosterRef): Promise<Roster> {
+    const look = (this.looks.get(mesh) ?? Promise.resolve()).then(() => this.look(mesh, since));
+    // One that failed holds up none after it.
+    this.looks.set(mesh, look.catch(() => undefined));
+    return look;
+  }
+
+  private async look(mesh: string, since: RosterRef | undefined): Promise<Roster> {
     const files = this.files(mesh);
     const { pin } = await files.loadConfig();
     let at = this.newest.get(mesh) ?? (await this.first(files, pin.seq));
-    this.hashes.set(`${mesh} ${at.seq}`, hash(at));
+    // Kept only once the newest is the one mesh.json names: a refused look teaches nothing.
+    const hashes = new Map([[`${mesh} ${at.seq}`, hash(at)]]);
     for (let seq = at.seq + 1; seq <= pin.seq; seq++) {
       const step = verifyNextRoster(at, await files.loadRoster(seq));
       if (!step.ok) throw new Error(`roster ${seq}: ${step.reason}`);
       at = step.value;
-      this.hashes.set(`${mesh} ${seq}`, hash(at));
+      hashes.set(`${mesh} ${seq}`, hash(at));
     }
     if (at.mesh !== mesh || at.seq !== pin.seq || hash(at) !== pin.hash) throw new Error(`mesh.json names roster ${pin.seq}, which is not the newest one verified here`);
     this.newest.set(mesh, at);
+    for (const [seq, h] of hashes) this.hashes.set(seq, h);
     if (since !== undefined && this.hashes.get(`${mesh} ${since.seq}`) !== since.hash) throw new Error(`it does not follow from roster ${since.seq}, with which you made your choice`);
     return at;
   }
