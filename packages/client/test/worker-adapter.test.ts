@@ -15,7 +15,9 @@ function fakeSession(status = "routed") {
   const sent: { to: string; text: string; opts: unknown }[] = [];
   const joined: string[] = [];
   const taken: number[] = [];
+  const read: string[] = [];
   const s = Object.assign(new EventEmitter(), {
+    readByAgent: (ids: string[]) => void read.push(...ids),
     take: async (cursor: number) => void taken.push(cursor),
     send: async (to: string, text: string, opts: unknown) => {
       sent.push({ to, text, opts });
@@ -23,7 +25,7 @@ function fakeSession(status = "routed") {
     },
     joinRoom: async (room: string) => (joined.push(room), []),
   });
-  return { s: s as unknown as MeshSession, emit: (m: unknown) => s.emit("message", m), sent, joined, taken };
+  return { s: s as unknown as MeshSession, emit: (m: unknown) => s.emit("message", m), sent, joined, taken, read };
 }
 
 const items = (io: ReturnType<typeof workerIO>): WorkerItem[] => {
@@ -36,12 +38,12 @@ describe("workerIO", () => {
   it("hands over the signing device, relayed, trust and a deadline, and takes each item", async () => {
     const f = fakeSession();
     const got = items(workerIO(f.s, async (d) => d === "dev-ok"));
-    f.emit({ kind: "task", id: "m1", peer: "a@x", device: "dev-ok", text: "t", relayed: true, deadline: 99, frame: { id: "m1" }, cursor: 7 });
+    f.emit({ kind: "task", id: "m1", peer: "a@x", device: "dev-ok", text: "t", direct: true, relayed: true, deadline: 99, frame: { id: "m1" }, cursor: 7 });
     f.emit({ kind: "msg", id: "m2", peer: "b@y", device: "dev-other", text: "u", cursor: 8 });
     f.emit({ kind: "msg", id: "m5", peer: "b@y", device: "dev-ok", text: "d", derived: true, cursor: 9 });
     await new Promise((r) => setImmediate(r));
     expect(got).toEqual([
-      { kind: "task", id: "m1", from: "a@x", device: "dev-ok", text: "t", relayed: true, trusted: true, deadline: 99, frame: { id: "m1" } },
+      { kind: "task", id: "m1", from: "a@x", device: "dev-ok", text: "t", relayed: true, trusted: true, direct: true, deadline: 99, frame: { id: "m1" } },
       { kind: "msg", id: "m2", from: "b@y", device: "dev-other", text: "u", relayed: false, trusted: false },
       { kind: "msg", id: "m5", from: "b@y", device: "dev-ok", text: "d", relayed: false, derived: true, trusted: true },
     ]);
@@ -62,6 +64,18 @@ describe("workerIO", () => {
       [undefined, false],
       ["d", false],
     ]);
+  });
+
+  it("a job that starts marks its direct item read, never a room item (#376)", async () => {
+    const f = fakeSession();
+    const io = workerIO(f.s, async () => true);
+    const got = items(io);
+    f.emit({ kind: "msg", id: "m6", peer: "a@x", device: "d", text: "t", direct: true, cursor: 1 });
+    f.emit({ kind: "msg", id: "m7", peer: "a@x", device: "d", text: "t", room: "#ci", cursor: 2 });
+    await new Promise((r) => setImmediate(r));
+    expect(f.read).toEqual([]);
+    for (const i of got) io.started(i);
+    expect(f.read).toEqual(["m6"]);
   });
 
   it("answers whether a device is trusted now; a lookup that fails says no", async () => {

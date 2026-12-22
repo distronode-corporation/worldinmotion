@@ -17,6 +17,7 @@ type Sent = { to: string; text: string; opts: { reply_to: string; kind: string; 
 function fakeIO(failSend = false) {
   const sent: Sent[] = [];
   const posts: Array<{ room: string; text: string }> = [];
+  const started: string[] = [];
   /** Devices the person stopped trusting after their item came in. */
   const distrusted = new Set<string>();
   let cb: ((item: WorkerItem) => void) | undefined;
@@ -27,9 +28,10 @@ function fakeIO(failSend = false) {
       sent.push({ to, text, opts });
     },
     post: async (room, text) => void posts.push({ room, text }),
+    started: (i) => void started.push(i.id),
     trusted: async (device) => !distrusted.has(device),
   };
-  return { io, sent, posts, distrusted, deliver: (i: WorkerItem) => cb!(i) };
+  return { io, sent, posts, started, distrusted, deliver: (i: WorkerItem) => cb!(i) };
 }
 
 let n = 0;
@@ -45,7 +47,7 @@ async function make(extra: Record<string, unknown> = {}, opts: { outcome?: Runne
   const runs: Array<{ spec: RunnerSpec; req: RunnerRequest }> = [];
   const { limits, ...rest } = extra as { limits?: Record<string, unknown> };
   const cfg = config({ ...rest, limits: { ledgerPath: join(dir, "ledger.json"), dailyJobs: opts.cap ?? 20, ...limits } });
-  const { io, sent, posts, distrusted, deliver } = fakeIO(opts.failSend);
+  const { io, sent, posts, started, distrusted, deliver } = fakeIO(opts.failSend);
   const outcome = opts.outcome ?? { kind: "answered", answer: "the answer", truncated: false };
   const worker = new Worker({
     config: cfg,
@@ -66,7 +68,7 @@ async function make(extra: Record<string, unknown> = {}, opts: { outcome?: Runne
     deliver(i);
     await worker.idle();
   };
-  return { worker, sent, posts, distrusted, logs, runs, send, clock: c, dir };
+  return { worker, sent, posts, started, distrusted, logs, runs, send, clock: c, dir };
 }
 
 describe("who may wake it", () => {
@@ -359,6 +361,21 @@ describe("a task that finds a job running (#373)", () => {
     void w.worker.handle(item({ text: "six" }));
     await w.running(5);
     w.ends[4]!();
+    await w.worker.idle();
+  });
+
+  it("is reported as started when its own job starts, and a refused one never is (#376)", async () => {
+    const w = await gated();
+    const [one, two, three] = [item(), item({ device: DESKTOP }), item({ relayed: true })];
+    void w.worker.handle(one);
+    await w.running(1);
+    void w.worker.handle(two);
+    await w.worker.handle(three);
+    expect(w.started).toEqual([one.id]);
+    w.ends[0]!();
+    await w.running(2);
+    expect(w.started).toEqual([one.id, two.id]);
+    w.ends[1]!();
     await w.worker.idle();
   });
 

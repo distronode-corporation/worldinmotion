@@ -28,6 +28,8 @@ export interface WorkerItem {
   trusted: boolean;
   /** Epoch milliseconds after which a task's answer is no longer wanted. */
   deadline?: number;
+  /** Sent to this session by its own address, not to a room or `*`: only its sender hears it was read. */
+  direct?: boolean;
   /** The signed frame it came in, when the session keeps frames: passed to the runner untouched. */
   frame?: unknown;
 }
@@ -37,6 +39,8 @@ export type ReplyStatus = "done" | "failed" | "declined" | "timeout";
 /** The mesh connection, behind an interface so the worker can be tested without a relay. */
 export interface WorkerIO {
   onItem(cb: (item: WorkerItem) => void): void;
+  /** A job starts for this item: its sender is told it was read, where receipts allow that. */
+  started(item: WorkerItem): void;
   /** A reply to one item. Always sent marked relayed: a model wrote it, not the session. */
   send(to: string, text: string, opts: { reply_to: string; kind: "msg" | "result"; status?: ReplyStatus }): Promise<void>;
   /** A copy to a room, also marked relayed. */
@@ -257,6 +261,7 @@ export class Worker {
     const req: RunnerRequest = { v: 2, id: item.id, from: { device: item.device!, address: item.from }, profile, text, ...(item.frame === undefined ? {} : { frame: item.frame }) };
     const started = this.o.now();
     this.o.log(`worker: job ${item.id} start from device ${item.device} profile ${profile === "" ? "-" : profile}`);
+    this.o.io.started(item);
     const run = this.o.run ?? runJob;
     const out = await run(spec, req, {
       ...this.o.runDeps,

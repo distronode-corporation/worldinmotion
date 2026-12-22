@@ -146,6 +146,9 @@ worker whose runner cannot change anything (the CLI runners below, or the built-
 | timeout, or the runner exits 5 | `the job timed out` (`timeout`) |
 | any other exit | `the job failed; the worker's operator can see why in its log` (`failed`) |
 
+Receipts say how far a task sent to the worker's address got: `delivered` when the worker took it,
+`read` when its job started. A task that waits or was refused stays at `delivered`.
+
 ## The runner contract
 
 A runner is any program. The worker starts one per job, in its own process group:
