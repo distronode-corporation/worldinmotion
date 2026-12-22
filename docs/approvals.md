@@ -71,7 +71,9 @@ An answer in the first second and a half counts for nothing and the window opens
 click meant for the last request approves nothing. One computer can open at most 30 questions a
 minute.
 
-When you answer at the first computer, the window closes by itself.
+When you answer at the first computer, the window closes by itself. When Claude Code asks about two
+identical calls at once, their windows stay until you have answered both: Claude Code does not say
+which of the two it was. An answer to the one already decided does nothing.
 
 You cannot answer a question of Claude's, approve a plan, change the mode, edit a command or add an
 "always allow" rule from there. Do that at the computer that asks.

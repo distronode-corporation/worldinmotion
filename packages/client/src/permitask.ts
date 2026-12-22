@@ -36,7 +36,10 @@ export type PermitCall = { tool: string; input: string; cwd: string };
 /** Where this Claude Code and this client really keep their state, and the person's home: a call that names one stays here. `shares`: see `reached`. */
 type Guarded = { dirs: readonly string[]; home: string; shares?: boolean };
 
-type OpenRequest = { request: PermitRequest; end: (verdict: PermitDecision["verdict"] | undefined) => void; finished: Promise<unknown> };
+/** One call, as often as it is being asked about now: how often it was (`calls`), and how many of those were decided here or there (`decided`). */
+type SameCalls = { tool: string; input: unknown; waiting: number; calls: number; decided: number };
+
+type OpenRequest = { request: PermitRequest; same: SameCalls; end: (verdict: PermitDecision["verdict"] | undefined) => void; finished: Promise<unknown> };
 
 /** The most links one path may lead through, one after the other; a system follows no more either. */
 const LINKS_MAX = 40;
@@ -210,6 +213,8 @@ async function approver(s: MeshSession): Promise<{ id: string; name: string; sig
 export class PermitAsker {
   /** The requests waiting for an answer, by id. One that leaves is over: a second answer finds nothing. */
   private readonly open = new Map<string, OpenRequest>();
+  /** The calls being asked about, each once however often it was made. */
+  private readonly calls = new Set<SameCalls>();
   private readonly now: () => number;
   private readonly openMs: number;
   private readonly lookMs: number;
@@ -229,8 +234,21 @@ export class PermitAsker {
    */
   async ask(s: MeshSession, call: PermitCall, signal: AbortSignal): Promise<PermitDecision["verdict"] | undefined> {
     const input = normalInput(call.input);
+    if (input === undefined) return undefined;
+    const same = this.sameAs(call.tool, input) ?? { tool: call.tool, input: JSON.parse(input), waiting: 0, calls: 0, decided: 0 };
+    this.calls.add(same);
+    same.calls++;
+    same.waiting++;
+    try {
+      return await this.put(s, call, input, same, signal);
+    } finally {
+      if (--same.waiting === 0) this.calls.delete(same);
+    }
+  }
+
+  private async put(s: MeshSession, call: PermitCall, input: string, same: SameCalls, signal: AbortSignal): Promise<PermitDecision["verdict"] | undefined> {
     const to = await approver(s);
-    if (input === undefined || to === undefined || input.length > PERMIT_INPUT_MAX || call.cwd.length > PERMIT_CWD_MAX) return undefined;
+    if (to === undefined || input.length > PERMIT_INPUT_MAX || call.cwd.length > PERMIT_CWD_MAX) return undefined;
     const exact = { tool: call.tool, input, cwd: call.cwd };
     const at = this.now();
     const [session] = s.address.split("@") as [string];
@@ -243,11 +261,11 @@ export class PermitAsker {
     const above = (await led([call.cwd], call.cwd)).flatMap(upFrom);
     if (await isIn([...places.paths, ...places.spoken], [...dirs, ...[home, ...above].flatMap(guardedPlaces)])) return undefined;
     if (runs(call.tool) && (await removesTop(strings(JSON.parse(input)).map((p) => p.text), call.cwd, home))) return undefined;
-    if (this.open.size >= PERMIT_OPEN_MAX || signal.aborted) return undefined;
-    return this.wait(s, `${APPROVALS_SESSION}@${to.name}`, request, signal);
+    if (this.open.size >= PERMIT_OPEN_MAX || signal.aborted || same.decided >= same.calls) return undefined;
+    return this.wait(s, `${APPROVALS_SESSION}@${to.name}`, request, same, signal);
   }
 
-  private async wait(s: MeshSession, address: string, request: PermitRequest, signal: AbortSignal): Promise<PermitDecision["verdict"] | undefined> {
+  private async wait(s: MeshSession, address: string, request: PermitRequest, same: SameCalls, signal: AbortSignal): Promise<PermitDecision["verdict"] | undefined> {
     const { tool, input, cwd, expires, id } = request;
     let end!: OpenRequest["end"];
     const ended = new Promise<PermitDecision["verdict"] | undefined>((r) => (end = r));
@@ -259,7 +277,7 @@ export class PermitAsker {
       void this.checked(s, request, p.permit.decision).then((v) => (v === undefined ? undefined : end(v)), stop);
     };
     let finish!: () => void;
-    this.open.set(id, { request, end, finished: new Promise<void>((r) => (finish = r)) });
+    this.open.set(id, { request, same, end, finished: new Promise<void>((r) => (finish = r)) });
     s.on("permit", heard);
     signal.addEventListener("abort", stop, { once: true });
     const timer = setTimeout(stop, expires - this.now());
@@ -292,11 +310,23 @@ export class PermitAsker {
     return to?.id === request.approver ? permitVerdict(decision, request, to.signPub, this.now()) : undefined;
   }
 
-  /** The call was decided here (it ran, or was refused): the oldest open request for exactly it is over. */
+  /**
+   * The call was decided (it runs, or was refused): the open request for exactly it is over. Claude
+   * Code gives a PermissionRequest hook no id of its call, so of several same calls nobody can say
+   * which one it was: their requests stay open until all of them were decided. An answer to one that
+   * was decided already does nothing.
+   */
   done(tool: string, input: string): void {
     const one = normalInput(input);
-    // By value: the two callers may write an input's keys in another order.
-    if (one !== undefined) [...this.open.values()].find((o) => o.request.tool === tool && isDeepStrictEqual(JSON.parse(o.request.input), JSON.parse(one)))?.end(undefined);
+    const same = one === undefined ? undefined : this.sameAs(tool, one);
+    if (same === undefined || ++same.decided < same.calls) return;
+    for (const o of this.open.values()) if (o.same === same) o.end(undefined);
+  }
+
+  /** By value: the two callers may write an input's keys in another order. */
+  private sameAs(tool: string, input: string): SameCalls | undefined {
+    const value: unknown = JSON.parse(input);
+    return [...this.calls].find((c) => c.tool === tool && isDeepStrictEqual(c.input, value));
   }
 
   /** Ends every open request (the session or its process goes away), and waits for the closes to be sent. */

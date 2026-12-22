@@ -190,7 +190,8 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     expect(await p).toBeUndefined();
     await until(() => hand.closed(hand.asks()[0]!), "closed there");
     await hand.answer(hand.asks()[0]!, hand.sign(hand.request(hand.asks()[0]!)));
-    // `done`: the call ran or was refused here and the hook was not told. Only the oldest same call ends.
+    // `done`: the call ran or was refused here and the hook was not told. Which of two same calls it was
+    // nobody says, so neither ends before both were decided.
     const two = [asker.ask(s, { ...CALL, input: '{"a":1,"b":2}' }, never())];
     await until(() => hand.asks().length === 2, "second");
     two.push(asker.ask(s, { ...CALL, input: '{"a":1,"b":2}' }, never()));
@@ -200,15 +201,36 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     asker.done("Bash", "not json");
     expect(await waits(two[0]!)).toBe(true);
     asker.done("Bash", '{"b":2,"a":1}');
+    expect(await waits(Promise.race(two))).toBe(true);
+    // An answer there still counts for the one it names, and for no other.
+    await hand.answer(hand.asks()[2]!, hand.sign(hand.request(hand.asks()[2]!)));
+    expect(await two[1]).toBe("allow");
+    expect(await waits(two[0]!)).toBe(true);
+    asker.done("Bash", '{"a":1,"b":2}');
     expect(await two[0]).toBeUndefined();
-    expect(await waits(two[1]!)).toBe(true);
+    await until(() => hand.closed(hand.asks()[1]!), "closed");
+    // What was not told of a call that is over holds up no later one.
+    const lost = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 4, "fourth");
+    await hand.answer(hand.asks()[3]!, hand.sign(hand.request(hand.asks()[3]!), "deny"));
+    expect(await lost).toBe("deny");
+    const alone = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 5, "fifth");
+    asker.done(CALL.tool, CALL.input);
+    expect(await alone).toBeUndefined();
+    // Decided here before it left: it does not leave.
+    const quick = asker.ask(s, CALL, never());
+    asker.done(CALL.tool, CALL.input);
+    expect(await quick).toBeUndefined();
     // The process stops: what is open ends, and is closed there.
+    const last = asker.ask(s, CALL, never());
+    await until(() => hand.asks().length === 6, "sixth");
     await asker.stop();
-    expect(await two[1]).toBeUndefined();
-    await until(() => hand.asks().slice(1).every((h) => hand.closed(h)), "both closed");
+    expect(await last).toBeUndefined();
+    await until(() => hand.closed(hand.asks()[4]!) && hand.closed(hand.asks()[5]!), "both closed");
     // Aborted before it was asked: nothing is sent.
     expect(await asker.ask(s, CALL, AbortSignal.abort())).toBeUndefined();
-    expect(hand.asks()).toHaveLength(3);
+    expect(hand.asks()).toHaveLength(6);
   });
 
   it("unreachable, an older client, a lost relay, or a close from there: no answer", async () => {
