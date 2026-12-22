@@ -8,6 +8,7 @@
 //   2. a yes fits only the exact call it was given for, once.
 
 import { b64u, hash, permitDecisionBody, permitRequestSchema, PERMIT_INPUT_MAX, signObject, ulid, type DeviceKeys, type PermitDecision, type PermitRequest } from "@worldinmotion/protocol";
+import { createPrivateKey } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
 import { basename, join } from "node:path";
@@ -16,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentServer, DECIDE_PAUSE_MS, PASSPHRASE_BACKOFF, PERMIT_LATER, PERMIT_PER_MINUTE, PERMIT_QUEUE, PERMIT_READ_MS, Signer, type Desk, type PermitChoice } from "../src/agent.ts";
 import { desk as signerDesk, encryptDevice } from "../src/agentcli.ts";
 import { agentEndpoint, endpointFiles } from "../src/agentpath.ts";
+import { keepApproval, signApproval, type ApprovalRecord } from "../src/approvals.ts";
 import { approvalsCommand, ApprovalsServer, ASKS } from "../src/approvalscli.ts";
 import { MeshSession, type PermitMessage } from "../src/client.ts";
 import { main, type CliIO } from "../src/cli.ts";
@@ -53,6 +55,7 @@ async function machine(d: TestDevice): Promise<Machine> {
     read: async () => [],
     rules: async () => undefined,
     device: real.device,
+    roster: real.roster,
     approvals: (mesh) => readText(new MeshFiles(d.home.meshDir(mesh), FS).approvalsPath),
     confirm: async (lines) => (person.confirmed.push(lines), person.yes),
     permits: {
@@ -750,6 +753,15 @@ describe("the signer's permit", () => {
     await files.updateConfig((c) => ({ ...c, pin: { seq: pin.seq, hash: hash(forged) } }));
     expect(await put(e, req(e))).toMatch(/^refused: this computer's copy of the mesh's roster cannot be trusted \(mesh\.json names roster \d+, which is not the newest one verified here\)/);
     expect(e.three.person.shown).toEqual([]);
+    // A choice counts only while the roster follows from the one it was made with, which is signed with it.
+    await files.updateConfig((c) => ({ ...c, pin }));
+    const { records: [line] } = JSON.parse(await fs.readFile(files.approvalsPath, "utf8")) as { records: ApprovalRecord[] };
+    expect(line!.roster).toEqual({ seq: pin.seq, hash: hash(good) });
+    const { sig: _sig, ...body } = line!;
+    const signKey = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(e.three.keys.signSec)]), format: "der", type: "pkcs8" });
+    await keepApproval(files.approvalsPath, { signPub: e.three.ref.signPub, device: e.three.device.id, mesh: e.mesh }, FS, signApproval({ ...body, at: body.at + 1, roster: { seq: pin.seq, hash: hash(forged) } }, signKey));
+    expect(await put(e, req(e))).toMatch(/^refused: [\s\S]*\(it does not follow from roster \d+, with which you made your choice\)/);
+    expect(e.three.person.shown).toEqual([]);
   });
 
   it("a decision that waited and is not taken lets the calls go on: its asker left, one was declined, or the signer was locked", async () => {
@@ -1288,10 +1300,11 @@ describe("wim approvals", () => {
     // An accepted device: so many at the same time, and the other's flood took nothing from it.
     for (let i = 0; i < ASKS.open + 5; i++) ask(e.one, "one");
     const permits = () => handled.mock.calls.filter(([op]) => op === "permit").length;
-    await until(() => permits() === ASKS.open, "at the signer");
+    // The signer refuses those that its own queue has no place for; each answer takes its own time.
+    const refused = ASKS.perMinute + 2 + ASKS.open - PERMIT_QUEUE.perAsker;
+    await until(() => permits() === ASKS.open && sent.length === refused, "at the signer, and what it has no place for refused");
     await sleep(50);
-    expect(permits()).toBe(ASKS.open);
-    expect(sent).toHaveLength(ASKS.perMinute + 2 + ASKS.open - PERMIT_QUEUE.perAsker);
+    expect([permits(), sent.length]).toEqual([ASKS.open, refused]);
     handled.mockRestore();
     await server.stop();
   });
