@@ -104,7 +104,8 @@ export async function inDir<T>(path: string, create: () => Promise<T>): Promise<
 /**
  * Writes a file atomically: a temp file in the same directory, flushed to disk, then renamed
  * over the target, so a reader sees the old or the new content and never half of it. `placing`
- * is given the temp file just before the rename (writeId).
+ * is given the temp file just before the rename (writeId), each time that is tried; when it throws,
+ * nothing is renamed.
  */
 export async function writeAtomic(path: string, data: string | Uint8Array, env: FsEnv = realFsEnv, mode = 0o600, placing?: (tmp: string) => Promise<void>): Promise<void> {
   const tmp = `${path}.${env.pid}.${b64u.encode(randomBytes(6))}.tmp`;
@@ -116,8 +117,10 @@ export async function writeAtomic(path: string, data: string | Uint8Array, env: 
     await handle.close();
   }
   try {
-    await placing?.(tmp);
-    await whileBusy(() => fsOps.rename(tmp, path), env.platform);
+    await whileBusy(async () => {
+      await placing?.(tmp);
+      await fsOps.rename(tmp, path);
+    }, env.platform);
   } catch (error) {
     await fs.rm(tmp, { force: true });
     throw error;

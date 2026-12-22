@@ -98,6 +98,18 @@ describe("writeAtomic", () => {
       throw Object.assign(new Error("other"), { code: "EIO" });
     };
     await expect(writeAtomic(join(dir, "w4"), "x", { platform: "win32", pid: 1 })).rejects.toThrow("other");
+    // What `placing` says counts for each try: one that ends the write between two of them keeps the old file.
+    fsOps.rename = realRename;
+    await writeAtomic(join(dir, "w5"), "old");
+    let tries = 0;
+    fsOps.rename = async () => {
+      tries++;
+      throw Object.assign(new Error("perm"), { code: "EPERM" });
+    };
+    const placing = async (): Promise<void> => (tries > 0 ? Promise.reject(new Error("stopped")) : undefined);
+    await expect(writeAtomic(join(dir, "w5"), "new", { platform: "win32", pid: 1 }, 0o600, placing)).rejects.toThrow("stopped");
+    expect(tries).toBe(1);
+    expect(await fs.readFile(join(dir, "w5"), "utf8")).toBe("old");
     expect((await listDir(dir)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
   });
 
