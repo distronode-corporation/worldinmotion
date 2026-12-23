@@ -277,10 +277,12 @@ describe("a session that checks in, seen from another device", () => {
     await shows(v, "standby");
     ahead = 8 * HOUR;
     expect(presenceOf(rowOf(v)!)).toBe("offline");
-    // Reconnected, every row is read anew.
+    // Reconnected, every row is read anew. The first try comes at once, so a wait for the moment
+    // without a connection can miss it: it is another connection that says the old one is gone.
+    const before = v.link;
+    expect(before?.isOpen).toBe(true);
     relay.dropAll();
-    await until(() => v.link?.isOpen !== true, 5000, "disconnected");
-    await until(() => v.link?.isOpen === true, 5000, "reconnected");
+    await until(() => v.link !== before && v.link?.isOpen === true, 5000, "reconnected");
     await v.listPeers();
     expect(presenceOf(rowOf(v)!)).toBe("offline");
     await check(two, mesh, relay, { every: EVERY }, { now: () => Date.now() + ahead });

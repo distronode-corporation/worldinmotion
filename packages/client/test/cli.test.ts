@@ -594,7 +594,12 @@ describe("using a mesh", () => {
       ["unsure", () => Promise.reject(new Error("disk"))],
       ["thrown", () => { throw new Error("disk"); }],
       // Nor when the connection it was told on is gone.
-      ["cut", async () => (relay.dropAll(), await until(async () => unsure.link?.isOpen !== true, 5000, "the drop"), true)],
+      ["cut", async () => {
+        const told = unsure.link!;
+        relay.dropAll();
+        await until(() => !told.isOpen, 5000, "the drop");
+        return true;
+      }],
       // Or closed, and not yet cleared away.
       ["closing", async () => (((unsure.link as unknown as { isClosed: boolean }).isClosed = true), true)],
     ] as Array<[string, () => Promise<boolean>]>) {
