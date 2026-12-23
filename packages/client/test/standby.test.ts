@@ -755,7 +755,12 @@ describe("a session that checks in, seen from another device", () => {
     const cards = (): number => relay.sentByClients.filter((t) => t.includes('"t":"card.set"')).length;
     const sent = cards();
     relay.toClient = (text) => (text.startsWith('{"t":"cards"') ? undefined : text);
-    await check(two, mesh, relay, { every: EVERY }, { answerMs: 200 });
+    // A check without its list: the short wait is for the cards, and a slow list would fail it too.
+    const s = await openSession(two, mesh, relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", poll: { every: EVERY }, answerMs: 200 });
+    cleanup.push(() => s.stop());
+    await s.settled();
+    await cardsSent(s);
+    await s.stop();
     relay.toClient = undefined;
     expect(cards()).toBe(sent + 1);
   });
