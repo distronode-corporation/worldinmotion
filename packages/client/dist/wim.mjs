@@ -2356,7 +2356,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls3 = __require("tls");
-    var { randomBytes: randomBytes13, createHash: createHash14 } = __require("crypto");
+    var { randomBytes: randomBytes14, createHash: createHash14 } = __require("crypto");
     var { Duplex, Readable: Readable9 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate4 = require_permessage_deflate();
@@ -2910,7 +2910,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key3 = randomBytes13(16).toString("base64");
+      const key3 = randomBytes14(16).toString("base64");
       const request2 = isSecure ? https2.request : http3.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -56570,7 +56570,7 @@ var require_websocket2 = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls3 = __require("tls");
-    var { randomBytes: randomBytes13, createHash: createHash14 } = __require("crypto");
+    var { randomBytes: randomBytes14, createHash: createHash14 } = __require("crypto");
     var { Duplex, Readable: Readable9 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate4 = require_permessage_deflate2();
@@ -57124,7 +57124,7 @@ var require_websocket2 = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key3 = randomBytes13(16).toString("base64");
+      const key3 = randomBytes14(16).toString("base64");
       const request2 = isSecure ? https2.request : http3.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -70343,7 +70343,7 @@ var require_websocket3 = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls3 = __require("tls");
-    var { randomBytes: randomBytes13, createHash: createHash14 } = __require("crypto");
+    var { randomBytes: randomBytes14, createHash: createHash14 } = __require("crypto");
     var { Duplex, Readable: Readable9 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate4 = require_permessage_deflate3();
@@ -70897,7 +70897,7 @@ var require_websocket3 = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key3 = randomBytes13(16).toString("base64");
+      const key3 = randomBytes14(16).toString("base64");
       const request2 = isSecure ? https2.request : http3.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -95435,18 +95435,18 @@ function validateTableBytes(numPoints, fpBytes) {
   if (bytes3 > TABLE_BYTES_MAX)
     throw new RangeError("invalid window size: table would need ~" + Math.ceil(bytes3 / 2 ** 20) + " MiB, max " + TABLE_BYTES_MAX / 2 ** 20 + " MiB");
 }
-function probeRandomBytes(randomBytes13, length2) {
-  if (randomBytes13 === void 0)
+function probeRandomBytes(randomBytes14, length2) {
+  if (randomBytes14 === void 0)
     return void 0;
-  afunction(randomBytes13, "randomBytes");
+  afunction(randomBytes14, "randomBytes");
   try {
-    const probe3 = randomBytes13(length2);
+    const probe3 = randomBytes14(length2);
     if (!isBytes2(probe3) || probe3.length !== length2)
       return void 0;
   } catch {
     return void 0;
   }
-  return randomBytes13;
+  return randomBytes14;
 }
 function validateMSMPoints(points, c5) {
   aarray(points, "points");
@@ -95539,9 +95539,9 @@ var ScalarMultiplier = class {
   baseCanBeBlinded;
   bits;
   // Parametrized with a given Point class (not individual point)
-  constructor(Point, randomBytes13) {
+  constructor(Point, randomBytes14) {
     validatePointCons(Point);
-    this.randomBytes = probeRandomBytes(randomBytes13, BLIND_BYTES);
+    this.randomBytes = probeRandomBytes(randomBytes14, BLIND_BYTES);
     this.Point = Point;
     this.BASE = Point.BASE;
     this.ZERO = Point.ZERO;
@@ -95817,7 +95817,7 @@ function edwards(params, extraOpts = {}) {
   if (FpLegendre(Fp2, CURVE.d) !== -1)
     throw new Error("edwards: CURVE.d must be a non-square in Fp for complete addition formulas");
   validateObject(opts, {}, { uvRatio: "function", randomBytes: "function" });
-  const randomBytes13 = _getOwnOption(opts, "randomBytes") ?? randomBytes3;
+  const randomBytes14 = _getOwnOption(opts, "randomBytes") ?? randomBytes3;
   const uvRatioOpt = _getOwnOption(opts, "uvRatio");
   const MASK = _2n2 << BigInt(Fp2.BYTES * 8) - _1n4;
   if (!Fp2.isLE)
@@ -96084,7 +96084,7 @@ function edwards(params, extraOpts = {}) {
     }
   }
   const normalize3 = (points) => normalizeZ(Point, points);
-  const wnaf = new ScalarMultiplier(Point, randomBytes13);
+  const wnaf = new ScalarMultiplier(Point, randomBytes14);
   if (wnaf.bits >= 6)
     Point.BASE.precompute(6);
   Object.freeze(Point.prototype);
@@ -96118,7 +96118,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
     if (outputLen !== expectedLen)
       throw new Error(`hash.outputLen must be ${expectedLen}, got ${outputLen}`);
   }
-  const randomBytes13 = _getOwnOption(opts, "randomBytes") ?? randomBytes3;
+  const randomBytes14 = _getOwnOption(opts, "randomBytes") ?? randomBytes3;
   const toMontgomery2 = _getOwnOption(opts, "toMontgomery");
   const toMontgomerySecret2 = _getOwnOption(opts, "toMontgomerySecret");
   const adjustScalarBytesOpt = _getOwnOption(opts, "adjustScalarBytes");
@@ -96215,7 +96215,7 @@ function eddsa(Point, cHash, eddsaOpts = {}) {
     seed: _size2
   };
   function randomSecretKey(seed) {
-    seed = seed === void 0 ? randomBytes13(lengths.seed) : seed;
+    seed = seed === void 0 ? randomBytes14(lengths.seed) : seed;
     return abytes2(seed, lengths.seed, "seed");
   }
   function isValidSecretKey(key3) {
@@ -109086,6 +109086,7 @@ var Watches = class {
 };
 
 // src/wire.ts
+import { randomBytes as randomBytes10 } from "node:crypto";
 import { isIP as isIP3 } from "node:net";
 import * as tls from "node:tls";
 
@@ -109236,8 +109237,6 @@ var Link = class _Link {
   waiters = /* @__PURE__ */ new Set();
   listeners = [];
   isClosed = false;
-  /** The `peers` requests sent and not answered yet: the relay answers them in order, with nothing that says which. */
-  peersAsked = 0;
   /** Resolves with the close code and reason once the socket is gone. */
   closed;
   socket;
@@ -109278,7 +109277,6 @@ var Link = class _Link {
     const parsed2 = parseRelayFrame(text2);
     if (!parsed2.ok) return;
     const frame = parsed2.value;
-    if (frame.t === "peers" && this.peersAsked > 0) this.peersAsked -= 1;
     for (const w of [...this.waiters]) {
       if (!w.match(frame)) continue;
       this.waiters.delete(w);
@@ -109293,17 +109291,17 @@ var Link = class _Link {
   send(frame) {
     if (this.isClosed) throw new WireError("not connected to the relay", "closed");
     this.socket.send(JSON.stringify(frame));
-    if (frame.t === "peers") this.peersAsked += 1;
   }
   /**
-   * Whether the relay has read everything sent before this call: it answers a `peers` sent now after
-   * that. The answers to those asked for earlier come first, and say nothing of it. No answer
-   * within `timeoutMs`, or a closed connection, is a no.
+   * Whether the relay has read everything sent before this call. It answers in order, so it is asked
+   * something whose answer names the question: to release a lease with a new name, which nobody
+   * holds, so it refuses and changes nothing. A peer list would not do: the relay also sends one
+   * unasked. No answer within `timeoutMs`, or a closed connection, is a no.
    */
   async caughtUp(timeoutMs) {
-    let earlier = this.peersAsked;
+    const key3 = randomBytes10(16).toString("base64url");
     try {
-      await this.request({ t: "peers" }, (f7) => f7.t === "peers" && earlier-- === 0, timeoutMs);
+      await this.request({ t: "lease.release", key: key3, token: 1 }, (f7) => f7.t === "lease" && f7.key === key3, timeoutMs);
       return true;
     } catch {
       return false;
@@ -144315,9 +144313,9 @@ async function runEvents(d6) {
     held2 = next;
   }
   async function poll() {
-    await follow(false);
     await forgottenPass();
     overduePass();
+    await follow(false);
     await heldPass();
     await joinsPass();
     devices2 = diff("device", await deviceRows2(), (r6) => r6["id"], devices2, deviceGone);
@@ -151857,7 +151855,7 @@ async function upstreamAuth(auth, apiKey, upstream, deps) {
 }
 
 // ../agent/src/privileged/proxy.ts
-import { randomBytes as randomBytes10, timingSafeEqual as timingSafeEqual7 } from "node:crypto";
+import { randomBytes as randomBytes11, timingSafeEqual as timingSafeEqual7 } from "node:crypto";
 import { createServer as createServer5 } from "node:http";
 import { Readable as Readable8 } from "node:stream";
 var PROXY_PATHS = ["/v1/messages", "/v1/messages/count_tokens"];
@@ -151895,7 +151893,7 @@ function checkBody(body2, o3, counted2) {
   return void 0;
 }
 async function startProxy(o3) {
-  const key3 = `wimjob-${randomBytes10(32).toString("base64url")}`;
+  const key3 = `wimjob-${randomBytes11(32).toString("base64url")}`;
   const want = Buffer.from(key3, "utf8");
   let count = 0;
   async function handle(req, res) {
@@ -152344,7 +152342,7 @@ async function privilegedMain(argv, env4, self2, deps) {
 
 // ../agent/src/privileged/system.ts
 import { execFile as execFile4, spawn } from "node:child_process";
-import { randomBytes as randomBytes11 } from "node:crypto";
+import { randomBytes as randomBytes12 } from "node:crypto";
 import { constants as constants4, promises as fs18 } from "node:fs";
 import { dirname as dirname16 } from "node:path";
 
@@ -152531,7 +152529,7 @@ async function secureRead(path2, rule) {
   }
 }
 async function secureWrite(path2, data, mode, owner) {
-  const tmp = `${path2}.${randomBytes11(6).toString("hex")}.new`;
+  const tmp = `${path2}.${randomBytes12(6).toString("hex")}.new`;
   const file2 = await fs18.open(tmp, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_EXCL | constants4.O_NOFOLLOW, mode);
   try {
     if (owner !== void 0) await file2.chown(owner.uid, owner.gid);
@@ -162672,7 +162670,7 @@ var import_websocket3 = __toESM(require_websocket3(), 1);
 var import_websocket_server3 = __toESM(require_websocket_server3(), 1);
 
 // ../relay-node/src/tls.ts
-import { generateKeyPairSync as generateKeyPairSync2, randomBytes as randomBytes12, sign as sign2, X509Certificate } from "node:crypto";
+import { generateKeyPairSync as generateKeyPairSync2, randomBytes as randomBytes13, sign as sign2, X509Certificate } from "node:crypto";
 import { readFileSync as readFileSync3, writeFileSync } from "node:fs";
 function length(n3) {
   if (n3 < 128) return [n3];
@@ -162707,7 +162705,7 @@ function altName(host) {
 }
 function selfSignedCert(hosts, now) {
   const { privateKey, publicKey } = generateKeyPairSync2("ec", { namedCurve: "P-256" });
-  const serial = randomBytes12(16);
+  const serial = randomBytes13(16);
   serial[0] = serial[0] & 63 | 64;
   const name = seq(tlv(49, seq(oid("2.5.4.3"), tlv(12, Buffer.from("wim-relay")))));
   const algorithm = seq(oid(ECDSA_SHA256));
