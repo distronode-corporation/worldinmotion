@@ -165082,7 +165082,7 @@ async function watch(ctx) {
   let marking = Promise.resolve();
   const mark = (item) => {
     const marked = s3.markRead([item]);
-    marking = Promise.allSettled([marking, marked]);
+    marking = Promise.allSettled([marking, marked]).then(() => void 0);
     void marked.then(() => void 0);
   };
   const show = (line, item) => signal2.aborted ? Promise.resolve() : write2(line).then((took) => void (took && item !== void 0 && mark(item)));
