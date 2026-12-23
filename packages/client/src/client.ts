@@ -505,7 +505,7 @@ const ignore = (): undefined => undefined;
 const CAUGHT_UP_MS = 2000;
 /**
  * Whether the relay answers on `link`: it has read everything sent there before, and everything it
- * sent before the answer is here. The peer list, not the keepalive, which a host may answer without
+ * sent before the answer is here (Link.caughtUp). Not the keepalive, which a host may answer without
  * the mesh logic that sends the rest.
  */
 const caughtUp = (link: Link): Promise<boolean> => link.caughtUp(CAUGHT_UP_MS);

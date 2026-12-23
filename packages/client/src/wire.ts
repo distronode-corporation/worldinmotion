@@ -18,6 +18,7 @@ import {
   type ReadyFrame,
   type RelayFrame,
 } from "@worldinmotion/protocol";
+import { randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import * as tls from "node:tls";
 import WebSocket from "ws";
@@ -254,8 +255,6 @@ export class Link {
   private readonly waiters = new Set<Waiter>();
   private readonly listeners: Array<(f: RelayFrame) => void> = [];
   private isClosed = false;
-  /** The `peers` requests sent and not answered yet: the relay answers them in order, with nothing that says which. */
-  private peersAsked = 0;
   /** Resolves with the close code and reason once the socket is gone. */
   readonly closed: Promise<{ code: number; reason: string }>;
 
@@ -303,7 +302,6 @@ export class Link {
     // Frames that do not parse are ignored: the relay is not trusted to send good ones.
     if (!parsed.ok) return;
     const frame = parsed.value;
-    if (frame.t === "peers" && this.peersAsked > 0) this.peersAsked -= 1;
     for (const w of [...this.waiters]) {
       if (!w.match(frame)) continue;
       this.waiters.delete(w);
@@ -320,18 +318,18 @@ export class Link {
   send(frame: object): void {
     if (this.isClosed) throw new WireError("not connected to the relay", "closed");
     this.socket.send(JSON.stringify(frame));
-    if ((frame as { t?: unknown }).t === "peers") this.peersAsked += 1;
   }
 
   /**
-   * Whether the relay has read everything sent before this call: it answers a `peers` sent now after
-   * that. The answers to those asked for earlier come first, and say nothing of it. No answer
-   * within `timeoutMs`, or a closed connection, is a no.
+   * Whether the relay has read everything sent before this call. It answers in order, so it is asked
+   * something whose answer names the question: to release a lease with a new name, which nobody
+   * holds, so it refuses and changes nothing. A peer list would not do: the relay also sends one
+   * unasked. No answer within `timeoutMs`, or a closed connection, is a no.
    */
   async caughtUp(timeoutMs: number): Promise<boolean> {
-    let earlier = this.peersAsked;
+    const key = randomBytes(16).toString("base64url");
     try {
-      await this.request({ t: "peers" }, (f) => f.t === "peers" && earlier-- === 0, timeoutMs);
+      await this.request({ t: "lease.release", key, token: 1 }, (f) => f.t === "lease" && f.key === key, timeoutMs);
       return true;
     } catch {
       return false;

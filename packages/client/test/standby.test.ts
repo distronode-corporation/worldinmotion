@@ -968,6 +968,27 @@ describe("the events process", () => {
     expect(e.rows()).toHaveLength(after);
   });
 
+  it("withdraws it while the histories of the local sessions cannot be read", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const e = await ui(relay, mesh, devices[0]!);
+    await check(devices[1]!, mesh, relay, { every: EVERY });
+    await until(() => (e.last()?.["check_in"] as { state?: string } | undefined)?.state === "standby", 5000, "standby");
+    const dir = new MeshFiles(devices[0]!.home.meshDir(mesh), FS).sessionsDir;
+    const real = fs.readdir;
+    let failed = 0;
+    const spy = vi.spyOn(fs, "readdir").mockImplementation(((path: PathLike, ...rest: unknown[]) => {
+      if (path !== dir) return (real as (path: PathLike, ...rest: unknown[]) => Promise<unknown>).call(fs, path, ...rest);
+      failed++;
+      return Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }));
+    }) as typeof fs.readdir);
+    cleanup.push(async () => spy.mockRestore());
+    await until(() => failed > 0, 5000, "a pass that cannot read the sessions");
+    e.skip(INTERVALS * EVERY + 1000);
+    await until(() => e.last()!["check_in"] === undefined, 5000, "withdrawn");
+    expect(e.last()).toMatchObject({ status: "offline" });
+  });
+
   it("sends no row for a session forgotten just as it stops checking in, only that it is gone", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);

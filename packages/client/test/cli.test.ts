@@ -450,7 +450,7 @@ describe("using a mesh", () => {
     const late: string[] = [];
     relay.toClient = (text) => (text.startsWith('{"t":"deliver"') ? void late.push(text) : text);
     relay.toRelay = (text) => {
-      if (text.startsWith('{"t":"peers"')) {
+      if (text.startsWith('{"t":"lease.release"')) {
         relay.toClient = undefined;
         for (const t of late.splice(0)) relay.inject(mesh, t);
       }
@@ -460,7 +460,7 @@ describe("using a mesh", () => {
     await stopWhileUp(job);
     expect(job.state.ended).not.toBe(true);
     // One the relay does not answer stays, too.
-    relay.toRelay = (text) => (text.startsWith('{"t":"peers"') ? undefined : text);
+    relay.toRelay = (text) => (text.startsWith('{"t":"lease.release"') ? undefined : text);
     const mute = await connecting({ name: "mute" });
     await stopWhileUp(mute);
     expect(mute.state.ended).not.toBe(true);

@@ -643,10 +643,11 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   }
 
   async function poll(): Promise<void> {
-    await follow(false);
+    // The hide list first, so a session just forgotten gets no row for no longer checking in. Neither
+    // waits for the histories, which a directory that cannot be read would stop.
     await forgottenPass();
-    // After the hide list is read again: a session just forgotten gets no row for it.
     overduePass();
+    await follow(false);
     await heldPass();
     await joinsPass();
     devices = diff("device", await deviceRows(), (r) => r["id"] as string, devices, deviceGone);
