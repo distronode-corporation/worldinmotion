@@ -170,6 +170,37 @@ describe("Link", () => {
     expect(await link.caughtUp(5)).toBe(false);
   });
 
+  it("gives each call for the peers its own list, and none when the socket breaks before or while it waits", async () => {
+    const list = (name: string): string => JSON.stringify({ t: "peers", peers: [{ address: `${name}@one`, sid: ulid(), kind: "cli", status: "idle", since: 1, rooms: [] }] });
+    let lists = 0;
+    const { dialer, socks } = fake((sent, sock) => {
+      const f = JSON.parse(sent) as { t: string; key?: string };
+      if (f.t === "peers") sock.push(list(`s${++lists}`));
+      else sock.push(JSON.stringify({ t: "lease", key: f.key, status: "refused" }));
+    });
+    const { link } = await Link.open(dialer, "ws://x");
+    // Sent before the relay read any of the calls.
+    socks[0]!.push(list("old"));
+    const answers = await Promise.all([link.peers(5000), link.peers(5000), link.peers(5000)]);
+    expect(answers.map((f) => f.peers.map((p) => p.address))).toEqual([["s1@one"], ["s2@one"], ["s3@one"]]);
+
+    const mute = fake();
+    const { link: waits } = await Link.open(mute.dialer, "ws://x");
+    const waiting = waits.peers(5000);
+    mute.socks[0]!.close(4100, "bye");
+    await expect(waiting).rejects.toThrow(/closed the connection \(4100 bye\)/);
+    await expect(waits.peers(5000)).rejects.toThrow(/not connected/);
+
+    const breaks = fake((sent, sock) => {
+      if (!sent.includes('"lease.release"')) return;
+      sock.close(1006);
+      throw new Error("broken pipe");
+    });
+    const { link: broken } = await Link.open(breaks.dialer, "ws://x");
+    await expect(broken.peers(5000)).rejects.toThrow("broken pipe");
+    await broken.closed;
+  });
+
   it("closes when hello never comes, and labels close reasons", async () => {
     const socks: Scripted[] = [];
     const dialer: Dialer = async () => {

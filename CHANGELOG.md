@@ -61,6 +61,9 @@ body line with a bracket.
 
 - A session with a file that could not be written as it was opened or stopped no longer stays busy
   for other `wim` commands for as long as its process lives.
+- `wim peers` and the `peers` tool could take a list the relay had sent just before the request as its
+  answer, and so miss a session that had only just connected (#409). The answer is now always as new
+  as the request. A relay needs no change.
 
 ## [2.2.0] - 2026-12-22
 

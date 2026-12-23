@@ -336,6 +336,31 @@ export class Link {
     }
   }
 
+  /**
+   * The relay's answer to `peers`: a list at least as new as this call. The relay sends the same
+   * frame unasked, and one of those may already be on its way, so the next list to come can be an
+   * older one (#409). A question whose answer names it follows (see caughtUp), and the last list
+   * before that answer is the one asked for.
+   */
+  async peers(timeoutMs: number): Promise<RelayFrame & { t: "peers" }> {
+    const key = randomBytes(16).toString("base64url");
+    let list: (RelayFrame & { t: "peers" }) | undefined;
+    const heard = this.request(
+      { t: "peers" },
+      (f) => {
+        if (f.t === "peers") list = f;
+        return f.t === "lease" && f.key === key;
+      },
+      timeoutMs,
+    );
+    // A socket that breaks here rejects it before anyone waits for it.
+    heard.catch(() => undefined);
+    this.send({ t: "lease.release", key, token: 1 });
+    await heard;
+    if (list === undefined) throw new WireError("the relay did not answer in time", "timeout");
+    return list;
+  }
+
   /** The next frame that `match` accepts, within `timeoutMs`. */
   wait(match: (f: RelayFrame) => boolean, timeoutMs: number): Promise<RelayFrame> {
     if (this.isClosed) return Promise.reject(new WireError("not connected to the relay", "closed"));
