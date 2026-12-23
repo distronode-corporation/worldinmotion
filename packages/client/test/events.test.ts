@@ -723,7 +723,7 @@ describe("wim watch", () => {
     const running = run(t, "watch", "--as", "reader");
     await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
     await a.send("reader@two", "m5");
-    await until(() => t.out.some((l) => l.includes("m5")), 5000);
+    await until(() => t.out.some((l) => /\bm5\b/.test(l)), 5000);
     t.stop.abort();
     expect(await running).toBe(0);
     reading.mockRestore();
@@ -738,7 +738,7 @@ describe("wim watch", () => {
     const running = run(t, "watch", "--as", "reader");
     await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
     await a.send("reader@two", "m5", { relayed: true });
-    await until(() => t.out.some((l) => l.includes("m5")), 5000);
+    await until(() => t.out.some((l) => /\bm5\b/.test(l)), 5000);
     // The pass that keeps a relayed item nobody has read in its box.
     await sleep(300);
     t.stop.abort();
