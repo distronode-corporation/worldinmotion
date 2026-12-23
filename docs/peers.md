@@ -859,7 +859,7 @@ How it fits together:
   peer needs this version of wim to see all this, and an older one lists it as offline between
   checks, as before. With `share_cards` set to `false` the card says nothing, so the session is
   never on standby. The relay and your mesh still see it busy at the checks during a turn, yours
-  included: only stopping the waker ends that.
+  included, and idle at the first check after it: only stopping the waker, or its kill switch, stops these reports.
 - **A turn's end is told once.** A peer's `notify_when_idle` on the session fires at the first
   check after a turn. A turn that starts and ends between two checks counts too: Codex says when
   each chat's last turn started, to the second. The waker's first check only takes note, so a quick

@@ -1995,8 +1995,9 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   the relay hands over its queue, as `wim inbox` does, but it opens it as one an agent reads: it
   does not say the reader asks before it acts, so a task from another device is held for the person
   (section 7.2), as it is when Codex's own `wim inbox` takes it. It opens nothing while another
-  process holds the session (it writes down whether a turn runs, and that process reports it), or while no chat is idle and no turn runs. While a turn runs in Codex,
-  the person's or one it started, it opens the session every 15 seconds in the same way and starts
+  process holds the session (it writes down whether a turn runs, and that process reports it), or
+  while no chat is idle and no turn runs. While a turn runs in Codex, whether the person or the
+  waker started it, the waker opens the session every 15 seconds in the same way and starts
   nothing, marks nothing read and puts nothing in the turn: what arrives is spooled unread, with its
   `delivered` receipt, and may wake once the turn is over, unless the turn reads it itself. The
   session is listed as busy meanwhile. The kill switch, missing privacy settings and an app-server
@@ -2008,8 +2009,9 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   who is connected (presence), and it cannot read or write the card.
 - **The relay learns when turns run in Codex.** While the waker runs, the session reports `busy` to
   the relay at each check during a turn and `idle` after it, for the turns the person starts as much
-  as for the woken ones. So the relay, and every mesh member, can tell when the person uses Codex on
-  that device and for how long, to within the 15 seconds between checks. Nothing about the turn goes
+  as for the woken ones. So the relay, and every mesh member, can tell when a turn runs in the
+  shared Codex app-server on that device and for how long, to within the 15 seconds between checks,
+  though not who started it. Nothing about the turn goes
   with it: no text, chat or folder. `share_cards: false` does not stop it, since presence is not in
   the card; not running the waker does, and so does the kill switch.
 - **Every woken turn is a mesh turn.** The session's presence is written `busy-mesh` before the

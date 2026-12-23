@@ -13,7 +13,7 @@ import { ulid, type Poll } from "@worldinmotion/protocol";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { runEvents } from "../src/events.ts";
 import { Backoff, check as wakerCheck, connectCodex, TURN_MS, Turns, type PanelWakeOptions } from "../src/codexwake.ts";
-import { deviceToForget, sessionToForget } from "../src/forgotten.ts";
+import { deviceToForget, ForgottenList, sessionToForget, type Forgotten } from "../src/forgotten.ts";
 import { claimLock, releaseLock } from "../src/fsx.ts";
 import { WimMcp } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
@@ -304,6 +304,36 @@ describe("a session that checks in, seen from another device", () => {
     relay.now = () => Date.now() + 61_000;
     await check(two, mesh, relay, { every: EVERY });
     await shows(v, "standby");
+  });
+
+  it("reads idle as soon as the session says its turn is over, also while that check is still connected", async () => {
+    const { relay, mesh, two, v } = await world();
+    await check(two, mesh, relay, { every: EVERY, busy: true });
+    await shows(v, "busy");
+    const s = await openSession(two, mesh, relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", poll: { every: EVERY } });
+    cleanup.push(() => s.stop());
+    await until(() => rowOf(v)!.presence === true, 5000, "the turn's end");
+    expect(rowOf(v)!.status).toBe("idle");
+    expect(presenceOf(rowOf(v)!)).toBe("idle");
+    // The same from a list asked for now.
+    expect(presenceOf((await v.listPeers()).find((p) => p.address === PANEL)!)).toBe("idle");
+  });
+
+  it("takes no check-in state from the relay", async () => {
+    const { relay, mesh, two, v } = await world();
+    const s = await openSession(two, mesh, relay, { name: "plain" });
+    cleanup.push(() => s.stop());
+    relay.toClient = (text) => {
+      const f = JSON.parse(text) as { t: string; peers?: object[]; peer?: object };
+      const claim = { checkIn: { state: "made up", every: 1, last: 1 } };
+      if (f.t === "peers") f.peers = f.peers!.map((p) => ({ ...p, ...claim }));
+      if (f.t === "peer") f.peer = { ...f.peer, ...claim };
+      return JSON.stringify(f);
+    };
+    const listed = (await v.listPeers()).find((p) => p.address === "plain@two")!;
+    expect(listed).toMatchObject({ status: "idle" });
+    expect(listed).not.toHaveProperty("checkIn");
+    expect(rowOf(v, "plain@two")).not.toHaveProperty("checkIn");
   });
 
   it("follows quick turns although the relay takes one card a minute", async () => {
@@ -760,6 +790,21 @@ describe("a session that checks in, seen from another device", () => {
     expect(await run(t, "send", PANEL, "from the person")).toBe(0);
     expect(said(t)).toContain(`${PANEL}: queued`);
     expect(said(t)).toContain(`  ${note}`);
+    // The same when a running `wim watch` sends it.
+    const watch = await MeshSession.open({ ...sessionOpts(one, mesh, relay, { name: "cli", kind: "cli", handover: true, env: { ...FS, pid: LIVE_PID } }), sessionKey: "cli:cli" });
+    cleanup.push(() => watch.stop());
+    watch.start();
+    await watch.ready(5000);
+    await until(() => rowOf(watch)?.checkIn !== undefined, 5000, "the watch sees it on standby");
+    const handed = term(one.root, relay);
+    const sends = (): number => relay.sentByClients.filter((x) => x.startsWith('{"t":"send"') && x.includes(`"sid":"${watch.sid}"`)).length;
+    const before = sends();
+    const sessions = await listSessions(new MeshFiles(one.home.meshDir(mesh), FS));
+    expect(await run(handed, "send", PANEL, "through the watch")).toBe(0);
+    // Not from a throwaway session: the watch took it.
+    expect(sends()).toBe(before + 1);
+    expect(await listSessions(new MeshFiles(one.home.meshDir(mesh), FS))).toEqual(sessions);
+    expect(said(handed)).toContain(`  ${note}`);
     expect(await run(t, "peers", "forget", PANEL)).not.toBe(0);
     expect(said(t)).toContain("only an offline session can be forgotten");
   });
@@ -921,5 +966,22 @@ describe("the events process", () => {
     const after = e.rows().length;
     await sleep(100);
     expect(e.rows()).toHaveLength(after);
+  });
+
+  it("sends no row for a session forgotten just as it stops checking in, only that it is gone", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    let hidden: Forgotten[] = [];
+    const read = vi.spyOn(ForgottenList.prototype, "read").mockImplementation(async () => hidden);
+    cleanup.push(async () => read.mockRestore());
+    const e = await ui(relay, mesh, devices[0]!);
+    await check(devices[1]!, mesh, relay, { every: EVERY });
+    await until(() => (e.last()?.["check_in"] as { state?: string } | undefined)?.state === "standby", 5000, "standby");
+    const from = e.rows().length;
+    // Both between two passes: nothing is awaited here.
+    hidden = [{ address: PANEL, since: Date.now() + HOUR, at: Date.now() }];
+    e.skip(INTERVALS * EVERY + 1000);
+    await until(() => e.rows().length > from, 5000, "the row to go");
+    expect(e.rows().slice(from)).toEqual([expect.objectContaining({ address: PANEL, removed: true })]);
   });
 });

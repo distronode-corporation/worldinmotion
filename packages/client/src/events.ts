@@ -643,9 +643,10 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   }
 
   async function poll(): Promise<void> {
-    overduePass();
     await follow(false);
     await forgottenPass();
+    // After the hide list is read again: a session just forgotten gets no row for it.
+    overduePass();
     await heldPass();
     await joinsPass();
     devices = diff("device", await deviceRows(), (r) => r["id"] as string, devices, deviceGone);

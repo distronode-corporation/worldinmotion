@@ -428,7 +428,7 @@ class Ctx {
    * command with that name (or one taking over an earlier one's name) reads what arrived. Only
    * `wim watch` publishes a card and takes handed-over sends.
    */
-  async session(name: string, opts: { keyed?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean } = {}): Promise<MeshSession> {
+  async session(name: string, opts: { keyed?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined } = {}): Promise<MeshSession> {
     const base = await this.sessionOptions(name, "cli", false, opts.mesh);
     // `agent`: an agent reads this session (the Codex panel's), so it is not the person's own.
     if (opts.agent === true) delete base.asks;
@@ -442,8 +442,8 @@ class Ctx {
       ...base,
       ...(opts.card === true ? {} : { cwd: undefined }),
       ...(opts.handover === true ? { handover: true } : {}),
-      // A throwaway session is not the one that checks in.
-      ...(opts.poll === undefined || ephemeral ? {} : { poll: opts.poll, turnEnded: opts.turnEnded === true }),
+      // A throwaway session is not the one that checks in: `polled` is not called then.
+      ...(opts.poll === undefined || ephemeral ? {} : { poll: opts.poll, turnEnded: opts.turnEnded === true, ...(opts.polled === undefined ? {} : { polled: opts.polled }) }),
       log: (line) => {
         if (/^wim: (connection|not reconnecting|connecting)/.test(line)) last = line.slice(5);
         base.log!(line);
@@ -733,8 +733,8 @@ export async function main(argv: readonly string[], env: Record<string, string |
           flags: args.flags,
           name: () => nameFor(ctx, DEFAULT_NAME),
           mesh: async () => (await ctx.mesh()).files,
-          drain: async (name, poll, turnEnded) => {
-            const s = await ctx.session(name, { agent: true, ...(poll === undefined ? {} : { poll, turnEnded: turnEnded === true }) });
+          drain: async (name, poll, turnEnded, polled) => {
+            const s = await ctx.session(name, { agent: true, ...(poll === undefined ? {} : { poll, turnEnded: turnEnded === true, polled }) });
             try {
               await s.listPeers();
               await s.settled();
@@ -2069,7 +2069,7 @@ async function handOver(
       await tryRemove(answerPath, ctx.fsEnv);
       if (!answer.ok) throw new ClientError(answer.error!, "refused");
       // A watch from before `claude` existed names no live tabs.
-      return { id: answer.id, results: answer.results, live: answer.live, claude: answer.claude, unprotected: answer.unprotected, no_prekey: answer.no_prekey };
+      return { id: answer.id, results: answer.results, live: answer.live, claude: answer.claude, unprotected: answer.unprotected, no_prekey: answer.no_prekey, standby: answer.standby };
     }
     if (Date.now() > until) {
       const requestPath = pathJoin(watcher.controlDir, `send-${id}.json`);

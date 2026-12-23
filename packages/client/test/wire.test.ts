@@ -150,6 +150,32 @@ describe("Link", () => {
     expect(seen).toEqual(["pong"]);
   });
 
+  it("has caught up only with the answer to a list asked for now, not to one asked for before", async () => {
+    const { dialer, socks } = fake();
+    const { link } = await Link.open(dialer, "ws://x");
+    const answer = (): void => socks[0]!.push(JSON.stringify({ t: "peers", peers: [] }));
+    // One nobody asked for counts for nothing.
+    answer();
+    await new Promise((r) => setTimeout(r, 5));
+    const listed = link.request({ t: "peers" }, (f) => f.t === "peers", 500);
+    let heard: boolean | undefined;
+    const caught = link.caughtUp(5000).then((x) => (heard = x));
+    answer();
+    await listed;
+    await new Promise((r) => setTimeout(r, 5));
+    expect(heard).toBeUndefined();
+    answer();
+    expect(await caught).toBe(true);
+    // No answer in time; that one still comes first later on.
+    expect(await link.caughtUp(5)).toBe(false);
+    const later = link.caughtUp(5000);
+    answer();
+    answer();
+    expect(await later).toBe(true);
+    link.close();
+    expect(await link.caughtUp(5)).toBe(false);
+  });
+
   it("closes when hello never comes, and labels close reasons", async () => {
     const socks: Scripted[] = [];
     const dialer: Dialer = async () => {

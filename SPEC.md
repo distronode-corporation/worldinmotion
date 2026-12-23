@@ -1757,8 +1757,9 @@ A card tells the other sessions of a mesh what a session is working on, for thei
 - **Standby.** A session that connects only for a moment at a regular interval, to take what is
   queued for it, says so with `poll`: `every` is the interval, and `busy` that an agent turn runs
   in it now. No other session sends `poll`. To the relay it is an ordinary session, `offline`
-  between its checks, and what is sent to it then is `queued`. A client MAY work out from a peer's
-  `poll` what to list instead of `offline`, by these rules:
+  between its checks, and what is sent to it then is `queued`. A client that
+  lists peers SHOULD work out from a peer's `poll` what to list instead of `offline`, and one that
+  does MUST go by these rules:
   - It holds `every` to 5 seconds at least and 60 seconds at most, whatever the card says.
   - The session's last check is when its peer row last changed: by the client's own clock for a
     `peer` frame that arrives as it happens, and for a row in a `ready` or `peers` list the row's
@@ -1769,7 +1770,8 @@ A card tells the other sessions of a mesh what a session is working on, for thei
     `idle` and the card says `poll.busy`. In every other case it lists the relay's status.
   - A client that was connected while the session last came and went goes by the status the relay
     pushed last before `offline`, `busy` or `idle`, instead of the card's `busy`: it is newer, since
-    the relay takes one card a minute. A client that connects later has only the card, which can be
+    the relay takes one card a minute. A row that is `idle` with `presence` (section 8) is the
+    session's own word that no turn runs, and goes before both. A client that connects later has only the card, which can be
     up to a minute behind when turns start and end quickly. Two changes can carry one `since`, so
     a row counts as changed when its `since` or its status differs.
   - Nothing arrives when a session stops checking in, so the client's own timer ends the state. A

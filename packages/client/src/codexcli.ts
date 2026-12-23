@@ -34,7 +34,7 @@ export type CodexDeps = {
   name: () => string;
   mesh: () => Promise<MeshFiles>;
   /** Opens the CLI session `name`, lets the relay hand over its queue, and closes it. */
-  drain: (name: string, poll?: Poll, turnEnded?: boolean) => Promise<SessionFiles>;
+  drain: (name: string, poll?: Poll, turnEnded?: boolean, polled?: () => void) => Promise<SessionFiles>;
   fsEnv: FsEnv;
   /** What runs this wim: the launchd agents run it. */
   wim: readonly string[];
@@ -82,7 +82,7 @@ export async function codexCommand(d: CodexDeps): Promise<number> {
     fsEnv: d.fsEnv,
     home: d.wimHome,
     codexConfig: join(codexHome(d), "config.toml"),
-    drain: (poll, turnEnded) => d.drain(name, poll, turnEnded),
+    drain: (poll, turnEnded, polled) => d.drain(name, poll, turnEnded, polled),
     connect: d.connect ?? ((s) => connectCodex(s, d.version)),
     now: d.now,
     delay: (ms, until) => wait(ms, until === undefined ? d.signal : AbortSignal.any([d.signal, until])),

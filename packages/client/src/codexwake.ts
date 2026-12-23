@@ -400,7 +400,7 @@ export class Turns {
   /**
    * Whether a turn started since the last check. A thread that was not loaded then counts by the
    * clock, and only by a turn later than its making: a chat begun or forked since has that time,
-   * give or take a second, before any turn. `note` takes the rows as seen: only once the check got through, else the next asks again.
+   * give or take a second, before any turn. `note` takes the rows as seen: only once what this says is written down, else the next asks again.
    */
   look(rows: readonly ThreadRow[], now: number): { came: boolean; note: () => void } {
     const at = Math.floor(now / 1000);
@@ -442,9 +442,10 @@ export type PanelWakeOptions = {
   /**
    * Opens the CLI session, lets the relay hand over its queue, closes it, and gives its files. Its
    * card says `poll`: how often this waker checks in, and that a turn runs (standby.ts). With
-   * `turnEnded`, one came and went since the last check.
+   * `turnEnded`, one came and went since the last check. `polled` is called once the check-in
+   * file holds that, and never when another command took the session first.
    */
-  drain: (poll?: Poll, turnEnded?: boolean) => Promise<SessionFiles>;
+  drain: (poll?: Poll, turnEnded?: boolean, polled?: () => void) => Promise<SessionFiles>;
   connect: (sock: string) => Promise<CodexConnection>;
   now: () => number;
   /** Waits `ms`, or until `until` aborts or the waker is told to stop. */
@@ -559,9 +560,10 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     await openPoll(held, poll, o.now(), o.fsEnv, turns.came).then(turns.note, ignore);
     return { why: `another wim command holds the session ${o.name} now` };
   }
-  const files = await o.drain(poll, turns.came).catch((error: unknown) => `cannot read the session ${o.name}: ${(error as Error).message}`);
+  // A turn is noted once the check-in file holds it, which keeps its end until the relay heard it:
+  // not before, and not again when the rest of the check fails.
+  const files = await o.drain(poll, turns.came, turns.note).catch((error: unknown) => `cannot read the session ${o.name}: ${(error as Error).message}`);
   if (typeof files === "string") return { why: files };
-  turns.note();
   // What came stays unread in the spool: the turn reads it only if it looks, else it wakes afterwards.
   if (typeof thread !== "string") return thread;
   // The drain takes a while: a stop or the kill switch meanwhile takes no wake.

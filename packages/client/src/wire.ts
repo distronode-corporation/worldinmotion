@@ -254,6 +254,8 @@ export class Link {
   private readonly waiters = new Set<Waiter>();
   private readonly listeners: Array<(f: RelayFrame) => void> = [];
   private isClosed = false;
+  /** The `peers` requests sent and not answered yet: the relay answers them in order, with nothing that says which. */
+  private peersAsked = 0;
   /** Resolves with the close code and reason once the socket is gone. */
   readonly closed: Promise<{ code: number; reason: string }>;
 
@@ -301,6 +303,7 @@ export class Link {
     // Frames that do not parse are ignored: the relay is not trusted to send good ones.
     if (!parsed.ok) return;
     const frame = parsed.value;
+    if (frame.t === "peers" && this.peersAsked > 0) this.peersAsked -= 1;
     for (const w of [...this.waiters]) {
       if (!w.match(frame)) continue;
       this.waiters.delete(w);
@@ -317,6 +320,22 @@ export class Link {
   send(frame: object): void {
     if (this.isClosed) throw new WireError("not connected to the relay", "closed");
     this.socket.send(JSON.stringify(frame));
+    if ((frame as { t?: unknown }).t === "peers") this.peersAsked += 1;
+  }
+
+  /**
+   * Whether the relay has read everything sent before this call: it answers a `peers` sent now after
+   * that. The answers to those asked for earlier come first, and say nothing of it. No answer
+   * within `timeoutMs`, or a closed connection, is a no.
+   */
+  async caughtUp(timeoutMs: number): Promise<boolean> {
+    let earlier = this.peersAsked;
+    try {
+      await this.request({ t: "peers" }, (f) => f.t === "peers" && earlier-- === 0, timeoutMs);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** The next frame that `match` accepts, within `timeoutMs`. */

@@ -1072,12 +1072,17 @@ describe("checking in for the peers' list", () => {
     const f = await fake();
     const ended: unknown[] = [];
     let away = false;
+    let taken = false;
+    let cut = false;
     const o = opts(w, f, {
       once: false,
       now: () => t,
-      drain: async (poll, turnEnded) => {
+      drain: async (poll, turnEnded, polled) => {
         if (away) throw new Error("away");
         if (poll?.busy !== true) ended.push(turnEnded);
+        // Another command that took the session first: nothing is written down.
+        if (!taken) polled?.();
+        if (cut) throw new Error("the connection closed");
         return w.files;
       },
     });
@@ -1099,7 +1104,13 @@ describe("checking in for the peers' list", () => {
     away = true;
     expect(await look([a(quick)])).toBe("none");
     away = false;
+    taken = true;
     expect(await look([a(quick)])).toBe(true);
+    taken = false;
+    // Written down by a check that fails afterwards: the file keeps the end, so it is not found again.
+    cut = true;
+    expect(await look([a(quick)])).toBe(true);
+    cut = false;
     expect(await look([a(quick)])).toBe(false);
     // An old chat opened since is no turn; a new one with a turn is. A Codex that does not say tells nothing.
     expect(await look([a(quick), { id: "old", status: "idle", recencyAt: quick - 500 }])).toBe(false);
