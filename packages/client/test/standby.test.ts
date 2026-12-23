@@ -234,15 +234,19 @@ describe("a session that checks in, seen from another device", () => {
     const { relay, mesh, two, v } = await world();
     await check(two, mesh, relay, { every: EVERY });
     await shows(v, "standby");
-    const o = (v as unknown as { o: SessionOptions }).o;
-    const load = o.mesh.loadConfig.bind(o.mesh);
-    o.mesh.loadConfig = async () => {
+    // Right after the relay's answer to this request, never before it: a list that comes while the
+    // request waits is taken as its answer.
+    const link = v.link!;
+    const request = link.request.bind(link);
+    link.request = async (frame, match, ms) => {
+      const answer = await request(frame, match, ms);
+      if (answer.t !== "peers") return answer;
       relay.inject(mesh, JSON.stringify({ t: "peers", peers: [] }));
       await until(() => rowOf(v) === undefined, 3000, "the newer list");
-      return load();
+      return answer;
     };
     const row = (await v.listPeers()).find((p) => p.address === PANEL);
-    o.mesh.loadConfig = load;
+    link.request = request;
     expect(row).toMatchObject({ status: "offline" });
     expect(row!.checkIn).toBeUndefined();
   });
