@@ -545,6 +545,34 @@ describe("wim events --json", () => {
       expect(t.err.filter((l) => l.includes(code))).toEqual(exit === 0 ? [] : [`wim: the output could not be written: write ${code}`]);
     }
   });
+
+  it("tells of a last line that fails after its input closed, in a mesh and in none", async () => {
+    const relay = new RelayHarness();
+    const { devices } = await makeMesh(relay, ["one"]);
+    for (const root of [devices[0]!.root, join(await scratch(), "wim")]) {
+      const lines: string[] = [];
+      let error: Error | undefined;
+      let refuse: (() => void) | undefined;
+      const stdin = new PassThrough();
+      const t = term(root, relay, {
+        stdin,
+        outputError: () => error,
+        print: (line) => {
+          lines.push(line);
+          if (!line.includes('"type":"response"')) return Promise.resolve(true);
+          return new Promise((resolve) => (refuse = () => ((error = new Error("write ENOSPC")), resolve(false))));
+        },
+      });
+      const running = run(t, "events", "--json");
+      await until(() => lines.some((l) => /"type":"(snapshot|setup)"/.test(l)), 5000);
+      stdin.end('{"id":"1","op":"nope"}\n');
+      await until(() => refuse !== undefined, 5000);
+      await sleep(50);
+      refuse!();
+      expect(await running).toBe(1);
+      expect(t.err).toContain("wim: the output could not be written: write ENOSPC");
+    }
+  });
 });
 
 describe("wim watch", () => {
@@ -634,13 +662,27 @@ describe("wim watch", () => {
     expect(await shown()).toEqual([]);
   }, 30_000);
 
-  it("stops at once while its output takes nothing, and what was not shown stays unread", async () => {
+  it("stops soon while its output takes nothing, and what was not shown stays unread", async () => {
     const { slow, shown } = await waiting();
     const { t, asked, running } = slow();
     await until(() => asked.length === 1, 5000);
     t.stop.abort();
     expect(await running).toBe(0);
+    // Taken too late: the session has closed, so nothing is marked.
+    asked[0]!.take(true);
     expect(await shown()).toEqual(["m1", "m2", "m3"]);
+  }, 30_000);
+
+  it("marks the line its output was still taking when it was stopped", async () => {
+    const { slow, shown } = await waiting();
+    const { t, asked, running } = slow();
+    await until(() => asked.length === 1, 5000);
+    t.stop.abort();
+    await sleep(50);
+    asked[0]!.take(true);
+    expect(await running).toBe(0);
+    expect(asked).toHaveLength(1);
+    expect(await shown()).toEqual(["m2", "m3"]);
   }, 30_000);
 
   it("has marked everything it showed by the time it ends", async () => {

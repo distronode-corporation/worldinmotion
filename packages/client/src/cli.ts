@@ -2067,13 +2067,29 @@ async function handOver(
 /** `print`, or `out` where the terminal has none: that one says nothing of a refused line. */
 const printer = (io: CliIO): NonNullable<CliIO["print"]> => io.print ?? ((line) => (io.out(line), Promise.resolve(true)));
 
-/** What a command that writes until it is stopped needs: it stops too once stdout refuses a line. */
-function lineWriter(io: CliIO): { write: (line: string) => Promise<boolean>; signal: AbortSignal } {
+/** How long a command that ends waits for the line it is still writing. */
+const LAST_LINE_MS = 500;
+
+/**
+ * What a command that writes until it is stopped needs: it stops too once stdout refuses a line.
+ * `settled` waits for the last line, but not for long: a stopped output may never take it.
+ */
+function lineWriter(io: CliIO): { write: (line: string) => Promise<boolean>; signal: AbortSignal; settled: () => Promise<void> } {
   const print = printer(io);
   const refused = new AbortController();
+  let last: Promise<unknown> = Promise.resolve();
   return {
-    write: (line) => print(line).then((took) => (took || refused.abort(), took)),
+    write: (line) => {
+      const taken = print(line).then((took) => (took || refused.abort(), took));
+      last = taken;
+      return taken;
+    },
     signal: AbortSignal.any([io.signal, refused.signal]),
+    settled: () =>
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, LAST_LINE_MS);
+        void last.then(() => (clearTimeout(timer), resolve()));
+      }),
   };
 }
 
@@ -2096,10 +2112,11 @@ async function watch(ctx: Ctx): Promise<number> {
   }
   if ((await liveHolder(files, name, ctx.fsEnv)) !== undefined) throw new SetupError(busyName(name));
   const s = await ctx.session(name, { card: true, handover: true });
-  const { write, signal } = lineWriter(ctx.io);
+  const { write, signal, settled } = lineWriter(ctx.io);
   // One line at a time: what waited first, then what arrives. Each is read once stdout took it, so
   // what a closed or stopped output did not show stays unread, and nothing later passes it.
   let marking: Promise<unknown> = Promise.resolve();
+  let over = false;
   const mark = (item: SpoolItem): void => {
     const marked = s.markRead([item]);
     marking = Promise.allSettled([marking, marked]).then(() => undefined);
@@ -2107,7 +2124,7 @@ async function watch(ctx: Ctx): Promise<number> {
     void marked.then(() => undefined);
   };
   const show = (line: string, item?: SpoolItem): Promise<void> =>
-    signal.aborted ? Promise.resolve() : write(line).then((took) => void (took && item !== undefined && mark(item)));
+    signal.aborted ? Promise.resolve() : write(line).then((took) => void (took && !over && item !== undefined && mark(item)));
   let waited = 0;
   let queue = s.inbox(true).then(async (items) => {
     // An item that arrives during this read comes as an event too.
@@ -2126,10 +2143,13 @@ async function watch(ctx: Ctx): Promise<number> {
   });
   s.on("message", (m: Inbound) => live(renderForPerson(m), arrived));
   try {
-    // Stopping does not wait for an output that takes nothing more.
+    // Stopping waits for the line being written only so long: the output may take nothing more. A
+    // line it takes after that is not marked, since the session is closing, and is shown again.
     const stopped = ctx.untilStopped(signal);
     await Promise.race([watching, stopped]);
     await stopped;
+    await settled();
+    over = true;
     await marking;
     return outputResult(ctx.io);
   } finally {
@@ -2147,11 +2167,12 @@ async function events(ctx: Ctx): Promise<number> {
   const name = nameFor(ctx, "vscode");
   const envKind = ctx.env["WIM_KIND"];
   const agent = agentEnv(ctx.env);
-  const out = lineWriter(ctx.io);
+  const { settled, ...out } = lineWriter(ctx.io);
   // A device in no mesh yet: the UI can join one (setup mode); any other problem is said as usual.
   if ((await ctx.home.loadDevice()) === undefined || (await ctx.home.meshIds()).length === 0) {
     const io = ctx.io;
     await runSetupEvents({ home: ctx.home, defaultName: toName(io.hostname, "device"), dialer: ctx.dialer, version: VERSION, ...out, input: io.stdin, now: io.now, fetch: io.fetch, platform: io.platform, ...(agent === undefined ? {} : { agent }) });
+    await settled();
     return outputResult(io);
   }
   const o = await ctx.sessionOptions(name, isName(envKind) ? envKind : "vscode", true);
@@ -2161,6 +2182,7 @@ async function events(ctx: Ctx): Promise<number> {
     const decide = decider(signer);
     const ciChange = (req: CiChangeRequest, stop?: AbortSignal): Promise<SignedRules> => requestCiChange(signer, req, stop);
     await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, ...out, input: ctx.io.stdin, now: ctx.io.now, decide, ciChange, fetch: ctx.io.fetch, ...(agent === undefined ? {} : { agent }) });
+    await settled();
     return outputResult(ctx.io);
   } finally {
     await s.stop();
