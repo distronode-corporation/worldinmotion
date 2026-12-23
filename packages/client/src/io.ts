@@ -46,9 +46,14 @@ function ask(input: Readable, open: () => Interface, question: string, stop: Abo
  * Writes `text` to `out` and resolves once it took it: false when `out` is closed or the write
  * failed (the reader went away: EPIPE, or EOF on Windows), so a command can stop there.
  */
-export function written(out: Writable, text: string): Promise<boolean> {
+export function written(out: Writable, text: string, failed: (error: Error) => void): Promise<boolean> {
   if (out.destroyed || out.writableEnded) return Promise.resolve(false);
-  return new Promise((resolve) => void out.write(text, (error) => resolve(error == null)));
+  return new Promise((resolve) =>
+    void out.write(text, (error) => {
+      if (error != null) failed(error);
+      resolve(error == null);
+    }),
+  );
 }
 
 /** The parts of `process` the CLI uses, so tests can pass a stand-in. */
@@ -80,16 +85,21 @@ export function processIo(
     proc.stderr.write(`wim: unexpected error: ${reason instanceof Error ? reason.message : String(reason)}\n`);
     for (const listener of unexpected) listener(reason);
   });
+  // With stderr closed there is nobody left to tell: the line is lost, the command goes on.
+  proc.stderr.on("error", () => undefined);
   // Set once `print` listens for stdout's errors: a reader that went away is then a failed write
   // that `print` reports, never an error thrown at the process.
   let listening = false;
+  // Kept from the write itself: Node clears `process.stdout.errored` again right after the error.
+  let refusal: Error | undefined;
   return {
     out: (line) => void proc.stdout.write(`${line}\n`),
     print: (line) => {
       if (!listening) proc.stdout.on("error", () => undefined);
       listening = true;
-      return written(proc.stdout, `${line}\n`);
+      return written(proc.stdout, `${line}\n`, (error) => (refusal ??= error));
     },
+    outputError: () => refusal,
     // `wim mcp` owns stdout for the protocol, so diagnostics always go to stderr.
     err: (line) => void proc.stderr.write(`${line}\n`),
     prompt: (question) => ask(proc.stdin, () => createInterface({ input: proc.stdin, output: proc.stderr }), question, stop),

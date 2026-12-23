@@ -204,10 +204,10 @@ describe("print", () => {
   it("resolves false for a stdout that was ended or destroyed", async () => {
     const ended = new PassThrough();
     ended.end();
-    expect(await written(ended, "x")).toBe(false);
+    expect(await written(ended, "x", () => undefined)).toBe(false);
     const destroyed = new PassThrough();
     destroyed.destroy();
-    expect(await written(destroyed, "x")).toBe(false);
+    expect(await written(destroyed, "x", () => undefined)).toBe(false);
   });
 
   it("resolves false once the reader at the other end of a real pipe has gone", async () => {

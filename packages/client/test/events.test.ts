@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawn } from "node:child_process";
 import { promises as fs, type PathLike } from "node:fs";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession } from "../src/client.ts";
@@ -14,6 +15,7 @@ import { History } from "../src/history.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { saveCiRules, type CiRule } from "../src/cirules.ts";
 import type { HeldItem } from "../src/held.ts";
+import { processIo, type Proc } from "../src/io.ts";
 import { readPauses } from "../src/pauses.ts";
 import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice, breakerOf, OFFLINE } from "./helpers.ts";
 
@@ -511,6 +513,225 @@ describe("wim events --json", () => {
     expect(JSON.parse(v.out[0]!)).toMatchObject({ session: "vscode@one" });
     stdin2.end();
     expect(await plain).toBe(0);
+  });
+
+  // What a write to a pipe with no reader fails with: EPIPE, or EOF on Windows. Any other failure is
+  // not the reader's doing (a file on a full disk), so it is said and the exit code tells.
+  it.each([["EPIPE", 0], ["EOF", 0], ["ENOSPC", 1]])("ends once its output refuses a line (%s, exit %i), in a mesh and in none", async (code, exit) => {
+    const relay = new RelayHarness();
+    const { devices } = await makeMesh(relay, ["one"]);
+    for (const root of [devices[0]!.root, join(await scratch(), "wim")]) {
+      const lines: string[] = [];
+      let gone = false;
+      const stdout = new Writable({
+        write: (chunk, _enc, done) => {
+          if (gone) return done(Object.assign(new Error(`write ${code}`), { code }));
+          lines.push(String(chunk));
+          done();
+        },
+      });
+      const stdin = new PassThrough();
+      const proc: Proc = { stdin, stdout, stderr: new PassThrough(), platform: "linux", pid: 1, ppid: 1, cwd: () => "/", once: () => undefined, on: () => undefined };
+      const { out, print, outputError } = processIo(proc, { homedir: () => "/h", hostname: () => "h", kill: () => undefined, wim: () => [] });
+      const t = term(root, relay, { stdin, stdout, out, print: print!, outputError: outputError! });
+      const running = run(t, "events", "--json");
+      await until(() => lines.some((l) => /"type":"(snapshot|setup)"/.test(l)), 5000);
+      gone = true;
+      const before = lines.length;
+      // stdin stays open: only the refused answer says that nobody reads any more.
+      stdin.write('{"id":"1","op":"nope"}\n');
+      expect(await running).toBe(exit);
+      expect(lines.length).toBe(before);
+      expect(t.err.filter((l) => l.includes(code))).toEqual(exit === 0 ? [] : [`wim: the output could not be written: write ${code}`]);
+    }
+  });
+});
+
+describe("wim watch", () => {
+  it.each([["EPIPE", 0], ["ENOSPC", 1]])("ends once its output refuses a line (%s, exit %i), and the message stays unread", async (code, exit) => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await openSession(devices[0]!, mesh, relay, { name: "a" });
+    cleanup.push(() => a.stop());
+    const lines: string[] = [];
+    let gone = false;
+    const stdout = new Writable({
+      write: (chunk, _enc, done) => {
+        if (gone) return done(Object.assign(new Error(`write ${code}`), { code }));
+        lines.push(String(chunk));
+        done();
+      },
+    });
+    const proc: Proc = { stdin: new PassThrough(), stdout, stderr: new PassThrough(), platform: "linux", pid: 1, ppid: 1, cwd: () => "/", once: () => undefined, on: () => undefined };
+    const { out, print, outputError } = processIo(proc, { homedir: () => "/h", hostname: () => "h", kill: () => undefined, wim: () => [] });
+    const t = term(devices[1]!.root, relay, { stdout, out, print: print!, outputError: outputError! });
+    const watching = run(t, "watch", "--as", "reader");
+    await until(() => lines.some((l) => l.startsWith("Watching as reader@two")), 5000);
+    await a.send("reader@two", "shown");
+    await until(() => lines.some((l) => l.includes("shown")), 5000);
+    gone = true;
+    await a.send("reader@two", "refused");
+    expect(await watching).toBe(exit);
+    expect(t.err.filter((l) => l.includes(code))).toEqual(exit === 0 ? [] : [`wim: the output could not be written: write ${code}`]);
+    // The next watch starts with it, and not with the one that was shown; one whose reader is gone from the start marks nothing.
+    const closed = term(devices[1]!.root, relay, { stdout, out, print: print!, outputError: outputError! });
+    expect(await run(closed, "watch", "--as", "reader")).toBe(exit);
+    const next = term(devices[1]!.root, relay);
+    const again = run(next, "watch", "--as", "reader");
+    await until(() => next.out.some((l) => l.startsWith("Watching as reader@two")), 5000);
+    expect(next.out.filter((l) => /shown|refused/.test(l))).toEqual([expect.stringContaining("refused")]);
+    next.stop.abort();
+    expect(await again).toBe(0);
+  }, 30_000);
+
+  /** `count` messages that wait for reader@two, and a run whose stdout takes a line only when `take` is called. */
+  async function waiting(count = 3) {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await openSession(devices[0]!, mesh, relay, { name: "a" });
+    cleanup.push(() => a.stop());
+    const first = term(devices[1]!.root, relay);
+    const once = run(first, "watch", "--as", "reader");
+    await until(() => first.out.some((l) => l.startsWith("Watching as")), 5000);
+    first.stop.abort();
+    await once;
+    for (let i = 1; i <= count; i++) await a.send("reader@two", `m${i}`);
+    // Fetched from the relay and left unread, so the next watch starts with them all.
+    expect(await run(term(devices[1]!.root, relay), "inbox", "--peek", "--as", "reader")).toBe(0);
+    const slow = () => {
+      const asked: Array<{ line: string; take: (took: boolean) => void }> = [];
+      const t = term(devices[1]!.root, relay, { print: (line) => new Promise((take) => asked.push({ line, take })) });
+      return { t, asked, running: run(t, "watch", "--as", "reader") };
+    };
+    /** The messages a watch with a working output shows. */
+    const shown = async (): Promise<string[]> => {
+      const t = term(devices[1]!.root, relay);
+      const running = run(t, "watch", "--as", "reader");
+      await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
+      t.stop.abort();
+      expect(await running).toBe(0);
+      return t.out.flatMap((l) => /\bm\d\b/.exec(l) ?? []);
+    };
+    return { a, slow, shown, devices, mesh, relay };
+  }
+
+  it("shows what waited before what arrives meanwhile, and marks only what was shown", async () => {
+    const { a, slow, shown } = await waiting();
+    const { asked, running } = slow();
+    await until(() => asked.length === 1, 5000);
+    expect(asked[0]!.line).toContain("m1");
+    // Arrives while m1 is still being written: it may not pass m2 and m3.
+    await a.send("reader@two", "m4");
+    await sleep(100);
+    expect(asked).toHaveLength(1);
+    asked[0]!.take(true);
+    await until(() => asked.length === 2, 5000);
+    expect(asked[1]!.line).toContain("m2");
+    asked[1]!.take(false);
+    expect(await running).toBe(0);
+    expect(asked).toHaveLength(2);
+    expect(await shown()).toEqual(["m2", "m3", "m4"]);
+    expect(await shown()).toEqual([]);
+  }, 30_000);
+
+  it("stops at once while its output takes nothing, and what was not shown stays unread", async () => {
+    const { slow, shown } = await waiting();
+    const { t, asked, running } = slow();
+    await until(() => asked.length === 1, 5000);
+    t.stop.abort();
+    expect(await running).toBe(0);
+    expect(await shown()).toEqual(["m1", "m2", "m3"]);
+  }, 30_000);
+
+  it("has marked everything it showed by the time it ends", async () => {
+    const { shown, devices, relay } = await waiting();
+    // A real process exits once the command ends, so a mark still going then would be lost.
+    let marked = 0;
+    const markRead = MeshSession.prototype.markRead;
+    const slow = vi.spyOn(MeshSession.prototype, "markRead").mockImplementation(async function (this: MeshSession, items) {
+      await sleep(200);
+      await markRead.call(this, items);
+      marked += items.length;
+    });
+    // Stopped the moment all are written, while they are still being marked.
+    const lines: string[] = [];
+    const t = term(devices[1]!.root, relay, {
+      print: (line) => {
+        lines.push(line);
+        if (line.startsWith("Watching as")) t.stop.abort();
+        return Promise.resolve(true);
+      },
+    });
+    expect(await run(t, "watch", "--as", "reader")).toBe(0);
+    expect(lines).toHaveLength(4);
+    expect(marked).toBe(3);
+    slow.mockRestore();
+    expect(await shown()).toEqual([]);
+  }, 30_000);
+
+  it("shows a message once that arrives while what waited is being read", async () => {
+    const { a, shown, devices, relay } = await waiting();
+    const inbox = MeshSession.prototype.inbox;
+    const reading = vi.spyOn(MeshSession.prototype, "inbox").mockImplementationOnce(async function (this: MeshSession, peek) {
+      await a.send("reader@two", "m4");
+      await until(async () => (await this.spool.unread()).length === 4, 5000);
+      return inbox.call(this, peek);
+    });
+    const t = term(devices[1]!.root, relay);
+    const running = run(t, "watch", "--as", "reader");
+    await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
+    await a.send("reader@two", "m5");
+    await until(() => t.out.some((l) => l.includes("m5")), 5000);
+    t.stop.abort();
+    expect(await running).toBe(0);
+    reading.mockRestore();
+    expect(t.out.flatMap((l) => /\bm\d\b/.exec(l) ?? [])).toEqual(["m1", "m2", "m3", "m4", "m5"]);
+    expect(await shown()).toEqual([]);
+  }, 30_000);
+
+  it("shows a relayed message once, live or not", async () => {
+    const { a, shown, devices, mesh, relay } = await waiting();
+    await new MeshFiles(devices[1]!.home.meshDir(mesh), FS).updateConfig((c) => ({ ...c, policy: { ...c.policy, [devices[0]!.device.id]: "deliver-relayed" } }));
+    const t = term(devices[1]!.root, relay);
+    const running = run(t, "watch", "--as", "reader");
+    await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
+    await a.send("reader@two", "m5", { relayed: true });
+    await until(() => t.out.some((l) => l.includes("m5")), 5000);
+    // The pass that keeps a relayed item nobody has read in its box.
+    await sleep(300);
+    t.stop.abort();
+    expect(await running).toBe(0);
+    expect(await shown()).toEqual([]);
+  }, 30_000);
+
+  it("shows and marks nothing when it was stopped before it started", async () => {
+    const { shown, devices, relay } = await waiting();
+    const t = term(devices[1]!.root, relay);
+    t.stop.abort();
+    expect(await run(t, "watch", "--as", "reader")).toBe(0);
+    expect(t.out).toEqual([]);
+    expect(await shown()).toEqual(["m1", "m2", "m3"]);
+  }, 30_000);
+
+  // Node clears `process.stdout.errored` right after the error, which no stand-in stream does.
+  it.skipIf(process.platform !== "linux")("says that the disk is full, as a real process", async () => {
+    const full = await fs.open("/dev/full", "w");
+    const child = spawn(process.execPath, [join(import.meta.dirname, "../src/bin.ts"), "events", "--json"], { env: { ...process.env, WIM_HOME: join(await scratch(), "wim") }, stdio: ["pipe", full.fd, "pipe"] });
+    let err = "";
+    child.stderr!.on("data", (d: Buffer) => (err += d.toString()));
+    const code = await new Promise((resolve) => child.once("exit", resolve));
+    await full.close();
+    expect(err).toContain("wim: the output could not be written: ENOSPC");
+    expect(code).toBe(1);
+  }, 30_000);
+
+  it("goes on when its error output is closed", () => {
+    const stderr = new Writable({ write: (_chunk, _enc, done) => done(Object.assign(new Error("write EPIPE"), { code: "EPIPE" })) });
+    const proc: Proc = { stdin: new PassThrough(), stdout: new PassThrough(), stderr, platform: "linux", pid: 1, ppid: 1, cwd: () => "/", once: () => undefined, on: () => undefined };
+    const { err } = processIo(proc, { homedir: () => "/h", hostname: () => "h", kill: () => undefined, wim: () => [] });
+    err("first");
+    err("second");
+    expect(stderr.listenerCount("error")).toBe(1);
   });
 });
 

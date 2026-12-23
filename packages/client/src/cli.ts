@@ -77,6 +77,8 @@ export type CliIO = {
    * reader went away, as `| head` does, or stdout is closed). `out` where this is not given.
    */
   print?: (line: string) => Promise<boolean>;
+  /** Why stdout first refused a line of `print`, if it did. */
+  outputError?: () => Error | undefined;
   err: (line: string) => void;
   /** Asks the person a question and returns the answer line. */
   prompt: (question: string) => Promise<string>;
@@ -473,10 +475,10 @@ class Ctx {
     return s.stop({ ended: this.ephemeral.has(s) });
   }
 
-  /** Waits until the person stops the command. */
-  untilStopped(): Promise<void> {
-    if (this.io.signal.aborted) return Promise.resolve();
-    return new Promise((resolve) => this.io.signal.addEventListener("abort", () => resolve(), { once: true }));
+  /** Waits until the person stops the command, or `signal` does. */
+  untilStopped(signal = this.io.signal): Promise<void> {
+    if (signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
   }
 }
 
@@ -2062,6 +2064,30 @@ async function handOver(
   }
 }
 
+/** `print`, or `out` where the terminal has none: that one says nothing of a refused line. */
+const printer = (io: CliIO): NonNullable<CliIO["print"]> => io.print ?? ((line) => (io.out(line), Promise.resolve(true)));
+
+/** What a command that writes until it is stopped needs: it stops too once stdout refuses a line. */
+function lineWriter(io: CliIO): { write: (line: string) => Promise<boolean>; signal: AbortSignal } {
+  const print = printer(io);
+  const refused = new AbortController();
+  return {
+    write: (line) => print(line).then((took) => (took || refused.abort(), took)),
+    signal: AbortSignal.any([io.signal, refused.signal]),
+  };
+}
+
+/** What a write fails with once nobody reads the output any more. */
+const READER_GONE = new Set(["EPIPE", "EOF", "ECONNRESET"]);
+
+/** The exit code of a command that stopped writing: 1, and the reason, unless its reader just went away. */
+function outputResult(io: CliIO): number {
+  const error = io.outputError?.() as NodeJS.ErrnoException | undefined;
+  if (error === undefined || READER_GONE.has(String(error.code))) return 0;
+  io.err(`wim: the output could not be written: ${error.message}`);
+  return 1;
+}
+
 async function watch(ctx: Ctx): Promise<number> {
   const name = nameFor(ctx, "cli");
   const { files } = await ctx.mesh();
@@ -2070,23 +2096,42 @@ async function watch(ctx: Ctx): Promise<number> {
   }
   if ((await liveHolder(files, name, ctx.fsEnv)) !== undefined) throw new SetupError(busyName(name));
   const s = await ctx.session(name, { card: true, handover: true });
-  const show = (item: SpoolItem): void => {
-    if (item.kind === "notice") ctx.io.out(sanitizeForDisplay(item.rendered));
+  const { write, signal } = lineWriter(ctx.io);
+  // One line at a time: what waited first, then what arrives. Each is read once stdout took it, so
+  // what a closed or stopped output did not show stays unread, and nothing later passes it.
+  let marking: Promise<unknown> = Promise.resolve();
+  const mark = (item: SpoolItem): void => {
+    const marked = s.markRead([item]);
+    marking = Promise.allSettled([marking, marked]);
+    // Nobody handles this one, so a mark that fails is reported as any stray rejection is.
+    void marked.then(() => undefined);
   };
-  s.on("message", (m: Inbound) => {
-    ctx.io.out(renderForPerson(m));
-    void s.take(m.cursor);
+  const show = (line: string, item?: SpoolItem): Promise<void> =>
+    signal.aborted ? Promise.resolve() : write(line).then((took) => void (took && item !== undefined && mark(item)));
+  let waited = 0;
+  let queue = s.inbox(true).then(async (items) => {
+    // An item that arrives during this read comes as an event too.
+    waited = Math.max(0, ...items.map((i) => i.cursor));
+    for (const item of items) await show(sanitizeForDisplay(item.rendered), item);
   });
+  const live = (line: string, item: SpoolItem): void => {
+    queue = queue.then(() => (item.cursor <= waited ? undefined : show(line, item)));
+  };
+  const watching = (queue = queue.then(() => show(`Watching as ${s.address} (Ctrl-C to stop).`)));
+  // A message comes as its item first, in the same turn.
+  let arrived: SpoolItem;
   s.on("item", (item: SpoolItem) => {
-    show(item);
-    if (item.kind === "notice") void s.take(item.cursor);
+    arrived = item;
+    if (item.kind === "notice") live(sanitizeForDisplay(item.rendered), item);
   });
+  s.on("message", (m: Inbound) => live(renderForPerson(m), arrived));
   try {
-    for (const item of await s.spool.unread()) ctx.io.out(sanitizeForDisplay(item.rendered));
-    await s.inbox(false);
-    ctx.io.out(`Watching as ${s.address} (Ctrl-C to stop).`);
-    await ctx.untilStopped();
-    return 0;
+    // Stopping does not wait for an output that takes nothing more.
+    const stopped = ctx.untilStopped(signal);
+    await Promise.race([watching, stopped]);
+    await stopped;
+    await marking;
+    return outputResult(ctx.io);
   } finally {
     await s.stop();
   }
@@ -2102,11 +2147,12 @@ async function events(ctx: Ctx): Promise<number> {
   const name = nameFor(ctx, "vscode");
   const envKind = ctx.env["WIM_KIND"];
   const agent = agentEnv(ctx.env);
+  const out = lineWriter(ctx.io);
   // A device in no mesh yet: the UI can join one (setup mode); any other problem is said as usual.
   if ((await ctx.home.loadDevice()) === undefined || (await ctx.home.meshIds()).length === 0) {
     const io = ctx.io;
-    await runSetupEvents({ home: ctx.home, defaultName: toName(io.hostname, "device"), dialer: ctx.dialer, version: VERSION, write: io.out, input: io.stdin, signal: io.signal, now: io.now, fetch: io.fetch, platform: io.platform, ...(agent === undefined ? {} : { agent }) });
-    return 0;
+    await runSetupEvents({ home: ctx.home, defaultName: toName(io.hostname, "device"), dialer: ctx.dialer, version: VERSION, ...out, input: io.stdin, now: io.now, fetch: io.fetch, platform: io.platform, ...(agent === undefined ? {} : { agent }) });
+    return outputResult(io);
   }
   const o = await ctx.sessionOptions(name, isName(envKind) ? envKind : "vscode", true);
   const s = await MeshSession.open({ ...o, sessionKey: `events:${name}` });
@@ -2114,8 +2160,8 @@ async function events(ctx: Ctx): Promise<number> {
     const signer = { root: ctx.home.root, env: ctx.home.env, signPub: o.device.keyring.signPub };
     const decide = decider(signer);
     const ciChange = (req: CiChangeRequest, stop?: AbortSignal): Promise<SignedRules> => requestCiChange(signer, req, stop);
-    await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, write: ctx.io.out, input: ctx.io.stdin, signal: ctx.io.signal, now: ctx.io.now, decide, ciChange, fetch: ctx.io.fetch, ...(agent === undefined ? {} : { agent }) });
-    return 0;
+    await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, ...out, input: ctx.io.stdin, now: ctx.io.now, decide, ciChange, fetch: ctx.io.fetch, ...(agent === undefined ? {} : { agent }) });
+    return outputResult(ctx.io);
   } finally {
     await s.stop();
   }
@@ -2156,7 +2202,7 @@ async function inbox(ctx: Ctx): Promise<number> {
 /** The part of `wim inbox` after its awaits, kept synchronous (see printEach). */
 function showInbox(ctx: Ctx, s: MeshSession, items: readonly SpoolItem[]): Promise<number> {
   if (items.length === 0) ctx.io.out(`Nothing new for ${s.address}.`);
-  const print = ctx.io.print ?? ((line: string) => (ctx.io.out(line), Promise.resolve(true)));
+  const print = printer(ctx.io);
   const peek = ctx.args.flags.get("peek") === true;
   // Not a terminal and not asked to mark: the reader's take is unknowable, so nothing is marked.
   const unmarked = !peek && !ctx.io.isTTY && ctx.args.flags.get("mark-read") !== true;

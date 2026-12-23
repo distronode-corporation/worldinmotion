@@ -38,6 +38,14 @@ body line with a bracket.
 - A signer that cannot tell you from an agent says "a decision needs a signer you started
   yourself", since it now also refuses tool calls of other devices.
 
+### Fixed
+
+- `wim events --json` and `wim watch` end cleanly when the program reading their output goes away.
+  They ended with an unhandled `EPIPE` error before, and `wim watch` marked the message it could not
+  print as read. Output they cannot write for another reason, such as a full disk, is still an
+  error. A closed error output no longer ends a command
+  ([#398](https://github.com/distronode-corporation/worldinmotion/issues/398)).
+
 ## [2.2.0] - 2026-12-22
 
 ### Added
