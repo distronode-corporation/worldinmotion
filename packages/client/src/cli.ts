@@ -2102,7 +2102,7 @@ async function watch(ctx: Ctx): Promise<number> {
   let marking: Promise<unknown> = Promise.resolve();
   const mark = (item: SpoolItem): void => {
     const marked = s.markRead([item]);
-    marking = Promise.allSettled([marking, marked]);
+    marking = Promise.allSettled([marking, marked]).then(() => undefined);
     // Nobody handles this one, so a mark that fails is reported as any stray rejection is.
     void marked.then(() => undefined);
   };
