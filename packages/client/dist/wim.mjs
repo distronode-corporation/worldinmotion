@@ -165055,12 +165055,22 @@ async function handOver(ctx, watcher, request2) {
   }
 }
 var printer = (io) => io.print ?? ((line) => (io.out(line), Promise.resolve(true)));
+var LAST_LINE_MS = 500;
 function lineWriter(io) {
   const print = printer(io);
   const refused3 = new AbortController();
+  let last = Promise.resolve();
   return {
-    write: (line) => print(line).then((took) => (took || refused3.abort(), took)),
-    signal: AbortSignal.any([io.signal, refused3.signal])
+    write: (line) => {
+      const taken = print(line).then((took) => (took || refused3.abort(), took));
+      last = taken;
+      return taken;
+    },
+    signal: AbortSignal.any([io.signal, refused3.signal]),
+    settled: () => new Promise((resolve8) => {
+      const timer2 = setTimeout(resolve8, LAST_LINE_MS);
+      void last.then(() => (clearTimeout(timer2), resolve8()));
+    })
   };
 }
 var READER_GONE = /* @__PURE__ */ new Set(["EPIPE", "EOF", "ECONNRESET"]);
@@ -165078,14 +165088,15 @@ async function watch(ctx) {
   }
   if (await liveHolder(files, name, ctx.fsEnv) !== void 0) throw new SetupError(busyName(name));
   const s3 = await ctx.session(name, { card: true, handover: true });
-  const { write: write2, signal: signal2 } = lineWriter(ctx.io);
+  const { write: write2, signal: signal2, settled } = lineWriter(ctx.io);
   let marking = Promise.resolve();
+  let over = false;
   const mark = (item) => {
     const marked = s3.markRead([item]);
     marking = Promise.allSettled([marking, marked]).then(() => void 0);
     void marked.then(() => void 0);
   };
-  const show = (line, item) => signal2.aborted ? Promise.resolve() : write2(line).then((took) => void (took && item !== void 0 && mark(item)));
+  const show = (line, item) => signal2.aborted ? Promise.resolve() : write2(line).then((took) => void (took && !over && item !== void 0 && mark(item)));
   let waited = 0;
   let queue = s3.inbox(true).then(async (items) => {
     waited = Math.max(0, ...items.map((i6) => i6.cursor));
@@ -165105,6 +165116,8 @@ async function watch(ctx) {
     const stopped = ctx.untilStopped(signal2);
     await Promise.race([watching, stopped]);
     await stopped;
+    await settled();
+    over = true;
     await marking;
     return outputResult(ctx.io);
   } finally {
@@ -165116,10 +165129,11 @@ async function events(ctx) {
   const name = nameFor(ctx, "vscode");
   const envKind = ctx.env["WIM_KIND"];
   const agent = agentEnv(ctx.env);
-  const out = lineWriter(ctx.io);
+  const { settled, ...out } = lineWriter(ctx.io);
   if (await ctx.home.loadDevice() === void 0 || (await ctx.home.meshIds()).length === 0) {
     const io = ctx.io;
     await runSetupEvents({ home: ctx.home, defaultName: toName(io.hostname, "device"), dialer: ctx.dialer, version: VERSION2, ...out, input: io.stdin, now: io.now, fetch: io.fetch, platform: io.platform, ...agent === void 0 ? {} : { agent } });
+    await settled();
     return outputResult(io);
   }
   const o3 = await ctx.sessionOptions(name, isName(envKind) ? envKind : "vscode", true);
@@ -165129,6 +165143,7 @@ async function events(ctx) {
     const decide2 = decider(signer);
     const ciChange = (req, stop) => requestCiChange(signer, req, stop);
     await runEvents({ session: s3, mesh: o3.mesh, env: ctx.fsEnv, device: o3.device, version: VERSION2, ...out, input: ctx.io.stdin, now: ctx.io.now, decide: decide2, ciChange, fetch: ctx.io.fetch, ...agent === void 0 ? {} : { agent } });
+    await settled();
     return outputResult(ctx.io);
   } finally {
     await s3.stop();
