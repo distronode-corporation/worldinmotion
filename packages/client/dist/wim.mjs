@@ -109236,6 +109236,8 @@ var Link = class _Link {
   waiters = /* @__PURE__ */ new Set();
   listeners = [];
   isClosed = false;
+  /** The `peers` requests sent and not answered yet: the relay answers them in order, with nothing that says which. */
+  peersAsked = 0;
   /** Resolves with the close code and reason once the socket is gone. */
   closed;
   socket;
@@ -109276,6 +109278,7 @@ var Link = class _Link {
     const parsed2 = parseRelayFrame(text2);
     if (!parsed2.ok) return;
     const frame = parsed2.value;
+    if (frame.t === "peers" && this.peersAsked > 0) this.peersAsked -= 1;
     for (const w of [...this.waiters]) {
       if (!w.match(frame)) continue;
       this.waiters.delete(w);
@@ -109290,6 +109293,21 @@ var Link = class _Link {
   send(frame) {
     if (this.isClosed) throw new WireError("not connected to the relay", "closed");
     this.socket.send(JSON.stringify(frame));
+    if (frame.t === "peers") this.peersAsked += 1;
+  }
+  /**
+   * Whether the relay has read everything sent before this call: it answers a `peers` sent now after
+   * that. The answers to those asked for earlier come first, and say nothing of it. No answer
+   * within `timeoutMs`, or a closed connection, is a no.
+   */
+  async caughtUp(timeoutMs) {
+    let earlier = this.peersAsked;
+    try {
+      await this.request({ t: "peers" }, (f7) => f7.t === "peers" && earlier-- === 0, timeoutMs);
+      return true;
+    } catch {
+      return false;
+    }
   }
   /** The next frame that `match` accepts, within `timeoutMs`. */
   wait(match2, timeoutMs) {
@@ -109525,6 +109543,10 @@ function notAnAddress(a5, known) {
   if (same.length === 1) return `${said4}; did you mean ${same[0]}?`;
   return `${said4}: ${JSON.stringify(a5)} is ambiguous, ${same.length} sessions carry that name (${same.join(", ")}). Name one of them as name@device.`;
 }
+function bare(p4) {
+  const { checkIn: _checkIn, ...row2 } = p4;
+  return row2;
+}
 function pingResults(out) {
   return [...out.local, ...out.sent === void 0 ? [] : out.sent.results];
 }
@@ -109608,7 +109630,7 @@ var GROUP = (to) => to.some((a5) => a5 === "*" || isRoom(a5));
 var PAUSE_TELL_MS = 10 * 6e4;
 var ignore = () => void 0;
 var CAUGHT_UP_MS = 2e3;
-var caughtUp = async (link3) => await link3.request({ t: "peers" }, (f7) => f7.t === "peers", CAUGHT_UP_MS).catch(ignore) !== void 0;
+var caughtUp = (link3) => link3.caughtUp(CAUGHT_UP_MS);
 var PASS_WAIT_MS = 2e3;
 var overWithin = (work, ms) => {
   let timer2;
@@ -109951,6 +109973,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await ensureDir(files.dismissDir);
     await files.save(state2);
     const ended3 = await openPoll(files, o3.poll, now(), o3.env, o3.turnEnded);
+    if (o3.poll !== void 0) o3.polled?.();
     if (o3.sessionKey !== void 0) await keys.remember(o3.sessionKey, state2.sid, state2.resume);
     const session = new _MeshSession(o3, files, state2);
     session.takenOver = claimed !== void 0;
@@ -110219,7 +110242,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   knownPeers() {
     return [...this.peers.values()].map((p4) => {
       const card = this.cards.get(this.cardKey(p4));
-      return { ...p4, ...card === void 0 ? {} : { card }, ...this.checksIn(p4) };
+      return { ...bare(p4), ...card === void 0 ? {} : { card }, ...this.checksIn(p4) };
     });
   }
   /** Where a peer row's card is kept: its device id and sid. */
@@ -110245,15 +110268,17 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /**
    * A row's entry in `changed`: the one it has, unless its `since` or status moved (two changes in
-   * one millisecond of the relay's clock share a `since`). One that goes from busy to idle while
-   * connected says itself that its turn is over, whatever it last left with.
+   * one millisecond of the relay's clock share a `since`). One that is idle while connected and has
+   * said so itself (it went there from busy, or the relay says it reported on this connection:
+   * `presence`) runs no turn, whatever it last left with.
    */
   change(p4, at) {
     const was = this.changed.get(p4.address);
-    if (was?.since === p4.since && was.status === p4.status) return was;
+    const saysIdle = p4.status === "idle" && (p4.presence === true || was?.status === "busy");
+    if (was?.since === p4.since && was.status === p4.status) return saysIdle ? { ...was, said: p4.status } : was;
     const row2 = { since: p4.since, status: p4.status, at };
     if (p4.status === "offline") return { ...row2, live: was?.live, said: was?.live };
-    return { ...row2, live: p4.status, said: was?.status === "busy" ? p4.status : was?.said };
+    return { ...row2, live: p4.status, said: saysIdle ? p4.status : was?.said };
   }
   /** Resolves once every frame received so far has been processed. */
   settled() {
@@ -111689,7 +111714,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /**
    * Whether the relay sent back this session's own card (on any page), which then counts as the last one sent. A
-   * session that checks in opens every few seconds, and the relay takes two cards at once and then
+   * session that checks in opens again and again, and the relay takes two cards at once and then
    * one a minute: one sent at every `ready` would leave none for the card that says a turn started.
    * Bounded, since `stop` waits for the card and the page may never come.
    */
@@ -112653,7 +112678,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     return answer.peers.map((p4) => {
       const device = this.pairOf(p4.address).split("/")[0];
       const card = this.cards.get(`${device}/${p4.sid}`);
-      const row2 = { ...p4, ...this.checksIn(p4) };
+      const row2 = { ...bare(p4), ...this.checksIn(p4) };
       if (card === void 0) return row2;
       const level = policyLevel(this.config, device);
       return opts.forPane === true || level === "deliver" || level === "deliver-relayed" ? { ...row2, card } : row2;
@@ -144290,9 +144315,9 @@ async function runEvents(d6) {
     held2 = next;
   }
   async function poll() {
-    overduePass();
     await follow(false);
     await forgottenPass();
+    overduePass();
     await heldPass();
     await joinsPass();
     devices2 = diff("device", await deviceRows2(), (r6) => r6["id"], devices2, deviceGone);
@@ -147340,11 +147365,11 @@ var waiting2 = `(default ${WAIT_DEFAULT_S} s, max ${WAIT_MAX_S})`;
 var Status3 = external_exports.enum(RESULT_STATUSES);
 var PUBLIC = {
   peers: {
-    description: "List the other mesh sessions: address, kind, status, rooms, one per line. The first line names this session, which the list leaves out. Status standby: it connects every few seconds, so a message is queued and taken at its next check. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
+    description: "List the other mesh sessions: address, kind, status, rooms, one per line. The first line names this session, which the list leaves out. Status standby: it connects for a moment at a regular interval (60 s at most) and takes what is queued then. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
     input: external_exports.object({ all: external_exports.boolean().optional(), probe: external_exports.boolean().optional(), timeout_s: external_exports.number().int().min(PROBE3.minS).max(PROBE3.mcpMaxS).optional() })
   },
   send: {
-    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device possibly read once its agent was shown it; advisory, and a missing read means nothing: only a recipient and relay that support it send one, and the relay drops any receipt while this session is offline). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
+    description: "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). standby_note names queued recipients that check in regularly, and how often. Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device possibly read once its agent was shown it; advisory, and a missing read means nothing: only a recipient and relay that support it send one, and the relay drops any receipt while this session is offline). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: external_exports.object({ to: To2, text: external_exports.string().optional(), reply_to: external_exports.string().optional(), notify_when_idle: external_exports.boolean().optional() })
   },
   ask: {
@@ -155638,7 +155663,7 @@ var Turns = class {
   /**
    * Whether a turn started since the last check. A thread that was not loaded then counts by the
    * clock, and only by a turn later than its making: a chat begun or forked since has that time,
-   * give or take a second, before any turn. `note` takes the rows as seen: only once the check got through, else the next asks again.
+   * give or take a second, before any turn. `note` takes the rows as seen: only once what this says is written down, else the next asks again.
    */
   look(rows, now) {
     const at = Math.floor(now / 1e3);
@@ -155736,9 +155761,8 @@ async function wakeOn(c5, o3) {
     await openPoll(held2, poll, o3.now(), o3.fsEnv, turns.came).then(turns.note, ignore4);
     return { why: `another wim command holds the session ${o3.name} now` };
   }
-  const files = await o3.drain(poll, turns.came).catch((error64) => `cannot read the session ${o3.name}: ${error64.message}`);
+  const files = await o3.drain(poll, turns.came, turns.note).catch((error64) => `cannot read the session ${o3.name}: ${error64.message}`);
   if (typeof files === "string") return { why: files };
-  turns.note();
   if (typeof thread !== "string") return thread;
   const halt2 = await halted(o3);
   if (halt2 !== void 0) return { why: halt2 };
@@ -155976,7 +156000,7 @@ async function codexCommand(d6) {
     fsEnv: d6.fsEnv,
     home: d6.wimHome,
     codexConfig: join35(codexHome2(d6), "config.toml"),
-    drain: (poll, turnEnded) => d6.drain(name, poll, turnEnded),
+    drain: (poll, turnEnded, polled2) => d6.drain(name, poll, turnEnded, polled2),
     connect: d6.connect ?? ((s3) => connectCodex(s3, d6.version)),
     now: d6.now,
     delay: (ms, until) => wait(ms, until === void 0 ? d6.signal : AbortSignal.any([d6.signal, until])),
@@ -161798,9 +161822,9 @@ function ipv6Words(text2) {
   return missing < 1 ? void 0 : [...words2[0], ...Array(missing).fill(0), ...words2[1]];
 }
 function sourceBucket(address) {
-  const bare = address.toLowerCase().replace(/^\[(.*)\]$/, "$1");
-  const zone = bare.indexOf("%");
-  const a5 = zone < 0 ? bare : bare.slice(0, zone);
+  const bare2 = address.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+  const zone = bare2.indexOf("%");
+  const a5 = zone < 0 ? bare2 : bare2.slice(0, zone);
   if (IPV4.test(a5)) return a5;
   const w = ipv6Words(a5);
   if (w === void 0) return address;
@@ -164093,8 +164117,8 @@ var Ctx = class {
       ...base2,
       ...opts.card === true ? {} : { cwd: void 0 },
       ...opts.handover === true ? { handover: true } : {},
-      // A throwaway session is not the one that checks in.
-      ...opts.poll === void 0 || ephemeral2 ? {} : { poll: opts.poll, turnEnded: opts.turnEnded === true },
+      // A throwaway session is not the one that checks in: `polled` is not called then.
+      ...opts.poll === void 0 || ephemeral2 ? {} : { poll: opts.poll, turnEnded: opts.turnEnded === true, ...opts.polled === void 0 ? {} : { polled: opts.polled } },
       log: (line) => {
         if (/^wim: (connection|not reconnecting|connecting)/.test(line)) last = line.slice(5);
         base2.log(line);
@@ -164336,8 +164360,8 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
           flags: args.flags,
           name: () => nameFor(ctx, DEFAULT_NAME),
           mesh: async () => (await ctx.mesh()).files,
-          drain: async (name, poll, turnEnded) => {
-            const s3 = await ctx.session(name, { agent: true, ...poll === void 0 ? {} : { poll, turnEnded: turnEnded === true } });
+          drain: async (name, poll, turnEnded, polled2) => {
+            const s3 = await ctx.session(name, { agent: true, ...poll === void 0 ? {} : { poll, turnEnded: turnEnded === true, polled: polled2 } });
             try {
               await s3.listPeers();
               await s3.settled();
@@ -165365,7 +165389,7 @@ async function handOver(ctx, watcher, request2) {
     if (answer !== void 0) {
       await tryRemove(answerPath, ctx.fsEnv);
       if (!answer.ok) throw new ClientError(answer.error, "refused");
-      return { id: answer.id, results: answer.results, live: answer.live, claude: answer.claude, unprotected: answer.unprotected, no_prekey: answer.no_prekey };
+      return { id: answer.id, results: answer.results, live: answer.live, claude: answer.claude, unprotected: answer.unprotected, no_prekey: answer.no_prekey, standby: answer.standby };
     }
     if (Date.now() > until) {
       const requestPath = pathJoin(watcher.controlDir, `send-${id3}.json`);
