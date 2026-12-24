@@ -109965,8 +109965,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
     state2 ??= newSessionState(o3.name, o3.kind);
     state2 = { ...state2, name: sessionName2(state2.name, o3.kind), ...o3.cwd === void 0 ? {} : { cwd: o3.cwd } };
     const files = new SessionFiles(o3.mesh, state2.sid, o3.env);
-    await files.claim();
     try {
+      await files.claim();
       await files.markHandover(o3.handover === true);
       await ensureDir(files.heldDir);
       await ensureDir(files.dismissDir);
@@ -110323,10 +110323,13 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.beaten;
     await this.inbound;
     await this.learning;
-    await this.savePauses();
-    if (ended3) this.state = { ...this.state, ended: true };
-    await this.persist();
-    await this.files.release();
+    try {
+      await this.savePauses();
+      if (ended3) this.state = { ...this.state, ended: true };
+      await this.persist();
+    } finally {
+      await this.files.release();
+    }
   }
   /**
    * Waits for a `ready` under way, and for what it starts: the card, the lease check, and a claim or
