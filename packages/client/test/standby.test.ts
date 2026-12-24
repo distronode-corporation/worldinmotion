@@ -271,21 +271,37 @@ describe("a session that checks in, seen from another device", () => {
     const { relay, mesh, two, v } = await world();
     await check(two, mesh, relay, { every: EVERY });
     await shows(v, "standby");
-    // Right after the relay's answer to this request, never before it: a list that comes while the
-    // request waits is taken as its answer.
+    // Right after the relay's answer to this request, never before it.
     const link = v.link!;
-    const request = link.request.bind(link);
-    link.request = async (frame, match, ms) => {
-      const answer = await request(frame, match, ms);
-      if (answer.t !== "peers") return answer;
+    const peers = link.peers.bind(link);
+    link.peers = async (ms) => {
+      const answer = await peers(ms);
       relay.inject(mesh, JSON.stringify({ t: "peers", peers: [] }));
       await until(() => rowOf(v) === undefined, 3000, "the newer list");
       return answer;
     };
     const row = (await v.listPeers()).find((p) => p.address === PANEL);
-    link.request = request;
+    link.peers = peers;
     expect(row).toMatchObject({ status: "offline" });
     expect(row!.checkIn).toBeUndefined();
+  });
+
+  it("answers with the relay's list for this request, not with one the relay sent before it read the request", async () => {
+    const { relay, mesh, two, v } = await world();
+    await check(two, mesh, relay, { every: EVERY });
+    await shows(v, "standby");
+    // On its way when the request leaves, and older than it.
+    relay.toRelay = (text) => {
+      if (text === '{"t":"peers"}') relay.inject(mesh, JSON.stringify({ t: "peers", peers: [] }));
+      return text;
+    };
+    const listed = await v.listPeers();
+    expect(listed.map((p) => p.address)).toEqual([PANEL]);
+    expect(rowOf(v)).toBeDefined();
+
+    // A relay that answers what comes after the request but not the request itself gave no list.
+    relay.toRelay = (text) => (text === '{"t":"peers"}' ? undefined : text);
+    await expect(v.listPeers()).rejects.toThrow("the relay did not answer in time");
   });
 
   it("says the same however far the relay's clock and the viewer's are apart", async () => {

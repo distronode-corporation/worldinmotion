@@ -4,6 +4,13 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 8 states the order in which a relay answers the frames of one
+connection: the order they came, except `pong` and the answer to a `lease.acquire` that waits. The
+`lease` frame a `lease.watch` asked for comes when the key next frees. It also says how a client gets
+a `peers` list at least as new as its request, since a relay sends that frame unasked too. No frame,
+kind or field changes, and the reference relay has answered in this order since 0.1.0, so existing
+clients, and every relay that answers in this order, stay compatible. This is a `wim/1` change.
+
 Version note, unreleased: section 12 adds the kind `permit`, by which a client asks one device its
 person chose to approve or reject one tool call, and takes only an answer that device's person
 gave and its key signed (the signature type `permit`, section 3). Section 6a still says that a
@@ -1090,6 +1097,13 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
 (section 18), `mesh.delete { mesh }` (admins; section 11), `ping`, and `bye { ended: true }` when the session is
 ending for good (its name is freed, it leaves its rooms, its leases end, and later sends to it get
 `ended`).
+
+The relay handles the frames of one connection in the order they came and sends its answers in that
+order, except `pong`, which a host may send at once, and the answer to a `lease.acquire` that waits.
+The `lease` frame a `lease.watch` asked for comes when the key next frees.
+A `peers` list also comes unasked, so a client that needs one as new as its request sends a frame
+whose answer names it (such as `lease.release` with a new key) right after `peers`, and takes the
+last list before that answer.
 
 **Relay frames:** `hello`, `ready`, `sent`, `deliver`, `receipt`, `peers { peers }`,
 `peer { peer }` (one row changed), `notice { kind: "idle", of: "<address>", why? }`,

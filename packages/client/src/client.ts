@@ -4110,7 +4110,7 @@ export class MeshSession extends EventEmitter {
    */
   async listPeers(opts: { forPane?: boolean } = {}): Promise<PeerRow[]> {
     const link = await this.ready();
-    const answer = (await link.request({ t: "peers" }, (f) => f.t === "peers", this.answerMs)) as RelayFrame & { t: "peers" };
+    const answer = await link.peers(this.answerMs);
     this.config = await this.o.mesh.loadConfig();
     // The cards that came before this answer are read: a command that lists once has no later look.
     await this.cardsOpened;
