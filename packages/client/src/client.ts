@@ -958,6 +958,8 @@ export class MeshSession extends EventEmitter {
    * taken back with its sid and resume secret, so the relay hands over its name, queue and rooms
    * by proof. One that holds the name itself comes first; one the relay gave `name-N` asks for
    * `name` again. Sessions from another directory keep their name; this one then gets `name-N`.
+   * So does one of another kind: a window reload takes every panel of the folder offline at once,
+   * so the name and the folder alone do not say whose session it was (issue #381).
    * Failing that, a session renamed from `name` here may be taken back (renamedHere).
    */
   private static async sameProject(o: SessionOptions): Promise<ProjectFind | undefined> {
@@ -966,12 +968,12 @@ export class MeshSession extends EventEmitter {
     for (const sid of (await listSessions(o.mesh)).reverse()) {
       const files = new SessionFiles(o.mesh, sid, o.env);
       const saved = await files.load();
-      if ((saved?.asked ?? saved?.name) !== o.name || saved!.cwd !== o.cwd || saved!.ended === true) continue;
+      if ((saved?.asked ?? saved?.name) !== o.name || saved!.cwd !== o.cwd || saved!.kind !== o.kind || saved!.ended === true) continue;
       found.push({ files, saved: saved! });
     }
     // Stable: newest first within each group.
     found.sort((a, b) => Number(b.saved.name === o.name) - Number(a.saved.name === o.name));
-    for (const { files, saved } of found) if (await files.claim()) return { state: { ...saved, name: o.name, kind: o.kind } };
+    for (const { files, saved } of found) if (await files.claim()) return { state: { ...saved, name: o.name } };
     // A keyed client proves which session it had by its key; a key with no mapping is a new one.
     return o.sessionKey === undefined ? MeshSession.renamedHere(o) : undefined;
   }
@@ -981,9 +983,10 @@ export class MeshSession extends EventEmitter {
    * again after a reload, so a session it renamed matched nothing and its queue was stranded (issue
    * #381). Taken back here, keeping its renamed address: an offline session of this kind from this
    * directory, not ended, whose first name before a rename (`origin`) is the one asked for, if it
-   * is the only one. Any session whose name or `asked` is that name was the first pass's to take.
-   * With two or more, which one this process was is not known: none is taken, and the agent is told
-   * of each (strandedLine). A live session is never a candidate: its lock is not free.
+   * is the only one. Any session of this kind whose name or `asked` is that name was the first
+   * pass's to take. With two or more, which one this process was is not known: none is taken, and
+   * the agent is told of each (strandedLine). A live session is never a candidate: its lock is not
+   * free.
    *
    * The scan runs under one lock per mesh: the locks it takes to count candidates look live to a
    * concurrent scan, so two panels reloading at once would each see one of a pair as the only one.

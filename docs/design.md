@@ -164,10 +164,11 @@ or a cooldown (the CLI's next quota error starts it again), and neither is worth
 **Taking a session back.** A new session reuses an earlier session's sid and resume secret, so
 the relay hands over its name, queue and rooms by proof, in two cases only: the agent names it
 through a stable key (the Claude Code session id from the `_internal` op `hello`, or `WIM_SESSION_KEY`, mapped in
-`meshes/<mesh>/claude/`, 7 days), or the earlier session on this device has the same name and the
-same working directory in its `session.json`, did not end (`bye { ended: true }`), and no live
-process holds its liveness lock. A session from another directory keeps its name, and the new one
-gets `name-N`. The client saves the name a session asked for (`asked` in `session.json`) beside the
+`meshes/<mesh>/claude/`, 7 days), or the earlier session on this device has the same name, the
+same kind and the same working directory in its `session.json`, did not end (`bye { ended: true }`),
+and no live process holds its liveness lock. A session from another directory or of another kind
+keeps its name, and the new one gets `name-N`: a window reload takes every agent of a folder offline
+at once, so the name and the folder alone do not say whose session it was. The client saves the name a session asked for (`asked` in `session.json`) beside the
 one the relay assigned, so the same-project rule also takes back a session that got `name-N` and
 asks for `name` again; an offline session that holds `name` itself is preferred, since the relay
 would give the other one `name-N` again while it holds the name. A rename also saves the name the
