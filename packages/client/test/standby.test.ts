@@ -21,6 +21,7 @@ import { probeRows, probeTargets } from "../src/ping.ts";
 import { peerLine } from "../src/render.ts";
 import { listSessions, SessionFiles } from "../src/session.ts";
 import { checkIn, checkingIn, endHeard, EVERY_MAX_MS, EVERY_MIN_MS, everyText, INTERVALS, openPoll, pollFile, pollNow, presenceOf, writePoll } from "../src/standby.ts";
+import type { Watches } from "../src/watches.ts";
 import { FakeCodex } from "./codex-fake.ts";
 import { BY_HAND, cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice } from "./helpers.ts";
 
@@ -543,6 +544,15 @@ describe("a session that checks in, seen from another device", () => {
       await v.listPeers();
     };
 
+    /**
+     * No notice since the last arm, one still being written down included: a notice closes its watch
+     * first, and `open` waits for that.
+     */
+    const stillArmed = async (v: MeshSession): Promise<void> => {
+      const open = await (v as unknown as { watches: Watches }).watches.open();
+      expect(open.map((w) => w.of)).toEqual([PANEL]);
+    };
+
     it("tells of a second turn's end that is written down before the first one is heard", async () => {
       const h = await held();
       const s = h.s as unknown as { endHeard(end: number): Promise<void>; telling: Promise<unknown> };
@@ -579,6 +589,7 @@ describe("a session that checks in, seen from another device", () => {
       // The first end is still in the file, and is not said again on this connection.
       await h.passes();
       expect(late).toHaveBeenCalledTimes(1);
+      await stillArmed(h.v);
       expect(h.told).toHaveLength(1);
 
       h.skip(1000);
@@ -613,6 +624,7 @@ describe("a session that checks in, seen from another device", () => {
       expect((await pollFile(h.files))!.ended).toBeUndefined();
       say(mark);
       await h.passes();
+      await stillArmed(h.v);
       expect(h.told).toHaveLength(1);
     });
 
