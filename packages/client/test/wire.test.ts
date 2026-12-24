@@ -150,6 +150,26 @@ describe("Link", () => {
     expect(seen).toEqual(["pong"]);
   });
 
+  it("has caught up only once the relay answered what this very call asked", async () => {
+    const asked: { key: string }[] = [];
+    const { dialer, socks } = fake((sent) => void asked.push(JSON.parse(sent) as { key: string }));
+    const { link } = await Link.open(dialer, "ws://x");
+    const answer = (key: string): void => socks[0]!.push(JSON.stringify({ t: "lease", key, status: "refused" }));
+    let heard: boolean | undefined;
+    const caught = link.caughtUp(5000).then((x) => (heard = x));
+    // What the relay sent before it read the question: a list nobody asked for, the answer to another one.
+    socks[0]!.push(JSON.stringify({ t: "peers", peers: [] }));
+    answer("A".repeat(22));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(heard).toBeUndefined();
+    answer(asked[0]!.key);
+    expect(await caught).toBe(true);
+    expect(await link.caughtUp(5)).toBe(false);
+    expect(asked[1]!.key).not.toBe(asked[0]!.key);
+    link.close();
+    expect(await link.caughtUp(5)).toBe(false);
+  });
+
   it("closes when hello never comes, and labels close reasons", async () => {
     const socks: Scripted[] = [];
     const dialer: Dialer = async () => {

@@ -9,7 +9,7 @@
 import * as vscode from "vscode";
 import { clock, deviceOf, duration, nameOf, noIcons, oneLine, size, stamp, visible } from "./display.ts";
 import type { Policy, SessionRow } from "./protocol.ts";
-import { heldKey, heldSetKey, type HeldSet, type Store } from "./state.ts";
+import { heldKey, heldSetKey, presenceOf, type HeldSet, type Store } from "./state.ts";
 
 export type DeviceNode = { kind: "device"; name: string };
 export type SessionNode = { kind: "session"; address: string };
@@ -154,9 +154,12 @@ export class MeshView extends View {
     return { live: listed.filter((s) => !this.tucked(s)), offline: listed.filter((s) => this.tucked(s)), hidden: all.length - listed.length };
   }
 
-  /** Whether a session goes under its device's Offline row: offline, and not this window's own. */
+  /**
+   * Whether a session goes under its device's Offline row: offline, and not this window's own. One
+   * that checks in stays with the live ones between its checks, so its row never moves.
+   */
   private tucked(s: SessionRow): boolean {
-    return s.status === "offline" && s.address !== this.store.self;
+    return presenceOf(s) === "offline" && s.address !== this.store.self;
   }
 
   getChildren(node?: Node): Node[] {
@@ -244,6 +247,7 @@ export class MeshView extends View {
     }
     const pause = this.store.pause(s.address, this.now());
     const self = s.address === this.store.self;
+    const presence = presenceOf(s);
     const where = [s.card?.cwd, s.card?.branch].filter((x) => x !== undefined && x !== "").map((x) => oneLine(x!, 80));
     // The same name on another device: a bare name could mean either, so the tree says so.
     const others = (this.store.sharedNames(this.now(), this.days()).get(nameOf(s.address)) ?? []).filter((a) => a !== s.address);
@@ -252,13 +256,15 @@ export class MeshView extends View {
     item.iconPath =
       pause !== undefined
         ? new vscode.ThemeIcon("debug-pause", new vscode.ThemeColor("list.warningForeground"))
-        : s.status === "idle"
+        : presence === "idle"
           ? new vscode.ThemeIcon("circle-filled", new vscode.ThemeColor("testing.iconPassed"))
-          : s.status === "busy"
+          : presence === "busy"
             ? new vscode.ThemeIcon("circle-filled", new vscode.ThemeColor("charts.yellow"))
-            : new vscode.ThemeIcon("circle-outline", new vscode.ThemeColor("disabledForeground"));
+            : presence === "standby"
+              ? new vscode.ThemeIcon("circle-filled", new vscode.ThemeColor("charts.blue"))
+              : new vscode.ThemeIcon("circle-outline", new vscode.ThemeColor("disabledForeground"));
     // An offline session (never this window's own) can be forgotten on this device, paused or not.
-    const forgettable = s.status === "offline" && !self ? ".offline" : "";
+    const forgettable = presence === "offline" && !self ? ".offline" : "";
     item.contextValue = `${pause === undefined ? "session" : "session.paused"}${forgettable}`;
     item.tooltip = lines(
       visible(s.address),
@@ -266,7 +272,9 @@ export class MeshView extends View {
         ? undefined
         : `The name ${visible(nameOf(s.address))} is also used by ${others.map(visible).join(", ")}. Send to the full address (name@device): wim refuses a bare name.`,
       `Kind: ${visible(s.kind)}`,
-      s.status === "offline" ? `Offline, last seen ${stamp(s.since)}` : `Status: ${s.status} since ${stamp(s.since)}`,
+      s.check_in !== undefined
+        ? `${s.check_in.state === "busy" ? "Status: busy" : "Standby"}, checks every ${Math.round(s.check_in.every / 1000)} s, last check ${stamp(s.check_in.last)}`
+        : s.status === "offline" ? `Offline, last seen ${stamp(s.since)}` : `Status: ${s.status} since ${stamp(s.since)}`,
       s.rooms.length > 0 ? `Rooms: ${s.rooms.map(visible).join(", ")}` : undefined,
       s.card?.title === undefined ? undefined : `Title: ${visible(s.card.title)}`,
       s.card?.cwd === undefined ? undefined : `Directory: ${visible(s.card.cwd)}`,
@@ -301,7 +309,7 @@ export class RoomsView extends View {
     const s = this.store.sessions.get(m.address);
     const item = new vscode.TreeItem(noIcons(oneLine(m.address, 80)), vscode.TreeItemCollapsibleState.None);
     item.id = `member:${m.room}:${m.address}`;
-    item.description = s?.status ?? "";
+    item.description = s === undefined ? "" : presenceOf(s);
     item.iconPath = new vscode.ThemeIcon("account");
     item.contextValue = "member";
     return item;

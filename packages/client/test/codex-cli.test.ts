@@ -14,7 +14,8 @@ import { codexCommand, runChild, wait, type CodexDeps } from "../src/codexcli.ts
 import { LABELS, panelWakeText } from "../src/codexwake.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { FakeCodex } from "./codex-fake.ts";
-import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, term } from "./helpers.ts";
+import { presenceOf } from "../src/standby.ts";
+import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, term, until } from "./helpers.ts";
 
 const PRIVATE = '[analytics]\nenabled = false\n[feedback]\nenabled = false\n[otel]\nmetrics_exporter = "none"\n';
 
@@ -212,6 +213,103 @@ describe("wim codex from the command line", () => {
     const read = term(root, relay, {}, { ...env, CODEX_SANDBOX: "seatbelt", WIM_MESH: "not-this-mesh" });
     expect(await run(read, "inbox", "--as", "codex-panel", "--mesh", mesh, "--mark-read")).toBe(0);
     expect(said(read)).toContain("PEER TEXT: please review");
+  }, 30_000);
+
+  it("shows peers a waker that checks in as standby, busy while the turn it woke runs, and offline once it stopped", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["imac", "laptop"]);
+    const codexHome = await scratch("cxh");
+    await fs.writeFile(join(codexHome, "config.toml"), PRIVATE);
+    const f = await fake();
+    f.threads([{ id: "thread-1", status: "idle" }]);
+    let end: (() => void) | undefined;
+    f.handlers.set("turn/start", (params, conn) => {
+      end = () => conn.send({ method: "turn/completed", params: { threadId: params["threadId"], turn: { id: "t" } } });
+      return { turn: { id: "t" } };
+    });
+    let ahead = 0;
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer", now: () => Date.now() + ahead });
+    open.push(peer);
+    await cardsSent(peer);
+    const seen = (): string | undefined => {
+      const row = peer.knownPeers().find((p) => p.address === "codex-panel@imac");
+      return row === undefined ? undefined : presenceOf(row);
+    };
+    const t = term(devices[0]!.root, relay, { codexSocket: f.path }, { CODEX_HOME: codexHome });
+    const waking = run(t, "codex", "panel-wake");
+    // Its first check is over, so it waits for the next one.
+    await until(() => seen() === "standby" && said(t).includes("no wake: nothing waiting"), 5000, "standby");
+    t.stop.abort();
+    expect(await waking).toBe(0);
+
+    // Mail wakes it at the next check: here, a waker started again.
+    expect(await peer.send("codex-panel@imac", "please review")).toMatchObject({ results: [{ status: "queued" }], standby: [{ to: "codex-panel@imac" }] });
+    const again = term(devices[0]!.root, relay, { codexSocket: f.path }, { CODEX_HOME: codexHome });
+    const turning = run(again, "codex", "panel-wake");
+    await until(() => end !== undefined && seen() === "busy", 5000, "busy");
+    // The command the woken turn runs opens the session itself, and the row stays busy.
+    const read = term(devices[0]!.root, relay, {}, { CODEX_HOME: codexHome });
+    expect(await run(read, "inbox", "--as", "codex-panel", "--mark-read")).toBe(0);
+    expect(seen()).toBe("busy");
+    again.stop.abort();
+    expect(await turning).toBe(0);
+    ahead = 46_000;
+    expect(seen()).toBe("offline");
+  }, 30_000);
+
+  it("shows peers a panel busy while the person's own turn runs, and takes mail that comes meanwhile once", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["imac", "laptop"]);
+    const codexHome = await scratch("cxh");
+    await fs.writeFile(join(codexHome, "config.toml"), PRIVATE);
+    const f = await fake();
+    f.threads([{ id: "thread-1", status: "idle" }]);
+    f.turns("turn-1");
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    open.push(peer);
+    await cardsSent(peer);
+    const seen = (): string | undefined => peer.knownPeers().filter((p) => p.address === "codex-panel@imac").map(presenceOf)[0];
+    const root = devices[0]!.root;
+    /** One check of a waker that stays, as one of its rounds. */
+    const round = async (line: string): Promise<void> => {
+      const t = term(root, relay, { codexSocket: f.path }, { CODEX_HOME: codexHome });
+      const running = run(t, "codex", "panel-wake");
+      await until(() => said(t).includes(line), 5000, line);
+      t.stop.abort();
+      expect(await running).toBe(0);
+    };
+    // A woken turn ends with a turn mark, which the next checks must not report as this turn's end.
+    await round("no wake: nothing waiting");
+    await peer.send("codex-panel@imac", "one");
+    await round("the turn completed");
+    const inbox = async (): Promise<string> => {
+      const t = term(root, relay, {}, { CODEX_HOME: codexHome });
+      expect(await run(t, "inbox", "--as", "codex-panel", "--mark-read")).toBe(0);
+      return said(t);
+    };
+    expect(await inbox()).toContain("one");
+
+    f.threads([{ id: "thread-1", status: "active" }]);
+    const told: string[] = [];
+    peer.on("item", (i: { kind: string; rendered: string }) => void (i.kind === "notice" && told.push(i.rendered)));
+    await peer.notifyWhenIdle(["codex-panel@imac"]);
+    await peer.send("codex-panel@imac", "PEER TEXT: during the turn");
+    await round("a turn is running in Codex");
+    await until(() => seen() === "busy", 5000, "busy");
+    await round("a turn is running in Codex");
+    expect(seen()).toBe("busy");
+    expect(told).toEqual([]);
+    expect(f.methods().filter((m) => m === "turn/start")).toHaveLength(1);
+
+    // Over: a peer waiting for it to be idle hears so, and the message wakes the panel once.
+    f.threads([{ id: "thread-1", status: "idle" }]);
+    await round("woke thread thread-1 (1 messages, 0 notices waiting); the turn completed");
+    await until(() => told.length === 1, 5000, "the idle notice");
+    const read = await inbox();
+    expect(read.split("PEER TEXT: during the turn")).toHaveLength(2);
+    expect(await inbox()).not.toContain("PEER TEXT");
+    await round("no wake: nothing waiting");
+    expect(f.methods().filter((m) => m === "turn/start")).toHaveLength(2);
   }, 30_000);
 
   it("bridges through the CLI: a codex command that is not the panel's server runs the real codex", async () => {

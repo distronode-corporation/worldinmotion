@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   b64u,
   canonBytes,
+  cardSchema,
   hash,
   isPermitInput,
   LIMITS,
@@ -23,6 +24,7 @@ import {
   signObject,
   ulid,
   utf8,
+  type Card,
   type LegacyBox,
   type Roster,
   type SendFrame,
@@ -478,6 +480,17 @@ describe("peer cards", () => {
     expect(opened).toMatchObject({ ok: true, value: { kind: "card", card } });
     expect(opened.ok && "text" in opened.value).toBe(false);
     expect(open(seal({ kind: "card", card: {}, text: undefined, to: ["*"], recipients: allIds }), server).ok).toBe(true);
+  });
+
+  it("carries how often a session checks in, and refuses an interval that is not a positive whole number", () => {
+    const at = (poll: unknown) => ({ kind: "card" as const, text: undefined, to: ["*"], recipients: allIds, card: { ...card, poll } as Card });
+    for (const poll of [{ every: 15_000 }, { every: 1, busy: true }, { every: Number.MAX_SAFE_INTEGER }]) {
+      expect(open(seal(at(poll)), server)).toMatchObject({ ok: true, value: { card: { ...card, poll } } });
+    }
+    for (const poll of [{}, { every: 0 }, { every: -15_000 }, { every: 1.5 }, { every: Number.MAX_SAFE_INTEGER + 1 }, { every: "15000" }, { every: 15_000, busy: false }, { every: 15_000, more: 1 }, 15_000, null]) {
+      expect(() => seal(at(poll)), JSON.stringify(poll)).toThrow(/card.poll/);
+      expect(cardSchema.safeParse({ ...card, poll }).success, JSON.stringify(poll)).toBe(false);
+    }
   });
 
   it("refuses a card with text, to anything but *, over-long fields, secrets or over 64 KiB", () => {

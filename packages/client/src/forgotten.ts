@@ -10,6 +10,7 @@
 import { sanitizeForDisplay, sessionAddressSchema, type Peer } from "@worldinmotion/protocol";
 import { ClientError } from "./client.ts";
 import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
+import { everyText, presenceOf, type CheckIn } from "./standby.ts";
 
 /**
  * One forgotten session: its address, its sid when the relay gave one, the `since` of the offline
@@ -47,6 +48,9 @@ export function isForgotten(p: Peer, list: readonly Forgotten[]): boolean {
   return list.some((e) => hides(e, p));
 }
 
+/** A listed row, with its check-in state when it has one. */
+type Listed = Peer & { checkIn?: CheckIn };
+
 /** The device part of an address. */
 const deviceOf = (address: string): string => address.slice(address.indexOf("@") + 1);
 
@@ -55,7 +59,7 @@ const deviceOf = (address: string): string => address.slice(address.indexOf("@")
  * address it could mean), an address that is not one, `self` (the asking process's own session),
  * an address the relay does not list, and a session that is online.
  */
-export function sessionToForget<T extends Peer>(rows: readonly T[], address: string, self: string | undefined): T {
+export function sessionToForget<T extends Listed>(rows: readonly T[], address: string, self: string | undefined): T {
   const shown = sanitizeForDisplay(address);
   if (!address.includes("@")) {
     const could = rows.filter((p) => p.address.slice(0, p.address.indexOf("@")) === address).map((p) => p.address).sort();
@@ -66,20 +70,22 @@ export function sessionToForget<T extends Peer>(rows: readonly T[], address: str
   if (address === self) throw new ClientError(`${shown} is this session; it cannot forget itself`, "self");
   const row = rows.find((p) => p.address === address);
   if (row === undefined) throw new ClientError(`no session ${shown} is listed on the mesh`, "not_found");
+  if (row.checkIn !== undefined) throw new ClientError(`${shown} checks in ${everyText(row.checkIn.every)}, so it would be listed again at once; only an offline session can be forgotten`, "online");
   if (row.status !== "offline") throw new ClientError(`${shown} is online; only an offline session can be forgotten`, "online");
   return row;
 }
 
 /**
  * The sessions of device `name` a forget hides (every one listed as offline) and those it leaves
- * (online). Refused for this device, and for a name neither the roster nor the relay's list knows.
+ * (online, or checking in: standby.ts). Refused for this device, and for a name neither the roster nor the relay's list knows.
  */
-export function deviceToForget<T extends Peer>(rows: readonly T[], name: string, roster: readonly string[], self: string): { offline: T[]; online: string[]; inRoster: boolean } {
+export function deviceToForget<T extends Listed>(rows: readonly T[], name: string, roster: readonly string[], self: string): { offline: T[]; online: string[]; inRoster: boolean } {
   if (name === self) throw new ClientError(`${sanitizeForDisplay(name)} is this device; it cannot forget itself`, "self");
   const mine = rows.filter((p) => deviceOf(p.address) === name);
   const inRoster = roster.includes(name);
   if (!inRoster && mine.length === 0) throw new ClientError(`no device named ${sanitizeForDisplay(name)} in the roster or among the listed sessions`, "not_found");
-  return { offline: mine.filter((p) => p.status === "offline"), online: mine.filter((p) => p.status !== "offline").map((p) => p.address).sort(), inRoster };
+  const offline = (p: T): boolean => presenceOf(p) === "offline";
+  return { offline: mine.filter(offline), online: mine.filter((p) => !offline(p)).map((p) => p.address).sort(), inRoster };
 }
 
 /** What forgetting says every time: it hides, here only, and revokes nothing. */

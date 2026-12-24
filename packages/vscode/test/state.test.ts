@@ -224,8 +224,10 @@ describe("Store: queries", () => {
   it("offers live sessions other than itself, then rooms", () => {
     const s = mesh();
     s.apply({ type: "peer", at: NOW, session: session("solo@buildbox", { rooms: ["#one"], kind: "bot" }) });
+    s.apply({ type: "peer", at: NOW, session: session("codex-panel@buildbox", { kind: "cli", status: "offline", check_in: { state: "standby", every: 15_000, last: NOW } }) });
     expect(s.targets()).toEqual([
       { target: "coder@buildbox", detail: "claude-code, idle, main" },
+      { target: "codex-panel@buildbox", detail: "cli, standby" },
       { target: "reviewer@laptop", detail: "claude-code, busy, review" },
       { target: "solo@buildbox", detail: "bot, idle" },
       { target: "#one", detail: "1 member" },

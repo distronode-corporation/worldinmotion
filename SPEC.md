@@ -80,6 +80,13 @@ the 24-hour sweep, so every existing client and relay is compatible and this is 
 That new session's cursors continue after the `resume.cursor` the client sends, which existing
 clients already send and already accept as `ready.cursor`.
 
+Version note, unreleased: section 17 adds the optional card field `poll`, by which a session that
+connects for a moment at a regular interval says so, and how a client then lists it as on standby
+between its checks. Only such a session sends the field. A client that predates it drops that card
+as `plaintext_malformed`: it still learns the card's prekey, lists the session without labels, and
+shows it offline between checks, as it did before. No frame changes and the relay cannot read the
+field, so every existing client and relay is compatible and this is a `wim/1` change.
+
 Version note, unreleased: section 6 says that the bound of 64 parked messages (step 2, and the
 table in section 9) is per mesh on the receiving device, counted across all of its sessions; the
 reference client held 64 per session. Receiver state only, so every existing client and relay is
@@ -1465,7 +1472,8 @@ other opened it, and the other sealed the pong and the pinging device opened it.
   - `answered`: a pong came back, with its round trip;
   - `silent`: the relay routed the ping and no pong came within the wait (`did not answer within
     N s`): the session may be busy past its pong budget, refusing the device, or on an older client;
-  - `unknown`, with a reason: the relay lists it as not connected (`not asked`), its device has no
+  - `unknown`, with a reason: the relay lists it as not connected (`not asked`; the reason says so
+    of a session on standby, section 17), its device has no
     current prekey and the asking device refuses v0.1 boxes (section 6b; `not asked`, so the one
     send still goes to the rest), the relay answered another status (each said as not passed on,
     with its meaning), the connection to the relay was lost before its answer came (a pong that
@@ -1722,7 +1730,8 @@ one of them; `VECTOR_SEED_PUBLIC_KEYS` lists their public keys, and `isVectorKey
 A card tells the other sessions of a mesh what a session is working on, for their peer listings.
 
 - A card is a sealed message (section 6) whose plaintext has `kind` `card`, no `text`, and
-  `card: { "cwd"?: <at most 512 characters>, "branch"?: <at most 255>, "title"?: <at most 120> }`.
+  `card: { "cwd"?: <at most 512 characters>, "branch"?: <at most 255>, "title"?: <at most 120>,
+  "poll"?: { "every": <whole milliseconds, at least 1>, "busy"?: true } }`.
   It is sealed to every roster device and addressed `"to": ["*"]`, like a broadcast; any other
   `to` is invalid. Its `seq` is always 0: cards have their own seq space and never collide with
   message seqs.
@@ -1745,6 +1754,50 @@ A card tells the other sessions of a mesh what a session is working on, for thei
   its contents are still labels from a mesh member, never trusted input: they are passed through
   the display escaping of section 6a and shown inside peer listings only, never to an agent as an
   instruction.
+- **Standby.** A session that connects only for a moment at a regular interval, to take what is
+  queued for it, says so with `poll`: `every` is the interval, and `busy` that an agent turn runs
+  in it now. No other session sends `poll`. To the relay it is an ordinary session, `offline`
+  between its checks, and what is sent to it then is `queued`. A client that
+  lists peers SHOULD work out from a peer's `poll` what to list instead of `offline`, and one that
+  does MUST go by these rules:
+  - It holds `every` to 5 seconds at least and 60 seconds at most, whatever the card says.
+  - The session's last check is when its peer row last changed: by the client's own clock for a
+    `peer` frame that arrives as it happens, and for a row in a `ready` or `peers` list the row's
+    `since`, moved by the difference between `hello.at` and the client's clock. How far the two
+    clocks are apart then changes nothing.
+  - It lists the session as `standby`, or as `busy` with `poll.busy`, while the relay says `offline`
+    and the last check is at most three times `every` ago; also as `busy` while the relay says
+    `idle` and the card says `poll.busy`. In every other case it lists the relay's status.
+  - A client that was connected while the session last came and went goes by the status the relay
+    pushed last before `offline`, `busy` or `idle`, instead of the card's `busy`: it is newer, since
+    the relay takes one card a minute. A row that is `idle` with `presence` (section 8) is the
+    session's own word that no turn runs, and goes before both. A client that connects later has only the card, which can be
+    up to a minute behind when turns start and end quickly. Two changes can carry one `since`, so
+    a row counts as changed when its `since` or its status differs.
+  - Nothing arrives when a session stops checking in, so the client's own timer ends the state. A
+    session that was stopped or killed, or whose computer sleeps, is thus listed as offline within
+    three intervals, and never later than 3 minutes after it went.
+  - It is a label like the rest of the card: a peer can claim it, and nothing but a listing, the
+    note on a `queued` send, and whether the session is offered to be forgotten may depend on it.
+
+  Such a session reports its turns at its checks (section 8): `presence` `busy` at each while a turn
+  runs, and `idle` once, at the first after it, so an idle notice armed on it fires then. It
+  repeats the `idle` at a later check only while the relay has answered nothing sent after it. At any
+  other check it reports nothing, since no turn ended. A turn that starts and ends between two checks
+  counts when the agent says that one started. A command that holds the session meanwhile reports
+  the same, from what the checks saw. When the checks stop while it holds the session, it does not
+  know whether the turn still runs: it reports no `idle`, which would fire armed notices for a turn
+  that may not be over, and connects anew instead, since a new connection starts out `idle` and
+  fires none.
+
+  Such a session SHOULD NOT send its card again at every check when the `cards` page it got back
+  already holds it: the relay takes one card a minute (section 9), and the card that says a turn
+  runs must get through. Every command that opens the session between checks sends the same `poll`,
+  since its card replaces the last one.
+- **Adding a card field.** A client drops a card with a field it does not know, and with it that
+  session's labels, never the prekey. A new optional field is therefore sent only by the sessions it
+  says something about. A field that every session would send must first be read by a released
+  version, and be sent only in a later one.
 - `card.set` and `card` frames are at most 64 KiB, which limits how many devices a card can be
   sealed to. A device's stored cards total at most 256 KiB; a `card.set` past that gets
   `error { code: "limited" }`.

@@ -139,7 +139,7 @@ confirm the takeover in a form, and `wim status` and `wim doctor` list every tak
 
 `/wim` opens a pane with:
 
-- the peers in the mesh, their kind, status (`idle`, `busy`, `offline`) and rooms;
+- the peers in the mesh, their kind, status (`idle`, `busy`, `standby`, `offline`) and rooms;
 - the last 20 items delivered to this session;
 - messages **held for your approval**, a set per sending device (or CI rule) with its count and
   time span, Approve all and Refuse all buttons for exactly the items shown, and buttons for one

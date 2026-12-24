@@ -21,6 +21,7 @@ import type { HeldItem } from "./held.ts";
 import { ASSIGNMENT_WHERE } from "./offline.ts";
 import { asksFirst, isStalePeer, peerLine } from "./render.ts";
 import { ForgottenList, isForgotten } from "./forgotten.ts";
+import { presenceOf, standbyNote } from "./standby.ts";
 import { POINTER_LEVELS, type Ancestor } from "./ancestry.ts";
 import { ensureDir, tryRemove, writeAtomic, writeJson } from "./fsx.ts";
 import { removePointer, writePointer } from "./hook.ts";
@@ -60,12 +61,12 @@ const Status = z.enum(RESULT_STATUSES);
 const PUBLIC = {
   peers: {
     description:
-      "List the other mesh sessions: address, kind, status, rooms, one per line. The first line names this session, which the list leaves out. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
+      "List the other mesh sessions: address, kind, status, rooms, one per line. The first line names this session, which the list leaves out. Status standby: it connects for a moment at a regular interval (60 s at most) and takes what is queued then. all: include long-offline and forgotten ones. probe: ask each listed session's client to answer (a ping, never shown to its agent) and return one row each, answered (with the round trip), silent (did not answer within timeout_s, default 5) or unknown (with why: not connected to the relay, so not asked, or what the relay said); at most one probe every 10 s.",
     input: z.object({ all: z.boolean().optional(), probe: z.boolean().optional(), timeout_s: z.number().int().min(PROBE.minS).max(PROBE.mcpMaxS).optional() }),
   },
   send: {
     description:
-      "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device possibly read once its agent was shown it; advisory, and a missing read means nothing: only a recipient and relay that support it send one, and the relay drops any receipt while this session is offline). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
+      "Send a message to name@device, #room, * or a list. Returns each recipient's status: routed (handed to a live session), queued (that session is offline; the relay keeps it 24 h, and a relay notice says so later if it expires unread), or held (that session's loop breaker holds this device's messages; held_note says until when). standby_note names queued recipients that check in regularly, and how often. Any other status is a refusal and the message was not sent to that recipient: unknown (no such address), ended (the session said goodbye), full (its queue, or this device's share of it, is full), limited (this sender is rate limited) or invalid. None of these means the message was received or read: delivered comes later as a receipt, once that session took it, and history shows each recipient's state (routed or queued until a receipt, then delivered, held, refused or expired, and for a send to name@device possibly read once its agent was shown it; advisory, and a missing read means nothing: only a recipient and relay that support it send one, and the relay drops any receipt while this session is offline). notify_when_idle: one notice when each name@device next finishes a turn or ends (watching lists them; watch_note says what was not armed); with no text it only arms.",
     input: z.object({ to: To, text: z.string().optional(), reply_to: z.string().optional(), notify_when_idle: z.boolean().optional() }),
   },
   ask: {
@@ -221,10 +222,12 @@ const watchFields = (w: Watched | undefined): Record<string, unknown> =>
 const sent = (o: SendOutcome, watched?: Watched): CallToolResult => {
   const held = o.results.flatMap((r) => (r.status === "held" ? [heldSendLine(r.to, r.breaker)] : []));
   const note = prekeyNote(o);
+  const { standby = [], ...out } = o;
   return json({
-    ...o,
+    ...out,
     ...(note === undefined ? {} : { note }),
     ...(held.length === 0 ? {} : { held_note: held.join(" ") }),
+    ...(standby.length === 0 ? {} : { standby_note: standby.map((r) => standbyNote(r.to, r.every)).join(" ") }),
     ...watchFields(watched),
   });
 };
@@ -272,7 +275,8 @@ function peerJson(p: PeerRow): Record<string, unknown> {
   return {
     address: p.address,
     kind: p.kind,
-    status: p.status,
+    // For display only, so a session between two checks says `standby` here too.
+    status: presenceOf(p),
     rooms: p.rooms,
     ...(p.card?.cwd === undefined ? {} : { cwd: sanitizeForDisplay(p.card.cwd) }),
     ...(p.card?.branch === undefined ? {} : { branch: sanitizeForDisplay(p.card.branch) }),

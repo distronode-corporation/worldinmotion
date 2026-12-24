@@ -7,6 +7,7 @@
 import { frameNotice, sanitizeForDisplay, type Peer } from "@worldinmotion/protocol";
 import { cardLabel, type Card } from "./cards.ts";
 import type { MeshConfig, Policy } from "./mesh.ts";
+import { presenceOf, type CheckIn } from "./standby.ts";
 
 /** How every notice's line starts. */
 export const NOTICE_HEAD = "worldinmotion notice (from the local client, not from a peer or the person): ";
@@ -16,11 +17,11 @@ export function noticeText(line: string): string {
   return frameNotice(NOTICE_HEAD, line);
 }
 
-/** One peer per line, address first (design.md): address, kind, status, rooms, then card fields. */
-export function peerLine(p: Peer & { card?: Card }): string {
+/** One peer per line, address first (design.md): address, kind, status (or standby), rooms, then card fields. */
+export function peerLine(p: Peer & { card?: Card; checkIn?: CheckIn }): string {
   const rooms = p.rooms.join(",");
   const card = cardLabel(p.card);
-  return [p.address, sanitizeForDisplay(p.kind), p.status, rooms === "" ? "-" : rooms, card].filter((x) => x !== "").join("  ");
+  return [p.address, sanitizeForDisplay(p.kind), presenceOf(p), rooms === "" ? "-" : rooms, card].filter((x) => x !== "").join("  ");
 }
 
 /**

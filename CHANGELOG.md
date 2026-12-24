@@ -30,6 +30,16 @@ body line with a bracket.
   ([docs/approvals.md](docs/approvals.md), SECURITY-MODEL section 7.11).
 - Protocol: the encrypted kind `permit` and the signature type `permit` (SPEC section 12). An older
   client drops the kind unread, and a relay needs no change.
+- **A Codex panel that `wim codex panel-wake` serves is listed as `standby` between its checks**,
+  not as offline (#401). It is connected for about a second in every 15, so it seemed gone although
+  a message reached it within seconds. `wim peers`, the `peers` tool, and the Mesh view, rooms and
+  activity view in VS Code show `standby` (a blue dot, green while it is connected) and keep its row
+  in place; it is `busy` while a turn runs in Codex, yours or a woken one, and offline within 45
+  seconds once the checks stop. A message sent to it is still `queued`, with a note that it is taken at the next
+  check, and Forget Session is not offered for it. Both devices need this version.
+- Protocol: the optional card field `poll` (SPEC section 17). An older client lists such a session
+  as before, and a relay needs no change.
+- `wim events`: a session row's `check_in` (docs/events.md).
 
 ### Changed
 
@@ -37,6 +47,20 @@ body line with a bracket.
   for it gets `approvals-1`.
 - A signer that cannot tell you from an agent says "a decision needs a signer you started
   yourself", since it now also refuses tool calls of other devices.
+- `wim inbox` and `wim send` wait up to 5 seconds for a check of `wim codex panel-wake` to end
+  before they say the session is busy or send from a throwaway one.
+- `wim codex panel-wake` also checks in while a turn runs in Codex. It starts nothing then, and mail
+  that comes meanwhile wakes the panel after the turn, as before. A `notify_when_idle` on the panel's
+  session now fires when a turn ends, up to 15 seconds later, also for one that no check saw run;
+  before, it waited for the session to be offline for a minute.
+- The relay and your mesh therefore learn when turns run in the Codex panel, the ones you start
+  included, to within 15 seconds, while `wim codex panel-wake` runs. `share_cards: false` does not
+  stop this; not running the waker does (PRIVACY.md).
+
+### Fixed
+
+- A session with a file that could not be written as it was opened or stopped no longer stays busy
+  for other `wim` commands for as long as its process lives.
 
 ## [2.2.0] - 2026-12-22
 

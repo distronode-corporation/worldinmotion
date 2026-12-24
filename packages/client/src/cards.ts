@@ -12,7 +12,7 @@ import { readText } from "./fsx.ts";
 export type { Card };
 
 /** The card field limits, as the protocol's card schema states them (SPEC section 17). */
-const limit = (field: keyof Card): number => cardSchema.shape[field].unwrap().maxLength!;
+const limit = (field: "cwd" | "branch" | "title"): number => cardSchema.shape[field].unwrap().maxLength!;
 export const CARD_LIMITS = { cwd: limit("cwd"), branch: limit("branch"), title: limit("title") } as const;
 
 /** The branch checked out at `cwd`, from `.git/HEAD` in it or the nearest parent, or undefined. */
@@ -54,7 +54,7 @@ export async function cardFor(cwd: string, full: boolean, home: string): Promise
 }
 
 export function sameCard(a: Card | undefined, b: Card): boolean {
-  return a !== undefined && a.cwd === b.cwd && a.branch === b.branch && a.title === b.title;
+  return a !== undefined && a.cwd === b.cwd && a.branch === b.branch && a.title === b.title && a.poll?.every === b.poll?.every && a.poll?.busy === b.poll?.busy;
 }
 
 /** A card's fields for display in a peer row: sanitized, never trusted. */

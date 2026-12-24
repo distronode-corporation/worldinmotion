@@ -18,6 +18,7 @@ import {
   type ReadyFrame,
   type RelayFrame,
 } from "@worldinmotion/protocol";
+import { randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import * as tls from "node:tls";
 import WebSocket from "ws";
@@ -317,6 +318,22 @@ export class Link {
   send(frame: object): void {
     if (this.isClosed) throw new WireError("not connected to the relay", "closed");
     this.socket.send(JSON.stringify(frame));
+  }
+
+  /**
+   * Whether the relay has read everything sent before this call. It answers in order, so it is asked
+   * something whose answer names the question: to release a lease with a new name, which nobody
+   * holds, so it refuses and changes nothing. A peer list would not do: the relay also sends one
+   * unasked. No answer within `timeoutMs`, or a closed connection, is a no.
+   */
+  async caughtUp(timeoutMs: number): Promise<boolean> {
+    const key = randomBytes(16).toString("base64url");
+    try {
+      await this.request({ t: "lease.release", key, token: 1 }, (f) => f.t === "lease" && f.key === key, timeoutMs);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** The next frame that `match` accepts, within `timeoutMs`. */

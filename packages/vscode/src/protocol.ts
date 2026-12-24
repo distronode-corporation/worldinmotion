@@ -16,6 +16,12 @@ export type FileInfo = { name: string; size: number; mime: string };
 
 /** `added_by`: the device that signed the roster adding this one, as the client read it from its verified chain (from 0.2.0). */
 export type DeviceRow = { name: string; id: string; role: "admin" | "member"; policy: Policy; self: boolean; added_by?: string; added_by_id?: string };
+/**
+ * What the client makes of a session that connects for a moment at a regular interval: `standby`
+ * between checks, `busy` while an agent turn runs in it. Its `status` stays the relay's, and the
+ * client withdraws this once the session is overdue. `last` is by this device's clock.
+ */
+export type CheckIn = { state: "standby" | "busy"; every: number; last: number };
 export type Card = { cwd?: string; branch?: string; title?: string };
 export type SessionRow = {
   address: string;
@@ -25,6 +31,7 @@ export type SessionRow = {
   since: number;
   rooms: string[];
   card?: Card;
+  check_in?: CheckIn;
   local: boolean;
 };
 export type MessageRow = {
@@ -223,6 +230,10 @@ export function sessionRow(x: unknown): SessionRow {
     since: num(o, "since"),
     rooms: strings(o, "rooms"),
     card,
+    check_in: opt(o, "check_in", (o, k) => {
+      const c = obj(o[k], k);
+      return { state: oneOf(c, "state", ["standby", "busy"]), every: num(c, "every"), last: num(c, "last") };
+    }),
     local: bool(o, "local"),
   });
 }

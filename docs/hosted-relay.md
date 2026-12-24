@@ -31,7 +31,8 @@ it cannot forge or alter one without the receiving device dropping it.
 
 The relay sees metadata only:
 
-- device ids, and the session names, kinds and presence your devices publish;
+- device ids, and the session names, kinds and presence your devices publish (with
+  `wim codex panel-wake`, also when turns run in the Codex panel, your own included);
 - message sizes and times, and who sent to whom;
 - room membership;
 - that a short invite code exists, which admin device stored it, its size, and when it is fetched,

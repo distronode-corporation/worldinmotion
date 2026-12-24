@@ -21,11 +21,19 @@ import { signObject, verifyObject } from "./sign.ts";
 
 const textSchema = z.string().refine((s) => fitsUtf8(s, LIMITS.textBytes), { message: "text is over 256 KiB" });
 
+/**
+ * How a session that does not stay connected checks in (SPEC section 17): about every `every` ms, and
+ * `busy` while an agent turn runs in it. A claim: a reader clamps `every` (the client's standby.ts).
+ */
+export const pollSchema = z.strictObject({ every: z.int().min(1), busy: z.literal(true).optional() });
+export type Poll = z.infer<typeof pollSchema>;
+
 /** A peer card (SPEC section 17): labels for a session's peer row, never trusted input. */
 export const cardSchema = z.strictObject({
   cwd: z.string().max(512).optional(),
   branch: z.string().max(255).optional(),
   title: z.string().max(120).optional(),
+  poll: pollSchema.optional(),
 });
 export type Card = z.infer<typeof cardSchema>;
 
@@ -281,7 +289,7 @@ function planSeal(opts: SealOptions & { sender: { deviceId: string } }, signPub:
     throw new RangeError(`sealMessage: text must be a string of at most ${LIMITS.textBytes} UTF-8 bytes`);
   }
   const asked = opts.permit?.state === "ask" ? [opts.permit.input, opts.permit.cwd] : [];
-  const scanned = [opts.text ?? "", ...Object.values(opts.card ?? {}), ...asked].join("\n");
+  const scanned = [opts.text ?? "", ...Object.values(opts.card ?? {}).filter((v) => typeof v === "string"), ...asked].join("\n");
   // No one may override the check for a permission request (SPEC section 12).
   const secrets = opts.allowSecrets === true && asked.length === 0 ? [] : findSecrets(scanned);
   if (secrets.length > 0) throw new TypeError(`sealMessage: text appears to contain a secret (${secrets.join(", ")})`);

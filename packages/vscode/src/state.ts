@@ -17,6 +17,7 @@ import type {
   KeysAt,
   LeaseRow,
   MessageRow,
+  Presence,
   ReceiptStatus,
   SessionRow,
   WimEvent,
@@ -28,6 +29,10 @@ import type {
  */
 export const PAUSE_MS = 60 * 60 * 1000;
 export const MESSAGE_CAP = 1000;
+
+/** What a session's row shows: standby or busy for one that checks in (`check_in`), else its relay status. */
+export const presenceOf = (s: SessionRow): Presence | "standby" => s.check_in?.state ?? s.status;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const RECEIPT_CAP = 2000;
 /** Timeline rows show the start of a message; the thread shows all of it. */
@@ -335,12 +340,12 @@ export class Store {
     return byName;
   }
 
-  /** What the person can send to: live sessions other than this one, then rooms. */
+  /** What the person can send to: live sessions (one on standby takes a message at its next check) other than this one, then rooms. */
   targets(): { target: string; detail: string }[] {
     const live = [...this.sessions.values()]
-      .filter((s) => s.status !== "offline" && s.address !== this.self)
+      .filter((s) => presenceOf(s) !== "offline" && s.address !== this.self)
       .sort((a, b) => a.address.localeCompare(b.address))
-      .map((s) => ({ target: s.address, detail: [s.kind, s.status, s.card?.branch].filter((x) => x !== undefined).join(", ") }));
+      .map((s) => ({ target: s.address, detail: [s.kind, presenceOf(s), s.card?.branch].filter((x) => x !== undefined).join(", ") }));
     const rooms = [...this.rooms.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, members]) => ({ target: name, detail: `${members.length} ${members.length === 1 ? "member" : "members"}` }));
@@ -465,10 +470,10 @@ export function edges(store: Store, now: number, windowMs: number): Edge[] {
   return [...counts.values()].sort((a, b) => b.count - a.count || a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
 }
 
-/** Graph nodes grouped by device: every session that is online or on an edge. Rooms group as `#`. */
+/** Graph nodes grouped by device: every session that is online, on standby or on an edge. Rooms group as `#`. */
 export function groups(store: Store, list: Edge[]): { device: string; nodes: string[] }[] {
   const nodes = new Set<string>();
-  for (const s of store.sessions.values()) if (s.status !== "offline") nodes.add(s.address);
+  for (const s of store.sessions.values()) if (presenceOf(s) !== "offline") nodes.add(s.address);
   for (const e of list) {
     nodes.add(e.from);
     nodes.add(e.to);

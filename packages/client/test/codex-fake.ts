@@ -59,9 +59,9 @@ export class FakeCodex {
   }
 
   /** Loaded threads, as `thread/loaded/list` and `thread/list` describe them. */
-  threads(rows: Array<{ id: string; status: string; updatedAt?: number }>): void {
+  threads(rows: Array<{ id: string; status: string; updatedAt?: number; recencyAt?: number; createdAt?: number }>): void {
     this.handlers.set("thread/loaded/list", () => ({ data: rows.map((r) => r.id), nextCursor: null }));
-    this.handlers.set("thread/list", () => ({ data: rows.map((r) => ({ id: r.id, status: { type: r.status }, updatedAt: r.updatedAt ?? 1, preview: "ignored", cwd: "/x" })), nextCursor: null }));
+    this.handlers.set("thread/list", () => ({ data: rows.map((r) => ({ id: r.id, status: { type: r.status }, updatedAt: r.updatedAt ?? 1, recencyAt: r.recencyAt ?? null, createdAt: r.createdAt ?? null, preview: "ignored", cwd: "/x" })), nextCursor: null }));
   }
 
   /** `turn/start` answers with turn `id`, then (unless `complete` is false) completes it on the thread. */

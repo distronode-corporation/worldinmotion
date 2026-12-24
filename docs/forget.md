@@ -29,7 +29,7 @@ ones you pick again ([the extension](../packages/vscode/README.md)).
   history is kept. A send to a forgotten session is still routed or queued, and what it sends
   arrives as before. It is a view, not a block list.
 - **A session that comes back online is listed again** at once, and stays listed until you forget
-  it again.
+  it again. One that is on standby (it connects at a regular interval) counts as online.
 - **Forgetting a device** hides each of its sessions that is offline now; its online sessions stay
   listed, and the command names them. It also works for a device no longer in the roster whose
   sessions the relay still lists.

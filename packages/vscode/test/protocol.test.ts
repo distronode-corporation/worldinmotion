@@ -60,6 +60,15 @@ describe("parseLine: responses", () => {
 });
 
 describe("parseLine: events", () => {
+  it("parses how a session checks in, and refuses one of another shape", () => {
+    const row = { address: "codex-panel@two", kind: "cli", status: "offline", since: 1, rooms: [], local: false };
+    const check_in = { state: "standby", every: 15_000, last: 2 };
+    expect(ev({ type: "peer", ...row, check_in: { ...check_in, more: 1 } })).toEqual({ type: "peer", at: 5, session: { ...row, check_in } });
+    expect(ev({ type: "peer", ...row })).toEqual({ type: "peer", at: 5, session: row });
+    expect(invalid({ type: "peer", ...row, check_in: { ...check_in, state: "idle" } })).toMatch(/^peer: /);
+    expect(invalid({ type: "peer", ...row, check_in: 15_000 })).toMatch(/^peer: /);
+  });
+
   it("parses hello", () => {
     expect(ev({ type: "hello", version: "1", device: { name: "d", id: "i" }, session: "a@d", relay: "r", mesh: "m", extra: 1 })).toEqual({
       type: "hello",

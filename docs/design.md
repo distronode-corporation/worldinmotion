@@ -122,6 +122,13 @@ $WIM_HOME/
       held/                    messages held for the person's approval (and approve/refuse marks)
       dismiss/                 dismiss marks for relayed items
       files/                   received files (safe names)
+      poll.json                kept by a `wim codex panel-wake` that stays, at each check, also while
+                               another command holds the session: `every` (its interval), `busy`
+                               while a turn runs in Codex, `ended` (when a turn was first
+                               seen to be over) until the relay heard of it, `at` and the waker's `pid`; locked writes. What opens
+                               the session puts the first two in its card, and one that holds it
+                               for longer reports them as presence instead of the marks in
+                               `presence`. It counts for three intervals after `at`
       live.lock                the pid of the process running the session now
       handover                 the same pid while that process takes handed-over sends (`wim watch`)
       control/                 sends handed to that watch by one-off `wim send`s, and its answers
@@ -369,8 +376,8 @@ Tools (few and short, to keep the per-request cost down):
 
 | tool | input | does |
 |---|---|---|
-| `peers` | `{ all?, probe?, timeout_s? }` | lists the other sessions: address, kind, status, rooms. One line each, after a first line with this session's own address, which the relay leaves out of the list (marked not confirmed until the relay has given it; also when the list cannot be read). Long-offline sessions without a card, and sessions the person forgot on this device, are left out unless `all` (which marks a forgotten one `forgotten`). With `probe`, a roll call (SPEC section 12): each listed session answered (with the round trip), silent (did not answer within `timeout_s`, 1 to 15, default 5) or unknown (with why); one send, at most one probe every 10 s, and no turn starts. `timeout_s` goes with `probe`. |
-| `send` | `{ to, text?, reply_to?, notify_when_idle? }` | sends a message. `to` is an address, `#room`, `*`, or a list. Returns the per-recipient status. With `notify_when_idle`, also arms one idle notice per `name@device` (SPEC section 8) and returns `watching: [{ to, until }]`, with `watch_note` for what was not armed (a room, `*`, past 16 open watches, or a watch that could not be recorded); with no `text` (or empty text) it only arms. `text` is required otherwise. |
+| `peers` | `{ all?, probe?, timeout_s? }` | lists the other sessions: address, kind, status (`idle`, `busy`, `offline`, or `standby` for one that checks in at a regular interval, SPEC section 17), rooms. One line each, after a first line with this session's own address, which the relay leaves out of the list (marked not confirmed until the relay has given it; also when the list cannot be read). Long-offline sessions without a card, and sessions the person forgot on this device, are left out unless `all` (which marks a forgotten one `forgotten`). With `probe`, a roll call (SPEC section 12): each listed session answered (with the round trip), silent (did not answer within `timeout_s`, 1 to 15, default 5) or unknown (with why); one send, at most one probe every 10 s, and no turn starts. `timeout_s` goes with `probe`. |
+| `send` | `{ to, text?, reply_to?, notify_when_idle? }` | sends a message. `to` is an address, `#room`, `*`, or a list. Returns the per-recipient status, and `standby_note` when a `queued` recipient checks in at a regular interval: which one and how often. With `notify_when_idle`, also arms one idle notice per `name@device` (SPEC section 8) and returns `watching: [{ to, until }]`, with `watch_note` for what was not armed (a room, `*`, past 16 open watches, or a watch that could not be recorded); with no `text` (or empty text) it only arms. `text` is required otherwise. |
 | `ask` | `{ to, task, timeout_s? }` | sends a `task` and waits (up to `timeout_s`, default 110, max 300) for its `result`; returns the result, or `pending` with the task id so the agent can pick the result up later from `inbox`. The result is framed as `inbox` would frame it (relayed or derived text says so and only informs, and then starts the derived window). |
 | `reply` | `{ task_id, status?, text }` | answers a task, message or file you received, by its id. For a task it sends the `result`, and `status` (`done`, `failed`, `declined` or `timeout`) is required; for a message or file it sends a message with `reply_to` set to that id, and ignores `status`. Any other id is refused. |
 | `inbox` | `{ peek? }` | returns unread items (messages, tasks, results, files) and marks them read unless `peek`. For agents without push delivery. |
@@ -489,7 +496,8 @@ Forgetting is a hide-list on this device, in `meshes/<mesh>/forgotten.json`:
   than the entry's: the one offline period it was
   forgotten in. A session that reconnects is listed at once, and when it goes offline again it has
   a newer `since`, so it stays listed until the person forgets it again. No clock of this device is
-  compared with the relay's.
+  compared with the relay's. A session on standby (SPEC section 17) counts as online here: it would
+  be listed again at its next check, so forgetting it is refused.
 - **Forgetting a device** forgets each of its sessions the relay lists as offline now (those
   entries carry `device: true`), and works for a device no longer in the roster whose sessions the
   relay still lists. Its online sessions stay listed, and the answer names them. A device in the

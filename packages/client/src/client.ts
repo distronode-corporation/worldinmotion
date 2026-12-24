@@ -33,6 +33,7 @@ import {
   type ErrorFrame,
   type ExpiredNoticeFrame,
   type Card,
+  type Poll,
   type CiClaims,
   type CiNotice,
   type FileInfo,
@@ -86,6 +87,7 @@ import { PeerPrekeys, PrekeyStore } from "./prekeys.ts";
 import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
 import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
+import { checkIn, endHeard, openPoll, pollFile, pollNow, type CheckIn, type PollFile } from "./standby.ts";
 import { NeedsSigner } from "./keyring.ts";
 import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
 import { Invites, PendingJoins, screenJoin } from "./joins.ts";
@@ -194,6 +196,12 @@ export type SessionOptions = {
   random?: () => number;
   /** The working directory shown in this session's peer card. */
   cwd?: string;
+  /** This process opens the session for a moment at this interval: its card says so (standby.ts). */
+  poll?: Poll;
+  /** With `poll`: a turn came and went since the last check, which no check saw run. */
+  turnEnded?: boolean;
+  /** With `poll`: called once the check-in file holds it, before the session connects. */
+  polled?: () => void;
   /** The user's home, for the credential paths `send_file` refuses. */
   userHome?: string;
   /** The environment that names more of them (`%APPDATA%`, `CLOUDSDK_CONFIG`, `GH_CONFIG_DIR`); this process's by default. */
@@ -237,7 +245,17 @@ export type SessionOptions = {
   withFrame?: boolean;
 };
 
-export type PeerRow = Peer & { card?: Card };
+/** A peer row with its card's labels and, for a session that checks in, what that makes of it (standby.ts). */
+export type PeerRow = Peer & { card?: Card; checkIn?: CheckIn };
+
+/** A row without a `checkIn` the relay may have put in it: only this client works that out. */
+function bare(p: Peer): Peer {
+  const { checkIn: _checkIn, ...row } = p as PeerRow;
+  return row;
+}
+
+/** What this client saw of one peer row's changes on this connection (`changed`). */
+type Changed = { since: number; status: Peer["status"]; at: number; live: Peer["status"] | undefined; said: Peer["status"] | undefined };
 
 /** A delivered item's verified fields, for in-process consumers. */
 export type Inbound = HistoryEntry & {
@@ -286,7 +304,10 @@ export type SendOptions = {
  * device is refused instead, and a broadcast or room send skips it: `no_prekey` then names the
  * devices skipped, and `unprotected` is absent.
  */
-export type SendOutcome = { id: string; results: SendRow[]; unprotected?: string[]; no_prekey?: string[] };
+export type SendOutcome = { id: string; results: SendRow[]; unprotected?: string[]; no_prekey?: string[]; standby?: Standby[] };
+
+/** A recipient whose message was queued although it checks in, and how often: it takes it at its next check. */
+export type Standby = { to: string; every: number };
 
 /**
  * One recipient's status for a send: the relay's, or `held` when the relay routed or queued it but
@@ -483,10 +504,11 @@ const ignore = (): undefined => undefined;
 /** How long a stop waits for the relay's answer (caughtUp). */
 const CAUGHT_UP_MS = 2000;
 /**
- * Whether the relay answers on `link`: everything it sent there before the answer is here then. The
- * peer list, not the keepalive, which a host may answer without the mesh logic that sends the rest.
+ * Whether the relay answers on `link`: it has read everything sent there before, and everything it
+ * sent before the answer is here (Link.caughtUp). Not the keepalive, which a host may answer without
+ * the mesh logic that sends the rest.
  */
-const caughtUp = async (link: Link): Promise<boolean> => (await link.request({ t: "peers" }, (f) => f.t === "peers", CAUGHT_UP_MS).catch(ignore)) !== undefined;
+const caughtUp = (link: Link): Promise<boolean> => link.caughtUp(CAUGHT_UP_MS);
 /** How long a stop that asks whether the session may end waits for a housekeeping pass: less than `wim mcp` gets to close. */
 const PASS_WAIT_MS = 2000;
 /** Whether `work`, which never fails, is over within `ms`. */
@@ -622,6 +644,25 @@ export class MeshSession extends EventEmitter {
   readonly peers = new Map<string, PeerRow>();
   readonly receipts = new Map<string, Array<{ to: string; status: string }>>();
   private readonly cards = new Map<string, Card>();
+  /** How the sessions that say so check in, by the same key as `cards`. */
+  private readonly polls = new Map<string, Poll>();
+  /**
+   * By address, the relay's `since` of a peer row and when that was by this device's clock
+   * (rowsFrom); `live` is its last status while connected, and `said` the one it last left with.
+   */
+  private changed = new Map<string, Changed>();
+  /** The session's check-in file: as it was when this process opened the session, then as last read (readPresence). */
+  private checking: PollFile | undefined;
+  /** For a check: a turn that ran at an earlier one is over (when that was first seen), and the relay has not heard so. */
+  private turnEnded: number | undefined;
+  /** This session told the relay that it is busy because the check-in file says a turn runs. */
+  private inTurn = false;
+  /** The presence file as it was while something checked in: no news once nothing does, until it changes. */
+  private oldMark: string | undefined;
+  /** Settles once the relay heard of a turn's end, or did not (tellEnd). */
+  private telling: Promise<unknown> = Promise.resolve();
+  /** This session's own card as the relay stores it, read back after `ready` (keptCard). */
+  private echoed: { link: Link | undefined; card: Card; pk: string | undefined; keyed: Set<string> } | undefined;
   private readonly seen: SeenStore;
   private readonly seqs: SeqStore;
   private readonly o: SessionOptions;
@@ -684,6 +725,9 @@ export class MeshSession extends EventEmitter {
    */
   private cardsIn!: Promise<void>;
   private gotCards!: () => void;
+  /** The same for the last page: every card the relay keeps, this session's own among them. */
+  private allCardsIn!: Promise<void>;
+  private gotAllCards!: () => void;
   /** Sender devices already told about once: a message this device could no longer read. */
   private readonly unreadable = new Set<string>();
   /** Expiry notices taken by this run, by role, peer and span, so one the relay sends twice is shown once. */
@@ -873,28 +917,39 @@ export class MeshSession extends EventEmitter {
     // A saved session may have the kept name from before it was kept.
     state = { ...state, name: sessionName(state.name, o.kind), ...(o.cwd === undefined ? {} : { cwd: o.cwd }) };
     const files = new SessionFiles(o.mesh, state.sid, o.env);
-    // A new session's directory is new, so this claim cannot find another holder.
-    await files.claim();
-    // Whether this holder takes handed-over sends, so a one-off command neither hands a send to
-    // a session that does not take them nor mistakes that session for a watch.
-    await files.markHandover(o.handover === true);
-    // The plugin's pane writes its marks here, so both exist from the start.
-    await ensureDir(files.heldDir);
-    await ensureDir(files.dismissDir);
-    await files.save(state);
-    if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
-    const session = new MeshSession(o, files, state);
-    session.takenOver = claimed !== undefined;
-    session.made = made;
-    // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
-    session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
-    session.resumedFrom = project?.renamedFrom;
-    session.stranded = project?.stranded ?? [];
-    await session.load();
-    await session.migrateReplay();
-    await session.settleDelivered();
-    await session.restorePauses();
-    return session;
+    try {
+      // A new session's directory is new, so this claim cannot find another holder.
+      await files.claim();
+      // Whether this holder takes handed-over sends, so a one-off command neither hands a send to
+      // a session that does not take them nor mistakes that session for a watch.
+      await files.markHandover(o.handover === true);
+      // The plugin's pane writes its marks here, so both exist from the start.
+      await ensureDir(files.heldDir);
+      await ensureDir(files.dismissDir);
+      await files.save(state);
+      const ended = await openPoll(files, o.poll, now(), o.env, o.turnEnded);
+      if (o.poll !== undefined) o.polled?.();
+      if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
+      const session = new MeshSession(o, files, state);
+      session.takenOver = claimed !== undefined;
+      session.checking = await pollFile(files);
+      session.oldMark = (await readText(files.presencePath).catch(ignore))?.trim();
+      session.turnEnded = ended;
+      session.made = made;
+      // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
+      session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
+      session.resumedFrom = project?.renamedFrom;
+      session.stranded = project?.stranded ?? [];
+      await session.load();
+      await session.migrateReplay();
+      await session.settleDelivered();
+      await session.restorePauses();
+      return session;
+    } catch (e) {
+      // Nobody gets this session to stop it, and a process that lives on (the waker) would keep it busy.
+      await files.release().catch(ignore);
+      throw e;
+    }
   }
 
   /**
@@ -1187,9 +1242,49 @@ export class MeshSession extends EventEmitter {
   /** Peer rows as this session knows them now (no relay round trip), cards attached as `listPeers` would. */
   knownPeers(): PeerRow[] {
     return [...this.peers.values()].map((p) => {
-      const card = this.cards.get(`${this.pairOf(p.address).split("/")[0]!}/${p.sid}`);
-      return card === undefined ? p : { ...p, card };
+      const card = this.cards.get(this.cardKey(p));
+      return { ...bare(p), ...(card === undefined ? {} : { card }), ...this.checksIn(p) };
     });
+  }
+
+  /** Where a peer row's card is kept: its device id and sid. */
+  private cardKey(p: Peer): string {
+    return `${this.pairOf(p.address).split("/")[0]!}/${p.sid}`;
+  }
+
+  /** A row's `checkIn` field, for a session that says it checks in and still does. */
+  private checksIn(p: Peer): { checkIn?: CheckIn } {
+    const row = this.changed.get(p.address);
+    const seen = checkIn(p.status, this.polls.get(this.cardKey(p)), row?.at ?? -Infinity, this.now(), row?.said);
+    return seen === undefined ? {} : { checkIn: seen };
+  }
+
+  /**
+   * Notes when each listed row last changed, by this device's clock: `since` is the relay's, and
+   * the last `hello` said how far apart the two are. A row whose `since` is known keeps its time.
+   */
+  private rowsFrom(rows: readonly Peer[]): void {
+    this.changed = new Map(rows.map((p) => [p.address, this.change(p, p.since - this.relayOffset)]));
+  }
+
+  /** The same for one row the relay pushed as it changed: that is now, whatever either clock says. */
+  private rowChanged(p: Peer): void {
+    this.changed.set(p.address, this.change(p, this.now()));
+  }
+
+  /**
+   * A row's entry in `changed`: the one it has, unless its `since` or status moved (two changes in
+   * one millisecond of the relay's clock share a `since`). One that is idle while connected and has
+   * said so itself (it went there from busy, or the relay says it reported on this connection:
+   * `presence`) runs no turn, whatever it last left with.
+   */
+  private change(p: Peer, at: number): Changed {
+    const was = this.changed.get(p.address);
+    const saysIdle = p.status === "idle" && (p.presence === true || was?.status === "busy");
+    if (was?.since === p.since && was.status === p.status) return saysIdle ? { ...was, said: p.status } : was;
+    const row = { since: p.since, status: p.status, at };
+    if (p.status === "offline") return { ...row, live: was?.live, said: was?.live };
+    return { ...row, live: p.status, said: saysIdle ? p.status : was?.said };
   }
 
   /** Resolves once every frame received so far has been processed. */
@@ -1235,6 +1330,8 @@ export class MeshSession extends EventEmitter {
       if (ended && link === undefined && now !== undefined) ended = (await caughtUp(now)) && (await ask());
       ended = ended && this.link === (link ?? now) && this.link?.isOpen !== false && !this.leftWithRelay();
     }
+    // Before the connection goes: whether the relay heard of a turn's end is asked on it.
+    await this.telling;
     this.conn?.stop({ ended });
     // A pass under way, what it queued, and the breaker's writes all land before the lock goes.
     await this.ticked;
@@ -1242,9 +1339,15 @@ export class MeshSession extends EventEmitter {
     await this.inbound;
     // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
-    await this.savePauses();
-    if (ended) this.state = { ...this.state, ended: true };
-    await this.persist();
+    try {
+      await this.savePauses();
+      if (ended) this.state = { ...this.state, ended: true };
+      await this.persist();
+    } catch (e) {
+      // Also when a file could not be written, which is what is said: a stopped session is not stopped again.
+      await this.files.release().catch(ignore);
+      throw e;
+    }
     await this.files.release();
   }
 
@@ -1307,6 +1410,9 @@ export class MeshSession extends EventEmitter {
     this.checkLeases(link);
     this.peers.clear();
     for (const p of ready.peers) this.peers.set(p.address, p);
+    // Every row anew: this device's clock may have been set, or the device asleep, since the last one.
+    this.changed.clear();
+    this.rowsFrom(ready.peers);
     this.emit("peers");
     // A relay that does not list `read` refuses the status as malformed: none goes to it.
     this.readLink = ready.features?.includes("read") === true ? link : undefined;
@@ -1314,7 +1420,9 @@ export class MeshSession extends EventEmitter {
     // The connection makes `link` current only once this returns: reads kept waiting go now.
     this.flushReads(link);
     this.sentPresence = undefined;
+    this.reportCheck(link);
     this.cardsIn = new Promise((resolve) => (this.gotCards = resolve));
+    this.allCardsIn = new Promise((resolve) => (this.gotAllCards = resolve));
     this.emit("ready", this.address);
     void this.card(link, true);
     this.ciSent = undefined;
@@ -1460,10 +1568,12 @@ export class MeshSession extends EventEmitter {
       case "peers":
         this.peers.clear();
         for (const p of f.peers) this.peers.set(p.address, p);
+        this.rowsFrom(f.peers);
         this.emit("peers");
         return;
       case "peer":
         if (f.peer.address !== this.address) this.peers.set(f.peer.address, f.peer);
+        this.rowChanged(f.peer);
         this.emit("peers");
         return;
       case "receipt":
@@ -1495,6 +1605,7 @@ export class MeshSession extends EventEmitter {
         // Pages are in sid order; the next one starts after the last card of this one.
         const last = f.cards.at(-1);
         if (f.more && last !== undefined) this.sendIfOpen({ t: "cards.get", after: last.from.sid });
+        else this.gotAllCards();
         return;
       }
       case "card":
@@ -1553,20 +1664,29 @@ export class MeshSession extends EventEmitter {
    */
   private takeCard(frame: SendFrame): void {
     this.learn(frame.pk);
+    const link = this.link;
     this.cardsOpened = this.cardsOpened
       .then(() => this.openFresh(frame, true))
-      .then((opened) => this.annotate(opened))
+      .then((opened) => this.annotate(opened, frame, link))
       .catch((e: unknown) => this.log(`wim: peer card not read: ${(e as Error).message}`));
   }
 
-  private annotate(opened: Result<Plaintext>): void {
+  private annotate(opened: Result<Plaintext>, frame: SendFrame, link: Link | undefined): void {
     if (!opened.ok || opened.value.kind !== "card") return;
     // A card belongs to its sending session: device id and sid, never the relay's name label.
     const from = opened.value.from;
     const key = `${from.device}/${from.sid}`;
+    // Kept apart from the labels: a card with only a `poll` still names nothing (isStalePeer).
+    const { poll, ...labels } = opened.value.card;
+    if (poll === undefined) this.polls.delete(key);
+    else this.polls.set(key, poll);
     // A card with no labels only carried its prekey (cards off, or no working directory).
-    if (Object.keys(opened.value.card).length === 0) this.cards.delete(key);
-    else this.cards.set(key, opened.value.card);
+    if (Object.keys(labels).length === 0) this.cards.delete(key);
+    else this.cards.set(key, labels);
+    if (key === `${this.device.id}/${this.state.sid}`) {
+      const keyed = Object.entries(frame.boxes).filter(([, box]) => "s" in box).map(([id]) => id);
+      this.echoed = { link, card: opened.value.card, pk: frame.pk?.id, keyed: new Set(keyed) };
+    }
     this.emit("peers");
   }
 
@@ -2758,16 +2878,88 @@ export class MeshSession extends EventEmitter {
     for (const line of await takeDrops(dir, name, this.now(), spool)) this.log(line);
   }
 
+  /**
+   * What a session that checks in says of its turns at each `ready`, at once since a check is over
+   * in a moment: that one runs, or that it ended, so armed idle notices fire. Otherwise nothing: a
+   * session that is just still idle ended no turn. A command that opens the session while a turn
+   * runs says so too: peers go by what they last saw.
+   */
+  private reportCheck(link: Link): void {
+    if (this.turnRuns()) {
+      link.send({ t: "presence", status: "busy" });
+      this.inTurn = true;
+      this.sentPresence = "busy";
+    }
+    if (this.turnEnded !== undefined) this.tellEnd(link, this.turnEnded);
+  }
+
+  /** Whether a turn runs in the session by its last check, for as long as that counts. */
+  private turnRuns(): boolean {
+    return pollNow(this.checking, this.now())?.busy === true;
+  }
+
+  /**
+   * Tells the relay that the turn is over. The check-in file keeps saying so until the relay
+   * answered something sent after it: a connection that died meanwhile leaves it to the next one.
+   */
+  private tellEnd(link: Link, end: number): void {
+    link.send({ t: "presence", status: "idle" });
+    this.inTurn = false;
+    this.sentPresence = "ended";
+    this.telling = caughtUp(link).then((heard) => (heard ? this.endHeard(end) : undefined)).catch(ignore);
+  }
+
+  private async endHeard(end: number): Promise<void> {
+    this.turnEnded = undefined;
+    await endHeard(this.files, end, this.o.env);
+    this.sentPresence = undefined;
+  }
+
   private async readPresence(): Promise<void> {
-    const read = (await readText(this.files.presencePath))?.trim();
+    if (this.o.poll !== undefined) return;
+    this.checking = await pollFile(this.files);
+    this.sayPresence((await readText(this.files.presencePath))?.trim());
+  }
+
+  /**
+   * What a pass says of the session's presence. While something checks in, the check-in file says
+   * whether a turn runs, also in a session that this command holds for longer than a check, and
+   * the presence file (`mark`) says nothing: its last mark may be of an earlier turn. Once nothing
+   * has checked in for INTERVALS, whether the turn still runs is not known. That is no turn end,
+   * so no `idle`, which would use up armed notices; but it is not busy for good either: a new
+   * connection starts out idle at the relay and fires none.
+   */
+  private sayPresence(mark: string | undefined): void {
+    const poll = pollNow(this.checking, this.now());
+    if (poll === undefined) {
+      if (this.inTurn) {
+        this.inTurn = false;
+        this.link?.close(CLOSE.bye, "the turn is no longer checked on");
+      } else if (this.checking === undefined || mark !== this.oldMark) {
+        this.oldMark = undefined;
+        this.sayMark(mark);
+      }
+      return;
+    }
+    this.oldMark = mark;
+    if (poll.busy === true) {
+      this.sayStatus("busy", "busy");
+      this.inTurn = this.sentPresence === "busy";
+    } else if (this.checking!.ended !== undefined && this.sentPresence !== "ended" && !this.stopped && this.link?.isOpen === true) this.tellEnd(this.link, this.checking!.ended);
+  }
+
+  /** What the presence file says, when that is news. */
+  private sayMark(read: string | undefined): void {
     // `busy-mesh` (a turn the plugin or a hook started with a mesh item) is busy to the relay. A
     // turn mark (`idle <n>`, from `wim hook`) is idle, and a new mark is a new turn end: it is sent
     // again even when the session was idle already, so each turn end fires armed notices.
-    const status = read === "busy-mesh" || read === "busy" ? "busy" : read === "idle" || IDLE_MARK.test(read ?? "") ? "idle" : undefined;
-    if (status === undefined) return;
-    const seen = status === "busy" ? status : read!;
-    if (this.sentPresence === seen) return;
-    if (this.sendIfOpen({ t: "presence", status })) this.sentPresence = seen;
+    if (read === "busy-mesh" || read === "busy") this.sayStatus("busy", "busy");
+    else if (read === "idle" || IDLE_MARK.test(read ?? "")) this.sayStatus("idle", read!);
+  }
+
+  /** Sends `status` unless `seen` is what was last sent. */
+  private sayStatus(status: "busy" | "idle", seen: string): void {
+    if (this.sentPresence !== seen && this.sendIfOpen({ t: "presence", status })) this.sentPresence = seen;
   }
 
   /**
@@ -2788,7 +2980,10 @@ export class MeshSession extends EventEmitter {
    * peers learn the device's prekey (SPEC section 6b). It carries the prekey even in a mesh with
    * v0.1 devices, which drop it (see keysFor).
    */
-  private async sendCard(link: Link, force: boolean): Promise<void> {
+  private async sendCard(link: Link, forced: boolean): Promise<void> {
+    const shared = this.config.share_cards;
+    const poll = shared !== false ? pollNow(this.checking, this.now()) : undefined;
+    const force = forced && !(poll !== undefined && (await this.keptCard(link)));
     const pk = this.prekeys.current()?.id;
     const before = { pk: this.cardPk, keyed: this.cardKeyed };
     const rotated = pk !== before.pk;
@@ -2801,8 +2996,32 @@ export class MeshSession extends EventEmitter {
     const keyed = Object.keys(this.keysFor(this.roster.devices.map((d) => d.id), true).keys.prekeys);
     const widened = keyed.some((id) => !before.keyed.has(id));
     this.cardKeyed = new Set(keyed);
-    const card = this.o.cwd === undefined || !this.config.share_cards ? {} : await cardFor(this.o.cwd, this.config.share_cards === "full", this.o.userHome ?? homedir());
+    const labels = this.o.cwd === undefined || shared === false ? {} : await cardFor(this.o.cwd, shared === "full", this.o.userHome ?? homedir());
+    const card: Card = { ...labels, ...(poll === undefined ? {} : { poll }) };
     this.publishCard(link, card, await this.cardFrame(force || rotated || widened, card, await this.refusesLegacy()), before);
+  }
+
+  /**
+   * Whether the relay sent back this session's own card (on any page), which then counts as the last one sent. A
+   * session that checks in opens again and again, and the relay takes two cards at once and then
+   * one a minute: one sent at every `ready` would leave none for the card that says a turn started.
+   * Bounded, since `stop` waits for the card and the page may never come.
+   */
+  private async keptCard(link: Link): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([this.allCardsIn.then(() => this.cardsOpened), link.closed, new Promise<void>((resolve) => (timer = setTimeout(resolve, this.answerMs)))]);
+    clearTimeout(timer);
+    return this.takeEchoed(link);
+  }
+
+  /** The part of keptCard after its await, kept synchronous (see publishCard). */
+  private takeEchoed(link: Link): boolean {
+    const s = this.echoed;
+    if (s === undefined || s.link !== link) return false;
+    this.myCard = s.card;
+    this.cardPk = s.pk;
+    this.cardKeyed = s.keyed;
+    return true;
   }
 
   /**
@@ -3550,7 +3769,15 @@ export class MeshSession extends EventEmitter {
       if (e === undefined) return r;
       return { to: r.to, status: "held", relay: r.status as "routed" | "queued", breaker: breakerOf(e) };
     });
-    return { ...outcome, results };
+    const queued = results.filter((r) => r.status === "queued").map((r) => r.to);
+    return queued.length === 0 ? { ...outcome, results } : this.cardsOpened.then(() => ({ ...outcome, results, ...this.standbyOf(queued) }));
+  }
+
+  /** The `standby` field of a send: those of these queued recipients that check in, once the cards that came are read. */
+  private standbyOf(queued: readonly string[]): { standby?: Standby[] } {
+    const rows = new Map(this.knownPeers().map((p) => [p.address, p.checkIn]));
+    const standby = queued.flatMap((to) => (rows.get(to) === undefined ? [] : [{ to, every: rows.get(to)!.every }]));
+    return standby.length === 0 ? {} : { standby };
   }
 
   /**
@@ -3885,12 +4112,16 @@ export class MeshSession extends EventEmitter {
     const link = await this.ready();
     const answer = (await link.request({ t: "peers" }, (f) => f.t === "peers", this.answerMs)) as RelayFrame & { t: "peers" };
     this.config = await this.o.mesh.loadConfig();
+    // The cards that came before this answer are read: a command that lists once has no later look.
+    await this.cardsOpened;
     return answer.peers.map((p) => {
       const device = this.pairOf(p.address).split("/")[0]!;
       const card = this.cards.get(`${device}/${p.sid}`);
-      if (card === undefined) return p;
+      // Whether it checks in is this client's own reading of two numbers, so every row says it.
+      const row = { ...bare(p), ...this.checksIn(p) };
+      if (card === undefined) return row;
       const level = policyLevel(this.config, device);
-      return opts.forPane === true || level === "deliver" || level === "deliver-relayed" ? { ...p, card } : p;
+      return opts.forPane === true || level === "deliver" || level === "deliver-relayed" ? { ...row, card } : row;
     });
   }
 
