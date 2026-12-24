@@ -22,7 +22,7 @@ import { peerLine } from "../src/render.ts";
 import { listSessions, SessionFiles } from "../src/session.ts";
 import { checkIn, checkingIn, endHeard, EVERY_MAX_MS, EVERY_MIN_MS, everyText, INTERVALS, openPoll, pollFile, pollNow, presenceOf, writePoll } from "../src/standby.ts";
 import { FakeCodex } from "./codex-fake.ts";
-import { cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice } from "./helpers.ts";
+import { BY_HAND, cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice } from "./helpers.ts";
 
 // Many checks one after another, each a session opened and closed: slow on a loaded machine.
 vi.setConfig({ testTimeout: 30_000 });
@@ -426,7 +426,10 @@ describe("a session that checks in, seen from another device", () => {
   });
 
   describe("while a command holds the session for longer than a check", () => {
-    /** A command open since before the turn, the waker beside it (another process), and the peer's armed notice. */
+    /**
+     * A command open since before the turn, the waker beside it (another process), and the peer's armed
+     * notice. Its passes are the test's own (`passes`), so none comes between two steps of a test.
+     */
     async function held(before: Poll | undefined = { every: EVERY }) {
       let ahead = 0;
       const now = (): number => Date.now() + ahead;
@@ -440,13 +443,13 @@ describe("a session that checks in, seen from another device", () => {
       // The mark of an earlier woken turn.
       await fs.writeFile(files.presencePath, "idle 1");
       await w.v.notifyWhenIdle([PANEL]);
-      const s = await openSession(w.two, w.mesh, w.relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", now });
+      const s = await openSession(w.two, w.mesh, w.relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", now, ...BY_HAND });
       cleanup.push(() => s.stop());
       const waker = (poll: Poll, ended?: boolean): Promise<unknown> => openPoll(files, poll, now(), { ...FS, pid: LIVE_PID }, ended);
       /** Everything the command said is at the viewer. */
       const passes = async (n = 3): Promise<void> => {
         for (let i = 0; i < n; i += 1) {
-          // A pass of the session's own timer would make this one do nothing.
+          // The pass that starts with the session would make this one do nothing.
           await (s as unknown as { ticked: Promise<void> }).ticked;
           await s.tick();
         }
@@ -534,14 +537,20 @@ describe("a session that checks in, seen from another device", () => {
       expect(rowOf(h.v)!.status).toBe("idle");
     });
 
+    /** Arms the viewer's next notice. The relay holds it: it answered what the viewer sent after it. */
+    const armed = async (v: MeshSession): Promise<void> => {
+      await v.notifyWhenIdle([PANEL]);
+      await v.listPeers();
+    };
+
     it("tells of a second turn's end that is written down before the first one is heard", async () => {
       const h = await held();
-      const heard = h.s as unknown as { endHeard(end: number): Promise<void> };
-      const inner = heard.endHeard.bind(h.s);
-      let armed!: () => void;
-      const again = new Promise<void>((resolve) => (armed = resolve));
-      heard.endHeard = async (end) => {
-        heard.endHeard = inner;
+      const s = h.s as unknown as { endHeard(end: number): Promise<void>; telling: Promise<unknown> };
+      const inner = s.endHeard.bind(h.s);
+      let release!: () => void;
+      const again = new Promise<void>((resolve) => (release = resolve));
+      s.endHeard = async (end) => {
+        s.endHeard = inner;
         // Told before the viewer has armed again, the second end would fire nothing.
         await again;
         h.skip(1000);
@@ -552,12 +561,59 @@ describe("a session that checks in, seen from another device", () => {
       await h.waker({ every: EVERY }, true);
       await h.passes(1);
       await until(() => h.told.length === 1, 3000, "the first notice");
-      await h.v.notifyWhenIdle([PANEL]);
-      // Answered after the arm, on the same connection: the relay has it.
-      await h.v.listPeers();
-      armed();
+      await armed(h.v);
+      release();
+      await s.telling;
       await h.passes();
       await until(() => h.told.length === 2, 3000, "the second notice");
+    });
+
+    it("tells of a second turn's end when the relay's answer after the first one came too late", async () => {
+      const h = await held();
+      const link = h.s.link!;
+      const late = vi.spyOn(link, "caughtUp").mockResolvedValueOnce(false);
+      await h.waker({ every: EVERY }, true);
+      await h.passes();
+      await until(() => h.told.length === 1, 3000, "the first notice");
+      await armed(h.v);
+      // The first end is still in the file, and is not said again on this connection.
+      await h.passes();
+      expect(late).toHaveBeenCalledTimes(1);
+      expect(h.told).toHaveLength(1);
+
+      h.skip(1000);
+      await h.waker({ every: EVERY }, true);
+      await h.passes();
+      await until(() => h.told.length === 2, 3000, "the second notice");
+      expect(h.s.link).toBe(link);
+      await until(async () => (await pollFile(h.files))?.ended === undefined, 3000, "heard");
+    });
+
+    it("says an end once, also in a pass that read the check-in file before the relay's answer", async () => {
+      const h = await held();
+      const s = h.s as unknown as { endHeard(end: number): Promise<void>; sayPresence(mark: string | undefined): void; telling: Promise<unknown> };
+      const [heard, say] = [s.endHeard.bind(h.s), s.sayPresence.bind(h.s)];
+      let answer!: () => void;
+      const answered = new Promise<void>((resolve) => (answer = resolve));
+      s.endHeard = async (end) => {
+        await answered;
+        await heard(end);
+      };
+      await h.waker({ every: EVERY }, true);
+      await h.passes(1);
+      await until(() => h.told.length === 1, 3000, "the first notice");
+      await armed(h.v);
+      // The next pass has read the file, and has yet to say what it read.
+      let mark: string | undefined;
+      s.sayPresence = (read) => void (mark = read);
+      await h.passes(1);
+      s.sayPresence = say;
+      answer();
+      await s.telling;
+      expect((await pollFile(h.files))!.ended).toBeUndefined();
+      say(mark);
+      await h.passes();
+      expect(h.told).toHaveLength(1);
     });
 
     it.each(["stopped", "lost", "limit", "unanswered"] as const)("says no end of a woken turn that the waker did not see end (%s), and says it once when a later check does", async (outcome) => {
