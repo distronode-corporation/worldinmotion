@@ -65,6 +65,14 @@ body line with a bracket.
   answer, and so miss a session that had only just connected (#409). The answer is now always as new
   as the request. A relay needs no change.
 
+### Fixed
+
+- `wim events --json` and `wim watch` end cleanly when the program reading their output goes away.
+  They ended with an unhandled `EPIPE` error before, and `wim watch` marked the message it could not
+  print as read. Output they cannot write for another reason, such as a full disk, is still an
+  error. A closed error output no longer ends a command
+  ([#398](https://github.com/distronode-corporation/worldinmotion/issues/398)).
+
 ## [2.2.0] - 2026-12-22
 
 ### Added

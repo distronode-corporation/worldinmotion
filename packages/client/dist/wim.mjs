@@ -164184,10 +164184,10 @@ var Ctx = class {
   finish(s3) {
     return s3.stop({ ended: this.ephemeral.has(s3) });
   }
-  /** Waits until the person stops the command. */
-  untilStopped() {
-    if (this.io.signal.aborted) return Promise.resolve();
-    return new Promise((resolve8) => this.io.signal.addEventListener("abort", () => resolve8(), { once: true }));
+  /** Waits until the person stops the command, or `signal` does. */
+  untilStopped(signal2 = this.io.signal) {
+    if (signal2.aborted) return Promise.resolve();
+    return new Promise((resolve8) => signal2.addEventListener("abort", () => resolve8(), { once: true }));
   }
 };
 function nameFor(ctx, fallback2) {
@@ -165443,6 +165443,32 @@ async function handOver(ctx, watcher, request2) {
     await new Promise((r6) => setTimeout(r6, 25));
   }
 }
+var printer = (io) => io.print ?? ((line) => (io.out(line), Promise.resolve(true)));
+var LAST_LINE_MS = 500;
+function lineWriter(io) {
+  const print = printer(io);
+  const refused3 = new AbortController();
+  let last = Promise.resolve();
+  return {
+    write: (line) => {
+      const taken = print(line).then((took) => (took || refused3.abort(), took));
+      last = taken;
+      return taken;
+    },
+    signal: AbortSignal.any([io.signal, refused3.signal]),
+    settled: () => new Promise((resolve8) => {
+      const timer2 = setTimeout(resolve8, LAST_LINE_MS);
+      void last.then(() => (clearTimeout(timer2), resolve8()));
+    })
+  };
+}
+var READER_GONE = /* @__PURE__ */ new Set(["EPIPE", "EOF", "ECONNRESET"]);
+function outputResult(io) {
+  const error64 = io.outputError?.();
+  if (error64 === void 0 || READER_GONE.has(String(error64.code))) return 0;
+  io.err(`wim: the output could not be written: ${error64.message}`);
+  return 1;
+}
 async function watch(ctx) {
   const name = nameFor(ctx, "cli");
   const { files } = await ctx.mesh();
@@ -165451,23 +165477,38 @@ async function watch(ctx) {
   }
   if (await liveHolder(files, name, ctx.fsEnv) !== void 0) throw new SetupError(busyName(name));
   const s3 = await ctx.session(name, { card: true, handover: true });
-  const show = (item) => {
-    if (item.kind === "notice") ctx.io.out(sanitizeForDisplay(item.rendered));
+  const { write: write2, signal: signal2, settled } = lineWriter(ctx.io);
+  let marking = Promise.resolve();
+  let over = false;
+  const mark = (item) => {
+    const marked = s3.markRead([item]);
+    marking = Promise.allSettled([marking, marked]).then(() => void 0);
+    void marked.then(() => void 0);
   };
-  s3.on("message", (m5) => {
-    ctx.io.out(renderForPerson(m5));
-    void s3.take(m5.cursor);
+  const show = (line, item) => signal2.aborted ? Promise.resolve() : write2(line).then((took) => void (took && !over && item !== void 0 && mark(item)));
+  let waited = 0;
+  let queue = s3.inbox(true).then(async (items) => {
+    waited = Math.max(0, ...items.map((i6) => i6.cursor));
+    for (const item of items) await show(sanitizeForDisplay(item.rendered), item);
   });
+  const live = (line, item) => {
+    queue = queue.then(() => item.cursor <= waited ? void 0 : show(line, item));
+  };
+  const watching = queue = queue.then(() => show(`Watching as ${s3.address} (Ctrl-C to stop).`));
+  let arrived2;
   s3.on("item", (item) => {
-    show(item);
-    if (item.kind === "notice") void s3.take(item.cursor);
+    arrived2 = item;
+    if (item.kind === "notice") live(sanitizeForDisplay(item.rendered), item);
   });
+  s3.on("message", (m5) => live(renderForPerson(m5), arrived2));
   try {
-    for (const item of await s3.spool.unread()) ctx.io.out(sanitizeForDisplay(item.rendered));
-    await s3.inbox(false);
-    ctx.io.out(`Watching as ${s3.address} (Ctrl-C to stop).`);
-    await ctx.untilStopped();
-    return 0;
+    const stopped = ctx.untilStopped(signal2);
+    await Promise.race([watching, stopped]);
+    await stopped;
+    await settled();
+    over = true;
+    await marking;
+    return outputResult(ctx.io);
   } finally {
     await s3.stop();
   }
@@ -165477,10 +165518,12 @@ async function events(ctx) {
   const name = nameFor(ctx, "vscode");
   const envKind = ctx.env["WIM_KIND"];
   const agent = agentEnv(ctx.env);
+  const { settled, ...out } = lineWriter(ctx.io);
   if (await ctx.home.loadDevice() === void 0 || (await ctx.home.meshIds()).length === 0) {
     const io = ctx.io;
-    await runSetupEvents({ home: ctx.home, defaultName: toName(io.hostname, "device"), dialer: ctx.dialer, version: VERSION2, write: io.out, input: io.stdin, signal: io.signal, now: io.now, fetch: io.fetch, platform: io.platform, ...agent === void 0 ? {} : { agent } });
-    return 0;
+    await runSetupEvents({ home: ctx.home, defaultName: toName(io.hostname, "device"), dialer: ctx.dialer, version: VERSION2, ...out, input: io.stdin, now: io.now, fetch: io.fetch, platform: io.platform, ...agent === void 0 ? {} : { agent } });
+    await settled();
+    return outputResult(io);
   }
   const o3 = await ctx.sessionOptions(name, isName(envKind) ? envKind : "vscode", true);
   const s3 = await MeshSession.open({ ...o3, sessionKey: `events:${name}` });
@@ -165488,8 +165531,9 @@ async function events(ctx) {
     const signer = { root: ctx.home.root, env: ctx.home.env, signPub: o3.device.keyring.signPub };
     const decide2 = decider(signer);
     const ciChange = (req, stop) => requestCiChange(signer, req, stop);
-    await runEvents({ session: s3, mesh: o3.mesh, env: ctx.fsEnv, device: o3.device, version: VERSION2, write: ctx.io.out, input: ctx.io.stdin, signal: ctx.io.signal, now: ctx.io.now, decide: decide2, ciChange, fetch: ctx.io.fetch, ...agent === void 0 ? {} : { agent } });
-    return 0;
+    await runEvents({ session: s3, mesh: o3.mesh, env: ctx.fsEnv, device: o3.device, version: VERSION2, ...out, input: ctx.io.stdin, now: ctx.io.now, decide: decide2, ciChange, fetch: ctx.io.fetch, ...agent === void 0 ? {} : { agent } });
+    await settled();
+    return outputResult(ctx.io);
   } finally {
     await s3.stop();
   }
@@ -165519,7 +165563,7 @@ async function inbox(ctx) {
 }
 function showInbox(ctx, s3, items) {
   if (items.length === 0) ctx.io.out(`Nothing new for ${s3.address}.`);
-  const print = ctx.io.print ?? ((line) => (ctx.io.out(line), Promise.resolve(true)));
+  const print = printer(ctx.io);
   const peek = ctx.args.flags.get("peek") === true;
   const unmarked = !peek && !ctx.io.isTTY && ctx.args.flags.get("mark-read") !== true;
   const mark = peek || unmarked ? () => Promise.resolve() : (item) => s3.markRead([item]);
@@ -166310,9 +166354,14 @@ function ask2(input2, open5, question, stop) {
     });
   }).finally(() => rl.close());
 }
-function written(out, text2) {
+function written(out, text2, failed) {
   if (out.destroyed || out.writableEnded) return Promise.resolve(false);
-  return new Promise((resolve8) => void out.write(text2, (error64) => resolve8(error64 == null)));
+  return new Promise(
+    (resolve8) => void out.write(text2, (error64) => {
+      if (error64 != null) failed(error64);
+      resolve8(error64 == null);
+    })
+  );
 }
 function processIo(proc, machine = { homedir: homedir4, hostname: hostname3, kill: (pid, s3) => void process.kill(pid, s3), wim: wimCommand }) {
   const stop = new AbortController();
@@ -166324,7 +166373,9 @@ function processIo(proc, machine = { homedir: homedir4, hostname: hostname3, kil
 `);
     for (const listener of unexpected) listener(reason);
   });
+  proc.stderr.on("error", () => void 0);
   let listening = false;
+  let refusal3;
   return {
     out: (line) => void proc.stdout.write(`${line}
 `),
@@ -166332,8 +166383,9 @@ function processIo(proc, machine = { homedir: homedir4, hostname: hostname3, kil
       if (!listening) proc.stdout.on("error", () => void 0);
       listening = true;
       return written(proc.stdout, `${line}
-`);
+`, (error64) => refusal3 ??= error64);
     },
+    outputError: () => refusal3,
     // `wim mcp` owns stdout for the protocol, so diagnostics always go to stderr.
     err: (line) => void proc.stderr.write(`${line}
 `),

@@ -375,7 +375,11 @@ describe("expiry: held feed lines do not pile up", () => {
     for (const at of [now - 30 * HOUR, now - 31 * HOUR, now - 1000]) await box.add(feedLine("ci@one", one.device.id, at));
     // A session another process runs is left to that process.
     const live = await session(one, mesh, relay, { name: "live", heldReviewMs: 60 * 60_000 });
-    await sleep(100);
+    // Its first review would drop the line added below. A pass only queues the review, so wait for
+    // the running pass, run one, and let the queue empty: the next review is then an hour away.
+    await (live as unknown as { ticked: Promise<void> }).ticked;
+    await live.tick();
+    await live.settled();
     await live.held.add(feedLine("ci@one", one.device.id, now - 30 * HOUR));
     t.out.length = 0;
     expect(await run(t, "held", "list")).toBe(0);

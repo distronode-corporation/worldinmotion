@@ -178,7 +178,7 @@ describe("using a mesh", () => {
   }
 
   it("sends, watches, lists peers and reads history", async () => {
-    const { a, b } = await twoHomes();
+    const { a, b, devices, relay } = await twoHomes();
     const watching = run(b, "watch", "--as", "reader");
     await until(() => b.out.some((l) => l.startsWith("Watching as reader@two")), 5000);
     expect(await run(a, "send", "reader@two", "hello", "there")).toBe(0);
@@ -200,9 +200,10 @@ describe("using a mesh", () => {
     expect(await run(b, "history", "--peer", "cli@one", "--limit", "1")).toBe(0);
     // A queued item shown when watch starts.
     await run(a, "send", "reader@two", "while away");
-    const again = run(b, "watch", "--as", "reader");
-    await until(() => b.out.some((l) => l.includes("while away")), 5000);
-    b.stop.abort();
+    const later = term(devices[1]!.root, relay);
+    const again = run(later, "watch", "--as", "reader");
+    await until(() => later.out.some((l) => l.includes("while away")), 5000);
+    later.stop.abort();
     await again;
   }, 30_000);
 
