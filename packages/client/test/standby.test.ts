@@ -102,8 +102,8 @@ describe("what a viewer makes of a check interval", () => {
   });
 });
 
-describe("a session that could not be opened", () => {
-  it("is not left held by this process, whichever file could not be written", async () => {
+describe("a session with a file that cannot be written", () => {
+  it("is not left held by this process when it could not be opened", async () => {
     const { relay, mesh, two } = await world();
     const o = (extra: Partial<SessionOptions> = {}): SessionOptions => sessionOpts(two, mesh, relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", poll: { every: EVERY }, ...extra });
     const s = await MeshSession.open(o());
@@ -122,7 +122,12 @@ describe("a session that could not be opened", () => {
     }
     const again = await MeshSession.open(o());
     expect(again.files.sid).toBe(files.sid);
-    await again.stop();
+
+    // Nor when its last state could not be saved as it stopped.
+    await fs.rm(files.statePath);
+    await fs.mkdir(join(files.statePath, "x"), { recursive: true });
+    await expect(again.stop()).rejects.toThrow();
+    expect(await files.holds()).toBe(false);
   });
 });
 

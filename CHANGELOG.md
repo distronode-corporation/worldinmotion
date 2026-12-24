@@ -57,6 +57,11 @@ body line with a bracket.
   included, to within 15 seconds, while `wim codex panel-wake` runs. `share_cards: false` does not
   stop this; not running the waker does (PRIVACY.md).
 
+### Fixed
+
+- A session with a file that could not be written as it was opened or stopped no longer stays busy
+  for other `wim` commands for as long as its process lives.
+
 ## [2.2.0] - 2026-12-22
 
 ### Added

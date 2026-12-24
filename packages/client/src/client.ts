@@ -917,9 +917,9 @@ export class MeshSession extends EventEmitter {
     // A saved session may have the kept name from before it was kept.
     state = { ...state, name: sessionName(state.name, o.kind), ...(o.cwd === undefined ? {} : { cwd: o.cwd }) };
     const files = new SessionFiles(o.mesh, state.sid, o.env);
-    // A new session's directory is new, so this claim cannot find another holder.
-    await files.claim();
     try {
+      // A new session's directory is new, so this claim cannot find another holder.
+      await files.claim();
       // Whether this holder takes handed-over sends, so a one-off command neither hands a send to
       // a session that does not take them nor mistakes that session for a watch.
       await files.markHandover(o.handover === true);
@@ -1339,10 +1339,14 @@ export class MeshSession extends EventEmitter {
     await this.inbound;
     // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
-    await this.savePauses();
-    if (ended) this.state = { ...this.state, ended: true };
-    await this.persist();
-    await this.files.release();
+    try {
+      await this.savePauses();
+      if (ended) this.state = { ...this.state, ended: true };
+      await this.persist();
+    } finally {
+      // Also when a file could not be written: a stopped session is not stopped again.
+      await this.files.release();
+    }
   }
 
   /**
