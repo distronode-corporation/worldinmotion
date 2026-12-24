@@ -109307,6 +109307,29 @@ var Link = class _Link {
       return false;
     }
   }
+  /**
+   * The relay's answer to `peers`: a list at least as new as this call. The relay sends the same
+   * frame unasked, and one of those may already be on its way, so the next list to come can be an
+   * older one (#409). A question whose answer names it follows (see caughtUp), and the last list
+   * before that answer is the one asked for.
+   */
+  async peers(timeoutMs) {
+    const key3 = randomBytes10(16).toString("base64url");
+    let list4;
+    const heard = this.request(
+      { t: "peers" },
+      (f7) => {
+        if (f7.t === "peers") list4 = f7;
+        return f7.t === "lease" && f7.key === key3;
+      },
+      timeoutMs
+    );
+    heard.catch(() => void 0);
+    this.send({ t: "lease.release", key: key3, token: 1 });
+    await heard;
+    if (list4 === void 0) throw new WireError("the relay did not answer in time", "timeout");
+    return list4;
+  }
   /** The next frame that `match` accepts, within `timeoutMs`. */
   wait(match2, timeoutMs) {
     if (this.isClosed) return Promise.reject(new WireError("not connected to the relay", "closed"));
@@ -112680,7 +112703,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async listPeers(opts = {}) {
     const link3 = await this.ready();
-    const answer = await link3.request({ t: "peers" }, (f7) => f7.t === "peers", this.answerMs);
+    const answer = await link3.peers(this.answerMs);
     this.config = await this.o.mesh.loadConfig();
     await this.cardsOpened;
     return answer.peers.map((p4) => {
