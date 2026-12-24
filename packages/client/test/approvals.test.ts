@@ -253,6 +253,7 @@ describe("property 1: nothing but the person's signed yes is a yes", () => {
     expect(await first).toBeUndefined();
     asker.done(CALL.tool, CALL.input);
     expect(await waits(other)).toBe(true);
+    await until(() => hand.closed(hand.asks()[0]!), "the first closed there");
     expect(hand.asks().map(hand.closed)).toEqual([true, false]);
     asker.done(CALL.tool, CALL.input);
     expect(await other).toBeUndefined();
