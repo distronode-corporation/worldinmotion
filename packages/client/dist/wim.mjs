@@ -110327,9 +110327,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
       await this.savePauses();
       if (ended3) this.state = { ...this.state, ended: true };
       await this.persist();
-    } finally {
-      await this.files.release();
+    } catch (e6) {
+      await this.files.release().catch(ignore);
+      throw e6;
     }
+    await this.files.release();
   }
   /**
    * Waits for a `ready` under way, and for what it starts: the card, the lease check, and a claim or
@@ -155666,6 +155668,8 @@ var Turns = class {
   started = /* @__PURE__ */ new Map();
   /** When the last check looked, in seconds; none before the first. */
   looked = Infinity;
+  /** An end the waker saw itself that is not written down yet, also with a Codex that does not say when a turn started. */
+  unsaid = false;
   /**
    * Whether a turn started since the last check. A thread that was not loaded then counts by the
    * clock, and only by a turn later than its making: a chat begun or forked since has that time,
@@ -155673,18 +155677,24 @@ var Turns = class {
    */
   look(rows, now) {
     const at = Math.floor(now / 1e3);
-    const came = rows.some((r6) => r6.recencyAt !== void 0 && r6.recencyAt > (this.started.get(r6.id) ?? Math.max(this.looked - 1, (r6.createdAt ?? -Infinity) + 1)));
+    const came = this.unsaid || rows.some((r6) => r6.recencyAt !== void 0 && r6.recencyAt > (this.started.get(r6.id) ?? Math.max(this.looked - 1, (r6.createdAt ?? -Infinity) + 1)));
     return {
       came,
       note: () => {
         this.started = new Map(rows.flatMap((r6) => r6.recencyAt === void 0 ? [] : [[r6.id, r6.recencyAt]]));
         this.looked = at;
+        this.unsaid = false;
       }
     };
   }
   /** The turn that the waker started on `id` is over at `now`, and said to be: the next look does not find it. */
   over(id3, now) {
     this.started.set(id3, Math.floor(now / 1e3));
+    this.unsaid = false;
+  }
+  /** A turn that the waker started is over, and that could not be written down: the next look finds it. */
+  missed() {
+    this.unsaid = true;
   }
 };
 var BACKING_OFF = "Codex refused the last wake: waiting before the next try";
@@ -155816,8 +155826,9 @@ async function wakeOn(c5, o3) {
     if (how === COMPLETED) await markIdle(files, o3.now(), o3.fsEnv).catch(ignore4);
     await staying;
     if (how === COMPLETED) {
-      const written2 = staying === void 0 || await openPoll(files, POLL, o3.now(), o3.fsEnv, true).then(() => true, () => false);
-      if (written2) o3.turns.over(thread, o3.now());
+      const noted = () => o3.turns.over(thread, o3.now());
+      if (staying === void 0) noted();
+      else await openPoll(files, POLL, o3.now(), o3.fsEnv, true).then(noted, () => o3.turns.missed());
     }
     return { woke: `woke thread ${thread} (${waiting3.messages} messages, ${waiting3.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error64) {
