@@ -109966,27 +109966,32 @@ var MeshSession = class _MeshSession extends EventEmitter {
     state2 = { ...state2, name: sessionName2(state2.name, o3.kind), ...o3.cwd === void 0 ? {} : { cwd: o3.cwd } };
     const files = new SessionFiles(o3.mesh, state2.sid, o3.env);
     await files.claim();
-    await files.markHandover(o3.handover === true);
-    await ensureDir(files.heldDir);
-    await ensureDir(files.dismissDir);
-    await files.save(state2);
-    const ended3 = await openPoll(files, o3.poll, now(), o3.env, o3.turnEnded);
-    if (o3.poll !== void 0) o3.polled?.();
-    if (o3.sessionKey !== void 0) await keys.remember(o3.sessionKey, state2.sid, state2.resume);
-    const session = new _MeshSession(o3, files, state2);
-    session.takenOver = claimed !== void 0;
-    session.checking = await pollFile(files);
-    session.oldMark = (await readText(files.presencePath).catch(ignore))?.trim();
-    session.turnEnded = ended3;
-    session.made = made;
-    session.projectTaken = project?.state !== void 0 && project.renamedFrom === void 0;
-    session.resumedFrom = project?.renamedFrom;
-    session.stranded = project?.stranded ?? [];
-    await session.load();
-    await session.migrateReplay();
-    await session.settleDelivered();
-    await session.restorePauses();
-    return session;
+    try {
+      await files.markHandover(o3.handover === true);
+      await ensureDir(files.heldDir);
+      await ensureDir(files.dismissDir);
+      await files.save(state2);
+      const ended3 = await openPoll(files, o3.poll, now(), o3.env, o3.turnEnded);
+      if (o3.poll !== void 0) o3.polled?.();
+      if (o3.sessionKey !== void 0) await keys.remember(o3.sessionKey, state2.sid, state2.resume);
+      const session = new _MeshSession(o3, files, state2);
+      session.takenOver = claimed !== void 0;
+      session.checking = await pollFile(files);
+      session.oldMark = (await readText(files.presencePath).catch(ignore))?.trim();
+      session.turnEnded = ended3;
+      session.made = made;
+      session.projectTaken = project?.state !== void 0 && project.renamedFrom === void 0;
+      session.resumedFrom = project?.renamedFrom;
+      session.stranded = project?.stranded ?? [];
+      await session.load();
+      await session.migrateReplay();
+      await session.settleDelivered();
+      await session.restorePauses();
+      return session;
+    } catch (e6) {
+      await files.release().catch(ignore);
+      throw e6;
+    }
   }
   /**
    * Same-project takeover (design.md, state on disk): an earlier session on this device that asked
@@ -155808,8 +155813,8 @@ async function wakeOn(c5, o3) {
     if (how === COMPLETED) await markIdle(files, o3.now(), o3.fsEnv).catch(ignore4);
     await staying;
     if (how === COMPLETED) {
-      if (staying !== void 0) await openPoll(files, POLL, o3.now(), o3.fsEnv, true).catch(ignore4);
-      o3.turns.over(thread, o3.now());
+      const written2 = staying === void 0 || await openPoll(files, POLL, o3.now(), o3.fsEnv, true).then(() => true, () => false);
+      if (written2) o3.turns.over(thread, o3.now());
     }
     return { woke: `woke thread ${thread} (${waiting3.messages} messages, ${waiting3.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error64) {
