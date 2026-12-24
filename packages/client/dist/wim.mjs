@@ -109738,6 +109738,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   inTurn = false;
   /** The presence file as it was while something checked in: no news once nothing does, until it changes. */
   oldMark;
+  /** The turn's end said on this connection (tellEnd), by when it was first seen: said once on it. */
+  toldEnd;
   /** Settles once the relay heard of a turn's end, or did not (tellEnd). */
   telling = Promise.resolve();
   /** This session's own card as the relay stores it, read back after `ready` (keptCard). */
@@ -110413,6 +110415,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.sizeLink = ready.features?.includes("blobSize") === true ? link3 : void 0;
     this.flushReads(link3);
     this.sentPresence = void 0;
+    this.toldEnd = void 0;
     this.reportCheck(link3);
     this.cardsIn = new Promise((resolve8) => this.gotCards = resolve8);
     this.allCardsIn = new Promise((resolve8) => this.gotAllCards = resolve8);
@@ -111661,17 +111664,18 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /**
    * Tells the relay that the turn is over. The check-in file keeps saying so until the relay
    * answered something sent after it: a connection that died meanwhile leaves it to the next one.
+   * On this one it is said once, however late that answer is, and a later turn's end is news at once.
    */
   tellEnd(link3, end3) {
     link3.send({ t: "presence", status: "idle" });
     this.inTurn = false;
     this.sentPresence = "ended";
+    this.toldEnd = end3;
     this.telling = caughtUp(link3).then((heard) => heard ? this.endHeard(end3) : void 0).catch(ignore);
   }
   async endHeard(end3) {
     this.turnEnded = void 0;
     await endHeard(this.files, end3, this.o.env);
-    this.sentPresence = void 0;
   }
   async readPresence() {
     if (this.o.poll !== void 0) return;
@@ -111702,7 +111706,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (poll.busy === true) {
       this.sayStatus("busy", "busy");
       this.inTurn = this.sentPresence === "busy";
-    } else if (this.checking.ended !== void 0 && this.sentPresence !== "ended" && !this.stopped && this.link?.isOpen === true) this.tellEnd(this.link, this.checking.ended);
+    } else if (this.checking.ended !== void 0 && this.checking.ended !== this.toldEnd && !this.stopped && this.link?.isOpen === true) this.tellEnd(this.link, this.checking.ended);
   }
   /** What the presence file says, when that is news. */
   sayMark(read) {
