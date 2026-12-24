@@ -126,7 +126,15 @@ describe("a session with a file that cannot be written", () => {
     // Nor when its last state could not be saved as it stopped.
     await fs.rm(files.statePath);
     await fs.mkdir(join(files.statePath, "x"), { recursive: true });
-    await expect(again.stop()).rejects.toThrow();
+    // What is thrown is that, also when giving the lock back fails after it.
+    const release = again.files.release.bind(again.files);
+    vi.spyOn(again.files, "release").mockImplementationOnce(async () => {
+      await release();
+      throw new Error("not released");
+    });
+    const thrown: unknown = await again.stop().catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).not.toBe("not released");
     expect(await files.holds()).toBe(false);
   });
 });

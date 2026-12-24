@@ -1166,6 +1166,14 @@ describe("checking in for the peers' list", () => {
     const unsaid = sec();
     expect(await look([a(unsaid)])).toBe(true);
     expect(await look([a(unsaid)])).toBe(false);
+
+    // The same with a Codex that does not say when a turn started: the waker saw this one end itself.
+    await item(w);
+    expect(await look([a()])).toBe(false);
+    await fs.rm(w.files.pollPath, { recursive: true });
+    await fs.rm(join(w.root, KILL_FILE));
+    expect(await look([a()])).toBe(true);
+    expect(await look([a()])).toBe(false);
   });
 
   it("checks in no more once it stops, also with a turn running", async () => {

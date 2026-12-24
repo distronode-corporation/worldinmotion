@@ -1343,10 +1343,12 @@ export class MeshSession extends EventEmitter {
       await this.savePauses();
       if (ended) this.state = { ...this.state, ended: true };
       await this.persist();
-    } finally {
-      // Also when a file could not be written: a stopped session is not stopped again.
-      await this.files.release();
+    } catch (e) {
+      // Also when a file could not be written, which is what is said: a stopped session is not stopped again.
+      await this.files.release().catch(ignore);
+      throw e;
     }
+    await this.files.release();
   }
 
   /**

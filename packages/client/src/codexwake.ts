@@ -396,6 +396,8 @@ export class Turns {
   private started = new Map<string, number>();
   /** When the last check looked, in seconds; none before the first. */
   private looked = Infinity;
+  /** An end the waker saw itself that is not written down yet, also with a Codex that does not say when a turn started. */
+  private unsaid = false;
 
   /**
    * Whether a turn started since the last check. A thread that was not loaded then counts by the
@@ -404,12 +406,13 @@ export class Turns {
    */
   look(rows: readonly ThreadRow[], now: number): { came: boolean; note: () => void } {
     const at = Math.floor(now / 1000);
-    const came = rows.some((r) => r.recencyAt !== undefined && r.recencyAt > (this.started.get(r.id) ?? Math.max(this.looked - 1, (r.createdAt ?? -Infinity) + 1)));
+    const came = this.unsaid || rows.some((r) => r.recencyAt !== undefined && r.recencyAt > (this.started.get(r.id) ?? Math.max(this.looked - 1, (r.createdAt ?? -Infinity) + 1)));
     return {
       came,
       note: () => {
         this.started = new Map(rows.flatMap((r) => (r.recencyAt === undefined ? [] : [[r.id, r.recencyAt]])));
         this.looked = at;
+        this.unsaid = false;
       },
     };
   }
@@ -417,6 +420,12 @@ export class Turns {
   /** The turn that the waker started on `id` is over at `now`, and said to be: the next look does not find it. */
   over(id: string, now: number): void {
     this.started.set(id, Math.floor(now / 1000));
+    this.unsaid = false;
+  }
+
+  /** A turn that the waker started is over, and that could not be written down: the next look finds it. */
+  missed(): void {
+    this.unsaid = true;
   }
 }
 
@@ -622,9 +631,9 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     // and the relay hears so. After any other outcome the file keeps saying busy, for as long as
     // that counts: the next check that reaches the app-server says whether the turn still runs.
     if (how === COMPLETED) {
-      const written = staying === undefined || (await openPoll(files, POLL, o.now(), o.fsEnv, true).then(() => true, () => false));
-      // An end that could not be written down stays to be found by the next check.
-      if (written) o.turns.over(thread, o.now());
+      const noted = (): void => o.turns.over(thread, o.now());
+      if (staying === undefined) noted();
+      else await openPoll(files, POLL, o.now(), o.fsEnv, true).then(noted, () => o.turns.missed());
     }
     return { woke: `woke thread ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error) {
