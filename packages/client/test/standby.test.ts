@@ -102,6 +102,30 @@ describe("what a viewer makes of a check interval", () => {
   });
 });
 
+describe("a session that could not be opened", () => {
+  it("is not left held by this process, whichever file could not be written", async () => {
+    const { relay, mesh, two } = await world();
+    const o = (extra: Partial<SessionOptions> = {}): SessionOptions => sessionOpts(two, mesh, relay, { name: "codex-panel", kind: "cli", sessionKey: "cli:codex-panel", poll: { every: EVERY }, ...extra });
+    const s = await MeshSession.open(o());
+    const { files } = s;
+    await s.stop();
+    for (const path of [files.pollPath, files.heldDir]) {
+      await fs.rm(path, { recursive: true, force: true });
+      // The check-in file cannot replace a directory, nor the directory a file.
+      if (path === files.pollPath) await fs.mkdir(join(path, "x"), { recursive: true });
+      else await fs.writeFile(path, "");
+      let polled = 0;
+      await expect(MeshSession.open(o({ polled: () => void polled++ }))).rejects.toThrow();
+      expect(polled).toBe(0);
+      expect(await files.holds()).toBe(false);
+      await fs.rm(path, { recursive: true });
+    }
+    const again = await MeshSession.open(o());
+    expect(again.files.sid).toBe(files.sid);
+    await again.stop();
+  });
+});
+
 describe("the check-in file", () => {
   async function files(): Promise<SessionFiles> {
     const f = new SessionFiles(new MeshFiles(await scratch("poll"), FS), ulid(), FS);

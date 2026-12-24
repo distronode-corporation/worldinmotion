@@ -622,8 +622,9 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     // and the relay hears so. After any other outcome the file keeps saying busy, for as long as
     // that counts: the next check that reaches the app-server says whether the turn still runs.
     if (how === COMPLETED) {
-      if (staying !== undefined) await openPoll(files, POLL, o.now(), o.fsEnv, true).catch(ignore);
-      o.turns.over(thread, o.now());
+      const written = staying === undefined || (await openPoll(files, POLL, o.now(), o.fsEnv, true).then(() => true, () => false));
+      // An end that could not be written down stays to be found by the next check.
+      if (written) o.turns.over(thread, o.now());
     }
     return { woke: `woke thread ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error) {

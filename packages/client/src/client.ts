@@ -919,31 +919,37 @@ export class MeshSession extends EventEmitter {
     const files = new SessionFiles(o.mesh, state.sid, o.env);
     // A new session's directory is new, so this claim cannot find another holder.
     await files.claim();
-    // Whether this holder takes handed-over sends, so a one-off command neither hands a send to
-    // a session that does not take them nor mistakes that session for a watch.
-    await files.markHandover(o.handover === true);
-    // The plugin's pane writes its marks here, so both exist from the start.
-    await ensureDir(files.heldDir);
-    await ensureDir(files.dismissDir);
-    await files.save(state);
-    const ended = await openPoll(files, o.poll, now(), o.env, o.turnEnded);
-    if (o.poll !== undefined) o.polled?.();
-    if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
-    const session = new MeshSession(o, files, state);
-    session.takenOver = claimed !== undefined;
-    session.checking = await pollFile(files);
-    session.oldMark = (await readText(files.presencePath).catch(ignore))?.trim();
-    session.turnEnded = ended;
-    session.made = made;
-    // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
-    session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
-    session.resumedFrom = project?.renamedFrom;
-    session.stranded = project?.stranded ?? [];
-    await session.load();
-    await session.migrateReplay();
-    await session.settleDelivered();
-    await session.restorePauses();
-    return session;
+    try {
+      // Whether this holder takes handed-over sends, so a one-off command neither hands a send to
+      // a session that does not take them nor mistakes that session for a watch.
+      await files.markHandover(o.handover === true);
+      // The plugin's pane writes its marks here, so both exist from the start.
+      await ensureDir(files.heldDir);
+      await ensureDir(files.dismissDir);
+      await files.save(state);
+      const ended = await openPoll(files, o.poll, now(), o.env, o.turnEnded);
+      if (o.poll !== undefined) o.polled?.();
+      if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
+      const session = new MeshSession(o, files, state);
+      session.takenOver = claimed !== undefined;
+      session.checking = await pollFile(files);
+      session.oldMark = (await readText(files.presencePath).catch(ignore))?.trim();
+      session.turnEnded = ended;
+      session.made = made;
+      // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
+      session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
+      session.resumedFrom = project?.renamedFrom;
+      session.stranded = project?.stranded ?? [];
+      await session.load();
+      await session.migrateReplay();
+      await session.settleDelivered();
+      await session.restorePauses();
+      return session;
+    } catch (e) {
+      // Nobody gets this session to stop it, and a process that lives on (the waker) would keep it busy.
+      await files.release().catch(ignore);
+      throw e;
+    }
   }
 
   /**

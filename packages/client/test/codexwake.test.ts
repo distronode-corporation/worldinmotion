@@ -1148,6 +1148,24 @@ describe("checking in for the peers' list", () => {
     expect((await files(w))!["busy"]).toBeUndefined();
     await fs.rm(join(w.root, KILL_FILE));
     expect(await look([a(before + 16)])).toBe(true);
+
+    // One that was seen to end, with a file that never said it ran and could not be written: found by the next check.
+    await item(w);
+    f.handlers.set("turn/start", async (_p, conn) => {
+      await fs.writeFile(join(w.root, KILL_FILE), "");
+      await fs.rm(w.files.pollPath, { force: true });
+      await fs.mkdir(join(w.files.pollPath, "x"), { recursive: true });
+      setTimeout(() => conn.send({ method: "turn/completed", params: { threadId: "a", turn: { id: "t2" } } }), 5);
+      return { turn: { id: "t2" } };
+    });
+    const calls = f.methods().length;
+    expect(await look([a(before + 16)])).toBe(false);
+    expect(f.methods().slice(calls)).toContain("turn/start");
+    await fs.rm(w.files.pollPath, { recursive: true });
+    await fs.rm(join(w.root, KILL_FILE));
+    const unsaid = sec();
+    expect(await look([a(unsaid)])).toBe(true);
+    expect(await look([a(unsaid)])).toBe(false);
   });
 
   it("checks in no more once it stops, also with a turn running", async () => {
