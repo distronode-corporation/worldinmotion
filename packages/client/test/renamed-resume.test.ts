@@ -116,6 +116,71 @@ describe("a reloaded panel takes back the session it renamed", () => {
     expect(notice.rendered).toContain(resumedLine("agy-qa@one", "proj", { unread: 1, held: 0, leases: 0 }));
   });
 
+  it("an Antigravity session that opens first after a reload, with the default name's own session offline too", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const work = await scratch("proj");
+    // A window reload stops every panel of the folder, the one that holds the default name too.
+    const agy = await renamedAway(devices[0]!, mesh, relay, "antigravity", work, "agy-qa");
+    const tab = await openSession(devices[0]!, mesh, relay, { name: "proj", kind: "claude-code", cwd: work });
+    await tab.stop();
+    const peer = await live(devices[1]!, mesh, relay, { name: "peer" });
+    await until(async () => (await peer.listPeers()).filter((p) => ["agy-qa@one", "proj@one"].includes(p.address) && p.status === "offline").length === 2);
+    await peer.send("agy-qa@one", "for the qa panel");
+    await peer.send("proj@one", "for the tab");
+
+    const back = await live(devices[0]!, mesh, relay, { name: "proj", kind: "antigravity", cwd: work });
+    expect(back.sid).toBe(agy.sid);
+    expect(back.address).toBe("agy-qa@one");
+    await spooled(back, (i) => i.rendered.includes("for the qa panel"));
+    // The tab comes back later, in its own process, to its own address and mail.
+    const tabBack = await live(devices[0]!, mesh, relay, { name: "proj", kind: "claude-code", cwd: work, env: { ...FS, pid: LIVE_PID } });
+    expect(tabBack.sid).toBe(tab.sid);
+    expect(tabBack.address).toBe("proj@one");
+    await spooled(tabBack, (i) => i.rendered.includes("for the tab"));
+    expect((await back.spool.unread()).some((i) => i.rendered.includes("for the tab"))).toBe(false);
+    expect((await tabBack.spool.unread()).some((i) => i.rendered.includes("for the qa panel"))).toBe(false);
+  });
+
+  it("a session never renamed, at the address it had, with the default name's own session offline too", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const work = await scratch("proj");
+    const tab = await openSession(devices[0]!, mesh, relay, { name: "proj", kind: "claude-code", cwd: work, env: { ...FS, pid: LIVE_PID } });
+    const old = await openSession(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work });
+    expect(old.address).toBe("proj-2@one");
+    await old.stop();
+    await tab.stop();
+    const peer = await live(devices[1]!, mesh, relay, { name: "peer" });
+    await until(async () => (await peer.listPeers()).filter((p) => p.status === "offline").length === 2);
+    await peer.send("proj-2@one", "for the panel");
+    await peer.send("proj@one", "for the tab");
+
+    const back = await live(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work });
+    expect(back.sid).toBe(old.sid);
+    expect(back.address).toBe("proj-2@one");
+    await spooled(back, (i) => i.rendered.includes("for the panel"));
+    expect((await back.spool.unread()).some((i) => i.rendered.includes("for the tab"))).toBe(false);
+    expect(await locked(tab)).toBe(false);
+  });
+
+  it("a new address when only another kind has an offline session there", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const work = await scratch("proj");
+    const tab = await openSession(devices[0]!, mesh, relay, { name: "proj", kind: "claude-code", cwd: work });
+    await tab.stop();
+    const peer = await live(devices[1]!, mesh, relay, { name: "peer" });
+    await until(async () => (await peer.listPeers()).some((p) => p.address === "proj@one" && p.status === "offline"));
+    await peer.send("proj@one", "for the tab");
+
+    const fresh = await live(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work });
+    expect(fresh.sid).not.toBe(tab.sid);
+    expect(fresh.address).toBe("proj-2@one");
+    await spooled(fresh, (i) => i.kind === "notice" && i.rendered.includes("not proj@one"));
+    expect((await fresh.spool.unread()).some((i) => i.rendered.includes("for the tab"))).toBe(false);
+  });
+
   it("takes none of two that match, gives their locks back, and names both with their unread messages", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
