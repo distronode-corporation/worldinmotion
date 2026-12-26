@@ -239,14 +239,13 @@ var require_permessage_deflate = __commonJS({
     var zlib3 = __require("zlib");
     var bufferUtil = require_buffer_util();
     var Limiter = require_limiter();
-    var { kStatusCode } = require_constants();
+    var { kStatusCode, NOOP } = require_constants();
     var FastBuffer = Buffer[Symbol.species];
     var TRAILER = Buffer.from([0, 0, 255, 255]);
     var kPerMessageDeflate = /* @__PURE__ */ Symbol("permessage-deflate");
     var kTotalLength = /* @__PURE__ */ Symbol("total-length");
     var kCallback = /* @__PURE__ */ Symbol("callback");
     var kBuffers = /* @__PURE__ */ Symbol("buffers");
-    var kError = /* @__PURE__ */ Symbol("error");
     var windowBitsRegex = /^(?:[89]|1[0-5])$/;
     var zlibLimiter;
     var PerMessageDeflate4 = class {
@@ -394,9 +393,19 @@ var require_permessage_deflate = __commonJS({
        * @private
        */
       acceptAsClient(response) {
+        if (response.length > 1) {
+          throw new Error("Multiple extension negotiation responses");
+        }
         const params = response[0];
-        if (this._options.clientNoContextTakeover === false && params.client_no_context_takeover) {
+        if (!params.client_no_context_takeover) {
+          if (this._options.clientNoContextTakeover) {
+            params.client_no_context_takeover = true;
+          }
+        } else if (this._options.clientNoContextTakeover === false) {
           throw new Error('Unexpected parameter "client_no_context_takeover"');
+        }
+        if (this._options.serverNoContextTakeover && !params.server_no_context_takeover) {
+          throw new Error('Missing parameter "server_no_context_takeover"');
         }
         if (!params.client_max_window_bits) {
           if (typeof this._options.clientMaxWindowBits === "number") {
@@ -406,6 +415,9 @@ var require_permessage_deflate = __commonJS({
           throw new Error(
             'Unexpected or invalid parameter "client_max_window_bits"'
           );
+        }
+        if (typeof this._options.serverMaxWindowBits === "number" && (!params.server_max_window_bits || params.server_max_window_bits > this._options.serverMaxWindowBits)) {
+          throw new Error('Missing or invalid parameter "server_max_window_bits"');
         }
         return params;
       }
@@ -517,11 +529,7 @@ var require_permessage_deflate = __commonJS({
         this._inflate.write(data);
         if (fin) this._inflate.write(TRAILER);
         this._inflate.flush(() => {
-          const err = this._inflate[kError];
-          if (err) {
-            this._inflate.close();
-            this._inflate = null;
-            callback(err);
+          if (!this._inflate) {
             return;
           }
           const concat3 = fin ? bufferUtil.concat : bufferUtil.concatSlow;
@@ -594,18 +602,18 @@ var require_permessage_deflate = __commonJS({
         this[kBuffers].push(chunk);
         return;
       }
-      this[kError] = new RangeError("Max payload size exceeded");
-      this[kError].code = "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH";
-      this[kError][kStatusCode] = 1009;
       this.removeListener("data", inflateOnData);
-      this.reset();
+      this.removeListener("error", inflateOnError);
+      this.on("error", NOOP);
+      this.close();
+      this[kPerMessageDeflate]._inflate = null;
+      const err = new RangeError("Max payload size exceeded");
+      err.code = "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH";
+      err[kStatusCode] = 1009;
+      this[kCallback](err);
     }
     function inflateOnError(err) {
       this[kPerMessageDeflate]._inflate = null;
-      if (this[kError]) {
-        this[kCallback](this[kError]);
-        return;
-      }
       err[kStatusCode] = 1007;
       this[kCallback](err);
     }
@@ -869,6 +877,7 @@ var require_receiver = __commonJS({
         this[kWebSocket] = void 0;
         this._bufferedBytes = 0;
         this._buffers = [];
+        this._headIndex = 0;
         this._compressed = false;
         this._payloadLength = 0;
         this._mask = void 0;
@@ -922,28 +931,28 @@ var require_receiver = __commonJS({
        */
       consume(n3) {
         this._bufferedBytes -= n3;
-        if (n3 === this._buffers[0].length) {
-          const buf2 = this._buffers.shift();
-          if (!this._fin && !this._compressed && this._state === GET_DATA && buf2.length !== buf2.buffer.byteLength) {
+        const head = this._buffers[this._headIndex];
+        if (n3 === head.length) {
+          this._headIndex++;
+          if (!this._fin && !this._compressed && this._state === GET_DATA && head.length !== head.buffer.byteLength) {
             const dst2 = Buffer.allocUnsafeSlow(n3);
-            dst2.set(buf2);
+            dst2.set(head);
             return dst2;
           }
-          return buf2;
+          return head;
         }
-        if (n3 < this._buffers[0].length) {
-          const buf2 = this._buffers[0];
-          this._buffers[0] = new FastBuffer(
-            buf2.buffer,
-            buf2.byteOffset + n3,
-            buf2.length - n3
+        if (n3 < head.length) {
+          this._buffers[this._headIndex] = new FastBuffer(
+            head.buffer,
+            head.byteOffset + n3,
+            head.length - n3
           );
           if (!this._fin && !this._compressed && this._state === GET_DATA) {
             const dst2 = Buffer.allocUnsafeSlow(n3);
-            dst2.set(new Uint8Array(buf2.buffer, buf2.byteOffset, n3));
+            dst2.set(new Uint8Array(head.buffer, head.byteOffset, n3));
             return dst2;
           }
-          return new FastBuffer(buf2.buffer, buf2.byteOffset, n3);
+          return new FastBuffer(head.buffer, head.byteOffset, n3);
         }
         let dst;
         if (!this._fin && !this._compressed && this._state === GET_DATA) {
@@ -952,13 +961,14 @@ var require_receiver = __commonJS({
           dst = Buffer.allocUnsafe(n3);
         }
         do {
-          const buf2 = this._buffers[0];
+          const buf2 = this._buffers[this._headIndex];
           const offset = dst.length - n3;
           if (n3 >= buf2.length) {
-            dst.set(this._buffers.shift(), offset);
+            dst.set(buf2, offset);
+            this._headIndex++;
           } else {
             dst.set(new Uint8Array(buf2.buffer, buf2.byteOffset, n3), offset);
-            this._buffers[0] = new FastBuffer(
+            this._buffers[this._headIndex] = new FastBuffer(
               buf2.buffer,
               buf2.byteOffset + n3,
               buf2.length - n3
@@ -967,6 +977,16 @@ var require_receiver = __commonJS({
           n3 -= buf2.length;
         } while (n3 > 0);
         return dst;
+      }
+      /**
+       * Flushes already consumed buffers.
+       *
+       * @private
+       */
+      flushConsumedBuffers() {
+        if (this._headIndex === 0) return;
+        this._buffers.splice(0, this._headIndex);
+        this._headIndex = 0;
       }
       /**
        * Starts the parsing loop.
@@ -995,10 +1015,12 @@ var require_receiver = __commonJS({
               break;
             case INFLATING:
             case DEFER_EVENT:
+              this.flushConsumedBuffers();
               this._loop = false;
               return;
           }
         } while (this._loop);
+        this.flushConsumedBuffers();
         if (!this._errored) cb();
       }
       /**
@@ -1012,10 +1034,10 @@ var require_receiver = __commonJS({
           this._loop = false;
           return;
         }
-        let buf2 = this._buffers[0];
+        let buf2 = this._buffers[this._headIndex];
         if (buf2.length > 2) {
           this._bufferedBytes -= 2;
-          this._buffers[0] = new FastBuffer(
+          this._buffers[this._headIndex] = new FastBuffer(
             buf2.buffer,
             buf2.byteOffset + 2,
             buf2.length - 2
@@ -3018,7 +3040,16 @@ var require_websocket = __commonJS({
         req = websocket._req = null;
         emitErrorAndClose(websocket, err);
       });
+      req.on("information", (info2) => {
+        if (req[kAborted]) return;
+        abortHandshake(
+          websocket,
+          req,
+          `Unexpected server response: ${info2.statusCode}`
+        );
+      });
       req.on("response", (res) => {
+        if (req[kAborted]) return;
         const location = res.headers.location;
         const statusCode = res.statusCode;
         if (location && opts.followRedirects && statusCode >= 300 && statusCode < 400) {
@@ -3045,6 +3076,7 @@ var require_websocket = __commonJS({
         }
       });
       req.on("upgrade", (res, socket, head) => {
+        if (req[kAborted]) return;
         websocket.emit("upgrade", res);
         if (websocket.readyState !== WebSocket5.CONNECTING) return;
         req = websocket._req = null;
@@ -3523,8 +3555,10 @@ var require_websocket_server = __commonJS({
           this._server = http3.createServer((req, res) => {
             const body2 = http3.STATUS_CODES[426];
             res.writeHead(426, {
+              Connection: "Upgrade",
               "Content-Length": body2.length,
-              "Content-Type": "text/plain"
+              "Content-Type": "text/plain",
+              Upgrade: "websocket"
             });
             res.end(body2);
           });
@@ -3645,7 +3679,9 @@ var require_websocket_server = __commonJS({
         const version2 = req.headers["sec-websocket-version"];
         if (req.method !== "GET") {
           const message4 = "Invalid HTTP method";
-          abortHandshakeOrEmitwsClientError(this, req, socket, 405, message4);
+          abortHandshakeOrEmitwsClientError(this, req, socket, 405, message4, {
+            Allow: "GET"
+          });
           return;
         }
         if (upgrade === void 0 || upgrade.toLowerCase() !== "websocket") {
@@ -68226,14 +68262,13 @@ var require_permessage_deflate3 = __commonJS({
     var zlib3 = __require("zlib");
     var bufferUtil = require_buffer_util3();
     var Limiter = require_limiter3();
-    var { kStatusCode } = require_constants3();
+    var { kStatusCode, NOOP } = require_constants3();
     var FastBuffer = Buffer[Symbol.species];
     var TRAILER = Buffer.from([0, 0, 255, 255]);
     var kPerMessageDeflate = /* @__PURE__ */ Symbol("permessage-deflate");
     var kTotalLength = /* @__PURE__ */ Symbol("total-length");
     var kCallback = /* @__PURE__ */ Symbol("callback");
     var kBuffers = /* @__PURE__ */ Symbol("buffers");
-    var kError = /* @__PURE__ */ Symbol("error");
     var windowBitsRegex = /^(?:[89]|1[0-5])$/;
     var zlibLimiter;
     var PerMessageDeflate4 = class {
@@ -68381,9 +68416,19 @@ var require_permessage_deflate3 = __commonJS({
        * @private
        */
       acceptAsClient(response) {
+        if (response.length > 1) {
+          throw new Error("Multiple extension negotiation responses");
+        }
         const params = response[0];
-        if (this._options.clientNoContextTakeover === false && params.client_no_context_takeover) {
+        if (!params.client_no_context_takeover) {
+          if (this._options.clientNoContextTakeover) {
+            params.client_no_context_takeover = true;
+          }
+        } else if (this._options.clientNoContextTakeover === false) {
           throw new Error('Unexpected parameter "client_no_context_takeover"');
+        }
+        if (this._options.serverNoContextTakeover && !params.server_no_context_takeover) {
+          throw new Error('Missing parameter "server_no_context_takeover"');
         }
         if (!params.client_max_window_bits) {
           if (typeof this._options.clientMaxWindowBits === "number") {
@@ -68393,6 +68438,9 @@ var require_permessage_deflate3 = __commonJS({
           throw new Error(
             'Unexpected or invalid parameter "client_max_window_bits"'
           );
+        }
+        if (typeof this._options.serverMaxWindowBits === "number" && (!params.server_max_window_bits || params.server_max_window_bits > this._options.serverMaxWindowBits)) {
+          throw new Error('Missing or invalid parameter "server_max_window_bits"');
         }
         return params;
       }
@@ -68504,11 +68552,7 @@ var require_permessage_deflate3 = __commonJS({
         this._inflate.write(data);
         if (fin) this._inflate.write(TRAILER);
         this._inflate.flush(() => {
-          const err = this._inflate[kError];
-          if (err) {
-            this._inflate.close();
-            this._inflate = null;
-            callback(err);
+          if (!this._inflate) {
             return;
           }
           const concat3 = fin ? bufferUtil.concat : bufferUtil.concatSlow;
@@ -68581,18 +68625,18 @@ var require_permessage_deflate3 = __commonJS({
         this[kBuffers].push(chunk);
         return;
       }
-      this[kError] = new RangeError("Max payload size exceeded");
-      this[kError].code = "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH";
-      this[kError][kStatusCode] = 1009;
       this.removeListener("data", inflateOnData);
-      this.reset();
+      this.removeListener("error", inflateOnError);
+      this.on("error", NOOP);
+      this.close();
+      this[kPerMessageDeflate]._inflate = null;
+      const err = new RangeError("Max payload size exceeded");
+      err.code = "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH";
+      err[kStatusCode] = 1009;
+      this[kCallback](err);
     }
     function inflateOnError(err) {
       this[kPerMessageDeflate]._inflate = null;
-      if (this[kError]) {
-        this[kCallback](this[kError]);
-        return;
-      }
       err[kStatusCode] = 1007;
       this[kCallback](err);
     }
@@ -68856,6 +68900,7 @@ var require_receiver3 = __commonJS({
         this[kWebSocket] = void 0;
         this._bufferedBytes = 0;
         this._buffers = [];
+        this._headIndex = 0;
         this._compressed = false;
         this._payloadLength = 0;
         this._mask = void 0;
@@ -68909,28 +68954,28 @@ var require_receiver3 = __commonJS({
        */
       consume(n3) {
         this._bufferedBytes -= n3;
-        if (n3 === this._buffers[0].length) {
-          const buf2 = this._buffers.shift();
-          if (!this._fin && !this._compressed && this._state === GET_DATA && buf2.length !== buf2.buffer.byteLength) {
+        const head = this._buffers[this._headIndex];
+        if (n3 === head.length) {
+          this._headIndex++;
+          if (!this._fin && !this._compressed && this._state === GET_DATA && head.length !== head.buffer.byteLength) {
             const dst2 = Buffer.allocUnsafeSlow(n3);
-            dst2.set(buf2);
+            dst2.set(head);
             return dst2;
           }
-          return buf2;
+          return head;
         }
-        if (n3 < this._buffers[0].length) {
-          const buf2 = this._buffers[0];
-          this._buffers[0] = new FastBuffer(
-            buf2.buffer,
-            buf2.byteOffset + n3,
-            buf2.length - n3
+        if (n3 < head.length) {
+          this._buffers[this._headIndex] = new FastBuffer(
+            head.buffer,
+            head.byteOffset + n3,
+            head.length - n3
           );
           if (!this._fin && !this._compressed && this._state === GET_DATA) {
             const dst2 = Buffer.allocUnsafeSlow(n3);
-            dst2.set(new Uint8Array(buf2.buffer, buf2.byteOffset, n3));
+            dst2.set(new Uint8Array(head.buffer, head.byteOffset, n3));
             return dst2;
           }
-          return new FastBuffer(buf2.buffer, buf2.byteOffset, n3);
+          return new FastBuffer(head.buffer, head.byteOffset, n3);
         }
         let dst;
         if (!this._fin && !this._compressed && this._state === GET_DATA) {
@@ -68939,13 +68984,14 @@ var require_receiver3 = __commonJS({
           dst = Buffer.allocUnsafe(n3);
         }
         do {
-          const buf2 = this._buffers[0];
+          const buf2 = this._buffers[this._headIndex];
           const offset = dst.length - n3;
           if (n3 >= buf2.length) {
-            dst.set(this._buffers.shift(), offset);
+            dst.set(buf2, offset);
+            this._headIndex++;
           } else {
             dst.set(new Uint8Array(buf2.buffer, buf2.byteOffset, n3), offset);
-            this._buffers[0] = new FastBuffer(
+            this._buffers[this._headIndex] = new FastBuffer(
               buf2.buffer,
               buf2.byteOffset + n3,
               buf2.length - n3
@@ -68954,6 +69000,16 @@ var require_receiver3 = __commonJS({
           n3 -= buf2.length;
         } while (n3 > 0);
         return dst;
+      }
+      /**
+       * Flushes already consumed buffers.
+       *
+       * @private
+       */
+      flushConsumedBuffers() {
+        if (this._headIndex === 0) return;
+        this._buffers.splice(0, this._headIndex);
+        this._headIndex = 0;
       }
       /**
        * Starts the parsing loop.
@@ -68982,10 +69038,12 @@ var require_receiver3 = __commonJS({
               break;
             case INFLATING:
             case DEFER_EVENT:
+              this.flushConsumedBuffers();
               this._loop = false;
               return;
           }
         } while (this._loop);
+        this.flushConsumedBuffers();
         if (!this._errored) cb();
       }
       /**
@@ -68999,10 +69057,10 @@ var require_receiver3 = __commonJS({
           this._loop = false;
           return;
         }
-        let buf2 = this._buffers[0];
+        let buf2 = this._buffers[this._headIndex];
         if (buf2.length > 2) {
           this._bufferedBytes -= 2;
-          this._buffers[0] = new FastBuffer(
+          this._buffers[this._headIndex] = new FastBuffer(
             buf2.buffer,
             buf2.byteOffset + 2,
             buf2.length - 2
@@ -71005,7 +71063,16 @@ var require_websocket3 = __commonJS({
         req = websocket._req = null;
         emitErrorAndClose(websocket, err);
       });
+      req.on("information", (info2) => {
+        if (req[kAborted]) return;
+        abortHandshake(
+          websocket,
+          req,
+          `Unexpected server response: ${info2.statusCode}`
+        );
+      });
       req.on("response", (res) => {
+        if (req[kAborted]) return;
         const location = res.headers.location;
         const statusCode = res.statusCode;
         if (location && opts.followRedirects && statusCode >= 300 && statusCode < 400) {
@@ -71032,6 +71099,7 @@ var require_websocket3 = __commonJS({
         }
       });
       req.on("upgrade", (res, socket, head) => {
+        if (req[kAborted]) return;
         websocket.emit("upgrade", res);
         if (websocket.readyState !== WebSocket5.CONNECTING) return;
         req = websocket._req = null;
@@ -71510,8 +71578,10 @@ var require_websocket_server3 = __commonJS({
           this._server = http3.createServer((req, res) => {
             const body2 = http3.STATUS_CODES[426];
             res.writeHead(426, {
+              Connection: "Upgrade",
               "Content-Length": body2.length,
-              "Content-Type": "text/plain"
+              "Content-Type": "text/plain",
+              Upgrade: "websocket"
             });
             res.end(body2);
           });
@@ -71632,7 +71702,9 @@ var require_websocket_server3 = __commonJS({
         const version2 = req.headers["sec-websocket-version"];
         if (req.method !== "GET") {
           const message4 = "Invalid HTTP method";
-          abortHandshakeOrEmitwsClientError(this, req, socket, 405, message4);
+          abortHandshakeOrEmitwsClientError(this, req, socket, 405, message4, {
+            Allow: "GET"
+          });
           return;
         }
         if (upgrade === void 0 || upgrade.toLowerCase() !== "websocket") {
@@ -99832,7 +99904,7 @@ function ciAtFresh(at, now) {
 // ../a2a/src/inbound.ts
 var MAX_REQUEST_BYTES = 1024 * 1024;
 var MAX_TASK_TEXT_BYTES = LIMITS.textBytes;
-var GATEWAY_VERSION = "2.2.0";
+var GATEWAY_VERSION = "2.3.0";
 var EARLY_RESULTS = 64;
 var WimMetadata = external_exports.looseObject({
   to: external_exports.string().optional(),
@@ -109738,6 +109810,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   inTurn = false;
   /** The presence file as it was while something checked in: no news once nothing does, until it changes. */
   oldMark;
+  /** The turn's end said on this connection (tellEnd), by when it was first seen: said once on it. */
+  toldEnd;
   /** Settles once the relay heard of a turn's end, or did not (tellEnd). */
   telling = Promise.resolve();
   /** This session's own card as the relay stores it, read back after `ready` (keptCard). */
@@ -110413,6 +110487,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.sizeLink = ready.features?.includes("blobSize") === true ? link3 : void 0;
     this.flushReads(link3);
     this.sentPresence = void 0;
+    this.toldEnd = void 0;
     this.reportCheck(link3);
     this.cardsIn = new Promise((resolve8) => this.gotCards = resolve8);
     this.allCardsIn = new Promise((resolve8) => this.gotAllCards = resolve8);
@@ -111661,17 +111736,18 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /**
    * Tells the relay that the turn is over. The check-in file keeps saying so until the relay
    * answered something sent after it: a connection that died meanwhile leaves it to the next one.
+   * On this one it is said once, however late that answer is, and a later turn's end is news at once.
    */
   tellEnd(link3, end3) {
     link3.send({ t: "presence", status: "idle" });
     this.inTurn = false;
     this.sentPresence = "ended";
+    this.toldEnd = end3;
     this.telling = caughtUp(link3).then((heard) => heard ? this.endHeard(end3) : void 0).catch(ignore);
   }
   async endHeard(end3) {
     this.turnEnded = void 0;
     await endHeard(this.files, end3, this.o.env);
-    this.sentPresence = void 0;
   }
   async readPresence() {
     if (this.o.poll !== void 0) return;
@@ -111702,7 +111778,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (poll.busy === true) {
       this.sayStatus("busy", "busy");
       this.inTurn = this.sentPresence === "busy";
-    } else if (this.checking.ended !== void 0 && this.sentPresence !== "ended" && !this.stopped && this.link?.isOpen === true) this.tellEnd(this.link, this.checking.ended);
+    } else if (this.checking.ended !== void 0 && this.checking.ended !== this.toldEnd && !this.stopped && this.link?.isOpen === true) this.tellEnd(this.link, this.checking.ended);
   }
   /** What the presence file says, when that is news. */
   sayMark(read) {
@@ -161878,7 +161954,7 @@ function sourceKey2(address, secret) {
   return b64u.encode(hmacSha256(secret, utf8(sourceBucket(address)))).slice(0, 22);
 }
 var UNIT = { "": 1, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3 };
-var RELAY_VERSION = "2.2.0";
+var RELAY_VERSION = "2.3.0";
 function relayInfo(s3) {
   return {
     v: 1,
@@ -163927,7 +164003,7 @@ async function selfTest(o3) {
 }
 
 // src/cli.ts
-var VERSION2 = "2.2.0";
+var VERSION2 = "2.3.0";
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
 var OPTIONAL_VALUE_FLAGS = /* @__PURE__ */ new Set(["wait"]);
 var VALUE_FLAGS = /* @__PURE__ */ new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex"]);

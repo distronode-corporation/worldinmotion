@@ -13,6 +13,8 @@ body line with a bracket.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-26
+
 ### Added
 
 - **`wim approvals`: answer Claude Code's permission prompts at another of your computers.** It is
@@ -56,6 +58,7 @@ body line with a bracket.
 - The relay and your mesh therefore learn when turns run in the Codex panel, the ones you start
   included, to within 15 seconds, while `wim codex panel-wake` runs. `share_cards: false` does not
   stop this; not running the waker does (PRIVACY.md).
+- ws is 8.23.4
 
 ### Fixed
 
@@ -69,6 +72,9 @@ body line with a bracket.
   resumes only a session of its own kind (`WIM_KIND`), renamed or not, and gets a new address when
   there is none. The same holds for an agent of another kind started with the same `WIM_NAME` in that
   folder: it gets a session of its own, `name-2` while the relay holds the name (#381).
+  Without a `WIM_SESSION_KEY`, changing `WIM_KIND` leaves the old session: wim resumes an offline
+  one of the new kind if that folder has one, and starts a new one if not. Reopen with the old
+  kind to reach the old one's messages.
 - `wim events --json` and `wim watch` end cleanly when the program reading their output goes away.
   They ended with an unhandled `EPIPE` error before, and `wim watch` marked the message it could not
   print as read. Output they cannot write for another reason, such as a full disk, is still an
@@ -2422,7 +2428,8 @@ The first pre-release. The wire format and the commands may still change before 
   MCP clients (`docs/peers.md`), the threat model (`SECURITY-MODEL.md`), and the hosted relay's
   terms (`docs/hosted-relay.md`).
 
-[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.3.0
 [2.2.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.2.0
 [2.1.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.1.0
 [2.0.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.0.0

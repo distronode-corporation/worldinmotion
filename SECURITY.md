@@ -28,7 +28,7 @@ backported.
 
 | Version | Supported |
 | --- | --- |
-| Latest 1.x release | Yes |
+| Latest 2.x release | Yes |
 | Anything older | No |
 
 ## Abuse of the hosted relay

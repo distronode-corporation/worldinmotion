@@ -137,7 +137,10 @@ async function byHand(e: Awaited<ReturnType<typeof estate>>) {
     return permitRequestSchema.parse({ mesh: e.mesh, id: h.p.id, asker: h.p.from.device, session: h.p.from.session, sid: h.p.from.sid, approver: e.three.device.id, ...call });
   };
   const sign = (r: PermitRequest, verdict: PermitDecision["verdict"] = "allow", keys = e.three.keys, over: Partial<PermitDecision> = {}) => signObject("permit", { ...permitDecisionBody(r, verdict, Date.now()), ...over }, keys.signSec) as PermitDecision;
-  const answer = (h: Heard, decision: PermitDecision, reply = h.p.id) => s.permit(h.from, { state: "answer", decision }, { reply_to: reply });
+  // Sent once the relay takes it. It refuses one (`full`, `limited`) while 10 of this device's messages wait
+  // for a session that is behind, or after 20 at once: such an answer never left, and no test may wait on it.
+  const answer = (h: Heard, decision: PermitDecision, reply = h.p.id): Promise<void> =>
+    until(async () => ["routed", "queued"].includes(await s.permit(h.from, { state: "answer", decision }, { reply_to: reply })), "the relay to take the answer");
   const closed = (h: Heard): boolean => heard.some((x) => x.p.permit.state === "closed" && x.p.reply_to === h.p.id);
   return { s, heard, asks, request, sign, answer, closed };
 }
@@ -719,13 +722,20 @@ describe("property 2: a yes fits only the exact call shown, once", () => {
       hand.sign({ ...r, expires: r.expires + 60_000 }),
       hand.sign(r, "allow", e.three.keys, { digest: old.digest }),
     ];
-    for (const d of bad) await hand.answer(h, d);
+    // One at a time: the asking session has heard each before the next is sent.
+    let heard = 0;
+    s.on("permit", () => void heard++);
+    for (const [i, d] of bad.entries()) {
+      await hand.answer(h, d);
+      await until(() => heard > i, "the wrong answer heard");
+    }
     // The right decision from the wrong device, or for another id, is not heard at all.
     await other.permit(h.from, { state: "answer", decision: good }, { reply_to: h.p.id });
     await other.permit(h.from, { state: "closed" }, { reply_to: h.p.id });
     await hand.answer(h, good, ulid());
     // The approver's own ask, or an ask that comes back, answers nothing either.
     await hand.s.permit(h.from, { state: "ask", tool: r.tool, input: r.input, cwd: r.cwd, expires: r.expires }, { id: ulid() });
+    await until(() => heard >= bad.length + 4, "those heard too");
     await sleep(200);
     expect(verdict).toBe("open");
     await hand.answer(h, good);
@@ -733,6 +743,7 @@ describe("property 2: a yes fits only the exact call shown, once", () => {
     expect(verdict).toBe("allow");
     // A second answer, even a no, finds nothing open and changes nothing.
     await hand.answer(h, hand.sign(r, "deny"));
+    await until(() => heard >= bad.length + 6, "the second answer heard");
     await sleep(100);
     expect(verdict).toBe("allow");
   });
