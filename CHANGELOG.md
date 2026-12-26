@@ -13,6 +13,8 @@ body line with a bracket.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-26
+
 ### Added
 
 - **`wim approvals`: answer Claude Code's permission prompts at another of your computers.** It is
@@ -2422,7 +2424,8 @@ The first pre-release. The wire format and the commands may still change before 
   MCP clients (`docs/peers.md`), the threat model (`SECURITY-MODEL.md`), and the hosted relay's
   terms (`docs/hosted-relay.md`).
 
-[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.3.0
 [2.2.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.2.0
 [2.1.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.1.0
 [2.0.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.0.0
