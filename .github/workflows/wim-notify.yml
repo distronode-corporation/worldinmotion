@@ -52,7 +52,7 @@ jobs:
     permissions:
       id-token: write # the notice is proven with this job's ID token; nothing else is granted
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: distronode-corporation/worldinmotion/packaging/github-action@136b5f69e7a9bd58cb31b004d3d161f0af6bf7dd # v2.0.0
