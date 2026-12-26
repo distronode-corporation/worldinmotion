@@ -58,6 +58,7 @@ body line with a bracket.
 - The relay and your mesh therefore learn when turns run in the Codex panel, the ones you start
   included, to within 15 seconds, while `wim codex panel-wake` runs. `share_cards: false` does not
   stop this; not running the waker does (PRIVACY.md).
+- ws is 8.23.4
 
 ### Fixed
 
