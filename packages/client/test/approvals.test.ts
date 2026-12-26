@@ -40,8 +40,8 @@ afterEach(async () => {
   for (const c of cleanup.splice(0).reverse()) await c();
 });
 
-/** What a scripted person does at one signer: `yes` to choices of device, `choices` to tool calls and `typed` as passphrases, in order. */
-type Person = { yes: boolean; confirmed: string[][]; shown: string[][]; choices: Array<PermitChoice | Promise<PermitChoice> | (() => PermitChoice)>; asked: string[][]; typed: Array<string | undefined | Promise<string | undefined>> };
+/** What a scripted person does at one signer: `yes` to choices of device, `choices` to tool calls and `typed` as passphrases, in order. A function runs when it is asked for. */
+type Person = { yes: boolean; confirmed: string[][]; shown: string[][]; choices: Array<PermitChoice | Promise<PermitChoice> | (() => PermitChoice)>; asked: string[][]; typed: Array<string | undefined | Promise<string | undefined> | (() => string | undefined | Promise<string | undefined>)> };
 type Machine = { d: TestDevice; device: Device; keys: DeviceKeys; signer: Signer; server: AgentServer; person: Person; log: LogEntry[]; ref: { root: string; env: TestDevice["home"]["env"]; signPub: Uint8Array } };
 
 async function machine(d: TestDevice): Promise<Machine> {
@@ -67,7 +67,14 @@ async function machine(d: TestDevice): Promise<Machine> {
         const next = person.choices.shift();
         return Promise.resolve(typeof next === "function" ? next() : next ?? new Promise<PermitChoice>((r) => gone?.addEventListener("abort", () => r("later"), { once: true })));
       },
-      passphrase: { ask: async (lines) => (person.asked.push(lines), person.typed.shift()), save: real.permits!.passphrase!.save },
+      passphrase: {
+        ask: async (lines) => {
+          person.asked.push(lines);
+          const next = person.typed.shift();
+          return typeof next === "function" ? next() : next;
+        },
+        save: real.permits!.passphrase!.save,
+      },
     },
   };
   const log: LogEntry[] = [];
@@ -1340,22 +1347,34 @@ describe("Approve once with the passphrase (wim approvals passphrase)", () => {
     const e = await estate();
     await on(e);
     const p = e.three.person;
-    const late = async (then: () => unknown): Promise<string> => (await sleep(20), await then(), PASS);
+    // Each event happens once the passphrase is asked for, however long the signer takes to get there.
     const gone = new AbortController();
     p.choices.push("allow", "allow", "allow");
-    p.typed.push(late(() => gone.abort()));
+    p.typed.push(() => (gone.abort(), PASS));
     expect(await put(e, req(e), gone.signal)).toBe("refused: the request was closed before you answered: nothing was signed");
-    p.typed.push(sleep(150).then(() => undefined));
-    expect(await put(e, req(e, { expires: Date.now() + 100 }))).toEqual({ verdict: "later" });
-    p.typed.push(sleep(150).then(() => PASS));
-    expect(await put(e, req(e, { expires: Date.now() + 100 }))).toBe("refused: the request expired: nothing was signed");
+    expect(p.asked).toHaveLength(1);
+    // The signer's clock moves only here, so a request expires while it is asked and never before.
+    const o = options(e.three);
+    let now = Date.now();
+    o.now = () => now;
+    p.typed.push(() => ((now += 100), undefined));
+    expect(await put(e, req(e, { expires: now + 100 }))).toEqual({ verdict: "later" });
+    expect(p.asked).toHaveLength(2);
+    p.typed.push(() => ((now += 100), PASS));
+    expect(await put(e, req(e, { expires: now + 100 }))).toBe("refused: the request expired: nothing was signed");
+    expect(p.asked).toHaveLength(3);
+    o.now = Date.now;
     p.choices.push("allow");
-    p.typed.push(late(() => e.wim(e.three, "approvals", "remove", "one")));
+    let removed = "";
+    p.typed.push(async () => ((removed = await e.wim(e.three, "approvals", "remove", "one")), PASS));
     expect(await put(e)).toMatch(/^refused: you have not accepted tool calls from that device here/);
+    expect(removed).toMatch(/^0\n/);
+    expect(p.asked).toHaveLength(4);
     expect(await e.wim(e.three, "approvals", "accept", "one")).toMatch(/^0\n/);
     p.choices.push("allow");
-    p.typed.push(late(() => e.three.signer.lock()));
+    p.typed.push(() => (e.three.signer.lock(), PASS));
     expect(await put(e)).toBe("locked: the signer was locked before it signed: nothing was decided");
+    expect(p.asked).toHaveLength(5);
   });
 
   it("turning it off takes the passphrase: a click, a wrong or empty one, or a program change nothing", async () => {
