@@ -538,8 +538,12 @@ describe("a session that checks in, seen from another device", () => {
       const h = await held();
       const heard = h.s as unknown as { endHeard(end: number): Promise<void> };
       const inner = heard.endHeard.bind(h.s);
+      let armed!: () => void;
+      const again = new Promise<void>((resolve) => (armed = resolve));
       heard.endHeard = async (end) => {
         heard.endHeard = inner;
+        // Told before the viewer has armed again, the second end would fire nothing.
+        await again;
         h.skip(1000);
         await h.waker({ every: EVERY, busy: true });
         await h.waker({ every: EVERY });
@@ -549,6 +553,9 @@ describe("a session that checks in, seen from another device", () => {
       await h.passes(1);
       await until(() => h.told.length === 1, 3000, "the first notice");
       await h.v.notifyWhenIdle([PANEL]);
+      // Answered after the arm, on the same connection: the relay has it.
+      await h.v.listPeers();
+      armed();
       await h.passes();
       await until(() => h.told.length === 2, 3000, "the second notice");
     });
