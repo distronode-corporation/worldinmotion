@@ -72,8 +72,9 @@ body line with a bracket.
   resumes only a session of its own kind (`WIM_KIND`), renamed or not, and gets a new address when
   there is none. The same holds for an agent of another kind started with the same `WIM_NAME` in that
   folder: it gets a session of its own, `name-2` while the relay holds the name (#381).
-  Without a `WIM_SESSION_KEY`, changing `WIM_KIND` starts a new session; reopen with the old kind
-  to reach the old one's messages.
+  Without a `WIM_SESSION_KEY`, changing `WIM_KIND` leaves the old session: wim resumes an offline
+  one of the new kind if that folder has one, and starts a new one if not. Reopen with the old
+  kind to reach the old one's messages.
 - `wim events --json` and `wim watch` end cleanly when the program reading their output goes away.
   They ended with an unhandled `EPIPE` error before, and `wim watch` marked the message it could not
   print as read. Output they cannot write for another reason, such as a full disk, is still an
