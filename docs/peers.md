@@ -541,7 +541,8 @@ under the same name. See docs/design.md, "Taking a session back".
 - **After an IDE reload, check the address notice or list peers from a second session.** The MCP
   `peers` tool names its own session first, then lists the others. A replacement MCP process can receive a suffixed name while
   the previous process still owns the old one. When the old process exits, reopening the same name
-  and directory lets the client reclaim an offline session. Use `WIM_SESSION_KEY` when the
+  and directory in a client of the same kind (`WIM_KIND`) lets it reclaim an offline session; a
+  client of another kind starts a new one. Use `WIM_SESSION_KEY` when the
   launcher can supply a stable, unique value per conversation. If the replacement started with the
   same `WIM_SESSION_KEY` while the original was still live, that key now points at the
   replacement, so restarting with it does not bring the original back. Once the original process

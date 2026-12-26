@@ -110022,6 +110022,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * taken back with its sid and resume secret, so the relay hands over its name, queue and rooms
    * by proof. One that holds the name itself comes first; one the relay gave `name-N` asks for
    * `name` again. Sessions from another directory keep their name; this one then gets `name-N`.
+   * So does one of another kind: a window reload takes every panel of the folder offline at once,
+   * so the name and the folder alone do not say whose session it was (issue #381).
    * Failing that, a session renamed from `name` here may be taken back (renamedHere).
    */
   static async sameProject(o3) {
@@ -110030,11 +110032,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
     for (const sid of (await listSessions(o3.mesh)).reverse()) {
       const files = new SessionFiles(o3.mesh, sid, o3.env);
       const saved = await files.load();
-      if ((saved?.asked ?? saved?.name) !== o3.name || saved.cwd !== o3.cwd || saved.ended === true) continue;
+      if ((saved?.asked ?? saved?.name) !== o3.name || saved.cwd !== o3.cwd || saved.kind !== o3.kind || saved.ended === true) continue;
       found2.push({ files, saved });
     }
     found2.sort((a5, b6) => Number(b6.saved.name === o3.name) - Number(a5.saved.name === o3.name));
-    for (const { files, saved } of found2) if (await files.claim()) return { state: { ...saved, name: o3.name, kind: o3.kind } };
+    for (const { files, saved } of found2) if (await files.claim()) return { state: { ...saved, name: o3.name } };
     return o3.sessionKey === void 0 ? _MeshSession.renamedHere(o3) : void 0;
   }
   /**
@@ -110042,9 +110044,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * again after a reload, so a session it renamed matched nothing and its queue was stranded (issue
    * #381). Taken back here, keeping its renamed address: an offline session of this kind from this
    * directory, not ended, whose first name before a rename (`origin`) is the one asked for, if it
-   * is the only one. Any session whose name or `asked` is that name was the first pass's to take.
-   * With two or more, which one this process was is not known: none is taken, and the agent is told
-   * of each (strandedLine). A live session is never a candidate: its lock is not free.
+   * is the only one. Any session of this kind whose name or `asked` is that name was the first
+   * pass's to take. With two or more, which one this process was is not known: none is taken, and
+   * the agent is told of each (strandedLine). A live session is never a candidate: its lock is not
+   * free.
    *
    * The scan runs under one lock per mesh: the locks it takes to count candidates look live to a
    * concurrent scan, so two panels reloading at once would each see one of a pair as the only one.
