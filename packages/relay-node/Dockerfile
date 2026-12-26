@@ -15,14 +15,14 @@
 # WIM_RELAY_URLS must be the exact public URL(s) clients dial (a TLS proxy in front terminates wss).
 # Creating a mesh needs WIM_CREATE_KEY (or WIM_OPEN_CREATE=1 to let anyone create one); with
 # neither, the relay refuses every create. README.md lists every setting.
-FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS deps
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages ./packages
 # Only the relay's own dependency tree, without install scripts.
 RUN npm ci --omit=dev --ignore-scripts --workspace=@worldinmotion/relay-node && npm cache clean --force
 
-FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 ENV NODE_ENV=production \
     WIM_DB=/data/wim-relay.db \
     WIM_HOST=0.0.0.0 \
