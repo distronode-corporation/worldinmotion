@@ -156,7 +156,8 @@ and joins an hour.
   `blob_bytes_per_mesh_per_day` is the effective value: the setting, or the protocol's 1 GiB.
 - `offer` is `WIM_OFFER`, or `null`.
 - `ci` is whether the relay takes CI senders (`WIM_CI`), and `ciPatterns` whether it checks ref
-  patterns on their notices (true whenever `ci` is).
+  patterns on GitHub notices (true whenever `ci` is). GitLab notices are checked only by the
+  receiving device.
 
 ## `/v1/rdv/<id>`
 

@@ -128,7 +128,8 @@ Object. It holds no secret and no live count:
 `create` is `key`, `open` or `closed` (also for a misconfigured relay). In `limits`, `null` means
 unlimited, and `blob_bytes_per_mesh_per_day` is the effective value. `offer` is `WIM_OFFER`, or
 `null`. `ci` is whether the relay takes CI senders (`WIM_CI`), and `ciPatterns` whether it
-checks ref patterns on their notices (true whenever `ci` is).
+checks ref patterns on GitHub notices (true whenever `ci` is). GitLab notices are checked only by
+the receiving device.
 
 Mesh creation is never open by accident. With `WIM_CREATE_KEY` set, `create` needs the key; with
 `WIM_OPEN_CREATE=1`, anyone may create; with neither (the template's default), every `create` is
