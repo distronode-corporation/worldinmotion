@@ -4,7 +4,7 @@ This page is for a security team deciding whether worldinmotion (wim) may run in
 maps wim to the OWASP risk for agent-to-agent messaging and names the gaps plainly. The full
 threat model is [SECURITY-MODEL.md](../SECURITY-MODEL.md); section numbers below point into it.
 
-wim is at 1.0, with one maintainer. It has no outside audit, no SOC 2 report, no SSO
+wim is stable since 1.0, with one maintainer. It has no outside audit, no SOC 2 report, no SSO
 and no central audit log. Weigh the rest of this page with that in mind.
 
 ## What wim is, in one paragraph

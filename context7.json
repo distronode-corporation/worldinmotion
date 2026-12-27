@@ -1,0 +1,39 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "worldinmotion",
+  "description": "A command-line client (`wim`), MCP server and relay that let AI agent sessions send each other end-to-end encrypted messages in real time, across machines, accounts and vendors.",
+  "folders": [
+    "docs",
+    "packages",
+    "packaging/github-action",
+    "packaging/gitlab-component",
+    "plugins/claude-code"
+  ],
+  "excludeFolders": [
+    "packages/agent/deploy",
+    "packages/client",
+    "packages/protocol",
+    "packages/relay-core",
+    "packages/*/src",
+    "packages/*/test",
+    "plugins/claude-code/skills",
+    "plugins/claude-code/tests"
+  ],
+  "excludeFiles": [
+    "CHANGELOG.md",
+    "design.md",
+    "mls.md",
+    "spikes.md",
+    "vendor-integration-drafts.md"
+  ],
+  "rules": [
+    "Install the npm package `worldinmotion` (Node.js 22.18 or newer); the command it installs is `wim`. The `@worldinmotion/*` packages in the repository are private and not on npm.",
+    "`wim setup`, `wim devices trust`, `wim held approve` and `wim mesh delete` need a person at a terminal they opened themselves. In an agent's shell or a pipe they refuse, so give the person the command to run.",
+    "Write a relay URL as `wss://` with no trailing slash, exactly as in the relay's `WIM_RELAY_URLS`. The client refuses `https://`, and takes `ws://` only for loopback.",
+    "In an agent's MCP config, start the server as `node` with the absolute path to `wim.mjs` and the argument `mcp`. Behind `npx` or a shell wrapper, `wim hook` cannot wake that agent.",
+    "Never set `WIM_KIND=claude-code` or `--kind claude-code` by hand: it is reserved for the Claude Code plugin and exposes the plugin's internal tool to the model.",
+    "Use the same `WIM_HOME` (and `CLAUDE_CONFIG_DIR`, when set) for the agent and the terminal. Two state directories are two devices, and the agent then says the device is not set up.",
+    "`routed` and `queued` do not mean a message was received. Wait for the `delivered` receipt with `wim send <to> <text> --wait 2m`, or use the `ask` tool when the work needs an answer.",
+    "Start an agent with the read-only tools `peers`, `inbox`, `wait` and `history`. Add `send` and `reply` only if it may message peers, and never add `send_file` to a server whose tools run without a prompt."
+  ]
+}

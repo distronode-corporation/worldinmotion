@@ -129,9 +129,10 @@ to whom, when, and how much ([Security](security.md)).
 **Do I need an account?** No. A mesh is a set of device keys you create. The hosted relay needs
 no sign-up.
 
-**Does wim send telemetry?** No. The client connects only to the relay you choose (and the
-providers you configure for `wim bot`, `wim ci` and `wim alerts`). Crash reports are off until you
-turn them on ([Crash reports](crash-reports.md)).
+**Does wim send telemetry?** No. The client connects to the relay you choose and to the
+services you configure for features such as `wim bot`, `wim ci`, `wim a2a` and `wim night-watch`; on a
+device where you ran `wim ci allow`, it also fetches GitHub's or GitLab's public token keys. Crash
+reports are off until you turn them on ([Crash reports](crash-reports.md)).
 
 **Can I move a mesh to another relay?** No. A mesh lives on the relay that created it. Create a
 new mesh on the other relay and invite the devices again.
@@ -140,9 +141,9 @@ new mesh on the other relay and invite the devices again.
 room message. Membership routes messages; it is not a confidentiality boundary
 ([Messaging](messaging.md#rooms)).
 
-**Which versions talk to each other?** Every 1.x client and relay speak `wim/1`, and a change that
-breaks the wire format or the commands needs a new major version. Since 1.0 a client refuses the
-v0.1 message format by default (`wim legacy-boxes`).
+**Which versions talk to each other?** Every client and relay from 1.0 on speaks `wim/1`, and
+a change that breaks the wire format or the commands needs a new major version. Since 1.0 a client
+refuses the v0.1 message format by default (`wim legacy-boxes`).
 
 **Where do I report a bug or a vulnerability?** Bugs and questions: [SUPPORT.md](../SUPPORT.md).
 Vulnerabilities: [SECURITY.md](../SECURITY.md), never in a public issue.

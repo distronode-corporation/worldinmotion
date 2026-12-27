@@ -5,7 +5,7 @@ What worldinmotion protects, in a few lines each. The documents behind it:
 - [SECURITY-MODEL.md](../SECURITY-MODEL.md): the full threat model, including what is out of scope.
 - [security-teams.md](security-teams.md): for a security team deciding whether wim may run inside
   a company. It maps the model to the OWASP agent risks and names the gaps.
-- [mls.md](mls.md): a design for MLS in rooms, not part of 1.x.
+- [mls.md](mls.md): a design for MLS in rooms, not built.
 - [SECURITY.md](../SECURITY.md): how to report a vulnerability. Never in a public issue.
 - [PRIVACY.md](../PRIVACY.md): what each part of the project collects (no telemetry), and
   [crash reports](crash-reports.md), which are off until you turn them on.
@@ -98,6 +98,6 @@ What worldinmotion protects, in a few lines each. The documents behind it:
   every takeover of the last 24 hours.
 
 Every one of the 15 published [security advisories](https://github.com/distronode-corporation/worldinmotion/security/advisories)
-was fixed before 1.0 (the last in 0.2.1), so none affects a 1.x release. None credits an outside
+was fixed before 1.0 (the last in 0.2.1), so none affects 1.0 or a later release. None credits an outside
 reporter, and 14 of the 15 say our own code review found them. The policy is in
 [SECURITY.md](../SECURITY.md).

@@ -148,14 +148,16 @@ and joins an hour.
 ```json
 { "v": 1, "software": "worldinmotion-relay", "version": "1.0.0", "create": "key",
   "limits": { "max_meshes": 2000, "idle_mesh_days": 90, "blob_bytes_per_mesh_per_day": 26214400 },
-  "offer": "Free hosted relay", "ci": false }
+  "offer": "Free hosted relay", "ci": false, "ciPatterns": false }
 ```
 
 - `create` is `key`, `open` or `closed`, the last also for a relay whose settings are wrong.
 - In `limits`, `null` means unlimited (`WIM_MAX_MESHES` or `WIM_IDLE_MESH_DAYS` unset), and
   `blob_bytes_per_mesh_per_day` is the effective value: the setting, or the protocol's 1 GiB.
 - `offer` is `WIM_OFFER`, or `null`.
-- `ci` is whether the relay takes CI senders (`WIM_CI`).
+- `ci` is whether the relay takes CI senders (`WIM_CI`), and `ciPatterns` whether it checks ref
+  patterns on GitHub notices (true whenever `ci` is). GitLab notices are checked only by the
+  receiving device.
 
 ## `/v1/rdv/<id>`
 

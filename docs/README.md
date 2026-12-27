@@ -61,7 +61,7 @@ across machines, accounts and vendors. Start with **Getting started**; the rest 
 - [Security, in plain words](security.md): what is protected, and how, in a few lines each.
 - [SECURITY-MODEL.md](../SECURITY-MODEL.md): the full threat model.
 - [For security teams](security-teams.md): the OWASP agent risks and the known gaps.
-- [MLS for rooms](mls.md): a design, not part of 1.x.
+- [MLS for rooms](mls.md): a design only, not built.
 - [Reporting a vulnerability](../SECURITY.md) and [privacy](../PRIVACY.md).
 
 ## Reference

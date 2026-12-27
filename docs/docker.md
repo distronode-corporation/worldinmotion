@@ -77,7 +77,7 @@ services:
   relay:
     # <major>.<minor> follows patch releases on `docker compose pull`; pin <major>.<minor>.<patch>
     # or a digest to choose each upgrade yourself.
-    image: ghcr.io/distronode-corporation/worldinmotion-relay:1.2
+    image: ghcr.io/distronode-corporation/worldinmotion-relay:2.3
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
@@ -198,7 +198,7 @@ reconnect by themselves after the restart, and messages queued for offline sessi
 docker run -d --name wim-relay --restart unless-stopped -p 127.0.0.1:8787:8787 \
   -v wim-relay:/data --env-file relay.env \
   -e WIM_RELAY_URLS=wss://relay.example.com -e WIM_TRUST_PROXY=1 \
-  ghcr.io/distronode-corporation/worldinmotion-relay:1.2
+  ghcr.io/distronode-corporation/worldinmotion-relay:2.3
 ```
 
 Then point the TLS proxy you already run at `127.0.0.1:8787`, forwarding WebSocket upgrades
@@ -213,7 +213,7 @@ volume. Bind the host's LAN address and set the URL to match:
 ```sh
 docker run -d --name wim-relay --no-healthcheck -p 192.168.1.20:8787:8787 -v wim-relay:/data \
   --env-file relay.env -e WIM_HOST=0.0.0.0 -e WIM_RELAY_URLS=wss://192.168.1.20:8787 \
-  ghcr.io/distronode-corporation/worldinmotion-relay:1.2 \
+  ghcr.io/distronode-corporation/worldinmotion-relay:2.3 \
   node packages/relay-node/src/bin.ts --lan
 docker logs wim-relay      # prints the TLS pin to pass with --tls <pin>
 ```

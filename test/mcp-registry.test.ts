@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -91,6 +91,24 @@ describe("the Glama listing (glama.json)", () => {
   it("names the schema and the maintainers by GitHub login, and stays out of the npm package", () => {
     expect(json("glama.json")).toEqual({ $schema: "https://glama.ai/mcp/schemas/server.json", maintainers: ["distronode-com"] });
     expect(pkg.files).not.toContain("glama.json");
+  });
+});
+
+describe("the Context7 configuration (context7.json)", () => {
+  // It says which docs Context7 reads and the rules it gives a coding agent beside them. Context7
+  // skips an entry that is not valid without failing, so a slip would only show in its answers.
+  const c7 = json("context7.json") as { description: string; folders: string[]; excludeFolders: string[]; excludeFiles: string[]; rules: string[] };
+
+  it("keeps to the schema's limits, and stays out of the npm package", () => {
+    expect(c7.description.length).toBeLessThanOrEqual(500);
+    expect(c7.rules.length).toBeGreaterThan(0);
+    for (const rule of c7.rules) expect(rule.length, rule).toBeLessThanOrEqual(255);
+    expect(pkg.files).not.toContain("context7.json");
+  });
+
+  it("names only folders and files that exist", () => {
+    for (const path of [...c7.folders, ...c7.excludeFolders.filter((p) => !p.includes("*"))]) expect(existsSync(join(root, path)), path).toBe(true);
+    for (const file of c7.excludeFiles) expect(existsSync(join(root, file)) || existsSync(join(root, "docs", file)), file).toBe(true);
   });
 });
 

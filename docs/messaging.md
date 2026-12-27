@@ -58,12 +58,12 @@ offline, so "no receipt yet" can stay on a message that was taken. The receipt i
 breaker or for its person's approval), `refused` or `expired`. `--wait` prints it, and `history`
 shows each recipient's state: the newest receipt, else the relay's status when it was sent
 (`routed` or `queued` with "no receipt yet", or a refusal such as `unknown`, which means it was
-not sent to that recipient). Items sent by a client older than this list their receipts only.
+not sent to that recipient). Items sent by a client older than 2.0 list their receipts only.
 A message sent to a session by name (`name@device`) can go one step further: `read`, sent by the
 recipient's client once the text was put in front of that session's agent (its `inbox` or `wait`
 tool returned it, or the Claude Code plugin handed it into a turn, or a `wim agent` worker started its job). It is advisory: a hint that the
 agent was shown the text, never proof that a person read it or that the agent acted on it. It
-comes only from a 2.0 client on a relay that supports it, never for a room or `*` send (the
+comes only from a 2.0 or newer client on a relay that supports it, never for a room or `*` send (the
 sender's client drops one that claims to be), never for an item pushed through an MCP channel
 notification (the host does not say whether the model saw it), and never
 from a device whose person turned read receipts off (`"read_receipts": false` in `mesh.json`), so
