@@ -10,7 +10,7 @@ import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   b64u,
@@ -111,8 +111,8 @@ function escapeAll(s: string): string {
 }
 
 describe("canon", () => {
-  it("is valid JSON that parses back to the same value", () => {
-    fc.assert(
+  it("is valid JSON that parses back to the same value", async () => {
+    await fc.assert(
       fc.property(canonValue, (value) => {
         const out = canon(value);
         expect(JSON.parse(out)).toEqual(value);
@@ -125,15 +125,16 @@ describe("canon", () => {
     );
   });
 
-  it("writes object keys in UTF-16 code unit order, whatever the insertion order", () => {
-    fc.assert(
+  it("writes object keys in UTF-16 code unit order, whatever the insertion order", async () => {
+    await fc.assert(
       fc.property(
         fc.uniqueArray(fc.tuple(text, canonValue), { selector: ([k]) => k, maxLength: 8 }),
-        fc.infiniteStream(fc.nat()),
+        // One pick for each swap below, at most 7.
+        fc.iterator(fc.nat(), { minLength: 7 }),
         (entries, picks) => {
           const shuffled = [...entries];
           for (let i = shuffled.length - 1; i > 0; i--) {
-            const j = picks.next().value % (i + 1);
+            const j = picks.next().value! % (i + 1);
             [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
           }
           const a = Object.fromEntries(entries);
@@ -148,11 +149,11 @@ describe("canon", () => {
     );
   });
 
-  it("throws a TypeError for an unpaired surrogate anywhere in a value", () => {
+  it("throws a TypeError for an unpaired surrogate anywhere in a value", async () => {
     const lone = fc
       .tuple(text, fc.integer({ min: 0xd800, max: 0xdfff }), text)
       .map(([before, unit, after]) => before + String.fromCharCode(unit) + after);
-    fc.assert(
+    await fc.assert(
       fc.property(lone, fc.constantFrom("value", "key", "nested"), (s, where) => {
         const value = where === "value" ? s : where === "key" ? { [s]: 1 } : [{ a: [s] }];
         expect(() => canon(value)).toThrow(TypeError);
@@ -160,9 +161,9 @@ describe("canon", () => {
     );
   });
 
-  it("throws a TypeError for a number that is not a safe integer", () => {
+  it("throws a TypeError for a number that is not a safe integer", async () => {
     const unsafe = fc.double().filter((n) => !Number.isSafeInteger(n));
-    fc.assert(
+    await fc.assert(
       fc.property(unsafe, (n) => {
         expect(() => canon({ n })).toThrow(TypeError);
       }),
@@ -183,8 +184,8 @@ const jsonish = fc.oneof(
 );
 
 describe("parseJson", () => {
-  it("never throws, and refuses exactly what JSON.parse refuses plus duplicate keys", () => {
-    fc.assert(
+  it("never throws, and refuses exactly what JSON.parse refuses plus duplicate keys", async () => {
+    await fc.assert(
       fc.property(jsonish, (s) => {
         const result = parseJson(s);
         let valid = true;
@@ -199,8 +200,8 @@ describe("parseJson", () => {
     );
   });
 
-  it("hasDuplicateKeys always returns, and throws a SyntaxError exactly when JSON.parse refuses the text", () => {
-    fc.assert(
+  it("hasDuplicateKeys always returns, and throws a SyntaxError exactly when JSON.parse refuses the text", async () => {
+    await fc.assert(
       fc.property(jsonish, (s) => {
         let valid = true;
         try {
@@ -214,8 +215,8 @@ describe("parseJson", () => {
     );
   });
 
-  it("accepts any JSON without repeated keys, compact or indented", () => {
-    fc.assert(
+  it("accepts any JSON without repeated keys, compact or indented", async () => {
+    await fc.assert(
       fc.property(fc.jsonValue(), fc.constantFrom(undefined, 2, "\t"), (value, indent) => {
         const result = parseJson(JSON.stringify(value, null, indent));
         expect(result.ok).toBe(true);
@@ -224,9 +225,9 @@ describe("parseJson", () => {
     );
   });
 
-  it("finds a repeated key at any depth, however the second copy is escaped", () => {
+  it("finds a repeated key at any depth, however the second copy is escaped", async () => {
     const wrapper = fc.array(fc.constantFrom("array", "object"), { maxLength: 6 });
-    fc.assert(
+    await fc.assert(
       fc.property(text, fc.jsonValue(), fc.jsonValue(), wrapper, (key, a, b, wraps) => {
         let s = `{${JSON.stringify(key)}:${JSON.stringify(a)},${escapeAll(key)}:${JSON.stringify(b)}}`;
         for (const w of wraps) s = w === "array" ? `[0,${s}]` : `{"k":${s},"z":[]}`;
@@ -264,8 +265,8 @@ const parsers: Array<[string, (s: string) => { ok: boolean; reason?: string }]> 
 ];
 
 describe("frame parsers", () => {
-  it.each(parsers)("%s never throws and only returns a documented reason", (_name, parse) => {
-    fc.assert(
+  it.each(parsers)("%s never throws and only returns a documented reason", async (_name, parse) => {
+    await fc.assert(
       fc.property(frameText, (s) => {
         const result = parse(s);
         if (!result.ok) expect(FRAME_REASONS).toContain(result.reason);
@@ -273,8 +274,8 @@ describe("frame parsers", () => {
     );
   });
 
-  it.each(parsers)("%s refuses anything that is not a string as not_text", (_name, parse) => {
-    fc.assert(
+  it.each(parsers)("%s refuses anything that is not a string as not_text", async (_name, parse) => {
+    await fc.assert(
       fc.property(fc.anything().filter((v) => typeof v !== "string"), (v) => {
         expect(parse(v as string)).toEqual({ ok: false, reason: "not_text" });
       }),
@@ -282,8 +283,8 @@ describe("frame parsers", () => {
     );
   });
 
-  it("refuses an over-limit frame as too_large before reading it", () => {
-    fc.assert(
+  it("refuses an over-limit frame as too_large before reading it", async () => {
+    await fc.assert(
       fc.property(fc.constantFrom(...parsers), fc.nat({ max: 64 }), ([name, parse], extra) => {
         const limit = name === "parseRelayFrame" ? LIMITS.receiveFrameBytes : name === "parseClientFrame" ? LIMITS.frameBytes : LIMITS.preAuthFrameBytes;
         // Not JSON at all, so only the size check can be what refuses it.
@@ -350,7 +351,7 @@ describe("openMessage", () => {
   const validBody = (h: SendHeader) => ({ v: 1, kind: "msg", id: h.id, from: h.from, to: h.to, at: h.at, roster: h.roster, text: "hi" });
   const bodyField = fc.constantFrom("v", "kind", "id", "from", "to", "at", "roster", "text", "reply_to", "status", "card", "file", "deadline", "relayed", "derived", "extra");
 
-  it("never throws on any decrypted plaintext from a signed frame", () => {
+  it("never throws on any decrypted plaintext from a signed frame", async () => {
     const plaintext = fc.oneof(
       fc.uint8Array({ maxLength: 200 }),
       codeUnits.map((s) => utf8(s)),
@@ -361,16 +362,16 @@ describe("openMessage", () => {
         return canonical ? canonBytes(b) : utf8(JSON.stringify(b, null, 1));
       }),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(plaintext, (bytes) => {
         expectDocumented(open(craft(header(), bytes)), bytes);
       }),
     );
   });
 
-  it("never throws when a signed frame's header or boxes hold arbitrary values", () => {
+  it("never throws when a signed frame's header or boxes hold arbitrary values", async () => {
     const headerField = fc.constantFrom("t", "mesh", "id", "from", "to", "seq", "at", "roster", "extra");
-    fc.assert(
+    await fc.assert(
       fc.property(headerField, canonValue, fc.option(fc.dictionary(fc.constantFrom(server.id, laptop.id, "x"), canonValue, { maxKeys: 2 })), (field, value, boxes) => {
         const h = { ...header(), [field]: value };
         const bytes = canonBytes(validBody(header()));
@@ -379,16 +380,16 @@ describe("openMessage", () => {
     );
   });
 
-  it("never throws on an arbitrary value in place of a frame", () => {
-    fc.assert(
+  it("never throws on an arbitrary value in place of a frame", async () => {
+    await fc.assert(
       fc.property(fc.anything(), (v) => {
         expectDocumented(open(v));
       }),
     );
   });
 
-  it("accepts a well-formed message whatever its text, and returns that text", () => {
-    fc.assert(
+  it("accepts a well-formed message whatever its text, and returns that text", async () => {
+    await fc.assert(
       fc.property(text, (t) => {
         const h = header();
         const bytes = canonBytes({ ...validBody(h), text: t });
@@ -403,16 +404,16 @@ describe("openMessage", () => {
 // ---- display and agent framing ----
 
 describe("sanitizeForDisplay", () => {
-  it("leaves no control, bidirectional, zero-width or tag character, and no unpaired surrogate", () => {
-    fc.assert(
+  it("leaves no control, bidirectional, zero-width or tag character, and no unpaired surrogate", async () => {
+    await fc.assert(
       fc.property(mixedText, (s) => {
         expect(sanitizeForDisplay(s)).not.toMatch(MUST_ESCAPE);
       }),
     );
   });
 
-  it("is idempotent", () => {
-    fc.assert(
+  it("is idempotent", async () => {
+    await fc.assert(
       fc.property(mixedText, (s) => {
         const once = sanitizeForDisplay(s);
         expect(sanitizeForDisplay(once)).toBe(once);
@@ -420,16 +421,16 @@ describe("sanitizeForDisplay", () => {
     );
   });
 
-  it("keeps tabs, newlines and visible text as they are", () => {
-    fc.assert(
+  it("keeps tabs, newlines and visible text as they are", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: fc.constantFrom(...VISIBLE_SAMPLES) }), (s) => {
         expect(sanitizeForDisplay(s)).toBe(s);
       }),
     );
   });
 
-  it("escapes a hidden character as its own code point, and only hidden characters", () => {
-    fc.assert(
+  it("escapes a hidden character as its own code point, and only hidden characters", async () => {
+    await fc.assert(
       fc.property(mixedText.filter((s) => !s.includes("<")), (s) => {
         const out = sanitizeForDisplay(s);
         for (const [, hex] of out.matchAll(ESCAPE)) {
@@ -446,11 +447,11 @@ describe("sanitizeForDisplay", () => {
 });
 
 describe("frameForAgent", () => {
-  it("keeps any peer text inside its block: exactly three marker lines, and nothing hidden but emoji joiners", () => {
+  it("keeps any peer text inside its block: exactly three marker lines, and nothing hidden but emoji joiners", async () => {
     const from = "writer@laptop";
     const id = ulid();
     const deviceId = device("laptop").id;
-    fc.assert(
+    await fc.assert(
       fc.property(mixedText, fc.constantFrom(undefined, "msg", "task"), fc.boolean(), (t, kind, relayed) => {
         const framed = frameForAgent({ from, deviceId, at: T0, id, kind, text: t, relayed });
         const lines = framed.split("\n");
@@ -466,8 +467,8 @@ describe("frameForAgent", () => {
 // ---- ULIDs ----
 
 describe("ulid", () => {
-  it("issues strictly increasing ids whose time is the latest clock reading so far", () => {
-    fc.assert(
+  it("issues strictly increasing ids whose time is the latest clock reading so far", async () => {
+    await fc.assert(
       fc.property(fc.array(fc.integer({ min: 0, max: MAX_TIME - 1000 }), { minLength: 1, maxLength: 20 }), (times) => {
         // The generator is process-wide, so earlier calls set a floor under the clock. This test
         // moves that floor close to 2^48, so it runs after every other test here that calls ulid().
@@ -485,13 +486,13 @@ describe("ulid", () => {
     );
   });
 
-  it("refuses a time that is not an integer from 0 to 2^48 - 1", () => {
+  it("refuses a time that is not an integer from 0 to 2^48 - 1", async () => {
     const bad = fc.oneof(
       fc.double().filter((n) => !Number.isSafeInteger(n)),
       fc.integer({ max: -1 }),
       fc.integer({ min: MAX_TIME + 1, max: Number.MAX_SAFE_INTEGER }),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(bad, (t) => {
         expect(() => ulid(t)).toThrow(RangeError);
       }),
@@ -500,8 +501,8 @@ describe("ulid", () => {
 });
 
 describe("ULID parsing", () => {
-  it("reads the time of any canonical ULID as a 48-bit integer", () => {
-    fc.assert(
+  it("reads the time of any canonical ULID as a 48-bit integer", async () => {
+    await fc.assert(
       fc.property(ulidString, (s) => {
         expect(isUlid(s)).toBe(true);
         const t = ulidTime(s);
@@ -513,7 +514,7 @@ describe("ULID parsing", () => {
     );
   });
 
-  it("accepts a string as a ULID exactly when ulidTime can read it", () => {
+  it("accepts a string as a ULID exactly when ulidTime can read it", async () => {
     const candidate = fc.oneof(
       codeUnits,
       ulidString,
@@ -523,7 +524,7 @@ describe("ULID parsing", () => {
       ulidString.map((s) => s.slice(1)),
       ulidString.map((s) => `${s}0`),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(candidate, (s) => {
         let readable = true;
         try {
@@ -541,21 +542,21 @@ describe("ULID parsing", () => {
 // ---- base64url ----
 
 describe("b64u", () => {
-  it("round trips any bytes", () => {
-    fc.assert(
+  it("round trips any bytes", async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ maxLength: 100 }), (bytes) => {
         expect(b64u.decode(b64u.encode(bytes))).toEqual(bytes);
       }),
     );
   });
 
-  it("accepts only the one canonical encoding of any byte string", () => {
+  it("accepts only the one canonical encoding of any byte string", async () => {
     const candidate = fc.oneof(
       fc.string({ unit: fc.constantFrom(..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"), maxLength: 30 }),
       fc.string({ unit: fc.constantFrom(..."AQgw_-=+/ \né"), maxLength: 12 }),
       codeUnits,
     );
-    fc.assert(
+    await fc.assert(
       fc.property(candidate, (s) => {
         let bytes: Uint8Array;
         try {

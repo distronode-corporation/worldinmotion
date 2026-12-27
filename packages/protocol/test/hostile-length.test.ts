@@ -9,7 +9,7 @@
 // `{"length":{"valueOf":1,"toString":1}}`, the comparison throws a TypeError. The protocol wraps
 // every untrusted check in `safeParse`, so a frame, a pasted code, a decrypted plaintext or a
 // stored record that carries such a value becomes an ordinary validation failure, never a throw.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -131,8 +131,8 @@ describe("a fuzz sweep: no object-valued length or size ever makes a parser thro
     fc.integer(),
   );
 
-  it("parseClientFrame", () => {
-    fc.assert(
+  it("parseClientFrame", async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 16 }), weird, (t, v) => {
         expect(() => parseClientFrame(JSON.stringify({ t, mesh: v, roster: v, key: v }), { preAuth: true })).not.toThrow();
         expect(() => parseClientFrame(JSON.stringify({ t, roster: v, msg: v }))).not.toThrow();
@@ -140,8 +140,8 @@ describe("a fuzz sweep: no object-valued length or size ever makes a parser thro
     );
   });
 
-  it("parseRelayFrame", () => {
-    fc.assert(
+  it("parseRelayFrame", async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 16 }), weird, (t, v) => {
         expect(() => parseRelayFrame(JSON.stringify({ t, msg: v, chain: v, peers: v }))).not.toThrow();
       }),
