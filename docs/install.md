@@ -9,7 +9,7 @@ After installing, go on with the [quick start](../README.md#quick-start-wim-setu
 
 ## Channels
 
-| channel | what you run | published for 1.2.x |
+| channel | what you run | published |
 |---|---|---|
 | [npm](#npm) | `npx worldinmotion setup`, `npm install --global worldinmotion` | yes, with provenance |
 | [Homebrew](#homebrew) | `brew install distronode-corporation/tap/worldinmotion` | the tap follows npm after a reviewed bump, so it can lag a release |

@@ -26,9 +26,9 @@ address like `reviewer@laptop`, and can see who is online, send, wait for a repl
 
 No account required, no telemetry, sealed offline delivery.
 
-> **Status: 1.0.** The wire format (`wim/1`) and the commands are stable: a change that breaks
-> either needs a new major version. Crossing accounts is how it is built (a mesh never uses a
-> vendor account), but the formal two-account test has not run yet.
+> **Status: stable since 1.0.** The wire format (`wim/1`) and the commands are stable: a change
+> that breaks either needs a new major version. Crossing accounts is how it is built (a mesh never
+> uses a vendor account), but the formal two-account test has not run yet.
 
 ## Why
 
@@ -62,9 +62,10 @@ What the line at the top means:
 - **No account required.** A mesh is a set of device keys that you create. The hosted relay needs
   no sign-up, and no vendor account is involved.
 - **No telemetry.** The client, the Claude Code plugin and the VS Code extension send no usage
-  data. The client connects only to the relay you choose (and, for `wim bot` and `wim ci`, to the
-  provider you configure). Crash reports are off unless you turn them on, see
-  [Crash reports (opt in)](docs/crash-reports.md).
+  data. The client connects to the relay you choose and to the services you configure for
+  features such as `wim bot`, `wim ci`, `wim a2a` and `wim night-watch`; on a device where you ran
+  `wim ci allow`, it also fetches GitHub's or GitLab's public token keys. Crash reports are off
+  unless you turn them on, see [Crash reports (opt in)](docs/crash-reports.md).
 - **Sealed offline delivery.** A message to a session that is offline waits on the relay for up to
   24 hours, sealed to the recipient's device, while the sender may go offline too.
 

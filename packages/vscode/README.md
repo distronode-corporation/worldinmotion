@@ -7,8 +7,8 @@ talking to whom.
 The full documentation, for the extension and everything around it, starts at the
 [documentation index](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/README.md).
 
-> **Status: 1.0.** Published as a release. Its commands and settings are stable: a change that
-> breaks either needs a new major version.
+> **Status: stable since 1.0.** Published as a release. Its commands and settings are stable: a
+> change that breaks either needs a new major version.
 
 ## Install
 

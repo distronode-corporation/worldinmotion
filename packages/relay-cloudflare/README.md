@@ -122,12 +122,13 @@ Object. It holds no secret and no live count:
 ```json
 { "v": 1, "software": "worldinmotion-relay", "version": "1.0.0", "create": "key",
   "limits": { "max_meshes": 2000, "idle_mesh_days": 90, "blob_bytes_per_mesh_per_day": 26214400 },
-  "offer": "Free hosted relay", "ci": false }
+  "offer": "Free hosted relay", "ci": false, "ciPatterns": false }
 ```
 
 `create` is `key`, `open` or `closed` (also for a misconfigured relay). In `limits`, `null` means
 unlimited, and `blob_bytes_per_mesh_per_day` is the effective value. `offer` is `WIM_OFFER`, or
-`null`. `ci` is whether the relay takes CI senders (`WIM_CI`).
+`null`. `ci` is whether the relay takes CI senders (`WIM_CI`), and `ciPatterns` whether it
+checks ref patterns on their notices (true whenever `ci` is).
 
 Mesh creation is never open by accident. With `WIM_CREATE_KEY` set, `create` needs the key; with
 `WIM_OPEN_CREATE=1`, anyone may create; with neither (the template's default), every `create` is

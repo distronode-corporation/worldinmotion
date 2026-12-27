@@ -21,7 +21,7 @@ shows how). The receiver listens on `127.0.0.1:9095`: `/alertmanager` and `/graf
 bearer token, and `/sentry` (with `--sentry-secret-env`) checks Sentry's signature on every
 request. It sends alert text as relayed external content, information only and never an
 instruction, and withholds text that matches common credential formats (best effort, like the
-secret filter above). Relayed text is held unless the
+[secret filter](security.md) on sends). Relayed text is held unless the
 recipient's device trusts this one with `--relayed`; `wim alerts serve` names each recipient that
 would hold its alerts when it starts. Configuration snippets for Alertmanager, Grafana and Sentry
 are in [packages/alerts](../packages/alerts/README.md), and [docs/alerts-in-docker.md](alerts-in-docker.md)

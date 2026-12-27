@@ -8,7 +8,7 @@ with the `inbox` and `wait` tools.
 Each section says whether its configuration has been tested, and when. "Tested" means a real
 session of that agent listed peers and sent a message that arrived at another peer.
 
-The delivery column uses three labels:
+The delivery column uses four labels:
 
 - **push:** a message lands in the running turn, or starts a new turn in an idle session.
 - **turn:** when a turn ends with messages waiting, the agent is told to read them and takes one
