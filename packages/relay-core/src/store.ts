@@ -23,6 +23,11 @@ export type RosterRow = { seq: number; hash: string; json: string };
  */
 export type ForkRow = { at: number; seq: number; kind: "evidence" | "pin"; signer: string; a: string; b: string };
 
+/** A stable identity for fork evidence: branch order and the reporter do not make a new fork. */
+export function canonicalFork(row: ForkRow): ForkRow {
+  return row.kind === "evidence" && row.a > row.b ? { ...row, a: row.b, b: row.a } : row;
+}
+
 /**
  * A registered invite. The relay knows only its id and expiry. `pinSeq` is the relay's newest
  * roster seq when the invite was registered, where the `joined` chain starts. `joiner` is the
@@ -135,7 +140,10 @@ export interface MeshStore {
   rosterRange(from: number, limit: number): RosterRow[];
   /** Stores a roster only if none exists at its seq yet (the compare-and-swap). */
   insertRoster(row: RosterRow): boolean;
-  addFork(row: ForkRow): void;
+  /** Stores new evidence while below `limit`; duplicate evidence and full stores return false. */
+  addFork(row: ForkRow, limit: number): boolean;
+  /** Keeps the oldest `limit` fork rows, for stores created before the cap existed. */
+  trimForks(limit: number): void;
   forks(): ForkRow[];
 
   getInvite(id: string): InviteRow | undefined;

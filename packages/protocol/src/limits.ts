@@ -85,6 +85,11 @@ export const LIMITS = {
   rosterPageMax: 64,
   /** Bytes of rosters in one `roster` page. */
   rosterPageBytes: 512 * KiB,
+  /** Fork reports accepted from one session and one device per hour. */
+  forkReportsPerSessionPerHour: 8,
+  forkReportsPerDevicePerHour: 16,
+  /** Fork evidence rows retained for one mesh, including pin mismatches. */
+  forksPerMesh: 16,
   /** Rooms in one mesh. */
   roomsPerMesh: 64,
   /** Rooms one session may be in. */

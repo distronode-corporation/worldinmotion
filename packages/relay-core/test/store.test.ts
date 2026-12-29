@@ -25,6 +25,18 @@ const session = (sid: string, device = "dev"): SessionRow => ({
 });
 
 describe.each(KINDS)("store contract (%s)", (kind) => {
+  it("deduplicates unordered fork evidence and enforces its mesh cap", () => {
+    const s = makeStore(kind);
+    const evidence = { at: 1, seq: 2, kind: "evidence" as const, signer: "one", a: "a", b: "b" };
+    expect(s.addFork(evidence, 2)).toBe(true);
+    expect(s.addFork({ ...evidence, at: 2, signer: "two", a: "b", b: "a" }, 2)).toBe(false);
+    expect(s.addFork({ at: 3, seq: 1, kind: "pin", signer: "one", a: "h1", b: "h2" }, 2)).toBe(true);
+    expect(s.addFork({ ...evidence, at: 4, seq: 3, a: "c", b: "d" }, 2)).toBe(false);
+    expect(s.forks()).toHaveLength(2);
+    s.trimForks(1);
+    expect(s.forks()).toEqual([evidence]);
+  });
+
   it("deletes a session with everything keyed by it, and nothing else", () => {
     const s = makeStore(kind);
     s.putSession(session("A"));
