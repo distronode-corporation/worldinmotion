@@ -56,6 +56,50 @@ describe("release.yml", () => {
     expect(guard).toContain("if grep -q '[^[:space:]]' release-notes.md; then");
   });
 
+  it("publishes only client bytes bound to the immutable tagged blob", () => {
+    const client = release.get("client")!;
+    const verify = release.get("verify-client")!;
+    expect(client).toMatch(/name: built-client\n {10}path: staging\/wim\.mjs/);
+    expect(verify).toMatch(/^ {4}needs: \[client\]$/m);
+    expect(verify).not.toMatch(/setup-node@|\bnpm\b|node_modules/);
+    expect(verify).toContain("name: built-client");
+    expect(verify).toContain('chmod -R a-w "$GITHUB_WORKSPACE"');
+    expect(verify).toContain('git show "$GITHUB_SHA:packages/client/dist/wim.mjs" > "$expected"');
+    expect(verify).toContain('cmp "$expected" "$built/wim.mjs"');
+    expect(verify).toContain('git diff --exit-code "$GITHUB_SHA" -- .');
+    expect(verify).toContain('git diff --cached --exit-code "$GITHUB_SHA" -- .');
+    expect(verify).toContain("sha256sum wim.mjs > SHA256SUMS");
+    expect(verify).toMatch(/name: client\n {10}path: \$\{\{ runner\.temp \}\}\/built-client\//);
+    for (const id of ["draft", "npm", "notify-github", "notify-gitlab"]) {
+      expect(release.get(id)).toMatch(/^ {4}needs: \[[^\]]*verify-client[^\]]*\]$/m);
+      expect(release.get(id)).toContain("name: client");
+    }
+  });
+
+  it("publishes only a VSIX whose client matches the immutable tagged blob", () => {
+    const extension = jobs(read("ci.yml")).get("vscode-extension")!;
+    const verify = release.get("verify-vsix")!;
+    expect(extension).toMatch(/name: built-vsix\n {10}path: packages\/vscode\/\*\.vsix/);
+    expect(extension).toContain('git show "$GITHUB_SHA:packages/client/dist/wim.mjs" > "$expected"');
+    expect(extension).toContain('cmp "$expected" packages/client/dist/wim.mjs');
+    expect(verify).toMatch(/^ {4}needs: \[guard, test\]$/m);
+    expect(verify).not.toMatch(/setup-node@|\bnpm\b|node_modules/);
+    expect(verify).toContain("name: built-vsix");
+    expect(verify).toContain('chmod -R a-w "$GITHUB_WORKSPACE"');
+    expect(verify).toContain('git show "$GITHUB_SHA:packages/client/dist/wim.mjs" > "$expected"');
+    expect(verify).toContain('python3 -I -S - "$vsix" "$embedded" "$expected"');
+    expect(verify).toContain('def install_path(name: str) -> str | None:');
+    expect(verify).toContain('if aliases != [wanted]:');
+    expect(verify).toContain("copyfileobj(source, destination)");
+    expect(verify).toContain('cmp "$expected" "$embedded"');
+    expect(verify).toContain('git diff --exit-code "$GITHUB_SHA" -- .');
+    expect(verify).toContain('git diff --cached --exit-code "$GITHUB_SHA" -- .');
+    expect(verify).toMatch(/name: vsix\n {10}path: \$\{\{ runner\.temp \}\}\/built-vsix\/\*\.vsix/);
+    expect(release.get("draft")).toMatch(/^ {4}needs: \[guard, verify-client, verify-vsix\]$/m);
+    expect(release.get("marketplace")).toMatch(/^ {4}needs: \[guard, verify-vsix, publish\]$/m);
+    for (const id of ["marketplace", "openvsx"]) expect(release.get(id)).toContain("name: vsix");
+  });
+
   it("holds every publish behind the release approval, and nothing but the draft before it", () => {
     // A job's direct needs; `guard` has none.
     const needs = (id: string): string[] => /^ {4}needs: \[?([a-z, -]+?)\]?$/m.exec(release.get(id)!)?.[1]!.split(/, */) ?? [];
