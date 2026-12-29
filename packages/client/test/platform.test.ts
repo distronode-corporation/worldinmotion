@@ -44,17 +44,19 @@ describe("keyFileProblem", () => {
     expect(keyFileProblem({ ...file, mode: 0o100640 }, "linux", 1000)).toMatch(/mode 640/);
     expect(keyFileProblem({ ...file, mode: 0o100604 }, "darwin", 1000)).toMatch(/group or others/);
   });
-  it("on Windows checks only that it is a plain file (permissions are ACLs there)", () => {
-    expect(keyFileProblem({ ...file, mode: 0o100666 }, "win32", 5)).toBeUndefined();
+  it("on Windows also requires the state tree's DACL verification", () => {
+    expect(keyFileProblem({ ...file, mode: 0o100666, windowsAclSafe: true }, "win32", 5)).toBeUndefined();
+    expect(keyFileProblem({ ...file, windowsAclSafe: false }, "win32", 5)).toMatch(/access list was not verified/);
     expect(keyFileProblem({ ...file, isSymlink: true }, "win32", 5)).toMatch(/symbolic link/);
   });
 });
 
 describe("dirProblem", () => {
-  it("wants 0700 on POSIX and nothing on Windows", () => {
+  it("wants 0700 on POSIX and a verified DACL on Windows", () => {
     expect(dirProblem(0o40700, "linux")).toBeUndefined();
     expect(dirProblem(0o40755, "linux")).toMatch(/chmod 700/);
-    expect(dirProblem(0o40777, "win32")).toBeUndefined();
+    expect(dirProblem(0o40777, "win32", true)).toBeUndefined();
+    expect(dirProblem(0o40777, "win32")).toMatch(/access list was not verified/);
   });
 });
 

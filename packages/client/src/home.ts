@@ -14,6 +14,7 @@ import { localDeviceKeyring, type DeviceKeyring } from "./keyring.ts";
 import { dirProblem, keyFileProblem } from "./platform.ts";
 import { SignerClient, signerKeyring, type SignerError } from "./signer.ts";
 import { parseSealedKeyFile, type SealedKeyFile } from "./vault.ts";
+import { secureStateRoot } from "./windows-acl.ts";
 
 /**
  * The state directories under `base` (the default one and each Claude profile's) that hold a
@@ -60,11 +61,21 @@ export class Home {
     return join(this.root, "meshes", mesh);
   }
 
+  /** Windows state is used only after its whole tree has a verified private DACL. */
+  async secureState(create = false): Promise<boolean> {
+    try {
+      return await secureStateRoot(this.root, this.env, create);
+    } catch (error) {
+      throw new SetupError(`refusing to use ${this.root}: ${(error as Error).message}`);
+    }
+  }
+
   /**
    * The key file as it is on disk, refusing one that other users could read: a plaintext one
    * (version 1) as a device with its keys, an encrypted one (version 2) as its public part.
    */
   async readKeyFile(): Promise<{ plain: LocalDevice } | { sealed: SealedKeyFile } | undefined> {
+    const windowsAclSafe = await this.secureState();
     let facts;
     try {
       facts = await fs.lstat(this.devicePath);
@@ -73,7 +84,7 @@ export class Home {
       throw error;
     }
     const problem = keyFileProblem(
-      { mode: facts.mode, uid: facts.uid, isFile: facts.isFile(), isSymlink: facts.isSymbolicLink() },
+      { mode: facts.mode, uid: facts.uid, isFile: facts.isFile(), isSymlink: facts.isSymbolicLink(), windowsAclSafe },
       this.env.platform,
       this.env.uid,
     );
@@ -97,7 +108,7 @@ export class Home {
     const file = await this.readKeyFile();
     if (file === undefined) return undefined;
     if ("plain" in file) {
-      if (this.env.requireSigner === true || (await readAgentSettings(this.root)).require_signer === true) {
+      if (this.env.requireSigner === true || (await readAgentSettings(this.root, this.env)).require_signer === true) {
         throw new SetupError(`${this.devicePath} is not encrypted, and this device requires the signer: run \`wim signer encrypt\`, then \`wim signer start\``);
       }
       return file.plain;
@@ -135,6 +146,7 @@ export class Home {
     if (!isName(name)) throw new SetupError(`invalid device name ${JSON.stringify(name)}: use 1 to 32 of a-z, 0-9 and -`);
     const exists = new SetupError(`${this.devicePath} already exists: this device is set up. \`wim status\` shows it and its meshes; \`wim mesh create --relay <url>\` or \`wim join <code>\` adds a mesh`);
     if ((await this.readKeyFile()) !== undefined) throw exists;
+    await this.secureState(true);
     await ensureDir(this.root);
     const keys = generateDeviceKeys();
     const encoded = JSON.parse(encodeKeys(keys)) as Record<string, unknown>;
@@ -149,16 +161,24 @@ export class Home {
    * be read. Null when it does not exist yet, on a device where `wim init` or `wim join` never ran.
    */
   async rootProblem(): Promise<string | undefined | null> {
+    let windowsAclSafe: boolean;
+    try {
+      windowsAclSafe = await this.secureState();
+    } catch (error) {
+      return (error as Error).message;
+    }
+    if (!windowsAclSafe) return null;
     let mode;
     try {
       mode = (await fs.stat(this.root)).mode;
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : `cannot be read: ${(error as Error).message}`;
     }
-    return dirProblem(mode, this.env.platform);
+    return dirProblem(mode, this.env.platform, windowsAclSafe);
   }
 
   async meshIds(): Promise<string[]> {
+    await this.secureState();
     const names = await listDir(join(this.root, "meshes"));
     const ids: string[] = [];
     for (const name of names.sort()) {

@@ -1104,6 +1104,7 @@ export async function runSetupEvents(d: SetupDeps): Promise<void> {
           ms: d.recoveryMs ?? LIMITS.recoveryShowWindowMs,
           signal: d.signal,
           platform: d.platform,
+          fsEnv: d.home.env,
           onListening: () => resolve(result),
         }).then(
           (handed) => {

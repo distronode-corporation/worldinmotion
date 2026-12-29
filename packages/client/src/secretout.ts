@@ -12,7 +12,9 @@ import { timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { SetupError } from "./errors.ts";
+import { realFsEnv, type FsEnv } from "./fsx.ts";
 import { pathFor, type Platform } from "./platform.ts";
+import { secureStateRoot } from "./windows-acl.ts";
 
 /**
  * Variables that agent CLIs set in the commands they run. Claude Code sets several in every shell
@@ -144,20 +146,22 @@ async function removeOwnProof(path: string, proof: string): Promise<void> {
   if ((await fs.readFile(path, "utf8").catch(absent)) === proof) await fs.rm(path, { force: true });
 }
 
-export type HoldOptions = { ms: number; signal: AbortSignal; platform: Platform; onListening?: () => void; proofWaitMs?: number };
+export type HoldOptions = { ms: number; signal: AbortSignal; platform: Platform; fsEnv?: FsEnv; onListening?: () => void; proofWaitMs?: number };
 
 /**
  * Holds `code` for one show command within `o.ms`. Resolves true when it was handed over, false
  * when the window closed or `o.signal` aborted. The code itself is never written to disk.
  *
  * Only a reader that can read the state directory gets it: a random proof is written there, owner
- * only (the 0700 home on POSIX, the user profile on Windows), and a connection must send it back
+ * only (the 0700 home on POSIX, the verified private DACL on Windows), and a connection sends it back
  * before anything is sent. That matters on Windows, where the pipe's name can be guessed and Node
  * cannot restrict who opens it. A connection with a wrong proof, none, or too long a line is
  * dropped without ending the window, so another user cannot use it up or lock the person out. The
  * proof is removed when the window ends.
  */
 export async function holdForShow(paths: ShowPaths, code: string, o: HoldOptions): Promise<boolean> {
+  const env = o.fsEnv ?? { ...realFsEnv, platform: o.platform };
+  await secureStateRoot(pathFor(o.platform).dirname(paths.proof), env, true);
   if (o.platform !== "win32") await fs.rm(paths.socket, { force: true });
   const proof = b64u.encode(randomBytes(32));
   const expected = sha256(utf8(proof));
@@ -228,7 +232,8 @@ export async function holdForShow(paths: ShowPaths, code: string, o: HoldOptions
 }
 
 /** Fetches a code held by `holdForShow`, proving first that this reader can read the state directory. */
-export async function fetchHeldCode(paths: ShowPaths): Promise<string> {
+export async function fetchHeldCode(paths: ShowPaths, env: FsEnv = realFsEnv): Promise<string> {
+  await secureStateRoot(pathFor(env.platform).dirname(paths.proof), env, false);
   const none = `no ${paths.what} is waiting (it is offered for at most ${SHOW_WINDOW_MINUTES} minutes after it is made)`;
   const proof = await fs.readFile(paths.proof, "utf8").catch(absent);
   // No proof, or one read part-way (a holder before this fix wrote it in place): nothing waits for this reader.

@@ -1089,6 +1089,7 @@ async function showRecoveryCode(ctx: Ctx, code: string): Promise<void> {
     ms: LIMITS.recoveryShowWindowMs,
     signal: ctx.io.signal,
     platform: ctx.io.platform,
+    fsEnv: ctx.fsEnv,
     onListening: () => {
       ctx.io.out(`The recovery code is not shown here: ${why}.`);
       ctx.io.out(`Open a terminal yourself (VS Code: Terminal > New Terminal) and run \`wim recovery show\` there within ${SHOW_WINDOW_MINUTES} minutes to see it once. It is kept in memory only; keep it out of any agent's chat.`);
@@ -1118,7 +1119,7 @@ async function recovery(ctx: Ctx): Promise<number> {
 async function showHeld(ctx: Ctx, kind: ShowKind, before: string[], after: string[] = [], wait = false): Promise<number> {
   const notHere = notAPerson(ctx.env, ctx.io.isTTY);
   if (notHere !== undefined) throw new SetupError(personOnly(notHere, `wim ${kind} show`));
-  const code = await fetchHeldCode(showPaths(ctx.home.root, ctx.io.platform, kind));
+  const code = await fetchHeldCode(showPaths(ctx.home.root, ctx.io.platform, kind), ctx.fsEnv);
   for (const line of [...before, `  ${code}`, ...after]) ctx.io.out(line);
   if (wait) await ctx.io.prompt(STORED_PROMPT);
   return 0;
@@ -1219,6 +1220,7 @@ async function invite(ctx: Ctx): Promise<number> {
         ms,
         signal: AbortSignal.any([ctx.io.signal, offerEnds.signal]),
         platform: ctx.io.platform,
+        fsEnv: ctx.fsEnv,
         onListening: () => {
           ctx.io.out(`The invite code is not shown here: ${why}.`);
           ctx.io.out(`Open a terminal yourself (VS Code: Terminal > New Terminal) and run \`wim invite show\` there before ${new Date(ctx.io.now() + ms).toISOString()} to see it once. It is kept in memory only; give it to the new device over a channel you trust, never through an agent.`);

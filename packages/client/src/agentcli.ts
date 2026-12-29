@@ -490,7 +490,7 @@ async function serve(ctx: AgentCtx): Promise<number> {
 
 async function status(ctx: AgentCtx): Promise<number> {
   const file = await ctx.home.readKeyFile();
-  const settings = await readAgentSettings(ctx.home.root);
+  const settings = await readAgentSettings(ctx.home.root, ctx.home.env);
   const kind = file === undefined ? "no key file" : "plain" in file ? "plaintext" : "encrypted";
   ctx.io.out(`key file: ${ctx.home.devicePath} (${kind})${settings.require_signer === true ? "; the signer is required" : ""}`);
   const client = await running(ctx);
@@ -669,6 +669,7 @@ async function decrypt(ctx: AgentCtx): Promise<number> {
 
 /** `wim signer autostart enable | disable | status`: the login item that starts the signer at each log in. */
 async function autostart(ctx: AgentCtx): Promise<number> {
+  await ctx.home.secureState();
   const what = ctx.args[1];
   const p = programs(ctx);
   const o: AutostartOptions = { platform: p.platform, homedir: ctx.io.homedir, env: ctx.env, root: ctx.home.root, programs: p, fsEnv: { platform: ctx.io.platform, pid: ctx.io.pid } };

@@ -56,7 +56,12 @@ export const fsOps = {
   sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-export type FsEnv = { platform: Platform; pid: number };
+export type FsEnv = {
+  platform: Platform;
+  pid: number;
+  /** Test seam for the Windows state-tree DACL boundary; production uses windows-acl.ts. */
+  secureWindowsState?: (root: string, create: boolean) => Promise<boolean>;
+};
 
 export const realFsEnv: FsEnv = { platform: process.platform, pid: process.pid };
 

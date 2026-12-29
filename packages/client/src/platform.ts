@@ -43,26 +43,25 @@ export function defaultHome(env: Record<string, string | undefined>, platform: P
 }
 
 /** The fields of an `fs.Stats` the permission checks read. */
-export type FileFacts = { mode: number; uid: number; isFile: boolean; isSymlink: boolean };
+export type FileFacts = { mode: number; uid: number; isFile: boolean; isSymlink: boolean; windowsAclSafe?: boolean };
 
 /**
  * Why a key file must not be used, or undefined when it is fine. On POSIX the file must be a
  * regular file owned by this user with no group or other permission bits. Windows has no mode
- * bits (permissions are ACLs), so there it must be a regular file that is not a link; the file
- * lives in the user's own profile directory, which other users cannot read by default.
+ * bits (permissions are ACLs), so there it must also have passed the state tree's DACL check.
  */
 export function keyFileProblem(facts: FileFacts, platform: Platform, myUid: number | undefined): string | undefined {
   if (facts.isSymlink) return "it is a symbolic link";
   if (!facts.isFile) return "it is not a regular file";
-  if (platform === "win32") return undefined;
+  if (platform === "win32") return facts.windowsAclSafe === true ? undefined : "its Windows access list was not verified";
   if (myUid !== undefined && facts.uid !== myUid) return "it is owned by another user";
   if ((facts.mode & 0o077) !== 0) return `it is readable by group or others (mode ${(facts.mode & 0o777).toString(8)}); run chmod 600 on it`;
   return undefined;
 }
 
 /** Same rule for a state directory: no group or other bits on POSIX. */
-export function dirProblem(mode: number, platform: Platform): string | undefined {
-  if (platform === "win32") return undefined;
+export function dirProblem(mode: number, platform: Platform, windowsAclSafe = false): string | undefined {
+  if (platform === "win32") return windowsAclSafe ? undefined : "its Windows access list was not verified";
   return (mode & 0o077) === 0 ? undefined : `mode ${(mode & 0o777).toString(8)} lets group or others in; run chmod 700 on it`;
 }
 
@@ -110,18 +109,18 @@ export function momentarilyBusy(code: string | undefined, platform: Platform): b
 }
 
 /** The fields of an `fs.Stats` the signer's directory check reads. */
-export type DirFacts = { mode: number; uid: number; isDirectory: boolean; isSymlink: boolean };
+export type DirFacts = { mode: number; uid: number; isDirectory: boolean; isSymlink: boolean; windowsAclSafe?: boolean };
 
 /**
  * Why the signer's directory (`agent/` under the state directory) must not be used, or undefined.
  * Node cannot ask a Unix socket who connected (no SO_PEERCRED or getpeereid), so the directory is
  * the check: on POSIX a real directory owned by this user with no group or other bits, which the
- * kernel enforces on every connect. Windows has no mode bits; there the pipe's name is the guard.
+ * kernel enforces on every connect. On Windows, the pipe token's state tree must pass its DACL check.
  */
 export function agentDirProblem(facts: DirFacts, platform: Platform, myUid: number | undefined): string | undefined {
   if (facts.isSymlink) return "it is a symbolic link";
   if (!facts.isDirectory) return "it is not a directory";
-  if (platform === "win32") return undefined;
+  if (platform === "win32") return facts.windowsAclSafe === true ? undefined : "its Windows access list was not verified";
   if (myUid !== undefined && facts.uid !== myUid) return "it is owned by another user";
   return dirProblem(facts.mode, platform);
 }

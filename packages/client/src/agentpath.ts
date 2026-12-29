@@ -9,8 +9,9 @@ import { b64u, randomBytes } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { SetupError } from "./errors.ts";
-import { ensureDir, readJson, readText, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
+import { ensureDir, readJson, readText, realFsEnv, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import { agentDirProblem, agentEndpointFor, endpointProblem, type Platform } from "./platform.ts";
+import { secureStateRoot } from "./windows-acl.ts";
 
 export type AgentEnv = FsEnv & { uid: number | undefined };
 
@@ -35,6 +36,13 @@ function settingsPath(root: string): string {
  * the directory is not private, so nothing connects through a directory another user controls.
  */
 export async function agentEndpoint(root: string, env: AgentEnv, create: boolean): Promise<string | undefined> {
+  let windowsAclSafe: boolean;
+  try {
+    windowsAclSafe = await secureStateRoot(root, env, create);
+  } catch (error) {
+    throw new SetupError(`refusing to use ${root}: ${(error as Error).message}`);
+  }
+  if (!windowsAclSafe) return undefined;
   const dir = agentDir(root);
   if (create) await ensureDir(dir);
   let stat;
@@ -48,7 +56,11 @@ export async function agentEndpoint(root: string, env: AgentEnv, create: boolean
   const endpoint = agentEndpointFor(dir, env.platform, token);
   const tooLong = endpointProblem(endpoint, env.platform);
   if (tooLong !== undefined) throw new SetupError(tooLong);
-  const problem = agentDirProblem({ mode: stat.mode, uid: stat.uid, isDirectory: stat.isDirectory(), isSymlink: stat.isSymbolicLink() }, env.platform, env.uid);
+  const problem = agentDirProblem(
+    { mode: stat.mode, uid: stat.uid, isDirectory: stat.isDirectory(), isSymlink: stat.isSymbolicLink(), windowsAclSafe },
+    env.platform,
+    env.uid,
+  );
   if (problem !== undefined) throw new SetupError(`refusing to use ${dir}: ${problem}`);
   return endpoint;
 }
@@ -79,12 +91,14 @@ export async function retireEndpoint(root: string, env: AgentEnv, endpoint: stri
 /** The device-wide signer settings (`agent/config.json`). */
 export type AgentSettings = { require_signer?: boolean };
 
-export async function readAgentSettings(root: string): Promise<AgentSettings> {
+export async function readAgentSettings(root: string, env: FsEnv = realFsEnv): Promise<AgentSettings> {
+  await secureStateRoot(root, env, false);
   const raw = (await readJson(settingsPath(root))) as AgentSettings | undefined;
   return { require_signer: raw?.require_signer === true };
 }
 
 export async function writeAgentSettings(root: string, settings: AgentSettings, env: FsEnv): Promise<void> {
+  await secureStateRoot(root, env, true);
   await writeJson(settingsPath(root), settings, env);
 }
 

@@ -29,6 +29,41 @@ describe("Home", () => {
     await expect(h.createDevice("Bad Name")).rejects.toThrow(/invalid device name/);
   });
 
+  it("secures a custom Windows root before creating or reading device authority", async () => {
+    const root = join(await scratch("home-win"), "custom");
+    const secured: Array<{ root: string; create: boolean }> = [];
+    const h = new Home(root, {
+      platform: "win32",
+      pid: process.pid,
+      uid,
+      secureWindowsState: async (path, create) => {
+        secured.push({ root: path, create });
+        if (create) await fs.mkdir(path, { recursive: true });
+        return create;
+      },
+    });
+    await h.createDevice("laptop");
+    expect(secured).toEqual([
+      { root, create: false },
+      { root, create: true },
+    ]);
+    expect((await h.requireDevice()).name).toBe("laptop");
+  });
+
+  it("writes no Windows device key when DACL protection fails", async () => {
+    const root = join(await scratch("home-win-fail"), "custom");
+    const h = new Home(root, {
+      platform: "win32",
+      pid: process.pid,
+      uid,
+      secureWindowsState: async () => {
+        throw new Error("DACL refused");
+      },
+    });
+    await expect(h.createDevice("laptop")).rejects.toThrow(/DACL refused/);
+    await expect(fs.lstat(h.devicePath)).rejects.toThrow();
+  });
+
   it("refuses a key file that group or others can read, or a link", async () => {
     const h = await home();
     await h.createDevice("laptop");

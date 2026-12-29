@@ -17,14 +17,15 @@ const ENV = { ...FS, uid: process.getuid?.() };
 
 describe("agentDirProblem", () => {
   const dir = { mode: 0o40700, uid: 501, isDirectory: true, isSymlink: false };
-  it("wants a real, private directory of this user on POSIX; Windows checks only links and kind", () => {
+  it("wants a real, private directory of this user on POSIX and a verified DACL on Windows", () => {
     expect(agentDirProblem(dir, "linux", 501)).toBeUndefined();
     expect(agentDirProblem(dir, "darwin", undefined)).toBeUndefined();
     expect(agentDirProblem({ ...dir, isSymlink: true }, "win32", 501)).toMatch(/symbolic link/);
     expect(agentDirProblem({ ...dir, isDirectory: false }, "linux", 501)).toMatch(/not a directory/);
     expect(agentDirProblem({ ...dir, uid: 0 }, "linux", 501)).toMatch(/another user/);
     expect(agentDirProblem({ ...dir, mode: 0o40755 }, "linux", 501)).toMatch(/chmod 700/);
-    expect(agentDirProblem({ ...dir, mode: 0o40777, uid: 0 }, "win32", 501)).toBeUndefined();
+    expect(agentDirProblem({ ...dir, mode: 0o40777, uid: 0, windowsAclSafe: true }, "win32", 501)).toBeUndefined();
+    expect(agentDirProblem({ ...dir, windowsAclSafe: false }, "win32", 501)).toMatch(/access list was not verified/);
   });
 });
 
@@ -54,7 +55,15 @@ describe("agentEndpoint", () => {
 
   it("on Windows names the pipe by a random token in the directory, fresh for each start, and retires it", async () => {
     const root = await scratch("ep");
-    const win = { ...ENV, platform: "win32" as const };
+    const secured: Array<{ root: string; create: boolean }> = [];
+    const win = {
+      ...ENV,
+      platform: "win32" as const,
+      secureWindowsState: async (path: string, create: boolean) => {
+        secured.push({ root: path, create });
+        return true;
+      },
+    };
     await fs.mkdir(agentDir(root), { recursive: true, mode: 0o700 });
     expect(await agentEndpoint(root, win, false)).toBeUndefined();
     const first = await agentEndpoint(root, win, true);
@@ -68,6 +77,7 @@ describe("agentEndpoint", () => {
     expect(await agentEndpoint(root, win, false)).toBe(second);
     await retireEndpoint(root, win, second!);
     expect(await agentEndpoint(root, win, false)).toBeUndefined();
+    expect(secured).toEqual([{ root, create: false }]);
     // A Unix socket file is removed by Node when the server closes: nothing to retire.
     await retireEndpoint(root, { ...ENV, platform: "linux" }, "anything");
   });
