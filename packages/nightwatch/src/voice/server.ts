@@ -10,7 +10,7 @@ const max = 16_384;
 
 /** Bind only to loopback behind a TLS reverse proxy with request logging disabled.
  * Bound the socket even if the caller never sends setup or the provider stops reading. */
-export function voiceServer(relay: Relay, durationMs: number): Server {
+export function voiceServer(relay: Relay, durationMs: number): Server & { disconnect: () => void } {
   const ws = new WebSocketServer({ noServer: true, maxPayload: max, perMessageDeflate: false });
   const server = createServer({ requestTimeout: 10_000 }, (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -60,5 +60,5 @@ export function voiceServer(relay: Relay, durationMs: number): Server {
       });
     });
   });
-  return server;
+  return Object.assign(server, { disconnect: () => { for (const client of ws.clients) client.terminate(); } });
 }

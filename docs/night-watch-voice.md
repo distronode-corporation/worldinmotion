@@ -116,3 +116,54 @@ next access. Run `Board.purge()` periodically in long-running hosts. Use `forget
 for immediate deletion of one person's rows. Other callers cannot see them. The
 independent cost ledger retains its replay guard through resets. Use encrypted local
 storage and exclude the demo directory from backups.
+
+## Isolated judge rehearsal
+
+From the repository root on Node 24, run:
+
+```sh
+npm ci
+npm run typecheck
+npx vitest run packages/client/test/voice packages/nightwatch/test/voice
+```
+
+This is the no-cost path. It needs loopback sockets and local scratch space. No
+Twilio or model credentials are needed. The journey test starts a real local
+Worldinmotion relay, creates temporary devices, runs two restricted workers on
+synthetic observations, and uses a simulated carrier, model and alert source. It
+also exercises an HTTP and WebSocket call to the actual demo listener. The fixed
+worker computes failed checkout requests and checks release changes. Neither
+worker can run an arbitrary prompt. The main CLI does not launch this listener.
+
+For a separately authorized, attended rehearsal only, use a dedicated demo number,
+private POSIX host and approved account. The demo supports incoming calls only.
+Stage a local chat-completions model on loopback port 8080. Bind the approved
+public TLS origin to loopback port 8787, with POST /voice and WebSocket /relay/
+paths. Enable no other routes. Provide the following in a private process
+environment, never in source or terminal history:
+
+| Variable | Value |
+| --- | --- |
+| VOICE_DEMO_DIR | Absolute path to a dedicated empty directory owned by this user with mode 0700. Reuse it across resets to preserve spending limits. |
+| VOICE_DEMO_ACCOUNT | Demo account SID |
+| VOICE_DEMO_TOKEN | Its private default webhook signing token |
+| VOICE_DEMO_NUMBER | Dedicated E.164 number |
+| VOICE_DEMO_ORIGIN | Public HTTPS origin without port, path or trailing slash |
+| VOICE_DEMO_MODEL | Local model identifier |
+| VOICE_DEMO_CENTS_PER_MINUTE | Conservative all-in estimate, whole cents |
+| VOICE_DEMO_DAILY_CENTS | Approved rolling limit, whole cents |
+
+Start `node examples/voice/serve.ts --inbound-demo` from an attended private
+terminal without logging. Each caller needs a new code. Only share the terminal
+code with the intended judge on an independent verified channel. Never put the
+code in the recording. Anyone who calls can consume capacity. Monitor the
+provider account and keep a separate cutoff there. The service admits one call
+at once, up to 20 per rolling day, capped at 150 seconds each. A judge can ask
+about checkout, say “investigate on North”, acknowledge, then dial back for
+the result. This inbound demonstration begins with a synthetic already-paged
+alert. The automated outbound test separately verifies stopping actual retries.
+
+Ctrl-C stops the listener and removes the disposable mesh, incident and caller
+rows. Restart between judges, using the same spending directory. Never reset
+between the first call and callback. Remove the number's routing and proxy
+when retiring the demo. No number or public service is provisioned by this code.

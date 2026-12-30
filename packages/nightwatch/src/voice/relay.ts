@@ -76,7 +76,7 @@ export class Relay {
     if (!route) return hangup;
     const path = "/relay/" + randomUUID();
     const url = origin.replace("https:", "wss:") + path;
-    const xml = `<Response><Connect><ConversationRelay url="${url}" language="en-US" interruptible="any" preemptible="true" dtmfDetection="true" reportInputDuringAgentSpeech="any"/></Connect><Hangup/></Response>`;
+    const xml = `<Response><Connect><ConversationRelay url="${url}" language="en-US" interruptible="any" preemptible="false" dtmfDetection="true" reportInputDuringAgentSpeech="any"/></Connect><Hangup/></Response>`;
     this.pending.set(call, { call, route, path, expires: now() + 30_000, xml });
     return xml;
   }
