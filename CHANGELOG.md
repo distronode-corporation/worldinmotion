@@ -13,6 +13,12 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Added
+
+- Experimental [Codex Desktop inbox on Linux](docs/peers.md#codex-desktop-on-linux-experimental).
+  `wim codex desktop-wake` can start a separate, read-only inbox chat for new eligible
+  mail. It prints systemd user units on request and recognizes the desktop version string.
+
 ## [2.3.0] - 2026-12-26
 
 ### Added

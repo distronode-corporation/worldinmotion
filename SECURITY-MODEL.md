@@ -2046,6 +2046,31 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   on macOS against a real panel (Codex 0.179.0): a normal wake, and one whose `turn/start` was
   refused. The launchd agents themselves were not part of that check.
 
+### 7.8b Codex Desktop on Linux (experimental)
+
+`wim codex desktop-wake` shares section 7.8a's person-only start, session policy,
+privacy checks, poll and busy marks, wake ledger, backoff, breaker and stop file.
+The differences are these.
+
+- The person installs two user services. The server listens on a Unix socket under
+  `$XDG_RUNTIME_DIR/wim-codex` (0700, umask 0077). Other processes of the same user
+  remain in the trust boundary. Only activity on this server affects its busy status.
+  The waker checks loaded threads by id and opens a fresh thread after reserving a
+  wake. No existing chat receives input. The journal includes its local thread link.
+- The fixed wake text asks for a summary. It includes no incoming text or peer-selected
+  field. Only a dynamic tool call for that thread, turn and tool may read a batch once.
+  It takes no routing parameters. The waker rechecks eligibility and the stop file,
+  excludes cursors outside this announcement and returns at most 64 KiB of whole
+  rendered frames. The tool leaves the cursor alone. A later manual read can still
+  acknowledge the items. An unanswered wake can use up its announcement as in 7.8a.
+- The waker uses configured MCP server names to disable each for the thread and
+  refuses a writable, ephemeral or non-idle thread, an incomplete MCP tool listing
+  or a listing with tools. It never answers approval requests. This is a saved Codex
+  thread, with the trust boundary of the person's Codex installation. The model can
+  still see built-in tools and instructions. A prompt is no access control. The person
+  should consider the risk of hostile input from a trusted device before opting in.
+  The model provider can receive the framed data and Codex can save it with the chat.
+
 ### 7.9 Alert webhooks (`wim alerts`)
 
 `wim alerts serve` turns alert webhooks (Alertmanager's version 4 payload, Grafana's webhook

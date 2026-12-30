@@ -33,11 +33,12 @@ import type { Readable, Writable } from "node:stream";
 import { parse as parseToml } from "smol-toml";
 import WebSocket from "ws";
 import { CLOSE, isMeshId, type Poll } from "@worldinmotion/protocol";
+import { desktopRows, desktopText, inboxTool, newDesktopThread } from "./codexdesktop.ts";
 import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 import { listSessions, SessionFiles, SessionKeys } from "./session.ts";
 import { openPoll } from "./standby.ts";
-import { announce, announced, markIdle, releaseMark, waitingIn, waitingLine, withdraw, type MeshMark } from "./wake.ts";
+import { announce, announced, eligibleItems, markIdle, releaseMark, waitingIn, waitingLine, withdraw, type MeshMark } from "./wake.ts";
 
 /** How often the waker looks. */
 export const POLL_MS = 15_000;
@@ -89,7 +90,7 @@ export function panelWakeText(name: string, mesh: string, messages: number, noti
  * undefined: its three numbers, then 1 for a release or 0 for a prerelease (as MIN_CODEX).
  */
 export function codexVersion(userAgent: unknown): [number, number, number, number] | undefined {
-  const m = typeof userAgent === "string" ? /^[^/\s]+\/(\d{1,6})\.(\d{1,6})\.(\d{1,6})(-[0-9A-Za-z.-]+)?(?:[\s(+]|$)/.exec(userAgent) : null;
+  const m = typeof userAgent === "string" ? /^(?:Codex Desktop|[^/\s]+)\/(\d{1,6})\.(\d{1,6})\.(\d{1,6})(-[0-9A-Za-z.-]+)?(?:[\s(+]|$)/.exec(userAgent) : null;
   return m === null ? undefined : [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : 0];
 }
 
@@ -165,6 +166,8 @@ export class CodexRpcError extends Error {}
  * request the server makes of this client (an approval) is left for the panel to answer.
  */
 export class CodexConnection {
+  /** Only the dedicated desktop socket has a reader, and only for one turn. */
+  inbox?: ReturnType<typeof inboxTool>;
   private next = 1;
   private readonly waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private readonly listeners = new Set<(method: string, params: unknown) => void>();
@@ -198,7 +201,13 @@ export class CodexConnection {
     }
     if (typeof msg !== "object" || msg === null) return;
     if (typeof msg.method === "string") {
-      if (msg.id === undefined) for (const l of this.listeners) l(msg.method, msg.params);
+      if (msg.id === undefined) {
+        for (const l of this.listeners) l(msg.method, msg.params);
+      } else if (this.inbox && msg.method === "item/tool/call") {
+        void this.inbox(msg.params).catch(ignore).then((result) => {
+          this.ws.send(JSON.stringify({ id: msg.id, result: result ?? { success: false, contentItems: [] } }));
+        });
+      }
       return;
     }
     const w = typeof msg.id === "number" ? this.waiting.get(msg.id) : undefined;
@@ -253,10 +262,10 @@ export function openSocket(sock: string): Promise<WebSocket> {
 }
 
 /** Connects and initializes; rejects when the app-server is older than MIN_CODEX or says no version. */
-export async function connectCodex(sock: string, version: string, requestMs = REQUEST_MS): Promise<CodexConnection> {
+export async function connectCodex(sock: string, version: string, requestMs = REQUEST_MS, desktop = false): Promise<CodexConnection> {
   const c = new CodexConnection(await openSocket(sock), requestMs);
   try {
-    const init = (await c.request("initialize", { clientInfo: { ...CLIENT_INFO, version }, capabilities: { experimentalApi: false } })) as { userAgent?: unknown } | null;
+    const init = (await c.request("initialize", { clientInfo: { ...CLIENT_INFO, version }, capabilities: { experimentalApi: desktop } })) as { userAgent?: unknown } | null;
     const v = codexVersion(init?.userAgent);
     if (v === undefined || !atLeast(v, MIN_CODEX)) throw new Error(`the app-server is ${v === undefined ? "a Codex that names no version" : `Codex ${shownVersion(v)}`}; the panel wake needs Codex ${shownVersion(MIN_CODEX)} or newer`);
     c.notify("initialized");
@@ -435,6 +444,8 @@ export const BACKING_OFF = "Codex refused the last wake: waiting before the next
 export const TRIPPED = `Codex refused ${BREAKER_REFUSALS} wakes in a row: what waits is not tried again until newer mail for the session arrives or the waker restarts`;
 
 export type PanelWakeOptions = {
+  /** Use a new Linux inbox thread instead of the VS Code panel. */
+  desktop?: boolean;
   /** The CLI session the panel reads as. */
   name: string;
   /** This waker's backoff for refused wakes (one per process). */
@@ -473,7 +484,8 @@ export type Outcome = { woke: string } | { why: string };
 /** Runs the waker until the signal aborts (or one check with `once`). Always 0: a check's trouble is said, never fatal. */
 export async function runPanelWake(o: PanelWakeOptions): Promise<number> {
   let last: string | undefined;
-  o.out(`wim codex panel-wake (experimental): wakes the Codex panel on ${o.sock} for the session ${o.name}${o.once ? ", one check" : `, a check every ${POLL_MS / 1000} s`}.`);
+  const target = o.desktop ? "desktop-wake (experimental): wakes a new Codex inbox thread" : "panel-wake (experimental): wakes the Codex panel";
+  o.out(`wim codex ${target} on ${o.sock} for the session ${o.name}${o.once ? ", one check" : `, a check every ${POLL_MS / 1000} s`}.`);
   for (;;) {
     const r = await check(o);
     const line = "woke" in r ? r.woke : `no wake: ${r.why}`;
@@ -555,12 +567,13 @@ export async function check(o: PanelWakeOptions): Promise<Outcome> {
 
 async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome> {
   const now = o.now();
-  const rows = await loadedRows(c);
-  const thread = pickThread(rows);
+  const rows = o.desktop ? await desktopRows(c) : await loadedRows(c);
+  // An empty id reserves a fresh inbox, created only after a successful wake reservation.
+  const target = o.desktop && !rows.some((r) => r.status === "active") ? "" : pickThread(rows);
   const turns = o.turns.look(rows, now);
   // While a turn the person started runs, the check only checks in, as stayBusy does for a woken one.
-  const running = typeof thread !== "string" && thread.why === RUNNING && !o.once;
-  if (typeof thread !== "string" && !running) return thread;
+  const running = typeof target !== "string" && target.why === RUNNING && !o.once;
+  if (typeof target !== "string" && !running) return target;
   // One check alone promises no other, so its card says nothing.
   const poll = o.once ? undefined : running ? BUSY : POLL;
   const held = await heldNow(o.mesh, o.name, o.fsEnv, o.now);
@@ -574,7 +587,8 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   const files = await o.drain(poll, turns.came, turns.note).catch((error: unknown) => `cannot read the session ${o.name}: ${(error as Error).message}`);
   if (typeof files === "string") return { why: files };
   // What came stays unread in the spool: the turn reads it only if it looks, else it wakes afterwards.
-  if (typeof thread !== "string") return thread;
+  if (typeof target !== "string") return target;
+  let thread = target;
   // The drain takes a while: a stop or the kill switch meanwhile takes no wake.
   const halt = await halted(o);
   if (halt !== undefined) return { why: halt };
@@ -592,19 +606,25 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   const giveBack = (): Promise<void> => release(files, key, waiting.newest, reserved, o.now, o.fsEnv);
   // The session reads `busy-mesh` from here on, until a turn mark ends the mesh turn.
   let turnId: string | undefined;
+  let outcome = COMPLETED;
   let done!: () => void;
   const completed = new Promise<void>((resolve) => (done = resolve));
   const unsubscribe = c.on((method, params) => {
-    const p = params as { threadId?: unknown; turn?: { id?: unknown } } | null;
+    const p = params as { threadId?: unknown; turn?: { id?: unknown; status?: unknown } } | null;
     // A turn/start answer with no id: the next turn to complete on the thread is taken for it.
-    if (method === "turn/completed" && p?.threadId === thread && (turnId === undefined || p.turn?.id === turnId)) done();
+    if (method === "turn/completed" && p?.threadId === thread && (turnId === undefined || p.turn?.id === turnId)) {
+      // This event also closes a failed or interrupted turn. Never log the server's error text.
+      if (o.desktop && (p.turn?.status === "failed" || p.turn?.status === "interrupted")) outcome = p.turn.status;
+      done();
+    }
   });
   const stop = aborted(o.signal);
   const over = new AbortController();
   let staying: Promise<void> | undefined;
   let asked = false;
   try {
-    await c.request("thread/resume", { threadId: thread });
+    if (o.desktop) thread = await newDesktopThread(c);
+    else await c.request("thread/resume", { threadId: thread });
     // The last look before the turn, with nothing awaited between it and turn/start: Ctrl-C,
     // SIGTERM or the kill switch while resuming asks for no turn.
     const stopped = await halted(o);
@@ -613,8 +633,29 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
       return { why: stopped };
     }
     asked = true;
-    const started = (await c.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o.name, basename(o.mesh.dir), waiting.messages, waiting.notices) }] })) as { turn?: { id?: unknown } } | null;
+    const text = o.desktop ? desktopText(waiting.messages, waiting.notices) : panelWakeText(o.name, basename(o.mesh.dir), waiting.messages, waiting.notices);
+    const started = (await c.request("turn/start", { threadId: thread, input: [{ type: "text", text }] })) as { turn?: { id?: unknown } } | null;
     turnId = typeof started?.turn?.id === "string" ? started.turn.id : undefined;
+    if (o.desktop && turnId) {
+      say(o, `inbox: codex://threads/${thread}`);
+      c.inbox = inboxTool(thread, turnId, async () => {
+        const eligible = await eligibleItems(o.mesh, files, o.fsEnv, o.now());
+        // Do not pull in mail from earlier or later wakes, or a partial frame.
+        const batch = eligible.filter((i) => i.cursor > (reserved.before?.cursor ?? 0) && i.cursor <= waiting.newest);
+        if (await halted(o)) return [];
+        let remaining = 64 * 1024;
+        const items: string[] = [];
+        for (const i of batch) {
+          remaining -= Buffer.byteLength(i.rendered);
+          if (remaining < 0) {
+            items.push("More items are waiting. The person can read them with wim inbox.");
+            break;
+          }
+          items.push(i.rendered);
+        }
+        return items;
+      });
+    }
     if (o.backoff.refusals > 0) resetBackoff(o, "a turn started");
     if (!o.once) staying = stayBusy(o, over.signal);
     const how = await Promise.race([
@@ -635,7 +676,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
       if (staying === undefined) noted();
       else await openPoll(files, POLL, o.now(), o.fsEnv, true).then(noted, () => o.turns.missed());
     }
-    return { woke: `woke thread ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
+    return { woke: `woke thread ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how === COMPLETED ? outcome : how + ", and the session stays marked busy-mesh"}` };
   } catch (error) {
     // Nothing was asked yet, or the server refused the turn: no turn runs, so the items may wake
     // again and the mark is taken back. A turn/start with no answer may have started one:

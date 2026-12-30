@@ -22,6 +22,22 @@ Packages are written against it; change it here first.
 | `packages/vscode` | the VS Code extension: the mesh, rooms, leases, held messages and live activity, through `wim events` ([events.md](events.md)) |
 | `plugins/claude-code` | the Claude Code plugin: a mod, `.mcp.json` running the client from npm (`npx -y worldinmotion@<version> mcp --kind claude-code`, pinned to the release), a skill |
 
+## Linux Codex Desktop inbox
+
+`wim codex desktop-wake` checks a dedicated CLI session (`codex-desktop` by default).
+Two user services share a private socket under `$XDG_RUNTIME_DIR/wim-codex`. The
+app-server uses the person's Codex installation. The waker uses the same spool, wake
+predicate, reservation, hourly cap, backoff, stop file and busy marks as the panel.
+It checks loaded threads by id because a new thread can be absent from the history list.
+A busy server defers the wake. Once there is eligible mail and a reservation, the waker
+creates a fresh saved thread. It never resumes a chat from the desktop.
+
+Only counts and a fixed request reach the first turn. A read-only dynamic tool can then
+peek at the framed, eligible items of this batch, bound to that thread and turn. The
+reader rechecks trust and pauses, leaves the spool cursor alone and has no send method.
+The local log gives the person a `codex://threads/` link. No extra persistent inbox
+or index is needed. See [Linux setup](peers.md#codex-desktop-on-linux-experimental).
+
 ## State on disk
 
 `WIM_HOME` defaults to `$XDG_CONFIG_HOME/worldinmotion` (`~/.config/worldinmotion`), or

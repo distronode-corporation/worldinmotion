@@ -142,6 +142,7 @@ wim run codex|gemini|antigravity|cursor|copilot [--prompt <text>]
 ```text
 wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)
 wim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)
+wim codex desktop-wake [--as <name>] [--once] | wim codex desktop-wake units --systemd server|wake [--codex <path>] [--as <name>] (experimental)
 ```
 
 ### `wim bot`
@@ -277,14 +278,14 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 | `--allow-agent-passphrase` | agent, signer | signer: accept a passphrase from an agent's shell (refused by default) |
 | `--allow-secret` | send | send this one message even though it looks like a credential; only for a person at their own terminal |
 | `--any` | wait-idle | end the wait when any one address finishes, not all |
-| `--as` | a2a, agent, alerts, bot, ci, codex, events, inbox, peers, send, wait-idle, watch | run as this session name instead of the command's default (`cli`, `bot`, `ci`, `alerts`, `a2a`, ...); agent install, uninstall, doctor --cli: the worker's name (default `codex-worker` or `agy-worker`); codex panel-wake: the session the Codex panel reads as (default `codex-panel`) |
+| `--as` | a2a, agent, alerts, bot, ci, codex, events, inbox, peers, send, wait-idle, watch | run as this session name instead of the command's default (`cli`, `bot`, `ci`, `alerts`, `a2a`, ...); agent install, uninstall, doctor --cli: the worker's name (default `codex-worker` or `agy-worker`); codex panel-wake: the session the Codex panel reads as (default `codex-panel`), or `codex-desktop` for desktop-wake |
 | `--ask-gui` | agent, signer | signer: ask for the passphrase in a dialog of its own |
 | `--attempts` | night-watch | night-watch test-call: how many calls to place before the final SMS (default 2, 1 to 60) |
 | `--auth` | agent | agent init: how the privileged runner signs in to Anthropic, `api-key` or `wif` (Workload Identity Federation) |
 | `--auto` | invite | invite: admit the first device that uses the code, with no comparison code (for an unattended machine you control); never trusts it |
 | `--budget` | test | test: a time limit for the whole run, in whole seconds (1 to 86400) |
 | `--cli` | agent | agent runner: run the job through Codex CLI (`codex`) or Antigravity CLI (`agy`), read-only, instead of the Agent SDK; agent install, uninstall, doctor: the worker for that CLI |
-| `--codex` | codex | codex panel-bridge: the real codex binary to run for every command that is not the panel's own app-server (default: the newest VS Code Codex extension's) |
+| `--codex` | codex | codex panel-bridge: the real codex binary to run for every command that is not the panel's own app-server (default: the newest VS Code Codex extension's). The desktop-wake server defaults to `/usr/lib/chatgpt/resources/codex` |
 | `--config` | agent | agent runner: the runner's own config file |
 | `--cwd` | agent | agent install: the directory the worker's model may read and search |
 | `--device` | held, peers | held clear: the sending device, by id or name; peers forget: forget every offline session of this device |
@@ -312,7 +313,7 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 | `--mode` | agent | agent init: `direct` (the built-in runner) or `privileged` (a root runner behind one sudoers line) |
 | `--name` | init, join, recover, setup | the device name (default: the host name) |
 | `--no-recovery` | init, mesh | create the mesh with no recovery code |
-| `--once` | agent, codex, night-watch | agent run: run one job from a runner request on stdin, without the mesh; night-watch run: one pass, then exit; codex panel-wake: one check, then exit |
+| `--once` | agent, codex, night-watch | agent run: run one job from a runner request on stdin, without the mesh; night-watch run: one pass, then exit; codex panel-wake and desktop-wake run one check, then exit |
 | `--passphrase-stdin` | agent, signer | signer: read the passphrase from standard input |
 | `--peek` | inbox | inbox: print without marking anything read |
 | `--peer` | history | history: only items with this address |
@@ -334,7 +335,7 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 | `--session` | history, night-watch | history: only this session's items; night-watch enable (the person's alone) and disable (anyone's, as it only withdraws the grant): the session confirmed, so nothing changes unless the config names it |
 | `--sudoers` | agent | agent doctor: the sudoers file to check |
 | `--summary` | night-watch | night-watch test-call, test-sms: the line said or texted after the opening message |
-| `--systemd` | night-watch | night-watch units: print a systemd user service for `run`; never installs it |
+| `--systemd` | codex, night-watch | print a user service for night-watch or the Linux Codex Desktop server or waker without installing it |
 | `--tag` | ci | ci allow: the tag a rule takes; a pattern may end in one `*` |
 | `--take` | a2a, agent, alerts, bot, ci, events, inbox, peers, send, wait-idle, watch | with `--as`: take over an offline session of this device that holds the name, with its queue, held items and leases |
 | `--text` | ci | ci notify: the notice's text |

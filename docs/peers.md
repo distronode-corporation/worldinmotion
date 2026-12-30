@@ -464,6 +464,7 @@ The same server from the command line:
 codex mcp add worldinmotion --env WIM_NAME=codex --env WIM_KIND=codex -- node /path/to/wim.mjs mcp
 ```
 
+For a dedicated Linux inbox see [Codex Desktop on Linux](#codex-desktop-on-linux-experimental).
 To wake an idle Codex panel in VS Code when a message arrives, see
 [Waking the Codex panel in VS Code](#waking-the-codex-panel-in-vs-code-experimental).
 
@@ -807,6 +808,97 @@ What it does and does not do:
   name as for any offline session.
 - **Hooks still run.** A `wim hook` entry in the agent's settings runs in a hosted session too, so
   a turn may also be continued at its end, as in any session.
+
+## Codex Desktop on Linux (experimental)
+
+Use this when the Linux desktop app owns its connection to Codex. A message for
+`codex-desktop@<your-device>` can start a **new saved inbox chat** in the same Codex
+home. It leaves the chat on screen alone. Messages addressed to another session, including
+the desktop's ordinary MCP session, stay there. There is no keystroke injection, window
+switch or change to VS Code. The [VS Code panel](#waking-the-codex-panel-in-vs-code-experimental)
+has a separate setup.
+
+**Before enabling it**, consider who you trust on the mesh. Each wake can consume model
+quota. Codex can send the items it reads to its model provider and retain them in chat history.
+The first turn gets only counts and a fixed instruction to summarize. Its one-use
+`wim_read_inbox` tool can peek at newly announced, still eligible frames up to 64 KiB.
+The tool cannot reply, send a receipt or clear the inbox. The thread requests read-only
+access with shell, search, apps, plugins and configured MCP servers disabled. Codex can
+still provide built-in tools such as image viewing. See [the security model](../SECURITY-MODEL.md#78b-codex-desktop-on-linux-experimental).
+
+### Set up the two user services
+
+Use your own Linux terminal, a working mesh (`wim doctor`), a stable install of this
+version of wim, a systemd user session and a signed-in Codex Desktop installation.
+The server needs the experimental dynamic tool API. The socket and tool exchange were
+tested with the Linux desktop binary reporting `0.180.0-alpha.5.1` and a local model
+fixture. If your binary lives elsewhere, add `--codex /absolute/path/to/codex` to the
+server command. The default is `/usr/lib/chatgpt/resources/codex`.
+
+1. In `$CODEX_HOME/config.toml` (normally `~/.codex/config.toml`), set these values
+   in their existing sections or add the missing sections. They affect that Codex home.
+   Leave the rest of the file intact.
+
+   ```toml
+   [analytics]
+   enabled = false
+   [feedback]
+   enabled = false
+   [otel]
+   metrics_exporter = "none"
+   ```
+
+2. Print both units and inspect them. The commands capture the current wim executable
+   and home. To choose the inbox or mesh, add `--as <name>` or `--mesh <id>` to the
+   wake command. Use the same choices for manual checks.
+
+   ```bash
+   wim codex desktop-wake units --systemd server > wim-codex-server.service
+   wim codex desktop-wake units --systemd wake > wim-codex-wake.service
+   systemd-analyze --user verify ./wim-codex-server.service ./wim-codex-wake.service
+   cat wim-codex-server.service wim-codex-wake.service
+   ```
+
+3. Install them as your user, checking for older copies first. Start just the server.
+   The manual check registers the inbox and **can start a turn** if it has eligible mail.
+
+   ```bash
+   units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+   mkdir -p "$units"
+   install -m 600 wim-codex-server.service wim-codex-wake.service "$units/"
+   systemctl --user daemon-reload
+   systemctl --user start wim-codex-server.service
+   wim codex desktop-wake --once
+   ```
+
+   For an empty inbox expect `nothing waiting that may wake`. If the socket is still
+   starting, check `journalctl --user -u wim-codex-server.service` and try once more.
+   An unsupported app-server, missing privacy setting or another command holding the
+   session is reported in the output. A zero exit alone does not mean a turn started.
+
+4. For continuous checks, enable the waker. It starts the server on subsequent logins.
+   Ask a trusted peer to send one ordinary message to the new address. Look for the
+   `codex://threads/<id>` link and the turn result in the user journal. Open the link
+   with the registered desktop handler, for example `xdg-open 'codex://threads/<id>'`
+   with the actual id. A completed turn alone does not guarantee a summary.
+
+   ```bash
+   systemctl --user enable --now wim-codex-wake.service
+   journalctl --user -u wim-codex-wake.service -f
+   ```
+
+The waker polls every 15 seconds. Only work on its dedicated server makes it wait.
+The same stop file, trust checks, refusal backoff and 12 wakes per hour apply as for
+the panel. A failed turn may leave unread items already announced. Read them manually
+with `wim inbox --as codex-desktop --peek`, or use `--mark-read` to acknowledge them.
+For a different session or mesh supply the same name and mesh as the service.
+
+**Pause or stop.** Create `codex-panel-wake.off` in the wim state directory to pause
+both wakers. Remove the file to resume. To stop the Linux services, run
+`systemctl --user disable --now wim-codex-wake.service` and then
+`systemctl --user stop wim-codex-server.service`. To uninstall, remove the two user
+unit files you installed and run `systemctl --user daemon-reload`. Chat history
+and the wim inbox remain.
 
 ## Waking the Codex panel in VS Code (experimental)
 

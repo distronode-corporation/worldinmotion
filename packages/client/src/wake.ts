@@ -67,12 +67,17 @@ export type Waiting = { messages: number; notices: number; newest: number };
 
 /** The unread items in `files`' spool that may wake (wakeKind), counted; undefined when there are none. */
 export async function waitingIn(mesh: MeshFiles, files: SessionFiles, env: FsEnv, now: number): Promise<Waiting | undefined> {
-  const config = await mesh.loadConfig();
-  const paused = new Set((await readPauses(files.breakerPath, now)).map((p) => p.peer));
-  const items = (await new Spool(files.spoolDir, env, 0).unread()).map((i) => ({ cursor: i.cursor, kind: wakeKind(i, config, paused) })).filter((i) => i.kind !== undefined);
+  const items = await eligibleItems(mesh, files, env, now);
   if (items.length === 0) return undefined;
   const notices = items.filter((i) => i.kind === "notice").length;
   return { messages: items.length - notices, notices, newest: Math.max(...items.map((i) => i.cursor)) };
+}
+
+/** The same eligibility check at wake time and at the desktop inbox tool's read time. */
+export async function eligibleItems(mesh: MeshFiles, files: SessionFiles, env: FsEnv, now: number): Promise<SpoolItem[]> {
+  const config = await mesh.loadConfig();
+  const paused = new Set((await readPauses(files.breakerPath, now)).map((p) => p.peer));
+  return (await new Spool(files.spoolDir, env, 0).unread()).filter((i) => wakeKind(i, config, paused) !== undefined);
 }
 
 type Announced = Record<string, { cursor: number; at: number }>;

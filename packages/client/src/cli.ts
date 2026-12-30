@@ -199,7 +199,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   // The worker, and the signer's words under their old name for one release (agentRoute).
   agent: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "as", "take", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "once", "config", "worker", "kit", "service", "cli", "senders", "accept-derived-from", "cwd", "dry-run", "wim"],
   run: ["prompt"],
-  codex: ["as", "once", "launchd", "codex"],
+  codex: ["as", "once", "launchd", "systemd", "codex"],
   mcp: ["kind"],
   "crash-reports": [],
   "legacy-boxes": [],
@@ -733,7 +733,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
           version: VERSION,
           positional: rest,
           flags: args.flags,
-          name: () => nameFor(ctx, DEFAULT_NAME),
+          name: () => nameFor(ctx, rest[0] === "desktop-wake" ? "codex-desktop" : DEFAULT_NAME),
           mesh: async () => (await ctx.mesh()).files,
           drain: async (name, poll, turnEnded, polled) => {
             const s = await ctx.session(name, { agent: true, ...(poll === undefined ? {} : { poll, turnEnded: turnEnded === true, polled }) });

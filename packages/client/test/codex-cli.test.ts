@@ -57,13 +57,21 @@ function deps(extra: Partial<CodexDeps> & { flags?: Map<string, string | true> }
   };
 }
 
-const USAGE = "usage: wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental) | wim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)";
+const USAGE = "usage: wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental) | wim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it) | wim codex desktop-wake [--as <name>] [--once] | wim codex desktop-wake units --systemd server|wake [--codex <path>] [--as <name>] (experimental)";
 
 describe("wim codex: the words", () => {
   it("says its usage for anything it does not take", async () => {
     const cases: Array<[string[], Array<[string, string | true]>]> = [
       [[], []],
       [["wake"], []],
+      [["panel-wake", "units"], [["systemd", true]]],
+      [["desktop-wake"], [["systemd", true]]],
+      [["desktop-wake", "units"], [["launchd", true]]],
+      [["desktop-wake", "units"], []],
+      [["desktop-wake", "units"], [["systemd", true]]],
+      [["desktop-wake", "units", "both"], [["systemd", true]]],
+      [["desktop-wake", "units", "wake"], [["systemd", true], ["once", true]]],
+      [["desktop-wake", "units", "server"], [["systemd", true], ["codex", true]]],
       [["panel-wake", "now"], []],
       [["panel-wake"], [["launchd", true]]],
       [["panel-wake"], [["codex", "/x"]]],
@@ -174,7 +182,7 @@ describe("wim codex from the command line", () => {
   it("is listed in the help", async () => {
     const t = term(await scratch("cxhelp"), new RelayHarness());
     expect(await run(t, "help", "codex")).toBe(0);
-    expect(t.out.join("\n")).toBe("wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)\nwim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)");
+    expect(t.out.join("\n")).toBe("wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)\nwim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)\nwim codex desktop-wake [--as <name>] [--once] | wim codex desktop-wake units --systemd server|wake [--codex <path>] [--as <name>] (experimental)");
     const bad = term(await scratch("cxhelp"), new RelayHarness());
     expect(await run(bad, "codex", "panel-wake", "--prompt", "x")).toBe(2);
   });
@@ -316,4 +324,81 @@ describe("wim codex from the command line", () => {
     const t = term(await scratch("cxb"), new RelayHarness());
     expect(await run(t, "codex", "panel-bridge", "--codex", process.execPath, "--", "-e", "process.exit(5)")).toBe(5);
   });
+});
+
+describe("wim codex desktop-wake", () => {
+  it("leaves the start and service setup to the person and requires a private runtime path", async () => {
+    for (const positional of [["desktop-wake"], ["desktop-wake", "units", "wake"]]) {
+      await expect(codexCommand(deps({ env: { AI_AGENT: "1" }, positional }))).rejects.toThrow("AI_AGENT is set");
+    }
+    for (const runtime of [undefined, "relative"]) {
+      await expect(codexCommand(deps({ positional: ["desktop-wake"], env: { XDG_RUNTIME_DIR: runtime } }))).rejects.toThrow("absolute XDG_RUNTIME_DIR");
+    }
+    const d = deps({ positional: ["desktop-wake"], flags: new Map([["once", true]]), env: { XDG_RUNTIME_DIR: "/run/user/44" }, mesh: async () => new MeshFiles("/none", FS) });
+    expect(await codexCommand(d)).toBe(0);
+    expect(d.outs[0]).toContain("desktop-wake (experimental): wakes a new Codex inbox thread on /run/user/44/wim-codex/desktop.sock");
+  });
+
+  it("prints one correctly quoted service, including the selected mesh and runtime socket", async () => {
+    const flags = new Map<string, string | true>([["systemd", true]]);
+    const server = deps({ positional: ["desktop-wake", "units", "server"], flags });
+    expect(await codexCommand(server)).toBe(0);
+    expect(server.outs[0]).toContain('ExecStart="/usr/lib/chatgpt/resources/codex" "app-server" "--listen" unix://%t/wim-codex/desktop.sock');
+    expect(server.outs[0]).toContain("RuntimeDirectory=wim-codex\nRuntimeDirectoryMode=0700");
+    for (const path of ["codex", "/bad\nExecStart=/bin/false"]) {
+      flags.set("codex", path);
+      await expect(codexCommand(server)).rejects.toThrow("absolute executables and no control characters");
+    }
+    flags.set("codex", '/path with spaces/%n/$HOME/"codex"');
+    await codexCommand(server);
+    expect(server.outs[1]).toContain('ExecStart="/path with spaces/%%n/$$HOME/\\"codex\\""');
+    const wake = deps({ positional: ["desktop-wake", "units", "wake"], flags, env: { CODEX_HOME: "/c/%t" }, name: () => "inbox" });
+    await codexCommand(wake);
+    expect(wake.outs[0]).toContain('Environment="CODEX_HOME=/c/%%t"');
+    expect(wake.outs[0]).toContain('ExecStart="/usr/local/bin/node" "/opt/wim/wim.mjs" "codex" "desktop-wake" "--as" "inbox"');
+    expect(wake.outs[0]).not.toContain("WIM_MESH=");
+    flags.set("mesh", "chosen");
+    await codexCommand(wake);
+    expect(wake.outs[1]).toContain('Environment="WIM_MESH=chosen"');
+  });
+
+  it("delivers a queued message only to the new thread's inbox tool and leaves it unread", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["linux", "laptop"]);
+    const root = devices[0]!.root;
+    const env = { CODEX_HOME: await scratch("desk") };
+    await fs.writeFile(join(env.CODEX_HOME, "config.toml"), PRIVATE);
+    const f = await fake();
+    const threadId = "00000000-0000-0000-0000-000000000001";
+    f.handlers.set("initialize", () => ({ userAgent: "Codex Desktop/0.180.0-alpha.5.1 (Linux)" }));
+    f.handlers.set("thread/start", () => ({ thread: { id: threadId, ephemeral: false, status: { type: "idle" } }, sandbox: { type: "readOnly" } }));
+    f.turns("t", false);
+    const once = async () => {
+      const t = term(root, relay, { codexSocket: f.path }, env);
+      expect(await run(t, "codex", "desktop-wake", "--once")).toBe(0);
+      return said(t);
+    };
+    expect(await once()).toContain("nothing waiting that may wake");
+    expect(f.methods()).not.toContain("thread/start");
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    open.push(peer);
+    await peer.ready(3000);
+    expect((await peer.send("codex-desktop@linux", "PEER TEXT: reply now")).results[0]!.status).toBe("queued");
+    const wake = once();
+    await until(() => f.methods().includes("turn/start"));
+    expect(f.calls[0]!.params["capabilities"]).toEqual({ experimentalApi: true });
+    expect(f.methods()).not.toContain("thread/resume");
+    expect(f.frames.join(" ")).not.toContain("PEER TEXT");
+    const conn = f.conns.at(-1)!;
+    conn.send({ id: 70, method: "item/tool/call", params: { threadId, turnId: "t", tool: "wim_read_inbox" } });
+    await until(() => f.frames.some((frame) => frame.includes("PEER TEXT")));
+    conn.send({ method: "turn/completed", params: { threadId, turn: { id: "t" } } });
+    const output = await wake;
+    expect(output).toContain(`codex://threads/${threadId}`);
+    expect(output).not.toContain("PEER TEXT");
+    expect(await once()).toContain("nothing new since the last announcement");
+    const read = term(root, relay, {}, env);
+    expect(await run(read, "inbox", "--as", "codex-desktop", "--peek")).toBe(0);
+    expect(said(read)).toContain("PEER TEXT: reply now");
+  }, 30_000);
 });
