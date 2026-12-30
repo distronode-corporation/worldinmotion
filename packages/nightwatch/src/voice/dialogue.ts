@@ -25,7 +25,7 @@ export type Tools = {
   resume: (access: Access, incident: Snapshot) => Job | "unchanged" | "new";
   ack: (access: Access, id: string) => Promise<boolean>;
 };
-export type Metric = "first" | "cancel" | "tool";
+export type Metric = "first" | "cancel" | "model" | "tool";
 export type DialogueOptions = {
   call: Call;
   send: (out: Output) => void;
@@ -102,7 +102,7 @@ export function dialogue(d: DialogueOptions): Conversation {
       }
       if (end) d.send({ type: "end" });
     };
-    const bounded = async <T>(run: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> => {
+    const bounded = async <T>(run: (signal: AbortSignal) => Promise<T>, ms: number, kind: Metric = "tool"): Promise<T> => {
       const begin = now();
       const clock = new AbortController();
       const deadline = AbortSignal.any([signal, clock.signal]);
@@ -112,7 +112,7 @@ export function dialogue(d: DialogueOptions): Conversation {
           deadline.addEventListener("abort", () => reject(new Error("turn cancelled")), { once: true }))]);
       } finally {
         clearTimeout(timeout);
-        d.metric("tool", now() - begin);
+        d.metric(kind, now() - begin);
       }
     };
 
@@ -160,7 +160,7 @@ export function dialogue(d: DialogueOptions): Conversation {
       if (login) intent = "status";
       else if (key) intent = key === "*" ? "ack" : key === "#" ? "repeat" : "help";
       else {
-        intent = await bounded((s) => d.model(words, s), 2500);
+        intent = await bounded((s) => d.model(words, s), 2500, "model");
         if (signal.aborted) return;
         if (!words || /\b(no|never|not|dont|cancel|instead)\b/.test(words)) intent = "unknown";
       }
