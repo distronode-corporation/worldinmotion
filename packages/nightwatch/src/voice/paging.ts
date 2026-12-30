@@ -62,6 +62,11 @@ export function voicePaging(d: VoiceDialer): NonNullable<WatcherDeps["voice"]> {
       }
     },
     endCall: async (ref, status) => {
+      // Leave a short window for the persisted acknowledgment to be spoken.
+      // Shutdown can interrupt that delay but must still terminate the call.
+      if (ref.marker === "voice" && status === "in-progress" && active().length === 0) {
+        try { await d.sleep(4000); } catch { /* Interrupted. */ }
+      }
       await standard.endCall(ref, status);
       if (ref.marker === "voice") {
         try { d.budget.finish(ref.id); } catch { /* Keep the conservative reservation. */ }
