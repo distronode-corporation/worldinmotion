@@ -31,6 +31,7 @@ across machines, accounts and vendors. Start with **Getting started**; the rest 
   another of your computers too, where you approve or reject them.
 - [Alerts](alerts.md): `wim alerts` relays Alertmanager, Grafana and Sentry alerts to a session
   or room.
+- [Night Watch by phone](night-watch-voice.md) covers the experimental ConversationRelay adapter.
 - [Night watch](night-watch.md): `wim night-watch` sorts your alerts by rules, lets an agent
   session judge the ones you choose, and phones you only when it matters.
 - [CI](ci.md): notices from a GitHub Actions or GitLab CI/CD job (`wim ci allow`, `wim ci notify`),
