@@ -12,12 +12,18 @@ import type { Check, ReadOnlyMesh } from "@worldinmotion/nightwatch/voice/board"
 import type { Peer } from "@worldinmotion/nightwatch/voice/dialogue";
 import { workerIO } from "./adapters.ts";
 import { createMesh, decideJoin, issueInvite, joinMesh } from "./admin.ts";
-import { MeshSession, type Inbound } from "./client.ts";
+import { accepted, MeshSession, type Inbound } from "./client.ts";
 import { Home } from "./home.ts";
 import { MeshFiles } from "./mesh.ts";
 import { isTrusted } from "./render.ts";
-import { sandboxDialer } from "./selftest.ts";
-import { wsDialer } from "./wire.ts";
+import { wsDialer, type Dialer } from "./wire.ts";
+
+export function demoDialer(origin: string): Dialer {
+  return async (target, opts) => {
+    if (!target.startsWith(origin + "/")) throw new Error("Outside the isolated relay");
+    return wsDialer(target, opts);
+  };
+}
 
 const Request = z.strictObject({
   incident: z.string().regex(/^[a-f0-9]{10}$/),
@@ -28,11 +34,11 @@ const Request = z.strictObject({
 // Synthetic observations are the only data available to this runner. No shell,
 // arbitrary instructions, files, production credentials or network access.
 const example = [
-    { route: "home", code: 200, release: 41 },
-    { route: "checkout", code: 200, release: 41 },
-    { route: "checkout", code: 503, release: 42 },
-    { route: "checkout", code: 504, release: 42 },
-  ];
+  { route: "home", code: 200, release: 41 },
+  { route: "checkout", code: 200, release: 41 },
+  { route: "checkout", code: 503, release: 42 },
+  { route: "checkout", code: 504, release: 42 },
+];
 
 export function sampleCheck(text: string, now: number, samples = example): RunnerOutcome {
   const parsed = Request.safeParse(JSON.parse(text));
@@ -78,7 +84,11 @@ export function askWorker(sender: MeshSession, target: Target, request: Check, s
     sender.on("message", listen);
     signal.addEventListener("abort", fail, { once: true });
     void sender.send(target.address, JSON.stringify(request), { kind: "task", deadline: Date.now() + 15000 })
-      .then((sent) => { id = sent.id; finish(); }, fail);
+      .then((sent) => {
+        if (!sent.results.some((r) => accepted(r.status))) return fail();
+        id = sent.id;
+        finish();
+      }, fail);
   });
 }
 
@@ -95,7 +105,7 @@ export async function demoMesh(signal?: AbortSignal): Promise<DemoMesh> {
   const now = Date.now;
   const relay = await start({ db: ":memory:", port: 0, host: "127.0.0.1", log: () => undefined });
   const url = relay.relayUrls[0]!;
-  const dialer = sandboxDialer(url, wsDialer);
+  const dialer = demoDialer(url);
   async function close(): Promise<void> {
     await Promise.allSettled(workers.map((w) => w.stop()));
     await Promise.allSettled(sessions.map((s) => s.stop({ ended: true })));

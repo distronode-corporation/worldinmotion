@@ -5,12 +5,13 @@
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { askWorker, demoMesh, sampleCheck } from "../src/voice-mesh.ts";
+import { askWorker, demoDialer, demoMesh, sampleCheck } from "../src/voice-mesh.ts";
 import type { MeshSession } from "../src/client.ts";
 
 const request = { receipt: randomUUID(), incident: "0123456789", question: "investigate" as const };
 
 it("runs a fixed calculation on two fresh devices over a real isolated relay", async () => {
+  await expect(demoDialer("ws://127.0.0.1:9")("ws://127.0.0.1:90/mesh", {})).rejects.toThrow("Outside");
   const mesh = await demoMesh();
   try {
     const peers = mesh.eligible(request.incident);
@@ -31,7 +32,7 @@ it("accepts a result only from the expected peer and task, never a routed messag
   const target = { id: "signed", address: "voice@north", name: "north" as const };
   const valid = { device: target.id, peer: target.address, kind: "result", reply_to: "job", status: "done", text: "42" };
   for (const change of [{}, { status: "declined" }, { text: "malformed" }]) {
-    const bus = Object.assign(new EventEmitter(), { send: vi.fn(async () => ({ id: "job" })) });
+    const bus = Object.assign(new EventEmitter(), { send: vi.fn(async () => ({ id: "job", results: [{ status: "routed" }] })) });
     const answer = askWorker(bus as unknown as MeshSession, target, request, AbortSignal.timeout(2000));
     for (const wrong of [{ device: "other" }, { peer: "other" }, { kind: "msg" }, { reply_to: "" }, { reply_to: "other" }]) {
       bus.emit("message", { ...valid, ...wrong, text: "0" });
@@ -41,8 +42,11 @@ it("accepts a result only from the expected peer and task, never a routed messag
     else expect(await answer).toBe(42);
     expect(bus.listenerCount("message")).toBe(0);
   }
+  const limited = Object.assign(new EventEmitter(), { send: async () => ({ id: "job", results: [{ status: "limited" }] }) });
+  await expect(askWorker(limited as unknown as MeshSession, target, request, AbortSignal.timeout(1000))).rejects.toThrow("verified");
+  expect(limited.listenerCount("message")).toBe(0);
   const stop = new AbortController();
-  const sender = Object.assign(new EventEmitter(), { send: async () => ({ id: "job" }) });
+  const sender = Object.assign(new EventEmitter(), { send: async () => ({ id: "job", results: [{ status: "routed" }] }) });
   const pending = askWorker(sender as unknown as MeshSession, target, request, stop.signal);
   stop.abort();
   await expect(pending).rejects.toThrow();
