@@ -49,7 +49,7 @@ const reports: Record<Job, string> = {
   offline: "The worker is offline. I have no confirmed result.",
   none: "There is no check for this incident.",
 };
-const verify = "Enter your eight digit code on the keypad. Use pound to start over.";
+const verify = "Enter your eight-digit code on the keypad. Press pound to start over.";
 const help = "Say status, who is affected, list agents, or repeat. Press star to acknowledge the selected alert. Press zero to exit.";
 const denied = "I cannot confirm that action. Check with your operator.";
 const pick = "Choose an alert by number on your keypad.";
@@ -118,8 +118,9 @@ export function dialogue(d: DialogueOptions): Conversation {
 
     try {
       if (event.type === "start") {
-        const intro = call.direction === "inbound" ? "Night Watch, your A I assistant." : "This is Night Watch, an A I alert call.";
-        return say(intro + " " + verify);
+        // Some speech engines read a standalone A as the indefinite article.
+        const intro = call.direction === "inbound" ? "This is Night Watch." : "Night Watch alert.";
+        return say(intro + " I'm an artificial intelligence assistant. " + verify);
       }
       const key = event.type === "dtmf" ? event.digit : "";
       let login = false;
@@ -206,7 +207,10 @@ export function dialogue(d: DialogueOptions): Conversation {
       }
       const peers = tools.peers(id);
       if (!peers.length) return say(reports.offline);
-      const choices = "Available agents: " + peers.map((p) => device[p.name]).join(", ") + ". Say investigate on and the agent name.";
+      // Only suggest names that the caller can actually use to select one worker.
+      const names = peers.filter((p) => peers.filter((other) => other.name === p.name).length === 1).map((p) => device[p.name]);
+      if (!names.length) return say("The agents share a name. Ask your operator for a unique name.");
+      const choices = "Available agents. " + names.join(", ") + ". For example, say, investigate on " + names[0] + ".";
       if (intent === "agents") return say(choices);
       const target = /^(?:please )?(?:investigate|check)(?: on)? (north|south|east|west)[.!]?$/i.exec(phrase)?.[1]?.toLowerCase();
       const matches = peers.filter((p) => p.name === target);

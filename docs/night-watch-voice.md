@@ -53,8 +53,10 @@ restart or three-minute session expiry invalidates access.
 A caller can press a menu number, ask who is affected, request a shorter status, ask
 for agents or say “investigate on North”. To acknowledge, say “acknowledge this alert”
 or press star. Pound repeats, zero exits. An ambiguous agent needs a unique spoken
-name. Unsupported phrases and missing permissions leave paging alone. The fixed
-English prompts spell out UTC and AI. Check pronunciation over a real handset.
+name. The example command uses an available, uniquely named agent. If two devices
+share a name, neither can be selected by that name. Unsupported phrases and missing
+permissions leave paging alone. The English prompts say “artificial intelligence”
+in full and spell out UTC. Check pronunciation over a real handset.
 
 A local or explicitly approved regional chat-completions model sees a limited vocabulary
 from the current verified turn only. The host supplies endpoint, credentials and model
