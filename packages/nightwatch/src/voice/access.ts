@@ -11,6 +11,7 @@ export type Principal = { person: string; workspace: string; region: string; dem
 export type Access = {
   subject: Principal;
   canRead: (incident: string) => boolean;
+  allows: (operation: Permit) => boolean;
   take: (operation: Permit) => boolean;
 };
 type Credential = { subject: Principal; expires: number; permits: Permit[] };
@@ -59,12 +60,16 @@ export class Authority {
     this.active.set(call, grant);
     const person = grant.subject.person;
     const canRead = (id: string): boolean => this.active.get(call) === grant && now() < grant.expires && allowed(person, id, "read");
+    const find = (op: Permit): number => {
+      if (!canRead(op.incident) || !allowed(person, op.incident, op.action)) return -1;
+      return grant.permits.findIndex((p) => p.incident === op.incident && p.action === op.action &&
+        (p.action === "ack" || ("peer" in op && p.peer === op.peer)));
+    };
     return {
       subject: Object.freeze(grant.subject), canRead,
+      allows: (op) => find(op) >= 0,
       take: (op) => {
-        if (!canRead(op.incident) || !allowed(person, op.incident, op.action)) return false;
-        const index = grant.permits.findIndex((p) => p.incident === op.incident && p.action === op.action &&
-          (p.action === "ack" || ("peer" in op && p.peer === op.peer)));
+        const index = find(op);
         if (index < 0) return false;
         grant.permits.splice(index, 1);
         return true;

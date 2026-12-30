@@ -81,7 +81,7 @@ function fixture(route: Route = { direction: "inbound" }, permits: Permit[] = [a
     incidents: vi.fn<Tools["incidents"]>(() => [alert]),
     peers: vi.fn<Tools["peers"]>(() => [north]),
     inspect: vi.fn<Tools["inspect"]>().mockResolvedValue("checkout"),
-    investigate: vi.fn<Tools["investigate"]>(() => "queued"),
+    investigate: vi.fn<Tools["investigate"]>((a, id, p) => a.take({ action: "investigate", incident: id, peer: p.id }) ? "queued" : "offline"),
     ack: vi.fn<Tools["ack"]>().mockResolvedValue(true),
     resume: vi.fn<Tools["resume"]>(() => "new"),
     result: vi.fn<Tools["result"]>(() => "running"),
