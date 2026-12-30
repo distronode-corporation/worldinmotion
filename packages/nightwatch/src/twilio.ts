@@ -148,6 +148,21 @@ export class TwilioProvider implements PhoneProvider {
     return { ref: { id, marker }, status: str(call.status) ?? "queued" };
   }
 
+  /** An opt-in ConversationRelay call uses a signed answer webhook instead of the
+   * conference. Never interpret the end of this call as a page-wide key press. */
+  async startVoice(r: CallRequest, url: string, seconds: number): Promise<CallRef> {
+    const call = await this.request("POST", "Calls.json", {
+      To: r.to, From: r.from, Url: url, Method: "POST", Timeout: String(r.ringSeconds), TimeLimit: String(seconds),
+    });
+    const id = str(call.sid);
+    if (!id || !/^CA[0-9a-f]{32}$/i.test(id)) throw new ProviderError(undefined, undefined, "No conversation call SID");
+    return { id, marker: "voice" };
+  }
+
+  async readVoice(ref: CallRef): Promise<CallState> {
+    return { ...await this.call(ref.id), acknowledged: false };
+  }
+
   private async call(id: string): Promise<{ status: string; answeredBy?: string }> {
     const call = await this.request("GET", `Calls/${id}.json`, {});
     const answeredBy = str(call.answered_by);

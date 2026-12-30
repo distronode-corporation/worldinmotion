@@ -21,7 +21,7 @@ import { sendHeartbeat } from "./heartbeat.ts";
 import { ENTRIES_MAX, type Receipt, type WatchDraft, type WatchEntry, type WatchEvent } from "./local.ts";
 import { classify, type Alert, type AlertClass, type Rule } from "./matchers.ts";
 import { alertName, MAX_SOURCE_ALERTS, normalize, pollHttpJson, pollPrometheus, SOURCE_OVER_CAPACITY, SourceError, type WebhookSet } from "./sources.ts";
-import { FORGET_MS, MORNING_MAX, readDecisions, removeDecisions, writeState, type Decision, type Incident, type MorningEntry, type State } from "./state.ts";
+import { FORGET_MS, MORNING_MAX, readDecisions, readState, removeDecisions, writeState, type Decision, type Incident, type MorningEntry, type State } from "./state.ts";
 
 /** The alert name of the alert a source that keeps failing becomes. */
 export const SOURCE_DOWN = "NightWatchSourceDown";
@@ -52,6 +52,8 @@ export type WatcherDeps = {
   secret: (name: string) => Promise<string>;
   /** The phone; undefined in a dry run, which logs each page instead. */
   phone?: { provider: PhoneProvider; to: string };
+  /** Optional in-process phone adapter. It sees only this page's still-active IDs. */
+  voice?: (provider: PhoneProvider, active: () => string[], attempts: number) => PhoneProvider;
   /** Drops a watch item for the configured session; undefined when the config names none. */
   deliver?: (draft: WatchDraft) => Promise<Receipt>;
   /** The webhook sources' alert sets, by source name. */
@@ -304,6 +306,33 @@ export class Watcher {
     const write = this.saving.then(() => writeState(this.d.stateDir, this.state));
     this.saving = Promise.allSettled([write]);
     await write;
+  }
+
+  /** Only the trusted, in-process voice host gets this method. No decision file,
+   * MCP tool or worker message can reach it. Serialize with normal snapshots and
+   * keep the live retry loop armed until the exact decision is durable. */
+  async acknowledgePhone(id: string, authorized: () => boolean): Promise<boolean> {
+    if (!this.d.voice || !this.d.phone) return false;
+    const commit = this.saving.then(async () => {
+      const incident = Object.values(this.state.incidents).find((i) => i.id === id);
+      if (!incident?.firing || (incident.status !== "paging" && incident.status !== "paged") || !authorized()) return false;
+      const copy = structuredClone(this.state);
+      const target = copy.incidents[incident.key]!;
+      target.status = "acked";
+      target.by = "phone";
+      await writeState(this.d.stateDir, copy);
+      if (this.state.incidents[incident.key] !== incident || !incident.firing ||
+          (incident.status !== "paging" && incident.status !== "paged")) {
+        await writeState(this.d.stateDir, this.state);
+        return false;
+      }
+      incident.status = "acked";
+      incident.by = "phone";
+      const saved = (await readState(this.d.stateDir)).state.incidents[incident.key];
+      return saved?.id === id && saved.status === "acked" && saved.by === "phone";
+    });
+    this.saving = Promise.allSettled([commit]);
+    return commit;
   }
 
   private sourceState(name: string): State["sources"][string] {
@@ -839,9 +868,13 @@ export class Watcher {
       page.calls = true;
     }
     const ids = page.ids;
+    const provider = this.d.voice && p.call.attempts > 1
+      ? this.d.voice(phone.provider, () => Object.values(this.state.incidents)
+        .filter((i) => ids.has(i.id) && i.firing && i.status === "paging").map((i) => i.id), p.call.attempts)
+      : phone.provider;
     const r = await escalate(
       { to: phone.to, from: p.from, smsFrom, message, summary, call: p.call },
-      { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), onAttempt: () => void (page.attempt = ++this.mark), summary: () => this.spoken(page), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },
+      { provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), onAttempt: () => void (page.attempt = ++this.mark), summary: () => this.spoken(page), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },
     );
     return r.acknowledged ? "acknowledged" : r.stopped === true ? "stopped" : "unacknowledged";
   }
