@@ -314,7 +314,9 @@ An invite code is a bearer credential: whoever reads it before it is used and be
   own-device invite gives the trust it says. A confirmation is only for the request the
   person was shown: once its invite is over, no other request stands in for it. The client counts what
   waits when it signs, also a request it refused under an older roster and has yet to check again, or
-  could not save. One it could not examine may be on any invite, so it takes the own-device trust too. While
+  could not save. One that comes while the roster is signed counts too, and so does one the relay sent before
+  it took the roster. One it could not examine may be on any invite, so the device it names is not trusted as
+  the person's own either. While
   another device waits under the same name, the admitted one is not trusted as the person's own: they are
   told, and can trust it with `wim devices trust`. Two admin processes share no lock for this, so a request that only
   another process has received and not yet written down can be missed.

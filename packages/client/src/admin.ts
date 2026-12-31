@@ -43,7 +43,7 @@ import {
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { withLock } from "./fsx.ts";
-import { EXPIRED, Invites, ownInvite, PendingJoins, sameCode, screenJoin, type Screened } from "./joins.ts";
+import { EXPIRED, Invites, ownInvite, PendingJoins, sameCode, screenJoin, type PendingRow, type Screened } from "./joins.ts";
 import { SetupError, type Device, type Home } from "./home.ts";
 import { DEFAULT_BREAKER, MeshFiles, setDevicePolicy, type MeshConfig } from "./mesh.ts";
 import { ClientError, relayRefusal, type MeshSession } from "./client.ts";
@@ -176,51 +176,79 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   const own = ownInvite(record);
   if (!record.auto && !(await confirm({ name: device.name, id: device.id, sas, own }))) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
   const pending = new PendingJoins(session.mesh, session.files.env);
-  let others: Awaited<ReturnType<typeof pending.list>> = [];
+  let others: Array<Pick<PendingRow, "id" | "invite" | "own">> = [];
   let namesake = false;
   let unclear = false;
   let over: Exclude<Screened, { outcome: "ok" }> | undefined;
   const stop = (why: Exclude<Screened, { outcome: "ok" }>): Error => ((over = why), new Error(why.reason));
-  try {
-    await publishRoster(session, async (current) => {
+  let changed = false;
+  const again = (): Error => ((changed = true), new Error("Join requests changed during admission. Try again."));
+  let base = session.roster;
+  let received: Promise<void> | undefined;
+  // Every request that comes from here on, for the last count.
+  const came: JoinBody[] = [];
+  const note = (b: JoinBody): void => void came.push(b);
+  session.on("join", note);
+  const admitOnce = (): Promise<Roster> =>
+    publishRoster(session, async (current) => {
+      base = current;
+      // A connection that comes back brings the requests that wait at the relay, so it is waited for before they are counted.
+      await session.ready();
       await session.joinsKept();
       // The person and the lock took a while: this invite may be over by now.
       const still = await screenJoin(invites, current, body, now());
       if (still.outcome !== "ok") throw stop(still);
       // Read last, just before signing, so whatever came until now counts: when one came during the read, again.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        // One this session refused under an older roster, and has yet to look at again, counts as well.
-        const received = session.recheckJoins();
-        await received;
-        const rows = await pending.list(current, invites, now());
-        // So does one it could not save: those that are over are forgotten by now (recheckJoins).
-        rows.push(...session.unsavedJoins.values());
-        if (received !== session.joinsKept()) continue;
-        // Nothing is awaited between this look at the clock and the new roster.
-        const at = now();
-        if (record.exp <= at) throw stop(EXPIRED);
-        others = rows.filter((p) => p.id === device.id && p.invite !== record.id && p.exp > at);
-        namesake = rows.some((p) => p.id !== device.id && p.name === device.name && p.exp > at);
-        // One that could not be examined may be on any invite, so it takes the trust as well.
-        const unread = session.unreadJoins().filter((b) => b.invite !== record.id);
-        unclear = unread.some((b) => b.device.id === device.id);
-        namesake ||= unread.some((b) => b.device.id !== device.id && b.device.name === device.name);
-        return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
-      }
-      throw new Error("Join requests changed during admission. Try again.");
+      // One this session refused under an older roster, and has yet to look at again, counts as well.
+      received = session.recheckJoins();
+      await received;
+      const rows = await pending.list(current, invites, now());
+      // So does one it could not save: those that are over are forgotten by now (recheckJoins).
+      rows.push(...session.unsavedJoins.values());
+      if (received !== session.joinsKept()) throw again();
+      const at = now();
+      if (record.exp <= at) throw stop(EXPIRED);
+      others = rows.filter((p) => p.id === device.id && p.invite !== record.id && p.exp > at);
+      namesake = rows.some((p) => p.id !== device.id && p.name === device.name && p.exp > at);
+      // One that could not be examined may be on any invite, so the trust is withheld for it as well.
+      const unread = session.unreadJoins().filter((b) => b.invite !== record.id);
+      unclear = unread.some((b) => b.device.id === device.id);
+      namesake ||= unread.some((b) => b.device.id !== device.id && b.device.name === device.name);
+      return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
     }, async () => {
+      // The relay had sent these before it took the roster: too late for another try, not for the trust.
+      for (const b of came) {
+        const mine = b.device.id === device.id;
+        if (b.invite === record.id || (!mine && b.device.name !== device.name) || others.some((p) => p.invite === b.invite)) continue;
+        const late = await screenJoin(invites, base, b, now()).catch(() => undefined);
+        if (late !== undefined && late.outcome !== "ok") continue;
+        if (!mine) namesake = true;
+        else if (late === undefined) unclear = true;
+        else others.push({ id: device.id, invite: b.invite, own: ownInvite(late.record) });
+      }
       for (const id of [record.id, ...others.map((p) => p.invite)]) {
         await invites.markUsed(id);
         // Other requests on this invite (someone else's who also held the code) can never be admitted now.
         await pending.remove(id);
       }
     }, () => {
-      // A signer can take a while, and so can a connection.
+      // A signer can take a while, and so can a connection: whoever came meanwhile counts too, in another try.
+      if (received !== session.joinsKept()) throw again();
       if (record.exp <= now()) throw stop(EXPIRED);
     });
-  } catch (error) {
-    if (over !== undefined) return over;
-    throw error;
+  try {
+    for (let attempt = 1; ; attempt++) {
+      changed = false;
+      try {
+        await admitOnce();
+        break;
+      } catch (error) {
+        if (over !== undefined) return over;
+        if (!changed || attempt === 3) throw error;
+      }
+    }
+  } finally {
+    session.off("join", note);
   }
   if (!own || !others.every((p) => p.own)) return { outcome: "admitted", name: device.name, ...(own || others.some((p) => p.own) ? { withheld: true } : {}) };
   if (unclear) return { outcome: "admitted", name: device.name, withheld: true, unread: true };

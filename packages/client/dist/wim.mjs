@@ -109829,15 +109829,24 @@ var PendingJoins = class {
       await writeJson(path2, { v: 1, at: now, exp, body: body2 }, this.env);
       return first;
     }, this.env);
-    const names3 = (await this.entries()).sort((x2, y) => x2.file.at - y.file.at).map((e6) => e6.name);
-    for (const name of names3.slice(0, Math.max(0, names3.length - PENDING_MAX))) await tryRemove(join15(this.files.joinsDir, name), this.env);
+    const rows = (await this.entries(false)).sort((x2, y) => Number(x2.file.exp > now) - Number(y.file.exp > now) || x2.file.at - y.file.at);
+    for (const { name } of rows.slice(0, Math.max(0, rows.length - PENDING_MAX))) await tryRemove(join15(this.files.joinsDir, name), this.env);
     return fresh;
   }
-  async entries() {
+  /** The kept files. One that is damaged is removed. One that cannot be read just now stays; with `all`, that rejects. */
+  async entries(all) {
     const out = [];
     for (const name of await listFiles(this.files.joinsDir)) {
       if (!name.endsWith(".json")) continue;
-      const file2 = await readJson(join15(this.files.joinsDir, name)).catch(() => void 0);
+      let file2;
+      try {
+        file2 = await whileBusy(() => readJson(join15(this.files.joinsDir, name)), this.env.platform);
+      } catch (e6) {
+        if (e6.code !== void 0) {
+          if (all) throw e6;
+          continue;
+        }
+      }
       if (typeof file2?.at !== "number" || typeof file2.exp !== "number" || verifyJoin(file2.body).ok !== true) await tryRemove(join15(this.files.joinsDir, name), this.env);
       else out.push({ name, file: file2 });
     }
@@ -109849,7 +109858,7 @@ var PendingJoins = class {
    */
   async list(roster, invites, now) {
     const rows = [];
-    for (const { name, file: file2 } of await this.entries()) {
+    for (const { name, file: file2 } of await this.entries(true)) {
       const d6 = file2.body.device;
       const known = roster.devices.some((x2) => x2.id === d6.id) || roster.revoked.includes(d6.id);
       const record2 = await invites.get(file2.body.invite);
@@ -111536,12 +111545,13 @@ var MeshSession = class _MeshSession extends EventEmitter {
   async lookAtJoin(body2) {
     const open5 = this.openJoins.get(body2);
     if (open5 === void 0) return;
+    const { last } = open5;
     const kept = await this.keepJoin(body2).catch((e6) => {
       this.log(`wim: join request not kept: ${e6.message}`);
       return void 0;
     });
     open5.unread = kept === void 0;
-    if (kept === true || kept === false && open5.last) this.openJoins.delete(body2);
+    if (kept === true || kept === false && last) this.openJoins.delete(body2);
   }
   /** Forgets the requests that could not be saved whose invite is expired, used or gone, or whose device is in the mesh or was revoked. */
   async forgetUnsaved() {
@@ -144468,38 +144478,63 @@ async function decideJoin(session, body2, confirm, now) {
   let unclear = false;
   let over;
   const stop = (why) => (over = why, new Error(why.reason));
+  let changed = false;
+  const again = () => (changed = true, new Error("Join requests changed during admission. Try again."));
+  let base2 = session.roster;
+  let received;
+  const came = [];
+  const note = (b6) => void came.push(b6);
+  session.on("join", note);
+  const admitOnce = () => publishRoster(session, async (current) => {
+    base2 = current;
+    await session.ready();
+    await session.joinsKept();
+    const still = await screenJoin(invites, current, body2, now());
+    if (still.outcome !== "ok") throw stop(still);
+    received = session.recheckJoins();
+    await received;
+    const rows = await pending2.list(current, invites, now());
+    rows.push(...session.unsavedJoins.values());
+    if (received !== session.joinsKept()) throw again();
+    const at = now();
+    if (record2.exp <= at) throw stop(EXPIRED);
+    others = rows.filter((p4) => p4.id === device.id && p4.invite !== record2.id && p4.exp > at);
+    namesake = rows.some((p4) => p4.id !== device.id && p4.name === device.name && p4.exp > at);
+    const unread = session.unreadJoins().filter((b6) => b6.invite !== record2.id);
+    unclear = unread.some((b6) => b6.device.id === device.id);
+    namesake ||= unread.some((b6) => b6.device.id !== device.id && b6.device.name === device.name);
+    return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+  }, async () => {
+    for (const b6 of came) {
+      const mine3 = b6.device.id === device.id;
+      if (b6.invite === record2.id || !mine3 && b6.device.name !== device.name || others.some((p4) => p4.invite === b6.invite)) continue;
+      const late = await screenJoin(invites, base2, b6, now()).catch(() => void 0);
+      if (late !== void 0 && late.outcome !== "ok") continue;
+      if (!mine3) namesake = true;
+      else if (late === void 0) unclear = true;
+      else others.push({ id: device.id, invite: b6.invite, own: ownInvite(late.record) });
+    }
+    for (const id3 of [record2.id, ...others.map((p4) => p4.invite)]) {
+      await invites.markUsed(id3);
+      await pending2.remove(id3);
+    }
+  }, () => {
+    if (received !== session.joinsKept()) throw again();
+    if (record2.exp <= now()) throw stop(EXPIRED);
+  });
   try {
-    await publishRoster(session, async (current) => {
-      await session.joinsKept();
-      const still = await screenJoin(invites, current, body2, now());
-      if (still.outcome !== "ok") throw stop(still);
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const received = session.recheckJoins();
-        await received;
-        const rows = await pending2.list(current, invites, now());
-        rows.push(...session.unsavedJoins.values());
-        if (received !== session.joinsKept()) continue;
-        const at = now();
-        if (record2.exp <= at) throw stop(EXPIRED);
-        others = rows.filter((p4) => p4.id === device.id && p4.invite !== record2.id && p4.exp > at);
-        namesake = rows.some((p4) => p4.id !== device.id && p4.name === device.name && p4.exp > at);
-        const unread = session.unreadJoins().filter((b6) => b6.invite !== record2.id);
-        unclear = unread.some((b6) => b6.device.id === device.id);
-        namesake ||= unread.some((b6) => b6.device.id !== device.id && b6.device.name === device.name);
-        return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+    for (let attempt = 1; ; attempt++) {
+      changed = false;
+      try {
+        await admitOnce();
+        break;
+      } catch (error64) {
+        if (over !== void 0) return over;
+        if (!changed || attempt === 3) throw error64;
       }
-      throw new Error("Join requests changed during admission. Try again.");
-    }, async () => {
-      for (const id3 of [record2.id, ...others.map((p4) => p4.invite)]) {
-        await invites.markUsed(id3);
-        await pending2.remove(id3);
-      }
-    }, () => {
-      if (record2.exp <= now()) throw stop(EXPIRED);
-    });
-  } catch (error64) {
-    if (over !== void 0) return over;
-    throw error64;
+    }
+  } finally {
+    session.off("join", note);
   }
   if (!own2 || !others.every((p4) => p4.own)) return { outcome: "admitted", name: device.name, ...own2 || others.some((p4) => p4.own) ? { withheld: true } : {} };
   if (unclear) return { outcome: "admitted", name: device.name, withheld: true, unread: true };

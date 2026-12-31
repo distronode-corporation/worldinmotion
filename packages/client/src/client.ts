@@ -1690,12 +1690,14 @@ export class MeshSession extends EventEmitter {
   private async lookAtJoin(body: JoinBody): Promise<void> {
     const open = this.openJoins.get(body);
     if (open === undefined) return;
+    // As it was when the look began: a later one goes by a newer roster.
+    const { last } = open;
     const kept = await this.keepJoin(body).catch((e: unknown) => {
       this.log(`wim: join request not kept: ${(e as Error).message}`);
       return undefined;
     });
     open.unread = kept === undefined;
-    if (kept === true || (kept === false && open.last)) this.openJoins.delete(body);
+    if (kept === true || (kept === false && last)) this.openJoins.delete(body);
   }
 
   /** Forgets the requests that could not be saved whose invite is expired, used or gone, or whose device is in the mesh or was revoked. */

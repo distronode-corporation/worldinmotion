@@ -9,7 +9,7 @@
 
 import { b64u, isVectorKey, sasFor, verifyJoin, type JoinBody, type JoinDevice, type Roster } from "@worldinmotion/protocol";
 import { join } from "node:path";
-import { listFiles, readJson, removeFile, tryRemove, withLock, writeJson, type FsEnv } from "./fsx.ts";
+import { listFiles, readJson, removeFile, tryRemove, whileBusy, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 
 export type InviteRecord = {
@@ -153,16 +153,27 @@ export class PendingJoins {
       await writeJson(path, { v: 1, at: now, exp, body } satisfies PendingFile, this.env);
       return first;
     }, this.env);
-    const names = (await this.entries()).sort((x, y) => x.file.at - y.file.at).map((e) => e.name);
-    for (const name of names.slice(0, Math.max(0, names.length - PENDING_MAX))) await tryRemove(join(this.files.joinsDir, name), this.env);
+    // Those whose invite has expired go first: one that still waits is never dropped for them.
+    const rows = (await this.entries(false)).sort((x, y) => Number(x.file.exp > now) - Number(y.file.exp > now) || x.file.at - y.file.at);
+    for (const { name } of rows.slice(0, Math.max(0, rows.length - PENDING_MAX))) await tryRemove(join(this.files.joinsDir, name), this.env);
     return fresh;
   }
 
-  private async entries(): Promise<Array<{ name: string; file: PendingFile }>> {
+  /** The kept files. One that is damaged is removed. One that cannot be read just now stays; with `all`, that rejects. */
+  private async entries(all: boolean): Promise<Array<{ name: string; file: PendingFile }>> {
     const out: Array<{ name: string; file: PendingFile }> = [];
     for (const name of await listFiles(this.files.joinsDir)) {
       if (!name.endsWith(".json")) continue;
-      const file = (await readJson(join(this.files.joinsDir, name)).catch(() => undefined)) as PendingFile | undefined;
+      let file: PendingFile | undefined;
+      try {
+        file = (await whileBusy(() => readJson(join(this.files.joinsDir, name)), this.env.platform)) as PendingFile | undefined;
+      } catch (e) {
+        // An error with a code is the system's (too many open files, a busy file), not the content's.
+        if ((e as NodeJS.ErrnoException).code !== undefined) {
+          if (all) throw e;
+          continue;
+        }
+      }
       // A request is checked again when it is admitted; here it only has to read.
       if (typeof file?.at !== "number" || typeof file.exp !== "number" || verifyJoin(file.body).ok !== true) await tryRemove(join(this.files.joinsDir, name), this.env);
       else out.push({ name, file });
@@ -176,7 +187,7 @@ export class PendingJoins {
    */
   async list(roster: Roster, invites: Invites, now: number): Promise<Array<PendingRow & { body: JoinBody }>> {
     const rows: Array<PendingRow & { body: JoinBody }> = [];
-    for (const { name, file } of await this.entries()) {
+    for (const { name, file } of await this.entries(true)) {
       const d = file.body.device;
       const known = roster.devices.some((x) => x.id === d.id) || roster.revoked.includes(d.id);
       const record = await invites.get(file.body.invite);

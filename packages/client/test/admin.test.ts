@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMesh, decideJoin, Invites, issueInvite, joinMesh, promoteDevice, publishRoster, recoverMesh, revokeDevice } from "../src/admin.ts";
 import { MeshSession } from "../src/client.ts";
-import { PendingJoins, type PendingRow } from "../src/joins.ts";
+import { PENDING_MAX, PendingJoins, type PendingRow } from "../src/joins.ts";
 import { MeshFiles, setDevicePolicy } from "../src/mesh.ts";
 import type { Dialer, WireSocket } from "../src/wire.ts";
 import { fsOps, withLock } from "../src/fsx.ts";
@@ -486,7 +486,30 @@ describe("invites and joining", () => {
     });
     const decide = (code: string) => decideJoin(admin, body(code), async () => true, now);
     const policy = async () => (await admin.mesh.loadConfig()).policy[body((await invite(false)).code).device.id];
-    return { admin, logs, clock, invite, body, inner, decide, policy, fail: (f: typeof fail) => void (fail = f), done: () => vi.restoreAllMocks() };
+    /** Runs `during` each time this session signs a roster, before the signature is there. */
+    const signing = (during: (n: number) => void): (() => number) => {
+      let n = 0;
+      const ring = admin.device.keyring;
+      const slow = new Proxy(ring, {
+        get: (o, k) => {
+          const v = Reflect.get(o, k) as unknown;
+          if (typeof v !== "function") return v;
+          return k !== "sign" ? v.bind(o) : async (...a: unknown[]) => {
+            if (a[0] === "roster") during(++n);
+            return (v as (...x: unknown[]) => Promise<unknown>).apply(o, a);
+          };
+        },
+      });
+      (admin as unknown as { device: object }).device = { ...admin.device, keyring: slow };
+      return () => n;
+    };
+    /** A request as the relay's frame brings it. */
+    const arrive = (b: JoinBody): void => {
+      admin.emit("join", b);
+      inner.takeJoin(b);
+    };
+    const published = (): number => relay.sentByClients.filter((x) => x.includes('"t":"roster.publish"')).length;
+    return { relay, mesh, admin, logs, clock, invite, body, inner, decide, policy, signing, arrive, published, fail: (f: typeof fail) => void (fail = f), done: () => vi.restoreAllMocks() };
   }
 
   it("looks again at a request whose invite could not be read at the first look, and counts it", async () => {
@@ -505,6 +528,135 @@ describe("invites and joining", () => {
     } finally {
       t.done();
     }
+  });
+
+  it("counts a request that comes while the roster is signed, and signs again", async () => {
+    const t = await reading();
+    const [ordinary, own] = [await t.invite(false), await t.invite(true)];
+    const before = t.published();
+    const signed = t.signing((n) => void (n === 1 && t.arrive(t.body(ordinary.code))));
+    expect(await t.decide(own.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+    expect([signed(), t.published() - before]).toEqual([2, 1]);
+    expect(await t.policy()).toBeUndefined();
+    expect((await new Invites(t.admin.mesh, FS, Date.now).get(ordinary.inviteId))!.used).toBe(true);
+  });
+
+  it("publishes nothing after three tries when a request comes during every signing", async () => {
+    const t = await reading();
+    const invites = [await t.invite(false), await t.invite(false), await t.invite(false)];
+    const own = await t.invite(true);
+    const before = t.published();
+    const signed = t.signing((n) => t.arrive(t.body(invites[n - 1]!.code, `d${n}`, generateDeviceKeys())));
+    await expect(t.decide(own.code)).rejects.toThrow("Join requests changed during admission. Try again.");
+    expect([signed(), t.published() - before]).toEqual([3, 0]);
+    expect(t.admin.roster.devices.map((d) => d.name)).not.toContain("newbox");
+  });
+
+  it.each([
+    ["on an ordinary invite", { withheld: true }, true],
+    ["on another own-device invite", { trusted: true }, true],
+    ["that cannot be read", { withheld: true, unread: true }, false],
+    ["from another device of that name", { withheld: true, namesake: true }, false],
+    ["from another device of that name that cannot be read", { withheld: true, namesake: true }, false],
+    ["from a device that has nothing to do with it", { trusted: true }, false],
+    ["on an invite this device did not make", { trusted: true }, false],
+  ])("counts a request %s that was on its way when the roster was published", async (what, want, used) => {
+    const t = await reading();
+    try {
+      const [early, own] = [await t.invite(what.includes("own-device")), await t.invite(true)];
+      const foreign = createInvite({ relay: RELAY, mesh: t.mesh, pin: rosterRef(t.admin.roster), now: Date.now() });
+      const late = what.includes("did not make") ? t.body(foreign.code) : what.includes("another device") ? t.body(early.code, "newbox", generateDeviceKeys()) : what.includes("nothing") ? t.body(early.code, "elsewhere", generateDeviceKeys()) : t.body(early.code);
+      // The relay sent it before it read this roster, so it comes before the answer.
+      t.relay.toRelay = (text) => {
+        if (text.includes('"t":"roster.publish"')) {
+          if (what.includes("cannot be read")) t.fail((id) => id === early.inviteId);
+          t.arrive(late);
+        }
+        return text;
+      };
+      expect(await t.decide(own.code)).toEqual({ outcome: "admitted", name: "newbox", ...want });
+      t.fail(() => false);
+      expect((await new Invites(t.admin.mesh, FS, Date.now).get(early.inviteId))!.used).toBe(used);
+      expect(await t.policy()).toBe("trusted" in want ? "deliver" : undefined);
+    } finally {
+      t.done();
+    }
+  });
+
+  it("counts a request that the relay hands over as the connection comes back", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const joiner = await newDevice("newbox");
+    const [ordinary, own] = [await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now }), await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now })];
+    const ask = (code: string) => void joinMesh({ home: joiner.home, device: joiner.device, code, dialer: relay.dialer, now: Date.now, showSas: () => undefined }).catch(() => undefined);
+    // The first request does not reach this session: its connection is about to go.
+    const lost = new Promise<void>((resolve) => (relay.toClient = (text) => (text.startsWith('{"t":"join.request"') ? resolve() as undefined : text)));
+    ask(ordinary.code);
+    await lost;
+    relay.toClient = undefined;
+    const came = new Promise<JoinBody>((resolve) => admin.once("join", resolve));
+    ask(own.code);
+    const body = await came;
+    await admin.settled();
+    const gone = new Promise<void>((resolve) => admin.on("connection", (state: string) => void (state !== "open" && resolve())));
+    // It comes back only once the admission waits for it.
+    relay.down = true;
+    const ready = admin.ready.bind(admin);
+    vi.spyOn(admin, "ready").mockImplementation((timeout) => ((relay.down = false), ready(timeout)));
+    admin.link!.close(1000, "test");
+    await gone;
+    expect(await decideJoin(admin, body, async () => true, Date.now)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+    expect((await new Invites(admin.mesh, FS, Date.now).get(ordinary.inviteId))!.used).toBe(true);
+  }, 20_000);
+
+  it("keeps a request open when the frames before it are handled during a look at the old roster", async () => {
+    const t = await reading();
+    try {
+      const ordinary = await t.invite(false);
+      // Its name is still taken in the roster that this look goes by.
+      const waiting = t.body(ordinary.code, "admin", generateDeviceKeys());
+      const open = { unread: false, last: false };
+      t.inner.openJoins.set(waiting, open);
+      t.fail((id) => (id === ordinary.inviteId && (open.last = true), false));
+      await t.admin.recheckJoins();
+      expect(t.inner.openJoins.has(waiting)).toBe(true);
+      // The look after that is the last one.
+      await t.admin.recheckJoins();
+      expect(t.inner.openJoins.has(waiting)).toBe(false);
+    } finally {
+      t.done();
+    }
+  });
+
+  it("admits nobody while a saved request cannot be read, and does not delete it", async () => {
+    const t = await reading();
+    const [ordinary, own] = [await t.invite(false), await t.invite(true)];
+    t.arrive(t.body(ordinary.code));
+    await t.admin.settled();
+    const real = fsOps.readFile;
+    let busy = true;
+    vi.spyOn(fsOps, "readFile").mockImplementation((path) => (busy && path.startsWith(join(t.admin.mesh.joinsDir, "/")) ? Promise.reject(Object.assign(new Error("too many open files"), { code: "EMFILE" })) : real(path)));
+    await expect(t.decide(own.code)).rejects.toThrow("too many open files");
+    // Another request that is saved meanwhile does not delete it either.
+    t.arrive(t.body((await t.invite(false)).code, "other", generateDeviceKeys()));
+    await t.admin.settled();
+    busy = false;
+    expect(await t.decide(own.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+  });
+
+  it("does not drop the oldest request for newer ones whose invites have expired", async () => {
+    const t = await reading();
+    const invites = new Invites(t.admin.mesh, FS, Date.now);
+    const [ordinary, own, short] = [await t.invite(false, 600_000), await t.invite(true, 600_000), await t.invite(false, 30_000)];
+    const pending = new PendingJoins(t.admin.mesh, FS);
+    const start = Date.now();
+    await pending.save(t.body(ordinary.code), ordinary.exp, start);
+    for (let i = 1; i < PENDING_MAX; i++) await pending.save(t.body(short.code, `d${i}`, generateDeviceKeys()), short.exp, start + i);
+    const last = await t.invite(false, 600_000);
+    await pending.save(t.body(last.code, "last", generateDeviceKeys()), last.exp, start + 30_000);
+    expect((await pending.list(t.admin.roster, invites, start + 30_000)).map((p) => p.name)).toEqual(["newbox", "last"]);
+    expect(await t.decide(own.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
   });
 
   it("closes a request that an admission looked at before its own first look", async () => {
@@ -645,7 +797,7 @@ describe("invites and joining", () => {
       expireAt = connection.mock.calls.length;
       connection.mockClear();
       expect(await t.decide(second.code)).toEqual({ outcome: "refused", reason: "the invite has expired" });
-      expect(connection).toHaveBeenCalledTimes(1);
+      expect(connection).toHaveBeenCalledTimes(expireAt);
       expect(t.admin.roster.devices.map((d) => d.name)).not.toContain("newbox");
     } finally {
       t.done();
