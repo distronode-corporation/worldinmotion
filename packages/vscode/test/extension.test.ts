@@ -425,6 +425,22 @@ describe("activate", () => {
     expect(fake.state.terminals[4]!.options.env).toEqual({ ELECTRON_RUN_AS_NODE: RUN_AS_NODE, WIM_NO_CRASH_REPORTS: "1" });
   });
 
+  it("puts the number of sessions that need the person on the Mesh view, and takes it away when none does", async () => {
+    const { api } = start();
+    await waitFor(() => expect(api!.store.sessions.has("coder@buildbox")).toBe(true));
+    const badge = () => fake.state.treeViews.get("worldinmotion.mesh")!.badge;
+    const now = (address: string, state: "working" | "needs_you" | "stopped", needs_person: boolean): void =>
+      api!.store.apply({ type: "peer", at: 1, session: { address, kind: "claude-code", status: "busy", since: 1, rooms: [], local: true, work: { state, needs_person } } });
+    now("web@laptop", "working", false);
+    now("api@laptop", "needs_you", true);
+    await waitFor(() => expect(badge()).toEqual({ value: 1, tooltip: "1 needs you" }));
+    now("tests@laptop", "stopped", true);
+    await waitFor(() => expect(badge()).toEqual({ value: 2, tooltip: "2 need you" }));
+    now("api@laptop", "working", false);
+    now("tests@laptop", "working", false);
+    await waitFor(() => expect(badge()).toBeUndefined());
+  });
+
   it("tells the client whether the view with the board shows, and goes on with a client that does not know the question", async () => {
     fake.state.hiddenViews.add("worldinmotion.mesh");
     const { api } = start();

@@ -80,6 +80,10 @@ describe("the Board group", () => {
     // A peer's words draw no icon.
     expect(web!.description).toBe('Working · Agent says "Fixing $ (bug) it" (3 min ago)');
     expect(statusText(store)).toMatchObject({ text: expect.stringContaining("$(bell-dot) 1"), tooltip: expect.stringContaining("Board: 1 needs you") });
+    // Of more than one, in the plural.
+    store.apply({ type: "peer", at: NOW, session: session("docs@laptop", { work: work({ state: "stopped", why: "limit", needs_person: true }) }) });
+    expect(item(v, nodes.board())).toMatchObject({ description: "2 need you", accessibilityInformation: { label: "Board, 2 need you" } });
+    expect(statusText(store)).toMatchObject({ text: expect.stringContaining("$(bell-dot) 2"), tooltip: expect.stringContaining("Board: 2 need you") });
   });
 
   it("keeps no node of a session that left the board, and the same node while it is on it", () => {
