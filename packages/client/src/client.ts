@@ -4156,8 +4156,8 @@ export class MeshSession extends EventEmitter {
     const answer = await link.peers(this.answerMs);
     this.config = await this.o.mesh.loadConfig();
     // Every page of cards is read, and the cards that came before this answer: a command that lists once has no later look.
+    // Bounded: a card whose opening stalls (a signer that does not answer) holds up no listing.
     await this.allCardsRead(link);
-    await this.cardsOpened;
     return answer.peers.map((p) => {
       const card = this.cards.get(this.cardKey(p));
       const client = this.runs(p);
