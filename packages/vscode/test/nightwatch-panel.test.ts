@@ -517,6 +517,18 @@ describe("the modals' default", () => {
     expect(w.terminals).toEqual([]);
   });
 
+  it("asks nothing about a config with check-ins, whose schedule the question does not show, but still withdraws", async () => {
+    const w = world();
+    w.files.set(CONFIG, JSON.stringify({ session: { to: "oncall@laptop" }, checkin: {} }));
+    await w.panel.refresh();
+    await w.panel.grant(true);
+    expect(fake.state.messages.map((m) => m.message)).toEqual([expect.stringContaining("this night watch config has check-ins, which can be allowed only in your own terminal")]);
+    expect(w.terminals).toEqual([]);
+    fake.state.messageAnswers.push("Disable");
+    await w.panel.grant(false);
+    expect(w.terminals).toHaveLength(1);
+  });
+
   it("names a session from the config in the modal as plain text", async () => {
     const w = world();
     w.files.set(CONFIG, JSON.stringify({ session: { to: "on$(alert)call\u202e@x" } }));

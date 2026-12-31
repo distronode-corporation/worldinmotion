@@ -511,8 +511,11 @@ export class NightWatchPanel implements vscode.TreeDataProvider<NwNode> {
     // The session the config names now is the one the person confirms, and the CLI is told it: if
     // the config it loads names another by then, it changes nothing. None named, nothing asked.
     const text = await this.d.files.readFile(path).catch(() => undefined);
-    const session = text === undefined ? undefined : parseConfig(text)?.session;
-    if (session === undefined) return void vscode.window.showWarningMessage("worldinmotion: the night watch config names no session (session.to), or could not be read: nothing was asked or changed.");
+    const config = text === undefined ? undefined : parseConfig(text);
+    const session = config?.session;
+    if (config === undefined || session === undefined) return void vscode.window.showWarningMessage("worldinmotion: the night watch config names no session (session.to), or could not be read: nothing was asked or changed.");
+    // The person must see the schedule they allow, and this question does not show one; wim refuses it too.
+    if (on && config.checkins === true) return void vscode.window.showWarningMessage("worldinmotion: this night watch config has check-ins, which can be allowed only in your own terminal, where their schedule is shown: run wim night-watch enable with the config's path there. Nothing was changed.");
     const button = on ? "Enable" : "Disable";
     const choice = await vscode.window.showWarningMessage(
       on ? `Let night watch start agent turns in ${visible(session)}?` : `Stop night watch starting agent turns in ${visible(session)}?`,

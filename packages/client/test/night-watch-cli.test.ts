@@ -5,6 +5,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { RELAYED_LINE } from "@worldinmotion/alerts";
 import { NIGHT_WATCH_USAGE, readCapability, realServiceSystem, watchDir } from "@worldinmotion/nightwatch";
 import type { Programs } from "../src/autostart.ts";
 import { commandUsage } from "../src/cli.ts";
@@ -119,7 +120,7 @@ describe("wim night-watch", () => {
     const s = await openSession(devices[0]!, mesh, relay, { name: "oncall" });
     const alerts = await openSession(devices[1]!, mesh, relay, { name: "alerts" });
     try {
-      await alerts.send("oncall@one", "- FIRING DiskFull (critical)", { relayed: true });
+      await alerts.send("oncall@one", `${RELAYED_LINE}\n[FIRING:1] Alertmanager alert, receiver wim\n- FIRING DiskFull (critical)`, { relayed: true });
       const alert = await spooled(s, (i) => i.relayed === true);
       expect(mayStartTurn(alert)).toBe(false);
       await home({ stateDir: join(root, "nw-state"), session: { to: "oncall@one" }, quietHours: { timezone: "UTC", start: "22:00", end: "07:00" }, checkin: { immediateAt: "critical" } }, root);

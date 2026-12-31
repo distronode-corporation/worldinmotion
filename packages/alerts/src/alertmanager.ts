@@ -58,8 +58,9 @@ function ended(endsAt: string | undefined): string | undefined {
 function block(a: Alert): { lines: string[]; raw: string[] } {
   const name = a.labels["alertname"] ?? "(no alertname)";
   const sev = a.labels["severity"];
+  // The brackets after the name are the severity's place: a name that ends in brackets of its own must not stand in it.
   const shown = SHOWN_LABELS.filter((k) => a.labels[k] !== undefined).map((k) => `${k}=${oneLine(a.labels[k]!)}`);
-  const lines = [`- ${a.status.toUpperCase()} ${oneLine(name)}${sev === undefined ? "" : ` (${oneLine(sev)})`}${shown.length === 0 ? "" : ` ${shown.join(" ")}`}`];
+  const lines = [`- ${a.status.toUpperCase()} ${oneLine(name)}${sev !== undefined ? ` (${oneLine(sev)})` : a.labels["alertname"]?.endsWith(")") === true ? " (no severity)" : ""}${shown.length === 0 ? "" : ` ${shown.join(" ")}`}`];
   const summary = a.annotations["summary"];
   const description = a.annotations["description"];
   if (summary !== undefined) lines.push(`  summary: ${oneLine(summary, LONG_MAX)}`);

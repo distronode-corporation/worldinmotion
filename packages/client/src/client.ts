@@ -2881,7 +2881,7 @@ export class MeshSession extends EventEmitter {
       return;
     }
     this.watchRefused = undefined;
-    for (const line of await takeDrops(dir, name, this.now(), spool)) this.log(line);
+    for (const line of await takeDrops(dir, name, this.now(), spool, undefined, undefined, undefined, this.state.sid)) this.log(line);
   }
 
   /**

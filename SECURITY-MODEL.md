@@ -2204,10 +2204,14 @@ the phone ring, so:
   is in it, so whoever writes a CI notice or an alert cannot put words into the turn's first line; the
   agent reads them through `inbox`, framed as always. Items from a device that is not trusted now, or
   that the breaker paused, are not counted. With `immediateAt`, whoever can send such an item can also
-  make a check-in come at once: a CI notice that says it failed, or an alert of that severity. That is at
-  most one in 10 minutes. The grant must allow the schedule (`enable`, the person's alone, adds it to the 6 an
-  hour and 30 a day); under an older grant no check-in goes out, so check-ins never use up the turns
-  that alerts need.
+  make a check-in come at once: a CI notice that says it failed, or an alert of that severity, read only
+  from the place `wim alerts` writes it. That is at most one in 10 minutes. The grant holds the whole
+  schedule the person allowed, with turns of its own for it, apart from the 6 an hour and 30 a day: after any
+  change of the schedule, or under a grant without one, none goes out, and the session's client takes none.
+  Only `enable` typed at a terminal, which prints the schedule, can allow it; the VS Code view, whose
+  question does not show it, cannot. A check-in names the session it was counted in, and no other takes it.
+  The client writes down what became of it before it spools it, so a lost receipt starts no second turn; a
+  client that dies in that very moment starts none.
 - **Only the key press, or the alert resolving, stops a wake.** A wake always places a call: the
   config refuses `sms` and `session` as a wake's channel or quiet channel, so no text and no
   session turn stands in for the phone. A wake stops when the person presses star on the call, or

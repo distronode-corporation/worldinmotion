@@ -276,6 +276,25 @@ export class Spool {
     return (await this.box()).items;
   }
 
+  /**
+   * The relayed items here: `waiting`, those nobody has read, and `ids`, of every one that still has a
+   * file; `whole` is false when one was too busy to be read. The spool is read before the box: a sweep
+   * writes an item there before it takes it from here, so none is missed while it moves.
+   */
+  async relayedNow(): Promise<{ waiting: SpoolItem[]; ids: string[]; whole: boolean }> {
+    const after = await this.cursor();
+    const found = new Map<string, { item: SpoolItem; waits: boolean }>();
+    let whole = true;
+    for (const name of await this.names()) {
+      const item = await this.read(join(this.dir, name));
+      if (item === BUSY) whole = false;
+      else if (item?.relayed === true) found.set(item.id, { item, waits: Number(NAME.exec(name)![1]) > after });
+    }
+    const box = await this.box();
+    for (const item of box.items) if (item.relayed === true) found.set(item.id, { item, waits: true });
+    return { waiting: [...found.values()].filter((f) => f.waits).map((f) => f.item), ids: [...found.keys()], whole: whole && !box.busy };
+  }
+
   /** The box's readable items, and whether any item in it could not be read yet. */
   private async box(): Promise<{ items: SpoolItem[]; busy: boolean }> {
     const items: SpoolItem[] = [];

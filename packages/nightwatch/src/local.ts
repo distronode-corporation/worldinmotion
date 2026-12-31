@@ -10,6 +10,8 @@
 //   <mesh>/night-watch/<session name>/in/<id>.json      a drop, MAC'd with the key
 //   <mesh>/night-watch/<session name>/in/<id>.taken     the receipt: "turn" or "quiet"
 //   <mesh>/night-watch/<session name>/turns.json        when watch turns started, for the limits
+//   <mesh>/night-watch/<session name>/checkin-turns.json  the same for check-ins, which have limits of their own
+//   <mesh>/night-watch/<session name>/checkin.json      the last check-in taken, and whether it started a turn
 //   <mesh>/night-watch/<session name>/seen.json         the ids of drops taken in the last 11 minutes
 //
 // Only a person grants the capability (`wim night-watch enable`). A drop with no grant or a bad
@@ -79,8 +81,8 @@ const Body = z.strictObject({
   more: z.number().int().nonnegative(),
   /** A schedule's prompt: the person's own config text. */
   prompt: z.string().max(500).optional(),
-  /** A check-in's counts, and nothing else about the items: CI notices, how many of them say they failed, alerts, other relayed items, held messages. */
-  waiting: z.strictObject({ ci: Count, failed: Count, alerts: Count, other: Count, held: Count }).optional(),
+  /** A check-in: the schedule it goes by, the session (its sid) it was counted in, and counts, nothing else about the items. */
+  checkin: z.strictObject({ policy: z.string().max(1000), sid: z.string(), ci: Count, failed: Count, alerts: Count, other: Count, held: Count }).optional(),
   /** The config file the decision commands name. */
   config: z.string().max(4096).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]*$/u),
 });
@@ -97,6 +99,8 @@ const Capability = z.strictObject({
   created: z.number(),
   perHour: z.number().int().min(0).max(60),
   perDay: z.number().int().min(0).max(500),
+  /** The check-ins the person allowed with the grant: their schedule (checkin.ts, checkinPolicy), and turns of their own. */
+  checkin: z.strictObject({ policy: z.string().max(1000), perHour: z.number().int().min(1).max(60), perDay: z.number().int().min(1).max(500) }).optional(),
 });
 export type Capability = z.infer<typeof Capability>;
 
@@ -124,8 +128,8 @@ export function macOf(key: string, body: WatchBody): string {
 }
 
 /** Grants `name` the turn-start: a fresh key, so every earlier grant's drops stop verifying. */
-export async function enable(dir: string, name: string, now: number, random: (n: number) => Buffer = randomBytes, limits = { perHour: TURNS_PER_HOUR, perDay: TURNS_PER_DAY }): Promise<Capability> {
-  const cap: Capability = { v: 1, session: name, key: random(32).toString("base64"), created: now, ...limits };
+export async function enable(dir: string, name: string, now: number, random: (n: number) => Buffer = randomBytes, checkin?: Capability["checkin"]): Promise<Capability> {
+  const cap: Capability = { v: 1, session: name, key: random(32).toString("base64"), created: now, perHour: TURNS_PER_HOUR, perDay: TURNS_PER_DAY, ...(checkin === undefined ? {} : { checkin }) };
   await privateDir(join(dir, "in"));
   await writeAtomic(join(dir, "capability.json"), `${JSON.stringify(cap)}\n`);
   return cap;
@@ -152,14 +156,18 @@ export type Receipt = "turn" | "quiet" | "none";
 
 export type DeliverDeps = { now: () => number; sleep: (ms: number) => Promise<void>; random?: (n: number) => Buffer };
 
+/** A new drop's id. */
+export const dropId = (random: (n: number) => Buffer = randomBytes): string => random(8).toString("hex");
+
 /**
  * Drops `draft` for the session and waits up to `receiptMs` for its receipt. With no grant it drops
- * nothing and answers "none" at once: night watch then phones.
+ * nothing and answers "none" at once: night watch then phones. So does a check-in the grant does not
+ * allow, as it stands now. `id`: the drop's id, for a caller that settles it later (settleCheckin).
  */
-export async function deliverDrop(dir: string, draft: WatchDraft, receiptMs: number, deps: DeliverDeps): Promise<Receipt> {
+export async function deliverDrop(dir: string, draft: WatchDraft, receiptMs: number, deps: DeliverDeps, id = dropId(deps.random)): Promise<Receipt> {
   const cap = await readCapability(dir);
-  if (cap === undefined) return "none";
-  const body: WatchBody = { v: 1, id: (deps.random ?? randomBytes)(8).toString("hex"), session: cap.session, at: deps.now(), ...draft };
+  if (cap === undefined || (draft.checkin !== undefined && draft.checkin.policy !== cap.checkin?.policy)) return "none";
+  const body: WatchBody = { v: 1, id, session: cap.session, at: deps.now(), ...draft };
   const drop: WatchDrop = { ...body, mac: macOf(cap.key, body) };
   await writeAtomic(join(dir, "in", `${body.id}.json`), `${JSON.stringify(drop)}\n`);
   const taken = join(dir, "in", `${body.id}.taken`);
@@ -187,6 +195,28 @@ export async function deliverDrop(dir: string, draft: WatchDraft, receiptMs: num
   }
 }
 
+/** What became of the last check-in a session took, by its drop's id. */
+const CHECKIN_FILE = "checkin.json";
+const Taking = z.strictObject({ id: DropId, outcome: z.enum(["turn", "quiet"]) });
+
+/**
+ * What became of the check-in dropped as `id`, whose receipt did not come: `turn` or `quiet` when the
+ * session took it, or undefined when it did not, and then it never will: a drop still there goes. Under
+ * the takers' lock, so none is half taken; `busy` while a session holds it.
+ */
+export async function settleCheckin(dir: string, id: string, pid = process.pid, alive: (pid: number) => boolean = pidAlive): Promise<"turn" | "quiet" | "busy" | undefined> {
+  if ((await takeLock(dir, pid, alive)) !== undefined) return "busy";
+  try {
+    const json = parseJson((await readRegular(join(dir, CHECKIN_FILE), SMALL_FILE_BYTES)) || "null");
+    const taken = json.ok ? Taking.safeParse(json.value) : undefined;
+    if (taken?.success === true && taken.data.id === id) return taken.data.outcome;
+    await remove(join(dir, "in", `${id}.json`));
+    return undefined;
+  } finally {
+    await releaseLock(dir);
+  }
+}
+
 /** A drop the session read, and whether it may start a turn. */
 export type Taken = { id: string; rendered: string; quiet: boolean; why?: string };
 
@@ -197,7 +227,7 @@ const fold = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " 
  * fields inside a boundary it cannot guess. Every field is data.
  */
 export function renderWatch(d: WatchBody, boundary: string): string {
-  if (d.waiting !== undefined) return renderCheckin(d.waiting);
+  if (d.checkin !== undefined) return renderCheckin(d.checkin);
   // Single-quoted for a POSIX shell, so nothing in the path is expanded.
   const cmd = (action: string, id: string): string => `wim night-watch ${action} '${d.config.replace(/'/g, "'\\''")}' ${id}`;
   const head =
@@ -233,9 +263,13 @@ function claim(path: string): Promise<boolean> {
   );
 }
 
+/** Where the turns are counted: check-ins apart, so neither they nor alerts use up the other's. */
+const TURNS_FILE = "turns.json";
+const CHECKIN_TURNS_FILE = "checkin-turns.json";
+
 /** When this grant's watch turns started, within the last day. */
-async function readTurns(dir: string, now: number): Promise<number[]> {
-  const json = parseJson((await readRegular(join(dir, "turns.json"), SMALL_FILE_BYTES)) || "[]");
+async function readTurns(dir: string, now: number, file: string): Promise<number[]> {
+  const json = parseJson((await readRegular(join(dir, file), SMALL_FILE_BYTES)) || "[]");
   const list = json.ok && Array.isArray(json.value) ? json.value : [];
   // A turn stamped after now (the clock was set back) still counts, so setting it back frees no turn.
   return list.filter((t): t is number => typeof t === "number" && t > now - 86_400_000);
@@ -310,22 +344,23 @@ function ancestorProblem(st: DirStats, uid: number | undefined): string | undefi
 /**
  * Reads the session's waiting drops: each is checked (shape, MAC with the current key, session
  * name, age, limits), spooled through `spool`, then answered with its receipt. A drop that is not a
- * drop at all is removed and logged. Old receipts nobody collected are removed.
+ * drop at all is removed and logged. Old receipts nobody collected are removed. `sid`: the session's
+ * id; a check-in counted in another one is not taken.
  */
-export async function takeDrops(dir: string, name: string, now: number, spool: (t: Taken) => Promise<void>, random: (n: number) => Buffer = randomBytes, pid = process.pid, alive: (pid: number) => boolean = pidAlive): Promise<string[]> {
+export async function takeDrops(dir: string, name: string, now: number, spool: (t: Taken) => Promise<void>, random: (n: number) => Buffer = randomBytes, pid = process.pid, alive: (pid: number) => boolean = pidAlive, sid?: string): Promise<string[]> {
   const all = await names(join(dir, "in"));
   if (all.length === 0) return [];
   // turns.json and seen.json are read, changed and written whole: one taker at a time, by its pid.
   // Another live process taking this name's drops now takes them; this pass leaves them.
   if ((await takeLock(dir, pid, alive)) !== undefined) return [];
   try {
-    return await takeLocked(dir, name, now, spool, random, all);
+    return await takeLocked(dir, name, now, spool, random, all, sid);
   } finally {
     await releaseLock(dir);
   }
 }
 
-async function takeLocked(dir: string, name: string, now: number, spool: (t: Taken) => Promise<void>, random: (n: number) => Buffer, all: string[]): Promise<string[]> {
+async function takeLocked(dir: string, name: string, now: number, spool: (t: Taken) => Promise<void>, random: (n: number) => Buffer, all: string[], sid: string | undefined): Promise<string[]> {
   const inDir = join(dir, "in");
   const logs: string[] = [];
   // Something planted under a drop's or receipt's name that cannot be removed (a directory) is
@@ -346,7 +381,7 @@ async function takeLocked(dir: string, name: string, now: number, spool: (t: Tak
     const at = Number(String(await readRegular(join(inDir, n), SMALL_FILE_BYTES)).trim().split(" ")[1]);
     if (!(now - at <= RECEIPT_KEEP_MS)) await discard(n);
   }
-  let turns = await readTurns(dir, now);
+  const counted = { [TURNS_FILE]: await readTurns(dir, now, TURNS_FILE), [CHECKIN_TURNS_FILE]: await readTurns(dir, now, CHECKIN_TURNS_FILE) };
   const seen = await readSeen(dir, now);
   for (const n of all) {
     const m = /^([0-9a-f]{16})\.json$/.exec(n);
@@ -376,15 +411,29 @@ async function takeLocked(dir: string, name: string, now: number, spool: (t: Tak
       logs.push(`wim: night watch: removed ${n}: drop ${body.id} was taken already`);
       continue;
     }
+    const check = body.checkin;
+    if (check !== undefined || body.event === "checkin") {
+      // Counts are true only of the session they were taken in, and a schedule is allowed only as the person saw it.
+      const not = check?.policy === undefined || check.policy !== cap.checkin?.policy ? "the grant does not allow these check-ins" : check.sid !== sid ? "it was counted in another session of this name" : undefined;
+      if (not !== undefined) {
+        await remove(path);
+        logs.push(`wim: night watch: removed ${n}: ${not}`);
+        continue;
+      }
+    }
+    const file = check === undefined ? TURNS_FILE : CHECKIN_TURNS_FILE;
+    const turns = counted[file];
+    const { perHour, perDay } = check === undefined ? cap : cap.checkin!;
+    const what = check === undefined ? "watch turns" : "check-ins";
     let why: string | undefined;
     if (body.session !== name) why = `it is for ${JSON.stringify(body.session)}`;
     else if (now - body.at > DROP_MAX_AGE_MS || body.at > now + 60_000) why = "it is stale";
-    else if (turns.filter((t) => t > now - 3_600_000).length >= cap.perHour) why = `the limit of ${cap.perHour} watch turns an hour is reached`;
-    else if (turns.length >= cap.perDay) why = `the limit of ${cap.perDay} watch turns a day is reached`;
+    else if (turns.filter((t) => t > now - 3_600_000).length >= perHour) why = `the limit of ${perHour} ${what} an hour is reached`;
+    else if (turns.length >= perDay) why = `the limit of ${perDay} ${what} a day is reached`;
     const quiet = why !== undefined;
     const boundary = random(9).toString("hex");
     // A quiet alert item is followed by a call; a quiet scheduled prompt only waits in the inbox.
-    const after = body.event === "schedule" ? "It waits here; nobody is phoned for a scheduled prompt." : body.event === "checkin" ? "It waits here; nobody is phoned for a check-in." : "Night watch phones the person instead.";
+    const after = body.event === "schedule" ? "It waits here; nobody is phoned for a scheduled prompt." : check !== undefined ? "It waits here; nobody is phoned for a check-in." : "Night watch phones the person instead.";
     const rendered = quiet ? `${renderWatch(body, boundary)}\n(Held quiet: ${why}. ${after})` : renderWatch(body, boundary);
     // Claimed and counted before it is spooled, so a pass that fails partway never spools it twice
     // or spends a turn it did not count. A drop spooled with no receipt reads as "none" to the
@@ -395,13 +444,21 @@ async function takeLocked(dir: string, name: string, now: number, spool: (t: Tak
       logs.push(`wim: night watch: drop ${body.id} was withdrawn before it was taken`);
       continue;
     }
+    // A check-in's outcome stays, so a watcher that missed the receipt never sends it again.
+    if (check !== undefined) await writeAtomic(join(dir, CHECKIN_FILE), `${JSON.stringify({ id: body.id, outcome: quiet ? "quiet" : "turn" })}\n`);
     seen[body.id] = now;
     await writeAtomic(join(dir, "seen.json"), `${JSON.stringify(seen)}\n`);
     if (!quiet) {
-      turns = [...turns, now];
-      await writeAtomic(join(dir, "turns.json"), `${JSON.stringify(turns)}\n`);
+      turns.push(now);
+      await writeAtomic(join(dir, file), `${JSON.stringify(turns)}\n`);
     }
-    await spool({ id: body.id, rendered, quiet, ...(quiet ? { why: why! } : {}) });
+    try {
+      await spool({ id: body.id, rendered, quiet, ...(quiet ? { why: why! } : {}) });
+    } catch (error) {
+      // Not in the spool, so no turn starts: the watcher may send it again.
+      if (check !== undefined) await remove(join(dir, CHECKIN_FILE));
+      throw error;
+    }
     await writeAtomic(join(inDir, `${body.id}.taken`), `${quiet ? "quiet" : "turn"} ${now}\n`);
     logs.push(`wim: night watch: drop ${body.id} ${quiet ? `held quiet (${why})` : "started a turn"}`);
   }

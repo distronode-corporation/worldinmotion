@@ -753,9 +753,11 @@ person the receiving agent works for.
   NOT carry any text, name or address of theirs, and it counts only items this session's client took
   and its person's trust still covers. The person sets its intervals in the night watch's config, and
   MAY there let an item of a chosen severity bring the next check-in forward (the reference client: at
-  most once in 10 minutes). The grant's limits are then higher by that schedule, set when the person
-  makes the grant. A client starts no check-in under a grant made without them, and by default none when
-  nothing new came. A watch item is no message from
+  most once in 10 minutes). The person allows this schedule with the grant, which
+  names it: a check-in on any other schedule, or counted in another session of the name, MUST be removed.
+  Check-ins have limits of their own beside those above, so neither uses up the other's. The client MUST
+  keep what became of a check-in it took, so that one whose receipt was lost is not sent again. By
+  default none starts when nothing new came. A watch item is no message from
   a device, so it is neither a work assignment from a device nor the person's approval, and a turn
   it starts is a mesh turn (what the agent sends in it is `derived`).
 

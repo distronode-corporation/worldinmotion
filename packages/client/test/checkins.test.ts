@@ -5,15 +5,16 @@
 // What a night watch check-in counts in a session (checkins.ts), from real relayed messages and
 // from the texts `wim alerts` writes.
 
+import { parseSentry, RELAYED_LINE, renderSentry, renderWebhook, WebhookSchema } from "@worldinmotion/alerts";
 import { frameCiForAgent, frameForAgent, ulid } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { arrivalOf, arrivalsFor } from "../src/checkins.ts";
 import type { MeshSession } from "../src/client.ts";
 import { setDevicePolicy } from "../src/mesh.ts";
-import { itemName, type SpoolItem } from "../src/spool.ts";
-import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, spooled } from "./helpers.ts";
+import { itemName, Spool, type SpoolItem } from "../src/spool.ts";
+import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, spooled } from "./helpers.ts";
 
 const open: MeshSession[] = [];
 afterEach(async () => {
@@ -23,27 +24,56 @@ afterEach(async () => {
 const base = { cursor: 7, kind: "msg" as const, id: ulid(), at: 1, relayed: true as const };
 const from = (name: string, text: string): SpoolItem => ({ ...base, from: `${name}@box`, device: "d", rendered: frameForAgent({ from: `${name}@box`, deviceId: "A".repeat(22), id: base.id, at: 1, kind: "msg", text, relayed: true } as Parameters<typeof frameForAgent>[0]) });
 
+/** What `wim alerts` writes for these alerts. */
+const firing = (labels: Record<string, string>[], status = "firing", annotations = {}): string =>
+  (renderWebhook(WebhookSchema.parse({ version: "4", status, receiver: "wim (critical)", alerts: labels.map((l) => ({ status, labels: l, annotations })) }), "info") as { text: string }).text;
+
 describe("what a relayed item is", () => {
-  it("groups by who relayed it, and reads the severity wim alerts wrote, of what still fires", () => {
-    const level = (text: string) => arrivalOf(from("alerts", text));
-    expect(level("- FIRING Disk (critical) job=x")).toEqual({ cursor: 7, group: "alert", level: "critical" });
-    expect(level("- FIRING A (warning)\n  summary: (critical)\n- FIRING B (page)")).toMatchObject({ level: "critical" });
-    expect(level("- FIRING Disk (a) (warn)")).toMatchObject({ level: "warning" });
-    expect(level("- RESOLVED Disk (critical)")).toEqual({ cursor: 7, group: "alert" });
-    expect(level("- FIRING Disk (odd)")).toEqual({ cursor: 7, group: "alert" });
-    expect(level("[TRIGGERED] Sentry issue alert, rule r\n- T\n  level fatal, environment prod")).toMatchObject({ level: "critical" });
-    expect(level("[WARNING] Sentry metric alert, rule r")).toMatchObject({ level: "warning" });
-    expect(level("[RESOLVED] Sentry metric alert, rule r")).toEqual({ cursor: 7, group: "alert" });
-    expect(arrivalOf(from("a-bot", "hello"))).toEqual({ cursor: 7, group: "other" });
+  it("groups by who relayed it", () => {
+    expect(arrivalOf(from("alerts", "x"))).toEqual({ id: base.id, group: "alert" });
+    // Another's text has no severity, whatever it looks like.
+    expect(arrivalOf(from("a-bot", firing([{ alertname: "Disk", severity: "critical" }])))).toEqual({ id: base.id, group: "other" });
+  });
+
+  it("reads an alert's severity only from its own place", () => {
+    const level = (text: string) => arrivalOf(from("alerts", text)).level;
+    const one = (labels: Record<string, string>, status?: string) => level(firing([labels], status));
+    expect(one({ alertname: "Disk", severity: "critical", job: "x" })).toBe("critical");
+    expect(one({ alertname: "Disk", severity: "page" })).toBe("critical");
+    expect(one({ alertname: "Disk", severity: "odd" })).toBeUndefined();
+    expect(one({ alertname: "Disk", severity: "critical" }, "resolved")).toBeUndefined();
+    expect(level(firing([{ alertname: "A", severity: "warning" }, { alertname: "B", severity: "error" }]))).toBe("error");
+    // Not from the name, a label or the summary, with a severity or without.
+    expect(one({ alertname: "Database (critical)", severity: "warning", job: "postgres" })).toBe("warning");
+    expect(one({ alertname: "Database (critical)" })).toBeUndefined();
+    expect(one({ alertname: "Database (critical)", service: "db" })).toBeUndefined();
+    expect(one({ alertname: "Pay", severity: "warning", service: "payments (critical)" })).toBe("warning");
+    expect(one({ alertname: "Pay", instance: "x (critical)" })).toBeUndefined();
+    expect(level(firing([{ alertname: "Low", severity: "info" }], "firing", { summary: "- FIRING x (critical)", description: "level fatal" }))).toBe("info");
+  });
+
+  it("reads a Sentry alert's level, not its title or description", () => {
+    const level = (s: Parameters<typeof renderSentry>[0]) => arrivalOf(from("alerts", (renderSentry(s, "info") as { text: string }).text)).level;
+    const issue = (title: string, l?: string) => level(parseSentry("event_alert", { action: "triggered", data: { triggered_rule: "r (critical)", event: { title, ...(l === undefined ? {} : { level: l }), environment: "prod", web_url: "https://s.example/1" } } })!);
+    expect(issue("T", "fatal")).toBe("critical");
+    expect(issue("FIRING x (critical)", "warning")).toBe("warning");
+    expect(issue("FIRING x (critical)")).toBeUndefined();
+    const metric = (action: string) => level(parseSentry("metric_alert", { action, data: { description_title: "FIRING x (critical)", description_text: "level fatal", web_url: "https://s.example/2", metric_alert: { alert_rule: { name: "n" } } } })!);
+    expect(metric("warning")).toBe("warning");
+    expect(metric("resolved")).toBeUndefined();
+    // Not from a text that wim alerts did not write.
+    expect(arrivalOf(from("alerts", "- FIRING Disk (critical)")).level).toBeUndefined();
+    expect(arrivalOf(from("alerts", RELAYED_LINE)).level).toBeUndefined();
+    expect(arrivalOf(from("alerts", `${RELAYED_LINE}\n[TRIGGERED] Sentry issue alert, rule r`)).level).toBeUndefined();
   });
 
   it("takes a CI notice's own word that it failed, not a word in the frame around it", () => {
     const label = { via: "github" as const, repo: "o/failed", ref: "refs/heads/main" };
     const ci = (text: string): SpoolItem => ({ ...base, from: "ci", device: "", rendered: frameCiForAgent({ id: base.id, at: 1, text, label }) });
-    expect(arrivalOf(ci("main PIPELINE FAILED"))).toEqual({ cursor: 7, group: "ci", level: "critical" });
-    expect(arrivalOf(ci("deployed"))).toEqual({ cursor: 7, group: "ci" });
+    expect(arrivalOf(ci("main PIPELINE FAILED"))).toEqual({ id: base.id, group: "ci", level: "critical" });
+    expect(arrivalOf(ci("deployed"))).toEqual({ id: base.id, group: "ci" });
     expect(arrivalOf(from("ci", "pipeline 5 failed"))).toMatchObject({ group: "ci", level: "critical" });
-    expect(arrivalOf({ ...ci("x"), rendered: "failed" })).toEqual({ cursor: 7, group: "ci" });
+    expect(arrivalOf({ ...ci("x"), rendered: "failed" })).toEqual({ id: base.id, group: "ci" });
   });
 });
 
@@ -56,14 +86,14 @@ describe("what waits in a session", () => {
     const alerts = await openSession(devices[1]!, mesh, relay, { name: "alerts" });
     open.push(alerts);
     const look = () => arrivalsFor(s.mesh, "oncall", FS, Date.now);
-    expect(await look()).toEqual({ session: s.sid, items: [], held: 0 });
+    expect(await look()).toEqual({ session: s.sid, items: [], held: 0, ids: [], whole: true });
     expect(await arrivalsFor(s.mesh, "nobody", FS, Date.now)).toBeUndefined();
     // Relayed text from a device trusted for its own words only is held.
-    await alerts.send("oncall@one", "- FIRING Held (critical)", { relayed: true });
+    await alerts.send("oncall@one", firing([{ alertname: "Held", severity: "critical" }]), { relayed: true });
     await expect.poll(async () => (await look())!.held).toBe(1);
     await setDevicePolicy(s.mesh, devices[1]!.device.id, "deliver-relayed");
     await expect.poll(async () => (await look())!.items.length, { timeout: 5000 }).toBe(1);
-    await alerts.send("oncall@one", "- FIRING Disk (critical)", { relayed: true });
+    await alerts.send("oncall@one", firing([{ alertname: "Disk", severity: "critical" }]), { relayed: true });
     await alerts.send("oncall@one", "a plain message");
     await spooled(s, (i) => i.rendered.includes("a plain message"));
     const got = (await look())!;
@@ -72,11 +102,12 @@ describe("what waits in a session", () => {
     // One the cursor passed waits in the relayed box, and still counts; a signed CI notice too.
     const item = (await s.spool.unread()).find((i) => i.relayed === true)!;
     await fs.mkdir(s.spool.relayedDir, { recursive: true });
-    await fs.writeFile(join(s.spool.relayedDir, itemName(900)), JSON.stringify({ ...item, cursor: 900, device: "" }));
-    expect((await look())!.items.map((i) => i.group)).toEqual(["ci", "alert", "alert"]);
+    await fs.writeFile(join(s.spool.relayedDir, itemName(900)), JSON.stringify({ ...item, id: ulid(), cursor: 900, device: "" }));
+    expect((await look())!.items.map((i) => i.group)).toEqual(["alert", "alert", "ci"]);
     // Not once the person withdrew the trust, or the breaker paused the device.
     await setDevicePolicy(s.mesh, devices[1]!.device.id, "hold");
-    expect((await look())!.items.map((i) => i.group)).toEqual(["ci"]);
+    // They are still there, so what was told of them is not forgotten.
+    expect(await look()).toMatchObject({ items: [{ group: "ci" }], ids: [expect.any(String), expect.any(String), expect.any(String)], whole: true });
     await setDevicePolicy(s.mesh, devices[1]!.device.id, "deliver-relayed");
     await fs.writeFile(s.files.breakerPath, JSON.stringify({ pauses: [{ from: "alerts@two", peer: devices[1]!.device.id, rule: "peer", count: 1, limit: 1, minutes: 1, at: Date.now(), until: Date.now() + 60_000, auto: true, told: [] }], released: {}, lifts: [], counts: {}, wakes: {} }));
     expect((await look())!.items.map((i) => i.group)).toEqual(["ci"]);
@@ -87,4 +118,30 @@ describe("what waits in a session", () => {
     expect(await look()).toMatchObject({ session: s.sid });
     await fs.rm(s.files.liveLock);
   }, 20_000);
+
+  it("counts an item once while a sweep moves it, not one that was read, and says when one could not be read", async () => {
+    const dir = join(await scratch("spool"), "spool");
+    const spool = new Spool(dir, FS, 0);
+    const put = async (at: string, cursor: number, id: string) => {
+      await fs.mkdir(at, { recursive: true });
+      await fs.writeFile(join(at, itemName(cursor)), JSON.stringify({ ...base, cursor, id, from: "ci", device: "", rendered: "" }));
+    };
+    await put(dir, 1, "moving");
+    await put(spool.relayedDir, 1, "moving");
+    await put(dir, 2, "read");
+    await put(dir, 3, "new");
+    // A quiet notice waits in the box too, and is no relayed item.
+    await fs.writeFile(join(spool.relayedDir, itemName(4)), JSON.stringify({ ...base, relayed: undefined, quiet: true, cursor: 4, id: "notice", from: "x", device: "", rendered: "" }));
+    await spool.take(2);
+    const now = async (of = spool) => ((r) => ({ waiting: r.waiting.map((i) => i.id), ids: r.ids, whole: r.whole }))(await of.relayedNow());
+    expect(await now()).toEqual({ waiting: ["moving", "new"], ids: ["moving", "read", "new"], whole: true });
+    // Windows only: a file that is busy for longer than a moment.
+    const real = fs.readFile;
+    for (const [where, ids] of [[dir, ["moving", "read"]], [spool.relayedDir, ["moving", "read", "new"]]] as const) {
+      const path = join(where, itemName(where === dir ? 3 : 1));
+      const spy = vi.spyOn(fs, "readFile").mockImplementation(((p: string, ...rest: []) => (p === path ? Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" })) : real(p, ...rest))) as typeof fs.readFile);
+      expect(await now(new Spool(dir, { ...FS, platform: "win32" }, 0))).toMatchObject({ ids, whole: false });
+      spy.mockRestore();
+    }
+  });
 });

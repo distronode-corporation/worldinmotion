@@ -178,6 +178,8 @@ export type MorningEntry = z.infer<typeof MorningEntry>;
 const SourceState = z.strictObject({ failures: z.number(), lastOk: z.number().optional(), lastError: z.string().optional(), firing: z.number() });
 export type SourceState = z.infer<typeof SourceState>;
 
+const CheckinRecord = z.strictObject({ mark: z.number(), session: z.string().optional(), announced: z.array(z.string()).optional(), forwardAt: z.number().optional(), last: z.strictObject({ at: z.number(), outcome: z.string() }).optional() });
+
 const StateFile = z.strictObject({
   v: z.literal(1),
   incidents: z.record(z.string(), Incident),
@@ -189,7 +191,7 @@ const StateFile = z.strictObject({
   lastPing: z.number().optional(),
   ignored: z.number(),
   /** The check-ins' record (checkin.ts). */
-  checkin: z.strictObject({ mark: z.number(), session: z.string().optional(), seen: z.number().optional(), forwardAt: z.number().optional(), last: z.strictObject({ at: z.number(), outcome: z.string() }).optional() }).optional(),
+checkin: CheckinRecord.extend({ pending: z.strictObject({ id: z.string(), turn: CheckinRecord, quiet: CheckinRecord }).optional() }).optional(),
   /** The last page: when, how it ended. */
   lastPage: z.strictObject({ at: z.number(), outcome: z.string() }).optional(),
 });

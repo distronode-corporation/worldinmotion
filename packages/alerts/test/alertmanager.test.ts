@@ -37,6 +37,13 @@ describe("Alertmanager webhook v4", () => {
     });
   });
 
+  it("keeps a name that ends in brackets out of the severity's place", () => {
+    const line = (labels: Record<string, string>) => text(renderWebhook(parse(amPayload({ alerts: [alert({}, labels)] })), "info")).split("\n")[1];
+    expect(line({ alertname: "Db (critical)", job: "x" })).toBe("- FIRING Db (critical) (no severity) job=x");
+    expect(line({ alertname: "Db (critical)", severity: "warning" })).toBe("- FIRING Db (critical) (warning)");
+    expect(line({ alertname: "Db" })).toBe("- FIRING Db");
+  });
+
   it("renders a resolved group with its end time", () => {
     const resolved = amPayload({
       status: "resolved",

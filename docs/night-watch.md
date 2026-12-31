@@ -414,15 +414,19 @@ and says what waits:
   still unread. `"wakeWhenEmpty": true` starts one at every mark anyway.
 - **At once.** With `immediateAt`, an alert of that severity or higher, or a CI notice that says it
   failed, brings the check-in forward to the watcher's next pass (5 seconds by default). That happens at
-  most once in 10 minutes; what comes sooner waits for that or for the next mark. An alert whose severity
-  wim does not know waits for the next mark.
+  most once in 10 minutes; what comes sooner waits for that or for the next mark. An alert's severity counts
+  only when it comes from `wim alerts` under its usual session name `alerts`; one that wim does not know
+  waits for the next mark.
 - **Counts only.** The message has no text from a notice or an alert. The agent reads those with `inbox`.
 - **Restarts.** Check-ins go to whichever session holds the name in `session.to`. While none runs,
-  a due check-in waits, and the next session with that name gets one. A Codex panel or headless chat,
-  which connects only for a moment at a time, gets none.
-- **Turning it on.** Add `checkin`, run `wim night-watch enable <config>` again in your own terminal, and
-  restart the watcher. The new grant allows the extra turns; with an older one no check-in goes out, and
-  the log says so. `disable` stops them, and `pause` holds them too.
+  a due check-in waits, and the next session with that name gets one. A Codex panel, which connects only
+  for a moment at a time, gets none.
+- **Turning it on.** Add `checkin`, run `wim night-watch enable <config>` in your own terminal, and restart
+  the watcher. `enable` prints the schedule it allows. After any change of `checkin` or `quietHours`, run
+  it again: until then no check-in goes out, and the log says so. **Enable Agent Turns** in VS Code
+  cannot allow check-ins, because its question does not show the schedule. `disable` stops them, and `pause`
+  holds them too.
+- **Turns.** Check-ins have turns of their own, beside the 6 an hour and 30 a day for alerts and prompts.
 - `wim night-watch status <config>` shows the interval now, the next check-in and the last one.
 
 The config needs its `phone` block even if you only want check-ins.
@@ -435,8 +439,8 @@ directory on this device (`<mesh>/night-watch/<session>/in/`), MAC'd with the ke
 made with `enable`, and the session's own client checks it on its next housekeeping pass:
 
 - the MAC, the session name, the age (at most 10 minutes old, at most 60 seconds ahead) and the
-  limits: at most 6 watch turns an hour and 30 a day per grant, plus what the check-ins need when the
-  config has them. An item counts once however many
+  limits: at most 6 watch turns an hour and 30 a day per grant. Check-ins are
+  counted apart, against the limits `enable` printed for them. An item counts once however many
   alerts it lists, but one pass may send several (the wakes, the alerts to confirm, a session
   page, a passed deadline and a scheduled prompt each go as their own item);
 - then it spools the item as kind `watch`, which may start a turn, and writes the receipt (`turn`);

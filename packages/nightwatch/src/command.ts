@@ -18,8 +18,8 @@ import { isMeshId, sanitizeForDisplay } from "@worldinmotion/protocol";
 import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
 import { cannotSnooze, endOf, nextWallTime, parseDuration, pausedUntil, readControls, removePause, SNOOZES_MAX, writePause, writeSnoozes, type Controls } from "./controls.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
-import { grantLimits, intervalAt, nextMark, type Arrivals } from "./checkin.ts";
-import { deliverDrop, disable, enable, readCapability, type Receipt, type WatchDraft } from "./local.ts";
+import { checkinGrant, checkinPolicy, checkinText, intervalAt, nextMark, type Arrivals } from "./checkin.ts";
+import { deliverDrop, disable, enable, readCapability, settleCheckin, type Receipt, type WatchDraft } from "./local.ts";
 import { classify } from "./matchers.ts";
 import { Redactor } from "./redact.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
@@ -28,7 +28,7 @@ import { expandHome, logSalt, pidAlive, readConfigFile, readState, releaseLock, 
 import { buildTwiml, conferenceName, credentialProblem, TwilioProvider, type TwilioCredentials } from "./twilio.ts";
 import { launchdPlist, systemdUnit } from "./units.ts";
 import { argvProblem, inspect, installPlan, perform as performSteps, preview, recorded, SERVICE_PLATFORMS, serviceLocation, StepFailed, SYSTEMCTL, uninstallPlan, windowsUser, type Found, type Launch, type ServicePlatform, type ServiceSystem, type ServiceWhere } from "./service.ts";
-import { Watcher } from "./watch.ts";
+import { Watcher, type WatcherDeps } from "./watch.ts";
 
 export const NIGHT_WATCH_USAGE = [
   "wim night-watch run <config.json> [--once] [--dry-run]",
@@ -440,8 +440,8 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
       const { to, creds } = await phoneSecrets(config, deps, log);
       phone = { to, provider: deps.provider?.(creds) ?? new TwilioProvider(creds, { fetch: deps.fetch, now: deps.now }) };
     }
-    let deliver: ((draft: WatchDraft) => Promise<Receipt>) | undefined;
-    let arrivals: (() => Promise<Arrivals | string>) | undefined;
+    let deliver: WatcherDeps["deliver"];
+    let checkins: WatcherDeps["checkins"];
     if (config.session !== undefined) {
       const { dir, address, arrivals: waiting } = await localSession(config, deps);
       const receiptMs = config.session.receiptSeconds * 1000;
@@ -451,17 +451,19 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
             log(`dry run: no ${draft.event} drop written to session ${address} (${draft.entries.length + draft.more} alert(s)); taken as if it started a turn`);
             return Promise.resolve("turn");
           }
-        : (draft) => deliverDrop(dir, draft, receiptMs, { now: deps.now, sleep: deps.sleep });
+        : (draft, id) => deliverDrop(dir, draft, receiptMs, { now: deps.now, sleep: deps.sleep }, id);
       log(`session ${address}: alerts to confirm and scheduled prompts go there (receipt within ${config.session.receiptSeconds}s, else a call)`);
-      if (config.checkin !== undefined) {
-        const need = grantLimits(config.checkin);
-        log(`check-ins go to ${address}: every ${config.checkin.dayMinutes} min, and every ${config.checkin.nightMinutes} min in quiet hours`);
-        arrivals = async () => {
-          const cap = await readCapability(dir);
-          if (cap === undefined) return `night watch is not enabled for ${address} (wim night-watch enable)`;
-          // An older grant's few turns are for the alerts: check-ins would use them up.
-          if (cap.perHour < need.perHour || cap.perDay < need.perDay) return `the grant for ${address} was made without these check-ins (run wim night-watch enable again)`;
-          return (await waiting?.()) ?? `no session runs as ${address}`;
+      const { checkin, quietHours } = config;
+      if (checkin !== undefined && quietHours !== undefined) {
+        log(`to ${address}: ${checkinText(checkin, quietHours)}`);
+        checkins = {
+          arrivals: async () => {
+            const cap = await readCapability(dir);
+            if (cap === undefined) return `night watch is not enabled for ${address} (wim night-watch enable)`;
+            if (cap.checkin?.policy !== checkinPolicy(checkin, quietHours)) return `the grant for ${address} was not made for these check-ins (run wim night-watch enable again)`;
+            return (await waiting?.()) ?? `no session runs as ${address}`;
+          },
+          settle: (id) => settleCheckin(dir, id, deps.pid, deps.alive),
         };
       }
     }
@@ -500,7 +502,7 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
       webhooks,
       ...(phone === undefined ? {} : { phone }),
       ...(deliver === undefined ? {} : { deliver }),
-      ...(arrivals === undefined ? {} : { arrivals }),
+      ...(checkins === undefined ? {} : { checkins }),
       ...(deps.signal === undefined ? {} : { signal: deps.signal }),
     });
     log(`watching ${config.sources.length} source(s) with ${config.rules.length} rule(s); state in ${stateDir}`);
@@ -696,8 +698,12 @@ async function grant(action: "enable" | "disable", config: Config, flags: NightW
   }
   const why = deps.notPerson === undefined ? "this wim cannot tell" : deps.notPerson();
   if (why !== undefined) throw new Refused(`only the person can enable night watch, at a terminal: ${why}`);
-  const cap = await enable(dir, name, deps.now(), undefined, grantLimits(config.checkin));
-  deps.out(`night watch may now start turns in ${address}: at most ${cap.perHour} an hour and ${cap.perDay} a day; any earlier grant is replaced`);
+  const { checkin, quietHours } = config;
+  // --session says that another program asked the person, and what it showed was no schedule.
+  if (flags.session !== undefined && checkin !== undefined) throw new Refused("the config has check-ins, which only `wim night-watch enable <config>` typed in your own terminal, without --session, can allow: it shows their schedule. Nothing was changed");
+  const allowed = checkin === undefined || quietHours === undefined ? undefined : { text: checkinText(checkin, quietHours), ...checkinGrant(checkin, quietHours) };
+  const cap = await enable(dir, name, deps.now(), undefined, allowed && { policy: allowed.policy, perHour: allowed.perHour, perDay: allowed.perDay });
+  deps.out(`night watch may now start turns in ${address}: at most ${cap.perHour} an hour and ${cap.perDay} a day${allowed === undefined ? "" : `; and ${allowed.text}, at most ${allowed.perHour} an hour and ${allowed.perDay} a day of their own`}; any earlier grant is replaced`);
   return 0;
 }
 

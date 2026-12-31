@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { CHECKIN_MINUTES, current, decideCheckin, grantLimits, IMMEDIATE_GAP_MS, intervalAt, markAt, mayCheckIn, nextMark, renderCheckin, type Arrival, type Checkin, type CheckinState, type Night } from "../src/checkin.ts";
+import { CHECKIN_MINUTES, checkinGrant, checkinPolicy, checkinText, current, decideCheckin, IMMEDIATE_GAP_MS, intervalAt, markAt, mayCheckIn, nextMark, renderCheckin, type Arrival, type Checkin, type CheckinRecord, type Night } from "../src/checkin.ts";
 import { ConfigError, parseConfig } from "../src/config.ts";
 import { baseConfig } from "./helpers.ts";
 
@@ -61,39 +61,51 @@ describe("the schedule", () => {
 
 describe("the decision", () => {
   const T = at("2026-06-01T12:00:00Z");
-  const items: Arrival[] = [{ cursor: 3, group: "ci" }, { cursor: 4, group: "ci", level: "critical" }, { cursor: 5, group: "alert", level: "warning" }, { cursor: 6, group: "other" }];
-  const s: CheckinState = { mark: T - 900_000, session: "s1", seen: 3 };
+  const items: Arrival[] = [{ id: "a", group: "ci" }, { id: "b", group: "ci", level: "critical" }, { id: "c", group: "alert", level: "warning" }, { id: "d", group: "other" }];
+  const s: CheckinRecord = { mark: T - 900_000, session: "s1", announced: ["a"] };
+  const got = (over: object = {}) => ({ session: "s1", items, held: 0, ids: ["a", "b", "c", "d"], whole: true, ...over });
 
   it("counts what is new since the last one, and keeps what was told", () => {
-    const got = decideCheckin(s, T, T, C, { session: "s1", items, held: 2 });
-    expect(got).toEqual({
+    expect(decideCheckin(s, T, T, C, got({ held: 2 }))).toEqual({
       digest: {
-        waiting: { ci: 1, failed: 1, alerts: 1, other: 1, held: 2 },
-        told: { mark: T, session: "s1", seen: 6, last: { at: T, outcome: "3 new item(s)" } },
-        quiet: { mark: T, session: "s1", seen: 3, last: { at: T, outcome: "waits in the inbox: the session's limit of turns was reached" } },
+        counts: { ci: 1, failed: 1, alerts: 1, other: 1, held: 2 },
+        turn: { mark: T, session: "s1", announced: ["a", "b", "c", "d"], last: { at: T, outcome: "3 new item(s)" } },
+        quiet: { mark: T, session: "s1", announced: ["a"], last: { at: T, outcome: "waits in the inbox: the session's limit of check-ins was reached" } },
       },
     });
-    // Another session under the name numbers its items from the start.
-    expect(decideCheckin(s, T, T, C, { session: "s2", items, held: 0 })).toMatchObject({ digest: { waiting: { ci: 2 }, told: { session: "s2", seen: 6 } } });
-    expect(decideCheckin({ mark: 0, session: "s1" }, T, T, C, { session: "s1", items, held: 0 })).toMatchObject({ digest: { waiting: { ci: 2 } } });
+    // Another session under the name was told nothing.
+    expect(decideCheckin(s, T, T, C, got({ session: "s2" }))).toMatchObject({ digest: { counts: { ci: 2 }, turn: { session: "s2" } } });
+    expect(decideCheckin({ mark: 0, session: "s1" }, T, T, C, got())).toMatchObject({ digest: { counts: { ci: 2 } } });
+  });
+
+  it("finds an item that did not count for a while, though later ones were told, and forgets the ids of those that are gone", () => {
+    // `a` waits, but its device is paused: `b` alone is told.
+    const first = decideCheckin({ mark: 0 }, T, T, C, got({ items: [items[1]], ids: ["a", "b"] }));
+    expect(first).toMatchObject({ digest: { counts: { ci: 1 }, turn: { announced: ["b"] } } });
+    const told = (first as { digest: { turn: CheckinRecord } }).digest.turn;
+    expect(decideCheckin(told, T + 900_000, T + 900_000, C, got({ items: items.slice(0, 2), ids: ["a", "b"] }))).toMatchObject({ digest: { counts: { ci: 1 }, turn: { announced: ["b", "a"] } } });
+    // Only a whole look can say that one is gone.
+    const gone = { items: [], ids: [] };
+    expect(decideCheckin(told, T, T, { ...C, dayMinutes: 5 }, got(gone))).toBeUndefined();
+    expect(decideCheckin(told, T + 900_000, T + 900_000, C, got(gone))).toMatchObject({ record: { announced: [] } });
+    expect(decideCheckin(told, T + 900_000, T + 900_000, C, got({ ...gone, whole: false }))).toMatchObject({ record: { announced: ["b"] } });
   });
 
   it("sends nothing when nothing is new, held messages included, unless told to", () => {
-    const none = { session: "s1", items: items.slice(0, 1), held: 4 };
-    expect(decideCheckin(s, T, T, C, none)).toEqual({ state: { ...s, mark: T, last: { at: T, outcome: "nothing new" } } });
-    expect(decideCheckin(s, T, T, { ...C, wakeWhenEmpty: true }, none)).toMatchObject({ digest: { waiting: { ci: 0, held: 4 }, told: { seen: 3 } } });
+    const none = got({ items: items.slice(0, 1), ids: ["a"], held: 4 });
+    expect(decideCheckin(s, T, T, C, none)).toEqual({ record: { ...s, mark: T, last: { at: T, outcome: "nothing new" } } });
+    expect(decideCheckin(s, T, T, { ...C, wakeWhenEmpty: true }, none)).toMatchObject({ digest: { counts: { ci: 0, held: 4 }, turn: { announced: ["a"] } } });
   });
 
   it("brings one forward for an item at or above the severity, never without the setting", () => {
-    const got = { session: "s1", items, held: 0 };
     const between = T - 60_000;
     const mark = s.mark;
-    expect(decideCheckin(s, between, mark, C, got)).toBeUndefined();
-    expect(decideCheckin(s, between, mark, { ...C, immediateAt: "critical" }, got)).toMatchObject({ digest: { waiting: { ci: 1, alerts: 1 }, told: { mark, forwardAt: between, last: { outcome: "3 new item(s), brought forward" } } } });
-    const warning = { ...got, items: items.slice(2) };
+    expect(decideCheckin(s, between, mark, C, got())).toBeUndefined();
+    expect(decideCheckin(s, between, mark, { ...C, immediateAt: "critical" }, got())).toMatchObject({ digest: { counts: { ci: 1, alerts: 1 }, turn: { mark, forwardAt: between, last: { outcome: "3 new item(s), brought forward" } } } });
+    const warning = got({ items: items.slice(2) });
     expect(decideCheckin(s, between, mark, { ...C, immediateAt: "critical" }, warning)).toBeUndefined();
     expect(decideCheckin(s, between, mark, { ...C, immediateAt: "warning" }, warning)).toBeDefined();
-    expect(decideCheckin(s, between, mark, { ...C, immediateAt: "info" }, { ...got, items: items.slice(3) })).toBeUndefined();
+    expect(decideCheckin(s, between, mark, { ...C, immediateAt: "info" }, got({ items: items.slice(3) }))).toBeUndefined();
   });
 
   it("looks only when a mark is due or one may be brought forward", () => {
@@ -113,11 +125,21 @@ describe("the decision", () => {
 });
 
 describe("what a grant allows", () => {
-  it("adds the schedule to night watch's own turns, within what a grant can hold", () => {
-    expect(grantLimits(undefined)).toEqual({ perHour: 6, perDay: 30 });
-    expect(grantLimits(C)).toEqual({ perHour: 18, perDay: 318 });
-    expect(grantLimits({ ...C, immediateAt: "critical" })).toEqual({ perHour: 24, perDay: 462 });
-    expect(grantLimits({ ...C, nightMinutes: 60, dayMinutes: 30 })).toEqual({ perHour: 8, perDay: 78 });
+  it("has turns of its own for the schedule, within what a grant can hold", () => {
+    expect(checkinGrant(C, UTC)).toEqual({ policy: checkinPolicy(C, UTC), perHour: 14, perDay: 290 });
+    expect(checkinGrant({ ...C, immediateAt: "critical" }, UTC)).toMatchObject({ perHour: 20, perDay: 434 });
+    expect(checkinGrant({ ...C, nightMinutes: 60, dayMinutes: 60 }, UTC)).toMatchObject({ perHour: 3, perDay: 26 });
+  });
+
+  it("names the whole schedule: any other setting or window is another one, also with the same limits", () => {
+    const one = checkinPolicy(C, UTC);
+    expect(checkinPolicy({ ...C }, { ...UTC })).toBe(one);
+    for (const [c, n] of [[{ ...C, dayMinutes: 5 }, UTC], [{ ...C, wakeWhenEmpty: true }, UTC], [{ ...C, immediateAt: "info" as const }, UTC], [C, { ...UTC, end: "08:00" }], [C, { ...UTC, timezone: "Europe/London" }]] as const) expect(checkinPolicy(c, n)).not.toBe(one);
+  });
+
+  it("is said in words", () => {
+    expect(checkinText(C, UTC)).toBe("check-ins every 15 min, every 5 min from 22:00 to 07:00 (UTC), only when something is new");
+    expect(checkinText({ ...C, wakeWhenEmpty: true, immediateAt: "error" }, UTC)).toBe("check-ins every 15 min, every 5 min from 22:00 to 07:00 (UTC), also when nothing is new, and at once for error items");
   });
 });
 
