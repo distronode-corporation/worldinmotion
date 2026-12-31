@@ -165,10 +165,11 @@ repository, and that identity is what the commands below check.
   ```sh
   sha256sum -c SHA256SUMS
   gh attestation verify wim.mjs --repo distronode-corporation/worldinmotion \
-    --signer-workflow distronode-corporation/worldinmotion/.github/workflows/release.yml
+    --signer-workflow distronode-corporation/worldinmotion/.github/workflows/release.yml \
+    --source-ref refs/tags/v<version>
   ```
 
-  The second command fails for any file but the one `release.yml` built at a release tag.
+  The second command fails for any file but the one `release.yml` built at that release's tag.
   The release also carries that attestation's Sigstore bundle, `wim.mjs.sigstore.json`; add
   `--bundle wim.mjs.sigstore.json` to verify against it instead of fetching the attestation
   from GitHub.
@@ -176,7 +177,9 @@ repository, and that identity is what the commands below check.
 
   ```sh
   gh attestation verify oci://ghcr.io/distronode-corporation/worldinmotion-relay:<version> \
-    --repo distronode-corporation/worldinmotion
+    --repo distronode-corporation/worldinmotion \
+    --signer-workflow distronode-corporation/worldinmotion/.github/workflows/release.yml \
+    --source-ref refs/tags/v<version>
   ```
 
 - **Homebrew:** `brew` refuses a download whose SHA-256 differs from the formula's, and the tap
