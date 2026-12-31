@@ -143822,15 +143822,12 @@ function wakeText(messages, notices = 0) {
   return `${waitingLine(messages, notices)} Call the worldinmotion inbox tool to read ${messages + notices === 1 ? "it" : "them"}.`;
 }
 async function waitingIn(mesh, files, env4, now) {
-  const items = await eligibleItems(mesh, files, env4, now);
+  const config2 = await mesh.loadConfig();
+  const paused = new Set((await readPauses(files.breakerPath, now)).map((p4) => p4.peer));
+  const items = (await new Spool(files.spoolDir, env4, 0).unread()).map((i6) => ({ cursor: i6.cursor, kind: wakeKind(i6, config2, paused) })).filter((i6) => i6.kind !== void 0);
   if (items.length === 0) return void 0;
   const notices = items.filter((i6) => i6.kind === "notice").length;
   return { messages: items.length - notices, notices, newest: Math.max(...items.map((i6) => i6.cursor)) };
-}
-async function eligibleItems(mesh, files, env4, now) {
-  const config2 = await mesh.loadConfig();
-  const paused = new Set((await readPauses(files.breakerPath, now)).map((p4) => p4.peer));
-  return (await new Spool(files.spoolDir, env4, 0).unread()).filter((i6) => wakeKind(i6, config2, paused) !== void 0);
 }
 var NOTHING_NEW = "nothing new since the last announcement";
 var entryId = (sessionKey) => b64u.encode(sha2562(utf8(sessionKey))).slice(0, 22);
@@ -143838,7 +143835,7 @@ async function announcedEntries(path2) {
   const raw = await readJson(path2).catch(() => void 0);
   return raw?.v === 1 && typeof raw.sessions === "object" && raw.sessions !== null ? raw.sessions : void 0;
 }
-async function announce(files, sessionKey, newest, now, env4, turnEnded) {
+async function announce(files, sessionKey, newest, now, env4, turnEnded, keepMark = false) {
   const path2 = join22(files.dir, ANNOUNCED_FILE);
   const id3 = entryId(sessionKey);
   return withLock(`${path2}.lock`, async () => {
@@ -143853,7 +143850,7 @@ async function announce(files, sessionKey, newest, now, env4, turnEnded) {
     return writeJson(path2, { v: 1, sessions: Object.fromEntries(newestFirst) }, env4).then(
       () => mark,
       async (error64) => {
-        await (turnEnded ? markIdle(files, now, env4) : releaseMark(files, mark, now, env4));
+        if (!keepMark) await (turnEnded ? markIdle(files, now, env4) : releaseMark(files, mark, now, env4));
         return `cannot record the wake: ${error64.message}`;
       }
     );
@@ -155732,7 +155729,7 @@ async function ledger(files) {
   return (raw?.v === 1 && Array.isArray(raw.at) ? raw.at : []).filter((t2) => Number.isSafeInteger(t2));
 }
 var recentWakes = async (files, now) => (await ledger(files)).filter((t2) => t2 > now - 36e5 && t2 <= now);
-async function reserveWake(files, sessionKey, newest, clock2, env4) {
+async function reserveWake(files, sessionKey, newest, clock2, env4, keepMark = false) {
   const path2 = join34(files.dir, WAKES_FILE);
   return withLock(`${path2}.lock`, async () => {
     const now = clock2();
@@ -155743,21 +155740,21 @@ async function reserveWake(files, sessionKey, newest, clock2, env4) {
     let mark = "not announced";
     try {
       const before = await announced(files, sessionKey);
-      mark = await announce(files, sessionKey, newest, now, env4, false);
+      mark = await announce(files, sessionKey, newest, now, env4, false, keepMark);
       return typeof mark === "string" ? mark : { at: now, mark, before };
     } finally {
       if (typeof mark === "string") await writeJson(path2, { v: 1, at: wakes }, env4).catch(ignore4);
     }
   }, env4, 2e3).catch((error64) => `cannot record the wake: ${error64.message}`);
 }
-async function release2(files, sessionKey, newest, r6, clock2, env4) {
+async function release2(files, sessionKey, newest, r6, clock2, env4, keepMark = false) {
   const path2 = join34(files.dir, WAKES_FILE);
   await withLock(`${path2}.lock`, async () => {
     await withdraw(files, sessionKey, newest, r6.before, env4).catch(ignore4);
     const wakes = await ledger(files);
     const i6 = wakes.indexOf(r6.at);
     await writeJson(path2, { v: 1, at: wakes.filter((_, j5) => j5 !== i6) }, env4).catch(ignore4);
-    await releaseMark(files, r6.mark, clock2(), env4).catch(ignore4);
+    if (!keepMark) await releaseMark(files, r6.mark, clock2(), env4).catch(ignore4);
   }, env4, 2e3).catch(ignore4);
 }
 var capped2 = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
@@ -156121,6 +156118,7 @@ var DEFAULT_CODEX = {
 var THREAD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var isThreadId = (id3) => typeof id3 === "string" && THREAD_ID.test(id3);
 var NOT_RUNNING = "the ChatGPT app is not running: the mail waits until it is";
+var REPLACED = "the ChatGPT app was updated or removed while it runs: the mail waits until you restart it";
 function desktopApp(platform2, codex, run2, proc = "/proc") {
   const mac3 = platform2 === "darwin";
   const root5 = mac3 ? /^(\/.*?\.app)\/Contents\/./.exec(codex)?.[1] : /^(\/.+)\/resources\/[^/]+$/.exec(codex)?.[1];
@@ -156129,13 +156127,15 @@ function desktopApp(platform2, codex, run2, proc = "/proc") {
     const r6 = await run2(cmd, args, "", { timeoutMs: SYSTEM_MS }).catch(() => void 0);
     return r6?.code === 0 ? r6.stdout : void 0;
   };
-  const running2 = async () => {
-    if (mac3) return (await ask3("/bin/ps", ["-xo", "comm="]) ?? "").split("\n").some((line) => line.startsWith(`${root5}/Contents/MacOS/`));
+  const away = async () => {
+    if (mac3) return (await ask3("/bin/ps", ["-xo", "comm="]) ?? "").split("\n").some((line) => line.startsWith(`${root5}/Contents/MacOS/`)) ? void 0 : NOT_RUNNING;
+    let why = NOT_RUNNING;
     for (const pid of await fs26.readdir(proc)) {
-      const exe = /^\d+$/.test(pid) ? await fs26.readlink(join35(proc, pid, "exe")).catch(() => void 0) : void 0;
-      if (exe?.replace(/ \(deleted\)$/, "") === `${root5}/ChatGPT`) return true;
+      const exe = /^\d+$/.test(pid) ? await fsOps.readlink(join35(proc, pid, "exe")).catch(() => void 0) : void 0;
+      if (exe === `${root5}/ChatGPT`) return void 0;
+      if (exe === `${root5}/ChatGPT (deleted)`) why = REPLACED;
     }
-    return false;
+    return why;
   };
   const version2 = async () => {
     if (mac3) return (await ask3("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", `${root5}/Contents/Info.plist`]))?.trim();
@@ -156143,7 +156143,8 @@ function desktopApp(platform2, codex, run2, proc = "/proc") {
   };
   return {
     problem: async () => {
-      if (!await running2()) return NOT_RUNNING;
+      const why = await away();
+      if (why !== void 0) return why;
       const said4 = await version2();
       const v = typeof said4 === "string" ? /^(\d{1,6})\.(\d{1,6})(?:\.\d{1,9})*$/.exec(said4) : null;
       if (v !== null && atLeast([Number(v[1]), Number(v[2])], MIN_APP)) return void 0;
@@ -156155,13 +156156,14 @@ function desktopApp(platform2, codex, run2, proc = "/proc") {
     },
     wake: async (thread) => {
       const link3 = `codex://threads/wake/${thread}`;
-      return await (mac3 ? ask3("/usr/bin/open", ["-g", link3]) : ask3("/usr/bin/xdg-open", [link3])) !== void 0;
+      if (await away() !== void 0) return false;
+      return await (mac3 ? ask3("/usr/bin/open", ["-g", "-a", root5, link3]) : ask3("/usr/bin/xdg-open", [link3])) !== void 0;
     }
   };
 }
 function queueAnswer(r6) {
   if (r6.code === 0) return "queued";
-  if (r6.code === null) return "unknown";
+  if (r6.stopped === true || r6.code === null) return "unknown";
   if (/\bis archived\b/.test(r6.stderr)) return { why: "that chat is archived: unarchive it in the app, or give desktop-wake another chat" };
   if (/no rollout found|thread not found/.test(r6.stderr)) return { why: "Codex has no saved chat with that id: check --thread, and send the chat one message first" };
   return { why: `codex queue failed (exit ${r6.code})` };
@@ -156187,28 +156189,43 @@ async function noticeFor(o3) {
     return { why: `another wim command holds the session ${o3.name} now` };
   }
   const files = await o3.drain(poll);
+  let taken = false;
+  const act = () => {
+    taken = true;
+    return nextNotice(o3, files);
+  };
+  return withLock(`${noticePath(files)}.lock`, act, o3.fsEnv, 2e3).catch((error64) => {
+    if (taken) throw error64;
+    return { why: `another desktop wake may be at work for the session ${o3.name}: ${error64.message}` };
+  });
+}
+async function nextNotice(o3, files) {
   const halt2 = await halted(o3);
   if (halt2 !== void 0) return { why: halt2 };
-  const last = await lastNotice(files);
+  let last = await lastNotice(files);
+  if (last !== void 0 && last.thread !== o3.thread) {
+    const before = last.thread;
+    last = { ...last, thread: o3.thread, at: 0, opened: true };
+    await writeJson(noticePath(files), last, o3.fsEnv);
+    say(o3, `the last notice was for the chat ${before}: it is not followed up, as --thread now names ${o3.thread}`);
+  }
   if (last?.opened === false) return openLink(o3, files, last, "opened the wake link that an earlier check did not get to");
   if (last !== void 0) {
-    const unread = (await eligibleItems(o3.mesh, files, o3.fsEnv, o3.now())).some((i6) => i6.cursor <= last.newest);
-    if (unread && o3.now() - last.at < TURN_MS) return { why: UNREAD };
+    const unread = await new Spool(files.spoolDir, o3.fsEnv, 0).cursor() < last.newest;
+    if (unread && Math.abs(o3.now() - last.at) < TURN_MS) return { why: UNREAD };
     if (!unread) await afterReading(o3, files, last);
   }
   const waiting3 = await waitingIn(o3.mesh, files, o3.fsEnv, o3.now());
   if (waiting3 === void 0) return { why: "nothing waiting that may wake" };
   const backoff2 = backingOff(o3, waiting3.newest);
   if (backoff2 !== void 0) return { why: backoff2 };
-  const key3 = `codex-desktop\0${o3.name}`;
-  const reserved = await reserveWake(files, key3, waiting3.newest, o3.now, o3.fsEnv);
-  if (typeof reserved === "string") return { why: reserved };
+  const key3 = `codex-desktop\0${o3.name}\0${o3.thread}`;
   const earlier = await lastNotice(files);
+  const reserved = await reserveWake(files, key3, waiting3.newest, o3.now, o3.fsEnv, earlier !== void 0);
+  if (typeof reserved === "string") return { why: reserved };
   const giveBack = async () => {
-    await release2(files, key3, waiting3.newest, reserved, o3.now, o3.fsEnv);
-    if (earlier === void 0) return void await tryRemove(noticePath(files), o3.fsEnv);
-    await markMeshTurn(files, o3.fsEnv);
-    await writeJson(noticePath(files), earlier, o3.fsEnv);
+    await release2(files, key3, waiting3.newest, reserved, o3.now, o3.fsEnv, earlier !== void 0);
+    await (earlier === void 0 ? tryRemove(noticePath(files), o3.fsEnv) : writeJson(noticePath(files), earlier, o3.fsEnv));
   };
   const notice = { v: 1, thread: o3.thread, newest: waiting3.newest, at: o3.now(), opened: false };
   const unwritten = await writeJson(noticePath(files), notice, o3.fsEnv).then(() => void 0, (error64) => `cannot record the wake: ${error64.message}`);
@@ -156228,7 +156245,7 @@ async function noticeFor(o3) {
   return openLink(o3, files, notice, queued === "queued" ? `queued a notice ${counts} and opened the wake link` : `codex queue gave no answer in time, so the notice ${counts} may not be queued; opened the wake link`);
 }
 async function afterReading(o3, files, last) {
-  if (last.read === void 0) return writeJson(noticePath(files), { ...last, read: o3.now() }, o3.fsEnv);
+  if (last.read === void 0 || last.read > o3.now()) return writeJson(noticePath(files), { ...last, read: o3.now() }, o3.fsEnv);
   if (o3.now() - last.read < TURN_MS) return;
   await markIdle(files, o3.now(), o3.fsEnv);
   await tryRemove(noticePath(files), o3.fsEnv);

@@ -455,7 +455,8 @@ enabled_tools = ["peers"]
 default_tools_approval_mode = "approve"
 ```
 
-Choose the enabled tools before opting into unattended approval.
+Choose the enabled tools before opting into unattended approval. We advise having Codex ask before
+`send_file`, because a file then leaves your computer. You decide.
 [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp)
 
 The same server from the command line:
@@ -970,7 +971,11 @@ app give that chat a turn with this fixed line, and Codex reads the message itse
 
 It uses two things the app offers. The `codex queue` command inside the app stores the line for the
 chat, and the link `codex://threads/wake/<chat id>` has the running app deliver it. wim types nothing,
-opens no other chat, and changes no setting.
+opens no other chat, and changes no setting. On macOS the link goes to the app that `--codex` is in. On
+Linux it goes to the program registered for `codex://` links, which wim does not check.
+
+The chat answers with `wim send`. A Codex rule that allows `wim send` also matches its other flags. wim
+itself refuses `--allow-secret` there, when the shell belongs to an agent or the output is not a terminal.
 
 **Choose the chat with care.** The turn runs with that chat's own model, folder, permissions and
 approvals, and starts while you are away. A device you trust decides when, and what Codex then reads.
@@ -1035,14 +1040,19 @@ the waker with `--as codex`. This works for a terminal session (`wim inbox --as 
 |---|---|
 | The chat is busy | The notice waits in the app and runs after the current turn. |
 | New mail comes before the chat read the last | No second notice for up to 30 minutes. The chat reads everything that waits when it runs `wim inbox`. |
-| The app is closed | Nothing. The mail stays unread, the session is listed as offline, and the next check after you open the app wakes the chat. wim never starts the app. |
+| The app is closed | Nothing. The mail stays unread, the session is listed as offline about 45 seconds later, and the next check after you open the app wakes the chat. wim looks that the app runs right before it opens the link. An app that you close in that moment can start again. |
+| The app was updated while it runs (Linux) | No wake until you restart the app. The log says so. |
 | The chat is archived or deleted | No wake. The log says so, and wim waits longer before each new try. |
 | wim stops between the notice and the link | The next check opens the link, and queues no second notice. |
+| wim stops just before it queues the notice | That notice is lost. The mail stays unread, and newer mail wakes the chat. |
+| You start wim with another chat | wim opens no link for the old chat, and the log says so. The new chat gets one notice for what is still unread. A notice the old chat already has stays there, and runs when the app loads that chat. |
+| The mail stays unread for seven days | It can be announced again. |
+| Two of these wakers run for the same session | One works at a time. The other says so in its log and does nothing. |
 | Codex gives no answer within a minute | wim opens the link once and does not queue again, so that notice can be lost. The mail stays unread, and newer mail wakes the chat. |
 | The app is older than 26.1218 | No wake. The log names both versions. |
 
-The limits are the panel wake's: at most 12 wakes in an hour, each message once, and only messages and
-notices that may start a turn there.
+The limits are the panel wake's: at most 12 wakes in an hour, both wakers together for one session, and only
+messages and notices that may start a turn there.
 
 ### Stopping and removing it
 
@@ -1054,14 +1064,18 @@ notices that may start a turn there.
 ### What to know
 
 - The app does not tell wim when a turn ends. What the session sends is marked derived (SPEC 6a) from a
-  wake until 30 minutes after the chat read the mail, so also what you send under that name by hand in
-  that time.
+  wake until a check at least 30 minutes after wim first saw that the chat read the mail, so also what you
+  send under that name by hand in that time. If you stop the waker before that, the mark stays.
 - A peer's `notify_when_idle` on this session does not fire at the end of a turn, for the same reason.
 - How it was checked: with the codex inside ChatGPT 26.1218 for Linux and a local stand-in for the
   model, a queued notice was delivered once when its chat was loaded, a busy chat took it after its own
   turn, loading the chat again started nothing, and an archived and a deleted chat were refused.
-  **The whole path in the running app, and the services, are not tested yet with this version of wim**, on
-  either system. That the Linux app takes the wake link was read from its code, not tried.
+  On macOS 15 with ChatGPT 26.1218.102019, the two system commands were run by hand: `codex queue`, then
+  `open -g -a` with the wake link. An idle chat that was already loaded took the notice and answered
+  within 10 seconds, in one turn, and the front window did not change.
+  **Not tested yet:** `wim codex desktop-wake` itself on a Mac, the services, and on a Mac a busy chat, a
+  closed app and two copies of the app. Nothing was tried in the running Linux app: that it takes the wake
+  link was read from its code.
 
 ## A model API as a peer (`wim bot`)
 

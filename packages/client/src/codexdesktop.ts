@@ -10,7 +10,7 @@
 //   an archived or missing chat, and a chat that is busy takes the message once it is idle.
 // - The link `codex://threads/wake/<id>` has the running app load that chat, which then takes what
 //   is queued. The app ignores it for a chat with nothing queued, so opening it again is harmless.
-//   It would start an app that is closed, so it is opened only while the app runs.
+//   It would start an app that is closed, so wim looks that the app runs right before.
 //
 // The waker is panel-wake's (codexwake.ts): the same check for what may wake, hourly limit, backoff
 // and kill switch, and the same fixed line, with counts and the `wim inbox` command, never a peer's
@@ -18,19 +18,21 @@
 // ends, so DESKTOP_FILE keeps the last notice: one that was queued but whose link was not opened (a
 // crash, a closed app) gets its link at the next check, never a second notice, and while what it
 // announced is unread, new mail waits for up to TURN_MS rather than pile up notices in a busy chat.
+// A waker started for another chat follows up no notice of the last one's.
 
 import { promises as fs } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { systemdWord } from "@worldinmotion/nightwatch";
 import { systemdAssignment } from "./agentinstall.ts";
 import type { Run, RunResult } from "./autostart.ts";
-import { atLeast, backingOff, guarded, halted, heldNow, panelWakeText, plist, POLL, refused, release, reserveWake, resetBackoff, TURN_MS, type Outcome, type WakerOptions } from "./codexwake.ts";
+import { atLeast, backingOff, guarded, halted, heldNow, panelWakeText, plist, POLL, refused, release, reserveWake, resetBackoff, say, TURN_MS, type Outcome, type WakerOptions } from "./codexwake.ts";
 import { SetupError } from "./errors.ts";
-import { readJson, tryRemove, writeJson } from "./fsx.ts";
+import { fsOps, readJson, tryRemove, withLock, writeJson } from "./fsx.ts";
 import type { Platform } from "./platform.ts";
 import type { SessionFiles } from "./session.ts";
+import { Spool } from "./spool.ts";
 import { openPoll } from "./standby.ts";
-import { eligibleItems, markIdle, markMeshTurn, waitingIn } from "./wake.ts";
+import { markIdle, waitingIn } from "./wake.ts";
 
 /** The session name the chat reads as, unless `--as` says otherwise. */
 export const DESKTOP_NAME = "codex-desktop";
@@ -68,6 +70,7 @@ export type DesktopApp = {
 };
 
 export const NOT_RUNNING = "the ChatGPT app is not running: the mail waits until it is";
+export const REPLACED = "the ChatGPT app was updated or removed while it runs: the mail waits until you restart it";
 
 /** The app whose bundled codex is `codex` (a path inside it), on macOS or Linux. `proc` is Linux's process directory. */
 export function desktopApp(platform: Platform, codex: string, run: Run, proc = "/proc"): DesktopApp {
@@ -79,15 +82,19 @@ export function desktopApp(platform: Platform, codex: string, run: Run, proc = "
     const r = await run(cmd, args, "", { timeoutMs: SYSTEM_MS }).catch(() => undefined);
     return r?.code === 0 ? r.stdout : undefined;
   };
-  const running = async (): Promise<boolean> => {
+  /** Why no app here can take a link, or undefined while it runs. */
+  const away = async (): Promise<string | undefined> => {
     // The app's own process, not its helpers or the codex inside it, which can outlive it.
-    if (mac) return ((await ask("/bin/ps", ["-xo", "comm="])) ?? "").split("\n").some((line) => line.startsWith(`${root}/Contents/MacOS/`));
+    if (mac) return ((await ask("/bin/ps", ["-xo", "comm="])) ?? "").split("\n").some((line) => line.startsWith(`${root}/Contents/MacOS/`)) ? undefined : NOT_RUNNING;
+    let why = NOT_RUNNING;
     for (const pid of await fs.readdir(proc)) {
-      // Another user's process cannot be read; an app updated while it runs reads as deleted.
-      const exe = /^\d+$/.test(pid) ? await fs.readlink(join(proc, pid, "exe")).catch(() => undefined) : undefined;
-      if (exe?.replace(/ \(deleted\)$/, "") === `${root}/ChatGPT`) return true;
+      // Another user's process cannot be read.
+      const exe = /^\d+$/.test(pid) ? await fsOps.readlink(join(proc, pid, "exe")).catch(() => undefined) : undefined;
+      if (exe === `${root}/ChatGPT`) return undefined;
+      // Its program was replaced while it runs, so the version file is not about it.
+      if (exe === `${root}/ChatGPT (deleted)`) why = REPLACED;
     }
-    return false;
+    return why;
   };
   const version = async (): Promise<unknown> => {
     if (mac) return (await ask("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", `${root}/Contents/Info.plist`]))?.trim();
@@ -95,7 +102,8 @@ export function desktopApp(platform: Platform, codex: string, run: Run, proc = "
   };
   return {
     problem: async () => {
-      if (!(await running())) return NOT_RUNNING;
+      const why = await away();
+      if (why !== undefined) return why;
       const said = await version();
       const v = typeof said === "string" ? /^(\d{1,6})\.(\d{1,6})(?:\.\d{1,9})*$/.exec(said) : null;
       if (v !== null && atLeast([Number(v[1]), Number(v[2])], MIN_APP)) return undefined;
@@ -107,8 +115,9 @@ export function desktopApp(platform: Platform, codex: string, run: Run, proc = "
     },
     wake: async (thread) => {
       const link = `codex://threads/wake/${thread}`;
-      // -g leaves the app behind the window the person works in.
-      return (await (mac ? ask("/usr/bin/open", ["-g", link]) : ask("/usr/bin/xdg-open", [link]))) !== undefined;
+      if ((await away()) !== undefined) return false;
+      // -g leaves the app behind the window the person works in; -a gives the link to this copy of it.
+      return (await (mac ? ask("/usr/bin/open", ["-g", "-a", root, link]) : ask("/usr/bin/xdg-open", [link]))) !== undefined;
     },
   };
 }
@@ -116,7 +125,8 @@ export function desktopApp(platform: Platform, codex: string, run: Run, proc = "
 /** What `codex queue` said. Its own words are never repeated: they are for the terminal it was made for. */
 function queueAnswer(r: RunResult): Queued {
   if (r.code === 0) return "queued";
-  if (r.code === null) return "unknown";
+  // A codex that was stopped can still have stored the notice, whatever its exit says.
+  if (r.stopped === true || r.code === null) return "unknown";
   if (/\bis archived\b/.test(r.stderr)) return { why: "that chat is archived: unarchive it in the app, or give desktop-wake another chat" };
   if (/no rollout found|thread not found/.test(r.stderr)) return { why: "Codex has no saved chat with that id: check --thread, and send the chat one message first" };
   return { why: `codex queue failed (exit ${r.code})` };
@@ -162,31 +172,55 @@ async function noticeFor(o: DesktopWakeOptions): Promise<Outcome> {
     return { why: `another wim command holds the session ${o.name} now` };
   }
   const files = await o.drain(poll);
+  // One waker at a time from here on, so none acts on a notice another is still queueing. This lock
+  // is taken first, and the ledger's and the announce record's inside it, never the other way.
+  let taken = false;
+  const act = (): Promise<Outcome> => {
+    taken = true;
+    return nextNotice(o, files);
+  };
+  return withLock(`${noticePath(files)}.lock`, act, o.fsEnv, 2000).catch((error: unknown) => {
+    if (taken) throw error;
+    return { why: `another desktop wake may be at work for the session ${o.name}: ${(error as Error).message}` };
+  });
+}
+
+/** What the last notice still needs, else a notice for what waits. Under the notice's lock. */
+async function nextNotice(o: DesktopWakeOptions, files: SessionFiles): Promise<Outcome> {
   // The drain takes a while: a stop or the kill switch meanwhile takes no wake.
   const halt = await halted(o);
   if (halt !== undefined) return { why: halt };
-  const last = await lastNotice(files);
+  let last = await lastNotice(files);
+  if (last !== undefined && last.thread !== o.thread) {
+    const before = last.thread;
+    // Its link is not opened and nothing waits for it (`at`). The rest stays, so the mark of a turn
+    // that may run in that chat ends when it would have.
+    last = { ...last, thread: o.thread, at: 0, opened: true };
+    await writeJson(noticePath(files), last, o.fsEnv);
+    say(o, `the last notice was for the chat ${before}: it is not followed up, as --thread now names ${o.thread}`);
+  }
   if (last?.opened === false) return openLink(o, files, last, "opened the wake link that an earlier check did not get to");
   if (last !== undefined) {
-    const unread = (await eligibleItems(o.mesh, files, o.fsEnv, o.now())).some((i) => i.cursor <= last.newest);
-    if (unread && o.now() - last.at < TURN_MS) return { why: UNREAD };
+    // The cursor says what was read. What may wake (waitingIn) changes when a device is paused.
+    const unread = (await new Spool(files.spoolDir, o.fsEnv, 0).cursor()) < last.newest;
+    // A time ahead of the clock (one that was set back) counts by its distance.
+    if (unread && Math.abs(o.now() - last.at) < TURN_MS) return { why: UNREAD };
     if (!unread) await afterReading(o, files, last);
   }
   const waiting = await waitingIn(o.mesh, files, o.fsEnv, o.now());
   if (waiting === undefined) return { why: "nothing waiting that may wake" };
   const backoff = backingOff(o, waiting.newest);
   if (backoff !== undefined) return { why: backoff };
-  const key = `codex-desktop\0${o.name}`;
-  const reserved = await reserveWake(files, key, waiting.newest, o.now, o.fsEnv);
-  if (typeof reserved === "string") return { why: reserved };
-  // Nothing was queued: the same items may wake again. The turn of an earlier notice may still run,
-  // and stays a mesh turn.
+  // For each chat on its own, so a chat chosen since gets what is still unread once.
+  const key = `codex-desktop\0${o.name}\0${o.thread}`;
+  // The turn of an earlier notice may still run, and stays a mesh turn throughout.
   const earlier = await lastNotice(files);
+  const reserved = await reserveWake(files, key, waiting.newest, o.now, o.fsEnv, earlier !== undefined);
+  if (typeof reserved === "string") return { why: reserved };
+  // Nothing was queued: the same items may wake again.
   const giveBack = async (): Promise<void> => {
-    await release(files, key, waiting.newest, reserved, o.now, o.fsEnv);
-    if (earlier === undefined) return void (await tryRemove(noticePath(files), o.fsEnv));
-    await markMeshTurn(files, o.fsEnv);
-    await writeJson(noticePath(files), earlier, o.fsEnv);
+    await release(files, key, waiting.newest, reserved, o.now, o.fsEnv, earlier !== undefined);
+    await (earlier === undefined ? tryRemove(noticePath(files), o.fsEnv) : writeJson(noticePath(files), earlier, o.fsEnv));
   };
   // Written before the notice is queued, so a crash from here on opens the link and queues no second one.
   const notice: LastNotice = { v: 1, thread: o.thread, newest: waiting.newest, at: o.now(), opened: false };
@@ -210,10 +244,11 @@ async function noticeFor(o: DesktopWakeOptions): Promise<Outcome> {
 /**
  * The chat has read what the last notice announced, so its turn runs, or ran: TURN_MS after that was
  * first seen the turn counts as over, and what the session sends is no longer marked as following
- * peer mail. A notice that still waits in a busy chat keeps the mark.
+ * peer mail. A notice that still waits in a busy chat keeps the mark. A time ahead of the clock (one
+ * that was set back) starts over.
  */
 async function afterReading(o: DesktopWakeOptions, files: SessionFiles, last: LastNotice): Promise<void> {
-  if (last.read === undefined) return writeJson(noticePath(files), { ...last, read: o.now() } satisfies LastNotice, o.fsEnv);
+  if (last.read === undefined || last.read > o.now()) return writeJson(noticePath(files), { ...last, read: o.now() } satisfies LastNotice, o.fsEnv);
   if (o.now() - last.read < TURN_MS) return;
   await markIdle(files, o.now(), o.fsEnv);
   await tryRemove(noticePath(files), o.fsEnv);

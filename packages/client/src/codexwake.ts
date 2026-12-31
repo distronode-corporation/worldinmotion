@@ -324,9 +324,10 @@ export type Reservation = { at: number; mark: MeshMark; before: { cursor: number
  * then, else why not (the cap, a ledger that cannot be written, or announce's refusal, which gives
  * the wake back). The clock is read inside the lock, so a wake another waker recorded just before
  * is counted, never written over. The wake is taken first: a full hour, or one another waker
- * filled meanwhile, leaves the items unannounced, so they wake once the hour allows.
+ * filled meanwhile, leaves the items unannounced, so they wake once the hour allows. `keepMark` as
+ * for announce.
  */
-export async function reserveWake(files: SessionFiles, sessionKey: string, newest: number, clock: () => number, env: FsEnv): Promise<string | Reservation> {
+export async function reserveWake(files: SessionFiles, sessionKey: string, newest: number, clock: () => number, env: FsEnv, keepMark = false): Promise<string | Reservation> {
   const path = join(files.dir, WAKES_FILE);
   return withLock(`${path}.lock`, async () => {
     const now = clock();
@@ -337,7 +338,7 @@ export async function reserveWake(files: SessionFiles, sessionKey: string, newes
     let mark: string | MeshMark = "not announced";
     try {
       const before = await announced(files, sessionKey);
-      mark = await announce(files, sessionKey, newest, now, env, false);
+      mark = await announce(files, sessionKey, newest, now, env, false, keepMark);
       return typeof mark === "string" ? mark : { at: now, mark, before };
     } finally {
       // No turn is asked for: the wake is given back (one that cannot be is only an hour's slot).
@@ -352,16 +353,17 @@ export async function reserveWake(files: SessionFiles, sessionKey: string, newes
  * leaves the ledger, and the session reads as it did before the mark (releaseMark): idle, with a
  * new turn mark only over the `busy-mesh` of an earlier turn, which is over by now (no thread runs
  * one). All under the ledger's lock, as reserveWake, so another waker's reservation of the same
- * items comes after. Best effort: a lock that cannot be taken leaves `busy-mesh`.
+ * items comes after. Best effort: a lock that cannot be taken leaves `busy-mesh`. `keepMark` leaves
+ * it too, for a waker that cannot tell whether an earlier turn is over (the desktop wake).
  */
-export async function release(files: SessionFiles, sessionKey: string, newest: number, r: Reservation, clock: () => number, env: FsEnv): Promise<void> {
+export async function release(files: SessionFiles, sessionKey: string, newest: number, r: Reservation, clock: () => number, env: FsEnv, keepMark = false): Promise<void> {
   const path = join(files.dir, WAKES_FILE);
   await withLock(`${path}.lock`, async () => {
     await withdraw(files, sessionKey, newest, r.before, env).catch(ignore);
     const wakes = await ledger(files);
     const i = wakes.indexOf(r.at);
     await writeJson(path, { v: 1, at: wakes.filter((_, j) => j !== i) }, env).catch(ignore);
-    await releaseMark(files, r.mark, clock(), env).catch(ignore);
+    if (!keepMark) await releaseMark(files, r.mark, clock(), env).catch(ignore);
   }, env, 2000).catch(ignore);
 }
 
@@ -493,7 +495,7 @@ export async function runWaker<O extends WakerOptions>(o: O, what: string, look:
 }
 
 /** One line of the waker's log, stamped with the time. */
-function say(o: WakerOptions, line: string): void {
+export function say(o: WakerOptions, line: string): void {
   o.out(`${new Date(o.now()).toISOString()} ${line}`);
 }
 

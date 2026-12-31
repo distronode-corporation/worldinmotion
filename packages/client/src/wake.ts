@@ -67,17 +67,12 @@ export type Waiting = { messages: number; notices: number; newest: number };
 
 /** The unread items in `files`' spool that may wake (wakeKind), counted; undefined when there are none. */
 export async function waitingIn(mesh: MeshFiles, files: SessionFiles, env: FsEnv, now: number): Promise<Waiting | undefined> {
-  const items = await eligibleItems(mesh, files, env, now);
+  const config = await mesh.loadConfig();
+  const paused = new Set((await readPauses(files.breakerPath, now)).map((p) => p.peer));
+  const items = (await new Spool(files.spoolDir, env, 0).unread()).map((i) => ({ cursor: i.cursor, kind: wakeKind(i, config, paused) })).filter((i) => i.kind !== undefined);
   if (items.length === 0) return undefined;
   const notices = items.filter((i) => i.kind === "notice").length;
   return { messages: items.length - notices, notices, newest: Math.max(...items.map((i) => i.cursor)) };
-}
-
-/** Those items themselves. */
-export async function eligibleItems(mesh: MeshFiles, files: SessionFiles, env: FsEnv, now: number): Promise<SpoolItem[]> {
-  const config = await mesh.loadConfig();
-  const paused = new Set((await readPauses(files.breakerPath, now)).map((p) => p.peer));
-  return (await new Spool(files.spoolDir, env, 0).unread()).filter((i) => wakeKind(i, config, paused) !== undefined);
 }
 
 type Announced = Record<string, { cursor: number; at: number }>;
@@ -101,10 +96,11 @@ async function announcedEntries(path: string): Promise<Record<string, unknown> |
  * (SECURITY-MODEL section 7.1): the turn the wake asks for is a mesh turn, so what the agent sends
  * in it is derived. When that write fails, nothing is recorded and the reason comes back: no wake.
  * When the record cannot be written, the session is marked idle again and the reason comes back: with
- * a new turn mark at a turn end (`turnEnded`), else with the presence it had. Success returns the
- * mark, for a caller whose turn may not start (`releaseMark`).
+ * a new turn mark at a turn end (`turnEnded`), else with the presence it had. `keepMark` leaves it
+ * marked instead: an earlier mesh turn may still run. Success returns the mark, for a caller whose
+ * turn may not start (`releaseMark`).
  */
-export async function announce(files: SessionFiles, sessionKey: string, newest: number, now: number, env: FsEnv, turnEnded: boolean): Promise<string | MeshMark> {
+export async function announce(files: SessionFiles, sessionKey: string, newest: number, now: number, env: FsEnv, turnEnded: boolean, keepMark = false): Promise<string | MeshMark> {
   const path = join(files.dir, ANNOUNCED_FILE);
   const id = entryId(sessionKey);
   return withLock(`${path}.lock`, async () => {
@@ -120,7 +116,7 @@ export async function announce(files: SessionFiles, sessionKey: string, newest: 
     return writeJson(path, { v: 1, sessions: Object.fromEntries(newestFirst) }, env).then(
       () => mark,
       async (error: unknown) => {
-        await (turnEnded ? markIdle(files, now, env) : releaseMark(files, mark, now, env));
+        if (!keepMark) await (turnEnded ? markIdle(files, now, env) : releaseMark(files, mark, now, env));
         return `cannot record the wake: ${(error as Error).message}`;
       },
     );

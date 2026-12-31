@@ -8,18 +8,20 @@
 // program, so none can start the app.
 
 import { promises as fs } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Run, RunResult } from "../src/autostart.ts";
 import { codexCommand, codexName, type CodexDeps } from "../src/codexcli.ts";
-import { checkDesktop, DEFAULT_CODEX, DESKTOP_FILE, DESKTOP_LABEL, desktopApp, desktopService, isThreadId, NOT_RUNNING, QUEUE_MS, SYSTEM_MS, UNREAD, type DesktopApp, type DesktopWakeOptions, type Queued } from "../src/codexdesktop.ts";
+import { checkDesktop, DEFAULT_CODEX, DESKTOP_FILE, DESKTOP_LABEL, desktopApp, desktopService, isThreadId, NOT_RUNNING, QUEUE_MS, REPLACED, SYSTEM_MS, UNREAD, type DesktopApp, type DesktopWakeOptions, type Queued } from "../src/codexdesktop.ts";
 import { Backoff, BACKING_OFF, KILL_FILE, panelWakeText, POLL_MS, runWaker, TURN_MS, WAKES_FILE, WAKES_PER_HOUR } from "../src/codexwake.ts";
+import { fsOps } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles } from "../src/session.ts";
 import { itemName, type SpoolItem } from "../src/spool.ts";
 import { presenceOf } from "../src/standby.ts";
+import { ANNOUNCED_FILE } from "../src/wake.ts";
 import { cardsSent, FS, LIVE_PID, makeMesh, openSession, POSIX, RelayHarness, run as runCli, said, scratch, term, until } from "./helpers.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -30,6 +32,9 @@ const MESH = "AAAAAAAAAAAAAAAAAAAAAA";
 const TRUSTED = "dev-trusted";
 const PRIVATE = '[analytics]\nenabled = false\n[feedback]\nenabled = false\n[otel]\nmetrics_exporter = "none"\n';
 const MAC = DEFAULT_CODEX["darwin"]!;
+
+const realOps = { ...fsOps };
+afterEach(() => void Object.assign(fsOps, realOps));
 
 const answer = (r: Partial<RunResult> = {}): RunResult => ({ code: 0, stdout: "", stderr: "", ...r });
 
@@ -66,8 +71,15 @@ describe("the ChatGPT app on macOS", () => {
       { cmd: "/bin/ps", args: ["-xo", "comm="], timeoutMs: SYSTEM_MS },
       { cmd: "/usr/bin/plutil", args: ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", "/Applications/ChatGPT.app/Contents/Info.plist"], timeoutMs: SYSTEM_MS },
       { cmd: MAC, args: ["queue", "--thread", CHAT, "--message", "2 messages"], timeoutMs: QUEUE_MS },
-      { cmd: "/usr/bin/open", args: ["-g", `codex://threads/wake/${CHAT}`], timeoutMs: SYSTEM_MS },
+      { cmd: "/bin/ps", args: ["-xo", "comm="], timeoutMs: SYSTEM_MS },
+      { cmd: "/usr/bin/open", args: ["-g", "-a", "/Applications/ChatGPT.app", `codex://threads/wake/${CHAT}`], timeoutMs: SYSTEM_MS },
     ]);
+  });
+
+  it("opens no link for an app that closed since the check began", async () => {
+    const { run, calls } = programs({ ...RUNNING, ps: { stdout: "/sbin/launchd\n" } });
+    expect(await desktopApp("darwin", MAC, run).wake(CHAT)).toBe(false);
+    expect(calls.map((c) => c.cmd)).toEqual(["/bin/ps"]);
   });
 
   it("is closed when only its helpers, the codex inside it or another app run, or ps fails", async () => {
@@ -84,37 +96,44 @@ describe("the ChatGPT app on macOS", () => {
 
   it("reads codex's answers, and never repeats its words", async () => {
     const said = (codex: Partial<RunResult> | Error): Promise<Queued> => desktopApp("darwin", MAC, programs({ codex }).run).queue(CHAT, "x");
-    expect(await said({ code: null, stopped: true })).toBe("unknown");
+    // Stopped at its time limit: it may have stored the notice, whatever its exit says.
+    for (const code of [null, 1, 143]) expect(await said({ code, stopped: true, stderr: "terminated" }), String(code)).toBe("unknown");
     expect(await said({ code: 1, stderr: `Error: session ${CHAT} is archived. Run \`codex unarchive\`` })).toEqual({ why: "that chat is archived: unarchive it in the app, or give desktop-wake another chat" });
     // As codex-cli 0.180.0-alpha.5.1 says it, and as its app-server's own check would.
     for (const stderr of [`Error: failed to read thread: no rollout found for thread id ${CHAT} (code -32603)`, `thread not found: ${CHAT}`]) expect(await said({ code: 1, stderr })).toEqual({ why: "Codex has no saved chat with that id: check --thread, and send the chat one message first" });
     expect(await said({ code: 2, stderr: "error: unrecognized subcommand 'queue'" })).toEqual({ why: "codex queue failed (exit 2)" });
     expect(await said(new Error("spawn ENOENT"))).toEqual({ why: `cannot run ${MAC}: spawn ENOENT` });
-    expect(await desktopApp("darwin", MAC, programs({ open: { code: 1 } }).run).wake(CHAT)).toBe(false);
+    expect(await desktopApp("darwin", MAC, programs({ ...RUNNING, open: { code: 1 } }).run).wake(CHAT)).toBe(false);
   });
 });
 
 describe("the ChatGPT app on Linux", () => {
-  it.runIf(POSIX)("runs when a process of its executable does, also after an update, and says its version in a file", async () => {
-    const dir = await scratch("app");
-    const root = join(dir, "chatgpt");
-    const proc = join(dir, "proc");
-    await fs.mkdir(join(root, "resources"), { recursive: true });
+  it("runs when a process of its executable does, needs a restart after an update, and says its version in a file", async () => {
+    const root = "/opt/chatgpt";
+    const proc = await scratch("proc");
     const { run, calls } = programs();
-    const app = desktopApp("linux", join(root, "resources", "codex"), run, proc);
-    const process_ = async (pid: string, exe: string): Promise<void> => {
-      await fs.mkdir(join(proc, pid), { recursive: true });
-      await fs.symlink(exe, join(proc, pid, "exe"));
+    const app = desktopApp("linux", `${root}/resources/codex`, run, proc);
+    // Stand-ins for the links in /proc and the version file, so this runs on every system.
+    const exes: Record<string, string> = {};
+    let version: string | undefined;
+    fsOps.readlink = async (path) => exes[basename(dirname(path))] ?? Promise.reject(new Error("EACCES"));
+    fsOps.readFile = async (path) => (path === `${root}/resources/linux-package-metadata.json` && version !== undefined ? version : Promise.reject(Object.assign(new Error("none"), { code: "ENOENT" })));
+    const process_ = async (pid: string, exe?: string): Promise<void> => {
+      await fs.mkdir(join(proc, pid));
+      if (exe !== undefined) exes[pid] = exe;
     };
-    await process_("10", join(root, "resources", "codex"));
-    await process_("self", join(root, "ChatGPT"));
-    await fs.mkdir(join(proc, "11"));
+    await process_("10", `${root}/resources/codex`);
+    await process_("self", `${root}/ChatGPT`);
+    await process_("11");
     expect(await app.problem()).toBe(NOT_RUNNING);
-    await process_("12", `${join(root, "ChatGPT")} (deleted)`);
+    await process_("12", `${root}/ChatGPT (deleted)`);
+    expect(await app.problem()).toBe(REPLACED);
+    expect(await app.wake(CHAT)).toBe(false);
+    await process_("13", `${root}/ChatGPT`);
     expect(await app.problem()).toBe(`the ChatGPT app in ${root} does not say its version; desktop-wake needs 26.1218 or newer`);
-    await fs.writeFile(join(root, "resources", "linux-package-metadata.json"), "{");
+    version = "{";
     expect(await app.problem()).toContain("does not say its version");
-    await fs.writeFile(join(root, "resources", "linux-package-metadata.json"), JSON.stringify({ version: "26.1218.102019" }));
+    version = JSON.stringify({ version: "26.1218.102019" });
     expect(await app.problem()).toBeUndefined();
     expect(await app.wake(CHAT)).toBe(true);
     expect(calls).toEqual([{ cmd: "/usr/bin/xdg-open", args: [`codex://threads/wake/${CHAT}`], timeoutMs: SYSTEM_MS }]);
@@ -145,10 +164,8 @@ async function item(w: World, fields: Partial<SpoolItem> = {}): Promise<number> 
   await fs.writeFile(join(w.files.spoolDir, itemName(cursor)), JSON.stringify({ cursor, kind: "msg", from: "peer@laptop", device: TRUSTED, id: ulid(), at: 1, rendered: "PEER TEXT", ...fields }));
   return cursor;
 }
-/** The chat read its mail. */
-const readAll = async (w: World): Promise<void> => {
-  for (const f of await fs.readdir(w.files.spoolDir)) await fs.rm(join(w.files.spoolDir, f));
-};
+/** The chat read its mail, which moves the cursor. */
+const readAll = (w: World): Promise<void> => fs.writeFile(join(w.files.spoolDir, "cursor"), itemName(cursorSeq));
 
 type Desk = DesktopWakeOptions & { w: World; lines: string[]; did: string[]; texts: string[]; polls: unknown[]; clock: { now: number }; answers: { problem?: string; queued?: Queued; wake?: boolean } };
 /** A waker beside a stand-in for the app, which answers from `answers`; `did` keeps what it was asked. */
@@ -278,9 +295,9 @@ describe("one check of the desktop wake", () => {
     await checkDesktop({ ...o, app: { ...o.app, wake: () => Promise.reject(crash) } });
     expect(o.did).toEqual([`queue ${CHAT}`]);
     expect(await notice(o.w)).toMatchObject({ opened: false });
-    // A new process, later than any turn lasts, with other mail and another chat chosen since.
+    // A new process, later than any turn lasts, with other mail since.
     await item(o.w);
-    const next = await desk({ thread: OTHER_CHAT }, o.w);
+    const next = await desk({}, o.w);
     next.clock.now += TURN_MS * 3;
     next.answers.wake = false;
     expect(await checkDesktop(next)).toEqual({ why: "the wake link could not be opened: the next check tries it again" });
@@ -288,6 +305,114 @@ describe("one check of the desktop wake", () => {
     expect(await checkDesktop(next)).toEqual({ woke: `opened the wake link that an earlier check did not get to for chat ${CHAT}` });
     expect(next.did).toEqual([`wake ${CHAT}`, `wake ${CHAT}`]);
     expect(await checkDesktop(next)).toEqual({ why: UNREAD });
+  });
+
+  it("never opens a chat that --thread no longer names, and tells the new one once what is still unread", async () => {
+    const o = await desk();
+    const newest = await item(o.w);
+    await checkDesktop({ ...o, app: { ...o.app, wake: () => Promise.reject(new Error("killed")) } });
+    const next = await desk({ thread: OTHER_CHAT }, o.w);
+    expect(await checkDesktop(next)).toEqual({ woke: `queued a notice (1 messages, 0 notices waiting) and opened the wake link for chat ${OTHER_CHAT}` });
+    expect(next.did).toEqual([`queue ${OTHER_CHAT}`, `wake ${OTHER_CHAT}`]);
+    expect(next.lines).toEqual([expect.stringMatching(`the last notice was for the chat ${CHAT}: it is not followed up, as --thread now names ${OTHER_CHAT}$`)]);
+    expect(await notice(o.w)).toEqual({ v: 1, thread: OTHER_CHAT, newest, at: next.clock.now, opened: true });
+    expect(await checkDesktop(next)).toEqual({ why: UNREAD });
+    // Back to the first chat, which was told already.
+    expect(await checkDesktop(o)).toEqual(NOTHING_NEW);
+    expect([o.did, await presence(o.w)]).toEqual([[`queue ${CHAT}`], "busy-mesh"]);
+  });
+
+  it("ends the mark of the last chat's turn when it would have, whichever chat is chosen since", async () => {
+    const o = await desk();
+    await item(o.w);
+    await checkDesktop(o);
+    await readAll(o.w);
+    await checkDesktop(o);
+    const next = await desk({ thread: OTHER_CHAT }, o.w);
+    next.clock.now += TURN_MS - 1;
+    expect(await checkDesktop(next)).toEqual(NOTHING);
+    expect(await presence(o.w)).toBe("busy-mesh");
+    next.clock.now += 1;
+    expect(await checkDesktop(next)).toEqual(NOTHING);
+    expect([await presence(o.w), await notice(o.w), next.did]).toEqual([`idle ${next.clock.now}`, undefined, []]);
+  });
+
+  it("does nothing while another desktop wake is at work, however long that takes", async () => {
+    const o = await desk();
+    await item(o.w);
+    let queued = (_: Queued): void => undefined;
+    const slow = checkDesktop({ ...o, app: { ...o.app, queue: () => new Promise((resolve) => (queued = resolve)) } });
+    await until(async () => (await notice(o.w)) !== undefined, 5000, "the first waker's record");
+    const second = await desk({}, o.w);
+    const elsewhere = { why: expect.stringMatching(/^another desktop wake may be at work for the session codex-desktop: .*codex-desktop-wake\.json\.lock is held by another process$/) };
+    expect(await checkDesktop(second)).toEqual(elsewhere);
+    expect([second.did, await notice(o.w)]).toEqual([[], expect.objectContaining({ opened: false })]);
+    queued("queued");
+    expect(await slow).toMatchObject({ woke: expect.stringContaining("queued a notice") });
+    expect(await checkDesktop(second)).toEqual({ why: UNREAD });
+    // A lock's age alone never frees it: its holder still runs.
+    const lock = join(o.w.files.dir, `${DESKTOP_FILE}.lock`);
+    await fs.writeFile(lock, String(LIVE_PID));
+    await fs.utimes(lock, new Date(0), new Date(0));
+    expect(await checkDesktop(second)).toEqual(elsewhere);
+    expect(await fs.readFile(lock, "utf8")).toBe(String(LIVE_PID));
+  });
+
+  it("reads as a mesh turn at every moment of a wake that is given back while an earlier turn may run", async () => {
+    const o = await desk();
+    await item(o.w);
+    await checkDesktop(o);
+    await readAll(o.w);
+    await checkDesktop(o);
+    const before = await notice(o.w);
+    await item(o.w);
+    const seen = new Set<string>();
+    // Looks before each file wim puts in place, so also between two of them.
+    fsOps.rename = async (from, to) => (seen.add(await presence(o.w)), realOps.rename(from, to));
+    o.answers.queued = { why: "that chat is archived" };
+    expect(await checkDesktop(o)).toEqual({ why: "that chat is archived" });
+    expect([[...seen], await presence(o.w), await notice(o.w)]).toEqual([["busy-mesh"], "busy-mesh", before]);
+    // The announcement cannot be written: the same, and nothing is queued.
+    o.clock.now += POLL_MS;
+    fsOps.rename = async (from, to) => {
+      seen.add(await presence(o.w));
+      if (basename(to) === ANNOUNCED_FILE) throw new Error("disk full");
+      return realOps.rename(from, to);
+    };
+    expect(await checkDesktop(o)).toEqual({ why: "cannot record the wake: disk full" });
+    expect([[...seen], await presence(o.w), await notice(o.w), await wakes(o.w)]).toEqual([["busy-mesh"], "busy-mesh", before, 1]);
+    expect(o.did).toEqual([`queue ${CHAT}`, `wake ${CHAT}`, `queue ${CHAT}`]);
+  });
+
+  it("does not take mail for read because its device may no longer wake", async () => {
+    const o = await desk();
+    await item(o.w);
+    await checkDesktop(o);
+    const mesh = join(o.w.mesh.dir, "mesh.json");
+    await fs.writeFile(mesh, (await fs.readFile(mesh, "utf8")).replace('"deliver"', '"hold"'));
+    expect(await checkDesktop(o)).toEqual({ why: UNREAD });
+    o.clock.now += 2 * TURN_MS;
+    expect(await checkDesktop(o)).toEqual(NOTHING);
+    o.clock.now += 2 * TURN_MS;
+    expect(await checkDesktop(o)).toEqual(NOTHING);
+    expect([await presence(o.w), await notice(o.w)]).toEqual(["busy-mesh", expect.not.objectContaining({ read: expect.anything() })]);
+  });
+
+  it("does not wait for a time that a clock set back put far ahead", async () => {
+    const o = await desk();
+    await item(o.w);
+    await checkDesktop(o);
+    o.clock.now -= 24 * 3_600_000;
+    await item(o.w);
+    expect(await checkDesktop(o)).toMatchObject({ woke: expect.stringContaining("(2 messages") });
+    await readAll(o.w);
+    await checkDesktop(o);
+    o.clock.now -= 24 * 3_600_000;
+    await checkDesktop(o);
+    expect(await notice(o.w)).toMatchObject({ read: o.clock.now });
+    o.clock.now += TURN_MS;
+    await checkDesktop(o);
+    expect(await presence(o.w)).toBe(`idle ${o.clock.now}`);
   });
 
   it("queues nothing again when codex gave no answer in time", async () => {
@@ -451,6 +576,11 @@ describe("wim codex desktop-wake: the words", () => {
   it("takes only a chat's id, on a system the app and this command are for", async () => {
     for (const bad of ["newest", CHAT.toUpperCase(), `codex://threads/${CHAT}`, `${CHAT} --x`]) await expect(codexCommand(deps({ flags: flags(["thread", bad]) }))).rejects.toThrow("--thread takes a chat's id");
     await expect(codexCommand(deps({ flags: flags(["thread", CHAT]), fsEnv: { ...FS, platform: "win32" } }))).rejects.toThrow("macOS and Linux only");
+    const t = term(await scratch("cxwin"), new RelayHarness(), { platform: "win32", codexRun: programs().run });
+    expect(await runCli(t, "codex", "desktop-wake", "--thread", CHAT)).toBe(1);
+    expect(said(t)).toContain("desktop-wake runs on macOS and Linux only");
+    // On the others it goes on to the mesh it reads.
+    await expect(codexCommand(deps({ flags: flags(["thread", CHAT]) }))).rejects.toThrow("no mesh in this test");
   });
 
   it("is the person's to start and to print, not an agent's", async () => {
@@ -513,7 +643,7 @@ describe.runIf(POSIX)("wim codex desktop-wake from the command line", () => {
     expect(await peer.send("codex@imac", "PEER TEXT: please review")).toMatchObject({ results: [{ status: "queued" }], standby: [{ to: "codex@imac" }] });
     await round("queued a notice (1 messages, 0 notices waiting) and opened the wake link");
     expect(calls.filter((c) => c.cmd === MAC).map((c) => c.args)).toEqual([["queue", "--thread", CHAT, "--message", panelWakeText("codex", mesh, 1, 0, "This chat")]]);
-    expect(calls.at(-1)).toMatchObject({ cmd: "/usr/bin/open", args: ["-g", `codex://threads/wake/${CHAT}`] });
+    expect(calls.at(-1)).toMatchObject({ cmd: "/usr/bin/open", args: ["-g", "-a", "/Applications/ChatGPT.app", `codex://threads/wake/${CHAT}`] });
 
     // The chat runs what the notice says, from its own shell, and its answer comes from the same name.
     const shell = { CODEX_HOME: codexHome, CODEX_THREAD_ID: CHAT };

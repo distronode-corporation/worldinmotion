@@ -2061,21 +2061,29 @@ who may start it are those of section 7.8a. The differences are these.
   device's agent can talk the model into. The docs ask for a chat of its own that asks first.
 - **One chat, chosen by the person.** `--thread` takes only a chat id (a lower-case UUID), at the
   waker's start. wim never picks the newest chat or one a message names. The id is the only thing in the
-  link that varies, and it is checked again when it comes from the record on disk.
+  link that varies, and it is checked again when it comes from the record on disk. A waker started for
+  another chat opens no link for the last one, and announces what is still unread once to the new one. A
+  notice that Codex already stored for the old chat stays there, and runs when the app loads that chat.
 - **The notice holds nothing from a peer.** It is 7.8a's fixed line, given to `codex queue` as one
   argument with no shell. Codex's own answers are matched and never logged.
-- **At most one notice for the same mail.** The wake is counted, the items are announced, and the notice
-  is recorded in the session directory before it is queued. After a crash the next check opens the link
-  of a recorded notice and queues nothing; the app ignores the link for a chat with nothing queued. When
-  Codex does not answer in time the notice counts as queued, so it can be lost, never doubled. While the
-  chat has not read what the last notice announced, newer mail waits for up to 30 minutes.
-- **The app is never started.** The link would start a closed app, so the waker looks for the app's own
-  process first. An app closed between that look and the link would still be started. While the app
-  is closed the session is not opened either, so peers see it offline.
-- **Derived until 30 minutes after the mail was read.** The app does not say when a turn ends. The
-  session keeps `busy-mesh` from the wake until 30 minutes after a check first sees that the chat read
-  what was announced, also while the notice waits in a busy chat. A turn that still runs after that can
-  send unmarked messages.
+- **One notice for the same mail, for seven days.** The wake is counted, the items are announced, and the
+  notice is recorded in the session directory before it is queued, under one lock, so two wakers do not
+  act on the same notice. After a crash the next check opens the link of a recorded notice and queues
+  nothing; the app ignores the link for a chat with nothing queued. So a crash just before the notice is
+  queued loses it, and so can a Codex that does not answer in time: its notice counts as queued. The mail
+  stays unread, and newer mail wakes the chat. An announcement lapses after seven days (section 7.8a's
+  record), so mail that is still unread then can be announced again. While the chat has not read what the
+  last notice announced, newer mail waits for up to 30 minutes.
+- **wim avoids starting the app, and cannot rule it out.** The link would start a closed app, so the
+  waker looks for the app's own process first, and again right before the link. An app closed between that
+  look and the link would still be started. On macOS the link is given to the copy of the app whose codex
+  queued the notice. On Linux it goes to the program registered for `codex://` links, which wim does not
+  check. While the app is closed the session is not opened either, so peers see it offline about 45
+  seconds later.
+- **Derived until a check 30 minutes after the mail was read.** The app does not say when a turn ends. The
+  session keeps `busy-mesh` from the wake until a check at least 30 minutes after wim first saw that the
+  chat read what was announced, also while the notice waits in a busy chat or Codex refuses a later one. A
+  waker that no longer runs ends no mark. A turn that still runs after that can send unmarked messages.
 - **Who else can do this.** Any process of the same OS user can queue a message for any chat and open
   the link, with or without wim (section 5.8). The waker adds no access, but its record and its
   printed service are files that such a process can change.
