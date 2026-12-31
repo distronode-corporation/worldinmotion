@@ -255,9 +255,9 @@ export type SessionOptions = {
 /** A peer row with its card's labels, the client it says it runs and, for a session that checks in, what that makes of it (standby.ts). */
 export type PeerRow = Peer & { card?: Card; client?: ClientInfo; checkIn?: CheckIn };
 
-/** A row without a `checkIn` or `client` the relay may have put in it: one is this client's to work out, the other the card's to say. */
+/** A row without a `checkIn`, `card` or `client` the relay may have put in it: the first is this client's to work out, the others come only from the card the session sealed itself. */
 function bare(p: Peer): Peer {
-  const { checkIn: _checkIn, client: _client, ...row } = p as PeerRow;
+  const { checkIn: _checkIn, client: _client, card: _card, ...row } = p as PeerRow;
   return row;
 }
 
