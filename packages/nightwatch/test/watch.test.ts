@@ -5,6 +5,7 @@
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { Arrival, Arrivals } from "../src/checkin.ts";
 import { parseConfig } from "../src/config.ts";
 import { pausePath, removePause, writePause, writeSnoozes } from "../src/controls.ts";
 import { Interrupted, ProviderError } from "../src/escalate.ts";
@@ -38,7 +39,7 @@ function deferred(): { promise: Promise<Receipt>; resolve: (r: Receipt) => void 
   return { promise, resolve };
 }
 
-function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; receipts?: Array<Receipt | Promise<Receipt>>; noSession?: boolean; dryRun?: boolean; webhooks?: Map<string, WebhookSet>; signal?: AbortSignal; state?: State; dir?: string; deliverFn?: (d: WatchDraft) => Promise<Receipt> } = {}) {
+function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; receipts?: Array<Receipt | Promise<Receipt>>; noSession?: boolean; dryRun?: boolean; webhooks?: Map<string, WebhookSet>; signal?: AbortSignal; state?: State; dir?: string; deliverFn?: (d: WatchDraft) => Promise<Receipt>; arrivals?: () => Promise<Arrivals | string> } = {}) {
   const dir = o.dir ?? scratch();
   const clock = new Clock();
   const provider = new FakeProvider(o.scenarios ?? [], [], clock);
@@ -107,6 +108,7 @@ function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; re
     webhooks: o.webhooks ?? new Map(),
     ...(o.dryRun === true ? {} : { phone: { provider, to: FAKE_TO } }),
     ...(o.noSession === true ? {} : { deliver }),
+    ...(o.arrivals === undefined ? {} : { arrivals: o.arrivals }),
     ...(o.signal === undefined ? {} : { signal: o.signal }),
   });
   // Ticks run one after another, as the run loop runs them (it awaits each before the next). A
@@ -2533,5 +2535,127 @@ describe("Watcher: saves", () => {
     await next;
     expect(reads).toBe(2);
     expect((await readState(good)).state.heartbeat).toBe(6);
+  });
+});
+
+describe("Watcher: check-ins", () => {
+  const MIN = 60_000;
+  const config = { session: { to: "oncall@laptop" }, quietHours: { timezone: "UTC", start: "09:00", end: "10:00" }, checkin: { dayMinutes: 15, nightMinutes: 5, immediateAt: "critical" } };
+  /** A watcher from 08:00 UTC whose session holds `items`. */
+  function checkins(o: Parameters<typeof harness>[0] = {}) {
+    const inbox: { session: string; items: Arrival[]; held: number; why?: string } = { session: "s1", items: [], held: 0 };
+    let looks = 0;
+    const h = harness({ arrivals: async () => (looks++, inbox.why ?? { session: inbox.session, items: [...inbox.items], held: inbox.held }), ...o, config: { ...config, ...o.config } });
+    let cursor = 0;
+    const arrive = (level?: Arrival["level"], group: Arrival["group"] = "ci"): void => void inbox.items.push({ cursor: ++cursor, group, ...(level === undefined ? {} : { level }) });
+    /** Passes every minute for `n` minutes; the minutes past 08:00 at which a check-in went out. */
+    const minutes = async (n: number): Promise<number[]> => {
+      const out: number[] = [];
+      for (let i = 0; i < n; i++) {
+        h.advance(MIN);
+        const before = h.drops.length;
+        await h.pass();
+        if (h.drops.length > before) out.push((h.clock.t - 1_800_000_000_000) / MIN);
+      }
+      return out;
+    };
+    return { ...h, inbox, arrive, minutes, looks: () => looks };
+  }
+
+  it("go out at the day's and the night's marks while something new came, with counts and no text", async () => {
+    const h = checkins({ config: { checkin: { dayMinutes: 15, nightMinutes: 5 } } });
+    await h.pass();
+    expect(h.drops).toEqual([]);
+    const went: number[] = [];
+    for (let i = 0; i < 80; i++) {
+      h.arrive();
+      went.push(...(await h.minutes(1)));
+    }
+    expect(went).toEqual([15, 30, 45, 60, 65, 70, 75, 80]);
+    expect(h.drops[0]).toEqual({ event: "checkin", entries: [], more: 0, config: "/c/nw.json", waiting: { ci: 15, failed: 0, alerts: 0, other: 0, held: 0 } });
+    expect(h.drops[1]).toMatchObject({ waiting: { ci: 15 } });
+    expect(h.lines).toContain("check-in: 15 new item(s) (receipt turn)");
+    expect((await readState(h.dir)).state.checkin).toMatchObject({ session: "s1", seen: 80 });
+  });
+
+  it("start no turn when nothing is new, and read the session only when a mark is due", async () => {
+    const h = checkins({ config: { checkin: {} } });
+    await h.pass();
+    expect(await h.minutes(40)).toEqual([]);
+    expect(h.looks()).toBe(2);
+    expect(h.w.state.checkin?.last?.outcome).toBe("nothing new");
+    h.arrive();
+    expect(await h.minutes(10)).toEqual([45]);
+    expect(await h.minutes(15)).toEqual([]);
+    const all = checkins({ config: { checkin: { wakeWhenEmpty: true } } });
+    await all.pass();
+    expect(await all.minutes(30)).toEqual([15, 30]);
+  });
+
+  it("come at the next pass for a critical item, at most once in ten minutes", async () => {
+    const h = checkins();
+    await h.pass();
+    h.arrive("warning", "alert");
+    expect(await h.minutes(1)).toEqual([]);
+    h.arrive("critical", "alert");
+    expect(await h.minutes(1)).toEqual([2]);
+    expect(h.drops[0]).toMatchObject({ waiting: { alerts: 2 } });
+    h.arrive("critical");
+    expect(await h.minutes(12)).toEqual([12]);
+    h.arrive("critical");
+    expect(await h.minutes(3)).toEqual([15]);
+  });
+
+  it("wait for a session, once in the log, and give the next one a single check-in", async () => {
+    const h = checkins();
+    await h.pass();
+    h.arrive();
+    h.inbox.why = "no session runs as oncall@laptop";
+    expect(await h.minutes(40)).toEqual([]);
+    expect(h.lines.filter((l) => l.startsWith("check-in: "))).toEqual(["check-in: no session runs as oncall@laptop; waiting"]);
+    delete h.inbox.why;
+    h.inbox.session = "s2";
+    expect(await h.minutes(10)).toEqual([41, 45].slice(0, 1));
+    expect(h.w.state.checkin).toMatchObject({ session: "s2", seen: 1 });
+  });
+
+  it("are tried again when the session does not take one or it cannot be written, and count again when it waits quietly", async () => {
+    const receipts: Array<Receipt | Error> = ["none", new Error("ENOSPC"), "quiet", "turn"];
+    const h = checkins({ config: { checkin: {} }, deliverFn: () => { const r = receipts.shift()!; return r instanceof Error ? Promise.reject(r) : Promise.resolve(r); } });
+    await h.pass();
+    h.arrive();
+    expect(await h.minutes(30)).toEqual([15, 16, 17, 30]);
+    expect(h.lines.filter((l) => l.startsWith("check-in: "))).toEqual([
+      "check-in: the session did not take it; waiting",
+      "check-in: it could not be made (ENOSPC); waiting",
+      "check-in: waits in the inbox: the session's limit of turns was reached (receipt quiet)",
+      "check-in: 1 new item(s) (receipt turn)",
+    ]);
+  });
+
+  it("are held by the pause, and one is made after it", async () => {
+    const h = checkins();
+    await h.pass();
+    h.arrive("critical");
+    await writePause(h.dir, { v: 1, at: h.clock.t, until: h.clock.t + 20 * MIN });
+    expect(await h.minutes(25)).toEqual([20]);
+  });
+
+  it("run one at a time, and never without a way to read the session", async () => {
+    const later = deferred();
+    const h = checkins({ deliverFn: () => later.promise });
+    await h.pass();
+    h.arrive("critical");
+    h.advance(MIN);
+    await h.w.tick();
+    await until(() => h.drops.length === 1);
+    h.advance(MIN);
+    await h.w.tick();
+    later.resolve("turn");
+    await h.w.idle();
+    expect([h.drops.length, h.looks()]).toEqual([1, 2]);
+    const none = harness({ config: { ...config } });
+    await none.pass();
+    expect(none.w.state.checkin).toBeUndefined();
   });
 });

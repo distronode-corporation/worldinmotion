@@ -24,6 +24,7 @@ import { lstat, stat, unlink } from "node:fs/promises";
 import { dirname, join, resolve, type PlatformPath } from "node:path";
 import { parseJson } from "@worldinmotion/protocol";
 import { z } from "zod";
+import { renderCheckin } from "./checkin.ts";
 import { names, privateDir, readRegular, remove, writeAtomic } from "./files.ts";
 import { dirProblem, pidAlive, releaseLock, takeLock, type DirStats } from "./state.ts";
 
@@ -44,7 +45,7 @@ export const ENTRIES_MAX = 20;
 /** How often the deliverer looks for its receipt, in ms. */
 export const RECEIPT_POLL_MS = 1000;
 
-export const WATCH_EVENTS = ["alert", "schedule", "source-down"] as const;
+export const WATCH_EVENTS = ["alert", "schedule", "source-down", "checkin"] as const;
 export type WatchEvent = (typeof WATCH_EVENTS)[number];
 
 const DropId = z.string().regex(/^[0-9a-f]{16}$/);
@@ -66,6 +67,7 @@ const Entry = z.strictObject({
 }).refine((e) => (e.class === "wake") === (e.id === undefined), "a wake entry has no id, and every other entry has one");
 export type WatchEntry = z.infer<typeof Entry>;
 
+const Count = z.number().int().nonnegative();
 const Body = z.strictObject({
   v: z.literal(1),
   id: DropId,
@@ -77,6 +79,8 @@ const Body = z.strictObject({
   more: z.number().int().nonnegative(),
   /** A schedule's prompt: the person's own config text. */
   prompt: z.string().max(500).optional(),
+  /** A check-in's counts, and nothing else about the items: CI notices, how many of them say they failed, alerts, other relayed items, held messages. */
+  waiting: z.strictObject({ ci: Count, failed: Count, alerts: Count, other: Count, held: Count }).optional(),
   /** The config file the decision commands name. */
   config: z.string().max(4096).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]*$/u),
 });
@@ -120,8 +124,8 @@ export function macOf(key: string, body: WatchBody): string {
 }
 
 /** Grants `name` the turn-start: a fresh key, so every earlier grant's drops stop verifying. */
-export async function enable(dir: string, name: string, now: number, random: (n: number) => Buffer = randomBytes): Promise<Capability> {
-  const cap: Capability = { v: 1, session: name, key: random(32).toString("base64"), created: now, perHour: TURNS_PER_HOUR, perDay: TURNS_PER_DAY };
+export async function enable(dir: string, name: string, now: number, random: (n: number) => Buffer = randomBytes, limits = { perHour: TURNS_PER_HOUR, perDay: TURNS_PER_DAY }): Promise<Capability> {
+  const cap: Capability = { v: 1, session: name, key: random(32).toString("base64"), created: now, ...limits };
   await privateDir(join(dir, "in"));
   await writeAtomic(join(dir, "capability.json"), `${JSON.stringify(cap)}\n`);
   return cap;
@@ -193,6 +197,7 @@ const fold = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " 
  * fields inside a boundary it cannot guess. Every field is data.
  */
 export function renderWatch(d: WatchBody, boundary: string): string {
+  if (d.waiting !== undefined) return renderCheckin(d.waiting);
   // Single-quoted for a POSIX shell, so nothing in the path is expanded.
   const cmd = (action: string, id: string): string => `wim night-watch ${action} '${d.config.replace(/'/g, "'\\''")}' ${id}`;
   const head =
@@ -379,7 +384,7 @@ async function takeLocked(dir: string, name: string, now: number, spool: (t: Tak
     const quiet = why !== undefined;
     const boundary = random(9).toString("hex");
     // A quiet alert item is followed by a call; a quiet scheduled prompt only waits in the inbox.
-    const after = body.event === "schedule" ? "It waits here; nobody is phoned for a scheduled prompt." : "Night watch phones the person instead.";
+    const after = body.event === "schedule" ? "It waits here; nobody is phoned for a scheduled prompt." : body.event === "checkin" ? "It waits here; nobody is phoned for a check-in." : "Night watch phones the person instead.";
     const rendered = quiet ? `${renderWatch(body, boundary)}\n(Held quiet: ${why}. ${after})` : renderWatch(body, boundary);
     // Claimed and counted before it is spooled, so a pass that fails partway never spools it twice
     // or spends a turn it did not count. A drop spooled with no receipt reads as "none" to the

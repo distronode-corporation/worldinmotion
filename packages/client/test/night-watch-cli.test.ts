@@ -8,7 +8,9 @@ import { describe, expect, it } from "vitest";
 import { NIGHT_WATCH_USAGE, readCapability, realServiceSystem, watchDir } from "@worldinmotion/nightwatch";
 import type { Programs } from "../src/autostart.ts";
 import { commandUsage } from "../src/cli.ts";
-import { makeMesh, RelayHarness, run, scratch, term } from "./helpers.ts";
+import { MeshFiles, setDevicePolicy } from "../src/mesh.ts";
+import { mayStartTurn } from "../src/spool.ts";
+import { FS, makeMesh, openSession, RelayHarness, run, scratch, spooled, term } from "./helpers.ts";
 
 // `wim night-watch` is wired to the nightwatch package (whose own tests cover the phone path);
 // these prove the wiring: flags, the config path from the working directory, the secret sources'
@@ -108,6 +110,32 @@ describe("wim night-watch", () => {
     expect(await run(bad, "night-watch", "preflight", "no\u001bsuch.json")).toBe(2);
     expect(bad.err).toEqual(["wim night-watch: cannot read the config no<U+001B>such.json: ENOENT"]);
   });
+
+  it("checks in with a session at once for a critical alert that waits, with a count and none of its text", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const root = devices[0]!.root;
+    await setDevicePolicy(new MeshFiles(devices[0]!.home.meshDir(mesh), FS), devices[1]!.device.id, "deliver-relayed");
+    const s = await openSession(devices[0]!, mesh, relay, { name: "oncall" });
+    const alerts = await openSession(devices[1]!, mesh, relay, { name: "alerts" });
+    try {
+      await alerts.send("oncall@one", "- FIRING DiskFull (critical)", { relayed: true });
+      const alert = await spooled(s, (i) => i.relayed === true);
+      expect(mayStartTurn(alert)).toBe(false);
+      await home({ stateDir: join(root, "nw-state"), session: { to: "oncall@one" }, quietHours: { timezone: "UTC", start: "22:00", end: "07:00" }, checkin: { immediateAt: "critical" } }, root);
+      const t = term(root, relay, {}, SECRETS);
+      expect(await run(t, "night-watch", "enable", "nw.json")).toBe(0);
+      expect(await run(t, "night-watch", "run", "nw.json", "--once")).toBe(0);
+      expect(t.out.join("\n")).toContain("check-in: 1 new item(s)");
+      const woke = await spooled(s, (i) => i.kind === "watch");
+      expect(mayStartTurn(woke)).toBe(true);
+      expect(woke.rendered).toContain("New since the last one: 1 alert.");
+      expect(woke.rendered).not.toContain("DiskFull");
+    } finally {
+      await alerts.stop();
+      await s.stop();
+    }
+  }, 20_000);
 
   it("enables and disables the turn-start for a session on this device, person only", async () => {
     const relay = new RelayHarness();

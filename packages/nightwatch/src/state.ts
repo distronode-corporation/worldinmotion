@@ -188,6 +188,8 @@ const StateFile = z.strictObject({
   heartbeat: z.number(),
   lastPing: z.number().optional(),
   ignored: z.number(),
+  /** The check-ins' record (checkin.ts). */
+  checkin: z.strictObject({ mark: z.number(), session: z.string().optional(), seen: z.number().optional(), forwardAt: z.number().optional(), last: z.strictObject({ at: z.number(), outcome: z.string() }).optional() }).optional(),
   /** The last page: when, how it ended. */
   lastPage: z.strictObject({ at: z.number(), outcome: z.string() }).optional(),
 });

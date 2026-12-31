@@ -52,6 +52,7 @@ import { resolveInvite } from "./shortcode.ts";
 import { agentCommand, SIGNER_USAGE, wimCommand } from "./agentcli.ts";
 import type { Programs, Run } from "./autostart.ts";
 import { APPROVALS_USAGE, approvalsCommand } from "./approvalscli.ts";
+import { arrivalsFor } from "./checkins.ts";
 import { CI_ACTIONS, ciCommand, type SignerRef } from "./cicli.ts";
 import { agentRoute, signerRenamed, WORKER_USAGE, workerCommand } from "./workercli.ts";
 import { CODEX_USAGE, codexCommand, codexName } from "./codexcli.ts";
@@ -3015,7 +3016,8 @@ async function nightWatchCommand(ctx: Ctx): Promise<number> {
     const { device, files } = await ctx.mesh();
     const at = address.indexOf("@");
     if (address.slice(at + 1) !== device.name) return { problem: `is not a session on this device (${device.name})` };
-    return { dir: watchDir(files.dir, address.slice(0, at)), name: address.slice(0, at) };
+    const name = address.slice(0, at);
+    return { dir: watchDir(files.dir, name), name, arrivals: () => arrivalsFor(files, name, ctx.fsEnv, ctx.io.now) };
   };
   // What the provider and the config say is shown with controls made visible, like every error.
   return await nightWatch(

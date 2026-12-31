@@ -229,6 +229,18 @@ describe("takeDrops", () => {
     expect(taken[0]!.rendered.split("\n").at(-1)).toBe('(Held quiet: it is for "other". It waits here; nobody is phoned for a scheduled prompt.)');
   });
 
+  it("shows a check-in as its counts, and says a quiet one only waits", async () => {
+    const dir = await granted();
+    const waiting = { ci: 1, failed: 0, alerts: 0, other: 0, held: 0 };
+    await dropOne(dir, 1000, { event: "checkin", entries: [], waiting });
+    const said = "New since the last one: 1 CI notice.";
+    expect((await take(dir, "oncall", 1000)).taken).toMatchObject([{ quiet: false, rendered: expect.stringContaining(said) }]);
+    await dropOne(dir, 1000, { event: "checkin", entries: [], waiting, session: "other" });
+    const quiet = (await take(dir, "oncall", 1000)).taken[0]!.rendered;
+    expect(quiet).toContain(said);
+    expect(quiet.split("\n").at(-1)).toBe('(Held quiet: it is for "other". It waits here; nobody is phoned for a check-in.)');
+  });
+
   it("takes a drop once: a copy of one already taken is removed, with no item and no receipt", async () => {
     const dir = await granted();
     const id = await dropOne(dir, 1000);

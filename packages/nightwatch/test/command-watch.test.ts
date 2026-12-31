@@ -10,7 +10,8 @@ import { selfSignedCert } from "@worldinmotion/relay-node";
 import { describe, expect, it } from "vitest";
 import { HEARTBEAT_TOKEN_MISSING, nightWatch, type NightWatchDeps, type NightWatchFlags } from "../src/command.ts";
 import { readControls, SNOOZES_MAX, writeSnoozes } from "../src/controls.ts";
-import { readCapability } from "../src/local.ts";
+import type { Arrivals } from "../src/checkin.ts";
+import { enable, readCapability } from "../src/local.ts";
 import type { RunProgram } from "../src/secrets.ts";
 import { emptyState, writeDecision, writeState, type Incident } from "../src/state.ts";
 import { systemdWord } from "../src/units.ts";
@@ -440,6 +441,54 @@ describe("escalate, demote, ack", () => {
     await writeState(m.stateDir, { ...emptyState(), incidents: { a: incident({}) } });
     expect(await nightWatch(["escalate", "nw.json", "0123456789"], F, m.deps)).toBe(0);
     expect(m.out[0]).toBe("escalate 0123456789 recorded as an agent's (this wim cannot tell); the running watcher applies it within 5s");
+  });
+});
+
+describe("check-ins", () => {
+  const config = { session: { to: "oncall@laptop" }, quietHours: { timezone: "UTC", start: "22:00", end: "07:00" }, checkin: {} };
+
+  it("need a grant made with them, then a running session; status shows the schedule and the last one", async () => {
+    let waits: Arrivals | undefined;
+    const local: NightWatchDeps["local"] = () => Promise.resolve({ dir: s.sessionDir, name: "oncall", arrivals: () => Promise.resolve(waits) });
+    const s = setup({ config, local });
+    const status = async (): Promise<string> => {
+      s.out.length = 0;
+      expect(await nightWatch(["status", "nw.json"], F, s.deps)).toBe(0);
+      return s.out.find((l) => l.startsWith("check-ins: "))!;
+    };
+    /** One pass, a quarter of an hour after the last. */
+    const pass = async (): Promise<string[]> => {
+      s.clock.t += 900_000;
+      s.out.length = 0;
+      expect(await nightWatch(["run", "nw.json"], { ...F, once: true }, s.deps)).toBe(0);
+      return s.said().filter((l) => l.startsWith("check-in"));
+    };
+    const goes = "check-ins go to oncall@laptop: every 15 min, and every 5 min in quiet hours";
+    expect(await pass()).toEqual([goes]);
+    expect(await status()).toBe("check-ins: day, every 15 min, next 2027-01-15T08:30:00.000Z; last none yet");
+    expect(await pass()).toEqual([goes, "check-in: night watch is not enabled for oncall@laptop (wim night-watch enable); waiting"]);
+    // A grant from before the config had them keeps its turns for the alerts.
+    await enable(s.sessionDir, "oncall", s.clock.t);
+    expect(await pass()).toEqual([goes, "check-in: the grant for oncall@laptop was made without these check-ins (run wim night-watch enable again); waiting"]);
+    s.out.length = 0;
+    expect(await nightWatch(["enable", "nw.json"], F, s.deps)).toBe(0);
+    expect(s.out).toEqual(["night watch may now start turns in oncall@laptop: at most 18 an hour and 318 a day; any earlier grant is replaced"]);
+    expect(await pass()).toEqual([goes, "check-in: no session runs as oncall@laptop; waiting"]);
+    waits = { session: "s1", items: [], held: 0 };
+    expect(await pass()).toEqual([goes]);
+    expect(await status()).toBe("check-ins: day, every 15 min, next 2027-01-15T09:30:00.000Z; last 2027-01-15T09:15:00.000Z: nothing new");
+    s.clock.t += 14 * 3_600_000;
+    expect(await status()).toContain("check-ins: night, every 5 min, next 2027-01-15T23:20:00.000Z");
+  });
+
+  it("wait when this wim cannot read the session", async () => {
+    const s = setup({ config });
+    expect(await nightWatch(["enable", "nw.json"], F, s.deps)).toBe(0);
+    for (let i = 0; i < 2; i++) {
+      expect(await nightWatch(["run", "nw.json"], { ...F, once: true }, s.deps)).toBe(0);
+      s.clock.t += 900_000;
+    }
+    expect(s.said()).toContain("check-in: no session runs as oncall@laptop; waiting");
   });
 });
 

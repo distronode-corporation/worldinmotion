@@ -17,6 +17,7 @@ import type { Channel, Config } from "./config.ts";
 import { compileRules } from "./config.ts";
 import { endOf, pausedUntil, readControls, snoozedUntil, type Controls } from "./controls.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, type PhoneProvider } from "./escalate.ts";
+import { current, decideCheckin, markAt, mayCheckIn, type Arrivals } from "./checkin.ts";
 import { sendHeartbeat } from "./heartbeat.ts";
 import { ENTRIES_MAX, type Receipt, type WatchDraft, type WatchEntry, type WatchEvent } from "./local.ts";
 import { classify, type Alert, type AlertClass, type Rule } from "./matchers.ts";
@@ -54,6 +55,8 @@ export type WatcherDeps = {
   phone?: { provider: PhoneProvider; to: string };
   /** Drops a watch item for the configured session; undefined when the config names none. */
   deliver?: (draft: WatchDraft) => Promise<Receipt>;
+  /** What waits in the configured session for a check-in, or why none can go out now. */
+  arrivals?: () => Promise<Arrivals | string>;
   /** The webhook sources' alert sets, by source name. */
   webhooks: ReadonlyMap<string, WebhookSet>;
   signal?: AbortSignal;
@@ -117,6 +120,10 @@ export class Watcher {
    */
   private readonly ignoredKeys = new Map<string, number>();
   private readonly scheduling = new Set<string>();
+  /** A check-in is being looked at or waits for its receipt: one at a time. */
+  private checkingIn = false;
+  /** Why the last look sent no check-in, as logged: said again only when it changes. */
+  private checkinWhy: string | undefined;
   /** The over-capacity alerts the webhook sets raised this pass: wakes whatever the rules say. */
   private readonly overCapacity = new Set<Alert>();
   /**
@@ -260,6 +267,7 @@ export class Watcher {
     }
     this.release(now);
     this.schedules(now);
+    this.checkin(now);
     this.beat(now);
     await this.ping(now);
     for (const [k, inc] of Object.entries(this.state.incidents)) {
@@ -989,6 +997,46 @@ export class Watcher {
           .finally(() => this.scheduling.delete(s.name)),
       );
     }
+  }
+
+  /**
+   * A check-in when one is due, or when an urgent item may bring it forward (checkin.ts), in the
+   * background. The pause holds it. Until the session took it, the mark stays due: a session that
+   * starts later gets one, not one for each mark that passed.
+   */
+  private checkin(now: number): void {
+    const { checkin: c, quietHours: night } = this.d.config;
+    const { deliver, arrivals } = this.d;
+    if (c === undefined || night === undefined || deliver === undefined || arrivals === undefined || this.checkingIn) return;
+    const p = this.controls.pause;
+    if (p !== undefined && this.bounded(pauseId(p), pausedUntil(this.controls, this.d.config, now), now) !== undefined) return;
+    const mark = markAt(now, c, night);
+    const s = (this.state.checkin = current(this.state.checkin, now, mark));
+    if (!mayCheckIn(s, now, mark, c)) return;
+    const wait = (why: string): void => {
+      if (this.checkinWhy !== why) this.d.log(`check-in: ${why}; waiting`);
+      this.checkinWhy = why;
+    };
+    this.checkingIn = true;
+    this.background(
+      (async () => {
+        const got = await arrivals();
+        if (typeof got === "string") return wait(got);
+        const next = decideCheckin(s, now, mark, c, got);
+        if (next === undefined) return;
+        if ("state" in next) {
+          this.state.checkin = next.state;
+          return;
+        }
+        const receipt = await deliver({ event: "checkin", entries: [], more: 0, config: this.d.configPath, waiting: next.digest.waiting });
+        if (receipt === "none") return wait("the session did not take it");
+        this.checkinWhy = undefined;
+        this.state.checkin = receipt === "turn" ? next.digest.told : next.digest.quiet;
+        this.d.log(`check-in: ${this.state.checkin.last!.outcome} (receipt ${receipt})`);
+      })()
+        .catch((error: unknown) => wait(`it could not be made (${(error as Error).message})`))
+        .finally(() => (this.checkingIn = false)),
+    );
   }
 
   /** Pushes the heartbeat when it is due, in the background: a failure is logged, and the next try is the next interval. */

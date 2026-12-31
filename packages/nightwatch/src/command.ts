@@ -18,7 +18,8 @@ import { isMeshId, sanitizeForDisplay } from "@worldinmotion/protocol";
 import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Config, type ConfigError } from "./config.ts";
 import { cannotSnooze, endOf, nextWallTime, parseDuration, pausedUntil, readControls, removePause, SNOOZES_MAX, writePause, writeSnoozes, type Controls } from "./controls.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
-import { deliverDrop, disable, enable, type Receipt, type WatchDraft } from "./local.ts";
+import { grantLimits, intervalAt, nextMark, type Arrivals } from "./checkin.ts";
+import { deliverDrop, disable, enable, readCapability, type Receipt, type WatchDraft } from "./local.ts";
 import { classify } from "./matchers.ts";
 import { Redactor } from "./redact.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
@@ -72,7 +73,14 @@ export type NightWatchFlags = {
 };
 
 /** Where a session's grant lives on this device, or why that session cannot have one here. */
-export type LocalSession = { dir: string; name: string } | { problem: string };
+export type LocalSession =
+  | {
+      dir: string;
+      name: string;
+      /** What waits in the running session of that name for a check-in; undefined while none runs. */
+      arrivals?: () => Promise<Arrivals | undefined>;
+    }
+  | { problem: string };
 
 export type NightWatchDeps = {
   env: Record<string, string | undefined>;
@@ -388,7 +396,7 @@ async function stateDirOf(config: Config, deps: NightWatchDeps): Promise<string>
 }
 
 /** The session's grant directory, refused when the config names no session or it is not on this device. */
-async function localSession(config: Config, deps: NightWatchDeps): Promise<{ dir: string; name: string; address: string }> {
+async function localSession(config: Config, deps: NightWatchDeps): Promise<{ dir: string; name: string; address: string; arrivals?: () => Promise<Arrivals | undefined> }> {
   const to = config.session?.to;
   if (to === undefined) throw new Refused("the config names no session (session.to)");
   const got = (await deps.local?.(to)) ?? { problem: "this wim cannot reach a mesh" };
@@ -433,8 +441,9 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
       phone = { to, provider: deps.provider?.(creds) ?? new TwilioProvider(creds, { fetch: deps.fetch, now: deps.now }) };
     }
     let deliver: ((draft: WatchDraft) => Promise<Receipt>) | undefined;
+    let arrivals: (() => Promise<Arrivals | string>) | undefined;
     if (config.session !== undefined) {
-      const { dir, address } = await localSession(config, deps);
+      const { dir, address, arrivals: waiting } = await localSession(config, deps);
       const receiptMs = config.session.receiptSeconds * 1000;
       // A dry run writes no drop: the session would take it, start a turn and spend its quota.
       deliver = flags.dryRun
@@ -444,6 +453,17 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
           }
         : (draft) => deliverDrop(dir, draft, receiptMs, { now: deps.now, sleep: deps.sleep });
       log(`session ${address}: alerts to confirm and scheduled prompts go there (receipt within ${config.session.receiptSeconds}s, else a call)`);
+      if (config.checkin !== undefined) {
+        const need = grantLimits(config.checkin);
+        log(`check-ins go to ${address}: every ${config.checkin.dayMinutes} min, and every ${config.checkin.nightMinutes} min in quiet hours`);
+        arrivals = async () => {
+          const cap = await readCapability(dir);
+          if (cap === undefined) return `night watch is not enabled for ${address} (wim night-watch enable)`;
+          // An older grant's few turns are for the alerts: check-ins would use them up.
+          if (cap.perHour < need.perHour || cap.perDay < need.perDay) return `the grant for ${address} was made without these check-ins (run wim night-watch enable again)`;
+          return (await waiting?.()) ?? `no session runs as ${address}`;
+        };
+      }
     }
     const webhooks = new Map<string, WebhookSet>();
     for (const s of config.sources) {
@@ -480,6 +500,7 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
       webhooks,
       ...(phone === undefined ? {} : { phone }),
       ...(deliver === undefined ? {} : { deliver }),
+      ...(arrivals === undefined ? {} : { arrivals }),
       ...(deps.signal === undefined ? {} : { signal: deps.signal }),
     });
     log(`watching ${config.sources.length} source(s) with ${config.rules.length} rule(s); state in ${stateDir}`);
@@ -559,6 +580,11 @@ async function status(config: Config, flags: NightWatchFlags, deps: NightWatchDe
     // Own entries only: a source may be named `constructor`.
     const st = Object.hasOwn(state.sources, s.name) ? state.sources[s.name] : undefined;
     deps.out(`source ${s.name}: ${st === undefined ? "not read yet" : st.failures > 0 ? `${st.failures} failure(s) in a row: ${st.lastError}` : `ok, ${st.firing} firing`}`);
+  }
+  if (config.checkin !== undefined && config.quietHours !== undefined) {
+    const at = intervalAt(now, config.checkin, config.quietHours);
+    const last = state.checkin?.last;
+    deps.out(`check-ins: ${at.night ? "night" : "day"}, every ${at.minutes} min, next ${iso(nextMark(now, config.checkin, config.quietHours))}; last ${last === undefined ? "none yet" : `${iso(last.at)}: ${last.outcome}`}`);
   }
   const open = Object.values(state.incidents).filter((i) => i.firing || ["confirming", "waiting", "paging"].includes(i.status));
   deps.out(`incidents: ${open.length} open; ${state.morning.length} on the morning list; ${state.ignored} ignored`);
@@ -670,7 +696,7 @@ async function grant(action: "enable" | "disable", config: Config, flags: NightW
   }
   const why = deps.notPerson === undefined ? "this wim cannot tell" : deps.notPerson();
   if (why !== undefined) throw new Refused(`only the person can enable night watch, at a terminal: ${why}`);
-  const cap = await enable(dir, name, deps.now());
+  const cap = await enable(dir, name, deps.now(), undefined, grantLimits(config.checkin));
   deps.out(`night watch may now start turns in ${address}: at most ${cap.perHour} an hour and ${cap.perDay} a day; any earlier grant is replaced`);
   return 0;
 }
