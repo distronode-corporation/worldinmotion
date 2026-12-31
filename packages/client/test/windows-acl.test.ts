@@ -109,6 +109,15 @@ describe("secureStateRoot", () => {
     expect(asked).toEqual([]);
   });
 
+  it("knows the default directory before it exists, when the way to it has a link or a short name", async () => {
+    const appData = join(await scratch("acl-way"), "link");
+    await fs.symlink(await scratch("acl-way-real"), appData, "junction");
+    vi.stubEnv("APPDATA", appData);
+    const { env, asked } = checking();
+    for (const root of [join(appData, "worldinmotion"), join(appData, "worldinmotion", "profiles", "abc")]) expect(await secureStateRoot(root, env, true)).toBe(true);
+    expect(asked).toEqual([]);
+  });
+
   it("checks a directory beside the default one, and one the default path only links to", async () => {
     const appData = await scratch("acl-linked");
     vi.stubEnv("APPDATA", appData);

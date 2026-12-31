@@ -143216,9 +143216,12 @@ ${makePrivate(root5, first)}`);
   const why = r6.stopped === true ? `it took longer than ${CHECK_MS / 1e3} seconds` : r6.stderr.trim().replace(/\s+/g, " ") || `PowerShell exit ${String(r6.code)}`;
   throw new Error(`could not check who can open it (${why})`);
 }
+async function real(path2) {
+  const parent = win324.dirname(path2);
+  return fs11.realpath(path2.replaceAll("\\", "/")).catch(async () => parent === path2 ? path2 : win324.join(await real(parent), win324.basename(path2)));
+}
 async function inDefaultPlace(root5) {
   const { base: base2 } = homeChoice({ APPDATA: process.env["APPDATA"] }, "win32", homedir4());
-  const real = (path2) => fs11.realpath(path2).catch(() => path2);
   const from = win324.relative(win324.join(await real(win324.dirname(base2)), win324.basename(base2)), await real(root5));
   return from === "" || !from.startsWith("..") && !win324.isAbsolute(from);
 }
@@ -147844,8 +147847,8 @@ var PERMIT_OPEN_MAX = 8;
 var LOOK_MS = 2e3;
 var LINKS_MAX = 40;
 async function resolved(path2, realpath = fs16.realpath, links = LINKS_MAX) {
-  const real = await realpath(path2).catch(() => void 0);
-  if (real !== void 0) return real;
+  const real2 = await realpath(path2).catch(() => void 0);
+  if (real2 !== void 0) return real2;
   const to = links === 0 ? void 0 : await fs16.readlink(path2).catch(() => void 0);
   if (to !== void 0) return resolved(isAbsolute6(to) ? to : `${dirname14(path2)}${sep2}${to}`, realpath, links - 1);
   return dirname14(path2) === path2 ? path2 : join25(await resolved(dirname14(path2), realpath, links), basename9(path2));
@@ -155252,11 +155255,11 @@ function unstable(script) {
   return void 0;
 }
 async function scriptOf(command5, d6) {
-  const real = await d6.realpath(command5).catch(() => void 0);
-  if (real === void 0 || !await d6.exists(real)) return void 0;
-  if (d6.platform !== "win32" || !/^wim\.cmd$/i.test(pathFor("win32").basename(real))) return real;
-  const beside = pathFor("win32").join(pathFor("win32").dirname(real), "node_modules", "worldinmotion", "wim.mjs");
-  return await d6.exists(beside) ? await d6.realpath(beside) : real;
+  const real2 = await d6.realpath(command5).catch(() => void 0);
+  if (real2 === void 0 || !await d6.exists(real2)) return void 0;
+  if (d6.platform !== "win32" || !/^wim\.cmd$/i.test(pathFor("win32").basename(real2))) return real2;
+  const beside = pathFor("win32").join(pathFor("win32").dirname(real2), "node_modules", "worldinmotion", "wim.mjs");
+  return await d6.exists(beside) ? await d6.realpath(beside) : real2;
 }
 async function serviceWim(wim, deps) {
   const d6 = {
@@ -163400,13 +163403,13 @@ async function noLinks(root5, path2) {
 function deviceEnv(dir) {
   return { WIM_HOME: dir, WIM_NO_CRASH_REPORTS: "1" };
 }
-function sandboxDialer(relayUrl, real) {
-  return (url2, opts) => url2.startsWith(`${relayUrl}/`) ? real(url2, opts) : Promise.reject(new SandboxError(`refusing to dial ${url2}: only the sandbox relay ${relayUrl} is reached`));
+function sandboxDialer(relayUrl, real2) {
+  return (url2, opts) => url2.startsWith(`${relayUrl}/`) ? real2(url2, opts) : Promise.reject(new SandboxError(`refusing to dial ${url2}: only the sandbox relay ${relayUrl} is reached`));
 }
-function sandboxFetch(base2, real) {
+function sandboxFetch(base2, real2) {
   return ((input2, init3) => {
     const url2 = String(input2);
-    return url2.startsWith(base2) ? real(input2, init3) : Promise.reject(new SandboxError(`refusing to fetch ${url2}: only the sandbox relay ${base2} is reached`));
+    return url2.startsWith(base2) ? real2(input2, init3) : Promise.reject(new SandboxError(`refusing to fetch ${url2}: only the sandbox relay ${base2} is reached`));
   });
 }
 var SANDBOX_MARK = ".wim-test-sandbox";
@@ -163449,9 +163452,9 @@ var Sandbox = class _Sandbox {
    * directory or the config directory that holds every profile's (`real`), so the run never
    * writes there.
    */
-  static async open(base2, real) {
+  static async open(base2, real2) {
     const at = await fs28.realpath(base2);
-    for (const r6 of real) {
+    for (const r6 of real2) {
       const resolved2 = await fs28.realpath(r6).catch(() => resolve7(r6));
       if (inside2(resolved2, at)) throw new SandboxError(`the temporary directory ${at} is inside this device's state ${resolved2}: set TMPDIR to another directory`);
     }
@@ -163642,11 +163645,11 @@ var Run2 = class {
   mode;
   /** Where a `--full` run goes when `base` is too long for the signer's socket (see `runBase`). */
   shortTmp;
-  constructor(main2, io, base2, real, mode, shortTmp = SHORT_TMP) {
+  constructor(main2, io, base2, real2, mode, shortTmp = SHORT_TMP) {
     this.main = main2;
     this.io = io;
     this.base = base2;
-    this.real = real;
+    this.real = real2;
     this.mode = mode;
     this.shortTmp = shortTmp;
   }

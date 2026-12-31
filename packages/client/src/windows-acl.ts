@@ -115,10 +115,18 @@ export async function secureWindowsStateTree(root: string, create: boolean, run:
   throw new Error(`could not check who can open it (${why})`);
 }
 
+/**
+ * `path` with its links followed and its short names (`RUNNER~1`) spelled out, as far as it exists.
+ * Windows takes forward slashes too, and a test that plays Windows on another system needs them.
+ */
+async function real(path: string): Promise<string> {
+  const parent = win32.dirname(path);
+  return fs.realpath(path.replaceAll("\\", "/")).catch(async () => (parent === path ? path : win32.join(await real(parent), win32.basename(path))));
+}
+
 /** Whether `root` really is the default directory or under it, links followed. */
 async function inDefaultPlace(root: string): Promise<boolean> {
   const { base } = homeChoice({ APPDATA: process.env["APPDATA"] }, "win32", homedir());
-  const real = (path: string): Promise<string> => fs.realpath(path).catch(() => path);
   const from = win32.relative(win32.join(await real(win32.dirname(base)), win32.basename(base)), await real(root));
   return from === "" || (!from.startsWith("..") && !win32.isAbsolute(from));
 }
