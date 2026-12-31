@@ -34,11 +34,12 @@ name: Release
 #
 # THE THREE PUBLISH JOBS ARE OFF until a repository variable turns each one on, because
 # each registry needs a one-time setup outside this repository first. Each authenticates
-# with this workflow's OIDC token through a trusted publisher that names this repository
-# and this file, release.yml, with no environment (Open VSX only from its second
-# version); renaming the file or adding an environment to one of those jobs breaks them
-# until each registry's entry is changed to match. So the approval gate is on `publish`
-# alone: it runs in the protected environment `release`, which waits for a reviewer, and
+# with this workflow's OIDC token through a trusted publisher that names this repository,
+# this file, release.yml, and the job's own environment: `npm-publish`, `marketplace` or
+# `openvsx` (Open VSX only from its second version). Each environment admits only `v*.*.*`
+# tags, and its job checks that before it publishes. Renaming the file or an environment
+# breaks publishing until each registry's entry is changed to match. The approval gate is on
+# `publish` alone: it runs in the protected environment `release`, which waits for a reviewer, and
 # image, attest-image, npm, registry, marketplace, openvsx and the two senders all need
 # `publish`, directly or indirectly, so one approval releases everything after it.
 #   npm          vars.NPM_PUBLISH == 'true', after the `worldinmotion` package exists
@@ -116,9 +117,10 @@ name: Release
 # against wim.mjs and SHA256SUMS, and the uploaded set against exactly those three names.
 # Verifying a download:
 #   sha256sum -c SHA256SUMS
-#   gh attestation verify wim.mjs --repo distronode-corporation/worldinmotion
 #   gh attestation verify wim.mjs --repo distronode-corporation/worldinmotion \
-#     --bundle wim.mjs.sigstore.json   # the bundle from the release, not GitHub's API
+#     --signer-workflow distronode-corporation/worldinmotion/.github/workflows/release.yml \
+#     --source-ref refs/tags/v<version>   # only a file built at that release's tag
+# Add `--bundle wim.mjs.sigstore.json` to use the bundle from the release, not GitHub's API.
 on:
   push:
     tags: ['v*.*.*']
@@ -620,7 +622,9 @@ jobs:
 
       # Verifiable with:
       #   gh attestation verify oci://ghcr.io/distronode-corporation/worldinmotion-relay:<version> \
-      #     --repo distronode-corporation/worldinmotion
+      #     --repo distronode-corporation/worldinmotion \
+      #     --signer-workflow distronode-corporation/worldinmotion/.github/workflows/release.yml \
+      #     --source-ref refs/tags/v<version>
       - name: Attest the image
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -662,6 +666,7 @@ jobs:
   npm:
     needs: [guard, verify-client, publish]
     if: vars.NPM_PUBLISH == 'true'
+    environment: npm-publish
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -669,6 +674,8 @@ jobs:
       contents: read
       # The OIDC token npm exchanges for the publish, and signs the provenance with.
       id-token: write
+      # Reads the environment's deployment rule back, before anything else.
+      actions: read
     env:
       VERSION: ${{ needs.guard.outputs.version }}
     steps:
@@ -676,10 +683,24 @@ jobs:
         with:
           egress-policy: block
           allowed-endpoints: >
+            api.github.com:443
             fulcio.sigstore.dev:443
             github.com:443
             registry.npmjs.org:443
             rekor.sigstore.dev:443
+      # GitHub creates a missing environment on first use, without rules, so the job reads the rule
+      # back before anything else and stops unless it is exactly this one.
+      - name: The npm-publish environment admits only release tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          environment="repos/$GITHUB_REPOSITORY/environments/npm-publish"
+          if ! gh api "$environment" | jq -e '.deployment_branch_policy == {custom_branch_policies: true, protected_branches: false}' ||
+            ! gh api "$environment/deployment-branch-policies" | jq -e '[.branch_policies[] | {type, name}] == [{type: "tag", name: "v*.*.*"}]'; then
+            echo "::error::The npm-publish environment must admit the tags v*.*.* and nothing else before anything is published."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -824,6 +845,7 @@ jobs:
   marketplace:
     needs: [guard, verify-vsix, publish]
     if: vars.MARKETPLACE_PUBLISH == 'true'
+    environment: marketplace
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -831,6 +853,8 @@ jobs:
       contents: read
       # The OIDC token vsce exchanges.
       id-token: write
+      # Reads the environment's deployment rule back, before anything else.
+      actions: read
     env:
       VERSION: ${{ needs.guard.outputs.version }}
     steps:
@@ -838,9 +862,23 @@ jobs:
         with:
           egress-policy: block
           allowed-endpoints: >
+            api.github.com:443
             github.com:443
             marketplace.visualstudio.com:443
             registry.npmjs.org:443
+      # GitHub creates a missing environment on first use, without rules, so the job reads the rule
+      # back before anything else and stops unless it is exactly this one.
+      - name: The marketplace environment admits only release tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          environment="repos/$GITHUB_REPOSITORY/environments/marketplace"
+          if ! gh api "$environment" | jq -e '.deployment_branch_policy == {custom_branch_policies: true, protected_branches: false}' ||
+            ! gh api "$environment/deployment-branch-policies" | jq -e '[.branch_policies[] | {type, name}] == [{type: "tag", name: "v*.*.*"}]'; then
+            echo "::error::The marketplace environment must admit the tags v*.*.* and nothing else before anything is published."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -896,6 +934,7 @@ jobs:
   openvsx:
     needs: [guard, verify-vsix, marketplace]
     if: vars.OPENVSX_PUBLISH == 'true'
+    environment: openvsx
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -903,6 +942,8 @@ jobs:
       contents: read
       # The OIDC token for trusted publishing, once OVSX_PAT is gone.
       id-token: write
+      # Reads the environment's deployment rule back, before anything else.
+      actions: read
     env:
       VERSION: ${{ needs.guard.outputs.version }}
     steps:
@@ -910,9 +951,23 @@ jobs:
         with:
           egress-policy: block
           allowed-endpoints: >
+            api.github.com:443
             github.com:443
             open-vsx.org:443
             registry.npmjs.org:443
+      # GitHub creates a missing environment on first use, without rules, so the job reads the rule
+      # back before anything else and stops unless it is exactly this one.
+      - name: The openvsx environment admits only release tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          environment="repos/$GITHUB_REPOSITORY/environments/openvsx"
+          if ! gh api "$environment" | jq -e '.deployment_branch_policy == {custom_branch_policies: true, protected_branches: false}' ||
+            ! gh api "$environment/deployment-branch-policies" | jq -e '[.branch_policies[] | {type, name}] == [{type: "tag", name: "v*.*.*"}]'; then
+            echo "::error::The openvsx environment must admit the tags v*.*.* and nothing else before anything is published."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

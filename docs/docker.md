@@ -39,7 +39,9 @@ Check the image before you run it:
 
 ```sh
 gh attestation verify oci://ghcr.io/distronode-corporation/worldinmotion-relay:<version> \
-  --repo distronode-corporation/worldinmotion
+  --repo distronode-corporation/worldinmotion \
+  --signer-workflow distronode-corporation/worldinmotion/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
 ```
 
 To build it yourself instead, from a checkout of the repository at a release tag:

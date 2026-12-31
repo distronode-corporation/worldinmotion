@@ -23,6 +23,12 @@ body line with a bracket.
   desktop-wake unit` prints a launchd agent or a systemd user service
   ([docs/peers.md](docs/peers.md#waking-a-chat-in-the-chatgpt-app-experimental)).
 
+### Changed
+
+- **The commands that verify a download also check the release tag.** `gh attestation verify` now
+  names `release.yml` and the version's tag, for `wim.mjs` and for the relay image, so it accepts only
+  what that release built ([docs/install.md](docs/install.md)).
+
 ### Fixed
 
 - **A relay keeps a limited record of roster forks for each mesh.** It takes a fork report only for

@@ -178,6 +178,50 @@ describe("release.yml", () => {
     for (const [id] of publishing) if (id !== "draft") expect([id, approved(id)]).toEqual([id, true]);
   });
 
+  // Each registry's trusted publisher names the job's environment, so no branch and no other job
+  // gets a publish credential. GitHub would create a missing environment without any rule.
+  it.each([["npm", "npm-publish"], ["marketplace", "marketplace"], ["openvsx", "openvsx"]])("%s publishes only from the environment %s, once it has checked that environment's rule", (id, environment) => {
+    const job = release.get(id)!;
+    expect(job).toMatch(new RegExp(`^ {4}environment: ${environment}$`, "m"));
+    expect(job).toMatch(/^ {6}actions: read$/m);
+    const check = job.indexOf(`environment="repos/$GITHUB_REPOSITORY/environments/${environment}"`);
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(job.indexOf("actions/checkout@"));
+    expect(job).toContain('[{type: "tag", name: "v*.*.*"}]');
+  });
+
+  // The check itself, run as the runner does, with a `gh` that answers from files.
+  describe.runIf(process.platform === "linux")("the environment check", () => {
+    const dir = mkdtempSync(join(process.env["WIM_TEST_TMP"] ?? tmpdir(), "wim-release-env-"));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "gh"), '#!/bin/sh\n[ "$1" = api ] || exit 2\ncase "$2" in\n  repos/o/r/environments/"$ENVIRONMENT") f=environment ;;\n  repos/o/r/environments/"$ENVIRONMENT"/deployment-branch-policies) f=policies ;;\n  *) exit 2 ;;\nesac\n[ -f "$ANSWERS/$f" ] && exec cat "$ANSWERS/$f"\necho \'{"message":"Not Found","status":"404"}\'\nexit 1\n', { mode: 0o755 });
+
+    const custom = { deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } };
+    const tag = { id: 1, node_id: "x", name: "v*.*.*", type: "tag" };
+    const cases: [string, unknown, unknown, boolean][] = [
+      ["only the release tags", custom, { total_count: 1, branch_policies: [tag] }, true],
+      ["no such environment", undefined, undefined, false],
+      ["an environment without a rule, as GitHub creates one", { deployment_branch_policy: null }, { total_count: 0, branch_policies: [] }, false],
+      ["every protected branch", { deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } }, { total_count: 0, branch_policies: [] }, false],
+      ["a branch with the tag's name", custom, { total_count: 1, branch_policies: [{ ...tag, type: "branch" }] }, false],
+      ["the release tags and a branch", custom, { total_count: 2, branch_policies: [tag, { ...tag, name: "main", type: "branch" }] }, false],
+      ["every tag", custom, { total_count: 1, branch_policies: [{ ...tag, name: "*" }] }, false],
+      ["a rule list it cannot read", custom, undefined, false],
+    ];
+    const environments = [["npm", "npm-publish"], ["marketplace", "marketplace"], ["openvsx", "openvsx"]] as const;
+    it.each(environments.flatMap(([id, environment]) => cases.map(([what, env, policies, ok]) => ({ id, environment, what, env, policies, ok }))))("$id: $what", ({ id, environment, env, policies, ok }) => {
+      const answers = mkdtempSync(join(dir, "answers-"));
+      if (env !== undefined) writeFileSync(join(answers, "environment"), JSON.stringify(env));
+      if (policies !== undefined) writeFileSync(join(answers, "policies"), JSON.stringify(policies));
+      const lines = release.get(id)!.split("\n");
+      const from = lines.indexOf("        run: |", lines.indexOf(`      - name: The ${environment} environment admits only release tags`)) + 1;
+      const end = lines.findIndex((l, i) => i > from && !l.startsWith("          "));
+      const script = lines.slice(from, end).map((l) => l.slice(10)).join("\n");
+      const run = spawnSync("bash", ["-e", "-c", script], { encoding: "utf8", env: { PATH: `${dir}:${process.env["PATH"]}`, GITHUB_REPOSITORY: "o/r", ENVIRONMENT: environment, ANSWERS: answers } });
+      expect({ status: run.status, refused: run.stdout.includes(`::error::The ${environment} environment must admit`) }).toEqual({ status: ok ? 0 : 1, refused: !ok });
+    });
+  });
+
   it.each(publishing)("%s reaches only the hosts it lists, from its first step on", (_, job) => {
     const first = job.slice(job.indexOf("    steps:\n")).split("\n").slice(1);
     expect(first[0]).toMatch(/^ {6}- uses: step-security\/harden-runner@[0-9a-f]{40} # v/);
