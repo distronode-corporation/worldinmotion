@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession } from "../src/client.ts";
+import { writeAtomic } from "../src/fsx.ts";
 import { WimMcp } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { authRefusal, checkDialable, relayCode, relayText, RELAY_TEXT_MAX } from "../src/wire.ts";
@@ -275,8 +276,8 @@ describe("--allow-secret", () => {
     await until(async () => (await peer.spool.unread()).some((i) => i.rendered.includes(secret)));
     // A request file that asks for the override is answered with the ordinary secrets refusal.
     const id = ulid();
-    await fs.mkdir(w.files.controlDir, { recursive: true });
-    await fs.writeFile(join(w.files.controlDir, `send-${id}.json`), JSON.stringify({ to: "b@two", text: secret, allowSecrets: true }));
+    // Renamed into place, as the client hands one over: the running watch could read a plain write half done.
+    await writeAtomic(join(w.files.controlDir, `send-${id}.json`), JSON.stringify({ to: "b@two", text: secret, allowSecrets: true }), FS);
     const answer = join(w.files.controlDir, `send-${id}.done.json`);
     await until(async () => (await fs.readFile(answer, "utf8").catch(() => "")) !== "", 3000, "answer");
     expect(JSON.parse(await fs.readFile(answer, "utf8"))).toMatchObject({ ok: false, error: expect.stringMatching(/secret/) });
