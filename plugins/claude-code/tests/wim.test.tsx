@@ -3180,7 +3180,10 @@ test("a permission prompt for one of the plugin's own tools is over with its ans
   const states: unknown[] = []
   const look = (when: string) => states.push([when, workOf(w)!.state, workOf(w)!.why])
   let answer: 'yes' | 'no' | 'stop' = 'yes'
-  // The engine's own order: it checks the call, asks, and runs the tool only after a yes.
+  // The engine's own order: it checks the call, asks, and runs the tool only after a yes. Test kits from
+  // 2.1.321 on do that for a call here. The one of 2.1.302, which CI pins, calls the tool at once and
+  // asks nobody, though Claude Code 2.1.302 itself does ask: there the tool below raises the check
+  // and the prompt, as that release raises them, so the plugin meets the same events on both.
   on('tool.check', () => ({ decision: 'ask' }))
   on('ui.render', () => ({ type: 'Text', props: {} }) as never)
   on('classic.PermissionRequest', () => {
@@ -3189,9 +3192,14 @@ test("a permission prompt for one of the plugin's own tools is over with its ans
   })
   for (const name of ['send', 'board', 'ask']) {
     on('tool.call', { tool: `${TOOL}${name}` }, async (_, e) => {
+      const { tool, tool_use_id, agentId: _agent, ...input } = e as { tool: string; tool_use_id: string; agentId?: string }
+      if (states.length === 0) {
+        await $.tool.check({ tool, input, tool_use_id })
+        await $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', tool_name: tool, tool_input: input, cwd: '/work' } as never)
+        if (answer === 'no') return { deny: 'not now' } as never
+      }
       if (answer === 'stop') throw new Error('interrupted')
       // Its row is drawn as running while it still runs: an ask can wait for minutes.
-      const { tool, tool_use_id } = e as { tool: string; tool_use_id: string }
       await $.ui.render({ surface: 'terminal', component: 'ToolUse', requestId: 'r', props: { tool_use_id, tool, input: {}, isRunning: true } } as never)
       await clock.advance(1)
       look('runs')
