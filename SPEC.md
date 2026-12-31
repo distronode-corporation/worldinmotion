@@ -5,8 +5,9 @@ the contract between clients and relays. Nothing here depends on Claude Code: an
 hold a WebSocket and do the crypto below can be a peer.
 
 Version note, unreleased: section 4 says which fork evidence a relay takes: two rosters that each
-follow one it holds, so none at seq 1, where the `auth` pin already shows a different genesis. It may
-also limit how often a session or device reports, and how many reports it keeps for a mesh. No frame,
+follow one it holds, so none at seq 1. A relay's records cover those forks and `auth` pins that do not
+match, not every fork a client can see, and each client checks the chain itself. A relay may also limit
+how often a session or device reports, and how many reports it keeps for a mesh. No frame,
 kind or field changes. A client sends evidence as a courtesy and waits for no answer, so every existing
 client stays compatible, and a relay that takes more stays valid. This is a `wim/1` change.
 
@@ -311,7 +312,7 @@ cannot tell, and nothing in this document changed when the reference client adde
   alerts its person. It SHOULD send both rosters to the relay as evidence (`roster.fork { a, b }`).
 - A relay SHOULD take evidence only when both rosters verify against the roster it holds at the seq
   before, and answers `malformed` otherwise. So it takes none at seq 1, which follows no roster; it
-  notes a device with a different genesis from that device's `auth` pin. It MAY keep a limited number
+  notes a different genesis only when a device's `auth` pin names it. It MAY keep a limited number
   of reports for a mesh, one per pair of rosters and one pin mismatch per device, and answer
   `limited` to a session or device that reports too often. A client needs no answer to evidence: it
   has already stopped accepting rosters and alerted its person.
