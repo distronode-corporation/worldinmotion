@@ -684,7 +684,7 @@ export class MeshSession extends EventEmitter {
   /** The pending drop that brings held frames again, and the backoff before the next one (retryLater). */
   private retryTimer: NodeJS.Timeout | undefined;
   private retryDelay = RETRY_FIRST_MS;
-  /** How often in a row a push found the spool's list cut short by a busy file (deliverNow). */
+  /** How many reads in a row found the spool's list cut short by a busy file (deliverNow); 0 once it is whole again. */
   private cutShort = 0;
   /** Peer cards, opened one at a time in the order they came. */
   private cardsOpened: Promise<void> = Promise.resolve();
@@ -2509,13 +2509,17 @@ export class MeshSession extends EventEmitter {
     // notice for the person is not the model's either, and a quiet one never starts a turn.
     if (this.push !== undefined && mayStartTurn(written)) {
       // Taking this item takes every one before it: one whose own push never came goes first.
-      const unread = await this.spool.unread();
-      // A file that another program holds (Windows) ends that list early, so one before this item may be missing.
-      const whole = unread.some((i) => i.cursor === written.cursor) || (await this.spool.cursor()) >= written.cursor;
-      if (whole) this.cutShort = 0;
-      // Refused, so the relay brings a message again. Never as often as would make it give the message up.
-      else if (++this.cutShort < FRAME_ATTEMPTS) throw new Error("The channel spool is temporarily unreadable");
-      else if (this.cutShort === FRAME_ATTEMPTS) this.log("wim: an item in the spool cannot be read for now: what comes after it is pushed, and nothing is marked read until it can be");
+      let unread: SpoolItem[] = [];
+      let whole = false;
+      // A file that another program holds (Windows) ends that list early, so one before this item may be
+      // missing. Each read waits for it for about a second. Once it stayed busy through three, nothing waits
+      // for it here any more: housekeeping pushes it when it can be read (pushKept).
+      while (!whole && this.cutShort < FRAME_ATTEMPTS) {
+        unread = await this.spool.unread();
+        whole = await this.reaches(unread, written.cursor);
+        this.cutShort = whole ? 0 : this.cutShort + 1;
+        if (this.cutShort === FRAME_ATTEMPTS) this.log("wim: an item in the spool cannot be read for now: what comes after it is pushed, and nothing is marked read until it can be");
+      }
       for (const earlier of unread) {
         if (earlier.cursor >= written.cursor) break;
         if (mayStartTurn(earlier)) await this.push(earlier);
@@ -2524,6 +2528,33 @@ export class MeshSession extends EventEmitter {
       if (whole) await this.take(written.cursor);
     }
     return written;
+  }
+
+  /** Whether a list of unread items goes as far as the item `cursor`, or that one was taken meanwhile. */
+  private async reaches(unread: readonly SpoolItem[], cursor: number): Promise<boolean> {
+    return unread.some((i) => i.cursor >= cursor) || (await this.spool.cursor()) >= cursor;
+  }
+
+  /**
+   * Pushes what a busy spool file kept back (deliverNow), once it can be read: no other message has to
+   * come. In line with the deliveries, but it waits for the file before it joins them.
+   */
+  private async pushKept(): Promise<void> {
+    const push = this.push;
+    if (push === undefined || this.cutShort === 0 || !(await this.reaches(await this.spool.unread(), this.spool.highest))) return;
+    const run = this.delivering.then(async () => {
+      const unread = await this.spool.unread();
+      if (!(await this.reaches(unread, this.spool.highest))) return;
+      // One whose push fails is left to the next message, as any other.
+      this.cutShort = 0;
+      for (const item of unread) {
+        if (!mayStartTurn(item)) continue;
+        await push(item);
+        await this.take(item.cursor);
+      }
+    });
+    this.delivering = run.catch(ignore);
+    await run;
   }
 
   /**
@@ -2865,6 +2896,7 @@ export class MeshSession extends EventEmitter {
       await this.retryCiParked();
       this.flushCiDrops();
       await this.takeWatchDrops();
+      await this.pushKept();
     } catch (error) {
       this.log(`wim: housekeeping: ${(error as Error).message}`);
     } finally {

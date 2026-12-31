@@ -110063,7 +110063,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** The pending drop that brings held frames again, and the backoff before the next one (retryLater). */
   retryTimer;
   retryDelay = RETRY_FIRST_MS;
-  /** How often in a row a push found the spool's list cut short by a busy file (deliverNow). */
+  /** How many reads in a row found the spool's list cut short by a busy file (deliverNow); 0 once it is whole again. */
   cutShort = 0;
   /** Peer cards, opened one at a time in the order they came. */
   cardsOpened = Promise.resolve();
@@ -111633,11 +111633,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
       this.emit("message", { ...entry, cursor: written2.cursor, ...frame === void 0 ? {} : { frame } });
     }
     if (this.push !== void 0 && mayStartTurn(written2)) {
-      const unread = await this.spool.unread();
-      const whole = unread.some((i6) => i6.cursor === written2.cursor) || await this.spool.cursor() >= written2.cursor;
-      if (whole) this.cutShort = 0;
-      else if (++this.cutShort < FRAME_ATTEMPTS) throw new Error("The channel spool is temporarily unreadable");
-      else if (this.cutShort === FRAME_ATTEMPTS) this.log("wim: an item in the spool cannot be read for now: what comes after it is pushed, and nothing is marked read until it can be");
+      let unread = [];
+      let whole = false;
+      while (!whole && this.cutShort < FRAME_ATTEMPTS) {
+        unread = await this.spool.unread();
+        whole = await this.reaches(unread, written2.cursor);
+        this.cutShort = whole ? 0 : this.cutShort + 1;
+        if (this.cutShort === FRAME_ATTEMPTS) this.log("wim: an item in the spool cannot be read for now: what comes after it is pushed, and nothing is marked read until it can be");
+      }
       for (const earlier of unread) {
         if (earlier.cursor >= written2.cursor) break;
         if (mayStartTurn(earlier)) await this.push(earlier);
@@ -111646,6 +111649,30 @@ var MeshSession = class _MeshSession extends EventEmitter {
       if (whole) await this.take(written2.cursor);
     }
     return written2;
+  }
+  /** Whether a list of unread items goes as far as the item `cursor`, or that one was taken meanwhile. */
+  async reaches(unread, cursor2) {
+    return unread.some((i6) => i6.cursor >= cursor2) || await this.spool.cursor() >= cursor2;
+  }
+  /**
+   * Pushes what a busy spool file kept back (deliverNow), once it can be read: no other message has to
+   * come. In line with the deliveries, but it waits for the file before it joins them.
+   */
+  async pushKept() {
+    const push = this.push;
+    if (push === void 0 || this.cutShort === 0 || !await this.reaches(await this.spool.unread(), this.spool.highest)) return;
+    const run2 = this.delivering.then(async () => {
+      const unread = await this.spool.unread();
+      if (!await this.reaches(unread, this.spool.highest)) return;
+      this.cutShort = 0;
+      for (const item of unread) {
+        if (!mayStartTurn(item)) continue;
+        await push(item);
+        await this.take(item.cursor);
+      }
+    });
+    this.delivering = run2.catch(ignore);
+    await run2;
   }
   /**
    * A relay's idle notice (SPEC section 8): spooled only when this session armed one for that
@@ -111928,6 +111955,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       await this.retryCiParked();
       this.flushCiDrops();
       await this.takeWatchDrops();
+      await this.pushKept();
     } catch (error64) {
       this.log(`wim: housekeeping: ${error64.message}`);
     } finally {
