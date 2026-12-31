@@ -112821,7 +112821,6 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const answer = await link3.peers(this.answerMs);
     this.config = await this.o.mesh.loadConfig();
     await this.allCardsRead(link3);
-    await this.cardsOpened;
     return answer.peers.map((p4) => {
       const card = this.cards.get(this.cardKey(p4));
       const client = this.runs(p4);

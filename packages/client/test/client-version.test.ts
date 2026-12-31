@@ -8,7 +8,7 @@
 import type { Peer } from "@worldinmotion/protocol";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import type { MeshSession } from "../src/client.ts";
+import type { MeshSession, PeerRow } from "../src/client.ts";
 import { sameCard } from "../src/cards.ts";
 import { runEvents } from "../src/events.ts";
 import { WimMcp } from "../src/mcp.ts";
@@ -202,5 +202,36 @@ describe("a peer's client", () => {
       const clients = (await listing).filter((p) => p.address === "a@two" || p.address === "b@two").map((p) => p.client);
       expect(clients.filter((c) => c !== undefined).length === 2).toBe(comes);
     }
+  });
+
+  it("does not hold up a listing when a card is still being opened after the time an answer may take", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const me = await openSession(devices[0]!, mesh, relay, { name: "me", answerMs: 50 });
+    cleanup.push(() => me.stop());
+    await cardsSent(me);
+    const inner = me as unknown as { openFresh: (...a: unknown[]) => Promise<unknown> };
+    const open = inner.openFresh.bind(me);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let opening = 0;
+    inner.openFresh = async (...a) => {
+      opening++;
+      await held;
+      return open(...a);
+    };
+    const told = await openSession(devices[1]!, mesh, relay, { name: "told", client: CLIENT });
+    cleanup.push(() => told.stop());
+    await until(() => opening > 0, 5000, "its card on the way");
+    let listed: PeerRow[] | undefined;
+    const listing = me.listPeers().then((rows) => (listed = rows));
+    try {
+      await until(() => listed !== undefined, 2000, "the listing, with the card still held");
+      expect(listed!.map((p) => [p.address, p.client])).toEqual([["told@two", undefined]]);
+    } finally {
+      release();
+      await listing;
+    }
+    await until(() => me.knownPeers().some((p) => p.client !== undefined), 5000, "the card, once opened");
   });
 });
