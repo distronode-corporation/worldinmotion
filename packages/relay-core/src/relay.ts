@@ -528,7 +528,7 @@ export class MeshRelay {
     const pinned = this.store.getRoster(f.pin.seq)!;
     if (pinned.hash !== f.pin.hash) {
       const fork = { at: now, seq: f.pin.seq, kind: "pin" as const, signer: f.device, a: pinned.hash, b: f.pin.hash };
-      this.recordFork(fork, fork);
+      this.recordFork(fork, fork, now);
     }
 
     const claim = this.claim(f, now);
@@ -1146,6 +1146,7 @@ export class MeshRelay {
       this.recordFork(
         { at: now, seq: next.seq, kind: "evidence", signer: next.by, a: held.json, b: JSON.stringify(next) },
         { seq: next.seq, signer: next.by, source: "roster.publish" },
+        now,
       );
       return this.error(conn, "roster_conflict", "a different roster holds that seq", "roster.publish");
     }
@@ -1228,12 +1229,25 @@ export class MeshRelay {
     this.recordFork(
       { at: now, seq: a.seq, kind: "evidence", signer: s.device, a: JSON.stringify(a), b: JSON.stringify(b) },
       { seq: a.seq, signer: s.device, source: "roster.fork" },
+      now,
     );
   }
 
-  /** Keeps a fork and logs it, once each and only while the mesh is under its cap (`MeshStore.addFork`). */
-  private recordFork(row: ForkRow, fields: Record<string, unknown>): void {
-    if (this.store.addFork(row, this.limits.forksPerMesh)) this.host.log("fork", fields);
+  /**
+   * Keeps a fork and logs it, once each and only while the mesh is under its cap (`MeshStore.addFork`).
+   * One that cannot be kept yet, while an older relay's rows are trimmed, is logged as not stored, as
+   * often as its device may report forks.
+   */
+  private recordFork(row: ForkRow, fields: Record<string, unknown>, now: number): void {
+    const kept = this.store.addFork(row, this.limits.forksPerMesh);
+    if (kept === true) this.host.log("fork", fields);
+    if (kept !== undefined) return;
+    const cap = this.limits.forkReportsPerDevicePerHour;
+    const key = `fork:unstored:${row.signer}`;
+    const left = this.level(key, cap, cap / HOUR, now);
+    if (left < 1) return;
+    this.spend(key, left, 1, now);
+    this.host.log("fork", { ...fields, stored: false });
   }
 
   // ---- rooms ----

@@ -87,9 +87,10 @@ export class MemoryStore implements MeshStore {
     return true;
   }
 
-  addFork(row: ForkRow, limit: number): boolean {
-    const held = new Set(this.forkRows.filter((r) => r.kind === row.kind && countsAsFork(r)).map(forkKey));
-    if (held.size >= limit || held.has(forkKey(row))) return false;
+  addFork(row: ForkRow, limit: number): boolean | undefined {
+    const rows = this.forkRows.filter((r) => r.kind === row.kind);
+    if (rows.length > limit + FORK_SWEEP_BATCH) return undefined;
+    if (rows.some((r) => forkKey(r) === forkKey(row)) || rows.filter(countsAsFork).length >= limit) return false;
     this.forkRows.push(copy(row));
     return true;
   }

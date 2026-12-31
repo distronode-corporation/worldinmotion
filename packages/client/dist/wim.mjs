@@ -160790,7 +160790,7 @@ var MeshRelay = class {
     const pinned = this.store.getRoster(f7.pin.seq);
     if (pinned.hash !== f7.pin.hash) {
       const fork = { at: now, seq: f7.pin.seq, kind: "pin", signer: f7.device, a: pinned.hash, b: f7.pin.hash };
-      this.recordFork(fork, fork);
+      this.recordFork(fork, fork, now);
     }
     const claim3 = this.claim(f7, now);
     if (typeof claim3 === "string") return refuse2(claim3 === "limited" ? "limited" : "unauthorized", claim3);
@@ -161320,7 +161320,8 @@ var MeshRelay = class {
       if (held2.hash === h6) return this.emit(conn, { t: "roster", ...this.page(next.seq) });
       this.recordFork(
         { at: now, seq: next.seq, kind: "evidence", signer: next.by, a: held2.json, b: JSON.stringify(next) },
-        { seq: next.seq, signer: next.by, source: "roster.publish" }
+        { seq: next.seq, signer: next.by, source: "roster.publish" },
+        now
       );
       return this.error(conn, "roster_conflict", "a different roster holds that seq", "roster.publish");
     }
@@ -161392,12 +161393,25 @@ var MeshRelay = class {
     }
     this.recordFork(
       { at: now, seq: a5.seq, kind: "evidence", signer: s3.device, a: JSON.stringify(a5), b: JSON.stringify(b6) },
-      { seq: a5.seq, signer: s3.device, source: "roster.fork" }
+      { seq: a5.seq, signer: s3.device, source: "roster.fork" },
+      now
     );
   }
-  /** Keeps a fork and logs it, once each and only while the mesh is under its cap (`MeshStore.addFork`). */
-  recordFork(row2, fields2) {
-    if (this.store.addFork(row2, this.limits.forksPerMesh)) this.host.log("fork", fields2);
+  /**
+   * Keeps a fork and logs it, once each and only while the mesh is under its cap (`MeshStore.addFork`).
+   * One that cannot be kept yet, while an older relay's rows are trimmed, is logged as not stored, as
+   * often as its device may report forks.
+   */
+  recordFork(row2, fields2, now) {
+    const kept = this.store.addFork(row2, this.limits.forksPerMesh);
+    if (kept === true) this.host.log("fork", fields2);
+    if (kept !== void 0) return;
+    const cap = this.limits.forkReportsPerDevicePerHour;
+    const key3 = `fork:unstored:${row2.signer}`;
+    const left = this.level(key3, cap, cap / HOUR3, now);
+    if (left < 1) return;
+    this.spend(key3, left, 1, now);
+    this.host.log("fork", { ...fields2, stored: false });
   }
   // ---- rooms ----
   roomJoin(conn, s3, room, now) {
@@ -162337,16 +162351,21 @@ var SqlStore = class {
   rosterCountAt(seq2) {
     return this.count("SELECT COUNT(*) AS n FROM rosters WHERE mesh = ? AND seq = ?", seq2);
   }
+  /** How many fork rows of a kind are kept, counted up to `most`: a look at the index alone. */
+  heldForks(kind, most) {
+    return this.count("SELECT COUNT(*) AS n FROM (SELECT 1 FROM forks WHERE mesh = ? AND kind = ? LIMIT ?)", kind, most);
+  }
   addFork(row2, limit2) {
+    const window2 = limit2 + FORK_SWEEP_BATCH;
+    if (this.heldForks(row2.kind, window2 + 1) > window2) return void 0;
     const alike = row2.kind === "evidence" ? this.one("SELECT 1 FROM forks WHERE mesh = ?1 AND kind = ?2 AND seq = ?3 AND ((a = ?4 AND b = ?5) OR (a = ?5 AND b = ?4)) LIMIT 1", row2.kind, row2.seq, row2.a, row2.b) : this.one("SELECT 1 FROM forks WHERE mesh = ? AND kind = ? AND signer = ? LIMIT 1", row2.kind, row2.signer);
-    if (alike !== void 0 || this.count(`${OLD_FORKS[row2.kind]} SELECT COUNT(*) AS n FROM firsts`, row2.kind, limit2 + FORK_SWEEP_BATCH) >= limit2) return false;
+    if (alike !== void 0 || this.count(`${OLD_FORKS[row2.kind]} SELECT COUNT(*) AS n FROM firsts`, row2.kind, window2) >= limit2) return false;
     this.run("INSERT INTO forks (mesh, at, seq, kind, signer, a, b) VALUES (?, ?, ?, ?, ?, ?, ?)", row2.at, row2.seq, row2.kind, row2.signer, row2.a, row2.b);
     return true;
   }
   trimForks(limit2) {
     for (const kind of ["evidence", "pin"]) {
-      const held2 = this.count("SELECT COUNT(*) AS n FROM (SELECT 1 FROM forks WHERE mesh = ? AND kind = ? LIMIT ?)", kind, limit2 + 1);
-      if (held2 <= limit2) continue;
+      if (this.heldForks(kind, limit2 + 1) <= limit2) continue;
       return this.run(
         `${OLD_FORKS[kind]} DELETE FROM forks WHERE rowid IN (SELECT r FROM old WHERE r NOT IN (SELECT r FROM firsts ORDER BY r LIMIT ?4) ORDER BY r LIMIT ?5)`,
         kind,

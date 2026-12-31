@@ -272,9 +272,10 @@ as unhealthy.
 ## Logs
 
 The relay logs its start (URLs, how it answers `create`, any configuration problem, and in LAN
-mode the pin) and operator events as JSON lines with the mesh id (`fork`, `revoked`). It never
-logs message contents, which it cannot read anyway. A mesh id that was only dialled and never
-created is kept in memory only while a socket is open on it and stores nothing on disk.
+mode the pin) and operator events as JSON lines with the mesh id (`fork`, `revoked`). A `fork` line
+with `"stored": false` was not kept: the relay is still trimming the fork records an older version
+left. It never logs message contents, which it cannot read anyway. A mesh id that was only dialled
+and never created is kept in memory only while a socket is open on it and stores nothing on disk.
 
 ## Development
 

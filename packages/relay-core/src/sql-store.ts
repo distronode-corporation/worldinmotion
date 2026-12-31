@@ -378,21 +378,26 @@ export class SqlStore implements MeshStore {
     return this.count("SELECT COUNT(*) AS n FROM rosters WHERE mesh = ? AND seq = ?", seq);
   }
 
-  addFork(row: ForkRow, limit: number): boolean {
+  /** How many fork rows of a kind are kept, counted up to `most`: a look at the index alone. */
+  private heldForks(kind: ForkRow["kind"], most: number): number {
+    return this.count("SELECT COUNT(*) AS n FROM (SELECT 1 FROM forks WHERE mesh = ? AND kind = ? LIMIT ?)", kind, most);
+  }
+
+  addFork(row: ForkRow, limit: number): boolean | undefined {
+    const window = limit + FORK_SWEEP_BATCH;
+    if (this.heldForks(row.kind, window + 1) > window) return undefined;
     const alike =
       row.kind === "evidence"
         ? this.one("SELECT 1 FROM forks WHERE mesh = ?1 AND kind = ?2 AND seq = ?3 AND ((a = ?4 AND b = ?5) OR (a = ?5 AND b = ?4)) LIMIT 1", row.kind, row.seq, row.a, row.b)
         : this.one("SELECT 1 FROM forks WHERE mesh = ? AND kind = ? AND signer = ? LIMIT 1", row.kind, row.signer);
-    // Counted among the rows a sweep looks at, so a long run of old repeats is not read each time.
-    if (alike !== undefined || this.count(`${OLD_FORKS[row.kind]} SELECT COUNT(*) AS n FROM firsts`, row.kind, limit + FORK_SWEEP_BATCH) >= limit) return false;
+    if (alike !== undefined || this.count(`${OLD_FORKS[row.kind]} SELECT COUNT(*) AS n FROM firsts`, row.kind, window) >= limit) return false;
     this.run("INSERT INTO forks (mesh, at, seq, kind, signer, a, b) VALUES (?, ?, ?, ?, ?, ?, ?)", row.at, row.seq, row.kind, row.signer, row.a, row.b);
     return true;
   }
 
   trimForks(limit: number): void {
     for (const kind of ["evidence", "pin"] as const) {
-      const held = this.count("SELECT COUNT(*) AS n FROM (SELECT 1 FROM forks WHERE mesh = ? AND kind = ? LIMIT ?)", kind, limit + 1);
-      if (held <= limit) continue;
+      if (this.heldForks(kind, limit + 1) <= limit) continue;
       return this.run(
         `${OLD_FORKS[kind]} DELETE FROM forks WHERE rowid IN (SELECT r FROM old WHERE r NOT IN (SELECT r FROM firsts ORDER BY r LIMIT ?4) ORDER BY r LIMIT ?5)`,
         kind,

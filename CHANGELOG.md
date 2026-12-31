@@ -18,8 +18,9 @@ body line with a bracket.
 - **A relay keeps a limited record of roster forks for each mesh.** It takes a fork report only for
   rosters that follow one it holds, keeps each pair once, and limits how often a session or device can
   report. A device whose pinned roster does not match is noted once, under a separate limit. Rows an
-  older relay kept are trimmed to the same limits, repeats first and at most 1,000 a sweep. Clients
-  need no change (SPEC section 4, SECURITY-MODEL section 6.4).
+  older relay kept are trimmed to the same limits, repeats first and at most 1,000 a sweep; while
+  more than that are left, a new fork is logged but not stored. Clients need no change (SPEC section
+  4, SECURITY-MODEL section 6.4).
 
 ## [2.3.0] - 2026-12-26
 

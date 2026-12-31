@@ -5,6 +5,7 @@
 import { CLOSE, createInvite, createGenesisRoster, createJoin, generateDeviceKeys, hash, nextRoster, rosterRef, admitJoin } from "@worldinmotion/protocol";
 import { describe, expect, it } from "vitest";
 import type { MeshStore } from "../src/index.ts";
+import { FORK_SWEEP_BATCH } from "../src/store.ts";
 import { Client, dev, Harness, KINDS, makeStore, MESH, publish, RELAY, roster, T0, world, type Dev, type FakeConn, type World } from "./helpers.ts";
 
 const HOUR = 3_600_000;
@@ -175,6 +176,24 @@ describe.each(KINDS)("roster.get and fork evidence (%s store)", (kind) => {
     w.h.store.addFork({ ...old, seq: 3 }, 9);
     w.h.relay.tick(w.h.now);
     expect(w.h.store.forks()).toEqual([old]);
+  });
+
+  it("logs a fork it cannot keep yet while an older relay's rows are trimmed, a limited number of times, and keeps it after", () => {
+    const w = world(kind, ["a"], { limits: { forksPerMesh: 1, forkReportsPerDevicePerHour: 2 } });
+    // Evidence at seq 1 takes no place, so all of it goes.
+    for (let i = 0; i < FORK_SWEEP_BATCH + 2; i++) w.h.store.addFork({ at: 1, seq: 1, kind: "evidence", signer: "x", a: "a", b: `b${i}` }, 9999);
+    const rival = nextRoster(w.chain[0]!, { add: [dev("z").record] }, w.admin, T0 + 9);
+    const forks = () => w.h.logs.filter((l) => l.event === "fork").map((l) => l.fields);
+    const line = { seq: 2, signer: w.admin.id, source: "roster.publish" };
+    // The answers are those for any fork that is not kept.
+    expect(w.root.frame({ t: "roster.fork", a: w.chain[1], b: rival })).toEqual([]);
+    for (let i = 0; i < 2; i++) expect(w.root.frame({ t: "roster.publish", roster: rival })[0]).toMatchObject({ code: "roster_conflict" });
+    expect(forks()).toEqual([{ ...line, source: "roster.fork", stored: false }, { ...line, stored: false }]);
+    expect(w.h.store.forks()).toHaveLength(FORK_SWEEP_BATCH + 2);
+    for (let i = 0; i < 2; i++) w.h.relay.tick(w.h.now);
+    expect(w.root.frame({ t: "roster.publish", roster: rival })[0]).toMatchObject({ code: "roster_conflict" });
+    expect(forks().slice(2)).toEqual([line]);
+    expect(w.h.store.forks().map((f) => f.seq)).toEqual([2]);
   });
 
   it("caps retained evidence and its logs per mesh", () => {

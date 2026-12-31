@@ -143,9 +143,10 @@ export interface MeshStore {
    * then. Evidence is alike when it holds the same two rosters, in either order and whoever reports
    * them; a roster is always stored as the same text (its schema's field order). A pin mismatch is
    * only the device's own word, so a device has one row, its first. Rows an older relay stored more
-   * than once count once.
+   * than once count once. Undefined, and nothing stored, while more rows of the kind than one sweep
+   * looks at (`limit` and FORK_SWEEP_BATCH) are left from one: which of them differ is not known yet.
    */
-  addFork(row: ForkRow, limit: number): boolean;
+  addFork(row: ForkRow, limit: number): boolean | undefined;
   /**
    * One step of trimming what a relay from before the limit kept, for a kind with more than `limit`
    * rows; nothing to do costs a look at an index. From the oldest row on it keeps the first of each

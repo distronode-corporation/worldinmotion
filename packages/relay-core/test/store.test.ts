@@ -35,6 +35,8 @@ describe.each(KINDS)("store contract (%s)", (kind) => {
     expect(s.addFork({ ...evidence, a: "0" }, 9)).toBe(true);
     expect(s.addFork({ ...evidence, b: "c" }, 9)).toBe(true);
     expect(s.forks()).toHaveLength(4);
+    // At seq 1 too, which counts for nothing.
+    expect([s.addFork({ ...evidence, seq: 1 }, 9), s.addFork({ ...evidence, seq: 1 }, 9)]).toEqual([true, false]);
   });
 
   it("keeps one pin mismatch per device, its first", () => {
@@ -363,7 +365,7 @@ describe("fork rows an older relay kept", () => {
     expect(pairs()).toEqual(["ab", ...Array.from({ length: 15 }, (_, i) => `p${i}`)]);
   });
 
-  it.each([16, 1500])("takes a new pair while %i repeats of another fill the places, and no known one", (repeats) => {
+  it.each([16, 16 + FORK_SWEEP_BATCH])("takes a new pair while %i repeats of another fill the places, and no known one", (repeats) => {
     const { s, evidence, pairs } = oldForks();
     evidence("a", "b", repeats);
     expect(s.addFork(report("a", "b"), 16)).toBe(false);
@@ -371,6 +373,34 @@ describe("fork rows an older relay kept", () => {
     expect(s.addFork(report("c", "d"), 16)).toBe(true);
     for (let i = 0; i < 2; i++) s.trimForks(16);
     expect(pairs()).toEqual(["ab", "cd"]);
+  });
+
+  it("stores nothing while more rows are left than one sweep looks at, and does again after the sweeps", () => {
+    const { db, s, evidence, pairs } = oldForks();
+    evidence("a", "b", 3500);
+    for (let sweeps = 0; sweeps < 3; sweeps++) {
+      expect(s.addFork(report("c", "d"), 16)).toBeUndefined();
+      expect(pairs()).toHaveLength(3500 - sweeps * FORK_SWEEP_BATCH);
+      s.trimForks(16);
+    }
+    // The other kind, and another mesh, are not held up by it.
+    evidence("a", "b", 600);
+    expect(s.addFork(report("c", "d"), 16)).toBeUndefined();
+    expect(s.addFork({ ...report("h", "x"), kind: "pin" }, 16)).toBe(true);
+    expect(new SqlStore(db, "other").addFork(report("c", "d"), 16)).toBe(true);
+    for (let i = 0; i < 2; i++) s.trimForks(16);
+    expect(s.addFork(report("c", "d"), 16)).toBe(true);
+    expect(pairs()).toEqual(["ab", "hx", "cd"]);
+  });
+
+  it("does not take a pair for a new one before all the different ones were counted", () => {
+    const { s, evidence, pairs } = oldForks();
+    evidence("a", "b", 16 + FORK_SWEEP_BATCH);
+    for (let i = 0; i < 15; i++) evidence("p", String(i));
+    expect(s.addFork(report("c", "d"), 16)).toBeUndefined();
+    for (let i = 0; i < 2; i++) s.trimForks(16);
+    expect(s.addFork(report("c", "d"), 16)).toBe(false);
+    expect(pairs()).toEqual(["ab", ...Array.from({ length: 15 }, (_, i) => `p${i}`)]);
   });
 
   it("takes no new pair once the limit of different ones is there", () => {
