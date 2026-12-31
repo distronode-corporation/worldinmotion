@@ -48,10 +48,12 @@ directory, so without them the computer is a new device. To bring it back into a
    is free again then.
 2. On that admin device, make an invite: `wim invite`.
 3. On this computer, run `wim join <code>`. While the old device is still in the mesh, its name is
-   taken, so add `--name <new-name>`.
+   taken, so give `--name <new-name>` with the first `wim join`.
 
-`wim init` alone makes new keys and joins no mesh. The device keeps the name it got there: a later
-`wim join --name` does not change it.
+`wim init` alone makes new keys and joins no mesh. It gives the device its name, and so does the first
+`wim join`, even one that is refused: a later `wim join --name` does not change it. If that name is
+taken, revoke the old device, wait until the refused invite has expired and join with a new one, or
+start again in another directory that does not exist yet.
 
 If the old device was the mesh's only admin, use the recovery code instead: `wim recover <code> --relay
 <url> --revoke <old-name>`, and `--tls <pin>` for a relay with a self-signed certificate. wim lists the
