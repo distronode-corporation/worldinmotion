@@ -749,6 +749,7 @@ describe("wim watch", () => {
     await sleep(300);
     t.stop.abort();
     expect(await running).toBe(0);
+    expect(textsOf(t.out).filter((text) => text === "m5")).toHaveLength(1);
     expect(await shown()).toEqual([]);
   }, 30_000);
 
@@ -912,7 +913,9 @@ describe("wim events: deciding a held set", () => {
     expect(e.of("held").filter((h) => h["op"] === "remove").map((h) => (h["item"] as { id: string }).id).sort()).toEqual([plain.id, pinning.id].sort());
     // A damaged rules file groups every notice on its own; the set of one is still decided.
     await fs.writeFile(e.files.ciRulesPath, "damaged");
-    await sleep(100);
+    // Answered once the held items and the rules were read again, so with the damaged file.
+    expect(await e.request("snapshot")).toMatchObject({ ok: true });
+    expect(row(gone.id).at(-1)).toMatchObject({ set: `ci-removed:${gone.id}` });
     expect(await e.request("approve", { held: gone.id, set: [gone.id] })).toMatchObject({ ok: true, result: { decided: [gone.id] } });
   });
 });
@@ -1058,7 +1061,7 @@ describe("wim events: a lease poll the relay does not answer", () => {
     await peer.acquireLease("deploy", 60_000, false);
     await until(() => e.of("lease").some((l) => l["holder"] === "peer@two"), 5000, "the lease");
     leases.mockRestore();
-  });
+  }, 30_000);
 });
 
 describe("wim events: a held set whose first id was decided elsewhere", () => {

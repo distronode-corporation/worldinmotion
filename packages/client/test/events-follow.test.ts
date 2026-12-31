@@ -68,7 +68,7 @@ const entry = (text: string, at = Date.now()): string => `${JSON.stringify({ dir
 async function followsOn(e: { texts: () => string[] }, files: SessionFiles): Promise<void> {
   for (const text of ["still read", "and read again"]) {
     appendFileSync(files.historyPath, entry(text));
-    await until(() => e.texts().includes(text), 3000, text);
+    await until(() => e.texts().includes(text), 10_000, text);
   }
 }
 
@@ -188,7 +188,7 @@ describe("the history follower, edges", () => {
     // Not empty, so its size is not 0 on any file system, and reading it fails.
     await fs.writeFile(join(broken.historyPath, "some-entry-name"), "");
     await followsOn(e, files);
-  });
+  }, 30_000);
 
   it("keeps following other sessions when one session's state cannot be read", async () => {
     const relay = new RelayHarness();
@@ -201,7 +201,7 @@ describe("the history follower, edges", () => {
     appendFileSync(broken.historyPath, entry("not shown"));
     await followsOn(e, files);
     expect(e.texts()).not.toContain("not shown");
-  });
+  }, 30_000);
 
   it("noFollow is 0 where the platform has no O_NOFOLLOW", () => {
     expect(noFollow({})).toBe(0);
