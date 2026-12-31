@@ -1161,16 +1161,18 @@ export class MeshRelay {
     const known = new Set(prev.devices.map((d) => d.id));
     for (const d of next.devices) {
       if (known.has(d.id)) continue;
-      const pending = this.store.joins().find((j) => j.device === d.id);
-      if (pending === undefined) continue;
-      const inv = this.store.getInvite(pending.invite)!;
-      this.store.putInvite({ ...inv, joiner: d.id });
-      this.store.deleteJoin(inv.id);
-      const joined = JSON.stringify({ t: "joined", ...this.page(inv.pinSeq) });
+      // A refused join stays stored until its invite expires, so a device that asked again has more
+      // than one: the newest is the one admitted, and each connection still waiting gets the answer.
+      const asked = this.store.joins().filter((j) => j.device === d.id);
+      const newest = asked.at(-1);
+      if (newest === undefined) continue;
+      this.store.putInvite({ ...this.store.getInvite(newest.invite)!, joiner: d.id });
+      this.store.deleteJoin(newest.invite);
+      const invites = new Set(asked.map((j) => j.invite));
       for (const c of this.host.connections()) {
         const st = this.host.getState(c)!;
-        if (st.phase !== "pre" || st.join !== inv.id) continue;
-        c.send(joined);
+        if (st.phase !== "pre" || st.join === null || !invites.has(st.join)) continue;
+        c.send(JSON.stringify({ t: "joined", ...this.page(this.store.getInvite(st.join)!.pinSeq) }));
         // The joiner now authenticates with the chain it was sent, under the normal deadline.
         this.host.setState(c, { ...st, deadline: now + this.limits.authDeadlineMs });
       }

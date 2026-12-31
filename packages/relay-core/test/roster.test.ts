@@ -309,6 +309,52 @@ describe.each(KINDS)("invites and joins (%s store)", (kind) => {
     expect(retry.closed?.code).toBe(CLOSE.replaced);
   });
 
+  const SECOND_EXP = 2 * HOUR;
+  it.each([
+    ["before", HOUR],
+    ["with", SECOND_EXP],
+    ["after", 3 * HOUR],
+  ])("answers the newest join of a device whose first was refused, the first invite expiring %s the second", (_when, firstExp) => {
+    const w = world(kind);
+    const newbox = dev("newbox");
+    const joinWith = (inv: ReturnType<typeof invite>) => {
+      const c = w.h.open();
+      w.h.sendFrame(c, createJoin(inv.parsed, newbox.name, newbox.keys, c.nonce));
+      return c;
+    };
+    const refused = invite(w, { exp: w.h.now + firstExp });
+    // The admin says no on its own device only, so the relay just sees the joiner hang up.
+    w.h.drop(joinWith(refused));
+    const open = invite(w, { exp: w.h.now + SECOND_EXP });
+    const second = joinWith(open);
+    w.h.hibernate();
+    const next = publish(w, { add: [newbox.record] });
+    expect(second.last()).toEqual({ t: "joined", chain: [w.chain[0], next], more: false });
+    expect(w.h.store.getInvite(open.inviteId)!.joiner).toBe(newbox.id);
+    expect(w.h.store.getInvite(refused.inviteId)!.joiner).toBeNull();
+    expect(w.h.store.getJoin(open.inviteId)).toBeUndefined();
+  });
+
+  it("counts a join sent again as the newest, and answers every connection the device still waits on", () => {
+    const w = world(kind);
+    const newbox = dev("newbox");
+    const joinWith = (inv: ReturnType<typeof invite>, d: Dev = newbox) => {
+      const c = w.h.open();
+      w.h.sendFrame(c, createJoin(inv.parsed, d.name, d.keys, c.nonce));
+      return c;
+    };
+    const [one, two, other] = [invite(w), invite(w), invite(w)];
+    w.h.drop(joinWith(one));
+    const onTwo = joinWith(two);
+    const stranger = joinWith(other, dev("stranger"));
+    const onOne = joinWith(one);
+    publish(w, { add: [newbox.record] });
+    expect([onOne.last()["t"], onTwo.last()["t"]]).toEqual(["joined", "joined"]);
+    expect(stranger.of("joined")).toEqual([]);
+    expect(w.h.store.getInvite(one.inviteId)!.joiner).toBe(newbox.id);
+    expect(w.h.store.getInvite(two.inviteId)!.joiner).toBeNull();
+  });
+
   it("refuses a join signed for another connection's nonce (a replay)", () => {
     const w = world(kind);
     const inv = invite(w);

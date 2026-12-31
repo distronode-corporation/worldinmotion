@@ -4,6 +4,12 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 5 says which join a relay answers when one device has more than one
+waiting, as after a join its admin refused: the newest one uses its invite, and every connection the
+device still waits on gets `joined`. Before, the answer could go to a join whose connection was gone.
+No frame, kind or field changes, so every existing client and relay stays compatible. This is a `wim/1`
+change.
+
 Version note, unreleased: section 4 says which fork evidence a relay takes: two rosters that each
 follow one it holds, so none at seq 1. A relay's records cover those forks and `auth` pins that do not
 match, not every fork a client can see, and each client checks the chain itself. A relay may also limit
@@ -492,6 +498,10 @@ sends:
   "added": <now> }` and publishes it (`roster.publish`). The relay verifies the chain, stores it
   (section 4, forks), marks the invite used, sends the new roster to every session, and sends
   `joined` to the waiting joiner with the roster chain from the invite's `pin.seq`, in pages.
+- An admin's refusal is not sent to the relay, so a refused join stays with it until its invite
+  expires, and the same device may have asked again with another invite. When a device with more than
+  one waiting join is admitted, the relay MUST mark the invite of the newest one used (a join sent
+  again counts from then), and MUST send `joined` on every connection that waits on one of them.
 
 **Finishing.**
 

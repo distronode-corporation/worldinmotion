@@ -31,6 +31,10 @@ body line with a bracket.
 
 ### Fixed
 
+- **A device that joins again after a refused join gets its answer.** `wim join` with a second invite
+  now finishes as soon as an admin admits the device. Before, it could wait until that invite expired
+  and then fail, although the device was in the mesh. The fix is in the relay, so a relay you host needs
+  the update (SPEC section 5).
 - **A relay keeps a limited record of roster forks for each mesh.** It takes a fork report only for
   rosters that follow one it holds, keeps each pair once, and limits how often a session or device can
   report. A device whose pinned roster does not match is noted once, under a separate limit. Rows an

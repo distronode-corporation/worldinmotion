@@ -161730,16 +161730,16 @@ var MeshRelay = class {
     const known = new Set(prev.devices.map((d6) => d6.id));
     for (const d6 of next.devices) {
       if (known.has(d6.id)) continue;
-      const pending2 = this.store.joins().find((j5) => j5.device === d6.id);
-      if (pending2 === void 0) continue;
-      const inv = this.store.getInvite(pending2.invite);
-      this.store.putInvite({ ...inv, joiner: d6.id });
-      this.store.deleteJoin(inv.id);
-      const joined = JSON.stringify({ t: "joined", ...this.page(inv.pinSeq) });
+      const asked = this.store.joins().filter((j5) => j5.device === d6.id);
+      const newest = asked.at(-1);
+      if (newest === void 0) continue;
+      this.store.putInvite({ ...this.store.getInvite(newest.invite), joiner: d6.id });
+      this.store.deleteJoin(newest.invite);
+      const invites = new Set(asked.map((j5) => j5.invite));
       for (const c5 of this.host.connections()) {
         const st = this.host.getState(c5);
-        if (st.phase !== "pre" || st.join !== inv.id) continue;
-        c5.send(joined);
+        if (st.phase !== "pre" || st.join === null || !invites.has(st.join)) continue;
+        c5.send(JSON.stringify({ t: "joined", ...this.page(this.store.getInvite(st.join).pinSeq) }));
         this.host.setState(c5, { ...st, deadline: now + this.limits.authDeadlineMs });
       }
     }
@@ -162814,8 +162814,7 @@ var SqlStore = class {
   }
   putJoin(row2) {
     this.run(
-      `INSERT INTO joins (mesh, invite, device, body, exp) VALUES (?, ?, ?, ?, ?) ON CONFLICT (mesh, invite) DO UPDATE SET
-       device = excluded.device, body = excluded.body, exp = excluded.exp`,
+      "INSERT OR REPLACE INTO joins (mesh, invite, device, body, exp) VALUES (?, ?, ?, ?, ?)",
       row2.invite,
       row2.device,
       row2.body,
@@ -162826,7 +162825,7 @@ var SqlStore = class {
     this.run("DELETE FROM joins WHERE mesh = ? AND invite = ?", invite2);
   }
   joins() {
-    return this.all("SELECT invite, device, body, exp FROM joins WHERE mesh = ? ORDER BY exp").map(toJoin);
+    return this.all("SELECT invite, device, body, exp FROM joins WHERE mesh = ? ORDER BY rowid").map(toJoin);
   }
   getSession(sid) {
     const r6 = this.one(`SELECT ${SESSION_COLS} FROM sessions WHERE mesh = ? AND sid = ?`, sid);
