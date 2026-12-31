@@ -21,7 +21,7 @@ import { Spool, type SpoolItem } from "./spool.ts";
 /** The file only a wake writes, in the session directory: the newest item announced, per agent session. */
 export const ANNOUNCED_FILE = "hook-announced.json";
 /** How long an announced entry is kept without use, and how many are kept at most. */
-const ANNOUNCED_TTL_MS = 7 * 24 * 3600 * 1000;
+export const ANNOUNCED_TTL_MS = 7 * 24 * 3600 * 1000;
 const ANNOUNCED_MAX = 64;
 /** The largest turn mark the client reads (`IDLE_MARK`: at most 15 digits). */
 const MARK_MAX = 999_999_999_999_999;

@@ -2063,8 +2063,8 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   - *Its permissions are fixed.* The sandbox is read-only with no network, and the approval policy is
     `never`: what the sandbox does not allow fails, and Codex asks nobody. wim sends this when it makes or
     resumes the chat and with each turn, and starts no turn unless Codex's answer says all of it, the missing
-    network included. A chat that is loaded keeps its old settings whatever a resume asks for, so the
-    answer counts, not the request.
+    network included. Codex need not apply new settings to a chat that is loaded, so the answer
+    counts, not the request.
   - *Nothing else runs outside the sandbox.* Under `never`, Codex still runs what its rules allow, and MCP
     tools, apps, hooks and web search work outside the sandbox. So the home holds wim's one rules file and
     wim's settings, which turn web search and apps off. Each check compares both with what wim prints and
@@ -2084,7 +2084,8 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
     give these files to.
   - *Nothing is approved.* Any request Codex still makes in such a turn is answered with an error, never a
     yes, and the turn is interrupted. So is a turn that runs past 30 minutes. Until one that does not stop is seen to end, no
-    other starts, so two never read the same mail. The same holds when Codex does not say whether a turn
+    other starts, so two never read the same mail. One Codex home answers for a session: the first is
+    written down in the mesh's directory, and a second is refused. The same holds when Codex does not say whether a turn
     runs, and when wim's record of the chat cannot be read.
   - *The sender is told.* When a turn fails, is stopped, or ends with the messages unread, wim answers each
     direct message or task that this wake announced, once, with a fixed line that says why. It holds

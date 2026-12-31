@@ -113,7 +113,7 @@ export async function codexCommand(d: CodexDeps): Promise<number> {
   const home = setup?.home ?? codexHome(d);
   const sock = d.sock ?? controlSocket(home);
   const w = await waker(d, home, setup?.mesh);
-  const chat = setup === undefined ? {} : { headless: headlessChat({ ...setup, session: `${basename(w.mesh.dir)}/${w.name}`, env: d.fsEnv, now: d.now }, (ids, text) => d.tell(w.name, ids, text)) };
+  const chat = setup === undefined ? {} : { headless: headlessChat({ ...setup, session: `${basename(w.mesh.dir)}/${w.name}`, owner: join(w.mesh.dir, `codex-headless-${w.name}.json`), env: d.fsEnv, now: d.now }, (ids, text) => d.tell(w.name, ids, text)) };
   return runPanelWake({ ...w, ...chat, turns: new Turns(), sock, connect: d.connect ?? ((s) => connectCodex(s, d.version)) });
 }
 

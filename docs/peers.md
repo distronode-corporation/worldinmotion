@@ -961,22 +961,35 @@ A Codex permission profile that denies reading some files does not help: with it
 #### Setting up the headless chat
 
 Use your own terminal; an agent's shell is refused. You need Codex 0.179.0 or newer, from the VS Code
-extension or named with `--codex <path>` in every `units` command, and `wim` on your PATH.
+extension or from elsewhere (step 1), and `wim` on your PATH.
 
-1. Make the Codex home and log in there. `CODEX_HOME` is set for this one command only:
+Run the steps in one terminal window: later ones use the names set in earlier ones.
+
+1. Put the full path of Codex in `CODEX`. This finds the one in the VS Code extension; if your Codex is
+   elsewhere, write its path instead:
+
+   ```sh
+   CODEX="$(ls -dt ~/.vscode/extensions/openai.chatgpt-*/bin/*/codex | head -n 1)"
+   "$CODEX" --version
+   ```
+
+2. Make the Codex home and log in there. `CODEX_HOME` is set for this one command only:
 
    ```sh
    mkdir -m 700 ~/.codex-headless
    mkdir ~/.codex-headless/rules
-   CODEX_HOME=~/.codex-headless codex login
+   CODEX_HOME=~/.codex-headless "$CODEX" login
    ```
 
-2. Prime the session, so messages to `codex-headless@<this device>` queue: `wim inbox --as codex-headless`.
-3. Print the two files and the two launchd agents. `--cwd` is the directory Codex works in:
+3. Prime the session, so messages to `codex-headless@<this device>` queue: `wim inbox --as codex-headless`.
+4. Print the two files and the two launchd agents. `--cwd` is the directory Codex works in. Add `--codex
+   "$CODEX"` when Codex is not the extension's, and `--mesh` (also in step 3) when this device is in more
+   than one mesh:
 
    ```sh
    headless() {
-     wim codex panel-wake units --launchd "$1" --mode headless --codex-home ~/.codex-headless --cwd ~/src/app
+     wim codex panel-wake units --launchd "$1" --mode headless --as codex-headless \
+       --codex-home ~/.codex-headless --cwd ~/src/app
    }
    mkdir -p ~/Library/LaunchAgents
    headless config > ~/.codex-headless/config.toml
@@ -994,14 +1007,15 @@ extension or named with `--codex <path>` in every `units` command, and `wim` on 
    ```
 
    Do not leave out the first line: without it, any file named wim that Codex can write runs outside the
-   sandbox. This check must match nothing:
+   sandbox. This check must match nothing (its first line reads your mesh's id from the file):
 
    ```sh
-   codex execpolicy check --resolve-host-executables --rules ~/.codex-headless/rules/default.rules \
-     /tmp/wim send --as codex-headless --mesh <mesh id> x
+   MESH="$(sed -n 's/.*"send".*"--mesh", "\([^"]*\)".*/\1/p' ~/.codex-headless/rules/default.rules)"
+   "$CODEX" execpolicy check --resolve-host-executables --rules ~/.codex-headless/rules/default.rules \
+     /tmp/wim send --as codex-headless --mesh "$MESH" x
    ```
 
-4. Start both agents:
+5. Start both agents:
 
    ```sh
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.worldinmotion.codex-headless-appserver.plist
@@ -1009,7 +1023,7 @@ extension or named with `--codex <path>` in every `units` command, and `wim` on 
    ```
 
    Their logs are `~/Library/Logs/wim-codex-headless-appserver.log` and `wim-codex-headless-wake.log`.
-5. Send `codex-headless@<this device>` a message from another session. The log names the new chat, and the
+6. Send `codex-headless@<this device>` a message from another session. The log names the new chat, and the
    answer arrives.
 
 Print and install all four again after you move wim or Node.js, and restart the app-server after any change
@@ -1020,13 +1034,17 @@ another Codex home, and other names for its agents.
 #### What to know about the headless chat
 
 - **The same chat each time.** The conversation goes on after the app-server or the computer restarts. wim
-  starts a new one after 7 days or 50 turns, or when Codex cannot resume the last one or no longer gives it
-  the permissions above. The log says when and why.
+  starts a new one after 7 days or 50 turns, or when Codex no longer has the last one or no longer gives it
+  the permissions above. The log says when and why. After any other error it keeps the chat and tries again.
 - **One turn at a time.** If a turn does not stop when told to, wim asks again at each check and starts
   nothing else until it has ended. When Codex does not say which turn it is, the log tells you to restart
   the headless app-server.
 - **When a turn fails,** is stopped, or ends without reading its mail, the sender of a direct message or a
   task gets one short answer from wim that says why. A sender that has left gets none; the log says so.
+- **One Codex home for a session.** The first one is written down in `codex-headless-<session>.json` in the
+  mesh's folder (`meshes/<mesh id>` in the wim state directory), and a waker with another home is refused: both
+  would answer the same mail. The log names the file. To move a session, stop the old waker and its
+  app-server, then delete that file, then start the new ones.
 - **When wim cannot read its own file** (`wim-headless.json` in the Codex home), it starts nothing and leaves
   the file alone. The log says what to do.
 - **This or a headless worker?** Use this chat for a session that should remember earlier messages. Use a
@@ -1034,7 +1052,8 @@ another Codex home, and other names for its agents.
 - **Pausing** works as below, with the same file. **To remove it,** run `launchctl bootout
   gui/$(id -u)/dev.worldinmotion.codex-headless-wake` and the same for
   `dev.worldinmotion.codex-headless-appserver`, delete both plists, then run
-  `CODEX_HOME=~/.codex-headless codex logout` and delete `~/.codex-headless`. The conversations go with it.
+  `CODEX_HOME=~/.codex-headless "$CODEX" logout` (`CODEX` as in step 1), and delete `~/.codex-headless` and the
+  session's `codex-headless-<session>.json`. The conversations go with the first.
 - **How it was checked:** only with automated tests, against a stand-in for the app-server. It was not yet
   tried with a real Codex, and neither were its rules, its settings and its launchd agents.
 

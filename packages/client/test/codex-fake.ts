@@ -88,7 +88,7 @@ export class FakeCodex {
       made.add(id);
       return answer(id, p);
     });
-    this.handlers.set("thread/resume", (p) => (made.has(p["threadId"] as string) ? answer(p["threadId"] as string, p) : { error: { code: -32600, message: "no such thread" } }));
+    this.handlers.set("thread/resume", (p) => (made.has(p["threadId"] as string) ? answer(p["threadId"] as string, p) : { error: { code: -32600, message: `no rollout found for thread id ${String(p["threadId"])}` } }));
   }
 
   methods(): string[] {

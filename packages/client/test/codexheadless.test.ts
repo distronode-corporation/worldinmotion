@@ -10,10 +10,11 @@ import { basename, delimiter, join } from "node:path";
 import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHAT_MAX_MS, CHAT_MAX_TURNS, findWim, HEADLESS_CONFIG, headlessChat, headlessRules, OVERDUE, STATE_FILE, STUCK, type HeadlessPlace } from "../src/codexheadless.ts";
-import { Backoff, check, connectCodex, controlSocket, KILL_FILE, REQUEST_MS, runPanelWake, TURN_MS, Turns, type PanelWakeOptions } from "../src/codexwake.ts";
+import { Backoff, check, connectCodex, controlSocket, KILL_FILE, REQUEST_MS, runPanelWake, TURN_MS, Turns, WAKES_FILE, WAKES_PER_HOUR, type PanelWakeOptions } from "../src/codexwake.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles } from "../src/session.ts";
 import { itemName, type SpoolItem } from "../src/spool.ts";
+import { announced, ANNOUNCED_TTL_MS, NOTHING_NEW } from "../src/wake.ts";
 import { FakeCodex, NO_ANSWER } from "./codex-fake.ts";
 import { fsOps, LOCK_HEARTBEAT_MS } from "../src/fsx.ts";
 import { FS, LIVE_PID, scratch, until } from "./helpers.ts";
@@ -24,6 +25,8 @@ const T0 = Date.UTC(2026, 11, 1);
 /** The session of `world`, as the file names it. */
 const ME = `${MESH}/codex-headless`;
 const RULES = headlessRules("/opt/bin/wim", "codex-headless", MESH);
+/** The session's entry in the announce record. */
+const KEY = "codex-panel\0codex-headless";
 const never = new Promise<void>(() => undefined);
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -44,6 +47,7 @@ async function world(place: Partial<HeadlessPlace> = {}, extra: Partial<PanelWak
   await fs.mkdir(files.spoolDir, { recursive: true });
   await fs.writeFile(files.statePath, JSON.stringify({ v: 1, sid: files.sid, resume: "r", name: "codex-headless", kind: "cli" }));
   const home = join(root, "codex");
+  const owner = join(dir, "codex-headless-codex-headless.json");
   const codexConfig = join(home, "config.toml");
   const rules = join(home, "rules", "default.rules");
   await fs.mkdir(join(home, "rules"), { recursive: true });
@@ -90,7 +94,7 @@ async function world(place: Partial<HeadlessPlace> = {}, extra: Partial<PanelWak
     out: (l) => void lines.push(l.replace(/^\S+Z /, "")),
     debug: false,
     once: true,
-    headless: headlessChat({ home, session: ME, cwd: "/work/app", rules: RULES, theirs: [], env: FS, now, ...place }, tell),
+    headless: headlessChat({ home, session: ME, owner, cwd: "/work/app", rules: RULES, theirs: [], env: FS, now, ...place }, tell),
     ...extra,
   };
   const path = join(home, STATE_FILE);
@@ -98,7 +102,7 @@ async function world(place: Partial<HeadlessPlace> = {}, extra: Partial<PanelWak
   /** Writes the chat `thread` there, one made now with a turn behind it unless a field says otherwise. */
   const save = (thread: string, fields: Record<string, unknown> = {}, turn?: Record<string, unknown>): Promise<void> => fs.writeFile(path, JSON.stringify({ v: 1, chat: { thread, session: ME, made: T0, turns: 1, ...fields }, ...(turn === undefined ? {} : { turn: { thread, ...turn } }) }));
   const calls = (method: string): Record<string, unknown>[] => f.calls.filter((c) => c.method === method).map((c) => c.params);
-  return { root, home, rules, codexConfig, path, files, f, o, item, read, reads, lines, told, clock, presence, state, save, calls };
+  return { root, home, owner, tell, rules, codexConfig, path, files, f, o, item, read, reads, lines, told, clock, presence, state, save, calls };
 }
 
 /** The chat `thread` as the file holds it. */
@@ -169,7 +173,7 @@ describe("the headless chat", () => {
       expect(await w.state()).toEqual({ v: 1, chat: chat("new", 1) });
       return w.lines[0];
     };
-    expect(await wake({})).toBe("started the headless chat new: Codex could not resume the last one (no such thread)");
+    expect(await wake({})).toBe("started the headless chat new: Codex no longer has the last one");
     expect(await wake({ made: T0 - CHAT_MAX_MS })).toBe("started the headless chat new: the last one is 7 days old");
     expect(await wake({ turns: CHAT_MAX_TURNS })).toBe(`started the headless chat new: the last one had ${CHAT_MAX_TURNS} turns`);
     expect(await wake({ session: `${MESH}/other` })).toBe("started the headless chat new: the last one was for another session");
@@ -177,10 +181,69 @@ describe("the headless chat", () => {
     const start = w.f.handlers.get("thread/start")!;
     w.f.chats = () => {
       w.f.handlers.set("thread/start", start);
-      // A chat that is loaded keeps its own settings, whatever the resume asks for.
+      // A chat that is loaded need not take the settings the resume asks for.
       w.f.handlers.set("thread/resume", () => ({ thread: { id: "was" }, approvalPolicy: "on-request", sandbox: { type: "workspaceWrite", networkAccess: false } }));
     };
     expect(await wake({})).toBe("started the headless chat new: the last one no longer has the permissions wim gave it");
+  });
+
+  it("is kept, and tried again at the next check, after any other error than that Codex has no such chat", async () => {
+    const w = await world();
+    await w.save("c9");
+    await w.item();
+    const gone = "no rollout found for thread id c9";
+    for (const error of [{ code: -32603, message: "failed to read the rollout" }, { code: -32603, message: gone }, { code: -32600, message: "c9 is closing" }, { code: -32600, message: `${gone}0` }, { message: gone }]) {
+      w.f.handlers.set("thread/resume", () => ({ error }));
+      expect(await check({ ...w.o, backoff: new Backoff() })).toEqual({ why: `the app-server: ${error.message}` });
+      expect(await w.state()).toEqual({ v: 1, chat: chat("c9", 1) });
+    }
+    expect(w.calls("thread/start")).toEqual([]);
+    w.f.handlers.set("thread/resume", () => ({ approvalPolicy: "never", sandbox: { type: "readOnly", networkAccess: false } }));
+    expect(await check({ ...w.o, backoff: new Backoff() })).toMatchObject({ woke: expect.stringContaining("chat c9") });
+  });
+
+  it("is open before its mail is announced, so a crash before that silences nothing", async () => {
+    const w = await world();
+    await w.item();
+    const seen: Array<[string, boolean, string]> = [];
+    for (const method of ["thread/start", "thread/resume", "turn/start"]) {
+      const inner = w.f.handlers.get(method)!;
+      w.f.handlers.set(method, async (p, conn) => {
+        seen.push([method, (await announced(w.files, KEY)) !== undefined, await w.presence()]);
+        return inner(p, conn);
+      });
+    }
+    expect(await check(w.o)).toMatchObject({ woke: expect.any(String) });
+    expect(seen).toEqual([["thread/start", false, "(none)"], ["turn/start", true, "busy-mesh"]]);
+  });
+
+  it("is neither made nor resumed when nothing new waits or the hour is full, and an old announcement lapses", async () => {
+    const w = await world();
+    w.f.turns("t1");
+    await w.item();
+    await check(w.o);
+    const asked = (): number => w.calls("thread/start").length + w.calls("thread/resume").length;
+    expect(asked()).toBe(1);
+    expect(await check(w.o)).toEqual({ why: NOTHING_NEW });
+    const ledger = (): Promise<void> => fs.writeFile(join(w.files.dir, WAKES_FILE), JSON.stringify({ v: 1, at: Array.from({ length: WAKES_PER_HOUR }, () => w.clock.now) }));
+    await ledger();
+    await w.item();
+    expect(await check(w.o)).toEqual({ why: `${WAKES_PER_HOUR} wakes in the last hour, the most it starts` });
+    expect(asked()).toBe(1);
+    // Another waker fills the hour while the chat is opened: no turn, and none written down.
+    await fs.rm(join(w.files.dir, WAKES_FILE));
+    const resume = w.f.handlers.get("thread/resume")!;
+    w.f.handlers.set("thread/resume", async (p, conn) => (await ledger(), resume(p, conn)));
+    expect(await check(w.o)).toEqual({ why: `${WAKES_PER_HOUR} wakes in the last hour, the most it starts` });
+    expect(await w.state()).toEqual({ v: 1, chat: chat("c1", 1) });
+    expect(w.calls("turn/start")).toHaveLength(1);
+    await w.read();
+    await w.item();
+    w.f.handlers.set("thread/resume", resume);
+    w.clock.now += 3_600_001;
+    await check(w.o);
+    w.clock.now += ANNOUNCED_TTL_MS;
+    expect(await check(w.o)).toMatchObject({ woke: expect.any(String) });
   });
 
   it("is not left when Codex gives no answer to the resume", async () => {
@@ -298,7 +361,7 @@ describe("the Codex home", () => {
     // A plain file stands for the socket: only which file it is counts.
     await fs.mkdir(join(mine, "app-server-control"), { recursive: true });
     await fs.writeFile(controlSocket(mine), "");
-    const ready = (): Promise<string | undefined> => headlessChat({ home: w.home, session: ME, cwd: "/work/app", rules: RULES, theirs: [join(w.root, "gone"), mine], env: FS, now: w.o.now }, w.o.headless!.tell).ready();
+    const ready = (): Promise<string | undefined> => headlessChat({ home: w.home, session: ME, owner: w.owner, cwd: "/work/app", rules: RULES, theirs: [join(w.root, "gone"), mine], env: FS, now: w.o.now }, w.o.headless!.tell).ready();
     expect(await ready()).toBeUndefined();
     await fs.mkdir(join(w.home, "app-server-control"));
     await fs.link(controlSocket(mine), controlSocket(w.home));
@@ -326,6 +389,42 @@ describe("the Codex home", () => {
     expect(await findWim(["", ".", a, join(root, "gone"), b, c].join(delimiter))).toBe(join(b, "wim"));
     expect(await findWim(a)).toBeUndefined();
     expect(await findWim(undefined)).toBeUndefined();
+  });
+});
+
+describe("the session", () => {
+  it("is answered from one Codex home: a second one is refused, also after a restart of the first", async () => {
+    const w = await world();
+    await w.item();
+    expect(await check(w.o)).toMatchObject({ woke: expect.any(String) });
+    // Another home, set up as well, on the same mesh session.
+    const home = join(w.root, "codex-2");
+    await fs.cp(w.home, home, { recursive: true });
+    await fs.rm(join(home, STATE_FILE));
+    const place = { session: ME, owner: w.owner, cwd: "/work/app", rules: RULES, theirs: [], env: FS, now: w.o.now };
+    const second = { ...w.o, codexConfig: join(home, "config.toml"), turns: new Turns(), backoff: new Backoff(), headless: headlessChat({ home, ...place }, w.tell) };
+    const first = { ...w.o, turns: new Turns(), backoff: new Backoff(), headless: headlessChat({ home: w.home, ...place }, w.tell) };
+    await w.item();
+    const calls = w.f.calls.length;
+    expect(await check(second)).toEqual({ why: `${w.owner} says that the Codex home ${w.home} answers for this session, and two would answer the same mail. To move the session here, stop that waker and its app-server, then delete the file` });
+    expect(w.f.calls).toHaveLength(calls);
+    expect(await check(first)).toMatchObject({ woke: expect.stringContaining("chat c1") });
+    // Moved as it says.
+    await fs.rm(w.owner);
+    await w.item();
+    expect(await check(second)).toMatchObject({ woke: expect.stringContaining("chat c2") });
+    expect(await check(first)).toEqual({ why: expect.stringContaining(`the Codex home ${home} answers for this session`) });
+  });
+
+  it("is answered from none while the file that says which cannot be read", async () => {
+    const w = await world();
+    await w.item();
+    for (const text of ["{", "null", "{}"]) {
+      await fs.writeFile(w.owner, text);
+      expect(await check(w.o)).toEqual({ why: `${w.owner} cannot be read, so wim does not know which Codex home answers for this session. If another one does, stop that waker and its app-server, then delete the file` });
+      expect(await fs.readFile(w.owner, "utf8")).toBe(text);
+    }
+    expect(w.f.calls).toEqual([]);
   });
 });
 

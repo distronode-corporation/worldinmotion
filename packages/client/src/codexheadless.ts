@@ -17,7 +17,7 @@ import { delimiter, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import { CodexRpcError, controlSocket, plist, RUNNING, threadRows, TURN_MS, type CodexConnection, type Headless, type ThreadRow } from "./codexwake.ts";
-import { readJson, writeJson, type FsEnv } from "./fsx.ts";
+import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 
 /** The session name the headless chat reads as, unless `--as` says otherwise. */
 export const HEADLESS_NAME = "codex-headless";
@@ -122,6 +122,9 @@ function confirmed(answer: unknown): boolean {
   return a?.approvalPolicy === "never" && a.sandbox?.type === "readOnly" && a.sandbox.networkAccess === false;
 }
 
+/** Whether `thread/resume` failed because Codex has no such chat (codex-rs, thread_processor.rs, rust-v0.179.0). */
+const isGone = (error: unknown, thread: string): boolean => error instanceof CodexRpcError && error.code === -32600 && error.message === `no rollout found for thread id ${thread}`;
+
 /** Why nothing starts while a turn does not end: two at once would read the same mail. */
 export const OVERDUE = "the last turn in the headless chat ran past its time and still runs: Codex is asked to stop it at each check, and nothing else starts until it ends (restarting the headless app-server ends it too)";
 /** The same when Codex does not say which turn it is, so it cannot be asked to stop it. */
@@ -132,6 +135,8 @@ export type HeadlessPlace = {
   home: string;
   /** The mesh id and the session's name. */
   session: string;
+  /** In the mesh's directory: which Codex home answers for the session. */
+  owner: string;
   /** Where Codex works. */
   cwd: string;
   /** The rules file, as `units` prints it, and the person's own Codex homes. */
@@ -153,6 +158,22 @@ export function headlessChat(at: HeadlessPlace, tell: Headless["tell"]): Headles
     await save();
   };
 
+  /** Takes the session for this home, or says which one has it: two would answer the same mail, each with a lock of its own. */
+  const claim = (): Promise<string | undefined> =>
+    withLock(`${at.owner}.lock`, async () => {
+      const read = await readJson(at.owner).catch(() => null);
+      if (read === undefined) {
+        await writeJson(at.owner, { v: 1, home: at.home }, at.env);
+        return undefined;
+      }
+      const home = (read as { home?: unknown } | null)?.home;
+      if (home === at.home) return undefined;
+      const move = "stop that waker and its app-server, then delete the file";
+      return typeof home === "string"
+        ? `${at.owner} says that the Codex home ${home} answers for this session, and two would answer the same mail. To move the session here, ${move}`
+        : `${at.owner} cannot be read, so wim does not know which Codex home answers for this session. If another one does, ${move}`;
+    }, at.env);
+
   return {
     what: `answers in a chat of its own, in ${at.cwd}, read-only,`,
     lock: join(at.home, "wim-headless.lock"),
@@ -165,7 +186,7 @@ export function headlessChat(at: HeadlessPlace, tell: Headless["tell"]): Headles
       const read = await readJson(path).catch(() => null);
       if (read !== undefined && !isState(read)) return `${path} cannot be read, so wim does not know whether a turn runs: stop the waker, restart the headless app-server, delete the file, and start the waker again (a new chat begins)`;
       state = read ?? { v: 1 };
-      return undefined;
+      return claim();
     },
 
     look: async (c) => {
@@ -205,13 +226,14 @@ export function headlessChat(at: HeadlessPlace, tell: Headless["tell"]): Headles
         else if (chat.turns >= CHAT_MAX_TURNS) why = `the last one had ${CHAT_MAX_TURNS} turns`;
         else if (at.now() - chat.made >= CHAT_MAX_MS) why = "the last one is 7 days old";
         else {
-          // An error answer means Codex has no such chat to go on with; no answer at all is not that, and ends this check.
+          // Only a chat Codex says it does not have is left. Any other trouble ends this check and keeps it.
           const answer = await c.request("thread/resume", { threadId: chat.thread, ...permissions }).catch((error: unknown) => {
-            if (error instanceof CodexRpcError) return error;
+            if (isGone(error, chat.thread)) return undefined;
             throw error;
           });
+          // One that is loaded need not take the permissions asked for: the answer says which it has.
           if (confirmed(answer)) return chat.thread;
-          why = answer instanceof CodexRpcError ? `Codex could not resume the last one (${answer.message})` : "the last one no longer has the permissions wim gave it";
+          why = answer === undefined ? "Codex no longer has the last one" : "the last one no longer has the permissions wim gave it";
         }
       }
       const answer = (await c.request("thread/start", permissions)) as { thread?: { id?: unknown } } | null;

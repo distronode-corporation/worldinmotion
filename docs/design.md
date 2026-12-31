@@ -55,7 +55,7 @@ $WIM_HOME/
                                chat, its id when Codex gave one, and until when it may run). A turn
                                counts once Codex took it, and its record goes only when no loaded chat
                                runs one: until then nothing else starts. A chat is left for a new one
-                               after 7 days or 50 turns, or when Codex cannot resume it or does not
+                               after 7 days or 50 turns, or when Codex no longer has it or does not
                                confirm its permissions. While the file cannot be read, nothing starts
                                and it stays as it is
     wim-headless.lock          held from before a check looks at Codex to the end of the turn it
@@ -78,6 +78,9 @@ $WIM_HOME/
                                auto-accept, never in the code), used
     codex-desktop-wake-<name>.lock  the process id of the `wim codex desktop-wake` that runs for the session
                                <name>: only one does, and a lock whose process is gone is taken over
+    codex-headless-<name>.json  the Codex home whose `wim codex panel-wake --mode headless` answers for the
+                               session <name>, written by the first check and compared at each one; the
+                               person deletes it to move the session
     seen.json                  dedupe ids with expiry (H3), per device, shared by sessions (locked writes),
                                keyed by id and receiving session id, never the relay-assigned address
     seq.json                   SeqTracker state (M3), per receiving session id

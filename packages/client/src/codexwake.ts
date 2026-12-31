@@ -38,7 +38,7 @@ import type { MeshFiles } from "./mesh.ts";
 import { listSessions, SessionFiles, SessionKeys } from "./session.ts";
 import { openPoll } from "./standby.ts";
 import type { SpoolItem } from "./spool.ts";
-import { announce, announced, markIdle, releaseMark, waitingIn, waitingItems, waitingLine, withdraw, type MeshMark } from "./wake.ts";
+import { announce, announced, ANNOUNCED_TTL_MS, markIdle, NOTHING_NEW, releaseMark, waitingIn, waitingItems, waitingLine, withdraw, type MeshMark } from "./wake.ts";
 
 /** How often the waker looks. */
 export const POLL_MS = 15_000;
@@ -159,7 +159,15 @@ export function pickThread(rows: readonly ThreadRow[]): string | { why: string }
 }
 
 /** An error answer from the app-server. */
-export class CodexRpcError extends Error {}
+export class CodexRpcError extends Error {
+  /** JSON-RPC's error code, when the server gave one. */
+  readonly code: number | undefined;
+
+  constructor(message: string, code?: unknown) {
+    super(message);
+    this.code = typeof code === "number" ? code : undefined;
+  }
+}
 
 /**
  * JSON-RPC to the app-server over its control socket (Codex's flavour: no `jsonrpc` field). A
@@ -194,7 +202,7 @@ export class CodexConnection {
   }
 
   private onText(text: string): void {
-    let msg: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { message?: unknown } };
+    let msg: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown } };
     try {
       msg = JSON.parse(text) as typeof msg;
     } catch {
@@ -213,7 +221,7 @@ export class CodexConnection {
     if (w === undefined) return;
     this.waiting.delete(msg.id as number);
     clearTimeout(w.timer);
-    if (msg.error !== undefined) w.reject(new CodexRpcError(typeof msg.error?.message === "string" ? msg.error.message : "an error with no message"));
+    if (msg.error !== undefined) w.reject(new CodexRpcError(typeof msg.error?.message === "string" ? msg.error.message : "an error with no message", msg.error?.code));
     else w.resolve(msg.result);
   }
 
@@ -378,6 +386,13 @@ export async function release(files: SessionFiles, sessionKey: string, newest: n
     await writeJson(path, { v: 1, at: wakes.filter((_, j) => j !== i) }, env).catch(ignore);
     if (!keepMark) await releaseMark(files, r.mark, clock(), env).catch(ignore);
   }, env, 2000).catch(ignore);
+}
+
+/** Why reserveWake would refuse a wake for `newest` now, or undefined. It takes nothing: only reserveWake decides. */
+async function unreservable(files: SessionFiles, sessionKey: string, newest: number, now: number): Promise<string | undefined> {
+  const last = await announced(files, sessionKey);
+  if (last !== undefined && newest <= last.cursor && now - last.at < ANNOUNCED_TTL_MS) return NOTHING_NEW;
+  return (await recentWakes(files, now)).length >= WAKES_PER_HOUR ? capped : undefined;
 }
 
 const capped = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
@@ -670,17 +685,26 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   if (backoff !== undefined) return { why: backoff };
   const items = headless === undefined ? [] : (await waitingItems(o.mesh, files, o.fsEnv, o.now())).filter((i) => i.cursor <= waiting.newest);
   const key = `codex-panel\0${o.name}`;
-  const reserved = await reserveWake(files, key, waiting.newest, o.now, o.fsEnv);
-  if (typeof reserved === "string") return { why: reserved };
-  // What an earlier wake announced had its answer then.
-  const fresh = items.filter((i) => i.cursor > (reserved.before?.cursor ?? 0));
+  let reserved: Reservation | undefined;
+  let fresh: SpoolItem[] = [];
+  const reserve = async (): Promise<string | undefined> => {
+    const r = await reserveWake(files, key, waiting.newest, o.now, o.fsEnv);
+    if (typeof r === "string") return r;
+    reserved = r;
+    // What an earlier wake announced had its answer then.
+    fresh = items.filter((i) => i.cursor > (r.before?.cursor ?? 0));
+    return undefined;
+  };
+  // Making or resuming the headless chat takes a while: it is reserved after that, so a crash meanwhile announces nothing.
+  const no = await (headless === undefined ? reserve() : unreservable(files, key, waiting.newest, o.now()));
+  if (no !== undefined) return { why: no };
   // No turn started: the reservation is given back, the mark with it.
   const giveBack = async (): Promise<void> => {
     await headless?.ended().catch(ignore);
-    await release(files, key, waiting.newest, reserved, o.now, o.fsEnv);
+    if (reserved !== undefined) await release(files, key, waiting.newest, reserved, o.now, o.fsEnv);
   };
   let thread = target;
-  // The session reads `busy-mesh` from here on, until a turn mark ends the mesh turn.
+  // Once reserved, the session reads `busy-mesh` until a turn mark ends the mesh turn.
   let turnId: string | undefined;
   let end: TurnEnd = COMPLETED;
   let done!: () => void;
@@ -709,6 +733,11 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
         refusedAsk(`asked for something only a person can give (${JSON.stringify(method.slice(0, 80))}), and nobody is there`);
         return NOBODY;
       };
+      const why = await reserve();
+      if (why !== undefined) {
+        await giveBack();
+        return { why };
+      }
     }
     // The last look before the turn, with nothing awaited between it and turn/start: Ctrl-C,
     // SIGTERM or the kill switch while resuming asks for no turn.

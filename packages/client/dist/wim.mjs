@@ -155780,6 +155780,12 @@ function pickThread(rows) {
   return idle[0]?.id ?? { why: rows.length === 0 ? "no thread is loaded: open the Codex panel and send it one message first" : "no loaded thread is idle" };
 }
 var CodexRpcError = class extends Error {
+  /** JSON-RPC's error code, when the server gave one. */
+  code;
+  constructor(message4, code2) {
+    super(message4);
+    this.code = typeof code2 === "number" ? code2 : void 0;
+  }
 };
 var CodexConnection = class {
   next = 1;
@@ -155826,7 +155832,7 @@ var CodexConnection = class {
     if (w === void 0) return;
     this.waiting.delete(msg.id);
     clearTimeout(w.timer);
-    if (msg.error !== void 0) w.reject(new CodexRpcError(typeof msg.error?.message === "string" ? msg.error.message : "an error with no message"));
+    if (msg.error !== void 0) w.reject(new CodexRpcError(typeof msg.error?.message === "string" ? msg.error.message : "an error with no message", msg.error?.code));
     else w.resolve(msg.result);
   }
   request(method, params) {
@@ -155937,6 +155943,11 @@ async function release2(files, sessionKey, newest, r6, clock2, env4, keepMark = 
     await writeJson(path2, { v: 1, at: wakes.filter((_, j5) => j5 !== i6) }, env4).catch(ignore4);
     if (!keepMark) await releaseMark(files, r6.mark, clock2(), env4).catch(ignore4);
   }, env4, 2e3).catch(ignore4);
+}
+async function unreservable(files, sessionKey, newest, now) {
+  const last = await announced(files, sessionKey);
+  if (last !== void 0 && newest <= last.cursor && now - last.at < ANNOUNCED_TTL_MS) return NOTHING_NEW;
+  return (await recentWakes(files, now)).length >= WAKES_PER_HOUR ? capped2 : void 0;
 }
 var capped2 = `${WAKES_PER_HOUR} wakes in the last hour, the most it starts`;
 var Backoff = class {
@@ -156108,12 +156119,20 @@ async function wakeOn(c5, o3) {
   if (backoff2 !== void 0) return { why: backoff2 };
   const items = headless === void 0 ? [] : (await waitingItems(o3.mesh, files, o3.fsEnv, o3.now())).filter((i6) => i6.cursor <= waiting3.newest);
   const key3 = `codex-panel\0${o3.name}`;
-  const reserved = await reserveWake(files, key3, waiting3.newest, o3.now, o3.fsEnv);
-  if (typeof reserved === "string") return { why: reserved };
-  const fresh = items.filter((i6) => i6.cursor > (reserved.before?.cursor ?? 0));
+  let reserved;
+  let fresh = [];
+  const reserve = async () => {
+    const r6 = await reserveWake(files, key3, waiting3.newest, o3.now, o3.fsEnv);
+    if (typeof r6 === "string") return r6;
+    reserved = r6;
+    fresh = items.filter((i6) => i6.cursor > (r6.before?.cursor ?? 0));
+    return void 0;
+  };
+  const no = await (headless === void 0 ? reserve() : unreservable(files, key3, waiting3.newest, o3.now()));
+  if (no !== void 0) return { why: no };
   const giveBack = async () => {
     await headless?.ended().catch(ignore4);
-    await release2(files, key3, waiting3.newest, reserved, o3.now, o3.fsEnv);
+    if (reserved !== void 0) await release2(files, key3, waiting3.newest, reserved, o3.now, o3.fsEnv);
   };
   let thread = target;
   let turnId;
@@ -156141,6 +156160,11 @@ async function wakeOn(c5, o3) {
         refusedAsk(`asked for something only a person can give (${JSON.stringify(method.slice(0, 80))}), and nobody is there`);
         return NOBODY2;
       };
+      const why = await reserve();
+      if (why !== void 0) {
+        await giveBack();
+        return { why };
+      }
     }
     const stopped = await halted(o3);
     if (stopped !== void 0) {
@@ -156658,6 +156682,7 @@ function confirmed3(answer) {
   const a5 = answer;
   return a5?.approvalPolicy === "never" && a5.sandbox?.type === "readOnly" && a5.sandbox.networkAccess === false;
 }
+var isGone = (error64, thread) => error64 instanceof CodexRpcError && error64.code === -32600 && error64.message === `no rollout found for thread id ${thread}`;
 var OVERDUE = "the last turn in the headless chat ran past its time and still runs: Codex is asked to stop it at each check, and nothing else starts until it ends (restarting the headless app-server ends it too)";
 var STUCK = "a turn in the headless chat ran past its time, and Codex does not say which, so wim cannot stop it: restart the headless app-server. Nothing else starts until then";
 function headlessChat(at, tell) {
@@ -156670,6 +156695,17 @@ function headlessChat(at, tell) {
     delete state2.turn;
     await save();
   };
+  const claim3 = () => withLock(`${at.owner}.lock`, async () => {
+    const read = await readJson(at.owner).catch(() => null);
+    if (read === void 0) {
+      await writeJson(at.owner, { v: 1, home: at.home }, at.env);
+      return void 0;
+    }
+    const home2 = read?.home;
+    if (home2 === at.home) return void 0;
+    const move = "stop that waker and its app-server, then delete the file";
+    return typeof home2 === "string" ? `${at.owner} says that the Codex home ${home2} answers for this session, and two would answer the same mail. To move the session here, ${move}` : `${at.owner} cannot be read, so wim does not know which Codex home answers for this session. If another one does, ${move}`;
+  }, at.env);
   return {
     what: `answers in a chat of its own, in ${at.cwd}, read-only,`,
     lock: join36(at.home, "wim-headless.lock"),
@@ -156681,7 +156717,7 @@ function headlessChat(at, tell) {
       const read = await readJson(path2).catch(() => null);
       if (read !== void 0 && !isState(read)) return `${path2} cannot be read, so wim does not know whether a turn runs: stop the waker, restart the headless app-server, delete the file, and start the waker again (a new chat begins)`;
       state2 = read ?? { v: 1 };
-      return void 0;
+      return claim3();
     },
     look: async (c5) => {
       const loaded = await c5.request("thread/loaded/list", {});
@@ -156718,11 +156754,11 @@ function headlessChat(at, tell) {
         else if (at.now() - chat.made >= CHAT_MAX_MS) why = "the last one is 7 days old";
         else {
           const answer2 = await c5.request("thread/resume", { threadId: chat.thread, ...permissions }).catch((error64) => {
-            if (error64 instanceof CodexRpcError) return error64;
+            if (isGone(error64, chat.thread)) return void 0;
             throw error64;
           });
           if (confirmed3(answer2)) return chat.thread;
-          why = answer2 instanceof CodexRpcError ? `Codex could not resume the last one (${answer2.message})` : "the last one no longer has the permissions wim gave it";
+          why = answer2 === void 0 ? "Codex no longer has the last one" : "the last one no longer has the permissions wim gave it";
         }
       }
       const answer = await c5.request("thread/start", permissions);
@@ -156820,7 +156856,7 @@ async function codexCommand(d6) {
   const home2 = setup2?.home ?? codexHome2(d6);
   const sock = d6.sock ?? controlSocket(home2);
   const w = await waker(d6, home2, setup2?.mesh);
-  const chat = setup2 === void 0 ? {} : { headless: headlessChat({ ...setup2, session: `${basename12(w.mesh.dir)}/${w.name}`, env: d6.fsEnv, now: d6.now }, (ids, text2) => d6.tell(w.name, ids, text2)) };
+  const chat = setup2 === void 0 ? {} : { headless: headlessChat({ ...setup2, session: `${basename12(w.mesh.dir)}/${w.name}`, owner: join37(w.mesh.dir, `codex-headless-${w.name}.json`), env: d6.fsEnv, now: d6.now }, (ids, text2) => d6.tell(w.name, ids, text2)) };
   return runPanelWake({ ...w, ...chat, turns: new Turns(), sock, connect: d6.connect ?? ((s3) => connectCodex(s3, d6.version)) });
 }
 function notAnAgent(d6, what, service3) {
