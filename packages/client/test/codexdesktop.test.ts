@@ -583,8 +583,13 @@ describe("the one waker of a session name", () => {
   it("says so too when the other one ends just then", async () => {
     const o = await desk();
     await fs.writeFile(lockOf(o.w), String(LIVE_PID));
-    let looks = 0;
-    fsOps.readFile = async (path) => (path === lockOf(o.w) && ++looks > 1 ? Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" })) : realOps.readFile(path));
+    // Once the lock's holder was found alive, the file is gone.
+    let judged = false;
+    fsOps.kill = (pid, signal) => {
+      judged = true;
+      return realOps.kill(pid, signal);
+    };
+    fsOps.readFile = async (path) => (path === lockOf(o.w) && judged ? Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" })) : realOps.readFile(path));
     await expect(runDesktopWake(o)).rejects.toThrow("already runs for the session codex-desktop (process unknown, ");
   });
 

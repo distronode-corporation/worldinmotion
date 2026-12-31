@@ -120,8 +120,9 @@ describe("runProgram's time limit and abort", () => {
     await until(() => gone(pid), 5000, "the program is gone");
   });
 
-  // A program that ends when asked, but whose child keeps its output open.
-  const PARENT = `${WRITE}const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'inherit'});w(c.pid);setInterval(()=>{},1000)`;
+  // A program that ends when asked, but whose child keeps its output open. Detached: on Windows a
+  // Node program's other children end with it.
+  const PARENT = `${WRITE}const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'inherit',detached:true,windowsHide:true});w(c.pid);setInterval(()=>{},1000)`;
 
   it("does not wait for what it started, with killMs", async () => {
     const { result, pid } = await ended(PARENT, 200);
