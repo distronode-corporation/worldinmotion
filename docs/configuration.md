@@ -33,17 +33,34 @@ anywhere else on Windows:
 - The check needs Windows PowerShell and may take up to 120 seconds. Where PowerShell is restricted,
   or a slow network folder takes longer, wim does not use the directory. A synchronised folder can
   hold links, and is refused for them.
+- The hooks that `wim setup` installs stop after 10 seconds, and some agents wait only a short time
+  for an MCP server to start. When the check takes longer than that, messages wait until they are
+  read, and waking the agent by itself or starting the server can fail.
 - When its drive or network share is not connected, wim says so, and does not ask you to set the
   device up.
 
 When wim refuses the directory, unset `WIM_HOME` to use the default one, or set it to a directory that
-does not exist yet. This device's keys, its unread messages and its trust choices stay in the old
-directory, so the computer is a new device then. Set it up again with `wim init`, or `wim join <code>`
-and an invite, and revoke the old one from another device (`wim devices revoke <name>`). If it was the
-mesh's only admin, `wim recover <code> --relay <url> --revoke <name>` does both with the recovery code.
+does not exist yet. If the default directory exists already, run `wim status` first: wim may be set up
+there as another device. This device's keys, its unread messages and its trust choices stay in the old
+directory, so without them the computer is a new device. To bring it back into a mesh:
+
+1. On another device that is an admin, revoke the old device: `wim devices revoke <old-name>`. Its name
+   is free again then.
+2. On that admin device, make an invite: `wim invite`.
+3. On this computer, run `wim join <code>`. While the old device is still in the mesh, its name is
+   taken, so add `--name <new-name>`.
+
+`wim init` alone makes new keys and joins no mesh. The device keeps the name it got there: a later
+`wim join --name` does not change it.
+
+If the old device was the mesh's only admin, use the recovery code instead: `wim recover <code> --relay
+<url> --revoke <old-name>`, and `--tls <pin>` for a relay with a self-signed certificate. wim lists the
+mesh's devices and asks before it signs. Then it shows a new recovery code. Store that one, because the
+old one no longer works. With no other admin and no recovery code, a new directory cannot join that mesh.
+
 You can also correct the permissions in Windows, or ask whoever manages the computer, and keep the
-device. Do not keep it if someone you do not trust could have read the directory before: revoke it and
-set it up again.
+device. Do not keep it if someone you do not trust could have read the directory before: replace it as
+above.
 
 ## Client variables
 

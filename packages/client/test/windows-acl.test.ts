@@ -52,7 +52,8 @@ describe("secureWindowsStateTree", () => {
     await expect(secureWindowsStateTree("D:\\wim", false, run)).rejects.toThrow(
       new Error(
         "another account owns D:\\wim\\device.json. wim changed nothing there. Unset WIM_HOME to use the default directory, or set it to a directory that does not exist yet: wim makes that one private. " +
-          "This device's keys stay where they are, so with another directory this computer is a new device: set it up again (`wim init`, or `wim join <code>` with an invite), and revoke the old one from another device (`wim devices revoke <name>`)",
+          "This device's keys stay where they are, so without them this computer is a new device. To bring it back into a mesh, another admin revokes the old device (`wim devices revoke <name>`) and makes an invite (`wim invite`), then you run `wim join <code>` here. " +
+          "If the old device was the only admin, use `wim recover`. docs/configuration.md has the steps",
       ),
     );
   });

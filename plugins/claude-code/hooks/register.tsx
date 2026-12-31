@@ -575,7 +575,7 @@ async function linkHandshake($: EngineInterface): Promise<boolean> {
     await update($, pendingLink, () => ({ file: waiting.file, token: waiting.token }))
     await update($, issuedToken, () => waiting.token)
     await update($, link, () => null)
-    await unlinked($, `${sentence(waiting.problem)} This tab links by itself once that is done.`)
+    await unlinked($, `${sentence(waiting.problem)} This tab tries to link by itself. If it stays unlinked, /wim status shows the reason.`)
     return false
   }
   // The client's own words: not set up, the key file refused, more than one mesh.

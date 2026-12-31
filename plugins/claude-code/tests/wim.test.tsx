@@ -325,7 +325,7 @@ test("a device that is not set up shows the client's reason and how to install w
   await clock.settle()
 
   expect(w.statuses).toHaveLength(1)
-  expect(w.statuses[0]).toStartWith(`${NOT_SET_UP}. This tab links by itself once that is done. `)
+  expect(w.statuses[0]).toStartWith(`${NOT_SET_UP}. This tab tries to link by itself. If it stays unlinked, /wim status shows the reason. `)
   expect(w.statuses[0]).toContain('npm install --global worldinmotion')
   expect(w.statuses[0]).toContain('export PATH="$(npm prefix -g)/bin:$PATH"')
   expect(w.statuses[0]).toContain('in a terminal you opened yourself (not this chat)')
@@ -365,7 +365,7 @@ test('a tab started before its signer links by itself from the link file, with n
   on('tool.call', { tool: 'ListAgents' }, () => ({ result: { listing: 'none' } }))
   await $.session.start(START)
   // The client's real reason, not a set-up line: the device is set up.
-  expect(w.statuses).toEqual([`${NO_SIGNER}. This tab links by itself once that is done.`])
+  expect(w.statuses).toEqual([`${NO_SIGNER}. This tab tries to link by itself. If it stays unlinked, /wim status shows the reason.`])
   w.files.set(...item(1, 'sent while the signer was down'))
   await clock.advance(5000)
   await clock.settle()
