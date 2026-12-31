@@ -435,7 +435,7 @@ block of JSON):
 |---|---|---|
 | `hello` | `{ claudeSessionId, mode? }` (`mode`: the permission mode, left out when Claude Code serves none) | `{ spool, sid, address, token, held, dismiss }`, where `held` and `dismiss` are the absolute paths of the session's mark directories (below). While no session can open yet for a reason that clears on its own (the signer is not running or is locked, or the device has no keys or no mesh yet), `{ pending: true, problem, link, token }`: the server keeps asking every 5 s, and once a session opens it maps this Claude session to it and writes `link` (an absolute path under `<state dir>/links/`) with the same fields as a linked answer; if the problem turns into one that stands, or the session fails to open (the next call tries again), it writes `{ problem }` there instead. A repeat `hello` carries the token of the pending answer. Any other problem is an error result |
 | `mode` | `{ mode }` | `{ ok: true }`: the permission mode, told at each turn's start and when the person changes it |
-| `peers` | `{ forPane? }` | `{ peers: [{ address, kind, status, rooms, cwd?, branch? }] }` (card fields of untrusted devices only with `forPane`; sessions the person forgot are left out) |
+| `peers` | `{ forPane? }` | `{ peers: [{ address, kind, status, rooms, cwd?, branch?, client? }] }` (card fields and `client` of untrusted devices only with `forPane`; sessions the person forgot are left out) |
 | `route` | `{ to }` | `{ mesh, policy }`: whether `to` is a mesh address, and its device's policy (`deliver` for a room only when every device is) |
 | `held` | `{}` | `{ held: [{ id, from, kind, at, preview }] }` |
 | `confirm` | `{ ids }` | `{ approved: [id] }`: has Claude Code ask the person, in its own form, whether to approve these held items, and approves on a yes those that did not change meanwhile. The form has each item's text, at most 4,000 characters of it with the cut said, and items that do not fit one form together are asked about in several. Refused when the keys are in the signer, whose decision it takes then. For a task held because the session does not ask (SECURITY-MODEL section 7.2); the model cannot answer the form |
@@ -475,7 +475,10 @@ relay cannot read them, but every member can. `share_cards` in `mesh.json` sets 
 `true` (the default, base name and branch), `"full"` (the whole path) or `false` (a card with no
 labels). One-off CLI commands publish no labels either. Every session still sends a card, because
 its header carries the device's current prekey (SPEC section 6b); a card with no labels shows
-nothing in listings. Logs keep less: connection lines on stderr name the relay
+nothing in listings. A card can also name the client that runs the session (`client`: program and
+version). This release reads and shows it and no command sends it, since clients up to 2.3 drop the
+labels of a card that carries it: `SessionOptions.client` is the switch, and a later release sets
+it. Logs keep less: connection lines on stderr name the relay
 host and only the first four characters of the mesh id (the full URL with `WIM_DEBUG=1`).
 
 A session also tells the sender of a direct message (`name@device`, never a room or `*`) when the

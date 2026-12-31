@@ -280,6 +280,7 @@ function peerJson(p: PeerRow): Record<string, unknown> {
     rooms: p.rooms,
     ...(p.card?.cwd === undefined ? {} : { cwd: sanitizeForDisplay(p.card.cwd) }),
     ...(p.card?.branch === undefined ? {} : { branch: sanitizeForDisplay(p.card.branch) }),
+    ...(p.client === undefined ? {} : { client: { name: sanitizeForDisplay(p.client.name), version: sanitizeForDisplay(p.client.version) } }),
   };
 }
 

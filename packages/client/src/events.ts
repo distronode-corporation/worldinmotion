@@ -244,6 +244,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     since: p.since,
     rooms: p.rooms,
     ...(p.card === undefined ? {} : { card: p.card }),
+    ...(p.client === undefined ? {} : { client: p.client }),
     // Beside `status`, which stays the relay's: withdrawn once the session is overdue (overduePass).
     ...(p.checkIn === undefined ? {} : { check_in: p.checkIn }),
     local: p.address.endsWith(`@${d.device.name}`),

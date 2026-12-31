@@ -219,7 +219,7 @@ describe("the plugin's peer line", () => {
     cleanup.push(() => busy.stop());
     await busy.joinRoom("#ops");
     await busy.joinRoom("#ci");
-    const quiet = await openSession(two, mesh, relay, { name: "bot", kind: "bot", now });
+    const quiet = await openSession(two, mesh, relay, { name: "bot", kind: "bot", now, client: { name: "bot", version: "2.4.0" } });
     cleanup.push(() => quiet.stop());
 
     const server = new WimMcp({ channel: false, internalTools: true, version: "test", session: sessionOpts(one, mesh, relay, { name: "agent", kind: "claude-code" }) });
@@ -234,14 +234,14 @@ describe("the plugin's peer line", () => {
     ahead = 61_000;
 
     // The client's answer names the asking session on its first line, which the plugin's list has not.
-    await until(async () => text(await call("peers", {})).split("\n").length === 3 && text(await call("peers", {})).includes("cwd="), 5000, "both peers listed, with their labels");
+    await until(async () => text(await call("peers", {})).split("\n").length === 3 && text(await call("peers", {})).includes("cwd=") && text(await call("peers", {})).includes("client="), 5000, "both peers listed, with their labels");
     const [own, ...fromClient] = text(await call("peers", {})).split("\n");
     expect(own).toBe("This session is agent@one.");
     const internal = await call("_internal", { op: "peers", args: {}, token });
     const fromPlugin = plugin.parsePeers(JSON.parse(text(internal))).map(plugin.peerLine);
     expect(fromPlugin).toEqual(fromClient);
     expect(fromClient.some((l) => l.includes("cwd="))).toBe(true);
-    expect(fromClient.some((l) => l.includes("  -"))).toBe(true);
+    expect(fromClient.some((l) => l.endsWith("  -  client=bot/2.4.0"))).toBe(true);
   });
 });
 

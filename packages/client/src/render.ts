@@ -5,7 +5,7 @@
 // Text this client writes itself: notices for the agent or the person, and peer rows.
 
 import { frameNotice, sanitizeForDisplay, type Peer } from "@worldinmotion/protocol";
-import { cardLabel, type Card } from "./cards.ts";
+import { cardLabel, clientLabel, type Card, type ClientInfo } from "./cards.ts";
 import type { MeshConfig, Policy } from "./mesh.ts";
 import { presenceOf, type CheckIn } from "./standby.ts";
 
@@ -17,11 +17,11 @@ export function noticeText(line: string): string {
   return frameNotice(NOTICE_HEAD, line);
 }
 
-/** One peer per line, address first (design.md): address, kind, status (or standby), rooms, then card fields. */
-export function peerLine(p: Peer & { card?: Card; checkIn?: CheckIn }): string {
+/** One peer per line, address first (design.md): address, kind, status (or standby), rooms, card fields, then the client it runs. */
+export function peerLine(p: Peer & { card?: Card; client?: ClientInfo; checkIn?: CheckIn }): string {
   const rooms = p.rooms.join(",");
   const card = cardLabel(p.card);
-  return [p.address, sanitizeForDisplay(p.kind), presenceOf(p), rooms === "" ? "-" : rooms, card].filter((x) => x !== "").join("  ");
+  return [p.address, sanitizeForDisplay(p.kind), presenceOf(p), rooms === "" ? "-" : rooms, card, clientLabel(p.client)].filter((x) => x !== "").join("  ");
 }
 
 /**
