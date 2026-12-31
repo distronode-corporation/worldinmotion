@@ -11,7 +11,8 @@ export class SetupError extends Error {
 
 /**
  * A set-up problem that clears without a new session, so `wim mcp` keeps trying: the device is set
- * up but its signer cannot act now (none is running, or it is locked), or the device has no keys
- * or no mesh yet (the person is setting it up in a terminal).
+ * up but its signer cannot act now (none is running, or it is locked), the device has no keys
+ * or no mesh yet (the person is setting it up in a terminal), or its directory is on a drive that is
+ * not connected.
  */
 export class NotReadyYet extends SetupError {}

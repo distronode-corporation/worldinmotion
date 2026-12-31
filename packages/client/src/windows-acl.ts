@@ -12,23 +12,24 @@ import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import { win32 } from "node:path";
 import { dialogProgram, runProgram, type Run, type RunResult } from "./autostart.ts";
+import { NotReadyYet } from "./errors.ts";
 import type { FsEnv } from "./fsx.ts";
 import { homeChoice } from "./platform.ts";
 
-/** Longest one check may run: it reads the access list of every file in the directory. */
-const CHECK_MS = 30_000;
+/** Longest one check may run: it reads the access list of every file in the directory. One that does not finish passes nothing. */
+const CHECK_MS = 120_000;
 const SYSTEM = "S-1-5-18";
 const ADMINISTRATORS = "S-1-5-32-544";
 
 /**
  * Creates `root` (with `create`) for this user, SYSTEM and Administrators alone, or reads the
  * access lists of it and everything in it, and changes nothing. Its answer is one word on the first
- * line: `private`, `absent`, `open` (someone else is on an access list; the user's SID and the path
- * follow) or `refused` (it cannot be used as it is; the reason follows). The path goes in as Base64,
- * so no character in it is read as script.
+ * line: `private`, `absent`, `wrong` (someone else owns or can open an entry, or it is a link) or
+ * `refused` (the directory cannot be used, or not be looked at); what is wrong follows on the next.
+ * The path goes in as Base64, so no character in it is read as script.
  *
  * CREATOR OWNER and OWNER RIGHTS (S-1-3-0, S-1-3-4) stand for a file's owner, and every owner is
- * checked. .NET reads a missing access list as "Everyone, full control", so that is `open` too.
+ * checked. .NET reads a missing access list as "Everyone, full control", so that is `wrong` too.
  */
 export function windowsAclScript(root: string, create: boolean): string {
   return String.raw`
@@ -50,16 +51,19 @@ function Answer([string[]] $lines) {
 function Test-Entry([string] $path, [bool] $directory) {
   if ($directory) { $acl = [IO.Directory]::GetAccessControl($path, $sections) } else { $acl = [IO.File]::GetAccessControl($path, $sections) }
   if ($owners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) {
-    Answer 'refused', "another account owns $path"
+    Answer 'wrong', "another account owns $path"
   }
   foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
     if ($rule.AccessControlType -eq 'Allow' -and $allowed -notcontains $rule.IdentityReference.Value) {
-      Answer 'open', $user.Value, $path
+      Answer 'wrong', "the access list of $path lets in accounts other than yours, SYSTEM and Administrators"
     }
   }
 }
 
-$item = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+$item = $null
+try { $item = Get-Item -LiteralPath $target -Force -ErrorAction Stop }
+catch [Management.Automation.ItemNotFoundException] { }
+catch { Answer 'refused', "$target cannot be looked at: $($_.Exception.Message)" }
 if ($null -eq $item) {
   if (-not $${String(create)}) { Answer 'absent' }
   $acl = New-Object Security.AccessControl.DirectorySecurity
@@ -82,7 +86,7 @@ while ($pending.Count -gt 0) {
   try { $entries = [IO.Directory]::GetFileSystemEntries($pending.Pop()) } catch [IO.DirectoryNotFoundException] { continue }
   foreach ($path in $entries) {
     try { $attributes = [IO.File]::GetAttributes($path) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
-    if ($attributes -band [IO.FileAttributes]::ReparsePoint) { Answer 'refused', "$path is a link" }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint) { Answer 'wrong', "$path is a link" }
     $directory = [bool] ($attributes -band [IO.FileAttributes]::Directory)
     try { Test-Entry $path $directory } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
     if ($directory) { $pending.Push($path) }
@@ -92,27 +96,22 @@ Answer 'private'
 `.trim();
 }
 
-/** What to run so that only this user, SYSTEM and Administrators can open `root`, in cmd or PowerShell. */
-function makePrivate(root: string, user: string): string {
-  const dir = `"${win32.resolve(root)}"`;
-  const grants = [user, SYSTEM, ADMINISTRATORS].map((sid) => `"*${sid}:(OI)(CI)F"`).join(" ");
-  return `icacls ${dir} /reset /t /q\nicacls ${dir} /inheritance:r /grant:r ${grants} /q`;
-}
+/** Said with what is wrong in a directory: what the person can use instead, and what that means for this device. */
+const WAYS_ON =
+  "wim changed nothing there. Unset WIM_HOME to use the default directory, or set it to a directory that does not exist yet: wim makes that one private. This device's keys stay where they are, so with another directory this computer is a new device: set it up again (`wim init`, or `wim join <code>` with an invite), and revoke the old one from another device (`wim devices revoke <name>`)";
 
 /** Creates or checks a state directory (`windowsAclScript`): true when it is private, false when it is absent. */
 export async function secureWindowsStateTree(root: string, create: boolean, run: Run = runProgram): Promise<boolean> {
   const script = Buffer.from(windowsAclScript(root, create), "utf16le").toString("base64");
   const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", script];
   const r = await run(dialogProgram("powershell"), args, "", { timeoutMs: CHECK_MS }).catch((error: Error): RunResult => ({ code: null, stdout: "", stderr: error.message }));
-  const [answer, first = "", second = ""] = r.stdout.split(/\r?\n/);
+  const [answer, what = ""] = r.stdout.split(/\r?\n/);
   if (r.code === 0 && answer === "private") return true;
   if (r.code === 0 && answer === "absent" && !create) return false;
-  if (r.code === 0 && answer === "refused") throw new Error(first);
-  if (r.code === 0 && answer === "open") {
-    throw new Error(`other accounts on this computer can open ${second}, and this directory holds the device's keys. To keep them out, run these two commands, then try again:\n${makePrivate(root, first)}`);
-  }
-  const why = r.stopped === true ? `it took longer than ${CHECK_MS / 1000} seconds` : r.stderr.trim().replace(/\s+/g, " ") || `PowerShell exit ${String(r.code)}`;
-  throw new Error(`could not check who can open it (${why})`);
+  if (r.code === 0 && answer === "refused") throw new Error(what);
+  if (r.code === 0 && answer === "wrong") throw new Error(`${what}. ${WAYS_ON}`);
+  const why = r.stopped === true ? `it took longer than ${CHECK_MS / 1000} seconds, as it can in a slow network folder or with very many files` : r.stderr.trim().replace(/\s+/g, " ") || `PowerShell exit ${String(r.code)}`;
+  throw new Error(`could not check who can open it (${why}). wim uses a directory of your choice only after that check; the default directory needs none (unset WIM_HOME)`);
 }
 
 /**
@@ -128,7 +127,20 @@ async function real(path: string): Promise<string> {
 async function inDefaultPlace(root: string): Promise<boolean> {
   const { base } = homeChoice({ APPDATA: process.env["APPDATA"] }, "win32", homedir());
   const from = win32.relative(win32.join(await real(win32.dirname(base)), win32.basename(base)), await real(root));
-  return from === "" || (!from.startsWith("..") && !win32.isAbsolute(from));
+  return from === "" || (from !== ".." && !from.startsWith("..\\") && !win32.isAbsolute(from));
+}
+
+/** Whether `root` is not there. Throws when it cannot be seen because its drive or network share cannot. */
+async function absent(root: string): Promise<boolean> {
+  try {
+    await fs.lstat(root);
+    return false;
+  } catch (error) {
+    const volume = win32.parse(root).root || ".";
+    // It may be back in a moment, so `wim mcp` asks again.
+    await fs.stat(volume).catch(() => Promise.reject(new NotReadyYet(`${volume} cannot be reached: connect that drive or network share, then try again`)));
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
 }
 
 /** The directories that passed in this process. */
@@ -137,13 +149,15 @@ const passed = new Set<string>();
 /**
  * Whether the state directory may be used: true, or false when it does not exist yet and `create`
  * is not set. Throws when other accounts can open it, or that cannot be told. A directory that
- * passed is not checked again in this process. POSIX has file modes for this (`keyFileProblem`,
- * `dirProblem`).
+ * passed is not checked again in this process, and one that is not there yet needs no PowerShell:
+ * `wim mcp` asks every few seconds until the device is set up. POSIX has file modes for this
+ * (`keyFileProblem`, `dirProblem`).
  */
 export async function secureStateRoot(root: string, env: FsEnv, create: boolean): Promise<boolean> {
   if (env.platform !== "win32" || (await inDefaultPlace(root))) return true;
   const key = root.toLowerCase();
   if (passed.has(key)) return true;
+  if ((await absent(root)) && !create) return false;
   const exists = await (env.secureWindowsState ?? secureWindowsStateTree)(root, create);
   if (exists) passed.add(key);
   return exists;

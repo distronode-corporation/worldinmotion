@@ -143131,7 +143131,7 @@ async function taskText(o3, name) {
 }
 
 // src/windows-acl.ts
-var CHECK_MS = 3e4;
+var CHECK_MS = 12e4;
 var SYSTEM = "S-1-5-18";
 var ADMINISTRATORS = "S-1-5-32-544";
 function windowsAclScript(root5, create2) {
@@ -143154,16 +143154,19 @@ function Answer([string[]] $lines) {
 function Test-Entry([string] $path, [bool] $directory) {
   if ($directory) { $acl = [IO.Directory]::GetAccessControl($path, $sections) } else { $acl = [IO.File]::GetAccessControl($path, $sections) }
   if ($owners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) {
-    Answer 'refused', "another account owns $path"
+    Answer 'wrong', "another account owns $path"
   }
   foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
     if ($rule.AccessControlType -eq 'Allow' -and $allowed -notcontains $rule.IdentityReference.Value) {
-      Answer 'open', $user.Value, $path
+      Answer 'wrong', "the access list of $path lets in accounts other than yours, SYSTEM and Administrators"
     }
   }
 }
 
-$item = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+$item = $null
+try { $item = Get-Item -LiteralPath $target -Force -ErrorAction Stop }
+catch [Management.Automation.ItemNotFoundException] { }
+catch { Answer 'refused', "$target cannot be looked at: $($_.Exception.Message)" }
 if ($null -eq $item) {
   if (-not $${String(create2)}) { Answer 'absent' }
   $acl = New-Object Security.AccessControl.DirectorySecurity
@@ -143186,7 +143189,7 @@ while ($pending.Count -gt 0) {
   try { $entries = [IO.Directory]::GetFileSystemEntries($pending.Pop()) } catch [IO.DirectoryNotFoundException] { continue }
   foreach ($path in $entries) {
     try { $attributes = [IO.File]::GetAttributes($path) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
-    if ($attributes -band [IO.FileAttributes]::ReparsePoint) { Answer 'refused', "$path is a link" }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint) { Answer 'wrong', "$path is a link" }
     $directory = [bool] ($attributes -band [IO.FileAttributes]::Directory)
     try { Test-Entry $path $directory } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
     if ($directory) { $pending.Push($path) }
@@ -143195,26 +143198,18 @@ while ($pending.Count -gt 0) {
 Answer 'private'
 `.trim();
 }
-function makePrivate(root5, user) {
-  const dir = `"${win324.resolve(root5)}"`;
-  const grants = [user, SYSTEM, ADMINISTRATORS].map((sid) => `"*${sid}:(OI)(CI)F"`).join(" ");
-  return `icacls ${dir} /reset /t /q
-icacls ${dir} /inheritance:r /grant:r ${grants} /q`;
-}
+var WAYS_ON = "wim changed nothing there. Unset WIM_HOME to use the default directory, or set it to a directory that does not exist yet: wim makes that one private. This device's keys stay where they are, so with another directory this computer is a new device: set it up again (`wim init`, or `wim join <code>` with an invite), and revoke the old one from another device (`wim devices revoke <name>`)";
 async function secureWindowsStateTree(root5, create2, run2 = runProgram) {
   const script = Buffer.from(windowsAclScript(root5, create2), "utf16le").toString("base64");
   const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", script];
   const r6 = await run2(dialogProgram("powershell"), args, "", { timeoutMs: CHECK_MS }).catch((error64) => ({ code: null, stdout: "", stderr: error64.message }));
-  const [answer, first = "", second = ""] = r6.stdout.split(/\r?\n/);
+  const [answer, what = ""] = r6.stdout.split(/\r?\n/);
   if (r6.code === 0 && answer === "private") return true;
   if (r6.code === 0 && answer === "absent" && !create2) return false;
-  if (r6.code === 0 && answer === "refused") throw new Error(first);
-  if (r6.code === 0 && answer === "open") {
-    throw new Error(`other accounts on this computer can open ${second}, and this directory holds the device's keys. To keep them out, run these two commands, then try again:
-${makePrivate(root5, first)}`);
-  }
-  const why = r6.stopped === true ? `it took longer than ${CHECK_MS / 1e3} seconds` : r6.stderr.trim().replace(/\s+/g, " ") || `PowerShell exit ${String(r6.code)}`;
-  throw new Error(`could not check who can open it (${why})`);
+  if (r6.code === 0 && answer === "refused") throw new Error(what);
+  if (r6.code === 0 && answer === "wrong") throw new Error(`${what}. ${WAYS_ON}`);
+  const why = r6.stopped === true ? `it took longer than ${CHECK_MS / 1e3} seconds, as it can in a slow network folder or with very many files` : r6.stderr.trim().replace(/\s+/g, " ") || `PowerShell exit ${String(r6.code)}`;
+  throw new Error(`could not check who can open it (${why}). wim uses a directory of your choice only after that check; the default directory needs none (unset WIM_HOME)`);
 }
 async function real(path2) {
   const parent = win324.dirname(path2);
@@ -143223,13 +143218,24 @@ async function real(path2) {
 async function inDefaultPlace(root5) {
   const { base: base2 } = homeChoice({ APPDATA: process.env["APPDATA"] }, "win32", homedir4());
   const from = win324.relative(win324.join(await real(win324.dirname(base2)), win324.basename(base2)), await real(root5));
-  return from === "" || !from.startsWith("..") && !win324.isAbsolute(from);
+  return from === "" || from !== ".." && !from.startsWith("..\\") && !win324.isAbsolute(from);
+}
+async function absent(root5) {
+  try {
+    await fs11.lstat(root5);
+    return false;
+  } catch (error64) {
+    const volume = win324.parse(root5).root || ".";
+    await fs11.stat(volume).catch(() => Promise.reject(new NotReadyYet(`${volume} cannot be reached: connect that drive or network share, then try again`)));
+    return error64.code === "ENOENT";
+  }
 }
 var passed = /* @__PURE__ */ new Set();
 async function secureStateRoot(root5, env4, create2) {
   if (env4.platform !== "win32" || await inDefaultPlace(root5)) return true;
   const key3 = root5.toLowerCase();
   if (passed.has(key3)) return true;
+  if (await absent(root5) && !create2) return false;
   const exists2 = await (env4.secureWindowsState ?? secureWindowsStateTree)(root5, create2);
   if (exists2) passed.add(key3);
   return exists2;
@@ -143269,8 +143275,13 @@ var Home = class {
     try {
       return await secureStateRoot(this.root, this.env, create2);
     } catch (error64) {
-      throw new SetupError(`refusing to use ${this.root}: ${error64.message}`);
+      const Kind = error64 instanceof NotReadyYet ? NotReadyYet : SetupError;
+      throw new Kind(`refusing to use ${this.root}: ${error64.message}`);
     }
+  }
+  /** `usable`, with false for a directory that is refused too: for what is skipped then instead of reported. */
+  async mayUse(create2 = false) {
+    return this.usable(create2).catch(() => false);
   }
   /**
    * The key file as it is on disk, refusing one that other users could read: a plaintext one
@@ -144009,9 +144020,9 @@ var PROOF_LEN = 43;
 var PROOF_MAX = 128;
 function ignore2() {
 }
-var absent = () => void 0;
+var absent2 = () => void 0;
 async function removeOwnProof(path2, proof) {
-  if (await fs13.readFile(path2, "utf8").catch(absent) === proof) await fs13.rm(path2, { force: true });
+  if (await fs13.readFile(path2, "utf8").catch(absent2) === proof) await fs13.rm(path2, { force: true });
 }
 async function holdForShow(paths, code2, o3) {
   if (o3.platform !== "win32") await fs13.rm(paths.socket, { force: true });
@@ -144074,7 +144085,7 @@ async function holdForShow(paths, code2, o3) {
 }
 async function fetchHeldCode(paths) {
   const none = `no ${paths.what} is waiting (it is offered for at most ${SHOW_WINDOW_MINUTES} minutes after it is made)`;
-  const proof = await fs13.readFile(paths.proof, "utf8").catch(absent);
+  const proof = await fs13.readFile(paths.proof, "utf8").catch(absent2);
   if (proof === void 0 || proof.length < PROOF_LEN) throw new Error(none);
   return new Promise((resolve8, reject) => {
     let text2 = "";
@@ -148326,8 +148337,12 @@ var WimMcp = class {
     });
     return this.retrying;
   }
-  /** Writes the link file a pending handshake waits on: the link, or the problem that stands. */
+  /**
+   * Writes the link file a pending handshake waits on: the link, or the problem that stands. None
+   * goes into a state directory that may not be used: each tool call then says why.
+   */
   async writeLinkFile(body2) {
+    if (await this.o.stateDir.usable?.() === false) return;
     await ensureDir(join26(this.pending.file, ".."));
     await writeJson(this.pending.file, body2, this.sessionOpts?.env ?? LOCAL_FS);
   }
@@ -150368,6 +150383,7 @@ async function autostart(ctx) {
     return 3;
   }
   if (found2.stale) {
+    await ctx.home.usable(true);
     await enableAutostart(o3, found2.source);
     ctx.io.out(`autostart: rewrote ${found2.where}, which ran an older command line, to run \`wim signer start\` from this wim.`);
   }
@@ -160568,7 +160584,7 @@ var CrashReporter = class {
   async allowed() {
     if (this.o.dsn === void 0) return { ok: false, why: "no-address" };
     if (forcedOff(this.o.env) !== void 0) return { ok: false, why: "env" };
-    if (await readConsent(this.o.file) !== "on") return { ok: false, why: "not-on" };
+    if (await this.o.usable?.() === false || await readConsent(this.o.file) !== "on") return { ok: false, why: "not-on" };
     return { ok: true };
   }
   /**
@@ -164526,6 +164542,7 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
   const crash = new CrashReporter({
     dsn: bakedDsn("https://8a144e08992790fa91bbd33197e4b237@o4511933949083648.ingest.de.sentry.io/4512381403856976"),
     file: pathJoin(ctx.home.root, CRASH_REPORTS_FILE),
+    usable: () => ctx.home.mayUse(),
     env: env4,
     release: `worldinmotion@${VERSION2}`,
     command: command5 ?? "",
@@ -164720,7 +164737,9 @@ var CRASH_REPORT_TERMS = [
 async function crashReports(ctx, crash) {
   const action = ctx.args.positional[0] ?? "status";
   const file2 = pathJoin(ctx.home.root, CRASH_REPORTS_FILE);
+  await ctx.home.usable();
   if (action === "off") {
+    await ctx.home.usable(true);
     await writeAtomic2(file2, "off\n", ctx.fsEnv);
     ctx.io.out("Crash reports are off.");
     return 0;
@@ -164728,6 +164747,7 @@ async function crashReports(ctx, crash) {
   if (action === "on") {
     requirePerson(ctx.env, ctx.io, "wim crash-reports on");
     if (!await confirmTyped(ctx.io, CRASH_REPORT_TERMS, "Send crash reports?")) return 1;
+    await ctx.home.usable(true);
     await writeAtomic2(file2, "on\n", ctx.fsEnv);
     ctx.io.out("Crash reports are on. `wim crash-reports off` turns them off.");
   } else if (action !== "status") {
@@ -164750,11 +164770,14 @@ var LEGACY_ACCEPT_TERMS = [
 async function legacyBoxes(ctx) {
   const action = ctx.args.positional[0] ?? "status";
   const file2 = pathJoin(ctx.home.root, LEGACY_BOXES_FILE);
+  await ctx.home.usable();
   if (action === "refuse") {
+    await ctx.home.usable(true);
     await setLegacyBoxes(file2, true, ctx.fsEnv);
   } else if (action === "accept") {
     requirePerson(ctx.env, ctx.io, "wim legacy-boxes accept");
     if (!await confirmTyped(ctx.io, LEGACY_ACCEPT_TERMS, "Accept v0.1 boxes again?")) return 1;
+    await ctx.home.usable(true);
     await setLegacyBoxes(file2, false, ctx.fsEnv);
   } else if (action !== "status") {
     throw new SetupError("usage: wim legacy-boxes [status | refuse | accept]");
@@ -164927,6 +164950,7 @@ async function recovery(ctx) {
 async function showHeld(ctx, kind, before, after = [], wait2 = false) {
   const notHere = notAPerson(ctx.env, ctx.io.isTTY);
   if (notHere !== void 0) throw new SetupError(personOnly(notHere, `wim ${kind} show`));
+  await ctx.home.usable();
   const code2 = await fetchHeldCode(showPaths(ctx.home.root, ctx.io.platform, kind));
   for (const line of [...before, `  ${code2}`, ...after]) ctx.io.out(line);
   if (wait2) await ctx.io.prompt(STORED_PROMPT);
@@ -166147,7 +166171,7 @@ async function mcp(ctx) {
   const key3 = ctx.env["WIM_SESSION_KEY"];
   const server = new WimMcp({
     ..."session" in first ? { session: first.session } : { setupProblem: first.problem, ...first.again ? { retry: attempt } : {} },
-    stateDir: { path: ctx.home.root, why: ctx.homeWhy },
+    stateDir: { path: ctx.home.root, why: ctx.homeWhy, usable: () => ctx.home.mayUse(true) },
     ...ctx.io.retryMs === void 0 ? {} : { retryMs: ctx.io.retryMs },
     ...key3 === void 0 || key3 === "" ? {} : { sessionKey: key3 },
     channel: ctx.env["WIM_CHANNEL"] === "1",

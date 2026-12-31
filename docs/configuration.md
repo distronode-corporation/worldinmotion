@@ -23,11 +23,27 @@ set the same `WIM_HOME` (and `CLAUDE_CONFIG_DIR`, when you use one) in both.
 
 The directory holds this device's keys, so wim uses it only when no other account on the computer
 can open it. On Linux and macOS wim makes it with mode 700. On Windows the default directory is in
-your user profile, which Windows keeps from other users. For a `WIM_HOME` anywhere else, wim makes a
-new directory private, and checks an existing one with everything in it each time it starts. When
-another account can open it, wim says which file is open and prints two `icacls` commands that keep
-others out; run them and try again. If someone you do not trust could have read the directory before,
-revoke this device from another one (`wim devices revoke <name>`) and set it up again.
+your user profile, which Windows keeps from other users, and wim does not check it. For a `WIM_HOME`
+anywhere else on Windows:
+
+- wim makes a directory that does not exist yet private to you, SYSTEM and Administrators.
+- wim checks an existing one, with everything in it, each time it starts. It refuses the directory
+  when another account owns or can open something in it, or something in it is a link. It names the
+  first such entry and changes nothing.
+- The check needs Windows PowerShell and may take up to 120 seconds. Where PowerShell is restricted,
+  or a slow network folder takes longer, wim does not use the directory. A synchronised folder can
+  hold links, and is refused for them.
+- When its drive or network share is not connected, wim says so, and does not ask you to set the
+  device up.
+
+When wim refuses the directory, unset `WIM_HOME` to use the default one, or set it to a directory that
+does not exist yet. This device's keys, its unread messages and its trust choices stay in the old
+directory, so the computer is a new device then. Set it up again with `wim init`, or `wim join <code>`
+and an invite, and revoke the old one from another device (`wim devices revoke <name>`). If it was the
+mesh's only admin, `wim recover <code> --relay <url> --revoke <name>` does both with the recovery code.
+You can also correct the permissions in Windows, or ask whoever manages the computer, and keep the
+device. Do not keep it if someone you do not trust could have read the directory before: revoke it and
+set it up again.
 
 ## Client variables
 

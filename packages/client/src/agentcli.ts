@@ -688,6 +688,7 @@ async function autostart(ctx: AgentCtx): Promise<number> {
   if (found.stale) {
     // An older wim's login item (`wim agent start`), or one for a wim that has moved: rewritten
     // for this one, with the same passphrase source. A stored keyring passphrase stays as it is.
+    await ctx.home.usable(true);
     await enableAutostart(o, found.source);
     ctx.io.out(`autostart: rewrote ${found.where}, which ran an older command line, to run \`wim signer start\` from this wim.`);
   }

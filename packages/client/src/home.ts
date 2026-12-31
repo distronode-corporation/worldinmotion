@@ -70,8 +70,14 @@ export class Home {
     try {
       return await secureStateRoot(this.root, this.env, create);
     } catch (error) {
-      throw new SetupError(`refusing to use ${this.root}: ${(error as Error).message}`);
+      const Kind = error instanceof NotReadyYet ? NotReadyYet : SetupError;
+      throw new Kind(`refusing to use ${this.root}: ${(error as Error).message}`);
     }
+  }
+
+  /** `usable`, with false for a directory that is refused too: for what is skipped then instead of reported. */
+  async mayUse(create = false): Promise<boolean> {
+    return this.usable(create).catch(() => false);
   }
 
   /**

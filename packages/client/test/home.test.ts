@@ -40,7 +40,7 @@ describe("Home", () => {
     const h = new Home(root, { platform: "win32", pid: process.pid, uid, secureWindowsState });
     expect(await h.meshIds()).toEqual([]);
     await h.createDevice("laptop");
-    expect(asked).toEqual([false, false, true]);
+    expect(asked).toEqual([true]);
     expect((await h.requireDevice()).name).toBe("laptop");
     expect(await h.rootProblem()).toBeUndefined();
   });
@@ -56,6 +56,7 @@ describe("Home", () => {
     await expect(h.loadDevice()).rejects.toThrow(refused);
     await expect(h.meshIds()).rejects.toThrow(refused);
     expect(await h.rootProblem()).toBe("others can open it");
+    expect(await h.mayUse(true)).toBe(false);
     expect(await fs.readdir(root)).toEqual([]);
   });
 
@@ -81,8 +82,9 @@ describe("Home", () => {
 
   it("rethrows unexpected stat errors", async () => {
     // A path no file system accepts fails with an error other than "not found", on every platform.
-    const h = new Home(join(await scratch("home"), "bad\0name"), { ...FS, uid });
-    await expect(h.loadDevice()).rejects.toThrow();
+    // On Windows the check of the directory comes first: here it passes.
+    const h = new Home(join(await scratch("home"), "bad\0name"), { ...FS, uid, secureWindowsState: async () => true });
+    await expect(h.loadDevice()).rejects.toThrow(/null bytes/);
   });
 
   it("lists and picks meshes", async () => {

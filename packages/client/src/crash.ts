@@ -288,6 +288,8 @@ export type ReporterOptions = {
   dsn: string | undefined;
   /** `$WIM_HOME/crash-reports`. */
   file: string;
+  /** Whether that directory may be read (Home.mayUse); left out, it may. */
+  usable?: () => Promise<boolean>;
   env: Record<string, string | undefined>;
   release: string;
   command: string;
@@ -318,7 +320,7 @@ export class CrashReporter {
   async allowed(): Promise<{ ok: true } | { ok: false; why: "no-address" | "env" | "not-on" }> {
     if (this.o.dsn === undefined) return { ok: false, why: "no-address" };
     if (forcedOff(this.o.env) !== undefined) return { ok: false, why: "env" };
-    if ((await readConsent(this.o.file)) !== "on") return { ok: false, why: "not-on" };
+    if ((await this.o.usable?.()) === false || (await readConsent(this.o.file)) !== "on") return { ok: false, why: "not-on" };
     return { ok: true };
   }
 

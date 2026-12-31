@@ -613,7 +613,9 @@ directory is in the user's profile, which Windows keeps from other users, and wi
 directory that `WIM_HOME` puts elsewhere, or that the default path only links to, is made for the
 user, SYSTEM and Administrators alone. One that exists is refused when it, or anything in it, is owned
 by or open to anyone else, or is a link (`packages/client/src/windows-acl.ts`, which asks Windows
-PowerShell; where that cannot run, the directory is refused). The check is made once for each process.
+PowerShell; where that cannot run, or has not finished after 120 seconds, the directory is refused).
+Nothing in it is repaired. The check comes before a command reads or writes anything there, and is made
+once for each process.
 
 It cannot collect a held recovery or invite code (sections 5.6 and 5.7). On POSIX the code waits
 on a socket in the 0700 state directory. On Windows it waits on a named pipe whose name can be

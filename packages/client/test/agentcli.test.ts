@@ -876,4 +876,20 @@ describe("the signer's old name, `wim agent`, kept for one release", () => {
     expect(await run(again, "signer", "autostart", "status")).toBe(0);
     expect(said(again)).not.toContain("rewrote");
   });
+
+  it("on Windows rewrites none before the state directory, where its log goes, was checked or made private", async () => {
+    const root = join(await scratch("as-gone"), "wim");
+    const { programs, calls } = fakePrograms("win32", () => ({ code: 0, stdout: "wim agent start", stderr: "" }));
+    const asked: boolean[] = [];
+    const secureWindowsState = async (_root: string, create: boolean): Promise<boolean> => {
+      asked.push(create);
+      throw new Error("not private");
+    };
+    const t = at(root, { programs, platform: "win32", secureWindowsState }, { USERNAME: "me" });
+    expect(await run(t, "signer", "autostart", "status")).toBe(1);
+    expect(said(t)).toContain(`refusing to use ${root}: not private`);
+    expect(asked).toEqual([true]);
+    expect(calls.map((c) => c.args[0])).toEqual(["/Query"]);
+    await expect(fs.stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+  });
 });

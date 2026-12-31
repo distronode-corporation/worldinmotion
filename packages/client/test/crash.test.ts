@@ -341,6 +341,16 @@ describe("CrashReporter: off", () => {
     }
   });
 
+  it("takes no yes from a state directory that may not be used", async () => {
+    let may = false;
+    const { r, calls } = await reporter({ usable: async () => may });
+    expect(await r.report(new TypeError("boom"), "command")).toBe(false);
+    expect(await r.allowed()).toEqual({ ok: false, why: "not-on" });
+    expect(calls).toHaveLength(0);
+    may = true;
+    expect(await r.allowed()).toEqual({ ok: true });
+  });
+
   it("sets nothing up and sends nothing in a build without an address, whatever the file and the environment say", async () => {
     const { r, calls, made } = await reporter({ dsn: undefined, env: { SENTRY_DSN: DSN, WIM_SENTRY_DSN: DSN } });
     expect(await r.report(new TypeError("boom"), "command")).toBe(false);
