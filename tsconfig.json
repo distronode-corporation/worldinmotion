@@ -23,6 +23,7 @@
     { "path": "./packages/relay-cloudflare/test-workers" },
     { "path": "./packages/client" },
     { "path": "./packages/client/test" },
+    { "path": "./examples/voice" },
     { "path": "./packages/vscode" },
     { "path": "./packages/vscode/test" }
   ]

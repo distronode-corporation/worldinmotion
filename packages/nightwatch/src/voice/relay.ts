@@ -82,7 +82,7 @@ export class Relay {
     const url = origin.replace("https:", "wss:") + path;
     // The microphone can pick up our own voice: echoPromptFiltering keeps it from coming back as the
     // caller's words. partialPromptOnHangup, on by default, would send a sentence nobody finished.
-    const xml = `<Response><Connect><ConversationRelay url="${url}" language="en-US" interruptible="any" preemptible="true" dtmfDetection="true" reportInputDuringAgentSpeech="any" echoPromptFiltering="true" partialPromptOnHangup="false"/></Connect><Hangup/></Response>`;
+    const xml = `<Response><Connect><ConversationRelay url="${url}" language="en-US" interruptible="any" preemptible="false" dtmfDetection="true" reportInputDuringAgentSpeech="any" echoPromptFiltering="true" partialPromptOnHangup="false"/></Connect><Hangup/></Response>`;
     this.pending.set(call, { call, route, path, expires: now() + 30_000, xml });
     return xml;
   }
