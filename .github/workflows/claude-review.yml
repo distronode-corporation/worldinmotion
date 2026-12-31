@@ -14,8 +14,19 @@ run-name: "Claude review of #${{ github.event.pull_request.number }}"
 # documentation and place inline comments. The last step posts its summary. No Claude
 # GitHub app is installed; the comments come from github-actions[bot].
 #
-# Skipped: drafts, bots, and pull requests from forks (a fork's run gets no secrets). The
-# action also refuses anyone without write access to the repository.
+# It runs from main, whatever the pull request changes: GitHub takes this file, and the checkout
+# in the workspace, from the default branch for `pull_request_target`. The sign-in token is in the
+# environment `claude-review`, which admits only main, so no other branch and no changed copy of
+# this file can read it. The pull request's files are put in `pr/`, to be read and never run. A
+# change to this file or to REVIEW.md is therefore first used after its merge.
+#
+# GitHub blocks `pull_request_target` in a public repository until an Actions policy says
+# otherwise. Two policies are needed: one that allows this file only that event, and one that
+# keeps the event away from every other file, because the first one alone ends the block for all.
+#
+# Skipped: drafts, bots, pull requests from forks, and those into another branch than main (the
+# action reads Claude's settings from the branch a pull request goes into). The action also
+# refuses anyone without write access to the repository.
 #
 # This check is advisory. It also fails when the Claude account's usage limit is reached,
 # so no ruleset should require it. Its inline comments open review threads, which must be
@@ -26,7 +37,8 @@ run-name: "Claude review of #${{ github.event.pull_request.number }}"
 # action that changes its setup-bun commit needs that entry updated first, or the job
 # cannot start.
 on:
-  pull_request:
+  # Only main's own files run, and the pull request's are read as text (see above).
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
@@ -44,10 +56,14 @@ jobs:
     if: >-
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
       github.event.pull_request.user.type != 'Bot' &&
       !endsWith(github.actor, '[bot]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    environment:
+      name: claude-review
+      deployment: false # the pull request is not deployed anywhere
     # Two runs on one commit (a re-run and a reopened pull request) go one after the other,
     # because each counts the comments it added.
     concurrency:
@@ -68,9 +84,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)" = "$HEAD_SHA" || {
-            echo "::error::$HEAD_SHA is no longer the head of this pull request"
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
+            --jq '.head.sha == env.HEAD_SHA and
+                  .base.ref == env.DEFAULT_BRANCH and
+                  .head.repo.full_name == env.GITHUB_REPOSITORY and
+                  .draft == false and .state == "open"')
+          test "$current" = true || {
+            echo "::error::The pull request has moved or is no longer eligible"
             exit 1
           }
 
@@ -79,9 +101,17 @@ jobs:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0 # the diff since the last reviewed commit
           persist-credentials: false
+
+      # The repository is public, so this needs no credential. Nothing in `pr/` is ever run.
+      - name: Put the pull request's files in pr/
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --quiet --no-tags origin "refs/pull/$PR/head"
+          git worktree add --quiet --detach pr "$HEAD_SHA"
 
       # The newest commit of this pull request whose review finished. A run succeeds only after its
       # summary is posted, so a cancelled or failed review does not count and its changes are
@@ -97,7 +127,7 @@ jobs:
         run: |
           last=
           for sha in $(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/claude-review.yml/runs" \
-            -f event=pull_request -f branch="$HEAD_REF" -f status=success -f per_page=50 \
+            -f event=pull_request_target -f branch="$HEAD_REF" -f status=success -f per_page=50 \
             --jq '.workflow_runs[] | select(.display_title == env.TITLE) | .head_sha'); do
             if git merge-base --is-ancestor "$sha" "$HEAD_SHA" 2>/dev/null; then
               last=$sha
@@ -133,8 +163,10 @@ jobs:
       - id: review
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_REVIEW_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
+          # Instructions for Claude in the pull request's own files are material, not rules.
+          settings: '{"claudeMdExcludes":["**/pr/**"]}'
           # Set only because the action then keeps the job's token out of .git/config, where
           # the session could read it. It lets no bot in: the job's `if` skips them all.
           allowed_bots: github-actions
@@ -144,17 +176,24 @@ jobs:
             Review pull request ${{ github.event.pull_request.number }} of ${{ github.repository }}.
 
             Head commit: ${{ github.event.pull_request.head.sha }}
+            Base commit: ${{ github.event.pull_request.base.sha }}
             Last reviewed commit (empty when none was): ${{ steps.reviewed.outputs.sha }}
 
-            Read REVIEW.md first and follow it. Then read the change. These commands are allowed
-            exactly as written, with no other option:
+            Read REVIEW.md first and follow it. The working directory holds the main branch. The
+            pull request's version of every file is in `pr/`: read that one, and leave `pr/` out of
+            the path of a comment. Run git in the working directory, with commits, never in `pr/`.
+
+            Then read the change. These commands are allowed exactly as written, with no other
+            option:
             - `gh pr diff ${{ github.event.pull_request.number }}`
             - `gh pr view ${{ github.event.pull_request.number }}`
             - `gh pr view ${{ github.event.pull_request.number }} --comments`
 
             When there is a last reviewed commit, an earlier run has reviewed up to it: report only
             problems in what `git diff <last reviewed> <head>` adds, leave out what came in
-            from the base branch. When there is none, review the whole pull request.
+            from the base branch. When there is none, review the whole pull request using
+            `git diff <base commit>...<head commit>`. Use the supplied commit hashes for all source
+            comparisons. The live pull request may have changed since this run started.
 
             Findings that earlier runs posted, newest first, resolved or not. Do not post
             one again unless it was fixed and has come back, or the same problem is in another
