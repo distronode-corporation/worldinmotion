@@ -754,8 +754,12 @@ export async function main(argv: readonly string[], env: Record<string, string |
           tell: async (name, ids, text) => {
             const s = await ctx.session(name, { agent: true });
             try {
-              // One the turn answered itself is refused: the others are still told.
-              const failed = (await Promise.allSettled(ids.map((id) => s.reply(id, "failed", text)))).find((r) => r.status === "rejected");
+              // One that cannot be answered does not keep the others from being told.
+              const answer = async (id: string): Promise<void> => {
+                const status = (await s.reply(id, "failed", text)).results.map((r) => r.status);
+                if (!status.some(accepted)) throw new Error(`the relay did not take the answer to ${id} (${status.join(", ")})`);
+              };
+              const failed = (await Promise.allSettled(ids.map(answer))).find((r) => r.status === "rejected");
               if (failed !== undefined) throw failed.reason;
             } finally {
               await ctx.finish(s);

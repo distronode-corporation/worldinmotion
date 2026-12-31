@@ -49,6 +49,16 @@ $WIM_HOME/
                                The waker looks at the start of each check, after the session
                                drains, and last just before it asks Codex for the turn; a file
                                created after that last look does not stop the turn already asked for
+  codex-headless.json    0600  the chats `wim codex panel-wake --mode headless|auto` keeps, by thread id, for
+                               every session here: whose, at which app-server socket, when made, its turns so
+                               far, the turn under way (its id, and until when it may run) and `retired`.
+                               One place, so `auto` can tell all of them from a chat a person opened. A turn
+                               counts once Codex took it, and its record goes only when it is seen to end:
+                               until then nothing else starts for the session. A chat is retired for a new
+                               one after 7 days or 50 turns, or when Codex cannot resume it or does not
+                               confirm its permissions, and forgotten once Codex no longer has it loaded.
+                               Read and written under `codex-headless.json.lock`, which is also held while
+                               a chat is listed or made
   agent/                 0700  the signer (`wim signer`), when one was ever started here
     sock                 0600  its Unix socket (Windows: a named pipe `\\.\pipe\wim-agent-<token>`)
     pipe                 0600  Windows only: the pipe's random token
@@ -67,6 +77,8 @@ $WIM_HOME/
                                auto-accept, never in the code), used
     codex-desktop-wake-<name>.lock  the process id of the `wim codex desktop-wake` that runs for the session
                                <name>: only one does, and a lock whose process is gone is taken over
+    codex-headless-<name>.lock  held by a `wim codex panel-wake --mode headless|auto` for the session <name>
+                               from its look at Codex to the end of the turn it started: one at a time
     seen.json                  dedupe ids with expiry (H3), per device, shared by sessions (locked writes),
                                keyed by id and receiving session id, never the relay-assigned address
     seq.json                   SeqTracker state (M3), per receiving session id
@@ -130,12 +142,6 @@ $WIM_HOME/
       codex-panel-wakes.json   the times of the wakes started in the last hour (`wim codex panel-wake`
                                and `desktop-wake`, at most 12 together), locked writes; a wake whose
                                turn or notice never starts is taken out again
-      codex-headless.json      the chat `wim codex panel-wake --mode headless|auto` keeps for the session:
-                               its thread id, when it was made, how many turns it had, and the turn
-                               the waker started in it until that one is seen to end (its id, and
-                               until when it may run). A chat that is 7 days old or had 50 turns, that
-                               Codex cannot resume or does not confirm with the permissions asked for, or
-                               whose turn runs past its time, is left and a new one is made
       held/                    messages held for the person's approval (and approve/refuse marks)
       dismiss/                 dismiss marks for relayed items
       files/                   received files (safe names)

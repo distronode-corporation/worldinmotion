@@ -37429,17 +37429,17 @@ var require_parse_proxy_response = __commonJS({
       return new Promise((resolve8, reject) => {
         let buffersLength = 0;
         const buffers = [];
-        function read2() {
+        function read() {
           const b6 = socket.read();
           if (b6)
             ondata(b6);
           else
-            socket.once("readable", read2);
+            socket.once("readable", read);
         }
         function cleanup() {
           socket.removeListener("end", onend);
           socket.removeListener("error", onerror);
-          socket.removeListener("readable", read2);
+          socket.removeListener("readable", read);
         }
         function onend() {
           cleanup();
@@ -37458,7 +37458,7 @@ var require_parse_proxy_response = __commonJS({
           const endOfHeaders = buffered.indexOf("\r\n\r\n");
           if (endOfHeaders === -1) {
             debug2("have not received end of HTTP headers yet...");
-            read2();
+            read();
             return;
           }
           const headerParts = buffered.slice(0, endOfHeaders).toString("ascii").split("\r\n");
@@ -37503,7 +37503,7 @@ var require_parse_proxy_response = __commonJS({
         }
         socket.on("error", onerror);
         socket.on("end", onend);
-        read2();
+        read();
       });
     }
     exports.parseProxyResponse = parseProxyResponse;
@@ -102265,10 +102265,10 @@ var CONTROL_MAX_BYTES = 256 * 1024;
 var Pause = external_exports.strictObject({ v: external_exports.literal(1), at: external_exports.number(), until: external_exports.number() });
 var Snooze = external_exports.strictObject({ id: external_exports.string().regex(/^[0-9a-f]{10}$/), at: external_exports.number(), until: external_exports.number() });
 var Snoozes = external_exports.strictObject({ v: external_exports.literal(1), snoozes: external_exports.record(external_exports.string(), Snooze) });
-async function readControl(path2, schema, read2) {
+async function readControl(path2, schema, read) {
   let text2;
   try {
-    text2 = await read2(path2, CONTROL_MAX_BYTES);
+    text2 = await read(path2, CONTROL_MAX_BYTES);
   } catch (error64) {
     return { problem: `${path2} could not be read (${error64.message}); ignored` };
   }
@@ -102278,9 +102278,9 @@ async function readControl(path2, schema, read2) {
   const parsed2 = json4.ok ? schema.safeParse(json4.value) : void 0;
   return parsed2?.success === true ? { value: parsed2.data } : { problem: `${path2} does not parse; ignored` };
 }
-async function readControls(dir, read2 = readRegular) {
-  const pause3 = await readControl(pausePath(dir), Pause, read2);
-  const snoozes = await readControl(snoozesPath(dir), Snoozes, read2);
+async function readControls(dir, read = readRegular) {
+  const pause3 = await readControl(pausePath(dir), Pause, read);
+  const snoozes = await readControl(snoozesPath(dir), Snoozes, read);
   return {
     ...pause3.value === void 0 ? {} : { pause: pause3.value },
     snoozes: snoozes.value?.snoozes ?? {},
@@ -102573,17 +102573,17 @@ async function readConfigFile(path2, uid, openFile = open3, statLink = lstat) {
 }
 async function logSalt(dir, random = randomBytes6) {
   const path2 = join2(dir, "log-salt");
-  const read2 = async () => {
+  const read = async () => {
     const have2 = Buffer.from((await readIfThere(path2) ?? "").trim(), "base64");
     return have2.length === 32 ? have2 : void 0;
   };
-  const have = await read2();
+  const have = await read();
   if (have !== void 0) return have;
   const salt = random(32);
   const text2 = `${salt.toString("base64")}
 `;
   if (await publish(path2, text2)) return salt;
-  const won = await read2();
+  const won = await read();
   if (won !== void 0) return won;
   await writeAtomic(path2, text2);
   return salt;
@@ -102727,14 +102727,14 @@ async function writeDecision(dir, d6) {
 `);
 }
 var DECISION_MAX_BYTES = 4096;
-async function readDecisions(dir, read2 = readRegular) {
+async function readDecisions(dir, read = readRegular) {
   const got = { decisions: [], problems: [], stuck: [], spent: [] };
   for (const n3 of await names(join2(dir, "decisions"))) {
     if (!n3.endsWith(".json")) continue;
     const path2 = join2(dir, "decisions", n3);
     let text2;
     try {
-      text2 = await read2(path2, DECISION_MAX_BYTES);
+      text2 = await read(path2, DECISION_MAX_BYTES);
     } catch (error64) {
       got.stuck.push(`decision ${n3} could not be read (${error64.message}); left as it is`);
       continue;
@@ -103102,17 +103102,17 @@ var TwilioProvider = class {
     let status5;
     let ok3;
     let statusText;
-    let read2;
+    let read;
     try {
       const res = await this.deps.fetch(url2, { method, headers, ...body2 === void 0 ? {} : { body: body2 }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       ({ status: status5, ok: ok3, statusText } = res);
-      read2 = await readBounded(res, TWILIO_MAX_BODY);
+      read = await readBounded(res, TWILIO_MAX_BODY);
     } catch (error64) {
       const e6 = error64;
       throw new ProviderError(void 0, void 0, `transport: ${e6.name}: ${e6.message}`);
     }
-    if (read2 === void 0) throw ok3 ? new ProviderError(void 0, void 0, `transport: HTTP ${status5} with a body over ${TWILIO_MAX_BODY} bytes`) : new ProviderError(status5, void 0, `a body over ${TWILIO_MAX_BODY} bytes`);
-    const text2 = read2;
+    if (read === void 0) throw ok3 ? new ProviderError(void 0, void 0, `transport: HTTP ${status5} with a body over ${TWILIO_MAX_BODY} bytes`) : new ProviderError(status5, void 0, `a body over ${TWILIO_MAX_BODY} bytes`);
+    const text2 = read;
     let parsed2;
     try {
       parsed2 = text2 === "" ? {} : JSON.parse(text2);
@@ -107880,8 +107880,8 @@ var SessionFiles = class {
    * a pid that no longer holds the lock.
    */
   async takesHandoverElsewhere() {
-    const read2 = (path2) => whileBusy(() => readText(path2), this.env.platform);
-    const [live, marker, lock] = await Promise.all([this.isLiveElsewhere(), read2(this.handoverPath), read2(this.liveLock)]);
+    const read = (path2) => whileBusy(() => readText(path2), this.env.platform);
+    const [live, marker, lock] = await Promise.all([this.isLiveElsewhere(), read(this.handoverPath), read(this.liveLock)]);
     return takesSends(live, marker, lock);
   }
 };
@@ -109155,8 +109155,8 @@ var Watches = class {
    */
   change(f7) {
     const run2 = this.changing.then(async () => {
-      const read2 = await this.read();
-      const { watches, out } = f7(read2.watches, read2.damaged);
+      const read = await this.read();
+      const { watches, out } = f7(read.watches, read.damaged);
       if (watches !== void 0) await writeJson(this.path, { v: 1, watches }, this.env);
       return out;
     });
@@ -111789,9 +111789,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
     } else if (this.checking.ended !== void 0 && this.checking.ended !== this.toldEnd && !this.stopped && this.link?.isOpen === true) this.tellEnd(this.link, this.checking.ended);
   }
   /** What the presence file says, when that is news. */
-  sayMark(read2) {
-    if (read2 === "busy-mesh" || read2 === "busy") this.sayStatus("busy", "busy");
-    else if (read2 === "idle" || IDLE_MARK.test(read2 ?? "")) this.sayStatus("idle", read2);
+  sayMark(read) {
+    if (read === "busy-mesh" || read === "busy") this.sayStatus("busy", "busy");
+    else if (read === "idle" || IDLE_MARK.test(read ?? "")) this.sayStatus("idle", read);
   }
   /** Sends `status` unless `seen` is what was last sent. */
   sayStatus(status5, seen) {
@@ -142556,7 +142556,7 @@ async function runCi(config2, io, deps = {}) {
 
 // src/cli.ts
 import { promises as fs31 } from "node:fs";
-import { basename as basename12, join as pathJoin, resolve as pathResolve } from "node:path";
+import { basename as basename13, join as pathJoin, resolve as pathResolve } from "node:path";
 
 // src/admin.ts
 import { rm as rm2 } from "node:fs/promises";
@@ -143445,8 +143445,8 @@ async function resolveInvite(code2, fetcher, opts = {}) {
   if (!isShortCode(code2)) return code2;
   const short = readShort(code2);
   const url2 = rdvUrl(short.relay, rdvId(short.k));
-  const read2 = await fetcher(url2, { signal: AbortSignal.timeout(opts.timeoutMs ?? 15e3), redirect: "error", headers: { accept: "application/json" } }).then(async (res) => ({ status: res.status, body: await res.text() })).catch((error64) => error64);
-  return openAnswer(short, read2);
+  const read = await fetcher(url2, { signal: AbortSignal.timeout(opts.timeoutMs ?? 15e3), redirect: "error", headers: { accept: "application/json" } }).then(async (res) => ({ status: res.status, body: await res.text() })).catch((error64) => error64);
+  return openAnswer(short, read);
 }
 function readShort(code2) {
   try {
@@ -143455,14 +143455,14 @@ function readShort(code2) {
     throw new SetupError(error64.message);
   }
 }
-function openAnswer(short, read2) {
-  if (read2 instanceof Error) throw new ClientError(`could not read the short invite code from ${short.relay}: ${read2.message}`, "unreachable");
-  if (read2.status === 404) {
+function openAnswer(short, read) {
+  if (read instanceof Error) throw new ClientError(`could not read the short invite code from ${short.relay}: ${read.message}`, "unreachable");
+  if (read.status === 404) {
     throw new ClientError("the relay has no invite under this short code: it was used, it expired, it was mistyped, or the relay keeps no short codes. Ask the admin device for a new one", "not_found");
   }
-  if (read2.status === 429) throw new ClientError("the relay refused: too many short code lookups from this address. Wait a while and try again", "limited");
-  if (read2.status !== 200 || read2.body.length > RDV_ANSWER_MAX_BYTES) throw new ClientError(`the relay's answer to the short code is not a box (HTTP ${read2.status})`, "relay_error");
-  const json4 = parseJson(read2.body);
+  if (read.status === 429) throw new ClientError("the relay refused: too many short code lookups from this address. Wait a while and try again", "limited");
+  if (read.status !== 200 || read.body.length > RDV_ANSWER_MAX_BYTES) throw new ClientError(`the relay's answer to the short code is not a box (HTTP ${read.status})`, "relay_error");
+  const json4 = parseJson(read.body);
   const opened2 = openRdv(short.k, json4.ok ? json4.value : void 0);
   if (!opened2.ok) throw new ClientError(`the relay's box for this short code does not open (${opened2.reason}). Ask the admin device for a new code`, opened2.reason);
   if (parseInvite(opened2.value).relay.toLowerCase() !== short.relay.toLowerCase()) {
@@ -144640,9 +144640,9 @@ var ForgottenList = class {
     return withLock(
       `${this.path}.lock`,
       async () => {
-        const read2 = await this.load();
-        if (read2.damaged) throw new ClientError(`${this.path} is damaged; it is left as it is (remove it to forget or bring back sessions again)`, "damaged");
-        const { list: list4, out } = f7(read2.list);
+        const read = await this.load();
+        if (read.damaged) throw new ClientError(`${this.path} is damaged; it is left as it is (remove it to forget or bring back sessions again)`, "damaged");
+        const { list: list4, out } = f7(read.list);
         if (list4 !== void 0) await writeJson(this.path, { v: 1, sessions: list4 }, this.env);
         return out;
       },
@@ -148393,8 +148393,8 @@ var WimMcp = class {
   /** Writes the session's pointer for `wim hook`; one that cannot be written only means no wake. */
   async point(s3) {
     if (this.o.ancestry === void 0) return;
-    const read2 = this.o.ancestry;
-    this.chain ??= read2(POINTER_LEVELS).catch(() => []);
+    const read = this.o.ancestry;
+    this.chain ??= read(POINTER_LEVELS).catch(() => []);
     const chain2 = await this.chain;
     if (chain2.length > 0) await writePointer(s3.files.dir, s3.files.env.pid, chain2, s3.files.env).catch(() => void 0);
   }
@@ -150058,7 +150058,7 @@ async function runSigner(ctx, passphrase2, ready) {
 }
 function desk(ctx, id3) {
   const fsEnv = { platform: ctx.io.platform, pid: ctx.io.pid };
-  const read2 = async (mesh, ids) => {
+  const read = async (mesh, ids) => {
     const rows = await listAllHeld(new MeshFiles(ctx.home.meshDir(mesh), fsEnv), fsEnv);
     return rows.filter((r6) => ids.includes(r6.id)).map(({ sid: _sid, session, ...item }) => ({ item, session }));
   };
@@ -150088,7 +150088,7 @@ function desk(ctx, id3) {
   const agent = agentEnv(ctx.env);
   if (agent !== void 0) {
     return {
-      read: read2,
+      read,
       rules,
       device,
       roster,
@@ -150112,8 +150112,8 @@ function desk(ctx, id3) {
       const show = () => lines.forEach((line) => ctx.io.out(line));
       if (secret2 === void 0 || stale === void 0) show();
       if (stale !== void 0) ctx.io.out(`An earlier question is still open and counts for nothing: press Enter, then answer ${secret2 === void 0 ? "this one" : "the next one"}.`);
-      const read3 = () => (secret2 ?? ctx.io.prompt)(q3);
-      const answer = stale === void 0 ? read3() : stale.then(() => (secret2 === void 0 ? void 0 : show(), read3()));
+      const read2 = () => (secret2 ?? ctx.io.prompt)(q3);
+      const answer = stale === void 0 ? read2() : stale.then(() => (secret2 === void 0 ? void 0 : show(), read2()));
       const text2 = await within(answer, ms, gone);
       if (text2 === void 0) {
         stale = answer;
@@ -150123,7 +150123,7 @@ function desk(ctx, id3) {
     };
     const secret = ctx.io.promptSecret;
     return {
-      read: read2,
+      read,
       rules,
       device,
       roster,
@@ -150155,9 +150155,9 @@ function desk(ctx, id3) {
     };
   }
   const p4 = ctx.io.programs;
-  if (p4 === void 0) return { read: read2, rules, device, roster, approvals, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
+  if (p4 === void 0) return { read, rules, device, roster, approvals, confirm: { cannot: "this signer has no terminal or dialog to ask you in: start it with `wim signer start --foreground` in your own terminal" } };
   return {
-    read: read2,
+    read,
     rules,
     device,
     roster,
@@ -151307,8 +151307,8 @@ async function runWorker(config2, io, deps = {}) {
   const log3 = deps.log ?? ((line) => void process.stderr.write(`${line}
 `));
   const env4 = deps.env ?? process.env;
-  const read2 = deps.readFile ?? (async (path2) => (await import("node:fs/promises")).readFile(path2, "utf8"));
-  const code2 = await readCode(config2.wake, env4, read2);
+  const read = deps.readFile ?? (async (path2) => (await import("node:fs/promises")).readFile(path2, "utf8"));
+  const code2 = await readCode(config2.wake, env4, read);
   const ledger2 = await DailyLedger.open(config2.limits.ledgerPath, config2.limits.dailyJobs, now);
   const worker = new Worker({
     config: config2,
@@ -151854,13 +151854,13 @@ function lookupUser(name, exec = defaultExec) {
   );
   return Promise.all([num2("-u"), num2("-g")]).then(([uid, gid]) => uid === void 0 || gid === void 0 ? void 0 : { name, uid, gid });
 }
-async function serviceNoNewPrivs(service3, exec = defaultExec, read2 = (p4) => fsReadFile2(p4, "utf8")) {
+async function serviceNoNewPrivs(service3, exec = defaultExec, read = (p4) => fsReadFile2(p4, "utf8")) {
   if (!/^[A-Za-z0-9@._:-]{1,128}$/.test(service3)) return { skip: `${JSON.stringify(service3)} is not a unit name` };
   const out = await new Promise((resolve8) => exec("systemctl", ["show", "--property", "MainPID", "--value", "--", service3], (err, stdout) => resolve8(err === null ? stdout.trim() : void 0)));
   if (out === void 0) return { skip: "systemctl did not answer (no systemd here?)" };
   const pid = Number(out);
   if (!Number.isInteger(pid) || pid <= 0) return { skip: `${service3} is not running` };
-  const status5 = await read2(`/proc/${pid}/status`).catch(() => void 0);
+  const status5 = await read(`/proc/${pid}/status`).catch(() => void 0);
   const value3 = status5 === void 0 ? void 0 : /^NoNewPrivs:\s*([01])$/m.exec(status5)?.[1];
   return value3 === void 0 ? { skip: `the status of ${service3}'s process ${pid} cannot be read here` } : { pid, value: value3 };
 }
@@ -152036,8 +152036,8 @@ function ownerProblem(facts, rule) {
   if ((facts.mode & 18) !== 0) return `it is writable by group or others (mode ${(facts.mode & 511).toString(8)})`;
   return void 0;
 }
-async function loadPrivilegedConfig(path2, read2, euid) {
-  const text2 = await read2(path2, { owner: euid === 0 ? 0 : void 0, secret: false });
+async function loadPrivilegedConfig(path2, read, euid) {
+  const text2 = await read(path2, { owner: euid === 0 ? 0 : void 0, secret: false });
   let raw;
   try {
     raw = JSON.parse(text2);
@@ -153003,11 +153003,11 @@ function promptFor(req) {
 ${req.text}`;
 }
 async function runnerMain(argv, io) {
-  const read2 = io.readFile ?? ((path2) => fsReadFile3(path2, "utf8"));
+  const read = io.readFile ?? ((path2) => fsReadFile3(path2, "utf8"));
   const configPath2 = flagValue(argv, "--config");
   let config2;
   try {
-    const raw = configPath2 === void 0 ? {} : JSON.parse(await read2(configPath2));
+    const raw = configPath2 === void 0 ? {} : JSON.parse(await read(configPath2));
     const parsed2 = RunnerConfigSchema.safeParse(raw);
     if (!parsed2.success) {
       io.stderr(`wim-agent-runner: invalid config: ${parsed2.error.issues.map((i6) => `${i6.path.join(".")}: ${i6.message}`).join("; ")}`);
@@ -153044,7 +153044,7 @@ async function runnerMain(argv, io) {
   const keyFile = profile.keyFile ?? config2.keyFile;
   let key3;
   try {
-    key3 = (keyFile === void 0 ? io.env["ANTHROPIC_API_KEY"] ?? "" : await read2(keyFile)).trim();
+    key3 = (keyFile === void 0 ? io.env["ANTHROPIC_API_KEY"] ?? "" : await read(keyFile)).trim();
   } catch (err) {
     io.stderr(`wim-agent-runner: key file not read: ${err.code ?? "error"}`);
     return 1;
@@ -153503,7 +153503,7 @@ function runCli(io, command5, args, cwd, env4, input2, timeoutMs, graceMs) {
 }
 async function cliRunnerMain(argv, io) {
   const name = "wim-agent-runner";
-  const read2 = io.readFile ?? ((path2) => fsReadFile4(path2, "utf8"));
+  const read = io.readFile ?? ((path2) => fsReadFile4(path2, "utf8"));
   const now = io.now ?? Date.now;
   const cli = flagValue2(argv, "--cli");
   if (cli === void 0 || !CLI_NAMES.includes(cli)) {
@@ -153517,7 +153517,7 @@ async function cliRunnerMain(argv, io) {
   }
   let config2;
   try {
-    config2 = loadCliConfig(cli, JSON.parse(await read2(configPath2)));
+    config2 = loadCliConfig(cli, JSON.parse(await read(configPath2)));
   } catch (err) {
     io.stderr(`${name}: ${err.message}`);
     return 1;
@@ -153550,7 +153550,7 @@ async function cliRunnerMain(argv, io) {
   for (const g5 of guards(cli, config2, env4)) {
     let text2;
     try {
-      text2 = await read2(g5.path);
+      text2 = await read(g5.path);
     } catch (err) {
       if (err.code !== "ENOENT") {
         io.stderr(`${name}: ${g5.path} not read (${err.code ?? "error"}); not starting ${cli}`);
@@ -155054,9 +155054,9 @@ function indentOf(text2) {
   if (body2 !== "" && !body2.includes("\n")) return 0;
   return /\n([ \t]+)\S/.exec(text2)?.[1] ?? 2;
 }
-function editJson(read2, plan) {
-  const bom = read2.text.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const body2 = read2.text.slice(bom.length);
+function editJson(read, plan) {
+  const bom = read.text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const body2 = read.text.slice(bom.length);
   let doc;
   try {
     doc = body2.trim() === "" ? {} : JSON.parse(body2);
@@ -155070,7 +155070,7 @@ function editJson(read2, plan) {
   for (const h6 of plan.hooks) what.push(editHook(doc, h6) ?? "");
   const changed = what.filter((w) => w !== "");
   if (changed.length === 0) return void 0;
-  const ending2 = read2.exists && !body2.endsWith("\n") ? "" : "\n";
+  const ending2 = read.exists && !body2.endsWith("\n") ? "" : "\n";
   return { text: `${bom}${JSON.stringify(doc, null, indentOf(body2))}${ending2}`, what: changed };
 }
 function canon2(v) {
@@ -155086,10 +155086,10 @@ function setKey2(lines, at, key3, value3) {
   if (i6 >= 0) lines[i6] = tomlLine(key3, value3);
   else lines.splice(at + 1, 0, tomlLine(key3, value3));
 }
-function editToml(read2, s3) {
+function editToml(read, s3) {
   let doc;
   try {
-    doc = parse4(read2.text);
+    doc = parse4(read.text);
   } catch (error64) {
     throw new Refused3(`it is not valid TOML (${error64.message.split("\n")[0]})`);
   }
@@ -155101,8 +155101,8 @@ function editToml(read2, s3) {
   if (have === void 0) {
     servers[SERVER] = { command: s3.command, args: s3.args, enabled_tools: [...READ_ONLY_TOOLS3], tool_timeout_sec: CALL_LIMIT_S, env: { WIM_HOME: s3.home, WIM_KIND: s3.kind } };
     const block2 = [`[mcp_servers.${SERVER}]`, tomlLine("command", s3.command), tomlLine("args", s3.args), tomlLine("enabled_tools", READ_ONLY_TOOLS3), `tool_timeout_sec = ${CALL_LIMIT_S}`, "", `[mcp_servers.${SERVER}.env]`, tomlLine("WIM_HOME", s3.home), tomlLine("WIM_KIND", s3.kind), ""].join("\n");
-    const gap = read2.text === "" ? "" : read2.text.endsWith("\n\n") ? "" : read2.text.endsWith("\n") ? "\n" : "\n\n";
-    text2 = `${read2.text}${gap}${block2}`;
+    const gap = read.text === "" ? "" : read.text.endsWith("\n\n") ? "" : read.text.endsWith("\n") ? "\n" : "\n\n";
+    text2 = `${read.text}${gap}${block2}`;
     what = "adds the worldinmotion MCP server";
   } else {
     if (!isObject5(have)) throw new Refused3(`mcp_servers.${SERVER} is not a table`);
@@ -155111,7 +155111,7 @@ function editToml(read2, s3) {
     entry["args"] = s3.args;
     objectAt(entry, "env", `mcp_servers.${SERVER}.env`)["WIM_HOME"] = s3.home;
     if (canon2(want) === canon2(doc)) return void 0;
-    const lines = read2.text.split("\n");
+    const lines = read.text.split("\n");
     const at = lines.findIndex((l4) => header2("").test(l4));
     if (at < 0) throw new Refused3(`mcp_servers.${SERVER} is not written as a [mcp_servers.${SERVER}] table`);
     setKey2(lines, at, "command", s3.command);
@@ -155166,14 +155166,14 @@ function backupPath(path2, now) {
   return `${path2}.wim-backup-${new Date(now).toISOString().replace(/[:.]/g, "-")}`;
 }
 var yes2 = (answer) => /^y(es)?$/i.test(answer.trim());
-async function write(path2, text2, read2, backup) {
+async function write(path2, text2, read, backup) {
   let copied = false;
   try {
     if (backup !== void 0) {
-      await configOps.writeNew(backup, read2.text, realFsEnv, read2.mode);
+      await configOps.writeNew(backup, read.text, realFsEnv, read.mode);
       copied = true;
     }
-    await configOps.writeAtomic(path2, text2, realFsEnv, read2.mode);
+    await configOps.writeAtomic(path2, text2, realFsEnv, read.mode);
   } catch (error64) {
     if (copied) await fs22.rm(backup, { force: true });
     throw new Refused3(`it could not be written (${error64.code ?? error64.message})`);
@@ -155182,21 +155182,21 @@ async function write(path2, text2, read2, backup) {
 async function oneFile(c5, title, plan) {
   const { io } = c5;
   try {
-    const read2 = await readConfig2(plan.path);
-    const edit = plan.format === "json" ? editJson(read2, plan) : editToml(read2, plan.server);
+    const read = await readConfig2(plan.path);
+    const edit = plan.format === "json" ? editJson(read, plan) : editToml(read, plan.server);
     if (edit === void 0) {
       io.out(`${title}: configured (${plan.path}).`);
       return "configured";
     }
-    io.out(`${title}: setup ${edit.what.join(", ")} in ${read2.exists ? plan.path : `a new file, ${plan.path}`}:`);
-    for (const line of lineDiff(read2.text, edit.text)) io.out(line);
+    io.out(`${title}: setup ${edit.what.join(", ")} in ${read.exists ? plan.path : `a new file, ${plan.path}`}:`);
+    for (const line of lineDiff(read.text, edit.text)) io.out(line);
     if (!yes2(await io.prompt(`Write this change to ${plan.path}? [y/N] `))) {
       io.out(`Skipped: ${plan.path} is unchanged.`);
       return "skipped";
     }
-    if ((await readConfig2(plan.path)).text !== read2.text) throw new Refused3("it changed while the diff was shown; run `wim setup` again");
-    const backup = read2.exists ? backupPath(plan.path, c5.now()) : void 0;
-    await write(plan.path, edit.text, read2, backup);
+    if ((await readConfig2(plan.path)).text !== read.text) throw new Refused3("it changed while the diff was shown; run `wim setup` again");
+    const backup = read.exists ? backupPath(plan.path, c5.now()) : void 0;
+    await write(plan.path, edit.text, read, backup);
     io.out(`Written.${backup === void 0 ? "" : ` The original is kept at ${backup}.`}`);
     return "written";
   } catch (error64) {
@@ -155716,7 +155716,7 @@ async function doctor(c5, path2) {
 // src/codexcli.ts
 import { spawn as nodeSpawn8 } from "node:child_process";
 import { promises as fs28 } from "node:fs";
-import { dirname as dirname21, isAbsolute as isAbsolute9, join as join37, relative as relative4 } from "node:path";
+import { basename as basename12, dirname as dirname21, isAbsolute as isAbsolute9, join as join37, relative as relative4 } from "node:path";
 
 // src/codexdesktop.ts
 import { promises as fs27 } from "node:fs";
@@ -156056,19 +156056,35 @@ async function check4(o3) {
     return { why: `cannot reach the app-server: ${error64.message}` };
   }
   try {
-    return await wakeOn(c5, o3);
+    return await (o3.headless === void 0 ? wakeOn(c5, o3) : alone(o3, () => wakeOn(c5, o3)));
   } catch (error64) {
     return { why: `the app-server: ${error64.message}` };
   } finally {
     c5.close();
   }
 }
+async function alone(o3, fn) {
+  const lock = join34(o3.mesh.dir, `codex-headless-${o3.name}.lock`);
+  let entered = false;
+  let beat;
+  try {
+    return await withLock(lock, () => {
+      entered = true;
+      beat = setInterval(() => void refreshLock(lock, o3.fsEnv).catch(ignore4), LOCK_HEARTBEAT_MS);
+      return fn();
+    }, o3.fsEnv, 0);
+  } catch (error64) {
+    if (entered) throw error64;
+    return { why: `another waker runs for the session ${o3.name} (${error64.message})` };
+  } finally {
+    clearInterval(beat);
+  }
+}
 async function wakeOn(c5, o3) {
   const now = o3.now();
-  const loaded = await loadedRows(c5);
-  const { rows, target, headless } = await pick2(c5, o3, loaded);
+  const { rows, target, headless } = await pick2(c5, o3);
   const turns = o3.turns.look(rows, now);
-  const running2 = typeof target !== "string" && target.why === RUNNING && !o3.once;
+  const running2 = typeof target !== "string" && (target.why === RUNNING || target.why === OVERDUE) && !o3.once;
   if (typeof target !== "string" && !running2) return target;
   const poll = o3.once ? void 0 : running2 ? BUSY3 : POLL;
   const held2 = await heldNow(o3.mesh, o3.name, o3.fsEnv, o3.now);
@@ -156089,14 +156105,21 @@ async function wakeOn(c5, o3) {
   const key3 = `codex-panel\0${o3.name}`;
   const reserved = await reserveWake(files, key3, waiting3.newest, o3.now, o3.fsEnv);
   if (typeof reserved === "string") return { why: reserved };
-  const giveBack = () => release2(files, key3, waiting3.newest, reserved, o3.now, o3.fsEnv);
+  const fresh = items.filter((i6) => i6.cursor > (reserved.before?.cursor ?? 0));
+  const giveBack = async () => {
+    await headless?.ended().catch(ignore4);
+    await release2(files, key3, waiting3.newest, reserved, o3.now, o3.fsEnv);
+  };
   let thread = target;
   let turnId;
+  let end3 = COMPLETED;
   let done;
   const completed = new Promise((resolve8) => done = resolve8);
   const unsubscribe = c5.on((method, params) => {
     const p4 = params;
-    if (method === "turn/completed" && p4?.threadId === thread && (turnId === void 0 || p4.turn?.id === turnId)) done();
+    if (method !== "turn/completed" || p4?.threadId !== thread || turnId !== void 0 && p4.turn?.id !== turnId) return;
+    if (headless !== void 0 && (p4.turn?.status === "failed" || p4.turn?.status === "interrupted")) end3 = p4.turn.status;
+    done();
   });
   const stop = aborted3(o3.signal);
   const over = new AbortController();
@@ -156107,8 +156130,8 @@ async function wakeOn(c5, o3) {
   try {
     if (headless === void 0) await c5.request("thread/resume", { threadId: thread });
     else {
-      thread = await headless.open(c5, files, (line) => say(o3, line));
-      await headless.starting(files);
+      thread = await headless.open(c5, (line) => say(o3, line));
+      await headless.starting();
       c5.refuse = (method, params) => {
         const p4 = params;
         const of = p4?.threadId ?? p4?.conversationId;
@@ -156126,18 +156149,18 @@ async function wakeOn(c5, o3) {
     const started2 = await c5.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o3.name, basename10(o3.mesh.dir), waiting3.messages, waiting3.notices, headless === void 0 ? void 0 : "This chat") }], ...headless?.turn });
     turnId = typeof started2?.turn?.id === "string" ? started2.turn.id : void 0;
     if (o3.backoff.refusals > 0) resetBackoff(o3, "a turn started");
-    if (headless !== void 0 && turnId !== void 0) await headless.started(files, turnId).catch(ignore4);
+    await headless?.started(turnId).catch(ignore4);
     if (!o3.once) staying = stayBusy(o3, over.signal);
     let how = await Promise.race([
-      completed.then(() => COMPLETED),
+      completed.then(() => end3),
       c5.closed.then(() => "was lost: the connection closed first"),
       o3.delay(TURN_MS, over.signal).then(() => LATE),
       stop.promise.then(() => STOPPING2),
       refusal3
     ]);
-    let ended3 = how === COMPLETED;
+    let ended3 = how === end3;
     if (headless !== void 0) {
-      const settled = await settle3(c5, o3, headless, { files, thread, turnId, how, items, completed }, async () => {
+      const settled = await settle3(c5, o3, headless, { files, thread, turnId, how, ended: ended3, items: fresh, completed }, async () => {
         over.abort();
         await staying;
       });
@@ -156169,39 +156192,52 @@ var COMPLETED = "completed";
 var LATE = `did not complete within ${TURN_MS / 6e4} minutes`;
 var STOPPING2 = "was left running: the waker stopped";
 var NOBODY2 = "refused by worldinmotion: this chat runs with nobody at it, so nothing is approved or answered";
-async function pick2(c5, o3, loaded) {
+async function pick2(c5, o3) {
   const h6 = o3.headless;
-  if (h6 === void 0) return { rows: loaded, target: pickThread(loaded) };
-  const files = await keyed(o3.mesh, o3.name, o3.fsEnv, o3.now);
-  const active = (thread) => loaded.some((r6) => r6.id === thread && r6.status === "active");
-  const own2 = files === void 0 ? {} : await h6.find(c5, files, active, (line) => say(o3, line));
-  const rows = loaded.filter((r6) => r6.id === own2.thread || h6.auto && r6.id !== own2.left);
-  if (own2.thread !== void 0 && active(own2.thread)) return { rows, target: { why: RUNNING } };
-  const open5 = h6.auto ? pickThread(rows.filter((r6) => r6.id !== own2.thread)) : { why: "" };
+  if (h6 === void 0) {
+    const rows2 = await loadedRows(c5);
+    return { rows: rows2, target: pickThread(rows2) };
+  }
+  const { rows, own: own2, busy, late } = await h6.look(c5);
+  if (busy) return { rows, target: { why: late === true ? OVERDUE : RUNNING } };
+  const open5 = h6.auto ? pickThread(rows.filter((r6) => r6.id !== own2)) : { why: "" };
   return typeof open5 === "string" || open5.why === RUNNING ? { rows, target: open5 } : { rows, target: "", headless: h6 };
 }
+var OVERDUE = "the last turn in the headless chat ran past its time and still runs: Codex is asked to stop it at each check, and nothing else starts until it ends (restarting the shared app-server ends it too)";
+var UNANSWERED = {
+  unread: "ended without reading it",
+  failed: "failed before it was finished",
+  interrupted: "was interrupted before it was finished",
+  late: "ran too long and was stopped",
+  asked: "needed an approval, which nobody is there to give, and was stopped",
+  running: "did not finish in time or needed an approval, and may still be running"
+};
 async function settle3(c5, o3, h6, t2, quiesce) {
-  let ended3 = t2.how === COMPLETED;
-  let how = t2.how;
+  let { ended: ended3, how } = t2;
+  let why;
   let unanswered = t2.items;
+  if (ended3 && t2.how !== COMPLETED) why = t2.how;
   const cut = !ended3 && !o3.signal.aborted && !c5.lost;
   if (cut) {
     if (t2.turnId !== void 0) await c5.request("turn/interrupt", { threadId: t2.thread, turnId: t2.turnId }).catch(ignore4);
     ended3 = await Promise.race([t2.completed.then(() => true), c5.closed.then(() => false), o3.delay(REQUEST_MS).then(() => false)]);
     how = `${how}: ${ended3 ? "it was stopped" : "it did not stop when told to"}`;
+    why = !ended3 ? "running" : t2.how === LATE ? "late" : "asked";
   }
   await quiesce();
-  await h6.over(t2.files, ended3).catch(ignore4);
-  if (!cut) {
-    if (!ended3) return { ended: ended3, how };
+  if (ended3) await h6.ended().catch(ignore4);
+  else if (cut) await h6.overdue().catch(ignore4);
+  if (ended3 && why === void 0) {
     const unread = new Set((await waitingItems(o3.mesh, t2.files, o3.fsEnv, o3.now()).catch(() => [])).map((i6) => i6.id));
     unanswered = t2.items.filter((i6) => unread.has(i6.id));
-    if (unanswered.length === 0) return { ended: ended3, how };
-    how = `${how}, but left ${unanswered.length} of them unread: let Codex run wim inbox (docs/peers.md, answering with no panel open)`;
+    if (unanswered.length > 0) {
+      why = "unread";
+      how = `${how}, but left ${unanswered.length} of them unread: let Codex run wim inbox (docs/peers.md, answering with no panel open)`;
+    }
   }
+  if (why === void 0) return { ended: ended3, how };
   const ids = unanswered.filter((i6) => i6.kind === "task" || (i6.kind === "msg" || i6.kind === "file") && i6.direct === true && i6.informs !== true).map((i6) => i6.id);
-  const why = !cut ? "ended without reading it" : t2.how === LATE ? "ran too long and was stopped" : "needed an approval, which nobody is there to give, and was stopped";
-  if (ids.length > 0) await h6.tell(ids, `Automatic answer from wim, not from Codex: the Codex turn started for this message ${why}. The person at this device can see why in the log of wim codex panel-wake.`).catch((error64) => say(o3, `the sender was not told: ${error64.message}`));
+  if (ids.length > 0) await h6.tell(ids, `Automatic answer from wim, not from Codex: the Codex turn started for this message ${UNANSWERED[why]}. The person at this device can see more in the log of wim codex panel-wake.`).catch((error64) => say(o3, `the sender was not told: ${error64.message}`));
   return { ended: ended3, how };
 }
 var POLL = { every: POLL_MS2 };
@@ -156550,32 +156586,40 @@ function desktopService(o3) {
 
 // src/codexheadless.ts
 import { join as join36 } from "node:path";
-var CHAT_FILE = "codex-headless.json";
+var CHATS_FILE = "codex-headless.json";
 var CHAT_MAX_MS = 7 * 24 * 36e5;
 var CHAT_MAX_TURNS = 50;
+var FILE_WAIT_MS = 25e3;
 var SANDBOXES = { "read-only": "readOnly", "workspace-write": "workspaceWrite" };
-var read = async (files) => await readJson(join36(files.dir, CHAT_FILE)).catch(() => void 0);
-async function leftChat(files) {
-  const left = (await read(files))?.left;
-  return typeof left === "string" ? { left } : {};
-}
-async function readChat(files) {
-  const raw = await read(files);
-  if (raw?.v !== 1 || typeof raw.thread !== "string" || !Number.isSafeInteger(raw.made) || !Number.isSafeInteger(raw.turns)) return void 0;
-  const turn = Number.isSafeInteger(raw.turn?.until) ? { until: raw.turn.until, ...typeof raw.turn.id === "string" ? { id: raw.turn.id } : {} } : void 0;
-  return { thread: raw.thread, made: raw.made, turns: raw.turns, ...turn === void 0 ? {} : { turn }, ...typeof raw.left === "string" ? { left: raw.left } : {} };
-}
-var saveChat = (files, chat, env4) => writeJson(join36(files.dir, CHAT_FILE), { v: 1, ...chat }, env4);
+var isChat = (x2) => {
+  const c5 = x2;
+  return typeof c5 === "object" && c5 !== null && typeof c5.session === "string" && typeof c5.sock === "string" && Number.isSafeInteger(c5.made) && Number.isSafeInteger(c5.turns) && (c5.turn === void 0 || Number.isSafeInteger(c5.turn?.until));
+};
 function confirmed3(answer, sandbox) {
   const a5 = answer;
   return a5?.approvalPolicy === "never" && a5.sandbox?.type === SANDBOXES[sandbox] && a5.sandbox.networkAccess !== true;
 }
-function headlessChat(s3, env4, now, tell) {
+function headlessChat(s3, at, tell) {
+  const { env: env4, now } = at;
+  const path2 = join36(at.home, CHATS_FILE);
   const permissions = { cwd: s3.cwd, sandbox: s3.sandbox, approvalPolicy: "never" };
-  const change = async (files, fn) => {
-    const chat = await readChat(files);
-    if (chat !== void 0) await saveChat(files, fn(chat), env4);
-  };
+  const update = (fn) => withLock(`${path2}.lock`, async () => {
+    const raw = await readJson(path2).catch(() => void 0);
+    const chats = Object.fromEntries(Object.entries(raw?.v === 1 && typeof raw.chats === "object" ? raw.chats ?? {} : {}).filter((e6) => isChat(e6[1])));
+    const before = JSON.stringify(chats);
+    const save = async () => {
+      if (JSON.stringify(chats) !== before) await writeJson(path2, { v: 1, chats }, env4);
+    };
+    const out = await fn(chats, save);
+    await save();
+    return out;
+  }, env4, FILE_WAIT_MS);
+  const here = (c5) => c5.sock === at.sock;
+  const own2 = (chats) => Object.entries(chats).find(([, c5]) => here(c5) && c5.session === at.session && c5.retired !== true);
+  const change = (fn) => update(async (chats) => {
+    const mine3 = own2(chats);
+    if (mine3 !== void 0) fn(mine3[1]);
+  });
   return {
     auto: s3.auto,
     what: `answers ${s3.auto ? "in an open idle chat, else " : ""}in a chat of its own, in ${s3.cwd}, sandbox ${s3.sandbox}`,
@@ -156587,46 +156631,53 @@ function headlessChat(s3, env4, now, tell) {
       ...s3.effort === void 0 ? {} : { effort: s3.effort }
     },
     tell,
-    async find(c5, files, active, log3) {
-      const chat = await readChat(files);
-      if (chat === void 0) return leftChat(files);
-      const { turn, ...rest } = chat;
-      const own2 = { thread: chat.thread, ...chat.left === void 0 ? {} : { left: chat.left } };
-      if (turn === void 0) return own2;
-      if (!active(chat.thread)) {
-        await saveChat(files, rest, env4);
-        return own2;
-      }
-      if (now() < turn.until) return own2;
-      if (turn.id !== void 0) await c5.request("turn/interrupt", { threadId: chat.thread, turnId: turn.id }).catch(() => void 0);
-      await saveChat(files, { left: chat.thread }, env4);
-      log3(`left the headless chat ${chat.thread}: its last turn did not end in time`);
-      return { left: chat.thread };
-    },
-    async open(c5, files, log3) {
-      const chat = await readChat(files);
+    look: (c5) => update(async (chats) => {
+      const loaded = await loadedRows(c5);
+      for (const [id3, chat2] of Object.entries(chats)) if (here(chat2) && chat2.retired === true && !loaded.some((r6) => r6.id === id3)) delete chats[id3];
+      const mine3 = own2(chats);
+      const rows = loaded.filter((r6) => r6.id === mine3?.[0] || s3.auto && chats[r6.id] === void 0);
+      if (mine3 === void 0) return { rows, busy: false };
+      const [thread, chat] = mine3;
+      const active = rows.some((r6) => r6.id === thread && r6.status === "active");
+      const late = active && chat.turn !== void 0 && now() >= chat.turn.until;
+      if (!active) delete chat.turn;
+      else if (late && chat.turn.id !== void 0) await c5.request("turn/interrupt", { threadId: thread, turnId: chat.turn.id }).catch(() => void 0);
+      return { rows, own: thread, busy: active, ...late ? { late } : {} };
+    }),
+    open: (c5, log3) => update(async (chats, save) => {
+      const mine3 = own2(chats);
       let why = "the session has none yet";
-      if (chat !== void 0 && chat.turns >= CHAT_MAX_TURNS) why = `the last one had ${CHAT_MAX_TURNS} turns`;
-      else if (chat !== void 0 && now() - chat.made >= CHAT_MAX_MS) why = "the last one is 7 days old";
-      else if (chat !== void 0) {
-        const answer2 = await c5.request("thread/resume", { threadId: chat.thread, ...permissions }).catch((error64) => {
-          if (error64 instanceof CodexRpcError) return error64;
-          throw error64;
-        });
-        if (confirmed3(answer2, s3.sandbox)) return chat.thread;
-        why = answer2 instanceof CodexRpcError ? `Codex could not resume the last one (${answer2.message})` : "the last one no longer has the permissions wim gave it";
+      if (mine3 !== void 0) {
+        const [thread, chat] = mine3;
+        if (chat.turns >= CHAT_MAX_TURNS) why = `the last one had ${CHAT_MAX_TURNS} turns`;
+        else if (now() - chat.made >= CHAT_MAX_MS) why = "the last one is 7 days old";
+        else {
+          const answer2 = await c5.request("thread/resume", { threadId: thread, ...permissions }).catch((error64) => {
+            if (error64 instanceof CodexRpcError) return error64;
+            throw error64;
+          });
+          if (confirmed3(answer2, s3.sandbox)) return thread;
+          why = answer2 instanceof CodexRpcError ? `Codex could not resume the last one (${answer2.message})` : "the last one no longer has the permissions wim gave it";
+        }
       }
       const answer = await c5.request("thread/start", permissions);
       const id3 = answer?.thread?.id;
       if (typeof id3 !== "string") throw new Error("Codex made no new chat");
-      if (!confirmed3(answer, s3.sandbox)) throw new Error(`Codex did not confirm that the headless chat has the sandbox ${s3.sandbox} without network and asks for no approval, so no turn starts`);
-      await saveChat(files, { thread: id3, made: now(), turns: 0, ...chat === void 0 ? await leftChat(files) : { left: chat.thread } }, env4);
+      const ok3 = confirmed3(answer, s3.sandbox);
+      chats[id3] = { session: at.session, sock: at.sock, made: now(), turns: 0, ...ok3 ? {} : { retired: true } };
+      if (ok3 && mine3 !== void 0) mine3[1].retired = true;
+      await save();
+      if (!ok3) throw new Error(`Codex did not confirm that the headless chat has the sandbox ${s3.sandbox} without network and asks for no approval, so no turn starts`);
       log3(`started the headless chat ${id3}: ${why}`);
       return id3;
-    },
-    starting: (files) => change(files, (chat) => ({ ...chat, turns: chat.turns + 1, turn: { until: now() + TURN_MS } })),
-    started: (files, id3) => change(files, (chat) => ({ ...chat, turn: { id: id3, until: now() + TURN_MS } })),
-    over: (files, ended3) => change(files, ({ turn, ...chat }) => ended3 || turn === void 0 ? chat : { ...chat, turn: { ...turn, until: now() } })
+    }),
+    starting: () => change((chat) => void (chat.turn = { until: now() + TURN_MS })),
+    started: (id3) => change((chat) => {
+      chat.turns++;
+      chat.turn = { until: now() + TURN_MS, ...id3 === void 0 ? {} : { id: id3 } };
+    }),
+    ended: () => change((chat) => void delete chat.turn),
+    overdue: () => change((chat) => void (chat.turn = { ...chat.turn, until: now() }))
   };
 }
 
@@ -156677,8 +156728,10 @@ async function codexCommand(d6) {
   if (rest.length > 0 || d6.flags.has("launchd") || d6.flags.has("codex")) return usage();
   const sock = d6.sock ?? controlSocket(codexHome2(d6));
   const settings = await headlessSettings(d6);
-  const headless = settings === void 0 ? {} : { headless: headlessChat(settings, d6.fsEnv, d6.now, (ids, text2) => d6.tell(d6.name(), ids, text2)) };
-  return runPanelWake({ ...await waker(d6), ...headless, turns: new Turns(), sock, connect: d6.connect ?? ((s3) => connectCodex(s3, d6.version)) });
+  const w = await waker(d6);
+  const place = { home: d6.wimHome, sock, session: `${basename12(w.mesh.dir)}/${w.name}`, env: d6.fsEnv, now: d6.now };
+  const headless = settings === void 0 ? {} : { headless: headlessChat(settings, place, (ids, text2) => d6.tell(w.name, ids, text2)) };
+  return runPanelWake({ ...w, ...headless, turns: new Turns(), sock, connect: d6.connect ?? ((s3) => connectCodex(s3, d6.version)) });
 }
 function notAnAgent(d6, what, service3) {
   const { CODEX_HOME: _home, ...shell } = d6.env;
@@ -165157,7 +165210,11 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
           tell: async (name, ids, text2) => {
             const s3 = await ctx.session(name, { agent: true });
             try {
-              const failed = (await Promise.allSettled(ids.map((id3) => s3.reply(id3, "failed", text2)))).find((r6) => r6.status === "rejected");
+              const answer = async (id3) => {
+                const status5 = (await s3.reply(id3, "failed", text2)).results.map((r6) => r6.status);
+                if (!status5.some(accepted)) throw new Error(`the relay did not take the answer to ${id3} (${status5.join(", ")})`);
+              };
+              const failed = (await Promise.allSettled(ids.map(answer))).find((r6) => r6.status === "rejected");
               if (failed !== void 0) throw failed.reason;
             } finally {
               await ctx.finish(s3);
@@ -165927,12 +165984,12 @@ function lastReceipts(receipts) {
   return new Map(receipts.map((r6) => [r6.to, r6.status]));
 }
 var isFinal = (status5) => status5 !== void 0 && status5 !== "held";
-async function waitForReceipts(ctx, read2, wanted, ms, pause3, onHeld) {
+async function waitForReceipts(ctx, read, wanted, ms, pause3, onHeld) {
   const until = Date.now() + ms;
   const told = /* @__PURE__ */ new Set();
   const heldAt = /* @__PURE__ */ new Map();
   for (; ; ) {
-    const got = lastReceipts(await read2());
+    const got = lastReceipts(await read());
     for (const to of wanted.filter((a5) => got.get(a5) === "held" && !told.has(a5))) {
       if (!heldAt.has(to)) heldAt.set(to, Date.now());
       const b6 = await pause3(to);
@@ -166686,7 +166743,7 @@ async function mcp(ctx) {
   const envKind = ctx.env["WIM_KIND"];
   const envName2 = ctx.env["WIM_NAME"];
   const kind = flagKind ?? (isName(envKind) ? envKind : "mcp");
-  const name = isName(envName2) ? envName2 : toName(basename12(ctx.io.cwd), "agent");
+  const name = isName(envName2) ? envName2 : toName(basename13(ctx.io.cwd), "agent");
   const attempt = async () => {
     try {
       return { session: await ctx.sessionOptions(name, kind, true) };

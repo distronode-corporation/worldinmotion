@@ -441,8 +441,19 @@ describe("wim codex from the command line", () => {
       for (const sid of await fs.readdir(sessions)) await fs.rm(join(sessions, sid, "history.jsonl"), { force: true });
       return ask(params, conn);
     });
-    await peer.send("codex-panel@imac", "PEER TEXT: lost");
+    // From another session: what `peer` writes after wim's answer is derived, and gets none.
+    const second = await openSession(devices[1]!, mesh, relay, { name: "second" });
+    open.push(second);
+    await second.send("codex-panel@imac", "PEER TEXT: lost");
     expect(await round("it was stopped")).toContain("the sender was not told: no task, message or file");
+    // One whose sender has ended is refused by the relay: said too, and told nobody.
+    f.handlers.set("turn/start", ask);
+    const gone = await openSession(devices[1]!, mesh, relay, { name: "gone" });
+    await gone.send("codex-panel@imac", "PEER TEXT: from one that leaves");
+    await gone.stop({ ended: true });
+    expect(await round("it was stopped")).toMatch(/the sender was not told: the relay did not take the answer to \S+ \((ended|unknown)\)/);
+    // One answer came for the one message that could have it.
+    expect(got).toHaveLength(1);
     // And the next message is answered in the same chat.
     f.turns("t3");
     await peer.send("codex-panel@imac", "PEER TEXT: four");

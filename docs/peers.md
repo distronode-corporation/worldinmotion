@@ -964,8 +964,12 @@ answer that says so.
 - **Permissions.** `--cwd` is required: the directory Codex works in. `--sandbox` is `read-only`
   (default) or `workspace-write`, which lets Codex change files under `--cwd`. Neither has network
   access. Codex is told never to ask for an approval, because nobody is there: what the sandbox does
-  not allow fails. If Codex asks for something anyway, wim refuses and stops the turn. A turn also
-  stops after 30 minutes. If Codex does not confirm these permissions, wim starts no turn.
+  not allow fails. If Codex asks for something anyway, wim refuses and stops the turn. It also stops a
+  turn after 30 minutes. If Codex does not confirm these permissions, wim starts no turn.
+- **One turn at a time.** If a turn does not stop when told to, wim asks again at each check and starts
+  nothing else for the session until that turn has ended. The log says so. Restarting the shared app-server
+  ends it too. A second waker for the same session in one of these modes waits for the first; do not run
+  one without `--mode` beside it.
 - **What Codex can read.** `read-only` limits writing, not reading: Codex can read every file your
   account can.
 - **Model and effort** come from your Codex configuration, unless you give `--model` or `--effort`.
@@ -973,10 +977,11 @@ answer that says so.
   restarts. wim starts a new one after 7 days or 50 turns, when Codex cannot resume it, or when it was
   used with other permissions, for example after you took a turn in it in the panel. The log says
   when and why.
-- **When a turn fails,** the sender of a direct message or a task gets a short answer from wim that
-  says why.
+- **When a turn fails,** is stopped, or ends without reading its mail, the sender of a direct message
+  or a task gets one short answer from wim that says why. A sender that has left gets none; the log says so.
 - **Going back.** Start the waker without `--mode`, or print and install its agent again without it.
-  To forget the headless chat, delete `codex-headless.json` in the session's directory. Take the two
+  To forget the headless chats, stop the wakers and delete `codex-headless.json` in the wim state
+  directory. Take the two
   rules out if you no longer want them.
 
 **This or a headless worker?** Use this mode for a session that should remember earlier messages, with

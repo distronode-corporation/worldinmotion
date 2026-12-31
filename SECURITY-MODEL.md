@@ -2063,9 +2063,11 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
     sandbox does not allow fails, and Codex asks nobody. wim sends all of this when it makes or
     resumes the chat and again with each turn, and starts no turn unless Codex's answer says it holds.
   - *Nothing is approved.* Any request Codex still makes during such a turn is answered with an error,
-    never a yes, and the turn is interrupted. So is a turn that runs past 30 minutes.
-  - *The sender is told.* When a turn is stopped, or ends with the messages unread, wim answers each
-    direct message or task of that wake with a fixed line that says why. The line holds nothing a peer or
+    never a yes, and the turn is interrupted. So is a turn that runs past 30 minutes. One that does not
+    stop keeps the session: no other turn starts for it until that one is seen to end, so two never read
+    the same mail and the mesh-turn mark stays until the last one is over.
+  - *The sender is told.* When a turn fails, is stopped, or ends with the messages unread, wim answers each
+    direct message or task that this wake announced, once, with a fixed line that says why. The line holds nothing a peer or
     Codex wrote and is marked derived. A result, or a message that was itself derived, gets no such
     answer, so two sessions like this cannot keep waking each other with them.
   - *What reading allows.* Codex's read-only sandbox can read what the OS user can, wim's and Codex's

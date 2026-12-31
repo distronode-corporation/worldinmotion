@@ -7,7 +7,7 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { promises as fs } from "node:fs";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { Poll } from "@worldinmotion/protocol";
 import { runProgram, type Run } from "./autostart.ts";
@@ -114,8 +114,10 @@ export async function codexCommand(d: CodexDeps): Promise<number> {
   if (rest.length > 0 || d.flags.has("launchd") || d.flags.has("codex")) return usage();
   const sock = d.sock ?? controlSocket(codexHome(d));
   const settings = await headlessSettings(d);
-  const headless = settings === undefined ? {} : { headless: headlessChat(settings, d.fsEnv, d.now, (ids, text) => d.tell(d.name(), ids, text)) };
-  return runPanelWake({ ...(await waker(d)), ...headless, turns: new Turns(), sock, connect: d.connect ?? ((s) => connectCodex(s, d.version)) });
+  const w = await waker(d);
+  const place = { home: d.wimHome, sock, session: `${basename(w.mesh.dir)}/${w.name}`, env: d.fsEnv, now: d.now };
+  const headless = settings === undefined ? {} : { headless: headlessChat(settings, place, (ids, text) => d.tell(w.name, ids, text)) };
+  return runPanelWake({ ...w, ...headless, turns: new Turns(), sock, connect: d.connect ?? ((s) => connectCodex(s, d.version)) });
 }
 
 /** Refuses to start or print a waker in an agent's shell: which chat a message may wake is the person's choice. */
