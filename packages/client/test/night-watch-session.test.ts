@@ -5,19 +5,22 @@
 import { deliverDrop, disable, enable, watchDir, type WatchDraft } from "@worldinmotion/nightwatch";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { plaintextSchema } from "@worldinmotion/protocol";
+import { plaintextSchema, ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MeshSession } from "../src/client.ts";
 import { setDevicePolicy, type MeshConfig } from "../src/mesh.ts";
-import { mayStartTurn, type SpoolItem } from "../src/spool.ts";
+import { fsOps, type FsEnv } from "../src/fsx.ts";
+import { itemName, mayStartTurn, type SpoolItem } from "../src/spool.ts";
 import { wakeKind } from "../src/wake.ts";
-import { BY_HAND, makeMesh, openSession, pass, RelayHarness, until } from "./helpers.ts";
+import { BY_HAND, FS, makeMesh, openSession, pass, RelayHarness, until } from "./helpers.ts";
 
 // The session side of night watch's local turn-start (SPEC section 6a): a drop the grant verifies
 // is spooled as a `watch` item that may start a turn; one that fails a check is spooled quiet.
 
 const open: MeshSession[] = [];
+const later: Array<() => Promise<void>> = [];
 afterEach(async () => {
+  for (const fn of later.splice(0)) await fn();
   for (const s of open.splice(0)) await s.stop();
 });
 
@@ -173,6 +176,86 @@ describe("a session takes night watch drops", () => {
     expect(pushed).toEqual(["watch", "watch", "msg", "msg"]);
     expect(await s.spool.unread()).toEqual([]);
   });
+
+  /**
+   * A session with a check-in at 41 whose push never came, and 41's file held by another program, as
+   * on Windows. `push` pushes an item once only, as `wim mcp` does.
+   */
+  async function held41() {
+    const policy = "[every 15]";
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const logs: string[] = [];
+    const s = await openSession(devices[0]!, mesh, relay, { name: "oncall", ...BY_HAND, log: (l) => logs.push(l) });
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer", ...BY_HAND });
+    open.push(s, peer);
+    await setDevicePolicy(s.mesh, devices[1]!.device.id, "deliver");
+    s.config = await s.mesh.loadConfig();
+    (s.spool as unknown as { env: FsEnv; last: number }).env = { ...FS, platform: "win32" };
+    (s.spool as unknown as { last: number }).last = 40;
+    const dir = watchDir(devices[0]!.home.meshDir(mesh), "oncall");
+    await enable(dir, "oncall", Date.now(), undefined, { policy, perHour: 5, perDay: 5 });
+    const pushed: string[] = [];
+    s.push = async (item) => {
+      if (await s.pushedBefore(item.id)) return;
+      pushed.push(item.kind === "msg" ? /hello no\. \d/.exec(item.rendered)![0] : item.kind);
+      await s.markPushed(item.id);
+    };
+    failSave(s);
+    expect(await dropAndPass(s, dir, undefined, { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: { policy, sid: s.files.sid, ci: 1, failed: 0, alerts: 0, other: 0, held: 0 } })).toBe("turn");
+    expect((await s.spool.unread()).map((i) => i.cursor)).toEqual([41]);
+    const file = join(s.spool.dir, itemName(41));
+    const real = fsOps.readFile;
+    let busy = true;
+    const read = vi.spyOn(fsOps, "readFile").mockImplementation((path) => (busy && path === file ? Promise.reject(Object.assign(new Error("in use"), { code: "EBUSY" })) : real(path)));
+    later.push(async () => read.mockRestore());
+    const refusals = (): number => logs.filter((l) => l === "wim: inbound: The channel spool is temporarily unreadable").length;
+    return { s, peer, pushed, logs, refusals, release: () => void (busy = false) };
+  }
+
+  it("takes no message past a check-in whose file is busy for a moment, and pushes both in order after that", async () => {
+    const t = await held41();
+    await t.peer.send("oncall@one", "hello no. 1");
+    await until(() => t.refusals() === 1, 10_000);
+    expect(t.pushed).toEqual([]);
+    expect(await t.s.spool.cursor()).toBeLessThan(41);
+    t.release();
+    await until(() => t.pushed.length === 2, 10_000);
+    await t.s.settled();
+    expect(t.pushed).toEqual(["watch", "hello no. 1"]);
+    expect(await t.s.spool.unread()).toEqual([]);
+  }, 30_000);
+
+  it("holds no message for long when the file stays busy: they are pushed, and the check-in follows once it can be read", async () => {
+    const t = await held41();
+    await t.peer.send("oncall@one", "hello no. 1");
+    await until(() => t.pushed.length === 1, 15_000);
+    await t.peer.send("oncall@one", "hello no. 2");
+    await until(() => t.pushed.length === 2, 10_000);
+    await t.s.settled();
+    expect(t.pushed).toEqual(["hello no. 1", "hello no. 2"]);
+    // Refused twice in all, then never again, and nothing is taken past the file.
+    expect(t.refusals()).toBe(2);
+    expect(await t.s.spool.cursor()).toBeLessThan(41);
+    expect(t.logs.filter((l) => l.includes("cannot be read for now"))).toHaveLength(1);
+    expect(t.logs.join("\n")).not.toContain("giving up on message");
+    t.release();
+    await t.peer.send("oncall@one", "hello no. 3");
+    await until(() => t.pushed.length === 4, 10_000);
+    await t.s.settled();
+    expect(t.pushed).toEqual(["hello no. 1", "hello no. 2", "watch", "hello no. 3"]);
+    expect(await t.s.spool.unread()).toEqual([]);
+  }, 40_000);
+
+  it("pushes any other item whose push was refused before it is taken: a notice comes only once", async () => {
+    const t = await held41();
+    const deliver = (t.s as unknown as { deliver: (item: object, entry: undefined) => Promise<unknown> }).deliver.bind(t.s);
+    await expect(deliver({ kind: "notice", from: "peer@two", device: "", id: ulid(), at: 1, rendered: "idle", watched: "d" }, undefined)).rejects.toThrow("temporarily unreadable");
+    t.release();
+    await t.peer.send("oncall@one", "hello no. 1");
+    await until(() => t.pushed.length === 3, 10_000);
+    expect(t.pushed).toEqual(["watch", "notice", "hello no. 1"]);
+  }, 30_000);
 
   it("counts a check-in as delivered once it is in the spool, whatever fails after that, and not before", async () => {
     const policy = "[every 15]";

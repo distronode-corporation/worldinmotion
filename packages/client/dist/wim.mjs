@@ -110063,6 +110063,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** The pending drop that brings held frames again, and the backoff before the next one (retryLater). */
   retryTimer;
   retryDelay = RETRY_FIRST_MS;
+  /** How often in a row a push found the spool's list cut short by a busy file (deliverNow). */
+  cutShort = 0;
   /** Peer cards, opened one at a time in the order they came. */
   cardsOpened = Promise.resolve();
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
@@ -111631,12 +111633,17 @@ var MeshSession = class _MeshSession extends EventEmitter {
       this.emit("message", { ...entry, cursor: written2.cursor, ...frame === void 0 ? {} : { frame } });
     }
     if (this.push !== void 0 && mayStartTurn(written2)) {
-      for (const earlier of await this.spool.unread()) {
+      const unread = await this.spool.unread();
+      const whole = unread.some((i6) => i6.cursor === written2.cursor) || await this.spool.cursor() >= written2.cursor;
+      if (whole) this.cutShort = 0;
+      else if (++this.cutShort < FRAME_ATTEMPTS) throw new Error("The channel spool is temporarily unreadable");
+      else if (this.cutShort === FRAME_ATTEMPTS) this.log("wim: an item in the spool cannot be read for now: what comes after it is pushed, and nothing is marked read until it can be");
+      for (const earlier of unread) {
         if (earlier.cursor >= written2.cursor) break;
-        if (earlier.kind === "watch" && mayStartTurn(earlier)) await this.push(earlier);
+        if (mayStartTurn(earlier)) await this.push(earlier);
       }
       await this.push(written2);
-      await this.take(written2.cursor);
+      if (whole) await this.take(written2.cursor);
     }
     return written2;
   }

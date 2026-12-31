@@ -684,6 +684,8 @@ export class MeshSession extends EventEmitter {
   /** The pending drop that brings held frames again, and the backoff before the next one (retryLater). */
   private retryTimer: NodeJS.Timeout | undefined;
   private retryDelay = RETRY_FIRST_MS;
+  /** How often in a row a push found the spool's list cut short by a busy file (deliverNow). */
+  private cutShort = 0;
   /** Peer cards, opened one at a time in the order they came. */
   private cardsOpened: Promise<void> = Promise.resolve();
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
@@ -2506,13 +2508,20 @@ export class MeshSession extends EventEmitter {
     // A relayed item must not start a turn, so it waits in the inbox instead of being pushed; a
     // notice for the person is not the model's either, and a quiet one never starts a turn.
     if (this.push !== undefined && mayStartTurn(written)) {
-      // Taking this item takes every one before it: a watch item whose own push never came goes first.
-      for (const earlier of await this.spool.unread()) {
+      // Taking this item takes every one before it: one whose own push never came goes first.
+      const unread = await this.spool.unread();
+      // A file that another program holds (Windows) ends that list early, so one before this item may be missing.
+      const whole = unread.some((i) => i.cursor === written.cursor) || (await this.spool.cursor()) >= written.cursor;
+      if (whole) this.cutShort = 0;
+      // Refused, so the relay brings a message again. Never as often as would make it give the message up.
+      else if (++this.cutShort < FRAME_ATTEMPTS) throw new Error("The channel spool is temporarily unreadable");
+      else if (this.cutShort === FRAME_ATTEMPTS) this.log("wim: an item in the spool cannot be read for now: what comes after it is pushed, and nothing is marked read until it can be");
+      for (const earlier of unread) {
         if (earlier.cursor >= written.cursor) break;
-        if (earlier.kind === "watch" && mayStartTurn(earlier)) await this.push(earlier);
+        if (mayStartTurn(earlier)) await this.push(earlier);
       }
       await this.push(written);
-      await this.take(written.cursor);
+      if (whole) await this.take(written.cursor);
     }
     return written;
   }
