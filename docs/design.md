@@ -65,6 +65,8 @@ $WIM_HOME/
     invites/<inviteId>.json 0600  issued invites: secret, exp, auto-accept flag, `own` (the person
                                said the new device is theirs: its admit sets `deliver`; never with
                                auto-accept, never in the code), used
+    codex-desktop-wake-<name>.lock  the process id of the `wim codex desktop-wake` that runs for the session
+                               <name>: only one does, and a lock whose process is gone is taken over
     seen.json                  dedupe ids with expiry (H3), per device, shared by sessions (locked writes),
                                keyed by id and receiving session id, never the relay-assigned address
     seq.json                   SeqTracker state (M3), per receiving session id
@@ -114,7 +116,8 @@ $WIM_HOME/
       hook-announced.json      the newest item each wake announced, per agent session (`wim hook`,
                                `wim run`, `wim codex panel-wake`, and `wim codex desktop-wake` for each
                                chat), so an unread item is not
-                               announced twice; locked writes, an entry unused for 7 days lapses.
+                               announced twice; locked writes, an entry unused for 7 days lapses,
+                               and only the 64 newest are kept.
                                When a wake of the last two never starts (Codex refuses the resume or
                                the turn or the notice, or the waker stops first), its entry is given back: put
                                back as it was before that wake, or removed when there was none,
@@ -123,7 +126,7 @@ $WIM_HOME/
                                it announced, when, whether the wake link was opened after it, and when
                                the chat was first seen to have read what it announced. One
                                whose link was not opened gets it at the next check, and no second notice.
-                               One desktop wake at a time works on it (`codex-desktop-wake.json.lock`)
+                               `codex-desktop-wake.json.lock` is held while one is made
       codex-panel-wakes.json   the times of the wakes started in the last hour (`wim codex panel-wake`
                                and `desktop-wake`, at most 12 together), locked writes; a wake whose
                                turn or notice never starts is taken out again

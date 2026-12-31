@@ -2061,19 +2061,21 @@ who may start it are those of section 7.8a. The differences are these.
   device's agent can talk the model into. The docs ask for a chat of its own that asks first.
 - **One chat, chosen by the person.** `--thread` takes only a chat id (a lower-case UUID), at the
   waker's start. wim never picks the newest chat or one a message names. The id is the only thing in the
-  link that varies, and it is checked again when it comes from the record on disk. A waker started for
-  another chat opens no link for the last one, and announces what is still unread once to the new one. A
-  notice that Codex already stored for the old chat stays there, and runs when the app loads that chat.
+  link that varies, and it is checked again when it comes from the record on disk. One waker runs for a
+  session name in a mesh, and a second one stops at once. A waker started later for another chat opens no
+  link for the last one, and announces what is still unread once to the new one. A notice that Codex
+  already stored for the old chat stays there, and runs when the app loads that chat.
 - **The notice holds nothing from a peer.** It is 7.8a's fixed line, given to `codex queue` as one
   argument with no shell. Codex's own answers are matched and never logged.
-- **One notice for the same mail, for seven days.** The wake is counted, the items are announced, and the
-  notice is recorded in the session directory before it is queued, under one lock, so two wakers do not
-  act on the same notice. After a crash the next check opens the link of a recorded notice and queues
-  nothing; the app ignores the link for a chat with nothing queued. So a crash just before the notice is
-  queued loses it, and so can a Codex that does not answer in time: its notice counts as queued. The mail
-  stays unread, and newer mail wakes the chat. An announcement lapses after seven days (section 7.8a's
-  record), so mail that is still unread then can be announced again. While the chat has not read what the
-  last notice announced, newer mail waits for up to 30 minutes.
+- **One notice for the same mail, for up to seven days.** The wake is counted, the items are
+  announced, and the notice is recorded in the session directory before it is queued. After a crash
+  the next check opens the link of a recorded notice and queues nothing; the app ignores the link for
+  a chat with nothing queued. So a crash just before the notice is queued loses it, and so can a Codex
+  that does not answer in time: it is ended, killed if it stays, and its notice counts as queued. The
+  mail stays unread, and newer mail wakes the chat. An announcement lapses after seven days (section
+  7.8a's record), or sooner once 64 newer sessions or chats have one, so mail that is still unread
+  then can be announced again. While the chat has not read what the last notice announced, newer mail
+  waits for up to 30 minutes.
 - **wim avoids starting the app, and cannot rule it out.** The link would start a closed app, so the
   waker looks for the app's own process first, and again right before the link. An app closed between that
   look and the link would still be started. On macOS the link is given to the copy of the app whose codex

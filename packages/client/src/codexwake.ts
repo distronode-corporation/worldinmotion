@@ -66,7 +66,7 @@ export const DEFAULT_NAME = "codex-panel";
 export const CLIENT_INFO = { name: "wim_codex_panel_wake", title: "worldinmotion panel wake", version: "" };
 
 /** For what is best effort: a failure changes nothing. */
-const ignore = (): undefined => undefined;
+export const ignore = (): undefined => undefined;
 
 /** The control socket of the shared app-server, under `$CODEX_HOME` (default `~/.codex`). */
 export function controlSocket(codexHome: string): string {

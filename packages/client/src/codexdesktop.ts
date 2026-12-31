@@ -18,16 +18,17 @@
 // ends, so DESKTOP_FILE keeps the last notice: one that was queued but whose link was not opened (a
 // crash, a closed app) gets its link at the next check, never a second notice, and while what it
 // announced is unread, new mail waits for up to TURN_MS rather than pile up notices in a busy chat.
-// A waker started for another chat follows up no notice of the last one's.
+// One waker runs for a session name (runDesktopWake); one started later for another chat follows up
+// no notice of the last one's.
 
 import { promises as fs } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { systemdWord } from "@worldinmotion/nightwatch";
 import { systemdAssignment } from "./agentinstall.ts";
 import type { Run, RunResult } from "./autostart.ts";
-import { atLeast, backingOff, guarded, halted, heldNow, panelWakeText, plist, POLL, refused, release, reserveWake, resetBackoff, say, TURN_MS, type Outcome, type WakerOptions } from "./codexwake.ts";
+import { atLeast, backingOff, guarded, halted, heldNow, ignore, panelWakeText, plist, POLL, refused, release, reserveWake, resetBackoff, runWaker, say, TURN_MS, type Outcome, type WakerOptions } from "./codexwake.ts";
 import { SetupError } from "./errors.ts";
-import { fsOps, readJson, tryRemove, withLock, writeJson } from "./fsx.ts";
+import { claimLock, fsOps, LOCK_HEARTBEAT_MS, readJson, readText, refreshLock, releaseLock, tryRemove, withLock, writeJson } from "./fsx.ts";
 import type { Platform } from "./platform.ts";
 import type { SessionFiles } from "./session.ts";
 import { Spool } from "./spool.ts";
@@ -45,6 +46,8 @@ export const DESKTOP_LABEL = "dev.worldinmotion.codex-desktop-wake";
 /** How long `codex queue`, and any other program the waker runs, may take. */
 export const QUEUE_MS = 60_000;
 export const SYSTEM_MS = 15_000;
+/** How long after that one of them may take to go, before it is killed. */
+export const KILL_MS = 2_000;
 
 /** The codex inside the ChatGPT app, where its installer puts it. */
 export const DEFAULT_CODEX: Readonly<Record<string, string>> = {
@@ -79,7 +82,7 @@ export function desktopApp(platform: Platform, codex: string, run: Run, proc = "
   if (root === undefined) throw new SetupError(`--codex must be the codex inside the ChatGPT app, as in ${DEFAULT_CODEX[mac ? "darwin" : "linux"]!}`);
   /** A system program's output, or undefined when it could not say. */
   const ask = async (cmd: string, args: readonly string[]): Promise<string | undefined> => {
-    const r = await run(cmd, args, "", { timeoutMs: SYSTEM_MS }).catch(() => undefined);
+    const r = await run(cmd, args, "", { timeoutMs: SYSTEM_MS, killMs: KILL_MS }).catch(() => undefined);
     return r?.code === 0 ? r.stdout : undefined;
   };
   /** Why no app here can take a link, or undefined while it runs. */
@@ -110,7 +113,7 @@ export function desktopApp(platform: Platform, codex: string, run: Run, proc = "
       return `the ChatGPT app ${v === null ? `in ${root} does not say its version` : `is ${v[0]}`}; desktop-wake needs ${MIN_APP.join(".")} or newer`;
     },
     queue: async (thread, text) => {
-      const r = await run(codex, ["queue", "--thread", thread, "--message", text], "", { timeoutMs: QUEUE_MS }).catch((error: Error): Error => error);
+      const r = await run(codex, ["queue", "--thread", thread, "--message", text], "", { timeoutMs: QUEUE_MS, killMs: KILL_MS }).catch((error: Error): Error => error);
       return r instanceof Error ? { why: `cannot run ${codex}: ${r.message}` } : queueAnswer(r);
     },
     wake: async (thread) => {
@@ -151,6 +154,25 @@ export type DesktopWakeOptions = WakerOptions & {
   thread: string;
   app: DesktopApp;
 };
+
+/**
+ * Runs the waker, the only one for its session name in this mesh for as long as it runs: another one
+ * could wake another chat with the same mail. The lock is a session's liveness lock in all but name:
+ * a crash leaves it, and the next start takes it over.
+ */
+export async function runDesktopWake(o: DesktopWakeOptions): Promise<number> {
+  const lock = join(o.mesh.dir, `codex-desktop-wake-${o.name}.lock`);
+  if (!(await claimLock(lock, o.fsEnv))) {
+    throw new SetupError(`a desktop wake already runs for the session ${o.name} (process ${(await readText(lock)) ?? "unknown"}, ${lock}): stop it before you start another`);
+  }
+  const beat = setInterval(() => void refreshLock(lock, o.fsEnv).catch(ignore), LOCK_HEARTBEAT_MS);
+  try {
+    return await runWaker(o, `desktop-wake (experimental): wakes the chat ${o.thread} in the ChatGPT app`, checkDesktop);
+  } finally {
+    clearInterval(beat);
+    await releaseLock(lock, o.fsEnv);
+  }
+}
 
 /** One check: the guards, then the app, then the session, then at most one notice. Never rejects. */
 export async function checkDesktop(o: DesktopWakeOptions): Promise<Outcome> {
@@ -203,8 +225,9 @@ async function nextNotice(o: DesktopWakeOptions, files: SessionFiles): Promise<O
   if (last !== undefined) {
     // The cursor says what was read. What may wake (waitingIn) changes when a device is paused.
     const unread = (await new Spool(files.spoolDir, o.fsEnv, 0).cursor()) < last.newest;
-    // A time ahead of the clock (one that was set back) counts by its distance.
-    if (unread && Math.abs(o.now() - last.at) < TURN_MS) return { why: UNREAD };
+    // Nothing waits for a time ahead of the clock, which was set back since.
+    const elapsed = o.now() - last.at;
+    if (unread && elapsed >= 0 && elapsed < TURN_MS) return { why: UNREAD };
     if (!unread) await afterReading(o, files, last);
   }
   const waiting = await waitingIn(o.mesh, files, o.fsEnv, o.now());

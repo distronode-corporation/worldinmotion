@@ -149265,15 +149265,24 @@ function runProgram(cmd, args, input2 = "", options = {}, spawn2 = nodeSpawn) {
     let stdout = "";
     let stderr = "";
     let stopped = false;
+    let force;
     const stop = () => {
       stopped = true;
       child.kill();
+      if (options.killMs === void 0) return;
+      force ??= setTimeout(() => {
+        child.kill("SIGKILL");
+        for (const pipe2 of [child.stdin, child.stdout, child.stderr]) pipe2.destroy();
+        done();
+        resolve8({ code: null, stdout, stderr, stopped });
+      }, options.killMs);
     };
     const timer2 = options.timeoutMs === void 0 ? void 0 : setTimeout(stop, options.timeoutMs);
     options.signal?.addEventListener("abort", stop, { once: true });
     if (options.signal?.aborted === true) stop();
     const done = () => {
       clearTimeout(timer2);
+      clearTimeout(force);
       options.signal?.removeEventListener("abort", stop);
     };
     child.once("error", (error64) => {
@@ -156111,6 +156120,7 @@ var DESKTOP_FILE = "codex-desktop-wake.json";
 var DESKTOP_LABEL = "dev.worldinmotion.codex-desktop-wake";
 var QUEUE_MS = 6e4;
 var SYSTEM_MS = 15e3;
+var KILL_MS = 2e3;
 var DEFAULT_CODEX = {
   darwin: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
   linux: "/usr/lib/chatgpt/resources/codex"
@@ -156124,7 +156134,7 @@ function desktopApp(platform2, codex, run2, proc = "/proc") {
   const root5 = mac3 ? /^(\/.*?\.app)\/Contents\/./.exec(codex)?.[1] : /^(\/.+)\/resources\/[^/]+$/.exec(codex)?.[1];
   if (root5 === void 0) throw new SetupError(`--codex must be the codex inside the ChatGPT app, as in ${DEFAULT_CODEX[mac3 ? "darwin" : "linux"]}`);
   const ask3 = async (cmd, args) => {
-    const r6 = await run2(cmd, args, "", { timeoutMs: SYSTEM_MS }).catch(() => void 0);
+    const r6 = await run2(cmd, args, "", { timeoutMs: SYSTEM_MS, killMs: KILL_MS }).catch(() => void 0);
     return r6?.code === 0 ? r6.stdout : void 0;
   };
   const away = async () => {
@@ -156151,7 +156161,7 @@ function desktopApp(platform2, codex, run2, proc = "/proc") {
       return `the ChatGPT app ${v === null ? `in ${root5} does not say its version` : `is ${v[0]}`}; desktop-wake needs ${MIN_APP.join(".")} or newer`;
     },
     queue: async (thread, text2) => {
-      const r6 = await run2(codex, ["queue", "--thread", thread, "--message", text2], "", { timeoutMs: QUEUE_MS }).catch((error64) => error64);
+      const r6 = await run2(codex, ["queue", "--thread", thread, "--message", text2], "", { timeoutMs: QUEUE_MS, killMs: KILL_MS }).catch((error64) => error64);
       return r6 instanceof Error ? { why: `cannot run ${codex}: ${r6.message}` } : queueAnswer(r6);
     },
     wake: async (thread) => {
@@ -156172,6 +156182,19 @@ var noticePath = (files) => join35(files.dir, DESKTOP_FILE);
 async function lastNotice(files) {
   const n3 = await readJson(noticePath(files)).catch(() => void 0);
   return n3?.v === 1 && isThreadId(n3.thread) && Number.isSafeInteger(n3.newest) && Number.isSafeInteger(n3.at) && typeof n3.opened === "boolean" && (n3.read === void 0 || Number.isSafeInteger(n3.read)) ? n3 : void 0;
+}
+async function runDesktopWake(o3) {
+  const lock = join35(o3.mesh.dir, `codex-desktop-wake-${o3.name}.lock`);
+  if (!await claimLock(lock, o3.fsEnv)) {
+    throw new SetupError(`a desktop wake already runs for the session ${o3.name} (process ${await readText(lock) ?? "unknown"}, ${lock}): stop it before you start another`);
+  }
+  const beat = setInterval(() => void refreshLock(lock, o3.fsEnv).catch(ignore4), LOCK_HEARTBEAT_MS);
+  try {
+    return await runWaker(o3, `desktop-wake (experimental): wakes the chat ${o3.thread} in the ChatGPT app`, checkDesktop);
+  } finally {
+    clearInterval(beat);
+    await releaseLock2(lock, o3.fsEnv);
+  }
 }
 async function checkDesktop(o3) {
   try {
@@ -156212,7 +156235,8 @@ async function nextNotice(o3, files) {
   if (last?.opened === false) return openLink(o3, files, last, "opened the wake link that an earlier check did not get to");
   if (last !== void 0) {
     const unread = await new Spool(files.spoolDir, o3.fsEnv, 0).cursor() < last.newest;
-    if (unread && Math.abs(o3.now() - last.at) < TURN_MS) return { why: UNREAD };
+    const elapsed = o3.now() - last.at;
+    if (unread && elapsed >= 0 && elapsed < TURN_MS) return { why: UNREAD };
     if (!unread) await afterReading(o3, files, last);
   }
   const waiting3 = await waitingIn(o3.mesh, files, o3.fsEnv, o3.now());
@@ -156344,7 +156368,7 @@ async function desktopWake(d6, rest) {
   if (codex === void 0) throw new SetupError("desktop-wake runs on macOS and Linux only");
   if (codex === true) return usage();
   const app = desktopApp(platform2, codex, d6.run ?? runProgram);
-  if (!unit) return runWaker({ ...await waker(d6), thread, app }, `desktop-wake (experimental): wakes the chat ${thread} in the ChatGPT app`, checkDesktop);
+  if (!unit) return runDesktopWake({ ...await waker(d6), thread, app });
   const home2 = d6.env["CODEX_HOME"];
   const mesh = d6.flags.get("mesh") ?? d6.env["WIM_MESH"];
   d6.out(desktopService({ kind, wim: d6.wim, thread, codex, name: d6.name(), wimHome: d6.wimHome, userHome: d6.homedir, ...home2 ? { codexHome: home2 } : {}, ...typeof mesh === "string" && mesh !== "" ? { mesh } : {} }));

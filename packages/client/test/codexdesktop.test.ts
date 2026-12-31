@@ -7,16 +7,18 @@
 // printed services, and one wake through the CLI and the in-process relay. No test runs a real
 // program, so none can start the app.
 
+import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Run, RunResult } from "../src/autostart.ts";
+import { runProgram, type Run, type RunResult } from "../src/autostart.ts";
 import { codexCommand, codexName, type CodexDeps } from "../src/codexcli.ts";
-import { checkDesktop, DEFAULT_CODEX, DESKTOP_FILE, DESKTOP_LABEL, desktopApp, desktopService, isThreadId, NOT_RUNNING, QUEUE_MS, REPLACED, SYSTEM_MS, UNREAD, type DesktopApp, type DesktopWakeOptions, type Queued } from "../src/codexdesktop.ts";
+import { checkDesktop, DEFAULT_CODEX, DESKTOP_FILE, DESKTOP_LABEL, desktopApp, desktopService, isThreadId, KILL_MS, NOT_RUNNING, QUEUE_MS, REPLACED, runDesktopWake, SYSTEM_MS, UNREAD, type DesktopApp, type DesktopWakeOptions, type Queued } from "../src/codexdesktop.ts";
 import { Backoff, BACKING_OFF, KILL_FILE, panelWakeText, POLL_MS, runWaker, TURN_MS, WAKES_FILE, WAKES_PER_HOUR } from "../src/codexwake.ts";
-import { fsOps } from "../src/fsx.ts";
+import { fsOps, LOCK_HEARTBEAT_MS } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles } from "../src/session.ts";
 import { itemName, type SpoolItem } from "../src/spool.ts";
@@ -44,6 +46,8 @@ function programs(say: Record<string, Partial<RunResult> | Error> = {}): { run: 
   const calls: Call[] = [];
   const run: Run = async (cmd, args, _input, options) => {
     calls.push({ cmd, args, timeoutMs: options?.timeoutMs });
+    // None of them can hold the waker up.
+    expect(options?.killMs).toBe(KILL_MS);
     const r = say[basename(cmd)] ?? {};
     if (r instanceof Error) throw r;
     return answer(r);
@@ -104,6 +108,14 @@ describe("the ChatGPT app on macOS", () => {
     expect(await said({ code: 2, stderr: "error: unrecognized subcommand 'queue'" })).toEqual({ why: "codex queue failed (exit 2)" });
     expect(await said(new Error("spawn ENOENT"))).toEqual({ why: `cannot run ${MAC}: spawn ENOENT` });
     expect(await desktopApp("darwin", MAC, programs({ ...RUNNING, open: { code: 1 } }).run).wake(CHAT)).toBe(false);
+  });
+});
+
+describe.runIf(POSIX)("a codex that does not go at its time limit", () => {
+  it("may have stored the notice, so the answer is unknown, not a refusal", async () => {
+    const script = "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)";
+    const run: Run = (_cmd, _args, input, options) => runProgram(process.execPath, ["-e", script], input, { ...options, timeoutMs: 1000, killMs: 200 });
+    expect(await desktopApp("darwin", MAC, run).queue(CHAT, "x")).toBe("unknown");
   });
 });
 
@@ -398,6 +410,18 @@ describe("one check of the desktop wake", () => {
     expect([await presence(o.w), await notice(o.w)]).toEqual(["busy-mesh", expect.not.objectContaining({ read: expect.anything() })]);
   });
 
+  it("does not wait longer because the clock was set back a little", async () => {
+    const o = await desk();
+    await item(o.w);
+    await checkDesktop(o);
+    o.clock.now -= 20 * 60_000;
+    await item(o.w);
+    expect(await checkDesktop(o)).toMatchObject({ woke: expect.stringContaining("(2 messages") });
+    // From here it waits as ever.
+    await item(o.w);
+    expect(await checkDesktop(o)).toEqual({ why: UNREAD });
+  });
+
   it("does not wait for a time that a clock set back put far ahead", async () => {
     const o = await desk();
     await item(o.w);
@@ -526,6 +550,100 @@ describe("one check of the desktop wake", () => {
     const o = await desk({ signal: stop.signal, delay: async () => void (++rounds === 3 && stop.abort()) });
     expect(await runWaker(o, "desktop-wake (test)", checkDesktop)).toBe(0);
     expect(o.lines).toEqual(["wim codex desktop-wake (test) for the session codex-desktop, a check every 15 s.", expect.stringMatching(/Z no wake: nothing waiting that may wake$/)]);
+  });
+});
+
+describe("the one waker of a session name", () => {
+  const lockOf = (w: World): string => join(w.mesh.dir, "codex-desktop-wake-codex-desktop.lock");
+
+  it("does nothing while another one runs, with --once too, and names it", async () => {
+    for (const once of [false, true]) {
+      const o = await desk({ once, thread: OTHER_CHAT });
+      await item(o.w);
+      await fs.writeFile(lockOf(o.w), String(LIVE_PID));
+      await expect(runDesktopWake(o)).rejects.toThrow(`a desktop wake already runs for the session codex-desktop (process ${LIVE_PID}, ${lockOf(o.w)}): stop it before you start another`);
+      expect([o.did, o.polls, o.lines]).toEqual([[], [], []]);
+      expect(await fs.readFile(lockOf(o.w), "utf8")).toBe(String(LIVE_PID));
+      // Another name is another waker's.
+      expect(await runDesktopWake({ ...o, name: "codex", once: true })).toBe(0);
+    }
+  });
+
+  it("says so too when the other one ends just then", async () => {
+    const o = await desk();
+    await fs.writeFile(lockOf(o.w), String(LIVE_PID));
+    let looks = 0;
+    fsOps.readFile = async (path) => (path === lockOf(o.w) && ++looks > 1 ? Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" })) : realOps.readFile(path));
+    await expect(runDesktopWake(o)).rejects.toThrow("already runs for the session codex-desktop (process unknown, ");
+  });
+
+  it("keeps its lock fresh while it runs, and gives it back when it is stopped or done", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const stop = new AbortController();
+      const beats: string[] = [];
+      fsOps.utimes = async (path) => void beats.push(basename(path));
+      const w = await world();
+      let held = "";
+      const delay = async (): Promise<void> => {
+        held = await fs.readFile(lockOf(w), "utf8");
+        vi.advanceTimersByTime(LOCK_HEARTBEAT_MS);
+        await until(() => beats.length > 0, 5000, "a heartbeat");
+        stop.abort();
+      };
+      // The heartbeat is for Linux, where another container can share the directory.
+      expect(await runDesktopWake(await desk({ signal: stop.signal, delay, fsEnv: { ...FS, platform: "linux" } }, w))).toBe(0);
+      expect([held, beats]).toEqual([String(process.pid), [`${basename(lockOf(w))}.ns`]]);
+      vi.advanceTimersByTime(3 * LOCK_HEARTBEAT_MS);
+      expect(beats).toHaveLength(1);
+      await expect(fs.stat(lockOf(w))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await runDesktopWake(await desk({ once: true }, w))).toBe(0);
+      await expect(fs.stat(lockOf(w))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Real processes: the waker as the services run it. The app is not there, so it never gets past looking for it.
+  it.runIf(POSIX)("stops a second process, goes on a signal, and starts again at once after a crash", async () => {
+    const { mesh, devices } = await makeMesh(new RelayHarness(), ["imac"]);
+    const codexHome = await scratch("cxh");
+    await fs.writeFile(join(codexHome, "config.toml"), PRIVATE);
+    const codex = process.platform === "darwin" ? "/nowhere/ChatGPT.app/Contents/Resources/codex" : "/nowhere/resources/codex";
+    const env = { PATH: process.env["PATH"], HOME: codexHome, WIM_HOME: devices[0]!.root, CODEX_HOME: codexHome, WIM_NO_CRASH_REPORTS: "1" };
+    const children: Array<ReturnType<typeof spawn>> = [];
+    const start = (thread: string) => {
+      const child = spawn(process.execPath, [fileURLToPath(new URL("../src/bin.ts", import.meta.url)), "codex", "desktop-wake", "--thread", thread, "--codex", codex], { env, stdio: ["ignore", "pipe", "pipe"] });
+      children.push(child);
+      const p = { child, said: "", exited: new Promise<number | null>((resolve) => child.once("exit", resolve)) };
+      for (const pipe of [child.stdout!, child.stderr!]) pipe.on("data", (d: Buffer) => void (p.said += d.toString("utf8")));
+      return p;
+    };
+    const runs = (p: ReturnType<typeof start>): Promise<void> => until(() => p.said.includes(`no wake: ${NOT_RUNNING}`), 20_000, "the waker runs");
+    const lock = join(devices[0]!.root, "meshes", mesh, "codex-desktop-wake-codex-desktop.lock");
+    try {
+      const first = start(CHAT);
+      await runs(first);
+      const second = start(OTHER_CHAT);
+      expect(await second.exited).toBe(1);
+      expect(second.said).toContain(`a desktop wake already runs for the session codex-desktop (process ${first.child.pid}, `);
+      expect(second.said).not.toContain("no wake");
+      first.child.kill("SIGTERM");
+      await first.exited;
+      await expect(fs.stat(lock)).rejects.toMatchObject({ code: "ENOENT" });
+      const crashed = start(CHAT);
+      await runs(crashed);
+      crashed.child.kill("SIGKILL");
+      await crashed.exited;
+      expect(await fs.readFile(lock, "utf8")).toBe(String(crashed.child.pid));
+      const next = start(OTHER_CHAT);
+      await runs(next);
+      next.child.kill("SIGINT");
+      await next.exited;
+      await expect(fs.stat(lock)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      for (const c of children) c.kill("SIGKILL");
+    }
   });
 });
 

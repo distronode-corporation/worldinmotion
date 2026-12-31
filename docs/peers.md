@@ -1045,10 +1045,10 @@ the waker with `--as codex`. This works for a terminal session (`wim inbox --as 
 | The chat is archived or deleted | No wake. The log says so, and wim waits longer before each new try. |
 | wim stops between the notice and the link | The next check opens the link, and queues no second notice. |
 | wim stops just before it queues the notice | That notice is lost. The mail stays unread, and newer mail wakes the chat. |
-| You start wim with another chat | wim opens no link for the old chat, and the log says so. The new chat gets one notice for what is still unread. A notice the old chat already has stays there, and runs when the app loads that chat. |
-| The mail stays unread for seven days | It can be announced again. |
-| Two of these wakers run for the same session | One works at a time. The other says so in its log and does nothing. |
-| Codex gives no answer within a minute | wim opens the link once and does not queue again, so that notice can be lost. The mail stays unread, and newer mail wakes the chat. |
+| You start a second waker for the same session | It stops at once and names the one that runs. To change the chat, stop the waker first. |
+| You stop the waker and start it with another chat | wim opens no link for the old chat, and the log says so. The new chat gets one notice for what is still unread. A notice the old chat already has stays there, and runs when the app loads that chat. |
+| The mail stays unread for seven days | It can be announced again, or sooner once 64 newer sessions or chats were woken. |
+| Codex gives no answer within a minute | wim ends it, opens the link once and does not queue again, so that notice can be lost. The mail stays unread, and newer mail wakes the chat. |
 | The app is older than 26.1218 | No wake. The log names both versions. |
 
 The limits are the panel wake's: at most 12 wakes in an hour, both wakers together for one session, and only
