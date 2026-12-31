@@ -22,9 +22,9 @@
     "bundle": "node scripts/bundle.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@noble/ciphers": "2.5.0",
-    "@sentry/core": "11.27.0",
+    "@sentry/core": "11.28.0",
     "@worldinmotion/a2a": "2.3.0",
     "@worldinmotion/agent": "2.3.0",
     "@worldinmotion/alerts": "2.3.0",
