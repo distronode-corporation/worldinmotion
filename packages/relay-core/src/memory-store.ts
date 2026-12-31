@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { canonicalFork } from "./store.ts";
 import type {
   BucketRow,
   ChunkRow,
@@ -81,8 +82,19 @@ export class MemoryStore implements MeshStore {
     return true;
   }
 
-  addFork(row: ForkRow): void {
+  addFork(candidate: ForkRow, limit: number): boolean {
+    const row = canonicalFork(candidate);
+    const kept = this.forkRows.filter((held) => held.kind === row.kind);
+    const alike = (held: ForkRow): boolean =>
+      row.kind === "pin" ? held.signer === row.signer : held.seq === row.seq && held.a === row.a && held.b === row.b;
+    if (kept.length >= limit || kept.some(alike)) return false;
     this.forkRows.push(copy(row));
+    return true;
+  }
+
+  trimForks(limit: number): void {
+    const rows = this.forkRows.splice(0);
+    for (const row of rows) if (row.kind === "pin" || row.seq > 1) this.addFork(row, limit);
   }
 
   forks(): ForkRow[] {

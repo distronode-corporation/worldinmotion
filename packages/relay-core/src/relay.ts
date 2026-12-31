@@ -5,6 +5,7 @@
 import {
   b64u,
   bytesEqual,
+  canon,
   ciAtFresh,
   ciNoticeOf,
   gitlabCountingKey,
@@ -47,7 +48,7 @@ import {
   type SendResult,
 } from "@worldinmotion/protocol";
 import type { RdvOutcome, RdvPut } from "./rdv.ts";
-import type { ExpiryRow, IdleRow, LeaseRow, MeshStore, QueueItem, RoomRow, SessionRow } from "./store.ts";
+import type { ExpiryRow, ForkRow, IdleRow, LeaseRow, MeshStore, QueueItem, RoomRow, SessionRow } from "./store.ts";
 
 /** One client connection, as the host's transport presents it. */
 export type Conn = {
@@ -224,6 +225,8 @@ export class MeshRelay {
    * mesh makes the next upload read the store again. No upload sums every chunk.
    */
   private blobUsed: number | undefined;
+  /** Whether fork rows kept from before the cap have been trimmed to it. Once per process is enough. */
+  private forksTrimmed = false;
 
   constructor(config: RelayConfig, host: RelayHost) {
     if (config.relayUrls.length === 0) throw new TypeError("MeshRelay: at least one relay URL");
@@ -369,6 +372,7 @@ export class MeshRelay {
 
     this.store.pruneHistory(now - L.roomHistoryLifetimeMs, HISTORY_SWEEP_BATCH);
     this.store.pruneRooms();
+    this.enforceForkCap();
     const freed = this.store.pruneChunks(now - L.blobLifetimeMs);
     if (this.blobUsed !== undefined) this.blobUsed -= freed;
     // The slowest bucket (blob bytes per device) refills completely within a day.
@@ -527,8 +531,7 @@ export class MeshRelay {
     const pinned = this.store.getRoster(f.pin.seq)!;
     if (pinned.hash !== f.pin.hash) {
       const fork = { at: now, seq: f.pin.seq, kind: "pin" as const, signer: f.device, a: pinned.hash, b: f.pin.hash };
-      this.store.addFork(fork);
-      this.host.log("fork", fork);
+      this.recordFork(fork, fork);
     }
 
     const claim = this.claim(f, now);
@@ -1143,8 +1146,10 @@ export class MeshRelay {
       const held = this.store.getRoster(next.seq)!;
       if (held.hash === h) return this.emit(conn, { t: "roster", ...this.page(next.seq) });
       // A second valid roster for a held seq is a fork, and the relay is the first to see it.
-      this.store.addFork({ at: now, seq: next.seq, kind: "evidence", signer: next.by, a: held.json, b: JSON.stringify(next) });
-      this.host.log("fork", { seq: next.seq, signer: next.by, source: "roster.publish" });
+      this.recordFork(
+        { at: now, seq: next.seq, kind: "evidence", signer: next.by, a: canon(JSON.parse(held.json)), b: canon(next) },
+        { seq: next.seq, signer: next.by, source: "roster.publish" },
+      );
       return this.error(conn, "roster_conflict", "a different roster holds that seq", "roster.publish");
     }
     this.cached = next;
@@ -1203,17 +1208,42 @@ export class MeshRelay {
   }
 
   private forkEvidence(conn: Conn, s: SessionRow, a: Roster, b: Roster, now: number): void {
-    // Two rosters prove a fork only if both are valid where they claim to sit in the chain.
+    const L = this.limits;
+    const sessionKey = `fork:session:${s.sid}`;
+    const deviceKey = `fork:device:${s.device}`;
+    const sessionRate = this.level(sessionKey, L.forkReportsPerSessionPerHour, L.forkReportsPerSessionPerHour / HOUR, now);
+    const deviceRate = this.level(deviceKey, L.forkReportsPerDevicePerHour, L.forkReportsPerDevicePerHour / HOUR, now);
+    if (sessionRate < 1 || deviceRate < 1) return this.error(conn, "limited", "too many fork reports", "roster.fork");
+    this.spend(sessionKey, sessionRate, 1, now);
+    this.spend(deviceKey, deviceRate, 1, now);
+
+    // Two rosters prove a fork only if both are valid where they claim to sit in the chain: each must
+    // follow a roster the relay holds. A genesis follows none, so its own signature says nothing about
+    // this mesh. A device that pinned another genesis is noted when it authenticates (`auth`).
     const valid = (r: Roster): boolean => {
-      if (r.seq === 1) return verifyGenesisRoster(r).ok;
+      if (r.seq === 1) return false;
       const prev = this.store.getRoster(r.seq - 1);
       return prev !== undefined && verifyNextRoster(JSON.parse(prev.json) as Roster, r).ok;
     };
     if (a.mesh !== this.config.meshId || !detectFork(a, b) || !valid(a) || !valid(b)) {
       return this.error(conn, "malformed", "not evidence of a fork in this mesh", "roster.fork");
     }
-    this.store.addFork({ at: now, seq: a.seq, kind: "evidence", signer: s.device, a: JSON.stringify(a), b: JSON.stringify(b) });
-    this.host.log("fork", { seq: a.seq, signer: s.device, source: "roster.fork" });
+    this.recordFork(
+      { at: now, seq: a.seq, kind: "evidence", signer: s.device, a: canon(a), b: canon(b) },
+      { seq: a.seq, signer: s.device, source: "roster.fork" },
+    );
+  }
+
+  /** Keeps a fork and logs it, once each and only while the mesh is under its cap (`MeshStore.addFork`). */
+  private recordFork(row: ForkRow, fields: Record<string, unknown>): void {
+    this.enforceForkCap();
+    if (this.store.addFork(row, this.limits.forksPerMesh)) this.host.log("fork", fields);
+  }
+
+  private enforceForkCap(): void {
+    if (this.forksTrimmed) return;
+    this.store.trimForks(this.limits.forksPerMesh);
+    this.forksTrimmed = true;
   }
 
   // ---- rooms ----

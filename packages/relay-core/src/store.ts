@@ -23,6 +23,11 @@ export type RosterRow = { seq: number; hash: string; json: string };
  */
 export type ForkRow = { at: number; seq: number; kind: "evidence" | "pin"; signer: string; a: string; b: string };
 
+/** Evidence with its two rosters in one fixed order: which branch came first does not make a new fork. */
+export function canonicalFork(row: ForkRow): ForkRow {
+  return row.kind === "evidence" && row.a > row.b ? { ...row, a: row.b, b: row.a } : row;
+}
+
 /**
  * A registered invite. The relay knows only its id and expiry. `pinSeq` is the relay's newest
  * roster seq when the invite was registered, where the `joined` chain starts. `joiner` is the
@@ -135,7 +140,18 @@ export interface MeshStore {
   rosterRange(from: number, limit: number): RosterRow[];
   /** Stores a roster only if none exists at its seq yet (the compare-and-swap). */
   insertRoster(row: RosterRow): boolean;
-  addFork(row: ForkRow): void;
+  /**
+   * Stores a row unless one like it, or `limit` rows of its kind, are kept already; false then.
+   * Evidence is alike when it holds the same two rosters, whoever reports them. A pin mismatch is
+   * only the device's own word, so a device has one row, its first.
+   */
+  addFork(row: ForkRow, limit: number): boolean;
+  /**
+   * Trims a store from before the cap: evidence at seq 1 goes (the relay takes none, see
+   * `forkEvidence`), and a device's pin rows after its first, then all but the oldest `limit` of
+   * each kind.
+   */
+  trimForks(limit: number): void;
   forks(): ForkRow[];
 
   getInvite(id: string): InviteRow | undefined;

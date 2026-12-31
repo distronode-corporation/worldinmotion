@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { canonicalFork } from "./store.ts";
 import type {
   BucketRow,
   ChunkRow,
@@ -360,8 +361,29 @@ export class SqlStore implements MeshStore {
     return this.count("SELECT COUNT(*) AS n FROM rosters WHERE mesh = ? AND seq = ?", seq);
   }
 
-  addFork(row: ForkRow): void {
+  addFork(candidate: ForkRow, limit: number): boolean {
+    const row = canonicalFork(candidate);
+    const duplicate =
+      row.kind === "evidence"
+        ? this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ? AND seq = ? AND a = ? AND b = ?", row.kind, row.seq, row.a, row.b)
+        : this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ? AND signer = ?", row.kind, row.signer);
+    if (duplicate > 0 || this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ?", row.kind) >= limit) return false;
     this.run("INSERT INTO forks (mesh, at, seq, kind, signer, a, b) VALUES (?, ?, ?, ?, ?, ?, ?)", row.at, row.seq, row.kind, row.signer, row.a, row.b);
+    return true;
+  }
+
+  trimForks(limit: number): void {
+    this.run("DELETE FROM forks WHERE mesh = ? AND kind = 'evidence' AND seq = 1");
+    this.run(
+      "DELETE FROM forks WHERE mesh = ?1 AND kind = 'pin' AND rowid NOT IN (SELECT MIN(rowid) FROM forks WHERE mesh = ?1 AND kind = 'pin' GROUP BY signer)",
+    );
+    for (const kind of ["evidence", "pin"]) {
+      this.run(
+        "DELETE FROM forks WHERE mesh = ?1 AND rowid IN (SELECT rowid FROM forks WHERE mesh = ?1 AND kind = ?2 ORDER BY rowid LIMIT -1 OFFSET ?3)",
+        kind,
+        limit,
+      );
+    }
   }
 
   forks(): ForkRow[] {

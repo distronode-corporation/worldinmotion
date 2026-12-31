@@ -114,17 +114,13 @@ describe.each(KINDS)("roster.get and fork evidence (%s store)", (kind) => {
     expect(w.root.frame({ t: "roster.get", from: 1 })).toEqual([{ t: "roster", chain: [w.chain[0]], more: true }]);
   });
 
-  it("stores and logs valid fork evidence, at genesis or later", () => {
+  it("stores and logs anchored fork evidence once", () => {
     const w = world(kind, ["a"]);
     const rival = nextRoster(w.chain[0]!, { add: [dev("z").record] }, w.admin, T0 + 9);
     expect(w.root.frame({ t: "roster.fork", a: w.chain[1], b: rival })).toEqual([]);
-    const otherGenesis = createGenesisRoster({ name: "admin", keys: generateDeviceKeys(), now: T0, meshId: MESH });
-    w.root.frame({ t: "roster.fork", a: w.chain[0], b: otherGenesis });
-    expect(w.h.store.forks().map((f) => [f.kind, f.seq])).toEqual([
-      ["evidence", 2],
-      ["evidence", 1],
-    ]);
-    expect(w.h.logs.filter((l) => l.event === "fork")).toHaveLength(2);
+    expect(w.root.frame({ t: "roster.fork", a: rival, b: w.chain[1] })).toEqual([]);
+    expect(w.h.store.forks().map((f) => [f.kind, f.seq])).toEqual([["evidence", 2]]);
+    expect(w.h.logs.filter((l) => l.event === "fork")).toHaveLength(1);
   });
 
   it("refuses evidence that proves nothing", () => {
@@ -133,6 +129,8 @@ describe.each(KINDS)("roster.get and fork evidence (%s store)", (kind) => {
     const foreign = createGenesisRoster({ name: "admin", keys: generateDeviceKeys(), now: T0 });
     const foreign2 = createGenesisRoster({ name: "admin", keys: generateDeviceKeys(), now: T0, meshId: foreign.mesh });
     expect(w.root.frame({ t: "roster.fork", a: foreign, b: foreign2 })).toEqual(err);
+    const otherGenesis = createGenesisRoster({ name: "admin", keys: generateDeviceKeys(), now: T0, meshId: MESH });
+    expect(w.root.frame({ t: "roster.fork", a: w.chain[0], b: otherGenesis })).toEqual(err);
     expect(w.root.frame({ t: "roster.fork", a: w.chain[1], b: w.chain[1] })).toEqual(err);
     const forged = { ...nextRoster(w.chain[0]!, { add: [dev("z").record] }, w.admin, T0), at: 5 };
     expect(w.root.frame({ t: "roster.fork", a: w.chain[1], b: forged })).toEqual(err);
@@ -141,6 +139,41 @@ describe.each(KINDS)("roster.get and fork evidence (%s store)", (kind) => {
     const r4a = nextRoster(r3, { add: [dev("y").record] }, w.admin, T0);
     const r4b = nextRoster(r3, { add: [dev("q").record] }, w.admin, T0);
     expect(w.root.frame({ t: "roster.fork", a: r4a, b: r4b })).toEqual(err);
+  });
+
+  it("rates reports by session and device", () => {
+    const perSession = world(kind, ["a"], { limits: { forkReportsPerSessionPerHour: 1, forkReportsPerDevicePerHour: 2 } });
+    const a = nextRoster(perSession.chain[0]!, { add: [dev("x").record] }, perSession.admin, T0 + 1);
+    const b = nextRoster(perSession.chain[0]!, { add: [dev("y").record] }, perSession.admin, T0 + 2);
+    expect(perSession.root.frame({ t: "roster.fork", a: perSession.chain[1], b: a })).toEqual([]);
+    expect(perSession.root.frame({ t: "roster.fork", a: perSession.chain[1], b })[0]).toMatchObject({ code: "limited" });
+
+    const perDevice = world(kind, ["a"], { limits: { forkReportsPerSessionPerHour: 2, forkReportsPerDevicePerHour: 1 } });
+    const other = new Client(perDevice.h, perDevice.admin, "other");
+    other.connect();
+    const c = nextRoster(perDevice.chain[0]!, { add: [dev("x").record] }, perDevice.admin, T0 + 1);
+    const d = nextRoster(perDevice.chain[0]!, { add: [dev("y").record] }, perDevice.admin, T0 + 2);
+    expect(perDevice.root.frame({ t: "roster.fork", a: perDevice.chain[1], b: c })).toEqual([]);
+    expect(other.frame({ t: "roster.fork", a: perDevice.chain[1], b: d })[0]).toMatchObject({ code: "limited" });
+  });
+
+  it("trims fork rows kept from before the cap on the first sweep", () => {
+    const w = world(kind, ["a"], { limits: { forksPerMesh: 1 } });
+    const old = { at: 1, seq: 2, kind: "evidence" as const, signer: "x", a: "a", b: "b" };
+    w.h.store.addFork(old, 9);
+    w.h.store.addFork({ ...old, seq: 3 }, 9);
+    w.h.relay.tick(w.h.now);
+    expect(w.h.store.forks()).toEqual([old]);
+  });
+
+  it("caps retained evidence and its logs per mesh", () => {
+    const w = world(kind, ["a"], { limits: { forksPerMesh: 1 } });
+    const a = nextRoster(w.chain[0]!, { add: [dev("x").record] }, w.admin, T0 + 1);
+    const b = nextRoster(w.chain[0]!, { add: [dev("y").record] }, w.admin, T0 + 2);
+    expect(w.root.frame({ t: "roster.fork", a: w.chain[1], b: a })).toEqual([]);
+    expect(w.root.frame({ t: "roster.fork", a: w.chain[1], b })).toEqual([]);
+    expect(w.h.store.forks()).toHaveLength(1);
+    expect(w.h.logs.filter((l) => l.event === "fork")).toHaveLength(1);
   });
 });
 
